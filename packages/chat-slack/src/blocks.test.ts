@@ -169,12 +169,13 @@ describe('buildApprovalResolutionBlocks', () => {
       outcomeNote: 'workflow resumed',
     });
 
-    expect(blocks).toHaveLength(1);
-    const text = (blocks[0] as { text: { text: string } }).text.text;
-    expect(text).toContain('Approved');
-    expect(text).toContain('<@U123ALICE>');
-    expect(text).toContain('Approve the migration?');
-    expect(text).toContain('workflow resumed');
+    // The outcome note has its own section, so a long prompt cannot push it out.
+    expect(blocks).toHaveLength(2);
+    const [intro, note] = blocks.map(block => (block as { text: { text: string } }).text.text);
+    expect(intro).toContain('Approved');
+    expect(intro).toContain('<@U123ALICE>');
+    expect(intro).toContain('Approve the migration?');
+    expect(note).toContain('workflow resumed');
   });
 
   test('rejected variant uses red x and Rejected label', () => {

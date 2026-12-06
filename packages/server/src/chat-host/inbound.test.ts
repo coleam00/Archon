@@ -368,16 +368,68 @@ test.each([
   { kind: 'item_held', message: "Item 'issue-7' is held by run holder." },
   { kind: 'run_limit_full', message: 'The run limit is full.' },
   { kind: 'already_continuing', message: 'Run is already continuing in another process.' },
-] as const)('a resume refused as $kind is done and not resumed', async refusal => {
+] as const)(
+  'a resume refused as $kind is done, not resumed, and carries the refusal',
+  async refusal => {
+    const failed = await run();
+    await getDatabase().query(
+      "UPDATE remote_agent_workflow_runs SET status = 'failed' WHERE id = $1",
+      [failed.id]
+    );
+    resume.mockImplementationOnce(async () => ({ kind: 'refused', refusal }));
+    expect(
+      await action({ runId: failed.id, action: 'resume', sender: { platformUserId: 'starter' } })
+    ).toEqual({
+      status: 'done',
+      result: {
+        kind: 'resumed',
+        resumed: false,
+        refusal: { kind: refusal.kind, message: refusal.message },
+      },
+    });
+  }
+);
+
+test('a resume this host cannot run is not resumed and carries no refusal', async () => {
   const failed = await run();
   await getDatabase().query(
     "UPDATE remote_agent_workflow_runs SET status = 'failed' WHERE id = $1",
     [failed.id]
   );
-  resume.mockImplementationOnce(async () => ({ kind: 'refused', refusal }));
+  resume.mockImplementationOnce(async () => ({ kind: 'unavailable', reason: 'container run' }));
   expect(
     await action({ runId: failed.id, action: 'resume', sender: { platformUserId: 'starter' } })
   ).toEqual({ status: 'done', result: { kind: 'resumed', resumed: false } });
+});
+
+test('a recorded rejection whose continuation is refused carries the refusal', async () => {
+  const paused = await run();
+  await pauseWorkflowRun(paused.id, {
+    nodeId: 'gate',
+    message: 'Review',
+    pauseId: 'pause-1',
+    onRejectPrompt: 'Fix it: $REJECTION_REASON',
+  });
+  resume.mockImplementationOnce(async () => ({
+    kind: 'refused',
+    refusal: { kind: 'run_limit_full', message: 'The run limit is full.' },
+  }));
+  expect(
+    await action({
+      runId: paused.id,
+      action: 'reject',
+      response: { nodeId: 'gate', pauseId: 'pause-1', text: 'no' },
+      sender: { platformUserId: 'starter' },
+    })
+  ).toMatchObject({
+    status: 'done',
+    result: {
+      kind: 'rejected',
+      cancelled: false,
+      resumed: false,
+      refusal: { kind: 'run_limit_full', message: 'The run limit is full.' },
+    },
+  });
 });
 
 test('a resume refused for capacity reports a wait only for a run that keeps its place', async () => {
@@ -388,7 +440,11 @@ test('a resume refused for capacity reports a wait only for a run that keeps its
   refuseForCapacity();
   expect(await resumeAs(notReady)).toEqual({
     status: 'done',
-    result: { kind: 'resumed', resumed: false },
+    result: {
+      kind: 'resumed',
+      resumed: false,
+      refusal: { kind: 'resource_busy', message: 'busy' },
+    },
   });
   const failed = await run();
   await getDatabase().query(
@@ -398,7 +454,11 @@ test('a resume refused for capacity reports a wait only for a run that keeps its
   refuseForCapacity();
   expect(await resumeAs(failed.id)).toEqual({
     status: 'done',
-    result: { kind: 'resumed', resumed: false },
+    result: {
+      kind: 'resumed',
+      resumed: false,
+      refusal: { kind: 'resource_busy', message: 'busy' },
+    },
   });
   const answered = await waiting(select);
   refuseForCapacity();
@@ -411,12 +471,22 @@ test('a resume refused for capacity reports a wait only for a run that keeps its
     })
   ).toEqual({
     status: 'done',
-    result: { kind: 'answered', resumed: false, waitingForCapacity: true },
+    result: {
+      kind: 'answered',
+      resumed: false,
+      waitingForCapacity: true,
+      refusal: { kind: 'resource_busy', message: 'busy' },
+    },
   });
   refuseForCapacity();
   expect(await resumeAs(answered)).toEqual({
     status: 'done',
-    result: { kind: 'resumed', resumed: false, waitingForCapacity: true },
+    result: {
+      kind: 'resumed',
+      resumed: false,
+      waitingForCapacity: true,
+      refusal: { kind: 'resource_busy', message: 'busy' },
+    },
   });
   expect(resume).toHaveBeenCalledTimes(4);
 });
@@ -449,6 +519,33 @@ test('an approval refused for capacity reports the run as waiting, not refused',
       type: 'approval_gate',
       resumed: false,
       waitingForCapacity: true,
+      refusal: { kind: 'resource_busy', message: 'busy' },
+    },
+  });
+});
+
+test('an approval whose continuation is refused carries the reason', async () => {
+  const paused = await run(true);
+  resume.mockImplementationOnce(async () => ({
+    kind: 'refused',
+    refusal: {
+      kind: 'item_held',
+      holderRunId: 'holder',
+      message: "Item 'issue-7' is held by run holder of workflow 'fix'.",
+    },
+  }));
+  expect(
+    await action({ runId: paused.id, action: 'approve', sender: { platformUserId: 'starter' } })
+  ).toEqual({
+    status: 'done',
+    result: {
+      kind: 'approved',
+      type: 'approval_gate',
+      resumed: false,
+      refusal: {
+        kind: 'item_held',
+        message: "Item 'issue-7' is held by run holder of workflow 'fix'.",
+      },
     },
   });
 });

@@ -289,15 +289,17 @@ export function registerChatInbound(
 type ContinueOutcome = ServerResumeOutcome | { kind: 'failed' };
 
 /** What a chat action reports of the continuation that followed it. */
-function continued(outcome: ContinueOutcome): { resumed: boolean; waitingForCapacity?: true } {
+function continued(outcome: ContinueOutcome) {
   if (outcome.kind === 'resumed') return { resumed: true };
-  if (
-    outcome.kind === 'refused' &&
-    outcome.refusal.kind === 'resource_busy' &&
-    outcome.refusal.state === 'waiting'
-  )
-    return { resumed: false, waitingForCapacity: true };
-  return { resumed: false };
+  if (outcome.kind !== 'refused') return { resumed: false };
+  const { kind, message } = outcome.refusal;
+  return {
+    resumed: false,
+    ...(kind === 'resource_busy' && outcome.refusal.state === 'waiting'
+      ? { waitingForCapacity: true as const }
+      : {}),
+    refusal: { kind, message },
+  };
 }
 
 /**
