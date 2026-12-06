@@ -242,6 +242,31 @@ describe.skipIf(!baseUrl)('isolation environments — real Postgres behavior', (
     await expect(holdingRun(env.id)).resolves.toBeNull();
   });
 
+  // Postgres uses an expression index only when the read spells its expression the same way. With
+  // sequential scans off, a lookup falls back to one only when its index cannot serve it.
+  test('the holder read looks every holder up through its index', async () => {
+    const { checkoutHoldersQuery } = await import('./isolation-env-users');
+    const { sql, params } = checkoutHoldersQuery(crypto.randomUUID(), {
+      release: { kind: 'settled' },
+    });
+    const plan = await db.withTransaction(async query => {
+      await query('SET LOCAL enable_seqscan = off');
+      const explained = await query<{ 'QUERY PLAN': string }>(`EXPLAIN ${sql}`, params);
+      return explained.rows.map(row => row['QUERY PLAN']).join('\n');
+    });
+    expect(plan).not.toContain('Seq Scan');
+    for (const index of [
+      'idx_workflow_runs_env',
+      'idx_workflow_runs_owned_env',
+      'idx_workflow_runs_codebase_path',
+      'idx_workflow_runs_handoff_from',
+      'idx_workflow_runs_asks_worktree',
+      'idx_start_binding_checkout_from',
+    ]) {
+      expect(plan).toContain(index);
+    }
+  });
+
   // The claimable set is one shared parameter list, but prove it on both dialects
   // so a Postgres-only regression cannot hide behind the SQLite suite.
   test('a failed run still pins the env — it remains resumable', async () => {

@@ -31,21 +31,63 @@ import { getDatabaseType, getDialect, pool } from './connection';
 import { readWorkflowRunStatus } from './workflow-run-status';
 
 /**
- * SQL true when run `run` (its conversation joined as `conversation`) is attached to
- * environment `$1`: through its metadata, its creation proof, its conversation, or a
- * same-codebase checkout path. It says nothing about the run's status.
+ * `path` in JSON column `column`, spelled as the holder indexes spell it, which is what lets
+ * either database use them. SQLite keeps JSON as TEXT, so a malformed row reads as NULL there.
  */
-function runOwnsEnvSql(run: string, conversation: string): string {
-  const postgres = getDatabaseType() === 'postgresql';
-  const dialect = getDialect();
-  // UUID identifiers must compare as text so $1 has one type across metadata,
-  // conversation links, and environment associations.
-  const conversationEnv = `${conversation}.isolation_env_id${postgres ? '::text' : ''}`;
-  return `(${dialect.jsonText(`${run}.metadata`, ISOLATION_ENV_ID_METADATA_KEY)} = $1
-    OR ${dialect.jsonText(`${run}.metadata`, 'owned_worktree.envId')} = $1
-    OR ${conversationEnv} = $1
-    OR EXISTS (SELECT 1 FROM remote_agent_isolation_environments e
-      WHERE ${postgres ? 'e.id::text' : 'e.id'} = $1 AND e.codebase_id = ${run}.codebase_id AND e.working_path = ${run}.working_path))`;
+function indexedJson(column: string, path: string): string {
+  const text = getDialect().jsonText(column, path);
+  return getDatabaseType() === 'postgresql'
+    ? text
+    : `CASE WHEN json_valid(${column}) THEN ${text} END`;
+}
+
+/**
+ * Tests a value for membership in `ids`, a SELECT of one run id column, through the value's
+ * index. PostgreSQL overestimates the rows of an IN subquery over `attached` and then scans the
+ * whole table; it plans an array as a few index probes.
+ */
+function inRunIds(ids: string): string {
+  return getDatabaseType() === 'postgresql' ? `= ANY(ARRAY(${ids}))` : `IN (${ids})`;
+}
+
+/**
+ * The `attached` ids as an `indexedJson` value holds them. SQLite's unary plus drops the id
+ * column's TEXT affinity; an expression index has none, and a mismatch leaves it unused.
+ */
+function attachedIdTexts(): string {
+  return `SELECT ${getDatabaseType() === 'postgresql' ? 'id::text' : '+id'} FROM attached`;
+}
+
+/** `$1`, the environment id, as its UUID columns hold it: casting the column loses its index. */
+function envIdParam(): string {
+  return getDatabaseType() === 'postgresql' ? '$1::text::uuid' : '$1';
+}
+
+/**
+ * CTEs of run ids. `attached` is every run, of any status, attached to environment `$1`
+ * through its metadata, its creation proof, its conversation, or a same-codebase checkout
+ * path. Each channel is its own indexed lookup (an OR over them reads every run), so the cost
+ * follows the checkout's own runs and not the install's history. CROSS JOIN makes SQLite start
+ * from the conversation, where one conversation holding most runs would turn it to the runs.
+ * `claimants` adds the runs started on a hand-off from one of them.
+ */
+function checkoutRunsCtes(): string {
+  return `attached AS (
+       SELECT r.id FROM remote_agent_workflow_runs r
+        WHERE ${indexedJson('r.metadata', ISOLATION_ENV_ID_METADATA_KEY)} = $1
+       UNION SELECT r.id FROM remote_agent_workflow_runs r
+        WHERE ${indexedJson('r.metadata', 'owned_worktree.envId')} = $1
+       UNION SELECT r.id FROM remote_agent_conversations c
+         CROSS JOIN remote_agent_workflow_runs r
+        WHERE r.conversation_id = c.id AND c.isolation_env_id = ${envIdParam()}
+       UNION SELECT r.id FROM remote_agent_isolation_environments e
+         JOIN remote_agent_workflow_runs r
+           ON r.working_path = e.working_path AND r.codebase_id = e.codebase_id
+        WHERE e.id = ${envIdParam()}),
+     claimants AS (
+       SELECT id FROM attached
+       UNION SELECT n.id FROM remote_agent_workflow_runs n
+        WHERE ${indexedJson('n.metadata', 'checkout_handoff.runId')} ${inRunIds(attachedIdTexts())})`;
 }
 
 /**
@@ -120,15 +162,10 @@ function liveRunOwnerSql(
       : `AND ${postgres ? 'r.id::text' : 'r.id'} <> $${String(params.push(excludeRunId))}`;
   return `SELECT r.id, r.status
      FROM remote_agent_workflow_runs r
-     LEFT JOIN remote_agent_conversations c ON c.id = r.conversation_id
-     WHERE (r.status NOT IN (${unclaimable}))
+     WHERE r.id ${inRunIds('SELECT id FROM claimants')}
+       AND r.status NOT IN (${unclaimable})
        ${releaseFilter}
        ${exclusion}
-       AND (${runOwnsEnvSql('r', 'c')}
-         OR EXISTS (SELECT 1 FROM remote_agent_workflow_runs h
-           LEFT JOIN remote_agent_conversations hc ON hc.id = h.conversation_id
-           WHERE ${postgres ? 'h.id::text' : 'h.id'} = ${dialect.jsonText('r.metadata', 'checkout_handoff.runId')}
-             AND ${runOwnsEnvSql('h', 'hc')}))
      ORDER BY r.started_at DESC
      LIMIT 1`;
 }
@@ -152,24 +189,19 @@ const QUEUED_REQUEST_STATUS: z.infer<typeof resourceStartRequestStatusSchema> = 
 function waitingHandoffSql(params: unknown[]): string {
   const postgres = getDatabaseType() === 'postgresql';
   // checkout_from is TEXT on both dialects; Postgres casts it before reading a key.
-  const fromRunId = getDialect().jsonText(
-    postgres ? '(b.checkout_from::jsonb)' : 'b.checkout_from',
-    'runId'
-  );
+  const fromRunId = indexedJson(postgres ? '(b.checkout_from::jsonb)' : 'b.checkout_from', 'runId');
   const [prepared, queued] = [
     placeholders(params, [PREPARED_BINDING_STATUS]),
     placeholders(params, [QUEUED_REQUEST_STATUS]),
   ];
   const preparing = placeholders(params, PREPARING_BINDING_STATUSES);
-  return `SELECT b.receipt_id, b.binding_id, h.id AS from_run_id, q.id AS request_id
+  return `SELECT b.receipt_id, b.binding_id, ${fromRunId} AS from_run_id, q.id AS request_id
      FROM remote_agent_start_receipt_bindings b
-     JOIN remote_agent_workflow_runs h ON ${postgres ? 'h.id::text' : 'h.id'} = ${fromRunId}
-     LEFT JOIN remote_agent_conversations hc ON hc.id = h.conversation_id
      LEFT JOIN remote_agent_resource_start_requests q
        ON b.preparation_status = ${prepared} AND q.receipt_id = b.receipt_id
          AND q.binding_id = b.binding_id AND q.status = ${queued}
      WHERE b.checkout_from IS NOT NULL
-       AND ${runOwnsEnvSql('h', 'hc')}
+       AND ${fromRunId} ${inRunIds(attachedIdTexts())}
        AND (b.preparation_status IN (${preparing}) OR q.id IS NOT NULL)
      ORDER BY b.created_at
      LIMIT 1`;
@@ -189,12 +221,13 @@ function openAsksHoldSql(): string {
     `EXISTS (SELECT 1 FROM ${table} o WHERE o.run_id = ${runId} AND o.closed_as IS NULL)`;
   return `SELECT a.id AS asking_run_id, i.key AS asking_item_key,
        CASE WHEN ${open('remote_agent_item_asks')} THEN 'asks' ELSE 'waits' END AS held_by
-     FROM remote_agent_workflow_runs a
+     FROM remote_agent_isolation_environments e
+     JOIN remote_agent_workflow_runs a${getDialect().indexedBy('idx_workflow_runs_asks_worktree')}
+       ON a.codebase_id = e.codebase_id
+         AND ${indexedJson('a.metadata', 'asks_checkout.worktree')} = ${postgres ? '' : '+'}e.working_path
      JOIN remote_agent_items i ON i.id = a.item_id
-     JOIN remote_agent_isolation_environments e
-       ON ${postgres ? 'e.id::text' : 'e.id'} = $1 AND e.codebase_id = a.codebase_id
-         AND e.working_path = ${getDialect().jsonText('a.metadata', 'asks_checkout.worktree')}
-     WHERE ${open('remote_agent_item_asks')} OR ${open('remote_agent_item_waits')}
+     WHERE e.id = ${envIdParam()}
+       AND (${open('remote_agent_item_asks')} OR ${open('remote_agent_item_waits')})
      ORDER BY a.started_at DESC
      LIMIT 1`;
 }
@@ -209,23 +242,47 @@ export interface CheckoutHolders {
   releasedRun: OwnerRun | null;
 }
 
-/**
- * Who holds environment `envId`'s checkout, from one statement and so one snapshot (see
- * the module comment). Every arm is always read; a caller cannot ask for runs only.
- * `release` is a caller's settlement of a failed run (FailedRunRelease); `excludeRunId`
- * leaves out a run still deciding about its own checkout. `handoffOnly` reports as the
- * holder only the start or asks the checkout is promised to, even when a run also holds it.
- */
-export async function readCheckoutHolders(
+interface HolderReadOptions {
+  /** A caller's settlement of a failed run. */
+  release?: FailedRunRelease;
+  /** Leaves out a run still deciding about its own checkout. */
+  excludeRunId?: string;
+}
+
+/** The holder read's one statement (see readCheckoutHolders). */
+export function checkoutHoldersQuery(
   envId: string,
-  options: { release?: FailedRunRelease; excludeRunId?: string; handoffOnly?: boolean } = {}
-): Promise<CheckoutHolders> {
-  const { release, excludeRunId, handoffOnly = false } = options;
+  { release, excludeRunId }: HolderReadOptions = {}
+): { sql: string; params: unknown[] } {
   const params: unknown[] = [envId];
   const owner = liveRunOwnerSql(params, undefined, excludeRunId);
   const released = release ? liveRunOwnerSql(params, release, excludeRunId) : undefined;
   const handoff = waitingHandoffSql(params);
-  const hold = openAsksHoldSql();
+  const sql = `WITH ${checkoutRunsCtes()}
+     SELECT o.id AS owner_id, o.status AS owner_status,
+       ${released ? 's.id' : 'NULL'} AS released_id, ${released ? 's.status' : 'NULL'} AS released_status,
+       w.receipt_id, w.binding_id, w.from_run_id, w.request_id,
+       k.asking_run_id, k.asking_item_key, k.held_by
+     FROM (SELECT 1 AS one) base
+     LEFT JOIN (${owner}) o ON 1 = 1
+     ${released ? `LEFT JOIN (${released}) s ON 1 = 1` : ''}
+     LEFT JOIN (${handoff}) w ON 1 = 1
+     LEFT JOIN (${openAsksHoldSql()}) k ON 1 = 1`;
+  return { sql, params };
+}
+
+/**
+ * Who holds environment `envId`'s checkout, from one statement and so one snapshot (see
+ * the module comment). Every arm is always read; a caller cannot ask for runs only.
+ * `handoffOnly` reports as the holder only the start or asks the checkout is promised to,
+ * even when a run also holds it.
+ */
+export async function readCheckoutHolders(
+  envId: string,
+  options: HolderReadOptions & { handoffOnly?: boolean } = {}
+): Promise<CheckoutHolders> {
+  const { release, handoffOnly = false } = options;
+  const { sql, params } = checkoutHoldersQuery(envId, options);
   const result = await pool.query<{
     owner_id: string | null;
     owner_status: string | null;
@@ -238,18 +295,7 @@ export async function readCheckoutHolders(
     asking_run_id: string | null;
     asking_item_key: string | null;
     held_by: 'asks' | 'waits' | null;
-  }>(
-    `SELECT o.id AS owner_id, o.status AS owner_status,
-       ${released ? 's.id' : 'NULL'} AS released_id, ${released ? 's.status' : 'NULL'} AS released_status,
-       w.receipt_id, w.binding_id, w.from_run_id, w.request_id,
-       k.asking_run_id, k.asking_item_key, k.held_by
-     FROM (SELECT 1 AS one) base
-     LEFT JOIN (${owner}) o ON 1 = 1
-     ${released ? `LEFT JOIN (${released}) s ON 1 = 1` : ''}
-     LEFT JOIN (${handoff}) w ON 1 = 1
-     LEFT JOIN (${hold}) k ON 1 = 1`,
-    params
-  );
+  }>(sql, params);
   const row = result.rows[0];
   const run = (id: string | null | undefined, status: string | null | undefined) =>
     // A row is present by its id alone: an empty or unknown status throws, never reads as no owner.

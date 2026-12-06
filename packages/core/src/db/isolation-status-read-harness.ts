@@ -66,6 +66,21 @@ export function isolationStatusReadTests(
     expect(await getRunIdsByIsolationEnvId(env.id)).toEqual([failed, completed].sort());
   });
 
+  test('a run that created the checkout holds it by its creation proof alone', async () => {
+    const { readCheckoutHolders } = await import('./isolation-env-users');
+    const env = await createEnv(randomUUID());
+    const id = await seedRun(randomUUID(), 'paused');
+    expect((await readCheckoutHolders(env.id)).holder).toBeNull();
+    await getDb().query('UPDATE remote_agent_workflow_runs SET metadata = $1 WHERE id = $2', [
+      JSON.stringify({ owned_worktree: { envId: env.id } }),
+      id,
+    ]);
+    expect((await readCheckoutHolders(env.id)).holder).toMatchObject({
+      reason: 'live_run',
+      runId: id,
+    });
+  });
+
   /** A completed run owning `envId` whose end handed its checkout to a start, still pending. */
   async function seedHandoff(envId: string) {
     return handOff(await seedRun(envId, 'completed'));

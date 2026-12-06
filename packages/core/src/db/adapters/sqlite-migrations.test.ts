@@ -16,6 +16,7 @@ import { heldStartsSql, preparingBindingsSql } from '../install-hold';
 import { refusedStartBindingsSql } from '../refused-starts';
 import { dashboardRunsCountsSql, dashboardRunsListSql } from '../workflow-run-lists';
 import { countedTrees, liveItemRuns, resourceStartOccupancy } from '../resource-slots';
+import { checkoutHoldersQuery } from '../isolation-env-users';
 import { dueWorkflowContinuationsSql } from '../workflow-run-waits';
 import { activeWorkflowRunByPathQuery } from '../workflow-run-reads';
 import { stoppedItemRunsSql } from '../item-stops';
@@ -783,6 +784,53 @@ describe('run indexes for admission, the path lock and the wake pass', () => {
     expect(entries('idx_workflow_runs_live')).toBe(live.running + live.paused);
     expect(entries('idx_workflow_runs_live_path')).toBe(live.running + live.paused);
     expect(entries('idx_workflow_runs_wake')).toBe(live.paused + live.due);
+  });
+});
+
+describe('checkout holder indexes', () => {
+  /**
+   * Every removal and start reads a checkout's holders, so the read must look each one up and
+   * never walk runs, bindings or asks. SQLite uses an expression index only when the read spells
+   * its expression the same way, so this also holds the two spellings together.
+   */
+  test('serve every lookup of the holder read, and take a row of malformed metadata', async () => {
+    const path = await upgradeFixturePath();
+    await new SqliteAdapter(path).close();
+    const { sql } = checkoutHoldersQuery('env', { release: { kind: 'settled' } });
+    const plan = (raw_query(path, `EXPLAIN QUERY PLAN ${sql}`) as { detail: string }[]).map(
+      row => row.detail
+    );
+    for (const index of [
+      'idx_workflow_runs_env',
+      'idx_workflow_runs_owned_env',
+      'idx_workflow_runs_handoff_from',
+      'idx_workflow_runs_asks_worktree',
+      'idx_start_binding_checkout_from',
+    ]) {
+      expect(plan.join('\n')).toContain(`USING INDEX ${index} (<expr>=?)`);
+    }
+    expect(plan.join('\n')).toContain(
+      'idx_workflow_runs_codebase_path (codebase_id=? AND working_path=?)'
+    );
+    // What is left to scan are the statement's own small results, not tables.
+    const scanned = plan.filter(detail => detail.startsWith('SCAN')).map(d => d.split(' ')[1]);
+    expect(
+      scanned.filter(
+        name => !['CONSTANT', 'attached', 'claimants', 'base', 'o', 's', 'w', 'k'].includes(name)
+      )
+    ).toEqual([]);
+
+    const raw = new Database(path);
+    try {
+      raw.run(
+        "INSERT INTO remote_agent_conversations (id, platform_type, platform_conversation_id) VALUES ('c', 'test', 'c')"
+      );
+      raw.run(
+        "INSERT INTO remote_agent_workflow_runs (id, conversation_id, workflow_name, user_message, metadata) VALUES ('r', 'c', 'wf', 'm', '{bad')"
+      );
+    } finally {
+      raw.close();
+    }
   });
 });
 
