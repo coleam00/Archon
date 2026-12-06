@@ -65,6 +65,8 @@ export function runStatusLabel(run: Run, now: number): string {
   }
   if (workflowEnding(run) !== null) return ENDED_BY_WORKFLOW_LABEL;
   if (run.status === 'paused' && run.operatorPause?.state === 'paused') return 'Paused by operator';
+  // Before the wait: a queued resume (always paused) carries a wait or gate that is history.
+  if (run.attention?.kind === 'queued_resume') return 'Queued for its resource';
   if (run.status !== 'paused' || run.wait == null) return statusLabel[run.status];
   if (run.wait.kind === 'attention') return 'Waiting for action';
   if (run.wait.kind === 'quota') return 'Waiting for provider limit';

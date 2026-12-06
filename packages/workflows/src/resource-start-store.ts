@@ -5,6 +5,7 @@ export type { HeldItemStart } from './schemas/item-held-start';
 import { workflowNoticeDataSchema, WORKFLOW_NOTICE_LIMITS } from './workflow-notice';
 import { createLogger } from '@archon/paths';
 import {
+  ADMISSION_CHECKOUT_GUARD_METADATA_KEY,
   AdmissionCheckoutGuardError,
   DEFAULT_RESOURCE_CAPACITY,
   readAdmissionCheckoutGuard,
@@ -33,6 +34,7 @@ import {
   pendingWorkflowWaitDeadline,
   workflowWaitDue,
   readCapacityWait,
+  isContainerRun,
   type WorkflowItem,
   type WorkflowRun,
   type WorkflowRunStatus,
@@ -137,7 +139,8 @@ export type ResourceCapacityOverride = (resource: string) => Promise<number | un
 /**
  * The host ID recorded on the admitted request of a start no binding made (a direct
  * `archon workflow run`, chat or API start). No host drains it: it is admitted at once
- * or not recorded at all.
+ * or not recorded at all, except as a queued resume (`resumeLaunch`), which only its run's
+ * continuation admits.
  */
 export const DIRECT_START_HOST_ID = 'direct-start';
 
@@ -357,6 +360,35 @@ export function compareCodeUnits(a: string, b: string): number {
 export type ResourceBlocker = Extract<ResourceStartDisposition, { status: 'queued' }>['blocker'];
 
 /**
+ * Where a failed run's resume runs, as admission reads it: in place at the checkout the run
+ * recorded, with the checkout guard it started with. A failed run's resume is admitted as a
+ * start of this launch (`resourceStartBlocker`), and a queued resume's request carries it,
+ * so every admission read checks the directory the resume really runs in. It carries no
+ * binding origin, so nothing turns the request back into a fresh binding start.
+ */
+export function resumeLaunch(
+  stored: PreparedWorkflowLaunch,
+  workingPath: string
+): PreparedWorkflowLaunch {
+  return {
+    version: 2,
+    run: {
+      id: stored.run.id,
+      workflow_name: stored.run.workflow_name,
+      codebase_id: stored.run.codebase_id,
+      user_message: '',
+      metadata: { [ADMISSION_CHECKOUT_GUARD_METADATA_KEY]: readAdmissionCheckoutGuard(stored) },
+      working_path: workingPath,
+    },
+    execution: {
+      cwd: workingPath,
+      conversationId: stored.execution.conversationId,
+      isolation: { kind: 'in-place' },
+    },
+  };
+}
+
+/**
  * A paused admitted run that gave back its slot and whose continuation was then refused
  * for capacity (`readCapacityWait`). It has not lost its admission, so it counts against
  * capacity like a holder and goes ahead of queued new starts; waiters keep the order of
@@ -430,13 +462,27 @@ export function checkoutKeys(
   return keys;
 }
 
-/** Oldest-first holders contribute launch identities, paths and registered branch aliases. */
+/**
+ * Oldest-first holders contribute launch identities, paths and registered branch aliases. A
+ * queued resume (`requestQueued`: its run waits for its own queued request) holds after every
+ * other holder, so the check of its own request, which passes over its own run, still sees
+ * the run working in that checkout.
+ */
 export function heldCheckouts(
-  live: Iterable<{ id: string; working_path?: string | null; launch?: PreparedWorkflowLaunch }>,
+  live: Iterable<{
+    id: string;
+    working_path?: string | null;
+    launch?: PreparedWorkflowLaunch;
+    requestQueued?: boolean;
+  }>,
   reusable: readonly ReusableCheckout[] = []
 ): Map<string, string> {
   const held = new Map<string, string>();
-  for (const run of live) {
+  const runs = [...live];
+  for (const run of [
+    ...runs.filter(run => run.requestQueued !== true),
+    ...runs.filter(run => run.requestQueued === true),
+  ]) {
     for (const key of checkoutKeys(run.launch, run.working_path, reusable))
       if (!held.has(key)) held.set(key, run.id);
   }
@@ -597,50 +643,46 @@ export function resourceStartBlocker(
 }
 
 /**
- * What keeps an admitted failed or paused run from resuming now.
- *
- * A paused run that still holds its slot keeps it. A paused run that gave its slot back
- * never lost its admission, so it waits only for holders and for waiters refused before
- * it, never for queued new starts. A failed run's claim ended, so its resume is a new
- * decision and must not pass any promised work: a waiter the slot cannot also fit, or a
- * queued request that could run.
+ * What keeps an admitted paused run from resuming now. A paused run that still holds its
+ * slot keeps it. A paused run that gave its slot back never lost its admission, so it waits
+ * only for holders and for waiters refused before it, never for queued new starts. A failed
+ * run's claim ended, so its resume is decided as a start (`resourceStartBlocker`).
  */
 export function resourceResumeBlocker(
   slot: ResourceSlotOccupancy,
-  run: Pick<WorkflowRun, 'id' | 'metadata'> & { status: 'failed' | 'paused' }
+  run: Pick<WorkflowRun, 'id' | 'metadata'>
 ): ResourceBlocker | null {
   if (slot.queueError) throw slot.queueError;
   const others = slot.holders.filter(holder => holder.id !== run.id);
   if (others[0] && others.length >= slot.capacity) return { kind: 'run', id: others[0].id };
   if (others.length < slot.holders.length) return null;
-  if (run.status === 'paused') {
-    const own = readCapacityWait(run.metadata);
-    const ahead = slot.waiters.filter(
-      waiter =>
-        waiter.id !== run.id &&
-        (own === undefined || compareCapacityWaiters(waiter, { id: run.id, ...own }) < 0)
-    );
-    return ahead[0] && others.length + ahead.length >= slot.capacity
-      ? { kind: 'run', id: ahead[0].id }
-      : null;
-  }
-  const waiter = slot.waiters[0];
-  if (waiter && others.length + slot.waiters.length >= slot.capacity)
-    return { kind: 'run', id: waiter.id };
-  const queued = runnableQueue(slot)[0];
-  return queued ? { kind: 'request', id: queued.id } : null;
+  const own = readCapacityWait(run.metadata);
+  const ahead = slot.waiters.filter(
+    waiter =>
+      waiter.id !== run.id &&
+      (own === undefined || compareCapacityWaiters(waiter, { id: run.id, ...own }) < 0)
+  );
+  return ahead[0] && others.length + ahead.length >= slot.capacity
+    ? { kind: 'run', id: ahead[0].id }
+    : null;
 }
 
 /**
  * What a refused resume leaves behind. A paused run that is ready to continue (its pause
  * answered, its wait due or signaled, or a continuation host's claim) becomes a capacity
  * waiter, from whichever surface resumed it: answering a gate resumes without a cursor. An
- * early resume of a pause that is not ready must not hold capacity for it.
+ * early resume of a pause that is not ready must not hold capacity for it. A failed run an
+ * operator resumes (no cursor) becomes a queued resume: its request goes back into its
+ * host's queue and the run waits paused. A failed run resumed by itself stays failed.
  */
 export function resumeRefusal(
-  run: Pick<WorkflowRun, 'status' | 'metadata'>,
+  run: Pick<WorkflowRun, 'status' | 'metadata' | 'working_path'>,
   cursor: ResumeClaimCursor | undefined
 ): ResumeRefusal {
+  // A run with no checkout has nowhere to resume, and no continuation host resumes a
+  // container run, so neither is queued.
+  if (run.status === 'failed')
+    return cursor === undefined && run.working_path && !isContainerRun(run) ? 'waiting' : 'failed';
   if (run.status !== 'paused') return 'failed';
   const wait = pendingWorkflowWaitDeadline(run);
   const ready =
@@ -771,7 +813,8 @@ export interface IResourceStartStore {
   /**
    * Withdraw a queued request: the launch it held, `launch: null` when its stored launch does
    * not read (it is withdrawn all the same, so it no longer holds the queue behind it), or
-   * null when the request is not queued.
+   * null when the request is not queued. A queued resume's request is refused
+   * (`QueuedResumeWithdrawError`): ending its run withdraws it.
    */
   withdrawQueuedResourceStart(
     id: string

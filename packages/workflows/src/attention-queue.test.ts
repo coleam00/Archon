@@ -168,6 +168,7 @@ describe('a usage-limit wait', () => {
         getItem: async () => null,
         getItemPriority: async () => null,
         listEventsForRuns: async () => new Map([['limited', events]]),
+        getResourceStartRequest: async () => null,
       },
       branchOf: async () => null,
     });
@@ -237,6 +238,7 @@ describe('owner observations', () => {
         getItem: async () => null,
         getItemPriority: async () => null,
         listEventsForRuns: async () => new Map(),
+        getResourceStartRequest: async () => null,
       },
       branchOf: async () => null,
       ownerLost: {
@@ -315,6 +317,7 @@ describe('a continuation a host gave up on', () => {
       getItem: async () => null,
       getItemPriority: async () => null,
       listEventsForRuns: async () => new Map(),
+      getResourceStartRequest: async () => null,
     },
     branchOf: async () => null,
   };

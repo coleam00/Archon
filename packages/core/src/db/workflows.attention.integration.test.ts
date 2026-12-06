@@ -211,6 +211,7 @@ test.each(
           getItem: async () => null,
           getItemPriority: async () => null,
           listEventsForRuns: async () => new Map(),
+          getResourceStartRequest: async () => null,
         },
         branchOf: async () => null,
       })
@@ -275,6 +276,7 @@ test('batch attention preserves unexpected descendant read failures', async () =
           getItem: async () => null,
           getItemPriority: async () => null,
           listEventsForRuns: async () => new Map(),
+          getResourceStartRequest: async () => null,
         },
         branchOf: async () => null,
       })

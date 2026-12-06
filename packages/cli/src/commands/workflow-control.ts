@@ -134,6 +134,14 @@ export async function workflowResumeCommand(
       discoveryCwd,
     });
   } catch (error) {
+    // The store queued the run with the refusal; a continuation host starts it.
+    const waiting = waitingForSlot(error);
+    if (waiting) {
+      console.log(
+        `Workflow '${run.workflow_name}' is queued for its resource and starts when a slot frees.\n${waiting.message}`
+      );
+      return 0;
+    }
     const err = error as Error;
     getLog().error(
       { err, runId: resolvedId, workflowName: run.workflow_name },
@@ -144,6 +152,14 @@ export async function workflowResumeCommand(
     });
   }
   return 0;
+}
+
+/** The refusal of a resume that left the run waiting paused for its resource, with its place. */
+function waitingForSlot(error: unknown): WorkflowResourceBusyError | undefined {
+  const cause = error instanceof Error ? error.cause : undefined;
+  return cause instanceof WorkflowResourceBusyError && cause.refusal === 'waiting'
+    ? cause
+    : undefined;
 }
 
 /**
@@ -383,14 +399,10 @@ async function continueAnsweredRun(
       console.log(continued);
       return;
     }
-    if (
-      error instanceof Error &&
-      error.cause instanceof WorkflowResourceBusyError &&
-      error.cause.refusal === 'waiting'
-    ) {
+    const waiting = waitingForSlot(error);
+    if (waiting) {
       console.log(
-        `The answer was recorded. Workflow '${result.workflowName}' is waiting for capacity and continues when a slot frees.\n` +
-          error.cause.message
+        `The answer was recorded. Workflow '${result.workflowName}' is waiting for capacity and continues when a slot frees.\n${waiting.message}`
       );
       return;
     }

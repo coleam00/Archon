@@ -1,3 +1,4 @@
+import { isQueuedResume } from '@archon/workflows/schemas/pause-cause';
 import { holdsWorkflowPath } from '@archon/workflows/workflow-path-lock';
 import { drainableStarts } from '@archon/workflows/host-start-decision';
 import {
@@ -10,6 +11,7 @@ import {
   type ReusableCheckout,
   resourceResumeBlocker,
   resourceStartBlocker,
+  resumeLaunch,
   DIRECT_START_HOST_ID,
   recordedResourceCapacity,
   preparedBindingStart,
@@ -21,7 +23,11 @@ import {
   type StartReceiptInspection,
   type StartBindingInspection,
 } from '@archon/workflows/resource-start-store';
-import { WorkflowNotResumableError, type IWorkflowStore } from '@archon/workflows/store';
+import {
+  QueuedResumeWithdrawError,
+  WorkflowNotResumableError,
+  type IWorkflowStore,
+} from '@archon/workflows/store';
 import { isTerminalRunStatus, type WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import {
   preparedWorkflowLaunchSchema,
@@ -37,8 +43,12 @@ export function createInMemoryResourceStartStore(
   listReusableCheckouts: () => Promise<readonly ReusableCheckout[]>,
   recordNotice: (notice: NonNullable<ReturnType<typeof skippedFireNotice>>) => Promise<void>
 ): IResourceStartStore & {
-  /** Take a slot for an admitted failed or paused run's resume, or say what blocks it. A running run keeps its own. */
+  /** Take a slot for a failed or paused run's resume, or say what blocks it, as the stores do. */
   resume(run: WorkflowRun): Promise<ResourceBlocker | null>;
+  /** Queue a refused failed run's own request again, at its first place. */
+  queueResume(run: WorkflowRun, blocker: ResourceBlocker): void;
+  /** Withdraw the queued request of a run that ended while it waited as a queued resume. */
+  withdrawQueuedRunRequest(id: string): void;
   /** Give back the slot of an admitted run; whether it held one. */
   release(id: string): Promise<boolean>;
   /** Stand in for the install config's `concurrency.resources.<resource>`. */
@@ -111,6 +121,7 @@ export function createInMemoryResourceStartStore(
               requests.get(run.id)?.status === 'admitted'
                 ? requests.get(run.id)?.launch
                 : undefined,
+            requestQueued: requests.get(run.id)?.status === 'queued',
           })),
         reusable
       ),
@@ -184,17 +195,44 @@ export function createInMemoryResourceStartStore(
   return {
     resume: async run => {
       const request = requests.get(run.id);
+      if (request?.status === 'queued' && isQueuedResume(run)) {
+        const admits = drainableStarts(await occupancy(request.resource), request.hostId);
+        if (!admits.some(start => start.id === run.id))
+          return request.blocker ?? { kind: 'run', id: run.id };
+        request.status = 'admitted';
+        request.blocker = null;
+        released.delete(run.id);
+        return null;
+      }
       if (request?.status !== 'admitted') return null;
       // A running run resumed without its owner keeps the slot it holds, if it holds one.
       if (run.status === 'running' && !released.has(run.id)) return null;
       if (run.status !== 'failed' && run.status !== 'paused')
         throw new WorkflowNotResumableError(run.id, run.status);
-      const blocker = resourceResumeBlocker(await occupancy(request.resource), {
-        ...run,
-        status: run.status,
-      });
+      const slot = await occupancy(request.resource);
+      const launch =
+        run.status === 'failed' && run.working_path
+          ? resumeLaunch(request.launch, run.working_path)
+          : request.launch;
+      const blocker =
+        run.status === 'paused'
+          ? resourceResumeBlocker(slot, run)
+          : resourceStartBlocker(slot, launch, request.hostId, null);
       if (!blocker) released.delete(run.id);
       return blocker;
+    },
+    queueResume: (run, blocker) => {
+      const request = requests.get(run.id);
+      if (request?.status !== 'admitted' || !run.working_path)
+        throw new Error(`Run '${run.id}' has no admitted request to queue again`);
+      request.status = 'queued';
+      request.blocker = blocker;
+      request.launch = resumeLaunch(request.launch, run.working_path);
+      released.delete(run.id);
+    },
+    withdrawQueuedRunRequest: id => {
+      const request = requests.get(id);
+      if (request?.status === 'queued') request.status = 'withdrawn';
     },
     release: async id => {
       if (requests.get(id)?.status !== 'admitted' || released.has(id)) return false;
@@ -244,6 +282,14 @@ export function createInMemoryResourceStartStore(
       for (const { id } of drainableStarts(await occupancy(resource), hostId)) {
         const request = requests.get(id);
         if (!request) throw new Error('Queued resource request missing');
+        const run = await getRun(id);
+        if (run) {
+          // A queued resume's run waits paused: the drain hands nothing to an executor.
+          if (!isQueuedResume(run)) throw new Error(`Queued request '${id}' already has a run`);
+          request.status = 'admitted';
+          request.blocker = null;
+          continue;
+        }
         await createRun(request.launch.run);
         request.status = 'admitted';
         request.blocker = null;
@@ -373,6 +419,7 @@ export function createInMemoryResourceStartStore(
     ): ReturnType<IResourceStartStore['withdrawQueuedResourceStart']> => {
       const request = requests.get(id);
       if (request?.status !== 'queued') return null;
+      if (await getRun(id)) throw new QueuedResumeWithdrawError(id);
       request.status = 'withdrawn';
       return { launch: structuredClone(request.launch) };
     },

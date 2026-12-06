@@ -186,6 +186,13 @@ function PendingInputCard({ run, showProject, onDismiss }: PendingInputCardProps
             </p>
             <RunActionBar run={run} />
           </>
+        ) : run.attention?.kind === 'queued_resume' ? (
+          <>
+            <p className="mt-3 text-sm text-text-primary">
+              Queued for its resource. The run starts by itself when a slot frees.
+            </p>
+            <RunActionBar run={run} />
+          </>
         ) : run.attention?.kind === 'unreadable' ? (
           <div className="mt-3 text-sm text-error">
             <p>Repair needed: {run.attention.detail}</p>

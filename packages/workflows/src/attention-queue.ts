@@ -53,6 +53,7 @@ import { givenUpAttention } from './given-up-attention';
 import { stateProjectKeySchema } from './state-document-store';
 import type { AttentionQueueCounts } from './attention-counts';
 import type { IWorkflowStore } from './store';
+import type { ResourceStartRequestInspection } from './resource-start-store';
 import { isItemWithoutRunRef } from './attention-item-refs';
 import { limitFailureProvider } from './node-record-reader';
 
@@ -125,6 +126,9 @@ const itemBase = {
 /**
  * One queue item. `kind` says what it asks: `attention` is a question, answered with
  * `answer`; `awaiting_response` is a gate, answered with `approve`, `reject` or `respond`;
+ * `queued_resume` is a failed run an operator resumed while its resource could not take it,
+ * whose request waits in its host's queue (`resource`, `hostId`, `blocker`); a continuation
+ * host resumes it once a drain admits the request, and it takes no answer;
  * `usage_limit` is a run waiting for a provider usage limit, or a rate limit that outlasted
  * its retries, that tries again by itself at `resetAt` (the provider's reported reset, or a
  * computed backoff for a rate limit) and needs no answer; `unreadable` is a paused run
@@ -182,6 +186,16 @@ export const attentionQueueItemSchema = z.discriminatedUnion('kind', [
     run: z.object({ ...heldRunFields, node: z.string() }),
     resetAt: z.string().datetime(),
     provider: z.string().optional(),
+  }),
+  z.object({
+    kind: z.literal('queued_resume'),
+    ...itemBase,
+    run: z.object(heldRunFields),
+    /** The resource and host whose queue holds its request; null when the request does not read. */
+    resource: z.string().nullable(),
+    hostId: z.string().nullable(),
+    /** What its request waits behind, as the request recorded it. */
+    blocker: z.object({ kind: z.enum(['run', 'request']), id: z.string() }).nullable(),
   }),
   z.object({
     kind: z.literal('unreadable'),
@@ -386,6 +400,8 @@ export interface AttentionQueueItemSources {
   priority: boolean;
   /** For a usage-limit wait, the provider its node's failure record names, when it names one. */
   limitProvider?: string;
+  /** For a queued resume, its queued start request. */
+  request?: Pick<ResourceStartRequestInspection, 'resource' | 'hostId' | 'blocker'> | null;
 }
 
 /**
@@ -500,6 +516,16 @@ export function toAttentionQueueItem(
         resetAt: attention.resumeAt,
         provider: sources.limitProvider,
       };
+    case 'queued_resume':
+      return {
+        kind: 'queued_resume',
+        ref: runItemRef(run.id),
+        ...base,
+        run: held,
+        resource: sources.request?.resource ?? null,
+        hostId: sources.request?.hostId ?? null,
+        blocker: sources.request?.blocker ?? null,
+      };
     case 'unreadable':
       return {
         kind: 'unreadable',
@@ -523,6 +549,7 @@ export interface AttentionQueueSource {
     | 'getItem'
     | 'getItemPriority'
     | 'listEventsForRuns'
+    | 'getResourceStartRequest'
   >;
   /** The branch of a run's checkout; null when the host has no record of one. */
   branchOf(run: WorkflowRun): Promise<string | null>;
@@ -615,6 +642,9 @@ async function itemFor(
             attention.nodeId
           ),
         }
+      : {}),
+    ...(attention.kind === 'queued_resume'
+      ? { request: await source.store.getResourceStartRequest(run.id) }
       : {}),
   });
 }
@@ -721,6 +751,7 @@ async function runAttentionQueueItems(
       getItem: id => source.store.getItem(id),
       getItemPriority: id => source.store.getItemPriority(id),
       listEventsForRuns: (...args) => source.store.listEventsForRuns(...args),
+      getResourceStartRequest: id => source.store.getResourceStartRequest(id),
       getWorkflowRun: async id => {
         // The batch already reports this row. Rereading it could log stored parser text;
         // treating it as missing would instead invent a missing-child queue item.

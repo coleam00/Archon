@@ -318,7 +318,10 @@ export function createInMemoryWorkflowStore(
         if (!blocker) return view.resumeWorkflowRun(id, cursor);
         const busy = new WorkflowResourceBusyError(id, blocker, resumeRefusal(run, cursor));
         if (busy.refusal !== 'waiting') throw busy;
-        view.recordCapacityWait(id);
+        if (run.status === 'failed') {
+          admission.queueResume(run, blocker);
+          view.pauseAsQueuedResume(id);
+        } else view.recordCapacityWait(id);
         return busy;
       });
       if (outcome instanceof WorkflowResourceBusyError) throw outcome;
@@ -365,7 +368,11 @@ export function createInMemoryWorkflowStore(
     cancelWorkflowRun: (id, details, options) =>
       terminalWrite(
         run => run.id === id,
-        view => view.cancelWorkflowRun(id, details, options)
+        async view => {
+          const result = await view.cancelWorkflowRun(id, details, options);
+          if (result.cancelled) admission.withdrawQueuedRunRequest(id);
+          return result;
+        }
       ),
     cancelFanOutRun: (id, reason) =>
       terminalWrite(
@@ -375,7 +382,11 @@ export function createInMemoryWorkflowStore(
     cancelResumableRunsForConversation: (id, assertMayCancel) =>
       terminalWrite(
         run => isConversationResetTarget(run, id),
-        view => view.cancelResumableRunsForConversation(id, assertMayCancel)
+        async view => {
+          const cancelled = await view.cancelResumableRunsForConversation(id, assertMayCancel);
+          for (const run of cancelled) admission.withdrawQueuedRunRequest(run.id);
+          return cancelled;
+        }
       ),
     claimWriteback: id => write(view => view.claimWriteback(id)),
     releaseWritebackClaim: id => write(view => view.releaseWritebackClaim(id)),

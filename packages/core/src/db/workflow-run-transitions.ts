@@ -47,7 +47,12 @@ import type { NodeFailureKind } from '@archon/workflows/schemas/node-execution';
 import type { IDatabase } from './adapters/types';
 import { getDatabase, getDialect } from './connection';
 import { lockConversationOwnership } from './conversation-ownership';
-import { claimAdmissionRefusal, runLimitRefusal, type TransactionQuery } from './resource-slots';
+import {
+  claimAdmissionRefusal,
+  runLimitRefusal,
+  withdrawQueuedRunRequest,
+  type TransactionQuery,
+} from './resource-slots';
 import { continuedItem, ensureItem } from './items';
 import { insertWorkflowEvent } from './workflow-events';
 import { assertPublicConversation, ensureWorkflowOriginAnchor } from './workflow-origin-anchor';
@@ -386,6 +391,7 @@ export async function cancelResumableRunsForConversation(
         );
       }
       for (const run of resumable) {
+        await withdrawQueuedRunRequest(query, run.id);
         await insertTerminalWorkflowEvent(
           query,
           {
@@ -608,6 +614,7 @@ export async function cancelWorkflowRun(
         [id, ...CANCELLATION_NOOP_WORKFLOW_STATUSES, ...(byNode ? [JSON.stringify(byNode)] : [])]
       );
       if ((update.rowCount ?? 0) > 0) {
+        await withdrawQueuedRunRequest(query, id);
         const { step_name, ...data } = event ?? {};
         await insertTerminalWorkflowEvent(
           query,

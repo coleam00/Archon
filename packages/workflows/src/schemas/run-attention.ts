@@ -142,6 +142,10 @@ const nonTerminalRunAttentionSchemas = [
     resumeAt: z.string().datetime(),
   }),
   z.object({
+    kind: z.literal('queued_resume'),
+    runId: z.string(),
+  }),
+  z.object({
     kind: z.literal('blocked_on_child'),
     runId: z.string(),
     childRunId: z.string(),
@@ -185,6 +189,9 @@ export const runAttentionSchema = createRunAttentionSchema(z.date());
  * and a run an operator paused.
  * `usage_limit` is a run paused on a provider usage limit, or on a rate limit that
  * outlasted its retries: it needs no answer and tries again by itself at `resumeAt`, but an operator may still resume it sooner, cancel it or abandon it.
+ * `queued_resume` is a failed run an operator resumed while its resource could not take it:
+ * its request waits in its host's queue, and a continuation host resumes it once a drain
+ * admits the request. It needs no answer; an operator may abandon it.
  *
  * `blocked_on_child` is deliberately NOT an answer to "does someone need to respond".
  * A parent pauses blocked on a child whether that child is sitting on its own gate
@@ -305,6 +312,9 @@ function pausedAttention(run: RunAttentionInput): RunAttention | null {
         )
       : null;
   }
+  // A queued resume waits for its request's admission; any gate or wait beside it is history.
+  if (readPauseCause(run.metadata) === 'queued_resume')
+    return { kind: 'queued_resume', runId: run.id };
   // An operator pause asks nothing; it ends on an explicit resume.
   if (readPauseCause(run.metadata) === 'operator') return null;
 
@@ -413,7 +423,7 @@ function childrenBlockAttention(runId: string, gate: ApprovalContext): RunAttent
 /** The run-attention of a run the attention queue lists. */
 export type QueuedRunAttention = Extract<
   RunAttention,
-  { kind: 'attention' | 'awaiting_response' | 'usage_limit' | 'unreadable' }
+  { kind: 'attention' | 'awaiting_response' | 'usage_limit' | 'queued_resume' | 'unreadable' }
 >;
 
 /**
@@ -432,6 +442,7 @@ export function queuedRunAttention(
     case 'attention':
     case 'awaiting_response':
     case 'usage_limit':
+    case 'queued_resume':
     case 'unreadable':
       return attention;
     default:

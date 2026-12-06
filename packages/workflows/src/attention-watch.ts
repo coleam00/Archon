@@ -240,6 +240,7 @@ export type AttentionWatchStore = Pick<
   | 'getItemAsk'
   | 'listWorkflowRuns'
   | 'listEventsForRuns'
+  | 'getResourceStartRequest'
 >;
 
 /** What the queue reports for one run now: its row, its own item, its project. */

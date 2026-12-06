@@ -2,7 +2,6 @@ import { setLogSink } from '@archon/paths';
 import { expect, test } from 'bun:test';
 import {
   heldCheckouts,
-  resourceResumeBlocker,
   resourceStartBlocker,
   type ResourceSlotOccupancy,
 } from './resource-start-store';
@@ -149,19 +148,6 @@ test('a new start on an item with priority passes older ordinary starts of its h
   ).toEqual({ kind: 'run', id: 'holder' });
 });
 
-test('failed resume ignores foreign-blocked promises but yields to runnable read-only ones', () => {
-  const foreign = heldCheckouts([{ id: 'foreign', working_path: '/shared' }], []);
-  const queue = [{ id: 'queued', hostId: 'host', launch: launch(), itemId: null }];
-  const failed = { id: 'failed', metadata: {}, status: 'failed' as const };
-  expect(
-    resourceResumeBlocker({ ...slot(), foreignHeldCheckouts: foreign, queue }, failed)
-  ).toBeNull();
-  queue[0]!.launch = launch(false);
-  expect(
-    resourceResumeBlocker({ ...slot(), foreignHeldCheckouts: foreign, queue }, failed)
-  ).toEqual({ kind: 'request', id: 'queued' });
-});
-
 for (const guard of ['false', null]) {
   test(`malformed guard ${String(guard)} is rejected before all new start decisions and passed over in stored queues`, () => {
     const malformed = launch();
@@ -188,13 +174,7 @@ for (const guard of ['false', null]) {
         kind: 'request',
         id: valid.run.id,
       });
-      expect(
-        resourceResumeBlocker(
-          { ...slot(), queue },
-          { id: 'failed', metadata: {}, status: 'failed' }
-        )
-      ).toEqual({ kind: 'request', id: valid.run.id });
-      expect(logs).toHaveLength(3);
+      expect(logs).toHaveLength(2);
       for (const line of logs) {
         const entry = JSON.parse(line);
         expect(entry).toMatchObject({
@@ -292,12 +272,6 @@ test('unknown foreign checkout identity only blocks guarded shared checkouts', (
     launch,
   }));
   expect(drainableStarts({ ...occupied, queue }, 'host')).toEqual(queue.slice(1));
-  const failed = { id: 'failed', metadata: {}, status: 'failed' as const };
-  expect(resourceResumeBlocker({ ...occupied, queue: queue.slice(0, 1) }, failed)).toBeNull();
-  expect(resourceResumeBlocker({ ...occupied, queue }, failed)).toEqual({
-    kind: 'request',
-    id: readOnly.run.id,
-  });
   expect(resourceStartBlocker({ ...occupied, queue }, branchless, 'host', null)).toEqual({
     kind: 'request',
     id: readOnly.run.id,

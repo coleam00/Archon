@@ -20,6 +20,7 @@ import {
   ChildRunRedirectError,
   lostGateError,
   unreadableGateMessage,
+  queuedResumeNotAGateMessage,
   usageLimitNotAGateMessage,
   type GateAnswerOrigin,
 } from './answer-admission';
@@ -143,6 +144,8 @@ export function assertRejectable(run: WorkflowRun): ApprovalContext | undefined 
       break;
     case 'usage_limit':
       throw new Error(usageLimitNotAGateMessage(run, attention));
+    case 'queued_resume':
+      throw new Error(queuedResumeNotAGateMessage(run));
     case 'awaiting_response':
     case 'stalled_tool_calls':
     case 'terminal':

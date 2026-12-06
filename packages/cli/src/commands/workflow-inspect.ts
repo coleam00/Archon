@@ -166,6 +166,11 @@ async function printRunAttention(host: WorkflowHost, run: DashboardWorkflowRun):
   }
   if (attention?.kind === 'usage_limit')
     console.log(usageLimitWaitLine(attention.nodeId, attention.resumeAt));
+  if (attention?.kind === 'queued_resume') {
+    const request = await host.deps.store.getResourceStartRequest(run.id);
+    const resource = request === null ? 'its resource' : `resource '${request.resource}'`;
+    console.log(`  Wait:   queued for ${resource}; starts by itself when a slot frees`);
+  }
 }
 
 /** The engine's latest message to each step that has stalled calls now; other steps' history is left out. */
@@ -267,6 +272,8 @@ export function formatWaitOutcome(watchedRunId: string, result: RunWaitResult): 
         `Run ${watchedRunId} hit a provider usage or rate limit and tries again by itself at ` +
         `${attention.resumeAt}.`
       );
+    case 'queued_resume':
+      return `Run ${watchedRunId} is queued for its resource and starts by itself when a slot frees.`;
     case 'unreadable':
       return `Run ${watchedRunId} needs a look: ${attention.detail}.`;
   }

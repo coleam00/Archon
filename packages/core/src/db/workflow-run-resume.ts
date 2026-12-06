@@ -18,7 +18,15 @@ import {
   readCapacityWait,
   workflowRunStatusSchema,
 } from '@archon/workflows/schemas/workflow-run';
-import { resourceResumeBlocker, resumeRefusal } from '@archon/workflows/resource-start-store';
+import {
+  resourceResumeBlocker,
+  resourceStartBlocker,
+  resumeLaunch,
+  resumeRefusal,
+  type ResourceBlocker,
+} from '@archon/workflows/resource-start-store';
+import { preparedWorkflowLaunchSchema } from '@archon/workflows/schemas/resource-start';
+import { PAUSE_CAUSE_METADATA_KEY } from '@archon/workflows/schemas/pause-cause';
 import {
   EXECUTION_CLAIM_METADATA_KEY,
   FAN_OUT_CANCEL_REASONS,
@@ -35,7 +43,9 @@ import {
 import { getDatabase, getDialect, pool } from './connection';
 import {
   addResourceSlotHolder,
+  admitQueuedRequest,
   heldItemRefusal,
+  lockAdmission,
   lockResourceSlot,
   lockResourceSlotForAdmission,
   removeResourceSlotHolder,
@@ -44,6 +54,7 @@ import {
   type TransactionQuery,
 } from './resource-slots';
 import { insertWorkflowEvent } from './workflow-events';
+import { drainAdmits } from './run-room';
 import { runEventsSql } from './run-events-sql';
 import {
   isAutomaticClaim,
@@ -88,18 +99,29 @@ export async function listResumableRunsByParentConversation(
   }
 }
 
-type PriorRunRow = Pick<WorkflowRunRow, 'status' | 'metadata' | 'files_retired_at'> & {
-  resource_key?: string | null;
+type PriorRunRow = Pick<
+  WorkflowRunRow,
+  'status' | 'metadata' | 'files_retired_at' | 'working_path'
+> & {
   item_id?: string | null;
+  /** The run's own start request, admitted, or queued again for a queued resume. */
+  resource_key?: string | null;
+  request_status?: 'admitted' | 'queued' | null;
+  host_id?: string | null;
+  launch?: unknown;
+  blocker_run_id?: string | null;
+  blocker_kind?: ResourceBlocker['kind'] | null;
 };
 
-/** Pin the run row (and its admitted resource request, if any) for the resume transaction. */
+/** Pin the run row (and its admitted or queued resource request, if any) for the resume transaction. */
 async function lockPriorRun(query: TransactionQuery, id: string): Promise<PriorRunRow | undefined> {
   const priorRows = await query<PriorRunRow>(
-    `SELECT w.status, w.metadata, q.resource_key, w.item_id, w.files_retired_at
+    `SELECT w.status, w.metadata, w.item_id, w.files_retired_at, w.working_path,
+            q.resource_key, q.status AS request_status, q.host_id, q.launch,
+            q.blocker_run_id, q.blocker_kind
        FROM remote_agent_workflow_runs w
        LEFT JOIN remote_agent_resource_start_requests q
-         ON q.id = w.id AND q.status = 'admitted'
+         ON q.id = w.id AND q.status IN ('admitted', 'queued')
       WHERE w.id = $1${getDialect().rowLock('w')}`,
     [id]
   );
@@ -138,11 +160,15 @@ async function holdsUnknownOutcome(
   );
 }
 
+function parseLaunch(value: unknown) {
+  return preparedWorkflowLaunchSchema.parse(typeof value === 'string' ? JSON.parse(value) : value);
+}
+
 /**
- * Take a slot on the run's admitted resource before it resumes, or return the refusal when the
- * resource is busy. A run with no admitted resource takes no slot. A `running` run resumed
- * with an `ownerless` cursor keeps the slot it already holds (`casResumeRun` refuses it
- * when it holds none).
+ * Take a slot on the run's resource before it resumes, or return the refusal when the
+ * resource cannot take it. A run with no resource request takes no slot. A `running` run
+ * resumed with an `ownerless` cursor keeps the slot it already holds (`casResumeRun` refuses
+ * it when it holds none). Every branch decides under `lockAdmission`, as a start does.
  */
 async function claimResourceSlot(
   query: TransactionQuery,
@@ -151,23 +177,92 @@ async function claimResourceSlot(
   cursor: ResumeClaimCursor | undefined
 ): Promise<WorkflowResourceBusyError | undefined> {
   const resourceKey = prior.resource_key ?? undefined;
-  const status = prior.status;
+  const status = workflowRunStatusSchema.parse(prior.status);
   if (resourceKey === undefined || (status !== 'failed' && status !== 'paused')) return undefined;
+  await lockAdmission(query);
   const { capacity } = await lockResourceSlotForAdmission(query, resourceKey);
-  const metadata = normalizeMetadata(prior.metadata);
-  const occupancy = await resourceStartOccupancy(query, resourceKey, capacity);
-  const blocker = resourceResumeBlocker(occupancy, { id, status, metadata });
+  const run = {
+    status,
+    metadata: normalizeMetadata(prior.metadata),
+    working_path: prior.working_path,
+  };
+  const slot = await resourceStartOccupancy(query, resourceKey, capacity);
+  if (prior.request_status === 'queued')
+    return claimQueuedResume(query, id, resourceKey, prior, slot);
+  if (run.status === 'paused')
+    return claimPausedSlot(query, id, resourceKey, { ...run, status: 'paused' }, slot, cursor);
+  // A failed run's claim ended: its resume is a start of the checkout it recorded.
+  const stored = parseLaunch(prior.launch);
+  const launch = run.working_path ? resumeLaunch(stored, run.working_path) : stored;
+  const blocker = resourceStartBlocker(slot, launch, String(prior.host_id), prior.item_id ?? null);
   if (!blocker) {
     await addResourceSlotHolder(query, resourceKey, { kind: 'run', id });
     return undefined;
   }
-  const busy = new WorkflowResourceBusyError(
-    id,
-    blocker,
-    resumeRefusal({ status, metadata }, cursor)
+  const busy = new WorkflowResourceBusyError(id, blocker, resumeRefusal(run, cursor));
+  if (busy.refusal !== 'waiting') return busy;
+  // Committed with the refusal: the run waits paused, and its own request is queued again
+  // in its host's queue, at its first place, for a drain to admit.
+  await query(
+    `UPDATE remote_agent_workflow_runs
+        SET status = 'paused', completed_at = NULL,
+            metadata = ${getDialect().jsonMerge('metadata', 2)}
+      WHERE id = $1`,
+    [
+      id,
+      JSON.stringify({ [PAUSE_CAUSE_METADATA_KEY]: 'queued_resume', continuation_retry_at: null }),
+    ]
   );
+  await query(
+    `UPDATE remote_agent_resource_start_requests
+        SET status = 'queued', blocker_run_id = $2, blocker_kind = $3, launch = $4
+      WHERE id = $1 AND status = 'admitted'`,
+    [id, blocker.id, blocker.kind, JSON.stringify(launch)]
+  );
+  return busy;
+}
+
+/**
+ * A queued resume takes its slot only when a drain of its host would admit its request now
+ * (`drainAdmits`), so its order, capacity, checkout and item are decided as every queued
+ * start's are.
+ */
+async function claimQueuedResume(
+  query: TransactionQuery,
+  id: string,
+  resourceKey: string,
+  prior: PriorRunRow,
+  slot: Awaited<ReturnType<typeof resourceStartOccupancy>>
+): Promise<WorkflowResourceBusyError | undefined> {
+  const admits = await drainAdmits(query, String(prior.host_id), resourceKey, slot);
+  if (admits.some(start => start.id === id)) {
+    await admitQueuedRequest(query, resourceKey, id);
+    return undefined;
+  }
+  const blocker: ResourceBlocker = {
+    kind: prior.blocker_kind ?? 'run',
+    id: prior.blocker_run_id ?? slot.holders[0]?.id ?? id,
+  };
+  return new WorkflowResourceBusyError(id, blocker, 'waiting');
+}
+
+/** A paused run takes a slot by `resourceResumeBlocker`, or keeps its place as a capacity waiter. */
+async function claimPausedSlot(
+  query: TransactionQuery,
+  id: string,
+  resourceKey: string,
+  run: { status: 'paused'; metadata: Record<string, unknown>; working_path: string | null },
+  slot: Awaited<ReturnType<typeof resourceStartOccupancy>>,
+  cursor: ResumeClaimCursor | undefined
+): Promise<WorkflowResourceBusyError | undefined> {
+  const blocker = resourceResumeBlocker(slot, { id, metadata: run.metadata });
+  if (!blocker) {
+    await addResourceSlotHolder(query, resourceKey, { kind: 'run', id });
+    return undefined;
+  }
+  const busy = new WorkflowResourceBusyError(id, blocker, resumeRefusal(run, cursor));
   // Committed with the refusal, so the paused run keeps its place as a waiter.
-  if (busy.refusal === 'waiting' && readCapacityWait(metadata) === undefined)
+  if (busy.refusal === 'waiting' && readCapacityWait(run.metadata) === undefined)
     await query(
       `UPDATE remote_agent_workflow_runs SET metadata = ${getDialect().jsonMerge('metadata', 2)}
         WHERE id = $1`,

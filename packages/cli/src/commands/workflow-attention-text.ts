@@ -104,6 +104,11 @@ function itemBody(item: RunAttentionQueueItem, detail: AttentionItemDetail): str
         `${item.run.node}: ${limitName(item)} reached; tries again by itself at ${item.resetAt}`,
         `retry sooner: ${command(`resume ${run.id}`)}, or stop it: ${command(`abandon ${run.id}`)}`,
       ];
+    case 'queued_resume':
+      return [
+        `queued for ${item.resource === null ? 'its resource' : `resource '${item.resource}'`}${item.blocker === null ? '' : ` behind ${item.blocker.kind} ${item.blocker.id}`}; starts by itself when a slot frees`,
+        `stop it: ${command(`abandon ${run.id}`)}`,
+      ];
     case 'unreadable':
       return [
         `needs a look: ${item.detail}`,

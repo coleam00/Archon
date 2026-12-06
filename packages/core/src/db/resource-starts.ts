@@ -48,6 +48,7 @@ import { workflowRunStatusSchema } from '@archon/workflows/schemas/workflow-run'
 import { getDatabase, getDialect } from './connection';
 import {
   addResourceSlotHolder,
+  admitQueuedRequest,
   admissionCapacity,
   lockAdmission,
   lockResourceSlot,
@@ -76,7 +77,9 @@ import { parseStoredJson, parseStoredResourceStartIntent } from './stored-intent
 export { listUnreadableQueuedStarts } from './unreadable-queue';
 import { WorkflowStatusReadError } from './workflow-run-reads';
 import { toHydratedTimestamp } from './timestamps';
-import { InstallHeldError } from '@archon/workflows/store';
+import { InstallHeldError, QueuedResumeWithdrawError } from '@archon/workflows/store';
+import { isQueuedResume } from '@archon/workflows/schemas/pause-cause';
+import { parseJsonObject } from './workflow-run-normalization';
 
 interface RequestRow {
   id: string;
@@ -103,14 +106,34 @@ async function admitExisting(
   await insertWorkflowRun(query, start.launch.run, {
     itemId: request.rows[0]?.item_id ?? null,
   });
-  await query(
-    `UPDATE remote_agent_resource_start_requests
-        SET status = 'admitted', admitted_at = ${getDialect().now()}, blocker_run_id = NULL
-      WHERE id = $1 AND status = 'queued'`,
-    [start.id]
-  );
-  await addResourceSlotHolder(query, resource, { kind: 'run', id: start.id });
+  await admitQueuedRequest(query, resource, start.id);
   return { status: 'admitted', requestId: start.id, runId: start.id };
+}
+
+/**
+ * Admit a queued resume's request when the drain reaches it, and say whether `id` was one: its
+ * run exists and waits paused, so the drain hands nothing to an executor, and the continuation
+ * host's next pass resumes it. A queued request whose run exists otherwise is a corrupt state.
+ */
+async function admitQueuedResume(query: Query, resource: string, id: string): Promise<boolean> {
+  const run = (
+    await query<{ status: string; metadata: unknown }>(
+      `SELECT status, metadata FROM remote_agent_workflow_runs WHERE id = $1${getDialect().rowLock()}`,
+      [id]
+    )
+  ).rows[0];
+  if (run === undefined) return false;
+  const metadata = parseJsonObject(run.metadata) ?? {};
+  if (!isQueuedResume({ status: workflowRunStatusSchema.parse(run.status), metadata }))
+    throw new Error(`Queued resource start request '${id}' already has a ${run.status} run`);
+  await admitQueuedRequest(query, resource, id);
+  // A deferred continuation would otherwise wait out its retry with the slot held idle.
+  await query(
+    `UPDATE remote_agent_workflow_runs SET metadata = ${getDialect().jsonMerge('metadata', 2)}
+      WHERE id = $1`,
+    [id, JSON.stringify({ continuation_retry_at: null })]
+  );
+  return true;
 }
 
 function disposition(row: RequestRow): ResourceStartDisposition {
@@ -295,8 +318,10 @@ export async function drainResourceStarts(options: {
     if (await readInstallHold(query)) return [];
     const slot = await resourceStartOccupancy(query, options.resource, capacity);
     const admitted: ResourceStartDisposition[] = [];
-    for (const start of await drainAdmits(query, options.hostId, options.resource, slot))
+    for (const start of await drainAdmits(query, options.hostId, options.resource, slot)) {
+      if (await admitQueuedResume(query, options.resource, start.id)) continue;
       admitted.push(await admitExisting(query, options.resource, start));
+    }
     return admitted;
   });
 }
@@ -669,6 +694,10 @@ export async function withdrawQueuedResourceStart(
       [id]
     );
     if (!selected.rows[0]) return null;
+    // A queued resume's run waits paused on this request; withdrawing it alone would leave
+    // the run to resume without a slot.
+    const run = await query('SELECT 1 FROM remote_agent_workflow_runs WHERE id = $1', [id]);
+    if (run.rows.length > 0) throw new QueuedResumeWithdrawError(id);
     const updated = await query(
       "UPDATE remote_agent_resource_start_requests SET status = 'withdrawn' WHERE id = $1 AND status = 'queued'",
       [id]

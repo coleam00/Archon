@@ -227,6 +227,12 @@ function pausedGateBlocker(
           `Run hit a provider usage or rate limit and tries again by itself at ` +
           `${attention.resumeAt}; it has no gate to resolve.`,
       };
+    case 'queued_resume':
+      return {
+        error:
+          'Run is queued for its resource and resumes by itself once its request is admitted; ' +
+          'it has no gate to resolve.',
+      };
     case 'stalled_tool_calls':
     case 'terminal':
       // Unreachable: every route checks `status !== 'paused'` before calling this.

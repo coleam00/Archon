@@ -1,4 +1,5 @@
 import { CONTINUATION_GIVEN_UP_METADATA_KEY } from '@archon/workflows/schemas/continuation-give-up';
+import { isQueuedResume } from '@archon/workflows/schemas/pause-cause';
 import * as runSource from '@archon/workflows/run-source';
 import { RunFilesRetiredError, resolveRecordedRunSource } from '@archon/workflows/workflow-source';
 import {
@@ -211,6 +212,8 @@ async function resumeWithLiveOwner(
 }
 
 function continuationCursor(run: WorkflowRun): WorkflowResumeCursor | undefined {
+  // First: the wait or gate a queued resume's failure left on the row is history.
+  if (isQueuedResume(run)) return { kind: 'queued_resume' };
   const release = run.status === 'paused' ? readSourceRelease(run.metadata) : undefined;
   if (release) return { kind: 'source', ...release };
   const wait = pendingWorkflowWaitDeadline(run);

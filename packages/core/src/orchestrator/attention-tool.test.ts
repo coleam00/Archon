@@ -108,6 +108,7 @@ function harness(
       getItem: async () => null,
       getItemPriority: async () => null,
       listEventsForRuns: async () => new Map(),
+      getResourceStartRequest: async () => null,
       getItemAsk: async id => asks.find(candidate => candidate.id === id) ?? null,
       answerItemAsk,
       withdrawItemAsk: async () => {

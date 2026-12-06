@@ -34,8 +34,8 @@ export type AttentionWatchLevel = z.infer<typeof attentionWatchLevelSchema>;
  *   sooner by changing the credential or the limit; a run that failed, completed with a
  *   failed outcome, or lost its owner; due continuations no waker resumes; and a stream
  *   that lost coverage or ended.
- * - `nothing`: everything else, including the close of an item (`resolved`, `unmatched`),
- *   which leaves nothing to do.
+ * - `nothing`: everything else, including a queued resume, which a continuation host resumes
+ *   by itself, and the close of an item (`resolved`, `unmatched`), which leaves nothing to do.
  *
  * The level decides what is shown. Every level shows the `answer` and `look` lines and
  * the close of an item that needed someone, so nobody keeps working on an ask that was
@@ -72,6 +72,8 @@ export function attentionWatchReader(
           case 'usage_limit':
             shown.add(line.item.ref);
             return { needs: 'look' };
+          case 'queued_resume':
+            return { needs: 'nothing' };
         }
         return line.item satisfies never;
       case 'resolved':

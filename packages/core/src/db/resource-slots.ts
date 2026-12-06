@@ -237,6 +237,38 @@ async function shareAdmissionWithoutLimit(query: TransactionQuery): Promise<bool
 }
 
 /**
+ * Admit the queued request `id` onto `resource`: it becomes admitted and its run takes a slot.
+ * A drain admits a fresh start's request through it, and a queued resume's, from a drain or
+ * from its own claim. Throws when the request is no longer queued, so no slot is taken for it.
+ */
+export async function admitQueuedRequest(
+  query: TransactionQuery,
+  resource: string,
+  id: string
+): Promise<void> {
+  const updated = await query(
+    `UPDATE remote_agent_resource_start_requests
+        SET status = 'admitted', admitted_at = ${getDialect().now()}, blocker_run_id = NULL
+      WHERE id = $1 AND status = 'queued'`,
+    [id]
+  );
+  if (updated.rowCount !== 1) throw new Error(`Resource start request '${id}' is not queued`);
+  await addResourceSlotHolder(query, resource, { kind: 'run', id });
+}
+
+/**
+ * Withdraw the queued request of run `id`, in the transaction that ends the run: only a queued
+ * resume has a run beside a queued request, and no reader of the queue may see it once the
+ * run has ended.
+ */
+export async function withdrawQueuedRunRequest(query: TransactionQuery, id: string): Promise<void> {
+  await query(
+    "UPDATE remote_agent_resource_start_requests SET status = 'withdrawn' WHERE id = $1 AND status = 'queued'",
+    [id]
+  );
+}
+
+/**
  * The run trees that count against the run limit, as their roots' ids, oldest first. A tree is
  * a top-level run and its `workflow:` sub-runs. It counts from its root's admission until every
  * run in it is terminal, whatever its runs are doing (pending, running, paused, resumed), so
@@ -594,8 +626,13 @@ export async function resourceStartOccupancy(
     resource_key: string | null;
     foreign_membership: boolean | number;
     holds_path: boolean | number;
+    request_queued: boolean | number;
   }>(
     `SELECT w.id, w.status, w.metadata, w.working_path, q.launch, q.resource_key, w.holds_path,
+       EXISTS (
+         SELECT 1 FROM remote_agent_resource_start_requests r
+          WHERE r.id = w.id AND r.status = 'queued'
+       ) AS request_queued,
        EXISTS (
          SELECT 1 FROM remote_agent_resource_slot_holders h
           WHERE h.holder_kind = 'run' AND h.holder_id = CAST(w.id AS TEXT)
@@ -642,7 +679,11 @@ export async function resourceStartOccupancy(
   const foreign = live.rows
     .filter(row => !isLocal(row) && row.holds_path)
     .map(row => {
-      const run = { id: String(row.id), working_path: row.working_path };
+      const run = {
+        id: String(row.id),
+        working_path: row.working_path,
+        requestQueued: Boolean(row.request_queued),
+      };
       if (row.launch === null) {
         if (row.foreign_membership && !row.working_path) {
           getLog().error({ runId: run.id }, 'db.foreign_launch_missing_checkout_unknown');

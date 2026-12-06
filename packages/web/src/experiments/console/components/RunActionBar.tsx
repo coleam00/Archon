@@ -20,7 +20,7 @@ function offersRunningAbandon(run: Run, cancelRefused: boolean): boolean {
  *               once cancel was refused (409: no live owner answered, or it could not
  *               be stopped). Abandon is then how the
  *               operator releases a run whose process is gone.
- *   paused    → Abandon for attention and provider-limit waits; Resume too for a
+ *   paused    → Abandon for attention and provider-limit waits and a queued resume; Resume too for a
  *               provider-limit wait (it continues by itself, Resume tries sooner) and for
  *               an attention wait paused before answers existed; AttentionAnswerPanel
  *               answers attention waits, gates use ApprovalPanel
@@ -33,7 +33,9 @@ export function RunActionBar({ run }: RunActionBarProps): ReactElement | null {
   const { busy, error, notice, cancelRefused, call } = useRunActions(run);
 
   const abandonableWait =
-    run.attention?.kind === 'attention' || run.attention?.kind === 'usage_limit';
+    run.attention?.kind === 'attention' ||
+    run.attention?.kind === 'usage_limit' ||
+    run.attention?.kind === 'queued_resume';
   if (run.status === 'paused' && !abandonableWait) return null;
   // An attention wait is answered in its own panel; only one paused before answers
   // existed still continues with a bare resume.

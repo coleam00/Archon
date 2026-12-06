@@ -20,6 +20,7 @@ import { describeGatesAndTerminalsConformance } from './store-conformance/gates-
 import { describeListingConformance } from './store-conformance/listing';
 import { describeMetricRecordsConformance } from './store-conformance/metrics';
 import { describePausesAndWaitsConformance } from './store-conformance/pauses-and-waits';
+import { describeQueuedResumeConformance } from './store-conformance/queued-resume';
 import { describeResumeReductionConformance } from './store-conformance/resume-reduction';
 import { describeRunsAndClaimsConformance } from './store-conformance/runs-and-claims';
 import { describeSourceReleaseConformance } from './store-conformance/source-release';
@@ -68,6 +69,7 @@ export function describeWorkflowStoreConformance(
 
     describeRunsAndClaimsConformance(current);
     describeAdmissionConformance(current);
+    describeQueuedResumeConformance(current);
     describeStartReceiptConformance(current);
     describeEventFeedConformance(current);
     describePausesAndWaitsConformance(current);

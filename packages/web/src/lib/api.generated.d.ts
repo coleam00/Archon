@@ -2922,7 +2922,7 @@ export interface paths {
       };
       requestBody?: never;
       responses: {
-        /** @description Resumed */
+        /** @description Resumed, or waiting in its resource queue for a continuation host */
         200: {
           headers: {
             [name: string]: unknown;
@@ -2958,7 +2958,7 @@ export interface paths {
             'application/json': components['schemas']['Error'];
           };
         };
-        /** @description Resource busy; the run keeps its state */
+        /** @description Resource busy or run limit full; the run keeps its state */
         409: {
           headers: {
             [name: string]: unknown;
@@ -6152,6 +6152,11 @@ export interface components {
         }
       | {
           /** @enum {string} */
+          kind: 'queued_resume';
+          runId: string;
+        }
+      | {
+          /** @enum {string} */
           kind: 'blocked_on_child';
           runId: string;
           childRunId: string;
@@ -8337,6 +8342,52 @@ export interface components {
         }
       | {
           /** @enum {string} */
+          kind: 'queued_resume';
+          ref: string;
+          project: {
+            key: string;
+            codebaseId: string | null;
+            name: string;
+          } | null;
+          item?: {
+            id: string;
+            projectKey: string;
+            key: string;
+            title?: string | null;
+          };
+          priority: boolean;
+          revision: number;
+          labels: {
+            [key: string]: string;
+          };
+          /** Format: date-time */
+          pausedAt: string | null;
+          run: {
+            id: string;
+            workflow: string;
+            parentRunId: string | null;
+            fanOut: {
+              parentRunId: string;
+              nodeId: string;
+              index: number;
+            } | null;
+            context: {
+              artifactsDir: string | null;
+              transcript: string | null;
+              workingPath: string | null;
+              branch: string | null;
+            };
+          };
+          resource: string | null;
+          hostId: string | null;
+          blocker: {
+            /** @enum {string} */
+            kind: 'run' | 'request';
+            id: string;
+          } | null;
+        }
+      | {
+          /** @enum {string} */
           kind: 'unreadable';
           ref: string;
           project: {
@@ -8887,6 +8938,52 @@ export interface components {
             /** Format: date-time */
             resetAt: string;
             provider?: string;
+          }
+        | {
+            /** @enum {string} */
+            kind: 'queued_resume';
+            ref: string;
+            project: {
+              key: string;
+              codebaseId: string | null;
+              name: string;
+            } | null;
+            item?: {
+              id: string;
+              projectKey: string;
+              key: string;
+              title?: string | null;
+            };
+            priority: boolean;
+            revision: number;
+            labels: {
+              [key: string]: string;
+            };
+            /** Format: date-time */
+            pausedAt: string | null;
+            run: {
+              id: string;
+              workflow: string;
+              parentRunId: string | null;
+              fanOut: {
+                parentRunId: string;
+                nodeId: string;
+                index: number;
+              } | null;
+              context: {
+                artifactsDir: string | null;
+                transcript: string | null;
+                workingPath: string | null;
+                branch: string | null;
+              };
+            };
+            resource: string | null;
+            hostId: string | null;
+            blocker: {
+              /** @enum {string} */
+              kind: 'run' | 'request';
+              id: string;
+            } | null;
           }
         | {
             /** @enum {string} */
@@ -9609,6 +9706,52 @@ export interface components {
             /** Format: date-time */
             resetAt: string;
             provider?: string;
+          }
+        | {
+            /** @enum {string} */
+            kind: 'queued_resume';
+            ref: string;
+            project: {
+              key: string;
+              codebaseId: string | null;
+              name: string;
+            } | null;
+            item?: {
+              id: string;
+              projectKey: string;
+              key: string;
+              title?: string | null;
+            };
+            priority: boolean;
+            revision: number;
+            labels: {
+              [key: string]: string;
+            };
+            /** Format: date-time */
+            pausedAt: string | null;
+            run: {
+              id: string;
+              workflow: string;
+              parentRunId: string | null;
+              fanOut: {
+                parentRunId: string;
+                nodeId: string;
+                index: number;
+              } | null;
+              context: {
+                artifactsDir: string | null;
+                transcript: string | null;
+                workingPath: string | null;
+                branch: string | null;
+              };
+            };
+            resource: string | null;
+            hostId: string | null;
+            blocker: {
+              /** @enum {string} */
+              kind: 'run' | 'request';
+              id: string;
+            } | null;
           }
         | {
             /** @enum {string} */
@@ -10680,6 +10823,52 @@ export interface components {
             }
           | {
               /** @enum {string} */
+              kind: 'queued_resume';
+              ref: string;
+              project: {
+                key: string;
+                codebaseId: string | null;
+                name: string;
+              } | null;
+              item?: {
+                id: string;
+                projectKey: string;
+                key: string;
+                title?: string | null;
+              };
+              priority: boolean;
+              revision: number;
+              labels: {
+                [key: string]: string;
+              };
+              /** Format: date-time */
+              pausedAt: string | null;
+              run: {
+                id: string;
+                workflow: string;
+                parentRunId: string | null;
+                fanOut: {
+                  parentRunId: string;
+                  nodeId: string;
+                  index: number;
+                } | null;
+                context: {
+                  artifactsDir: string | null;
+                  transcript: string | null;
+                  workingPath: string | null;
+                  branch: string | null;
+                };
+              };
+              resource: string | null;
+              hostId: string | null;
+              blocker: {
+                /** @enum {string} */
+                kind: 'run' | 'request';
+                id: string;
+              } | null;
+            }
+          | {
+              /** @enum {string} */
               kind: 'unreadable';
               ref: string;
               project: {
@@ -11652,6 +11841,52 @@ export interface components {
                 /** Format: date-time */
                 resetAt: string;
                 provider?: string;
+              }
+            | {
+                /** @enum {string} */
+                kind: 'queued_resume';
+                ref: string;
+                project: {
+                  key: string;
+                  codebaseId: string | null;
+                  name: string;
+                } | null;
+                item?: {
+                  id: string;
+                  projectKey: string;
+                  key: string;
+                  title?: string | null;
+                };
+                priority: boolean;
+                revision: number;
+                labels: {
+                  [key: string]: string;
+                };
+                /** Format: date-time */
+                pausedAt: string | null;
+                run: {
+                  id: string;
+                  workflow: string;
+                  parentRunId: string | null;
+                  fanOut: {
+                    parentRunId: string;
+                    nodeId: string;
+                    index: number;
+                  } | null;
+                  context: {
+                    artifactsDir: string | null;
+                    transcript: string | null;
+                    workingPath: string | null;
+                    branch: string | null;
+                  };
+                };
+                resource: string | null;
+                hostId: string | null;
+                blocker: {
+                  /** @enum {string} */
+                  kind: 'run' | 'request';
+                  id: string;
+                } | null;
               }
             | {
                 /** @enum {string} */

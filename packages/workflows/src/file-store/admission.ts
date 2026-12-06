@@ -11,6 +11,7 @@ import { join } from 'node:path';
 import { z } from 'zod';
 import { createLogger } from '@archon/paths/logger';
 import { FileStoreUnsupportedError } from './errors';
+import { QueuedResumeWithdrawError } from '../store';
 import {
   preparedWorkflowLaunchSchema,
   type ResourceStartDisposition,
@@ -158,6 +159,8 @@ export function createFileAdmissionStore(
         for (const start of drainableStarts(await tx.occupancy(options.resource), options.hostId)) {
           const row = await tx.request(start.id);
           if (!row) throw new Error('Queued resource request missing');
+          // A queued resume's run waits paused: the drain hands nothing to an executor.
+          if (await tx.admitQueuedResume(row)) continue;
           admitted.push(await tx.admitExisting(row, runs));
         }
         return admitted;
@@ -207,6 +210,8 @@ export function createFileAdmissionStore(
       write(async tx => {
         const row = await tx.request(id);
         if (row?.status !== 'queued') return null;
+        // Withdrawing a queued resume's request alone would let its run resume without a slot.
+        if (await readSnapshot(root, id)) throw new QueuedResumeWithdrawError(id);
         row.status = 'withdrawn';
         tx.documents[pathFor('requests', id)] = row;
         const resource = await tx.slot(row.resource);

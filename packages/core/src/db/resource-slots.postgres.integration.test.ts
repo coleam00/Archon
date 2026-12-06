@@ -131,6 +131,64 @@ describe.skipIf(!baseUrl)('resource slot holders — real Postgres behavior', ()
     }
   });
 
+  test('a queued resume decides its claim under the admission lock', async () => {
+    const starts = await import('./resource-starts');
+    const resume = await import('./workflow-run-resume');
+    const { rows } = await db.query<{ id: string }>(
+      `INSERT INTO remote_agent_codebases (name, default_cwd, ai_assistant_type)
+       VALUES ('queued-resume', '/tmp/queued-resume', 'claude') RETURNING id`
+    );
+    const codebaseId = rows[0].id;
+    // A resource of its own: earlier tests leave holders behind.
+    const resource = `queued-resume-${crypto.randomUUID()}`;
+    const start = () => {
+      const id = crypto.randomUUID();
+      return {
+        resource,
+        capacity: 1,
+        hostId: 'host',
+        overlap: 'queue' as const,
+        launch: {
+          version: 2 as const,
+          run: {
+            id,
+            workflow_name: 'test',
+            codebase_id: codebaseId,
+            user_message: '',
+            metadata: {},
+          },
+          execution: {
+            cwd: `/tmp/${id}`,
+            conversationId,
+            isolation: { kind: 'in-place' as const },
+          },
+        },
+      };
+    };
+    const failed = start();
+    const id = failed.launch.run.id;
+    expect(await starts.admitResourceStart(failed)).toMatchObject({ status: 'admitted' });
+    await transitions.claimPendingWorkflowRun(id, '/tmp/queued-resume/checkout');
+    await transitions.failWorkflowRun(id, 'boom');
+    const holder = start();
+    await starts.admitResourceStart(holder);
+    await expect(resume.resumeWorkflowRun(id)).rejects.toMatchObject({ refusal: 'waiting' });
+    await transitions.claimPendingWorkflowRun(holder.launch.run.id);
+    await transitions.completeWorkflowRun(holder.launch.run.id, { duration_ms: 1 });
+    const release = await holdAdmission('exclusive');
+    try {
+      const claim = resume.resumeWorkflowRun(id, { kind: 'queued_resume' });
+      const stop = { done: false };
+      const first = await Promise.race([admissionWaiter(stop), claim.then(() => 'claimed')]);
+      stop.done = true;
+      expect(first).toBe('waiting');
+      await release();
+      expect((await claim).status).toBe('running');
+    } finally {
+      await release();
+    }
+  });
+
   test('release follows the run state and looks the run up by its primary key', async () => {
     const { rows } = await db.query<{ id: string }>(
       `INSERT INTO remote_agent_conversations (platform_type, platform_conversation_id)

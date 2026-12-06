@@ -196,9 +196,10 @@ async function reportRefusedResume(
       },
       'orchestrator.resume_resource_busy'
     );
+    const state = err.refusal === 'waiting' ? 'is queued for its resource' : 'cannot resume yet';
     await platform.sendMessage(
       conversationId,
-      `⏳ **${workflow.name}** cannot resume yet. ${err.message}` + deferredNote
+      `⏳ **${workflow.name}** ${state}. ${err.message}` + deferredNote
     );
     return;
   }

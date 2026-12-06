@@ -127,8 +127,9 @@ export async function readLiveUnknownOutcomes(
 
 /**
  * Whether a claim continues the run by itself: every cursor but an operator's resume by hand
- * (no cursor, or `ownerless`, the resume of a run whose owner is gone).
+ * (no cursor, or `ownerless`, the resume of a run whose owner is gone) and the host's claim of
+ * a queued resume, which carries an operator's resume that waited for its slot.
  */
 export function isAutomaticClaim(cursor: ResumeClaimCursor | undefined): boolean {
-  return cursor !== undefined && cursor.kind !== 'ownerless';
+  return cursor !== undefined && cursor.kind !== 'ownerless' && cursor.kind !== 'queued_resume';
 }

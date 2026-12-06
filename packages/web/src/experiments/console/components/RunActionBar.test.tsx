@@ -7,6 +7,7 @@ import { RunActionBar } from './RunActionBar';
 import { PendingInputBanner } from './PendingInputBanner';
 import { NO_ITEM_ASKS } from './ItemAsksSection';
 import { toRun } from '../primitives/run';
+import { runStatusLabel } from '../lib/run-status';
 
 function buttonClick(node: ReactNode, label: string): (() => void) | undefined {
   let click: (() => void) | undefined;
@@ -105,6 +106,32 @@ test('a provider-limit wait in the banner shows its reset, Resume and Abandon, a
   expect(html).toContain('Abandon');
   expect(html).toContain('Resume');
   expect(html).not.toContain('Continue');
+});
+
+test('a queued resume in the banner says it is queued and offers Abandon, not Resume or gate controls', () => {
+  const run = toRun({
+    id: 'queued',
+    workflow_name: 'rotate',
+    codebase_id: null,
+    status: 'paused',
+    started_at: '2026-10-12T00:00:00.000Z',
+    attention: { kind: 'queued_resume', runId: 'queued' },
+  });
+  expect(runStatusLabel(run, Date.now())).toBe('Queued for its resource');
+  const html = renderToStaticMarkup(
+    <MemoryRouter>
+      <PendingInputBanner
+        runs={[run]}
+        showProject={false}
+        onDismiss={() => undefined}
+        itemAsks={NO_ITEM_ASKS}
+      />
+    </MemoryRouter>
+  );
+  expect(html).toContain('Queued for its resource');
+  expect(html).toContain('Abandon');
+  expect(html).not.toContain('>Resume<');
+  expect(html).not.toContain('Approve');
 });
 
 test.each([

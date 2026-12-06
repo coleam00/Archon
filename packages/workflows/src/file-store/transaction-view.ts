@@ -126,6 +126,8 @@ export type TransactionView = Omit<
   resumableRun(id: string, cursor?: ResumeClaimCursor): WorkflowRun;
   recordCapacityWait(id: string): void;
   clearCapacityWait(id: string): void;
+  /** A refused failed run waits paused as a queued resume (`isQueuedResume`). */
+  pauseAsQueuedResume(id: string): void;
 };
 
 export { TERMINAL_RUN_EVENT_TYPES } from '../schemas/workflow-run';
@@ -512,6 +514,13 @@ export function createTransactionView(
       const run = row(id);
       if (run.status !== 'paused' || readCapacityWait(run.metadata) !== undefined) return;
       run.metadata[CAPACITY_WAIT_METADATA_KEY] = { since: new Date().toISOString() };
+    },
+    pauseAsQueuedResume: id => {
+      const run = row(id);
+      run.status = 'paused';
+      run.completed_at = null;
+      run.metadata[PAUSE_CAUSE_METADATA_KEY] = 'queued_resume';
+      Reflect.deleteProperty(run.metadata, 'continuation_retry_at');
     },
     clearCapacityWait: id => {
       Reflect.deleteProperty(row(id).metadata, CAPACITY_WAIT_METADATA_KEY);

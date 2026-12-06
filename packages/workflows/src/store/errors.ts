@@ -30,8 +30,9 @@ export class WorkflowNotResumableError extends Error {
 }
 
 /**
- * What a refused resume leaves behind: a failed run stays failed; a paused run stays
- * paused, and `waiting` means it also keeps its place as a capacity waiter.
+ * What a refused resume leaves behind: `failed`, the run stays failed; `paused`, it stays
+ * paused; `waiting`, it waits paused with a place: a paused run as a capacity waiter, a failed
+ * run an operator resumed as a queued resume, its request queued again in its host's queue.
  */
 export type ResumeRefusal = 'failed' | 'paused' | 'waiting';
 
@@ -41,10 +42,11 @@ export class WorkflowResourceBusyError extends Error {
     public readonly blocker: ResourceBlocker,
     public readonly refusal: ResumeRefusal = 'failed'
   ) {
-    const reason = `Workflow run '${runId}' cannot resume while ${blocker.kind === 'run' ? 'resource owner' : 'queued request'} '${blocker.id}' has priority.`;
+    const ahead = `${blocker.kind === 'run' ? 'resource owner' : 'queued request'} '${blocker.id}'`;
+    const reason = `Workflow run '${runId}' cannot resume while ${ahead} has priority.`;
     super(
       refusal === 'waiting'
-        ? `${reason} It stays paused and keeps its place; a continuation host continues it once capacity frees.`
+        ? `Workflow run '${runId}' waits paused in its resource's queue behind ${ahead}; a continuation host (\`archon serve\` or \`archon workflow wake --watch\`) continues it when a slot frees.`
         : refusal === 'paused'
           ? `${reason} It stays paused; a continuation host continues it once its wait ends and capacity frees.`
           : reason
@@ -68,6 +70,19 @@ export class WorkflowItemHeldError extends Error {
   ) {
     super(`Item '${itemKey}' is held by run ${holderRunId} of workflow '${workflow}'.`);
     this.name = 'WorkflowItemHeldError';
+  }
+}
+
+/**
+ * A queued request that belongs to a run waiting to resume (a queued resume) cannot be
+ * withdrawn alone: the run would then resume without a slot. Ending the run withdraws it.
+ */
+export class QueuedResumeWithdrawError extends Error {
+  constructor(public readonly runId: string) {
+    super(
+      `Queued request '${runId}' belongs to a run waiting to resume; end the run with \`archon workflow abandon ${runId}\`, which withdraws it.`
+    );
+    this.name = 'QueuedResumeWithdrawError';
   }
 }
 

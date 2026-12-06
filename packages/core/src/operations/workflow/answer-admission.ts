@@ -221,6 +221,13 @@ export function unreadableGateMessage(
   }
 }
 
+export function queuedResumeNotAGateMessage(run: WorkflowRun): string {
+  return (
+    `Run ${run.id} is not at a gate: it is queued for its resource, and a continuation host ` +
+    'resumes it once its request is admitted. Abandon it to stop it.'
+  );
+}
+
 export function usageLimitNotAGateMessage(
   run: WorkflowRun,
   attention: Extract<RunAttention, { kind: 'usage_limit' }>
