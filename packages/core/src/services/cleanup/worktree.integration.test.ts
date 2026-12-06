@@ -141,7 +141,7 @@ async function seedRunAt(path: string | null, status: string): Promise<string> {
  * A completed run on an item with an open ask, whose handoff names this checkout. `asking`
  * is an existing run to record it on, else a new one.
  */
-async function seedOpenAsks(asking?: string): Promise<string> {
+async function seedOpenAsks(asking?: string, worktree = env.working_path): Promise<string> {
   const runId = asking ?? (await seedRunAt(null, 'completed'));
   const itemId = randomUUID();
   await db.query(
@@ -160,7 +160,7 @@ async function seedOpenAsks(asking?: string): Promise<string> {
         ...(JSON.parse(rows[0]?.metadata ?? '{}') as Record<string, unknown>),
         asks_checkout: {
           handoff: { runId, branch: env.branch_name, commit: cutFrom },
-          worktree: env.working_path,
+          worktree,
         },
       }),
       runId,
@@ -2615,6 +2615,75 @@ describe('a checkout someone holds is never removed', () => {
     expect(existsSync(env.working_path)).toBe(true);
     expect(await status()).toBe('active');
     expect(await codebaseDb.getCodebase(codebaseId)).not.toBeNull();
+  });
+
+  test("deleting a project keeps Archon's clone while another project's worktree in it is held by an open ask", async () => {
+    const { deleteProject, ProjectCheckoutsHeldError } = await import(
+      '../../operations/project-delete'
+    );
+    const { clone, restore } = await asManagedClone();
+    // A project registered inside the clone, with a repo-local worktree of its own.
+    const nested = join(clone, 'nested');
+    await initRepo(nested);
+    await git(nested, 'commit', '-q', '--allow-empty', '-m', 'nested');
+    const nestedWorktree = join(nested, '.worktrees', 'held');
+    await git(nested, 'worktree', 'add', '-q', '-b', 'held', nestedWorktree);
+    await writeFile(join(nestedWorktree, 'local-only'), 'promised to the next stage');
+    const nestedId = randomUUID();
+    await db.query(
+      `INSERT INTO remote_agent_codebases (id, name, default_cwd) VALUES ($1, 'test/nested', $2)`,
+      [nestedId, nested]
+    );
+    await isolationDb.create({
+      codebase_id: nestedId,
+      workflow_type: 'task',
+      workflow_id: 'held',
+      working_path: nestedWorktree,
+      branch_name: toBranchName('held'),
+    });
+    const asking = await seedOpenAsks(undefined, nestedWorktree);
+    // The asking run is the nested project's.
+    await db.query('UPDATE remote_agent_workflow_runs SET codebase_id = $1 WHERE id = $2', [
+      nestedId,
+      asking,
+    ]);
+    try {
+      const refused = await deleteProject({ id: codebaseId, default_cwd: clone }).catch(
+        (error: unknown) => error
+      );
+      expect(refused).toBeInstanceOf(ProjectCheckoutsHeldError);
+      expect((refused as Error).message).toContain(asking.slice(0, 8));
+    } finally {
+      restore();
+    }
+    expect(existsSync(join(repo, 'nested', '.worktrees', 'held', 'local-only'))).toBe(true);
+    expect(await codebaseDb.getCodebase(codebaseId)).not.toBeNull();
+  });
+
+  test("a run in a sibling named like Archon's clone does not keep it; one inside it does", async () => {
+    const { deleteProject, ProjectCheckoutsHeldError } = await import(
+      '../../operations/project-delete'
+    );
+    const { clone, restore } = await asManagedClone();
+    // Host paths: `repo-sibling` shares the clone's prefix but is not inside it.
+    const sibling = await seedRunAt(`${clone}-sibling`, 'running');
+    const inside = await seedRunAt(join(clone, 'src'), 'running');
+    try {
+      const refused = await deleteProject({ id: codebaseId, default_cwd: clone }).catch(
+        (error: unknown) => error
+      );
+      expect(refused).toBeInstanceOf(ProjectCheckoutsHeldError);
+      expect((refused as Error).message).toContain(inside.slice(0, 8));
+      expect((refused as Error).message).not.toContain(sibling.slice(0, 8));
+      await db.query("UPDATE remote_agent_workflow_runs SET status = 'completed' WHERE id = $1", [
+        inside,
+      ]);
+      await deleteProject({ id: codebaseId, default_cwd: clone });
+    } finally {
+      restore();
+    }
+    expect(existsSync(join(repo, 'file'))).toBe(false);
+    expect(await codebaseDb.getCodebase(codebaseId)).toBeNull();
   });
 
   test('chat /remove-project refuses while a run holds one of its worktrees', async () => {

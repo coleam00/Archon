@@ -280,27 +280,26 @@ export async function readCheckoutHolders(
 }
 
 /**
- * The newest run, of any project, that can still act at `path` or anywhere under it: the
- * holder of a directory tree a deletion would remove whole (a project's clone, with any
- * project registered inside it), which has no isolation environment for the lease to claim.
+ * Every run, of any project, that can still act on the checkout it records, newest first,
+ * with that path. A caller that removes a directory tree whole (a project's clone) matches
+ * the paths with the host's path rules (isPathInside), which SQL cannot do portably.
  */
-export async function readCheckoutTreeHolder(path: string): Promise<CheckoutHolder | null> {
-  const params: unknown[] = [path, `${path}/`];
+export async function readClaimableRunPaths(): Promise<{ holder: CheckoutHolder; path: string }[]> {
+  const params: unknown[] = [];
   const unclaimable = placeholders(params, UNCLAIMABLE_WORKFLOW_STATUSES);
-  // A prefix compare, not LIKE: a path may hold `%` or `_`.
-  const result = await pool.query<{ id: string; status: string }>(
-    `SELECT id, status FROM remote_agent_workflow_runs
-     WHERE (working_path = $1
-         OR SUBSTR(working_path, 1, LENGTH(CAST($2 AS TEXT))) = CAST($2 AS TEXT))
-       AND status NOT IN (${unclaimable})
-     ORDER BY started_at DESC
-     LIMIT 1`,
+  const result = await pool.query<{ id: string; status: string; working_path: string }>(
+    `SELECT id, status, working_path FROM remote_agent_workflow_runs
+     WHERE working_path IS NOT NULL AND status NOT IN (${unclaimable})
+     ORDER BY started_at DESC`,
     params
   );
-  const row = result.rows[0];
-  return row
-    ? runHolder({ id: String(row.id), status: readWorkflowRunStatus(String(row.id), row.status) })
-    : null;
+  return result.rows.map(row => ({
+    holder: runHolder({
+      id: String(row.id),
+      status: readWorkflowRunStatus(String(row.id), row.status),
+    }),
+    path: row.working_path,
+  }));
 }
 
 function toWaitingHandoff(row: {

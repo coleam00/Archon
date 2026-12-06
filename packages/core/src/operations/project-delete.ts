@@ -13,10 +13,10 @@ import {
   toWorktreePath,
   type RepoPath,
 } from '@archon/git';
-import { createLogger, isInsideArchonWorkspaces } from '@archon/paths';
+import { createLogger, isInsideArchonWorkspaces, isPathInside } from '@archon/paths';
 import * as codebaseDb from '../db/codebases';
 import * as isolationDb from '../db/isolation-environments';
-import { readCheckoutHolders, readCheckoutTreeHolder } from '../db/isolation-env-users';
+import { readCheckoutHolders, readClaimableRunPaths } from '../db/isolation-env-users';
 import { ActiveContainerEnvironmentsError } from '../db/codebase-delete-error';
 
 let cachedLog: ReturnType<typeof createLogger> | undefined;
@@ -98,7 +98,7 @@ export async function deleteProject(
   }
   const worktrees = environments.filter(env => env.provider === 'worktree');
   const managedClone = managedClonePath(codebase.default_cwd);
-  if (!force) await refuseHeldCheckouts(managedClone, worktrees);
+  if (!force) await refuseHeldCheckouts(codebase.id, managedClone, worktrees);
   const outcome = await removeWorktrees(toRepoPath(codebase.default_cwd), worktrees, force, []);
   if (outcome?.kind === 'held') throw new ProjectCheckoutsHeldError([outcome.held]);
   if (outcome?.kind === 'failed')
@@ -108,16 +108,32 @@ export async function deleteProject(
   if (managedClone) await removeManagedWorkspace(managedClone);
 }
 
-/** The early holder read: every holder of every checkout, for one complete refusal. */
+/**
+ * The early holder read: every holder of every checkout, for one complete refusal. The
+ * project's own worktrees are read again inside their claims. The managed clone is removed
+ * whole, so anything inside it holds it: a run working anywhere in it (in place, or in a
+ * project registered inside it), or another project's worktree registered inside it that
+ * has a holder of its own (a run, open asks or waits, a waiting start). Those are never
+ * leased here; the clone is kept instead.
+ */
 async function refuseHeldCheckouts(
+  codebaseId: string,
   managedClone: string | undefined,
   worktrees: readonly IsolationEnvironmentRow[]
 ): Promise<void> {
   const held: HeldCheckout[] = [];
-  // The clone goes whole, so a run anywhere in it holds it: in place, or in a project
-  // registered inside it.
-  const cloneHolder = managedClone ? await readCheckoutTreeHolder(managedClone) : null;
-  if (cloneHolder) held.push({ envId: null, holder: cloneHolder });
+  if (managedClone) {
+    const inClone = (path: string) => isPathInside(managedClone, path, { includeRoot: true });
+    const run = (await readClaimableRunPaths()).find(entry => inClone(entry.path));
+    if (run) held.push({ envId: null, holder: run.holder });
+    const foreign = (await isolationDb.listActive()).filter(
+      env => env.codebase_id !== codebaseId && inClone(env.working_path)
+    );
+    for (const env of foreign) {
+      const { holder } = await readCheckoutHolders(env.id);
+      if (holder) held.push({ envId: env.id, holder });
+    }
+  }
   for (const env of worktrees) {
     const { holder } = await readCheckoutHolders(env.id);
     if (holder) held.push({ envId: env.id, holder });
