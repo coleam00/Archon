@@ -18,6 +18,7 @@ import { readSubrunMetadata, runInputsMetadata, SUBRUN_METADATA_KEYS } from './s
 import { splitAttentionRead } from './schemas/attention-degraded';
 import { chosenAskOption, type ItemAskClosure, type StoredItemAsk } from './schemas/item-ask';
 import { NODE_STATE_EVENT_TYPES, type IWorkflowStore } from './store';
+import type { WorkflowEventRow } from './schemas/workflow-event';
 import { getTerminalRecord, recordedReturn, type TerminalRecordEvent } from './terminal-record';
 import { requireTerminalStatusWrite } from './terminal-status-write';
 
@@ -315,14 +316,16 @@ export type ItemInputRead =
 type ItemInputStore = Pick<IWorkflowStore, 'getItemRuns' | 'listEventsForRuns' | 'listItemAsks'>;
 
 /**
- * Fill each request from the item's completed runs, ordered by `completed_at` with a tie to
- * the run that started later. A plain result request reads the latest completed run of its
+ * Fill each request from the item's completed runs in the order they completed (see
+ * `completedInOrder`). A plain result request reads the latest completed run of its
  * workflow. A result request at a commit reads the latest completed run whose result holds
  * at that commit, and never a run that holds elsewhere. A history request reads every
  * completed run of its workflow after the last completed run of its `resetOn` in that order.
  * No older run is read in place of the one chosen, and no history is read in part, so an item
  * run whose row does not read throws: it may be one of them, and an unreadable row names no
- * workflow to rule it out. An unreadable ask row of a run a history reads throws too.
+ * workflow to rule it out. The completion record of every completed run of a named workflow
+ * is read, because the order depends on all of them, so an unreadable one throws too: its
+ * run may be the latest. An unreadable ask row of a run a history reads throws as well.
  */
 export async function readItemInputs(
   store: ItemInputStore,
@@ -336,30 +339,31 @@ export async function readItemInputs(
     throw new Error(
       `item runs ${degraded.map(report => report.runId).join(', ')} did not read, and any of them may be the latest`
     );
-  const completed = completedInOrder(runs);
+  const named = new Set(
+    [...requests.values()].flatMap(request =>
+      request.kind === 'history' && request.resetOn !== undefined
+        ? [request.workflow, request.resetOn]
+        : [request.workflow]
+    )
+  );
+  const candidates = runs.filter(
+    run => run.status === 'completed' && run.completed_at !== null && named.has(run.workflow_name)
+  );
+  const events: ReadonlyMap<string, WorkflowEventRow[]> =
+    candidates.length === 0
+      ? new Map()
+      : await store.listEventsForRuns(
+          candidates.map(run => run.id),
+          ['workflow_completed'],
+          // A tolerant read turns a malformed record into an empty one, which reads as none.
+          { strict: true }
+        );
+  const completed = completedInOrder(candidates, events);
   const byWorkflow = groupBy(completed, run => run.workflow_name);
   const windows = new Map<string, { runs: WorkflowRun[]; reset: WorkflowRun | undefined }>();
   for (const [input, request] of requests)
     if (request.kind === 'history') windows.set(input, historyWindow(completed, request));
   const inWindows = [...windows.values()].flatMap(window => window.runs);
-  // A plain request reads only the latest run; a request at a commit may read any of them.
-  const read = [
-    ...[...requests.values()].flatMap(request =>
-      request.kind === 'result'
-        ? (byWorkflow.get(request.workflow) ?? []).slice(request.at === undefined ? -1 : 0)
-        : []
-    ),
-    ...inWindows,
-  ];
-  const events: ReadonlyMap<string, TerminalRecordEvent[]> =
-    read.length === 0
-      ? new Map()
-      : await store.listEventsForRuns(
-          [...new Set(read.map(run => run.id))],
-          ['workflow_completed'],
-          // A tolerant read turns a malformed record into an empty one, which reads as none.
-          { strict: true }
-        );
   const asks = inWindows.length === 0 ? new Map() : await asksByRun(store, item.id, inWindows);
   const results = new Map<string, ItemInputRead>();
   for (const [input, request] of requests) {
@@ -394,19 +398,36 @@ function groupBy<T>(values: readonly T[], key: (value: T) => string): Map<string
 }
 
 /**
- * Completed runs, oldest first. Runs come in start order; a stable sort by completion keeps
- * a tie in start order, so the last run of a workflow is its latest.
+ * Completed runs in the order they completed, oldest first: by the global `event_order` of
+ * each run's `workflow_completed` event, which orders completions in the same second that
+ * `completed_at` (whole seconds on SQLite) cannot. A completion recorded before events were
+ * ordered has no `event_order`; it is older than every ordered one, and such runs are
+ * ordered by `completed_at`, a tie kept in start order (runs come in start order and the
+ * sort is stable).
  */
-function completedInOrder(runs: readonly WorkflowRun[]): WorkflowRun[] {
-  return runs
-    .filter(run => run.status === 'completed' && run.completed_at !== null)
-    .sort((left, right) => Number(left.completed_at) - Number(right.completed_at));
+function completedInOrder(
+  runs: readonly WorkflowRun[],
+  events: ReadonlyMap<string, readonly WorkflowEventRow[]>
+): WorkflowRun[] {
+  const order = new Map(
+    runs.map(run => {
+      const completion = events.get(run.id)?.at(-1)?.event_order;
+      return [run.id, completion == null ? null : Number(completion)] as const;
+    })
+  );
+  return [...runs].sort((left, right) => {
+    const a = order.get(left.id) ?? null;
+    const b = order.get(right.id) ?? null;
+    if (a !== null && b !== null) return a - b;
+    if (a !== null || b !== null) return a === null ? -1 : 1;
+    return Number(left.completed_at) - Number(right.completed_at);
+  });
 }
 
 /**
  * The runs of a history request's workflow after the last run of its `resetOn` in completion
  * order. Read by position, not by comparing timestamps, so a run that completed in the same
- * second as the reset but started before it counts as before it. This is the start-limit
+ * second as the reset counts on the side it completed on. This is the start-limit
  * reset's rule applied to runs: the start-limit reset rows cannot serve here, because they
  * are written only on an item with a limit and they order start requests, not runs.
  */
@@ -443,7 +464,7 @@ async function asksByRun(
 
 function historyEntry(
   run: WorkflowRun,
-  events: ReadonlyMap<string, TerminalRecordEvent[]>,
+  events: ReadonlyMap<string, readonly TerminalRecordEvent[]>,
   asks: readonly StoredItemAsk[]
 ): RunHistoryEntry {
   const result = readCompletedRunResult(run, events.get(run.id) ?? []);
@@ -471,7 +492,7 @@ function historyEntry(
 
 function resultOf(
   run: WorkflowRun,
-  events: ReadonlyMap<string, TerminalRecordEvent[]>
+  events: ReadonlyMap<string, readonly TerminalRecordEvent[]>
 ): LatestResult {
   return { runId: run.id, result: readCompletedRunResult(run, events.get(run.id) ?? []) };
 }
@@ -481,7 +502,7 @@ function resultAt(
   of: readonly WorkflowRun[],
   latest: WorkflowRun,
   commit: string | null,
-  events: ReadonlyMap<string, TerminalRecordEvent[]>
+  events: ReadonlyMap<string, readonly TerminalRecordEvent[]>
 ): LatestResult {
   const recordOf = (run: WorkflowRun): TerminalRecord | null =>
     getTerminalRecord(run.status, events.get(run.id) ?? []);

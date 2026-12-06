@@ -107,8 +107,8 @@ function runOf(
   };
 }
 
-/** A completed run's terminal event returning `value`. */
-function returned(run: WorkflowRun, value: unknown): WorkflowEventRow {
+/** A completed run's terminal event returning `value`, at `order` in the event sequence. */
+function returned(run: WorkflowRun, value: unknown, order: number | null): WorkflowEventRow {
   const record = {
     run_id: run.id,
     status: 'completed',
@@ -127,6 +127,7 @@ function returned(run: WorkflowRun, value: unknown): WorkflowEventRow {
     step_name: null,
     data: { terminal_record: record },
     created_at: '1970-01-01T00:00:00.000Z',
+    event_order: order,
   };
 }
 
@@ -154,11 +155,16 @@ function askOf(runId: string, position: number, closed: StoredItemAsk['closed'])
 
 const act = { by: null, via: 'cli', at: '2026-11-01T11:00:00.000Z', fromRun: null } as const;
 
-/** A store holding `runs` (in start order), the results in `results` and the item's asks. */
+/**
+ * A store holding `runs` (in start order), the results in `results` and the item's asks.
+ * `completions` lists run ids in the order their completion events were recorded; a run
+ * not in it has a completion event with no `event_order`, as one recorded before ordering.
+ */
 function historyStore(
   runs: AttentionRead<WorkflowRun>[],
   results: ReadonlyMap<string, unknown> = new Map(),
-  asks: AttentionRead<StoredItemAsk>[] = []
+  asks: AttentionRead<StoredItemAsk>[] = [],
+  completions: readonly string[] = []
 ) {
   const reads = { itemRuns: 0, asks: 0 };
   const store = {
@@ -170,8 +176,14 @@ function historyStore(
       new Map(
         ids.flatMap(id => {
           const run = runs.find(candidate => 'id' in candidate && candidate.id === id);
+          const order = completions.indexOf(id);
           return run !== undefined && 'id' in run && results.has(id)
-            ? [[id, [returned(run, results.get(id))]] as [string, WorkflowEventRow[]]]
+            ? [
+                [id, [returned(run, results.get(id), order === -1 ? null : order)]] as [
+                  string,
+                  WorkflowEventRow[],
+                ],
+              ]
             : [];
         })
       ),
@@ -292,17 +304,40 @@ test('a history entry holds the asks its run left, with their answers and how th
   ]);
 });
 
-test('a run that completed in the same second as the reset counts by which started first', async () => {
+test('a run that completed in the same second as the reset counts on the side it completed on', async () => {
   // Rows come in start order; SQLite keeps whole seconds, so all three complete together.
+  // The reset started first and completed second: the event order says so.
   const runs = [
-    runOf('before', 'check', 1, 5),
-    runOf('plan', 'plan', 2, 5),
+    runOf('plan', 'plan', 1, 5),
+    runOf('before', 'check', 2, 5),
     runOf('after', 'check', 3, 5),
   ];
-  const { store } = historyStore(runs);
+  const results = new Map(runs.map(run => [run.id, null]));
+  const { store } = historyStore(runs, results, [], ['before', 'plan', 'after']);
   const window = await historyOf(store, 'check', 'plan');
   expect(window.resetRunId).toBe('plan');
   expect(window.runs.map(entry => entry.run_id)).toEqual(['after']);
+});
+
+test('a run that started before the reset and completed after it is in the window, in completion order', async () => {
+  const runs = [
+    runOf('long', 'check', 1, 10),
+    runOf('plan', 'plan', 2, 5),
+    runOf('short', 'check', 6, 8),
+  ];
+  const results = new Map(runs.map(run => [run.id, null]));
+  const { store } = historyStore(runs, results, [], ['plan', 'short', 'long']);
+  const window = await historyOf(store, 'check', 'plan');
+  expect(window.runs.map(entry => entry.run_id)).toEqual(['short', 'long']);
+});
+
+test('a completion recorded before events were ordered is older than every ordered one', async () => {
+  // `legacy` has no event order, so it completed before ordering existed, whatever its
+  // timestamp reads; the reset after it clears it.
+  const runs = [runOf('plan', 'plan', 1, 2), runOf('legacy', 'check', 3, 9)];
+  const results = new Map(runs.map(run => [run.id, null]));
+  const { store } = historyStore(runs, results, [], ['plan']);
+  expect((await historyOf(store, 'check', 'plan')).runs).toEqual([]);
 });
 
 test('an unreadable ask row of a run in the window fails the history instead of reading part of it', async () => {
