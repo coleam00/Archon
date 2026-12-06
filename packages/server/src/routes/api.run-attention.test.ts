@@ -1,7 +1,6 @@
 import {
   mockGetWorkflowRun,
   mockListAttentionQueueRows,
-  mockListStoppedItemRuns,
   mockListWorkflowEvents,
   mockGetConversationById,
   mockFindLatestEnvironment,
@@ -27,7 +26,7 @@ import {
   makeDashboardWorkflowRun,
   makeApp,
 } from '../test/api-workflow-runs-harness';
-import { describe, test, expect } from 'bun:test';
+import { describe, test, expect, mock } from 'bun:test';
 import { heldRunOf, isHeldByRun } from '@archon/workflows/attention-queue';
 import { attentionItemWithoutRunLines } from '@archon/workflows/attention-text';
 import { itemReadSchema } from '@archon/workflows/item-read';
@@ -626,6 +625,16 @@ describe('ending an item over HTTP', () => {
     expect(mockRecordItemEnd.mock.calls.length).toBe(calls);
   });
 });
+
+// The attention list reads the runs that stopped their item from the store; these tests name them.
+const realItemStops = { ...(await import('@archon/core/db/item-stops')) };
+const mockListStoppedItemRuns = mock<
+  typeof import('@archon/core/db/item-stops')['listStoppedItemRuns']
+>(async () => []);
+mock.module('@archon/core/db/item-stops', () => ({
+  ...realItemStops,
+  listStoppedItemRuns: mockListStoppedItemRuns,
+}));
 
 describe('stopped items over HTTP', () => {
   const ended = new Date('2026-12-01T10:00:00.000Z');
