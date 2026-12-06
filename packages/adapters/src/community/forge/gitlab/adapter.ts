@@ -90,7 +90,7 @@ export class GitLabAdapter implements IPlatformAdapter {
     message: string,
     _metadata?: MessageMetadata
   ): Promise<void> {
-    await sendComment(this.client, conversationId, message);
+    await sendComment(this.client, conversationId, message, attempt => 1000 * attempt);
   }
 
   getStreamingMode(): 'batch' {

@@ -176,7 +176,7 @@ describe('message splitting', () => {
     const mockFetch = makeFetchMock()
       .mockResolvedValueOnce(new Response(null, { status: 200 })) // First chunk succeeds
       .mockResolvedValueOnce(
-        new Response('Rate limit exceeded', { status: 429, statusText: 'Too Many Requests' })
+        new Response('Validation failed', { status: 422, statusText: 'Unprocessable Entity' })
       ); // Second chunk fails
     globalThis.fetch = mockFetch;
 
@@ -259,5 +259,27 @@ describe('issue vs PR conversation ID format', () => {
     expect(parseConversationId('invalid')).toBeNull();
     expect(parseConversationId('owner/repo@42')).toBeNull();
     expect(parseConversationId('owner/repo#abc')).toBeNull();
+  });
+});
+
+describe('retryable statuses', () => {
+  test.each([429, 502, 503, 504])('retries a %d and then posts', async status => {
+    const mockFetch = makeFetchMock()
+      .mockResolvedValueOnce(new Response('', { status }))
+      .mockResolvedValueOnce(new Response(null, { status: 201 }));
+    globalThis.fetch = mockFetch;
+
+    await send('owner/repo#123', 'test message');
+    expect(mockFetch).toHaveBeenCalledTimes(2);
+  });
+
+  test('does not retry a 404 whose body contains 429', async () => {
+    const mockFetch = makeFetchMock(
+      new Response('repo 4291 not found', { status: 404, statusText: 'Not Found' })
+    );
+    globalThis.fetch = mockFetch;
+
+    await expect(send('owner/repo4291#123', 'test message')).rejects.toThrow('404 Not Found');
+    expect(mockFetch).toHaveBeenCalledTimes(1);
   });
 });

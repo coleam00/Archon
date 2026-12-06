@@ -1,3 +1,4 @@
+import { ForgeHttpError, isRetryableForgeStatus } from '../../../utils/forge-request';
 import { splitIntoParagraphChunks } from '../../../utils/message-splitting';
 import { gitlabApi } from './api';
 import { getLog } from './log';
@@ -32,31 +33,12 @@ export function parseConversationId(conversationId: string): NoteTarget | null {
   };
 }
 
-function isRetryableError(error: unknown): boolean {
-  const err = error as Error | undefined;
-  const message = err?.message ?? '';
-  const causeErr = (error as { cause?: Error }).cause;
-  const cause = causeErr?.message ?? '';
-  const combined = `${message} ${cause}`.toLowerCase();
-
-  return (
-    combined.includes('timeout') ||
-    combined.includes('econnrefused') ||
-    combined.includes('econnreset') ||
-    combined.includes('etimedout') ||
-    combined.includes('fetch failed') ||
-    combined.includes('429') ||
-    combined.includes('502') ||
-    combined.includes('503') ||
-    combined.includes('504')
-  );
-}
-
 /** Post a message as notes on an issue or MR, split into paragraph-based chunks when long. */
 export async function sendComment(
   client: GitLabClient,
   conversationId: string,
-  message: string
+  message: string,
+  retryDelayMs: (attempt: number) => number
 ): Promise<void> {
   const target = parseConversationId(conversationId);
   if (!target) {
@@ -67,7 +49,7 @@ export async function sendComment(
   getLog().debug({ conversationId, messageLength: message.length }, 'gitlab.send_message');
 
   if (message.length <= MAX_LENGTH) {
-    await postComment(client, target, message);
+    await postComment(client, target, message, retryDelayMs);
     return;
   }
   getLog().debug({ messageLength: message.length }, 'gitlab.message_splitting');
@@ -75,7 +57,7 @@ export async function sendComment(
 
   for (let i = 0; i < chunks.length; i++) {
     try {
-      await postComment(client, target, chunks[i]);
+      await postComment(client, target, chunks[i], retryDelayMs);
     } catch (error) {
       const err = error as Error;
       getLog().error(
@@ -95,7 +77,8 @@ export async function sendComment(
 async function postComment(
   client: GitLabClient,
   target: NoteTarget,
-  message: string
+  message: string,
+  retryDelayMs: (attempt: number) => number
 ): Promise<void> {
   const markedMessage = `${message}\n\n${BOT_RESPONSE_MARKER}`;
   const conversationId = buildConversationId(target.projectPath, target.iid, target.isMR);
@@ -111,9 +94,9 @@ async function postComment(
       getLog().debug({ conversationId }, 'gitlab.comment_posted');
       return;
     } catch (error) {
-      const isRetryable = isRetryableError(error);
+      const isRetryable = error instanceof ForgeHttpError && isRetryableForgeStatus(error.status);
       if (attempt < MAX_ATTEMPTS && isRetryable) {
-        const delay = 1000 * attempt;
+        const delay = retryDelayMs(attempt);
         getLog().warn(
           { attempt, maxRetries: MAX_ATTEMPTS, conversationId, delayMs: delay },
           'gitlab.comment_post_retry'

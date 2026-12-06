@@ -67,7 +67,7 @@ describe('sendMessage', () => {
   });
 
   test('posts to correct issue notes API endpoint', async () => {
-    await sendComment(client, 'mygroup/myproject#42', 'Hello from Archon');
+    await sendComment(client, 'mygroup/myproject#42', 'Hello from Archon', () => 1);
 
     expect(mockFetch).toHaveBeenCalledTimes(1);
     const [url, options] = mockFetch.mock.calls[0] as [string, RequestInit];
@@ -78,7 +78,7 @@ describe('sendMessage', () => {
   });
 
   test('posts to correct MR notes API endpoint', async () => {
-    await sendComment(client, 'mygroup/myproject!15', 'Review complete');
+    await sendComment(client, 'mygroup/myproject!15', 'Review complete', () => 1);
 
     expect(mockFetch).toHaveBeenCalledTimes(1);
     const [url] = mockFetch.mock.calls[0] as [string, RequestInit];
@@ -88,7 +88,7 @@ describe('sendMessage', () => {
   });
 
   test('appends bot response marker to outgoing comments', async () => {
-    await sendComment(client, 'mygroup/myproject#1', 'Test message');
+    await sendComment(client, 'mygroup/myproject#1', 'Test message', () => 1);
 
     const [, options] = mockFetch.mock.calls[0] as [string, RequestInit];
     const body = JSON.parse(options.body as string) as { body: string };
@@ -98,14 +98,14 @@ describe('sendMessage', () => {
   });
 
   test('encodes nested project path in URL', async () => {
-    await sendComment(client, 'org/team/subproject#7', 'Nested group test');
+    await sendComment(client, 'org/team/subproject#7', 'Nested group test', () => 1);
 
     const [url] = mockFetch.mock.calls[0] as [string, RequestInit];
     expect(url).toContain('org%2Fteam%2Fsubproject');
   });
 
   test('rejects invalid conversation ID without calling API', async () => {
-    await sendComment(client, 'invalid-format', 'Should not send');
+    await sendComment(client, 'invalid-format', 'Should not send', () => 1);
 
     expect(mockFetch).not.toHaveBeenCalled();
     expect(silentLog.error).toHaveBeenCalledWith(
@@ -122,8 +122,58 @@ describe('sendMessage', () => {
       (_, i) => `Paragraph ${String(i)}: ${'x'.repeat(990)}`
     );
     const longMessage = paragraphs.join('\n\n');
-    await sendComment(client, 'mygroup/myproject#1', longMessage);
+    await sendComment(client, 'mygroup/myproject#1', longMessage, () => 1);
 
     expect(mockFetch.mock.calls.length).toBeGreaterThan(1);
+  });
+});
+
+describe('retries', () => {
+  const send = (): Promise<void> => sendComment(client, 'group/project4291#1', 'hi', () => 1);
+
+  beforeEach(() => {
+    mockFetch.mockReset();
+  });
+
+  test('does not retry a 404 whose path and body contain 429', async () => {
+    mockFetch.mockImplementation(
+      async () =>
+        new Response('{"message":"404 Project 4291 Not Found"}', {
+          status: 404,
+          statusText: 'Not Found',
+        })
+    );
+
+    await expect(send()).rejects.toThrow('404 Not Found');
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+  });
+
+  test('does not retry a 400', async () => {
+    mockFetch.mockImplementation(
+      async () => new Response('bad', { status: 400, statusText: 'Bad Request' })
+    );
+
+    await expect(send()).rejects.toThrow('400 Bad Request');
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+  });
+
+  test.each([429, 503])('retries a %d and then posts', async status => {
+    mockFetch
+      .mockImplementationOnce(async () => new Response('', { status }))
+      .mockImplementationOnce(async () => new Response('{}', { status: 201 }));
+
+    await send();
+    expect(mockFetch).toHaveBeenCalledTimes(2);
+  });
+
+  test('retries when no response arrives, then surfaces the cause', async () => {
+    const cause = new TypeError('fetch failed');
+    mockFetch.mockImplementation(async () => {
+      throw cause;
+    });
+
+    const error: unknown = await send().catch((e: unknown) => e);
+    expect(mockFetch).toHaveBeenCalledTimes(3);
+    expect((error as Error).cause).toBe(cause);
   });
 });

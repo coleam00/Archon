@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- GitHub, GitLab and Gitea comment posting retries by HTTP status: a 429, 502, 503 or 504, or a request that got no response, is tried up to 3 times; every other status fails at once. GitLab no longer retries a failure because its project id or response body contains `429`, Gitea now retries rate limits and gateway failures, and GitHub now retries a request that got no response.
 - In GitHub App mode the Console's forge tab reads with the installation token a run of the project gets, through the App's `gh` refresh shim where a run uses it, so the server needs no `gh` login of its own. It read as the server's own `gh` login before, and failed on a server without one. `archon forge` and CLI wake select credentials as before. (#6625)
 ### Changed
 

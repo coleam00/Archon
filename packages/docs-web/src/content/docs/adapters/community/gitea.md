@@ -117,7 +117,7 @@ The Gitea adapter is a webhook-based forge adapter, similar to the GitHub adapte
 - **Streaming mode**: Always batch (assembles the assistant reply after processing; long replies may span multiple comments; see [batch mode](/reference/configuration/#batch-mode) for filtering and fallback behavior)
 - **Conversation ID format**: `owner/repo#number` for issues, `owner/repo!number` for PRs
 - **Self-loop prevention**: Bot comments include a hidden HTML marker (`<!-- archon-bot-response -->`) to avoid re-triggering on its own messages
-- **Retry logic**: Transient network errors (timeouts, connection resets) are retried up to 3 times with exponential backoff
+- **Retry logic**: A comment post that gets no response, or a 429, 502, 503 or 504, is tried up to 3 times, waiting 1 and then 2 seconds; any other status fails at once
 
 ### Close/Merge Cleanup
 

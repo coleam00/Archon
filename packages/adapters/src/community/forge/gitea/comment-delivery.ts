@@ -1,3 +1,4 @@
+import { ForgeHttpError, forgeFetch, isRetryableForgeStatus } from '../../../utils/forge-request';
 import { splitIntoParagraphChunks } from '../../../utils/message-splitting';
 import { getLog } from './log';
 import type { GiteaClient } from './types';
@@ -53,26 +54,6 @@ export function parseConversationId(conversationId: string): CommentTarget | nul
   }
 
   return null;
-}
-
-/**
- * Check if an error is retryable (transient network issues)
- */
-function isRetryableError(error: unknown): boolean {
-  const err = error as Error | undefined;
-  const message = err?.message ?? '';
-  const causeErr = (error as { cause?: Error }).cause;
-  const cause = causeErr?.message ?? '';
-  const combined = `${message} ${cause}`.toLowerCase();
-
-  // Retry on transient network errors
-  return (
-    combined.includes('timeout') ||
-    combined.includes('econnrefused') ||
-    combined.includes('econnreset') ||
-    combined.includes('etimedout') ||
-    combined.includes('fetch failed')
-  );
 }
 
 /**
@@ -142,7 +123,7 @@ async function postComment(
       getLog().debug({ conversationId }, 'comment_posted');
       return;
     } catch (error) {
-      const isRetryable = isRetryableError(error);
+      const isRetryable = error instanceof ForgeHttpError && isRetryableForgeStatus(error.status);
       if (attempt < MAX_ATTEMPTS && isRetryable) {
         const delay = retryDelayMs(attempt);
         getLog().warn(
@@ -171,17 +152,16 @@ async function postComment(
 async function postOnce(client: GiteaClient, target: CommentTarget, body: string): Promise<void> {
   // Gitea uses issues endpoint for PR comments too
   const url = `${client.baseUrl}/api/v1/repos/${target.owner}/${target.repo}/issues/${String(target.number)}/comments`;
-  const response = await fetch(url, {
-    method: 'POST',
-    headers: {
-      Authorization: `token ${client.token}`,
-      'Content-Type': 'application/json',
+  await forgeFetch(
+    url,
+    {
+      method: 'POST',
+      headers: {
+        Authorization: `token ${client.token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ body }),
     },
-    body: JSON.stringify({ body }),
-  });
-
-  if (!response.ok) {
-    const text = await response.text();
-    throw new Error(`Gitea API error: ${String(response.status)} ${response.statusText} - ${text}`);
-  }
+    'Gitea API error'
+  );
 }
