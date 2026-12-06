@@ -113,14 +113,23 @@ interface ResolvedQuery {
   limit: number | null;
 }
 
-function resolveQuery(query: ItemWindowQuery, projectKey: string, now: Date): ResolvedQuery {
-  if (query.all === true && (query.after !== undefined || query.limit !== undefined))
-    throw new ItemWindowQueryError('all answers every item at once; do not pass after or limit');
-  const limit = query.all === true ? null : (query.limit ?? ITEM_WINDOW_DEFAULT_LIMIT);
-  if (limit !== null && (!Number.isInteger(limit) || limit < 1 || limit > ITEM_WINDOW_MAX_LIMIT))
+/** How many items the answer holds at most; null with `all`, which takes no cursor or limit. */
+function resolveLimit(query: ItemWindowQuery): number | null {
+  if (query.all === true) {
+    if (query.after !== undefined || query.limit !== undefined)
+      throw new ItemWindowQueryError('all answers every item at once; do not pass after or limit');
+    return null;
+  }
+  const limit = query.limit ?? ITEM_WINDOW_DEFAULT_LIMIT;
+  if (!Number.isInteger(limit) || limit < 1 || limit > ITEM_WINDOW_MAX_LIMIT)
     throw new ItemWindowQueryError(
       `limit must be a whole number from 1 to ${String(ITEM_WINDOW_MAX_LIMIT)}`
     );
+  return limit;
+}
+
+function resolveQuery(query: ItemWindowQuery, projectKey: string, now: Date): ResolvedQuery {
+  const limit = resolveLimit(query);
   if (query.after !== undefined) {
     if (query.since !== undefined || query.until !== undefined)
       throw new ItemWindowQueryError(

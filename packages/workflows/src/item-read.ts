@@ -713,11 +713,8 @@ export async function placeItem(
       receivedAt,
     }));
   const unplacedHeld = unplacedHeldStarts(install.held, item.key);
-  let reading = install.itemReads.get(item.id);
-  if (reading === undefined) {
-    reading = readPlacementFacts(source, item);
-    install.itemReads.set(item.id, reading);
-  }
+  const reading = install.itemReads.get(item.id) ?? readPlacementFacts(source, item);
+  install.itemReads.set(item.id, reading);
   const placing = await reading;
   if (placing === null) return null;
   const { waiting, found, merge, linkReads, end } = placing;
