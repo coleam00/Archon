@@ -18,6 +18,14 @@ interface ExecResult {
   stderr: string;
 }
 
+// The GITHUB_URL readGitHubHost() sees; unset means github.com only.
+let githubUrl: string | undefined;
+// readGitHubHost() for a bare origin: the host it names, or github.com when unset.
+function testGitHubHost(): { host: string; webUrl: string } {
+  const web = new URL(githubUrl ?? 'https://github.com');
+  return { host: web.host, webUrl: web.origin };
+}
+
 const mockExecFileAsync = mock(
   (_cmd: string, _args: string[]): Promise<ExecResult> =>
     Promise.resolve({ stdout: '', stderr: '' })
@@ -26,10 +34,17 @@ mock.module('@archon/git', () => ({
   execFileAsync: mockExecFileAsync,
   toRepoPath: (p: string) => p,
   toBranchName: (b: string) => b,
+  GITHUB_COM_HOST: { host: 'github.com', webUrl: 'https://github.com' },
+  readGitHubHost: () => testGitHubHost(),
 }));
 
 import { getPrState, getPrsForCommit, type PrLookup } from './pr-state';
+import { afterEach } from 'bun:test';
 import { toBranchName, toRepoPath } from '@archon/git';
+
+afterEach(() => {
+  githubUrl = undefined;
+});
 
 const REPO = toRepoPath('/workspace/repo');
 const BRANCH = toBranchName('feature-branch');
@@ -76,7 +91,7 @@ describe('getPrState', () => {
           'pr',
           'list',
           '--repo',
-          remoteUrl,
+          'github.com/owner/repo',
           '--head',
           BRANCH,
           '--state',
@@ -92,9 +107,9 @@ describe('getPrState', () => {
   );
 
   test.each([
-    ['https://user:secret@github.com/owner/repo.git', 'https://github.com/owner/repo.git'],
-    ['ssh://user:secret@github.com/owner/repo.git', 'ssh://github.com/owner/repo.git'],
-    ['secret@github.com:owner/repo.git', 'git@github.com:owner/repo.git'],
+    ['https://user:secret@github.com/owner/repo.git', 'github.com/owner/repo'],
+    ['ssh://user:secret@github.com/owner/repo.git', 'github.com/owner/repo'],
+    ['secret@github.com:owner/repo.git', 'github.com/owner/repo'],
   ])('omits remote credentials from the branch selector: %s', async (remote, selector) => {
     setupGhResponse(remote, '[]');
     expect(await getPrState(BRANCH, REPO)).toEqual({ state: 'NONE' });
@@ -181,6 +196,57 @@ describe('getPrState', () => {
     }
   );
 
+  test('asks the GitHub Enterprise Server that GITHUB_URL names about a remote on it', async () => {
+    githubUrl = 'https://ghe.example.com';
+    setupGhResponse(
+      'deploy@ghe.example.com:owner/repo.git',
+      '[{"state":"MERGED","headRefOid":"abc123"}]'
+    );
+    expect(await getPrState(BRANCH, REPO)).toEqual({ state: 'MERGED', headSha: 'abc123' });
+    expect(mockExecFileAsync).toHaveBeenCalledWith(
+      'gh',
+      expect.arrayContaining(['--repo', 'ghe.example.com/owner/repo']),
+      expect.any(Object)
+    );
+  });
+
+  test('a failed lookup on the GitHub Enterprise Server stays unavailable', async () => {
+    githubUrl = 'https://ghe.example.com';
+    setupGhResponse('git@ghe.example.com:owner/repo.git', new Error('HTTP 401'));
+    expect(await getPrState(BRANCH, REPO)).toEqual({ state: 'UNAVAILABLE' });
+  });
+
+  test.each([
+    ['https://github.com/owner/repo?tab=readme', 'github.com/owner/repo'],
+    ['https://github.com/owner/%72epo.git#readme', 'github.com/owner/repo'],
+    ['ssh://git@github.com:22/owner/repo.git', 'github.com/owner/repo'],
+    ['git+ssh://git@github.com/owner/repo.git', 'github.com/owner/repo'],
+    ['ssh+git://git@github.com/owner/repo.git', 'github.com/owner/repo'],
+  ])('asks about %s by the selector %s', async (remote, selector) => {
+    setupGhResponse(remote, '[{"state":"MERGED","headRefOid":"abc123"}]');
+    expect(await getPrState(BRANCH, REPO)).toEqual({ state: 'MERGED', headSha: 'abc123' });
+    expect(mockExecFileAsync.mock.calls[1][1]).toContain(selector);
+  });
+
+  test.each([
+    ['https://github.com/repo', undefined],
+    ['https://github.com/group/sub/repo', undefined],
+    ['https://github.com/owner/re%2Fpo', undefined],
+    ['https://github.com:8443/owner/repo', undefined],
+    ['http://ghe.example.com/owner/repo', 'https://ghe.example.com'],
+    ['git@ghe.example.com:owner/repo.git', 'https://ghe.example.com:8443'],
+    ['git@ghe.example.com:owner/repo.git', 'http://ghe.example.com'],
+  ])(
+    'reads %s on a GitHub host it cannot ask about as unavailable, not as no PR',
+    async (remote, configured) => {
+      githubUrl = configured;
+      setupGhResponse(remote, '[]');
+      expect(await getPrState(BRANCH, REPO)).toEqual({ state: 'UNAVAILABLE' });
+      expect(await getPrsForCommit('a'.repeat(40), REPO)).toEqual({ state: 'UNAVAILABLE' });
+      expect(mockExecFileAsync.mock.calls.filter(([cmd]) => cmd === 'gh')).toHaveLength(0);
+    }
+  );
+
   test('queries the custom remote when provided', async () => {
     setupGhResponse(
       'https://github.com/owner/upstream.git',
@@ -197,7 +263,7 @@ describe('getPrState', () => {
     );
     expect(mockExecFileAsync).toHaveBeenCalledWith(
       'gh',
-      expect.arrayContaining(['--repo', 'https://github.com/owner/upstream.git']),
+      expect.arrayContaining(['--repo', 'github.com/owner/upstream']),
       expect.any(Object)
     );
   });
@@ -386,7 +452,7 @@ describe('getPrsForCommit', () => {
     );
     expect(mockExecFileAsync).toHaveBeenCalledWith(
       'gh',
-      ['repo', 'view', 'git@github.com:owner/repo.git', '--json', 'nameWithOwner'],
+      ['repo', 'view', 'github.com/owner/repo', '--json', 'nameWithOwner'],
       expect.any(Object)
     );
     expect(mockExecFileAsync).toHaveBeenCalledWith(
@@ -404,6 +470,36 @@ describe('getPrsForCommit', () => {
     );
   });
 
+  test('asks the GitHub Enterprise Server that GITHUB_URL names about a commit on it', async () => {
+    githubUrl = 'https://ghe.example.com';
+    setupCommitResponse([[]], undefined, undefined, 'https://ghe.example.com/owner/repo.git');
+    expect(await getPrsForCommit(COMMIT, REPO)).toEqual({ state: 'NONE' });
+    const ghCalls = mockExecFileAsync.mock.calls.filter(([cmd]) => cmd === 'gh');
+    expect(ghCalls.map(([, args]) => args.slice(0, 3))).toEqual([
+      ['repo', 'view', 'ghe.example.com/owner/repo'],
+      ['api', '--hostname', 'ghe.example.com'],
+      ['api', '--hostname', 'ghe.example.com'],
+    ]);
+  });
+
+  test.each(['git+ssh://git@github.com/owner/repo.git', 'ssh+git://git@github.com/owner/repo.git'])(
+    'asks about a commit on the SSH remote %s',
+    async remote => {
+      setupCommitResponse(undefined, undefined, undefined, remote);
+      expect(await getPrsForCommit(COMMIT, REPO)).toEqual({
+        state: 'FOUND',
+        prs: [{ state: 'MERGED', headSha: HEAD }],
+      });
+      expect(mockExecFileAsync.mock.calls[1][1]).toEqual([
+        'repo',
+        'view',
+        'github.com/owner/repo',
+        '--json',
+        'nameWithOwner',
+      ]);
+    }
+  );
+
   test('omits remote credentials from the commit repository selector', async () => {
     setupCommitResponse(
       undefined,
@@ -418,7 +514,7 @@ describe('getPrsForCommit', () => {
     expect(mockExecFileAsync.mock.calls[1][1]).toEqual([
       'repo',
       'view',
-      'https://github.com/owner/repo.git',
+      'github.com/owner/repo',
       '--json',
       'nameWithOwner',
     ]);
