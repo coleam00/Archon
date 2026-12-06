@@ -717,6 +717,17 @@ describe('executeDagWorkflow -- node-level mutates_checkout: false (#2771)', () 
       expect(warnings(deps)).toEqual([]);
     });
 
+    it('a file under an ignored directory that a cleared exclude rule surfaces fails and stays', async () => {
+      await initRepo(testDir);
+      await writeFile(join(testDir, '.git', 'info', 'exclude'), 'cache/\n');
+      await mkdir(join(testDir, 'cache'));
+      await writeFile(join(testDir, 'cache', 'old.json'), 'before');
+      const deps = await run([guarded('printf "" > .git/info/exclude')]);
+      expect(nodeFailedError(deps, 'guarded')).toContain('cache/old.json');
+      expect(await readFile(join(testDir, 'cache', 'old.json'), 'utf8')).toBe('before');
+      expect(warnings(deps)).toEqual([]);
+    });
+
     it('an ignored file that a cleared exclude rule makes visible fails and stays', async () => {
       await initRepo(testDir);
       await writeFile(join(testDir, '.git', 'info', 'exclude'), 'old.json\n');
@@ -727,15 +738,35 @@ describe('executeDagWorkflow -- node-level mutates_checkout: false (#2771)', () 
       expect(warnings(deps)).toEqual([]);
     });
 
-    it('a case-only rename of a tracked file fails and stays', async () => {
+    it.each([
+      ['tracked.txt', 'TRACKED.txt'],
+      ['\u00c9.txt', '\u00e9.txt'],
+    ])(
+      'a case-only rename of tracked %s beside new scratch fails and moves nothing',
+      async (from, to) => {
+        await writeFile(join(testDir, from), 'clean');
+        await initRepo(testDir);
+        // A case-insensitive checkout then shows only `?? <new spelling>` and `?? stray.txt`.
+        await git.execFileAsync('git', ['config', 'core.ignorecase', 'false'], { cwd: testDir });
+        const deps = await run([guarded(`mv '${from}' '${to}' && touch stray.txt`)]);
+        expect(nodeFailedError(deps, 'guarded')).toContain('modified the working tree:');
+        expect(await readFile(join(testDir, to), 'utf8')).toBe('clean');
+        expect(existsSync(join(testDir, 'stray.txt'))).toBe(true);
+        expect(warnings(deps)).toEqual([]);
+      }
+    );
+
+    it('a new name for a tracked file beside new scratch fails and moves nothing', async () => {
+      // A hard link makes two names one file on every filesystem: the same shape a
+      // folding filesystem gives two spellings of one name.
       await writeFile(join(testDir, 'tracked.txt'), 'clean');
       await initRepo(testDir);
-      // On a case-insensitive checkout Git then shows only `?? TRACKED.txt`.
-      await git.execFileAsync('git', ['config', 'core.ignorecase', 'false'], { cwd: testDir });
-      const deps = await run([guarded('mv tracked.txt TRACKED.txt')]);
-      expect(nodeFailedError(deps, 'guarded')).toContain('modified the working tree:');
-      expect(nodeFailedError(deps, 'guarded')).toContain('TRACKED.txt');
-      expect(existsSync(join(testDir, 'TRACKED.txt'))).toBe(true);
+      const deps = await run([guarded('ln tracked.txt alias.txt && touch stray.txt')]);
+      expect(nodeFailedError(deps, 'guarded')).toBe(
+        'Node `guarded` declared `mutates_checkout: false` but modified the working tree: alias.txt, stray.txt'
+      );
+      expect(existsSync(join(testDir, 'alias.txt'))).toBe(true);
+      expect(existsSync(join(testDir, 'stray.txt'))).toBe(true);
       expect(warnings(deps)).toEqual([]);
     });
 

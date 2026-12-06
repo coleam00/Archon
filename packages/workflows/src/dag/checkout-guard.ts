@@ -182,11 +182,13 @@ async function readHead(cwd: string): Promise<string | undefined> {
 /**
  * The one validator for scratch cleanup (#6750): the changed paths when the whole report
  * is new scratch, else `undefined`. HEAD was born and did not move, so nothing was
- * committed, an untracking included. Every changed path is untracked now and a file or
- * symlink, and provably absent before the node: not dirty then, not ignored then (a
- * cleared exclude rule surfaces an old file), and not a spelling of a path the index
- * tracks (a case-only rename on a case-insensitive checkout shows only `?? NEW`).
- * Paths are compared without case, so an alias never passes as new.
+ * committed, an untracking included, and every changed path is untracked now and a file
+ * or symlink. Each one must also be absent before the node by a single identity rule:
+ * neither it nor any of its parent directories is the same filesystem object (device
+ * and inode) as a name Git knew, meaning a tracked path at the same depth, or a path
+ * that was dirty or ignored before. The checkout's filesystem decides which spellings
+ * name one file (letter case, Unicode normalization), so no rule here folds names
+ * itself. Anything it cannot establish rejects the whole report.
  */
 async function scratchOnly(
   cwd: string,
@@ -196,27 +198,63 @@ async function scratchOnly(
 ): Promise<string[] | undefined> {
   const { absence } = before;
   if (absence === undefined || absence.head !== after.head) return undefined;
-  const fold = (path: string): string => path.toLowerCase();
-  const dirtyBefore = new Set([...before.paths.keys()].map(fold));
-  const ignoredBefore = absence.ignored.map(fold);
-  const candidate = (path: string): boolean => {
+  const untracked = changed.every(path => {
     const entry = after.paths.get(path);
-    const folded = fold(path);
     return (
-      entry?.status === '??' &&
-      (entry.content.kind === 'file' || entry.content.kind === 'symlink') &&
-      !dirtyBefore.has(folded) &&
-      !ignoredBefore.some(i => (i.endsWith('/') ? folded.startsWith(i) : folded === i))
+      entry?.status === '??' && (entry.content.kind === 'file' || entry.content.kind === 'symlink')
     );
-  };
-  if (!changed.every(candidate)) return undefined;
+  });
+  if (!untracked) return undefined;
   try {
+    const parts = (path: string): string[] => path.replace(/\/$/, '').split('/');
+    const first = changed[0];
+    const root = resolvePath(
+      after.paths.get(first)?.absolute ?? cwd,
+      ...parts(first).map(() => '..')
+    );
+    const identity = async (path: string): Promise<string | undefined> => {
+      try {
+        const stat = await lstat(resolvePath(root, ...parts(path)), { bigint: true });
+        return `${stat.dev}:${stat.ino}`;
+      } catch (error) {
+        if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return undefined;
+        throw error;
+      }
+    };
+    // Folding never adds or removes a path separator, so a tracked name can only be
+    // another spelling of a candidate at the candidate's own depth.
+    const depths = [...new Set(changed.map(path => parts(path).length))];
     const { stdout } = await execFileAsync(
       'git',
-      ['ls-files', '-z', '--', ...changed.map(path => `:(icase,literal,top)${path}`)],
+      [
+        'ls-files',
+        '-z',
+        '--full-name',
+        '--',
+        ...depths.map(depth => `:(top,glob)${Array(depth).fill('*').join('/')}`),
+      ],
       { cwd, timeout: 10_000 }
     );
-    return stdout === '' ? [...changed] : undefined;
+    const candidateIds = new Set(
+      await Promise.all(
+        changed.flatMap(path =>
+          parts(path).map((_, i) =>
+            identity(
+              parts(path)
+                .slice(0, i + 1)
+                .join('/')
+            )
+          )
+        )
+      )
+    );
+    const known = [
+      ...stdout.split('\0').filter(name => name !== ''),
+      ...before.paths.keys(),
+      ...absence.ignored,
+    ];
+    const knownIds = await Promise.all(known.map(identity));
+    return knownIds.some(id => id !== undefined && candidateIds.has(id)) ? undefined : [...changed];
   } catch (error) {
     getLog().warn({ cwd, err: error }, 'dag_checkout_scratch_evidence_unavailable');
     return undefined;
