@@ -2468,7 +2468,10 @@ describe('CodexProvider', () => {
         await streamOf({
           completion: {
             status: 'failed',
-            error: turnError({ responseStreamDisconnected: { httpStatusCode: 600 } }, 'odd'),
+            error: turnError(
+              { responseStreamDisconnected: { httpStatusCode: 600 } },
+              '503: upstream error'
+            ),
           },
         })
       );

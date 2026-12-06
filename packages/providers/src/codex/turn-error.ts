@@ -65,17 +65,6 @@ const HTTP_VARIANTS: ReadonlySet<string> = new Set<ObjectVariantKey>([
   'responseTooManyFailedAttempts',
 ]);
 
-/**
- * Codex sends an explicit `null` status when no HTTP response arrived: the connection or
- * the stream itself failed, which is `transient`. Any status goes through the shared table,
- * so a status means the same class for every provider. A missing or non-numeric field is
- * a shape the generated type does not describe, and stays `unknown`.
- */
-function classOfHttpVariantStatus(status: unknown): ProviderFailureClass {
-  if (status === null) return 'transient';
-  return typeof status === 'number' ? classOfHttpStatus(status) : 'unknown';
-}
-
 export interface TurnFailureClass {
   failureClass: ProviderFailureClass;
   /** When an exhausted usage window reopens, as an ISO date-time. */
@@ -100,7 +89,12 @@ export function classifyTurnError(
   if (typeof info === 'object' && info !== null) {
     const [variant] = Object.keys(info);
     if (variant && HTTP_VARIANTS.has(variant)) {
-      return { failureClass: classOfHttpVariantStatus(httpStatusOf(info, variant)) };
+      const status = httpStatusOf(info, variant);
+      // Codex sends an explicit `null` when no HTTP response arrived: the connection or the
+      // stream itself failed. A missing or non-numeric field is a shape the generated type
+      // does not describe, so the shared table sees no status and returns `unknown`.
+      if (status === null) return { failureClass: 'transient' };
+      return { failureClass: classOfHttpStatus(typeof status === 'number' ? status : undefined) };
     }
   }
   return { failureClass: 'unknown' };

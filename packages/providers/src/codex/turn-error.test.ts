@@ -109,6 +109,7 @@ describe('classifyTurnError', () => {
     ],
     ['an unknown object variant', { futureFailure: { httpStatusCode: 401 } }],
     ['an HTTP variant without its status field', { httpConnectionFailed: {} }],
+    ['an HTTP variant with a string status', { httpConnectionFailed: { httpStatusCode: '503' } }],
     ['null', null],
   ])('%s is unknown', (_label, info) => {
     expect(classifyTurnError(info, undefined).failureClass).toBe('unknown');
