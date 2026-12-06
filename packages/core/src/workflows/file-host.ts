@@ -303,13 +303,16 @@ export async function createFileWorkflowHost(
           row.status = status;
           return { result: undefined, changes: { documents: { 'host/isolation.json': rows } } };
         }),
-      readCheckoutHolder: async (id, excludeRunId) =>
-        fileCheckoutHolder(
-          (await environments()).find(row => row.id === id),
-          id,
-          await listRuns(root),
-          excludeRunId
-        ),
+      // The file store records no start bindings or asks, so nothing is ever promised.
+      readCheckoutHolder: async (id, options = {}) =>
+        options.handoffOnly
+          ? null
+          : fileCheckoutHolder(
+              (await environments()).find(row => row.id === id),
+              id,
+              await listRuns(root),
+              options.excludeRunId
+            ),
       // Holders are read under the whole-store lock that also covers `remove`, so no run
       // moves while the checkout is removed. `release` does not apply here: the file store
       // has no cleanup sweep that settles a failed run, so a failed run always holds.

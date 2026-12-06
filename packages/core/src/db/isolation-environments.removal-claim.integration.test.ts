@@ -56,7 +56,7 @@ const { create, getById, updateMetadata, withCheckoutRemoval } = await import(
   './isolation-environments'
 );
 const { claimPendingWorkflowRun } = await import('./workflow-run-transitions');
-const { resumeWorkflowRun } = await import('./workflow-run-resume');
+const { recoverCancelledFanOutRun, resumeWorkflowRun } = await import('./workflow-run-resume');
 
 afterAll(async () => {
   await db.close();
@@ -83,7 +83,11 @@ async function seedPendingRun(workingPath: string): Promise<string> {
   return seedRun(workingPath, 'pending');
 }
 
-async function seedRun(workingPath: string, status: 'pending' | 'failed' | 'paused') {
+async function seedRun(
+  workingPath: string,
+  status: 'pending' | 'failed' | 'paused' | 'cancelled',
+  metadata: Record<string, unknown> = {}
+) {
   const id = crypto.randomUUID();
   await db.query(
     `INSERT INTO remote_agent_conversations (id, platform_type, platform_conversation_id)
@@ -93,8 +97,8 @@ async function seedRun(workingPath: string, status: 'pending' | 'failed' | 'paus
   await db.query(
     `INSERT INTO remote_agent_workflow_runs
        (id, conversation_id, workflow_name, user_message, status, metadata, codebase_id, working_path)
-     VALUES ($1, $1, 'claims-wf', 'test', $3, '{}', 'cb-1', $2)`,
-    [id, workingPath, status]
+     VALUES ($1, $1, 'claims-wf', 'test', $3, $4, 'cb-1', $2)`,
+    [id, workingPath, status, JSON.stringify(metadata)]
   );
   return id;
 }
@@ -268,12 +272,34 @@ describe('worktree removal claims on SQLite', () => {
     expect(await runState(runId)).toEqual({ status: 'failed', resumedEvents: 0 });
   });
 
-  test('a paused run resumes under a forced claim: an unforced one reads it as a holder', async () => {
+  test('a paused run resumed while the removal claim is held is refused and stays paused', async () => {
     const env = await createEnv('resume-paused');
     const runId = await seedRun(env.working_path, 'paused');
-    await withCheckoutRemoval(env, { force: true }, async () => {
-      expect((await resumeWorkflowRun(runId)).status).toBe('running');
+    await expect(
+      withCheckoutRemoval(env, { force: true }, async () => {
+        await expect(resumeWorkflowRun(runId)).rejects.toBeInstanceOf(ResumeCheckoutReleasedError);
+        expect(await runState(runId)).toEqual({ status: 'paused', resumedEvents: 0 });
+        throw new Error('removal failed');
+      })
+    ).rejects.toThrow('removal failed');
+    expect((await resumeWorkflowRun(runId)).status).toBe('running');
+  });
+
+  test('a cancelled fan-out child is not recovered while the removal claim is held', async () => {
+    const env = await createEnv('fan-out-recovery');
+    const runId = await seedRun(env.working_path, 'cancelled', {
+      cancelled_reason: 'fan_out_sibling',
     });
+    await expect(
+      withCheckoutRemoval(env, { force: true }, async () => {
+        await expect(recoverCancelledFanOutRun(runId)).rejects.toBeInstanceOf(
+          ResumeCheckoutReleasedError
+        );
+        expect((await runState(runId)).status).toBe('cancelled');
+        throw new Error('removal failed');
+      })
+    ).rejects.toThrow('removal failed');
+    expect((await recoverCancelledFanOutRun(runId)).status).toBe('running');
   });
 });
 
