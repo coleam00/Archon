@@ -9,11 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Deprecated
 
-- The bundled `sdlc` pack is deprecated and will be removed in a future release. Every run of one of its workflows says so once, in its startup message and as a notice, and `archon workflow list` marks its workflows. The Archon software factory replaces it: `archon plugin add dynamous-community/archon-software-factory`. To keep the SDLC pack as it is, install its frozen copy with `archon plugin add Wirasm/archon-sdlc-pack`.
+- The bundled `sdlc` pack is deprecated and will be removed in a future release. Every top-level run of one of its workflows says so once, in its startup message and as a notice, and `archon workflow list` marks its workflows. The Archon software factory replaces it: `archon plugin add dynamous-community/archon-software-factory`. To keep the SDLC pack as it is, install its frozen copy with `archon plugin add Wirasm/archon-sdlc-pack`.
 
 ### Added
 
-- A pack can declare `deprecated: <message>` in its `.pack/pack.yaml`. Each fresh run of one of its workflows gives the message once, in its startup message and as a `workflow_notice`, and `archon workflow list` (and `--json`, as `deprecated`) marks the pack's workflows. Archon 0.18.0 and earlier refuse the key, so a pack that sets it does not load on them.
+- A pack can declare `deprecated: <message>` in its `.pack/pack.yaml`. Each top-level run of one of its workflows gives the message once (a `workflow:` sub-run does not), in its startup message and as a `workflow_notice`, and `archon workflow list` (and `--json`, as `deprecated`) marks the pack's workflows. Archon 0.18.0 and earlier refuse the key, so a pack that sets it does not load on them.
 
 ### Fixed
 

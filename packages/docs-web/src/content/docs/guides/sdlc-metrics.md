@@ -10,7 +10,7 @@ sidebar:
 ---
 
 :::caution[Deprecated]
-The `sdlc` pack is deprecated and will be removed in a future release; every run of one of its workflows says so. The [Archon software factory](https://github.com/dynamous-community/archon-software-factory) fully replaces it: `archon plugin add dynamous-community/archon-software-factory`. To keep using the SDLC pack as it is, install its frozen copy as a plugin with `archon plugin add Wirasm/archon-sdlc-pack`. To maintain it yourself, then run `archon plugin copy Wirasm/archon-sdlc-pack`, which copies it into your project's `.archon/workflows/`, or publish your copy as a community plugin.
+The `sdlc` pack is deprecated and will be removed in a future release; every run you start of one of its workflows says so. The [Archon software factory](https://github.com/dynamous-community/archon-software-factory) fully replaces it: `archon plugin add dynamous-community/archon-software-factory`. To keep using the SDLC pack as it is, install its frozen copy as a plugin with `archon plugin add Wirasm/archon-sdlc-pack`. To maintain it yourself, then run `archon plugin copy Wirasm/archon-sdlc-pack`, which copies it into your project's `.archon/workflows/`, or publish your copy as a community plugin.
 :::
 
 The bundled `sdlc` pack records what its factory produced as [metrics](/guides/metrics/), for `archon metrics` and the console's Metrics page to aggregate. This page says what each metric counts. The [metrics guide](/guides/metrics/) says how records are counted, how `--compare` and `--by-model` split them, and how cost is reported.

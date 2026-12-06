@@ -80,7 +80,7 @@ export async function announceRunStart(
   recordStartEvents(deps, platform, workflow, workflowRun, opts, dispatch, transcriptPath);
   const notices = [
     packSettingsNotice(cwd, workflow, dispatch),
-    packDeprecationNotice(workflow, dispatch),
+    packDeprecationNotice(workflow, workflowRun, dispatch),
   ].filter(notice => notice !== undefined);
   for (const notice of notices) recordStartNotice(deps, workflowRun, notice);
   await sendStartupMessage(
@@ -259,13 +259,19 @@ function packSettingsNotice(
   };
 }
 
-/** The pack's own `deprecated:` message, given once, when the run starts and not on resume. */
+/**
+ * The pack's own `deprecated:` message, given once, when a top-level run starts. A resume
+ * does not repeat it, and a `workflow:` child run does not give it: the operator started the
+ * top-level run, and a child per stage would repeat the message for each one.
+ */
 function packDeprecationNotice(
   workflow: ResolvedWorkflow,
+  workflowRun: WorkflowRun,
   dispatch: RunDispatch
 ): StartNotice | undefined {
   const pack = workflow.pack;
-  if (dispatch.isContinuation || pack?.deprecated === undefined) return undefined;
+  if (dispatch.isContinuation || workflowRun.parent_run_id != null) return undefined;
+  if (pack?.deprecated === undefined) return undefined;
   return {
     text: pack.deprecated,
     labels: { kind: 'pack_deprecated', pack: pack.key },

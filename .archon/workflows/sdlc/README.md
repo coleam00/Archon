@@ -1,7 +1,7 @@
 # SDLC pack
 
 > [!WARNING]
-> The `sdlc` pack is deprecated and will be removed in a future release; every run of one of its workflows says so. The [Archon software factory](https://github.com/dynamous-community/archon-software-factory) fully replaces it: `archon plugin add dynamous-community/archon-software-factory`. To keep using the SDLC pack as it is, install its frozen copy as a plugin with `archon plugin add Wirasm/archon-sdlc-pack`. To maintain it yourself, then run `archon plugin copy Wirasm/archon-sdlc-pack`, which copies it into your project's `.archon/workflows/`, or publish your copy as a community plugin.
+> The `sdlc` pack is deprecated and will be removed in a future release; every run you start of one of its workflows says so. The [Archon software factory](https://github.com/dynamous-community/archon-software-factory) fully replaces it: `archon plugin add dynamous-community/archon-software-factory`. To keep using the SDLC pack as it is, install its frozen copy as a plugin with `archon plugin add Wirasm/archon-sdlc-pack`. To maintain it yourself, then run `archon plugin copy Wirasm/archon-sdlc-pack`, which copies it into your project's `.archon/workflows/`, or publish your copy as a community plugin.
 
 This pack turns issues into merged pull requests. Intake triages each issue, the build
 queue takes a triaged issue to a reviewed pull request, the merge queue merges it, and

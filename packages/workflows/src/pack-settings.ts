@@ -248,7 +248,7 @@ export interface PackDeclaration {
  * Parse a pack declaration: a top-level `inputs:` map of settings, a top-level
  * `bindings:` map of the trigger bindings the pack recommends, and a top-level `forge:`
  * block of the forge capabilities its workflows call, and a top-level `deprecated:` message
- * that every fresh run of the pack gives as a notice. Each setting name follows
+ * that every top-level run of the pack gives as a notice. Each setting name follows
  * the input-name grammar, each spec the setting schema, and each default its own type.
  * Two names folding to one `INPUTS_*` key are refused here, where all are visible.
  *

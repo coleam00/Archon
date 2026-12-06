@@ -858,6 +858,46 @@ nodes:
     expect(dispatchOf(runNamed(store, 'alpha-parent'))?.pack).toBe('alpha');
   });
 
+  it("a workflow: child of a deprecated pack gives no notice; the top-level run gives its own pack's", async () => {
+    await writePackDeclaration('alpha', 'deprecated: alpha is going away.\n');
+    await writePackDeclaration('beta', 'deprecated: beta is going away.\n');
+    await writePackWorkflow(
+      'beta',
+      'beta-child',
+      'name: beta-child\ndescription: child\nnodes:\n  - id: emit\n    bash: echo hi\n'
+    );
+    await writePackWorkflow(
+      'alpha',
+      'alpha-parent',
+      'name: alpha-parent\ndescription: parent\nnodes:\n  - id: sub\n    workflow: beta-child\n'
+    );
+    await writeProjectSettings('alpha', '');
+    await writeProjectSettings('beta', '');
+
+    const store = new InMemoryStore();
+    const platform = makePlatform();
+    const result = await executeWorkflow(
+      makeDeps(store),
+      platform,
+      'conv-plat',
+      cwd,
+      await discover('alpha-parent'),
+      'goal',
+      { conversationId: 'conv-db' },
+      { baseBranch: 'main', source: 'project' }
+    );
+
+    expect(result.success).toBe(true);
+    const notices = store.events
+      .filter(e => e.event_type === 'workflow_notice')
+      .map(e => [e.workflow_run_id, e.data?.text]);
+    expect(notices).toEqual([[runNamed(store, 'alpha-parent')?.id, 'alpha is going away.']]);
+    const sent = (platform.sendMessage as ReturnType<typeof mock>).mock.calls.map(call =>
+      String(call[1])
+    );
+    expect(sent.filter(text => text.includes('beta is going away.'))).toEqual([]);
+  });
+
   it('a workflow: child whose pack declaration is invalid fails naming the declaration', async () => {
     await writePackDeclaration('gamma', 'inputs:\n  strict:\n    type: bool\n    default: maybe\n');
     await writePackWorkflow(

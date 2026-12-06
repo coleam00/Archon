@@ -3450,10 +3450,10 @@ deprecated: >-
   archon plugin add acme/review.
 ```
 
-Every fresh run of a workflow of the pack starts as before and gives the message once: in its
-startup message and as a [notice](/getting-started/operate/#notices-what-the-work-did) labelled `kind: pack_deprecated`
-and `pack: <pack key>`. A resumed run does not give it again; a `workflow:` sub-run is a fresh
-run and gives it too. [`archon workflow list`](/reference/cli/#workflow-list-name) prints it on a
+Every top-level run of a workflow of the pack starts as before and gives the message once: in
+its startup message and as a [notice](/getting-started/operate/#notices-what-the-work-did)
+labelled `kind: pack_deprecated` and `pack: <pack key>`. A resumed run does not give it again,
+and a `workflow:` sub-run does not give it at all. [`archon workflow list`](/reference/cli/#workflow-list-name) prints it on a
 `Deprecated:` line under each of the pack's workflows, and `--json` carries it as `deprecated`.
 The message is one line of at most 300 characters, the limit of a notice; a longer or
 multi-line message fails every workflow of the pack, naming the file. Archon 0.18.0 and earlier

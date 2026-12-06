@@ -1,4 +1,4 @@
-# Every fresh run of an SDLC workflow gives this as a notice, and `archon workflow list`
+# Every top-level run of an SDLC workflow gives this as a notice, and `archon workflow list`
 # marks the pack's workflows with it.
 deprecated: >-
   The SDLC pack is deprecated and will be removed in a future release. Use the Archon
