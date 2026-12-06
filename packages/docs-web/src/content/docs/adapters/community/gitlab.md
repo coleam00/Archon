@@ -92,6 +92,8 @@ GITLAB_TOKEN=glpat-your-token-here
 GITLAB_WEBHOOK_SECRET=your-secret-here
 ```
 
+For a self-hosted GitLab served under a path, include the path, such as `GITLAB_URL=https://example.com/gitlab`. The adapter calls the API, stores repository URLs and clones under that path.
+
 Optional:
 
 ```ini

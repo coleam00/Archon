@@ -5,6 +5,14 @@ import * as codebaseDb from '@archon/core/db/codebases';
 import { getCommandFolderSearchPaths, getProjectSourcePath } from '@archon/paths';
 import { getLog } from './log';
 
+/**
+ * A project's web URL under the adapter's base URL, path included, as registration
+ * stores it. The clone URL is this plus `.git`, so the two cannot disagree.
+ */
+export function projectUrl(gitlabUrl: string, projectPath: string): string {
+  return `${gitlabUrl}/${projectPath}`;
+}
+
 export async function getOrCreateCodebaseForRepo(
   gitlabUrl: string,
   projectPath: string
@@ -13,7 +21,7 @@ export async function getOrCreateCodebaseForRepo(
   repoPath: string;
   isNew: boolean;
 }> {
-  const repoUrlNoGit = `${gitlabUrl}/${projectPath}`;
+  const repoUrlNoGit = projectUrl(gitlabUrl, projectPath);
   const repoUrlWithGit = `${repoUrlNoGit}.git`;
 
   let existing = await codebaseDb.findCodebaseByRepoUrl(repoUrlNoGit);

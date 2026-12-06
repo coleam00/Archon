@@ -279,6 +279,39 @@ describe('GitLabAdapter', () => {
     expect(mockHandleMessage).toHaveBeenCalledTimes(1);
   });
 
+  test('GitLab served under a path is cloned from the URL registration stored', async () => {
+    const adapter = createAdapter({ gitlabUrl: 'https://host.example.com/gitlab/' });
+    const path = join(tmpdir(), `archon-gitlab-path-${randomUUID()}`);
+    mockFindCodebaseByRepoUrl.mockResolvedValueOnce(null);
+    mockCreateCodebase.mockResolvedValueOnce({
+      id: 'under-path',
+      name: 'mygroup/myproject',
+      default_cwd: path,
+      repository_url: 'https://host.example.com/gitlab/mygroup/myproject',
+    });
+    mockGetOrCreateConversation.mockResolvedValueOnce({
+      id: 'conv-under-path',
+      codebase_id: null,
+      cwd: null,
+      platform_type: 'gitlab',
+      platform_conversation_id: 'mygroup/myproject#1',
+    });
+    mockUpdateConversation.mockResolvedValueOnce(undefined);
+    mockCreateCodebase.mockClear();
+    mockCloneRepository.mockClear();
+
+    await adapter.handleWebhook(createNotePayload({ note: '@archon help' }), 'test-secret');
+
+    expect(mockCreateCodebase).toHaveBeenCalledWith(
+      expect.objectContaining({
+        repository_url: 'https://host.example.com/gitlab/mygroup/myproject',
+      })
+    );
+    expect(mockCloneRepository.mock.calls[0]?.[0]).toBe(
+      'https://host.example.com/gitlab/mygroup/myproject.git'
+    );
+  });
+
   test('allocated checkout path reaches preparation and conversation storage', async () => {
     const adapter = createAdapter();
     const path = '/tmp/test-workspaces/mygroup/myproject-2/source';

@@ -9,6 +9,7 @@ import {
   type GitError,
 } from '@archon/git';
 import { getLog } from './log';
+import { projectUrl } from './registration';
 import type { GitLabClient } from './types';
 
 /**
@@ -37,8 +38,7 @@ export async function ensureRepoReady(
   if (!storage) throw new Error(`Cannot derive project storage for ${repoPath}`);
   await ensureProjectStructure(storage.owner, storage.repo);
 
-  const urlObj = new URL(client.gitlabUrl);
-  const repoUrl = `${urlObj.protocol}//${urlObj.host}/${projectPath}.git`;
+  const repoUrl = `${projectUrl(client.gitlabUrl, projectPath)}.git`;
   await addSafeDirectory(toRepoPath(repoPath));
   const cloneResult = await cloneRepository(repoUrl, toRepoPath(repoPath), {
     credentials: { username: 'oauth2', password: client.token },
