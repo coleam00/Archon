@@ -17,6 +17,7 @@ import {
   CONFORMANCE_CONVERSATION_ID,
   resourceStartFixtures,
 } from '@archon/workflows/store-conformance';
+import { readItemOfRun } from '@archon/workflows/item-read';
 import { answerAttentionItem } from '../operations/attention-items';
 import { ask, itemDeps, openRefs, operator, type Harness } from './item-asks.conformance';
 
@@ -132,6 +133,123 @@ export function describeSqlItemStopConformance(makeHarness: () => Promise<Harnes
       expect(await stopped()).toEqual([]);
       // Nothing about the stop was erased: its run still records it.
       expect((await harness.store.getWorkflowRun(stop))?.metadata).toHaveProperty('item_stopped');
+    } finally {
+      await harness.close();
+    }
+  });
+
+  test('the item read and attention agree on whether a failed item is stopped', async () => {
+    const harness = await makeHarness();
+    try {
+      const deps = itemDeps(harness);
+      const reads = async (runId: string) => {
+        const read = await readItemOfRun(deps.queue, runId);
+        const stops = (await listAttentionQueue(deps.queue)).filter(
+          item =>
+            'kind' in item &&
+            item.kind === 'stopped' &&
+            item.item !== undefined &&
+            item.item.key === read?.item.key
+        );
+        const [stop] = stops;
+        return {
+          state: read?.standing.state,
+          stops: stops.length,
+          // A failed item stands at the run its listed stop names.
+          ...(read?.standing.state === 'failed'
+            ? {
+                runId: read.standing.runId,
+                stopRunId: stop !== undefined && 'stoppedIn' in stop ? stop.stoppedIn.runId : null,
+              }
+            : {}),
+        };
+      };
+      const schedule = () => {
+        const resumeAt = new Date(Date.now() + 60_000).toISOString();
+        return { reason: 'quota', attempt: 1, maxAttempts: 3, resumeAt, deadlineAt: resumeAt };
+      };
+
+      // The rule both read: a failed last step is stopped, and the item stands failed.
+      const plain = await failOnItem(harness, 'build', 'plain');
+      expect(await reads(plain)).toEqual({
+        state: 'failed',
+        stops: 1,
+        runId: plain,
+        stopRunId: plain,
+      });
+
+      // A failed run with a scheduled resume resumes by itself: it waits.
+      const scheduled = await failOnItem(harness, 'build', 'scheduled');
+      await harness.store.updateWorkflowRun(scheduled, {
+        metadata: { scheduled_resume: schedule() },
+      });
+      expect(await reads(scheduled)).toEqual({ state: 'waiting', stops: 0 });
+
+      // An older scheduled failure does not hide a newer failure attention lists.
+      const older = await failOnItem(harness, 'build', 'older');
+      await harness.store.updateWorkflowRun(older, {
+        metadata: { scheduled_resume: schedule() },
+      });
+      const newer = await failOnItem(harness, 'plan', 'older');
+      expect(await reads(newer)).toEqual({
+        state: 'failed',
+        stops: 1,
+        runId: newer,
+        stopRunId: newer,
+      });
+
+      // A merge recorded on an item whose failed step waits for a scheduled resume is done.
+      const merging = await failOnItem(harness, 'build', 'merging');
+      await harness.store.updateWorkflowRun(merging, {
+        metadata: { scheduled_resume: schedule() },
+      });
+      const projectKey = (await readItemOfRun(deps.queue, merging))?.item.projectKey ?? '';
+      await harness.store.recordItemMerge({
+        projectKey,
+        key: 'merging',
+        change: 'https://example.test/pull/2',
+        commit: null,
+        at: new Date().toISOString(),
+        via: 'cli',
+        fromRun: null,
+      });
+      expect(await reads(merging)).toEqual({ state: 'done', stops: 0 });
+
+      // A failure with an unknown outcome stays listed after a later run completes: the item
+      // stands failed, at the failed run.
+      const unknown = await createOnItem(harness, 'build', 'unknown');
+      await harness.store.claimPendingWorkflowRun(unknown);
+      await harness.store.failWorkflowRun(unknown, 'write timed out', {
+        exitReason: 'outcome_unknown',
+      });
+      const after = await completeOnItem(harness, 'plan', 'planned', undefined, 'unknown');
+      expect(await reads(after)).toEqual({
+        state: 'failed',
+        stops: 1,
+        runId: unknown,
+        stopRunId: unknown,
+      });
+
+      // The same holds when the run that failed observes the item.
+      const observing = await createOnItem(harness, 'check', 'observed', true);
+      await harness.store.claimPendingWorkflowRun(observing);
+      await harness.store.failWorkflowRun(observing, 'write timed out', {
+        exitReason: 'outcome_unknown',
+      });
+      const next = await completeOnItem(harness, 'plan', 'planned', undefined, 'observed');
+      expect(await reads(next)).toEqual({
+        state: 'failed',
+        stops: 1,
+        runId: observing,
+        stopRunId: observing,
+      });
+
+      // A later run moved the item on, and deleting it does not undo that.
+      const failed = await failOnItem(harness, 'build', 'moved');
+      const later = await completeOnItem(harness, 'plan', 'landed', undefined, 'moved');
+      const { deleteWorkflowRun } = await import('./workflow-run-writes');
+      await deleteWorkflowRun(later);
+      expect(await reads(failed)).toEqual({ state: 'resting', stops: 0 });
     } finally {
       await harness.close();
     }
