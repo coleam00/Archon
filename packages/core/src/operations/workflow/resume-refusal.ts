@@ -65,13 +65,6 @@ export class ResumeRefusedError extends Error {
   }
 }
 
-/** A `not_resumable` refusal, naming the restart command when the run has one. */
-export function notResumable(message: string, restartCommand?: string): PrecheckRefusal {
-  return restartCommand === undefined
-    ? { kind: 'not_resumable', message }
-    : { kind: 'not_resumable', message, restartCommand };
-}
-
 /**
  * The refusal a resume attempt threw, or undefined when the error is not a refusal. A caller
  * rethrows an undefined result: an unexpected failure stays an error on every surface.
