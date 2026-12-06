@@ -663,3 +663,21 @@ test('a rewrite destination that carries credentials is refused without exposing
   expect(await branches(other)).toBe('');
   expect(await branches(remote)).toBe(`refs/heads/${branch} ${initial}`);
 });
+
+test('a GitHub read that never answers fails within its own bound and never reaches the write', async () => {
+  const { pushPullRequest } = await import('./push');
+  const phases: string[] = [];
+  const started = Date.now();
+  await expect(
+    pushPullRequest(
+      request,
+      () => new Promise<Response>(() => {}),
+      token,
+      phase => phases.push(phase),
+      { preflightMs: 20, aftermathMs: 20, localReadMs: 20 }
+    )
+  ).rejects.toThrow('The GitHub reads before the push timed out');
+  expect(Date.now() - started).toBeLessThan(5_000);
+  expect(phases).toEqual([]);
+  expect(exec.mock.calls.some(([, args]) => (args as string[]).includes('push'))).toBe(false);
+});

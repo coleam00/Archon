@@ -1,6 +1,9 @@
 import { z } from 'zod';
 import {
+  PR_PUSH_AFTERMATH_TIMEOUT_MS,
+  PR_PUSH_LOCAL_READ_TIMEOUT_MS,
   PR_PUSH_GIT_TIMEOUT_MS,
+  PR_PUSH_PREFLIGHT_TIMEOUT_MS,
   type ForgeError,
   type ForgeMutationRequest,
   type ForgePrRecord,
@@ -31,6 +34,42 @@ const branchSchema = z.object({
 });
 
 type PushPreflight = { ok: true; head: RepoRef } | { ok: false; error: ForgeError };
+
+/**
+ * The bounds each phase of reads runs under. The host deadline has to contain the full Git write,
+ * so no phase of unbounded reads may spend the time that write was promised.
+ */
+export interface PushBudgets {
+  preflightMs: number;
+  aftermathMs: number;
+  localReadMs: number;
+}
+
+const DEFAULT_BUDGETS: PushBudgets = {
+  preflightMs: PR_PUSH_PREFLIGHT_TIMEOUT_MS,
+  aftermathMs: PR_PUSH_AFTERMATH_TIMEOUT_MS,
+  localReadMs: PR_PUSH_LOCAL_READ_TIMEOUT_MS,
+};
+
+/** A read that answers before its phase's deadline, or fails the operation. */
+async function boundedUntil<T>(
+  phase: string,
+  deadline: number,
+  read: () => Promise<T>
+): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const expired = new Promise<never>((_, reject) => {
+    timer = setTimeout(
+      () => reject(new GitHubError({ kind: 'unavailable', message: `${phase} timed out` })),
+      Math.max(0, deadline - Date.now())
+    );
+  });
+  try {
+    return await Promise.race([read(), expired]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 /**
  * The one owner of the refusal rules that read a pull request's head: what the caller asked for,
@@ -155,7 +194,11 @@ function withoutUserinfo(destination: string): string {
     : `${destination.slice(0, authorityStart)}${destination.slice(at + 1)}`;
 }
 
-async function rewrittenDestinations(checkout: string, url: string): Promise<string[]> {
+async function rewrittenDestinations(
+  checkout: string,
+  url: string,
+  timeoutMs: number
+): Promise<string[]> {
   let stdout: string;
   try {
     ({ stdout } = await execFileAsync(
@@ -168,7 +211,7 @@ async function rewrittenDestinations(checkout: string, url: string): Promise<str
         '--get-regexp',
         '^url\\..*\\.(insteadOf|pushInsteadOf)$',
       ],
-      { timeout: 10000 }
+      { timeout: timeoutMs }
     ));
   } catch (cause) {
     if (cause instanceof GitFailure && cause.code === 1) return [];
@@ -193,17 +236,27 @@ async function rejectedPush(
   request: PushRequest,
   fetchImpl: Fetch,
   token: string,
-  evidence: ForgeError
+  evidence: ForgeError,
+  deadline: number
 ): Promise<ForgeResponse> {
   try {
-    const pr = prRecord(request.ref.repo, await readPull(fetchImpl, token, request.ref));
-    const preflight = await pushPreflight(request, fetchImpl, token, pr);
+    const classified = await boundedUntil(
+      'The GitHub reads that classify a rejected push',
+      deadline,
+      async () => {
+        const pr = prRecord(request.ref.repo, await readPull(fetchImpl, token, request.ref));
+        return { pr, preflight: await pushPreflight(request, fetchImpl, token, pr) };
+      }
+    );
     return refused(
       request,
-      !preflight.ok
-        ? { ...preflight.error, message: `${preflight.error.message}\n${evidence.message}` }
+      !classified.preflight.ok
+        ? {
+            ...classified.preflight.error,
+            message: `${classified.preflight.error.message}\n${evidence.message}`,
+          }
         : { ...evidence, kind: 'conflict' },
-      pr
+      classified.pr
     );
   } catch (cause) {
     const error = githubErrorDetail(cause);
@@ -215,12 +268,18 @@ export async function pushPullRequest(
   request: PushRequest,
   fetchImpl: Fetch,
   token: string,
-  submit: Submit
+  submit: Submit,
+  budgets: PushBudgets = DEFAULT_BUDGETS
 ): Promise<ForgeResponse> {
-  const before = prRecord(request.ref.repo, await readPull(fetchImpl, token, request.ref));
+  const preflightDeadline = Date.now() + budgets.preflightMs;
+  const before = await boundedUntil('The GitHub reads before the push', preflightDeadline, () =>
+    readPull(fetchImpl, token, request.ref).then(pull => prRecord(request.ref.repo, pull))
+  );
   if (before.head_revision === request.commit)
     return applied(request, { changed: false, pr: before });
-  const preflight = await pushPreflight(request, fetchImpl, token, before);
+  const preflight = await boundedUntil('The GitHub reads before the push', preflightDeadline, () =>
+    pushPreflight(request, fetchImpl, token, before)
+  );
   if (!preflight.ok) return refused(request, preflight.error, before);
   const { head } = preflight;
   const { path } = location(head);
@@ -237,7 +296,7 @@ export async function pushPullRequest(
         '--end-of-options',
         `${request.commit}^{commit}`,
       ],
-      { timeout: 10000 }
+      { timeout: budgets.localReadMs }
     );
     if (local.stdout.trim() !== request.commit)
       return refused(
@@ -245,7 +304,7 @@ export async function pushPullRequest(
         { kind: 'invalid_request', message: 'commit must identify a local commit object' },
         before
       );
-    const rewritten = await rewrittenDestinations(request.checkout, url.href);
+    const rewritten = await rewrittenDestinations(request.checkout, url.href, budgets.localReadMs);
     if (rewritten.length > 0)
       return refused(
         request,
@@ -286,14 +345,18 @@ export async function pushPullRequest(
   } catch (cause) {
     const evidence = pushError(cause, token);
     return targetRejected(cause, refspec)
-      ? rejectedPush(request, fetchImpl, token, evidence)
+      ? rejectedPush(request, fetchImpl, token, evidence, Date.now() + budgets.aftermathMs)
       : unknown(request, evidence);
   }
   submit('acknowledged');
   const leaveBehind = `commit ${request.commit} may remain on ${head.path}:${before.head}`;
   let after: ForgePrRecord;
   try {
-    after = prRecord(request.ref.repo, await readPull(fetchImpl, token, request.ref));
+    after = await boundedUntil(
+      'The GitHub read-back after the push',
+      Date.now() + budgets.aftermathMs,
+      () => readPull(fetchImpl, token, request.ref).then(pull => prRecord(request.ref.repo, pull))
+    );
   } catch (cause) {
     return unreadable(request, 'Pushed pull request could not be read back', cause, leaveBehind);
   }
