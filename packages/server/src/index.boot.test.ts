@@ -344,7 +344,9 @@ mock.module('./auth', () => ({
   getSignupMode: (): 'disabled' => 'disabled',
   isArchonOwnedAuthPath: (): boolean => false,
 }));
+const realGit = await import('@archon/git');
 mock.module('@archon/git', () => ({
+  ...realGit,
   execFileAsync: async (): Promise<{ stdout: string; stderr: string }> => ({
     stdout: '',
     stderr: '',

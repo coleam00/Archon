@@ -4,9 +4,24 @@ import { checkConfigFiles, checkCwdEnvIsolation } from './doctor-config';
 
 describe('checkConfigFiles', () => {
   it('passes and names the resolved default assistant', async () => {
-    const result = await checkConfigFiles('/repo', async () => ({ assistant: 'codex' }));
+    const result = await checkConfigFiles(
+      '/repo',
+      async () => ({ assistant: 'codex' }),
+      async () => []
+    );
     expect(result.status).toBe('pass');
     expect(result.message).toContain('codex');
+  });
+
+  it('warns, listing every ignored key', async () => {
+    const ignored = ["/repo/.archon/config.yaml: unknown key 'foo' is ignored", 'b'];
+    const result = await checkConfigFiles(
+      '/repo',
+      async () => ({ assistant: 'codex' }),
+      async () => ignored
+    );
+    expect(result.status).toBe('warn');
+    expect(result.message).toContain("unknown key 'foo'");
   });
 
   it('fails with the loader message when assistants config is invalid', async () => {

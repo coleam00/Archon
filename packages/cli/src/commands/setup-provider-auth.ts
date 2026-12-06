@@ -13,6 +13,7 @@ import {
   validateProviderConcurrencyConfig,
   yamlTextReadsAs,
 } from '@archon/core/config';
+import { parseConfigMapping, validateConfigMapping } from '@archon/core/config/config-file';
 import { loadGlobalConfig } from '@archon/core/config/config-loader';
 import { piEnvVarNames, primaryPiEnvVar } from '@archon/providers';
 import { CODEX_SETUP_ENV } from '@archon/providers/codex/setup-env';
@@ -600,7 +601,7 @@ export async function writeHomePiModelConfig(model: string): Promise<void> {
   let original: unknown;
   try {
     if (doc.errors.length > 0) throw doc.errors[0];
-    original = Bun.YAML.parse(existing) ?? {};
+    original = parseConfigMapping(existing, configPath, 'global');
   } catch {
     log.warning(`Could not parse ${configPath}; the Pi model was not written.`);
     manualNote();
@@ -626,9 +627,18 @@ export async function writeHomePiModelConfig(model: string): Promise<void> {
     return;
   }
   const next = doc.toString();
-  // Check the text admission will read, parsed the way admission parses it: the `yaml`
-  // library resolves merge keys (`<<`) differently from Bun's parser.
-  validateProviderConcurrencyConfig(Bun.YAML.parse(next) ?? {}, configPath);
+  // Check the provider caps admission will read, parsed and validated the way every reader
+  // does: the `yaml` library resolves merge keys (`<<`) differently from the loader's parser.
+  // Only the Pi defaults and the caps are checked, so an unrelated bad block does not stop
+  // setup from saving the model.
+  const written = parseConfigMapping(next, configPath, 'global');
+  const writtenPi = isConfigRecord(written.assistants) ? written.assistants.pi : undefined;
+  const { config } = validateConfigMapping(
+    { concurrency: written.concurrency, assistants: { pi: writtenPi } },
+    configPath,
+    'global'
+  );
+  validateProviderConcurrencyConfig(config, configPath);
   if (!yamlTextReadsAs(next, expected)) {
     log.warning(
       `Could not preserve other settings in ${configPath}; the Pi model was not written.`

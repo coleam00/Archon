@@ -1,13 +1,11 @@
-import { readFile } from 'node:fs/promises';
-import { z } from 'zod';
 import { getArchonConfigPath, type ArchonStoreKind } from '@archon/paths';
 import { FileStoreUnsupportedError } from '@archon/workflows/file-store';
-import { WORKFLOW_STORE_KINDS, type WorkflowStoreKind } from '@archon/workflows/store';
+import type { WorkflowStoreKind } from '@archon/workflows/store';
+import { readConfigFileAt } from './config-file';
 import { isPerUserGitHubEnabled } from '../github-auth/config';
 import { loadRunLimit } from './concurrency-config';
 import { loadProviderConcurrencyCaps } from './provider-concurrency';
 
-const selectionSchema = z.looseObject({ store: z.enum(WORKFLOW_STORE_KINDS).optional() });
 function refuseDatabaseUrl(): void {
   if (process.env.DATABASE_URL)
     throw new FileStoreUnsupportedError(
@@ -15,14 +13,8 @@ function refuseDatabaseUrl(): void {
     );
 }
 export async function loadStoreSelection(): Promise<WorkflowStoreKind> {
-  let content: string;
-  try {
-    content = await readFile(getArchonConfigPath(), 'utf8');
-  } catch (error) {
-    if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return 'database';
-    throw error;
-  }
-  const selected = selectionSchema.parse(Bun.YAML.parse(content) ?? {}).store ?? 'database';
+  const read = await readConfigFileAt(getArchonConfigPath(), 'global');
+  const selected = read?.config.store ?? 'database';
   if (selected === 'files') refuseDatabaseUrl();
   return selected;
 }
