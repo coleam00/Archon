@@ -25,19 +25,22 @@ import { getTerminalRecord } from '@archon/workflows/terminal-record';
 import type { TokenUsage } from '@archon/providers/types';
 import { isWorkflowWaitContext, readRunStopReason } from '@archon/workflows/schemas/workflow-run';
 import type { GateResolutionEvent } from './workflows';
+import { loggedText } from '../test/mocks/logger';
 
 const workflowWarnings = mock((_context: unknown, _message: string) => {});
+// Every other level, so a test can check that nothing logged carries metadata contents.
+const otherDiagnostics = mock((..._args: unknown[]) => {});
 
 const actualPaths = await import('@archon/paths');
 mock.module('@archon/paths', () => ({
   ...actualPaths,
   createLogger: () => ({
-    info() {},
+    info: otherDiagnostics,
     warn: workflowWarnings,
-    error() {},
-    debug() {},
-    trace() {},
-    fatal() {},
+    error: otherDiagnostics,
+    debug: otherDiagnostics,
+    trace: otherDiagnostics,
+    fatal: otherDiagnostics,
   }),
   // Consumed by workflow-operations (gate-staging tests below).
   captureApprovalResolved: () => undefined,
@@ -599,7 +602,8 @@ describe('terminal workflow transitions — real SQLite', () => {
     'malformed metadata does not prevent %s without a metadata merge',
     async status => {
       const runId = `terminal-malformed-${status}`;
-      const rawMetadata = '{"private":"must-not-be-logged"';
+      // Bun's parse error quotes the unexpected token, so a logged SyntaxError would carry it.
+      const rawMetadata = '{"private": leakmarker}';
       await seed(runId, 'running', "datetime('now')");
       await db.query('UPDATE remote_agent_workflow_runs SET metadata = $1 WHERE id = $2', [
         rawMetadata,
@@ -622,10 +626,10 @@ describe('terminal workflow transitions — real SQLite', () => {
       );
       expect(stored.rows[0]?.metadata).toBe(rawMetadata);
       expect(workflowWarnings).toHaveBeenCalledWith(
-        { workflowRunId: runId, errorType: 'SyntaxError' },
-        'db.workflow_run_metadata_parse_failed'
+        { workflowRunId: runId },
+        'db.metadata_not_object'
       );
-      expect(JSON.stringify(workflowWarnings.mock.calls)).not.toContain('must-not-be-logged');
+      expect(loggedText(workflowWarnings, otherDiagnostics)).not.toContain('leakmarker');
     }
   );
 
@@ -639,12 +643,12 @@ describe('terminal workflow transitions — real SQLite', () => {
     'preserves $label metadata when reading and terminating',
     async ({ label, raw, expected, warned }) => {
       const runId = `terminal-valid-${label}`;
-      workflowWarnings.mockClear();
       await seed(runId, 'running', "datetime('now')");
       await db.query('UPDATE remote_agent_workflow_runs SET metadata = $1 WHERE id = $2', [
         raw,
         runId,
       ]);
+      workflowWarnings.mockClear();
       const metadataBefore: unknown = (await getWorkflowRun(runId))?.metadata;
       expect(metadataBefore).toEqual(expected);
       await cancelWorkflowRun(runId);
@@ -656,12 +660,15 @@ describe('terminal workflow transitions — real SQLite', () => {
         [runId]
       );
       expect(stored.rows[0]?.metadata).toBe(raw);
-      const notObjectWarning = [
-        { workflowRunId: runId, valueType: 'object' },
-        'db.workflow_run_metadata_not_object',
-      ];
-      if (warned) expect(workflowWarnings).toHaveBeenCalledWith(...notObjectWarning);
-      else expect(workflowWarnings.mock.calls).not.toContainEqual(notObjectWarning);
+      const metadataWarnings = workflowWarnings.mock.calls.filter(
+        ([, message]) => message === 'db.metadata_not_object'
+      );
+      if (warned)
+        expect(metadataWarnings).toContainEqual([
+          { workflowRunId: runId },
+          'db.metadata_not_object',
+        ]);
+      else expect(metadataWarnings).toEqual([]);
     }
   );
 
