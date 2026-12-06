@@ -16,6 +16,7 @@ import {
   type RunLayersContext,
   type SessionResumeIntent,
 } from '../../run-context';
+import type { ResumeFork } from '../../resume-lineage';
 import { isInsideAny } from '../../checkout-guard';
 import {
   resolveNodeMcp,
@@ -36,6 +37,8 @@ export interface AgentBindingRequest {
   resumeIntent: SessionResumeIntent;
   /** The node named by `context: { resume }`, when it resumes one. */
   namedResumeSourceNodeId: string | undefined;
+  /** The point a named resume forks, when it forks one. */
+  fork: ResumeFork | undefined;
   /** Only inside a loop_group body; tags lifecycle rows with the iteration. */
   iteration: number | undefined;
   nodeContext: SendMessageContext;
@@ -60,7 +63,7 @@ export async function bindAgentNode(
   request: AgentBindingRequest
 ): Promise<AgentBinding> {
   const { deps, cwd, workflowSourceRoots } = ctx;
-  const { stepName, provider, namedResumeSourceNodeId } = request;
+  const { stepName, provider, namedResumeSourceNodeId, fork } = request;
   const homeMcpDirectory = readHomeMcpDirectory(node);
   const verifiedMcpFiles =
     homeMcpDirectory !== undefined
@@ -113,6 +116,12 @@ export async function bindAgentNode(
         ? {
             sessionSourceNodeId: namedResumeSourceNodeId,
             sessionForkRequested: request.resumeIntent !== 'owner-continuation',
+            ...(fork !== undefined && fork.forkKey !== namedResumeSourceNodeId
+              ? { sessionForkedNodeId: fork.forkKey }
+              : {}),
+            ...(fork !== undefined && fork.dropped.length > 0
+              ? { sessionDroppedBranches: [...fork.dropped] }
+              : {}),
           }
         : {}),
       ...(nodeMcp.kind === 'unavailable' ? { mcpUnavailable: nodeMcp.record } : {}),

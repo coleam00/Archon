@@ -459,7 +459,15 @@ export function registerOwnerResumeTests(fixture: ReturnType<typeof setupAddress
       (
         store.upsertWorkflowRunNodeSession as Mock<IWorkflowStore['upsertWorkflowRunNodeSession']>
       ).mock.calls.map(c => c[0].node_id)
-    ).toEqual(['outer.local', 'outer.local']);
+    ).toEqual([
+      'outer.local',
+      // A resumer's session is forkable too, so each owner turn is checkpointed (#6470).
+      'outer.inner.owner',
+      'outer.inner.owner',
+      'outer.local',
+      'outer.inner.owner',
+      'outer.inner.owner',
+    ]);
   });
 
   it('keeps the Pi work session rather than a later repair session', async () => {

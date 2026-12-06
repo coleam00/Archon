@@ -32,6 +32,7 @@ import { getLog } from '../../log';
 import { runLayers } from '../../run-layers';
 import { sumTokenUsage } from '../../usage';
 import type { RunLayersContext } from '../../run-context';
+import { directResumeOwners, resolveResumeLineage, type ResumeLineage } from '../../resume-lineage';
 import { nodeTemplateReferences } from '../../references';
 import { loopBodyScope, type LoopBodyScope } from '../../loop-scope';
 import { shouldContinueStreamingForStatus } from '../../run-control';
@@ -317,7 +318,8 @@ function bodyIteration(run: LoopGroupRun, state: LoopGroupState, i: number): Bod
     // Gate on the literal i === 1 (not startIteration): on interactive resume the
     // first processed iteration must continue the restored pre-pause session.
     nodeSessionHandles: new Map(ctx.nodeSessionHandles),
-    namedResumeSourceIds: ctx.namedResumeSourceIds,
+    forkableSessionNodeIds: ctx.forkableSessionNodeIds,
+    resumeEntryLineages: groupEntryLineages(ctx, node),
     bodySessionCursors: resume.bodySessionCursors,
     bodySessionCursorAncestry: resume.bodySessionCursorAncestry,
     lastSequentialSession: group.fresh_context || i === 1 ? undefined : state.lastSequentialSession,
@@ -340,6 +342,29 @@ function bodyIteration(run: LoopGroupRun, state: LoopGroupState, i: number): Bod
     loopBodyScopes: [...ctx.loopBodyScopes, iterScope],
   };
   return { iterCtx, scopedNodeOutputs, prevSnapshot, terminalSuspendNode };
+}
+
+/**
+ * For each outside source a body owner resumes, the lineage the group itself is reached
+ * with in the enclosing scope: an owner's first turn continues it (#6470).
+ */
+function groupEntryLineages(
+  ctx: RunLayersContext,
+  group: LoopGroupRun['node']
+): Map<string, ResumeLineage> {
+  const handles = ctx.nodeSessionHandles;
+  const lineages = new Map<string, ResumeLineage>();
+  for (const { sourceId } of directResumeOwners(group)) {
+    const { chain, dropped } = resolveResumeLineage(
+      ctx.layers.flat(),
+      group.id,
+      sourceId,
+      key => handles?.has(key) === true,
+      ctx.resumeEntryLineages?.get(sourceId)
+    );
+    lineages.set(sourceId, { chain, dropped });
+  }
+  return lineages;
 }
 
 /** Accumulate usage across iterations (charged on the failure paths too). */

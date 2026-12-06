@@ -53,3 +53,21 @@ export function fixtureWaitLabelsFailure(
   }
   return undefined;
 }
+
+/** The session a named resume's first reached turn continues, as the dry-run trace models it. */
+export function fixtureSessionContinuesFailure(
+  result: DryRunResult,
+  declaration: FixtureDeclaration
+): string | undefined {
+  if (declaration['session-continues'] === undefined) return undefined;
+  for (const [nodeId, expected] of Object.entries(declaration['session-continues'])) {
+    const entry = result.trace.find(e => e.nodeId === nodeId && e.session !== undefined);
+    if (entry?.session === undefined) {
+      return `expected node '${nodeId}' to continue a named session, but it was not reached`;
+    }
+    if (entry.session.continues !== expected) {
+      return `expected node '${nodeId}' to continue '${expected}', but it continues '${entry.session.continues}'`;
+    }
+  }
+  return undefined;
+}

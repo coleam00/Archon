@@ -31,11 +31,8 @@ import { writeInvocationListings } from '../../../invocation-listings';
 import { substituteWorkflowVariables } from '../../../workflow-variables';
 import { detectCompletionSignal, stripCompletionTags } from '../../../executor-shared';
 import { safeSendMessage } from '../../../platform-messages';
-import {
-  ownsBodySessionCursor,
-  type RunLayersContext,
-  type SequentialSessionCursor,
-} from '../../run-context';
+import type { RunLayersContext, SequentialSessionCursor } from '../../run-context';
+import { ownsBodySessionCursor } from '../../resume-lineage';
 import { nodeTemplateReferences } from '../../references';
 import {
   findLoopGroupTerminalSuspendNode,

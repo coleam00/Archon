@@ -273,6 +273,7 @@ describe('parseFixtureFile', () => {
       inputs: { branch: 'task-123' },
       'resolved-text-contains': { 'node-a': 'task-123' },
       'wait-labels': { 'node-a': { stage: 'deliver' } },
+      'session-continues': { 'node-a': 'node-b' },
     };
     expect(parseFixtureFile(Bun.YAML.stringify({ fixture: declaration }), 'x').declaration).toEqual(
       declaration
@@ -1217,6 +1218,63 @@ describe('runFixtures', () => {
     });
 
     expect(report.passed).toBe(1);
+  });
+
+  it.each([
+    { expected: 'corrections.owner', passes: true },
+    { expected: 'implement', passes: false },
+  ])('asserts the session a named resume continues ($passes)', async ({ expected, passes }) => {
+    const { cwd } = writeTempProject({
+      workflowYaml: [
+        'name: test-wf',
+        'description: test',
+        'nodes:',
+        '  - id: implement',
+        '    prompt: implement',
+        '  - id: fix',
+        '    prompt: fix',
+        '    context: { resume: implement }',
+        '    depends_on: [implement]',
+        '  - id: corrections',
+        '    depends_on: [fix]',
+        '    loop_group:',
+        '      until: DONE',
+        '      max_iterations: 2',
+        '      on_exhausted: complete',
+        '      nodes:',
+        '        - id: owner',
+        '          prompt: owner',
+        '          context: { resume: implement }',
+        '  - id: report',
+        '    prompt: report',
+        '    context: { resume: implement }',
+        '    depends_on: [corrections]',
+      ].join('\n'),
+      body: [
+        'fixture:',
+        '  session-continues:',
+        '    fix: implement',
+        '    owner: fix',
+        `    report: ${expected}`,
+        'implement: done',
+        'fix: done',
+        'owner: working',
+        'report: done',
+      ].join('\n'),
+    });
+
+    const report = await runFixtures({ workflows: workflowsOnDisk(cwd, ['test-wf']), cwd });
+
+    expect(report.results[0]).toMatchObject({
+      pass: passes,
+      outcome: 'completed',
+      ...(passes
+        ? {}
+        : {
+            failureReason:
+              "expected node 'report' to continue 'implement', but it continues 'corrections.owner'",
+          }),
+    });
   });
 
   it.each([

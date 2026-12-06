@@ -981,8 +981,13 @@ nodes:
             additionalProperties: false
 ```
 
-The owner's first executed turn immutably forks `implement`, preserving the source.
-Subsequent iterations continue that private branch with the same session ID. Reviewers
+The owner's first executed turn immutably forks `implement`, preserving the source. When
+a node upstream of the group also resumed `implement`, such as a `fix` step between them,
+the owner forks the newest such node instead, so it carries that node's turns too (see
+[Chains of resumers](/reference/workflow-language/#chains-of-resumers)).
+Subsequent iterations continue that private branch with the same session ID. Once the
+group completes, a node after it that resumes `implement` continues the owner's final
+session. Reviewers
 start fresh and cannot replace the owner's cursor. Explicit named ownership also wins
 over `fresh_context` and parallel-layer resets. Multiple owners fork separate branches;
 a skipped owner keeps its cursor, or waits to fork until its first executed turn.

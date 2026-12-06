@@ -1,6 +1,6 @@
 /**
  * The run state a DAG pass starts from: outputs of nodes a prior pass completed, the
- * cross-run session scopes (the launching thread's and the item's), and the provider sessions named resumes read.
+ * cross-run session scopes (the launching thread's and the item's), and the provider sessions named resumes fork.
  */
 import type { WorkflowDeps } from '../deps';
 import type {
@@ -21,13 +21,14 @@ import {
 import { resolvedBodyNodes } from '../graph-plan';
 import type { PersistedNodeOutput } from '../store';
 import { getLog } from './log';
+import { directResumeOwners, exportedOwnerKey } from './resume-lineage';
 import type { PersistScope, SequentialSessionCursor } from './run-context';
 
 export interface RestoredRunState {
   nodeOutputs: Map<string, NodeOutput>;
   persistScope: PersistScope | undefined;
   itemScope: PersistScope | undefined;
-  namedResumeSourceIds: ReadonlySet<string>;
+  forkableSessionNodeIds: ReadonlySet<string>;
   nodeSessionHandles: Map<string, SequentialSessionCursor>;
 }
 
@@ -39,12 +40,17 @@ export function restoreRunState(
   priorNodeSessions: readonly WorkflowRunNodeSession[] | undefined
 ): RestoredRunState {
   const nodeOutputs = priorNodeOutputs(workflow, workflowRun, priorCompletedNodes);
-  const namedResumeSourceIds = collectNamedResumeSources(workflow.nodes);
+  const forkableSessionNodeIds = collectForkableSessionNodes(workflow.nodes);
+  const exportedOwnerGroups = exportedOwnerGroupsByKey(workflow.nodes);
   const nodeSessionHandles = new Map<string, SequentialSessionCursor>();
   for (const row of priorNodeSessions ?? []) {
     // The completed-output snapshot is the authority for which nodes actually
-    // survived the previous pass. Never resurrect a handle without its completion.
-    if (namedResumeSourceIds.has(row.node_id) && nodeOutputs.has(row.node_id)) {
+    // survived the previous pass. Never resurrect a handle without its completion:
+    // a top-level node's own, or for an exported loop owner, its completed group's.
+    const completedId = forkableSessionNodeIds.has(row.node_id)
+      ? row.node_id
+      : exportedOwnerGroups.get(row.node_id);
+    if (completedId !== undefined && nodeOutputs.has(completedId)) {
       nodeSessionHandles.set(row.node_id, {
         sessionId: row.provider_session_id,
         provider: row.provider,
@@ -55,7 +61,7 @@ export function restoreRunState(
     nodeOutputs,
     persistScope: openPersistScope(store, workflow, workflowRun),
     itemScope: openItemScope(store, workflow, workflowRun),
-    namedResumeSourceIds,
+    forkableSessionNodeIds,
     nodeSessionHandles,
   };
 }
@@ -167,15 +173,34 @@ function runMayContinueItemSessions(nodes: readonly DagNode[]): boolean {
   );
 }
 
-/** Nodes whose provider session a `context: { resume }` node reads, loop_group bodies included. */
-function collectNamedResumeSources(nodes: readonly DagNode[]): Set<string> {
-  const sources = new Set<string>();
+/**
+ * Nodes whose completed provider session a `context: { resume }` node may fork, loop_group
+ * bodies included: every named source, and every node that itself resumes one, since a
+ * later resumer of the same source continues it (#6470).
+ */
+function collectForkableSessionNodes(nodes: readonly DagNode[]): Set<string> {
+  const forkable = new Set<string>();
   const collect = (level: readonly DagNode[]): void => {
     for (const node of level) {
-      if (isNodeContextResume(node.context)) sources.add(node.context.resume);
+      if (isNodeContextResume(node.context)) {
+        forkable.add(node.context.resume);
+        forkable.add(node.id);
+      }
       if (isLoopGroupNode(node)) collect(resolvedBodyNodes(node.loop_group));
     }
   };
   collect(nodes);
-  return sources;
+  return forkable;
+}
+
+/** The top-level group each exported owner session key belongs to. */
+function exportedOwnerGroupsByKey(nodes: readonly DagNode[]): Map<string, string> {
+  const groups = new Map<string, string>();
+  for (const node of nodes) {
+    if (!isLoopGroupNode(node)) continue;
+    for (const { ownerId } of directResumeOwners(node)) {
+      groups.set(exportedOwnerKey(node.id, ownerId), node.id);
+    }
+  }
+  return groups;
 }

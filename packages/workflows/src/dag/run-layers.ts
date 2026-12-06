@@ -32,12 +32,12 @@ import type { OperatorPauseBoundary } from './operator-pause-boundary';
 import { reachedUnknownOutcome } from './unknown-outcome';
 import {
   beginExecution,
-  ownsBodySessionCursor,
   type LayerNodeResult,
   type RunLayersContext,
   walkInvocation,
 } from './run-context';
 import { resolveRunInputs } from './references';
+import { ownsBodySessionCursor } from './resume-lineage';
 import { formatPersistedNodeOutput, persistedExecutionOutput } from './node-output';
 import { isCheckoutGuarded } from './checkout-guard';
 import { checkComposedBlockBoundaries, checkTriggerRule } from './trigger-rule';
@@ -674,7 +674,7 @@ function recordSessionCursors(
 ): void {
   const session = completedSession(result);
   if (session === undefined) return;
-  if (ctx.nodeSessionHandles !== undefined && ctx.namedResumeSourceIds?.has(result.nodeId)) {
+  if (ctx.nodeSessionHandles !== undefined && ctx.forkableSessionNodeIds?.has(result.nodeId)) {
     ctx.nodeSessionHandles.set(result.nodeId, session);
   }
   if (node && ownsBodySessionCursor(node, bodyNodeIds)) {

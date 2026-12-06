@@ -12,6 +12,7 @@ import { type ModelAliasPreset, type TierName } from '../../../model-validation'
 import { getLog } from '../../log';
 import { RunSourceUnreadableError } from '../../node-source';
 import { beginExecution, type RunLayersContext } from '../../run-context';
+import { directResumeOwners, exportedOwnerKey } from '../../resume-lineage';
 import type {
   InterruptedIteration,
   LoopGroupBodyResult,
@@ -197,9 +198,8 @@ async function executeLoopGroupBody(
   workflowTier: TierName | undefined,
   workflowPreset: ModelAliasPreset | undefined
 ): Promise<LoopGroupBodyResult> {
-  const { platform, conversationId, workflowRun } = ctx;
-  const group = node.loop_group;
-  const bodyNodes = resolvedBodyNodes(group);
+  const { workflowRun } = ctx;
+  const bodyNodes = resolvedBodyNodes(node.loop_group);
   const msgContext = { workflowId: workflowRun.id, nodeName: node.id };
   const stepName = ctx.stepNamePrefix + node.id;
   const run: LoopGroupRun = {
@@ -225,7 +225,27 @@ async function executeLoopGroupBody(
       await readInterruptedIteration(ctx, node, bodyNodes, stepName)
     ),
   };
-  const { resume } = run;
+  const result = await runGroupBody(run);
+  if (result.state === 'completed') exportOwnerSessions(run);
+  return result;
+}
+
+/**
+ * A completed group's owners' final sessions become forkable for the nodes after it, as
+ * resumers of their source (#6470). A failed or suspended group exports nothing.
+ */
+function exportOwnerSessions({ ctx, node, resume }: LoopGroupRun): void {
+  for (const { ownerId } of directResumeOwners(node)) {
+    const cursor = resume.bodySessionCursors?.get(ownerId);
+    if (cursor !== undefined)
+      ctx.nodeSessionHandles?.set(exportedOwnerKey(node.id, ownerId), cursor);
+  }
+}
+
+async function runGroupBody(run: LoopGroupRun): Promise<LoopGroupBodyResult> {
+  const { ctx, node, resume, msgContext, progress } = run;
+  const { platform, conversationId } = ctx;
+  const group = node.loop_group;
 
   const finalized = await finalizeGroupOnBareApprove(run);
   if (finalized !== undefined) {

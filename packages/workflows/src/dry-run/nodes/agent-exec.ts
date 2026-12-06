@@ -7,6 +7,7 @@ import type { NodeExecutionMetadata } from '../../schemas/node-execution';
 import {
   isAgentNode,
   isExecNode,
+  isNodeContextResume,
   type AgentNode,
   type ExecNode,
   type NodeOutput,
@@ -21,8 +22,11 @@ import {
   resolveText,
   stubFor,
   withResolution,
+  dryRunLeftSession,
   type DryRunContext,
 } from '../context';
+import type { DryRunTraceEntry } from '../schemas';
+import { ownsBodySessionCursor, resolveResumeLineage } from '../../dag/resume-lineage';
 import { completedOutput, generatedStubFor, type DryRunStubValue } from '../stubs';
 import {
   assertAuthoredBindings,
@@ -196,6 +200,7 @@ function hydrateStub(
     const hydrated = completedOutput(node, stub === undefined ? generatedStubFor(node) : stub);
     if (!hasAuthoredStub(node, ctx)) ctx.generatedOutputs.add(hydrated);
     if (tolerated) ctx.toleratedMissingStubs.add(node.id);
+    const session = isAgentNode(node) ? continuedSession(node, outputs, ctx) : undefined;
     outputs.set(node.id, hydrated);
     ctx.trace.push({
       nodeId: node.id,
@@ -206,6 +211,7 @@ function hydrateStub(
       output: hydrated.output,
       ...(iteration ? { iteration } : {}),
       ...withResolution(node, ctx),
+      ...(session !== undefined ? { session } : {}),
     });
     return;
   }
@@ -218,4 +224,36 @@ function hydrateStub(
     resolvedText,
     iteration
   );
+}
+
+/**
+ * The session a named resume continues, chosen as the executor chooses it: a body owner's
+ * own session once it holds one, else the fork point the graph resolves. Records the
+ * owner's session for its later iterations.
+ */
+function continuedSession(
+  node: AgentNode,
+  outputs: ReadonlyMap<string, NodeOutput>,
+  ctx: DryRunContext
+): DryRunTraceEntry['session'] {
+  if (!isNodeContextResume(node.context)) return undefined;
+  const source = node.context.resume;
+  const scope = ctx.sessionScope;
+  if (scope.ownerCursors?.has(node.id) === true) return { source, continues: node.id };
+  const fork = resolveResumeLineage(
+    scope.nodes,
+    node.id,
+    source,
+    key => dryRunLeftSession(key, outputs, scope),
+    scope.entry.get(source)
+  );
+  const bodyIds = new Set(scope.nodes.map(n => n.id));
+  if (scope.ownerCursors !== undefined && ownsBodySessionCursor(node, bodyIds)) {
+    scope.ownerCursors.add(node.id);
+  }
+  return {
+    source,
+    continues: fork.forkKey,
+    ...(fork.dropped.length > 0 ? { dropped: [...fork.dropped] } : {}),
+  };
 }

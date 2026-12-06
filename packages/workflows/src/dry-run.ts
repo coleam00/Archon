@@ -214,6 +214,12 @@ function createDryRunContext(
     ),
     assistantModels,
     ...(options.aiProfile ? { aiProfile: options.aiProfile } : {}),
+    sessionScope: {
+      nodes: options.workflow.nodes,
+      entry: new Map(),
+      ownerCursors: undefined,
+      exported: new Set(),
+    },
   };
 }
 
@@ -367,6 +373,10 @@ function formatDryRunTraceEntry(entry: DryRunTraceEntry): string[] {
   if (entry.state === 'skipped' && entry.diagnostic)
     lines.push(`  diagnostic: ${entry.diagnostic}`);
   if (entry.resolution) lines.push(...formatDryRunResolution(entry.resolution));
+  if (entry.session) {
+    const dropped = entry.session.dropped ? ` (dropped ${entry.session.dropped.join(', ')})` : '';
+    lines.push(`  session: continues ${entry.session.continues}${dropped}`);
+  }
   if (entry.resolvedText) lines.push(`  resolved: ${entry.resolvedText}`);
   if (entry.attentionAsk) lines.push(`  ask: ${JSON.stringify(entry.attentionAsk)}`);
   if (entry.output !== undefined) lines.push(`  output: ${entry.output}`);

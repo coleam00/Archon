@@ -36,6 +36,7 @@ import {
   type ResolvedWorkflow,
 } from '../schemas';
 import type { DryRunNodeType, DryRunResolution, DryRunTraceEntry } from './schemas';
+import type { ResumeLineage } from '../dag/resume-lineage';
 import {
   assertAuthoredStubSatisfiesSchema,
   generatedStubFor,
@@ -133,6 +134,32 @@ export interface DryRunContext
   scope: WorkflowModelScope;
   assistantModels: Readonly<Record<string, string | undefined>>;
   aiProfile?: ResolvedAiProfile;
+  /** What a named resume in the graph being simulated continues; swapped for each loop body. */
+  sessionScope: DryRunSessionScope;
+}
+
+/**
+ * The sessions a named resume may continue within one graph, as the executor holds them in
+ * `nodeSessionHandles`, `resumeEntryLineages` and `bodySessionCursors` (#6470).
+ */
+export interface DryRunSessionScope {
+  /** The graph's nodes: the workflow's, or a loop_group body's. */
+  nodes: readonly DagNode[];
+  /** Per outside source, the lineage the enclosing group was reached with. */
+  entry: ReadonlyMap<string, ResumeLineage>;
+  /** Inside a body: the owners that already hold a session in this group invocation. */
+  ownerCursors: Set<string> | undefined;
+  /** Owner sessions exported by groups that completed in this graph. */
+  exported: Set<string>;
+}
+
+/** A simulated node left a session another node may fork: it completed, or a group exported it. */
+export function dryRunLeftSession(
+  key: string,
+  outputs: ReadonlyMap<string, NodeOutput>,
+  scope: DryRunSessionScope
+): boolean {
+  return outputs.get(key)?.state === 'completed' || scope.exported.has(key);
 }
 
 export async function loadDryRunCommand(

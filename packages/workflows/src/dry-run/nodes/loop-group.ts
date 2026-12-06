@@ -10,8 +10,16 @@ import {
   recordSkipped,
   recordFailed,
   withResolution,
+  dryRunLeftSession,
   type DryRunContext,
+  type DryRunSessionScope,
 } from '../context';
+import {
+  directResumeOwners,
+  exportedOwnerKey,
+  resolveResumeLineage,
+  type ResumeLineage,
+} from '../../dag/resume-lineage';
 import { completionReason } from '../loop-completion';
 import { evaluateLoopCompletion } from '../until-bash';
 import { simulateNodes } from '../simulate';
@@ -53,6 +61,9 @@ export async function simulateLoopGroup(
   const outerLoopPrevOutputs = ctx.loopPrevOutputs;
   const outerLoopBodyScopes = ctx.loopBodyScopes;
   const outerLoopGroupPath = ctx.loopGroupPath;
+  const outerSessions = ctx.sessionScope;
+  const entry = groupEntryLineages(node, outputs, outerSessions);
+  const ownerCursors = new Set<string>();
   let loopPrevOutputs: Map<string, NodeOutput> | undefined;
   let lastOutput: NodeOutput = { state: 'completed', output: '' };
   for (let current = 1; current <= node.loop_group.max_iterations; current++) {
@@ -66,6 +77,7 @@ export async function simulateLoopGroup(
     ctx.loopPrevOutputs = loopPrevOutputs;
     ctx.loopBodyScopes = [...outerLoopBodyScopes, iterScope];
     ctx.loopGroupPath = [...outerLoopGroupPath, { groupId: node.id, iteration: current }];
+    ctx.sessionScope = { nodes: bodyNodes, entry, ownerCursors, exported: new Set() };
     try {
       ctx.interactionAdmission = loopBodyAdmission(outerAdmission);
       await simulateNodes(bodyPlan, bodyOutputs, ctx, current);
@@ -75,6 +87,7 @@ export async function simulateLoopGroup(
       ctx.loopPrevOutputs = outerLoopPrevOutputs;
       ctx.loopBodyScopes = outerLoopBodyScopes;
       ctx.loopGroupPath = outerLoopGroupPath;
+      ctx.sessionScope = outerSessions;
     }
     loopPrevOutputs = bodyOutputs;
     const iterationResult: NodeOutput = loopGroupIterationOutput(bodyNodes, bodyOutputs) ?? {
@@ -119,6 +132,7 @@ export async function simulateLoopGroup(
       [...outerLoopBodyScopes, iterScope]
     );
     if (groupCompletion.kind !== 'incomplete') {
+      exportOwnerSessions(node, ownerCursors, ctx);
       outputs.set(node.id, lastOutput);
       ctx.trace.push({
         nodeId: node.id,
@@ -132,7 +146,40 @@ export async function simulateLoopGroup(
       return;
     }
   }
+  if (node.loop_group.on_exhausted === 'complete') exportOwnerSessions(node, ownerCursors, ctx);
   endExhaustedGroup(node, outputs, ctx, lastOutput, iteration);
+}
+
+/** Per outside source a body owner resumes, the lineage the group is reached with. */
+function groupEntryLineages(
+  node: LoopGroupNode,
+  outputs: ReadonlyMap<string, NodeOutput>,
+  scope: DryRunSessionScope
+): Map<string, ResumeLineage> {
+  const lineages = new Map<string, ResumeLineage>();
+  for (const { sourceId } of directResumeOwners(node)) {
+    const { chain, dropped } = resolveResumeLineage(
+      scope.nodes,
+      node.id,
+      sourceId,
+      key => dryRunLeftSession(key, outputs, scope),
+      scope.entry.get(sourceId)
+    );
+    lineages.set(sourceId, { chain, dropped });
+  }
+  return lineages;
+}
+
+/** A completed group's owners' sessions count as resumers for the nodes after it. */
+function exportOwnerSessions(
+  node: LoopGroupNode,
+  ownerCursors: ReadonlySet<string>,
+  ctx: DryRunContext
+): void {
+  for (const { ownerId } of directResumeOwners(node)) {
+    if (ownerCursors.has(ownerId))
+      ctx.sessionScope.exported.add(exportedOwnerKey(node.id, ownerId));
+  }
 }
 
 function groupOutput(

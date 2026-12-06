@@ -561,9 +561,11 @@ export function registerOwnerBranchTests(fixture: ReturnType<typeof setupAddress
           .filter(c => c[0] === 'inner-owner')
           .map(c => [c[2], c[3]?.forkSession])
       ).toEqual([
-        ['S', true],
+        // The inner owner's first turn continues the outer owner, the newest upstream
+        // resumer of `source` (#6470).
+        ['O', true],
         ['I1', false],
-        ['S', true],
+        ['O', true],
       ]);
       expect(resumedStore.getState().metadata.approval).toMatchObject({
         bodySessionCursorAncestry: {
@@ -592,9 +594,9 @@ export function registerOwnerBranchTests(fixture: ReturnType<typeof setupAddress
           .filter(c => c[0] === 'inner-owner')
           .map(c => [c[2], c[3]?.forkSession])
       ).toEqual([
-        ['S', true],
+        ['O', true],
         ['I1', false],
-        ['S', true],
+        ['O', true],
         ['I2', false],
       ]);
       expect(thirdStore.getState().metadata.approval).toMatchObject({
