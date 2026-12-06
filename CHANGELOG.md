@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Breaking
+
+- A `script:` node whose `runtime:` is not the one its named script's file implies (`runtime: uv` on a `.ts` file, or `runtime: bun` on a `.py` file) now fails to load, with an error naming the node, the file and both runtimes. Before, the workflow loaded, a run executed the file with the file's runtime and ignored the node's, and `archon validate` reported the script as not found. Validate, the loader, dry run and the executor now share one named-script resolution. (#6828)
+
 ### Deprecated
 
 - The bundled `sdlc` pack is deprecated and will be removed in a future release. Every top-level run of one of its workflows says so once, in its startup message and as a notice, and `archon workflow list` marks its workflows. The Archon software factory replaces it: `archon plugin add dynamous-community/archon-software-factory`. To keep the SDLC pack as it is, install its frozen copy with `archon plugin add Wirasm/archon-sdlc-pack`.
@@ -28,7 +32,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- A `script:` node whose `runtime:` is not the one its named script's file implies (`runtime: uv` on a `.ts` file, or `runtime: bun` on a `.py` file) now fails to load, with an error naming the node, the file and both runtimes. Before, the workflow loaded, a run executed the file with the file's runtime and ignored the node's, and `archon validate` reported the script as not found. Validate, the loader, dry run and the executor now share one named-script resolution. (#6828)
 - When chat or conversation titles cannot resolve a model tier, the error names the tier each uses (`large` for chat, `small` for titles) and points to the console Settings page (`/console/settings` -> Model Tiers). `archon setup` says the same for a provider without built-in tiers, and no longer implies its chosen default model serves chat. (#6638)
 
 ### Removed
