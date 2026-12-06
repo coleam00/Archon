@@ -582,6 +582,10 @@ export const itemWindowQuerySchema = z.object({
     description:
       'Keep only the items that count for this pack (standing.pack), by pack key. Ordered and counted as with states. Name it on every page.',
   }),
+  all: z.enum(['true', 'false']).optional().openapi({
+    description:
+      'true answers every item of the window in one answer, with next null. With states or pack, each page places every item of the window again, so a reader that wants them all reads them this way to place each once. Not with after or limit.',
+  }),
 });
 
 /** GET /api/items/window response: a page of items, as `archon workflow items --json`. */

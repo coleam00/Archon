@@ -147,30 +147,28 @@ export async function getItemRuns(
   return {
     item: itemOf(row),
     runs,
-    descendantIds: await descendantRunIds(result.rows.map(run => run.id)),
+    descendantIds: await descendantRunIds(row.id),
   };
 }
 
 /**
- * Every run below `roots` by `parent_run_id`, reading ids only. Unbounded, unlike
- * `gatherDescendantRunIds`: a fan-out has no limit on its children, and a cut-off walk
- * would report an item with an open question as having none. `parent_run_id` is written
- * only when a run is created, naming a run that already exists, so the walk cannot cycle.
+ * Every run below item `itemId`'s own runs by `parent_run_id`, reading ids only, in one
+ * query. Unbounded, unlike `gatherDescendantRunIds`: a fan-out has no limit on its children,
+ * and a cut-off walk would report an item with an open question as having none.
+ * `parent_run_id` is written only when a run is created, naming a run that already exists,
+ * so the walk cannot cycle.
  */
-async function descendantRunIds(roots: readonly string[]): Promise<string[]> {
-  const found: string[] = [];
-  const queue = [...roots];
-  for (let id = queue.shift(); id !== undefined; id = queue.shift()) {
-    const children = await pool.query<{ id: string }>(
-      'SELECT id FROM remote_agent_workflow_runs WHERE parent_run_id = $1 ORDER BY started_at, id',
-      [id]
-    );
-    for (const child of children.rows) {
-      found.push(child.id);
-      queue.push(child.id);
-    }
-  }
-  return found;
+async function descendantRunIds(itemId: string): Promise<string[]> {
+  const found = await pool.query<{ id: string }>(
+    `WITH RECURSIVE tree(id) AS (
+       SELECT c.id FROM remote_agent_workflow_runs c
+        WHERE c.parent_run_id IN (SELECT r.id FROM remote_agent_workflow_runs r WHERE r.item_id = $1)
+       UNION SELECT c.id FROM remote_agent_workflow_runs c JOIN tree t ON c.parent_run_id = t.id
+     )
+     SELECT id FROM tree`,
+    [itemId]
+  );
+  return found.rows.map(run => run.id);
 }
 
 /** The item `key` names in project `projectKey`, or null when no start has made it yet. */

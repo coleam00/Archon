@@ -419,6 +419,23 @@ describe('reading an item over HTTP', () => {
     expect((await app.request('/api/items/window?project=no-such')).status).toBe(400);
   });
 
+  test('all=true answers the whole window with no cursor, and is refused beside a limit', async () => {
+    mockListItemsInWindow.mockImplementationOnce(async () => [item]);
+    mockListAttentionQueueRows.mockImplementationOnce(async () => []);
+    mockGetItemRuns.mockImplementationOnce(async () => ({
+      item,
+      runs: [asking],
+      descendantIds: [],
+    }));
+    const { app } = makeApp();
+    const window = `/api/items/window?project=${encodeURIComponent(item.projectKey)}&since=7d`;
+    const response = await app.request(`${window}&states=waiting,running&all=true`);
+    expect(response.status).toBe(200);
+    const whole = itemWindowSchema.parse(await response.json());
+    expect([whole.items.map(read => read.item.key), whole.next]).toEqual([[item.key], null]);
+    expect((await app.request(`${window}&all=true&limit=5`)).status).toBe(400);
+  });
+
   test('a database failure while resolving the project is an opaque 500, not a 400', async () => {
     mockListCodebases.mockImplementationOnce(async () => {
       throw new Error('connection refused at 10.0.0.5:5432');
