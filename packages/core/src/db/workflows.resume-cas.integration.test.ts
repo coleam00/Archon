@@ -88,7 +88,9 @@ const { signalWorkflowWait, deferWorkflowContinuation, listDueWorkflowContinuati
   createWorkflowStore();
 const workflowDb = await import('./workflows');
 const { createWorkflowOperations } = await import('../operations/workflow-operations');
-const { assertAnswerAdmissible } = await import('../operations/workflow/answer-admission');
+const { assertAnswerAdmissible, StaleGateAnswerError } = await import(
+  '../operations/workflow/answer-admission'
+);
 const { createIsolationStore } = await import('./isolation-environments');
 const { requestDetachedRunStop } = await import('../services/run-owner-stop');
 const { isRunOwnedByThisProcess, isRunOwnerAnswering } = await import('../services/run-live-owner');
@@ -1142,6 +1144,11 @@ describe('stale gate actions — real SQLite', () => {
     const gate = { nodeId: 'review', message: 'Choose', type: 'approval' };
     const rows = [
       { name: 'open', status: 'paused', approval: { ...gate, pauseId: 'p1' } },
+      {
+        name: 'open, resolved stored as null',
+        status: 'paused',
+        approval: { ...gate, pauseId: 'p1', resolved: null },
+      },
       { name: 'open, legacy', status: 'paused', approval: gate },
       {
         name: 'resolved',
@@ -1152,6 +1159,7 @@ describe('stale gate actions — real SQLite', () => {
     ];
     const expectedGates = [
       'review',
+      'other',
       { nodeId: 'review', pauseId: 'p1' },
       { nodeId: 'review', pauseId: 'p2' },
       { nodeId: 'other', pauseId: 'p1' },
@@ -1160,16 +1168,18 @@ describe('stale gate actions — real SQLite', () => {
       for (const [e, expectedGate] of expectedGates.entries()) {
         const runId = `pin-${String(r)}-${String(e)}`;
         await seedPausedRun(runId, 'wf-pin', row.approval);
-        await db.query('UPDATE remote_agent_workflow_runs SET status = $2 WHERE id = $1', [
-          runId,
-          row.status,
-        ]);
+        if (row.status !== 'paused')
+          await db.query('UPDATE remote_agent_workflow_runs SET status = $2 WHERE id = $1', [
+            runId,
+            row.status,
+          ]);
         const run = await getWorkflowRun(runId);
         if (!run) throw new Error(`run ${runId} was not seeded`);
         let admitted = true;
         try {
           assertAnswerAdmissible(run, { via: 'cli', expectedGate });
-        } catch {
+        } catch (error) {
+          if (!(error instanceof StaleGateAnswerError)) throw error;
           admitted = false;
         }
         const { resolved } = await resolveApprovalGate(
