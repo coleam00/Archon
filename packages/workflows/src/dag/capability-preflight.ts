@@ -17,7 +17,11 @@ import {
   sessionCapabilityProblem,
 } from '../schemas';
 import type { ResolvedAiProfile } from '../model-validation';
-import { type WorkflowModelScope, resolveNodeModelScope } from '../node-model-resolution';
+import {
+  type WorkflowModelScope,
+  loopGroupBodyModelScope,
+  resolveNodeModelScope,
+} from '../node-model-resolution';
 import { gateReworkNode } from '../gate-rework';
 import { readComposedFanOutBody } from '../compiled-command';
 import {
@@ -136,27 +140,12 @@ export function walkProviderInvokingNodes(
       invocation.node.loop_group.nodes,
       {
         ...start,
-        scope: resolved.ok ? loopGroupBodyScope(scope, resolved.resolution) : scope,
+        scope: resolved.ok ? loopGroupBodyModelScope(scope, resolved.resolution) : scope,
         persistSessions: false,
       },
       visit
     );
   }
-}
-
-/** A loop_group body's scope: the group's resolved provider, model, preset and tier. */
-function loopGroupBodyScope(
-  scope: WorkflowModelScope,
-  group: ReturnType<typeof resolveNodeModelScope>
-): WorkflowModelScope {
-  return {
-    ...scope,
-    provider: group.provider,
-    model: group.model,
-    preset: group.preset,
-    tier: group.tier,
-    providerOrigin: group.providerOrigin,
-  };
 }
 
 /** The scope a preflight walk starts from: only the provider is known. */
