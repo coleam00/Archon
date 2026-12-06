@@ -20,6 +20,7 @@ import { runProgressSchema as engineRunProgressSchema } from '@archon/workflows/
 import { openAttentionQueueCountsSchema } from '@archon/workflows/attention-counts';
 import { attentionQueueItemSchema } from '@archon/workflows/attention-queue';
 import { itemReadSchema } from '@archon/workflows/item-read';
+import { runUsageReportSchema } from '@archon/workflows/schemas/run-usage-report';
 import { RUN_RECORDS_MAX, runRecordSchema } from '@archon/workflows/run-records';
 import { itemWindowSchema } from '@archon/workflows/item-window';
 import { ITEM_STANDING_STATES } from '@archon/workflows/item-standing';
@@ -127,11 +128,32 @@ export const saveWorkflowBodySchema = definitionBodySchema.openapi('SaveWorkflow
 /** POST /api/workflows/validate request body. */
 export const validateWorkflowBodySchema = definitionBodySchema.openapi('ValidateWorkflowBody');
 
+/** One finding of POST /api/workflows/validate. */
+export const workflowValidationIssueSchema = z
+  .object({
+    level: z.enum(['error', 'warning']),
+    /** The node the finding belongs to; absent for a workflow-level finding. */
+    nodeId: z.string().optional(),
+    /** What was checked, such as `validation_error`, `command` or `parse_warning`. */
+    field: z.string(),
+    message: z.string(),
+    hint: z.string().optional(),
+  })
+  .openapi('WorkflowValidationIssue');
+
 /** POST /api/workflows/validate response. */
 export const validateWorkflowResponseSchema = z
   .object({
+    /** False when any issue is an error. */
     valid: z.boolean(),
+    /** The load error, when the definition does not load. Superseded by `issues`. */
     errors: z.array(z.string()).optional(),
+    /**
+     * Every finding, as `archon validate workflows` reports it: the load error (one per
+     * failing node where the engine knows the node), or, when the request names a project
+     * with `cwd`, the resource checks against that project, then parse warnings.
+     */
+    issues: z.array(workflowValidationIssueSchema).optional(),
   })
   .openapi('ValidateWorkflowResponse');
 
@@ -300,6 +322,7 @@ export const workflowRunDetailSchema = z
       conversation_platform_id: z.string().nullable(),
       owner_observation: ownerObservationSchema,
       terminal_record: terminalRecordSchema.nullable(),
+      usage: runUsageReportSchema,
       nodes: z.array(runNodeStateSchema).openapi({
         description:
           "The engine's node states: the terminal record's when present, otherwise the engine fold over the events recorded so far. A loop body node holds its latest round.",

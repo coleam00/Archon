@@ -24,18 +24,20 @@ import {
   definedOutputPaths,
   isWorkflowWaitContext,
   isApprovalContext,
-  isNodeContextResume,
+  isLoopGroupNode,
   isNodeContextSame,
 } from '../../../schemas';
 import { writeInvocationListings } from '../../../invocation-listings';
 import { substituteWorkflowVariables } from '../../../workflow-variables';
 import { detectCompletionSignal, stripCompletionTags } from '../../../executor-shared';
 import { safeSendMessage } from '../../../platform-messages';
+import type { RunLayersContext, SequentialSessionCursor } from '../../run-context';
 import {
+  exportableSources,
+  exportedSessionKey,
   ownsBodySessionCursor,
-  type RunLayersContext,
-  type SequentialSessionCursor,
-} from '../../run-context';
+  sourcesResumedWithin,
+} from '../../resume-lineage';
 import { nodeTemplateReferences } from '../../references';
 import {
   findLoopGroupTerminalSuspendNode,
@@ -316,9 +318,10 @@ function enclosingPauseFrameOf(
 
 /**
  * Restore the owner sessions of body nodes that resume an enclosing source or declare
- * `context: same`, from the pause this run resumes or an enclosing group's pause frame.
- * A `same` node with no restored cursor starts its first round. Undefined when no body
- * node resumes or continues a session context; a group whose consumers all resume same-body sources still
+ * `context: same`, and the exports of direct nested groups, from the pause this run
+ * resumes or an enclosing group's pause frame. A `same` node with no restored cursor
+ * starts its first round. Undefined when nothing in the body resumes or continues a
+ * session context; a group whose consumers all resume same-body sources still
  * returns an (empty) map so a nested pause resumes inside the paused iteration.
  */
 function restoreBodySessionCursors(
@@ -329,12 +332,16 @@ function restoreBodySessionCursors(
     enclosingPauseFrame: { iteration: number } | undefined;
   }
 ): Map<string, SessionCursor> | undefined {
-  if (!bodyNodes.some(n => isNodeContextResume(n.context) || isNodeContextSame(n.context)))
+  if (sourcesResumedWithin(node).size === 0 && !bodyNodes.some(n => isNodeContextSame(n.context)))
     return undefined;
   const bodyNodeIds = new Set(bodyNodes.map(n => n.id));
-  const ownerIds = new Set(
-    bodyNodes.filter(n => ownsBodySessionCursor(n, bodyNodeIds)).map(n => n.id)
-  );
+  // Owner cursors, and the exports of direct nested groups, which a pause carries with them.
+  const ownerIds = new Set([
+    ...bodyNodes.filter(n => ownsBodySessionCursor(n, bodyNodeIds)).map(n => n.id),
+    ...bodyNodes.flatMap(n =>
+      isLoopGroupNode(n) ? exportableSources(n).map(s => exportedSessionKey(n.id, s)) : []
+    ),
+  ]);
   const bodySessionCursors = new Map<string, SessionCursor>();
   if (shape.rawLoopWait && !shape.isEscalatedWaitResume) {
     throw new Error(

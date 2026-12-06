@@ -7,7 +7,7 @@ import {
   useTempWorkflowRoot,
 } from './test-utils';
 import { clearRegistry, registerProvider } from '@archon/providers';
-import { registerBuiltinProviders, registerCommunityProviders } from '@archon/providers/in-process';
+import { registerBuiltinProviders } from '@archon/providers/in-process';
 import type { ProviderCapabilities, ProviderDefaults } from '@archon/provider-contract';
 import { describe, it, expect } from 'bun:test';
 import { isLoopGroupNode, type DagNode } from '../schemas';
@@ -24,11 +24,11 @@ function withRegistry(register: () => void, run: () => void): void {
   }
 }
 
-/** Register a provider that supports nothing, `sessionResume` included. */
-function registerNoResumeProvider(id: string): void {
+/** Register a provider that supports nothing, `sessionResume` included unless asked. */
+function registerNoResumeProvider(id: string, sessionResume = false): void {
   const capabilities: ProviderCapabilities = {
     backgroundWork: 'unobserved',
-    sessionResume: false,
+    sessionResume,
     mcp: false,
     hooks: false,
     skills: false,
@@ -63,6 +63,13 @@ function registerNoResumeProvider(id: string): void {
       },
     }),
   });
+}
+
+const RESUME_NO_FORK = 'resume-no-fork';
+
+/** Register a provider that resumes a session but cannot fork one. */
+function registerResumeNoForkProvider(): void {
+  registerNoResumeProvider(RESUME_NO_FORK, true);
 }
 
 describe('addressable session resume', () => {
@@ -319,11 +326,11 @@ nodes:
     expect(mismatch.error?.error).toContain("source 'source' uses provider 'claude'");
     expect(mismatch.error?.error).toContain("consumer uses 'codex'");
 
-    withRegistry(registerCommunityProviders, () => {
+    withRegistry(registerResumeNoForkProvider, () => {
       const incapable = parseAddressable(`
 name: incapable
 description: incapable
-provider: copilot
+provider: resume-no-fork
 nodes:
   - id: source
     prompt: source
@@ -332,7 +339,9 @@ nodes:
     depends_on: [source]
     context: { resume: source }
 `);
-      expect(incapable.error?.error).toContain("provider 'copilot' does not support sessionFork");
+      expect(incapable.error?.error).toContain(
+        "provider 'resume-no-fork' does not support sessionFork"
+      );
     });
   });
 
@@ -371,13 +380,13 @@ describe('persist_session capability gating', () => {
   });
 
   it('warns, and still loads, when the provider cannot fork the persisted session', () => {
-    withRegistry(registerCommunityProviders, () => {
-      const copilot = parseWorkflow(
-        `name: t\ndescription: t\nprovider: copilot\npersist_sessions: true\nnodes:\n  - id: planner\n    prompt: p\n`,
+    withRegistry(registerResumeNoForkProvider, () => {
+      const noFork = parseWorkflow(
+        `name: t\ndescription: t\nprovider: resume-no-fork\npersist_sessions: true\nnodes:\n  - id: planner\n    prompt: p\n`,
         't.yaml'
       );
-      expect(copilot.error).toBeNull();
-      expect(copilot.warnings?.filter(w => w.includes('cannot fork a session'))).toEqual([
+      expect(noFork.error).toBeNull();
+      expect(noFork.warnings?.filter(w => w.includes('cannot fork a session'))).toEqual([
         expect.stringContaining("Node 'planner'"),
       ]);
     });
@@ -554,13 +563,16 @@ ${build}
   });
 
   it('refuses a consumer whose provider cannot fork a session', () => {
-    withRegistry(registerCommunityProviders, () => {
+    withRegistry(registerResumeNoForkProvider, () => {
       const result = parseWorkflow(
-        parent(include('build-loop')).replace('description:', 'provider: copilot\ndescription:'),
+        parent(include('build-loop')).replace(
+          'description:',
+          'provider: resume-no-fork\ndescription:'
+        ),
         'parent.yaml'
       );
       expect(result.error?.error).toContain(
-        "Node 'owner' context.resume requires immutable session forks, but provider 'copilot' does not support sessionFork"
+        "Node 'owner' context.resume requires immutable session forks, but provider 'resume-no-fork' does not support sessionFork"
       );
     });
   });
@@ -636,13 +648,16 @@ describe('context: same', () => {
   });
 
   it('warns, and still loads, when the provider cannot fork', () => {
-    withRegistry(registerCommunityProviders, () => {
-      const copilot = parseWorkflow(
-        loopWith('        - id: build\n          prompt: p\n          context: same\n', 'copilot'),
+    withRegistry(registerResumeNoForkProvider, () => {
+      const noFork = parseWorkflow(
+        loopWith(
+          '        - id: build\n          prompt: p\n          context: same\n',
+          RESUME_NO_FORK
+        ),
         't.yaml'
       );
-      expect(copilot.error).toBeNull();
-      expect(copilot.warnings?.filter(w => w.includes('cannot fork a session'))).toEqual([
+      expect(noFork.error).toBeNull();
+      expect(noFork.warnings?.filter(w => w.includes('cannot fork a session'))).toEqual([
         expect.stringContaining("Node 'build'"),
       ]);
     });

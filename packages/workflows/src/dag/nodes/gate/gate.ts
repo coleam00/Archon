@@ -145,7 +145,7 @@ export async function executeApprovalNode(
         iteration,
         undefined, // synthetic on_reject node never carries a session checkpoint
         listings,
-        'ordinary',
+        { intent: 'ordinary' },
         rejectionReason
       )
     );

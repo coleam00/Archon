@@ -9,10 +9,26 @@ export function isMaintainedProvider(id: string): id is (typeof MAINTAINED_PROVI
   return MAINTAINED_PROVIDER_IDS.some(provider => provider === id);
 }
 
+/**
+ * Providers that shipped bundled and were removed (#4641). A registered provider with
+ * the same id, such as a community plugin, wins: this message is reached only when
+ * nothing registered the id.
+ */
+const REMOVED_PROVIDER_IDS: readonly string[] = ['copilot', 'opencode'];
+
 function unknownProviderMessage(id: string, registered: readonly string[]): string {
-  return isMaintainedProvider(id)
-    ? `Provider '${id}' is not installed. Add it with: archon provider add ${id}`
-    : `Unknown provider: '${id}'. Available: ${registered.join(', ')}`;
+  if (isMaintainedProvider(id)) {
+    return `Provider '${id}' is not installed. Add it with: archon provider add ${id}`;
+  }
+  if (REMOVED_PROVIDER_IDS.includes(id)) {
+    return (
+      `Provider '${id}' was removed from Archon. To keep using it, install a community ` +
+      `provider plugin that registers '${id}' (archon plugin add owner/repo), or build one: ` +
+      'https://archon.diy/contributing/adding-a-community-provider/. ' +
+      `Available: ${registered.join(', ')}`
+    );
+  }
+  return `Unknown provider: '${id}'. Available: ${registered.join(', ')}`;
 }
 
 export function missingProviderMessage(registry: ProviderRegistry, id: string): string {
@@ -28,17 +44,8 @@ export function missingProviderMessage(registry: ProviderRegistry, id: string): 
 export const NO_DEFAULT_PROVIDER_MESSAGE =
   "No default provider: set 'defaultAssistant' in ~/.archon/config.yaml or run archon setup";
 
-/** Deprecated providers stay bundled in release binaries (#3684); they are not an installed selection. */
-export function installedProviders(registry: ProviderRegistry): ProviderDescriptor[] {
-  return registry.list().filter(provider => provider.deprecationNotice === undefined);
-}
-
-export function hasInstalledProvider(registry: ProviderRegistry): boolean {
-  return installedProviders(registry).length > 0;
-}
-
 export function noDefaultProviderMessage(registry: ProviderRegistry): string {
-  return !hasInstalledProvider(registry)
+  return registry.list().length === 0
     ? `No providers installed. Run: archon provider add <${MAINTAINED_PROVIDER_IDS.join('|')}>`
     : NO_DEFAULT_PROVIDER_MESSAGE;
 }
@@ -96,8 +103,8 @@ export type CredentialKind = (typeof CREDENTIAL_KINDS)[number];
  * One upstream-vendor credential an agent provider can consume. `vendor` is the
  * canonical credential id (e.g. 'anthropic', 'openrouter', 'github-copilot') —
  * deliberately NOT the agent provider id: one credential can serve multiple
- * agents (an 'anthropic' key powers Claude Code, Pi's anthropic backend, and
- * OpenCode). Delivery (vendor → env vars / files) is owned by
+ * agents (an 'anthropic' key powers Claude Code and Pi's anthropic backend).
+ * Delivery (vendor → env vars / files) is owned by
  * @archon/core/credentials — this spec is only the consumption matrix and the
  * install env names the agent itself reads.
  */
@@ -119,9 +126,8 @@ export type CredentialSpec = z.infer<typeof credentialSpecSchema>;
 
 /**
  * An agent's credential catalog. `static` lists the vendors up front
- * (Claude/Codex/Copilot/Pi); `dynamic` means the set is only knowable at
- * runtime (OpenCode resolves its models.dev catalog via the embedded server's
- * introspection API and exposes it through a dedicated endpoint).
+ * (Claude/Codex/Pi); `dynamic` means the set is only knowable at runtime, so
+ * the agent resolves its own credentials and Archon stores none for it.
  */
 export type ProviderCredentialCatalog =
   | {
@@ -176,12 +182,6 @@ export interface ProviderRegistration {
 
   /** Whether this is a built-in (maintained by core team) or community provider */
   builtIn: boolean;
-
-  /**
-   * Set when the provider is deprecated. The registry reports it once per process when a
-   * run first uses the provider; `archon doctor` and `archon ai default` show it too.
-   */
-  deprecationNotice?: string;
 
   /**
    * Credentials this agent can consume. Required: registering an agent without

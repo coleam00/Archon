@@ -188,7 +188,17 @@ function parseWorkflowDocument(
     };
   }
   const parsedNodes = parseDagNodes(header.nodes, filename);
-  if (typeof parsedNodes === 'string') return reject(parsedNodes);
+  if ('error' in parsedNodes) {
+    return {
+      workflow: null,
+      error: {
+        filename,
+        error: parsedNodes.error,
+        errorType: 'validation_error',
+        problems: parsedNodes.problems,
+      },
+    };
+  }
   const { nodes: dagNodes, warnings: parseWarnings } = parsedNodes;
 
   const graphError = nodeGraphError(dagNodes, filename);

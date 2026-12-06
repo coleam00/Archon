@@ -45,7 +45,6 @@ export interface SetupConfig {
   };
   platforms: PlatformSelection;
   github?: GitHubConfig;
-  telegram?: TelegramConfig;
   slack?: SlackConfig;
   botDisplayName: string;
 }
@@ -63,11 +62,6 @@ export type GitHubConfig = {
       privateKey: { source: 'path' | 'inline'; value: string };
     }
 );
-
-export interface TelegramConfig {
-  botToken: string;
-  allowedUserIds: string;
-}
 
 export interface SlackConfig {
   botToken: string;

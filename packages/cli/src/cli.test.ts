@@ -432,75 +432,34 @@ console.log(JSON.stringify({ operationId: input.operationId, ok: true, result: {
   });
 });
 
-describe('deprecated provider notice', () => {
-  // The CLI installs the registry's deprecation reporter once per process, so only a
-  // real process shows which channel the notice reaches.
-  async function deprecationFixture(config: string | undefined) {
-    const root = mkdtempSync(join(tmpdir(), 'archon-deprecated-provider-'));
-    const home = join(root, 'home');
-    const repo = join(root, 'repo');
-    mkdirSync(home);
-    mkdirSync(join(repo, '.archon', 'workflows'), { recursive: true });
-    if (config !== undefined) writeFileSync(join(home, 'config.yaml'), config);
-    writeFileSync(
-      join(repo, '.archon', 'workflows', 'greet.yaml'),
-      'name: greet\ndescription: greet\nnodes:\n  - id: greet\n    prompt: say hi\n'
-    );
-    spawnSync('git', ['init', '-q', '.'], { cwd: repo });
-    spawnSync('git', ['commit', '-q', '--allow-empty', '-m', 'init'], {
-      cwd: repo,
-      env: {
-        ...process.env,
-        GIT_AUTHOR_NAME: 'test',
-        GIT_AUTHOR_EMAIL: 'test@example.com',
-        GIT_COMMITTER_NAME: 'test',
-        GIT_COMMITTER_EMAIL: 'test@example.com',
-      },
-    });
-    return { root, home, repo };
-  }
-
-  // In process the registry reports a deprecation as a log line, which still names it.
-  it('stays silent on a fresh install', async () => {
-    const { root, home, repo } = await deprecationFixture(undefined);
-    try {
-      for (const argv of [['version'], ['workflow', 'list']]) {
-        const { stderr } = await captureCli([...argv, '--cwd', repo], {
-          HOME: root,
-          USERPROFILE: root,
-          ARCHON_HOME: home,
-        });
-        expect(stderr).not.toContain('deprecated');
-      }
-    } finally {
-      await removeTempTree(root);
-    }
-  });
-
+describe('removed providers', () => {
   it(
-    'reaches a user who selected the provider once, as readable text',
+    'a config naming a removed provider fails with how to bring it back',
     async () => {
-      const { root, home, repo } = await deprecationFixture('defaultAssistant: opencode\n');
+      const root = mkdtempSync(join(tmpdir(), 'archon-removed-provider-'));
+      const home = join(root, 'home');
+      const repo = join(root, 'repo');
+      mkdirSync(home);
+      mkdirSync(join(repo, '.archon', 'workflows'), { recursive: true });
+      writeFileSync(join(home, 'config.yaml'), 'defaultAssistant: opencode\n');
+      spawnSync('git', ['init', '-q', '.'], { cwd: repo });
       try {
-        // OpenCode without a model fails the node before spawning its runtime.
-        const { stderr } = spawnSync(
-          process.execPath,
-          [CLI_ENTRY, 'workflow', 'run', 'greet', '--no-worktree', 'hello'],
-          {
-            cwd: repo,
-            encoding: 'utf8',
-            env: {
-              PATH: process.env.PATH,
-              HOME: root,
-              USERPROFILE: root,
-              ARCHON_HOME: home,
-              ARCHON_TELEMETRY_DISABLED: '1',
-              DATABASE_URL: '',
-            },
-          }
-        );
-        expect(stderr.split('OpenCode is deprecated').length - 1).toBe(1);
-        expect(stderr).not.toContain('provider.deprecated');
+        // A subprocess: the loaded config is cached per process.
+        const { status, stderr } = spawnSync(process.execPath, [CLI_ENTRY, 'workflow', 'list'], {
+          cwd: repo,
+          encoding: 'utf8',
+          env: {
+            PATH: process.env.PATH,
+            HOME: root,
+            USERPROFILE: root,
+            ARCHON_HOME: home,
+            ARCHON_TELEMETRY_DISABLED: '1',
+            DATABASE_URL: '',
+          },
+        });
+        expect(status).toBe(1);
+        expect(stderr).toContain("Provider 'opencode' was removed from Archon.");
+        expect(stderr).toContain('community provider plugin');
       } finally {
         await removeTempTree(root);
       }

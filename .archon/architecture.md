@@ -15,11 +15,11 @@ A map of the code as it is, where it is going, and the boundaries that hold whil
 | `plugin-manifest` | Plugin manifest schema for the `provider`, `chat`, `forge` and `workflow-pack` kinds, install receipts | `chat-contract`, `paths`, `provider-contract` | |
 | `git` | Git operations | `paths` | |
 | `forge` | Forge seam: discovery, dispatch and conformance for forge plugins | `paths` | |
-| `providers` | Claude and Codex, Pi (maintained, though it sits under `community/`), the bundled community providers OpenCode and Copilot, the provider registry | `paths`, `provider-contract` | |
+| `providers` | Claude and Codex, Pi (maintained, though it sits under `community/`), the provider registry | `paths`, `provider-contract` | |
 | `workflows` | The engine: loading, validation, DAG execution, durable pauses, attention queue, store contract, file store | `forge`, `git`, `paths`, `plugin-manifest`, `provider-contract`, `script-api` | `providers` |
 | `isolation` | Worktree provider, in-place and container backends, isolation resolver | `git`, `paths`, `provider-contract`, `workflows` | |
 | `core` | Database, conversations, chat orchestrator, workflow operations and hosts, credentials | `chat-contract`, `git`, `isolation`, `paths`, `plugin-manifest`, `provider-contract`, `providers`, `workflows` | |
-| `adapters` | Bundled chat adapters (Telegram; Discord under `community/`), the GitHub forge adapter (Gitea and GitLab under `community/`), platform policies, the Standard Webhooks source, the item tracker | `core`, `forge`, `git`, `isolation`, `paths`, `providers`, `workflows` | |
+| `adapters` | The GitHub forge adapter, platform policies, the Standard Webhooks source, the item tracker | `core`, `forge`, `git`, `isolation`, `paths`, `providers`, `workflows` | |
 | `chat-slack` | The maintained Slack chat plugin | `chat-contract` | |
 | `server` | HTTP API, the Web adapter, webhooks, SSE, the chat plugin host, serving the console | `adapters`, `chat-contract`, `core`, `forge`, `git`, `paths`, `provider-contract`, `providers`, `workflows` | |
 | `cli` | The `archon` command and the CLI adapter | `adapters`, `chat-contract`, `core`, `forge`, `git`, `isolation`, `paths`, `plugin-manifest`, `provider-contract`, `providers`, `workflows` | |
@@ -63,7 +63,7 @@ Each item is a direction, not a fact about today's code. The why is in [`directi
 
 - **The engine is an SDK.** A public SDK package defines, validates, runs, resumes and queries workflows without the server, the console, adapters, provider implementations or a database. The CLI and console become its first users.
 - **Core plus CLI is a complete local install**, with SQLite as the default store, the file store as the minimal one that needs no database, and PostgreSQL as an optional adapter.
-- **Integrations are plugins.** Providers, chat platforms and forges attach through their contracts with no provider- or platform-specific branches in engine control flow. The bundled community integrations (Telegram, Discord, Gitea, GitLab, OpenCode and Copilot) move out once their plugin path is proven.
+- **Integrations are plugins.** Providers, chat platforms and forges attach through their contracts with no provider- or platform-specific branches in engine control flow.
 - **Isolation beyond worktrees is plugins.** Containers, VMs and remote execution attach behind `IIsolationBackend`.
 - **Lifecycle has pluggable hosts.** Continuations, schedules and triggers are core surfaces that the server, the CLI, an OS timer or a third party can drive.
 - **One owner per plugin's config.** Chat and forge plugins follow the single config owner providers already have.

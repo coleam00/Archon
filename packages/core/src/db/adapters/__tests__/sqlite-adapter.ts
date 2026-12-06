@@ -1,6 +1,9 @@
 import {
-  postgresArchonColumns,
+  type ParityDifference,
+  postgresSchemaShape,
   readBalancedParens,
+  schemaDifferences,
+  sqliteSchemaShape,
   stripSqlComments,
 } from '../sqlite-schema-test-helpers';
 import { afterEach, describe, expect, spyOn, test } from 'bun:test';
@@ -245,34 +248,118 @@ export function registerAdapterTests(shared: ReturnType<typeof setupSqliteTests>
        *
        * Better Auth's remote_agent_auth_* tables are intentionally Postgres-only
        * (web auth never runs on SQLite — see migrateColumns() and CLAUDE.md), so
-       * the parity checks exclude that prefix. The separate, exact
-       * remote_agent_codebases.allow_env_keys column exception is tracked by
-       * #2318; keep it column-specific. A genuinely new Postgres-only table
-       * must be added to the table allowlist with a justifying comment.
+       * the parity checks exclude that prefix.
        *
        * Table discovery is deliberately independent of column-body parsing: a
        * table that is present in the migration but missing from sqlite.ts is the
        * original drift class (PR #2033), and it must stay caught even if its
        * CREATE body is unparseable for any reason.
+       *
+       * Beyond names, the two sides must agree on each column's nullability and
+       * default and on the set of indexes: a column nullable on one side, or
+       * defaulted on one side only, is an insert that passes on SQLite and fails
+       * on Postgres. The schema is additive-only, so a shipped difference cannot
+       * be fixed; it is listed in PARITY_EXCEPTIONS with its reason instead.
        */
       const POSTGRES_ONLY_PREFIX = 'remote_agent_auth_';
-      // #2318 owns this known dead Postgres-only residue. Keep the exception
-      // column-specific so every other codebases column remains protected.
-      const POSTGRES_ONLY_COLUMNS = new Set(['remote_agent_codebases.allow_env_keys']);
-      // Reverse-direction residue: declared in sqlite.ts, never added to the
-      // migration, and read by nothing. Harmless but real — and reverse drift is
-      // the works-locally / breaks-on-the-Postgres-VPS direction, so the check
-      // itself is worth keeping even though today it costs one entry.
-      const SQLITE_ONLY_COLUMNS = new Set(['remote_agent_isolation_environments.updated_at']);
+
+      type ParityException = ParityDifference & { reason: string };
       /**
-       * Floor for the number of non-auth columns actually compared. A parser bug
-       * that silently drops columns (rather than mismatching them) makes the
-       * comparison pass vacuously, which is exactly how a truncating body regex
-       * shipped: a `);` inside a comment cut a table from 7 columns to 3 and the
-       * suite stayed green. Adjust when the schema legitimately changes size —
-       * the failure names the count, so the intended value is never a guess.
+       * Every difference between the two fresh schemas that is known and kept.
+       * Each entry states what each side has, so a change to either side makes it
+       * stale and fails the check until the entry is updated or deleted.
        */
-      const MIN_NON_AUTH_COLUMNS = 136;
+      const PARITY_EXCEPTIONS: readonly ParityException[] = [
+        {
+          object: 'column remote_agent_codebases.allow_env_keys',
+          sqlite: 'absent',
+          postgres: 'not null default 0',
+          reason:
+            'Dead on both dialects. Issue 2318 ruled to leave it: dropping it is not additive, mirroring it adds a second dead column.',
+        },
+        {
+          object: 'column remote_agent_isolation_environments.updated_at',
+          sqlite: 'null default now',
+          postgres: 'absent',
+          reason:
+            'Declared in sqlite.ts, never added to the migration, read by nothing. A shipped column cannot be dropped.',
+        },
+        {
+          object: 'column remote_agent_sessions.ai_assistant_type',
+          sqlite: "not null default 'claude'",
+          postgres: 'not null',
+          reason:
+            'A shipped default cannot change. Every insert names the column (sessions.ts createSession and transitionSession), so the missing Postgres default is never reached.',
+        },
+        {
+          object: 'column remote_agent_sessions.conversation_id',
+          sqlite: 'not null',
+          postgres: 'null',
+          reason:
+            'Shipped nullability cannot change. Every insert supplies a conversation, so no Postgres row relies on NULL.',
+        },
+        {
+          object: 'column remote_agent_workflow_runs.conversation_id',
+          sqlite: 'not null',
+          postgres: 'null',
+          reason:
+            'Shipped nullability cannot change. Every production run insert supplies a conversation, so no production Postgres row relies on NULL.',
+        },
+        {
+          object: 'column remote_agent_workflow_events.event_order',
+          sqlite: 'null',
+          postgres: 'null default sequence',
+          reason:
+            'Both dialects assign the final order in an after-insert trigger. The Postgres default only reserves a sequence value; the column was added without an identity to avoid rewriting the events table.',
+        },
+        {
+          object: 'index remote_agent_conversations(codebase_id)',
+          sqlite: 'absent',
+          postgres: 'present',
+          reason:
+            "SQLite replaced its full index with the partial one (deleted_at IS NULL) that the listing reads use. The only full-column reader is a codebase delete's SET NULL update, which is rare; not worth a second SQLite index.",
+        },
+        {
+          object: 'index remote_agent_conversations(platform_type, platform_conversation_id)',
+          sqlite: 'present',
+          postgres: 'absent',
+          reason:
+            'Redundant beside the UNIQUE constraint both sides have on these columns. A shipped index is never dropped.',
+        },
+        {
+          object: 'index remote_agent_sessions(active)',
+          sqlite: 'present',
+          postgres: 'absent',
+          reason:
+            'Its only reader is the inactive-session cleanup, which matches most rows; an index would not help Postgres. A shipped index is never dropped.',
+        },
+        {
+          object: 'index remote_agent_sessions(conversation_id)',
+          sqlite: 'present',
+          postgres: 'absent',
+          reason:
+            "SQLite's form of Postgres's (conversation_id, active) index. Lookups filter on conversation_id, which leads both; a conversation has few sessions.",
+        },
+        {
+          object: 'index remote_agent_sessions(conversation_id, active)',
+          sqlite: 'absent',
+          postgres: 'present',
+          reason: 'Postgres form of the SQLite (conversation_id) index; see that entry.',
+        },
+      ];
+
+      const describeDifference = (difference: ParityDifference): string =>
+        `${difference.object}: SQLite ${difference.sqlite}, Postgres ${difference.postgres}`;
+
+      /** Table → columns as the fresh SQLite schema (createSchema()) built them. */
+      async function sqliteSchemaColumns(): Promise<Map<string, Set<string>>> {
+        const result = await db.query<{ name: string }>(
+          "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"
+        );
+        return new Map(
+          result.rows.map(r => [r.name, new Set(raw_pragma(shared.currentDbPath, r.name))])
+        );
+      }
 
       /**
        * Archon table names declared by the Postgres migration. Body-independent
@@ -287,24 +374,16 @@ export function registerAdapterTests(shared: ReturnType<typeof setupSqliteTests>
         return [...new Set(names)];
       }
 
-      /** Table → columns as the fresh SQLite schema (createSchema()) built them. */
-      async function sqliteSchemaColumns(): Promise<Map<string, Set<string>>> {
-        const result = await db.query<{ name: string }>(
-          "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"
-        );
-        return new Map(
-          result.rows.map(r => [r.name, new Set(raw_pragma(shared.currentDbPath, r.name))])
-        );
-      }
-
       test('the subscription row schema matches both persisted table shapes', async () => {
         db = shared.createTestDb();
         const table = 'remote_agent_web_push_subscriptions';
         const expected = Object.keys(webPushSubscriptionRowSchema.shape).sort();
         const sqliteColumns = (await sqliteSchemaColumns()).get(table);
-        const postgresColumns = postgresArchonColumns().get(table);
+        const postgresColumns = [...postgresSchemaShape().columns.keys()]
+          .filter(column => column.startsWith(`${table}.`))
+          .map(column => column.slice(table.length + 1));
         expect([...(sqliteColumns ?? [])].sort()).toEqual(expected);
-        expect([...(postgresColumns ?? [])].sort()).toEqual(expected);
+        expect(postgresColumns.sort()).toEqual(expected);
       });
 
       test('every non-auth Postgres table is created by the SQLite schema', async () => {
@@ -327,122 +406,35 @@ export function registerAdapterTests(shared: ReturnType<typeof setupSqliteTests>
         expect(missing).toEqual([]);
       });
 
-      test('every non-auth Postgres column exists in a fresh SQLite schema', async () => {
+      test('both schemas agree on columns, nullability, defaults and indexes', () => {
         db = shared.createTestDb();
-        const postgresColumns = postgresArchonColumns();
-        const sqliteColumns = await sqliteSchemaColumns();
+        const differences = schemaDifferences(
+          sqliteSchemaShape(shared.currentDbPath),
+          postgresSchemaShape()
+        ).filter(difference => !difference.object.includes(POSTGRES_ONLY_PREFIX));
 
-        // Anti-vacuity checks cover a CREATE declaration and an ALTER-only one.
-        // Deliberately NOT an allowlisted column: fixing a listed drift should
-        // require editing the allowlist and nothing else.
-        expect(postgresColumns.get('remote_agent_codebases')?.has('default_cwd')).toBe(true);
-        expect(postgresColumns.get('remote_agent_users')?.has('role')).toBe(true);
-        expect(postgresColumns.get('remote_agent_workflow_event_archive')?.has('event_order')).toBe(
-          true
-        );
-        expect(postgresColumns.get('remote_agent_workflow_event_archive')).toEqual(
-          postgresColumns.get('remote_agent_workflow_events')
-        );
+        const listed = new Set(PARITY_EXCEPTIONS.map(describeDifference));
+        const found = new Set(differences.map(describeDifference));
+        const unlisted = [...found].filter(difference => !listed.has(difference));
+        const stale = [...listed].filter(exception => !found.has(exception));
 
-        const missing: string[] = [];
-        let compared = 0;
-        for (const table of postgresArchonTables()) {
-          if (table.startsWith(POSTGRES_ONLY_PREFIX)) continue;
-          const expectedColumns = postgresColumns.get(table) ?? new Set<string>();
-          const actualColumns = sqliteColumns.get(table) ?? new Set<string>();
-          for (const column of expectedColumns) {
-            compared++;
-            const qualifiedColumn = `${table}.${column}`;
-            if (!actualColumns.has(column) && !POSTGRES_ONLY_COLUMNS.has(qualifiedColumn)) {
-              missing.push(qualifiedColumn);
-            }
-          }
-        }
-
-        // Drift FIRST. The vacuity floor below is a guard on this test's own
-        // reach, not a drift assertion -- and asserting it first lets it mask the
-        // thing you actually need to see: two legitimate column removals plus one
-        // real drift made the floor fire and the drift list never printed.
-        expect(missing.sort()).toEqual([]);
-
-        // Anti-vacuity: if the parser silently loses columns again (it did -- an
-        // in-body `);` once cut workflow_events from 7 columns to 3 with the suite
-        // still green), `missing` stays empty because there is nothing left to
-        // compare. Thrown rather than expect()ed so the message explains itself:
-        // a bare `Expected: >= 136 / Received: 135` under this test's name reads
-        // as drift when it is either a parser regression or a legitimate removal.
-        if (compared < MIN_NON_AUTH_COLUMNS) {
-          throw new Error(
-            `Schema-parity coverage collapsed: compared ${compared} non-auth columns, ` +
-              `expected at least ${MIN_NON_AUTH_COLUMNS}. Either the migration parser has ` +
-              `silently lost columns (check the CREATE TABLE body extraction), or columns ` +
-              `were legitimately removed from migrations/000_combined.sql -- in which case ` +
-              `lower MIN_NON_AUTH_COLUMNS to the new count. No drift was detected either way.`
+        const problems: string[] = [];
+        if (unlisted.length > 0) {
+          problems.push(
+            'The SQLite schema (sqlite.ts, sqlite-migrations.ts) and migrations/000_combined.sql differ:',
+            ...unlisted.map(difference => `  - ${difference}`),
+            'Make the two sides agree. If a shipped declaration cannot change (the schema is ' +
+              'additive-only), add an entry to PARITY_EXCEPTIONS with what each side has and why.'
           );
         }
-      });
-
-      test('every SQLite column exists in the Postgres migration', async () => {
-        db = shared.createTestDb();
-        const postgresColumns = postgresArchonColumns();
-        const sqliteColumns = await sqliteSchemaColumns();
-
-        const extra: string[] = [];
-        for (const [table, actualColumns] of sqliteColumns) {
-          const expectedColumns = postgresColumns.get(table);
-          // No Postgres counterpart at all: a SQLite-only table. Nothing else
-          // checks this direction, so report the whole table rather than 20
-          // individual column lines.
-          if (!expectedColumns) {
-            extra.push(`${table}.*`);
-            continue;
-          }
-          for (const column of actualColumns) {
-            const qualifiedColumn = `${table}.${column}`;
-            if (!expectedColumns.has(column) && !SQLITE_ONLY_COLUMNS.has(qualifiedColumn)) {
-              extra.push(qualifiedColumn);
-            }
-          }
+        if (stale.length > 0) {
+          problems.push(
+            'These PARITY_EXCEPTIONS entries no longer match the schemas; update or delete them:',
+            ...stale.map(exception => `  - ${exception}`)
+          );
         }
-
-        expect(extra.sort()).toEqual([]);
+        if (problems.length > 0) throw new Error(problems.join('\n'));
       });
-
-      /**
-       * Self-expiring allowlists: an entry stops being an exception the moment
-       * the drift it names is fixed, so assert each one still describes reality.
-       * Fixing #2318 (dropping allow_env_keys from the migration) fails here
-       * until the allowlist entry is deleted — the exception cannot outlive its
-       * reason and quietly keep a real column unprotected.
-       */
-      test('parity allowlists still describe real drift', async () => {
-        db = shared.createTestDb();
-        const postgresColumns = postgresArchonColumns();
-        const sqliteColumns = await sqliteSchemaColumns();
-
-        const stale: string[] = [];
-        for (const qualifiedColumn of POSTGRES_ONLY_COLUMNS) {
-          const [table, column] = qualifiedColumn.split('.');
-          if (!postgresColumns.get(table)?.has(column)) {
-            stale.push(`${qualifiedColumn} (no longer in the Postgres migration)`);
-          }
-          if (sqliteColumns.get(table)?.has(column)) {
-            stale.push(`${qualifiedColumn} (now exists in SQLite)`);
-          }
-        }
-        for (const qualifiedColumn of SQLITE_ONLY_COLUMNS) {
-          const [table, column] = qualifiedColumn.split('.');
-          if (!sqliteColumns.get(table)?.has(column)) {
-            stale.push(`${qualifiedColumn} (no longer in the SQLite schema)`);
-          }
-          if (postgresColumns.get(table)?.has(column)) {
-            stale.push(`${qualifiedColumn} (now exists in the Postgres migration)`);
-          }
-        }
-
-        expect(stale.sort()).toEqual([]);
-      });
-
       test('parent_run_id index exists on a fresh SQLite schema', () => {
         db = shared.createTestDb();
         const indexes = raw_indexes(shared.currentDbPath);

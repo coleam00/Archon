@@ -4,6 +4,7 @@ import { join } from 'path';
 import { parse } from 'yaml';
 import { tmpdir } from 'os';
 import * as prompts from '@clack/prompts';
+import { InvalidConfigError } from '@archon/core/config';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { listPiModels, PiProvider } from '@archon/providers/community/pi';
 import { registerBuiltinProviders } from '@archon/providers/in-process';
@@ -162,15 +163,79 @@ describe('writeHomePiModelConfig', () => {
 
   it('replaces a different Pi model without asking again, keeping its other settings', async () => {
     // collectPiConfig already asked; the default answer() rejects any select here.
-    writeFileSync(
-      configPath(),
-      'assistants:\n  pi:\n    model: old\n    enableExtensions: false\n'
-    );
+    const original =
+      '# install defaults\nworkflows: invalid\n\nassistants:\n  pi:\n    model: old # chosen model\n    enableExtensions: false\n';
+    writeFileSync(configPath(), original);
     await writeHomePiModelConfig('xai/grok-4.7');
-    expect(parse(readFileSync(configPath(), 'utf-8'))).toEqual({
+    const content = readFileSync(configPath(), 'utf-8');
+    expect(content).toBe(original.replace('model: old', 'model: xai/grok-4.7'));
+    expect(Bun.YAML.parse(content)).toEqual({
+      workflows: 'invalid',
       assistants: { pi: { model: 'xai/grok-4.7', enableExtensions: false } },
     });
   });
+
+  it.each(['assistants: null\n', 'assistants:\n  pi: null\n'])(
+    'creates a mapping for null defaults in %j',
+    async original => {
+      writeFileSync(configPath(), original);
+      await writeHomePiModelConfig('xai/grok-4.7');
+      expect(Bun.YAML.parse(readFileSync(configPath(), 'utf-8'))).toEqual({
+        assistants: { pi: { model: 'xai/grok-4.7' } },
+      });
+    }
+  );
+
+  it.each([
+    'nope\n',
+    '[]\n',
+    'assistants: nope\n',
+    'assistants: []\n',
+    'assistants:\n  pi: nope\n',
+    'assistants:\n  pi: []\n',
+  ])('leaves non-mapping defaults in %j untouched with a manual note', async original => {
+    const manualNote = spyOn(prompts, 'note').mockImplementation(() => {});
+    spies.push(manualNote);
+    writeFileSync(configPath(), original);
+    await writeHomePiModelConfig('xai/grok-4.7');
+    expect(readFileSync(configPath())).toEqual(Buffer.from(original));
+    expect(manualNote).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ['the issue #6269 merge key', 'base: &b\n  pi:\n    maxConcurrent: 2\nassistants:\n  <<: *b\n'],
+    ['a shared anchor', 'assistants:\n  pi: &pi\n    model: old\nother: *pi\n'],
+  ])('refuses a model write through %s that changes other settings', async (_label, original) => {
+    const manualNote = spyOn(prompts, 'note').mockImplementation(() => {});
+    const warning = spyOn(prompts.log, 'warning').mockImplementation(() => {});
+    spies.push(manualNote, warning);
+    writeFileSync(configPath(), original);
+    await writeHomePiModelConfig('xai/grok-4.7');
+    expect(readFileSync(configPath())).toEqual(Buffer.from(original));
+    expect(manualNote).toHaveBeenCalledTimes(1);
+    expect(warning).toHaveBeenCalledTimes(1);
+    // Following the note must not drop the settings the mapping inherits.
+    const message = manualNote.mock.calls[0][0] as string;
+    expect(message).toContain('inside the existing assistants.pi mapping');
+    expect(message).toContain('including inherited ones such as maxConcurrent');
+    expect(message).toContain('Do not paste a new assistants.pi block');
+    expect(message).toContain('do not add a second mapping that shadows the existing one');
+  });
+
+  it.each(['vendor/"weird-model"', 'vendor/back\\slash'])(
+    'notes YAML that parses back to %j when the write is refused',
+    async model => {
+      const manualNote = spyOn(prompts, 'note').mockImplementation(() => {});
+      const warning = spyOn(prompts.log, 'warning').mockImplementation(() => {});
+      spies.push(manualNote, warning);
+      const original = 'base: &b\n  pi:\n    maxConcurrent: 2\nassistants:\n  <<: *b\n';
+      writeFileSync(configPath(), original);
+      await writeHomePiModelConfig(model);
+      expect(readFileSync(configPath())).toEqual(Buffer.from(original));
+      const message = manualNote.mock.calls[0][0] as string;
+      expect(parse(message.slice(message.indexOf('\n\n') + 2))).toEqual({ model });
+    }
+  );
 
   it('does not ask when the Pi model already matches', async () => {
     writeFileSync(configPath(), 'assistants:\n  pi:\n    model: xai/grok-4.7\n');
@@ -188,28 +253,35 @@ describe('writeHomePiModelConfig', () => {
     });
   });
 
-  it('leaves a config.yaml it cannot parse untouched', async () => {
-    const broken = 'assistants: [unclosed\n';
+  it.each([
+    ['an unclosed sequence', 'assistants: [unclosed\n'],
+    ['an unresolved alias', 'unrelated: *missing\n'],
+  ])('leaves a config.yaml with %s untouched', async (_label, broken) => {
+    const manualNote = spyOn(prompts, 'note').mockImplementation(() => {});
+    spies.push(manualNote);
     writeFileSync(configPath(), broken);
-    await writeHomePiModelConfig('xai/grok-4.7');
+    await expect(writeHomePiModelConfig('xai/grok-4.7')).resolves.toBeUndefined();
     expect(readFileSync(configPath(), 'utf-8')).toBe(broken);
+    expect(manualNote).toHaveBeenCalledTimes(1);
   });
 
-  it('refuses to save over a provider cap that admission would refuse, leaving the file as it was', async () => {
-    const badCap = 'concurrency:\n  providers:\n    claude: 0\n';
+  it.each([
+    ['concurrency:\n  providers:\n    claude: 0\n', 'concurrency.providers.claude'],
+    ['assistants:\n  pi:\n    maxConcurrent: 0\n', 'assistants.pi.maxConcurrent'],
+  ])('refuses an invalid provider cap without writing: %j', async (badCap, field) => {
     writeFileSync(configPath(), badCap);
-    await expect(writeHomePiModelConfig('xai/grok-4.7')).rejects.toThrow(
-      /concurrency\.providers\.claude/
-    );
+    const write = writeHomePiModelConfig('xai/grok-4.7');
+    await expect(write).rejects.toBeInstanceOf(InvalidConfigError);
+    await expect(write).rejects.toThrow(field);
     expect(readFileSync(configPath(), 'utf-8')).toBe(badCap);
   });
 
   it('refuses a zero cap inherited through a YAML merge key, leaving the file as it was', async () => {
     const inherited = 'base: &b\n  providers:\n    claude: 0\nconcurrency:\n  <<: *b\n';
     writeFileSync(configPath(), inherited);
-    await expect(writeHomePiModelConfig('xai/grok-4.7')).rejects.toThrow(
-      /concurrency\.providers\.claude/
-    );
+    const write = writeHomePiModelConfig('xai/grok-4.7');
+    await expect(write).rejects.toBeInstanceOf(InvalidConfigError);
+    await expect(write).rejects.toThrow(/concurrency\.providers\.claude/);
     expect(readFileSync(configPath(), 'utf-8')).toBe(inherited);
   });
 
@@ -217,7 +289,11 @@ describe('writeHomePiModelConfig', () => {
     registerBuiltinProviders(); // the cap check needs `claude` registered, as the CLI does
     writeFileSync(configPath(), 'caps: &c\n  claude: 4\nconcurrency:\n  providers:\n    <<: *c\n');
     await writeHomePiModelConfig('xai/grok-4.7');
-    expect(piModel()).toBe('xai/grok-4.7');
+    expect(Bun.YAML.parse(readFileSync(configPath(), 'utf-8'))).toEqual({
+      caps: { claude: 4 },
+      concurrency: { providers: { claude: 4 } },
+      assistants: { pi: { model: 'xai/grok-4.7' } },
+    });
   });
 
   it('keeps a model name with double quotes intact', async () => {

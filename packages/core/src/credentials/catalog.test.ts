@@ -1,7 +1,12 @@
 // @archon-test-isolated
 import { describe, test, expect, beforeAll, afterEach } from 'bun:test';
 import { registerBuiltinProviders, registerCommunityProviders } from '@archon/providers/in-process';
-import { getRegisteredProviders, PI_PROVIDER_ENV_VARS } from '@archon/providers';
+import {
+  getRegisteredProviders,
+  getRegistration,
+  PI_PROVIDER_ENV_VARS,
+  registerProvider,
+} from '@archon/providers';
 import {
   getVendorCatalog,
   listConnectableVendors,
@@ -85,13 +90,12 @@ describe('credentials/catalog', () => {
     );
   });
 
-  test('legacy agent ids are not catalog vendors; opencode contributes nothing static', () => {
+  test('legacy agent ids are not catalog vendors', () => {
     const catalog = getVendorCatalog();
     for (const legacy of ['claude', 'codex', 'copilot']) {
       expect(catalog.has(legacy)).toBe(false);
     }
-    // The OpenCode HARNESS is dynamic (no static specs) — but 'opencode' the
-    // vendor id exists via Pi's OpenCode Zen backend. Its only agent is pi.
+    // 'opencode' the vendor id exists via Pi's OpenCode Zen backend.
     expect(catalog.get('opencode')?.agents).toEqual(['pi']);
   });
 
@@ -254,8 +258,11 @@ describe('credentials/catalog', () => {
       expect(codex.credentials[0]!.subscriptionAvailable).toBe(true);
       const claude = matrix.find(a => a.id === 'claude')!;
       expect(claude.credentials[0]!.subscriptionAvailable).toBe(true);
-      const copilot = matrix.find(a => a.id === 'copilot')!;
-      expect(copilot.credentials[0]!.subscriptionAvailable).toBe(true);
+      // GitHub Copilot's subscription reaches Pi as a backend vendor.
+      const copilot = matrix
+        .find(a => a.id === 'pi')!
+        .credentials.find(s => s.vendor === 'github-copilot')!;
+      expect(copilot.subscriptionAvailable).toBe(true);
     });
 
     test('install-env detection feeds readiness without any stored connection', () => {
@@ -300,12 +307,19 @@ describe('credentials/catalog', () => {
       expect(bedrock.ambientConfigured).toBe(true);
     });
 
-    test('opencode is dynamic: empty credentials, never ready from the matrix', () => {
+    test('a dynamic agent has empty credentials and is never ready from the matrix', () => {
+      // A provider plugin may declare a dynamic catalog: it resolves credentials itself.
+      const claude = getRegistration('claude');
+      registerProvider({
+        ...claude,
+        id: 'dynamic-agent',
+        credentials: { kind: 'dynamic', vendorFor: () => undefined },
+      });
       const matrix = buildAgentCredentialMatrix([{ provider: 'anthropic', kind: 'api_key' }]);
-      const opencode = matrix.find(a => a.id === 'opencode')!;
-      expect(opencode.catalog).toBe('dynamic');
-      expect(opencode.credentials).toEqual([]);
-      expect(opencode.ready).toBe(false);
+      const dynamic = matrix.find(a => a.id === 'dynamic-agent')!;
+      expect(dynamic.catalog).toBe('dynamic');
+      expect(dynamic.credentials).toEqual([]);
+      expect(dynamic.ready).toBe(false);
     });
   });
 });

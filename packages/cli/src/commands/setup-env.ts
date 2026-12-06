@@ -87,7 +87,6 @@ export function checkExistingConfig(envPath: string): ExistingConfig | null {
     hasPi: PI_BACKENDS.some(b => hasEnvValue(content, piBackendEnvVar(b.id))),
     platforms: {
       github: (githubMode === 'app' || githubMode === 'pat') && githubMode === nonblankGitHubMode,
-      telegram: hasEnvValue(content, 'TELEGRAM_BOT_TOKEN'),
       slack: hasEnvValue(content, 'SLACK_BOT_TOKEN') && hasEnvValue(content, 'SLACK_APP_TOKEN'),
     },
   };
@@ -170,16 +169,6 @@ export function generateEnvContent(config: SetupConfig): string {
       if (config.github.botMention) {
         lines.push(['GITHUB_BOT_MENTION', config.github.botMention]);
       }
-      lines.push('');
-    },
-    telegram: () => {
-      if (!config.telegram) return;
-      lines.push('# Telegram');
-      lines.push(['TELEGRAM_BOT_TOKEN', config.telegram.botToken]);
-      if (config.telegram.allowedUserIds) {
-        lines.push(['TELEGRAM_ALLOWED_USER_IDS', config.telegram.allowedUserIds]);
-      }
-      lines.push(['TELEGRAM_STREAMING_MODE', 'stream']);
       lines.push('');
     },
     slack: () => {

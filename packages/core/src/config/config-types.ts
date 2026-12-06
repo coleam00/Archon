@@ -112,7 +112,6 @@ export type RetentionConfig = z.infer<typeof retentionConfigSchema>;
 import type {
   ClaudeProviderDefaults,
   CodexProviderDefaults,
-  CopilotProviderDefaults,
   PiProviderDefaults,
   ProviderDefaultsMap,
 } from '@archon/providers/types';
@@ -125,7 +124,6 @@ import {
 export type {
   ClaudeProviderDefaults,
   CodexProviderDefaults,
-  CopilotProviderDefaults,
   PiProviderDefaults,
   ProviderDefaultsMap,
 };
