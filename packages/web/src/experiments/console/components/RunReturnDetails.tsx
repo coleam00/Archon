@@ -1,4 +1,4 @@
-import type { ReactElement } from 'react';
+import { useId, type ReactElement } from 'react';
 import type { Run } from '../primitives/run';
 
 type StructuredEntry = [string, readonly unknown[] | Record<string, unknown>];
@@ -80,11 +80,21 @@ function ReturnEntries({
   label: string;
   entries: StructuredEntry[];
 }): ReactElement {
+  // The two sections carry the same field names (`open_questions` beside
+  // `live_open_questions`), so the visible title is what tells an operator which record
+  // they are reading.
+  const headingId = useId();
   return (
     <section
-      aria-label={label}
+      aria-labelledby={headingId}
       className="mt-3 space-y-3 rounded-lg border border-border bg-surface-elevated px-4 py-3"
     >
+      <h2
+        id={headingId}
+        className="font-mono text-console-11 font-semibold uppercase tracking-console-label text-text-secondary"
+      >
+        {label}
+      </h2>
       {entries.map(([key, value]) => (
         <div key={key} className="space-y-1.5">
           <h3 className="font-mono text-console-10 font-semibold uppercase tracking-console-label text-text-tertiary">

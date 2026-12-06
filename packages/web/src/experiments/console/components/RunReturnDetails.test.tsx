@@ -26,6 +26,7 @@ describe('RunReturnDetails', () => {
       />
     );
     expect(html).toContain('open_questions');
+    expect(html).toContain('>Structured workflow output</h2>');
     expect(html).toContain(q1);
     expect(html).toContain(q2);
     expect(html).toContain(q3);
@@ -67,7 +68,7 @@ describe('RunReturnDetails', () => {
     );
     expect(html).toContain('Answered later');
     expect(html).toContain('historical-wait');
-    expect(html).toContain('Structured workflow output');
+    expect(html).toContain('>Structured workflow output</h2>');
     expect(html).not.toContain('Live item attention');
   });
 
@@ -97,7 +98,11 @@ describe('RunReturnDetails', () => {
     );
     expect(html).toContain('Still needs an answer');
     expect(html).toContain('still-open');
-    expect(html).toContain('Live item attention');
+    expect(html).toContain('>Structured workflow output</h2>');
+    expect(html).toContain('>Live item attention</h2>');
+    expect(html.indexOf('>Structured workflow output</h2>')).toBeLessThan(
+      html.indexOf('>Live item attention</h2>')
+    );
     expect(html).toContain('Answered later');
     expect(html).toContain('historical-wait');
     expect(html.indexOf('Answered later')).toBeLessThan(html.indexOf('Still needs an answer'));
