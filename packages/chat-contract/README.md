@@ -85,12 +85,12 @@ the prefix's trailing space is significant.
 
 ## Splitting a reply
 
-`splitMessage(text, { limit, label? })` splits a reply that is longer than a platform
-accepts. A reply within `limit` comes back whole. Otherwise each part ends at the last
-paragraph break that fits, else the last line break, else a hard cut that never splits a
-surrogate pair; the newlines at a cut are dropped. `label(part, total)` is appended to each
-part when there is more than one, and its length counts against `limit`. No part is longer
-than `limit`.
+`splitMessage(text, limit)` splits a reply that is longer than a platform accepts into
+parts of at most `limit` UTF-16 code units. A reply within `limit` comes back whole and an
+empty one as no parts. Otherwise each part ends at the last paragraph break that fits, else
+the last line break, else a hard cut that never splits a surrogate pair; the newlines at a cut
+are dropped and nothing else is. A plugin that labels parts (`part 1/3`) passes its platform
+limit minus room for the label. `limit` must be at least 2; a smaller one throws.
 
 ## Compatibility
 

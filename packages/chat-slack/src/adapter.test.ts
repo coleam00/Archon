@@ -231,6 +231,18 @@ test('long unbroken Unicode messages split within Slack limits without damaging 
     .join('');
   expect(reconstructed).toBe(text);
 });
+test('a reply of 12,000 characters is sent whole and one of 12,001 is split', async () => {
+  await start();
+  await plugin.send({ conversationId: 'C1:1', text: 'a'.repeat(12000) });
+  expect(slack.posts).toHaveLength(1);
+  await plugin.send({ conversationId: 'C1:1', text: 'a'.repeat(12001) });
+  expect(slack.posts).toHaveLength(3);
+});
+test('an empty reply posts nothing', async () => {
+  await start();
+  await plugin.send({ conversationId: 'C1:1', text: '' });
+  expect(slack.posts).toHaveLength(0);
+});
 test('footers are informational and no-op without cost or usage', async () => {
   await start();
   await plugin.resultFooter({ conversationId: 'C1:1' });

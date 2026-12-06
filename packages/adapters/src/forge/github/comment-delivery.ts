@@ -132,7 +132,7 @@ export class CommentDelivery {
       return;
     }
     getLog().debug({ messageLength: message.length }, 'github.message_splitting');
-    const chunks = splitMessage(message, { limit: MAX_LENGTH - 500 });
+    const chunks = splitMessage(message, MAX_LENGTH - 500);
 
     // Fail-fast: if any chunk fails, stop and propagate error with context
     for (let i = 0; i < chunks.length; i++) {

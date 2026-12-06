@@ -1,8 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { splitMessage } from './split-message';
 
-const label = (part: number, total: number): string => `\n\n_part ${part}/${total}_`;
-
 describe('splitMessage', () => {
   // Outputs the GitHub comment splitter gave before it moved here.
   test.each<[string, number, string[]]>([
@@ -26,21 +24,16 @@ describe('splitMessage', () => {
     ['A\n\nBC', 5, ['A\n\nBC']],
     ['😀\n😀', 4, ['😀', '😀']],
   ])('splits %j at limit %i on paragraphs, then lines', (text, limit, parts) => {
-    expect(splitMessage(text, { limit })).toEqual(parts);
+    expect(splitMessage(text, limit)).toEqual(parts);
   });
 
   test('keeps blank-line runs inside a part and drops them at a cut', () => {
-    expect(splitMessage('Para one.\n\n\n\nPara two.', { limit: 30 })).toEqual([
-      'Para one.\n\n\n\nPara two.',
-    ]);
-    expect(splitMessage('Para one.\n\n\n\nPara two.', { limit: 12 })).toEqual([
-      'Para one.',
-      'Para two.',
-    ]);
+    expect(splitMessage('Para one.\n\n\n\nPara two.', 30)).toEqual(['Para one.\n\n\n\nPara two.']);
+    expect(splitMessage('Para one.\n\n\n\nPara two.', 12)).toEqual(['Para one.', 'Para two.']);
   });
 
   test('fills a part past a long paragraph instead of starting a new one', () => {
-    expect(splitMessage('L1aaaa\nL2aaaa\nL3aaaa\n\nP2', { limit: 14 })).toEqual([
+    expect(splitMessage('L1aaaa\nL2aaaa\nL3aaaa\n\nP2', 14)).toEqual([
       'L1aaaa\nL2aaaa',
       'L3aaaa\n\nP2',
     ]);
@@ -53,7 +46,7 @@ describe('splitMessage', () => {
     ['a long line between paragraphs', `intro\n\n${'y'.repeat(500)}\n\noutro`],
   ])('no part exceeds the limit for %s, and nothing but cut newlines is lost', (_, text) => {
     for (const limit of [7, 64, 99]) {
-      const parts = splitMessage(text, { limit });
+      const parts = splitMessage(text, limit);
       expect(parts.every(part => part.length <= limit)).toBe(true);
       expect(parts.join('').replaceAll('\n', '')).toBe(text.replaceAll('\n', ''));
       // A hard cut never leaves half of a surrogate pair at either end of a part.
@@ -61,18 +54,28 @@ describe('splitMessage', () => {
     }
   });
 
-  test('labels count against the limit, and a message within it is not labelled', () => {
-    expect(splitMessage('short', { limit: 100, label })).toEqual(['short']);
-    const text = 'z'.repeat(5000);
-    const parts = splitMessage(text, { limit: 100, label });
-    expect(parts.every(part => part.length <= 100)).toBe(true);
-    expect(parts.at(-1)).toEndWith(`\n\n_part ${parts.length}/${parts.length}_`);
-    expect(parts.map((part, i) => part.slice(0, -label(i + 1, parts.length).length)).join('')).toBe(
-      text
-    );
+  test('prefers a paragraph break to a later line break', () => {
+    expect(splitMessage('aa\n\nbb\ncc', 7)).toEqual(['aa', 'bb\ncc']);
   });
 
-  test('refuses a limit the label leaves no room under', () => {
-    expect(() => splitMessage('z'.repeat(50), { limit: 14, label })).toThrow();
+  test('keeps a newline run that is not at a cut', () => {
+    expect(splitMessage('a\n\n\nb\n\ncdefgh', 8)).toEqual(['a\n\n\nb', 'cdefgh']);
+  });
+
+  test('keeps a leading newline that is not at a cut', () => {
+    expect(splitMessage('\naaaa\n\nbbbb', 6)).toEqual(['\naaaa', 'bbbb']);
+  });
+
+  test('does not reopen a code fence in a later part', () => {
+    expect(splitMessage('```\nline1\nline2\nline3\n```', 12)).toEqual([
+      '```\nline1',
+      'line2\nline3',
+      '```',
+    ]);
+  });
+
+  test('refuses a limit no astral character fits under', () => {
+    expect(() => splitMessage('z'.repeat(50), 1)).toThrow();
+    expect(() => splitMessage('z', Number.NaN)).toThrow();
   });
 });
