@@ -2432,6 +2432,16 @@ describe('project names and clone targets from remotes', () => {
     ],
     ['https://git.example.com/app.git', 'https://git.example.com/app.git', 'git.example.com/app'],
     [
+      'ssh://Git.Example.com:2222/app.git',
+      'ssh://Git.Example.com:2222/app.git',
+      'Git.Example.com:2222/app',
+    ],
+    [
+      'ssh://git@git.example.com:02222/app.git',
+      'ssh://git@git.example.com:02222/app.git',
+      'git.example.com:02222/app',
+    ],
+    [
       'ssh://git.example.com:2222/app.git',
       'ssh://git.example.com:2222/app.git',
       'git.example.com:2222/app',
@@ -2456,10 +2466,10 @@ describe('project names and clone targets from remotes', () => {
     }
   );
 
-  test.each([['git@git.example.com:acme/my app.git', 'acme/my app']])(
-    'a checkout with remote %s registers as %s',
-    async (remote, name) => {
-      expect(await registeredName(remote)).toBe(name);
-    }
-  );
+  test.each([
+    ['git@git.example.com:acme/my app.git', 'acme/my app'],
+    ['https://github.com/acme/app?tab=readme', 'acme/app'],
+  ])('a checkout with remote %s registers as %s', async (remote, name) => {
+    expect(await registeredName(remote)).toBe(name);
+  });
 });

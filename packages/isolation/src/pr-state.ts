@@ -3,8 +3,8 @@
  *
  * Remotes on neither github.com nor the GitHub Enterprise Server `GITHUB_URL`
  * names return 'NONE'. A remote on one of them that `gh` cannot be asked about
- * (no `owner/repo` path, another scheme or port, a server on a non-default
- * port) and failed inspection, including a missing `gh` CLI or no `gh` login
+ * (no `owner/repo` path, another scheme or port, a server on http or a
+ * non-default port) and failed inspection, including a missing `gh` CLI or no `gh` login
  * for that host, return 'UNAVAILABLE', which callers must not read as "no PR".
  */
 import { execFileAsync, GITHUB_COM_HOST, readGitHubHost } from '@archon/git';
@@ -161,8 +161,9 @@ type GithubRemote =
  * A remote on github.com or on the GitHub Enterprise Server `GITHUB_URL` names.
  * An SSH remote matches by host name, since its port is not the web port; an
  * http(s) remote on that host name must also match the configured scheme and
- * port, or it may be another server. `gh` takes a bare host name, so a server
- * on a non-default port cannot be asked.
+ * port, or it may be another server. `gh` takes a bare host name and builds
+ * https endpoints from it, so a server on http or a non-default port cannot be
+ * asked.
  */
 function githubRemote(remoteUrl: string): GithubRemote {
   const parsed = parseGitRemote(remoteUrl);
@@ -172,7 +173,8 @@ function githubRemote(remoteUrl: string): GithubRemote {
     .map(github => (github ? new URL(github.webUrl) : null))
     .find(url => url?.hostname === remote.host);
   if (!web) return { kind: 'none' };
-  if (web.port !== '') return { kind: 'unaskable' };
+  // `gh` reaches a host over https on the default port only.
+  if (web.protocol !== 'https:' || web.port !== '') return { kind: 'unaskable' };
   if (
     (remote.form === 'http' || remote.form === 'https') &&
     (`${remote.form}:` !== web.protocol ||
@@ -190,7 +192,7 @@ function githubRemote(remoteUrl: string): GithubRemote {
 function githubRepository(segments: readonly string[]): string | null {
   if (segments.length !== 2) return null;
   try {
-    const names = segments.map(segment => decodeURIComponent(segment).replace(/\.git$/, ''));
+    const names = segments.map(segment => decodeURIComponent(segment));
     return names.every(name => /^[\w.-]+$/.test(name) && name !== '.' && name !== '..')
       ? names.join('/')
       : null;

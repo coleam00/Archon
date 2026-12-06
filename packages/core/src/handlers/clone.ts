@@ -299,8 +299,8 @@ function deriveRepoCloneTarget(validatedUrl: string): {
 
 /**
  * The owner and repository directory a clone is stored under: the last two path
- * segments of a remote. A single-segment remote keeps its host and port as the
- * owner, so repositories on two ports of one host stay apart. A source the
+ * segments of a remote. A single-segment remote keeps its host and port, as
+ * written, as the owner, so repositories on two ports of one host stay apart. A source the
  * parser does not read, such as the relative path `mirrors/app.git`, is a path:
  * its parent directory and base name.
  */
@@ -309,9 +309,9 @@ function cloneOwnerRepo(source: string): { owner: string; repo: string } {
   let owner: string | undefined;
   let repo: string | undefined;
   if (parsed.ok) {
-    const { host, port, segments } = parsed.remote;
+    const { authority, segments } = parsed.remote;
     repo = segments.at(-1);
-    owner = segments.at(-2) ?? (port === undefined ? host : `${host}:${port}`);
+    owner = segments.at(-2) ?? authority;
   } else {
     repo = basename(source).replace(/\.git$/, '');
     const parent = dirname(source);

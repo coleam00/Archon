@@ -210,6 +210,12 @@ describe('getPrState', () => {
     );
   });
 
+  test('a failed lookup on the GitHub Enterprise Server stays unavailable', async () => {
+    githubUrl = 'https://ghe.example.com';
+    setupGhResponse('git@ghe.example.com:owner/repo.git', new Error('HTTP 401'));
+    expect(await getPrState(BRANCH, REPO)).toEqual({ state: 'UNAVAILABLE' });
+  });
+
   test.each([
     ['https://github.com/owner/repo?tab=readme', 'github.com/owner/repo'],
     ['https://github.com/owner/%72epo.git#readme', 'github.com/owner/repo'],
@@ -227,6 +233,7 @@ describe('getPrState', () => {
     ['https://github.com:8443/owner/repo', undefined],
     ['http://ghe.example.com/owner/repo', 'https://ghe.example.com'],
     ['git@ghe.example.com:owner/repo.git', 'https://ghe.example.com:8443'],
+    ['git@ghe.example.com:owner/repo.git', 'http://ghe.example.com'],
   ])(
     'reads %s on a GitHub host it cannot ask about as unavailable, not as no PR',
     async (remote, configured) => {

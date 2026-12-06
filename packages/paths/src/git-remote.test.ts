@@ -13,6 +13,10 @@ describe('parseGitRemote', () => {
     ],
     ['https://github.com:443/acme/app', { host: 'github.com', port: 443 }],
     [
+      'ssh://git@Git.Example.com:02222/app.git',
+      { host: 'git.example.com', port: 2222, authority: 'Git.Example.com:02222' },
+    ],
+    [
       'git@github.com:acme/app.git',
       { form: 'scp', sshUser: 'git', host: 'github.com', path: 'acme/app.git' },
     ],
@@ -23,7 +27,13 @@ describe('parseGitRemote', () => {
     ['gh-work:acme/app', { form: 'scp', sshUser: undefined, host: 'gh-work' }],
     [
       'ssh://deploy:secret@git.example.com:2222/group/sub/app.git',
-      { form: 'ssh', sshUser: 'deploy', port: 2222, segments: ['group', 'sub', 'app'] },
+      {
+        form: 'ssh',
+        sshUser: 'deploy',
+        port: 2222,
+        authority: 'git.example.com:2222',
+        segments: ['group', 'sub', 'app'],
+      },
     ],
     ['git://git.example.com/acme/app.git', { form: 'git', sshUser: undefined }],
     ['https://user:token@github.com/acme/app', { sshUser: undefined, path: 'acme/app' }],

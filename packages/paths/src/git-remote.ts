@@ -21,8 +21,13 @@ export interface GitRemote {
   sshUser: string | undefined;
   /** Lowercased host; an IPv6 literal keeps its brackets. Empty only for `file:///path`. */
   host: string;
-  /** The port as written, even when it is the scheme's default. */
+  /** The port as a number, even when it is the scheme's default. */
   port: number | undefined;
+  /**
+   * The authority as written, `host[:port]` without the user: case and leading
+   * zeros kept. Use it where the spelling is stored, such as a directory name.
+   */
+  authority: string;
   /** The repository path as written, without the leading slash, a query or a fragment. */
   path: string;
   /** `path` split on `/`, without empty segments, with a trailing `.git` removed. */
@@ -43,25 +48,27 @@ const SCP_REMOTE = /^(?:([^@/:\s]+)@)?(\[[^\]/]+\]|[^@/:[\]\s]+):(.+)$/;
 export function parseGitRemote(remote: string): ParsedGitRemote {
   const value = remote.trim();
   const url = URL_REMOTE.exec(value);
-  if (url) {
-    const [, scheme, userinfo, host, port, path = ''] = url;
-    const form = URL_FORMS.find(name => name === scheme.toLowerCase());
-    if (!form || (host === '' && form !== 'file')) return UNRECOGNIZED;
-    return recognized({
-      form,
-      sshUser: form === 'ssh' ? userinfo?.split(':')[0] || undefined : undefined,
-      host,
-      port: port ? Number(port) : undefined,
-      path,
-    });
-  }
+  if (url) return urlRemote(url);
   if (value.includes('://')) return UNRECOGNIZED;
   const scp = SCP_REMOTE.exec(value);
   if (!scp) return UNRECOGNIZED;
   const [, user, host, path] = scp;
   // `C:/repo` and `C:\repo` are Windows drive paths, not a host named C.
   if (/^[A-Za-z]$/.test(host) && /^[/\\]/.test(path)) return UNRECOGNIZED;
-  return recognized({ form: 'scp', sshUser: user, host, port: undefined, path });
+  return recognized({ form: 'scp', sshUser: user, host, port: undefined, authority: host, path });
+}
+
+function urlRemote([, scheme, userinfo, host, port, path = '']: RegExpExecArray): ParsedGitRemote {
+  const form = URL_FORMS.find(name => name === scheme.toLowerCase());
+  if (!form || (host === '' && form !== 'file')) return UNRECOGNIZED;
+  return recognized({
+    form,
+    sshUser: form === 'ssh' ? userinfo?.split(':')[0] || undefined : undefined,
+    host,
+    port: port ? Number(port) : undefined,
+    authority: port ? `${host}:${port}` : host,
+    path,
+  });
 }
 
 function recognized(remote: Omit<GitRemote, 'segments'>): ParsedGitRemote {
