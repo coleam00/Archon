@@ -290,6 +290,11 @@ export function describeSqlItemStopConformance(makeHarness: () => Promise<Harnes
           summary: null,
         },
       ]);
+      // A quiet watch read that shows it lists it as the whole read does.
+      const shown = (
+        (await deps.queue.itemsWithoutRun?.({ shown: [failed], changed: [] })) ?? []
+      ).filter(item => 'kind' in item && item.kind === 'stopped');
+      expect(shown).toEqual(await stopped());
 
       // Any later run on the item closes it, as its restart does.
       await createOnItem(harness, 'check');
@@ -512,6 +517,77 @@ export function describeSqlItemStopConformance(makeHarness: () => Promise<Harnes
     } finally {
       await watch.close();
       reads.mockRestore();
+      await harness.close();
+    }
+  });
+
+  test("one changed run that does not read keeps no other changed run's stop out of the read", async () => {
+    const harness = await makeHarness();
+    try {
+      const stop = await completeOnItem(harness, 'review', 'blocked', 'Blocked.', 'pr-1');
+      const broken = await failOnItem(harness, 'check', 'pr-2');
+      await harness.db.query('UPDATE remote_agent_workflow_runs SET origin = $1 WHERE id = $2', [
+        JSON.stringify({ conversationId: 7 }),
+        broken,
+      ]);
+      const read =
+        (await itemDeps(harness).queue.itemsWithoutRun?.({ shown: [], changed: [broken, stop] })) ??
+        [];
+      expect(read).toContainEqual(expect.objectContaining({ ref: `stopped:${stop}` }));
+      // The unreadable run is reported in its place, as the whole read reports it.
+      expect(read).toContainEqual({ type: 'degraded', reason: 'run_unreadable', runId: broken });
+    } finally {
+      await harness.close();
+    }
+  });
+
+  test("a watch read checks a shown stop's dependencies from active links only", async () => {
+    const harness = await makeHarness();
+    const links = spyOn(harness.store, 'listItemLinks');
+    try {
+      const projectKey = projectKeyForCodebase(
+        { name: 'conformance', default_cwd: '/conformance' },
+        ''
+      );
+      const byCli = { via: 'cli', by: { declared: 'maintainer' }, fromRun: null } as const;
+      // pr-1 once depended on pr-3, and depends on pr-2, which is done.
+      const ended = await harness.store.recordItemLink({
+        projectKey,
+        fromKey: 'pr-1',
+        toKey: 'pr-3',
+        kind: 'depends_on',
+        ...byCli,
+      });
+      await harness.store.endItemLink({ linkId: ended.link.id, projectKey, ...byCli });
+      await harness.store.recordItemLink({
+        projectKey,
+        fromKey: 'pr-1',
+        toKey: 'pr-2',
+        kind: 'depends_on',
+        ...byCli,
+      });
+      const blocker = await createOnItem(harness, 'deliver', 'pr-2');
+      await harness.store.claimPendingWorkflowRun(blocker);
+      await harness.store.completeWorkflowRun(blocker, { duration_ms: 1 }, undefined, {
+        outcome: { kind: 'enum', value: 'close' },
+        end: { reason: "Workflow 'deliver' ended the item with outcome 'close'", node: 'decide' },
+      });
+      const stop = await completeOnItem(harness, 'review', 'blocked', 'Blocked.', 'pr-1');
+      const queue = itemDeps(harness).queue;
+      for (const scope of [
+        { shown: [stop], changed: [] },
+        { shown: [stop], changed: [blocker] },
+      ]) {
+        links.mockClear();
+        const read = (await queue.itemsWithoutRun?.(scope)) ?? [];
+        expect(read).toContainEqual(expect.objectContaining({ ref: `stopped:${stop}` }));
+        expect(links.mock.calls.length).toBeGreaterThan(0);
+        expect(links.mock.calls.map(([, filter]) => filter)).toEqual(
+          links.mock.calls.map(() => ({ active: true }))
+        );
+      }
+    } finally {
+      links.mockRestore();
       await harness.close();
     }
   });

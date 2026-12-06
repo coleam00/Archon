@@ -19,6 +19,7 @@ import { dueWorkflowContinuationsSql } from '../workflow-run-waits';
 import { activeWorkflowRunByPathQuery } from '../workflow-run-reads';
 import { stoppedItemRunsSql } from '../item-stops';
 import { listItemLinksSql } from '../item-links';
+import { ITEM_PRIORITY_SQL } from '../item-priorities';
 import { OBSERVES_ITEM_METADATA_KEY } from '@archon/workflows/schemas/item-role';
 import { SqliteAdapter, sqliteDialect } from './sqlite';
 import { isSqliteSchemaCurrent } from './sqlite-schema-state';
@@ -860,7 +861,7 @@ describe('item run index', () => {
     // The index holds steps only: its predicate is the read's own step term, so an index that
     // let observing runs in would still be chosen and would read them all again.
     expect(indexPredicate(path, 'idx_workflow_runs_item_steps')).toBe(
-      `item_id IS NOT NULL AND ${sqliteDialect.jsonText('metadata', OBSERVES_ITEM_METADATA_KEY)} IS NULL`
+      `item_id IS NOT NULL AND CASE WHEN json_valid(metadata) THEN ${sqliteDialect.jsonText('metadata', OBSERVES_ITEM_METADATA_KEY)} END IS NULL`
     );
     expect(plan).toContain(
       'SEARCH n USING INDEX idx_workflow_runs_item_steps (item_id=? AND started_at>?)'
@@ -903,7 +904,34 @@ describe('item run index', () => {
     expect(links).toContain('SEARCH l USING INDEX idx_item_links_active (from_item_id=?)');
     expect(links).toContain('SEARCH l USING INDEX idx_item_links_active_to (to_item_id=?)');
     expect(links).not.toMatch(/^SCAN l\b/m);
+
+    // One item's priority is read from its own ancestors, not from every priority row.
+    const priority = (
+      raw_query(path, `EXPLAIN QUERY PLAN ${ITEM_PRIORITY_SQL}`) as { detail: string }[]
+    )
+      .map(row => row.detail)
+      .join('\n');
+    expect(priority).toMatch(/SEARCH p USING \S* ?INDEX \S+ \(item_id=\?\)/);
+    expect(priority).not.toMatch(/SCAN p\b/);
+    expect(priority).not.toContain('SCAN remote_agent_item_priorities');
+    expect(priority).not.toMatch(/SCAN l\b/);
   });
+});
+
+test('a run on an item whose metadata does not parse leaves the steps index to be created', async () => {
+  const path = await upgradeFixturePath();
+  await new SqliteAdapter(path).close();
+  const raw = new Database(path);
+  try {
+    raw.run('DROP INDEX idx_workflow_runs_item_steps');
+    raw.run(
+      "INSERT INTO remote_agent_workflow_runs (id, conversation_id, workflow_name, user_message, status, item_id, metadata) VALUES ('malformed', 'conversation', 'wf', '', 'completed', 'item', '{not json')"
+    );
+  } finally {
+    raw.close();
+  }
+  await new SqliteAdapter(path).close();
+  expect(raw_indexes(path)).toContain('idx_workflow_runs_item_steps');
 });
 
 describe('start ledger indexes', () => {

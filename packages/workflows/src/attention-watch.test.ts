@@ -1937,6 +1937,8 @@ describe('items runs stopped', () => {
     itemOf: Map<string, string>;
     scopes: (AttentionScope | undefined)[];
     failScoped: boolean;
+    /** Called inside every whole read, as the read's own time passing. */
+    duringWhole: () => void;
     host: AttentionWatchHost;
   } => {
     const state = {
@@ -1944,13 +1946,17 @@ describe('items runs stopped', () => {
       itemOf: new Map<string, string>(),
       scopes: [] as (AttentionScope | undefined)[],
       failScoped: false,
+      duringWhole: () => {},
       host,
     };
     state.host = {
       ...host,
       itemsWithoutRun: async scope => {
         state.scopes.push(scope);
-        if (scope === undefined) return state.stops;
+        if (scope === undefined) {
+          state.duringWhole();
+          return state.stops;
+        }
         if (state.failScoped) throw new Error('database unavailable');
         const runs = new Set([...scope.shown, ...scope.changed]);
         const items = new Set(scope.changed.map(runId => state.itemOf.get(runId)));
@@ -2059,12 +2065,14 @@ describe('items runs stopped', () => {
       setSystemTime(new Date(start + 29_999));
       await ticks(source.scopes, 3);
       expect(stream.lines.some(about('stopped:r1', 'attention'))).toBe(false);
+      // The sweep's whole read takes 250 ms of the controlled clock.
+      source.duringWhole = () => setSystemTime(new Date(start + 30_250));
       setSystemTime(new Date(start + 30_000));
       await stream.next(about('stopped:r1', 'attention'));
       // The sweep read whole, logged what it cost, and restarted the interval.
       expect(source.scopes.filter(scope => scope === undefined)).toHaveLength(2);
       expect(info).toHaveBeenCalledWith(
-        { durationMs: expect.any(Number), stops: 1 },
+        { durationMs: 250, stops: 1 },
         'workflow.attention_watch_sweep_completed'
       );
       await ticks(source.scopes, 2);

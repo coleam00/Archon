@@ -57,13 +57,25 @@ export async function readPriorityItems(query: TransactionQuery): Promise<Set<st
   return new Set(rows.rows.map(row => String(row.item_id)));
 }
 
+/**
+ * The read behind `getItemPriority`: `PRIORITY_ITEMS_CTE` read for one item: its sources are the item and the items it is
+ * `part_of` through active links, at any depth, that have a priority row. The rule is the
+ * same pairs walked from the item up rather than from every priority down, so one item's read
+ * costs its ancestors, not every priority on the install. Named so a test can explain it.
+ */
+export const ITEM_PRIORITY_SQL = `WITH RECURSIVE up(item_id) AS (
+       SELECT id FROM remote_agent_items WHERE id = $1
+       UNION
+       SELECT l.to_item_id FROM remote_agent_item_links l JOIN up u ON l.from_item_id = u.item_id
+        WHERE l.kind = 'part_of' AND l.ended_at IS NULL)
+     SELECT DISTINCT i.id, i.project_key, i.key, i.title FROM up
+       JOIN remote_agent_item_priorities p ON p.item_id = up.item_id
+       JOIN remote_agent_items i ON i.id = p.item_id
+      ORDER BY i.key, i.id`;
+
 async function readPriority(query: TransactionQuery, itemId: string): Promise<ItemPriority | null> {
   const rows = await query<{ id: string; project_key: string; key: string; title: string | null }>(
-    `WITH RECURSIVE ${PRIORITY_ITEMS_CTE}
-     SELECT DISTINCT i.id, i.project_key, i.key, i.title FROM prio p
-       JOIN remote_agent_items i ON i.id = p.source_id
-      WHERE p.item_id = $1
-      ORDER BY i.key, i.id`,
+    ITEM_PRIORITY_SQL,
     [itemId]
   );
   if (rows.rows.length === 0) return null;
