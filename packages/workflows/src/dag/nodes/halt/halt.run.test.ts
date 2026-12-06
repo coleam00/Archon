@@ -91,7 +91,7 @@ test('a cancel node ends the run with its node and reason, read from the record'
   });
 });
 
-test('a cancel node and the node before it are both recorded as finished, and both completions are emitted', async () => {
+test('a cancel node and the node before it are both recorded as finished, and the live events follow the stored order', async () => {
   const store = new InMemoryStore();
   const emitted: WorkflowEmitterEvent[] = [];
   const unsubscribe = getWorkflowEventEmitter().subscribe(event => emitted.push(event));
@@ -116,8 +116,15 @@ test('a cancel node and the node before it are both recorded as finished, and bo
     ]);
     expect(stopEvents(store)).toEqual(['node_started', 'node_completed', 'workflow_cancelled']);
     expect(
-      emitted.flatMap(event => (event.type === 'node_completed' ? [event.nodeId] : []))
-    ).toEqual(['check', 'stop']);
+      emitted.map(event => ('nodeId' in event ? `${event.type}:${event.nodeId}` : event.type))
+    ).toEqual([
+      'workflow_started',
+      'node_started:check',
+      'node_completed:check',
+      'node_started:stop',
+      'node_completed:stop',
+      'workflow_cancelled:stop',
+    ]);
   } finally {
     unsubscribe();
   }
