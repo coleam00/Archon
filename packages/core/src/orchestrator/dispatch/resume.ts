@@ -5,6 +5,7 @@ import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import {
   checkedResumeCursor,
   leasedResumeCursor,
+  ResumeCheckoutReleasedError,
   RunLimitError,
   WorkflowItemHeldError,
   type RunOwnerLease,
@@ -226,6 +227,15 @@ async function reportRefusedResume(
       `⏳ **${workflow.name}** cannot resume yet. ${err.message} Resume it once a run ends.` +
         deferredNote
     );
+    return;
+  }
+  // The failed run stays failed; its worktree is gone or being removed, so it cannot resume.
+  if (err instanceof ResumeCheckoutReleasedError) {
+    getLog().info(
+      { workflowName: workflow.name, runId: resumableRun.id },
+      'orchestrator.resume_checkout_released'
+    );
+    await platform.sendMessage(conversationId, `⚠️ ${err.message}` + deferredNote);
     return;
   }
   throw err;

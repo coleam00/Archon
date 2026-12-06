@@ -22,6 +22,7 @@ import { createFileWorkflowHost, isolationSchema } from './file-host';
 import { setPlatformPolicies } from '../platforms/registry';
 import { registerBuiltinProviders } from '@archon/providers/in-process';
 import { FileStoreUnsupportedError, commit } from '@archon/workflows/file-store';
+import { ResumeCheckoutReleasedError } from '@archon/workflows/store';
 const roots = trackTempRoots();
 // Restore the keys in place: assigning a new object to process.env drops
 // Bun's case-insensitive Windows env, so later files read PATH as undefined.
@@ -180,6 +181,34 @@ test('file host records persist across hosts and released worktrees fence pendin
   expect(await reopened.deps.store.claimPendingWorkflowRun(run.id)).toMatchObject({
     status: 'running',
   });
+});
+
+test('a failed run whose worktree records are destroyed is refused on resume and stays failed', async () => {
+  const home = roots(await mkdtemp(join(tmpdir(), 'file-host-resume-')));
+  process.env.ARCHON_HOME = home;
+  process.env.DATABASE_URL = '';
+  process.env.GITHUB_APP_ID = '';
+  const host = await createFileWorkflowHost(join(home, 'store'));
+  const codebase = await host.records.codebases.createCodebase({ name: 'p', default_cwd: home });
+  const env = await host.records.isolation.create({
+    codebase_id: codebase.id,
+    workflow_type: 'task',
+    workflow_id: 'run',
+    working_path: join(home, 'checkout'),
+    branch_name: toBranchName('feature'),
+  });
+  const { store } = host.deps;
+  const run = await store.createWorkflowRun({
+    workflow_name: 'test',
+    user_message: '',
+    codebase_id: codebase.id,
+    working_path: env.working_path,
+  });
+  await store.claimPendingWorkflowRun(run.id);
+  await store.failWorkflowRun(run.id, 'boom');
+  await host.records.isolation.updateStatus(env.id, 'destroyed');
+  await expect(store.resumeWorkflowRun(run.id)).rejects.toBeInstanceOf(ResumeCheckoutReleasedError);
+  expect((await store.getWorkflowRun(run.id))?.status).toBe('failed');
 });
 
 test('two file hosts cannot register owners of the same project storage', async () => {

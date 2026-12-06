@@ -612,7 +612,9 @@ export interface IWorkflowStore
    * while the host retries (`resumeRefusal`).
    *
    * A failed run on an item resumes only while no other run of its workflow holds that
-   * item; otherwise it stays failed and `WorkflowItemHeldError` is thrown.
+   * item; otherwise it stays failed and `WorkflowItemHeldError` is thrown. A failed run
+   * whose worktree is released (every record of its checkout destroyed, or one being
+   * removed) stays failed and `ResumeCheckoutReleasedError` is thrown.
    */
   resumeWorkflowRun(id: string, cursor?: ResumeClaimCursor): Promise<WorkflowRun>;
   /**

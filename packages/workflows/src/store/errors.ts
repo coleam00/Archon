@@ -180,3 +180,17 @@ export function liveDescendantsRefusal(
     `Cannot delete workflow run ${runId}: its sub-runs have not ended: ${runs}. Cancel or abandon them (archon workflow cancel|abandon <run-id>), or wait for them to end, then delete it.`
   );
 }
+
+/**
+ * `resumeWorkflowRun` refused a failed run because the worktree it runs in was released: no
+ * record of its checkout is active, or one is being removed. Nothing was written and the run
+ * stays failed. Unlike `PendingClaimRefusedError`, the caller must not fail the run again.
+ */
+export class ResumeCheckoutReleasedError extends Error {
+  constructor(public readonly runId: string) {
+    super(
+      `Run ${runId} cannot resume: the worktree it runs in was released (its records are destroyed, or it is being removed). It stays failed.`
+    );
+    this.name = 'ResumeCheckoutReleasedError';
+  }
+}

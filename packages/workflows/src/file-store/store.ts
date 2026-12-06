@@ -24,6 +24,7 @@ import type { IWorkflowStore } from '../store';
 import { isTerminalRunStatus, type WorkflowRun } from '../schemas/workflow-run';
 import {
   PendingClaimRefusedError,
+  ResumeCheckoutReleasedError,
   WorkflowRunDeleteRefusedError,
   liveAdoptersRefusal,
   liveDescendantsRefusal,
@@ -259,6 +260,10 @@ export async function createFileWorkflowStore(
       // Repeated waiting refusals must also commit restored historical admission membership.
       const outcome = await write([id], async (view, admission) => {
         const run = view.resumableRun(id, cursor);
+        // As in the database store: removal does not count a failed run, so its resume
+        // refuses a released checkout itself.
+        if (run.status === 'failed' && (await options.isCheckoutReleased?.(run)))
+          throw new ResumeCheckoutReleasedError(id);
         const blocker = await admission.resume(run);
         if (!blocker) return await view.resumeWorkflowRun(id, cursor);
         const busy = new WorkflowResourceBusyError(id, blocker, resumeRefusal(run, cursor));

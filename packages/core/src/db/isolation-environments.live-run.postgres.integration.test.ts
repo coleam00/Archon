@@ -17,7 +17,12 @@ import { describe, test, expect, beforeAll, afterAll, mock } from 'bun:test';
 import type { Pool as PgPool } from 'pg';
 import { isolationStatusReadTests } from './isolation-status-read-harness';
 import { randomUUID } from 'node:crypto';
-import { WorktreeRemovalInProgressError } from '@archon/isolation';
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { WORKTREE_REMOVAL_OWNER, WorktreeRemovalInProgressError } from '@archon/isolation';
+import { removeTempTree } from '@archon/paths/test-utils';
+import { ResumeCheckoutReleasedError } from '@archon/workflows/store';
 
 const paths = await import('@archon/paths');
 mock.module('@archon/paths', () => ({
@@ -34,6 +39,9 @@ mock.module('@archon/paths', () => ({
 
 const baseUrl = process.env.ARCHON_TEST_PG_URL;
 const SCRATCH_DB = `archon_pg_parity_${randomUUID().replaceAll('-', '')}`;
+// Resume reads the install's run limit; a scratch home keeps it off the operator's config.
+const scratchHome = mkdtempSync(join(tmpdir(), 'pg-live-run-home-'));
+process.env.ARCHON_HOME = scratchHome;
 
 describe.skipIf(!baseUrl)('isolation environments — real Postgres behavior', () => {
   let admin: PgPool;
@@ -44,6 +52,9 @@ describe.skipIf(!baseUrl)('isolation environments — real Postgres behavior', (
   let updateMetadata: typeof import('./isolation-environments').updateMetadata;
   let getLiveRunOwningEnv: typeof import('./isolation-environments').getLiveRunOwningEnv;
   let markWorktreeDestroyed: typeof import('./isolation-environments').markWorktreeDestroyed;
+  let resumeWorkflowRun: typeof import('./workflow-run-resume').resumeWorkflowRun;
+  let checkoutReleasedForResume: typeof import('./workflow-run-resume').checkoutReleasedForResume;
+  let getEnvUse: typeof import('./isolation-env-users').getEnvUse;
 
   beforeAll(async () => {
     const { Pool } = await import('pg');
@@ -71,6 +82,8 @@ describe.skipIf(!baseUrl)('isolation environments — real Postgres behavior', (
       markWorktreeDestroyed,
       withWorktreeRegistration,
     } = await import('./isolation-environments'));
+    ({ resumeWorkflowRun, checkoutReleasedForResume } = await import('./workflow-run-resume'));
+    ({ getEnvUse } = await import('./isolation-env-users'));
   }, 120000);
 
   afterAll(async () => {
@@ -79,6 +92,7 @@ describe.skipIf(!baseUrl)('isolation environments — real Postgres behavior', (
       await admin.query(`DROP DATABASE IF EXISTS "${SCRATCH_DB}" WITH (FORCE)`);
       await admin.end();
     }
+    await removeTempTree(scratchHome);
   }, 120000);
 
   // isolation_environments.codebase_id is NOT NULL with an enforced FK — one
@@ -309,4 +323,66 @@ describe.skipIf(!baseUrl)('isolation environments — real Postgres behavior', (
       await expect(getLiveRunOwningEnv(env.id)).resolves.toEqual({ id: run, status });
     }
   );
+
+  /** A failed run on the env's checkout, matched by codebase and working path as starts are. */
+  async function seedFailedRunOn(env: { codebase_id: string; working_path: string }) {
+    const conversation = randomUUID();
+    const run = randomUUID();
+    await seedConversation(conversation, null);
+    await seedRun(run, conversation, 'failed');
+    await db.query(
+      'UPDATE remote_agent_workflow_runs SET codebase_id = $1, working_path = $2 WHERE id = $3',
+      [env.codebase_id, env.working_path, run]
+    );
+    return run;
+  }
+
+  async function runStatus(id: string): Promise<string | undefined> {
+    const { rows } = await db.query<{ status: string }>(
+      'SELECT status FROM remote_agent_workflow_runs WHERE id = $1',
+      [id]
+    );
+    return rows[0]?.status;
+  }
+
+  test('a failed run resumed while the removal claim is held is refused and stays failed', async () => {
+    const env = await createEnv('pg-resume-refused');
+    const runId = await seedFailedRunOn(env);
+    await expect(
+      withWorktreeRegistration(env, async () => {
+        await expect(resumeWorkflowRun(runId)).rejects.toBeInstanceOf(ResumeCheckoutReleasedError);
+        expect(await runStatus(runId)).toBe('failed');
+        throw new Error('removal failed');
+      })
+    ).rejects.toThrow('removal failed');
+    expect((await resumeWorkflowRun(runId)).status).toBe('running');
+  });
+
+  test('a failed run whose checkout was removed is refused on resume', async () => {
+    const env = await createEnv('pg-resume-after-removal');
+    const runId = await seedFailedRunOn(env);
+    await withWorktreeRegistration(env, markDestroyed => markDestroyed());
+    await expect(resumeWorkflowRun(runId)).rejects.toBeInstanceOf(ResumeCheckoutReleasedError);
+    expect(await runStatus(runId)).toBe('failed');
+  });
+
+  test('the removal claim waits for an open resume, whose run removal then re-reads as running', async () => {
+    const env = await createEnv('pg-resume-lock');
+    const runId = await seedFailedRunOn(env);
+    let removal: Promise<Awaited<ReturnType<typeof getEnvUse>>> | undefined;
+    await db.withTransaction(async query => {
+      expect(await checkoutReleasedForResume(query, runId)).toBe(false);
+      removal = withWorktreeRegistration(env, () => getEnvUse(env.id, { kind: 'settled' }));
+      await Bun.sleep(200);
+      // Read on another connection: the claim has not landed while the resume is open.
+      expect((await getById(env.id))?.metadata[WORKTREE_REMOVAL_OWNER]).toBeUndefined();
+      // The resume's compare-and-swap, as resumeWorkflowRun commits it.
+      await query("UPDATE remote_agent_workflow_runs SET status = 'running' WHERE id = $1", [
+        runId,
+      ]);
+    });
+    const { releasedOwner } = await removal!;
+    expect(releasedOwner).toEqual({ id: runId, status: 'running' });
+    expect((await getById(env.id))?.status).toBe('active');
+  });
 });
