@@ -7,6 +7,7 @@ test.each<[string, string | undefined, string | undefined, boolean, boolean]>([
   ['a listed id is allowed', ' alice , bob ', 'bob', true, false],
   ['an unlisted id is refused', 'alice,bob', 'carol', false, false],
   ['no sender is refused when a list is set', 'alice', undefined, false, false],
+  ['a padded sender is refused', 'alice', ' alice ', false, false],
   ['a list naming no id refuses everyone', ' , ', 'alice', false, true],
 ])('%s', (_, value, sender, allowed, misconfigured) => {
   const allowlist = parseAllowlist(value);

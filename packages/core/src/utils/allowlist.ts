@@ -23,9 +23,7 @@ export function parseAllowlist(
   );
   return {
     misconfigured: ids.size === 0,
-    allows: id => {
-      const sender = id?.trim();
-      return sender ? ids.has(normalize(sender)) : false;
-    },
+    // Only configured entries are trimmed; a sender matches exactly as the platform sent it.
+    allows: id => id !== undefined && ids.has(normalize(id)),
   };
 }
