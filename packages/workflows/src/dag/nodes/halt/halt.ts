@@ -9,7 +9,6 @@ import { beginExecution, type RunLayersContext } from '../../run-context';
 import { substituteNodeOutputRefs } from '../../references';
 
 export async function executeHaltNode(ctx: RunLayersContext, node: HaltNode): Promise<NodeOutput> {
-  const startedAt = Date.now();
   const execution = beginExecution(ctx, node);
   await recordNodeState({ store: ctx.deps.store, logDir: ctx.logDir }, execution);
   // Cancel node dispatch — terminates the workflow run
@@ -19,11 +18,7 @@ export async function executeHaltNode(ctx: RunLayersContext, node: HaltNode): Pr
     workflowId: ctx.workflowRun.id,
     nodeName: node.id,
   });
-  const completion = finishNodeExecution(
-    execution,
-    { status: 'completed' },
-    { durationMs: Date.now() - startedAt }
-  );
+  const completion = finishNodeExecution(execution, { status: 'completed' });
   const { nodeEvent } = await requireTerminalStatusWrite(
     ctx.deps.store.cancelWorkflowRun(
       ctx.workflowRun.id,
