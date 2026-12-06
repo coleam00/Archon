@@ -195,8 +195,8 @@ export function ModelTiersPanel(): ReactElement {
                 </select>
               </SelectShell>
               <ModelPickerField
-                // Re-key per agent so picker-internal state (Pi "show all",
-                // OpenCode loaded backends) never bleeds across a switch.
+                // Re-key per agent so picker-internal state (Pi "show all")
+                // never bleeds across a switch.
                 key={row.provider}
                 agentId={row.provider}
                 value={row.model}

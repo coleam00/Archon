@@ -92,15 +92,13 @@ export async function hydrateResumableRun(
   /** Claimed by an operator's resume by hand, not a continuation by itself (`isAutomaticClaim`). */
   claimedByHand: boolean;
   priorUsage: PriorRunUsage;
-  priorNodeSessions: WorkflowRunNodeSession[];
+  priorNodeSessions: readonly WorkflowRunNodeSession[];
 }> {
   const inspection = await inspectResumableRun(deps, candidate);
   const { priorCompletedNodes, priorUsage } = inspection;
-  // Only completed nodes' sessions carry forward; a node that runs again starts its own.
-  const completedNodeIds = new Set(priorCompletedNodes.keys());
-  const priorNodeSessions = (await deps.store.listWorkflowRunNodeSessions(candidate.id)).filter(
-    row => completedNodeIds.has(row.node_id)
-  );
+  // Every row is forwarded: `restoreRunState` keeps the ones whose node, or whose
+  // exporting loop group, completed, so a node that runs again starts its own.
+  const priorNodeSessions = await deps.store.listWorkflowRunNodeSessions(candidate.id);
   const preCreatedRun =
     cursor === undefined
       ? await deps.store.resumeWorkflowRun(candidate.id)

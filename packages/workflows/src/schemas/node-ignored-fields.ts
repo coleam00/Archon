@@ -117,6 +117,8 @@ export const INCLUDE_NODE_IGNORED_FIELDS: readonly string[] = [
   'output_type',
   'always_run',
   'idle_timeout',
+  // The included nodes write their own output; `asks: true` belongs on the one that judges.
+  'asks',
 ];
 
 /**

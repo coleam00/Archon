@@ -262,8 +262,7 @@ function readTokens(runId: string, stepName: string, tokens: unknown): TokenUsag
       );
     }
   }
-  // A node whose own usage was already a floor (a loop total, an OpenCode
-  // multi-agent node) keeps the resumed run a floor. Anything other than `true`
+  // A node whose own usage was already a floor (a loop total) keeps the resumed run a floor. Anything other than `true`
   // is ignored without a warn: unlike the numeric axes it carries no total.
   if (tokens.cachePartial === true) normalized.cachePartial = true;
   if (tokens.callsPartial === true) normalized.callsPartial = true;

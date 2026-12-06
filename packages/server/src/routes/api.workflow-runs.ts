@@ -13,6 +13,7 @@ import { createWorkflowStore } from '@archon/core/workflows/store-adapter';
 import { readItemOfRun } from '@archon/workflows/item-read';
 import { CONTINUATION_MODES, readContinuationMode } from '@archon/workflows/schemas/run-metadata';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
+import { readRunUsageReport } from '@archon/workflows/run-usage-read';
 import { nodeCostScope } from '@archon/workflows/node-record-serialization';
 import { readWorkflowSourceState } from '@archon/workflows/schemas/run-metadata';
 import {
@@ -282,9 +283,20 @@ export function registerWorkflowRunReadRoutes(app: OpenAPIHono): void {
       }
       // Provider events are served by their own route, per node; a long run has
       // thousands and they would dominate this payload.
-      const events = await workflowEventDb.listWorkflowEvents(runId, {
-        excludeEventTypes: workflowEventDb.PROVIDER_EVENT_ROW_TYPES,
-      });
+      // A row whose data is not JSON is what the usage report exists to explain: the read
+      // goes on without events and the report answers with unknown coverage. A storage
+      // failure is not that, and stays a failed read. The class is module-private, so its
+      // fixed name is what identifies it here.
+      let events: Awaited<ReturnType<typeof workflowEventDb.listWorkflowEvents>>;
+      try {
+        events = await workflowEventDb.listWorkflowEvents(runId, {
+          excludeEventTypes: workflowEventDb.PROVIDER_EVENT_ROW_TYPES,
+        });
+      } catch (error) {
+        if ((error as Error).name !== 'UnreadableEventDataError') throw error;
+        getLog().warn({ err: error, runId }, 'workflow_run_events_unreadable');
+        events = [];
+      }
 
       // Look up the run's conversation platform ID.
       // For web runs (parent_conversation_id set): conversation_id is the worker conversation → set worker_platform_id
@@ -313,6 +325,7 @@ export function registerWorkflowRunReadRoutes(app: OpenAPIHono): void {
 
       const terminalRecord = getTerminalRecord(run.status, events);
       const loopRounds = buildLoopRounds(run, events);
+      const store = createWorkflowStore();
       const adoptingRuns = await workflowDb.findAdoptingRuns(runId);
       const currentItem = await readItemOfRun(
         attentionQueueSource(createWorkflowStore(), createWorkflowHostStore().isolation),
@@ -334,7 +347,7 @@ export function registerWorkflowRunReadRoutes(app: OpenAPIHono): void {
           worker_platform_id: workerPlatformId,
           parent_platform_id: parentPlatformId,
           conversation_platform_id: conversationPlatformId ?? null,
-          owner_observation: await observeRunOwner(createWorkflowStore(), run),
+          owner_observation: await observeRunOwner(store, run),
           terminal_record: terminalRecord,
           continued_from_run_id: await readContinuedFromRunId(run),
           current_item:
@@ -355,6 +368,7 @@ export function registerWorkflowRunReadRoutes(app: OpenAPIHono): void {
                   })),
                 },
           adopted_by: adoptedBy,
+          usage: await readRunUsageReport(store, run),
           // The console reads node state from here and keeps no fold of its own.
           nodes: terminalRecord?.nodes ?? buildRunNodeStates(run, events),
           ...(loopRounds.length > 0 ? { loop_rounds: loopRounds } : {}),

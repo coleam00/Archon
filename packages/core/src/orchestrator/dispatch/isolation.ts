@@ -26,6 +26,8 @@ export interface ForegroundIsolation {
   cutFromCommit: string | undefined;
   resolvedBaseBranch?: string;
   ownedWorktree: OwnedWorktree | undefined;
+  /** The registered environment whose worktree is `cwd`; absent in place or on resume. */
+  worktreeEnvId?: string;
 }
 
 export interface ForegroundIsolationInput {
@@ -64,6 +66,7 @@ export async function resolveForegroundIsolation(
     return {
       cwd: await runInAdoptedWorktree(scope, adoptedEnvironment),
       ...live,
+      worktreeEnvId: adoptedEnvironment.id,
       resolvedBaseBranch: readWorktreeBaseBranch(adoptedEnvironment.metadata),
     };
   if (workflow.worktree?.enabled === false) {
@@ -147,12 +150,14 @@ async function resolveNewIsolation(
           cutFromCommit: result.cutFromCommit,
           resolvedBaseBranch: result.resolvedBaseBranch,
           ownedWorktree: result.ownedWorktree,
+          worktreeEnvId: result.env.id,
         }
       : {
           cwd: result.cwd,
           cutFromCommit: undefined,
           resolvedBaseBranch: result.resolvedBaseBranch,
           ownedWorktree: undefined,
+          worktreeEnvId: result.env?.id,
         };
   } catch (error) {
     if (!(error instanceof IsolationBlockedError)) throw error;

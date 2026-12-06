@@ -16,7 +16,7 @@ import {
   VARIANT_REGISTRY,
   variantDataFromDag,
 } from '../variants';
-import { makeIssue } from '../validation/make-issue';
+import { makeIssue } from './make-issue';
 
 /** A converted workflow plus everything the importer had to flag along the way. */
 export interface ImportResult {
@@ -36,7 +36,7 @@ function nodeFromDag(node: WireWorkflowDefinition['nodes'][number], issues: Issu
       makeIssue({
         rule: 'structural.node.read-only',
         severity: 'info',
-        source: 'client-instant',
+        source: 'client',
         message: `'${opaqueKind}' nodes have no editor yet; shown read-only and saved unchanged`,
         path: { nodeId: id },
       })
@@ -53,7 +53,7 @@ function nodeFromDag(node: WireWorkflowDefinition['nodes'][number], issues: Issu
       makeIssue({
         rule: 'structural.variant.unknown',
         severity: 'error',
-        source: 'client-instant',
+        source: 'client',
         message:
           'cannot determine the node variant (no mode field present); editing as an empty prompt node',
         path: { nodeId: id },
@@ -74,7 +74,7 @@ function nodeFromDag(node: WireWorkflowDefinition['nodes'][number], issues: Issu
       makeIssue({
         rule: 'structural.field.unsupported',
         severity: 'error',
-        source: 'client-instant',
+        source: 'client',
         message:
           "loop node has both 'prompt' and 'command' (engine allows exactly one); editing as an inline-prompt loop — 'command' was dropped",
         path: { nodeId: id, field: 'loop.command' },
@@ -89,7 +89,7 @@ function nodeFromDag(node: WireWorkflowDefinition['nodes'][number], issues: Issu
       makeIssue({
         rule: 'structural.field.missing',
         severity: 'error',
-        source: 'client-instant',
+        source: 'client',
         message: "script node is missing required 'runtime' ('bun' or 'uv'); editing as 'bun'",
         path: { nodeId: id, field: 'runtime' },
       })
@@ -109,7 +109,7 @@ function nodeFromDag(node: WireWorkflowDefinition['nodes'][number], issues: Issu
         makeIssue({
           rule: 'structural.field.unsupported',
           severity: 'warning',
-          source: 'client-instant',
+          source: 'client',
           message: `field '${key}' is not supported on ${variant} nodes and was dropped`,
           path: { nodeId: id, field: key },
         })

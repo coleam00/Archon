@@ -13,15 +13,10 @@ import {
   syncWorkspace,
   toBranchName,
   toRepoPath,
+  type RepoPath,
 } from '@archon/git';
 import { ExistingBranchDivergedError, IsolationFailure, recordCleanupFailure } from '../../errors';
-import type {
-  DestroyResult,
-  IsolationRequest,
-  PRIsolationRequest,
-  WorktreeCreationEnvironment,
-} from '../../types';
-import { findRegisteredWorktree } from './adopt';
+import type { DestroyResult, IsolationRequest, PRIsolationRequest, PrHeadFetch } from '../../types';
 import { WorktreeAddError, addLockedWorktree, rollBackOnFailure } from './setup-lock';
 import { GIT_OPERATION_TIMEOUT_MS, getForkReviewBranch, getLog } from './shared';
 import type { WorktreeRemote } from './shared';
@@ -48,7 +43,7 @@ export function generateBranchName(request: IsolationRequest): string {
     case 'review':
       return `archon/review-${request.identifier}`;
     case 'thread':
-      // Use short hash for arbitrary thread IDs (Slack, Discord)
+      // Use short hash for arbitrary thread IDs (Slack threads)
       return `archon/thread-${shortHash(request.identifier)}`;
     case 'task':
       if (request.taskBranch?.kind === 'existing') {
@@ -148,15 +143,15 @@ async function remoteBranchExists(
  * For same-repo PRs: Use the actual branch name so changes push directly to PR
  * For fork PRs: Use synthetic branch (pr-N-review) since we can't push to forks
  *
- * When prSha is provided, the worktree is initially created at the specific
- * commit (detached HEAD), then a local tracking branch is created.
+ * A fork PR's worktree is created at the head commit the forge reported (detached
+ * HEAD), then its review branch is created there.
  */
 export async function createFromPR(
   request: PRIsolationRequest,
   worktreePath: string,
   setupLockReason: string,
   remote: string
-): Promise<{ adopted: WorktreeCreationEnvironment } | { branchCreated: boolean }> {
+): Promise<{ branchCreated: boolean }> {
   const repoPath = request.canonicalRepoPath;
   const prNumber = request.identifier;
 
@@ -173,8 +168,8 @@ export async function createFromPR(
       return { branchCreated };
     }
     // Fork PR: Use synthetic review branch, which is always (re)created here
-    const adopted = await createFromForkPR(request, worktreePath, setupLockReason, remote);
-    return adopted ? { adopted } : { branchCreated: true };
+    await createFromForkPR(request, worktreePath, setupLockReason, remote);
+    return { branchCreated: true };
   } catch (error) {
     const err = error instanceof Error ? error : new Error(String(error));
     const wrapped = new Error(`Failed to create worktree for PR #${prNumber}: ${err.message}`, {
@@ -227,64 +222,73 @@ async function createFromSameRepoPR(
   return !branchExisted;
 }
 
+/** The commit a revision names in this repository, or undefined when it names none. */
+export async function commitOf(repoPath: RepoPath, rev: string): Promise<string | undefined> {
+  try {
+    const { stdout } = await execFileAsync(
+      'git',
+      ['-C', repoPath, 'rev-parse', '--verify', '--quiet', `${rev}^{commit}`],
+      { timeout: 10000 }
+    );
+    return stdout.trim() || undefined;
+  } catch (error) {
+    if (error instanceof Error && 'code' in error && error.code === 1) return undefined;
+    throw error;
+  }
+}
+
 /**
- * Create worktree for fork PR using synthetic review branch
+ * Bring a pull request's head into the repository: fetch the ref the forge keeps at the
+ * head from `remote` unless the commit is already here. A head the fetch does not bring
+ * refuses: the pull request moved since its head was read, and checking out anything
+ * else would review another commit than the one recorded.
+ */
+export async function fetchPrHead(
+  repoPath: RepoPath,
+  remote: string,
+  head: PrHeadFetch
+): Promise<void> {
+  if (await commitOf(repoPath, head.commit)) return;
+  await fetchWithRetry(repoPath, [remote, head.ref], { timeout: GIT_OPERATION_TIMEOUT_MS });
+  if (await commitOf(repoPath, head.commit)) return;
+  throw new IsolationFailure(
+    'pr_head_missing',
+    `Pull request head ${head.commit.slice(0, 12)} is not on ${remote} ${head.ref}: the pull ` +
+      'request moved since its head was read. Start the run again.'
+  );
+}
+
+/**
+ * Create worktree for fork PR using synthetic review branch, at the head the forge reported.
  */
 async function createFromForkPR(
   request: PRIsolationRequest,
   worktreePath: string,
   setupLockReason: string,
   remote: string
-): Promise<WorktreeCreationEnvironment | null> {
+): Promise<void> {
   const repoPath = request.canonicalRepoPath;
   const prNumber = request.identifier;
   const reviewBranch = getForkReviewBranch(prNumber);
-  const prSha = request.prSha;
-
-  if (prSha) {
-    // SHA provided: create at specific commit for reproducible reviews.
-    await execFileAsync('git', ['-C', repoPath, 'fetch', remote, `pull/${prNumber}/head`], {
-      timeout: GIT_OPERATION_TIMEOUT_MS,
-    });
-
-    await addLockedWorktree(repoPath, worktreePath, setupLockReason, [worktreePath, prSha]);
-
-    await rollBackOnFailure(toRepoPath(repoPath), worktreePath, setupLockReason, async () => {
-      if (await localBranchExists(repoPath, reviewBranch)) {
-        await execFileAsync('git', ['-C', repoPath, 'branch', '-D', reviewBranch], {
-          timeout: GIT_OPERATION_TIMEOUT_MS,
-        });
-      }
-      await execFileAsync('git', ['-C', worktreePath, 'checkout', '-b', reviewBranch, prSha], {
+  const head = request.head;
+  if (!head) {
+    throw new IsolationFailure(
+      'pr_head_missing',
+      `The forge did not report PR #${prNumber}'s head, so its review cannot be checked out.`
+    );
+  }
+  await fetchPrHead(toRepoPath(repoPath), remote, head);
+  await addLockedWorktree(repoPath, worktreePath, setupLockReason, [worktreePath, head.commit]);
+  await rollBackOnFailure(toRepoPath(repoPath), worktreePath, setupLockReason, async () => {
+    if (await localBranchExists(repoPath, reviewBranch)) {
+      await execFileAsync('git', ['-C', repoPath, 'branch', '-D', reviewBranch], {
         timeout: GIT_OPERATION_TIMEOUT_MS,
       });
-    });
-  } else {
-    await fetchWithRetry(toRepoPath(repoPath), [remote, `pull/${prNumber}/head:${reviewBranch}`], {
+    }
+    await execFileAsync('git', ['-C', worktreePath, 'checkout', '-b', reviewBranch, head.commit], {
       timeout: GIT_OPERATION_TIMEOUT_MS,
     });
-
-    try {
-      await addLockedWorktree(repoPath, worktreePath, setupLockReason, [
-        worktreePath,
-        reviewBranch,
-      ]);
-    } catch (error) {
-      if (!(error instanceof WorktreeAddError) || !error.canAdoptConcurrentCheckout) throw error;
-      try {
-        const adopted = await findRegisteredWorktree(request, reviewBranch, true);
-        if (adopted) return adopted;
-      } catch (adoptionError) {
-        getLog().warn(
-          { repoPath, worktreePath, err: adoptionError },
-          'worktree.concurrent_adoption_failed'
-        );
-      }
-      throw error;
-    }
-  }
-
-  return null;
+  });
 }
 
 /** Materialize an existing local branch without changing its history. */

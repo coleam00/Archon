@@ -76,10 +76,10 @@ export function attentionQueueSource<
 } {
   return {
     store,
-    itemsWithoutRun: async () => [
+    itemsWithoutRun: async scope => [
       ...(await openAskItems(store)),
       ...(await overdueWaitItems(store)),
-      ...(await stoppedItems(store)),
+      ...(await stoppedItems(store, scope)),
       ...(await refusedStartItems(store)),
       ...(await preparationLostItems(store)),
       ...(await unreadableStartItems(store)),
@@ -144,8 +144,8 @@ export function withNoWakerItem<
   const { store, itemsWithoutRun } = source;
   return {
     ...source,
-    itemsWithoutRun: async () => [
-      ...((await itemsWithoutRun?.()) ?? []),
+    itemsWithoutRun: async scope => [
+      ...((await itemsWithoutRun?.(scope)) ?? []),
       ...(await noWakerItems(store, {
         absence: now => wakerAbsence(now),
         // Every due run, not one pass's batch, so each reader can find their own among them.

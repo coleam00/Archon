@@ -5,8 +5,7 @@
 import { useCallback } from 'react';
 import type { NavigateFunction } from 'react-router';
 import { toWorkflowDefinition } from '../model';
-import { runValidation } from '../validation';
-import { makeIssue } from '../validation/make-issue';
+import { makeIssue } from '../model/make-issue';
 import type {
   BuilderWorkflow,
   BuilderWorkflowDefinition,
@@ -19,14 +18,12 @@ import { K } from '../../store/keys';
 import { errorDetail } from '../../lib/http';
 import type { Workflow } from '../../primitives/workflow';
 import {
-  blockingErrors,
   clientIssue,
   errorToIssues,
-  isValidWorkflowName,
   planRename,
   renameReasonMessage,
   saveTargetFor,
-  validationFailureToIssues,
+  validationToIssues,
 } from './save-logic';
 import type { BuilderNavState } from './use-builder-load';
 
@@ -99,22 +96,11 @@ export function useBuilderActions({
     // Force the in-YAML name to match the route name so filename and `name:` stay in sync.
     const draft: BuilderWorkflowDefinition = { ...toWorkflowDefinition(currentWorkflow), name };
 
-    const blocking = blockingErrors(runValidation(currentWorkflow));
-    if (blocking.length > 0) {
-      setServerIssues([
-        clientIssue(
-          'save.blocked',
-          `Cannot save: fix ${String(blocking.length)} blocking error(s) first.`
-        ),
-      ]);
-      return;
-    }
-
     setBusy(true);
     try {
-      const validation = await validateWorkflow(draft);
+      const validation = await validateWorkflow(draft, { cwd });
       if (!validation.valid) {
-        setServerIssues(validationFailureToIssues(validation.errors));
+        setServerIssues(validationToIssues(validation));
         return;
       }
       // The server validated this exact draft against the workflow wire schema.
@@ -176,6 +162,7 @@ export function useBuilderActions({
     const raw = window.prompt('Rename workflow to:', name);
     if (raw === null) return;
     const to = raw.trim();
+    if (to === '') return;
     const plan = planRename({ from: name, to, existingNames });
     if (!plan.ok) {
       setServerIssues([clientIssue('rename.blocked', renameReasonMessage(plan.reason, to))]);
@@ -188,9 +175,9 @@ export function useBuilderActions({
         ...toWorkflowDefinition(currentWorkflow),
         name: to,
       };
-      const validation = await validateWorkflow(draft);
+      const validation = await validateWorkflow(draft, { cwd });
       if (!validation.valid) {
-        setServerIssues(validationFailureToIssues(validation.errors));
+        setServerIssues(validationToIssues(validation));
         return;
       }
       // The server validated this exact draft against the workflow wire schema.
@@ -233,10 +220,8 @@ export function useBuilderActions({
     const raw = window.prompt('New workflow name:', '');
     if (raw === null) return;
     const nm = raw.trim();
-    if (!isValidWorkflowName(nm)) {
-      setServerIssues([clientIssue('new.invalid-name', renameReasonMessage('invalid-name', nm))]);
-      return;
-    }
+    // The name rule is the server's; an invalid name is refused at the first save.
+    if (nm === '') return;
     if (existingNames.includes(nm)) {
       setServerIssues([clientIssue('new.collision', renameReasonMessage('collision', nm))]);
       return;

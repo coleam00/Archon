@@ -6,6 +6,7 @@ import type { IWorkflowPlatform, WorkflowDeps } from '@archon/workflows/deps';
 import type { IWorkflowStore } from '@archon/workflows/store';
 import type { IWorkflowHostStore } from '@archon/core/workflows/host-store';
 import {
+  ResumeCheckoutReleasedError,
   RunLimitError,
   WorkflowNotResumableError,
   WorkflowResourceBusyError,
@@ -413,12 +414,22 @@ describe('workflow continuation scanner', () => {
     });
 
     const unavailable = workflowResumeTargetForConversation(
-      { platform_type: 'telegram', platform_conversation_id: 'chat-1' },
+      { platform_type: 'matrix', platform_conversation_id: 'chat-1' },
       new Map()
     );
     expect(unavailable).toEqual({
       kind: 'unavailable',
-      reason: "origin adapter 'telegram' is unavailable",
+      reason: "origin adapter 'matrix' is unavailable",
+    });
+    // A run from a removed bundled adapter says the adapter was removed.
+    expect(
+      workflowResumeTargetForConversation(
+        { platform_type: 'gitlab', platform_conversation_id: 'owner/repo#1' },
+        new Map()
+      )
+    ).toEqual({
+      kind: 'unavailable',
+      reason: expect.stringContaining('The bundled GitLab adapter was removed from Archon'),
     });
     expect(
       workflowResumeTargetForConversation(
@@ -822,6 +833,23 @@ describe('workflow continuation scanner', () => {
     });
   });
 
+  test('a released checkout reports checkout_released with its message', async () => {
+    const failed = run('checkout-released', 'failed', {});
+    mockResumeWorkflow.mockResolvedValueOnce(failed);
+    mockResolveRunWorkflow.mockResolvedValueOnce({
+      ok: true,
+      workflow: makeTestResolvedWorkflow({ name: 'deliver' }),
+    });
+    const released = new ResumeCheckoutReleasedError(failed.id);
+    mockHydrateResumableRun.mockRejectedValueOnce(released);
+
+    await expect(resumeWorkflowRunFromServer(host, failed)).resolves.toEqual({
+      kind: 'checkout_released',
+      message: released.message,
+    });
+    expect(mockExecuteWorkflow).not.toHaveBeenCalled();
+  });
+
   test.each(['running', 'completed', 'failed', 'cancelled'] as const)(
     'resumed background handoff observed as %s reports only failures to its origin',
     async observedStatus => {
@@ -980,7 +1008,7 @@ describe('workflow continuation scanner', () => {
     await expect(
       resumeWorkflowRunFromServer(host, paused, undefined, {
         kind: 'unavailable',
-        reason: "origin adapter 'telegram' is unavailable",
+        reason: "origin adapter 'matrix' is unavailable",
       })
     ).resolves.toEqual({ kind: 'not_resumed' });
 

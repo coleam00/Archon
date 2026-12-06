@@ -1,9 +1,8 @@
 /**
- * Validation panel: renders the `Issue[]` from PR-1's `runValidation`,
- * grouped by severity (errors first), styled with the status tokens. Clicking
- * an issue with a `path.nodeId` selects that node on the canvas. Errors also
- * surface a "blocks save" banner — saving itself is PR-3; the gating UI lands
- * here so the contract is visible from day one.
+ * Validation panel: renders the builder's `Issue[]` (the server's validation,
+ * save errors and import issues), errors first, styled with the status tokens.
+ * Clicking an issue with a `path.nodeId` selects that node on the canvas. Errors
+ * surface a "blocks save" banner: Save refuses while the server reports an error.
  */
 import type { ReactElement } from 'react';
 import type { Issue, Severity } from '../types';

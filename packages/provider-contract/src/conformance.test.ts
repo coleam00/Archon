@@ -399,6 +399,38 @@ describe('event vocabulary conformance', () => {
     expect(await checkEventVocabulary([{ name: 'tool turn', run: closed }])).toEqual([]);
   });
 
+  test('a refused update closes a call the turn never started', async () => {
+    const declined = turn(
+      { type: 'result', sessionId: 'session-1' },
+      { type: 'tool_call_update', toolCallId: 'z', status: 'failed', refused: true },
+      { type: 'settled' }
+    );
+    expect(await checkEventVocabulary([{ name: 'tool turn', run: declined }])).toEqual([]);
+  });
+
+  test('a refusal-only call takes one update and no start afterwards', async () => {
+    const repeated = turn(
+      { type: 'tool_call_update', toolCallId: 'z', status: 'failed', refused: true },
+      { type: 'tool_call_update', toolCallId: 'z', status: 'failed', refused: true },
+      { type: 'result', sessionId: 'session-1' },
+      { type: 'settled' }
+    );
+    expect(await checkEventVocabulary([{ name: 'tool turn', run: repeated }])).toEqual([
+      expect.stringContaining('rule 2, tool call z is closed twice'),
+    ]);
+    const startedLater = turn(
+      { type: 'tool_call_update', toolCallId: 'z', status: 'failed', refused: true },
+      { type: 'tool_call', toolCallId: 'z', name: 'Bash' },
+      { type: 'tool_call_update', toolCallId: 'z', status: 'completed' },
+      { type: 'result', sessionId: 'session-1' },
+      { type: 'settled' }
+    );
+    expect(await checkEventVocabulary([{ name: 'tool turn', run: startedLater }])).toEqual([
+      expect.stringContaining('rule 2, tool call z is started after its refusal closed it'),
+      expect.stringContaining('rule 2, tool call z is closed twice'),
+    ]);
+  });
+
   test('a call started after the first result may close before the next one', async () => {
     const backgroundCall = turn(
       { type: 'result', sessionId: 'session-1' },

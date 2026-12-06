@@ -7,8 +7,10 @@ import {
 } from '@archon/workflows/terminal-record';
 import type { RunTerminalStatus, WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { TerminalRecord } from '@archon/workflows/schemas/terminal-record';
+import { NODE_STATE_EVENT_TYPES } from '@archon/workflows/store';
 import type { IDatabase } from './adapters/types';
 import { getDatabase } from './connection';
+import { runEventsSql } from './run-events-sql';
 import { normalizeWorkflowRun, type WorkflowRunRow } from './workflow-run-normalization';
 import { getLog } from './workflow-run-shared';
 import { insertWorkflowEvent, type WorkflowEventInput } from './workflow-events';
@@ -40,11 +42,11 @@ export async function insertTerminalWorkflowEvent(
   );
   const row = runResult.rows[0];
   if (!row) throw new Error(`Terminal workflow run disappeared: ${event.workflow_run_id}`);
+  // The record folds only node-state rows (readNodeRecordEvent), so inside the write lock
+  // the read asks for only those and leaves provider payloads in the table.
   const eventResult = await query<TerminalRecordEvent>(
-    `SELECT event_type, step_name, data FROM remote_agent_workflow_events
-     WHERE workflow_run_id = $1
-     ORDER BY COALESCE(event_order, 0) ASC, created_at ASC, id ASC`,
-    [event.workflow_run_id]
+    runEventsSql('event_type, step_name, data', 1, NODE_STATE_EVENT_TYPES.length),
+    [event.workflow_run_id, ...NODE_STATE_EVENT_TYPES]
   );
   const run = normalizeWorkflowRun(row);
   const observed = artifacts.get(run.id);

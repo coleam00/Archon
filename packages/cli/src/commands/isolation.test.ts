@@ -132,6 +132,10 @@ mock.module('@archon/core/services/cleanup/remove-environment', () => ({
   incompleteRemovalReason: mock(),
 }));
 mock.module('@archon/core/services/cleanup/run-lock', () => ({
+  getActiveUseBlocker: mock(async () => null),
+  listRemoteTips: mock(),
+  sweepRemoteTips: mock(() => async () => []),
+  checkOnRemoteRemoval: mock(),
   getCleanupRunLock: mockGetCleanupRunLock,
   getUseBlocker: mockGetUseBlocker,
   useBlockerLogFields: () => ({}),
@@ -1661,6 +1665,7 @@ describe('isolationCleanupCommand', () => {
 
     expect(mockGetCleanupRunLock).toHaveBeenCalledWith(mockEnv, '/test/repo', {
       kind: 'stale',
+      remoteTips: expect.any(Function),
       staleDays: 3,
     });
   });

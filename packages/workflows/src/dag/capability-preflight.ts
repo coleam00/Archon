@@ -1,4 +1,5 @@
 import {
+  NoDefaultProviderError,
   type ExecutionContext,
   type ProviderRegistry,
   type PreparedStrictSchemaIssue,
@@ -15,7 +16,7 @@ import {
   isOutputFormatEnforced,
 } from '../schemas';
 import type { ResolvedAiProfile } from '../model-validation';
-import { resolveNodeModel, resolveNodeModelScope } from '../node-model-resolution';
+import { type WorkflowModelScope, resolveNodeModelScope } from '../node-model-resolution';
 import { gateReworkNode } from '../gate-rework';
 import {
   type ScopedCapability,
@@ -63,10 +64,72 @@ export function providerInvocation(node: DagNode | IncludeDirective): ProviderIn
   }
 }
 
+/** One node that can reach a provider, and what resolving its provider gave. */
+export interface ProviderInvokingNode {
+  /** The authored node: an agent, loop, loop_group, or a gate with a rework turn. */
+  node: DagNode;
+  /** The node the provider runs: `node` itself, or a gate's rework turn. */
+  invoked: DagNode;
+  /** The run's own resolution of `invoked`; a group's body inherits its scope. */
+  resolved:
+    | { ok: true; resolution: ReturnType<typeof resolveNodeModelScope> }
+    | { ok: false; error: unknown };
+}
+
 /**
  * Walk every node (including loop_group bodies) that can invoke a provider, as
- * {@link providerInvocation} classifies it. For each visited node the resolved provider
- * is passed to `visit`; a gate is visited with its rework turn's provider.
+ * {@link providerInvocation} classifies it, resolving each with the chain the run
+ * dispatches with. A group's body inherits the group's resolved provider, model and
+ * preset, as `executeLoopGroupNode` gives it; a group that fails to resolve leaves its
+ * body on the enclosing scope. Resolution failures are handed to `visit`, not thrown,
+ * so a caller that reports every problem can keep walking.
+ */
+export function walkProviderInvokingNodes(
+  nodes: readonly (DagNode | IncludeDirective)[],
+  scope: WorkflowModelScope,
+  assistantModels: Readonly<Record<string, string | undefined>>,
+  aiProfile: ResolvedAiProfile | undefined,
+  visit: (entry: ProviderInvokingNode) => void
+): void {
+  for (const node of nodes) {
+    const invocation = providerInvocation(node);
+    if (invocation.kind === 'none') continue;
+    const invoked = invocation.kind === 'gate_rework' ? invocation.rework : invocation.node;
+    let resolved: ProviderInvokingNode['resolved'];
+    try {
+      resolved = {
+        ok: true,
+        resolution: resolveNodeModelScope(invoked, scope, assistantModels, aiProfile),
+      };
+    } catch (error) {
+      resolved = { ok: false, error };
+    }
+    visit({ node: invocation.node, invoked, resolved });
+    if (invocation.kind !== 'group') continue;
+    const bodyScope: WorkflowModelScope = resolved.ok
+      ? {
+          ...scope,
+          provider: resolved.resolution.provider,
+          model: resolved.resolution.model,
+          preset: resolved.resolution.preset,
+          tier: resolved.resolution.tier,
+          providerOrigin: resolved.resolution.providerOrigin,
+        }
+      : scope;
+    walkProviderInvokingNodes(
+      invocation.node.loop_group.nodes,
+      bodyScope,
+      assistantModels,
+      aiProfile,
+      visit
+    );
+  }
+}
+
+/**
+ * Visit every provider-invoking node with its resolved provider, throwing as the run
+ * would: on a model ref that does not resolve, and on a node with no provider at all.
+ * A loop_group without one is skipped; its body nodes then fail on their own.
  * Unknown providers are passed through — the caller decides how to handle them.
  */
 export function visitProviderInvokingNodes(
@@ -75,52 +138,20 @@ export function visitProviderInvokingNodes(
   aiProfile: ResolvedAiProfile | undefined,
   visit: (node: DagNode, provider: string) => void
 ): void {
-  const resolve = (node: DagNode): string =>
-    resolveNodeModel(
-      node,
-      {
-        provider: workflowProvider,
-        providerOrigin: 'workflow',
-        model: undefined,
-        preset: undefined,
-        tier: undefined,
-        effort: undefined,
-      },
-      {},
-      aiProfile
-    ).provider;
-  for (const node of nodes) {
-    const invocation = providerInvocation(node);
-    switch (invocation.kind) {
-      case 'none':
-        break;
-      case 'invokes':
-        visit(invocation.node, resolve(invocation.node));
-        break;
-      case 'gate_rework':
-        visit(invocation.node, resolve(invocation.rework));
-        break;
-      case 'group': {
-        const group = invocation.node;
-        const groupProvider = resolveNodeModelScope(
-          group,
-          {
-            provider: workflowProvider,
-            providerOrigin: 'workflow',
-            model: undefined,
-            preset: undefined,
-            tier: undefined,
-            effort: undefined,
-          },
-          {},
-          aiProfile
-        ).provider;
-        if (groupProvider !== undefined) visit(group, groupProvider);
-        visitProviderInvokingNodes(group.loop_group.nodes, groupProvider, aiProfile, visit);
-        break;
-      }
-    }
-  }
+  const scope: WorkflowModelScope = {
+    provider: workflowProvider,
+    providerOrigin: 'workflow',
+    model: undefined,
+    preset: undefined,
+    tier: undefined,
+    effort: undefined,
+  };
+  walkProviderInvokingNodes(nodes, scope, {}, aiProfile, ({ node, resolved }) => {
+    if (!resolved.ok) throw resolved.error;
+    const { provider } = resolved.resolution;
+    if (provider !== undefined) visit(node, provider);
+    else if (node.kind !== 'loop_group') throw new NoDefaultProviderError();
+  });
 }
 
 /**

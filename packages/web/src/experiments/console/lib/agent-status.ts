@@ -47,12 +47,12 @@ export function unconsumedConnectionNote(c: AgentCredentialStatus): string | nul
  * a dimension, the UI follows automatically, I3); the helpers here only
  * derive the human *reason* label from the per-credential state.
  * Multi-credential agents (Pi) summarize as a backend count; single-credential
- * agents name the credential. Dynamic agents (OpenCode) can only be
- * introspected at runtime.
+ * agents name the credential. Dynamic agents resolve their credentials at
+ * runtime, so Archon has nothing to summarize.
  */
 export function agentReadiness(agent: AgentCredentials): AgentReadiness {
   if (agent.catalog === 'dynamic') {
-    return { state: 'dynamic', detail: 'catalog loaded on demand' };
+    return { state: 'dynamic', detail: 'credentials resolved at runtime' };
   }
   if (!agent.ready) {
     return { state: 'needs-credential', detail: 'needs credential' };

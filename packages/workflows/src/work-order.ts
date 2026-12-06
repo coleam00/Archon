@@ -84,7 +84,7 @@ async function walkWorkOrder(
  * fact of the member that cannot be read is reported, whichever of them decides its state.
  */
 async function memberState(walk: Walk, member: WorkflowItem): Promise<WorkOrderMemberState> {
-  const links = await walk.store.listItemLinks(member.id);
+  const links = await walk.store.listItemLinks(member.id, { active: true });
   const merge = await walk.store.getItemMerge(member.id);
   const end = await readHoldingItemEnd(walk.store, member.id);
   for (const read of [...links, merge, end])
@@ -148,4 +148,34 @@ export async function readItemState(
     (await readOwnClose(store, item.id)) ??
     memberState({ store, walking: new Set(), degraded: new Map() }, item)
   );
+}
+
+/**
+ * The inverse of `readItemState` and the `depends_on` hold beside it (`readDependsOn`): the
+ * items whose state, or whose dependency's state, a change to `itemIds` may change. A change
+ * to an item can close or reopen it and, through active `part_of` links, every work order it
+ * is a member of however nested; any of those can hold or release a quiet stop on an item
+ * with an active `depends_on` to it. So the result is the items reached by walking up
+ * `part_of` from `itemIds`, and the items that depend on one of them. A cycle ends the walk
+ * where it closes. A link that does not read is passed over: `readItemState` reads its member
+ * as `unknown`, which holds nothing, and the item itself is in the result. Change this beside
+ * `memberState` and `readDependsOn`, which it inverts.
+ */
+export async function itemsAffectedBy(
+  store: Pick<IWorkflowStore, 'listItemLinks'>,
+  itemIds: readonly string[]
+): Promise<string[]> {
+  const reached = new Set(itemIds);
+  const dependents = new Set<string>();
+  const walking = [...reached];
+  for (let itemId = walking.pop(); itemId !== undefined; itemId = walking.pop())
+    for (const link of await store.listItemLinks(itemId, { active: true })) {
+      if ('type' in link) continue;
+      if (link.kind === 'part_of' && link.from.id === itemId && !reached.has(link.to.id)) {
+        reached.add(link.to.id);
+        walking.push(link.to.id);
+      }
+      if (link.kind === 'depends_on' && link.to.id === itemId) dependents.add(link.from.id);
+    }
+  return [...new Set([...reached, ...dependents])];
 }

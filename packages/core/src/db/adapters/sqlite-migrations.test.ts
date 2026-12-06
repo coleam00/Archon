@@ -11,11 +11,16 @@ import { getSchemaSQL } from '../bundled-schema';
 import { runEventsSql } from '../run-events-sql';
 import { metricRecordsSql } from '../workflow-metrics';
 import { queuedItemStartsSql, receiptBindingsSql, skippedItemStartsSql } from '../resource-starts';
+import { heldStartsSql, preparingBindingsSql } from '../install-hold';
+import { refusedStartBindingsSql } from '../refused-starts';
 import { dashboardRunsCountsSql, dashboardRunsListSql } from '../workflow-run-lists';
 import { countedTrees, liveItemRuns, resourceStartOccupancy } from '../resource-slots';
 import { dueWorkflowContinuationsSql } from '../workflow-run-waits';
 import { activeWorkflowRunByPathQuery } from '../workflow-run-reads';
 import { stoppedItemRunsSql } from '../item-stops';
+import { listItemLinksSql } from '../item-links';
+import { itemPrioritySql } from '../item-priorities';
+import { OBSERVES_ITEM_METADATA_KEY } from '@archon/workflows/schemas/item-role';
 import { SqliteAdapter, sqliteDialect } from './sqlite';
 import { isSqliteSchemaCurrent } from './sqlite-schema-state';
 import { prepareAll, prepareGet } from './sqlite-statements';
@@ -803,6 +808,18 @@ describe('idx_workflow_events_run_type', () => {
 });
 
 describe('item run index', () => {
+  /** The WHERE of a partial index as it was created, whitespace collapsed. */
+  const indexPredicate = (path: string, index: string): string | undefined =>
+    (
+      raw_query(
+        path,
+        `SELECT sql FROM sqlite_master WHERE type = 'index' AND name = '${index}'`
+      ) as {
+        sql: string;
+      }[]
+    )[0]?.sql
+      .replace(/\s+/g, ' ')
+      .split(' WHERE ')[1];
   /** The ordered key columns of an index, as the planner sees them. */
   const keyColumns = (path: string, index: string): string[] =>
     (
@@ -837,10 +854,201 @@ describe('item run index', () => {
     )
       .map(row => row.detail)
       .join('\n');
-    // The anti-join seeks the item's runs; nothing reads the runs table whole.
-    expect(plan).toContain('SEARCH n USING INDEX idx_workflow_runs_item_started (item_id=?)');
+    // The anti-join seeks the item's steps from this run's start, so neither the item's older
+    // runs nor the runs that observe it cost anything; nothing reads the runs table whole. The
+    // steps index is used only while the read states its predicate as the index does.
+    expect(keyColumns(path, 'idx_workflow_runs_item_steps')).toEqual(['item_id', 'started_at']);
+    // The index holds steps only: its predicate is the read's own step term, so an index that
+    // let observing runs in would still be chosen and would read them all again.
+    expect(indexPredicate(path, 'idx_workflow_runs_item_steps')).toBe(
+      `item_id IS NOT NULL AND CASE WHEN json_valid(metadata) THEN ${sqliteDialect.jsonText('metadata', OBSERVES_ITEM_METADATA_KEY)} END IS NULL`
+    );
+    expect(plan).toContain(
+      'SEARCH n USING INDEX idx_workflow_runs_item_steps (item_id=? AND started_at>?)'
+    );
     expect(plan).not.toMatch(/^SCAN r\b/m);
     expect(plan).not.toMatch(/^SCAN n\b/m);
+
+    // Scoped to the runs and items a watch names, the read seeks the runs by key and each
+    // item's last step through the steps index, whatever the history and however many are
+    // named: an `IN` list beside the statuses lost to the status index at 20.
+    for (const named of [1, 20, 2000]) {
+      const scoped = (
+        raw_query(
+          path,
+          `EXPLAIN QUERY PLAN ${stoppedItemRunsSql({ runs: named, items: named })}`
+        ) as { detail: string }[]
+      )
+        .map(row => row.detail)
+        .join('\n');
+      expect(scoped).toMatch(/^SEARCH r USING INDEX \S+ \(id=\?\)/m);
+      expect(scoped).toContain('SEARCH l USING INDEX idx_workflow_runs_item_steps (item_id=?)');
+      expect(scoped).toContain(
+        'SEARCH n USING INDEX idx_workflow_runs_item_steps (item_id=? AND started_at>?)'
+      );
+      expect(scoped).not.toContain('idx_workflow_runs_status');
+      expect(scoped).not.toMatch(/^SCAN (r|l|n)\b/m);
+    }
+
+    // Which items a change reaches is read from active links only: the database this fixture
+    // made before the to-side index existed gains it, and each side seeks its partial index,
+    // so ended links cost nothing.
+    expect(indexPredicate(path, 'idx_item_links_active_to')).toBe('ended_at IS NULL');
+    const links = (
+      raw_query(path, `EXPLAIN QUERY PLAN ${listItemLinksSql({ active: true })}`) as {
+        detail: string;
+      }[]
+    )
+      .map(row => row.detail)
+      .join('\n');
+    expect(links).toContain('SEARCH l USING INDEX idx_item_links_active (from_item_id=?)');
+    expect(links).toContain('SEARCH l USING INDEX idx_item_links_active_to (to_item_id=?)');
+    expect(links).not.toMatch(/^SCAN l\b/m);
+
+    // One item's priority is read from its own ancestors, not from every priority row.
+    const priority = (
+      raw_query(path, `EXPLAIN QUERY PLAN ${itemPrioritySql()}`) as { detail: string }[]
+    )
+      .map(row => row.detail)
+      .join('\n');
+    expect(priority).toMatch(/SEARCH p USING \S* ?INDEX \S+ \(item_id=\?\)/);
+    expect(priority).not.toMatch(/SCAN p\b/);
+    expect(priority).not.toContain('SCAN remote_agent_item_priorities');
+    expect(priority).not.toMatch(/SCAN l\b/);
+    // The walk up reads active links only, so an item's ended links cost it nothing.
+    expect(priority).toContain('SEARCH l USING INDEX idx_item_links_active (from_item_id=?)');
+  });
+});
+
+test('a run on an item whose metadata does not parse leaves the steps index to be created', async () => {
+  const path = await upgradeFixturePath();
+  await new SqliteAdapter(path).close();
+  const raw = new Database(path);
+  try {
+    raw.run('DROP INDEX idx_workflow_runs_item_steps');
+    raw.run(
+      "INSERT INTO remote_agent_workflow_runs (id, conversation_id, workflow_name, user_message, status, item_id, metadata) VALUES ('malformed', 'conversation', 'wf', '', 'completed', 'item', '{not json')"
+    );
+  } finally {
+    raw.close();
+  }
+  await new SqliteAdapter(path).close();
+  expect(raw_indexes(path)).toContain('idx_workflow_runs_item_steps');
+});
+
+describe('start ledger indexes', () => {
+  /** The ordered key columns of an index, as the planner sees them (`PRAGMA index_xinfo`). */
+  const keyColumns = (path: string, index: string): string[] => {
+    const rows = raw_query(path, `PRAGMA index_xinfo('${index}')`) as {
+      seqno: number;
+      name: string | null;
+      key: number;
+    }[];
+    return rows
+      .filter(row => row.key === 1)
+      .sort((left, right) => left.seqno - right.seqno)
+      .map(row => String(row.name));
+  };
+
+  /**
+   * The start ledger's three reads belong to the hold commands and the item readers: the bindings
+   * being prepared, the held starts and the refusals. Each asks for a preparation status and names
+   * no host, so `idx_start_binding_preparation` — which leads with host_id — cannot serve them, and
+   * each read was a full scan of the table.
+   */
+  test('are created on an existing database and serve the ledger reads', async () => {
+    const path = await upgradeFixturePath();
+    await new SqliteAdapter(path).close();
+    const raw = new Database(path);
+    try {
+      raw.run('DROP INDEX idx_start_binding_status_updated');
+      raw.run('DROP INDEX IF EXISTS idx_start_binding_status_created');
+    } finally {
+      raw.close();
+    }
+    expect(raw_indexes(path)).not.toContain('idx_start_binding_status_updated');
+
+    // The digest covers createSchema's source and the migration steps, so reopening converges
+    // the index on a database that predates it.
+    await new SqliteAdapter(path).close();
+
+    expect(raw_indexes(path)).toContain('idx_start_binding_status_updated');
+    // One index, not two: the held starts merge two statuses and sort either way, so an index
+    // on created_at would be write cost on a hot table for no read.
+    expect(raw_indexes(path)).not.toContain('idx_start_binding_status_created');
+    // Read from the planner, not from the DDL text: a harmless reformat of the statement must
+    // not turn this into a different test, and the order of the keys is the point.
+    expect(keyColumns(path, 'idx_start_binding_status_updated')).toEqual([
+      'preparation_status',
+      'updated_at',
+      'binding_id',
+    ]);
+
+    const plan = (sql: string): string =>
+      (raw_query(path, `EXPLAIN QUERY PLAN ${sql}`) as { detail: string }[])
+        .map(row => row.detail)
+        .join('\n');
+    for (const sql of [preparingBindingsSql, refusedStartBindingsSql]) {
+      expect(plan(sql)).toContain(
+        'USING INDEX idx_start_binding_status_updated (preparation_status=?)'
+      );
+      // Single status, then updated_at then binding_id: the whole read comes back in order, and
+      // a tie-breaker indexed in the wrong direction shows up here as a "RIGHT PART" sort.
+      expect(plan(sql)).not.toMatch(/USE TEMP B-TREE/);
+      expect(plan(sql)).not.toMatch(/^SCAN b\b/m);
+    }
+    // The held starts ask for two statuses, so their rows are merged and sorted; the seek is
+    // what leaves the scan, and this index is the one that serves it.
+    expect(plan(heldStartsSql)).toContain(
+      'USING INDEX idx_start_binding_status_updated (preparation_status=?)'
+    );
+    expect(plan(heldStartsSql)).toContain('USE TEMP B-TREE FOR ORDER BY');
+    expect(plan(heldStartsSql)).not.toMatch(/^SCAN b\b/m);
+  });
+
+  test('return every ledger read in the order its statement promises', async () => {
+    const path = await upgradeFixturePath();
+    await new SqliteAdapter(path).close();
+    const raw = new Database(path);
+    try {
+      raw.run(`INSERT INTO remote_agent_start_receipts
+                 (id, source_instance_id, content_digest, received_at, outcome, item_key)
+               VALUES ('r1', 'source', 'digest', '2026-01-01T00:00:00Z', 'matched', 'item-1')`);
+      // Every guarantee the reads make is broken by one row here: a wrong sort column answers a
+      // different order, and a missing or reversed tie-breaker falls back to insertion order, so
+      // each read's rows are inserted in an order the read must not return. The held rows sort by
+      // `created_at, binding_id` while their `updated_at` runs the other way; the preparing and
+      // refused rows sort by `updated_at, binding_id`.
+      for (const [binding, status, created, updated, refusal] of [
+        // Preparing: `c` is the oldest update, `a` and `b` tie and are broken by binding id.
+        ['b', 'preparing', '2026-01-01T00:00:02Z', '2026-01-01T00:00:02Z', null],
+        ['a', 'preparing', '2026-01-01T00:00:01Z', '2026-01-01T00:00:02Z', null],
+        ['c', 'preparing', '2026-01-01T00:00:03Z', '2026-01-01T00:00:01Z', null],
+        // Held: both statuses the read asks for, oldest created first, one tie on it.
+        ['h1', 'pending', '2026-01-01T00:00:09Z', '2026-01-01T00:00:01Z', null],
+        ['h4', 'pending', '2026-01-01T00:00:05Z', '2026-01-01T00:00:09Z', null],
+        ['h3', 'pending', '2026-01-01T00:00:07Z', '2026-01-01T00:00:02Z', null],
+        ['h2', 'failed', '2026-01-01T00:00:07Z', '2026-01-01T00:00:08Z', null],
+        // Refused: one status, ordered by update, one tie on it.
+        ['x2', 'rejected', '2026-01-01T00:00:02Z', '2026-01-01T00:00:06Z', '{"reason":"two"}'],
+        ['x1', 'rejected', '2026-01-01T00:00:01Z', '2026-01-01T00:00:06Z', '{"reason":"one"}'],
+        ['x3', 'rejected', '2026-01-01T00:00:03Z', '2026-01-01T00:00:02Z', '{"reason":"three"}'],
+      ] as const)
+        raw.run(
+          `INSERT INTO remote_agent_start_receipt_bindings
+             (receipt_id, binding_id, host_id, preparation_status, preparation_owner, refusal,
+              created_at, updated_at)
+           VALUES ('r1', ?, 'host', ?, ?, ?, ?, ?)`,
+          [binding, status, status === 'preparing' ? 'owner' : null, refusal, created, updated]
+        );
+      const read = (sql: string): string[] =>
+        (raw.query(sql).all() as { binding_id: string }[]).map(row => row.binding_id);
+      expect(read(preparingBindingsSql)).toEqual(['c', 'a', 'b']);
+      expect(read(heldStartsSql)).toEqual(['h4', 'h2', 'h3', 'h1']);
+      expect(read(refusedStartBindingsSql)).toEqual(['x3', 'x1', 'x2']);
+    } finally {
+      raw.close();
+    }
   });
 });
 

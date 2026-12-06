@@ -355,8 +355,10 @@ export function registerOwnerResumeTests(fixture: ReturnType<typeof setupAddress
       }),
     ];
     let reviews = 0;
+    const turns: Record<string, number> = { a: 0, b: 0 };
     mockSendQueryDag.mockImplementation(async function* (prompt, _cwd, session) {
       if (prompt === 'review') reviews++;
+      if (prompt === 'a' || prompt === 'b') turns[prompt]++;
       const output = { done: reviews === 3, skip: reviews === 1 };
       yield {
         type: 'agent_message_chunk',
@@ -365,7 +367,11 @@ export function registerOwnerResumeTests(fixture: ReturnType<typeof setupAddress
       yield {
         type: 'result',
         sessionId:
-          prompt === 'source' ? 'S' : prompt === 'a' ? 'A' : prompt === 'b' ? 'B' : `R${reviews}`,
+          prompt === 'source'
+            ? 'S'
+            : prompt === 'a' || prompt === 'b'
+              ? `${prompt.toUpperCase()}${turns[prompt]}`
+              : `R${reviews}`,
         ...(prompt === 'review' ? { structuredOutput: output } : {}),
         ...(session ? { resumed: true } : {}),
       };
@@ -374,21 +380,23 @@ export function registerOwnerResumeTests(fixture: ReturnType<typeof setupAddress
     expect(store.failWorkflowRun).not.toHaveBeenCalled();
     expect(mockSendQueryDag.mock.calls.filter(c => c[0] === 'a').map(c => c[2])).toEqual([
       'S',
-      'A',
+      'A1',
     ]);
     expect(mockSendQueryDag.mock.calls.filter(c => c[0] === 'b').map(c => c[2])).toEqual([
       'S',
-      'B',
-      'B',
+      'B1',
+      'B2',
     ]);
   });
 
   it('scopes nested sources and owner cursors to each enclosing invocation', async () => {
     let round = 0;
     let reviews = 0;
+    let ownerTurns = 0;
     mockSendQueryDag.mockImplementation(async function* (prompt, _cwd, session, options) {
       if (prompt === 'local') round++;
       if (prompt === 'review') reviews++;
+      if (prompt === 'owner') ownerTurns++;
       const output = prompt === 'local' ? { round } : { done: reviews % 2 === 0 };
       yield {
         type: 'agent_message_chunk',
@@ -397,7 +405,7 @@ export function registerOwnerResumeTests(fixture: ReturnType<typeof setupAddress
       yield {
         type: 'result',
         sessionId:
-          prompt === 'local' ? `L${round}` : prompt === 'owner' ? `O${round}` : `R${reviews}`,
+          prompt === 'local' ? `L${round}` : prompt === 'owner' ? `O${ownerTurns}` : `R${reviews}`,
         ...(options?.outputFormat ? { structuredOutput: output } : {}),
         ...(session ? { resumed: true } : {}),
       };
@@ -451,18 +459,26 @@ export function registerOwnerResumeTests(fixture: ReturnType<typeof setupAddress
       mockSendQueryDag.mock.calls.filter(c => c[0] === 'owner').map(c => [c[2], c[3]?.forkSession])
     ).toEqual([
       ['L1', true],
-      ['O1', false],
+      ['O1', true],
       ['L2', true],
-      ['O2', false],
+      ['O3', true],
     ]);
     expect(
       (
         store.upsertWorkflowRunNodeSession as Mock<IWorkflowStore['upsertWorkflowRunNodeSession']>
       ).mock.calls.map(c => c[0].node_id)
-    ).toEqual(['outer.local', 'outer.local']);
+    ).toEqual([
+      'outer.local',
+      // A resumer's session is forkable too, so each owner turn is checkpointed (#6470).
+      'outer.inner.owner',
+      'outer.inner.owner',
+      'outer.local',
+      'outer.inner.owner',
+      'outer.inner.owner',
+    ]);
   });
 
-  it('keeps the Pi work session rather than a later repair session', async () => {
+  it("re-forks a Pi owner's last completed turn for every structured-output pass", async () => {
     const nodes = fixture.ownerWorkflow('pi');
     const group = nodes[1];
     if (group?.kind !== 'loop_group') throw new Error('missing group');
@@ -475,10 +491,6 @@ export function registerOwnerResumeTests(fixture: ReturnType<typeof setupAddress
     };
     let ownerPass = 0;
     let reviews = 0;
-    function ownerSessionId(): string {
-      if (ownerPass <= 2) return `O${ownerPass}`;
-      return ownerPass === 4 ? 'repair' : 'O2';
-    }
     mockSendQueryDag.mockImplementation(async function* (prompt, _cwd, session, options) {
       const isOwner = prompt.startsWith('owner');
       if (isOwner) ownerPass++;
@@ -491,7 +503,7 @@ export function registerOwnerResumeTests(fixture: ReturnType<typeof setupAddress
       };
       yield {
         type: 'result',
-        sessionId: prompt === 'source' ? 'S' : isOwner ? ownerSessionId() : `R${reviews}`,
+        sessionId: prompt === 'source' ? 'S' : isOwner ? `O${ownerPass}` : `R${reviews}`,
         ...(options?.outputFormat ? { structuredOutput: output } : {}),
         ...(session ? { resumed: true } : {}),
       };
@@ -505,18 +517,20 @@ export function registerOwnerResumeTests(fixture: ReturnType<typeof setupAddress
     ).toEqual([
       ['S', true],
       ['S', true],
-      ['O2', false],
-      [undefined, false],
-      ['O2', false],
+      // The rejected pass O3 is never continued: the reask forks O2 again (#6470).
+      ['O2', true],
+      ['O2', true],
+      ['O4', true],
     ]);
   });
 
-  for (const failure of ['cold', 'missing', 'replacement']) {
-    it(`fails owner continuation on ${failure} rather than replaying the source`, async () => {
+  for (const failure of ['cold', 'missing', 'reuse']) {
+    it(`fails an owner turn on ${failure} rather than replaying the source`, async () => {
       let owners = 0;
       function ownerSessionId(): string | undefined {
         if (owners === 2 && failure === 'missing') return undefined;
-        return owners === 2 && failure === 'replacement' ? 'replacement' : 'O';
+        // A provider that hands back the session it was asked to fork did not fork it.
+        return owners === 2 && failure !== 'reuse' ? 'O2' : 'O1';
       }
       mockSendQueryDag.mockImplementation(async function* (prompt, _cwd, session, options) {
         if (prompt === 'owner') owners++;
@@ -535,7 +549,7 @@ export function registerOwnerResumeTests(fixture: ReturnType<typeof setupAddress
       expect(store.failWorkflowRun).toHaveBeenCalled();
       expect(mockSendQueryDag.mock.calls.filter(c => c[0] === 'owner').map(c => c[2])).toEqual([
         'S',
-        'O',
+        'O1',
       ]);
     });
   }

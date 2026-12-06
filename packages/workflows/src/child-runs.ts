@@ -637,10 +637,8 @@ async function recoverCancelledChildRun(
 ): Promise<ChildRunStart> {
   const { deps } = launch;
   const inspection = await inspectResumableRun(deps, childRun);
-  const completedNodeIds = new Set(inspection.priorCompletedNodes.keys());
-  const priorNodeSessions = (await deps.store.listWorkflowRunNodeSessions(childRun.id)).filter(
-    row => completedNodeIds.has(row.node_id)
-  );
+  // `restoreRunState` decides which rows survive, as it does for a hydrated resume.
+  const priorNodeSessions = await deps.store.listWorkflowRunNodeSessions(childRun.id);
   const preCreatedRun = await deps.store.recoverCancelledFanOutRun(childRun.id);
   return {
     opts: {
@@ -675,6 +673,7 @@ async function createChildRun(launch: ChildLaunch, plan: ChildRunPlan): Promise<
       ...inheritedChildOptions(launch, plan.source),
       ...(runConfig ? { runConfig } : {}),
       resolvedBaseBranch: childBaseBranch(isolationEnv, parentBaseBranch),
+      ...(isolationEnv ? { worktreeEnvId: isolationEnv.envId } : {}),
       ...(isolationEnv?.cutFromCommit !== undefined
         ? { cutFromCommit: isolationEnv.cutFromCommit }
         : {}),
