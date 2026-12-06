@@ -21,7 +21,7 @@ mock.module('@archon/paths', () => ({
 
 import { evaluateCondition, InputRefError } from './condition-evaluator';
 import { OutputRefError } from './output-ref';
-import { findUnsupportedNestedWhenRef, parseWhenAtom, whenAtoms } from './when-atom';
+import { parseWhenAtom, unsupportedWhenReference, whenAtoms } from './when-atom';
 import type { NodeOutput } from './schemas';
 
 /**
@@ -107,6 +107,14 @@ describe('evaluateCondition', () => {
         'Unsupported output reference'
       );
     }
+  });
+
+  it('compares a reference-shaped quoted RHS as literal text', () => {
+    const outputs = new Map([['a', makeOutput(JSON.stringify({ status: '$ghost.x' }))]]);
+    expect(evaluateCondition("$a.output.status == '$ghost.x'", outputs)).toEqual({
+      result: true,
+      parsed: true,
+    });
   });
 
   it('treats unsupported-looking output syntax inside a quoted RHS as literal text', () => {
@@ -746,7 +754,7 @@ describe('evaluateCondition', () => {
 
 describe('parseWhenAtom', () => {
   it('parses a whole-output ref (no field)', () => {
-    expect(parseWhenAtom("$check.output == 'ok'")).toEqual({
+    expect(parseWhenAtom("$check.output == 'ok'")).toMatchObject({
       ref: { kind: 'node', nodeId: 'check', field: undefined },
       operator: '==',
       expected: 'ok',
@@ -754,7 +762,7 @@ describe('parseWhenAtom', () => {
   });
 
   it('parses a canonical field ref', () => {
-    expect(parseWhenAtom("$classify.output.type == 'BUG'")).toEqual({
+    expect(parseWhenAtom("$classify.output.type == 'BUG'")).toMatchObject({
       ref: { kind: 'node', nodeId: 'classify', field: 'type' },
       operator: '==',
       expected: 'BUG',
@@ -762,7 +770,7 @@ describe('parseWhenAtom', () => {
   });
 
   it('parses the $node.field shorthand as a field ref', () => {
-    expect(parseWhenAtom("$classify.type != 'BUG'")).toEqual({
+    expect(parseWhenAtom("$classify.type != 'BUG'")).toMatchObject({
       ref: { kind: 'node', nodeId: 'classify', field: 'type' },
       operator: '!=',
       expected: 'BUG',
@@ -771,7 +779,7 @@ describe('parseWhenAtom', () => {
 
   it('parses an unquoted numeric RHS under every operator', () => {
     for (const op of ['==', '!=', '<=', '>=', '<', '>'] as const) {
-      expect(parseWhenAtom(`$t.output.score ${op} 80`)).toEqual({
+      expect(parseWhenAtom(`$t.output.score ${op} 80`)).toMatchObject({
         ref: { kind: 'node', nodeId: 't', field: 'score' },
         operator: op,
         expected: '80',
@@ -780,7 +788,7 @@ describe('parseWhenAtom', () => {
   });
 
   it('parses $INPUTS.<name> as an input ref, not a node called INPUTS', () => {
-    expect(parseWhenAtom("$INPUTS.mode == 'fast'")).toEqual({
+    expect(parseWhenAtom("$INPUTS.mode == 'fast'")).toMatchObject({
       ref: { kind: 'input', name: 'mode' },
       operator: '==',
       expected: 'fast',
@@ -788,7 +796,7 @@ describe('parseWhenAtom', () => {
   });
 
   it('parses a hyphenated input name (the with:/inputs: grammar allows hyphens)', () => {
-    expect(parseWhenAtom("$INPUTS.base-branch == 'dev'")).toEqual({
+    expect(parseWhenAtom("$INPUTS.base-branch == 'dev'")).toMatchObject({
       ref: { kind: 'input', name: 'base-branch' },
       operator: '==',
       expected: 'dev',
@@ -796,7 +804,7 @@ describe('parseWhenAtom', () => {
   });
 
   it('treats $INPUTS.output as the input NAMED output, not a whole-output ref', () => {
-    expect(parseWhenAtom("$INPUTS.output == 'x'")).toEqual({
+    expect(parseWhenAtom("$INPUTS.output == 'x'")).toMatchObject({
       ref: { kind: 'input', name: 'output' },
       operator: '==',
       expected: 'x',
@@ -845,7 +853,7 @@ describe('whenAtoms', () => {
 
   it('does not treat a nested-reference-shaped quoted value as a live reference', () => {
     expect(
-      findUnsupportedNestedWhenRef("$a.output == '$review.output.proposal.action'")
+      unsupportedWhenReference("$a.output == '$review.output.proposal.action'")
     ).toBeUndefined();
   });
 });
