@@ -8,29 +8,20 @@ import type { ValidationIssue } from './types';
 type McpDeclaration = NonNullable<ReturnType<typeof mcpDeclaration>>;
 
 /**
- * An MCP config file exists and is valid JSON, and the provider can load it. An optional
- * declaration is expected to be absent for most users of a portable workflow, so only a
- * file that exists and is broken is an issue; the run records the absence instead.
+ * An MCP config file exists and is valid JSON; whether the provider can load it is
+ * `validateProviderCapabilities`'s question. An optional declaration is expected to be
+ * absent for most users of a portable workflow, so only a file that exists and is broken
+ * is an issue; the run records the absence instead.
  */
 export async function validateMcp(
   validation: ResourceValidation,
-  { node, provider, capabilities }: NodeValidation
+  { node }: NodeValidation
 ): Promise<void> {
   const mcp = 'mcp' in node ? mcpDeclaration(node.mcp) : undefined;
   if (mcp === undefined) return;
   const issue = await mcpConfigIssue(validation.cwd, node, mcp);
   if (issue !== undefined)
     validation.issues.push({ level: 'error', nodeId: node.id, field: 'mcp', ...issue });
-
-  if (capabilities?.mcp === false && !mcp.optional) {
-    validation.issues.push({
-      level: 'error',
-      nodeId: node.id,
-      field: 'mcp',
-      message: `Provider '${provider}' cannot load MCP servers — the run would fail before any node starts`,
-      hint: `Remove the mcp field, declare it optional (mcp: { path: '${mcp.path}', optional: true }), or switch to a provider whose mcp capability is true`,
-    });
-  }
 }
 
 async function mcpConfigIssue(

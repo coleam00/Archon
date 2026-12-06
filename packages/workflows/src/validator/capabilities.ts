@@ -1,67 +1,74 @@
 import type { DagNode } from '../schemas';
+import {
+  type ScopedCapability,
+  ignoredFieldsMessage,
+  ignoredNodeFields,
+  scopedCapabilityMismatchMessage,
+  unsupportedScopedCapabilities,
+} from '../dag/provider-resolution';
 import { findSimilar } from '../utils/fuzzy-match';
 import type { NodeValidation, ResourceValidation } from './context';
 import type { ValidationIssue } from './types';
 
 type ProviderCapabilities = NonNullable<NodeValidation['capabilities']>;
 
+const SCOPED_CAPABILITY_ISSUE: Record<ScopedCapability, { field: string; hint: string }> = {
+  mcp: {
+    field: 'mcp',
+    hint: 'Remove the mcp field, declare it optional (optional: true), or switch to a provider whose mcp capability is true',
+  },
+  skills: {
+    field: 'skills',
+    hint: 'Remove the required skills, declare them optional ({ name, optional: true }), or switch to a provider whose skills capability is true. Codex invokes an installed skill in the command or prompt with $skill-name',
+  },
+  plugins: {
+    field: 'plugins',
+    hint: 'Remove the plugins field or switch to a provider whose plugins capability is true',
+  },
+  nativeTools: {
+    field: 'tools',
+    hint: 'Remove the tools field or switch to a provider whose nativeTools capability is true',
+  },
+};
+
 /**
- * Node fields the provider cannot honor. Plugins are an error like mcp and skills — the
- * engine refuses to run them. Hooks, inline agents and tool restrictions are warnings:
- * the provider ignores them.
+ * What the run decides about the node's provider, reported before it runs: named
+ * capabilities the provider cannot load fail the run, and fields it does not support
+ * are ignored with a warning. Both come from the run's own decisions.
  */
 export function validateProviderCapabilities(
   validation: ResourceValidation,
-  { node, provider, capabilities }: NodeValidation
+  { node, capabilities, invocation }: NodeValidation
 ): void {
+  if (!invocation || !capabilities) return;
   const { issues } = validation;
-  if ('plugins' in node && node.plugins?.length && capabilities?.plugins === false) {
+  const nodeId = invocation.node.id;
+  for (const capability of unsupportedScopedCapabilities(invocation.node, capabilities)) {
     issues.push({
       level: 'error',
-      nodeId: node.id,
-      field: 'plugins',
-      message: `Provider '${provider}' cannot load named plugins — the run would fail before any node starts`,
-      hint: 'Remove the plugins field or switch to a provider whose plugins capability is true',
+      nodeId,
+      ...SCOPED_CAPABILITY_ISSUE[capability],
+      message: scopedCapabilityMismatchMessage([
+        { nodeId, provider: invocation.provider, capabilities: [capability] },
+      ]),
     });
   }
-  if (!capabilities) return;
-  issues.push(...declaredToolsIssue(node, provider, capabilities));
-
-  if ('hooks' in node && node.hooks && !capabilities.hooks) {
+  const ignored = ignoredNodeFields(invocation.node, invocation.provider, capabilities, {
+    effort: invocation.effort,
+    workflowOptions: validation.workflowOptions,
+    envVars: validation.config?.env,
+  });
+  for (const field of ignored) {
     issues.push({
       level: 'warning',
-      nodeId: node.id,
-      field: 'hooks',
-      message: `Hooks are not supported by provider '${provider}' — this will be ignored`,
-      hint: 'Remove the hooks field or switch to a provider that supports hooks',
+      nodeId,
+      field,
+      message: ignoredFieldsMessage(nodeId, invocation.provider, [field]),
+      hint: `Remove ${field} or switch to a provider that supports it`,
     });
   }
-
-  if ('agents' in node && node.agents && !capabilities.agents) {
-    issues.push({
-      level: 'warning',
-      nodeId: node.id,
-      field: 'agents',
-      message: `Inline agents are not supported by provider '${provider}' — this will be ignored`,
-      hint: 'Remove the agents field or switch to a provider that supports inline agents (e.g. claude)',
-    });
-  }
-
-  if (!capabilities.toolRestrictions) {
-    if (
-      ('allowed_tools' in node && node.allowed_tools !== undefined) ||
-      ('denied_tools' in node && node.denied_tools !== undefined)
-    ) {
-      issues.push({
-        level: 'warning',
-        nodeId: node.id,
-        field: 'allowed_tools/denied_tools',
-        message: `Tool restrictions are not supported by provider '${provider}' — this will be ignored`,
-        hint: 'Remove tool restriction fields or switch to a provider that supports them',
-      });
-    }
-  } else if (capabilities.knownToolNames !== undefined && capabilities.knownToolNames.length > 0) {
-    validateToolNames(validation, node, provider, capabilities);
+  if (capabilities.toolRestrictions && capabilities.knownToolNames?.length) {
+    validateToolNames(validation, node, invocation.provider, capabilities);
   }
 }
 
@@ -77,7 +84,7 @@ export function validateProviderCapabilities(
 function validateToolNames(
   validation: ResourceValidation,
   node: DagNode,
-  provider: string | undefined,
+  provider: string,
   capabilities: ProviderCapabilities
 ): void {
   const toolLists = [
@@ -96,7 +103,7 @@ function toolNameIssue(
   nodeId: string,
   entry: string,
   field: 'allowed_tools' | 'denied_tools',
-  provider: string | undefined,
+  provider: string,
   capabilities: ProviderCapabilities
 ): ValidationIssue | undefined {
   const known = capabilities.knownToolNames ?? [];
@@ -131,22 +138,4 @@ function toolNameIssue(
     issue.suggestions = similar;
   }
   return issue;
-}
-
-/** `tools:` is an error like plugins: the engine refuses the run. */
-function declaredToolsIssue(
-  node: DagNode,
-  provider: NodeValidation['provider'],
-  capabilities: ProviderCapabilities
-): ValidationIssue[] {
-  if (node.kind !== 'agent' || !node.tools || capabilities.nativeTools) return [];
-  return [
-    {
-      level: 'error',
-      nodeId: node.id,
-      field: 'tools',
-      message: `Provider '${provider}' cannot offer declared tools — the run would fail before any node starts`,
-      hint: 'Remove the tools field or switch to a provider whose nativeTools capability is true',
-    },
-  ];
 }

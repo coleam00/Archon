@@ -10,24 +10,26 @@
  * validator in `validator/`.
  */
 import { NoDefaultProviderError, type ProviderRegistry } from '@archon/provider-contract';
-import { providerInvocation } from './dag/capability-preflight';
+import { walkProviderInvokingNodes } from './dag/capability-preflight';
 import { TierResolutionError } from './model-validation';
 import {
   assistantModelDefaults,
-  resolveNodeModel,
-  resolveNodeModelScope,
   resolveWorkflowModelScope,
   type WorkflowModelScope,
 } from './node-model-resolution';
-import type { DagNode, IncludeDirective, WorkflowDefinition } from './schemas';
+import type { DagNode, IncludeDirective } from './schemas';
 import { isIncludeDirective } from './schemas';
 import { validateProviderCapabilities } from './validator/capabilities';
 import { discoverAvailableCommands, validateCommandReferences } from './validator/commands';
-import type { NodeValidation, ResourceValidation } from './validator/context';
+import type {
+  NodeInvocation,
+  NodeValidation,
+  ResourceValidation,
+  ValidatedWorkflow,
+} from './validator/context';
 import { validateMcp } from './validator/mcp';
 import {
   buildValidationAiProfile,
-  collectNodeProviders,
   validateNodeModel,
   validateWorkflowModel,
 } from './validator/models';
@@ -57,9 +59,7 @@ export { discoverAvailableScripts, validateScript } from './validator/scripts';
  * Call this AFTER parseWorkflow() has passed (Levels 1-2 are prerequisites).
  */
 export async function validateWorkflowResources(
-  workflow: Omit<WorkflowDefinition, 'nodes'> & {
-    readonly nodes: readonly (DagNode | IncludeDirective)[];
-  },
+  workflow: ValidatedWorkflow,
   cwd: string,
   providers: ProviderRegistry,
   config?: ValidationConfig,
@@ -80,16 +80,17 @@ export async function validateWorkflowResources(
       config?.workflowSource === 'global' ||
       config?.workflowSource === 'installed',
     availableCommands,
+    workflowOptions: {
+      fallbackModel: workflow.fallbackModel,
+      sandbox: workflow.sandbox,
+      webSearchMode: workflow.webSearchMode,
+    },
     issues,
   };
-  const workflowProvider = validateWorkflowModel(validation, workflow);
-  validateProviderSelection(validation, workflow);
+  validateWorkflowModel(validation, workflow);
+  const invocations = resolveInvocations(validation, workflow);
 
-  for (const { node, provider } of collectNodeProviders(
-    validation,
-    workflow.nodes,
-    workflowProvider
-  )) {
+  for (const node of allNodes(workflow.nodes)) {
     // Include directives carry no resources to check — the target workflow is resolved
     // and inlined at DISCOVERY time (see include-expander.ts), so discovery-fed
     // validation (CLI `validate workflows`) sees the already-expanded nodes and checks
@@ -98,10 +99,21 @@ export async function validateWorkflowResources(
     // runs parseWorkflow, not this resource pass). Kept so a future raw caller can't
     // crash here.
     if (isIncludeDirective(node)) continue;
-    await validateNodeResources(validation, nodeValidation(validation, node, provider));
+    await validateNodeResources(
+      validation,
+      nodeValidation(validation, node, invocations.get(node))
+    );
   }
 
   return issues;
+}
+
+/** Top-level nodes and every loop_group body, in authored order. */
+function allNodes(nodes: readonly (DagNode | IncludeDirective)[]): (DagNode | IncludeDirective)[] {
+  return nodes.flatMap(node => [
+    node,
+    ...(node.kind === 'loop_group' ? allNodes(node.loop_group.nodes) : []),
+  ]);
 }
 
 const PROVIDER_HINT =
@@ -125,93 +137,63 @@ function recordedModelRefError(error: unknown): boolean {
   );
 }
 
-function validateProviderSelection(
+/** The workflow-level scope the run starts from; a broken model ref is already an issue. */
+function workflowModelScope(
   validation: ResourceValidation,
-  workflow: Omit<WorkflowDefinition, 'nodes'> & {
-    readonly nodes: readonly (DagNode | IncludeDirective)[];
-  }
-): void {
-  const assistant = validation.config?.assistant ?? validation.defaultProvider;
-  const models = assistantModelDefaults({ assistants: validation.config?.assistants ?? {} });
-  let scope: WorkflowModelScope;
-  try {
-    scope = resolveWorkflowModelScope(workflow, assistant, models, validation.aiProfile);
-  } catch (error) {
-    if (!(error instanceof NoDefaultProviderError)) {
-      if (!recordedModelRefError(error)) throw error;
-      scope = resolveWorkflowModelScope(
-        { provider: workflow.provider, effort: workflow.effort },
-        assistant,
-        models,
-        validation.aiProfile
-      );
-    } else {
-      scope = unsetModelScope(workflow.effort);
-    }
-  }
-
-  const visit = (
-    nodes: readonly (DagNode | IncludeDirective)[],
-    current: WorkflowModelScope
-  ): void => {
-    for (const node of nodes) {
-      const invocation = providerInvocation(node);
-      if (invocation.kind === 'none') continue;
-      if (invocation.kind === 'group') {
-        visit(
-          invocation.node.loop_group.nodes,
-          groupScope(validation, invocation.node, current, models)
-        );
-        continue;
-      }
-      const invoked = invocation.kind === 'gate_rework' ? invocation.rework : invocation.node;
-      recordResolvedProvider(validation, invoked, current, models);
-    }
-  };
-  visit(workflow.nodes, scope);
-}
-
-function groupScope(
-  validation: ResourceValidation,
-  group: DagNode,
-  current: WorkflowModelScope,
+  workflow: ValidatedWorkflow,
   models: Readonly<Record<string, string | undefined>>
 ): WorkflowModelScope {
+  const assistant = validation.config?.assistant ?? validation.defaultProvider;
   try {
-    const resolved = resolveNodeModelScope(group, current, models, validation.aiProfile);
-    return {
-      ...current,
-      provider: resolved.provider,
-      model: resolved.model,
-      preset: resolved.preset,
-      tier: resolved.tier,
-      providerOrigin: resolved.providerOrigin,
-    };
+    return resolveWorkflowModelScope(workflow, assistant, models, validation.aiProfile);
   } catch (error) {
-    if (error instanceof NoDefaultProviderError) {
-      validation.issues.push(missingProviderIssue(group.id, error));
-    } else if (!recordedModelRefError(error)) {
-      throw error;
-    }
-    return current;
+    if (error instanceof NoDefaultProviderError) return unsetModelScope(workflow.effort);
+    if (!recordedModelRefError(error)) throw error;
+    return resolveWorkflowModelScope(
+      { provider: workflow.provider, effort: workflow.effort },
+      assistant,
+      models,
+      validation.aiProfile
+    );
   }
 }
 
-function recordResolvedProvider(
+/**
+ * Resolve every provider-invoking node with the walk and chain the run uses, keyed by
+ * the authored node. A node whose provider does not resolve gets no entry: a missing
+ * provider is reported here, and a broken model ref by `validateNodeModel`.
+ */
+function resolveInvocations(
   validation: ResourceValidation,
-  node: DagNode,
-  current: WorkflowModelScope,
-  models: Readonly<Record<string, string | undefined>>
-): void {
-  try {
-    resolveNodeModel(node, current, models, validation.aiProfile);
-  } catch (error) {
-    if (!(error instanceof NoDefaultProviderError)) {
-      if (!recordedModelRefError(error)) throw error;
-      return;
+  workflow: ValidatedWorkflow
+): Map<DagNode, NodeInvocation> {
+  const models = assistantModelDefaults({ assistants: validation.config?.assistants ?? {} });
+  const scope = workflowModelScope(validation, workflow, models);
+  const invocations = new Map<DagNode, NodeInvocation>();
+  walkProviderInvokingNodes(
+    workflow.nodes,
+    scope,
+    models,
+    validation.aiProfile,
+    ({ node, invoked, resolved }) => {
+      if (!resolved.ok) {
+        if (resolved.error instanceof NoDefaultProviderError) {
+          validation.issues.push(missingProviderIssue(invoked.id, resolved.error));
+        } else if (!recordedModelRefError(resolved.error)) {
+          throw resolved.error;
+        }
+        return;
+      }
+      const { provider, effort } = resolved.resolution;
+      if (provider !== undefined) {
+        invocations.set(node, { node: invoked, provider, effort });
+      } else if (invoked.kind !== 'loop_group') {
+        // A group without a provider passes none to its body; each body node reports.
+        validation.issues.push(missingProviderIssue(invoked.id, new NoDefaultProviderError()));
+      }
     }
-    validation.issues.push(missingProviderIssue(node.id, error));
-  }
+  );
+  return invocations;
 }
 
 function missingProviderIssue(nodeId: string, error: NoDefaultProviderError): ValidationIssue {
@@ -227,10 +209,10 @@ function missingProviderIssue(nodeId: string, error: NoDefaultProviderError): Va
 function nodeValidation(
   validation: ResourceValidation,
   node: DagNode,
-  provider: string | undefined
+  invocation: NodeInvocation | undefined
 ): NodeValidation {
-  const descriptor = provider ? validation.providers.get(provider) : undefined;
-  return { node, provider, descriptor, capabilities: descriptor?.capabilities };
+  const descriptor = invocation ? validation.providers.get(invocation.provider) : undefined;
+  return { node, invocation, descriptor, capabilities: descriptor?.capabilities };
 }
 
 /** One node's checks, in the order their issues are reported. */

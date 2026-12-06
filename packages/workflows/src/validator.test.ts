@@ -6,13 +6,18 @@ import { mkdtemp, mkdir, writeFile, rm, symlink as fsSymlink } from 'fs/promises
 import { join } from 'path';
 import { tmpdir } from 'os';
 import { clearRegistry } from '@archon/providers';
-import { registerBuiltinProviders, registerPiProvider } from '@archon/providers/in-process';
+import {
+  registerBuiltinProviders,
+  registerOpencodeProvider,
+  registerPiProvider,
+} from '@archon/providers/in-process';
 
 // Bootstrap provider registry (needed by capability-driven checks in validator).
-// Pi supplies a provider whose mcp capability is false.
+// Pi supplies a provider whose mcp capability is false; OpenCode one without effort or env.
 clearRegistry();
 registerBuiltinProviders();
 registerPiProvider();
+registerOpencodeProvider();
 
 import { buildAiProfile } from './model-validation';
 import {
@@ -756,7 +761,7 @@ nodes:
     );
     const issues = await validateWorkflowResources(workflow, tmpDir, providerRegistry);
     const error = issues.find(i => i.field === 'mcp' && i.level === 'error');
-    expect(error?.message).toContain("Provider 'pi' cannot load MCP servers");
+    expect(error?.message).toContain("(provider 'pi') names mcp");
   });
 
   test('a bundled optional MCP declaration with no file on a provider without MCP is clean', async () => {
@@ -1044,8 +1049,7 @@ describe('validateWorkflowResources — agents capability', () => {
     const issues = await validateWorkflowResources(workflow, tmpDir, providerRegistry);
     const warning = issues.find(i => i.level === 'warning' && i.field === 'agents');
     expect(warning).toBeDefined();
-    expect(warning!.message).toContain("not supported by provider 'codex'");
-    expect(warning!.hint).toContain('claude');
+    expect(warning!.message).toContain("codex doesn't support it");
   });
 
   test('no agents-capability warning when provider is claude', async () => {
@@ -1743,7 +1747,7 @@ describe('validateWorkflowResources — skills search roots', () => {
 
     const issues = await validateWorkflowResources(workflow, tmpDir, providerRegistry);
     const error = issues.find(issue => issue.level === 'error' && issue.field === 'skills');
-    expect(error?.message).toContain("Provider 'codex' cannot load named skills");
+    expect(error?.message).toContain("(provider 'codex') names skills");
   });
 
   test('an optional skill installed outside the enabled roots is still an error', async () => {
@@ -1785,7 +1789,7 @@ describe('validateWorkflowResources — skills search roots', () => {
     const issues = await validateWorkflowResources(workflow, tmpDir, providerRegistry);
     expect(missingSkillIssues(issues)).toHaveLength(0);
     const error = issues.find(issue => issue.level === 'error' && issue.field === 'skills');
-    expect(error?.message).toContain("Provider 'codex' cannot load named skills");
+    expect(error?.message).toContain("(provider 'codex') names skills");
     expect(error?.hint).toContain('$skill-name');
   });
 
@@ -1806,7 +1810,7 @@ describe('validateWorkflowResources — skills search roots', () => {
     const issues = await validateWorkflowResources(workflow, tmpDir, providerRegistry);
     const error = issues.find(issue => issue.field === 'plugins');
     expect(error?.level).toBe('error');
-    expect(error?.message).toContain("Provider 'pi' cannot load named plugins");
+    expect(error?.message).toContain("(provider 'pi') names plugins");
   });
 
   test('uses a node model alias provider for Claude skill validation', async () => {
@@ -1852,9 +1856,9 @@ describe('validateWorkflowResources — skills search roots', () => {
     });
 
     expect(missingSkillIssues(issues)).toHaveLength(0);
-    expect(
-      issues.some(issue => issue.message.includes("Provider 'codex' cannot load named skills"))
-    ).toBe(true);
+    expect(issues.some(issue => issue.message.includes("(provider 'codex') names skills"))).toBe(
+      true
+    );
   });
 
   test('Claude project-only settingSources rejects a user-only skill', async () => {
@@ -2611,5 +2615,86 @@ describe('validateWorkflowResources — provider resolution', () => {
 
     expect(issues.filter(issue => issue.field === 'model')).toHaveLength(1);
     expect(providerIssues(issues).map(issue => issue.nodeId)).toEqual(['draft']);
+  });
+});
+
+describe('validateWorkflowResources — fields the provider ignores', () => {
+  // The warning a run sends when it dispatches the node, word for word.
+  const runWarning = (nodeId: string, field: string, provider: string): string =>
+    `Node '${nodeId}' uses ${field} but ${provider} doesn't support it — this will be ignored.`;
+
+  const cases: {
+    field: string;
+    provider: string;
+    node: Record<string, unknown>;
+    workflow?: Partial<WorkflowDefinition>;
+    config?: Parameters<typeof validateWorkflowResources>[3];
+    nodeId?: string;
+  }[] = [
+    { field: 'maxBudgetUsd', provider: 'codex', node: { maxBudgetUsd: 1 } },
+    { field: 'effort', provider: 'opencode', node: { effort: 'high' } },
+    { field: 'effort', provider: 'opencode', node: {}, workflow: { effort: 'high' } },
+    {
+      field: 'effort',
+      provider: 'opencode',
+      node: { model: 'medium' },
+      config: { tiers: { medium: { provider: 'opencode', model: 'a/b', effort: 'high' } } },
+    },
+    { field: 'fallbackModel', provider: 'codex', node: { fallbackModel: 'gpt-5' } },
+    { field: 'fallbackModel', provider: 'codex', node: {}, workflow: { fallbackModel: 'gpt-5' } },
+    { field: 'sandbox', provider: 'codex', node: { sandbox: { enabled: true } } },
+    { field: 'settingSources', provider: 'codex', node: { settingSources: ['project'] } },
+    { field: 'hooks', provider: 'codex', node: { hooks: { PreToolUse: [] } } },
+    {
+      field: 'agents',
+      provider: 'codex',
+      node: { agents: { a: { description: 'd', prompt: 'p' } } },
+    },
+    { field: 'allowed_tools/denied_tools', provider: 'codex', node: { allowed_tools: ['Read'] } },
+    { field: 'env', provider: 'opencode', node: {}, config: { env: { TOKEN: 'x' } } },
+    { field: 'webSearchMode', provider: 'claude', node: {}, workflow: { webSearchMode: 'live' } },
+    {
+      field: 'fallbackModel',
+      provider: 'codex',
+      node: { approval: { message: 'Look', on_reject: { prompt: 'Fix it.' } } },
+      workflow: { fallbackModel: 'gpt-5' },
+      nodeId: 'step:on_reject',
+    },
+  ];
+
+  for (const { field, provider, node, workflow, config, nodeId = 'step' } of cases) {
+    test(`${field} on ${provider} (${JSON.stringify({ ...node, ...workflow, ...config })})`, async () => {
+      const parsed = dagNodeSchema.parse({
+        id: 'step',
+        ...('approval' in node ? {} : { prompt: 'Write the change.' }),
+        ...node,
+      });
+      const issues = await validateWorkflowResources(
+        { ...makeWorkflow('test', [parsed], provider), ...workflow },
+        tmpDir,
+        providerRegistry,
+        config
+      );
+
+      expect(issues.filter(issue => issue.level === 'error')).toEqual([]);
+      expect(issues.filter(issue => issue.field === field)).toEqual([
+        expect.objectContaining({
+          level: 'warning',
+          nodeId,
+          message: runWarning(nodeId, field, provider),
+        }),
+      ]);
+    });
+  }
+
+  test('a field the provider honours is not reported', async () => {
+    const workflow = makeWorkflow(
+      'test',
+      [dagNodeSchema.parse({ id: 'step', prompt: 'Write.', maxBudgetUsd: 1, effort: 'high' })],
+      'claude'
+    );
+    const issues = await validateWorkflowResources(workflow, tmpDir, providerRegistry);
+
+    expect(issues).toEqual([]);
   });
 });
