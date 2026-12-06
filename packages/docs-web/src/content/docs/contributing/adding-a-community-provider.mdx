@@ -52,6 +52,10 @@ provider sends the same instructions. The request carries the system prompt once
 prompt; a provider that cannot extend its prompt uses them as its system prompt, and a
 `systemPrompt` takes precedence.
 
+The spend limit, fallback model and output schema likewise travel once, on the request:
+`maxBudgetUsd`, `fallbackModel` and `outputFormat`. `nodeConfig` carries only settings
+that have no request field.
+
 ## Streaming event mapping
 
 Each runtime reports its own event types, and the provider maps them to the contract's chunks. The maintained providers own the full mapping, including interrupted tool calls, subtasks, hooks, MCP status and tool-output limits.
