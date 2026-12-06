@@ -169,7 +169,13 @@ async function reportRefusedResume(
   const refusal = resumeRefusalOf(err);
   if (refusal === undefined) throw err;
   getLog().info(
-    { workflowName: workflow.name, runId: resumableRun.id, refusal: refusal.kind },
+    {
+      workflowName: workflow.name,
+      runId: resumableRun.id,
+      refusal: refusal.kind,
+      ...(refusal.kind === 'item_held' ? { holderRunId: refusal.holderRunId } : {}),
+      ...(refusal.kind === 'resource_busy' ? { blocker: refusal.blocker } : {}),
+    },
     'orchestrator.resume_refused'
   );
   // The gate deferred a contract violation because this looked like a

@@ -132,7 +132,7 @@ export async function resumeWorkflowRunFromServer(
     case 'accepted':
       return { kind: 'resumed' };
     case 'refused':
-      return admission;
+      return { kind: 'refused', refusal: admission.refusal };
     case 'unavailable':
       return { kind: 'unavailable', reason: admission.reason };
   }

@@ -25,10 +25,17 @@ import { RunLiveOwnerAlreadyOwnedError } from '../../services/run-live-owner';
  * `item_held`: another run of the same workflow holds the run's item.
  * `run_limit_full`: the install's run limit is full.
  * `run_files_retired`: retention retired the run's source snapshot, artifacts and log.
- * `checkout_released`: the failed run's worktree was removed or is being removed.
+ * `checkout_released`: the run's worktree was removed or is being removed; it can only be
+ *   restarted from its record.
  */
 export type ResumeRefusal =
-  | { kind: 'not_resumable'; message: string; restartCommand?: string }
+  | {
+      kind: 'not_resumable';
+      message: string;
+      restartCommand?: string;
+      /** Set when the store's claim found the run already ended: which run, in what status. */
+      lostClaim?: { runId: string; status: string };
+    }
   | { kind: 'awaiting_answer'; message: string }
   | { kind: 'live_owner'; message: string }
   | { kind: 'owner_unreachable'; message: string }
@@ -45,21 +52,24 @@ export type ResumeRefusal =
   | { kind: 'checkout_released'; message: string };
 
 /** The refusals `resumeWorkflow` decides from the run's record before anything is claimed. */
-type PrecheckRefusal = Extract<
+export type PrecheckRefusal = Extract<
   ResumeRefusal,
   { kind: 'not_resumable' | 'awaiting_answer' | 'live_owner' | 'owner_unreachable' }
 >;
 
 /** `resumeWorkflow` refused; the run is unchanged. */
 export class ResumeRefusedError extends Error {
-  constructor(
-    readonly reason: PrecheckRefusal['kind'],
-    message: string,
-    readonly restartCommand?: string
-  ) {
-    super(message);
+  constructor(readonly refusal: PrecheckRefusal) {
+    super(refusal.message);
     this.name = 'ResumeRefusedError';
   }
+}
+
+/** A `not_resumable` refusal, naming the restart command when the run has one. */
+export function notResumable(message: string, restartCommand?: string): PrecheckRefusal {
+  return restartCommand === undefined
+    ? { kind: 'not_resumable', message }
+    : { kind: 'not_resumable', message, restartCommand };
 }
 
 /**
@@ -67,16 +77,16 @@ export class ResumeRefusedError extends Error {
  * rethrows an undefined result: an unexpected failure stays an error on every surface.
  */
 export function resumeRefusalOf(error: unknown): ResumeRefusal | undefined {
-  if (error instanceof ResumeRefusedError) {
-    return error.reason === 'not_resumable' && error.restartCommand
-      ? { kind: 'not_resumable', message: error.message, restartCommand: error.restartCommand }
-      : { kind: error.reason, message: error.message };
-  }
+  if (error instanceof ResumeRefusedError) return error.refusal;
   if (error instanceof WorkflowNotResumableError) {
     // The store's compare-and-swap lost: a `running` row means another process claimed it.
     return error.currentStatus === 'running'
       ? alreadyContinuing(error.runId)
-      : { kind: 'not_resumable', message: error.message };
+      : {
+          kind: 'not_resumable',
+          message: error.message,
+          lostClaim: { runId: error.runId, status: error.currentStatus },
+        };
   }
   if (error instanceof RunLiveOwnerAlreadyOwnedError) return alreadyContinuing(error.runId);
   if (error instanceof WorkflowResourceBusyError)

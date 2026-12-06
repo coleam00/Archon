@@ -1,4 +1,7 @@
-import { CONTINUATION_GIVEN_UP_METADATA_KEY } from '@archon/workflows/schemas/continuation-give-up';
+import {
+  CONTINUATION_GIVEN_UP_METADATA_KEY,
+  type ContinuationGiveUp,
+} from '@archon/workflows/schemas/continuation-give-up';
 import * as runSource from '@archon/workflows/run-source';
 import { RunFilesRetiredError, resolveRecordedRunSource } from '@archon/workflows/workflow-source';
 import {
@@ -20,6 +23,7 @@ import {
   CONTINUATION_PASS_SIZE,
   countSourceFailure,
   eligibleDueContinuations,
+  giveUpOn,
   forgetSourceFailures,
 } from './continuation-eligibility';
 import { createLogger, getArchonWorkspacesPath } from '@archon/paths';
@@ -56,7 +60,8 @@ export function unverifiableSourceGuidance(
  */
 export type ContinuationAdmission =
   | { kind: 'accepted'; run: WorkflowRun; settled: WorkflowResumeAdmission['settled'] }
-  | { kind: 'refused'; refusal: ResumeRefusal }
+  /** `error` is what was thrown, when the refusal came from one, for diagnostics. */
+  | { kind: 'refused'; refusal: ResumeRefusal; error?: unknown }
   | { kind: 'unavailable'; reason: string; sourceError?: runSource.WorkflowSourceIntegrityError };
 export type ContinuationContext =
   | { kind: 'ready'; platform: IWorkflowPlatform; conversationId: string }
@@ -187,7 +192,7 @@ async function resumeWithLiveOwner(
   } catch (error) {
     const refusal = resumeRefusalOf(error);
     if (refusal === undefined) throw error;
-    return { kind: 'refused', refusal };
+    return { kind: 'refused', refusal, error };
   }
 }
 
@@ -260,10 +265,11 @@ export function wakeAdmission(admission: ContinuationAdmission): WakeAdmission {
       return { kind: 'run_limit_full', message: refusal.message };
     case 'run_files_retired':
       return { kind: 'unavailable', reason: refusal.message };
-    // A pass counts these as failed continuations, so the wake report names them.
-    case 'item_held':
+    // Final for this run: the pass reports it failed once, then gives the run up.
     case 'checkout_released':
-      return { kind: 'failed', error: new Error(refusal.message) };
+      return { kind: 'failed', error: new Error(refusal.message, { cause: admission.error }) };
+    // Clears when the holder ends, so a later pass retries it as it does a busy resource.
+    case 'item_held':
     case 'not_resumable':
     case 'awaiting_answer':
     case 'live_owner':
@@ -304,9 +310,17 @@ export async function wakeDueWorkflowContinuations(
       }
       let outcome: ContinuationWakeOutcome;
       try {
-        outcome = { runId: run.id, ...wakeAdmission(await resume(run, cursor)) };
+        const admission = await resume(run, cursor);
+        outcome = { runId: run.id, ...wakeAdmission(admission) };
         if (outcome.kind === 'failed')
           log.warn({ err: outcome.error, runId: run.id }, 'workflow_continuation_resume_failed');
+        // No later pass can resume a run whose checkout is gone: stop retrying it and record
+        // the stop where attention shows it, as for a source this host cannot read.
+        if (admission.kind === 'refused' && admission.refusal.kind === 'checkout_released') {
+          giveUpOn(run.id, cursor);
+          await recordGiveUp(store, run.id, 1, null, cursor, 'checkout_released');
+          return outcome;
+        }
       } catch (error) {
         if (!(error instanceof runSource.WorkflowSourceIntegrityError))
           log.warn({ err: error, runId: run.id }, 'workflow_continuation_resume_failed');
@@ -344,7 +358,8 @@ async function recordGiveUp(
   runId: string,
   attempts: number,
   path: string | null,
-  cursor: WorkflowResumeCursor
+  cursor: WorkflowResumeCursor,
+  reason?: ContinuationGiveUp['reason']
 ): Promise<void> {
   try {
     await store.updateWorkflowRun(runId, {
@@ -354,6 +369,7 @@ async function recordGiveUp(
           attempts,
           path,
           cursor,
+          ...(reason === undefined ? {} : { reason }),
         },
       },
     });

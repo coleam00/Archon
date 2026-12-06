@@ -2960,7 +2960,7 @@ export interface paths {
             'application/json': components['schemas']['Error'];
           };
         };
-        /** @description Other work holds what the run needs (resource, item, run limit, checkout or claim); the run keeps its state */
+        /** @description The run conflicts with other work and keeps its state: a busy resource, held item, full run limit or lost claim clears on retry; a released checkout means restart the run from its record */
         409: {
           headers: {
             [name: string]: unknown;

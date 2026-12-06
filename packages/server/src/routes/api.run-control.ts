@@ -97,7 +97,7 @@ const resumeWorkflowRunRoute = createRoute({
     403: jsonError('Run action forbidden'),
     404: jsonError('Not found'),
     409: jsonError(
-      'Other work holds what the run needs (resource, item, run limit, checkout or claim); the run keeps its state'
+      'The run conflicts with other work and keeps its state: a busy resource, held item, full run limit or lost claim clears on retry; a released checkout means restart the run from its record'
     ),
     500: jsonError('Server error'),
   },
@@ -533,7 +533,7 @@ async function resumeHeadlessRun(
     return apiError(
       c,
       400,
-      `This run was created outside the web UI. Use \`archon workflow resume ${runId}\` from the CLI to resume it.`
+      `The server cannot resume this run: ${headless.reason}. Resume it with \`archon workflow resume ${runId}\` from the CLI on the host that runs it.`
     );
   }
   getLog().info(
@@ -547,9 +547,11 @@ async function resumeHeadlessRun(
 }
 
 /**
- * The status a resume refusal answers with: 409 when other work holds what the run needs (a
- * resource, its item, a run-limit slot, its checkout, its claim), so the same request can
- * succeed once that work ends; 400 when the run itself cannot continue as asked.
+ * The status a resume refusal answers with. 409: the run conflicts with other work. For a
+ * busy resource, a held item, a full run limit or a lost claim, the same request can succeed
+ * once that work ends; a released checkout is final for this run, which is restarted from
+ * its record instead (the message names the command). 400: the run itself cannot continue
+ * as asked.
  */
 function resumeRefusalStatus(refusal: ResumeRefusal): 400 | 409 {
   switch (refusal.kind) {

@@ -323,14 +323,15 @@ export function withItemHint(error: unknown): unknown {
 }
 
 /**
- * A resume refusal as the CLI reports it, with the thrown error as its cause. Once the run
- * was read, `workflowName` names it; the CLI adds only its own next step to the refusal.
+ * A resume refusal as the CLI reports it. Once the run was read, `workflowName` names it;
+ * the CLI adds only its own next step to the refusal. When it adds nothing, the thrown error
+ * is returned as is, so its type still classifies it; otherwise it is the new error's cause.
  */
 export function cliResumeRefusalError(
   refusal: ResumeRefusal,
   cause: unknown,
   workflowName?: string
-): Error {
+): unknown {
   const subject = (detail: string): string =>
     workflowName === undefined
       ? refusal.message
@@ -359,16 +360,7 @@ export function cliResumeRefusalError(
       throw new Error(`cliResumeRefusalError: unhandled refusal ${JSON.stringify(unhandled)}`);
     }
   }
-  return new Error(text, { cause });
-}
-
-/** The restart command a resume refusal in `error`'s cause chain names, if any. */
-function restartCommandOf(error: unknown): string | undefined {
-  for (let current = error; current instanceof Error; current = current.cause) {
-    const refusal = resumeRefusalOf(current);
-    if (refusal) return refusal.kind === 'not_resumable' ? refusal.restartCommand : undefined;
-  }
-  return undefined;
+  return text === refusal.message ? cause : new Error(text, { cause });
 }
 
 export function printJsonWriteError(runId: string, action: string, error: unknown): Promise<void> {
@@ -381,7 +373,8 @@ export function printJsonWriteError(runId: string, action: string, error: unknow
  * not read it out of the error text.
  */
 export function jsonWriteError(runId: string, action: string, error: unknown) {
-  const restartCommand = restartCommandOf(error);
+  const refusal = resumeRefusalOf(error);
+  const restartCommand = refusal?.kind === 'not_resumable' ? refusal.restartCommand : undefined;
   return {
     ok: false,
     runId,

@@ -622,6 +622,10 @@ mock.module('@archon/core/services/run-attention-watch', () => ({
   observeRunOwner: mockObserveRunOwner,
 }));
 
+// Capture the real resolver before mock.module replaces it, for tests that keep source
+// resolution and discovery real.
+import { resolveRunWorkflow as realResolveRunWorkflowImport } from '@archon/core/workflows/resolve-run-workflow';
+export const realResolveRunWorkflow = realResolveRunWorkflowImport;
 mock.module('@archon/core/workflows/resolve-run-workflow', () => ({
   resolveRunWorkflow: mockResolveRunWorkflow,
 }));

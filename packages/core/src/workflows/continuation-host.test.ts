@@ -290,6 +290,61 @@ test('reports deferral failure while admitting other rows', async () => {
   expect(outcomes[1]?.kind).toBe('accepted');
 });
 
+describe('a refused continuation keeps the wake report kinds', () => {
+  const wait = {
+    owner: 'node',
+    kind: 'time',
+    nodeId: 'delay',
+    waitingSince: '2026-08-24T10:00:00.000Z',
+    resumeAt: '2026-08-24T11:00:00.000Z',
+  };
+  const blocker = { kind: 'run' as const, id: 'holder' };
+  test.each([
+    [{ kind: 'item_held', message: 'held', holderRunId: 'holder' }, 'not-accepted'],
+    [{ kind: 'already_continuing', message: 'continuing' }, 'not-accepted'],
+    [{ kind: 'run_limit_full', message: 'full' }, 'run_limit_full'],
+    [{ kind: 'run_files_retired', message: 'retired' }, 'unavailable'],
+    [{ kind: 'resource_busy', message: 'busy', blocker, state: 'waiting' }, 'waiting_for_capacity'],
+    [{ kind: 'resource_busy', message: 'busy', blocker, state: 'failed' }, 'resource_busy'],
+  ] as const)('%o reports %s and is retried later', async (refusal, kind) => {
+    const id = `refused-${refusal.kind}-${'state' in refusal ? refusal.state : ''}`;
+    mockListDueWorkflowContinuations.mockResolvedValue([run(id, 'paused', { wait })]);
+    mockDeferWorkflowContinuation.mockClear();
+    const outcomes = await wakeDueWorkflowContinuations(
+      store,
+      new Date('2026-08-24T11:00:00.000Z'),
+      async () => ({ kind: 'refused', refusal })
+    );
+    expect(outcomes.map(outcome => outcome.kind)).toEqual([kind]);
+    expect(mockDeferWorkflowContinuation).toHaveBeenCalledTimes(1);
+  });
+
+  test('a released checkout fails once, is recorded as given up, and is not tried again', async () => {
+    mockListDueWorkflowContinuations.mockResolvedValue([run('released', 'paused', { wait })]);
+    mockDeferWorkflowContinuation.mockClear();
+    mockUpdateWorkflowRun.mockClear();
+    const resume = mock(async () => ({
+      kind: 'refused' as const,
+      refusal: { kind: 'checkout_released' as const, message: 'worktree removed' },
+      error: new Error('original'),
+    }));
+    const now = new Date('2026-08-24T11:00:00.000Z');
+    const first = await wakeDueWorkflowContinuations(store, now, resume);
+    expect(first.map(outcome => outcome.kind)).toEqual(['failed']);
+    const failed = first[0];
+    if (failed?.kind !== 'failed') throw new Error('expected a failed outcome');
+    expect((failed.error as Error).cause).toEqual(new Error('original'));
+    expect(mockUpdateWorkflowRun).toHaveBeenCalledWith('released', {
+      metadata: {
+        continuation_given_up: expect.objectContaining({ reason: 'checkout_released' }),
+      },
+    });
+    expect(await wakeDueWorkflowContinuations(store, now, resume)).toEqual([]);
+    expect(resume).toHaveBeenCalledTimes(1);
+    expect(mockDeferWorkflowContinuation).not.toHaveBeenCalled();
+  });
+});
+
 test('a row waiting for capacity is deferred and keeps its outcome', async () => {
   const wait = {
     owner: 'node',
@@ -521,7 +576,7 @@ test('temporary discovery reads keep retrying through resolution and recover', a
     try {
       const now = new Date(Date.parse('2026-08-24T11:00:00Z') + attempt * 60_000);
       const outcomes = await wakeDueWorkflowContinuations(store, now, resume);
-      expect(outcomes[0]?.kind).toBe('unavailable');
+      expect(outcomes[0]?.kind).toBe('failed');
       expect(reader.mock.calls[4]).toEqual([workflowPath, 'utf-8']);
       expect(mockDeferWorkflowContinuation).toHaveBeenLastCalledWith(
         candidate.id,
@@ -843,7 +898,7 @@ async function expectDiscoveryRecovery(
   try {
     for (let i = 0; i < 5; i++) {
       const now = new Date(Date.parse('2026-08-24T12:00:00Z') + i * 60_000);
-      expect((await wakeDueWorkflowContinuations(store, now, resume))[0]?.kind).toBe('unavailable');
+      expect((await wakeDueWorkflowContinuations(store, now, resume))[0]?.kind).toBe('failed');
       expect(mockDeferWorkflowContinuation).toHaveBeenLastCalledWith(
         candidate.id,
         new Date(now.getTime() + 60_000).toISOString(),
@@ -1014,18 +1069,19 @@ for (const scope of [
         ...fixture.candidate,
         workflow_name: scope === 'installed' ? 'acme/pack:healthy' : 'healthy',
       };
-      expect(
-        await resolveRunWorkflow(createWorkflowDeps(), healthy, fixture.root, {})
-      ).toMatchObject({ ok: false });
+      // A transient read failure is a fault, not a refusal: it propagates.
+      await expect(
+        resolveRunWorkflow(createWorkflowDeps(), healthy, fixture.root, {})
+      ).rejects.toThrow();
       if (shared) {
-        expect(
-          await resolveRunWorkflow(
+        await expect(
+          resolveRunWorkflow(
             createWorkflowDeps(),
             { ...fixture.candidate, workflow_name: 'healthy-shared' },
             fixture.root,
             {}
           )
-        ).toMatchObject({ ok: false });
+        ).rejects.toThrow();
       }
       await expectDiscoveryRecovery(fixture, () => inspect.mockRestore());
     } finally {

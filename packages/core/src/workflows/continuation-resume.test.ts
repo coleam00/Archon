@@ -117,6 +117,7 @@ test('a lost claim closes its live owner before returning the refusal', async ()
       kind: 'already_continuing',
       message: `Run ${pausedRun.id} is already continuing in another process.`,
     },
+    error: expect.any(WorkflowNotResumableError),
   });
   expect(close).toHaveBeenCalledTimes(1);
   expect(closed).toBe(true);

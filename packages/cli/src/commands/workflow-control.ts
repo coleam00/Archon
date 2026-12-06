@@ -9,11 +9,7 @@ import {
   printCleanupWarnings,
 } from './workflow-run-stop';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
-import {
-  checkedResumeCursor,
-  WorkflowNotResumableError,
-  WorkflowResourceBusyError,
-} from '@archon/workflows/store';
+import { checkedResumeCursor } from '@archon/workflows/store';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import {
   cancelledByNodeLabel,
@@ -283,10 +279,11 @@ function isAnswerContinuationEndedAs(
 ): boolean {
   const MAX_CAUSE_DEPTH = 5;
   for (let current: unknown = error, depth = 0; current instanceof Error; depth += 1) {
+    const refusal = resumeRefusalOf(current);
     if (
-      current instanceof WorkflowNotResumableError &&
-      current.runId === runId &&
-      current.currentStatus === status
+      refusal?.kind === 'not_resumable' &&
+      refusal.lostClaim?.runId === runId &&
+      refusal.lostClaim.status === status
     ) {
       return true;
     }
@@ -381,14 +378,11 @@ async function continueAnsweredRun(
       console.log(continued);
       return;
     }
-    if (
-      error instanceof Error &&
-      error.cause instanceof WorkflowResourceBusyError &&
-      error.cause.refusal === 'waiting'
-    ) {
+    const refusal = error instanceof Error ? resumeRefusalOf(error.cause) : undefined;
+    if (refusal?.kind === 'resource_busy' && refusal.state === 'waiting') {
       console.log(
         `The answer was recorded. Workflow '${result.workflowName}' is waiting for capacity and continues when a slot frees.\n` +
-          error.cause.message
+          refusal.message
       );
       return;
     }
