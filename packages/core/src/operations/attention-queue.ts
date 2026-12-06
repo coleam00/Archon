@@ -5,11 +5,8 @@
 import { canonicalizeProjectPath, createLogger } from '@archon/paths';
 import { projectKeyForCodebase } from '@archon/paths/archon-paths';
 import type { LimitBindingsReader } from '@archon/workflows/start-limit';
-import {
-  projectRef,
-  type AttentionQueueSource,
-  type ProjectRef,
-} from '@archon/workflows/attention-queue';
+import { type AttentionQueueSource } from '@archon/workflows/attention-queue';
+import { projectRef, type ProjectRef } from '@archon/workflows/project-ref';
 import {
   noWakerItems,
   overdueWaitItems,

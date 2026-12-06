@@ -12,11 +12,11 @@ import { z } from 'zod';
 import { createLogger } from '@archon/paths';
 import {
   attentionQueueItemSchema,
-  compareAge,
   isHeldByRun,
   listAttentionQueue,
   type AttentionQueueSource,
 } from './attention-queue';
+import { compareAge } from './attention-query';
 import {
   attentionDegradedSchema,
   splitAttentionRead,

@@ -16,20 +16,21 @@ import {
   attentionQueueItemForRun,
   attentionQueueItemSchema,
   isHeldByRun,
-  isInAttentionScope,
   listAttentionQueue,
-  matchesAttentionLabels,
-  projectRefSchema,
   runProject,
-  selectAttentionQueue,
   type AttentionQueueItem,
   type AttentionQueueSource,
-  type ProjectRef,
   type RunAttentionQueueItem,
   heldRunOf,
   itemOccurrence,
   leftByRun,
 } from './attention-queue';
+import {
+  isInAttentionScope,
+  matchesAttentionLabels,
+  selectAttentionQueue,
+} from './attention-query';
+import { projectRefSchema, type ProjectRef } from './project-ref';
 import type {
   AttentionWatch,
   AttentionWatchOptions,

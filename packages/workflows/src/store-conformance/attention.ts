@@ -17,12 +17,12 @@ import {
   isHeldByRun,
   listAttentionQueue,
   readAttentionQueueItem,
-  selectAttentionQueue,
   type AttentionQueueItem,
   type AttentionQueueSource,
-  type ProjectRef,
   heldRunOf,
 } from '../attention-queue';
+import { selectAttentionQueue } from '../attention-query';
+import { type ProjectRef } from '../project-ref';
 import { watchAttentionQueue, type AttentionStreamLine } from '../attention-watch';
 import {
   emitWorkflowNotice,

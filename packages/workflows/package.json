@@ -30,6 +30,8 @@
     "./host-start-decision": "./src/host-start-decision.ts",
     "./store": "./src/store.ts",
     "./attention-queue": "./src/attention-queue.ts",
+    "./attention-query": "./src/attention-query.ts",
+    "./project-ref": "./src/project-ref.ts",
     "./attention-text": "./src/attention-text.ts",
     "./attention-item-refs": "./src/attention-item-refs.ts",
     "./queue-items-without-run": "./src/queue-items-without-run.ts",
