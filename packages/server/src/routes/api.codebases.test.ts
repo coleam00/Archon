@@ -17,9 +17,9 @@ import {
   isWorktreeRegistered as realIsWorktreeRegistered,
   removeWorktree as realRemoveWorktree,
 } from '@archon/git';
+import { readCheckoutHolders as realReadCheckoutHolders } from '@archon/core/db/isolation-env-users';
 import {
-  markWorktreeDestroyed,
-  withWorktreeRegistration,
+  withCheckoutRemoval,
   create as realCreateEnvironment,
   getById as realGetEnvironment,
   listByCodebase as realListEnvironments,
@@ -52,12 +52,12 @@ const detectRealRepoRoot = realFindRepoRoot;
 const removeRealWorktree = realRemoveWorktree;
 const checkRealRegistration = realIsWorktreeRegistered;
 const removeRealDirectory = realRm;
+const readHoldersForReal = realReadCheckoutHolders;
 const realEnvironmentStore = {
   create: realCreateEnvironment,
   getById: realGetEnvironment,
   listByCodebase: realListEnvironments,
-  markWorktreeDestroyed,
-  withWorktreeRegistration,
+  withCheckoutRemoval,
 };
 const realCodebaseStore = {
   createCodebase: realCreateCodebase,
@@ -112,10 +112,30 @@ const mockRegisterFolder = mock(async (_path: string) => ({
 const mockFindRepoRoot = mock(async (p: string) => p as string | null);
 const mockListByCodebase = mock(async (_id: string) => [] as unknown[]);
 const mockRemoveWorktree = mock<typeof realRemoveWorktree>(async () => {});
-const mockWithWorktreeRegistration = mock<typeof withWorktreeRegistration>(
-  async (observed, remove) => remove(() => mockMarkWorktreeDestroyed(observed))
+/** Observes the registration a removal claim retires. */
+const mockMarkDestroyed = mock(async (_observed: Parameters<typeof withCheckoutRemoval>[0]) => {});
+const mockWithCheckoutRemoval = mock<typeof withCheckoutRemoval>(
+  async (observed, _lease, remove) => ({
+    kind: 'claimed',
+    result: await remove(() => mockMarkDestroyed(observed)),
+  })
 );
-const mockMarkWorktreeDestroyed = mock<typeof markWorktreeDestroyed>(async () => {});
+const mockReadCheckoutHolders = mock<typeof realReadCheckoutHolders>(async () => ({
+  holder: null,
+  releasedRun: null,
+}));
+/** Removal through the real lease on the spied database, still observed by mockMarkDestroyed. */
+function useRealLease(): void {
+  mockReadCheckoutHolders.mockImplementation(readHoldersForReal);
+  mockWithCheckoutRemoval.mockImplementation((observed, lease, remove) =>
+    realEnvironmentStore.withCheckoutRemoval(observed, lease, markDestroyed =>
+      remove(async () => {
+        await mockMarkDestroyed(observed);
+        await markDestroyed();
+      })
+    )
+  );
+}
 const mockIsWorktreeRegistered = mock<typeof realIsWorktreeRegistered>(async () => false);
 
 const mockInspectBaseBranch = mock(
@@ -231,9 +251,13 @@ mock.module('@archon/core/db/codebases', () => ({
 
 mock.module('@archon/core/db/isolation-environments', () => ({
   listByCodebase: mockListByCodebase,
-  markWorktreeDestroyed: mockMarkWorktreeDestroyed,
-  withWorktreeRegistration: (...args: Parameters<typeof withWorktreeRegistration>) =>
-    mockWithWorktreeRegistration(...args),
+  withCheckoutRemoval: (...args: Parameters<typeof withCheckoutRemoval>) =>
+    mockWithCheckoutRemoval(...args),
+}));
+const envUsers = await import('@archon/core/db/isolation-env-users');
+mock.module('@archon/core/db/isolation-env-users', () => ({
+  ...envUsers,
+  readCheckoutHolders: mockReadCheckoutHolders,
 }));
 
 mock.module('@archon/core/db/workflows', () => ({
@@ -1096,8 +1120,15 @@ describe('DELETE /api/codebases/:id', () => {
     mockListByCodebase.mockReset();
     mockRemoveWorktree.mockReset();
     mockRemoveWorktree.mockResolvedValue(undefined);
-    mockMarkWorktreeDestroyed.mockReset();
-    mockMarkWorktreeDestroyed.mockResolvedValue(undefined);
+    mockMarkDestroyed.mockReset();
+    mockMarkDestroyed.mockResolvedValue(undefined);
+    mockReadCheckoutHolders.mockReset();
+    mockReadCheckoutHolders.mockResolvedValue({ holder: null, releasedRun: null });
+    mockWithCheckoutRemoval.mockReset();
+    mockWithCheckoutRemoval.mockImplementation(async (observed, _lease, remove) => ({
+      kind: 'claimed',
+      result: await remove(() => mockMarkDestroyed(observed)),
+    }));
     mockIsWorktreeRegistered.mockReset();
     mockIsWorktreeRegistered.mockResolvedValue(false);
     mockStat.mockReset();
@@ -1138,7 +1169,7 @@ describe('DELETE /api/codebases/:id', () => {
     expect(body.error).toContain('container-two');
     expect(body.error).toContain('archon isolation cleanup 0');
     expect(mockRemoveWorktree).not.toHaveBeenCalled();
-    expect(mockMarkWorktreeDestroyed).not.toHaveBeenCalled();
+    expect(mockMarkDestroyed).not.toHaveBeenCalled();
     expect(mockDeleteCodebase).not.toHaveBeenCalled();
   });
 
@@ -1147,7 +1178,7 @@ describe('DELETE /api/codebases/:id', () => {
     mockListByCodebase.mockResolvedValueOnce([{ ...MOCK_ENV, working_path: process.cwd() }]);
     mockDeleteCodebase.mockImplementationOnce(async () => {
       expect(mockRemoveWorktree).toHaveBeenCalledWith(MOCK_CODEBASE.default_cwd, process.cwd());
-      expect(mockMarkWorktreeDestroyed).toHaveBeenCalledWith(
+      expect(mockMarkDestroyed).toHaveBeenCalledWith(
         expect.objectContaining({ id: MOCK_ENV.id, working_path: expect.any(String) })
       );
     });
@@ -1165,7 +1196,7 @@ describe('DELETE /api/codebases/:id', () => {
     mockListByCodebase.mockResolvedValueOnce([{ ...MOCK_ENV, working_path: process.cwd() }]);
     const started = Promise.withResolvers<void>();
     const write = Promise.withResolvers<void>();
-    mockMarkWorktreeDestroyed.mockImplementationOnce(() => {
+    mockMarkDestroyed.mockImplementationOnce(() => {
       started.resolve();
       return write.promise;
     });
@@ -1209,7 +1240,7 @@ describe('DELETE /api/codebases/:id', () => {
         current = { ...current, working_path: replacement };
       });
       mockIsWorktreeRegistered.mockImplementation(checkRealRegistration);
-      mockMarkWorktreeDestroyed.mockImplementationOnce(async observed => {
+      mockMarkDestroyed.mockImplementationOnce(async observed => {
         expect(observed.working_path).toBe(original);
         if (current.working_path !== observed.working_path)
           throw new WorktreeRegistrationChangedError(observed.id);
@@ -1259,7 +1290,7 @@ describe('DELETE /api/codebases/:id', () => {
       });
       expect(response.status).toBe(500);
       expect(await checkRealRegistration(toRepoPath(repo), checkout)).toBe(true);
-      expect(mockMarkWorktreeDestroyed).not.toHaveBeenCalled();
+      expect(mockMarkDestroyed).not.toHaveBeenCalled();
       expect(mockDeleteCodebase).not.toHaveBeenCalled();
     } finally {
       await removeTempTree(root);
@@ -1329,14 +1360,15 @@ describe('DELETE /api/codebases/:id', () => {
         mockIsWorktreeRegistered.mockImplementation(checkRealRegistration);
         mockRemoveWorktree.mockImplementation(removeRealWorktree);
         mockDeleteCodebase.mockImplementationOnce(realCodebaseStore.deleteCodebase);
-        mockMarkWorktreeDestroyed.mockImplementation(realEnvironmentStore.markWorktreeDestroyed);
-        mockWithWorktreeRegistration.mockImplementationOnce(async (observed, remove) => {
+        useRealLease();
+        const realLease = mockWithCheckoutRemoval.getMockImplementation()!;
+        mockWithCheckoutRemoval.mockImplementationOnce(async (observed, lease, remove) => {
           if (scenario === 'same-ID re-registration') {
             const replacement = await realEnvironmentStore.create(registration);
             expect(replacement.id).toBe(original.id);
             expect(replacement.metadata).not.toEqual(original.metadata);
           }
-          return realEnvironmentStore.withWorktreeRegistration(observed, remove);
+          return realLease(observed, lease, remove);
         });
         const response = await makeApp().request(`/api/codebases/${project.id}`, {
           method: 'DELETE',
@@ -1353,7 +1385,7 @@ describe('DELETE /api/codebases/:id', () => {
           if (scenario === 'same-ID re-registration')
             expect(mockRemoveWorktree).not.toHaveBeenCalled();
           if (scenario === 'registered file ancestor') {
-            expect(mockMarkWorktreeDestroyed).not.toHaveBeenCalled();
+            expect(mockMarkDestroyed).not.toHaveBeenCalled();
             expect(mockRemoveWorktree).not.toHaveBeenCalled();
           } else {
             expect((await stat(checkout)).isDirectory()).toBe(true);
@@ -1370,6 +1402,93 @@ describe('DELETE /api/codebases/:id', () => {
     });
   }
 
+  test('refuses while a run holds one of its worktrees, and force removes it', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'archon-delete-held-'));
+    const db = new SqliteAdapter(join(root, 'test.db'));
+    const querySpy = spyOn(connection.pool, 'query').mockImplementation(db.query.bind(db));
+    const databaseSpy = spyOn(connection, 'getDatabase').mockReturnValue(db);
+    const dialectSpy = spyOn(connection, 'getDialect').mockReturnValue(sqliteDialect);
+    const git = (...args: string[]) => {
+      expect(Bun.spawnSync(['git', ...args]).exitCode).toBe(0);
+    };
+    try {
+      const repo = join(root, 'repo');
+      const checkout = join(root, 'checkout');
+      git('init', repo);
+      git(
+        '-C',
+        repo,
+        '-c',
+        'user.name=Test',
+        '-c',
+        'user.email=test@example.com',
+        'commit',
+        '--allow-empty',
+        '-m',
+        'initial'
+      );
+      git('-C', repo, 'worktree', 'add', '-b', 'held', checkout);
+      const project = await realCodebaseStore.createCodebase({ name: 'held', default_cwd: repo });
+      const env = await realEnvironmentStore.create({
+        codebase_id: project.id,
+        workflow_type: 'issue',
+        workflow_id: '7',
+        provider: 'worktree',
+        working_path: checkout,
+        branch_name: toBranchName('held'),
+      });
+      const runId = crypto.randomUUID();
+      await db.query(
+        `INSERT INTO remote_agent_conversations (id, platform_type, platform_conversation_id)
+         VALUES ($1, 'cli', $1)`,
+        [runId]
+      );
+      await db.query(
+        `INSERT INTO remote_agent_workflow_runs
+           (id, conversation_id, workflow_name, user_message, status, metadata, codebase_id, working_path)
+         VALUES ($1, $1, 'wf', 'test', 'running', '{}', $2, $3)`,
+        [runId, project.id, checkout]
+      );
+      const asStored = { ...MOCK_CODEBASE, id: project.id, default_cwd: repo };
+      mockGetCodebase.mockResolvedValue(asStored);
+      mockListByCodebase.mockImplementation(async id => [
+        ...(await realEnvironmentStore.listByCodebase(id)),
+      ]);
+      mockIsWorktreeRegistered.mockImplementation(checkRealRegistration);
+      mockRemoveWorktree.mockImplementation(removeRealWorktree);
+      mockDeleteCodebase.mockImplementation(realCodebaseStore.deleteCodebase);
+      useRealLease();
+
+      const refused = await makeApp().request(`/api/codebases/${project.id}`, {
+        method: 'DELETE',
+      });
+      expect(refused.status).toBe(409);
+      expect(((await refused.json()) as { error: string }).error).toContain(
+        `run ${runId.slice(0, 8)} is running`
+      );
+      expect((await stat(checkout)).isDirectory()).toBe(true);
+      expect((await realEnvironmentStore.getById(env.id))?.status).toBe('active');
+      expect(await realCodebaseStore.getCodebase(project.id)).not.toBeNull();
+
+      const forced = await makeApp().request(`/api/codebases/${project.id}?force=true`, {
+        method: 'DELETE',
+      });
+      expect(forced.status).toBe(200);
+      expect(await stat(checkout).catch((error: NodeJS.ErrnoException) => error.code)).toBe(
+        'ENOENT'
+      );
+      expect(await realCodebaseStore.getCodebase(project.id)).toBeNull();
+    } finally {
+      mockGetCodebase.mockReset();
+      mockListByCodebase.mockReset();
+      querySpy.mockRestore();
+      databaseSpy.mockRestore();
+      dialectSpy.mockRestore();
+      await db.close();
+      await removeTempTree(root);
+    }
+  });
+
   test('a worktree stat permission error keeps its cleanup record and project', async () => {
     mockStat.mockRejectedValueOnce(
       Object.assign(new Error('permission denied'), { code: 'EACCES' })
@@ -1382,7 +1501,7 @@ describe('DELETE /api/codebases/:id', () => {
     expect(response.status).toBe(500);
     expect(mockIsWorktreeRegistered).not.toHaveBeenCalled();
     expect(mockRemoveWorktree).not.toHaveBeenCalled();
-    expect(mockMarkWorktreeDestroyed).not.toHaveBeenCalled();
+    expect(mockMarkDestroyed).not.toHaveBeenCalled();
     expect(mockDeleteCodebase).not.toHaveBeenCalled();
   });
 
@@ -1412,7 +1531,7 @@ describe('DELETE /api/codebases/:id', () => {
     });
     expect(response.status).toBe(500);
     expect(((await response.json()) as { error: string }).error).toContain(MOCK_ENV.id);
-    expect(mockMarkWorktreeDestroyed).not.toHaveBeenCalled();
+    expect(mockMarkDestroyed).not.toHaveBeenCalled();
     expect(mockDeleteCodebase).not.toHaveBeenCalled();
   });
 
@@ -1450,7 +1569,7 @@ describe('DELETE /api/codebases/:id', () => {
         (await app.request('/api/codebases/codebase-uuid-1', { method: 'DELETE' })).status
       ).toBe(500);
       expect(await Bun.file(dirtyFile).text()).toContain('keep until');
-      expect(mockMarkWorktreeDestroyed).not.toHaveBeenCalled();
+      expect(mockMarkDestroyed).not.toHaveBeenCalled();
       expect(mockDeleteCodebase).not.toHaveBeenCalled();
 
       await unlink(dirtyFile);
@@ -1459,7 +1578,7 @@ describe('DELETE /api/codebases/:id', () => {
       ).toBe(200);
       expect(await stat(checkout).catch(error => error.code)).toBe('ENOENT');
       expect((await stat(repo)).isDirectory()).toBe(true);
-      expect(mockMarkWorktreeDestroyed).toHaveBeenCalledWith(
+      expect(mockMarkDestroyed).toHaveBeenCalledWith(
         expect.objectContaining({ id: MOCK_ENV.id, working_path: expect.any(String) })
       );
       expect(mockDeleteCodebase).toHaveBeenCalledWith('codebase-uuid-1', {
@@ -1482,7 +1601,7 @@ describe('DELETE /api/codebases/:id', () => {
       });
       expect(response.status).toBe(200);
       expect(mockRemoveWorktree).not.toHaveBeenCalled();
-      expect(mockMarkWorktreeDestroyed).toHaveBeenCalledWith(
+      expect(mockMarkDestroyed).toHaveBeenCalledWith(
         expect.objectContaining({ id: MOCK_ENV.id, working_path: expect.any(String) })
       );
     } finally {

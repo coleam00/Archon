@@ -116,6 +116,7 @@ mock.module('@archon/core/db/codebases', () => ({
   deleteCodebase: mock(async () => {}),
 }));
 mock.module('@archon/core/db/isolation-environments', () => ({
+  withCheckoutRemoval: mock(),
   listByCodebase: mock(async () => []),
   listByCodebaseWithAge: mock(async () => []),
   updateStatus: mock(async () => {}),

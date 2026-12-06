@@ -85,8 +85,8 @@ export async function getWorkflowRunForAttention(
 
 /**
  * Find the newest run with `metadata.isolation_env_id === envId` for container
- * listing. A null result only means no metadata match; cleanup uses
- * `getLiveRunOwningEnv` to check wider ownership before removing an environment.
+ * listing. A null result only means no metadata match; cleanup reads the checkout's
+ * holders (`readCheckoutHolders`) before removing an environment.
  */
 export async function getRunByIsolationEnvId(envId: string): Promise<WorkflowRun | null> {
   const extract = getDialect().jsonText('metadata', ISOLATION_ENV_ID_METADATA_KEY);

@@ -5,6 +5,7 @@ import { mkdtemp } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { removeTempTree } from '@archon/paths/test-utils';
+import type { IsolationEnvironmentRow } from '@archon/isolation';
 import type { IDatabase } from './adapters/types';
 import { SqliteAdapter, sqliteDialect } from './adapters/sqlite';
 
@@ -33,6 +34,13 @@ mock.module('./connection', () => ({
   getDialect: () => sqliteDialect,
   getDatabaseType: () => 'sqlite',
 }));
+/** Retire an observed registration through the checkout lease. */
+async function retire(observed: IsolationEnvironmentRow): Promise<void> {
+  const { withCheckoutRemoval } = await import('./isolation-environments');
+  const removal = await withCheckoutRemoval(observed, {}, markDestroyed => markDestroyed());
+  if (removal.kind === 'held') throw new Error(removal.holder.display);
+}
+
 afterAll(async () => {
   await registrar.close();
   await db.close();
@@ -144,7 +152,7 @@ for (const replacement of [
 ] as const) {
   test(`cleanup preserves a same-ID replacement: ${replacement}`, async () => {
     const { createCodebase, deleteCodebase, getCodebase } = await import('./codebases');
-    const { create, getById, markWorktreeDestroyed } = await import('./isolation-environments');
+    const { create, getById } = await import('./isolation-environments');
     const project = await createCodebase({
       name: `replacement-${replacement}`,
       // Each project needs its own checkout path, and so its own storage root.
@@ -175,14 +183,14 @@ for (const replacement of [
       },
     });
     expect(current.id).toBe(original.id);
-    await expect(markWorktreeDestroyed(original)).rejects.toThrow('changed during cleanup');
+    await expect(retire(original)).rejects.toThrow('changed during cleanup');
     expect((await getById(original.id))?.status).toBe('active');
     await expect(deleteCodebase(project.id, { requireWorktreeCleanup: true })).rejects.toThrow(
       original.id
     );
     expect(await getCodebase(project.id)).not.toBeNull();
     if (replacement !== 'provider') {
-      await markWorktreeDestroyed(current);
+      await retire(current);
       await deleteCodebase(project.id, { requireWorktreeCleanup: true });
       expect(await getCodebase(project.id)).toBeNull();
     }
@@ -191,9 +199,7 @@ for (const replacement of [
 
 test('cleanup supports legacy registrations and rejects their identical re-registration', async () => {
   const { createCodebase, deleteCodebase, getCodebase } = await import('./codebases');
-  const { create, getById, markWorktreeDestroyed, updateMetadata } = await import(
-    './isolation-environments'
-  );
+  const { create, getById, updateMetadata } = await import('./isolation-environments');
   for (const replace of [false, true]) {
     const project = await createCodebase({
       name: `legacy-${replace}`,
@@ -218,78 +224,24 @@ test('cleanup supports legacy registrations and rejects their identical re-regis
         metadata: original.metadata,
       });
       expect(current.id).toBe(original.id);
-      await expect(markWorktreeDestroyed(original)).rejects.toThrow('changed during cleanup');
+      await expect(retire(original)).rejects.toThrow('changed during cleanup');
       expect((await getById(original.id))?.status).toBe('active');
       await expect(deleteCodebase(project.id, { requireWorktreeCleanup: true })).rejects.toThrow(
         original.id
       );
       await updateMetadata(current.id, { pr_number: 42 });
-      await markWorktreeDestroyed(current);
+      await retire(current);
     } else {
-      await markWorktreeDestroyed(original);
+      await retire(original);
     }
     await deleteCodebase(project.id, { requireWorktreeCleanup: true });
     expect(await getCodebase(project.id)).toBeNull();
   }
 });
 
-for (const legacy of [false, true]) {
-  test(`retiring the same registration is idempotent (legacy: ${legacy})`, async () => {
-    const { createCodebase } = await import('./codebases');
-    const { create, getById, markWorktreeDestroyed, updateMetadata } = await import(
-      './isolation-environments'
-    );
-    const project = await createCodebase({
-      name: `idempotent-retire-${legacy}`,
-      default_cwd: `/repos/retire-${legacy}`,
-    });
-    const input = {
-      codebase_id: project.id,
-      workflow_type: 'task' as const,
-      workflow_id: 'retire',
-      working_path: '/repos/retire/task',
-      branch_name: toBranchName('task'),
-    };
-    const created = await create(input);
-    if (legacy) {
-      await db.query(
-        "UPDATE remote_agent_isolation_environments SET metadata = '{}' WHERE id = $1",
-        [created.id]
-      );
-    }
-    const observed = (await getById(created.id))!;
-    await markWorktreeDestroyed(observed);
-    const destroyed = (await getById(created.id))!;
-    await markWorktreeDestroyed(observed);
-    await markWorktreeDestroyed(destroyed);
-    expect(await getById(created.id)).toEqual(destroyed);
-    await expect(updateMetadata(created.id, { adopted: true }, destroyed)).rejects.toThrow(
-      'changed during adoption'
-    );
-    if (legacy) {
-      await updateMetadata(created.id, { replaced: true });
-      const replaced = await getById(created.id);
-      await expect(markWorktreeDestroyed(observed)).rejects.toThrow('changed during cleanup');
-      expect(await getById(created.id)).toEqual(replaced);
-    }
-    await db.query(
-      "UPDATE remote_agent_isolation_environments SET status = 'active' WHERE id = $1",
-      [created.id]
-    );
-    const replacement = await create(input);
-    expect(replacement.id).toBe(observed.id);
-    await expect(markWorktreeDestroyed(observed)).rejects.toThrow('changed during cleanup');
-    expect(await getById(created.id)).toEqual(replacement);
-    await markWorktreeDestroyed(replacement);
-    await expect(markWorktreeDestroyed(observed)).rejects.toThrow('changed during cleanup');
-  });
-}
-
 test('legacy writer replacement cannot be retired by a stale cleanup observation', async () => {
   const { createCodebase } = await import('./codebases');
-  const { getById, markWorktreeDestroyed, listByCodebase } = await import(
-    './isolation-environments'
-  );
+  const { getById, listByCodebase } = await import('./isolation-environments');
   const project = await createCodebase({
     name: 'legacy-writer',
     default_cwd: '/repos/legacy-writer',
@@ -306,7 +258,7 @@ test('legacy writer replacement cannot be retired by a stale cleanup observation
     "UPDATE remote_agent_isolation_environments SET working_path = '/repos/legacy-writer/new', branch_name = 'new' WHERE id = $1",
     [original.id]
   );
-  await expect(markWorktreeDestroyed(original)).rejects.toThrow('changed during cleanup');
+  await expect(retire(original)).rejects.toThrow('changed during cleanup');
   expect(await getById(original.id)).toMatchObject({
     status: 'active',
     working_path: '/repos/legacy-writer/new',

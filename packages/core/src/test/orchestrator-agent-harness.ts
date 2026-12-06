@@ -568,6 +568,7 @@ mock.module('../orchestrator/prompt-builder', () => ({
 }));
 
 mock.module('../db/isolation-environments', () => ({
+  withCheckoutRemoval: mock(),
   getById: mockAdoptedEnvironment,
   findLatestByCodebaseAndWorkingPath: mockResumedEnvironment,
   updateMetadata: mockAdoptionMetadata,

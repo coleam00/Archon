@@ -379,6 +379,7 @@ export const mockGetIsolationEnvironment = mock(
   async (_id: string): Promise<{ branch_name: string } | null> => null
 );
 mock.module('@archon/core/db/isolation-environments', () => ({
+  withCheckoutRemoval: mock(),
   getById: mockGetIsolationEnvironment,
   listByCodebase: mock(async () => []),
   updateStatus: mock(async () => {}),

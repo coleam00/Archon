@@ -19,10 +19,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- No route removes a worktree something still holds. Every removal (cleanup sweeps, `archon isolation cleanup` and `complete`, chat `/worktree remove`, abandon, completion release, listing's reconciliation of a vanished checkout, project deletion) claims the worktree and then reads its holders inside the claim: a run that can still act on it, a start handed it, or an ended run's open asks or waits that will hand it on. Before, most routes checked only before the claim, abandon and completion release checked runs only, and project deletion checked nothing, so a run that started in between, or a checkout an open ask had promised, could be removed. (#6778)
 - A GitHub token refresh that finishes after the user disconnected or reconnected no longer writes the old grant back. Disconnect stays disconnected, and a reconnect as another account keeps that account's row. (#6796)
 - In GitHub App mode the Console's forge tab reads with the installation token a run of the project gets, through the App's `gh` refresh shim where a run uses it, so the server needs no `gh` login of its own. It read as the server's own `gh` login before, and failed on a server without one. `archon forge` and CLI wake select credentials as before. (#6625)
 ### Changed
 
+- Deleting a project (`DELETE /api/codebases/{id}`, chat `/remove-project`) refuses with the holder named while a run, a start handed a worktree, or open asks or waits hold one of its worktrees. `DELETE /api/codebases/{id}?force=true` removes them anyway; the refusal is a 409. Chat `/remove-project` now also removes the project's worktrees and, for a project Archon cloned, its clone, as the API already did; before, it left them on disk with nothing pointing at them. (#6778)
 - When chat or conversation titles cannot resolve a model tier, the error names the tier each uses (`large` for chat, `small` for titles) and points to the console Settings page (`/console/settings` -> Model Tiers). `archon setup` says the same for a provider without built-in tiers, and no longer implies its chosen default model serves chat. (#6638)
 
 ## [0.18.0] - 2026-12-02

@@ -54,6 +54,14 @@ export const renameCodebaseBodySchema = z
   .openapi('RenameCodebaseBody');
 
 /** DELETE /api/codebases/:id response. */
+/** DELETE /api/codebases/:id query. */
+export const deleteCodebaseQuerySchema = z.object({
+  force: z.enum(['true', 'false']).optional().openapi({
+    description:
+      'Remove the project and its worktrees even while a run, a waiting start, or open asks or waits hold one of them. Without it the request is refused with 409.',
+  }),
+});
+
 export const deleteCodebaseResponseSchema = z
   .object({ success: z.boolean() })
   .openapi('DeleteCodebaseResponse');
