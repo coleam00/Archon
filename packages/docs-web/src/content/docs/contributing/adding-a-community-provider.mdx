@@ -98,8 +98,9 @@ await serveProvider({ descriptor, create: () => new ExampleProvider() });
 
 `credentials.specs` lists each vendor credential the provider consumes, as
 `{ vendor, displayName, kinds, envVars? }`. `envVars` names the environment variables
-the provider reads for that vendor. Setup and the Settings page count a provider as
-authenticated from the server environment only when one of those names is set, so a
+the provider reads for that vendor. The Settings page and `GET /api/auth/providers`
+count a provider as authenticated from the server environment only when one of those
+names is set, so a
 spec without `envVars` is never ready from install env alone.
 
 `capabilities` must provide the full `ProviderCapabilities` shape. The descriptor's
