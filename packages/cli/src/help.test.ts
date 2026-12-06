@@ -196,7 +196,10 @@ describe('CLI help output', () => {
     return chosen ?? {};
   }
 
-  /** Every value of an example but a `const` is a placeholder; none can be copied as real. */
+  /**
+   * Every value of an example but a `const` is a placeholder, so none can be copied as real.
+   * Every list shows one item.
+   */
   function expectPlaceholders(schema: Schema, value: unknown): void {
     if ('const' in schema)
       return void expect(showsConst(value, schema.const), `${String(value)} shows no const`).toBe(
@@ -211,6 +214,7 @@ describe('CLI help output', () => {
       return;
     }
     if (schema.type === 'array') {
+      expect(value as unknown[], 'a list in a template shows one item').toHaveLength(1);
       for (const item of value as unknown[]) expectPlaceholders(schema.items as Schema, item);
       return;
     }
@@ -326,40 +330,60 @@ describe('CLI help output', () => {
     ]);
   });
 
-  it('prints a choice between alternatives that differ only in a fixed value, one template per other alternative, none for null, and a note on a list that may be empty', () => {
-    const at = { type: 'object', properties: { id: { type: 'integer' } }, required: ['id'] };
-    const help = forgeRequestHelp('op', {
-      type: 'object',
-      properties: {
-        target: {
-          anyOf: [
-            { type: 'object', properties: { mode: { const: 'a' }, at }, required: ['mode', 'at'] },
-            { type: 'object', properties: { mode: { const: 'b' }, at }, required: ['mode', 'at'] },
-          ],
-        },
-        source: {
-          anyOf: [
-            {
-              type: 'object',
-              properties: { mode: { const: 'one' }, id: { type: 'integer' } },
-              required: ['mode', 'id'],
-            },
-            { type: 'object', properties: { mode: { const: 'all' } }, required: ['mode'] },
-          ],
-        },
-        tags: { type: 'array', items: { type: 'string' } },
-        steps: { type: 'array', items: { type: 'string' }, minItems: 1 },
-        label: { anyOf: [{ type: 'string' }, { type: 'null' }] },
+  const at = { type: 'object', properties: { id: { type: 'integer' } }, required: ['id'] };
+  const owner = (kind: string, idType: string) => ({
+    type: 'object',
+    properties: { kind: { const: kind }, id: { type: idType } },
+    required: ['kind', 'id'],
+  });
+  const sampleRequest = {
+    type: 'object',
+    properties: {
+      target: {
+        anyOf: [
+          { type: 'object', properties: { mode: { const: 'a' }, at }, required: ['mode', 'at'] },
+          { type: 'object', properties: { mode: { const: 'b' }, at }, required: ['mode', 'at'] },
+        ],
       },
-      required: ['target', 'source', 'tags', 'steps', 'label'],
-    });
+      source: {
+        anyOf: [
+          {
+            type: 'object',
+            properties: { mode: { const: 'one' }, id: { type: 'integer' } },
+            required: ['mode', 'id'],
+          },
+          { type: 'object', properties: { mode: { const: 'all' } }, required: ['mode'] },
+        ],
+      },
+      owner: { anyOf: [owner('login', 'string'), owner('account', 'integer')] },
+      tags: { type: 'array', items: { type: 'string' } },
+      steps: { type: 'array', items: { type: 'string' }, minItems: 1 },
+      ids: { type: 'array', items: { type: 'string' }, minItems: 0 },
+      label: { anyOf: [{ type: 'string' }, { type: 'null' }] },
+    },
+    required: ['target', 'source', 'owner', 'tags', 'steps', 'ids', 'label'],
+  };
+
+  it('prints one template per combination of field alternatives, merging only alternatives that differ in nothing but a fixed value, and none for null', () => {
     const target = '"target":{"mode":<mode: a|b>,"at":{"id":<id: integer>}}';
-    const lists = '"tags":[<tags>],"steps":[<steps>],"label":<label>';
-    expect(help.examples).toEqual([
-      `archon forge op --data '{${target},"source":{"mode":"one","id":<id: integer>},${lists}}'`,
-      `archon forge op --data '{${target},"source":{"mode":"all"},${lists}}'`,
+    const one = '"source":{"mode":"one","id":<id: integer>}';
+    const all = '"source":{"mode":"all"}';
+    const login = '"owner":{"kind":"login","id":<id>}';
+    const account = '"owner":{"kind":"account","id":<id: integer>}';
+    const rest = '"tags":[<tags>],"steps":[<steps>],"ids":[<ids>],"label":<label>';
+    expect(forgeRequestHelp('op', sampleRequest).examples).toEqual([
+      `archon forge op --data '{${target},${one},${login},${rest}}'`,
+      `archon forge op --data '{${target},${one},${account},${rest}}'`,
+      `archon forge op --data '{${target},${all},${login},${rest}}'`,
+      `archon forge op --data '{${target},${all},${account},${rest}}'`,
     ]);
-    expect(help.notes).toEqual(['tags: May be empty.']);
+  });
+
+  it('notes each list that may be empty, including one with an explicit minItems of 0', () => {
+    expect(forgeRequestHelp('op', sampleRequest).notes).toEqual([
+      'tags: May be empty.',
+      'ids: May be empty.',
+    ]);
   });
 
   it('prints one template per alternative when the alternatives differ in two fixed values', () => {
@@ -413,18 +437,41 @@ describe('CLI help output', () => {
     expect(templates[0]).not.toContain('"kind":"issue"');
   });
 
-  it('prints one template for each way forge pr.view selects a pull request', () => {
+  it('prints one template for each selector of forge pr.view and checks.commit and each target of check, without relying on their order', () => {
     const repo = { host: '<host>', path: '<path>' };
-    expect(
-      exampleTemplates(renderHelpFor(['forge', 'pr.view']), 'pr.view').map(templateData)
-    ).toEqual([
-      { selector: { kind: 'number', ref: { repo, number: '<number: integer>' } } },
-      { selector: { kind: 'head', repo, headRepo: repo, head: '<head>' } },
-    ]);
+    const expected: Record<string, unknown[]> = {
+      'pr.view': [
+        { selector: { kind: 'number', ref: { repo, number: '<number: integer>' } } },
+        { selector: { kind: 'head', repo, headRepo: repo, head: '<head>' } },
+      ],
+      'checks.commit': [
+        { repo, at: { kind: 'revision', revision: '<revision>' } },
+        { repo, at: { kind: 'default_branch' } },
+      ],
+      check: [
+        { operations: ['<operations>'], host: '<host>' },
+        { operations: ['<operations>'], remote: '<remote>' },
+        { operations: ['<operations>'], repo },
+      ],
+    };
+    for (const [op, wanted] of Object.entries(expected)) {
+      const templates = exampleTemplates(renderHelpFor(['forge', op]), op).map(templateData);
+      expect(templates).toHaveLength(wanted.length);
+      expect(templates).toEqual(expect.arrayContaining(wanted));
+    }
   });
 
-  it('says that forge pr.review.submit comments may be empty, and not checks.rerun units, which need at least one', () => {
+  it('says which forge request lists may be empty, keeping the field description, and not checks.rerun units, which need at least one', () => {
+    const create = cliForgeJsonSchemas().operations.find(({ op }) => op === 'workitem.create');
+    const { labels } = (create?.request as { properties: Record<string, Schema> }).properties;
     expect(renderHelpFor(['forge', 'pr.review.submit'])).toContain('\n  comments: May be empty.\n');
+    expect(renderHelpFor(['forge', 'check'])).toContain('\n  operations: May be empty.\n');
+    expect(renderHelpFor(['forge', 'workitem.labels.set'])).toContain(
+      '\n  labels: May be empty.\n'
+    );
+    expect(renderHelpFor(['forge', 'workitem.create'])).toContain(
+      `\n  labels: ${String(labels.description)} May be empty.\n`
+    );
     expect(renderHelpFor(['forge', 'checks.rerun'])).not.toMatch(/^ {2}units: .*May be empty\.$/m);
   });
 
