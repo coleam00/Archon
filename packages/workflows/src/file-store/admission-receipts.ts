@@ -274,13 +274,23 @@ export function createReceiptOperations(
       write(async tx => {
         const item = await tx.owned(input);
         if (!item?.intent) return false;
-        // The recorded hand-off is kept, as the database store keeps its column.
-        const { checkoutFrom } = item.intent;
+        // The recorded hand-off and pull request are kept, as the database store keeps their
+        // columns.
+        const { checkoutFrom, checkoutPr } = item.intent;
         // So are the fire's choices: they sit on the binding (see `bindingSchema`), stay out
         // of the intent an older binary parses strictly, and a file cannot set them — a
         // rebuilt intent carries none of its own.
-        const { checkoutFrom: _replaced, startOverrides: _overrides, ...intent } = input.intent;
-        item.intent = checkoutFrom ? { ...intent, checkoutFrom } : intent;
+        const {
+          checkoutFrom: _replaced,
+          checkoutPr: _replacedPr,
+          startOverrides: _overrides,
+          ...intent
+        } = input.intent;
+        item.intent = {
+          ...intent,
+          ...(checkoutFrom ? { checkoutFrom } : {}),
+          ...(checkoutPr ? { checkoutPr } : {}),
+        };
         item.bindingRevision = input.intent.bindingRevision;
         item.hostId = input.intent.hostId;
         return true;

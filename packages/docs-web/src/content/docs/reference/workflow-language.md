@@ -3325,6 +3325,12 @@ stage in the checkout that run recorded when it completed, and takes no `isolati
 records it only when its own pack declares such a binding on it for a wait it leaves. See
 [start a stage when what an item waits for happens](/guides/workflow-triggers/#start-a-stage-when-what-an-item-waits-for-happens).
 
+`checkout: pr-head` on an event binding starts its workflow in a read-only checkout of its own
+at the head of the pull request the event is about, as the forge's `pr.head` reports it when
+the start is prepared; the run records that head as its `prHead`. The binding takes no
+`isolation`, and its `event` must match only pull requests, which the source plugin checks. See
+[start on a pull request's head](/guides/workflow-triggers/#start-on-a-pull-requests-head).
+
 A stage that needs both a clock and a hand-off declares two bindings with the
 same `workflow` and `resource`; they share the resource's slots and overlap policy.
 `capacity`, `overlap` and `isolation` mean what they mean in a

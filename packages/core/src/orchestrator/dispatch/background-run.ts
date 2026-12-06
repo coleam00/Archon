@@ -45,9 +45,6 @@ export interface BackgroundRun {
   checkout: WorkerCheckout;
   isolationContext?: {
     branchName?: string;
-    isPrReview?: boolean;
-    prSha?: string;
-    prBranch?: string;
   };
   closeRunLiveOwner: () => Promise<void>;
 }

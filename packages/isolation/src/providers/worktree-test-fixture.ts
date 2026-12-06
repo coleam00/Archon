@@ -118,6 +118,11 @@ export const issueRequest: IsolationRequest = {
   workflowType: 'issue',
   identifier: '42',
 };
+/** The head a fork PR request carries; the repository already has it unless a test says otherwise. */
+export const FORK_HEAD = { commit: 'abc123', ref: 'refs/pull/42/head' };
+/** Git's answer to "is the fork head here", for a mock that answers other commands itself. */
+export const forkHeadPresent = (args: string[]): boolean =>
+  args.includes(`${FORK_HEAD.commit}^{commit}`);
 export const prRequest = (
   isForkPR: boolean,
   extra: Partial<PRIsolationRequest> = {}
@@ -128,6 +133,7 @@ export const prRequest = (
   identifier: '42',
   prBranch: git.toBranchName('feature/auth'),
   isForkPR,
+  ...(isForkPR ? { head: FORK_HEAD } : {}),
   ...extra,
 });
 
@@ -187,7 +193,10 @@ export function resetWorktreeMocks(): void {
   mockRm.mockResolvedValue(undefined);
 
   addSafeDirectorySpy.mockResolvedValue(undefined);
-  execSpy.mockResolvedValue({ stdout: '', stderr: '' });
+  execSpy.mockImplementation(async (_cmd, args) => ({
+    stdout: forkHeadPresent(args) ? `${FORK_HEAD.commit}\n` : '',
+    stderr: '',
+  }));
   mkdirSpy.mockResolvedValue(undefined);
   worktreeExistsSpy.mockResolvedValue(false);
   listWorktreesSpy.mockResolvedValue([]);

@@ -184,7 +184,11 @@ export function buildIsolationHints(
   if (!target.isPR || !pullRequest?.head) return isolationHints;
 
   isolationHints.prBranch = toBranchName(pullRequest.head.ref);
-  isolationHints.prSha = pullRequest.head.sha;
+  // Gitea keeps every pull request's head, a fork's included, at this ref in the base repository.
+  isolationHints.prHead = {
+    commit: pullRequest.head.sha,
+    ref: `refs/pull/${String(target.number)}/head`,
+  };
 
   // Detect if PR is from a fork
   const headRepoFullName = pullRequest.head.repo?.full_name;

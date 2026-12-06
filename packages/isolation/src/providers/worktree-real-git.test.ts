@@ -2,8 +2,9 @@
  * Worktree creation and destruction against a real git repository.
  *
  * Only what real git itself decides is proved here, each once: a failed add keeps the
- * operator's changes, destruction proves ownership before it removes anything, and a
- * create recovers once another git process releases its lock. The logic around those calls
+ * operator's changes, destruction proves ownership before it removes anything, a pull
+ * request's head arrives only through the ref the forge named, and a create recovers once
+ * another git process releases its lock. The logic around those calls
  * (base selection, adoption, rollback order, the setup lock) is proved fast in
  * worktree-create.test.ts and worktree-destroy.test.ts.
  *
@@ -510,43 +511,72 @@ describe('WorktreeProvider against real git', () => {
     });
   });
 
-  test('a fork PR fetch recovers once another git process releases its ref lock', async () => {
-    const remotePath = join(root, 'remote');
-    await cp(templateRepo, remotePath, { recursive: true });
-    await git(repoPath, 'remote', 'add', 'origin', remotePath);
-    await git(remotePath, 'update-ref', 'refs/pull/42/head', 'HEAD');
-    const lock = join(repoPath, '.git', 'refs', 'heads', 'pr-42-review.lock');
-    await mkdir(join(lock, '..'), { recursive: true });
-    await writeFile(lock, '');
-    const exec = gitModule.execFileAsync;
-    let collisions = 0;
-    const spy = spyOn(gitModule, 'execFileAsync').mockImplementation(async (cmd, args, options) => {
-      try {
-        return await exec(cmd, args, options);
-      } catch (error) {
-        // The other process finishes: its lock goes away after the first collision.
-        if (args.includes('fetch') && existsSync(lock)) {
-          collisions++;
-          await rm(lock);
-        }
-        throw error;
-      }
+  describe("a pull request's head", () => {
+    // The remote keeps each head only under a forge ref that no branch reaches, as
+    // GitLab keeps `refs/merge-requests/<iid>/head`, so only fetching that ref brings it.
+    let remotePath: string;
+    const headCommit = async (message: string): Promise<string> => {
+      await git(remotePath, 'commit', '-q', '--allow-empty', '-m', message);
+      const commit = (await git(remotePath, 'rev-parse', 'HEAD')).trim();
+      await git(remotePath, 'reset', '-q', '--hard', 'HEAD~1');
+      return commit;
+    };
+    beforeEach(async () => {
+      remotePath = join(root, 'remote');
+      await cp(templateRepo, remotePath, { recursive: true });
+      await git(repoPath, 'remote', 'add', 'origin', remotePath);
     });
-    try {
-      await provider.create({
+    const prHeadTask = (commit: string): IsolationRequest => ({
+      ...request,
+      workflowType: 'task',
+      identifier: 'inspect-run-1',
+      taskBranch: { kind: 'new', fromBranch: toBranchName(commit) },
+      prHead: { commit, ref: 'refs/merge-requests/3/head' },
+    });
+
+    test('a task cuts its own branch at the head, with no upstream to push to', async () => {
+      const head = await headCommit('contributor work');
+      await git(remotePath, 'update-ref', 'refs/merge-requests/3/head', head);
+
+      const created = await provider.create(prHeadTask(head));
+
+      expect((await git(created.workingPath, 'rev-parse', 'HEAD')).trim()).toBe(head);
+      expect(created.branchName).toBe(toBranchName('archon/task-inspect-run-1'));
+      await expect(
+        git(created.workingPath, 'rev-parse', '--abbrev-ref', '@{upstream}')
+      ).rejects.toThrow();
+    });
+
+    test('a head that moved since it was read is refused, not replaced', async () => {
+      const read = await headCommit('first push');
+      await git(
+        remotePath,
+        'update-ref',
+        'refs/merge-requests/3/head',
+        await headCommit('force push')
+      );
+
+      const failure = await typedFailure(provider.create(prHeadTask(read)));
+
+      expect(failure.kind).toBe('pr_head_missing');
+      expect(await registeredWorktrees()).toEqual([resolve(repoPath)]);
+    });
+
+    test('a fork review checks out the head through the ref the forge named', async () => {
+      const head = await headCommit('fork work');
+      await git(remotePath, 'update-ref', 'refs/merge-requests/3/head', head);
+
+      const created = await provider.create({
         ...request,
         workflowType: 'pr',
-        identifier: '42',
-        prBranch: toBranchName(TASK_BRANCH),
+        identifier: '3',
+        prBranch: toBranchName('main'),
         isForkPR: true,
+        head: { commit: head, ref: 'refs/merge-requests/3/head' },
       });
-      expect(collisions).toBe(1);
-      expect(
-        (await git(repoPath, 'show-ref', '--verify', 'refs/heads/pr-42-review')).trim()
-      ).not.toBe('');
-    } finally {
-      spy.mockRestore();
-    }
+
+      expect((await git(created.workingPath, 'rev-parse', 'HEAD')).trim()).toBe(head);
+    });
   });
 
   test('two creates on one managed clone at the same moment both get a worktree', async () => {

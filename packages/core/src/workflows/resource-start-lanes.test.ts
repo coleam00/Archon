@@ -116,3 +116,61 @@ describe('a continue hand-off', () => {
     await expect(started).rejects.toThrow(handoff.runId);
   });
 });
+
+describe("a start on a pull request's head", () => {
+  // The head lives only under the forge's ref on the remote, and the contributor pushes
+  // again after the start read it: the run still works at the head it recorded.
+  test('cuts a worktree of its own at the recorded head, after the head moved on', async () => {
+    const root = track(realpathSync(mkdtempSync(join(tmpdir(), 'archon-pr-head-lane-'))));
+    const previousHome = process.env.ARCHON_HOME;
+    process.env.ARCHON_HOME = join(root, 'home');
+    const remote = join(root, 'remote');
+    const repo = join(root, 'repo');
+    Bun.spawnSync(['git', 'init', '-q', '--initial-branch=main', remote]);
+    git(remote, 'config', 'user.name', 'Test');
+    git(remote, 'config', 'user.email', 'test@example.com');
+    writeFileSync(join(remote, 'a.txt'), 'a');
+    git(remote, 'add', '.');
+    git(remote, 'commit', '-qm', 'a');
+    Bun.spawnSync(['git', 'clone', '-q', remote, repo]);
+    git(remote, 'commit', '-q', '--allow-empty', '-m', 'contributor work');
+    const read = git(remote, 'rev-parse', 'HEAD');
+    git(remote, 'commit', '-q', '--allow-empty', '-m', 'pushed after the read');
+    git(remote, 'update-ref', 'refs/pull/7/head', 'HEAD');
+    git(remote, 'reset', '-q', '--hard', 'HEAD~2');
+    const prHead = {
+      pr: { repo: { host: 'github.com', path: 'acme/widgets' }, number: 7 },
+      commit: read,
+      ref: 'refs/pull/7/head',
+    };
+    const host = {
+      records: {
+        isolation: {
+          listActive: async () => [],
+          create: async (row: object) => ({ id: 'env-1', ...row }),
+        },
+      },
+    } as unknown as WorkflowHost;
+    try {
+      const lane = await executionLane(host, {
+        run: {
+          id: 'inspect-run',
+          workflow_name: 'inspect',
+          user_id: null,
+          metadata: { pr_head: prHead },
+        },
+        lane: { kind: 'worktree', fromBranch: read },
+        codebase: { ...REPO, id: 'codebase', default_cwd: repo } as Codebase,
+        cwd: repo,
+        platformType: 'cli',
+        setupExecutor: (async () => undefined) as never,
+      });
+
+      expect(git(lane.cwd, 'rev-parse', 'HEAD')).toBe(read);
+      expect(lane.cutFromCommit).toBe(read);
+    } finally {
+      if (previousHome === undefined) delete process.env.ARCHON_HOME;
+      else process.env.ARCHON_HOME = previousHome;
+    }
+  });
+});

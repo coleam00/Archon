@@ -158,6 +158,14 @@ export function buildIsolationHints(
 
   isolationHints.prBranch = toBranchName(mergeRequest.source_branch);
   isolationHints.isForkPR = mergeRequest.source_project_id !== mergeRequest.target_project_id;
+  // GitLab keeps every MR's head, a fork's included, at this ref in the target project. Without
+  // the head commit a fork review refuses in isolation rather than check out something else.
+  if (mergeRequest.last_commit) {
+    isolationHints.prHead = {
+      commit: mergeRequest.last_commit.id,
+      ref: `refs/merge-requests/${String(target.iid)}/head`,
+    };
+  }
 
   getLog().info(
     {

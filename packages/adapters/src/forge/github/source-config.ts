@@ -18,12 +18,14 @@ import {
   itemMappingSchema,
   resourceStartBindingIntentSchema,
 } from '@archon/workflows/schemas/resource-start';
+import { prHeadProblems } from './pr-head-checkout';
 
 export const githubSourceBindingSchema = resourceStartBindingIntentSchema
   .omit({
     bindingRevision: true,
     eventInputs: true,
     checkoutFrom: true,
+    checkoutPr: true,
     itemKey: true,
     wake: true,
     // Only an asks-settled binding grants a limit one more start.
@@ -56,12 +58,19 @@ export const githubSourceBindingSchema = resourceStartBindingIntentSchema
       })
       .strict()
       .optional(),
+    /**
+     * `pr-head` starts the stage in a checkout of its own at the head of the pull request
+     * the event is about, read through the forge's `pr.head` when the start is prepared.
+     * The checkout is read-only: its branch has no upstream, so nothing pushes to the
+     * contributor's branch from it.
+     */
+    checkout: z.literal('pr-head').optional(),
   });
 
+type GitHubSourceBindingConfig = z.infer<typeof githubSourceBindingSchema>;
+
 /** Why a binding's `wake` cannot be read against its selector, by path within the binding. */
-function wakeProblems(
-  binding: z.infer<typeof githubSourceBindingSchema>
-): { path: string[]; message: string }[] {
+function wakeProblems(binding: GitHubSourceBindingConfig): { path: string[]; message: string }[] {
   const { wake, selector } = binding;
   if (wake === undefined) return [];
   const problems: { path: string[]; message: string }[] = [];
@@ -126,7 +135,7 @@ export const githubWebhookSourceConfigSchema = z
           path: ['bindings', index, 'item', 'field'],
           message: `${binding.item.field} is unavailable for ${binding.selector.kind}`,
         });
-      for (const problem of wakeProblems(binding))
+      for (const problem of [...wakeProblems(binding), ...prHeadProblems(binding)])
         context.addIssue({
           code: 'custom',
           path: ['bindings', index, ...problem.path],

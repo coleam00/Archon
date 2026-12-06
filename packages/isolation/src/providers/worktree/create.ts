@@ -34,9 +34,11 @@ import type {
 import { isPRIsolationRequest } from '../../types';
 import { findExisting } from './adopt';
 import {
+  commitOf,
   createFromExistingBranch,
   createFromPR,
   createNewBranch,
+  fetchPrHead,
   generateBranchName,
   requestedStartPoint,
 } from './branches';
@@ -50,9 +52,7 @@ import {
   setupLockReasonFor,
 } from './shared';
 
-type BranchCheckout =
-  | ({ kind: 'checked_out' } & Awaited<ReturnType<typeof createNewBranch>>)
-  | { kind: 'adopted'; environment: WorktreeCreationEnvironment };
+type BranchCheckout = { kind: 'checked_out' } & Awaited<ReturnType<typeof createNewBranch>>;
 
 type WorktreeCreationResult =
   | {
@@ -202,7 +202,6 @@ async function createWorktree(
     worktreeConfig,
     setupLockReason
   );
-  if (checkout.kind === 'adopted') return checkout;
 
   // Reaching here means this call's own `git worktree add` produced the
   // directory and left the setup lock on it. The lock marks the checkout
@@ -273,11 +272,13 @@ async function checkOutBranch(
     await syncWorkspaceBeforeCreate(repoPath, preferredBaseBranch, remote.name);
     // For PRs: fetch and checkout the PR branch (actual or synthetic)
     const pr = await createFromPR(request, worktreePath, setupLockReason, remote.name);
-    if ('adopted' in pr) {
-      return { kind: 'adopted', environment: pr.adopted };
-    }
     return { kind: 'checked_out', branchCreated: pr.branchCreated };
   }
+
+  // A pull request's head is cut as the task's `fromBranch`; bring it here first. Without
+  // a remote, `checkWorktreeStart` has already refused a head that is not here.
+  const prHead = request.workflowType === 'task' ? request.prHead : undefined;
+  if (prHead && remote.kind === 'remote') await fetchPrHead(repoPath, remote.name, prHead);
 
   // A start commit was read when the run's definitions were captured; fetching again
   // here could cut the code from a newer commit than the definitions.
@@ -535,21 +536,6 @@ async function resolveLocalBase(repoPath: RepoPath, preferredBaseBranch?: string
     'worktree.base_from_current_branch'
   );
   return current;
-}
-
-/** The commit a revision names in this repository, or undefined when it names none. */
-async function commitOf(repoPath: RepoPath, rev: string): Promise<string | undefined> {
-  try {
-    const { stdout } = await execFileAsync(
-      'git',
-      ['-C', repoPath, 'rev-parse', '--verify', '--quiet', `${rev}^{commit}`],
-      { timeout: 10000 }
-    );
-    return stdout.trim() || undefined;
-  } catch (error) {
-    if (error instanceof Error && 'code' in error && error.code === 1) return undefined;
-    throw error;
-  }
 }
 
 /**

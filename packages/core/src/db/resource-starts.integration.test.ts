@@ -611,6 +611,7 @@ describe('durable resource starts', () => {
   });
 
   test('a binding with event inputs and a checkout hand-off stays readable by the v0.11.1 intent schema', async () => {
+    const pr = { repo: { host: 'github.com', path: 'acme/orders' }, number: 7 };
     // The keys and strictness of v0.11.1's resourceStartBindingIntentSchema, which parses
     // the `intent` column. A shipped reader, so it is frozen here, not derived from today's.
     const shippedIntentSchema = z
@@ -664,6 +665,7 @@ describe('durable resource starts', () => {
           },
           eventInputs: { count: 42 },
           checkoutFrom: handoff,
+          checkoutPr: pr,
           startOverrides: {
             config: { path: '/srv/archon/one-off.yaml' },
             models: { tiers: { large: 'pi/sonnet' }, aliases: { '@reviewer': 'pi/haiku' } },
@@ -676,6 +678,7 @@ describe('durable resource starts', () => {
       intent: string;
       event_input_names: string | null;
       checkout_from: string | null;
+      checkout_pr: string | null;
       start_overrides: string | null;
     };
     const readStored = (): StoredBinding | null => {
@@ -683,7 +686,7 @@ describe('durable resource starts', () => {
       try {
         return raw
           .query<StoredBinding, SQLQueryBindings[]>(
-            'SELECT intent, event_input_names, checkout_from, start_overrides FROM remote_agent_start_receipt_bindings WHERE receipt_id = ?'
+            'SELECT intent, event_input_names, checkout_from, checkout_pr, start_overrides FROM remote_agent_start_receipt_bindings WHERE receipt_id = ?'
           )
           .get(receiptId);
       } finally {
@@ -698,6 +701,8 @@ describe('durable resource starts', () => {
     expect(shipped.launch.isolation).toEqual({ kind: 'worktree', branch: 'archon/build-1' });
     expect(stored?.event_input_names).toBe('["count"]');
     expect(JSON.parse(stored?.checkout_from ?? 'null')).toEqual(handoff);
+    expect(shipped).not.toHaveProperty('checkoutPr');
+    expect(JSON.parse(stored?.checkout_pr ?? 'null')).toEqual(pr);
     // The fire's choices are beside the intent, never in it: the frozen reader above would
     // refuse a start it cannot parse, and receipts are never deleted.
     expect(shipped).not.toHaveProperty('startOverrides');
@@ -710,6 +715,7 @@ describe('durable resource starts', () => {
     expect(restored?.launch.inputs).toEqual({ mode: 'nightly' });
     expect(restored?.eventInputs).toEqual({ count: 42 });
     expect(restored?.checkoutFrom).toEqual(handoff);
+    expect(restored?.checkoutPr).toEqual(pr);
     expect(restored?.startOverrides).toEqual({
       config: { path: '/srv/archon/one-off.yaml' },
       models: { tiers: { large: 'pi/sonnet' }, aliases: { '@reviewer': 'pi/haiku' } },
@@ -731,6 +737,7 @@ describe('durable resource starts', () => {
     expect(rebuilt.launch.inputs).toEqual({ mode: 'nightly', count: 7 });
     expect(stored?.event_input_names).toBe('["count"]');
     expect(JSON.parse(stored?.checkout_from ?? 'null')).toEqual(handoff);
+    expect(JSON.parse(stored?.checkout_pr ?? 'null')).toEqual(pr);
 
     // The fire's choices are this start's, not its binding file's, so rewriting the intent
     // from the file leaves them alone.

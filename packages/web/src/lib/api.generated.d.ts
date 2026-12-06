@@ -9347,6 +9347,19 @@ export interface components {
           added: number;
           removed: number;
         } | null;
+        prHead: {
+          pr: {
+            repo: {
+              host: string;
+              path: string;
+              /** @enum {boolean} */
+              hostClaim?: true;
+            };
+            number: number;
+          };
+          commit: string;
+          ref: string;
+        } | null;
       }[];
       queued: {
         requestId: string;
@@ -10401,6 +10414,19 @@ export interface components {
             files: number;
             added: number;
             removed: number;
+          } | null;
+          prHead: {
+            pr: {
+              repo: {
+                host: string;
+                path: string;
+                /** @enum {boolean} */
+                hostClaim?: true;
+              };
+              number: number;
+            };
+            commit: string;
+            ref: string;
           } | null;
         }[];
         queued: {

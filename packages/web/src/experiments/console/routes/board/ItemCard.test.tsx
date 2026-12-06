@@ -52,6 +52,7 @@ const run = (id: string, startedAt: string): ItemRead['runs'][number] => ({
   hasResult: false,
   resultCommit: null,
   changeSize: null,
+  prHead: null,
 });
 
 function item(key: string, runs: ItemRead['runs']): ItemRead {
