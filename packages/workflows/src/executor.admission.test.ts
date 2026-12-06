@@ -356,6 +356,18 @@ describe('guarded scratch cleanup (#6750)', () => {
       },
     ],
     [
+      // A fan-out child takes the full admission path even when lockless; only the
+      // skipped path lock keeps it from counting as alone.
+      'a lockless fan-out child alone in its registered worktree',
+      {
+        workflow: makeWorkflow({ mutates_checkout: false }),
+        options: {
+          preCreatedRun: child({ parent_node_id: 'fan', child_index: 0 }),
+          worktreeEnvId: 'env-1',
+        },
+      },
+    ],
+    [
       'a fan-out child sharing the checkout with a sibling',
       {
         store: makeStore({
