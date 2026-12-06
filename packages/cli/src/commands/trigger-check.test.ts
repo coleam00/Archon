@@ -29,7 +29,7 @@ import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import { InProcessWorkflowEngine } from '@archon/workflows/in-process-engine';
 import {
   createInMemoryWorkflowHostStore,
-  createInMemoryWorkflowStore,
+  createScratchWorkflowStore,
 } from '../test-support/workflow-store';
 import {
   installNativeSchedule,
@@ -81,9 +81,9 @@ afterEach(() => {
   else process.env.ARCHON_WEBHOOK_SOURCES = previousSources;
 });
 
-function hostForTest(): WorkflowHost {
+async function hostForTest(): Promise<WorkflowHost> {
   const records = createInMemoryWorkflowHostStore();
-  const store = createInMemoryWorkflowStore(records);
+  const store = await createScratchWorkflowStore(tempRoots, records);
   const deps = {
     store,
     providers: providerRegistry,
@@ -207,7 +207,7 @@ async function fixture() {
     }) as typeof process.stdout.write);
     let error: unknown;
     try {
-      await triggerCommand(hostForTest(), 'check', [], {}, { schedules });
+      await triggerCommand(await hostForTest(), 'check', [], {}, { schedules });
     } catch (caught) {
       error = caught;
     } finally {
@@ -607,7 +607,7 @@ test('warns of a settled-check wake on a source that does not observe, and only 
 describe('schedule finds the binding timer however ARCHON_HOME is spelled', () => {
   async function scheduleFixture() {
     const base = await fixture();
-    const host = hostForTest();
+    const host = await hostForTest();
     const user = await host.records.users.findOrCreateUserByPlatformIdentity('cli', 'me');
     if (!user) throw new Error('No run-as user');
     // A space, a `$` and a `'`: the printed commands must pass the path as one literal argument.

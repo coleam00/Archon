@@ -26,7 +26,7 @@ import {
 } from '@archon/paths/archon-paths';
 import { pathBytes } from '@archon/paths/path-bytes';
 import { loadRetentionDays } from '../../config/retention-config';
-import type { OpenedStoreKind } from '../../config/store-selection';
+import type { ArchonStoreKind } from '@archon/paths';
 import {
   containment,
   findOrphanRunFiles,
@@ -93,7 +93,7 @@ export interface HomeReport {
    * retention keeps every run's row.
    */
   store: {
-    kind: OpenedStoreKind;
+    kind: ArchonStoreKind;
     bytes: number;
     events: number;
     /** False for PostgreSQL: its bytes are not part of the home's. */
