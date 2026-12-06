@@ -8,6 +8,7 @@ import type { ResolvedRunContinuation } from '../../operations/workflow-continua
 import { createLogger } from '@archon/paths';
 import type { IsolationHints } from '@archon/isolation';
 import { readWorktreeBaseBranch } from '@archon/isolation';
+import { toBranchName } from '@archon/git';
 import * as sqlIsolation from '@archon/core/db/isolation-environments';
 import { providerRegistry } from '@archon/providers';
 import { WORKFLOW_RUN_CONFIG_METADATA_KEY } from '@archon/workflows/run-config';
@@ -126,6 +127,8 @@ export interface WorkflowRoutingContext {
    * exact branch (checkout-branch) instead of a fresh worktree from base.
    */
   readonly adoptionLane?: AdoptionLane;
+  /** A fresh run's base over repo config and the codebase default: its item's landing branch. */
+  readonly baseOverride?: string;
 }
 
 type IsolationContext = BackgroundRun['isolationContext'];
@@ -570,14 +573,14 @@ async function createWorkerWorktree(
   const { ctx, workerPlatformId, workerConv } = input;
   // The worker id is unique to this run: a task checkout on its generated branch,
   // which completion removes. An adoption lane checks out the adopted exact branch.
-  const hints: IsolationHints =
-    ctx.adoptionLane?.kind === 'checkout-branch'
-      ? {
-          workflowType: 'task',
-          workflowId: workerPlatformId,
-          taskBranch: ctx.adoptionLane.taskBranch,
-        }
-      : { workflowType: 'task', workflowId: workerPlatformId };
+  const hints: IsolationHints = {
+    workflowType: 'task',
+    workflowId: workerPlatformId,
+    ...(ctx.adoptionLane?.kind === 'checkout-branch'
+      ? { taskBranch: ctx.adoptionLane.taskBranch }
+      : {}),
+    ...(ctx.baseOverride ? { baseOverride: toBranchName(ctx.baseOverride) } : {}),
+  };
   const result = await validateAndResolveIsolation(
     workerConv,
     codebase,

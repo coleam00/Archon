@@ -352,6 +352,13 @@ export interface IsolationHints {
   /** Expected base branch for this workflow. When set, reused worktrees are validated with merge-base. */
   baseBranch?: BranchName;
 
+  /**
+   * The base a new worktree is cut from, over repo config and the codebase default: the
+   * landing branch of the item the run is on. A reused worktree not based on it is warned
+   * about, as for `baseBranch`.
+   */
+  baseOverride?: BranchName;
+
   // Cross-reference hints
   linkedIssues?: number[];
   linkedPRs?: number[];

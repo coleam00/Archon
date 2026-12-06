@@ -4,6 +4,7 @@ import {
   readWorktreeBaseBranch,
   recordWorktreeAdoption,
 } from '@archon/isolation';
+import { toBranchName } from '@archon/git';
 import * as sqlIsolation from '@archon/core/db/isolation-environments';
 import { requireTerminalStatusWrite } from '@archon/workflows/terminal-status-write';
 import type { ResolvedWorkflow } from '@archon/workflows/schemas/workflow';
@@ -39,6 +40,8 @@ export interface ForegroundIsolationInput {
   setupDeps: ReturnType<typeof createWorkflowDeps>;
   setupRun: WorkflowRun | undefined;
   preparedAiConfiguration: PreparedAiConfiguration | undefined;
+  /** The base a new worktree is cut from, over repo config and the codebase default. */
+  baseOverride: string | undefined;
 }
 
 /**
@@ -103,9 +106,19 @@ async function runInAdoptedWorktree(
 
 async function resolveNewIsolation(
   scope: DispatchScope,
-  { workflow, adoptionLane, setupDeps, setupRun, preparedAiConfiguration }: ForegroundIsolationInput
+  {
+    workflow,
+    adoptionLane,
+    setupDeps,
+    setupRun,
+    preparedAiConfiguration,
+    baseOverride,
+  }: ForegroundIsolationInput
 ): Promise<ForegroundIsolation | undefined> {
-  const { platform, conversationId, conversation, codebase, isolationHints, userId } = scope;
+  const { platform, conversationId, conversation, codebase, userId } = scope;
+  const isolationHints = baseOverride
+    ? { ...scope.isolationHints, baseOverride: toBranchName(baseOverride) }
+    : scope.isolationHints;
   try {
     const result = await validateAndResolveIsolation(
       // A checkout-branch adoption must not adopt the conversation's existing env:

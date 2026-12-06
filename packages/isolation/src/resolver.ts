@@ -116,6 +116,7 @@ function newIsolationRequest(
     codebaseName: codebase.name,
     canonicalRepoPath: canonicalPath,
     baseBranch: codebase.defaultBranch ?? undefined,
+    ...(hints?.baseOverride ? { baseOverride: hints.baseOverride } : {}),
     identifier: workflowId,
   };
   if (workflowType === 'pr') {
@@ -131,6 +132,11 @@ function newIsolationRequest(
     return { ...baseRequest, workflowType: 'task' as const, taskBranch: hints?.taskBranch };
   }
   return { ...baseRequest, workflowType };
+}
+
+/** The base a reused worktree is checked against: the expected one, else the one a new worktree would be cut from. */
+function expectedBaseBranch(hints: IsolationHints | undefined): BranchName | undefined {
+  return hints?.baseBranch ?? hints?.baseOverride;
 }
 
 /** Turn a known creation failure into a blocked resolution; rethrow any other error. */
@@ -206,7 +212,7 @@ export class IsolationResolver {
    * Resolve isolation for a conversation request.
    */
   async resolve(request: ResolveRequest): Promise<IsolationResolution> {
-    const baseBranch = request.hints?.baseBranch;
+    const baseBranch = expectedBaseBranch(request.hints);
 
     // 1. Check existing isolation reference
     if (request.existingEnvId) {

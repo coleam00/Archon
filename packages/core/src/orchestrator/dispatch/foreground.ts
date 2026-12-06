@@ -37,6 +37,8 @@ export interface ForegroundLaunch {
   preparedAiConfiguration: PreparedAiConfiguration | undefined;
   resolvedInputs: Record<string, string> | undefined;
   deferredInputError: Error | undefined;
+  /** A fresh run's base over repo config and the codebase default: its item's landing branch. */
+  baseOverride: string | undefined;
 }
 
 /**
@@ -91,6 +93,7 @@ export async function dispatchForeground(
       setupDeps,
       setupRun,
       preparedAiConfiguration,
+      baseOverride: launch.baseOverride,
     });
     if (isolation === undefined) return;
     const { cwd, cutFromCommit, resolvedBaseBranch, ownedWorktree, worktreeEnvId } = isolation;
@@ -129,6 +132,7 @@ export async function dispatchForeground(
         setupRun,
         setupOwner,
         resolvedInputs: launch.resolvedInputs,
+        baseOverride: launch.baseOverride,
         onSubmitted: () => {
           foregroundSubmitted = true;
         },

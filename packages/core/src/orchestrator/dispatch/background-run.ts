@@ -103,6 +103,7 @@ function submitRun(run: BackgroundRun): Promise<SubmitResult> {
       preparedAiConfiguration: run.preparedAiConfiguration,
       ...(checkout.cutFromCommit !== undefined ? { cutFromCommit: checkout.cutFromCommit } : {}),
       resolvedBaseBranch: checkout.resolvedBaseBranch,
+      ...(ctx.baseOverride ? { baseOverride: ctx.baseOverride } : {}),
       ownedWorktree: checkout.ownedWorktree,
       worktreeEnvId: checkout.worktreeEnvId,
       inputs: ctx.inputs,

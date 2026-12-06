@@ -746,7 +746,8 @@ bash nodes pass to `gh pr create --base`). Five sources can supply it, highest f
 | 5 | Live symbolic HEAD advertised by the selected remote; with no remote, the checkout's current branch | the repo |
 
 Level 2 applies to a fresh run on an item: `--item <key>`, or the item of the run that
-`--supersedes` or `--adopt` names, and every [trigger start](/guides/workflow-triggers/#land-an-items-runs-on-its-own-branch)
+`--supersedes` or `--adopt` names (from the CLI, from chat, or as `supersedes_run_id` or
+`adopt_run_id` on the HTTP API), and every [trigger start](/guides/workflow-triggers/#land-an-items-runs-on-its-own-branch)
 on an item. A run on no item, or on an item where neither it nor anything it is part of
 records a branch, skips it. Levels 3 and 4 are project choices; level 5 is resolved live using `worktree.remote`
 or the automatically selected remote. Use `--base` for a different base on one dispatch. New registrations store a branch only when explicitly chosen with `--base-branch`.

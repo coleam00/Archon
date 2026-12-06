@@ -4,6 +4,7 @@ import { assertRunForgeAccess } from '@archon/workflows/run-forge-access';
 import type { ResolvedWorkflow } from '@archon/workflows/schemas/workflow';
 import * as db from '../../db/conversations';
 import { withBranchLaunchSource } from '../../workflows/branch-launch-source';
+import { prepareLaunchBase } from '../../workflows/launch-base';
 import { createWorkflowDeps } from '../../workflows/store-adapter';
 import { getLog } from '../agent-log';
 import { dispatchBackgroundWorkflow } from './background';
@@ -67,6 +68,15 @@ export async function dispatchOrchestratorWorkflowOwned(target: DispatchTarget):
   await sendRunStartNotices(scope, workflow);
   if (await offerResumeChoice(scope, workflow, continuation)) return;
 
+  // A fresh run on an item (a supersede or adopt of a run on one) is cut from the item's
+  // landing branch, as a CLI start is; an in-place one is refused before anything is cut.
+  const base = willContinueExistingRun
+    ? undefined
+    : await prepareLaunchBase(createWorkflowDeps().store, codebase, {
+        continuedRunId: declaredContinuation?.run.id,
+        inPlace: workflow.worktree?.enabled === false && adoptionLane === undefined,
+      });
+
   // A fresh run reads repo config from the project's registered checkout, never from a
   // worktree an earlier run left on this conversation, so uncommitted and gitignored
   // config apply. An adopted worktree stays the estate. The run records the result, and
@@ -114,6 +124,7 @@ export async function dispatchOrchestratorWorkflowOwned(target: DispatchTarget):
         runConfig: options?.runConfig,
         declaredContinuation,
         adoptionLane,
+        baseOverride: base?.branch,
       },
       workflow
     );
@@ -139,6 +150,7 @@ export async function dispatchOrchestratorWorkflowOwned(target: DispatchTarget):
     preparedAiConfiguration,
     resolvedInputs: launchInputs,
     deferredInputError,
+    baseOverride: base?.branch,
   });
 }
 
