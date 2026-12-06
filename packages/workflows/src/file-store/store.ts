@@ -65,6 +65,7 @@ export interface FileWorkflowStoreOptions {
   getCodebaseEnvVars?: IWorkflowStore['getCodebaseEnvVars'];
   /** Called under the commit lock; must not enter store recovery or call this store. */
   listReusableCheckouts?: () => Promise<readonly ReusableCheckout[]>;
+  /** True when no record of the run's checkout is active: the checkout is gone. */
   isCheckoutReleased?: (run: WorkflowRun, workingPath?: string) => Promise<boolean>;
   /** Called under the commit lock at every resource admission. */
   resourceCapacity?: ResourceCapacityOverride;
@@ -264,7 +265,7 @@ export async function createFileWorkflowStore(
         const run = view.resumableRun(id, cursor);
         // As in the database store, every start onto a checkout reads whether it is released.
         if (await options.isCheckoutReleased?.(run))
-          throw new ResumeCheckoutReleasedError(id, run.status);
+          throw new ResumeCheckoutReleasedError(id, run.status, true);
         const blocker = await admission.resume(run);
         if (!blocker) return await view.resumeWorkflowRun(id, cursor);
         const busy = new WorkflowResourceBusyError(id, blocker, resumeRefusal(run, cursor));
@@ -287,7 +288,7 @@ export async function createFileWorkflowStore(
       write([id], async view => {
         const run = await view.getWorkflowRun(id);
         if (run && (await options.isCheckoutReleased?.(run))) {
-          throw new ResumeCheckoutReleasedError(id, run.status);
+          throw new ResumeCheckoutReleasedError(id, run.status, true);
         }
         return view.recoverCancelledFanOutRun(id);
       }),

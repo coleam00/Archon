@@ -282,7 +282,7 @@ export async function resumeWorkflowRun(
     | { rowCount: 0 }
     | { busy: WorkflowResourceBusyError | WorkflowItemHeldError | RunLimitError }
     | { retired: string }
-    | { checkoutReleased: WorkflowRunStatus }
+    | { checkoutReleased: { status: WorkflowRunStatus; gone: boolean } }
     | { admitted: WorkflowRun };
   try {
     updateResult = await getDatabase().withTransaction(async query => {
@@ -301,8 +301,14 @@ export async function resumeWorkflowRun(
       if (isAutomaticClaim(cursor) && (await holdsUnknownOutcome(query, id, prior)))
         return { rowCount: 0 };
       // Refused before any write, so the run keeps its status.
-      if (await runCheckoutReleased(query, id))
-        return { checkoutReleased: workflowRunStatusSchema.parse(prior.status) };
+      const released = await runCheckoutReleased(query, id);
+      if (released)
+        return {
+          checkoutReleased: {
+            status: workflowRunStatusSchema.parse(prior.status),
+            gone: released === 'gone',
+          },
+        };
       // A paused or running run still holds its item; a failed one gave it up.
       const held =
         prior.status === 'failed' && prior.item_id != null
@@ -326,7 +332,11 @@ export async function resumeWorkflowRun(
   if ('busy' in updateResult) throw updateResult.busy;
   if ('retired' in updateResult) throw new RunFilesRetiredError(updateResult.retired);
   if ('checkoutReleased' in updateResult)
-    throw new ResumeCheckoutReleasedError(id, updateResult.checkoutReleased);
+    throw new ResumeCheckoutReleasedError(
+      id,
+      updateResult.checkoutReleased.status,
+      updateResult.checkoutReleased.gone
+    );
 
   if ('rowCount' in updateResult) {
     // CAS miss: the row is no longer resumable — deleted, terminal, or already
@@ -371,8 +381,8 @@ export async function recoverCancelledFanOutRun(id: string): Promise<WorkflowRun
 
   try {
     return await getDatabase().withTransaction(async query => {
-      if (await runCheckoutReleased(query, id))
-        throw new ResumeCheckoutReleasedError(id, 'cancelled');
+      const released = await runCheckoutReleased(query, id);
+      if (released) throw new ResumeCheckoutReleasedError(id, 'cancelled', released === 'gone');
       // A child recovered after its whole tree ended would revive the tree without room.
       const full = await runLimitRefusal(query, id);
       if (full) throw full;

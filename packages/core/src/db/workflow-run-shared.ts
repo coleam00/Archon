@@ -36,20 +36,37 @@ export async function lockedRunRow(
 /**
  * The start side of the checkout lease: true when the checkout the run in
  * `remote_agent_workflow_runs` starts from (its path, or `$2`) has worktree records and none
- * is active, or one is being removed (`withCheckoutRemoval` holds its claim). No start may
- * use it. Every transition that moves a run onto its checkout reads this one fragment, in
- * the transaction that moves it and after `lockRunCheckout`: a pending run's claim and its
- * refusal inline, a resume and a fan-out child's recovery through `runCheckoutReleased`.
+ * is active (`checkoutGone`), or one is being removed (`withCheckoutRemoval` holds its claim).
+ * No start may use it. Every transition that moves a run onto its checkout reads this one
+ * fragment, in the transaction that moves it and after `lockRunCheckout`: a pending run's
+ * claim and its refusal inline, a resume and a fan-out child's recovery through
+ * `runCheckoutReleased`.
  */
 export function claimCheckoutReleased(): string {
+  return checkoutRecords(
+    `${NO_ACTIVE_RECORD}
+                OR SUM(CASE WHEN e.status = 'active' AND ${getDialect().jsonText('e.metadata', WORKTREE_REMOVAL_OWNER)} IS NOT NULL THEN 1 ELSE 0 END) > 0`
+  );
+}
+
+/**
+ * The released checkout whose records are all retired: no removal claim can still clear and
+ * leave it in place, so a retry cannot work.
+ */
+function checkoutGone(): string {
+  return checkoutRecords(NO_ACTIVE_RECORD);
+}
+
+const NO_ACTIVE_RECORD = `SUM(CASE WHEN e.status = 'active' THEN 1 ELSE 0 END) = 0`;
+
+function checkoutRecords(having: string): string {
   return `EXISTS (
             SELECT 1 FROM remote_agent_isolation_environments e
              WHERE e.provider = 'worktree'
                AND e.codebase_id = remote_agent_workflow_runs.codebase_id
                AND e.working_path = COALESCE(remote_agent_workflow_runs.working_path, CAST($2 AS TEXT))
              GROUP BY e.working_path
-            HAVING SUM(CASE WHEN e.status = 'active' THEN 1 ELSE 0 END) = 0
-                OR SUM(CASE WHEN e.status = 'active' AND ${getDialect().jsonText('e.metadata', WORKTREE_REMOVAL_OWNER)} IS NOT NULL THEN 1 ELSE 0 END) > 0
+            HAVING ${having}
           )`;
 }
 
@@ -87,15 +104,22 @@ export async function lockRunCheckout(
 
 /**
  * Whether run `id`'s checkout is released (`claimCheckoutReleased`), read once the run and
- * its checkout are locked (`lockRunCheckout`).
+ * its checkout are locked (`lockRunCheckout`): `gone` when no record of it is active, or
+ * `removing` while a removal claim holds it, which may still clear.
  */
-export async function runCheckoutReleased(query: TransactionQuery, id: string): Promise<boolean> {
+export async function runCheckoutReleased(
+  query: TransactionQuery,
+  id: string
+): Promise<'gone' | 'removing' | undefined> {
   await lockRunCheckout(query, id);
-  const { rows } = await query<{ released: boolean | number }>(
-    `SELECT ${claimCheckoutReleased()} AS released FROM remote_agent_workflow_runs WHERE id = $1`,
+  const { rows } = await query<{ released: boolean | number; gone: boolean | number }>(
+    `SELECT ${claimCheckoutReleased()} AS released, ${checkoutGone()} AS gone
+       FROM remote_agent_workflow_runs WHERE id = $1`,
     [id, null]
   );
-  return Boolean(rows[0]?.released);
+  const row = rows[0];
+  if (!row || !row.released) return undefined;
+  return row.gone ? 'gone' : 'removing';
 }
 
 /** SQL fragment reading an integer from a JSON column at a dotted key path. */

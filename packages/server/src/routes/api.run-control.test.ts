@@ -486,7 +486,7 @@ describe('POST /api/workflows/runs/:runId/resume', () => {
       parent_conversation_id: null,
       working_path: '/tmp/worktrees/run-released',
     });
-    const released = new ResumeCheckoutReleasedError('run-released', 'failed');
+    const released = new ResumeCheckoutReleasedError('run-released', 'failed', true);
     mockHydrateResumableRun.mockRejectedValueOnce(released);
     const { app } = makeApp();
     const response = await app.request('/api/workflows/runs/run-released/resume', {

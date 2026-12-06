@@ -1,4 +1,7 @@
-import { CONTINUATION_GIVEN_UP_METADATA_KEY } from '@archon/workflows/schemas/continuation-give-up';
+import {
+  CONTINUATION_GIVEN_UP_METADATA_KEY,
+  type ContinuationGiveUp,
+} from '@archon/workflows/schemas/continuation-give-up';
 import * as runSource from '@archon/workflows/run-source';
 import { RunFilesRetiredError, resolveRecordedRunSource } from '@archon/workflows/workflow-source';
 import {
@@ -261,7 +264,8 @@ export function wakeAdmission(admission: ContinuationAdmission): WakeAdmission {
       return { kind: 'run_limit_full', message: refusal.message };
     case 'run_files_retired':
       return { kind: 'unavailable', reason: refusal.message };
-    // Reported failed and retried, as when this refusal was thrown.
+    // Reported failed. A wake pass retries it while a removal holds the checkout, and records
+    // a give-up once the checkout is gone (`recordCheckoutGone`).
     case 'checkout_released':
       return { kind: 'failed', error: new Error(refusal.message, { cause: admission.error }) };
     // Clears when the holder ends, so a later pass retries it as it does a busy resource.
@@ -305,8 +309,10 @@ export async function wakeDueWorkflowContinuations(
         };
       }
       let outcome: ContinuationWakeOutcome;
+      let admission: ContinuationAdmission | undefined;
       try {
-        outcome = { runId: run.id, ...wakeAdmission(await resume(run, cursor)) };
+        admission = await resume(run, cursor);
+        outcome = { runId: run.id, ...wakeAdmission(admission) };
         if (outcome.kind === 'failed')
           log.warn({ err: outcome.error, runId: run.id }, 'workflow_continuation_resume_failed');
       } catch (error) {
@@ -321,6 +327,10 @@ export async function wakeDueWorkflowContinuations(
         );
       if (outcome.kind === 'run_limit_full')
         log.info({ runId: run.id, kind: outcome.kind }, 'workflow_continuation_capacity_refused');
+      if (admission !== undefined && checkoutGone(admission)) {
+        await recordCheckoutGone(store, run, cursor);
+        return outcome;
+      }
       if (await sourceFailureLimitReached(store, outcome, cursor)) return outcome;
       if (outcome.kind === 'accepted') forgetSourceFailures(run.id);
       if (outcome.kind !== 'accepted') {
@@ -340,23 +350,50 @@ export async function wakeDueWorkflowContinuations(
   );
 }
 
+/**
+ * The store refused `admission` because no record of the run's checkout is active. A removal
+ * still in progress may fail and leave the checkout in place, so that refusal is retried.
+ */
+function checkoutGone(admission: ContinuationAdmission): boolean {
+  return (
+    admission.kind === 'refused' &&
+    admission.refusal.kind === 'checkout_released' &&
+    admission.refusal.gone
+  );
+}
+
+/**
+ * Record that no wake resumes `run` again: its checkout is gone. Every wake pass skips a run
+ * with this record, and attention shows it, until a resume clears it or the run ends. A
+ * failed run's scheduled resume is dropped in the same write, so it stands as a failed run
+ * nothing moves on, which the item's stop lists.
+ */
+async function recordCheckoutGone(
+  store: Pick<ContinuationStore, 'updateWorkflowRun'>,
+  run: WorkflowRun,
+  cursor: WorkflowResumeCursor
+): Promise<void> {
+  log.warn({ runId: run.id, path: run.working_path }, 'workflow_continuation_checkout_gone');
+  await recordGiveUp(
+    store,
+    run.id,
+    { reason: 'checkout_gone', attempts: 1, path: run.working_path, cursor },
+    run.status === 'failed' ? { scheduled_resume: null } : {}
+  );
+}
+
 /** Record on the run that this host gave up on it, so attention shows it after a restart. */
 async function recordGiveUp(
   store: Pick<ContinuationStore, 'updateWorkflowRun'>,
   runId: string,
-  attempts: number,
-  path: string | null,
-  cursor: WorkflowResumeCursor
+  giveUp: Omit<ContinuationGiveUp, 'at'>,
+  metadata: WorkflowRun['metadata'] = {}
 ): Promise<void> {
   try {
     await store.updateWorkflowRun(runId, {
       metadata: {
-        [CONTINUATION_GIVEN_UP_METADATA_KEY]: {
-          at: new Date().toISOString(),
-          attempts,
-          path,
-          cursor,
-        },
+        ...metadata,
+        [CONTINUATION_GIVEN_UP_METADATA_KEY]: { at: new Date().toISOString(), ...giveUp },
       },
     });
   } catch (error) {
@@ -386,7 +423,11 @@ async function sourceFailureLimitReached(
           { err: sourceError, runId, path: sourceError.path, attempts: count },
           `This host stopped automatically resuming run ${runId}: ${unverifiableSourceGuidance(runId, sourceError)}`
         );
-        await recordGiveUp(store, runId, count, sourceError.path ?? null, cursor);
+        await recordGiveUp(store, runId, {
+          attempts: count,
+          path: sourceError.path ?? null,
+          cursor,
+        });
       }
       return true;
     }

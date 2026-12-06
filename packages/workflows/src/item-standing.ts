@@ -37,8 +37,9 @@ import { LIVE_WORKFLOW_STATUSES, type WorkflowRun } from './schemas/workflow-run
  * or it waits for a scheduled resume) does not fail the item.
  *
  * `state`, the first that holds:
- * - `stopped`, when attention lists work on the item whose owner is provably gone
- *   (`owner_lost`, `preparation_lost`); `runId` names the lost run, when a loss names one.
+ * - `stopped`, when attention lists work on the item that nothing moves (`nothingMovesIt`):
+ *   its owner is provably gone, or the continuation host gave up on it; `runId` names that
+ *   run, when the question names one.
  * - `running`: a run of the item is running.
  * - `waiting`: a run is paused, a question is open on the item, or it waits for an event
  *   outside Archon.
@@ -65,8 +66,8 @@ import { LIVE_WORKFLOW_STATUSES, type WorkflowRun } from './schemas/workflow-run
  * A `failed` or `stopped` item needs a decision: it stays so while the queue lists its stop.
  * A newer run, a merge or an end closes an ordinary stop, except that a run that failed with an
  * unknown outcome stays listed until it is resumed or abandoned. A loss of ownership is the
- * exception: none of those close it, only resuming, abandoning, executing or recovering its
- * work. An item reads `done` only when the engine knows it is.
+ * exception, as is a give-up: none of those close it, only resuming, abandoning, executing or
+ * recovering its work. An item reads `done` only when the engine knows it is.
  */
 export const ITEM_STANDING_STATES = [
   'running',
@@ -108,17 +109,17 @@ export function itemStanding(facts: {
   const status = (wanted: WorkflowRun['status']): boolean =>
     steps.some(run => run.status === wanted);
   const live = steps.filter(run => LIVE_WORKFLOW_STATUSES.includes(run.status));
-  // A stop, a refused start and lost ownership take no answer: they need a decision, so they
+  // A stop, a refused start and work nothing moves take no answer: they need a decision, so they
   // do not make the item wait. Every other question is one the item waits on.
-  const needsDecision = (kind: string): boolean =>
-    kind === 'stopped' || kind === 'refused_start' || ownerGone(kind);
-  const stops = facts.questions.filter(question => needsDecision(question.kind));
-  const asked = facts.questions.some(question => !needsDecision(question.kind));
+  const needsDecision = (question: StandingQuestion): boolean =>
+    question.kind === 'stopped' || question.kind === 'refused_start' || nothingMovesIt(question);
+  const stops = facts.questions.filter(needsDecision);
+  const asked = facts.questions.some(question => !needsDecision(question));
   const at = live.at(-1) ?? steps.at(-1);
   const failedStop = stops.find(stop => stop.kind === 'stopped' && stop.failed !== undefined);
   // A loss that names a run anchors the item over one that names none (a lost preparation):
   // that run is what the operator recovers. The board's reason follows the same run.
-  const losses = facts.questions.filter(question => ownerGone(question.kind));
+  const losses = facts.questions.filter(nothingMovesIt);
   const lost = losses.find(question => question.run !== undefined) ?? losses[0];
   const state = ((): ItemStanding['state'] => {
     if (lost !== undefined) return 'stopped';
@@ -149,16 +150,22 @@ export function itemStanding(facts: {
  */
 type StandingQuestion = Pick<AttentionQueueItem, 'kind'> &
   Partial<Pick<StoppedQueueItem, 'failed' | 'stoppedIn'>> &
-  Partial<Pick<Extract<AttentionQueueItem, { kind: 'owner_lost' }>, 'run'>>;
+  Partial<Pick<Extract<AttentionQueueItem, { kind: 'owner_lost' }>, 'run'>> &
+  Partial<Pick<Extract<AttentionQueueItem, { kind: 'unreadable' }>, 'reason'>>;
 
 /**
- * A question attention lists because the process that owned the work is provably gone: a run
- * or admitted start no process runs (`owner_lost`), or a binding whose preparer died
- * (`preparation_lost`). The store still says the work runs or prepares, but nothing moves it
- * until an operator resumes, abandons, executes or recovers it.
+ * A question attention lists for work nothing moves until an operator resumes, abandons,
+ * executes or recovers it, though the store says it runs, prepares or waits: the process
+ * that owned it is provably gone (a run or admitted start no process runs, `owner_lost`, or
+ * a binding whose preparer died, `preparation_lost`), or the continuation host gave up on a
+ * paused run (`continuation_given_up`).
  */
-function ownerGone(kind: string): boolean {
-  return kind === 'owner_lost' || kind === 'preparation_lost';
+function nothingMovesIt(question: StandingQuestion): boolean {
+  return (
+    question.kind === 'owner_lost' ||
+    question.kind === 'preparation_lost' ||
+    (question.kind === 'unreadable' && question.reason === 'continuation_given_up')
+  );
 }
 
 /**

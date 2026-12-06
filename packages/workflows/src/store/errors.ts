@@ -182,7 +182,8 @@ export function liveDescendantsRefusal(
   );
 }
 
-function checkoutGoneAdvice(runId: string, status: WorkflowRunStatus): string {
+/** What to do with run `runId` in `status` once its checkout is gone. */
+export function checkoutGoneAdvice(runId: string, status: WorkflowRunStatus): string {
   if (status === 'cancelled')
     return 'It is a workflow: sub-run; resume or abandon its parent instead.';
   const restart = `archon workflow run --supersedes ${runId}`;
@@ -193,9 +194,10 @@ function checkoutGoneAdvice(runId: string, status: WorkflowRunStatus): string {
 
 /**
  * `resumeWorkflowRun` or `recoverCancelledFanOutRun` refused a run because the worktree it
- * runs in was released: no record of its checkout is active, or one is being removed. Nothing
- * was written and the run keeps `status`. Unlike `PendingClaimRefusedError`, the caller
- * must not fail the run again.
+ * runs in was released: no record of its checkout is active (`gone`), or one is being
+ * removed, a claim that may still clear and leave the checkout in place. Nothing was written
+ * and the run keeps `status`. Unlike `PendingClaimRefusedError`, the caller must not fail the
+ * run again.
  * The store cannot see whether the checkout's directory survived, so the message says when a
  * retry can work and, for the run's status, what to do otherwise: `--supersedes` takes only
  * an ended run, so a paused or running one is abandoned first, and a cancelled fan-out child
@@ -204,11 +206,14 @@ function checkoutGoneAdvice(runId: string, status: WorkflowRunStatus): string {
 export class ResumeCheckoutReleasedError extends Error {
   constructor(
     public readonly runId: string,
-    public readonly status: WorkflowRunStatus
+    public readonly status: WorkflowRunStatus,
+    public readonly gone: boolean
   ) {
     super(
-      `Run ${runId} cannot resume: the worktree it runs in was removed, or is being removed. It stays ${status}. ` +
-        'Resuming again can work only while its checkout still exists and no removal holds it. ' +
+      (gone
+        ? `Run ${runId} cannot resume: the worktree it runs in was removed. It stays ${status}. `
+        : `Run ${runId} cannot resume: the worktree it runs in is being removed. It stays ${status}. ` +
+          'Resuming again can work if the removal fails and leaves its checkout in place. ') +
         checkoutGoneAdvice(runId, status)
     );
     this.name = 'ResumeCheckoutReleasedError';
