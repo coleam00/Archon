@@ -52,9 +52,11 @@ test('every item is read with the own read of each work order the window does no
   ];
   const order48 = read('48', 'done', { links: [link('49', 'incoming'), link('50', 'incoming')] });
   const asked: string[] = [];
+  let windowQuery: URLSearchParams | undefined;
   globalThis.fetch = ((url: RequestInfo | URL) => {
     const path = String(url);
     asked.push(path.replace(/\?.*$/, ''));
+    if (path.includes('/api/items/window')) windowQuery = new URL(path, 'http://web').searchParams;
     const body = path.includes('/api/items/window') ? { items: window, next: null } : order48;
     return Promise.resolve(
       new Response(JSON.stringify(body), { headers: { 'Content-Type': 'application/json' } })
@@ -63,6 +65,9 @@ test('every item is read with the own read of each work order the window does no
   const items = await listOrderItems('web');
   // One window read and one item read, for 48 alone.
   expect(asked).toEqual(['/api/items/window', '/api/items']);
+  // The whole board in one answer, not a page loop that places every item once per page.
+  expect(windowQuery?.get('all')).toBe('true');
+  expect(windowQuery?.has('after')).toBe(false);
   const order = workOrders(items).find(entry => entry.item.key === '48');
   // Its own read names member 50, which has no run, and gives it its standing.
   expect(order === undefined ? null : orderSummary(order)).toEqual({
