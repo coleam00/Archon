@@ -99,11 +99,11 @@ const mockCloneRepository = mock(async (_url: string) => ({
   codebaseId: 'clone-uuid-1',
   alreadyExisted: false,
 }));
-const mockRegisterRepository = mock(async (_path: string) => ({
+const mockRegisterRepository = mock(async (_path: string, _options?: unknown) => ({
   codebaseId: 'register-uuid-1',
   alreadyExisted: false,
 }));
-const mockRegisterFolder = mock(async (_path: string) => ({
+const mockRegisterFolder = mock(async (_path: string, _name?: unknown, _options?: unknown) => ({
   codebaseId: 'folder-uuid-1',
   alreadyExisted: false,
 }));
@@ -145,6 +145,31 @@ const mockInspectBaseBranch = mock(
     reason: null,
   })
 );
+// Registration of a local path runs the real one rule in core and records
+// which register function it reached.
+const realClone = await import('@archon/core/handlers/clone');
+mock.module('@archon/core/handlers/clone', () => ({
+  ...realClone,
+  registerRepository: (_codebases: unknown, path: string, options: unknown) =>
+    mockRegisterRepository(path, options),
+  registerFolder: (_codebases: unknown, path: string, name: unknown, options: unknown) =>
+    mockRegisterFolder(path, name, options),
+  inspectProjectBaseBranch: mockInspectBaseBranch,
+}));
+const mockFindRegisteredCheckout = mock(
+  async (_root: string): Promise<MockCodebase | null> => null
+);
+const realResolver = await import('@archon/core/services/codebase-checkout-resolver');
+mock.module('@archon/core/services/codebase-checkout-resolver', () => ({
+  ...realResolver,
+  findRegisteredCheckout: (root: string) => mockFindRegisteredCheckout(root),
+}));
+// Identity by default; a test that needs the submitted and canonical paths to differ overrides it.
+const mockCanonicalize = mock(async (path: string) => path);
+const mockFindCodebaseByDefaultCwd = mock(
+  async (_cwd: string): Promise<MockCodebase | null> => null
+);
+
 mock.module('@archon/core', () => ({
   handleMessage: mock(async () => {}),
   getDatabaseType: () => 'sqlite',
@@ -181,7 +206,7 @@ mock.module('@archon/core', () => ({
 
 mock.module('@archon/paths', () => ({
   isInsideArchonWorkspaces: (path: string) => insidePath(workspacesRoot, path),
-  canonicalizeProjectPath: async (path: string) => path,
+  canonicalizeProjectPath: (path: string) => mockCanonicalize(path),
   createLogger: () => ({
     fatal: mock(() => undefined),
     error: mock(() => undefined),
@@ -241,6 +266,7 @@ const listed = <T extends object>(rows: T[]): (T & { item_packs: string[] })[] =
 
 mock.module('@archon/core/db/codebases', () => ({
   listCodebaseClaims: mockListCodebaseClaims,
+  findCodebaseByDefaultCwd: mockFindCodebaseByDefaultCwd,
   getCodebase: mockGetCodebase,
   deleteCodebase: mockDeleteCodebase,
   renameCodebase: mockRenameCodebase,
@@ -942,32 +968,84 @@ describe('POST /api/codebases', () => {
     expect(mockCloneRepository).not.toHaveBeenCalled();
   });
 
-  test('registers a non-git path as a folder project and returns 201', async () => {
-    // A path that is NOT a git repository → findRepoRoot resolves null → folder.
+  test('refuses a path in no git repository without the folder choice', async () => {
     mockFindRepoRoot.mockResolvedValueOnce(null);
-    mockRegisterFolder.mockImplementationOnce(async () => ({
-      codebaseId: 'folder-uuid-1',
-      alreadyExisted: false,
-    }));
-    mockGetCodebase.mockImplementationOnce(async () => ({
-      ...MOCK_CODEBASE,
-      id: 'folder-uuid-1',
-      repository_url: null,
-      kind: 'folder',
-    }));
-
-    const app = makeApp();
-    const response = await app.request('/api/codebases', {
+    const response = await makeApp().request('/api/codebases', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ path: '/tmp/platform' }),
+      body: JSON.stringify({ path: '/tmp/notes' }),
     });
-
-    expect(response.status).toBe(201);
-    expect(mockRegisterFolder).toHaveBeenCalledWith('/tmp/platform', undefined, {
-      baseBranch: undefined,
+    expect(response.status).toBe(422);
+    expect(await response.json()).toEqual({
+      error: 'Not a git repository: /tmp/notes',
+      detail: 'Send "folder": true to register it as a folder project.',
     });
+    expect(mockRegisterFolder).not.toHaveBeenCalled();
     expect(mockRegisterRepository).not.toHaveBeenCalled();
+    expect(mockGetCodebase).not.toHaveBeenCalled();
+  });
+
+  test('names the canonical path in the refusal and registers nothing', async () => {
+    mockCanonicalize.mockImplementation(async path =>
+      path === '/link/notes' ? '/real/notes' : path
+    );
+    mockFindRepoRoot.mockResolvedValueOnce(null);
+    try {
+      const response = await makeApp().request('/api/codebases', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ path: '/link/notes' }),
+      });
+      expect(response.status).toBe(422);
+      expect(((await response.json()) as { error: string }).error).toBe(
+        'Not a git repository: /real/notes'
+      );
+      expect(mockRegisterFolder).not.toHaveBeenCalled();
+      expect(mockRegisterRepository).not.toHaveBeenCalled();
+    } finally {
+      mockCanonicalize.mockImplementation(async path => path);
+    }
+  });
+
+  test('a subdirectory of a registered repository answers 200 with the root project', async () => {
+    mockFindRepoRoot.mockResolvedValueOnce('/home/user/my-repo');
+    mockRegisterRepository.mockResolvedValueOnce({
+      codebaseId: 'root-uuid',
+      alreadyExisted: true,
+    });
+    mockGetCodebase.mockResolvedValueOnce({
+      ...MOCK_CODEBASE,
+      id: 'root-uuid',
+      default_cwd: '/home/user/my-repo',
+    });
+    const response = await makeApp().request('/api/codebases', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ path: '/home/user/my-repo/packages/app' }),
+    });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({
+      id: 'root-uuid',
+      default_cwd: '/home/user/my-repo',
+    });
+    expect(mockRegisterRepository).toHaveBeenCalledWith('/home/user/my-repo', expect.anything());
+  });
+
+  test('registers a repository subdirectory at the repository root', async () => {
+    mockFindRepoRoot.mockResolvedValueOnce('/home/user/my-repo');
+    mockRegisterRepository.mockResolvedValueOnce({
+      codebaseId: 'register-uuid-1',
+      alreadyExisted: false,
+    });
+    mockGetCodebase.mockResolvedValueOnce({ ...MOCK_CODEBASE, id: 'register-uuid-1' });
+    const response = await makeApp().request('/api/codebases', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ path: '/home/user/my-repo/packages/app' }),
+    });
+    expect(response.status).toBe(201);
+    expect(mockRegisterRepository).toHaveBeenCalledWith('/home/user/my-repo', expect.anything());
+    expect(mockRegisterFolder).not.toHaveBeenCalled();
   });
 
   test('when findRepoRoot throws for a missing path, returns 400 without registration', async () => {
@@ -1800,20 +1878,41 @@ test('registration forwards an explicit branch choice', async () => {
   });
 });
 
-test('prefill preserves unknown default and folder results', async () => {
-  for (const result of [
-    { kind: 'repo', defaultBranch: null, reason: 'unknown_head' },
-    { kind: 'folder' },
-  ] satisfies ProjectBaseBranchInspection[]) {
-    mockInspectBaseBranch.mockResolvedValueOnce(result);
+test('prefill of a local path follows the registration rule', async () => {
+  async function inspect(path: string): Promise<unknown> {
     const response = await makeApp().request('/api/codebases/base-branch', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ path: '/repo' }),
+      body: JSON.stringify({ path }),
     });
     expect(response.status).toBe(200);
-    expect(await response.json()).toEqual(result);
+    return response.json();
   }
+  mockInspectBaseBranch.mockClear();
+  // A subdirectory reads the remote default at its repository root.
+  mockFindRepoRoot.mockResolvedValueOnce('/repo');
+  mockInspectBaseBranch.mockResolvedValueOnce({
+    kind: 'repo',
+    defaultBranch: null,
+    reason: 'unknown_head',
+  });
+  expect(await inspect('/repo/pkg')).toEqual({
+    kind: 'repo',
+    defaultBranch: null,
+    reason: 'unknown_head',
+  });
+  expect(mockInspectBaseBranch).toHaveBeenLastCalledWith({ path: '/repo' }, expect.anything());
+  // A path in no repository needs the folder choice.
+  mockFindRepoRoot.mockResolvedValueOnce(null);
+  expect(await inspect('/notes')).toEqual({ kind: 'folder' });
+  // A path registered exactly, even a folder, answers with that project.
+  mockFindCodebaseByDefaultCwd.mockResolvedValueOnce({ ...MOCK_CODEBASE, default_cwd: '/notes' });
+  expect(await inspect('/notes')).toEqual({ kind: 'registered' });
+  // So does a subdirectory of a registered repository.
+  mockFindRepoRoot.mockResolvedValueOnce('/repo');
+  mockFindRegisteredCheckout.mockResolvedValueOnce({ ...MOCK_CODEBASE, default_cwd: '/repo' });
+  expect(await inspect('/repo/pkg')).toEqual({ kind: 'registered' });
+  expect(mockInspectBaseBranch).toHaveBeenCalledTimes(1);
 });
 
 test('registration reports typed branch and folder errors as bad requests', async () => {

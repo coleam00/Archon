@@ -2174,7 +2174,7 @@ describe('remote registration identity', () => {
         return Promise.resolve({ stdout: 'https://github.com/owner/repo', stderr: '' });
       return Promise.resolve({ stdout: '', stderr: '' });
     });
-    mockListCodebaseClaims.mockResolvedValueOnce([existingCodebase]);
+    mockListCodebaseClaims.mockResolvedValue([existingCodebase]);
 
     const error = await registerRepository('/home/user/repo').then(
       () => undefined,
@@ -2205,7 +2205,7 @@ describe('remote registration identity', () => {
         return Promise.resolve({ stdout: 'https://github.com/owner/repo', stderr: '' });
       return Promise.resolve({ stdout: '', stderr: '' });
     });
-    mockListCodebaseClaims.mockResolvedValueOnce([existingCodebase]);
+    mockListCodebaseClaims.mockResolvedValue([existingCodebase]);
     const lookalike = '/mnt/backup/.archon/workspaces/owner/repo/source';
 
     const error = await registerRepository(lookalike).then(
@@ -2233,7 +2233,7 @@ describe('remote registration identity', () => {
         return Promise.resolve({ stdout: 'https://github.com/owner/repo', stderr: '' });
       return Promise.resolve({ stdout: '', stderr: '' });
     });
-    mockListCodebaseClaims.mockResolvedValueOnce([existingCodebase]);
+    mockListCodebaseClaims.mockResolvedValue([existingCodebase]);
 
     const error = await registerRepository('/home/user/we"ird').then(
       () => undefined,
@@ -2255,7 +2255,7 @@ describe('remote registration identity', () => {
     });
     spyFsAccess.mockResolvedValue(undefined);
     // A matching remote reuses the registered checkout before cloning.
-    mockListCodebaseClaims.mockResolvedValueOnce([existingCodebase]);
+    mockListCodebaseClaims.mockResolvedValue([existingCodebase]);
     mockCreateCodebase.mockResolvedValueOnce(makeCodebase() as ReturnType<typeof makeCodebase>);
 
     const result = await cloneRepository('https://github.com/owner/repo');
