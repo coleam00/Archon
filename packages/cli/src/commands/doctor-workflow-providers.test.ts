@@ -33,7 +33,6 @@ mock.module('./doctor-skill', () => ({ checkArchonSkill: hostCheck }));
 mock.module('./doctor-platforms', () => ({
   checkGitHubApp: hostCheck,
   checkSlack: hostCheck,
-  checkTelegram: hostCheck,
 }));
 const providerChecks = await import('./doctor-providers');
 mock.module('./doctor-providers', () => ({

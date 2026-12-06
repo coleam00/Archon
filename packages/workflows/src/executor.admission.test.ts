@@ -309,6 +309,90 @@ describe('concurrent-run guard', () => {
 
 // The lock query returns running, paused and fresh-pending rows, and each needs its own
 // next action: telling a user to "wait" on a run paused for their own approval strands them.
+describe('guarded scratch cleanup (#6750)', () => {
+  const cleanupFlag = (): unknown =>
+    mockExecuteDagWorkflow.mock.calls[0]?.[0].guardedScratchCleanup;
+  const child = (metadata: Record<string, unknown> = {}): WorkflowRun =>
+    makeRun({ parent_run_id: 'parent-run', working_path: '/tmp', metadata });
+
+  const withSubrun = (isolation?: 'inherit' | 'worktree') =>
+    makeWorkflow({
+      nodes: [
+        {
+          id: 'child',
+          kind: 'workflow',
+          workflow: 'child-wf',
+          ...(isolation ? { isolation } : {}),
+        },
+      ],
+    });
+
+  it.each<[string, Parameters<typeof startWorkflow>[0]]>([
+    ['a run holding the path lock alone in a registered worktree', {}],
+    ['a run whose sub-run gets a worktree of its own', { workflow: withSubrun('worktree') }],
+  ])('is on for %s', async (_, input) => {
+    await startWorkflow({ ...input, options: { worktreeEnvId: 'env-1' } });
+    expect(cleanupFlag()).toBe(true);
+  });
+
+  it.each<[string, Parameters<typeof startWorkflow>[0]]>([
+    ['a run with no registered worktree', {}],
+    [
+      // A paused child resumes past the path lock, beside the parent's later nodes.
+      'a run that starts a sub-run in its own checkout',
+      { workflow: withSubrun(), options: { worktreeEnvId: 'env-1' } },
+    ],
+    [
+      'a run without the path lock',
+      { workflow: makeWorkflow({ mutates_checkout: false }), options: { worktreeEnvId: 'env-1' } },
+    ],
+    [
+      'a sub-run whose ancestor works in the same checkout',
+      {
+        store: makeStore({
+          getRunAncestry: mock(async () => [makeRun({ id: 'parent-run', working_path: '/tmp' })]),
+        }),
+        options: { preCreatedRun: child(), worktreeEnvId: 'env-1' },
+      },
+    ],
+    [
+      // A fan-out child takes the full admission path even when lockless; only the
+      // skipped path lock keeps it from counting as alone.
+      'a lockless fan-out child alone in its registered worktree',
+      {
+        workflow: makeWorkflow({ mutates_checkout: false }),
+        options: {
+          preCreatedRun: child({ parent_node_id: 'fan', child_index: 0 }),
+          worktreeEnvId: 'env-1',
+        },
+      },
+    ],
+    [
+      'a fan-out child sharing the checkout with a sibling',
+      {
+        store: makeStore({
+          findChildRuns: mock(async () => [
+            makeRun({
+              id: 'sibling-run',
+              parent_run_id: 'parent-run',
+              working_path: '/tmp',
+              metadata: { parent_node_id: 'fan', child_index: 1 },
+            }),
+          ]),
+        }),
+        options: {
+          preCreatedRun: child({ parent_node_id: 'fan', child_index: 0 }),
+          worktreeEnvId: 'env-1',
+        },
+      },
+    ],
+  ])('is off for %s', async (_, input) => {
+    await startWorkflow(input);
+    expect(mockExecuteDagWorkflow).toHaveBeenCalled();
+    expect(cleanupFlag()).toBe(false);
+  });
+});
+
 describe('checkout-in-use message', () => {
   const blocker = (overrides: Partial<WorkflowRun>) =>
     makeRun({ id: 'abc12345-rest-of-uuid', workflow_name: 'archon-implement', ...overrides });

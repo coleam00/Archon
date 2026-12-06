@@ -30,8 +30,7 @@ export type CodexConfig = Record<string, JsonValue>;
  * Resolve Codex's reasoning effort from Archon's inputs.
  *
  * Precedence: `nodeConfig.effort` > `assistants.codex.modelReasoningEffort`
- * from config.yaml — mirroring Copilot's `resolveCopilotReasoning`, so a workflow's
- * declared depth beats the install default on both providers alike.
+ * from config.yaml, so a workflow's declared depth beats the install default.
  *
  * Codex accepts every rung on Archon's ladder. A value that is not on the
  * ladder at all falls back to the config default rather than being invented;

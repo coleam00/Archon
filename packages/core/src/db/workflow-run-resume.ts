@@ -58,7 +58,7 @@ import { getLog, normalizeMetadata, runCheckoutReleased } from './workflow-run-s
  * List every resumable (failed/paused) run of a workflow scoped to (parent conversation,
  * codebase). The orchestrator (all platforms) continues one only when it is the single run a
  * chat message could continue; with more than one it continues none and lists them. Codebase
- * scope prevents cross-project resume on persistent chat conversation IDs (Telegram chat_id,
+ * scope prevents cross-project resume on persistent chat conversation IDs (chat_id,
  * Slack thread, etc.).
  *
  * The order (paused first, then newest within a status) only orders that listing.

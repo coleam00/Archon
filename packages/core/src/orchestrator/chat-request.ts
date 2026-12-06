@@ -384,7 +384,7 @@ export async function prepareChatTurnRequest(
   //
   // A request whose vendor has a connected credential that failed must not run: it
   // would authenticate with the host's login. A provider whose credentials have no
-  // static vendor for the model (OpenCode, an unparsed Pi model) consumes no stored
+  // static vendor for the model (a dynamic catalog, an unparsed Pi model) consumes no stored
   // credential, so it is not checked, as in workflow preflight.
   const delivery =
     isPerUserProviderKeysEnabled() && executionUserId

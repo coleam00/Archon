@@ -24,6 +24,7 @@ import {
   type CheckoutHandoffRunMetadata,
   type PreparedWorkflowLaunch,
 } from '@archon/workflows/schemas/resource-start';
+import type { ExecuteWorkflowOptions } from '@archon/workflows/executor';
 import type { ResolvedWorkflow } from '@archon/workflows/schemas/workflow';
 import type { OwnedWorktree, WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import { adoptRegisteredWorktree, resolveWorkflowAdoption } from '../operations/workflow-adoption';
@@ -327,6 +328,22 @@ export interface ExecutionLane {
   cutFromCommit?: string;
   resolvedBaseBranch?: string;
   ownedWorktree?: OwnedWorktree;
+}
+
+/** What the engine learns about the checkout from the lane its run was placed in. */
+export function executionLaneOptions(
+  lane: ExecutionLane
+): Pick<
+  ExecuteWorkflowOptions,
+  'ownedWorktree' | 'worktreeEnvId' | 'cutFromCommit' | 'resolvedBaseBranch'
+> {
+  return {
+    ownedWorktree: lane.ownedWorktree,
+    // Set only for a worktree lane: the registered environment whose checkout is `cwd`.
+    worktreeEnvId: lane.envId,
+    ...(lane.cutFromCommit !== undefined ? { cutFromCommit: lane.cutFromCommit } : {}),
+    resolvedBaseBranch: lane.resolvedBaseBranch,
+  };
 }
 
 /** Lay out the lane an admitted run was prepared with. */

@@ -307,7 +307,7 @@ To help a user decide scope: persistent default → edit config.yaml (below);
 a named alternate setup they will reuse → a config layer;
 a one-time experiment → `--model` flags.
 
-## Adapters (Slack / Telegram / GitHub / Discord / Web)
+## Adapters (Slack / GitHub / Web)
 
 Adapters let platforms drive Archon remotely. Each configures via env vars and is
 verified by `doctor`. The web UI is the zero-config surface:
@@ -317,7 +317,8 @@ archon serve            # web console; downloads the server and UI on first run 
 ```
 
 Set up a chat adapter only when the user actually asks to drive Archon from that
-platform — do not proactively configure Slack/Telegram/Discord.
+platform — do not proactively configure Slack. Slack is the only supported chat
+platform and GitHub the only supported forge; others need a community plugin.
 
 ## Project initialization for workflow authoring
 

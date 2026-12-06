@@ -10,7 +10,12 @@
 import { mock, type Mock } from 'bun:test';
 import { join, relative } from 'path';
 import * as realStorage from '@archon/paths/archon-paths';
-import { clearRegistry, providerRegistry } from '@archon/providers';
+import {
+  clearRegistry,
+  getProviderCapabilities,
+  providerRegistry,
+  registerProvider,
+} from '@archon/providers';
 import { registerBuiltinProviders, registerCommunityProviders } from '@archon/providers/in-process';
 import type { WorkflowEmitterEvent } from '../event-emitter';
 import type { IWorkflowPlatform, WorkflowConfig, WorkflowDeps } from '../deps';
@@ -135,6 +140,18 @@ mock.module('../event-emitter', () => ({ getWorkflowEventEmitter: mock(() => moc
 clearRegistry();
 registerBuiltinProviders();
 registerCommunityProviders();
+// A provider with no reasoning control, as a community plugin may declare.
+registerProvider({
+  id: 'no-effort',
+  displayName: 'no-effort',
+  builtIn: false,
+  capabilities: { ...getProviderCapabilities('claude'), effortControl: false },
+  credentials: { kind: 'static', specs: [], vendorFor: () => undefined },
+  parseConfig: raw => raw,
+  factory: () => {
+    throw new Error('the executor tests mock deps.getAgentProvider');
+  },
+});
 
 export function resetExecutorMocks(): void {
   mockLogFn.mockClear();
