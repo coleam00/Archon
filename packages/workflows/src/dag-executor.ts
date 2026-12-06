@@ -547,7 +547,7 @@ async function createRunContext(
     priorUsage,
     workflowSourceRoots,
   } = options;
-  const { nodeOutputs, persistScope, itemScope, namedResumeSourceIds, nodeSessionHandles } =
+  const { nodeOutputs, persistScope, itemScope, forkableSessionNodeIds, nodeSessionHandles } =
     restored;
   const workflowRef = selectModelRef(workflow.model, aiProfile);
   const workflowTier = workflowRef && isTierName(workflowRef) ? workflowRef : undefined;
@@ -618,7 +618,7 @@ async function createRunContext(
     priorCompletedNodes,
     replayedFailures,
     nodeSessionHandles,
-    namedResumeSourceIds,
+    forkableSessionNodeIds,
     lastSequentialSession: undefined,
     warnedProviderConflicts: new Set<string>(),
     totalCostUsd: priorUsage?.costUsd,

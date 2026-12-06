@@ -377,6 +377,7 @@ A relative path resolves from the invoking directory before the repository root.
 | `fixture.reached` | Nodes that must complete or be stubbed |
 | `fixture.inputs` | Values for the workflow's declared inputs |
 | `fixture.resolved-text-contains` | Map of node id to a fragment that must appear in that node's resolved text |
+| `fixture.session-continues` | Map of node id to the session that `context: { resume }` node's first reached turn continues: its named source, a newer upstream resumer, or a completed loop group's export as `<group>__archon_resume__<source>` |
 | `fixture.iteration-stubs` | Map of node id to a nonempty array of outputs, selected by local loop iteration; the final entry repeats |
 | `exec-code` | `true` executes unstubbed `bash:`/`script:` bodies and declared loop `until_bash` probes in a scratch worktree of `HEAD` |
 

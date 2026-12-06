@@ -4,7 +4,7 @@
  */
 import { join as joinPath } from 'path';
 import { requireProvider, sessionPreview } from '@archon/provider-contract';
-import type { AgentNode } from '../../../schemas';
+import type { AgentNode, SessionCursor } from '../../../schemas';
 import type { WorkflowNodeSession } from '../../../schemas';
 import {
   isNodeContextResume,
@@ -31,8 +31,10 @@ import {
   type PersistScope,
   type RunLayersContext,
   type SessionResumeIntent,
+  forkableHandle,
   sessionCheckpoint,
 } from '../../run-context';
+import { namedStart, type NamedSessionRecord, type ResumeFork } from '../../resume-lineage';
 import { executeAgentNode } from './agent';
 
 interface SessionSelection {
@@ -40,6 +42,10 @@ interface SessionSelection {
   resumeIntent: SessionResumeIntent;
   /** The node names its session source with `context: { resume }`. */
   named: boolean;
+  /** For a named resume that forks: the point it forks and the branches it dropped. */
+  fork?: ResumeFork;
+  /** For a named resume: what the session it completes in records (`namedStart`). */
+  record?: NamedSessionRecord;
 }
 
 export async function dispatchAgentNode(
@@ -114,7 +120,7 @@ export async function dispatchAgentNode(
           iteration,
           sessionCheckpoint(ctx, node, provider),
           attemptListings,
-          session.resumeIntent
+          { intent: session.resumeIntent, fork: session.fork }
         );
       }),
     { state: 'failed', output: '', error: 'Node did not execute' },
@@ -201,6 +207,7 @@ export async function dispatchAgentNode(
     output,
     sessionProvider: provider,
     ...(resolvedNodeModel !== undefined ? { sessionModel: resolvedNodeModel } : {}),
+    ...(session.record !== undefined ? { sessionRecord: session.record } : {}),
   };
 }
 
@@ -536,32 +543,62 @@ function selectNamedSession(
   provider: string,
   sourceNodeId: string
 ): SessionSelection {
-  const ownerCursor = ctx.bodySessionCursors?.get(node.id);
-  const resumeIntent: SessionResumeIntent =
-    ownerCursor !== undefined ? 'owner-continuation' : 'source-fork';
-  const sourceHandle = ownerCursor ?? ctx.nodeSessionHandles?.get(sourceNodeId);
-  if (sourceHandle === undefined) {
-    throw new Error(
-      `Node '${node.id}' cannot resume '${sourceNodeId}': the completed source has no available provider session.`
+  // Computed once, before the retry loop: every attempt and reask forks this same point.
+  // A loop owner that already holds a turn forks its own last completed turn, so a failed
+  // attempt never enters its branch either. Every named turn forks, so every session id
+  // recorded below is immutable: a group export relies on that (`resolveGroupExport`).
+  const { fork, forked, record } = namedStart(
+    ctx.layers.flat(),
+    node.id,
+    sourceNodeId,
+    key => forkableHandle(ctx, key),
+    ctx.resumeEntryLineages?.get(sourceNodeId),
+    ctx.bodySessionCursors?.get(node.id)
+  );
+  const sourceLabel =
+    fork.forkKey === sourceNodeId
+      ? `'${sourceNodeId}'`
+      : `'${sourceNodeId}' through '${fork.forkKey}'`;
+  const handle = forked;
+  assertForkable(ctx, node, provider, sourceLabel, handle);
+  if (fork.dropped.length > 0) {
+    getLog().info(
+      { nodeId: node.id, sourceNodeId, forkedNodeId: fork.forkKey, dropped: fork.dropped },
+      'dag.session_branches_dropped'
     );
   }
-  if (sourceHandle.sessionId.trim() === '') {
+  return {
+    resumeSessionId: handle.sessionId,
+    resumeIntent: 'source-fork',
+    named: true,
+    fork,
+    ...(record !== undefined ? { record } : {}),
+  };
+}
+
+function assertForkable(
+  ctx: RunLayersContext,
+  node: AgentNode,
+  provider: string,
+  sourceLabel: string,
+  handle: SessionCursor | undefined
+): asserts handle is SessionCursor {
+  if (handle === undefined || handle.sessionId.trim() === '') {
     throw new Error(
-      `Node '${node.id}' cannot resume '${sourceNodeId}': the completed source has no available provider session.`
+      `Node '${node.id}' cannot resume ${sourceLabel}: the completed source has no available provider session.`
     );
   }
-  if (sourceHandle.provider !== provider) {
+  if (handle.provider !== provider) {
     throw new Error(
-      `Node '${node.id}' cannot resume '${sourceNodeId}': source provider '${sourceHandle.provider}' does not match resolved provider '${provider}'.`
+      `Node '${node.id}' cannot resume ${sourceLabel}: source provider '${handle.provider}' does not match resolved provider '${provider}'.`
     );
   }
   const caps = requireProvider(ctx.deps.providers, provider).capabilities;
-  if (!caps.sessionResume || (resumeIntent === 'source-fork' && caps.sessionFork !== true)) {
+  if (!caps.sessionResume || caps.sessionFork !== true) {
     throw new Error(
-      `Node '${node.id}' cannot resume '${sourceNodeId}': resolved provider '${provider}' does not support immutable session forks.`
+      `Node '${node.id}' cannot resume ${sourceLabel}: resolved provider '${provider}' does not support immutable session forks.`
     );
   }
-  return { resumeSessionId: sourceHandle.sessionId, resumeIntent, named: true };
 }
 
 /**

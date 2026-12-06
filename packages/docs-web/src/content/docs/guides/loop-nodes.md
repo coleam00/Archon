@@ -981,8 +981,16 @@ nodes:
             additionalProperties: false
 ```
 
-The owner's first executed turn immutably forks `implement`, preserving the source.
-Subsequent iterations continue that private branch with the same session ID. Reviewers
+The owner's first executed turn immutably forks `implement`, preserving the source. When
+a node upstream of the group also resumed `implement`, such as a `fix` step between them,
+the owner forks the newest such node instead, so it carries that node's turns too (see
+[Chains of resumers](/reference/workflow-language/#chains-of-resumers)).
+Each later owner turn forks the owner's own last completed turn, so the branch keeps every
+completed turn and never a failed or rejected attempt. Once the
+group completes, a node after it that resumes `implement` continues the latest session the
+group's owners of `implement` continued, an owner in a nested group included. When owners
+diverged, it continues their last shared session and the group's node record names the
+branches it gave up. Reviewers
 start fresh and cannot replace the owner's cursor. Explicit named ownership also wins
 over `fresh_context` and parallel-layer resets. Multiple owners fork separate branches;
 a skipped owner keeps its cursor, or waits to fork until its first executed turn.
@@ -998,8 +1006,8 @@ as is an include with `fan_out:`, which has no single session. A source in the s
 cursors for each enclosing invocation. Nested pauses retain every enclosing
 owner cursor and resume within the paused enclosing iteration before advancing.
 The resolved provider must match the source and
-support session resume and immutable forks. Missing context or a replacement owner
-session ID fails the node rather than starting a new conversation.
+support session resume and immutable forks. Missing context, or a provider that hands back
+the session it was asked to fork, fails the node rather than starting a new conversation.
 
 ### One node across rounds: `context: same`
 

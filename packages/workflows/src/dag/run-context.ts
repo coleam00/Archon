@@ -25,9 +25,13 @@ import type {
   WorkflowNodeSession,
   WorkflowRun,
 } from '../schemas';
-import { isNodeContextResume, isNodeContextSame, type NodeContext } from '../schemas';
 import type { DagResumeSnapshot, PersistedNodeOutput, PriorFailedNode } from '../store';
 import type { RunBudgetLedger } from '../run-budget';
+import {
+  isExportedSessionKey,
+  type NamedSessionRecord,
+  type ResumeLineage,
+} from './resume-lineage';
 import type { ModelAliasPreset, ResolvedAiProfile, TierName } from '../model-validation';
 import type { ExecutionContext, ProviderCapabilities, TokenUsage } from '@archon/provider-contract';
 import type { LoopBodyScope } from './loop-scope';
@@ -66,6 +70,8 @@ export interface LayerNodeResult {
   sessionProvider?: string;
   /** The model the node resolved to, when it resolved one; recorded with its session. */
   sessionModel?: string;
+  /** For a named resume: what its session records on its cursor (`namedStart`). */
+  sessionRecord?: NamedSessionRecord;
 }
 
 /**
@@ -241,7 +247,13 @@ export interface RunLayersContext extends RunInputs, RunDerived {
    */
   replayedFailures?: ReadonlyMap<string, PriorFailedNode>;
   nodeSessionHandles?: Map<string, SequentialSessionCursor>;
-  namedResumeSourceIds?: ReadonlySet<string>;
+  /** Nodes whose completed session a later named resume may fork; see `collectForkableSessionNodes`. */
+  forkableSessionNodeIds?: ReadonlySet<string>;
+  /**
+   * Inside a loop_group body: per source outside the body, the lineage the group was
+   * reached with, which a body owner's first turn continues. Undefined at top level.
+   */
+  resumeEntryLineages?: ReadonlyMap<string, ResumeLineage>;
   bodySessionCursors?: Map<string, SessionCursor>;
   bodySessionCursorAncestry?: Map<string, Map<string, SessionCursor>>;
   /** Sequential-session threading cursor (mutated by runLayers). Provider-tagged so the
@@ -357,15 +369,15 @@ export function aiNodeEnvironment(
 }
 
 /**
- * The checkpoint through which a node another node names in `context: { resume }` records
- * its provider session as soon as the provider reports it. Undefined for every other node.
+ * The checkpoint through which a node whose session a named resume may fork records its
+ * provider session as soon as the provider reports it. Undefined for every other node.
  */
 export function sessionCheckpoint(
   ctx: RunLayersContext,
   node: DagNode,
   provider: string
 ): SessionCheckpoint | undefined {
-  if (ctx.nodeSessionHandles === undefined || ctx.namedResumeSourceIds?.has(node.id) !== true) {
+  if (ctx.nodeSessionHandles === undefined || ctx.forkableSessionNodeIds?.has(node.id) !== true) {
     return undefined;
   }
   return async (sessionId: string): Promise<void> => {
@@ -379,14 +391,14 @@ export function sessionCheckpoint(
 }
 
 /**
- * A loop_group body node owns a private session cursor continued across iterations when
- * it resumes a source outside its own body, or declares `context: same`. A same-body
- * source is forked afresh in every iteration, so its consumer never owns a cursor.
+ * The session a named resume in this scope may fork under `key`: a completed node's, or a
+ * group's export. Inside a body an export lives with the owner cursors, which every pause
+ * persists; an owner's own cursor is never found this way, so a body walk sees only the
+ * turns of the current iteration.
  */
-export function ownsBodySessionCursor(
-  node: { context?: NodeContext },
-  bodyNodeIds: ReadonlySet<string>
-): boolean {
-  if (isNodeContextSame(node.context)) return true;
-  return isNodeContextResume(node.context) && !bodyNodeIds.has(node.context.resume);
+export function forkableHandle(ctx: RunLayersContext, key: string): SessionCursor | undefined {
+  return (
+    ctx.nodeSessionHandles?.get(key) ??
+    (isExportedSessionKey(key) ? ctx.bodySessionCursors?.get(key) : undefined)
+  );
 }
