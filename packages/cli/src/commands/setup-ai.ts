@@ -139,10 +139,10 @@ export async function confirmModelTiers(provider: string): Promise<void> {
   }
 
   log.warning(
-    `No built-in model tiers exist for provider '${provider}'. Until they are configured:\n` +
-      "  - chat fails: it uses the 'large' tier\n" +
-      "  - conversation titles fail: they use the 'small' tier\n" +
-      '  - bundled workflows fail: they use small/medium/large\n' +
+    `No built-in model tiers exist for provider '${provider}'. Set at least one tier:\n` +
+      "  - chat uses the 'large' tier, conversation titles the 'small' tier, bundled workflows all three\n" +
+      '  - a tier that is not set falls back to the nearest one that is, so one tier is enough\n' +
+      '  - until one is set, chat, titles and bundled workflows fail\n' +
       'A default model chosen for the provider does not stand in for a tier.\n' +
       tierSetupInstructions('<tier>', provider)
   );

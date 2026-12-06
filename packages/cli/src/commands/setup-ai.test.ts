@@ -216,14 +216,14 @@ describe('confirmModelTiers', () => {
     removeTempTree(home);
   });
 
-  it('for a provider without built-in tiers, names the tier chat and titles use and where to set it', async () => {
+  it('for a provider without built-in tiers, names the tiers chat and titles use, that one tier is enough, and where to set it', async () => {
     const warning = spyOn(prompts.log, 'warning').mockImplementation(() => undefined);
     try {
       await confirmModelTiers('pi');
       const text = warning.mock.calls.flat().join('');
-      expect(text).toContain("chat fails: it uses the 'large' tier");
-      expect(text).toContain("conversation titles fail: they use the 'small' tier");
-      expect(text).toContain('bundled workflows fail');
+      expect(text).toContain("chat uses the 'large' tier");
+      expect(text).toContain("conversation titles the 'small' tier");
+      expect(text).toContain('one tier is enough');
       expect(text).toContain(TIER_SETTINGS_PATH);
       expect(text).toContain('archon ai tier set <tier> pi <model>');
     } finally {
