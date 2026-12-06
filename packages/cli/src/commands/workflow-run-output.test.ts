@@ -1120,10 +1120,8 @@ describe('workflowRunCommand — progress rendering', () => {
   it.each([false, true])(
     'prints recorded coverage on completion and keeps failure semantics, failure=%s',
     async failure => {
-      const { createInMemoryWorkflowStore, createInMemoryWorkflowHostStore } = await import(
-        '../test-support/workflow-store'
-      );
-      const store = createInMemoryWorkflowStore(createInMemoryWorkflowHostStore());
+      const { createScratchWorkflowStore } = await import('../test-support/workflow-store');
+      const store = await createScratchWorkflowStore(trackTempRootsForOutput);
       const run = await store.createWorkflowRun({
         workflow_name: 'usage',
         user_message: '',
@@ -1161,10 +1159,8 @@ describe('workflowRunCommand — progress rendering', () => {
   );
 
   it('sends the result card before reading usage', async () => {
-    const { createInMemoryWorkflowStore, createInMemoryWorkflowHostStore } = await import(
-      '../test-support/workflow-store'
-    );
-    const store = createInMemoryWorkflowStore(createInMemoryWorkflowHostStore());
+    const { createScratchWorkflowStore } = await import('../test-support/workflow-store');
+    const store = await createScratchWorkflowStore(trackTempRootsForOutput);
     const run = await store.createWorkflowRun({
       workflow_name: 'usage',
       user_message: '',

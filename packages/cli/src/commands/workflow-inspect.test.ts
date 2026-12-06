@@ -24,7 +24,7 @@ import { randomUUID } from 'node:crypto';
 import { hostname, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { RUN_ARTIFACTS_ENGINE_SUBDIR } from '@archon/paths';
-import { removeTempTree } from '@archon/paths/test-utils';
+import { removeTempTree, trackTempRoots } from '@archon/paths/test-utils';
 import type { WorkflowEventRow } from '@archon/core/schemas/workflow-event';
 import { workflowGetCommand, workflowStatusCommand } from './workflow-query';
 import { buildNodeSummaries, formatFanOutOutcome } from './workflow-node-summaries';
@@ -48,6 +48,7 @@ function recordedOwnerRun(id: string, owner: { host: string; pid: number }) {
   };
 }
 
+const trackStoreRoot = trackTempRoots();
 const VERBOSE_EVENTS_FIXTURE: WorkflowEventRow[] = [
   {
     id: 'event-without-node',
@@ -1009,10 +1010,8 @@ describe('workflowGetCommand', () => {
     ['verbose', true, false],
     ['raw events', true, true],
   ])('adds recorded coverage to JSON in the %s mode', async (_mode, verbose, rawEvents) => {
-    const { createInMemoryWorkflowStore, createInMemoryWorkflowHostStore } = await import(
-      '../test-support/workflow-store'
-    );
-    const store = createInMemoryWorkflowStore(createInMemoryWorkflowHostStore());
+    const { createScratchWorkflowStore } = await import('../test-support/workflow-store');
+    const store = await createScratchWorkflowStore(trackStoreRoot);
     const run = await store.createWorkflowRun({
       workflow_name: 'usage',
       user_message: '',
@@ -1058,10 +1057,8 @@ describe('workflowGetCommand', () => {
   });
 
   it('reports a paid interactive loop suspension without inventing stored totals', async () => {
-    const { createInMemoryWorkflowStore, createInMemoryWorkflowHostStore } = await import(
-      '../test-support/workflow-store'
-    );
-    const store = createInMemoryWorkflowStore(createInMemoryWorkflowHostStore());
+    const { createScratchWorkflowStore } = await import('../test-support/workflow-store');
+    const store = await createScratchWorkflowStore(trackStoreRoot);
     const run = await store.createWorkflowRun({ workflow_name: 'usage', user_message: '' });
     await store.claimPendingWorkflowRun(run.id, '/tmp/usage-fixture');
     const started = startNodeExecution({
@@ -1106,10 +1103,8 @@ describe('workflowGetCommand', () => {
   });
 
   it('adds usage to JSON for a running run with recorded AI history', async () => {
-    const { createInMemoryWorkflowStore, createInMemoryWorkflowHostStore } = await import(
-      '../test-support/workflow-store'
-    );
-    const store = createInMemoryWorkflowStore(createInMemoryWorkflowHostStore());
+    const { createScratchWorkflowStore } = await import('../test-support/workflow-store');
+    const store = await createScratchWorkflowStore(trackStoreRoot);
     const run = await store.createWorkflowRun({
       workflow_name: 'usage',
       user_message: '',
@@ -1131,10 +1126,8 @@ describe('workflowGetCommand', () => {
   });
 
   it('prints one usage line for a fully recorded run and a line per gap otherwise', async () => {
-    const { createInMemoryWorkflowStore, createInMemoryWorkflowHostStore } = await import(
-      '../test-support/workflow-store'
-    );
-    const store = createInMemoryWorkflowStore(createInMemoryWorkflowHostStore());
+    const { createScratchWorkflowStore } = await import('../test-support/workflow-store');
+    const store = await createScratchWorkflowStore(trackStoreRoot);
     for (const mixed of [false, true]) {
       const run = await store.createWorkflowRun({
         workflow_name: 'usage',
@@ -1163,10 +1156,8 @@ describe('workflowGetCommand', () => {
   });
 
   it('treats a planned node that has not started as pending, not a usage gap', async () => {
-    const { createInMemoryWorkflowStore, createInMemoryWorkflowHostStore } = await import(
-      '../test-support/workflow-store'
-    );
-    const store = createInMemoryWorkflowStore(createInMemoryWorkflowHostStore());
+    const { createScratchWorkflowStore } = await import('../test-support/workflow-store');
+    const store = await createScratchWorkflowStore(trackStoreRoot);
     const run = await store.createWorkflowRun({
       workflow_name: 'bash-layers',
       user_message: '',
@@ -1198,10 +1189,8 @@ describe('workflowGetCommand', () => {
   });
 
   it('prints no usage block for a persisted deterministic-only run', async () => {
-    const { createInMemoryWorkflowStore, createInMemoryWorkflowHostStore } = await import(
-      '../test-support/workflow-store'
-    );
-    const store = createInMemoryWorkflowStore(createInMemoryWorkflowHostStore());
+    const { createScratchWorkflowStore } = await import('../test-support/workflow-store');
+    const store = await createScratchWorkflowStore(trackStoreRoot);
     const run = await store.createWorkflowRun({
       workflow_name: 'bash-only',
       user_message: '',
@@ -1228,10 +1217,8 @@ describe('workflowGetCommand', () => {
   });
 
   it('reports creation age and JSON creation time after an actual store resume', async () => {
-    const { createInMemoryWorkflowStore, createInMemoryWorkflowHostStore } = await import(
-      '../test-support/workflow-store'
-    );
-    const store = createInMemoryWorkflowStore(createInMemoryWorkflowHostStore());
+    const { createScratchWorkflowStore } = await import('../test-support/workflow-store');
+    const store = await createScratchWorkflowStore(trackStoreRoot);
     const run = await store.createWorkflowRun({ workflow_name: 'age', user_message: '' });
     const creation = new Date(Date.now() - 4 * 3600_000);
     await store.backdate(run.id, { started_at: creation });
