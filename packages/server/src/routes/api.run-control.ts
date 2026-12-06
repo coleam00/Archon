@@ -9,7 +9,8 @@ import {
   AbandonRefusedError,
   CancelRefusedError,
   type CancelWorkflowResult,
-  ResumeRefusedError,
+  resumeRefusalOf,
+  type ResumeRefusal,
   describeAbandonOwner,
   describeReleasedWorktrees,
   type WorkflowOperations,
@@ -95,7 +96,9 @@ const resumeWorkflowRunRoute = createRoute({
     400: jsonError('Bad request'),
     403: jsonError('Run action forbidden'),
     404: jsonError('Not found'),
-    409: jsonError('Resource busy; the run keeps its state'),
+    409: jsonError(
+      'Other work holds what the run needs (resource, item, run limit, checkout or claim); the run keeps its state'
+    ),
     500: jsonError('Server error'),
   },
 });
@@ -326,7 +329,8 @@ export function registerRunControlRoutes(
       });
     } catch (error) {
       if (error instanceof RunActionForbiddenError) return apiError(c, 403, error.message);
-      if (error instanceof ResumeRefusedError) return apiError(c, 400, error.message);
+      const refusal = resumeRefusalOf(error);
+      if (refusal) return apiError(c, resumeRefusalStatus(refusal), refusal.message);
       getLog().error({ err: error, runId }, 'api.workflow_run_resume_failed');
       return apiError(c, 500, 'Failed to resume workflow run');
     }
@@ -523,9 +527,9 @@ async function resumeHeadlessRun(
     undefined,
     checkedResumeCursor(run)
   );
-  if (headless.kind !== 'resumed' && headless.kind !== 'not_resumed')
-    return apiError(c, 409, headless.message);
-  if (headless.kind === 'not_resumed') {
+  if (headless.kind === 'refused')
+    return apiError(c, resumeRefusalStatus(headless.refusal), headless.refusal.message);
+  if (headless.kind === 'unavailable') {
     return apiError(
       c,
       400,
@@ -540,6 +544,32 @@ async function resumeHeadlessRun(
     success: true,
     message: `Resuming workflow: ${run.workflow_name}`,
   });
+}
+
+/**
+ * The status a resume refusal answers with: 409 when other work holds what the run needs (a
+ * resource, its item, a run-limit slot, its checkout, its claim), so the same request can
+ * succeed once that work ends; 400 when the run itself cannot continue as asked.
+ */
+function resumeRefusalStatus(refusal: ResumeRefusal): 400 | 409 {
+  switch (refusal.kind) {
+    case 'not_resumable':
+    case 'awaiting_answer':
+    case 'live_owner':
+    case 'owner_unreachable':
+    case 'run_files_retired':
+      return 400;
+    case 'already_continuing':
+    case 'resource_busy':
+    case 'item_held':
+    case 'run_limit_full':
+    case 'checkout_released':
+      return 409;
+    default: {
+      const unhandled: never = refusal;
+      throw new Error(`resumeRefusalStatus: unhandled refusal ${JSON.stringify(unhandled)}`);
+    }
+  }
 }
 
 /** The API's one-line report of a cancel that did not refuse. */

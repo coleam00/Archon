@@ -496,6 +496,44 @@ describe('POST /api/workflows/runs/:runId/resume', () => {
     expect(mockExecuteWorkflow).not.toHaveBeenCalled();
   });
 
+  test("returns 409 with the holder when another run holds the run's item", async () => {
+    const { WorkflowItemHeldError } = await import('@archon/workflows/store');
+    mockGetWorkflowRun.mockResolvedValue({
+      ...MOCK_FAILED_RUN,
+      origin: null,
+      conversation_id: null,
+      parent_conversation_id: null,
+      working_path: '/tmp/worktrees/run-held',
+    });
+    const held = new WorkflowItemHeldError('run-held', 'holder-run', 'fix-issue', 'issue-7');
+    mockHydrateResumableRun.mockRejectedValueOnce(held);
+    const { app } = makeApp();
+    const response = await app.request('/api/workflows/runs/run-held/resume', { method: 'POST' });
+    expect(response.status).toBe(409);
+    const body = (await response.json()) as { error: string };
+    expect(body.error).toContain('holder-run');
+    expect(body.error).not.toContain('outside the web UI');
+    expect(mockExecuteWorkflow).not.toHaveBeenCalled();
+  });
+
+  test('an unexpected failure while resuming is a server error, not a refusal', async () => {
+    mockGetWorkflowRun.mockResolvedValue({
+      ...MOCK_FAILED_RUN,
+      origin: null,
+      conversation_id: null,
+      parent_conversation_id: null,
+      working_path: '/tmp/worktrees/run-db-down',
+    });
+    mockHydrateResumableRun.mockRejectedValueOnce(new Error('connection refused'));
+    const { app } = makeApp();
+    const response = await app.request('/api/workflows/runs/run-db-down/resume', {
+      method: 'POST',
+    });
+    expect(response.status).toBe(500);
+    const body = (await response.json()) as { error: string };
+    expect(body.error).not.toContain('archon workflow resume');
+  });
+
   test('resumes an origin-free run without looking up a conversation', async () => {
     mockGetWorkflowRun.mockResolvedValue({
       ...MOCK_FAILED_RUN,

@@ -19,43 +19,10 @@ import { hostname } from 'node:os';
 import { getLog, type OperationContext } from './context';
 import { isSubrun } from './teardown';
 import { removeRunFiles, type RunFilesReport } from '../../services/cleanup/run-files';
+import { ResumeRefusedError } from './resume-refusal';
 
 export interface WorkflowStatusData {
   runs: DashboardWorkflowRun[];
-}
-
-/**
- * Why resume left a run unchanged.
- *
- * `not_resumable`: the run is in a status resume cannot continue, or it failed before it
- *   got a checkout to continue in.
- * `awaiting_answer`: the run is paused at an attention wait that needs an answer.
- * `live_owner`: the run is `running` and its owner, or its root run's owner, answers on
- *   this host. A second executor would run the same work. It resumes once that process
- *   is gone; cancelling it instead ends the run.
- * `owner_unreachable`: the run is `running` and its recorded owner is on another host or
- *   ran as another user, so this process cannot ask whether it is still alive.
- */
-export type ResumeRefusal =
-  | 'not_resumable'
-  | 'awaiting_answer'
-  | 'live_owner'
-  | 'owner_unreachable';
-
-/**
- * Resume refused; the run is unchanged. The message states why. `restartCommand` is set
- * when the refusal is final for this run and the message ends with the command that
- * starts it again from its record ({@link restartCommandFor}).
- */
-export class ResumeRefusedError extends Error {
-  constructor(
-    readonly reason: ResumeRefusal,
-    message: string,
-    readonly restartCommand?: string
-  ) {
-    super(message);
-    this.name = 'ResumeRefusedError';
-  }
 }
 
 export async function signalWorkflowWait(

@@ -39,6 +39,12 @@ export type ChatRunAction = z.infer<typeof chatRunActionSchema>;
  * full: the run stays paused in its place and a continuation host continues it.
  */
 const waitingForCapacity = z.literal(true).optional();
+/**
+ * Present, with `resumed: false`, when the continuation was refused and the run kept its
+ * state. `message` says why, for the operator. `kind` names the refusal; the set is open, so
+ * a plugin shows `message` and treats a kind it does not know like any other refusal.
+ */
+const refusal = z.object({ kind: z.string().min(1), message: z.string() }).optional();
 // A presentation projection: database rows and execution paths never cross this wire.
 export const runActionResultSchema = z.discriminatedUnion('kind', [
   z.object({
@@ -46,6 +52,7 @@ export const runActionResultSchema = z.discriminatedUnion('kind', [
     type: z.enum(['interactive_loop', 'approval_gate', 'attention']),
     resumed: z.boolean(),
     waitingForCapacity,
+    refusal,
   }),
   z.object({
     kind: z.literal('rejected'),
@@ -55,10 +62,11 @@ export const runActionResultSchema = z.discriminatedUnion('kind', [
     newMode: z.boolean(),
     resumed: z.boolean(),
     waitingForCapacity,
+    refusal,
     cleanupWarnings: z.array(z.string()).optional(),
   }),
-  z.object({ kind: z.literal('answered'), resumed: z.boolean(), waitingForCapacity }),
-  z.object({ kind: z.literal('resumed'), resumed: z.boolean(), waitingForCapacity }),
+  z.object({ kind: z.literal('answered'), resumed: z.boolean(), waitingForCapacity, refusal }),
+  z.object({ kind: z.literal('resumed'), resumed: z.boolean(), waitingForCapacity, refusal }),
   z.object({ kind: z.literal('pending'), cleanupWarnings: z.array(z.string()).optional() }),
   z.object({
     kind: z.literal('cooperative'),

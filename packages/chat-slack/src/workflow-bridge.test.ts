@@ -377,6 +377,11 @@ test('gate notes retain resume and rejection distinctions', () => {
     { kind: 'answered', resumed: false, waitingForCapacity: true },
     { kind: 'resumed', resumed: false },
     {
+      kind: 'resumed',
+      resumed: false,
+      refusal: { kind: 'item_held', message: "Item 'issue-7' is held by run holder." },
+    },
+    {
       kind: 'rejected',
       cancelled: false,
       maxAttemptsReached: false,
@@ -426,6 +431,7 @@ test('gate notes retain resume and rejection distinctions', () => {
     expect.stringContaining('waiting for capacity'),
     expect.stringContaining('waiting for capacity'),
     expect.stringContaining('resume was not accepted'),
+    "recorded — not resumed: Item 'issue-7' is held by run holder.",
     expect.stringContaining('waiting for capacity'),
     'cancelled — max reject attempts reached',
     'cancelled — warning: Container reclaim failed.',

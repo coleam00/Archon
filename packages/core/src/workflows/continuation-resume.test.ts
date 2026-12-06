@@ -70,13 +70,13 @@ test('a codebase run without a project resolver stays unresolved and is never re
   expect(resume).not.toHaveBeenCalled();
 });
 
-test('a run whose files retention removed is unavailable, naming retention, before its source is read', async () => {
+test('a run whose files retention removed is refused, naming retention, before its source is read', async () => {
   const retired = { ...pausedRun, status: 'failed' as const, files_retired_at: new Date(0) };
   const { host, resume } = headlessHost(retired);
   const admission = await resumeRunContinuation(host, retired.id, headlessContext);
   expect(admission).toEqual({
-    kind: 'unavailable',
-    reason: expect.stringMatching(/run-file retention/i),
+    kind: 'refused',
+    refusal: { kind: 'run_files_retired', message: expect.stringMatching(/run-file retention/i) },
   });
   expect(resolveRunWorkflow).not.toHaveBeenCalled();
   expect(resume).not.toHaveBeenCalled();
@@ -99,7 +99,7 @@ test('a codebase-less paused run resumes from the workspaces path without host r
   expect(close).toHaveBeenCalledTimes(1);
 });
 
-test('a lost claim closes its live owner before returning not-accepted', async () => {
+test('a lost claim closes its live owner before returning the refusal', async () => {
   const { host, resume } = headlessHost(pausedRun);
   resume.mockRejectedValueOnce(new WorkflowNotResumableError(pausedRun.id, 'running'));
   let closed = false;
@@ -111,7 +111,13 @@ test('a lost claim closes its live owner before returning not-accepted', async (
   const admission = await resumeRunContinuation(host, pausedRun.id, headlessContext);
 
   expect(resume).toHaveBeenCalledTimes(1);
-  expect(admission).toEqual({ kind: 'not-accepted' });
+  expect(admission).toEqual({
+    kind: 'refused',
+    refusal: {
+      kind: 'already_continuing',
+      message: `Run ${pausedRun.id} is already continuing in another process.`,
+    },
+  });
   expect(close).toHaveBeenCalledTimes(1);
   expect(closed).toBe(true);
 });

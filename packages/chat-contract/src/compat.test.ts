@@ -11,6 +11,7 @@ import { CHAT_PLUGIN_PROTOCOL } from './descriptor';
 import baseline from './fixtures/archon-chat-1-baseline.schema.json';
 import { descriptor } from './fixtures/descriptor';
 import type { ChatRunEvent } from './run-events';
+import { runActionResultSchema } from './run-actions';
 import { serveChat } from './serve';
 import type { ChatResultFooter, ChatSend } from './wire';
 
@@ -122,6 +123,19 @@ test('the samples are baseline-shaped and cover every variant', () => {
   expect(notices.map(({ notice }): string => notice.type)).toEqual(
     baseline.$defs.ChatAttentionNotice.oneOf.map(variant => variant.properties.type.const)
   );
+});
+
+test("a continuation refusal is additive: a baseline plugin parses the host's result, and a current plugin parses a baseline host's", () => {
+  const refused = {
+    kind: 'answered',
+    resumed: false,
+    refusal: { kind: 'item_held', message: "Item 'issue-7' is held by run holder." },
+  };
+  expect(baselineDef('RunActionResult').safeParse(refused).success).toBe(true);
+  expect(runActionResultSchema.parse({ kind: 'answered', resumed: false })).toEqual({
+    kind: 'answered',
+    resumed: false,
+  });
 });
 
 test('the baseline is the current protocol', () => {

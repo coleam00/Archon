@@ -7,8 +7,10 @@ import { signalWorkflowWaitRequestSchema } from '@archon/core/schemas/workflow-r
 import { resumeWorkflowContinuation } from '@archon/core/workflows/continuation-host';
 import {
   wakeDueWorkflowContinuations,
+  wakeAdmission,
   type ContinuationWakeOutcome,
   type ContinuationAdmission,
+  type WakeAdmission,
 } from '@archon/core/workflows/continuation-resume';
 import { HeadlessPlatform } from '@archon/core/workflows/headless-platform';
 import { recordWakePass, WAKE_PASS_INTERVAL_MS } from '@archon/core/workflows/wake-last-pass';
@@ -118,7 +120,7 @@ type SettledOutcome = { runId: string; deferError?: string } & (
       status: 'handed_off';
       observedStatus: Exclude<WorkflowRunStatus, 'failed' | 'cancelled'> | null;
     }
-  | Exclude<ContinuationAdmission, { kind: 'accepted' }>
+  | Exclude<WakeAdmission, { kind: 'accepted' | 'failed' }>
   | { kind: 'failed'; error: string }
 );
 
@@ -327,7 +329,7 @@ async function signalEvent(
   try {
     outcome = {
       runId,
-      ...(await admit(host, run, deadlineWaitCursor(wait))),
+      ...wakeAdmission(await admit(host, run, deadlineWaitCursor(wait))),
     };
   } catch (error) {
     outcome = { runId, kind: 'failed', error };
