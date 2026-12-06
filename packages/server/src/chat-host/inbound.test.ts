@@ -347,6 +347,21 @@ test('resume of a running run whose owner is gone carries the claim the owner ch
   expect(resume.mock.calls[0]?.[4]).toEqual({ kind: 'ownerless', executionClaim: claim });
 });
 
+test('a resume refused for its released checkout is refused with the service message', async () => {
+  const failed = await run();
+  await getDatabase().query(
+    "UPDATE remote_agent_workflow_runs SET status = 'failed' WHERE id = $1",
+    [failed.id]
+  );
+  resume.mockImplementationOnce(async () => ({
+    kind: 'checkout_released',
+    message: 'worktree removed; restart it',
+  }));
+  expect(
+    await action({ runId: failed.id, action: 'resume', sender: { platformUserId: 'starter' } })
+  ).toEqual({ status: 'refused', message: 'worktree removed; restart it' });
+});
+
 test('a resume refused for capacity reports a wait only for a run that keeps its place', async () => {
   const resumeAs = (runId: string) =>
     action({ runId, action: 'resume', sender: { platformUserId: 'starter' } });
