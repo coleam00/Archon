@@ -7,7 +7,7 @@ import { runPackKey } from './run-pack';
 import type { AttentionQueueItem, StoppedQueueItem } from './attention-queue';
 import { pendingScheduledResume } from './schemas/run-wait';
 import { observesItemRecorded } from './schemas/item-role';
-import type { WorkflowRun } from './schemas/workflow-run';
+import { LIVE_WORKFLOW_STATUSES, type WorkflowRun } from './schemas/workflow-run';
 
 /**
  * `runId` is the own run that says which workflow the item is on: the latest started of its
@@ -105,7 +105,7 @@ export function itemStanding(facts: {
   const steps = runs.filter(run => !observesItemRecorded(run.metadata));
   const status = (wanted: WorkflowRun['status']): boolean =>
     steps.some(run => run.status === wanted);
-  const live = steps.filter(run => ['pending', 'running', 'paused'].includes(run.status));
+  const live = steps.filter(run => LIVE_WORKFLOW_STATUSES.includes(run.status));
   // A stop, a refused start and lost ownership take no answer: they need a decision, so they
   // do not make the item wait. Every other question is one the item waits on.
   const needsDecision = (kind: string): boolean =>

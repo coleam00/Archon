@@ -16,7 +16,23 @@ import { createLogger } from '@archon/paths';
 import { encryptToken, decryptToken, getEncryptionKey } from '../utils/token-crypto';
 import { refreshUserToken, type DeviceAccessToken } from '../github-auth/device-flow';
 import { loadDeviceFlowConfig } from '../github-auth/config';
-import type { UserGithubTokenRow } from '../schemas/user-github-token-row';
+
+/**
+ * A `remote_agent_user_github_tokens` row. Timestamps read back as `Date` on PostgreSQL and
+ * as text on SQLite.
+ */
+export interface UserGithubTokenRow {
+  id: string;
+  user_id: string;
+  github_user_id: number;
+  github_login: string;
+  access_token_encrypted: string;
+  refresh_token_encrypted: string | null;
+  access_token_expires_at: Date | string | null;
+  refresh_token_expires_at: Date | string | null;
+  created_at: Date | string;
+  updated_at: Date | string;
+}
 
 /** Refresh the access token if it expires within this window. */
 const REFRESH_BUFFER_MS = 5 * 60 * 1000;

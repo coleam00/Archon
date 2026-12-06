@@ -82,6 +82,13 @@ export function isTerminalRunStatus(status: WorkflowRunStatus): status is RunTer
   return TERMINAL_STATUS_TUPLE.some(terminal => terminal === status);
 }
 
+/**
+ * Statuses of a run that has not finished: every status that is not terminal, so a status
+ * added to the schema is live or terminal, never neither.
+ */
+export const LIVE_WORKFLOW_STATUSES: readonly WorkflowRunStatus[] =
+  workflowRunStatusSchema.exclude(TERMINAL_STATUS_TUPLE).options;
+
 /** Cancellation leaves these statuses untouched; failed runs remain cancellable because they can resume. */
 export const CANCELLATION_NOOP_WORKFLOW_STATUSES: readonly WorkflowRunStatus[] =
   workflowRunStatusSchema.extract(['completed', 'cancelled']).options;
