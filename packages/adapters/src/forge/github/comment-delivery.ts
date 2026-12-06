@@ -36,45 +36,24 @@ export function parseConversationId(conversationId: string): CommentTarget | nul
 }
 
 /**
- * Check if an error is retryable (transient network issues)
+ * The HTTP status of an Octokit failure, null when no response arrived, or
+ * undefined when the error is not an HTTP failure at all. Octokit reports a
+ * request that got no response as status 500 without a `response`.
  */
-export function isRetryableError(error: unknown): boolean {
-  interface StatusBearingError {
-    status?: unknown;
-    response?: { status?: unknown };
-    cause?: {
-      status?: unknown;
-      response?: { status?: unknown };
-    };
+function octokitFailureStatus(error: unknown): number | null | undefined {
+  if (!(error instanceof Error) || !('status' in error) || typeof error.status !== 'number') {
+    return undefined;
   }
+  return 'response' in error && error.response ? error.status : null;
+}
 
-  const statusError = error as StatusBearingError;
-  const status = [
-    statusError.status,
-    statusError.response?.status,
-    statusError.cause?.status,
-    statusError.cause?.response?.status,
-  ].find((value): value is number => typeof value === 'number');
+/** Rate limiting and gateway failures; every other status is the answer. */
+const RETRYABLE_STATUSES: ReadonlySet<number> = new Set([429, 502, 503, 504]);
 
-  // Prefer structured status classification when available.
-  if (typeof status === 'number') {
-    return status === 429 || status === 502 || status === 503 || status === 504;
-  }
-
-  const err = error as Error | undefined;
-  const message = err?.message ?? '';
-  const causeErr = (error as { cause?: Error }).cause;
-  const cause = causeErr?.message ?? '';
-  const combined = `${message} ${cause}`.toLowerCase();
-
-  // Retry on transient network errors
-  return (
-    combined.includes('timeout') ||
-    combined.includes('econnrefused') ||
-    combined.includes('econnreset') ||
-    combined.includes('etimedout') ||
-    combined.includes('fetch failed')
-  );
+/** Retry on a retryable status or a missing response; never on message text. */
+function isRetryableError(error: unknown): boolean {
+  const status = octokitFailureStatus(error);
+  return status === null || (status !== undefined && RETRYABLE_STATUSES.has(status));
 }
 
 export interface CommentDeliveryOptions {

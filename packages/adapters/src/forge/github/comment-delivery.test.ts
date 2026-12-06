@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, mock, spyOn, test } from 'bun:test';
 import type { Mock } from 'bun:test';
+import { Octokit } from '@octokit/rest';
 import { CommentDelivery } from './comment-delivery';
 import type { GitHubApi } from './types';
 import * as log from './log';
@@ -125,67 +126,74 @@ describe('message splitting', () => {
   });
 });
 
-describe('retry logic', () => {
-  test('should retry on transient network errors', async () => {
-    const mockCreateComment = makeCreateCommentMock()
-      .mockRejectedValueOnce(new Error('fetch failed')) // First attempt fails
-      .mockResolvedValueOnce({ data: {} }); // Second attempt succeeds
+type FetchCall = (...args: Parameters<typeof fetch>) => ReturnType<typeof fetch>;
 
-    await createDelivery(mockCreateComment, () => 1).send('owner/repo#123', 'test message');
-
-    // Should have retried once
-    expect(mockCreateComment).toHaveBeenCalledTimes(2);
+/** Delivery through a real Octokit whose HTTP calls go to `fetchMock`. */
+function createFetchDelivery(fetchMock: FetchCall): CommentDelivery {
+  const octokit = new Octokit({ auth: 'token', request: { fetch: fetchMock } });
+  return new CommentDelivery({
+    appMode: false,
+    apiBaseUrl: 'https://api.github.com',
+    callApi: (_owner, _repo, fn) => fn(octokit),
+    retryDelayMs: () => 1,
   });
+}
 
-  test('should retry on transient status errors', async () => {
-    const transientError = Object.assign(new Error('Gateway failure'), { status: 502 });
-    const mockCreateComment = makeCreateCommentMock()
-      .mockRejectedValueOnce(transientError) // First attempt fails
-      .mockResolvedValueOnce({ data: {} }); // Second attempt succeeds
-
-    await createDelivery(mockCreateComment, () => 1).send('owner/repo#123', 'test message');
-
-    // Should have retried once for structured 502 status
-    expect(mockCreateComment).toHaveBeenCalledTimes(2);
-  });
-
-  test('should not retry on non-retryable errors', async () => {
-    const mockCreateComment = makeCreateCommentMock().mockRejectedValue(
-      new Error('Bad credentials')
+function respondWith(...statuses: number[]): Mock<FetchCall> {
+  const fetchMock = mock<FetchCall>();
+  for (const status of statuses) {
+    fetchMock.mockImplementationOnce(
+      async () =>
+        new Response(JSON.stringify({ message: 'repo 4291' }), {
+          status,
+          headers: { 'content-type': 'application/json' },
+        })
     );
+  }
+  return fetchMock;
+}
 
-    // Should throw immediately without retry
-    await expect(
-      createDelivery(mockCreateComment).send('owner/repo#123', 'test message')
-    ).rejects.toThrow('Bad credentials');
+describe('retry logic', () => {
+  test.each([429, 502, 503, 504])('retries a %d and then posts', async status => {
+    const fetchMock = respondWith(status, 201);
 
-    // Should only have tried once (no retry for auth errors)
-    expect(mockCreateComment).toHaveBeenCalledTimes(1);
+    await createFetchDelivery(fetchMock).send('owner/repo#123', 'test message');
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
-  test('should not retry on auth status errors', async () => {
-    const authError = Object.assign(new Error('Unauthorized'), { status: 401 });
-    const mockCreateComment = makeCreateCommentMock().mockRejectedValue(authError);
+  test.each([401, 404, 500])('does not retry a %d', async status => {
+    const fetchMock = respondWith(status);
 
-    // Should throw immediately without retry
     await expect(
-      createDelivery(mockCreateComment).send('owner/repo#123', 'test message')
-    ).rejects.toThrow('Unauthorized');
+      createFetchDelivery(fetchMock).send('owner/repo4291#123', 'test message')
+    ).rejects.toMatchObject({ status });
 
-    // Should only have tried once (no retry for auth errors)
-    expect(mockCreateComment).toHaveBeenCalledTimes(1);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
-  test('should throw after exhausting retries', async () => {
-    const mockCreateComment = makeCreateCommentMock().mockRejectedValue(new Error('fetch failed'));
+  test('retries when no response arrives, up to three attempts', async () => {
+    const fetchMock = mock<FetchCall>(async () => {
+      throw new TypeError('fetch failed');
+    });
 
-    // Should throw after 3 attempts
     await expect(
-      createDelivery(mockCreateComment, () => 1).send('owner/repo#123', 'test message')
+      createFetchDelivery(fetchMock).send('owner/repo#123', 'test message')
     ).rejects.toThrow('fetch failed');
 
-    // Should have tried 3 times (max retries)
-    expect(mockCreateComment).toHaveBeenCalledTimes(3);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
+  test('does not retry an error that is not an HTTP failure', async () => {
+    const mockCreateComment = makeCreateCommentMock().mockRejectedValue(
+      new Error('timeout while 429')
+    );
+
+    await expect(
+      createDelivery(mockCreateComment, () => 1).send('owner/repo#123', 'test message')
+    ).rejects.toThrow('timeout while 429');
+
+    expect(mockCreateComment).toHaveBeenCalledTimes(1);
   });
 });
 
