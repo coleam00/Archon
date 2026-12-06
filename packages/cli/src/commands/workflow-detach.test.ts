@@ -295,6 +295,47 @@ describe('workflowRunCommand — detach', () => {
     expect(spawnCmd).not.toContain('--workflow-source');
   });
 
+  it('refuses a worktree-disabled adoption before forking the detached child', async () => {
+    // Real timers: without the refusal this path spawns and waits out the startup window,
+    // so the assertions below must be reachable rather than parked on an unadvanced fake timer.
+    jest.useRealTimers();
+    const adoptedRunId = '0b1ee8da-1111-2222-3333-444455556666';
+    const { discoverWorkflowsWithConfig } = await import('@archon/workflows/workflow-discovery');
+    const workflowDb = await import('@archon/core/db/workflows');
+    const { resolveWorkflowAdoption } = await import('@archon/core/operations/workflow-adoption');
+    (discoverWorkflowsWithConfig as ReturnType<typeof mock>).mockResolvedValueOnce({
+      workflows: [makeTestWorkflowWithSource({ name: 'assist', worktree: { enabled: false } })],
+      errors: [],
+    });
+    (workflowDb.findWorkflowRunsByIdPrefix as ReturnType<typeof mock>).mockResolvedValueOnce([
+      makeContinuationRun({ id: adoptedRunId }),
+    ]);
+    (resolveWorkflowAdoption as ReturnType<typeof mock>).mockResolvedValueOnce({
+      adoptedRun: makeContinuationRun({ id: adoptedRunId }),
+      lane: { kind: 'fresh-worktree' },
+    });
+
+    const child = createDetachedChildFixture();
+    const spawnSpy = spyOn(Bun, 'spawn').mockReturnValue(child.child);
+    const savedArgv = process.argv;
+    process.argv = ['bun', '/abs/cli.ts', 'workflow', 'run', 'assist', 'hello', '--detach'];
+
+    try {
+      await expect(
+        workflowRunCommand(createTestWorkflowHost(), '/test/path', 'assist', 'hello', {
+          detach: true,
+          adoptRunId: '0b1ee8da',
+        })
+      ).rejects.toThrow(/disables worktrees/);
+      expect(spawnSpy).not.toHaveBeenCalled();
+    } finally {
+      process.argv = savedArgv;
+      spawnSpy.mockRestore();
+    }
+
+    expect(consoleSpy).not.toHaveBeenCalledWith("Started 'assist' in the background.");
+  });
+
   // #2872 — the launch printed `Started` and exited 0 while the child died on adoption
   // resolution, so no run row was ever created and the failure existed only inside the
   // detached child's log. The refusal has to reach the launching terminal.

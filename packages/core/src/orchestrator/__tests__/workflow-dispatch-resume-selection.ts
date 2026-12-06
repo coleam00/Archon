@@ -197,25 +197,18 @@ export function registerResumeSelectionTests(fixture: ReturnType<typeof setupRou
     expect(mockExecuteWorkflow).not.toHaveBeenCalled();
   });
 
-  test('adopt is refused when the workflow opts out of worktrees', async () => {
+  test('a fresh-worktree adoption is refused when the workflow opts out of worktrees', async () => {
     mockGetOrCreateConversation.mockReturnValueOnce(Promise.resolve(makeDispatchConversation()));
     mockGetCodebase.mockReturnValueOnce(Promise.resolve(makeCodebase()));
-    const noWorktreeResult = fixture.makeWorkflowResult({ args: 'test message' });
-    if (noWorktreeResult.workflow.kind !== 'start') throw new Error('expected start request');
-    noWorktreeResult.workflow.definition.worktree = { enabled: false };
+    const noWorktreeResult = fixture.makeWorkflowResult({ worktreeEnabled: false });
     mockHandleCommand.mockReturnValueOnce(Promise.resolve(noWorktreeResult));
-    mockResolveWorkflowAdoption.mockImplementationOnce(() =>
-      Promise.resolve({
-        adoptedRun: makeResumableRun({
-          id: '11111111-1111-4111-8111-111111111111',
-          status: 'completed',
-        }),
-        lane: {
-          kind: 'reuse-worktree',
-          environment: makeIsolationEnvironment({ working_path: '/wt/adopted' }),
-        },
-      })
-    );
+    mockResolveWorkflowAdoption.mockResolvedValueOnce({
+      adoptedRun: makeResumableRun({
+        id: '11111111-1111-4111-8111-111111111111',
+        status: 'completed',
+      }),
+      lane: { kind: 'fresh-worktree' },
+    });
 
     const platform = makeForegroundPlatform();
     await handleMessage(platform, 'conv-1', '/workflow run test-workflow', {

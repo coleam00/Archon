@@ -107,15 +107,17 @@ async function resolveNewIsolation(
 ): Promise<ForegroundIsolation | undefined> {
   const { platform, conversationId, conversation, codebase, isolationHints, userId } = scope;
   try {
+    const freshAdoption =
+      adoptionLane?.kind === 'checkout-branch' || adoptionLane?.kind === 'fresh-worktree';
     const result = await validateAndResolveIsolation(
-      // A checkout-branch adoption must not adopt the conversation's existing env:
-      // the resolver short-circuits on `existingEnvId` before hints are read (R7), so a
-      // stale worktree from an earlier run in this conversation would win over the
-      // adopted branch. Null it out — same shape the `stale_cleaned` retry sees.
+      // A checkout-branch or fresh-worktree adoption must not adopt the conversation's
+      // existing env: the resolver short-circuits on `existingEnvId` before hints are
+      // read (R7), so a stale worktree from an earlier run in this conversation would win
+      // over the adoption lane. Null it out — same shape the `stale_cleaned` retry sees.
       {
         ...conversation,
         codebase_id: codebase.id,
-        ...(adoptionLane?.kind === 'checkout-branch' ? { isolation_env_id: null } : {}),
+        ...(freshAdoption ? { isolation_env_id: null } : {}),
       },
       codebase,
       platform,
@@ -129,7 +131,13 @@ async function resolveNewIsolation(
             workflowType: 'task',
             taskBranch: adoptionLane.taskBranch,
           }
-        : isolationHints,
+        : adoptionLane?.kind === 'fresh-worktree'
+          ? {
+              ...isolationHints,
+              workflowId: randomUUID(),
+              workflowType: 'task',
+            }
+          : isolationHints,
       false,
       userId,
       setupRun && preparedAiConfiguration

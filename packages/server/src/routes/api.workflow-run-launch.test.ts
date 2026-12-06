@@ -258,9 +258,10 @@ describe('POST /api/workflows/:name/run', () => {
     expect(resolve(config.properties?.env).additionalProperties).toEqual({ type: 'string' });
     expect(config.not).toEqual({ required: ['assistant', 'defaultAssistant'] });
     expect(json.not).toEqual({ required: ['adopt_run_id', 'supersedes_run_id'] });
+    expect(form.not).toEqual({ required: ['adopt_run_id', 'supersedes_run_id'] });
     for (const field of ['adopt_run_id', 'supersedes_run_id']) {
       expect(resolve(json.properties?.[field]).minLength).toBe(1);
-      expect(form.properties).not.toHaveProperty(field);
+      expect(resolve(form.properties?.[field]).minLength).toBe(1);
     }
     const files = resolve(form.properties?.files);
     expect(files.type).toBe('array');
@@ -1404,6 +1405,83 @@ describe('POST /api/workflows/:name/run', () => {
       expect(mockHandleMessage).not.toHaveBeenCalled();
     } finally {
       release.resolve();
+    }
+  });
+
+  test('accepts adopt_run_id in multipart form-data and surfaces synchronous adoption refusals as 400', async () => {
+    const originalHome = mockArchonHome;
+    const home = await mkdtemp(join(tmpdir(), 'archon-multipart-adoption-'));
+    setMockArchonHome(home);
+    const write = spyOn(fsPromises, 'writeFile');
+    mockFindConversationByPlatformId.mockResolvedValue({ ...MOCK_CONV, codebase_id: 'cb-uuid-1' });
+    mockFindWorkflowRunsByIdPrefix.mockImplementation(async ref => [
+      { ...MOCK_COMPLETED_RUN, id: `${ref}-full` },
+    ]);
+    const { app } = makeApp();
+
+    try {
+      const form = new FormData();
+      form.set('conversationId', 'web-test-abc');
+      form.set('message', 'Decision note: option A');
+      form.set('adopt_run_id', 'run-1');
+      const okRes = await app.request('/api/workflows/deploy/run', { method: 'POST', body: form });
+      expect(okRes.status).toBe(200);
+      expect(mockHandleMessage.mock.calls[0]?.[3]).toMatchObject({
+        workflowAdoptRunId: 'run-1-full',
+      });
+
+      // A supersession rides the same multipart field and never reaches the adoption
+      // branch of admission.
+      const supersedeForm = new FormData();
+      supersedeForm.set('conversationId', 'web-test-abc');
+      supersedeForm.set('message', 'Fresh lane');
+      supersedeForm.set('supersedes_run_id', 'run-2');
+      const supersedeRes = await app.request('/api/workflows/deploy/run', {
+        method: 'POST',
+        body: supersedeForm,
+      });
+      expect(supersedeRes.status).toBe(200);
+      expect(mockHandleMessage.mock.calls[1]?.[3]).toMatchObject({
+        workflowSupersedesRunId: 'run-2-full',
+      });
+      expect(mockWorkflowStartRefusal).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          declaredContinuation: expect.objectContaining({ stamp: { mode: 'supersede' } }),
+        })
+      );
+
+      mockHandleMessage.mockClear();
+      mockAddMessage.mockClear();
+      // Refuses only the resolved full id, so a form whose adoption never reaches admission
+      // is admitted and fails this test.
+      mockWorkflowStartRefusal.mockImplementationOnce(async start =>
+        start.declaredContinuation?.stamp.mode === 'adopt' &&
+        start.declaredContinuation.run.id === 'run-1-full'
+          ? "Cannot adopt run 'run-1-full': neither its worktree nor its branch 'feat/x' still exists."
+          : undefined
+      );
+      const refusedForm = new FormData();
+      refusedForm.set('conversationId', 'web-test-abc');
+      refusedForm.set('message', 'Decision note');
+      refusedForm.set('adopt_run_id', 'run-1');
+      refusedForm.set('files', new File(['details'], 'request.txt', { type: 'text/plain' }));
+      const refusedRes = await app.request('/api/workflows/deploy/run', {
+        method: 'POST',
+        body: refusedForm,
+      });
+      expect(refusedRes.status).toBe(400);
+      expect(await refusedRes.json()).toEqual({
+        error:
+          "Cannot adopt run 'run-1-full': neither its worktree nor its branch 'feat/x' still exists.",
+      });
+      expect(mockHandleMessage).not.toHaveBeenCalled();
+      expect(mockAddMessage).not.toHaveBeenCalled();
+      expect(write).not.toHaveBeenCalled();
+      expect(await fsPromises.readdir(home)).toEqual([]);
+    } finally {
+      write.mockRestore();
+      setMockArchonHome(originalHome);
+      await removeTempTree(home);
     }
   });
 });

@@ -48,6 +48,7 @@ export function setupRoutingTests() {
       args?: string;
       /** Declared `inputs:` on the resolved workflow (#2554). */
       inputs?: Record<string, { required?: boolean; default?: string }>;
+      worktreeEnabled?: boolean;
     } = {}
   ) {
     return {
@@ -60,6 +61,9 @@ export function setupRoutingTests() {
             definition: makeTestResolvedWorkflow({
               name: 'test-workflow',
               ...(options.inputs ? { inputs: options.inputs } : {}),
+              ...(options.worktreeEnabled === undefined
+                ? {}
+                : { worktree: { enabled: options.worktreeEnabled } }),
             }),
             args: options.args ?? 'test message',
             force: options.force,
@@ -706,6 +710,7 @@ export function registerAdoptionTests(fixture: ReturnType<typeof setupRoutingTes
     expect(sent).not.toContain('Name the one to continue');
     // No unrelated run is looked up to resume, claimed or executed.
     for (const run of runs) expect(mockGetWorkflowRunDb).not.toHaveBeenCalledWith(run.id);
+    expect(mockResolveWorkflowAdoption).not.toHaveBeenCalled();
     expect(mockHydrateResumableRun).not.toHaveBeenCalled();
     expect(mockStartRunLiveOwner).not.toHaveBeenCalled();
     expect(mockExecuteWorkflow).not.toHaveBeenCalled();

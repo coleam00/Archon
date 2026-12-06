@@ -132,6 +132,12 @@ export interface Run {
    * affordance in the console so a sub-run isn't mistaken for an orphan top-level run.
    */
   parentRunId?: WorkflowRun['parent_run_id'];
+  /** Same-project predecessor this run explicitly adopted, projected by the detail API. */
+  continuedFromRunId?: DetailRun['continued_from_run_id'];
+  /** Ids of later same-project runs that adopted this run, oldest first. */
+  adoptedBy?: DetailRun['adopted_by'];
+  /** The item's live asks and waits; undefined only on an older detail response. */
+  currentItem?: DetailRun['current_item'];
   /** The run this one continues or supersedes; null for a run that began fresh. */
   adoptedFromRunId?: WorkflowRun['adopted_from_run_id'];
 }
@@ -191,7 +197,16 @@ type RawWorkflowRun = Pick<
       | 'progress'
     >
   > &
-  Partial<Pick<DetailRun, 'conversation_platform_id' | 'terminal_record'>>;
+  Partial<
+    Pick<
+      DetailRun,
+      | 'conversation_platform_id'
+      | 'terminal_record'
+      | 'continued_from_run_id'
+      | 'adopted_by'
+      | 'current_item'
+    >
+  >;
 
 function normalizeStatus(status: WorkflowRun['status']): RunStatus {
   return status === 'pending' ? 'running' : status;
@@ -273,6 +288,8 @@ function readRunProvenance(raw: RawWorkflowRun) {
     workerPlatformId: raw.worker_platform_id ?? null,
     origin: normalizeOrigin(raw.platform_type),
     parentRunId: raw.parent_run_id ?? null,
+    continuedFromRunId: raw.continued_from_run_id ?? null,
+    adoptedBy: raw.adopted_by ?? [],
     adoptedFromRunId: raw.adopted_from_run_id ?? null,
   };
 }
@@ -322,6 +339,7 @@ export function toRun(raw: RawWorkflowRun): Run {
     operatorPause: raw.operator_pause ?? null,
     outcome: readOutcome(raw),
     terminalRecord: raw.terminal_record ?? null,
+    currentItem: raw.current_item,
     startedAt: raw.started_at,
     lastActivityAt: raw.last_activity_at,
     activePhaseStartedAt: raw.active_phase_started_at ?? null,
