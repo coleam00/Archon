@@ -192,6 +192,7 @@ test.each([
   'alternate.test:',
   'alternate.test:ssh',
   'alternate.test:443:8443',
+  'alternate.test:0443',
   ' alternate.test',
 ])('plugin metadata refuses the remote alias key %s, which is not a plain host[:port]', key => {
   expect(

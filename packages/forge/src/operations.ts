@@ -186,12 +186,14 @@ export const PLUGIN_ICON_MAX_CHARS = 16 * 1024;
  * A declared remote alias key: the plain `host[:port]` authority dispatch looks up. A URL,
  * a path or userinfo is never an extracted authority, so a plugin that declared one would
  * handshake successfully and then resolve nothing, with nothing naming the bad declaration.
+ * The port is canonical for the same reason: a remote's port is parsed to a number before the
+ * lookup, so a declared `:0443` would never match the `host:443` the lookup asks for.
  */
 const remoteAliasKeySchema = z
   .string()
   .min(1)
   .regex(
-    /^(?:\[[0-9a-fA-F:.]+\]|[^\s:/?#@[\]]+)(?::\d{1,5})?$/,
+    /^(?:\[[0-9a-fA-F:.]+\]|[^\s:/?#@[\]]+)(?::(?:0|[1-9]\d{0,4}))?$/,
     'remote alias key must be a plain host[:port]'
   );
 export const pluginMetadataSchema = pluginIdentitySchema.extend({
