@@ -2981,6 +2981,47 @@ describe('validateWorkflowResources — what the run decides about the resolved 
     expect(runStart).toThrow();
   });
 
+  test.each([
+    ['codex', 'claude'],
+    ['claude', 'codex'],
+  ])(
+    'a fan-out block reused under %s and %s is checked once per occurrence',
+    async (first, second) => {
+      const group = (id: string, provider: string) => [
+        `  - id: ${id}`,
+        `    provider: ${provider}`,
+        '    loop_group:',
+        '      until: DONE',
+        '      max_iterations: 1',
+        '      nodes:',
+        '        - id: inc',
+        '          include: fanner',
+      ];
+      const parent = await discover(
+        {
+          'block.yaml': block('output_format: { type: object }'),
+          'fanner.yaml': ['name: fanner', ...fanOutParent.slice(1)],
+          'reuse.yaml': [
+            'name: reuse',
+            'description: d',
+            'nodes:',
+            ...group('g1', first),
+            ...group('g2', second),
+            '    depends_on: [g1]',
+          ],
+        },
+        'reuse'
+      );
+
+      const { issues, runStart } = await validateAndStart(parent, 'claude');
+
+      expect(summary(issues).filter(issue => issue.level === 'error')).toEqual([
+        { level: 'error', nodeId: expect.stringContaining('work'), field: 'output_format' },
+      ]);
+      expect(runStart).toThrow();
+    }
+  );
+
   test('a composed fan-out body with an undefined alias is an error on the parent', async () => {
     const parent = await discover(
       { 'block.yaml': block("model: '@missing'"), 'parent.yaml': fanOutParent },

@@ -281,8 +281,12 @@ function preserveEngineMetadata(
   if (bindings !== undefined) attachComposedBindings(target, structuredClone(bindings));
   setIncludeOutputAliases(target, readIncludeOutputAliases(source));
   attachForwardedFanOutWith(target, readForwardedFanOutWith(source));
+  // Each copy gets its own body: a block included at two sites runs in two scopes, and
+  // the provider walk and the validator key what they resolve by node object.
   const fanOutBody = readComposedFanOutBody(source);
-  if (fanOutBody !== undefined) attachComposedFanOutBody(target, fanOutBody);
+  if (fanOutBody !== undefined) {
+    attachComposedFanOutBody(target, fanOutBody.map(cloneNodeWithEngineMetadata));
+  }
   preserveCompiledLoopCommand(source, target);
   if (isLoopGroupNode(source) && isLoopGroupNode(target)) {
     for (const [index, sourceChild] of source.loop_group.nodes.entries()) {
