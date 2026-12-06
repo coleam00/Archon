@@ -16,7 +16,6 @@ import {
   firstJsonPayload,
   createTestWorkflowHost,
 } from '../test-support/workflow-command-harness';
-import { providerRegistry } from '@archon/providers';
 import { describe, it, expect, beforeEach, afterEach, spyOn, mock } from 'bun:test';
 import { mkdtempSync } from 'node:fs';
 import { hostname, tmpdir } from 'node:os';
@@ -31,6 +30,14 @@ import {
   workflowRejectCommand,
   workflowRespondCommand,
 } from './workflow-control';
+
+/** Each discovery call's path, and whether it judged an already admitted run. */
+function discoveries(spy: ReturnType<typeof mock>): { cwd: unknown; admitted: boolean }[] {
+  return spy.mock.calls.map(call => ({
+    cwd: call[0],
+    admitted: (call[4] as { admittedRun?: boolean } | undefined)?.admittedRun === true,
+  }));
+}
 
 describe('write command --json output', () => {
   let consoleSpy: ReturnType<typeof spyOn>;
@@ -407,11 +414,7 @@ describe('workflowResumeCommand', () => {
       expect.objectContaining({ codebaseId: 'cb-bad' }),
       'cli.workflow_resume_codebase_lookup_failed'
     );
-    expect(discoverSpy).not.toHaveBeenCalledWith(
-      '/tmp/test-worktree',
-      expect.any(Function),
-      providerRegistry
-    );
+    expect(discoveries(discoverSpy).map(call => call.cwd)).not.toContain('/tmp/test-worktree');
   });
 
   it('fails loudly when codebase row is missing during resume', async () => {
@@ -435,11 +438,7 @@ describe('workflowResumeCommand', () => {
     await expect(
       workflowResumeCommand(createTestWorkflowHost(), 'run-missing-codebase')
     ).rejects.toThrow("references codebase 'cb-missing', but that codebase no longer exists");
-    expect(discoverSpy).not.toHaveBeenCalledWith(
-      '/tmp/test-worktree',
-      expect.any(Function),
-      providerRegistry
-    );
+    expect(discoveries(discoverSpy).map(call => call.cwd)).not.toContain('/tmp/test-worktree');
   });
 
   it('should discover workflows from codebase.default_cwd, not working_path', async () => {
@@ -477,11 +476,10 @@ describe('workflowResumeCommand', () => {
 
     // A continuation takes no new capture, so discovery still reads the codebase source
     // path directly — #1663's guarantee, unchanged.
-    expect(discoverSpy).toHaveBeenCalledWith(
-      '/users/me/source-repo-with-yaml',
-      expect.any(Function),
-      providerRegistry
-    );
+    expect(discoveries(discoverSpy)).toContainEqual({
+      cwd: '/users/me/source-repo-with-yaml',
+      admitted: true,
+    });
   });
 
   it('should fall back to working_path for discovery when codebase_id is missing', async () => {
@@ -509,7 +507,7 @@ describe('workflowResumeCommand', () => {
     }
 
     // No codebase → falls back to working_path (preserves existing behavior)
-    expect(discoverSpy).toHaveBeenCalledWith(worktree, expect.any(Function), providerRegistry);
+    expect(discoveries(discoverSpy)).toContainEqual({ cwd: worktree, admitted: true });
   });
 
   it('resolves a resumed worktree through its Git-proven source checkout (#2127)', async () => {
@@ -701,11 +699,7 @@ describe('workflowApproveCommand', () => {
     ).rejects.toThrow(
       "Approved but failed to resume workflow 'implement': Workflow run 'run-approve-missing-codebase' references codebase 'cb-missing', but that codebase no longer exists"
     );
-    expect(discoverSpy).not.toHaveBeenCalledWith(
-      '/tmp/test-worktree',
-      expect.any(Function),
-      providerRegistry
-    );
+    expect(discoveries(discoverSpy).map(call => call.cwd)).not.toContain('/tmp/test-worktree');
   });
 
   it('fails with recorded-approval recovery when getCodebase throws during approve auto-resume', async () => {
@@ -750,11 +744,7 @@ describe('workflowApproveCommand', () => {
       expect.objectContaining({ runId: 'run-approve-codebase-error' }),
       'cli.workflow_approve_resume_failed'
     );
-    expect(discoverSpy).not.toHaveBeenCalledWith(
-      '/tmp/test-worktree',
-      expect.any(Function),
-      providerRegistry
-    );
+    expect(discoveries(discoverSpy).map(call => call.cwd)).not.toContain('/tmp/test-worktree');
   });
 
   it('should pass original platform conversation ID through to workflowRunCommand', async () => {
@@ -848,10 +838,8 @@ describe('workflowApproveCommand', () => {
       // downstream failure is acceptable
     }
 
-    expect(discoverSpy).toHaveBeenCalledWith(
-      '/users/me/source-repo-with-yaml',
-      expect.any(Function),
-      providerRegistry
+    expect(discoveries(discoverSpy).map(call => call.cwd)).toContain(
+      '/users/me/source-repo-with-yaml'
     );
   });
 });
@@ -1816,11 +1804,10 @@ describe('workflowRejectCommand', () => {
 
     // A continuation takes no new capture, so discovery still reads the codebase source
     // path directly — #1663's guarantee, unchanged.
-    expect(discoverSpy).toHaveBeenCalledWith(
-      '/users/me/source-repo-with-yaml',
-      expect.any(Function),
-      providerRegistry
-    );
+    expect(discoveries(discoverSpy)).toContainEqual({
+      cwd: '/users/me/source-repo-with-yaml',
+      admitted: true,
+    });
   });
 
   it('fails loudly when getCodebase throws during reject auto-resume', async () => {
@@ -1868,10 +1855,8 @@ describe('workflowRejectCommand', () => {
       expect.objectContaining({ runId: 'run-reject-codebase-error' }),
       'cli.workflow_reject_resume_failed'
     );
-    expect(discoverSpy).not.toHaveBeenCalledWith(
-      '/tmp/worktree-without-yaml',
-      expect.any(Function),
-      providerRegistry
+    expect(discoveries(discoverSpy).map(call => call.cwd)).not.toContain(
+      '/tmp/worktree-without-yaml'
     );
   });
 
@@ -1919,10 +1904,8 @@ describe('workflowRejectCommand', () => {
       expect.objectContaining({ runId: 'run-reject-missing-codebase' }),
       'cli.workflow_reject_resume_failed'
     );
-    expect(discoverSpy).not.toHaveBeenCalledWith(
-      '/tmp/worktree-without-yaml',
-      expect.any(Function),
-      providerRegistry
+    expect(discoveries(discoverSpy).map(call => call.cwd)).not.toContain(
+      '/tmp/worktree-without-yaml'
     );
   });
 
@@ -1962,11 +1945,7 @@ describe('workflowRejectCommand', () => {
     }
 
     // No codebase → falls back to working_path (preserves existing behavior)
-    expect(discoverSpy).toHaveBeenCalledWith(
-      '/tmp/old-worktree',
-      expect.any(Function),
-      providerRegistry
-    );
+    expect(discoveries(discoverSpy)).toContainEqual({ cwd: '/tmp/old-worktree', admitted: true });
   });
 });
 

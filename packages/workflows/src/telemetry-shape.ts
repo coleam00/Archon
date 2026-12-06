@@ -18,7 +18,7 @@ import {
 import { expandWorkflowIncludes } from './include-expander';
 import { collectFileBackedCommandNames } from './command-file';
 import { resolveEmbeddedPackagedCommand } from './packaged-command';
-import { commandContent } from './workflow-discovery/command-scan';
+import { includeCommandContent } from './workflow-discovery/command-scan';
 import type { IncludeCommandContent } from './compiled-command';
 import { parseBundledWorkflow } from './workflow-discovery/scopes';
 import {
@@ -166,7 +166,7 @@ function collectBundledCommands(
         name,
         packaged === null
           ? null
-          : commandContent(resolveEmbeddedPackagedCommand(packaged), packaged)
+          : includeCommandContent(name, resolveEmbeddedPackagedCommand(packaged))
       );
     }
   }

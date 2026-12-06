@@ -119,12 +119,14 @@ async function localBranchExists(repoPath: string, branchName: string): Promise<
 async function remoteBranchExists(
   repoPath: string,
   remote: string,
-  branchName: string
+  branchName: string,
+  env: NodeJS.ProcessEnv | undefined
 ): Promise<boolean> {
   const ref = `refs/heads/${branchName}`;
   try {
     const { stdout } = await execFileAsync('git', ['-C', repoPath, 'ls-remote', remote, ref], {
       timeout: GIT_OPERATION_TIMEOUT_MS,
+      env,
     });
     return stdout.trim() !== '';
   } catch (error) {
@@ -400,6 +402,7 @@ async function checkOutNewBranch(
   remote: WorktreeRemote
 ): Promise<{ cutFromCommit?: string; resolvedBaseBranch?: string; branchCreated: boolean }> {
   const fromBranch = requestedStartPoint(request);
+  const remoteEnv = request.landing?.remoteEnv;
   const startCommit = request.workflowType === 'task' ? request.startCommit : undefined;
   const startPoint =
     fromBranch ??
@@ -408,7 +411,8 @@ async function checkOutNewBranch(
 
   const localExists = await localBranchExists(repoPath, branchName);
   const remoteExists =
-    remote.kind === 'remote' && (await remoteBranchExists(repoPath, remote.name, branchName));
+    remote.kind === 'remote' &&
+    (await remoteBranchExists(repoPath, remote.name, branchName, remoteEnv));
   if (!localExists && !remoteExists) {
     const checkout = await cutBranch(
       repoPath,
@@ -430,7 +434,7 @@ async function checkOutNewBranch(
 
   const source =
     remoteExists && remote.kind === 'remote'
-      ? await catchUpWithRemote(repoPath, remote.name, branchName, localExists)
+      ? await catchUpWithRemote(repoPath, remote.name, branchName, localExists, remoteEnv)
       : 'local';
 
   getLog().info({ branchName, source, repoPath }, 'worktree.existing_branch_checked_out');
@@ -483,12 +487,14 @@ async function catchUpWithRemote(
   repoPath: string,
   remote: string,
   branchName: string,
-  localExists: boolean
+  localExists: boolean,
+  env: NodeJS.ProcessEnv | undefined
 ): Promise<'local' | 'remote' | 'fast_forwarded'> {
   const localRefName = `refs/heads/${branchName}`;
   const remoteRefName = `refs/remotes/${remote}/${branchName}`;
   await fetchWithRetry(toRepoPath(repoPath), [remote, `+${localRefName}:${remoteRefName}`], {
     timeout: GIT_OPERATION_TIMEOUT_MS,
+    env,
   });
   if (!localExists) return 'remote';
 
@@ -575,7 +581,7 @@ export async function deleteRemoteBranchTracked(
   } catch (error) {
     const err = error as Error;
     try {
-      if (!(await remoteBranchExists(repoPath, remote, branchName))) return true;
+      if (!(await remoteBranchExists(repoPath, remote, branchName, undefined))) return true;
     } catch (inspectionError) {
       getLog().warn(
         { err: inspectionError, repoPath, branchName },

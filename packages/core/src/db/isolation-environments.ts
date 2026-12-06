@@ -18,6 +18,8 @@ import type {
   CreateEnvironmentParams,
 } from '@archon/isolation';
 import { createLogger } from '@archon/paths';
+import { normalizeMetadata } from './workflow-run-normalization';
+import { emptyMetadataStoredAs, observedMetadataJson } from '@archon/isolation/types';
 import {
   currentProcessOwner,
   isOwnerProvablyGone,
@@ -44,8 +46,9 @@ function getLog(): ReturnType<typeof createLogger> {
  * SQLite. That lie once leaked a container during Phase B smoke testing:
  * `destroy()` read `metadata.containerName` off the string as `undefined` and
  * silently skipped `docker rm`. Parsing here at the store boundary makes the type
- * TRUE, so no downstream reader has to re-guard the shape. A corrupt string is
- * logged and normalized to `{}` — the read stays resilient (one bad row must not
+ * TRUE, so no downstream reader has to re-guard the shape. A stored value that is not
+ * an object (corrupt text, JSON null, an array) is logged and normalized to `{}` — the
+ * read stays resilient (one bad row must not
  * break `isolation list`/cleanup for all rows), while the destructive path
  * (container `destroy()`) still throws loudly when the resulting object lacks the
  * fields it needs. The same boundary hydrates `created_at`: SQLite stores it as
@@ -55,16 +58,27 @@ function getLog(): ReturnType<typeof createLogger> {
  * re-anchoring. Mirrors `normalizeWorkflowRun` in workflows.ts.
  */
 function normalizeEnvironmentRow<T extends IsolationEnvironmentRow>(row: T): T {
-  if (typeof row.metadata === 'string') {
-    try {
-      row.metadata = JSON.parse(row.metadata) as Record<string, unknown>;
-    } catch (err) {
-      getLog().warn({ envId: row.id, err: err as Error }, 'db.isolation_env_metadata_parse_failed');
-      row.metadata = {};
-    }
+  const stored: unknown = row.metadata;
+  row.metadata = normalizeMetadata(stored, { envId: row.id });
+  // {} also stands for every stored value that is not an object; registration checks need
+  // which. Text that does not parse records nothing, so such a row is never proven unchanged.
+  if (Object.keys(row.metadata).length === 0) {
+    const parsed = parsedStoredMetadata(stored);
+    if (parsed !== undefined) row.metadata = emptyMetadataStoredAs(parsed.value);
   }
   if (typeof row.created_at === 'string') row.created_at = toHydratedTimestamp(row.created_at);
   return row;
+}
+
+/** The stored metadata as a JSON value (SQL NULL as null); undefined for unparseable text. */
+function parsedStoredMetadata(stored: unknown): { value: unknown } | undefined {
+  if (typeof stored !== 'string' || getDatabaseType() !== 'sqlite')
+    return { value: stored ?? null };
+  try {
+    return { value: JSON.parse(stored) as unknown };
+  } catch {
+    return undefined;
+  }
 }
 
 type EnvironmentWithCodebasePath = IsolationEnvironmentRow & {
@@ -249,7 +263,10 @@ export async function updateStatus(
  * SQL that holds only while the row is still the observed worktree registration and no
  * process claims its removal. Placeholders start at `$${first}`. Older writers do not
  * rotate a registration token, so a tokenless observation is fenced with the whole
- * observed snapshot instead.
+ * observed snapshot instead. Its metadata is compared as it was stored, not as it reads
+ * (`observedMetadataJson`), as parsed JSON with SQL NULL read as JSON null, the rule
+ * `sameWorktreeRegistration` uses. An observation that does not carry what was stored never
+ * matches.
  */
 function observedRegistrationPredicate(
   observed: IsolationEnvironmentRow,
@@ -257,6 +274,7 @@ function observedRegistrationPredicate(
 ): { sql: string; params: unknown[] } {
   const $ = (offset: number): string => `$${String(first + offset)}`;
   const legacy = typeof observed.metadata[WORKTREE_REGISTRATION_ID] !== 'string';
+  const observedMetadata = legacy ? observedMetadataJson(observed) : undefined;
   const sqlite = getDatabaseType() === 'sqlite';
   const tokenSql = getDialect().jsonText('metadata', WORKTREE_REGISTRATION_ID);
   const sql = ` AND provider = 'worktree'${
@@ -272,10 +290,10 @@ function observedRegistrationPredicate(
        AND ${sqlite ? `julianday(created_at) = julianday(${$(3)})` : `date_trunc('milliseconds', created_at) = ${$(3)}::timestamptz`}
        AND ${
          sqlite
-           ? `NOT EXISTS (
+           ? `${$(4)} IS NOT NULL AND NOT EXISTS (
          WITH current_metadata AS (
            SELECT fullkey, CASE WHEN type = 'integer' THEN 'real' ELSE type END AS type, atom
-           FROM json_tree(metadata)
+           FROM json_tree(COALESCE(metadata, 'null'))
          ), observed_metadata AS (
            SELECT fullkey, CASE WHEN type = 'integer' THEN 'real' ELSE type END AS type, atom
            FROM json_tree(${$(4)})
@@ -284,7 +302,7 @@ function observedRegistrationPredicate(
          UNION ALL
          SELECT * FROM (SELECT * FROM observed_metadata EXCEPT SELECT * FROM current_metadata)
        )`
-           : `metadata = ${$(4)}::jsonb`
+           : `COALESCE(metadata, 'null'::jsonb) = ${$(4)}::jsonb`
        }
        AND codebase_id = ${$(5)} AND workflow_type = ${$(6)} AND workflow_id = ${$(7)}
        AND created_by_platform IS NOT DISTINCT FROM ${$(8)} AND created_by_user_id IS NOT DISTINCT FROM ${$(9)}`
@@ -299,7 +317,7 @@ function observedRegistrationPredicate(
     params.push(
       observed.branch_name,
       observed.created_at.toISOString(),
-      JSON.stringify(observed.metadata),
+      observedMetadata ?? null,
       observed.codebase_id,
       observed.workflow_type,
       observed.workflow_id,
@@ -387,7 +405,7 @@ async function claimRemoval(observed: IsolationEnvironmentRow): Promise<void> {
     async () => {
       const result = await pool.query(
         `UPDATE remote_agent_isolation_environments
-         SET metadata = ${getDialect().jsonMerge('metadata', 2)}
+         SET metadata = ${claimMetadataSql(2)}
          WHERE id = $1 AND status = 'active'${predicate.sql}`,
         [
           observed.id,
@@ -399,6 +417,20 @@ async function claimRemoval(observed: IsolationEnvironmentRow): Promise<void> {
     }
   );
   if (!claimed) throw new WorktreeRegistrationChangedError(observed.id);
+}
+
+/**
+ * The removal claim's metadata write. Stored metadata that is not an object reads as {},
+ * so the claim replaces it with the owner instead of merging: PostgreSQL's `||` would make
+ * an array with no top-level owner, which the settle step and other writers cannot see.
+ * This is the one exception to "stored metadata is not rewritten": reads never write, but
+ * this claim may replace a non-object value, and a removal that fails then leaves {}. Every
+ * reader already reads that value as {}, so nothing a reader sees is lost.
+ */
+function claimMetadataSql(param: number): string {
+  const sqlite = getDatabaseType() === 'sqlite';
+  const isObject = sqlite ? "json_type(metadata) = 'object'" : "jsonb_typeof(metadata) = 'object'";
+  return `CASE WHEN ${isObject} THEN ${getDialect().jsonMerge('metadata', param)} ELSE $${String(param)}${sqlite ? '' : '::jsonb'} END`;
 }
 
 /** Drop this process's claim, retiring the registration in the same write when asked. */
