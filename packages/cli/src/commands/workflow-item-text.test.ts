@@ -48,6 +48,7 @@ const read: ItemRead = {
   skipped: [],
   hold: null,
   held: [],
+  preparing: [],
   runLimit: null,
   startLimits: [],
   waits: [],
@@ -438,6 +439,25 @@ test('an unprepared start names what prepares it: the install hold, or its host'
   const held = itemReadLines({ ...read, queued: [], held: [start], hold }, SERVED).join('\n');
   expect(held).toContain('waits for the install hold');
   expect(held).not.toContain('archon trigger drain');
+});
+
+test('a start being prepared names its owner and the recovery for when that process stopped', () => {
+  const start = {
+    receiptId: 'receipt-1',
+    bindingId: 'build',
+    hostId: 'host',
+    workflow: 'build',
+    ownerId: 'owner-1',
+    claimedAt: '2026-11-01T09:40:00.000Z',
+  };
+  const text = itemReadLines({ ...read, queued: [], preparing: [start] }, SERVED).join('\n');
+  expect(text).toContain('preparing since 2026-11-01T09:40Z (owner owner-1)');
+  expect(text).toContain(
+    'archon trigger recover-preparation receipt-1 build --owner owner-1 --yes'
+  );
+  const lines = text.split('\n');
+  const section = lines.slice(lines.indexOf('Waiting to start:') + 1);
+  expect(section.slice(0, section.indexOf(''))).not.toContain('  none');
 });
 
 test('the waiting section says when the run limit is full, and only then', () => {

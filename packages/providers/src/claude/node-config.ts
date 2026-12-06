@@ -150,7 +150,7 @@ export async function applyNodeConfig(
   if (nodeConfig.agents) {
     options.agents = {
       ...(options.agents ?? {}),
-      ...(nodeConfig.agents as NonNullable<Options['agents']>),
+      ...nodeConfig.agents,
     };
     getLog().info({ agentIds: Object.keys(nodeConfig.agents) }, 'claude.inline_agents_registered');
   }
@@ -366,9 +366,6 @@ function applyPassThroughOptions(options: Options, nodeConfig: NodeConfig): void
   }
   if (nodeConfig.maxBudgetUsd !== undefined) {
     options.maxBudgetUsd = nodeConfig.maxBudgetUsd;
-  }
-  if (nodeConfig.systemPrompt !== undefined) {
-    options.systemPrompt = nodeConfig.systemPrompt;
   }
   if (nodeConfig.fallbackModel !== undefined) {
     options.fallbackModel = nodeConfig.fallbackModel;

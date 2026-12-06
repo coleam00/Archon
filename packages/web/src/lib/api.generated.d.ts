@@ -2981,7 +2981,7 @@ export interface paths {
             'application/json': components['schemas']['Error'];
           };
         };
-        /** @description Resource busy; the run keeps its state */
+        /** @description The run conflicts with other work and keeps its state: a busy resource, held item, full run limit or lost claim clears on retry; a removed checkout means restart the run from its record, and one still being removed clears only if that removal fails */
         409: {
           headers: {
             [name: string]: unknown;
@@ -9535,6 +9535,14 @@ export interface components {
         workflow: string | null;
         receivedAt: string;
       }[];
+      preparing: {
+        receiptId: string;
+        bindingId: string;
+        hostId: string | null;
+        workflow: string | null;
+        ownerId: string;
+        claimedAt: string;
+      }[];
       runLimit: {
         limit: number;
         live: number;
@@ -10612,6 +10620,14 @@ export interface components {
           hostId: string | null;
           workflow: string | null;
           receivedAt: string;
+        }[];
+        preparing: {
+          receiptId: string;
+          bindingId: string;
+          hostId: string | null;
+          workflow: string | null;
+          ownerId: string;
+          claimedAt: string;
         }[];
         runLimit: {
           limit: number;

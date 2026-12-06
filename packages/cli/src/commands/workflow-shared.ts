@@ -15,8 +15,9 @@ import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import { findCodebaseForCheckoutPath } from '@archon/core/services/codebase-checkout-resolver';
 import {
   ChildRunRedirectError,
-  ResumeRefusedError,
+  resumeRefusalOf,
   workflowOperationErrorMessage,
+  type ResumeRefusal,
 } from '@archon/core/operations/workflow-operations';
 import * as archonPaths from '@archon/paths';
 import { createLogger } from '@archon/paths';
@@ -321,6 +322,47 @@ export function withItemHint(error: unknown): unknown {
   return error;
 }
 
+/**
+ * A resume refusal as the CLI reports it. Once the run was read, `workflowName` names it;
+ * the CLI adds only its own next step to the refusal. When it adds nothing, the thrown error
+ * is returned as is, so its type still classifies it; otherwise it is the new error's cause.
+ */
+export function cliResumeRefusalError(
+  refusal: ResumeRefusal,
+  cause: unknown,
+  workflowName?: string
+): unknown {
+  const subject = (detail: string): string =>
+    workflowName === undefined
+      ? refusal.message
+      : `Cannot resume workflow '${workflowName}'${detail}: ${refusal.message}`;
+  let text: string;
+  switch (refusal.kind) {
+    case 'resource_busy':
+    case 'item_held':
+    case 'run_limit_full':
+      text = subject(' now');
+      break;
+    case 'live_owner':
+      // Cancel is not the next step: it records the run `cancelled`, which resume refuses.
+      text = `${subject('')}\nResume it once that process is gone; cancel would end the run for good.`;
+      break;
+    case 'not_resumable':
+    case 'awaiting_answer':
+    case 'owner_unreachable':
+    case 'already_continuing':
+    case 'run_files_retired':
+    case 'checkout_released':
+      text = subject('');
+      break;
+    default: {
+      const unhandled: never = refusal;
+      throw new Error(`cliResumeRefusalError: unhandled refusal ${JSON.stringify(unhandled)}`);
+    }
+  }
+  return text === refusal.message ? cause : new Error(text, { cause });
+}
+
 export function printJsonWriteError(runId: string, action: string, error: unknown): Promise<void> {
   return writeJsonLine(jsonWriteError(runId, action, error));
 }
@@ -331,7 +373,8 @@ export function printJsonWriteError(runId: string, action: string, error: unknow
  * not read it out of the error text.
  */
 export function jsonWriteError(runId: string, action: string, error: unknown) {
-  const restartCommand = error instanceof ResumeRefusedError ? error.restartCommand : undefined;
+  const refusal = resumeRefusalOf(error);
+  const restartCommand = refusal?.kind === 'not_resumable' ? refusal.restartCommand : undefined;
   return {
     ok: false,
     runId,

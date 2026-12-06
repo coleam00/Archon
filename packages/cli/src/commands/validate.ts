@@ -238,13 +238,14 @@ async function collectWorkflowResults(
   let forgePlugins: Promise<PluginDiscovery | Error> | undefined;
 
   for (const loadError of loadErrors) {
-    results.push(
-      makeWorkflowResult(
-        workflowLoadErrorName(loadError),
-        [{ level: 'error', field: loadError.errorType, message: loadError.error }],
-        loadError.filename
-      )
+    const located = (loadError.problems ?? []).flatMap(({ nodeId, field, message }) =>
+      field === undefined ? [] : [{ level: 'error' as const, nodeId, field, message }]
     );
+    const issues: ValidationIssue[] =
+      located.length > 0
+        ? located
+        : [{ level: 'error', field: loadError.errorType, message: loadError.error }];
+    results.push(makeWorkflowResult(workflowLoadErrorName(loadError), issues, loadError.filename));
   }
 
   const stops = stopIssues(workflowEntries);
