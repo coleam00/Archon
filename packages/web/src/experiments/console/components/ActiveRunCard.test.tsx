@@ -127,10 +127,15 @@ describe('a compact card', () => {
       '/work/trees/task-42',
       'last message',
       'Reading the failing test.',
-      '01:23',
     ]) {
       expect(html).not.toContain(detail);
     }
+
+    // Step durations would sit under the strip. Read only the strip: the card's run timer
+    // is drawn from the real clock and can read any time, a step's duration included.
+    const document = new Window().document;
+    document.body.innerHTML = html;
+    expect(document.body.querySelector('ol[aria-label$="steps done"]')?.textContent).toBe('');
   });
 
   test('a run whose list served no progress still names the nodes it reports active', () => {
