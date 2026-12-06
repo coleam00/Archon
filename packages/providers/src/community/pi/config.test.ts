@@ -1,7 +1,12 @@
 import { describe, expect, test } from 'bun:test';
 
 import { InvalidProviderRunConfigError } from '@archon/provider-contract';
-import { parsePiConfig, parsePiConfigStrict, resolvePiExtensionSettings } from './config';
+import {
+  parsePiConfig,
+  parsePiConfigStrict,
+  PI_SHELL_TIMEOUT_MAX_MS,
+  resolvePiExtensionSettings,
+} from './config';
 
 describe('parsePiConfig', () => {
   test('parses valid model string', () => {
@@ -107,6 +112,27 @@ describe('parsePiConfig', () => {
     expect(parsePiConfig({ maxConcurrent: null })).toEqual({});
   });
 
+  test('parses shellTimeoutMs as a positive integer of milliseconds', () => {
+    expect(parsePiConfig({ shellTimeoutMs: 1_800_000 })).toEqual({ shellTimeoutMs: 1_800_000 });
+  });
+
+  test('drops invalid shellTimeoutMs values silently', () => {
+    expect(parsePiConfig({ shellTimeoutMs: 0 })).toEqual({});
+    expect(parsePiConfig({ shellTimeoutMs: -1 })).toEqual({});
+    expect(parsePiConfig({ shellTimeoutMs: 1.5 })).toEqual({});
+    expect(parsePiConfig({ shellTimeoutMs: '30m' })).toEqual({});
+    expect(parsePiConfig({ shellTimeoutMs: null })).toEqual({});
+  });
+
+  test('refuses a shellTimeoutMs Pi would reject, keeping the largest it accepts', () => {
+    // Above Pi's bound every command fails before it spawns, so a config the SDK cannot honour
+    // is refused where it is written instead of at the first node that runs a shell command.
+    expect(parsePiConfig({ shellTimeoutMs: PI_SHELL_TIMEOUT_MAX_MS })).toEqual({
+      shellTimeoutMs: PI_SHELL_TIMEOUT_MAX_MS,
+    });
+    expect(parsePiConfig({ shellTimeoutMs: PI_SHELL_TIMEOUT_MAX_MS + 1 })).toEqual({});
+  });
+
   test('parses nodes with per-node overrides', () => {
     expect(
       parsePiConfig({
@@ -165,6 +191,20 @@ describe('parsePiConfigStrict', () => {
     expect(() => parsePiConfigStrict({ model: 'minimax-m3' }, 'run')).toThrow(
       "expected a Pi vendor/model reference such as 'minimax/minimax-m3'"
     );
+  });
+
+  // The deadline is resolved per turn, so a run layer may set it: the run's own config reaches
+  // `parsePiConfig` for every turn, while `env` and the concurrency cap stay install-wide.
+  test('a run may set the shell deadline, and it is still bounded there', () => {
+    expect(parsePiConfigStrict({ shellTimeoutMs: 1_800_000 }, 'run')).toEqual({
+      shellTimeoutMs: 1_800_000,
+    });
+    try {
+      parsePiConfigStrict({ shellTimeoutMs: PI_SHELL_TIMEOUT_MAX_MS + 1 }, 'run');
+      throw new Error('expected a rejection');
+    } catch (error) {
+      expect((error as InvalidProviderRunConfigError).fieldPath).toBe('shellTimeoutMs');
+    }
   });
 
   test.each([

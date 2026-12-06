@@ -21,6 +21,17 @@ import { piModelRefSchema } from './model-ref';
  */
 export type PiNodeOverride = PiExtensionPosture;
 
+/**
+ * The largest deadline Pi's shell tools accept, in milliseconds.
+ *
+ * Pi rejects a `timeout` above it before spawning anything, and the rejection is a throw from
+ * `resolveTimeoutMs`, so every command a node runs would fail with "Invalid timeout: maximum is
+ * N seconds" rather than one bad command ending. The SDK does not export the bound
+ * (`MAX_TIMEOUT_MS` is module-local in its shell tool), so this copy is held to it by a test
+ * that runs a command at exactly this deadline: Pi's own check accepts it or the test fails.
+ */
+export const PI_SHELL_TIMEOUT_MAX_MS = 2_147_483_647;
+
 /** Effective extension posture for one sendQuery call. */
 export interface PiExtensionSettings {
   enableExtensions: boolean;
@@ -78,6 +89,18 @@ const portableFields = {
   model: piModelRefSchema.optional(),
   ...extensionFields,
   nodes: z.record(z.string(), z.strictObject(extensionFields)).optional(),
+  /**
+   * A deadline, in milliseconds, for every shell command a Pi node runs: a `bash` (or
+   * `powershell`) call that names no timeout of its own is given this one, and a command that
+   * names one keeps it.
+   *
+   * Pi's shell tools have no default timeout, and an open tool call suspends the node's idle
+   * watchdog, so a command that never returns — a blocked pipe, a FIFO open, a read on a terminal
+   * — holds the node until the run is abandoned. With this set, the command ends as a tool error
+   * ("Command timed out after N seconds"), which the agent sees and can work around, and the turn
+   * survives. Unset is Pi's own behaviour and is the default.
+   */
+  shellTimeoutMs: z.number().int().positive().max(PI_SHELL_TIMEOUT_MAX_MS).optional(),
 };
 const processFields = {
   /**
