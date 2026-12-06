@@ -24,7 +24,7 @@ import { join } from 'node:path';
 import { WorktreeRemovalInProgressError } from '@archon/isolation';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { ResumeCheckoutReleasedError } from '@archon/workflows/store';
-import { WORKTREE_REMOVAL_OWNER } from '@archon/isolation/types';
+import { sameWorktreeRegistration, WORKTREE_REMOVAL_OWNER } from '@archon/isolation/types';
 
 const paths = await import('@archon/paths');
 mock.module('@archon/paths', () => ({
@@ -467,6 +467,36 @@ describe.skipIf(!baseUrl)('isolation environments — real Postgres behavior', (
       });
       expect(ownerDuringRemoval).toEqual(expect.objectContaining({ instance: expect.any(String) }));
       expect((await getById(env.id))?.status).toBe('destroyed');
+    }
+  );
+
+  // The PostgreSQL fence uses the same definition of unchanged as adoption: parsed JSON,
+  // SQL NULL as JSON null.
+  test.each([
+    [null, 'null', true],
+    ['null', null, true],
+    ['[1]', '[1.0]', true],
+    ['[1]', '7', false],
+  ] as const)(
+    'cleanup and adoption agree on stored metadata %p then %p',
+    async (before, after, unchanged) => {
+      const env = await createEnv(`pg-agree-${String(before)}-${String(after)}`);
+      const setStored = (value: string | null) =>
+        db.query(
+          'UPDATE remote_agent_isolation_environments SET metadata = $1::jsonb WHERE id = $2',
+          [value, env.id]
+        );
+      await setStored(before);
+      const observed = (await getById(env.id))!;
+      await setStored(after);
+      expect(sameWorktreeRegistration((await getById(env.id))!, observed)).toBe(unchanged);
+      const removed = mock(async (markDestroyed: () => Promise<void>) => {
+        await markDestroyed();
+      });
+      const cleanup = withWorktreeRegistration(observed, removed);
+      if (unchanged) await expect(cleanup).resolves.toBeUndefined();
+      else await expect(cleanup).rejects.toThrow('changed during cleanup');
+      expect(removed).toHaveBeenCalledTimes(unchanged ? 1 : 0);
     }
   );
 });

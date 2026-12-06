@@ -338,30 +338,36 @@ for (const [name, persisted, selected] of legacyMetadataCases) {
   });
 }
 
-// Adoption's in-memory check and the store's fence share one rule for a registration read
-// through the store: what was stored, not the {} it reads as. A copy whose metadata lost
-// the stored value proves nothing, so both refuse it.
-const storedRegistrationCases = [
-  ['null', 'null'],
-  ['[1]', '[1]'],
-  ['7', '7'],
-  ['{}', '{}'],
-  ['[1]', '7'],
-  ['{}', '[1]'],
-  ['null', '{}'],
-] as const;
+// Adoption's comparison and the store's write fences share one definition of unchanged
+// metadata for a registration read through the store: the stored value as parsed JSON, SQL
+// NULL as JSON null. A copy whose metadata lost the stored value proves nothing.
+const storedRegistrationCases: [string | null, string | null, boolean][] = [
+  ['null', 'null', true],
+  ['[1]', '[1]', true],
+  ['7', '7', true],
+  ['{}', '{}', true],
+  ['{}', '{ }', true],
+  ['[1]', '[ 1.0 ]', true],
+  [null, 'null', true],
+  ['null', null, true],
+  ['[1]', '7', false],
+  ['{}', '[1]', false],
+  ['null', '{}', false],
+  [null, '{}', false],
+];
 
-for (const [before, after] of storedRegistrationCases) {
-  const unchanged = before === after;
-  test(`adoption and cleanup agree on a registration observed as ${before}, now ${after}`, async () => {
+for (const [before, after, unchanged] of storedRegistrationCases) {
+  const label = `${before ?? 'SQL NULL'} -> ${after ?? 'SQL NULL'}`;
+  // One row per check, so a write by one check does not change what the next one sees.
+  async function observeThenStore(check: string) {
     const created = await create({
       codebase_id: 'cb-1',
       workflow_type: 'task',
-      workflow_id: `stored-${before}-${after}`,
-      working_path: `/tmp/stored-${before}-${after}`,
+      workflow_id: `stored-${label}-${check}`,
+      working_path: `/tmp/stored-${label}-${check}`,
       branch_name: toBranchName('legacy'),
     });
-    const setStored = (value: string) =>
+    const setStored = (value: string | null) =>
       db.query('UPDATE remote_agent_isolation_environments SET metadata = $1 WHERE id = $2', [
         value,
         created.id,
@@ -369,31 +375,44 @@ for (const [before, after] of storedRegistrationCases) {
     await setStored(before);
     const observed = (await getById(created.id))!;
     await setStored(after);
-    const current = (await getById(created.id))!;
+    return { id: created.id, observed, current: (await getById(created.id))! };
+  }
 
-    expect(sameWorktreeRegistration(current, observed)).toBe(unchanged);
+  test(`adoption and both write fences agree on metadata ${label}`, async () => {
+    const adoption = await observeThenStore('adoption');
+    expect(sameWorktreeRegistration(adoption.current, adoption.observed)).toBe(unchanged);
     // A spread copy of the row shares its metadata object, so it is the same observation.
-    expect(sameWorktreeRegistration(current, { ...observed })).toBe(unchanged);
-    const lane = { kind: 'reuse-worktree' as const, environment: observed };
-    if (unchanged) {
+    expect(sameWorktreeRegistration(adoption.current, { ...adoption.observed })).toBe(unchanged);
+    if (!unchanged) {
       await expect(
-        updateMetadata(created.id, { adopted: true }, observed)
-      ).resolves.toBeUndefined();
+        resolveRegisteredWorktree(
+          { getById },
+          { kind: 'reuse-worktree', environment: adoption.observed }
+        )
+      ).rejects.toThrow('changed during adoption');
+    }
+
+    const adoptionWrite = await observeThenStore('write');
+    const written = updateMetadata(adoptionWrite.id, { adopted: true }, adoptionWrite.observed);
+    if (unchanged) await expect(written).resolves.toBeUndefined();
+    else await expect(written).rejects.toThrow('changed during adoption');
+
+    const removal = await observeThenStore('removal');
+    const removed = mock(async (markDestroyed: () => Promise<void>) => {
+      await markDestroyed();
+    });
+    const cleanup = withWorktreeRegistration(removal.observed, removed);
+    if (unchanged) {
+      await cleanup;
+      expect((await getById(removal.id))?.status).toBe('destroyed');
     } else {
-      await expect(resolveRegisteredWorktree({ getById }, lane)).rejects.toThrow(
-        'changed during adoption'
-      );
-      await expect(updateMetadata(created.id, { adopted: true }, observed)).rejects.toThrow(
-        'changed during adoption'
-      );
-      await expect(withWorktreeRegistration(observed, async () => {})).rejects.toBeInstanceOf(
-        WorktreeRegistrationChangedError
-      );
+      await expect(cleanup).rejects.toBeInstanceOf(WorktreeRegistrationChangedError);
+      expect(removed).not.toHaveBeenCalled();
     }
   });
 }
 
-test('a copied observation whose metadata lost the stored value is refused everywhere', async () => {
+test('an observation copied without its stored value is refused by both write fences', async () => {
   const created = await create({
     codebase_id: 'cb-1',
     workflow_type: 'task',
@@ -401,17 +420,15 @@ test('a copied observation whose metadata lost the stored value is refused every
     working_path: '/tmp/stored-copied',
     branch_name: toBranchName('legacy'),
   });
+  // Stored as {}, so a fence that fell back to the public {} would match it.
   await db.query('UPDATE remote_agent_isolation_environments SET metadata = $1 WHERE id = $2', [
-    '[1]',
+    '{}',
     created.id,
   ]);
   const current = (await getById(created.id))!;
   const copied = { ...current, metadata: { ...current.metadata } };
 
   expect(sameWorktreeRegistration(current, copied)).toBe(false);
-  await expect(
-    resolveRegisteredWorktree({ getById }, { kind: 'reuse-worktree', environment: copied })
-  ).rejects.toThrow('changed during adoption');
   await expect(updateMetadata(created.id, { adopted: true }, copied)).rejects.toThrow(
     'changed during adoption'
   );
@@ -420,4 +437,5 @@ test('a copied observation whose metadata lost the stored value is refused every
     WorktreeRegistrationChangedError
   );
   expect(removed).not.toHaveBeenCalled();
+  expect((await getById(created.id))?.status).toBe('active');
 });

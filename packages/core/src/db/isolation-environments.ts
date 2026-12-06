@@ -18,7 +18,7 @@ import type {
 } from '@archon/isolation';
 import { createLogger } from '@archon/paths';
 import { normalizeMetadata } from './workflow-run-normalization';
-import { observedMetadataJson, withStoredMetadata } from '@archon/isolation/types';
+import { emptyMetadataStoredAs, observedMetadataJson } from '@archon/isolation/types';
 import {
   currentProcessOwner,
   isOwnerProvablyGone,
@@ -65,15 +65,25 @@ function getLog(): ReturnType<typeof createLogger> {
 function normalizeEnvironmentRow<T extends IsolationEnvironmentRow>(row: T): T {
   const stored: unknown = row.metadata;
   row.metadata = normalizeMetadata(stored, { envId: row.id });
-  // {} also stands for every stored value that is not an object; registration checks need which.
+  // {} also stands for every stored value that is not an object; registration checks need
+  // which. Text that does not parse records nothing, so such a row is never proven unchanged.
   if (Object.keys(row.metadata).length === 0) {
-    row.metadata = withStoredMetadata(
-      row.metadata,
-      typeof stored === 'string' && getDatabaseType() === 'sqlite' ? stored : JSON.stringify(stored)
-    );
+    const parsed = parsedStoredMetadata(stored);
+    if (parsed !== undefined) row.metadata = emptyMetadataStoredAs(parsed.value);
   }
   if (typeof row.created_at === 'string') row.created_at = toHydratedTimestamp(row.created_at);
   return row;
+}
+
+/** The stored metadata as a JSON value (SQL NULL as null); undefined for unparseable text. */
+function parsedStoredMetadata(stored: unknown): { value: unknown } | undefined {
+  if (typeof stored !== 'string' || getDatabaseType() !== 'sqlite')
+    return { value: stored ?? null };
+  try {
+    return { value: JSON.parse(stored) as unknown };
+  } catch {
+    return undefined;
+  }
 }
 
 type EnvironmentWithCodebasePath = IsolationEnvironmentRow & {
@@ -279,8 +289,9 @@ export async function updateStatus(
  * process claims its removal. Placeholders start at `$${first}`. Older writers do not
  * rotate a registration token, so a tokenless observation is fenced with the whole
  * observed snapshot instead. Its metadata is compared as it was stored, not as it reads
- * (`observedMetadataJson`), so a change between two non-object values is still a change,
- * and an observation that does not carry what was stored never matches.
+ * (`observedMetadataJson`), as parsed JSON with SQL NULL read as JSON null, the rule
+ * `sameWorktreeRegistration` uses. An observation that does not carry what was stored never
+ * matches.
  */
 function observedRegistrationPredicate(
   observed: IsolationEnvironmentRow,
@@ -307,7 +318,7 @@ function observedRegistrationPredicate(
            ? `${$(4)} IS NOT NULL AND NOT EXISTS (
          WITH current_metadata AS (
            SELECT fullkey, CASE WHEN type = 'integer' THEN 'real' ELSE type END AS type, atom
-           FROM json_tree(metadata)
+           FROM json_tree(COALESCE(metadata, 'null'))
          ), observed_metadata AS (
            SELECT fullkey, CASE WHEN type = 'integer' THEN 'real' ELSE type END AS type, atom
            FROM json_tree(${$(4)})
@@ -316,7 +327,7 @@ function observedRegistrationPredicate(
          UNION ALL
          SELECT * FROM (SELECT * FROM observed_metadata EXCEPT SELECT * FROM current_metadata)
        )`
-           : `metadata = ${$(4)}::jsonb`
+           : `COALESCE(metadata, 'null'::jsonb) = ${$(4)}::jsonb`
        }
        AND codebase_id = ${$(5)} AND workflow_type = ${$(6)} AND workflow_id = ${$(7)}
        AND created_by_platform IS NOT DISTINCT FROM ${$(8)} AND created_by_user_id IS NOT DISTINCT FROM ${$(9)}`
