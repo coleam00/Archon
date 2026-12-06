@@ -543,7 +543,9 @@ describe.skipIf(!baseUrl)('resource slot holders — real Postgres behavior', ()
   });
 
   test('claims that take the admission lock exclusive do not deadlock with shared ones', async () => {
-    await writeRunLimit((await liveTrees()) + 10);
+    // Every capped claim counts the live trees under the exclusive lock, one at a time, and the
+    // history test leaves about 2,000 of them: a few claims show the ordering, many only add time.
+    await writeRunLimit((await liveTrees()) + 3);
     try {
       const itemId = (
         await db.query<{ id: string }>(
@@ -552,7 +554,7 @@ describe.skipIf(!baseUrl)('resource slot holders — real Postgres behavior', ()
         )
       ).rows[0].id;
       warnings.length = 0;
-      const ids = [...(await pendingRuns(20)), ...(await pendingRuns(10, itemId))];
+      const ids = [...(await pendingRuns(4)), ...(await pendingRuns(3, itemId))];
       const settled = await Promise.allSettled(
         ids.map(id => transitions.claimPendingWorkflowRun(id))
       );
@@ -563,7 +565,7 @@ describe.skipIf(!baseUrl)('resource slot holders — real Postgres behavior', ()
             result.reason instanceof RunLimitError || result.reason instanceof WorkflowItemHeldError
           ).toBe(true);
       }
-      expect(settled.filter(result => result.status === 'fulfilled')).toHaveLength(10);
+      expect(settled.filter(result => result.status === 'fulfilled')).toHaveLength(3);
       expect(warnings).toEqual([]);
     } finally {
       await writeRunLimit(undefined);
