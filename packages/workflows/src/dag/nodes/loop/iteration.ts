@@ -287,16 +287,12 @@ async function checkCompletion(
         if (loop.until_bash === undefined) break;
         let completed = false;
         if (!completionChecks.some(check => check.completed)) {
-          const bash = await runUntilBash(run.ctx, run.node, {
+          const bash = await loopUntilBash(run, state, i, {
             script: loop.until_bash,
-            iteration: i,
-            references: run.ctx,
-            loopUserInput: i === run.resume.startIteration ? run.resume.userInput : '',
-            loopPrevOutput: iteration.prevIterationOutput,
-            execution: state.execution,
+            prevOutput: iteration.prevIterationOutput,
           });
-          if (bash.kind === 'cancelled') return await cancelledByUntilBash(run, state, i, bash);
-          completed = bash.kind === 'completed';
+          if (typeof bash !== 'boolean') return bash;
+          completed = bash;
         }
         return { channel: field, completed };
       }
@@ -316,15 +312,25 @@ async function checkCompletion(
   return completionChecks;
 }
 
-async function cancelledByUntilBash(
+/** The loop's until_bash for one iteration; a cancelled run fails the node. */
+async function loopUntilBash(
   run: LoopRun,
   state: LoopState,
   i: number,
-  cancelled: { message: string }
-): Promise<IterationFailed> {
+  check: { script: string; prevOutput: string }
+): Promise<boolean | IterationFailed> {
+  const outcome = await runUntilBash(run.ctx, run.node, {
+    script: check.script,
+    iteration: i,
+    references: run.ctx,
+    loopUserInput: i === run.resume.startIteration ? run.resume.userInput : '',
+    loopPrevOutput: check.prevOutput,
+    execution: state.execution,
+  });
+  if (outcome.kind !== 'cancelled') return outcome.kind === 'completed';
   return {
     kind: 'failed',
-    result: await failLoopNode(run.ctx, run.node.id, state, cancelled.message, {
+    result: await failLoopNode(run.ctx, run.node.id, state, outcome.message, {
       failureKind: 'cancelled',
       ...loopSpend(state),
       loopIterations: i,
