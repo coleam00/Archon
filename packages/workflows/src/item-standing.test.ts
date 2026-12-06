@@ -130,6 +130,34 @@ describe('where an item stands', () => {
     expect(listed).toEqual({ runId: 'r1', state: 'failed', pack: null });
   });
 
+  test('an item with a lost run and a lost preparation stands stopped at the lost run', () => {
+    // Attention lists the timed preparation loss before the run loss, and a newer run is healthy.
+    const read = itemStanding({
+      runs: [run('r1', 'running'), run('r2', 'running')],
+      queued: [],
+      held: [],
+      waits: [],
+      questions: [
+        { kind: 'preparation_lost' },
+        {
+          kind: 'owner_lost',
+          run: {
+            id: 'r1',
+            workflow: 'build',
+            parentRunId: null,
+            fanOut: null,
+            context: { artifactsDir: null, transcript: null, workingPath: null, branch: null },
+          },
+        },
+      ],
+      merged: false,
+      ended: null,
+      parts: [],
+      dependsOn: [],
+    });
+    expect(read).toEqual({ runId: 'r1', state: 'stopped', pack: null });
+  });
+
   test('a scheduled resume makes only the current step wait, and yields to a stop or a finish', () => {
     const resumeAt = new Date(Date.now() + 60_000).toISOString();
     const schedule = {

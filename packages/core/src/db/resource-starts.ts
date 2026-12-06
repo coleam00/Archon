@@ -70,7 +70,6 @@ export {
   getStartReceipt,
   listPendingStartBindings,
   listStartReceipts,
-  receiptBindingsSql,
 } from './start-receipt-reads';
 export { listUnreadableQueuedStarts } from './unreadable-queue';
 import { WorkflowStatusReadError } from './workflow-run-reads';
@@ -553,12 +552,13 @@ export async function replaceStartBindingIntent(input: {
 }): Promise<boolean> {
   const { intent } = input;
   // The hand-off and pull-request columns are kept: a rebuilt intent carries what it was
-  // recorded with.
+  // recorded with. `updated_at` is kept too: while the binding prepares it is the claim's
+  // time, which `listPreparingStarts` reports as `claimedAt`, and a rewrite is not a claim.
   const [stored, eventInputNames] = storableIntent(intent);
   const result = await getDatabase().query(
     `UPDATE remote_agent_start_receipt_bindings
         SET intent = $4, event_input_names = $5, item_key = $6, start_limit = $7, grants_limit = $8,
-            binding_revision = $9, host_id = $10, updated_at = ${getDialect().now()}
+            binding_revision = $9, host_id = $10
       WHERE receipt_id = $1 AND binding_id = $2 AND preparation_status = 'preparing' AND preparation_owner = $3`,
     [
       input.receiptId,

@@ -13,7 +13,6 @@ import { listAttentionQueue } from '@archon/workflows/attention-queue';
 import { readItem } from '@archon/workflows/item-read';
 import { isAttentionDegraded } from '@archon/workflows/schemas/attention-degraded';
 import { closeDatabase, getDatabase, resetDatabase } from './connection';
-import { toHydratedTimestamp } from './timestamps';
 import { createWorkflowStore } from '../workflows/store-adapter';
 import { attentionQueueSource } from '../operations/attention-queue';
 
@@ -172,20 +171,34 @@ test('the item read lists a binding being prepared, and stands stopped once its 
   const identity = await claimed(store);
   // Another item's preparation is not this item's.
   await claimed(store, 'issue-2');
-  const claimedAt = async () => {
-    const row = await getDatabase().query<{ updated_at: string | Date }>(
-      'SELECT updated_at FROM remote_agent_start_receipt_bindings WHERE receipt_id = $1',
-      [identity.receiptId]
-    );
-    return toHydratedTimestamp(row.rows[0]?.updated_at ?? '').toISOString();
-  };
+  // A claim held since a known time; a rewrite of its intent under the same owner keeps it.
+  const claimedAt = '2026-01-02T03:04:05.000Z';
+  await getDatabase().query(
+    'UPDATE remote_agent_start_receipt_bindings SET updated_at = $2 WHERE receipt_id = $1',
+    [identity.receiptId, '2026-01-02 03:04:05']
+  );
+  expect(
+    await store.replaceStartBindingIntent({
+      ...identity,
+      intent: {
+        bindingId: 'build',
+        bindingRevision: null,
+        hostId: 'host',
+        runAsUserId: USER_ID,
+        resource: 'pool',
+        capacity: 1,
+        overlap: 'queue',
+        launch: { cwd: root, workflowName: 'build', inputs: {}, isolation: { kind: 'in-place' } },
+      },
+    })
+  ).toBe(true);
   const preparing = {
     receiptId: identity.receiptId,
     bindingId: 'build',
     hostId: 'host',
     workflow: 'build',
     ownerId: identity.ownerId,
-    claimedAt: await claimedAt(),
+    claimedAt,
   };
 
   // Claimed by this live process, and then by one with no record: the preparer may be alive,
