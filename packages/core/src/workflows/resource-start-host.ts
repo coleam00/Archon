@@ -939,6 +939,7 @@ async function prepareAdmittedResourceSubmission(
       codebaseId: codebase.id,
       baseBranch,
       ownedWorktree: execution.ownedWorktree,
+      worktreeEnvId: execution.envId,
       ...(execution.cutFromCommit !== undefined ? { cutFromCommit: execution.cutFromCommit } : {}),
       resolvedBaseBranch: execution.resolvedBaseBranch,
       // A hand-off lane too: it keeps the handed-on checkout and proposes against the base.

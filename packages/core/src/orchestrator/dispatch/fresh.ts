@@ -14,6 +14,7 @@ export async function submitFreshForeground(
     cutFromCommit: string | undefined;
     resolvedBaseBranch?: string;
     ownedWorktree: OwnedWorktree | undefined;
+    worktreeEnvId: string | undefined;
     preparedAiConfiguration: PreparedAiConfiguration | undefined;
     setupRun: WorkflowRun | undefined;
     setupOwner: Awaited<ReturnType<typeof startRunLiveOwner>> | undefined;
@@ -44,6 +45,7 @@ export async function submitFreshForeground(
     cutFromCommit,
     resolvedBaseBranch,
     ownedWorktree,
+    worktreeEnvId,
     preparedAiConfiguration,
     setupRun,
     setupOwner,
@@ -94,6 +96,7 @@ export async function submitFreshForeground(
         ...(cutFromCommit !== undefined ? { cutFromCommit } : {}),
         resolvedBaseBranch,
         ownedWorktree,
+        worktreeEnvId,
         ...(declaredContinuation
           ? {
               adoptedFromRunId: declaredContinuation.run.id,

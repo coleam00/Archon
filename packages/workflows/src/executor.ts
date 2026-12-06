@@ -119,6 +119,12 @@ export type ExecuteWorkflowOptions = ResumePayload & {
   /** Transfers scratch cleanup to a host that must drain it after reporting the outcome. */
   deferScratchCleanup?: (cleanup: () => Promise<void>) => void;
   ownedWorktree?: OwnedWorktree;
+  /**
+   * The registered isolation environment whose worktree is `cwd`, created for this run
+   * or handed on to it. Absent for an in-place or container run, and for a resume whose
+   * host does not know it: such a run never moves a guarded node's scratch (#6750).
+   */
+  worktreeEnvId?: string;
   preparedAiConfiguration?: PreparedRunAiConfiguration;
   /** Codebase ID for env vars + isolation context. */
   codebaseId?: string;
@@ -315,7 +321,7 @@ export async function executeWorkflow(
     throw error;
   });
   if (started.stopped) return started.result;
-  const { dispatch, workflowRun, paths, withArtifactWrites } = started.value;
+  const { dispatch, workflowRun, paths, withArtifactWrites, guardedScratchCleanup } = started.value;
 
   // Wrap execution in try-catch to ensure workflow is marked as failed on any error.
   //
@@ -387,6 +393,7 @@ export async function executeWorkflow(
               paths,
               workflowSourceRoots,
               observeItemMerge: observeMerge,
+              guardedScratchCleanup,
             })
           )
         )
@@ -444,6 +451,8 @@ interface StartedRun {
    * child run never inherits its parent's root.
    */
   withArtifactWrites: <T>(operation: () => T) => T;
+  /** See `RunInputs.guardedScratchCleanup`: admission's exclusivity on a host worktree. */
+  guardedScratchCleanup: boolean;
 }
 
 /**
@@ -484,7 +493,7 @@ async function startRun(
     dispatch
   );
   if (admitted.stopped) return admitted;
-  const { workflowRun, checkoutBaselineSample } = admitted.value;
+  const { workflowRun, checkoutBaselineSample, checkoutExclusive } = admitted.value;
 
   const paths = await prepareRunPaths(
     deps,
@@ -517,7 +526,16 @@ async function startRun(
   }
   return {
     stopped: false,
-    value: { dispatch, workflowRun, paths: paths.value, withArtifactWrites },
+    value: {
+      dispatch,
+      workflowRun,
+      paths: paths.value,
+      withArtifactWrites,
+      guardedScratchCleanup:
+        checkoutExclusive &&
+        opts.worktreeEnvId !== undefined &&
+        dispatch.execution.execContext.kind === 'host',
+    },
   };
 }
 
@@ -603,6 +621,7 @@ function dagArgs(
     paths: PreparedRunPaths;
     workflowSourceRoots: ExecuteDagWorkflowOptions['workflowSourceRoots'];
     observeItemMerge: ExecuteDagWorkflowOptions['observeItemMerge'];
+    guardedScratchCleanup: boolean;
   }
 ): ExecuteDagWorkflowOptions {
   const { dispatch, paths } = run;
@@ -618,6 +637,7 @@ function dagArgs(
     workflowProvider: scope.provider,
     workflowModel: scope.model,
     artifactsDir: paths.artifactsDir,
+    guardedScratchCleanup: run.guardedScratchCleanup,
     stateDir: paths.stateDir,
     logDir: paths.logDir,
     baseBranch,

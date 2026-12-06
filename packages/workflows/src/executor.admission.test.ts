@@ -309,6 +309,58 @@ describe('concurrent-run guard', () => {
 
 // The lock query returns running, paused and fresh-pending rows, and each needs its own
 // next action: telling a user to "wait" on a run paused for their own approval strands them.
+describe('guarded scratch cleanup (#6750)', () => {
+  const cleanupFlag = (): unknown =>
+    mockExecuteDagWorkflow.mock.calls[0]?.[0].guardedScratchCleanup;
+  const child = (metadata: Record<string, unknown> = {}): WorkflowRun =>
+    makeRun({ parent_run_id: 'parent-run', working_path: '/tmp', metadata });
+
+  it('is on for a run holding the path lock alone in a registered worktree', async () => {
+    await startWorkflow({ options: { worktreeEnvId: 'env-1' } });
+    expect(cleanupFlag()).toBe(true);
+  });
+
+  it.each<[string, Parameters<typeof startWorkflow>[0]]>([
+    ['a run with no registered worktree', {}],
+    [
+      'a run without the path lock',
+      { workflow: makeWorkflow({ mutates_checkout: false }), options: { worktreeEnvId: 'env-1' } },
+    ],
+    [
+      'a sub-run whose ancestor works in the same checkout',
+      {
+        store: makeStore({
+          getRunAncestry: mock(async () => [makeRun({ id: 'parent-run', working_path: '/tmp' })]),
+        }),
+        options: { preCreatedRun: child(), worktreeEnvId: 'env-1' },
+      },
+    ],
+    [
+      'a fan-out child sharing the checkout with a sibling',
+      {
+        store: makeStore({
+          findChildRuns: mock(async () => [
+            makeRun({
+              id: 'sibling-run',
+              parent_run_id: 'parent-run',
+              working_path: '/tmp',
+              metadata: { parent_node_id: 'fan', child_index: 1 },
+            }),
+          ]),
+        }),
+        options: {
+          preCreatedRun: child({ parent_node_id: 'fan', child_index: 0 }),
+          worktreeEnvId: 'env-1',
+        },
+      },
+    ],
+  ])('is off for %s', async (_, input) => {
+    await startWorkflow(input);
+    expect(mockExecuteDagWorkflow).toHaveBeenCalled();
+    expect(cleanupFlag()).toBe(false);
+  });
+});
+
 describe('checkout-in-use message', () => {
   const blocker = (overrides: Partial<WorkflowRun>) =>
     makeRun({ id: 'abc12345-rest-of-uuid', workflow_name: 'archon-implement', ...overrides });

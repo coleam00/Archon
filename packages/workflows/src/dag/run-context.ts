@@ -116,6 +116,14 @@ export interface RunInputs {
   workflowPreset?: ModelAliasPreset;
   artifactsDir: string;
   /**
+   * The run holds its registered worktree alone, so a `mutates_checkout: false` node
+   * whose only change is new untracked files has them moved out instead of failing
+   * (#6750). Computed once per run pass by `executeWorkflow`; forwarded into loop_group
+   * iterations, which run in order, and never into composed fan-out instances, which
+   * may run side by side.
+   */
+  guardedScratchCleanup?: boolean;
+  /**
    * `$STATE_DIR` — the per-PROJECT cross-run state directory (#2200), shared by
    * every workflow in the project and pre-created by the executor. A run-level
    * invariant like `artifactsDir`; forwarded unchanged into loop_group bodies.

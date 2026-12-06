@@ -56,6 +56,11 @@ export interface AdmittedRun {
   workflowRun: WorkflowRun;
   /** The starting checkout, sampled when a fresh run wins execution ownership. */
   checkoutBaselineSample: CheckoutSample | undefined;
+  /**
+   * No other run may hold this checkout path while this run does: it took the path
+   * lock, and no ancestor run or fan-out sibling shares the path.
+   */
+  checkoutExclusive: boolean;
 }
 
 /**
@@ -120,7 +125,7 @@ export async function admitWorkflowRun(
     ({ workflowRun, checkoutBaselineSample } = started.value);
   }
 
-  const blocked = await holdCheckoutPathLock(
+  const lock = await holdCheckoutPathLock(
     deps,
     platform,
     conversationId,
@@ -128,8 +133,11 @@ export async function admitWorkflowRun(
     workflow,
     workflowRun
   );
-  if (blocked) return { stopped: true, result: blocked };
-  return { stopped: false, value: { workflowRun, checkoutBaselineSample } };
+  if ('blocked' in lock) return { stopped: true, result: lock.blocked };
+  return {
+    stopped: false,
+    value: { workflowRun, checkoutBaselineSample, checkoutExclusive: lock.checkoutExclusive },
+  };
 }
 
 /**
@@ -147,7 +155,7 @@ async function startFreshRun(
   execContext: NonNullable<ExecuteWorkflowOptions['execContext']>,
   opts: ExecuteWorkflowOptions,
   dispatch: RunDispatch
-): Promise<RunPhase<AdmittedRun>> {
+): Promise<RunPhase<Omit<AdmittedRun, 'checkoutExclusive'>>> {
   const notStarted = await refuseRunBeforeClaim(
     deps,
     platform,
@@ -558,15 +566,13 @@ async function holdCheckoutPathLock(
   cwd: string,
   workflow: ResolvedWorkflow,
   workflowRun: WorkflowRun
-): Promise<WorkflowExecutionResult | undefined> {
+): Promise<{ blocked: WorkflowExecutionResult } | { checkoutExclusive: boolean }> {
   const subrun = readSubrunMetadata(workflowRun.metadata);
-  if (workflow.mutates_checkout === false && subrun.childIndex === undefined) return undefined;
+  if (workflow.mutates_checkout === false && subrun.childIndex === undefined)
+    return { checkoutExclusive: false };
   try {
-    const { pathLockExclude, sharedCheckoutSiblings } = await findSharedCheckoutRuns(
-      deps,
-      cwd,
-      workflowRun
-    );
+    const { pathLockExclude, sharedCheckoutSiblings, sharesAncestorCheckout } =
+      await findSharedCheckoutRuns(deps, cwd, workflowRun);
     const skipPathLock = workflow.mutates_checkout === false;
     if (!skipPathLock) {
       pathLockExclude.push(...(await gatherDescendantRunIds(deps, workflowRun.id)));
@@ -595,8 +601,10 @@ async function holdCheckoutPathLock(
       );
 
       return {
-        success: false,
-        error: `Workflow already active on this path (${activeWorkflow.status}): ${activeWorkflow.workflow_name}`,
+        blocked: {
+          success: false,
+          error: `Workflow already active on this path (${activeWorkflow.status}): ${activeWorkflow.workflow_name}`,
+        },
       };
     }
     await recordCheckoutSharing(
@@ -606,6 +614,10 @@ async function holdCheckoutPathLock(
       subrun.parentNodeId,
       sharedCheckoutSiblings
     );
+    return {
+      checkoutExclusive:
+        !skipPathLock && !sharesAncestorCheckout && sharedCheckoutSiblings.length === 0,
+    };
   } catch (error) {
     if (isWorkflowExecutionInterruption(error)) throw error;
     const err = error as Error;
@@ -631,16 +643,19 @@ async function holdCheckoutPathLock(
         site: 'executor.guard_query_failure_cleanup',
       }
     );
-    return { success: false, error: 'Database error checking for active workflow' };
+    return { blocked: { success: false, error: 'Database error checking for active workflow' } };
   }
-  return undefined;
 }
 
 async function findSharedCheckoutRuns(
   deps: WorkflowDeps,
   cwd: string,
   workflowRun: WorkflowRun
-): Promise<{ pathLockExclude: string[]; sharedCheckoutSiblings: WorkflowRun[] }> {
+): Promise<{
+  pathLockExclude: string[];
+  sharedCheckoutSiblings: WorkflowRun[];
+  sharesAncestorCheckout: boolean;
+}> {
   const ancestry = workflowRun.parent_run_id ? await deps.store.getRunAncestry(workflowRun.id) : [];
   const pathLockExclude = ancestry.map(run => run.id);
   const sharedCheckoutSiblings: WorkflowRun[] = [];
@@ -668,7 +683,11 @@ async function findSharedCheckoutRuns(
       pathLockExclude.push(sibling.id, ...(await gatherDescendantRunIds(deps, sibling.id)));
     }
   }
-  return { pathLockExclude, sharedCheckoutSiblings };
+  return {
+    pathLockExclude,
+    sharedCheckoutSiblings,
+    sharesAncestorCheckout: ancestry.some(run => run.working_path === cwd),
+  };
 }
 
 async function recordCheckoutSharing(
