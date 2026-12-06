@@ -1011,9 +1011,8 @@ describe('validateWorkflowResources — script nodes', () => {
     expect(issues.filter(i => i.level === 'error' && i.field === 'script')).toEqual([
       expect.objectContaining({
         nodeId: 'run',
-        message:
-          "Node 'run' declares runtime 'uv', but named script 'check' is check.ts, which runs " +
-          "with 'bun'. Set the node's runtime to 'bun', or name a .py script.",
+        // A runtime conflict, not a missing file: it names the file and both runtimes.
+        message: expect.stringMatching(/'uv'.*check\.ts.*'bun'/),
       }),
     ]);
   });

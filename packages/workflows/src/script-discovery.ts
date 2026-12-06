@@ -27,11 +27,12 @@ import {
   isValidWorkflowFolderSegment,
   PACK_SHARED_SCRIPTS_PATH,
   parsePackagedResourceReference,
+  unqualifiedResourceName,
 } from './packaged-workflow';
 import { FIXTURES_DIR } from './fixture-layout';
 import { isReservedScopeDirName } from './workflow-discovery/pack-layout';
 import type { ExecNode, WorkflowSource } from './schemas';
-import { getRuntimeForExtension, type ScriptRuntime } from './script-runtime';
+import { extensionsForRuntime, getRuntimeForExtension, type ScriptRuntime } from './script-runtime';
 
 /** Normalize path separators to forward slashes for cross-platform consistency */
 function normalizeSep(p: string): string {
@@ -60,11 +61,10 @@ export type NamedScriptResolution =
   | { readonly ok: false; readonly reason: 'runtime_mismatch'; readonly message: string };
 
 /** How to satisfy a declared runtime instead of changing it. */
-const RUNTIME_FIX: Record<ExecNode['runtime'], string> = {
-  sh: 'write the body under bash:',
-  bun: 'name a .ts or .js script',
-  uv: 'name a .py script',
-};
+function runtimeFix(runtime: ExecNode['runtime']): string {
+  if (runtime === 'sh') return 'write the body under bash:';
+  return `name a ${extensionsForRuntime(runtime).join(' or ')} script`;
+}
 
 /**
  * The one resolution of a named `script:` reference, shared by the loader, `archon
@@ -81,14 +81,14 @@ export function resolveNamedScript(
   const script = scripts.get(name);
   if (script === undefined) return { ok: false, reason: 'not_found' };
   if (node === undefined || node.runtime === script.runtime) return { ok: true, script };
-  const shown = parsePackagedResourceReference(name)?.name ?? name;
+  const shown = unqualifiedResourceName(name);
   return {
     ok: false,
     reason: 'runtime_mismatch',
     message:
       `Node '${node.id}' declares runtime '${node.runtime}', but named script '${shown}' is ` +
       `${basename(script.path)}, which runs with '${script.runtime}'. Set the node's runtime ` +
-      `to '${script.runtime}', or ${RUNTIME_FIX[node.runtime]}.`,
+      `to '${script.runtime}', or ${runtimeFix(node.runtime)}.`,
   };
 }
 

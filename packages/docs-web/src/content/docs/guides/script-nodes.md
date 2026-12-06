@@ -342,8 +342,10 @@ The `runtime:` declared on the node **must match the file's extension**. A
 workflow with `runtime: uv` pointing at a `.ts` file, or the reverse, fails to
 load, and `archon validate` reports the same error, naming the node, the file and
 both runtimes. A `script:` name that comes from a substitution, such as
-`$pick.output`, is only known when the node runs, so that node fails with the
-same error instead. For
+`$pick.output`, cannot be checked at load: it is only known when the node runs,
+so that node fails with the same error then, and a dry run fails it too, even when
+the node is stubbed. An agent tool declares no runtime; its file's extension decides
+how it runs. For
 inline scripts, you can use any language that the chosen runtime supports.
 
 ## Offer a script to an agent as a tool

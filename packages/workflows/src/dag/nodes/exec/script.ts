@@ -74,7 +74,7 @@ export async function executeScriptNode(
   const execution = await startScriptExecution(ctx, node);
   const subprocessEnv = scriptEnvironment(ctx, bound, listings, execution);
 
-  const lookup = resolveScriptInvocation(ctx, node, finalScript, source.namedScripts, node);
+  const lookup = resolveScriptInvocation(ctx, node, finalScript, source.namedScripts, 'node');
   if ('errorMsg' in lookup) return recordScriptConfigFailure(ctx, node, execution, lookup.errorMsg);
   await recheckNamedScriptSource(source, finalScript, stepName);
 
@@ -105,8 +105,7 @@ export async function prepareToolScript(
 }> {
   const listings = await writeInvocationListings(ctx);
   const source = await captureScriptSource(ctx, node.script, execution.path);
-  // A tool declares no runtime: its file's extension alone decides how it runs.
-  const invocation = resolveScriptInvocation(ctx, node, node.script, source.namedScripts);
+  const invocation = resolveScriptInvocation(ctx, node, node.script, source.namedScripts, 'tool');
   if ('errorMsg' in invocation) throw new Error(invocation.errorMsg);
   const env = scriptEnvironment(ctx, node, listings, execution);
   const credentialValues = subprocessCredentialValues(ctx.execContext, {
@@ -242,14 +241,15 @@ function scriptEnvironment(
 /**
  * Named scripts are looked up across repo and home scopes.
  * Precedence: <cwd>/.archon/scripts/ > ~/.archon/scripts/ (repo wins).
- * `declared` is the script node whose runtime the file must match; an agent tool has none.
+ * A script node's file must match its declared runtime. An agent tool declares none, so
+ * its file's extension alone decides how it runs.
  */
 function resolveScriptInvocation(
   ctx: RunLayersContext,
   node: ExecNode,
   finalScript: string,
   namedScripts: ScriptSource['namedScripts'],
-  declared?: ExecNode
+  caller: 'node' | 'tool'
 ): ScriptInvocation | { errorMsg: string } {
   if (isInlineScript(finalScript)) {
     const runtime = node.runtime === 'bun' ? 'bun' : 'uv';
@@ -267,7 +267,11 @@ function resolveScriptInvocation(
       errorMsg: `Script node '${node.id}': failed to discover scripts — ${err.message}`,
     };
   }
-  const resolved = resolveNamedScript(namedScripts ?? new Map(), finalScript, declared);
+  const resolved = resolveNamedScript(
+    namedScripts ?? new Map(),
+    finalScript,
+    caller === 'node' ? node : undefined
+  );
   if (!resolved.ok && resolved.reason === 'runtime_mismatch') return { errorMsg: resolved.message };
   if (!resolved.ok) {
     getLog().error({ nodeId: node.id, scriptName: finalScript }, 'script_not_found');

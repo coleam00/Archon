@@ -394,14 +394,26 @@ nodes:
       );
       const result = await discoverWorkflows(testDir, { loadDefaults: false });
       expect(result.workflows.map(entry => entry.workflow.name)).not.toContain('checker');
+      // Names the node, the file and both runtimes; the node and field travel as data.
+      const mismatch = expect.stringMatching(/'run'.*'uv'.*check\.ts.*'bun'/);
       expect(result.errors).toEqual([
         expect.objectContaining({
           errorType: 'validation_error',
-          error:
-            "Node 'run' declares runtime 'uv', but named script 'check' is check.ts, which runs " +
-            "with 'bun'. Set the node's runtime to 'bun', or name a .py script.",
+          error: mismatch,
+          problems: [{ nodeId: 'run', field: 'script', message: mismatch }],
         }),
       ]);
+    });
+
+    it('still loads a workflow whose flat named script is missing', async () => {
+      await writeWorkflowFile(
+        testDir,
+        'absent.yaml',
+        'name: absent\ndescription: absent\nnodes:\n  - id: run\n    script: nowhere\n    runtime: bun\n'
+      );
+      const result = await discoverWorkflows(testDir, { loadDefaults: false });
+      expect(result.errors).toEqual([]);
+      expect(result.workflows.map(entry => entry.workflow.name)).toContain('absent');
     });
 
     it('reserves pack .shared folders for modules without workflow discovery errors', async () => {

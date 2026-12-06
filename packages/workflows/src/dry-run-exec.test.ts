@@ -36,6 +36,29 @@ describe('dry-run code execution', () => {
     expect(String(run('worktree', 'list', '--porcelain')).match(/^worktree /gm)).toHaveLength(1);
   });
 
+  test('refuses a stubbed script whose resolved file disagrees with its runtime', async () => {
+    const cwd = temporaryDirectory();
+    mkdirSync(join(cwd, '.archon', 'scripts'), { recursive: true });
+    const marker = join(cwd, 'check-ran');
+    writeFileSync(
+      join(cwd, '.archon', 'scripts', 'check.ts'),
+      `await Bun.write(${JSON.stringify(marker)}, 'x')`
+    );
+    const result = await dryRunWorkflow({
+      cwd,
+      workflow: makeTestWorkflow({
+        name: 'chosen-script',
+        nodes: [
+          { id: 'choose', bash: 'echo check' },
+          { id: 'run', script: '$choose.output', runtime: 'uv', depends_on: ['choose'] },
+        ],
+      }),
+      stubs: { choose: 'check', run: 'stubbed' },
+    });
+    expect(result.trace.find(entry => entry.nodeId === 'run')).toMatchObject({ state: 'failed' });
+    expect(existsSync(marker)).toBe(false);
+  });
+
   test('executes bash only with execCode and captures failures', async () => {
     const success = makeTestWorkflow({
       name: 'bash-ok',

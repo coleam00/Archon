@@ -155,11 +155,20 @@ async function readTargetSources(
   const sources = new Map<ExecInputValidationTarget, ExecInputSource>();
   for (const target of targets) {
     const resolved = resolveNamedScript(scripts, target.slot.value, target.node);
+    if (!resolved.ok && resolved.reason === 'runtime_mismatch') {
+      // Carries the node and field so `archon validate` reports it there.
+      const problem = { nodeId: target.node.id, field: 'script', message: resolved.message };
+      return {
+        error: {
+          workflowName: workflow.name,
+          error: resolved.message,
+          errorType: 'validation_error',
+          problems: [problem],
+        },
+      };
+    }
     if (!resolved.ok) {
-      const error =
-        resolved.reason === 'runtime_mismatch'
-          ? resolved.message
-          : packagedScriptNotFound(target.slot.value);
+      const error = packagedScriptNotFound(target.slot.value);
       // A flat name not found here is reported by `archon validate` and by the run.
       if (error === undefined) continue;
       return { error: { workflowName: workflow.name, error, errorType: 'validation_error' } };

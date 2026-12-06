@@ -3,7 +3,11 @@ import { bashInvocation } from '../../bash-invocation';
 import { mkdir } from 'node:fs/promises';
 import { resolveBashPath } from '@archon/git';
 import { certifyExecOutput } from '../../dag/nodes/exec/exec-output';
-import { discoverScriptsForCwd, resolveNamedScript } from '../../script-discovery';
+import {
+  discoverScriptsForCwd,
+  resolveNamedScript,
+  type NamedScriptResolution,
+} from '../../script-discovery';
 import {
   formatHostSpawnFailure,
   formatSubprocessFailure,
@@ -119,6 +123,32 @@ function codeNodeFailure(node: ExecNode, command: string, err: RawSubprocessReje
   return err.signal ? `${userMessage} [signal ${err.signal}]` : userMessage;
 }
 
+/** A script node's named script, resolved as the run resolves it; undefined for inline code. */
+async function resolveDryRunScript(
+  node: ExecNode,
+  code: string,
+  ctx: DryRunContext
+): Promise<NamedScriptResolution | undefined> {
+  if (node.runtime === 'sh' || isInlineScript(code)) return undefined;
+  await assertWorkflowSourceIntegrity(ctx.sourceRoots);
+  return resolveNamedScript(await discoverScriptsForCwd(ctx.cwd, ctx.sourceRoots), code, node);
+}
+
+/**
+ * The run's refusal of a named script whose file disagrees with the node's `runtime:`,
+ * checked without launching anything so a stubbed node is refused as the run would be.
+ */
+export async function scriptRuntimeMismatch(
+  node: ExecNode,
+  code: string,
+  ctx: DryRunContext
+): Promise<string | undefined> {
+  const resolved = await resolveDryRunScript(node, code, ctx);
+  return resolved?.ok === false && resolved.reason === 'runtime_mismatch'
+    ? resolved.message
+    : undefined;
+}
+
 async function resolveCodeInvocation(
   node: ExecNode,
   code: string,
@@ -127,15 +157,10 @@ async function resolveCodeInvocation(
   if (node.runtime === 'sh') {
     return { command: resolveBashPath(), ...bashInvocation(code) };
   }
-  if (isInlineScript(code)) {
+  const resolved = await resolveDryRunScript(node, code, ctx);
+  if (resolved === undefined) {
     return scriptInvocation(node.runtime, { kind: 'inline', code }, node.deps, ctx.artifactsDir);
   }
-  await assertWorkflowSourceIntegrity(ctx.sourceRoots);
-  const resolved = resolveNamedScript(
-    await discoverScriptsForCwd(ctx.cwd, ctx.sourceRoots),
-    code,
-    node
-  );
   if (!resolved.ok && resolved.reason === 'runtime_mismatch') throw new Error(resolved.message);
   if (!resolved.ok) throw new Error(`Named script '${code}' was not found`);
   return scriptInvocation(

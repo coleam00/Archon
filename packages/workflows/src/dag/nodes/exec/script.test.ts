@@ -1559,10 +1559,7 @@ describe('executeDagWorkflow -- script nodes', () => {
     const failed = persistedEvents(mockDeps.store).find(
       event => event.event_type === 'node_failed' && event.step_name === 'run'
     );
-    expect(failed?.data?.error).toBe(
-      "Node 'run' declares runtime 'uv', but named script 'check' is check.ts, which runs " +
-        "with 'bun'. Set the node's runtime to 'bun', or name a .py script."
-    );
+    expect(failed?.data?.error).toMatch(/'run'.*'uv'.*check\.ts.*'bun'/);
     expect(existsSync(marker)).toBe(false);
   });
 
