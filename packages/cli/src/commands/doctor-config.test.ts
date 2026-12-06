@@ -1,7 +1,6 @@
 import { describe, it, expect } from 'bun:test';
-import { registerBuiltinProviders, registerCommunityProviders } from '@archon/providers/in-process';
 import { join } from 'path';
-import { checkConfigFiles, checkCwdEnvIsolation, checkProviderDeprecation } from './doctor-config';
+import { checkConfigFiles, checkCwdEnvIsolation } from './doctor-config';
 
 describe('checkConfigFiles', () => {
   it('passes and names the resolved default assistant', async () => {
@@ -19,29 +18,6 @@ describe('checkConfigFiles', () => {
     });
     expect(result.status).toBe('fail');
     expect(result.message).toContain('assistants.codex.modelReasoningEffort');
-  });
-});
-
-describe('checkProviderDeprecation', () => {
-  it('warns with the registry notice when the default assistant is deprecated', async () => {
-    registerBuiltinProviders();
-    registerCommunityProviders();
-    const result = await checkProviderDeprecation('/repo', async () => ({ assistant: 'copilot' }));
-    expect(result.status).toBe('warn');
-    expect(result.message).toContain('Copilot is deprecated');
-  });
-
-  it('passes when the default assistant carries no notice', async () => {
-    registerBuiltinProviders();
-    const result = await checkProviderDeprecation('/repo', async () => ({ assistant: 'claude' }));
-    expect(result.status).toBe('pass');
-  });
-
-  it('skips when the config does not load, leaving the failure to Config files', async () => {
-    const result = await checkProviderDeprecation('/repo', async () => {
-      throw new Error('bad config');
-    });
-    expect(result.status).toBe('skip');
   });
 });
 

@@ -195,7 +195,7 @@ test('the public providers barrel has no provider SDK in its bundle graph', asyn
   expect(build.success).toBe(true);
   for (const file of Object.keys(build.metafile!.inputs)) {
     expect(file.replaceAll('\\', '/')).not.toMatch(
-      /(?:@anthropic-ai\/claude-agent-sdk|@openai\/codex|@earendil-works\/pi-|@github\/copilot-sdk|@opencode-ai\/sdk)/
+      /(?:@anthropic-ai\/claude-agent-sdk|@openai\/codex|@earendil-works\/pi-)/
     );
   }
 });

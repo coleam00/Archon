@@ -180,7 +180,7 @@ export const roadmapItems: RoadmapItem[] = [
     title: 'Additional Model Providers',
     status: 'planned',
     tier: 'secondary',
-    description: 'Pluggable provider SDKs beyond Claude and Codex — Copilot, Hermes — plus per-dispatch model selection.',
+    description: 'Pluggable provider SDKs beyond Claude, Codex and Pi, as provider plugins, plus per-dispatch model selection.',
     bullets: [],
     tags: ['providers'],
   },

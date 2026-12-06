@@ -66,7 +66,7 @@ test('release hosts register maintained providers only from install receipts', a
   await registerHostProviders();
 
   const ids = getRegisteredProviders().map(provider => provider.id);
-  expect(ids.sort()).toEqual(['claude', 'copilot', 'opencode']);
+  expect(ids).toEqual(['claude']);
   const claude = getRegisteredProviders().find(provider => provider.id === 'claude');
   expect(claude?.builtIn).toBe(true);
   const runtime = claude?.factory();
@@ -82,7 +82,7 @@ test('release hosts register maintained providers only from install receipts', a
   expect(() => requireProvider(providerRegistry, 'codex')).toThrow(
     "Provider 'codex' is not installed. Add it with: archon provider add codex"
   );
-  // OpenCode and Copilot stay bundled but deprecated, so the one installed provider is the default.
+  // The one installed provider is the default.
   clearConfigCache();
   setPlatformPolicies([]);
   expect((await loadConfig()).assistant).toBe('claude');

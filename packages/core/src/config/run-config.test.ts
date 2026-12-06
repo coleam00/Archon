@@ -1,6 +1,11 @@
 // @archon-test-isolated
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'bun:test';
-import { registerBuiltinProviders, registerCommunityProviders } from '@archon/providers/in-process';
+import {
+  registerBuiltinProviders,
+  registerCommunityProviders,
+  registerProvider,
+} from '@archon/providers/in-process';
+import { getRegistration } from '@archon/providers';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -21,6 +26,13 @@ let previousKey: string | undefined;
 beforeAll(() => {
   registerBuiltinProviders();
   registerCommunityProviders();
+  // A provider with no reasoning control, as a community plugin may declare.
+  const claude = getRegistration('claude');
+  registerProvider({
+    ...claude,
+    id: 'no-effort',
+    capabilities: { ...claude.capabilities, effortControl: false },
+  });
 });
 
 beforeEach(() => {
@@ -195,14 +207,12 @@ describe('workflow run config', () => {
         { kind: 'http', label: 'inline' }
       )
     ).toThrow("Invalid run config at 'tiers.large'");
-    for (const provider of ['pi', 'opencode']) {
-      expect(() =>
-        parseWorkflowRunConfig(
-          { aliases: { '@bad': { provider, model: 'banana' } } },
-          { kind: 'http', label: 'inline' }
-        )
-      ).toThrow("Invalid run config at 'aliases.@bad.model'");
-    }
+    expect(() =>
+      parseWorkflowRunConfig(
+        { aliases: { '@bad': { provider: 'pi', model: 'banana' } } },
+        { kind: 'http', label: 'inline' }
+      )
+    ).toThrow("Invalid run config at 'aliases.@bad.model'");
     for (const value of ['', '   ']) {
       expect(() =>
         parseWorkflowRunConfig(
@@ -221,7 +231,7 @@ describe('workflow run config', () => {
       parseWorkflowRunConfig(
         {
           aliases: {
-            '@unsupported': { provider: 'opencode', model: 'openai/gpt-5', effort: 'high' },
+            '@unsupported': { provider: 'no-effort', model: 'some-model', effort: 'high' },
           },
         },
         { kind: 'http', label: 'inline' }
@@ -261,13 +271,8 @@ describe('workflow run config', () => {
       ['claude', { settingSources: 'project' }, 'assistants.claude.settingSources'],
       ['claude', { claudeBinaryPath: '   ' }, 'assistants.claude.claudeBinaryPath'],
       ['codex', { codexBinaryPath: '' }, 'assistants.codex.codexBinaryPath'],
-      ['copilot', { copilotCliPath: '   ' }, 'assistants.copilot.copilotCliPath'],
-      ['copilot', { configDir: '' }, 'assistants.copilot.configDir'],
       ['pi', { apiKey: 'secret' }, 'assistants.pi.apiKey'],
       ['pi', { model: 'banana' }, 'assistants.pi.model'],
-      ['opencode', { model: 'gpt-5' }, 'assistants.opencode.model'],
-      ['opencode', { baseUrl: 'http://localhost:4096' }, 'assistants.opencode.baseUrl'],
-      ['opencode', { agent: 'general' }, 'assistants.opencode.agent'],
     ] as const) {
       expect(() =>
         parseWorkflowRunConfig(
@@ -279,7 +284,7 @@ describe('workflow run config', () => {
   });
 
   it('rejects retired thinking presets for every provider and names effort', () => {
-    for (const provider of ['pi', 'copilot']) {
+    for (const provider of ['pi', 'codex']) {
       expect(() =>
         parseWorkflowRunConfig(
           {
@@ -295,27 +300,11 @@ describe('workflow run config', () => {
 
   it('persists the provider-normalized value consumed by execution', () => {
     const parsed = parseWorkflowRunConfig(
-      { assistants: { copilot: { modelReasoningEffort: 'max' } } },
+      { assistants: { codex: { modelReasoningEffort: 'max' } } },
       { kind: 'http', label: 'inline' }
     );
 
-    expect(parsed.layer.assistants?.copilot).toEqual({ modelReasoningEffort: 'max' });
-    expect(
-      parseWorkflowRunConfig(
-        { assistants: { opencode: { model: ' anthropic / claude-sonnet-4-5 ' } } },
-        { kind: 'http', label: 'inline' }
-      ).layer.assistants?.opencode
-    ).toEqual({ model: 'anthropic/claude-sonnet-4-5' });
-    expect(
-      parseWorkflowRunConfig(
-        {
-          aliases: {
-            '@open': { provider: 'opencode', model: ' openai / gpt-5.6 ' },
-          },
-        },
-        { kind: 'http', label: 'inline' }
-      ).layer.aliases?.['@open']
-    ).toEqual({ provider: 'opencode', model: 'openai/gpt-5.6' });
+    expect(parsed.layer.assistants?.codex).toEqual({ modelReasoningEffort: 'max' });
     expect(
       parseWorkflowRunConfig(
         {

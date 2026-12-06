@@ -11,7 +11,6 @@
  * config-validation.ts.
  */
 import { validateWorktreeConfig } from '@archon/isolation';
-import type { OpencodeProviderDefaults } from '@archon/providers/types';
 import { readFile as fsReadFile, writeFile, mkdir } from 'fs/promises';
 import { join, dirname } from 'path';
 import { isDeepStrictEqual } from 'util';
@@ -27,7 +26,6 @@ import type {
   AssistantDefaults,
   ClaudeProviderDefaults,
   CodexProviderDefaults,
-  CopilotProviderDefaults,
   PiProviderDefaults,
   RawTiersConfig,
 } from './config-types';
@@ -97,18 +95,14 @@ const SAFE_ASSISTANT_FIELDS: {
   codex: ['model', 'modelReasoningEffort', 'webSearchMode'],
   // community providers — list each field we're confident is safe to
   // show in the web UI. Unknown providers fall through with no fields.
-  opencode: ['model'],
   pi: ['model'],
-  copilot: ['model'],
 };
 
 /** Each listed field must be a key of its provider's schema-derived defaults. */
 interface SafeFieldOwners {
   claude: ClaudeProviderDefaults;
   codex: CodexProviderDefaults;
-  opencode: OpencodeProviderDefaults;
   pi: PiProviderDefaults;
-  copilot: CopilotProviderDefaults;
 }
 
 const safeFieldsByProvider: Partial<Record<string, readonly string[]>> = SAFE_ASSISTANT_FIELDS;

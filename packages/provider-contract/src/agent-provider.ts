@@ -106,7 +106,6 @@ export interface AgentRequestOptions {
    * Instructions added to the provider's own system prompt. A provider that
    * cannot extend its prompt uses them as its system prompt. A `systemPrompt`
    * (request or node) takes precedence, using the provider's native behavior.
-   * Copilot appends explicit prompts to preserve its foundation instructions.
    */
   appendSystemPrompt?: string;
   outputFormat?: { type: 'json_schema'; schema: Record<string, unknown> };
@@ -131,8 +130,7 @@ export interface AgentRequestOptions {
    * In-process tools the model may call this turn. Defined once by the caller
    * (e.g. core's manage_run) and adapted per provider — Claude wraps each via
    * `createSdkMcpServer`/`tool()`, Codex via dynamic tools, Pi via `customTools`.
-   * Providers without an
-   * in-process tool path (OpenCode/Copilot) ignore them. Gated on the
+   * Providers without an in-process tool path ignore them. Gated on the
    * `nativeTools` capability.
    */
   nativeTools?: NativeTool[];
