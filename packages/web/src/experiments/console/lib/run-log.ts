@@ -63,6 +63,14 @@ export function pairProviderToolCalls(providerEvents: RunProviderEvents): Paired
       } else if (event.type === 'tool_call_update') {
         const entry = byId.get(key);
         if (entry !== undefined) entry.call = completedToolCall(entry, record, event);
+        else if (event.refused === true) {
+          // A refusal the turn never started: the provider declined a command after its
+          // result, so this update is the only record. The row keeps what the provider
+          // reported and no start, so it has no name, no input and no duration.
+          const refused = refusedToolCall(record, event, stepName, key);
+          byId.set(key, refused);
+          paired.push(refused);
+        }
       }
     }
   }
@@ -96,6 +104,7 @@ function completedToolCall(
   return {
     ...entry.call,
     status: event.status,
+    ...(event.refused === true ? { refused: true } : {}),
     ...(event.output !== undefined ? { output: event.output } : {}),
     ...(event.outputTruncated === true ? { outputTruncated: true } : {}),
     ...(event.exitCode !== undefined ? { exitCode: event.exitCode } : {}),
@@ -104,6 +113,29 @@ function completedToolCall(
     ...(record.attemptId !== null
       ? { durationMs: timeOf(record.observedAt) - timeOf(entry.timestamp) }
       : {}),
+  };
+}
+
+/** A refusal recorded without a start: what the provider reported, and nothing invented. */
+function refusedToolCall(
+  record: ProviderEventRecord,
+  event: Extract<ProviderEvent, { type: 'tool_call_update' }>,
+  stepName: string,
+  key: string
+): PairedToolCall {
+  return {
+    record,
+    id: `${stepName}:${key}`,
+    timestamp: record.observedAt,
+    nodeId: stepName,
+    call: {
+      input: undefined,
+      status: event.status,
+      ...(event.refused === true ? { refused: true } : {}),
+      ...(event.output !== undefined ? { output: event.output } : {}),
+      ...(event.outputTruncated === true ? { outputTruncated: true } : {}),
+      ...(event.exitCode !== undefined ? { exitCode: event.exitCode } : {}),
+    },
   };
 }
 
@@ -223,7 +255,10 @@ function turnItem(
       timestamp: record.observedAt,
     };
   }
-  const tool = event.type === 'tool_call' ? paired.get(record) : undefined;
+  const tool =
+    event.type === 'tool_call' || (event.type === 'tool_call_update' && event.refused === true)
+      ? paired.get(record)
+      : undefined;
   if (tool === undefined) return null;
   const call =
     finished && tool.call.status === undefined
