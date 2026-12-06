@@ -23,6 +23,7 @@
       "name": "@archon/adapters",
       "version": "0.18.0",
       "dependencies": {
+        "@archon/chat-contract": "workspace:*",
         "@archon/core": "workspace:*",
         "@archon/forge": "workspace:*",
         "@archon/git": "workspace:*",

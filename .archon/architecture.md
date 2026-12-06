@@ -11,7 +11,7 @@ A map of the code as it is, where it is going, and the boundaries that hold whil
 | `paths` | Archon home and workspace paths, env loading, logger, test utilities | none | |
 | `provider-contract` | `IAgentProvider`, provider chunks and failure classes, registration rules, the provider plugin wire | none | |
 | `script-api` | The `archon:script` module a workflow script imports and its checked declaration; the author-facing SDK entry | none | `paths` |
-| `chat-contract` | `ChatPlugin`, the chat plugin wire | `provider-contract` | |
+| `chat-contract` | `ChatPlugin`, the chat plugin wire, `splitMessage` for platform message limits | `provider-contract` | |
 | `plugin-manifest` | Plugin manifest schema for the `provider`, `chat`, `forge` and `workflow-pack` kinds, install receipts | `chat-contract`, `paths`, `provider-contract` | |
 | `git` | Git operations | `paths` | |
 | `forge` | Forge seam: discovery, dispatch and conformance for forge plugins | `paths` | |
@@ -19,7 +19,7 @@ A map of the code as it is, where it is going, and the boundaries that hold whil
 | `workflows` | The engine: loading, validation, DAG execution, durable pauses, attention queue, store contract, file store | `forge`, `git`, `paths`, `plugin-manifest`, `provider-contract`, `script-api` | `providers` |
 | `isolation` | Worktree provider, in-place and container backends, isolation resolver | `git`, `paths`, `provider-contract`, `workflows` | |
 | `core` | Database, conversations, chat orchestrator, workflow operations and hosts, credentials | `chat-contract`, `git`, `isolation`, `paths`, `plugin-manifest`, `provider-contract`, `providers`, `workflows` | |
-| `adapters` | The GitHub forge adapter, platform policies, the Standard Webhooks source, the item tracker | `core`, `forge`, `git`, `isolation`, `paths`, `providers`, `workflows` | |
+| `adapters` | The GitHub forge adapter, platform policies, the Standard Webhooks source, the item tracker | `chat-contract`, `core`, `forge`, `git`, `isolation`, `paths`, `providers`, `workflows` | |
 | `chat-slack` | The maintained Slack chat plugin | `chat-contract` | |
 | `server` | HTTP API, the Web adapter, webhooks, SSE, the chat plugin host, serving the console | `adapters`, `chat-contract`, `core`, `forge`, `git`, `paths`, `provider-contract`, `providers`, `workflows` | |
 | `cli` | The `archon` command and the CLI adapter | `adapters`, `chat-contract`, `core`, `forge`, `git`, `isolation`, `paths`, `plugin-manifest`, `provider-contract`, `providers`, `workflows` | |
