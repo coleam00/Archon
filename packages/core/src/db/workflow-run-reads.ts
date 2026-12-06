@@ -66,8 +66,10 @@ export async function getWorkflowRunsByIds(ids: readonly string[]): Promise<Work
 }
 
 /**
- * The items the runs with these ids are on, each once. Only `item_id` is read, so a run whose
- * row does not normalize (an unreadable origin, say) still names its item.
+ * The items the runs with these ids belong to, each once: each run's root's item, as
+ * `readRunItemId` reads it, so a `workflow:` child names its parent's item. Only the ids and
+ * `item_id` are read, so a run whose row does not normalize (an unreadable origin, say) still
+ * names its item.
  */
 export async function getWorkflowRunItemIds(ids: readonly string[]): Promise<string[]> {
   const unique = [...new Set(ids)];
@@ -76,8 +78,13 @@ export async function getWorkflowRunItemIds(ids: readonly string[]): Promise<str
     const chunk = unique.slice(start, start + RUN_ID_CHUNK);
     const placeholders = chunk.map((_, index) => `$${String(index + 1)}`).join(', ');
     const result = await pool.query<{ item_id: string }>(
-      `SELECT DISTINCT item_id FROM remote_agent_workflow_runs
-        WHERE id IN (${placeholders}) AND item_id IS NOT NULL`,
+      `WITH RECURSIVE up(id, parent_run_id, item_id) AS (
+         SELECT id, parent_run_id, item_id FROM remote_agent_workflow_runs
+          WHERE id IN (${placeholders})
+         UNION
+         SELECT p.id, p.parent_run_id, p.item_id FROM remote_agent_workflow_runs p
+           JOIN up u ON p.id = u.parent_run_id)
+       SELECT DISTINCT item_id FROM up WHERE parent_run_id IS NULL AND item_id IS NOT NULL`,
       chunk
     );
     for (const row of result.rows) items.add(String(row.item_id));

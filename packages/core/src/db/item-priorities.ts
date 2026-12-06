@@ -7,7 +7,7 @@
  * so an older binary sharing the database still admits in its own order.
  */
 import type { ItemPriority, ItemPriorityTarget } from '@archon/workflows/schemas/item-priority';
-import { getDatabase, pool } from './connection';
+import { getDatabase, getDatabaseType, pool } from './connection';
 import { ensureItemInProject } from './items';
 import type { TransactionQuery } from './resource-slots';
 
@@ -58,24 +58,30 @@ export async function readPriorityItems(query: TransactionQuery): Promise<Set<st
 }
 
 /**
- * The read behind `getItemPriority`: `PRIORITY_ITEMS_CTE` read for one item: its sources are the item and the items it is
- * `part_of` through active links, at any depth, that have a priority row. The rule is the
- * same pairs walked from the item up rather than from every priority down, so one item's read
- * costs its ancestors, not every priority on the install. Named so a test can explain it.
+ * The read behind `getItemPriority`, named so a test can explain it: `PRIORITY_ITEMS_CTE` for
+ * one item. Its sources are the item and the items it is `part_of` through active links, at
+ * any depth, that have a priority row: the same pairs walked from the item up rather than
+ * from every priority down, so one item's read costs its ancestors, not every priority.
  */
-export const ITEM_PRIORITY_SQL = `WITH RECURSIVE up(item_id) AS (
+export function itemPrioritySql(): string {
+  // Without statistics SQLite seeks the from side by `idx_item_links_from_item_id`, which
+  // holds ended links too.
+  const active = getDatabaseType() === 'sqlite' ? ' INDEXED BY idx_item_links_active' : '';
+  return `WITH RECURSIVE up(item_id) AS (
        SELECT id FROM remote_agent_items WHERE id = $1
        UNION
-       SELECT l.to_item_id FROM remote_agent_item_links l JOIN up u ON l.from_item_id = u.item_id
+       SELECT l.to_item_id FROM remote_agent_item_links l${active}
+         JOIN up u ON l.from_item_id = u.item_id
         WHERE l.kind = 'part_of' AND l.ended_at IS NULL)
      SELECT DISTINCT i.id, i.project_key, i.key, i.title FROM up
        JOIN remote_agent_item_priorities p ON p.item_id = up.item_id
        JOIN remote_agent_items i ON i.id = p.item_id
       ORDER BY i.key, i.id`;
+}
 
 async function readPriority(query: TransactionQuery, itemId: string): Promise<ItemPriority | null> {
   const rows = await query<{ id: string; project_key: string; key: string; title: string | null }>(
-    ITEM_PRIORITY_SQL,
+    itemPrioritySql(),
     [itemId]
   );
   if (rows.rows.length === 0) return null;

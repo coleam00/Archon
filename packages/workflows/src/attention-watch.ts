@@ -24,7 +24,6 @@ import {
   selectAttentionQueue,
   type AttentionQueueItem,
   type AttentionQueueSource,
-  type AttentionScope,
   type ProjectRef,
   type RunAttentionQueueItem,
   heldRunOf,
@@ -38,6 +37,7 @@ import type {
   WorkflowRunDelivery,
 } from './engine-port';
 import { followWorkflowEventFeed, type WorkflowEventFeedFollower } from './run-subscription';
+import { stoppedReadSchedule, type AttentionScope } from './attention-scope';
 import {
   answerKey,
   indexAnswers,
@@ -77,14 +77,6 @@ function getLog(): ReturnType<typeof createLogger> {
 
 const DEFAULT_POLL_INTERVAL_MS = 1000;
 const DEFAULT_BOOKMARK_INTERVAL_MS = 30_000;
-/**
- * How long a stop no run event announces can go unseen: a refusal recorded after its run
- * ended, an item end, merge or link end recorded by hand, a queued or unprepared start leaving
- * the item without a run, a run created and not yet started, a wait withdrawn. Between sweeps
- * a tick reads only the stops it shows and, after events, those a change to the runs it was
- * delivered events for can show or hide.
- */
-const SWEEP_INTERVAL_MS = 30_000;
 const RUNNING_PAGE_LIMIT = 100;
 
 const cursorSchema = z.string().min(1).transform(workflowEventCursor);
@@ -468,10 +460,7 @@ export async function watchAttentionQueue(
   }
   // Runs with an unreadable row, already reported: a reconcile warns again only for a new one.
   let unreadableAskRuns = new Set(degraded.map(report => report.runId));
-  // The snapshot read every item no run holds.
-  let lastFullReadAt = Date.now();
-  /** The runs delivered events since the last read of the items no run holds succeeded. */
-  const changedRuns = new Set<string>();
+  const stoppedReads = stoppedReadSchedule();
   await emit({ type: 'ready', cursor: start });
 
   // 2. Arm liveness for every run running in scope, at start and on every caught-up read:
@@ -684,30 +673,13 @@ export async function watchAttentionQueue(
    * Items no run holds commit no event of their own to the feed, so they are read again
    * each time the tail reaches the head and compared with the open set. An ask's answer
    * or withdrawal writes an event on the run that left it, which brings the tail here.
-   *
-   * Reading every stop scans the install's run history, so that whole read runs once per
-   * sweep interval. Any other read is scoped (`AttentionScope`) to the stops this stream shows,
-   * so an item end, a start or a priority on one shows within a poll, and to the runs that
-   * `changed`, with the stops a change to their items can show or hide through the queue's
-   * dependency rule (`itemsAffectedBy`): a run that ended with a stop, a run that started on
-   * an item and so ended or released a stop there, and a run that closed a blocker, however
-   * far through work orders, all show on the tick that delivered the event. A quiet tick reads
-   * only the stops it shows. Every other kind is read whole, as those are bounded by open
-   * rows. The scope names every open stop, so either read can close any open item it no
-   * longer lists. Resolves to the number of stopped items the read listed.
+   * Stopped items are read as `stoppedReadSchedule` scopes them; the scope names every open
+   * stop, so either read can close any open item it no longer lists. Resolves to the number
+   * of stopped items the read listed.
    */
-  const reconcileItemsWithoutRun = async (changed?: readonly string[]): Promise<number> => {
+  const reconcileItemsWithoutRun = async (scope?: AttentionScope): Promise<number> => {
     if (source.itemsWithoutRun === undefined) return 0;
     const cursor = position();
-    const whole = changed === undefined;
-    const scope: AttentionScope | undefined = whole
-      ? undefined
-      : {
-          shown: [...open.values()].flatMap(item =>
-            item.kind === 'stopped' ? [item.stoppedIn.runId] : []
-          ),
-          changed,
-        };
     const read = splitAttentionRead(await source.itemsWithoutRun(scope));
     const now = new Map(read.values.filter(inQuery).map(item => [item.ref, item]));
     const unreadable = new Set(read.degraded.map(report => report.runId));
@@ -715,7 +687,8 @@ export async function watchAttentionQueue(
       await emit({ type: 'degraded', reason: 'run_unreadable', cursor });
     // A scoped read cannot see an unreadable stopped run, which no shown item names, so it
     // forgets none: otherwise the next whole read would report it again.
-    unreadableAskRuns = whole ? unreadable : new Set([...unreadableAskRuns, ...unreadable]);
+    unreadableAskRuns =
+      scope === undefined ? unreadable : new Set([...unreadableAskRuns, ...unreadable]);
     for (const prev of [...open.values()])
       if (!isHeldByRun(prev) && !now.has(prev.ref)) {
         // A degraded row names only its run, so any open ask of that run may be the one
@@ -853,7 +826,7 @@ export async function watchAttentionQueue(
       ...(host.doorbell ? { doorbell: host.doorbell } : {}),
       beginPage: page => {
         // Here, not in `handle`, which returns early for some runs whose events still count.
-        for (const { event } of page.events) changedRuns.add(event.workflow_run_id);
+        stoppedReads.noteEvents(page.events.map(({ event }) => event.workflow_run_id));
         views = new Map();
         codebases = new Map();
         reconciled.clear();
@@ -864,19 +837,12 @@ export async function watchAttentionQueue(
         // Owner-loss discovery must not wait on an unrelated read: the reconcile's failure
         // still reaches the follower, after the scan ran.
         try {
-          // A failed read keeps the changed runs for the next tick's.
-          if (Date.now() - lastFullReadAt >= SWEEP_INTERVAL_MS) {
-            const startedAt = Date.now();
-            const stops = await reconcileItemsWithoutRun();
-            lastFullReadAt = startedAt;
-            // Info, not debug: the sweep is the one read left that grows with history, and
-            // its cost on a real install decides whether it needs bounding too.
-            getLog().info(
-              { durationMs: Date.now() - startedAt, stops },
-              'workflow.attention_watch_sweep_completed'
-            );
-          } else await reconcileItemsWithoutRun([...changedRuns]);
-          changedRuns.clear();
+          await stoppedReads.read(
+            [...open.values()].flatMap(item =>
+              item.kind === 'stopped' ? [item.stoppedIn.runId] : []
+            ),
+            reconcileItemsWithoutRun
+          );
           await refreshPriorities();
         } finally {
           await armRunning(true);

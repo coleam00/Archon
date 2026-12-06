@@ -621,6 +621,10 @@ function addItemColumns(db: Database): void {
   db.run(
     "CREATE INDEX IF NOT EXISTS idx_workflow_runs_item_steps ON remote_agent_workflow_runs(item_id, started_at) WHERE item_id IS NOT NULL AND CASE WHEN json_valid(metadata) THEN json_extract(metadata, '$.observes_item') END IS NULL"
   );
+  // An item's active links from the other side; `idx_item_links_active` leads with the from side.
+  db.run(
+    'CREATE INDEX IF NOT EXISTS idx_item_links_active_to ON remote_agent_item_links(to_item_id) WHERE ended_at IS NULL'
+  );
   // The item read finds an item's starts by status and a receipt binding's start.
   db.run(
     'CREATE INDEX IF NOT EXISTS idx_resource_start_item ON remote_agent_resource_start_requests(item_id, status)'

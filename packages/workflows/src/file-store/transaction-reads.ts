@@ -132,9 +132,8 @@ export function createTransactionReads(
     getWorkflowRun: async id => structuredClone(runs.get(id) ?? null),
     getWorkflowRunsByIds: async ids =>
       structuredClone([...new Set(ids)].flatMap(id => runs.get(id) ?? [])),
-    getWorkflowRunItemIds: async ids => [
-      ...new Set(ids.flatMap(id => runs.get(id)?.item_id ?? [])),
-    ],
+    // This store holds no items, so no run belongs to one.
+    getWorkflowRunItemIds: async () => [],
     getWorkflowRunForAttention: async id => structuredClone(runs.get(id) ?? null),
     getWorkflowRunStatus: async id => runs.get(id)?.status ?? null,
     listWorkflowEvents: async (id, options) =>

@@ -32,7 +32,6 @@ import {
   withPriority,
   type AskQueueItem,
   type AttentionQueueItemSources,
-  type AttentionScope,
   type AttentionQueueItemWithoutRun,
   type CodebaseCache,
   type AttentionQueueItem,
@@ -45,7 +44,8 @@ import {
 import { readDependsOn, waitsOn } from './item-depends-on';
 import { readHoldingItemEnd, type ItemEndStore } from './item-end';
 import { readItemStopped, type ItemStopped } from './schemas/run-metadata';
-import { itemsAffectedBy, readOwnClose } from './work-order';
+import { readOwnClose } from './work-order';
+import { stoppedRunsScope, type AttentionScope } from './attention-scope';
 import type { WorkflowEventRow } from './schemas/workflow-event';
 import { getTerminalRecord, terminalReason } from './terminal-record';
 import type { TerminalRecord } from './schemas/terminal-record';
@@ -59,7 +59,7 @@ import type { StoredItemAsk } from './schemas/item-ask';
 import type { StoredItemWait } from './schemas/item-wait';
 import { OTHER_ATTENTION_OPTION } from './schemas/wait-node';
 import { stateProjectKeySchema } from './state-document-store';
-import type { IWorkflowStore, StoppedItemRunsScope, WorkflowStoreKind } from './store';
+import type { IWorkflowStore, WorkflowStoreKind } from './store';
 
 /** The store reads an ask's queue item needs. */
 export type AskItemStore = Pick<
@@ -336,7 +336,7 @@ export async function stoppedItems(
 ): Promise<AttentionRead<StoppedQueueItem>[]> {
   const codebases: CodebaseCache = new Map();
   const items: AttentionRead<StoppedQueueItem>[] = [];
-  const runs = await store.listStoppedItemRuns(scope && (await stoppedRunsScope(store, scope)));
+  const runs = await store.listStoppedItemRuns(await stoppedRunsScope(store, scope));
   const failedIds = runs.flatMap(run =>
     !isAttentionDegraded(run) && run.status === 'failed' ? [run.id] : []
   );
@@ -375,25 +375,6 @@ export async function stoppedItems(
     if (item !== null) items.push(item);
   }
   return items;
-}
-
-/**
- * The stops a watch read covers: those of its shown and changed runs, and, on the items of
- * the changed runs, those a change there can show or hide (`itemsAffectedBy`). A quiet read
- * reads no links. The changed runs' items are read from their `item_id` alone, so a run whose
- * row does not otherwise read still names its item; its own stop is reported unreadable by
- * the stop read, which it is named in.
- */
-async function stoppedRunsScope(
-  store: StoppedItemStore,
-  { shown, changed }: AttentionScope
-): Promise<StoppedItemRunsScope> {
-  if (changed.length === 0) return { runs: shown, items: [] };
-  const changedItems = await store.getWorkflowRunItemIds(changed);
-  return {
-    runs: [...new Set([...shown, ...changed])],
-    items: await itemsAffectedBy(store, changedItems),
-  };
 }
 
 /**

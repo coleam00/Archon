@@ -531,9 +531,8 @@ export interface IWorkflowStore
   /** The runs with these ids, in no particular order; an id with no run is absent. */
   getWorkflowRunsByIds(ids: readonly string[]): Promise<WorkflowRun[]>;
   /**
-   * The items the runs with these ids are on (their `item_id`), each once, in no particular
-   * order. Only that column is read, so a run whose row does not otherwise read still names
-   * its item.
+   * The items the runs with these ids belong to (each one's root's `item_id`), each once. Only
+   * the association is read, so a run whose row does not otherwise read still names its item.
    */
   getWorkflowRunItemIds(ids: readonly string[]): Promise<string[]>;
   /**

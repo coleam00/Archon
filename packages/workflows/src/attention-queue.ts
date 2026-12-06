@@ -53,6 +53,7 @@ import { givenUpAttention } from './given-up-attention';
 import { stateProjectKeySchema } from './state-document-store';
 import type { AttentionQueueCounts } from './attention-counts';
 import type { IWorkflowStore } from './store';
+import type { AttentionScope } from './attention-scope';
 import { isItemWithoutRunRef } from './attention-item-refs';
 import { limitFailureProvider } from './node-record-reader';
 
@@ -512,17 +513,6 @@ export function toAttentionQueueItem(
   }
 }
 
-/**
- * What a watch read of the items no run holds covers, as run ids: `shown`, the runs whose
- * stops the stream lists, and `changed`, the runs it was delivered events for since its last
- * read succeeded. The stopped items read are those of both, and of the items a change to the
- * changed runs' items can show or hide a stop on (`itemsAffectedBy`).
- */
-export interface AttentionScope {
-  shown: readonly string[];
-  changed: readonly string[];
-}
-
 /** What the queue reads: the store, and the host's record of each checkout's branch. */
 export interface AttentionQueueSource {
   store: Pick<
@@ -541,9 +531,8 @@ export interface AttentionQueueSource {
    * The open items no run holds: the asks completed runs left, their overdue waits and the
    * items they stopped (`openAskItems`, `overdueWaitItems`, `stoppedItems` in
    * `queue-items-without-run.ts`), which a host sets here. It is where a source of such items joins the one reader. An entry
-   * that does not read is reported in its place. With `scope`, the items runs stopped are read
-   * only for the stops it covers (`AttentionScope`), and every other kind whole: a stopped
-   * item outside the scope is absent whether or not it is still open.
+   * that does not read is reported in its place. With `scope`, stopped items only for the
+   * stops it covers (`AttentionScope`); a stopped item outside it is absent, open or not.
    */
   itemsWithoutRun?(
     scope?: AttentionScope

@@ -14,9 +14,9 @@ import {
   readAttentionQueueItem,
   readAttentionQueueItemByRef,
   type AttentionQueueItemWithoutRun,
-  type AttentionScope,
   heldRunOf,
 } from './attention-queue';
+import type { AttentionScope } from './attention-scope';
 import {
   attentionStreamLineSchema,
   watchAttentionQueue,

@@ -231,7 +231,8 @@ export async function createFileWorkflowStore(
     },
     getWorkflowRun: id => readRun(root, id),
     getWorkflowRunsByIds: ids => query([...new Set(ids)], view => view.getWorkflowRunsByIds(ids)),
-    getWorkflowRunItemIds: ids => query([...new Set(ids)], view => view.getWorkflowRunItemIds(ids)),
+    // This store holds no items, so no run belongs to one.
+    getWorkflowRunItemIds: async () => [],
     getWorkflowRunForAttention: id => readRun(root, id),
     getWorkflowRunStatus: async id => (await readRun(root, id))?.status ?? null,
     claimPendingWorkflowRun: (id, path) =>

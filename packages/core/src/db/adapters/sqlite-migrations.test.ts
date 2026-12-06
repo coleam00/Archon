@@ -19,7 +19,7 @@ import { dueWorkflowContinuationsSql } from '../workflow-run-waits';
 import { activeWorkflowRunByPathQuery } from '../workflow-run-reads';
 import { stoppedItemRunsSql } from '../item-stops';
 import { listItemLinksSql } from '../item-links';
-import { ITEM_PRIORITY_SQL } from '../item-priorities';
+import { itemPrioritySql } from '../item-priorities';
 import { OBSERVES_ITEM_METADATA_KEY } from '@archon/workflows/schemas/item-role';
 import { SqliteAdapter, sqliteDialect } from './sqlite';
 import { isSqliteSchemaCurrent } from './sqlite-schema-state';
@@ -907,7 +907,7 @@ describe('item run index', () => {
 
     // One item's priority is read from its own ancestors, not from every priority row.
     const priority = (
-      raw_query(path, `EXPLAIN QUERY PLAN ${ITEM_PRIORITY_SQL}`) as { detail: string }[]
+      raw_query(path, `EXPLAIN QUERY PLAN ${itemPrioritySql()}`) as { detail: string }[]
     )
       .map(row => row.detail)
       .join('\n');
@@ -915,6 +915,8 @@ describe('item run index', () => {
     expect(priority).not.toMatch(/SCAN p\b/);
     expect(priority).not.toContain('SCAN remote_agent_item_priorities');
     expect(priority).not.toMatch(/SCAN l\b/);
+    // The walk up reads active links only, so an item's ended links cost it nothing.
+    expect(priority).toContain('SEARCH l USING INDEX idx_item_links_active (from_item_id=?)');
   });
 });
 
