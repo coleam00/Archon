@@ -173,7 +173,8 @@ test('a refused send with an attachment shows the server message and its whole d
   globalThis.fetch = Object.assign(
     async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
-      if (init?.method === 'POST' && url.endsWith(`/api/conversations/${CONV}/message`))
+      // Refuse only the multipart send, so the banner proves the attachment went out.
+      if (url.endsWith(`/api/conversations/${CONV}/message`) && init?.body instanceof FormData)
         return Response.json({ error: 'Attachment refused', detail }, { status: 400 });
       return Response.json([]);
     },

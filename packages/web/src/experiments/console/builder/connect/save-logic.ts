@@ -19,14 +19,6 @@ function serverIssue(rule: string, message: string): Issue {
 }
 
 /**
- * Map a failed `PUT`/`DELETE` (`HttpError`) into a single `source:'server'`
- * issue for the panel.
- */
-export function serverErrorToIssues(err: HttpError): Issue[] {
-  return [serverIssue('server.validation', err.message)];
-}
-
-/**
  * Map a `POST /api/workflows/validate` response into panel issues, keeping each
  * issue's node so the panel can select it. Guarantees an error issue when the
  * server says `valid:false`, so Save is never blocked without an explanation.
@@ -52,10 +44,17 @@ export function validationToIssues(res: ValidateWorkflowResponse): Issue[] {
   return issues;
 }
 
-/** Map a thrown error to panel issues: HttpError → server detail, else a fallback. */
+/**
+ * Map a thrown error to one server-source panel issue: a failed request (`HttpError`, whose
+ * message is the server's own) under `server.validation`, anything else under `rule`.
+ */
 export function errorToIssues(e: unknown, rule: string, fallback: string): Issue[] {
-  if (e instanceof HttpError) return serverErrorToIssues(e);
-  return [serverIssue(rule, e instanceof Error ? e.message : fallback)];
+  return [
+    serverIssue(
+      e instanceof HttpError ? 'server.validation' : rule,
+      e instanceof Error ? e.message : fallback
+    ),
+  ];
 }
 
 /** The subset of issues that must block a save (severity `'error'`). */
