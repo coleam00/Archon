@@ -528,7 +528,8 @@ describe('GET /api/workflows/runs/:runId/provider-events', () => {
     event: {
       type: 'tool_call_update',
       toolCallId: 'call-1',
-      status: 'completed',
+      status: 'failed',
+      refused: true,
       output: 'x'.repeat(16_384),
       outputTruncated: true,
     },

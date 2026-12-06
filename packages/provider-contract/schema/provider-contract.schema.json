@@ -456,6 +456,10 @@
                 "cancelled"
               ]
             },
+            "refused": {
+              "type": "boolean",
+              "const": true
+            },
             "output": {
               "type": "string",
               "maxLength": 16384
