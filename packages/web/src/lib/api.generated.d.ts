@@ -1497,7 +1497,7 @@ export interface paths {
     delete: {
       parameters: {
         query?: {
-          /** @description Remove the project and its worktrees even while a run, a waiting start, or open asks or waits hold one of them. Without it the request is refused with 409. */
+          /** @description `true` removes the project and its checkouts even while a run, a waiting start, or open asks or waits hold a worktree, or a run works in the managed clone. It skips only that holder check. Without it such a request is refused with 409 and nothing is removed. */
           force?: 'true' | 'false';
         };
         header?: never;
@@ -1526,7 +1526,7 @@ export interface paths {
             'application/json': components['schemas']['Error'];
           };
         };
-        /** @description A run, a waiting start, or open asks or waits hold one of its worktrees (retry with force=true to remove them anyway), active container environments remain, or a worktree was re-registered during cleanup */
+        /** @description A run, a waiting start, or open asks or waits hold one of its worktrees, or a run works in the managed clone (nothing is removed; retry with force=true to remove them anyway); active container environments remain; or a worktree was re-registered during cleanup */
         409: {
           headers: {
             [name: string]: unknown;
@@ -12886,6 +12886,111 @@ export interface components {
                   | 'unobserved';
               };
         } | null;
+        usage: {
+          totals: {
+            usd: number | null;
+            inputTokens: number | null;
+            outputTokens: number | null;
+          };
+          coverage: {
+            usd?: {
+              /** @enum {string} */
+              state: 'complete' | 'partial' | 'unknown' | 'not_applicable';
+              recordedNodes: number;
+              expectedNodes: number | null;
+              gaps: {
+                path?: string;
+                /** @enum {string} */
+                reason:
+                  | 'unsupported'
+                  | 'not_reported'
+                  | 'unknown'
+                  | 'not_applicable'
+                  | 'invalid'
+                  | 'incomplete'
+                  | 'history_unavailable'
+                  | 'history_absent'
+                  | 'record_unreadable'
+                  | 'measurement_source_absent'
+                  | 'node_kind_unavailable'
+                  | 'unfinished_execution'
+                  | 'total_unavailable'
+                  | 'total_invalid'
+                  | 'total_mismatch'
+                  | 'scope_unattributed'
+                  | 'child_unavailable'
+                  | 'child_usage_mismatch'
+                  | 'child_cycle'
+                  | 'partial_measurement';
+                runId?: string;
+              }[];
+            };
+            inputTokens?: {
+              /** @enum {string} */
+              state: 'complete' | 'partial' | 'unknown' | 'not_applicable';
+              recordedNodes: number;
+              expectedNodes: number | null;
+              gaps: {
+                path?: string;
+                /** @enum {string} */
+                reason:
+                  | 'unsupported'
+                  | 'not_reported'
+                  | 'unknown'
+                  | 'not_applicable'
+                  | 'invalid'
+                  | 'incomplete'
+                  | 'history_unavailable'
+                  | 'history_absent'
+                  | 'record_unreadable'
+                  | 'measurement_source_absent'
+                  | 'node_kind_unavailable'
+                  | 'unfinished_execution'
+                  | 'total_unavailable'
+                  | 'total_invalid'
+                  | 'total_mismatch'
+                  | 'scope_unattributed'
+                  | 'child_unavailable'
+                  | 'child_usage_mismatch'
+                  | 'child_cycle'
+                  | 'partial_measurement';
+                runId?: string;
+              }[];
+            };
+            outputTokens?: {
+              /** @enum {string} */
+              state: 'complete' | 'partial' | 'unknown' | 'not_applicable';
+              recordedNodes: number;
+              expectedNodes: number | null;
+              gaps: {
+                path?: string;
+                /** @enum {string} */
+                reason:
+                  | 'unsupported'
+                  | 'not_reported'
+                  | 'unknown'
+                  | 'not_applicable'
+                  | 'invalid'
+                  | 'incomplete'
+                  | 'history_unavailable'
+                  | 'history_absent'
+                  | 'record_unreadable'
+                  | 'measurement_source_absent'
+                  | 'node_kind_unavailable'
+                  | 'unfinished_execution'
+                  | 'total_unavailable'
+                  | 'total_invalid'
+                  | 'total_mismatch'
+                  | 'scope_unattributed'
+                  | 'child_unavailable'
+                  | 'child_usage_mismatch'
+                  | 'child_cycle'
+                  | 'partial_measurement';
+                runId?: string;
+              }[];
+            };
+          };
+        };
         /** @description The engine's node states: the terminal record's when present, otherwise the engine fold over the events recorded so far. A loop body node holds its latest round. */
         nodes: {
           node_id: string;
@@ -13220,6 +13325,8 @@ export interface components {
             toolCallId: string;
             /** @enum {string} */
             status: 'completed' | 'failed' | 'cancelled';
+            /** @enum {boolean} */
+            refused?: true;
             output?: string;
             /** @enum {boolean} */
             outputTruncated?: true;

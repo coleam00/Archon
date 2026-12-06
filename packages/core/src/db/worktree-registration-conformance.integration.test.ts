@@ -144,10 +144,9 @@ for (const token of [undefined, 'original', '', '1', 'true']) {
     ]),
   ];
   for (const [name, candidate] of cases) {
-    for (const operation of ['claim', 'status', 'metadata'] as const) {
+    for (const operation of ['claim', 'metadata'] as const) {
       test(`${pgUrl ? 'postgres' : 'sqlite'}/file ${tokened ? `token ${JSON.stringify(token)}` : 'legacy'} ${operation}: ${name}`, async () => {
-        const current: IsolationEnvironmentRow =
-          operation === 'status' ? { ...candidate, status: 'destroyed' } : candidate;
+        const current: IsolationEnvironmentRow = candidate;
         await db.query('DELETE FROM remote_agent_isolation_environments', []);
         await db.query(
           `INSERT INTO remote_agent_isolation_environments
@@ -174,9 +173,7 @@ for (const token of [undefined, 'original', '', '1', 'true']) {
           changes: { documents: { 'host/isolation.json': [current] } },
         }));
         const matches = sameWorktreeRegistration(current, observed);
-        const accepts =
-          matches &&
-          (operation === 'status' ? current.status === 'destroyed' : current.status === 'active');
+        const accepts = matches && current.status === 'active';
         const expected = tokened
           ? ![
               'id',
@@ -198,7 +195,7 @@ for (const token of [undefined, 'original', '', '1', 'true']) {
   }
 }
 
-type Operation = 'claim' | 'status' | 'metadata';
+type Operation = 'claim' | 'metadata';
 
 async function checkOperation(
   store: IIsolationStore,
@@ -215,7 +212,6 @@ async function checkOperation(
         called = true;
         await mark();
       }),
-    status: () => store.updateStatus(observed.id, 'active', observed),
     metadata: () => store.updateMetadata(observed.id, { adopted: true }, observed),
   };
   const action = actions[operation]();

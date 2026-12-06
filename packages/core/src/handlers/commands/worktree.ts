@@ -319,12 +319,11 @@ async function removeWorktree(
   }
 }
 
+/** The holder's own text says how to release a hand-off; a run gets the action here. */
 function keptFor(holder: CheckoutHolder): CommandResult {
   const action =
-    holder.reason === 'live_run'
-      ? 'Resume or abandon the run before removing the worktree.'
-      : 'It is released once that start has run, or has been withdrawn or refused.';
-  return { success: false, message: `Worktree kept: ${holder.display}. ${action}` };
+    holder.reason === 'live_run' ? ' Resume or abandon the run before removing the worktree.' : '';
+  return { success: false, message: `Worktree kept: ${holder.display}.${action}` };
 }
 
 async function listGitWorktrees(

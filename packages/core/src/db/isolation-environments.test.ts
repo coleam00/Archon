@@ -352,7 +352,7 @@ describe('isolation-environments', () => {
       await updateStatus('env-123', 'destroyed');
 
       expect(mockQuery).toHaveBeenCalledWith(
-        'UPDATE remote_agent_isolation_environments SET status = $1 WHERE id = $2',
+        "UPDATE remote_agent_isolation_environments SET status = $1 WHERE id = $2 AND provider = 'container'",
         ['destroyed', 'env-123']
       );
     });

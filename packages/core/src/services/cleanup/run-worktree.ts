@@ -8,7 +8,7 @@ import {
   type WorkflowRun,
 } from '@archon/workflows/schemas/workflow-run';
 import type { WorktreeDisposition } from '@archon/workflows/schemas/terminal-record';
-import { claimedOrThrow } from '@archon/isolation/types';
+import { claimedOrThrow, retireMissingCheckout } from '@archon/isolation/types';
 import {
   getIsolationProvider,
   isGeneratedTaskBranch,
@@ -122,10 +122,7 @@ export async function assessCompletedRunWorktree(
       return {
         disposition: 'retained',
         reason: 'in_use',
-        detail:
-          holder.reason === 'live_run'
-            ? `run ${holder.runId} (${holder.runStatus})`
-            : holder.display,
+        detail: holder.display,
       };
     }
     return await judgeLocalCompletedWorktree(env, repo, await listRemoteTips(repo));
@@ -314,7 +311,7 @@ async function settleAbsentCheckout(
     refuse('checkout is absent but still registered with Git');
   }
   if (env.status !== 'destroyed') {
-    claimedOrThrow(await store.withCheckoutRemoval(env, {}, markDestroyed => markDestroyed()));
+    claimedOrThrow(await retireMissingCheckout(store, env));
   }
   return { warnings: [] };
 }

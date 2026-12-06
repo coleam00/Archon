@@ -19,8 +19,10 @@ import * as codebaseDb from '../../db/codebases';
 import { getLog } from './log';
 
 export interface RemoveEnvironmentOptions {
-  /** Discards uncommitted work and skips the lease's holder read. */
-  force?: boolean;
+  /** Removes the checkout even with uncommitted work in it (the provider's force removal). */
+  discardUncommittedWork?: boolean;
+  /** Skips the lease's holder read: the checkout goes even while something holds it. */
+  overrideHolders?: boolean;
   /** Requests finished local-branch cleanup; remote refs are always retained. */
   deleteRemoteBranch?: boolean;
   /** A failed run's hold the caller's content checks released (checkRemoval's `release`). */
@@ -58,7 +60,7 @@ export function incompleteRemovalReason(removal: RemoveEnvironmentResult): strin
 type DestroyResult = Awaited<ReturnType<ReturnType<typeof getIsolationProvider>['destroy']>>;
 
 /**
- * Remove a specific environment through the checkout lease. Throws CheckoutHeldError
+ * Remove a specific environment through the checkout lease. Throws an error naming the holder
  * when something holds the checkout.
  */
 export async function removeEnvironment(
@@ -73,7 +75,7 @@ export async function removeEnvironment(
   const pathExists = await worktreeExists(toWorktreePath(env.working_path));
 
   try {
-    if (pathExists && !options?.force && (await hasUncommittedWork(env))) {
+    if (pathExists && !options?.discardUncommittedWork && (await hasUncommittedWork(env))) {
       return {
         worktreeRemoved: false,
         branchDeleted: false,
@@ -125,7 +127,7 @@ async function destroyRegisteredWorktree(
 ): Promise<DestroyResult> {
   // The lease reads holders inside its claim; starts read the claim (claimCheckoutReleased),
   // so a start and this removal never both proceed.
-  const lease = options?.force ? { force: true as const } : { release: options?.release };
+  const lease = options?.overrideHolders ? { force: true as const } : { release: options?.release };
   return claimedOrThrow(
     await isolationEnvDb.withCheckoutRemoval(env, lease, async markDestroyed => {
       const provider = getIsolationProvider();
@@ -135,7 +137,7 @@ async function destroyRegisteredWorktree(
       // policy or an operator's explicit `archon complete`.
       const deleteBranch = readWorktreeBranchCreated(env.metadata) || options?.deleteRemoteBranch;
       const destroyResult = await provider.destroy(env.working_path, {
-        force: options?.force,
+        force: options?.discardUncommittedWork ?? false,
         creationId: readWorktreeCreationId(env.metadata) ?? undefined,
         ...(deleteBranch ? { branchName: toBranchName(env.branch_name) } : {}),
         canonicalRepoPath,

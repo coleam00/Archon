@@ -170,7 +170,7 @@ const deleteCodebaseRoute = createRoute({
     },
     404: jsonError('Not found'),
     409: jsonError(
-      'A run, a waiting start, or open asks or waits hold one of its worktrees (retry with force=true to remove them anyway), active container environments remain, or a worktree was re-registered during cleanup'
+      'A run, a waiting start, or open asks or waits hold one of its worktrees, or a run works in the managed clone (nothing is removed; retry with force=true to remove them anyway); active container environments remain; or a worktree was re-registered during cleanup'
     ),
     500: jsonError('Server error'),
   },

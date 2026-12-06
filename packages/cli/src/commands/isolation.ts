@@ -160,9 +160,9 @@ async function cleanupStaleWorktree(
     // Same lock the cleanup-service sweeps use: a run that can still claim the
     // environment blocks removal, even when the conversation recency filter
     // marks the env stale. A failed run past the window no longer does.
-    const settlement = { kind: 'stale', staleDays: daysStale } as const;
     const lock = await getCleanupRunLock(env, toRepoPath(env.codebase_default_cwd), {
-      ...settlement,
+      kind: 'stale',
+      staleDays: daysStale,
       remoteTips,
     });
     if (lock.kind === 'locked') return skipInUse(env, lock.blocker);
@@ -179,7 +179,7 @@ async function cleanupStaleWorktree(
     // the lock above keeps the checkout.
     const removal = await isolationDb.withCheckoutRemoval(
       env,
-      { release: settlement },
+      { release: lock.release },
       async markDestroyed => {
         const result = await provider.destroy(env.working_path, {
           // A stale environment's branch is deleted only when the environment created it;
@@ -720,8 +720,10 @@ async function completeBranch(
   }
 
   try {
+    // `complete --force` overrides both refusals: uncommitted work and a holder.
     const result: RemoveEnvironmentResult = await removeEnvironment(env, {
-      force: options.force,
+      discardUncommittedWork: options.force,
+      overrideHolders: options.force,
       deleteRemoteBranch: options.deleteRemote ?? true,
     });
     return reportCompletionResult(branch, result);

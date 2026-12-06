@@ -20,6 +20,7 @@ import {
   WorktreeRemovalInProgressError,
   type IsolationEnvironmentRow,
 } from '@archon/isolation';
+import { retireMissingCheckout } from '@archon/isolation/types';
 import { ResumeCheckoutReleasedError } from '@archon/workflows/store';
 
 const paths = { ...(await import('@archon/paths')) };
@@ -192,6 +193,14 @@ describe('worktree removal claims on SQLite', () => {
       await markDestroyed();
     });
     expect((await claimPendingWorkflowRun(runId))?.status).toBe('running');
+  });
+
+  test('retiring a missing checkout another route already retired is done, not a conflict', async () => {
+    const env = await createEnv('retired-twice');
+    const store = { withCheckoutRemoval, getById };
+    expect((await retireMissingCheckout(store, env)).kind).toBe('claimed');
+    expect((await retireMissingCheckout(store, env)).kind).toBe('claimed');
+    expect((await getById(env.id))?.status).toBe('destroyed');
   });
 
   test('a failed removal releases the claim and leaves the registration active', async () => {

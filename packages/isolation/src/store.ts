@@ -39,12 +39,11 @@ export interface IIsolationStore {
     metadata: Record<string, unknown>,
     observed?: IsolationEnvironmentRow
   ): Promise<void>;
-  /** With an observation, restore only that retired worktree without replacing an active workflow. */
-  updateStatus(
-    id: string,
-    status: IsolationEnvironmentRow['status'],
-    observed?: IsolationEnvironmentRow
-  ): Promise<void>;
+  /**
+   * Set a container environment's status. Containers only: a worktree's registration is
+   * retired only through `withCheckoutRemoval`, which reads its holders first.
+   */
+  updateStatus(id: string, status: IsolationEnvironmentRow['status']): Promise<void>;
   /**
    * Who holds environment `envId`'s checkout (see checkout-lease.ts), or null: the newest
    * run that holds it, else the start or asks it is promised to. `excludeRunId` leaves out a

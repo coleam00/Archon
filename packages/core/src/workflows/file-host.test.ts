@@ -160,7 +160,11 @@ test('file host records persist across hosts and released worktrees fence pendin
     metadata: { worktree_creation_id: 'proof', worktree_branch_created: true, adopted: true },
   });
   expect(await reopened.records.isolation.countActiveByCodebase(codebase.id)).toBe(1);
-  await reopened.records.isolation.updateStatus(env.id, 'destroyed');
+  const current = await reopened.records.isolation.getById(env.id);
+  if (!current) throw new Error('expected the registration');
+  await reopened.records.isolation.withCheckoutRemoval(current, { force: true }, markDestroyed =>
+    markDestroyed()
+  );
   const run = await reopened.deps.store.createWorkflowRun({
     workflow_name: 'test',
     user_message: '',
@@ -208,7 +212,9 @@ test.each(['failed', 'paused'] as const)(
     await store.claimPendingWorkflowRun(run.id);
     if (status === 'failed') await store.failWorkflowRun(run.id, 'boom');
     else await store.pauseWorkflowRun(run.id, { nodeId: 'gate', pauseId: 'pause', message: 'Go?' });
-    await host.records.isolation.updateStatus(env.id, 'destroyed');
+    await host.records.isolation.withCheckoutRemoval(env, { force: true }, markDestroyed =>
+      markDestroyed()
+    );
     await expect(store.resumeWorkflowRun(run.id)).rejects.toMatchObject({
       name: 'ResumeCheckoutReleasedError',
       status,

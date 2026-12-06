@@ -1033,7 +1033,9 @@ describe('completed run worktree release', () => {
     });
     const racing = holderAtClaim(() => seedRunAt(env.working_path, 'running'));
     try {
-      await expect(releaseCompletedRunWorktree(completed, store, readers())).rejects.toThrow();
+      await expect(releaseCompletedRunWorktree(completed, store, readers())).rejects.toThrow(
+        'is running; checkout kept'
+      );
     } finally {
       racing.mockRestore();
     }
@@ -1199,7 +1201,10 @@ test('ordinary cleanup preserves a replacement clone and its active record', asy
   await git(root, 'clone', '-q', repo, env.working_path);
   await writeFile(join(env.working_path, 'operator-file'), 'keep me');
 
-  const error = await removeEnvironment(env, { force: true }).catch((error: unknown) => error);
+  const error = await removeEnvironment(env, {
+    discardUncommittedWork: true,
+    overrideHolders: true,
+  }).catch((error: unknown) => error);
 
   expect(await readFile(join(env.working_path, 'operator-file'), 'utf8')).toBe('keep me');
   expect(error).toBeInstanceOf(Error);
@@ -1684,7 +1689,11 @@ test.each([
     const ref = `refs/heads/${env.branch_name}`;
     const published = await git(repo, 'ls-remote', pushRemote, ref);
     expect(published).toContain(ref);
-    const result = await removeEnvironment(env, { force, deleteRemoteBranch: true });
+    const result = await removeEnvironment(env, {
+      discardUncommittedWork: force,
+      overrideHolders: force,
+      deleteRemoteBranch: true,
+    });
     expect(result.worktreeRemoved).toBe(true);
     expect(result.branchDeleted).toBe(true);
     expect(result.warnings.join(' ')).toContain('Remote branch retained');
@@ -1738,7 +1747,11 @@ test.each([
       }
     );
     try {
-      const result = await removeEnvironment(env, { force, deleteRemoteBranch: true });
+      const result = await removeEnvironment(env, {
+        discardUncommittedWork: force,
+        overrideHolders: force,
+        deleteRemoteBranch: true,
+      });
       if (tip === 'advanced') expect(replacementOid).not.toBe(originalOid);
       else expect(replacementOid).toBe(originalOid);
       expect(await git(repo, 'ls-remote', pushRemote, `refs/heads/${env.branch_name}`)).toBe(
@@ -1828,7 +1841,9 @@ test('listing retains a replacement directory without a Git entry', async () => 
     env.id
   );
   expect(await status()).toBe('active');
-  await expect(removeEnvironment(env, { force: true })).rejects.toThrow('ownership');
+  await expect(
+    removeEnvironment(env, { discardUncommittedWork: true, overrideHolders: true })
+  ).rejects.toThrow('ownership');
   expect(await readFile(join(env.working_path, 'operator-file'), 'utf8')).toBe('keep me');
 });
 
@@ -1905,15 +1920,6 @@ describe('cleanup retires only the registration it observed', () => {
     const real = isolationDb.createIsolationStore();
     let replacement: IsolationEnvironmentRow | undefined;
     let after: IsolationEnvironmentRow | null | undefined;
-    const race = async (write: () => Promise<void>): Promise<void> => {
-      if (replacement) return write();
-      replacement = await reRegister();
-      try {
-        await write();
-      } finally {
-        after = await isolationDb.getById(replacement.id);
-      }
-    };
     return {
       store: {
         ...real,
@@ -1925,10 +1931,6 @@ describe('cleanup retires only the registration it observed', () => {
             after = await isolationDb.getById(replacement.id);
           }
         },
-        updateStatus: (id, next) =>
-          next === 'destroyed'
-            ? race(() => real.updateStatus(id, next))
-            : real.updateStatus(id, next),
       },
       afterRetire: () => after,
       replacement: () => replacement,
@@ -1979,9 +1981,9 @@ describe('cleanup retires only the registration it observed', () => {
       return getCodebase(id);
     });
     try {
-      await expect(removeEnvironment(env, { force })).rejects.toBeInstanceOf(
-        WorktreeRegistrationChangedError
-      );
+      await expect(
+        removeEnvironment(env, { discardUncommittedWork: force, overrideHolders: force })
+      ).rejects.toBeInstanceOf(WorktreeRegistrationChangedError);
     } finally {
       racing.mockRestore();
     }
@@ -2460,7 +2462,7 @@ describe('a checkout someone holds is never removed', () => {
   test('abandon keeps a checkout a run started on after the pre-check', async () => {
     const racing = holderAtClaim(() => seedRunAt(env.working_path, 'running'));
     try {
-      await expect(reclaimRunWorktree(run, store)).rejects.toThrow();
+      await expect(reclaimRunWorktree(run, store)).rejects.toThrow('is running; checkout kept');
     } finally {
       racing.mockRestore();
     }
@@ -2520,6 +2522,60 @@ describe('a checkout someone holds is never removed', () => {
     expect(reply).toContain('removed');
     expect(existsSync(env.working_path)).toBe(false);
     expect(await codebaseDb.getCodebase(codebaseId)).toBeNull();
+  });
+
+  /**
+   * The project as Archon's own clone: `default_cwd` names it under the workspaces root
+   * (`ARCHON_HOME/workspaces`, a link to the fixture's root here).
+   */
+  async function asManagedClone(): Promise<{ clone: string; restore: () => void }> {
+    const home = join(base, `home-${randomUUID()}`);
+    await mkdir(home);
+    await symlink(root, join(home, 'workspaces'));
+    const previous = process.env.ARCHON_HOME;
+    process.env.ARCHON_HOME = home;
+    const clone = join(home, 'workspaces', 'repo');
+    await db.query('UPDATE remote_agent_codebases SET default_cwd = $1 WHERE id = $2', [
+      clone,
+      codebaseId,
+    ]);
+    return {
+      clone,
+      restore: () => {
+        if (previous === undefined) delete process.env.ARCHON_HOME;
+        else process.env.ARCHON_HOME = previous;
+      },
+    };
+  }
+
+  test("chat /remove-project removes Archon's clone with its worktrees and row", async () => {
+    const { handleRemoveProject } = await import('../../orchestrator/project-commands');
+    const { restore } = await asManagedClone();
+    try {
+      const reply = await handleRemoveProject('/remove-project test/repo');
+      expect(reply).toContain('removed');
+    } finally {
+      restore();
+    }
+    expect(existsSync(env.working_path)).toBe(false);
+    expect(existsSync(join(repo, 'file'))).toBe(false);
+    expect(await codebaseDb.getCodebase(codebaseId)).toBeNull();
+  });
+
+  test("chat /remove-project keeps Archon's clone while a run works in it without a worktree", async () => {
+    const { handleRemoveProject } = await import('../../orchestrator/project-commands');
+    const { clone, restore } = await asManagedClone();
+    const holder = await seedRunAt(clone, 'running');
+    try {
+      const reply = await handleRemoveProject('/remove-project test/repo');
+      expect(reply).toContain(`its checkout: run ${holder.slice(0, 8)} is running`);
+    } finally {
+      restore();
+    }
+    expect(existsSync(join(repo, 'file'))).toBe(true);
+    expect(existsSync(env.working_path)).toBe(true);
+    expect(await status()).toBe('active');
+    expect(await codebaseDb.getCodebase(codebaseId)).not.toBeNull();
   });
 
   test('chat /remove-project refuses while a run holds one of its worktrees', async () => {

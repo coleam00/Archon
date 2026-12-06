@@ -127,7 +127,7 @@ function liveRunBlocker(runStatus: WorkflowRunStatus): CheckoutHolder {
 }
 
 const mockGetCleanupRunLock = mock<typeof CleanupRunLock.getCleanupRunLock>(() =>
-  Promise.resolve({ kind: 'free' })
+  Promise.resolve({ kind: 'free', release: { kind: 'stale', staleDays: 7 } })
 );
 
 mock.module('@archon/core/services/cleanup-service', () => ({
@@ -1455,7 +1455,10 @@ describe('isolationCleanupCommand', () => {
     mockFindStaleEnvironments.mockReset();
     mockFindStaleEnvironments.mockResolvedValue([]);
     mockGetCleanupRunLock.mockReset();
-    mockGetCleanupRunLock.mockResolvedValue({ kind: 'free' });
+    mockGetCleanupRunLock.mockResolvedValue({
+      kind: 'free',
+      release: { kind: 'stale', staleDays: 7 },
+    });
     mockReadCheckoutHolders.mockReset();
     mockReadCheckoutHolders.mockResolvedValue({ holder: null, releasedRun: null });
     mockDestroyWorktree.mockReset().mockResolvedValue({
@@ -1689,6 +1692,7 @@ describe('isolationCleanupCommand', () => {
     mockFindStaleEnvironments.mockResolvedValueOnce([mockEnv]);
     mockGetCleanupRunLock.mockResolvedValueOnce({
       kind: 'released',
+      release: { kind: 'stale', staleDays: 7 },
       runId: 'run-failed-1',
       reason: 'stale',
     });
