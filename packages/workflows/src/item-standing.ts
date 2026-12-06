@@ -12,8 +12,9 @@ import type { WorkflowRun } from './schemas/workflow-run';
  * `runId` is the own run that says which workflow the item is on: the latest started of its
  * steps that have not ended (pending, running or paused), else the latest started of all its
  * steps. A run that observes the item (`observesItemRecorded`) is no step: it moves the item
- * nowhere, so the state below reads past it as the engine's stop and end rules do. Null when
- * the item has no readable step. The run's `workflow` and `pack` are in `runs`.
+ * nowhere, so the state below reads past it as the engine's stop and end rules do. A `failed`
+ * item stands at the run whose failure the attention queue lists, which a run that failed with
+ * an unknown outcome stays after a later run ends. Null when the item has no readable step. The run's `workflow` and `pack` are in `runs`.
  *
  * `pack` is the key of the pack the item counts for: the pack `runId`'s run recorded at
  * dispatch, else the one the newest of its other runs, observers included, recorded. Only the key is needed, so
@@ -81,7 +82,7 @@ export function itemStanding(facts: {
   held: readonly unknown[];
   waits: readonly unknown[];
   /** The item's questions as the attention queue lists them; a failed run's stop carries `failed`. */
-  questions: readonly { kind: string; failed?: unknown }[];
+  questions: readonly { kind: string; failed?: unknown; stoppedIn?: { runId: string } }[];
   merged: boolean;
   /**
    * Who recorded the end that holds on the item (`readHoldingItemEnd`), or null: the engine,
@@ -98,12 +99,12 @@ export function itemStanding(facts: {
   const status = (wanted: WorkflowRun['status']): boolean =>
     steps.some(run => run.status === wanted);
   const live = steps.filter(run => ['pending', 'running', 'paused'].includes(run.status));
-  const at = live.at(-1) ?? steps.at(-1);
   // A stop and a refused start take no answer: they need a decision, so they do not make the
   // item wait. Every other question is one the item waits on.
   const needsDecision = (kind: string): boolean => kind === 'stopped' || kind === 'refused_start';
   const stops = facts.questions.filter(question => needsDecision(question.kind));
   const asked = facts.questions.some(question => !needsDecision(question.kind));
+  const failedStop = stops.find(stop => stop.failed !== undefined);
   const scheduled = steps.some(run => {
     const schedule = run.metadata.scheduled_resume;
     return (
@@ -118,10 +119,15 @@ export function itemStanding(facts: {
     if (status('pending') || facts.queued.length > 0 || facts.held.length > 0) return 'queued';
     const finished = finishedState(facts);
     if (finished !== undefined) return finished;
-    if (stops.some(stop => stop.failed !== undefined)) return 'failed';
+    if (failedStop !== undefined) return 'failed';
     if (facts.dependsOn.some(other => !other.done)) return 'waiting';
     return stops.length > 0 ? 'stopped' : 'resting';
   })();
+  // A failed item stands at the run whose failure attention lists: a run that failed with an
+  // unknown outcome stays listed after a later run on the item ends.
+  const failedAt =
+    state === 'failed' ? steps.find(run => run.id === failedStop?.stoppedIn?.runId) : undefined;
+  const at = failedAt ?? live.at(-1) ?? steps.at(-1);
   const keys = runs.map(runPackKey).filter(key => key !== null);
   const pack = (at === undefined ? null : runPackKey(at)) ?? keys.at(-1) ?? null;
   return { runId: at?.id ?? null, state, pack };

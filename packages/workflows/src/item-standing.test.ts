@@ -95,6 +95,22 @@ describe('where an item stands', () => {
     expect(standing([scheduled]).state).toBe('waiting');
   });
 
+  test('a failed item stands at the run whose failure the stop rule lists', () => {
+    // A run that failed with an unknown outcome stays listed after a later run on the item.
+    const listed = itemStanding({
+      runs: [run('r1', 'failed'), run('r2', 'completed')],
+      queued: [],
+      held: [],
+      waits: [],
+      questions: [{ kind: 'stopped', failed: { error: null }, stoppedIn: { runId: 'r1' } }],
+      merged: false,
+      ended: null,
+      parts: [],
+      dependsOn: [],
+    });
+    expect(listed).toEqual({ runId: 'r1', state: 'failed', pack: null });
+  });
+
   test('a completed run with an outcome reads stopped only by the engine stop rule', () => {
     // No stop recorded (an older run, or a stop the engine does not count): at rest.
     expect(standing([run('r1', 'completed', { outcome: 'refused' })]).state).toBe('resting');
