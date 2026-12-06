@@ -416,8 +416,8 @@ export const checkoutPrSchema = prRefSchema;
  * Run metadata key of a run started on a pull request's head by a `checkout: pr-head`
  * binding: the pull request, the head commit the forge reported when the start was
  * prepared, and the ref the run's checkout fetched it through. The run works in a checkout
- * of its own with a detached HEAD at `commit`, on no branch, so it never pushes to the
- * contributor's branch. The record is never rewritten: a head that moves later leaves it
+ * of its own with a detached HEAD at `commit`: no branch of the checkout tracks the
+ * contributor's, so an ordinary `git push` has nothing to send there. The record is never rewritten: a head that moves later leaves it
  * naming the commit the run read.
  */
 export const PR_HEAD_METADATA_KEY = 'pr_head';

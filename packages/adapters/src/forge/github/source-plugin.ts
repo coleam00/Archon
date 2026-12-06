@@ -35,8 +35,11 @@ import type {
   WebhookSourcePluginFactory,
   WebhookSourceResult,
 } from '@archon/workflows/webhook-source-plugin';
-import { prHeadCheckout } from './pr-head-checkout';
-import { githubSourceBindingSchema, githubWebhookSourceConfigSchema } from './source-config';
+import {
+  githubSourceBindingSchema,
+  githubWebhookSourceConfigSchema,
+  prHeadCheckout,
+} from './source-config';
 import { verifyGitHubWebhookSignature } from './webhook-signature';
 
 type GitHubSourceBinding = z.infer<typeof githubSourceBindingSchema>;
