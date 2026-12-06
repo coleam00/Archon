@@ -149,7 +149,7 @@ function refuseProviderProcessSettings(
  * write check it.
  */
 export function validateProviderConcurrencyConfig(config: GlobalConfig, configPath: string): void {
-  const { unknownKeys } = providerCapsOf(config);
+  const { unknownKeys } = providerCapsOf(config, configPath);
   if (unknownKeys.length > 0) {
     throw new InvalidConfigError(
       'Invalid concurrency config',

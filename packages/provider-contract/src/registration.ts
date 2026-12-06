@@ -41,6 +41,26 @@ export function missingProviderMessage(registry: ProviderRegistry, id: string): 
   );
 }
 
+/**
+ * How to get a provider Archon knows by ID (maintained, removed, or reported unavailable by
+ * the registry) back; undefined for any other ID. Config diagnostics use this so they never
+ * repeat an arbitrary configured value.
+ */
+export function knownMissingProviderMessage(
+  registry: ProviderRegistry,
+  id: string
+): string | undefined {
+  const unavailable = registry.unavailable?.(id);
+  if (unavailable) return unavailable;
+  if (isMaintainedProvider(id) || REMOVED_PROVIDER_IDS.includes(id)) {
+    return unknownProviderMessage(
+      id,
+      registry.list().map(provider => provider.id)
+    );
+  }
+  return undefined;
+}
+
 export const NO_DEFAULT_PROVIDER_MESSAGE =
   "No default provider: set 'defaultAssistant' in ~/.archon/config.yaml or run archon setup";
 
