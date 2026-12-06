@@ -17,7 +17,6 @@ import { pool, getDialect } from './connection';
 import { createLogger } from '@archon/paths';
 import { mintOAuthApiKey, SubscriptionTokenError } from '../credentials/subscription-oauth';
 import { encryptToken, decryptToken, getEncryptionKey } from '../utils/token-crypto';
-import type { UserProviderKeyRow } from '../schemas/user-provider-key-row';
 import type { StoredCredentialKind } from '@archon/provider-contract';
 import {
   normalizeCredentialVendor,
@@ -34,6 +33,22 @@ import {
   type OpenAiOAuthCredentials,
 } from '../credentials/openai-oauth';
 import type { CredentialStatus } from '@archon/provider-contract';
+
+/**
+ * A `remote_agent_user_provider_keys` row. Exactly one of the two ciphertexts is set, as
+ * `kind` says. Timestamps read back as `Date` on PostgreSQL and as text on SQLite.
+ */
+export interface UserProviderKeyRow {
+  id: string;
+  user_id: string;
+  provider: string;
+  kind: StoredCredentialKind;
+  api_key_encrypted: string | null;
+  oauth_creds_encrypted: string | null;
+  label: string | null;
+  created_at: Date | string;
+  updated_at: Date | string;
+}
 
 let cachedLog: ReturnType<typeof createLogger> | undefined;
 function getLog(): ReturnType<typeof createLogger> {
