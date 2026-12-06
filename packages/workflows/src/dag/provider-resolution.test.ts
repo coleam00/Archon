@@ -1904,7 +1904,7 @@ describe('provider resolution -- regression for #1610', () => {
   });
 });
 
-describe('executeDagWorkflow -- a workflow-level provider/model conflict is reported once', () => {
+describe('executeDagWorkflow -- a workflow-level provider/model conflict is not repeated per node', () => {
   let testDir: string;
 
   beforeEach(async () => {
@@ -1921,10 +1921,10 @@ describe('executeDagWorkflow -- a workflow-level provider/model conflict is repo
     await removeTempTree(testDir);
   });
 
-  it('sends one message for a conflict the author declared once, not one per node', async () => {
+  it('sends no node message for a conflict the author declared once at workflow level', async () => {
     // The collapse writes the workflow's `provider` AND its tier `model` onto every node
     // (#1764), so a single authoring mistake reaches `resolveNodeProviderAndModel` N
-    // times. Before de-duplication that was N identical chat warnings.
+    // times. Run dispatch reports it once at workflow level, before the executor starts.
     const { workflows, errors } = expandWorkflowIncludes(
       new Map([
         [
@@ -1967,8 +1967,8 @@ describe('executeDagWorkflow -- a workflow-level provider/model conflict is repo
     const conflictMessages = platform.sendMessage.mock.calls
       .map(c => c[1])
       .filter(m => typeof m === 'string' && m.includes("resolves to provider 'codex'"));
-    expect(conflictMessages).toHaveLength(1);
-    // All three nodes still RESOLVED to codex — only the reporting is de-duplicated.
+    expect(conflictMessages).toEqual([]);
+    // All three nodes still RESOLVED to codex — only the reporting moved.
     expect(mockSendQueryDag.mock.calls).toHaveLength(3);
   });
 });
