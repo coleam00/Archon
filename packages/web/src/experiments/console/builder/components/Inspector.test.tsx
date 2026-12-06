@@ -9,7 +9,7 @@ import {
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { BuilderNode } from '../types';
 import { defaultLoopData } from '../variants/loop';
-import { Inspector } from './Inspector';
+import { Inspector, WhenField } from './Inspector';
 import { TextField } from './inspector/fields';
 
 const opaqueNode: BuilderNode = {
@@ -109,15 +109,16 @@ describe('Inspector', () => {
       });
       if (!isValidElement<{ children: ReactNode }>(tree)) throw new Error('Missing inspector');
       const condition = Children.toArray(tree.props.children).find(
-        child =>
-          isValidElement<ComponentProps<typeof TextField>>(child) &&
-          child.type === TextField &&
-          child.props.label === 'When (condition)'
+        child => isValidElement(child) && child.type === WhenField
       );
-      if (!isValidElement<ComponentProps<typeof TextField>>(condition)) {
+      if (!isValidElement<ComponentProps<typeof WhenField>>(condition)) {
         throw new Error('Missing condition editor');
       }
-      const { onChange } = condition.props;
+      const field = WhenField(condition.props);
+      if (!isValidElement<ComponentProps<typeof TextField>>(field)) {
+        throw new Error('Missing condition input');
+      }
+      const { onChange } = field.props;
       conditionInput = { onChange: event => onChange(event.target.value) };
       return tree;
     }

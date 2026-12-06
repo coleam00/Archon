@@ -9,7 +9,14 @@ import { useEffect, useRef, useState, type KeyboardEvent, type ReactElement } fr
 import { EDGE_ID_SEPARATOR } from '../flow/to-flow';
 import { nodeCapabilities, nodeLabel } from '../variants';
 import type { BaseFields, BuilderNode } from '../types';
-import { CheckboxField, Field, SelectField, TextField, modelRefLabel } from './inspector/fields';
+import {
+  CheckboxField,
+  Field,
+  SelectField,
+  TextField,
+  modelRefLabel,
+  unlessBlank,
+} from './inspector/fields';
 import { PromptFields } from './inspector/PromptFields';
 import { CommandFields } from './inspector/CommandFields';
 import { BashFields } from './inspector/BashFields';
@@ -132,6 +139,47 @@ function VariantFields({
   }
 }
 
+/** The node's `when:` condition as plain text; the server validates it. */
+export function WhenField({
+  when,
+  onChange,
+}: {
+  when: string | undefined;
+  onChange: (when: string | undefined) => void;
+}): ReactElement {
+  return (
+    <TextField
+      label="When (condition)"
+      value={when ?? ''}
+      placeholder="$node.output == 'value' && …"
+      mono
+      onChange={(next): void => {
+        onChange(unlessBlank(next));
+      }}
+    />
+  );
+}
+
+/**
+ * What committing the typed id does: rename to `to`, show `error`, or nothing
+ * (empty or unchanged). The builder checks only what it owns: its edge-id
+ * separator, and collisions, which the reducer would otherwise reject silently,
+ * leaving the typed id in the input while the graph keeps the old one. Every
+ * other id rule is the engine's, reported by server validation.
+ */
+function planNodeRename(
+  typed: string,
+  id: string,
+  otherIds: readonly string[]
+): { to?: string; error?: string } {
+  const next = typed.trim();
+  if (next.length === 0 || next === id) return {};
+  if (next.includes(EDGE_ID_SEPARATOR))
+    return { error: `Ids cannot contain '${EDGE_ID_SEPARATOR}'.` };
+  if (otherIds.includes(next)) return { error: `Another node already uses the id '${next}'.` };
+  return { to: next };
+}
+
 export function Inspector({
   node,
   selectionCount,
@@ -165,25 +213,9 @@ export function Inspector({
   };
 
   const commitRename = (): void => {
-    const next = idRef.current?.value.trim() ?? '';
-    if (next.length === 0 || next === node.id) {
-      setRenameError(null);
-      return;
-    }
-    if (next.includes(EDGE_ID_SEPARATOR)) {
-      setRenameError(`Ids cannot contain '${EDGE_ID_SEPARATOR}'.`);
-      return;
-    }
-    // Collision check mirrors the reducer's silent guard (rename-node rejects a
-    // taken id). Surfacing it here is the only feedback the user gets — without
-    // it the rename is a confusing no-op (the input keeps the typed value while
-    // the graph keeps the old id).
-    if (otherIds.includes(next)) {
-      setRenameError(`Another node already uses the id '${next}'.`);
-      return;
-    }
-    setRenameError(null);
-    onRename(node.id, next);
+    const plan = planNodeRename(idRef.current?.value ?? '', node.id, otherIds);
+    setRenameError(plan.error ?? null);
+    if (plan.to !== undefined) onRename(node.id, plan.to);
   };
 
   return (
@@ -239,13 +271,10 @@ export function Inspector({
         </div>
       </Field>
 
-      <TextField
-        label="When (condition)"
-        value={node.base.when ?? ''}
-        placeholder="$node.output == 'value' && …"
-        mono
-        onChange={(next): void => {
-          patchBase({ when: next.trim().length > 0 ? next : undefined });
+      <WhenField
+        when={node.base.when}
+        onChange={(when): void => {
+          patchBase({ when });
         }}
       />
 
