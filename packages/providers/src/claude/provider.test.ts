@@ -2390,7 +2390,7 @@ describe('subprocess environment and binary', () => {
   });
 
   test('passes executableArgs: [--no-env-file] when cliPath ends in a Bun-runnable JS extension', async () => {
-    const cliPath = '/usr/local/lib/node_modules/@anthropic-ai/claude-code/cli.js';
+    const cliPath = join(import.meta.dir, 'cli.js');
     const spy = spyOn(binaryResolver, 'resolveClaudeBinaryPath').mockResolvedValue(cliPath);
     try {
       const options = await optionsFor();

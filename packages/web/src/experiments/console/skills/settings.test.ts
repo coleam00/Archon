@@ -1,6 +1,6 @@
 import { K } from '../store/keys';
 import { invalidate, reload, set } from '../store/cache';
-import { beforeEach, describe, test, expect, spyOn } from 'bun:test';
+import { afterEach, beforeEach, describe, test, expect, spyOn } from 'bun:test';
 import type { ProviderModelCatalog } from './providers';
 import {
   buildAssistantUpdate,
@@ -23,6 +23,8 @@ function form(over: Partial<AssistantConfigForm> = {}): AssistantConfigForm {
   };
 }
 
+const seededCatalogKeys = ['codex', 'claude'].map(id => K.providerModelCatalog(id, 'install'));
+
 beforeEach(() => {
   const catalog: ProviderModelCatalog = {
     status: 'ready',
@@ -30,7 +32,11 @@ beforeEach(() => {
     credentialScope: 'install',
     models: [{ id: 'retained-model', effortLevels: ['low'] }],
   };
-  for (const id of ['codex', 'claude']) set(K.providerModelCatalog(id, 'install'), catalog);
+  for (const key of seededCatalogKeys) set(key, catalog);
+});
+
+afterEach(() => {
+  for (const key of seededCatalogKeys) invalidate(key, { discardData: true });
 });
 
 describe('buildAssistantUpdate', () => {
