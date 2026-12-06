@@ -569,6 +569,8 @@ mock.module('../orchestrator/prompt-builder', () => ({
 
 mock.module('../db/isolation-environments', () => ({
   withCheckoutRemoval: mock(),
+  // Project deletion lists the project's environments; these projects have none.
+  listByCodebase: mock(async () => []),
   getById: mockAdoptedEnvironment,
   findLatestByCodebaseAndWorkingPath: mockResumedEnvironment,
   updateMetadata: mockAdoptionMetadata,

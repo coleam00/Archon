@@ -662,7 +662,7 @@ describe('handleMessage — legacy registration recovery', () => {
     mockDeleteCodebase.mockClear();
     mockParseCommand.mockReturnValue({ command: 'remove-project', args: ['my-app'] });
     await handleMessage(platform, 'conv-1', '/remove-project my-app', { actor: operator });
-    expect(mockDeleteCodebase).toHaveBeenCalledWith('id-my-app');
+    expect(mockDeleteCodebase).toHaveBeenCalledWith('id-my-app', { requireWorktreeCleanup: true });
   });
 
   test('a name already used at another path reaches the shared registration checks', async () => {

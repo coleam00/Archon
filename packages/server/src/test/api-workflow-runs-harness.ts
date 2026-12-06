@@ -385,7 +385,6 @@ mock.module('@archon/core/db/isolation-environments', () => ({
   updateStatus: mock(async () => {}),
   findLatestByCodebaseAndWorkingPath: mockFindLatestEnvironment,
 }));
-
 export const mockDeleteWorkflowRun = mock(async (_id: string) => {});
 export const mockUpdateWorkflowRun = mock(async (_id: string, _update: unknown) => {});
 // CAS gate resolvers (#2113) — the real approve/reject operations stamp the
