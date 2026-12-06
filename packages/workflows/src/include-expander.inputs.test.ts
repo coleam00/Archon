@@ -1023,6 +1023,27 @@ describe('expandWorkflowIncludes — the file settings a workflow reads', () => 
     ).toEqual({ shadowed: [], passed: ['my-policy'] });
   });
 
+  test('a fanned-out loop command whose caller passes the setting does not read it', () => {
+    const repeat = { id: 'repeat', loop: { command: 'land', until: 'DONE', max_iterations: 1 } };
+    const fanned = {
+      id: 'fan',
+      include: 'block',
+      with: { policy: './fixed.md' },
+      fan_out: { items: '["x"]', as: 'item' },
+    };
+    const inputs = { policy: { required: true }, item: { required: false } };
+    expect(
+      readsOf(
+        mapOf(
+          wf('block', [repeat], { pack, inputs }),
+          wf('host', [fanned], { pack }),
+          wf('fed', [{ ...fanned, with: { policy: '$INPUTS.policy' } }], { pack })
+        ),
+        [['land', 'read $INPUTS.policy first']]
+      )
+    ).toMatchObject({ host: [], fed: ['policy'] });
+  });
+
   test('a command body it cannot read counts as reading every file setting', () => {
     expect(
       readsOf(mapOf(wf('commanded', [{ id: 'a', command: 'gone' }], { pack })), [['gone', null]])

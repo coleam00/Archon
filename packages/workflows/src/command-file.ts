@@ -2,11 +2,17 @@ import type { DagNode, IncludeDirective } from './schemas';
 import { isAgentNode, isIncludeDirective, isLoopGroupNode, isLoopNode } from './schemas';
 import { readComposedFanOutBody } from './compiled-command';
 
-/** One node's use of a command file: the node, the field that names it, and the name. */
+/** One node's use of a command file: where it is, the field that names it, and the name. */
 export interface CommandFileUse {
+  /**
+   * The node's id, or for a node inside a loop group or a composed fan-out body, its path
+   * from the top level with ids joined by `/`. A block reached through two wrappers is
+   * named once under each, such as `a__fan/fan__ask` and `b__fan/fan__ask`.
+   */
   nodeId: string;
   field: 'command' | 'loop.command';
   name: string;
+  node: DagNode;
 }
 
 /**
@@ -15,17 +21,20 @@ export interface CommandFileUse {
  */
 export function commandFileUses(nodes: readonly (DagNode | IncludeDirective)[]): CommandFileUse[] {
   const uses: CommandFileUse[] = [];
-  const visit = (node: DagNode | IncludeDirective): void => {
+  const visit = (node: DagNode | IncludeDirective, path: string): void => {
     if (isIncludeDirective(node)) return;
+    const nodeId = path + node.id;
     if (isAgentNode(node) && node.source.kind === 'command') {
-      uses.push({ nodeId: node.id, field: 'command', name: node.source.name });
+      uses.push({ nodeId, field: 'command', name: node.source.name, node });
     } else if (isLoopNode(node) && typeof node.loop.command === 'string') {
-      uses.push({ nodeId: node.id, field: 'loop.command', name: node.loop.command });
+      uses.push({ nodeId, field: 'loop.command', name: node.loop.command, node });
     }
-    if (isLoopGroupNode(node)) node.loop_group.nodes.forEach(visit);
-    readComposedFanOutBody(node)?.forEach(visit);
+    const children = isLoopGroupNode(node)
+      ? node.loop_group.nodes
+      : (readComposedFanOutBody(node) ?? []);
+    for (const child of children) visit(child, `${nodeId}/`);
   };
-  nodes.forEach(visit);
+  for (const node of nodes) visit(node, '');
   return uses;
 }
 

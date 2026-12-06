@@ -1,8 +1,13 @@
 import type { DagNode, ExecNode, WorkflowDefinition } from './schemas';
-import { inputEnvKey, isExecNode, isIncludeDirective } from './schemas';
+import { inputEnvKey, isExecNode, isIncludeDirective, isLoopNode } from './schemas';
 import { EXEC_NODE_ENVIRONMENT_NAMES } from './exec-environment';
-import { readComposedMeta, type IncludeCommandContent } from './compiled-command';
-import { collectFileBackedCommandNames } from './command-file';
+import {
+  COMPILED_LOOP_COMMAND,
+  readComposedMeta,
+  type IncludeCommandContent,
+  type LoopWithCompiledCommand,
+} from './compiled-command';
+import { commandFileUses } from './command-file';
 import { INPUTS_REF } from './output-ref';
 import { isInlineScript } from './executor-shared';
 import type { TemplateSlot } from './template-walker';
@@ -292,8 +297,17 @@ export function packSettingReads(
       }
     });
   }
-  for (const command of collectFileBackedCommandNames(nodes)) {
-    const body = commandContents.get(command);
+  for (const { name, node } of commandFileUses(nodes)) {
+    // A loop compiled by composition already has its caller's `with:` values in place, so
+    // its prompt, not the file's template, says which settings it reads.
+    const compiled = isLoopNode(node)
+      ? (node.loop as typeof node.loop & LoopWithCompiledCommand)[COMPILED_LOOP_COMMAND]?.prompt
+      : undefined;
+    if (compiled !== undefined) {
+      scanTemplate(compiled);
+      continue;
+    }
+    const body = commandContents.get(name);
     if (body?.kind === 'found') scanTemplate(body.content);
     else readAll();
   }

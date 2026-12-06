@@ -11,7 +11,6 @@ import {
   COMPOSED_NODE,
   readComposedMeta,
   cloneNodeWithEngineMetadata,
-  readComposedFanOutBody,
   attachForwardedFanOutWith,
   readForwardedFanOutWith,
   type ComposedBlockBoundary,
@@ -400,24 +399,10 @@ function inlineChildNode(scope: InlineScope, cn: DagNode): DagNode {
   // so one node's rewrite cannot reach another's.
   markComposedNode(clone, composedMeta(scope, cn, wasEntry));
   clone.id = scope.prefix + cn.id;
-  prefixFanOutBody(clone, scope.prefix);
 
   if (wasEntry) attachIncludeGate(scope, clone, cn);
   else clone.depends_on = (cn.depends_on ?? []).map(rename);
   return clone;
-}
-
-/**
- * A fan-out's body carries the ids it got when its own workflow was expanded. Prefix them
- * as this include prefixes the fan-out node itself, so a block fanned out under two
- * wrappers reports each body node under its own wrapper. The node was cloned above, and
- * cloning gives it its own copy of the body, so renaming here reaches no other include.
- */
-function prefixFanOutBody(node: DagNode, prefix: string): void {
-  for (const bodyNode of readComposedFanOutBody(node) ?? []) {
-    bodyNode.id = prefix + bodyNode.id;
-    prefixFanOutBody(bodyNode, prefix);
-  }
 }
 
 function namespaceBoundaryOwners(node: DagNode, includeId: string): void {
