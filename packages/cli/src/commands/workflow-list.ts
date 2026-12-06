@@ -50,6 +50,12 @@ export interface WorkflowJsonEntry {
   webSearchMode?: string;
   /** Keys the workflow's YAML declares that the engine drops (#2213). */
   parseWarnings?: string[];
+  /** Why the workflow is deprecated: its pack's `deprecated:` message, else its own. */
+  deprecated?: string;
+}
+
+function deprecationOf(workflow: WorkflowWithSource['workflow']): string | undefined {
+  return workflow.pack?.deprecated ?? workflow.deprecated?.message;
 }
 
 const WORKFLOW_DESCRIPTION_PREVIEW_LIMIT = 160;
@@ -255,6 +261,8 @@ function workflowJsonEntry(
   if (declared?.effort !== undefined) entry.effort = declared.effort;
   if (w.webSearchMode !== undefined) entry.webSearchMode = w.webSearchMode;
   if (parseWarnings && parseWarnings.length > 0) entry.parseWarnings = [...parseWarnings];
+  const deprecated = deprecationOf(w);
+  if (deprecated !== undefined) entry.deprecated = deprecated;
   return entry;
 }
 
@@ -270,6 +278,8 @@ function printWorkflowEntry(
   if (declared?.provider) {
     console.log(`    Provider: ${declared.provider}`);
   }
+  const deprecated = deprecationOf(workflow);
+  if (deprecated !== undefined) console.log(`    Deprecated: ${deprecated}`);
   for (const warning of parseWarnings ?? []) {
     console.log(`    Warning: ${warning}`);
   }

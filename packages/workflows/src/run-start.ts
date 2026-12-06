@@ -78,8 +78,11 @@ export async function announceRunStart(
 
   captureRunTelemetry(deps, platform, workflow, workflowRun, opts, dispatch);
   recordStartEvents(deps, platform, workflow, workflowRun, opts, dispatch, transcriptPath);
-  const settingsNotice = packSettingsNotice(cwd, workflow, dispatch);
-  if (settingsNotice) recordPackSettingsNotice(deps, workflowRun, settingsNotice);
+  const notices = [
+    packSettingsNotice(cwd, workflow, dispatch),
+    packDeprecationNotice(workflow, dispatch),
+  ].filter(notice => notice !== undefined);
+  for (const notice of notices) recordStartNotice(deps, workflowRun, notice);
   await sendStartupMessage(
     platform,
     conversationId,
@@ -87,7 +90,7 @@ export async function announceRunStart(
     workflow,
     workflowRun,
     opts,
-    settingsNotice?.text
+    notices.map(notice => notice.text)
   );
 }
 
@@ -225,11 +228,14 @@ function recordStartEvents(
   }
 }
 
-/** What a fresh run says when its pack settings file is misnamed, with both paths relative. */
-interface PackSettingsNotice {
+/**
+ * What a fresh run tells the operator as it starts: in its startup message, and as a
+ * `workflow_notice` with `labels`. `log` is the warning the log records it under.
+ */
+interface StartNotice {
   readonly text: string;
-  readonly read: string;
-  readonly found: readonly string[];
+  readonly labels: Readonly<Record<string, string>>;
+  readonly log: { readonly event: string; readonly fields: Record<string, unknown> };
 }
 
 /**
@@ -241,13 +247,29 @@ function packSettingsNotice(
   cwd: string,
   workflow: ResolvedWorkflow,
   dispatch: RunDispatch
-): PackSettingsNotice | undefined {
+): StartNotice | undefined {
   const mismatch = dispatch.packSettingsMismatch;
   if (mismatch === undefined || workflow.pack === undefined) return undefined;
+  const read = relative(cwd, mismatch.read);
+  const found = mismatch.found.map(path => relative(cwd, path));
   return {
     text: misnamedPackSettingsMessage(cwd, workflow.pack, mismatch),
-    read: relative(cwd, mismatch.read),
-    found: mismatch.found.map(path => relative(cwd, path)),
+    labels: { kind: 'pack_settings_misnamed', read, found: found[0] ?? '' },
+    log: { event: 'pack_settings_file_misnamed', fields: { read, found } },
+  };
+}
+
+/** The pack's own `deprecated:` message, given once, when the run starts and not on resume. */
+function packDeprecationNotice(
+  workflow: ResolvedWorkflow,
+  dispatch: RunDispatch
+): StartNotice | undefined {
+  const pack = workflow.pack;
+  if (dispatch.isContinuation || pack?.deprecated === undefined) return undefined;
+  return {
+    text: pack.deprecated,
+    labels: { kind: 'pack_deprecated', pack: pack.key },
+    log: { event: 'pack_deprecated', fields: { pack: pack.key } },
   };
 }
 
@@ -255,18 +277,14 @@ function packSettingsNotice(
  * The notice's durable record: a `workflow_notice` on the run's attention stream, and a
  * warning in the log. The startup message carries the same text to whoever started the run.
  */
-function recordPackSettingsNotice(
+function recordStartNotice(
   deps: WorkflowDeps,
   workflowRun: WorkflowRun,
-  notice: PackSettingsNotice
+  notice: StartNotice
 ): void {
-  const { text, read, found } = notice;
-  getLog().warn({ workflowRunId: workflowRun.id, read, found }, 'pack_settings_file_misnamed');
-  const data = workflowNoticeDataSchema.safeParse({
-    text,
-    node: null,
-    labels: { kind: 'pack_settings_misnamed', read, found: found[0] ?? '' },
-  });
+  const { text, labels, log } = notice;
+  getLog().warn({ workflowRunId: workflowRun.id, ...log.fields }, log.event);
+  const data = workflowNoticeDataSchema.safeParse({ text, node: null, labels });
   // A path too long for a notice leaves the warning above and the startup message.
   if (!data.success) return;
   deps.store
@@ -290,7 +308,7 @@ async function sendStartupMessage(
   workflow: ResolvedWorkflow,
   workflowRun: WorkflowRun,
   opts: ExecuteWorkflowOptions,
-  settingsNotice: string | undefined
+  notices: readonly string[]
 ): Promise<void> {
   // Context for error logging
   const workflowContext: SendMessageContext = {
@@ -337,7 +355,7 @@ async function sendStartupMessage(
     .trim();
   const descriptionText = cleanDescription || workflow.name;
   startupMessage += `🚀 **Starting workflow**: \`${workflow.name}\`\n\n> ${descriptionText}`;
-  if (settingsNotice) startupMessage += `\n\n⚠️ ${settingsNotice}`;
+  for (const notice of notices) startupMessage += `\n\n⚠️ ${notice}`;
 
   // Send consolidated message - use critical send with limited retries (1 retry max)
   // to avoid blocking workflow execution while still catching transient failures

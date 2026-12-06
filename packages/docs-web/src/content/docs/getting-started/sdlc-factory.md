@@ -7,6 +7,10 @@ sidebar:
   order: 4
 ---
 
+:::caution[Deprecated]
+The `sdlc` pack is deprecated and will be removed in a future release; every run of one of its workflows says so. The [Archon software factory](https://github.com/dynamous-community/archon-software-factory) fully replaces it: `archon plugin add dynamous-community/archon-software-factory`. To keep using the SDLC pack as it is, install its frozen copy as a plugin with `archon plugin add Wirasm/archon-sdlc-pack`. To maintain it yourself, then run `archon plugin copy Wirasm/archon-sdlc-pack`, which copies it into your project's `.archon/workflows/`, or publish your copy as a community plugin.
+:::
+
 The bundled `sdlc` pack is a software factory made of five queues. You write an issue; intake triages it, the split queue files the issues a large item splits into when it can't be built as one, the build queue works it to a reviewed pull request, and the merge queue merges it. When a run reaches a decision it can't make, it pauses as one attention item for you to answer. This page says what the factory is, what it writes, and how to stop it. The setup steps are in the pack's README.
 
 | Queue | What it does |

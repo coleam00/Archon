@@ -18,15 +18,19 @@ const LEAKS: readonly { readonly pattern: RegExp; readonly what: string }[] = [
 ];
 
 /**
- * The one exception: the maintained GitHub forge plugin's install id names the
- * repository that publishes it, which is the same for every project. It may appear as
- * the whole install command in the setup guide.
+ * The exceptions are plugin install ids, which name the repository that publishes the
+ * plugin and are the same for every project: the maintained GitHub forge plugin, as the
+ * whole install command in the setup guide, and the pack's frozen copy, which its
+ * deprecation message and README point to.
  */
+const FROZEN_COPY = /archon plugin add Wirasm\/archon-sdlc-pack\b/;
 const ALLOWED: readonly { readonly file: string; readonly line: RegExp }[] = [
   {
     file: `${PACK_ROOT}/README.md`,
     line: /^archon plugin add coleam00\/Archon\/plugins\/forge-github$/,
   },
+  { file: `${PACK_ROOT}/README.md`, line: FROZEN_COPY },
+  { file: `${PACK_ROOT}/.pack/pack.yaml`, line: FROZEN_COPY },
 ];
 
 export interface Leak {

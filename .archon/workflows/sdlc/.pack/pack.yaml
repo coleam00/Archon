@@ -1,3 +1,11 @@
+# Every fresh run of an SDLC workflow gives this as a notice, and `archon workflow list`
+# marks the pack's workflows with it.
+deprecated: >-
+  The SDLC pack is deprecated and will be removed in a future release. Use the Archon
+  software factory instead: archon plugin add dynamous-community/archon-software-factory.
+  To keep this pack, install its frozen copy: archon plugin add Wirasm/archon-sdlc-pack
+  (then archon plugin copy to own it).
+
 # The SDLC pack's settings. A project sets them in `.archon/packs/sdlc.yaml`, under
 # `settings:`; the README's setup guide says what each one does.
 inputs:

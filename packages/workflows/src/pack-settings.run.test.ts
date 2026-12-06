@@ -437,6 +437,44 @@ nodes:
       expect(notices(store, run.id)).toHaveLength(1);
     }
   );
+
+  it("gives a deprecated pack's message in the startup message and a notice, once, not on resume", async () => {
+    await writeFolderPack();
+    const message = 'This pack is deprecated; use acme/kit2 instead.';
+    await writeFile(
+      join(cwd, '.pack', 'pack.yaml'),
+      `deprecated: ${message}\ninputs:\n  tone:\n    default: plain\n`
+    );
+    const store = new InMemoryStore();
+    const { deps } = recordingDeps(store);
+    const platform = makePlatform();
+    const run = await start(store, deps, platform);
+    const sent = (platform.sendMessage as ReturnType<typeof mock>).mock.calls.map(call =>
+      String(call[1])
+    );
+    expect(sent.filter(text => text.includes(message))).toHaveLength(1);
+    expect(notices(store, run.id).map(e => e.data)).toEqual([
+      { text: message, node: null, labels: { kind: 'pack_deprecated', pack: 'kit' } },
+    ]);
+
+    store.approveGate(run.id);
+    const hydrated = await hydrateResumableRun(deps, (await store.getWorkflowRun(run.id))!);
+    const resumePlatform = makePlatform();
+    await executeWorkflow(
+      deps,
+      resumePlatform,
+      'conv-plat',
+      cwd,
+      await discover('gated'),
+      run.user_message,
+      { conversationId: 'conv-db' },
+      { ...hydrated! }
+    );
+    expect((await store.getWorkflowRun(run.id))?.status).toBe('completed');
+    expect(notices(store, run.id)).toHaveLength(1);
+    const resent = (resumePlatform.sendMessage as ReturnType<typeof mock>).mock.calls;
+    expect(resent.filter(call => String(call[1]).includes(message))).toEqual([]);
+  });
 });
 
 describe('composition: a run reads its own pack, a child run its own', () => {

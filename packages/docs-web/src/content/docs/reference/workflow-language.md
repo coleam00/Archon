@@ -3024,7 +3024,8 @@ same input again. Every workflow of the pack reads them as `$INPUTS.<name>` and
 
 The pack declares them in `<pack>/.pack/pack.yaml`, a top-level `inputs:` block in the same
 shape as a workflow's, plus a `type` and the optional `section` and `file` keys. The file holds only `inputs:`,
-[`bindings:`](#pack-bindings) and [`forge:`](#pack-forge-needs):
+[`bindings:`](#pack-bindings), [`forge:`](#pack-forge-needs) and
+[`deprecated:`](#pack-deprecation):
 
 ```yaml
 # .archon/workflows/review-kit/.pack/pack.yaml
@@ -3436,6 +3437,27 @@ check proves only that the credential resolves.
 A pack that declares no `forge:` block is not checked.
 [`archon validate workflows`](/reference/cli/#validate-workflows-name) warns about a listed
 capability no installed plugin advertises.
+
+### Pack deprecation
+
+A pack that is on its way out says so in a top-level `deprecated:` message in the same
+`<pack>/.pack/pack.yaml`:
+
+```yaml
+# .archon/workflows/review-kit/.pack/pack.yaml
+deprecated: >-
+  review-kit is deprecated and will be removed in a future release. Use acme/review instead:
+  archon plugin add acme/review.
+```
+
+Every fresh run of a workflow of the pack starts as before and gives the message once: in its
+startup message and as a [notice](/getting-started/operate/#notices-what-the-work-did) labelled `kind: pack_deprecated`
+and `pack: <pack key>`. A resumed run does not give it again; a `workflow:` sub-run is a fresh
+run and gives it too. [`archon workflow list`](/reference/cli/#workflow-list-name) prints it on a
+`Deprecated:` line under each of the pack's workflows, and `--json` carries it as `deprecated`.
+The message is one line of at most 300 characters, the limit of a notice; a longer or
+multi-line message fails every workflow of the pack, naming the file. Archon 0.18.0 and earlier
+refuse the key, so a pack that sets it fails to load on those versions.
 
 ## Launching a Separate Governed Run with `workflow:`
 
