@@ -19,6 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A failed Codex turn whose HTTP error carries a status of 600 or above, or no status field at all, is classified `unknown` instead of `transient`, so it is retried only under `on_error: all`. Codex now classifies a status through the same table as Claude and Pi; an explicit `null` status (no response arrived) stays `transient`. (#6826)
 - `archon validate workflows` warns for every node field the node's provider will ignore, with the warning a run sends: `effort` (declared or from a tier), `maxBudgetUsd`, `fallbackModel`, `sandbox`, `settingSources`, configured env vars and `webSearchMode`, besides hooks, inline agents and tool restrictions. It warned only for the last three before, so a Codex node with `maxBudgetUsd` validated clean and ran without its budget cap. The validator now asks the run's own provider resolution and capability decisions instead of keeping copies. (#6789)
 - A GitHub token refresh that finishes after the user disconnected or reconnected no longer writes the old grant back. Disconnect stays disconnected, and a reconnect as another account keeps that account's row. (#6796)
 - In GitHub App mode the Console's forge tab reads with the installation token a run of the project gets, through the App's `gh` refresh shim where a run uses it, so the server needs no `gh` login of its own. It read as the server's own `gh` login before, and failed on a server without one. `archon forge` and CLI wake select credentials as before. (#6625)
