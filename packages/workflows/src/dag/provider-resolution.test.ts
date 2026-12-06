@@ -1357,6 +1357,19 @@ describe('resolveNodeMcp', () => {
     });
   });
 
+  it('names the servers of a readable map whose entry the provider would refuse', async () => {
+    const { resolveNodeMcp } = await import('./provider-resolution');
+    await writeFile(
+      join(testDir, 'mcp.json'),
+      JSON.stringify({ tool: { command: 'npx', env: { PORT: 3000 } } })
+    );
+    const result = await resolveNodeMcp({ path: 'mcp.json', optional: true }, pi, testDir);
+    expect(result).toMatchObject({
+      kind: 'unavailable',
+      record: { path: 'mcp.json', reason: 'provider_unsupported', servers: ['tool'] },
+    });
+  });
+
   it('still hands a broken optional file to the provider, which reports it', async () => {
     const { resolveNodeMcp } = await import('./provider-resolution');
     await writeFile(join(testDir, 'broken.json'), '{ not-json');
@@ -1364,6 +1377,9 @@ describe('resolveNodeMcp', () => {
       kind: 'load',
       path: join(testDir, 'broken.json'),
       servers: new Set(),
+      invalid: expect.stringContaining(
+        `MCP config file is not valid JSON: ${join(testDir, 'broken.json')}`
+      ),
     });
   });
 });

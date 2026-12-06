@@ -303,6 +303,25 @@ function resolveTier(
 }
 
 /**
+ * The scope a loop_group's body runs in: the group's resolved provider, model, preset and
+ * tier, with everything else (the workflow-level effort) as the enclosing scope has it.
+ * The executor builds a body's context from the same four values (`executeLoopGroupNode`).
+ */
+export function loopGroupBodyModelScope(
+  scope: WorkflowModelScope,
+  group: ReturnType<typeof resolveNodeModelScope>
+): WorkflowModelScope {
+  return {
+    ...scope,
+    provider: group.provider,
+    model: group.model,
+    preset: group.preset,
+    tier: group.tier,
+    providerOrigin: group.providerOrigin,
+  };
+}
+
+/**
  * Derive the workflow-level fallbacks from a definition. `executor.ts` calls this and
  * layers its user-facing warning and the unknown-provider throw on top, exactly as
  * `resolveNodeProviderAndModel` wraps `resolveNodeModel` one level down — so a dry run
