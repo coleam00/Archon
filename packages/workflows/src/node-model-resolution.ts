@@ -179,16 +179,18 @@ function modelRefChoice(node: DagNode, nodeModel: string, preset: ModelAliasPres
     model: preset.model,
     modelOrigin: 'model ref',
     preset,
-    ...(node.provider && node.provider !== preset.provider
-      ? {
-          providerConflict: {
-            declared: node.provider,
-            resolved: preset.provider,
-            modelRef: nodeModel,
-          },
-        }
-      : {}),
+    ...providerConflict(node.provider, preset, nodeModel),
   };
+}
+
+/** A declared `provider:` that the model ref's preset overrides, as a spreadable field. */
+function providerConflict(
+  declared: string | undefined,
+  preset: ModelAliasPreset,
+  modelRef: string
+): Pick<NodeModelResolution, 'providerConflict'> {
+  if (!declared || declared === preset.provider) return {};
+  return { providerConflict: { declared, resolved: preset.provider, modelRef } };
 }
 
 /**
@@ -293,15 +295,7 @@ export function resolveWorkflowModelScope(
     tier: workflowModel && isTierName(workflowModel) ? workflowModel : undefined,
     effort: workflow.effort,
     providerOrigin,
-    ...(workflow.provider && preset && workflowModel && workflow.provider !== preset.provider
-      ? {
-          providerConflict: {
-            declared: workflow.provider,
-            resolved: preset.provider,
-            modelRef: workflowModel,
-          },
-        }
-      : {}),
+    ...(preset && workflowModel ? providerConflict(workflow.provider, preset, workflowModel) : {}),
   };
 }
 

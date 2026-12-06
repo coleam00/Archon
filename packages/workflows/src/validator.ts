@@ -81,7 +81,6 @@ export async function validateWorkflowResources(
       config?.workflowSource === 'global' ||
       config?.workflowSource === 'installed',
     availableCommands,
-    workflowPersistSessions: workflow.persist_sessions === true,
     workflowOptions: {
       fallbackModel: workflow.fallbackModel,
       sandbox: workflow.sandbox,
@@ -92,7 +91,8 @@ export async function validateWorkflowResources(
   validateWorkflowModel(validation, workflow);
   const invocations = resolveInvocations(validation, workflow);
 
-  for (const node of allNodes(workflow.nodes)) {
+  const authored = allNodes(workflow.nodes);
+  for (const node of authored) {
     // Include directives carry no resources to check — the target workflow is resolved
     // and inlined at DISCOVERY time (see include-expander.ts), so discovery-fed
     // validation (CLI `validate workflows`) sees the already-expanded nodes and checks
@@ -104,6 +104,15 @@ export async function validateWorkflowResources(
       validation,
       nodeValidation(validation, node, invocations.get(node))
     );
+  }
+
+  // A composed fan-out body's nodes are the included block's to check as written; here
+  // they are checked only for what their provider, resolved in this workflow, decides.
+  const authoredNodes = new Set<DagNode | IncludeDirective>(authored);
+  for (const [node, invocation] of invocations) {
+    if (!authoredNodes.has(node)) {
+      validateProviderCapabilities(validation, nodeValidation(validation, node, invocation));
+    }
   }
 
   return issues;
@@ -178,10 +187,13 @@ function resolveInvocations(
   const invocations = new Map<DagNode, NodeInvocation>();
   walkProviderInvokingNodes(
     workflow.nodes,
-    scope,
-    models,
-    validation.aiProfile,
-    ({ node, invoked, resolved, inBody }) => {
+    {
+      scope,
+      assistantModels: models,
+      aiProfile: validation.aiProfile,
+      persistSessions: workflow.persist_sessions === true,
+    },
+    ({ node, invoked, resolved, persistSessionsDefault }) => {
       if (!resolved.ok) {
         if (resolved.error instanceof NoDefaultProviderError) {
           validation.issues.push(missingProviderIssue(invoked.id, resolved.error));
@@ -198,7 +210,13 @@ function resolveInvocations(
         });
       }
       if (provider !== undefined) {
-        invocations.set(node, { node: invoked, provider, effort, effortOrigin, inBody });
+        invocations.set(node, {
+          node: invoked,
+          provider,
+          effort,
+          effortOrigin,
+          persistSessionsDefault,
+        });
       } else if (invoked.kind !== 'loop_group') {
         // A group without a provider passes none to its body; each body node reports.
         validation.issues.push(missingProviderIssue(invoked.id, new NoDefaultProviderError()));

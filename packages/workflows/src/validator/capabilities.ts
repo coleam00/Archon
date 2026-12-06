@@ -73,7 +73,7 @@ export function validateProviderCapabilities(
   }
   const session = sessionCapabilityProblem(
     node,
-    !invocation.inBody && validation.workflowPersistSessions,
+    invocation.persistSessionsDefault,
     invocation.provider,
     capabilities
   );

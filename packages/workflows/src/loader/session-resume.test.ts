@@ -360,11 +360,13 @@ describe('persist_session capability gating', () => {
     withRegistry(
       () => registerNoResumeProvider('no-resume-test'),
       () => {
-        const result = parseWorkflow(
-          `name: t\ndescription: t\nprovider: no-resume-test\nnodes:\n  - id: planner\n    prompt: p\n    persist_session: true\n`,
-          't.yaml'
-        );
-        expect(result.error).toBeNull();
+        for (const session of ['persist_session: true', 'context: same']) {
+          const result = parseWorkflow(
+            `name: t\ndescription: t\nprovider: no-resume-test\nnodes:\n  - id: planner\n    prompt: p\n    ${session}\n`,
+            't.yaml'
+          );
+          expect(result.error).toBeNull();
+        }
       }
     );
   });

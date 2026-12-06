@@ -2801,49 +2801,65 @@ describe('validateWorkflowResources — what the run decides about the resolved 
       { aliases }
     );
 
-  test('a node whose provider its model ref overrides gets the warning a run sends', async () => {
-    const issues = await validate([
+  const summary = (issues: Awaited<ReturnType<typeof validate>>) =>
+    issues.map(({ level, nodeId, field }) => ({ level, nodeId, field }));
+
+  test('a provider its model ref overrides is a provider warning, at node and workflow level', async () => {
+    const nodeLevel = await validate([
       { id: 'step', prompt: 'Write.', provider: 'pi', model: '@claude' },
     ]);
+    const workflowLevel = await validate([{ id: 'step', prompt: 'Write.' }], {
+      provider: 'pi',
+      model: '@claude',
+    });
 
-    expect(issues).toEqual([
-      expect.objectContaining({
-        level: 'warning',
-        nodeId: 'step',
-        message:
-          "Node 'step' sets provider 'pi' but model '@claude' resolves to provider 'claude' — using 'claude'.",
-      }),
+    expect(summary(nodeLevel)).toEqual([{ level: 'warning', nodeId: 'step', field: 'provider' }]);
+    expect(summary(workflowLevel)).toEqual([
+      { level: 'warning', nodeId: undefined, field: 'provider' },
     ]);
   });
 
-  test('persist_session on a resolved provider without session resume is an error', async () => {
-    const issues = await validate([
-      { id: 'step', prompt: 'Write.', model: '@stateless', persist_session: true },
-    ]);
-
-    expect(issues).toEqual([
-      expect.objectContaining({
-        level: 'error',
-        nodeId: 'step',
-        message: expect.stringContaining(
-          "resolved provider 'stateless' does not support sessionResume"
-        ),
-      }),
-    ]);
+  test('a resolved provider without session resume is an error for persist_session and context: same', async () => {
+    expect(
+      summary(
+        await validate([
+          { id: 'step', prompt: 'Write.', model: '@stateless', persist_session: true },
+        ])
+      )
+    ).toEqual([{ level: 'error', nodeId: 'step', field: 'persist_session' }]);
+    expect(
+      summary(
+        await validate([{ id: 'step', prompt: 'Write.', model: '@stateless', context: 'same' }])
+      )
+    ).toEqual([{ level: 'error', nodeId: 'step', field: 'context' }]);
   });
 
-  test('context: same on a resolved provider that cannot fork is a warning', async () => {
-    const issues = await validate([
-      { id: 'step', prompt: 'Write.', model: '@resume-only', context: 'same' },
-    ]);
+  test('a resolved provider that cannot fork is a warning for persist_session and context: same', async () => {
+    expect(
+      summary(
+        await validate([
+          { id: 'step', prompt: 'Write.', model: '@resume-only', persist_session: true },
+        ])
+      )
+    ).toEqual([{ level: 'warning', nodeId: 'step', field: 'persist_session' }]);
+    expect(
+      summary(
+        await validate([{ id: 'step', prompt: 'Write.', model: '@resume-only', context: 'same' }])
+      )
+    ).toEqual([{ level: 'warning', nodeId: 'step', field: 'context' }]);
+  });
 
-    expect(issues).toEqual([
-      expect.objectContaining({
-        level: 'warning',
-        nodeId: 'step',
-        message: expect.stringContaining("provider 'resume-only' cannot fork a session"),
-      }),
-    ]);
+  test('the workflow persist_sessions default reaches top-level nodes, not loop_group bodies', async () => {
+    const body = { id: 'body', prompt: 'Write.', model: '@stateless' };
+    const issues = await validate(
+      [
+        { id: 'top', prompt: 'Write.', model: '@stateless' },
+        { id: 'group', loop_group: { until: 'DONE', max_iterations: 2, nodes: [body] } },
+      ],
+      { persist_sessions: true }
+    );
+
+    expect(summary(issues)).toEqual([{ level: 'error', nodeId: 'top', field: 'persist_session' }]);
   });
 
   test('a declared provider its model ref overrides is not judged', async () => {
@@ -2858,5 +2874,43 @@ describe('validateWorkflowResources — what the run decides about the resolved 
     ]);
 
     expect(issues.filter(issue => issue.level === 'error')).toEqual([]);
+  });
+
+  test('a composed fan-out body is judged on the provider the parent gives it', async () => {
+    const dir = join(tmpDir, '.archon', 'workflows');
+    await mkdir(dir, { recursive: true });
+    await writeFile(
+      join(dir, 'block.yaml'),
+      'name: block\ndescription: d\nnodes:\n  - id: work\n    prompt: work\n    persist_session: true\n'
+    );
+    await writeFile(
+      join(dir, 'parent.yaml'),
+      [
+        'name: parent',
+        'description: d',
+        'nodes:',
+        '  - id: list',
+        `    bash: echo '["a"]'`,
+        '  - id: fan',
+        '    include: block',
+        '    depends_on: [list]',
+        '    fan_out: { items: $list.output, as: item }',
+      ].join('\n')
+    );
+    const catalog = await discoverWorkflows(tmpDir, { providers: registry, loadDefaults: false });
+    const parent = catalog.workflows.find(entry => entry.workflow.name === 'parent');
+    if (!parent) throw new Error(`parent not discovered: ${JSON.stringify(catalog.errors)}`);
+
+    const issues = await validateWorkflowResources(
+      parent.workflow,
+      tmpDir,
+      registry,
+      undefined,
+      'stateless'
+    );
+
+    expect(summary(issues).filter(issue => issue.level === 'error')).toEqual([
+      { level: 'error', nodeId: expect.stringContaining('work'), field: 'persist_session' },
+    ]);
   });
 });

@@ -24,8 +24,6 @@ export interface ResourceValidation {
   requiresPortableModelRefs: boolean;
   /** Flat command names, for did-you-mean hints. */
   availableCommands: readonly string[];
-  /** The workflow-level `persist_sessions` default a node's `persist_session` inherits. */
-  workflowPersistSessions: boolean;
   /** The workflow-level fields a node inherits that its provider may ignore. */
   workflowOptions: IgnoredFieldContext['workflowOptions'];
   issues: ValidationIssue[];
@@ -39,8 +37,8 @@ export interface NodeInvocation {
   /** The reasoning depth the node asks for: declared, or from its tier. */
   effort: EffortLevel | undefined;
   effortOrigin: ResolutionOrigin;
-  /** Inside a loop_group body, which runs without the workflow's `persist_sessions`. */
-  inBody: boolean;
+  /** The `persist_sessions` default the node runs with, as the provider walk reports it. */
+  persistSessionsDefault: boolean;
 }
 
 /**

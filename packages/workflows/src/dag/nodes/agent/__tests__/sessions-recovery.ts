@@ -133,11 +133,13 @@ export function registerPersistRecoveryTests(fixture: ReturnType<typeof setupPer
           workflow: {
             name: 'persist-test',
             nodes: [
+              { id: 'warmup', kind: 'exec', runtime: 'sh', script: 'echo warm' },
               {
                 id: 'planner',
                 kind: 'agent',
                 source: { kind: 'command', name: 'my-cmd' },
                 persist_session: true,
+                depends_on: ['warmup'],
               },
             ],
           },

@@ -19,6 +19,7 @@ import {
 import type { ResolvedAiProfile } from '../model-validation';
 import { type WorkflowModelScope, resolveNodeModelScope } from '../node-model-resolution';
 import { gateReworkNode } from '../gate-rework';
+import { readComposedFanOutBody } from '../compiled-command';
 import {
   type ScopedCapability,
   scopedCapabilityMismatchMessage,
@@ -35,6 +36,8 @@ export type ProviderInvocation =
   | { kind: 'invokes'; node: AgentNode | LoopNode }
   | { kind: 'group'; node: LoopGroupNode }
   | { kind: 'gate_rework'; node: GateNode; rework: AgentNode }
+  /** A composed fan-out: each instance runs `body` in the fan-out's own scope. */
+  | { kind: 'composed'; body: readonly DagNode[] }
   | { kind: 'none' };
 
 /**
@@ -55,11 +58,14 @@ export function providerInvocation(node: DagNode | IncludeDirective): ProviderIn
         ? { kind: 'gate_rework', node, rework: gateReworkNode(node, rework.prompt) }
         : { kind: 'none' };
     }
+    case 'compose_fan_out': {
+      const body = readComposedFanOutBody(node);
+      return body ? { kind: 'composed', body } : { kind: 'none' };
+    }
     case 'exec':
     case 'halt':
     case 'wait':
     case 'workflow':
-    case 'compose_fan_out':
     case 'include':
       return { kind: 'none' };
   }
@@ -72,35 +78,48 @@ export interface ProviderInvokingNode {
   /** The node the provider runs: `node` itself, or a gate's rework turn. */
   invoked: DagNode;
   /**
-   * Inside a loop_group body. A body runs without the workflow-level `persist_sessions`
-   * default, so a body node persists only when it says so itself.
+   * The `persist_sessions` default the node runs with: the workflow's at top level and
+   * in a composed fan-out body, false inside a loop_group body, which the executor runs
+   * without it.
    */
-  inBody: boolean;
+  persistSessionsDefault: boolean;
   /** The run's own resolution of `invoked`; a group's body inherits its scope. */
   resolved:
     | { ok: true; resolution: ReturnType<typeof resolveNodeModelScope> }
     | { ok: false; error: unknown };
 }
 
+/** Where a provider walk starts: the run's workflow-level scope and defaults. */
+export interface ProviderWalkStart {
+  scope: WorkflowModelScope;
+  assistantModels: Readonly<Record<string, string | undefined>>;
+  aiProfile: ResolvedAiProfile | undefined;
+  /** The workflow-level `persist_sessions` default. */
+  persistSessions: boolean;
+}
+
 /**
- * Walk every node (including loop_group bodies) that can invoke a provider, as
- * {@link providerInvocation} classifies it, resolving each with the chain the run
- * dispatches with. A group's body inherits the group's resolved provider, model and
- * preset, as `executeLoopGroupNode` gives it; a group that fails to resolve leaves its
- * body on the enclosing scope. Resolution failures are handed to `visit`, not thrown,
- * so a caller that reports every problem can keep walking.
+ * Walk every node that can invoke a provider, as {@link providerInvocation} classifies
+ * it, resolving each with the chain the run dispatches with. A loop_group body inherits
+ * the group's resolved provider, model and preset, as `executeLoopGroupNode` gives it,
+ * and no `persist_sessions` default; a group that fails to resolve leaves its body on
+ * the enclosing scope. A composed fan-out body runs in the fan-out's own scope, as each
+ * instance does. Resolution failures are handed to `visit`, not thrown, so a caller
+ * that reports every problem can keep walking.
  */
 export function walkProviderInvokingNodes(
   nodes: readonly (DagNode | IncludeDirective)[],
-  scope: WorkflowModelScope,
-  assistantModels: Readonly<Record<string, string | undefined>>,
-  aiProfile: ResolvedAiProfile | undefined,
-  visit: (entry: ProviderInvokingNode) => void,
-  inBody = false
+  start: ProviderWalkStart,
+  visit: (entry: ProviderInvokingNode) => void
 ): void {
+  const { scope, assistantModels, aiProfile, persistSessions } = start;
   for (const node of nodes) {
     const invocation = providerInvocation(node);
     if (invocation.kind === 'none') continue;
+    if (invocation.kind === 'composed') {
+      walkProviderInvokingNodes(invocation.body, start, visit);
+      continue;
+    }
     const invoked = invocation.kind === 'gate_rework' ? invocation.rework : invocation.node;
     let resolved: ProviderInvokingNode['resolved'];
     try {
@@ -111,27 +130,33 @@ export function walkProviderInvokingNodes(
     } catch (error) {
       resolved = { ok: false, error };
     }
-    visit({ node: invocation.node, invoked, resolved, inBody });
+    visit({ node: invocation.node, invoked, resolved, persistSessionsDefault: persistSessions });
     if (invocation.kind !== 'group') continue;
-    const bodyScope: WorkflowModelScope = resolved.ok
-      ? {
-          ...scope,
-          provider: resolved.resolution.provider,
-          model: resolved.resolution.model,
-          preset: resolved.resolution.preset,
-          tier: resolved.resolution.tier,
-          providerOrigin: resolved.resolution.providerOrigin,
-        }
-      : scope;
     walkProviderInvokingNodes(
       invocation.node.loop_group.nodes,
-      bodyScope,
-      assistantModels,
-      aiProfile,
-      visit,
-      true
+      {
+        ...start,
+        scope: resolved.ok ? loopGroupBodyScope(scope, resolved.resolution) : scope,
+        persistSessions: false,
+      },
+      visit
     );
   }
+}
+
+/** A loop_group body's scope: the group's resolved provider, model, preset and tier. */
+function loopGroupBodyScope(
+  scope: WorkflowModelScope,
+  group: ReturnType<typeof resolveNodeModelScope>
+): WorkflowModelScope {
+  return {
+    ...scope,
+    provider: group.provider,
+    model: group.model,
+    preset: group.preset,
+    tier: group.tier,
+    providerOrigin: group.providerOrigin,
+  };
 }
 
 /** The scope a preflight walk starts from: only the provider is known. */
@@ -160,9 +185,12 @@ export function visitProviderInvokingNodes(
 ): void {
   walkProviderInvokingNodes(
     nodes,
-    workflowProviderScope(workflowProvider),
-    {},
-    aiProfile,
+    {
+      scope: workflowProviderScope(workflowProvider),
+      assistantModels: {},
+      aiProfile,
+      persistSessions: false,
+    },
     ({ node, resolved }) => {
       if (!resolved.ok) throw resolved.error;
       const { provider } = resolved.resolution;
@@ -293,16 +321,19 @@ export function assertRunCapabilities(
 
   walkProviderInvokingNodes(
     workflow.nodes,
-    workflowProviderScope(workflowProvider),
-    {},
-    aiProfile,
-    ({ node, resolved, inBody }) => {
+    {
+      scope: workflowProviderScope(workflowProvider),
+      assistantModels: {},
+      aiProfile,
+      persistSessions: workflow.persist_sessions === true,
+    },
+    ({ node, resolved, persistSessionsDefault }) => {
       const provider = resolved.ok ? resolved.resolution.provider : undefined;
       const descriptor = provider === undefined ? undefined : providers.get(provider);
       if (provider === undefined || !descriptor) return;
       const problem = sessionCapabilityProblem(
         node,
-        !inBody && workflow.persist_sessions === true,
+        persistSessionsDefault,
         provider,
         descriptor.capabilities
       );
