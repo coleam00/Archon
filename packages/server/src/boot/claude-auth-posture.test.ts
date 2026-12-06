@@ -29,6 +29,14 @@ describe('hasClaudeBootAuthPosture', () => {
     expect(hasClaudeBootAuthPosture({ TOKEN_ENCRYPTION_KEY: 'k' })).toBe(true);
   });
 
+  test.each([
+    [{ ANTHROPIC_API_KEY: 'k' }, true],
+    [{ ANTHROPIC_AUTH_TOKEN: 'k' }, true],
+    [{ CLAUDE_API_KEY: '   ' }, false],
+  ])('credential env %o → %p', (env, expected) => {
+    expect(hasClaudeBootAuthPosture(env)).toBe(expected);
+  });
+
   test("CLAUDE_USE_GLOBAL_AUTH='true' alone is a valid posture", () => {
     expect(hasClaudeBootAuthPosture({ CLAUDE_USE_GLOBAL_AUTH: 'true' })).toBe(true);
   });

@@ -12,11 +12,7 @@ import '@archon/paths/strip-cwd-env-boot';
 import { envPath } from './boot/load-env';
 import { BUNDLED_IS_BINARY, getArchonEnvPath } from '@archon/paths';
 // Pure env→bool boot helper. Decides the Claude global-auth sentinel posture.
-import {
-  CLAUDE_BOOT_CHECKED,
-  shouldDefaultClaudeGlobalAuth,
-  hasClaudeBootAuthPosture,
-} from './boot/claude-auth-posture';
+import { shouldDefaultClaudeGlobalAuth } from './boot/claude-auth-posture';
 
 // Workflow scripts started by this server call back into the CLI through the
 // same host command the CLI publishes for its own runs.
@@ -34,8 +30,7 @@ if (shouldDefaultClaudeGlobalAuth(process.env)) {
 import { getPluginsPath } from '@archon/paths';
 import { registerHostProviders } from '@archon/core/providers/register-host-providers';
 import { claimPiExtensionProcessError } from '@archon/providers/pi/extension-error-broker';
-import { formatCodexSetupDeprecation } from '@archon/providers/codex/setup-env';
-import { CODEX_BOOT_CHECKED, readCodexBootAuth } from './boot/codex-auth-posture';
+import { checkAiAuth } from './boot/ai-auth-check';
 
 await registerHostProviders();
 
@@ -362,42 +357,9 @@ function reportDeploymentShape(chatPlugins: readonly InstalledChatPlugin[]): voi
  * so it must NOT trip the no-credentials exit (#1983).
  */
 async function requireAiCredentials(): Promise<void> {
-  const hasClaudeCredentials = hasClaudeBootAuthPosture(process.env);
-  const codexAuth = readCodexBootAuth(process.env);
-  if (codexAuth.deprecated.length > 0) {
-    getLog().warn(
-      { hint: formatCodexSetupDeprecation(codexAuth.deprecated) },
-      'codex_setup_env_deprecated'
-    );
-  }
-  const hasCodexCredentials = codexAuth.hasCredentials;
-
-  if (!hasClaudeCredentials && !hasCodexCredentials) {
-    getLog().fatal(
-      {
-        checked: {
-          claude: CLAUDE_BOOT_CHECKED,
-          codex: CODEX_BOOT_CHECKED,
-        },
-        hints: [
-          'Set CLAUDE_USE_GLOBAL_AUTH=true in .env (requires `claude /login` first)',
-          'Or set CLAUDE_API_KEY in .env',
-          `Or set ${CODEX_BOOT_CHECKED.join(' or ')} in .env`,
-          'See .env.example for all options',
-        ],
-        envFile: BUNDLED_IS_BINARY ? getArchonEnvPath() : envPath,
-      },
-      'no_ai_credentials'
-    );
-    await exitAfterTelemetryFlush(1);
-  }
-
-  if (!hasClaudeCredentials) {
-    getLog().warn({ checked: CLAUDE_BOOT_CHECKED }, 'claude_credentials_missing');
-  }
-  if (!hasCodexCredentials) {
-    getLog().warn({ checked: CODEX_BOOT_CHECKED }, 'codex_credentials_missing');
-  }
+  const check = checkAiAuth(process.env, BUNDLED_IS_BINARY ? getArchonEnvPath() : envPath);
+  for (const event of check.events) getLog()[event.level](event.fields, event.msg);
+  if (check.exit) await exitAfterTelemetryFlush(1);
 }
 
 async function connectDatabase(): Promise<void> {

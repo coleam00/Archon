@@ -17,8 +17,11 @@ import { descriptor as claudeDescriptor } from '@archon/providers/claude/descrip
 
 const claudeSpec = claudeDescriptor.credentials.specs[0];
 
+/** The env names Claude reads, from its own spec. */
+export const CLAUDE_CREDENTIAL_ENV: readonly string[] = claudeSpec.envVars ?? [];
+
 /** What the boot check accepts for Claude, named in its log fields. */
-export const CLAUDE_BOOT_CHECKED = [...(claudeSpec.envVars ?? []), 'CLAUDE_USE_GLOBAL_AUTH'];
+export const CLAUDE_BOOT_CHECKED = [...CLAUDE_CREDENTIAL_ENV, 'CLAUDE_USE_GLOBAL_AUTH'];
 
 /**
  * Whether the server should auto-set `CLAUDE_USE_GLOBAL_AUTH=true` at boot.
