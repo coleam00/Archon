@@ -616,8 +616,8 @@ export function createIsolationStore(): IIsolationStore {
     create: (env: CreateEnvironmentParams) => create(env),
     updateStatus,
     updateMetadata,
-    readCheckoutHolder: async (envId, excludeRunId) =>
-      (await readCheckoutHolders(envId, { excludeRunId })).holder,
+    readCheckoutHolder: async (envId, options) =>
+      (await readCheckoutHolders(envId, options)).holder,
     withCheckoutRemoval,
     countActiveByCodebase,
   };

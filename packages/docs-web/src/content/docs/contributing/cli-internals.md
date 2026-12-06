@@ -346,11 +346,13 @@ archon isolation cleanup [days] (default: 7)
    will hand it on, including one that appeared after `checkRemoval`, keeps the checkout.
    From the claim on, every start onto the checkout is refused by one predicate
    (`claimCheckoutReleased`), read in the transaction that moves the run: a pending run's
-   claim, a failed or paused run's resume, and a cancelled fan-out child's recovery. A resume
-   and a recovery lock the checkout's records first (`runCheckoutReleased`), so they and the
-   claim never pass each other. Adoption refuses through the claim on the registration row
-   itself. A `--branch` start refuses before it creates a run when the lease says the
-   worktree is promised to another start (a start handed it, or open asks or waits). Remote branches are retained with a warning because ownership
+   claim, a failed or paused run's resume, and a cancelled fan-out child's recovery. Each
+   locks the run row, then the checkout's records (`lockRunCheckout`), before it reads the
+   predicate, so it and the removal claim never pass each other. Adoption refuses through
+   the claim on the registration row itself. A start that names a branch (`--branch`, or a
+   trigger or API launch with a branch) refuses before it creates a run when the lease says
+   the worktree is promised to another start (a start handed it, or open asks or waits),
+   even when a run also holds it. Remote branches are retained with a warning because ownership
    cannot be proved after retirement.
 
 Manual `includeClosed` also authorizes closed PRs whose head covers every local tip,

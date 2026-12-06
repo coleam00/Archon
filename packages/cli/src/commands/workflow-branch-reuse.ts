@@ -1,5 +1,6 @@
 import { getIsolationProvider, refuseUnappliedStartPoint } from '@archon/isolation';
 import type { IIsolationStore, IsolationEnvironmentRow } from '@archon/isolation';
+import { refusePromisedCheckout } from '@archon/isolation/types';
 import * as git from '@archon/git';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import type { Codebase } from '@archon/core/schemas/codebase';
@@ -23,13 +24,12 @@ export async function reusedBranchWorktree(
   if (!existingEnv || !(await getIsolationProvider().healthCheck(existingEnv.working_path))) {
     return undefined;
   }
-  const holder = await isolation.readCheckoutHolder(existingEnv.id);
-  if (holder?.reason === 'pending_handoff') {
-    throw new Error(
-      `Cannot reuse worktree at '${existingEnv.working_path}': ${holder.display}. ` +
-        'Start on another branch, or once that hand-off is done.'
-    );
-  }
+  // Only a promise refuses: a run on the checkout is ordinary branch reuse, and the promise
+  // is read on its own so a run that also holds the checkout does not hide it.
+  refusePromisedCheckout(
+    existingEnv.working_path,
+    await isolation.readCheckoutHolder(existingEnv.id, { handoffOnly: true })
+  );
   const worktreePath = git.toWorktreePath(existingEnv.working_path);
   const actualBranch = await git.getCurrentBranchStrict(worktreePath);
   if (actualBranch !== branch) {

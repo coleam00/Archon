@@ -46,10 +46,15 @@ export interface IIsolationStore {
     observed?: IsolationEnvironmentRow
   ): Promise<void>;
   /**
-   * Who holds environment `envId`'s checkout (see checkout-lease.ts), or null.
-   * `excludeRunId` leaves out a run still deciding about its own checkout.
+   * Who holds environment `envId`'s checkout (see checkout-lease.ts), or null: the newest
+   * run that holds it, else the start or asks it is promised to. `excludeRunId` leaves out a
+   * run still deciding about its own checkout. `handoffOnly` reads only the promise, whatever
+   * run also holds the checkout.
    */
-  readCheckoutHolder(envId: string, excludeRunId?: string): Promise<CheckoutHolder | null>;
+  readCheckoutHolder(
+    envId: string,
+    options?: { excludeRunId?: string; handoffOnly?: boolean }
+  ): Promise<CheckoutHolder | null>;
   /**
    * The only way to claim a checkout for removal. Commits a claim on the observed active
    * registration first, then, unless `lease.force`, reads the holders inside the claim and

@@ -117,7 +117,7 @@ export async function assessCompletedRunWorktree(
     }
     // The completing run is still claimable here, and its own hand-off is written with its
     // completion, after this: keepHandedOff in the engine keeps what that hand-off takes.
-    const holder = await store.readCheckoutHolder(env.id, run.id);
+    const holder = await store.readCheckoutHolder(env.id, { excludeRunId: run.id });
     if (holder) {
       return {
         disposition: 'retained',

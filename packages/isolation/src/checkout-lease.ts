@@ -76,6 +76,19 @@ export function holderLogFields(holder: CheckoutHolder): Record<string, string> 
 }
 
 /**
+ * Refuses reusing `workingPath` for a new start while it is promised to another (`holder`,
+ * read with `handoffOnly`). The promised start itself continues its lane's checkout and
+ * never asks to reuse one.
+ */
+export function refusePromisedCheckout(workingPath: string, holder: CheckoutHolder | null): void {
+  if (!holder) return;
+  throw new Error(
+    `Cannot reuse worktree at '${workingPath}': ${holder.display}. ` +
+      'Start on another branch, or once that hand-off is done.'
+  );
+}
+
+/**
  * What a removal claim reads once it is committed. `force` skips the holder read and
  * nothing else. `release` is the caller's content checks' settlement of a failed run.
  */
