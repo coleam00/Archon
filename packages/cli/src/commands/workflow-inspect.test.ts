@@ -18,7 +18,7 @@ import {
 } from '@archon/workflows/node-execution';
 import { serializeNodeStateRecord } from '@archon/workflows/node-record-serialization';
 import { serializeRunUsage } from '@archon/workflows/schemas/run-usage';
-import { describe, it, expect, beforeEach, afterEach, spyOn, mock } from 'bun:test';
+import { describe, it, expect, beforeEach, afterEach, spyOn, mock, setSystemTime } from 'bun:test';
 import { chmodSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { hostname, tmpdir } from 'node:os';
@@ -1219,9 +1219,14 @@ describe('workflowGetCommand', () => {
   it('reports creation age and JSON creation time after an actual store resume', async () => {
     const { createScratchWorkflowStore } = await import('../test-support/workflow-store');
     const store = await createScratchWorkflowStore(trackStoreRoot);
-    const run = await store.createWorkflowRun({ workflow_name: 'age', user_message: '' });
     const creation = new Date(Date.now() - 4 * 3600_000);
-    await store.backdate(run.id, { started_at: creation });
+    setSystemTime(creation);
+    let run: Awaited<ReturnType<typeof store.createWorkflowRun>>;
+    try {
+      run = await store.createWorkflowRun({ workflow_name: 'age', user_message: '' });
+    } finally {
+      setSystemTime();
+    }
     await store.failWorkflowRun(run.id, 'failed');
     await store.resumeWorkflowRun(run.id);
     const host = createTestWorkflowHost();

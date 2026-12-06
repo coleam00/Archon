@@ -1,3 +1,4 @@
+// @archon-test-windows
 import { expect, test } from 'bun:test';
 import { join, resolve } from 'node:path';
 import { createInMemoryWorkflowHostStore } from './workflow-store';

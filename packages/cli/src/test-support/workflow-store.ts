@@ -3,8 +3,7 @@ import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { isPathInside } from '@archon/paths';
-import type { WorkflowStoreHarness } from '@archon/workflows/store-conformance';
-import { commit, createFileWorkflowStore } from '@archon/workflows/file-store';
+import { createFileWorkflowStore } from '@archon/workflows/file-store';
 import type { IWorkflowHostStore } from '@archon/core/workflows/host-store';
 import type { User } from '@archon/core/schemas/user';
 import type { Codebase } from '@archon/core/schemas/codebase';
@@ -118,9 +117,6 @@ export function createInMemoryWorkflowHostStore(): IWorkflowHostStore {
   };
 }
 
-export type ScratchWorkflowStore = Awaited<ReturnType<typeof createFileWorkflowStore>> &
-  Pick<WorkflowStoreHarness, 'backdate'>;
-
 /**
  * The file store on a scratch directory, reading codebases from `records`, so CLI tests run
  * against a real store and its admission. `track` removes the directory after the test.
@@ -128,19 +124,9 @@ export type ScratchWorkflowStore = Awaited<ReturnType<typeof createFileWorkflowS
 export async function createScratchWorkflowStore(
   track: (root: string) => string,
   records: IWorkflowHostStore = createInMemoryWorkflowHostStore()
-): Promise<ScratchWorkflowStore> {
-  const root = track(await mkdtemp(join(tmpdir(), 'cli-workflow-store-')));
-  const store = await createFileWorkflowStore({
-    root,
+): ReturnType<typeof createFileWorkflowStore> {
+  return createFileWorkflowStore({
+    root: track(await mkdtemp(join(tmpdir(), 'cli-workflow-store-'))),
     getCodebase: id => records.codebases.getCodebase(id),
-  });
-  return Object.assign(store, {
-    backdate: ((id, dates) =>
-      commit(root, [id], async runs => {
-        const run = runs.get(id);
-        if (!run) throw new Error(`Run missing: ${id}`);
-        Object.assign(run, dates);
-        return { result: undefined, changes: { runs: [{ run }] } };
-      })) satisfies WorkflowStoreHarness['backdate'],
   });
 }

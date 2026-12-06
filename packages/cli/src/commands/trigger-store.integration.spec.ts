@@ -51,12 +51,21 @@ import { registerFolder, registerRepository } from '@archon/core/handlers/clone'
 import { drainHost, triggerCommand } from './trigger';
 import { workflowGetCommand } from './workflow-query';
 import { createFileWorkflowHost } from '@archon/core/workflows/file-host';
+import { createFileWorkflowStore } from '@archon/workflows/file-store';
 
 const tempRoots = trackTempRoots();
 
-async function hostForTest(): Promise<WorkflowHost> {
+/** A host over `store`, or over a scratch file store whose directory goes to `onRoot`. */
+async function hostForTest(
+  options: { store?: WorkflowHost['deps']['store']; onRoot?: (root: string) => void } = {}
+): Promise<WorkflowHost> {
   const records = createInMemoryWorkflowHostStore();
-  const store = await createScratchWorkflowStore(tempRoots, records);
+  const store =
+    options.store ??
+    (await createScratchWorkflowStore(root => {
+      options.onRoot?.(root);
+      return tempRoots(root);
+    }, records));
   const deps = {
     store,
     providers: providerRegistry,
@@ -114,7 +123,8 @@ function launch(codebaseId: string): PreparedWorkflowLaunch {
 }
 
 test('admission preserves FIFO, skips overlap, deduplicates receipts and fences preparation', async () => {
-  const host = await hostForTest();
+  let root = '';
+  const host = await hostForTest({ onRoot: path => (root = path) });
   const store = host.deps.store;
   const codebase = await host.records.codebases.createCodebase({
     name: 'portable',
@@ -140,6 +150,10 @@ test('admission preserves FIFO, skips overlap, deduplicates receipts and fences 
     store.admitResourceStart(intent(third)),
   ]);
   expect(decisions.map(item => item.status)).toEqual(['admitted', 'queued', 'queued']);
+  // The fixture's store is the real file store: the queue is on disk for another opening.
+  expect(
+    await (await createFileWorkflowStore({ root })).getResourceStartRequest(second.run.id)
+  ).toMatchObject({ status: 'queued' });
   expect(await store.admitResourceStart(intent(skip, 'skip'))).toMatchObject({ status: 'skipped' });
   expect(await store.getWorkflowRun(second.run.id)).toBeNull();
   expect(await store.getWorkflowRun(skip.run.id)).toBeNull();
@@ -295,9 +309,8 @@ test('trigger withdraw succeeds when the queued request has an unsupported block
     spyOn(connection, 'getDatabaseType').mockReturnValue('sqlite'),
   ];
   try {
-    const original = await hostForTest();
     const store = createWorkflowStore();
-    const host = { ...original, deps: { ...original.deps, store } };
+    const host = await hostForTest({ store });
     const codebaseId = randomUUID();
     await db.query(
       "INSERT INTO remote_agent_codebases (id, name, default_cwd) VALUES ($1, 'test', $2)",
