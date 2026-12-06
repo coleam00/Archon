@@ -50,6 +50,7 @@ const bindingSchema = resourceStartBindingIntentSchema
     bindingRevision: true,
     eventInputs: true,
     checkoutFrom: true,
+    checkoutPr: true,
     itemKey: true,
     wake: true,
     // Only an asks-settled binding grants a limit one more start.

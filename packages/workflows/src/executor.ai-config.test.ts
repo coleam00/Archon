@@ -443,13 +443,13 @@ describe('run-scoped model bindings (#2481)', () => {
         model_bindings: { overrides, effective: { defaultProvider: 'claude', aliases } },
       },
     });
-  const opencodeEffort = {
-    provider: 'opencode',
-    model: 'anthropic/claude-sonnet-4-6',
+  const unsupportedEffort = {
+    provider: 'no-effort',
+    model: 'claude-sonnet-4-6',
     effort: 'ultra',
   };
   const retiredThinking = {
-    provider: 'copilot',
+    provider: 'codex',
     model: 'gpt-5.6',
     thinking: { type: 'enabled', budgetTokens: 1_000 },
   };
@@ -459,14 +459,14 @@ describe('run-scoped model bindings (#2481)', () => {
     [
       'persisted effort is ineffective',
       bindingsRun(
-        { tiers: { large: opencodeEffort } },
+        { tiers: { large: unsupportedEffort } },
         {
           small: { provider: 'claude', model: 'haiku' },
           medium: { provider: 'claude', model: 'sonnet' },
-          large: opencodeEffort,
+          large: unsupportedEffort,
         }
       ),
-      /cannot apply effort to provider 'opencode'/,
+      /cannot apply effort to provider 'no-effort'/,
     ],
     [
       'a persisted alias key is invalid',

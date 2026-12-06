@@ -1,3 +1,4 @@
+import { CLI_WORKFLOW_SURFACE } from '@archon/workflows/deps';
 import { ISOLATION_ENV_ID_METADATA_KEY } from '@archon/workflows/schemas/run-metadata';
 import { canonicalizeProjectPath } from '@archon/paths';
 import { statSync } from 'node:fs';
@@ -43,7 +44,6 @@ import {
   getLog,
   type WorkflowRunOptions,
 } from './workflow-shared';
-import { CLI_WORKFLOW_SURFACE } from '../utils/workflow-surface';
 
 /**
  * Default runner image when `.archon/config.yaml > container.image` is unset.

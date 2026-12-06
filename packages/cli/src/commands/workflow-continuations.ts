@@ -1,3 +1,4 @@
+import { CLI_WORKFLOW_SURFACE } from '@archon/workflows/deps';
 import type { WorkflowResumeOptions } from '@archon/workflows/engine-port';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import { toPersistedMessageMetadata } from '@archon/core/types';
@@ -20,7 +21,6 @@ import type { WorkflowRun, WorkflowRunStatus } from '@archon/workflows/schemas/w
 import type { WorkflowExecutionResult } from '@archon/workflows/schemas/workflow';
 import type { CancelledByNode } from '@archon/workflows/schemas/run-terminal-reason';
 import { deadlineWaitCursor, type WorkflowResumeCursor } from '@archon/workflows/store';
-import { CLI_WORKFLOW_SURFACE } from '../utils/workflow-surface';
 import { engineFingerprint } from '../utils/engine-fingerprint';
 import { validateFlags } from '../utils/command-flags';
 import { writeStdout } from '../utils/stdout';

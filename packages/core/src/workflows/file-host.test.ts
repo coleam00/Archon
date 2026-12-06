@@ -22,6 +22,7 @@ import { createFileWorkflowHost, isolationSchema } from './file-host';
 import { setPlatformPolicies } from '../platforms/registry';
 import { registerBuiltinProviders } from '@archon/providers/in-process';
 import { FileStoreUnsupportedError, commit } from '@archon/workflows/file-store';
+import { ResumeCheckoutReleasedError } from '@archon/workflows/store';
 const roots = trackTempRoots();
 // Restore the keys in place: assigning a new object to process.env drops
 // Bun's case-insensitive Windows env, so later files read PATH as undefined.
@@ -180,6 +181,34 @@ test('file host records persist across hosts and released worktrees fence pendin
   expect(await reopened.deps.store.claimPendingWorkflowRun(run.id)).toMatchObject({
     status: 'running',
   });
+});
+
+test('a failed run whose worktree records are destroyed is refused on resume and stays failed', async () => {
+  const home = roots(await mkdtemp(join(tmpdir(), 'file-host-resume-')));
+  process.env.ARCHON_HOME = home;
+  process.env.DATABASE_URL = '';
+  process.env.GITHUB_APP_ID = '';
+  const host = await createFileWorkflowHost(join(home, 'store'));
+  const codebase = await host.records.codebases.createCodebase({ name: 'p', default_cwd: home });
+  const env = await host.records.isolation.create({
+    codebase_id: codebase.id,
+    workflow_type: 'task',
+    workflow_id: 'run',
+    working_path: join(home, 'checkout'),
+    branch_name: toBranchName('feature'),
+  });
+  const { store } = host.deps;
+  const run = await store.createWorkflowRun({
+    workflow_name: 'test',
+    user_message: '',
+    codebase_id: codebase.id,
+    working_path: env.working_path,
+  });
+  await store.claimPendingWorkflowRun(run.id);
+  await store.failWorkflowRun(run.id, 'boom');
+  await host.records.isolation.updateStatus(env.id, 'destroyed');
+  await expect(store.resumeWorkflowRun(run.id)).rejects.toBeInstanceOf(ResumeCheckoutReleasedError);
+  expect((await store.getWorkflowRun(run.id))?.status).toBe('failed');
 });
 
 test('two file hosts cannot register owners of the same project storage', async () => {
@@ -1005,7 +1034,9 @@ for (const [damage, owner] of [
 }
 
 /** A project whose `factory` pack declares forge needs, with one pending binding to `deliver`. */
-async function pendingForgeBinding() {
+async function pendingForgeBinding(
+  binding: { launch?: { isolation: { kind: 'default' } }; checkoutPr?: typeof prRef } = {}
+) {
   const root = roots(await mkdtemp(join(tmpdir(), 'host-forge-')));
   process.env.ARCHON_HOME = join(root, 'home');
   // Preparing a binding loads the project's config, which needs the host's policies and providers.
@@ -1022,6 +1053,21 @@ async function pendingForgeBinding() {
   );
   // A checkout with no remote names no forge.
   execFileSync('git', ['init', '-q', project]);
+  // A worktree start reads its definitions at the base branch's commit.
+  if (binding.launch)
+    for (const args of [
+      ['add', '-A'],
+      ['commit', '-qm', 'initial'],
+    ])
+      execFileSync('git', [
+        '-C',
+        project,
+        '-c',
+        'user.email=t@example.com',
+        '-c',
+        'user.name=T',
+        ...args,
+      ]);
   const host = await createFileWorkflowHost(join(root, 'host'));
   const store = host.deps.store;
   const user = await host.records.users.findOrCreateUserByPlatformIdentity('cli', 'operator');
@@ -1051,8 +1097,9 @@ async function pendingForgeBinding() {
           cwd: project,
           workflowName: 'deliver',
           inputs: {},
-          isolation: { kind: 'in-place' },
+          isolation: binding.launch?.isolation ?? { kind: 'in-place' },
         },
+        ...(binding.checkoutPr ? { checkoutPr: binding.checkoutPr } : {}),
       },
     ],
   });
@@ -1070,6 +1117,67 @@ async function pendingForgeBinding() {
     });
   return { store, receiptId, started, drain };
 }
+
+const prRef = { repo: { host: 'github.com', path: 'o/project' }, number: 7 };
+
+/** A `checkout: pr-head` binding whose pack forge check passes and whose head read answers `read`. */
+async function prHeadBinding(read: () => Promise<unknown>) {
+  const forgeAccess = await import('@archon/workflows/run-forge-access');
+  const prHeadStart = await import('@archon/workflows/pr-head-start');
+  const spies = [
+    spyOn(forgeAccess, 'assertRunForgeAccess').mockResolvedValue({}),
+    spyOn(prHeadStart, 'resolvePrHead').mockImplementation(read as never),
+  ];
+  const pending = await pendingForgeBinding({
+    launch: { isolation: { kind: 'default' } },
+    checkoutPr: prRef,
+  });
+  return { ...pending, restore: () => spies.forEach(spy => spy.mockRestore()) };
+}
+
+test('a binding on a pull request head records the head it read and cuts its lane there', async () => {
+  const head = { pr: prRef, commit: 'c'.repeat(40), ref: 'refs/pull/7/head' };
+  const { store, receiptId, started, drain, restore } = await prHeadBinding(async () => head);
+  try {
+    await drain();
+    expect(started).toHaveLength(1);
+    expect((await store.getWorkflowRun(started[0]!))?.metadata).toMatchObject({ pr_head: head });
+    const [binding] = (await store.getStartReceipt(receiptId))?.bindings ?? [];
+    const request = await store.getResourceStartRequest(binding?.disposition?.requestId ?? '');
+    expect(request?.launch.execution.isolation).toEqual({
+      kind: 'worktree',
+      fromBranch: head.commit,
+    });
+  } finally {
+    restore();
+  }
+});
+
+test('a binding on a pull request head its forge cannot read is refused before admission', async () => {
+  const { PrHeadUnavailableError } = await import('@archon/workflows/pr-head-start');
+  const unsupported = {
+    reason: 'unsupported_op',
+    message: 'the plugin does not advertise pr.head',
+    unsupported: ['pr.head'],
+  };
+  const { store, receiptId, started, drain, restore } = await prHeadBinding(async () => {
+    throw new PrHeadUnavailableError(prRef, unsupported);
+  });
+  try {
+    await expect(drain()).rejects.toBeInstanceOf(ResourceStartDrainError);
+    expect(started).toEqual([]);
+    expect(await store.listQueuedResourceStartsForHost('host')).toEqual([]);
+    expect((await store.getStartReceipt(receiptId))?.bindings).toMatchObject([
+      {
+        status: 'rejected',
+        error: 'launch_preparation_failed',
+        forgeRefusal: { pack: 'deliver', failures: [unsupported] },
+      },
+    ]);
+  } finally {
+    restore();
+  }
+});
 
 test('a binding whose pack forge this checkout cannot reach is refused before admission', async () => {
   const { store, receiptId, started, drain } = await pendingForgeBinding();

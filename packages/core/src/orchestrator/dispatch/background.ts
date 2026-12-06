@@ -514,6 +514,7 @@ async function resolveWorkerCheckout(input: WorkerCheckoutInput): Promise<Worker
   if (adoptedEnvironment) {
     return {
       cwd: await inheritAdoptedWorktree(input, adoptedEnvironment),
+      worktreeEnvId: adoptedEnvironment.id,
       resolvedBaseBranch: readWorktreeBaseBranch(adoptedEnvironment.metadata),
       ...shared,
     };
@@ -560,7 +561,12 @@ async function inheritAdoptedWorktree(
 async function createWorkerWorktree(
   input: WorkerCheckoutInput,
   codebase: Codebase
-): Promise<Pick<WorkerCheckout, 'cwd' | 'cutFromCommit' | 'resolvedBaseBranch' | 'ownedWorktree'>> {
+): Promise<
+  Pick<
+    WorkerCheckout,
+    'cwd' | 'cutFromCommit' | 'resolvedBaseBranch' | 'ownedWorktree' | 'worktreeEnvId'
+  >
+> {
   const { ctx, workerPlatformId, workerConv } = input;
   // The worker id is unique to this run: a task checkout on its generated branch,
   // which completion removes. An adoption lane checks out the adopted exact branch.
@@ -589,14 +595,16 @@ async function createWorkerWorktree(
   await db.updateConversation(workerConv.id, { cwd: result.cwd }).catch((e: unknown) => {
     getLog().warn({ err: toError(e), workerPlatformId }, 'orchestrator.worker_cwd_persist_failed');
   });
+  const worktreeEnvId = result.env?.id;
   return result.status === 'new'
     ? {
         cwd: result.cwd,
         cutFromCommit: result.cutFromCommit,
         resolvedBaseBranch: result.resolvedBaseBranch,
         ownedWorktree: result.ownedWorktree,
+        worktreeEnvId,
       }
-    : { cwd: result.cwd, resolvedBaseBranch: result.resolvedBaseBranch };
+    : { cwd: result.cwd, resolvedBaseBranch: result.resolvedBaseBranch, worktreeEnvId };
 }
 
 /** Notify parent chat that workflow is dispatching */

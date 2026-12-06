@@ -194,3 +194,41 @@ function checkOverviewLists(
   if (JSON.stringify(numbers(value.issues)) !== JSON.stringify(expected.issues))
     failures.push(`${name}: listed issues differ`);
 }
+
+/** The pull request's head as the fixture's repository holds it. */
+export interface ForgePrHeadConformanceCase {
+  name: string;
+  request: Extract<ForgeRequest, { op: 'pr.head' }>;
+  expected: { revision: string; ref: string };
+}
+
+/**
+ * Run an adapter's controlled pull-request fixtures through `pr.head`. The fixture owns
+ * which ref its forge keeps at a head; this runner checks the answer names the requested
+ * pull request, that commit and that ref.
+ */
+export async function runForgePrHeadConformance(
+  invoke: (request: ForgeRequest) => Promise<ForgeResponse>,
+  metadata: PluginMetadata,
+  cases: readonly ForgePrHeadConformanceCase[]
+): Promise<string[]> {
+  const failures: string[] = [];
+  for (const fixture of cases) {
+    const { request, expected } = fixture;
+    const parsed = forgeResponseSchema.safeParse(await invoke(request));
+    if (
+      !parsed.success ||
+      !parsed.data.ok ||
+      parsed.data.result.op !== 'pr.head' ||
+      parsed.data.operationId !== request.operationId ||
+      !matchesForgeOperationResponse(request, parsed.data, metadata, request.ref.repo.host)
+    ) {
+      failures.push(`${fixture.name}: no valid head of the requested pull request`);
+      continue;
+    }
+    const value = parsed.data.result.value;
+    if (value.revision !== expected.revision || value.ref !== expected.ref)
+      failures.push(`${fixture.name}: head revision or ref differs`);
+  }
+  return failures;
+}

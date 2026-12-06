@@ -48,7 +48,7 @@ function NotFound({
         <span className="font-mono">{projectName}</span>.
       </p>
       <p className="mt-2">
-        It may live in a subfolder (not loadable via the single-name route) or not exist yet.
+        It may live more than one folder deep, which the builder cannot load, or not exist yet.
       </p>
       <button type="button" onClick={onNew} className={SECONDARY_BUTTON_CLASS}>
         Create a new workflow
@@ -111,7 +111,7 @@ export interface BuilderBodyProps {
   imported: ImportResult | null;
   currentWorkflow: BuilderWorkflow | null;
   editorKey: string;
-  extraIssues: Issue[];
+  issues: Issue[];
   onChange: (bw: BuilderWorkflow) => void;
   /** New behind the unsaved-changes guard. */
   onNew: () => void;
@@ -151,7 +151,7 @@ export function BuilderBody(props: BuilderBodyProps): ReactElement {
         key={props.editorKey}
         initialWorkflow={imported.workflow}
         onChange={props.onChange}
-        extraIssues={props.extraIssues}
+        issues={props.issues}
       />
     );
   }

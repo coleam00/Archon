@@ -8,7 +8,13 @@ import { existsSync, readFileSync } from 'fs';
 import { join } from 'path';
 import { getRegisteredProviders, registerProvider, providerRegistry } from '@archon/providers';
 import { MAINTAINED_PROVIDER_IDS, isMaintainedProvider } from '@archon/provider-contract';
-import { TIER_NAMES, buildAiProfile } from '@archon/workflows/model-validation';
+import {
+  TIER_DOCS_URL,
+  TIER_NAMES,
+  TIER_SETTINGS_PATH,
+  buildAiProfile,
+  tierSetupInstructions,
+} from '@archon/workflows/model-validation';
 import {
   getArchonHome as pathsGetArchonHome,
   BUNDLED_IS_BINARY,
@@ -70,9 +76,6 @@ export function readInstallDefaultModel(
   }
 }
 
-const TIER_DOCS_URL =
-  'https://archon.diy/getting-started/ai-assistants/#per-user-credentials-and-ai-settings';
-
 /**
  * Best-effort check for a non-empty `tiers:` block in ~/.archon/config.yaml,
  * mirroring readInstallDefaultModel's read: a setup re-run on an install that
@@ -128,7 +131,7 @@ export async function confirmModelTiers(provider: string): Promise<void> {
     if (!useDefaults) {
       note(
         'Set your own tiers with `archon ai tier set <tier> <provider> <model>`\n' +
-          `or in the console AI Settings -> Model Tiers panel.\nDocs: ${TIER_DOCS_URL}`,
+          `or in the console Settings page (${TIER_SETTINGS_PATH} -> Model Tiers).\nDocs: ${TIER_DOCS_URL}`,
         'Model tiers'
       );
     }
@@ -136,10 +139,12 @@ export async function confirmModelTiers(provider: string): Promise<void> {
   }
 
   log.warning(
-    `No built-in model tiers exist for provider '${provider}'. Bundled workflows (and tier-addressed chat) ` +
-      'fail until small/medium/large are configured:\n' +
-      '  archon ai tier set <tier> <provider> <model>\n' +
-      `Docs: ${TIER_DOCS_URL}`
+    `No built-in model tiers exist for provider '${provider}'. Set at least one tier:\n` +
+      "  - chat uses the 'large' tier, conversation titles the 'small' tier, bundled workflows all three\n" +
+      '  - a tier that is not set falls back to the nearest one that is, so one tier is enough\n' +
+      '  - until one is set, chat, titles and bundled workflows fail\n' +
+      'A default model chosen for the provider does not stand in for a tier.\n' +
+      tierSetupInstructions('<tier>', provider)
   );
 }
 

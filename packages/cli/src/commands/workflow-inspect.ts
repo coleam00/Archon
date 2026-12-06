@@ -33,8 +33,7 @@ import type {
   ExecutionOwnerRecord,
   WorkflowWaitContext,
 } from '@archon/workflows/schemas/workflow-run';
-import { attentionAnswerLines } from '@archon/workflows/deps';
-import { CLI_WORKFLOW_SURFACE } from '../utils/workflow-surface';
+import { CLI_WORKFLOW_SURFACE, attentionAnswerLines } from '@archon/workflows/deps';
 import { writeJsonLine, writeStderr } from '../utils/stdout';
 import { formatAge, getLog } from './workflow-shared';
 import type { LatestWorkflowNotice } from '@archon/workflows/workflow-notice';

@@ -9,8 +9,8 @@ import {
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { BuilderNode } from '../types';
 import { defaultLoopData } from '../variants/loop';
-import { Inspector } from './Inspector';
-import { WhenBuilder } from './WhenBuilder';
+import { Inspector, WhenField } from './Inspector';
+import { TextField } from './inspector/fields';
 
 const opaqueNode: BuilderNode = {
   id: 'selected',
@@ -109,18 +109,17 @@ describe('Inspector', () => {
       });
       if (!isValidElement<{ children: ReactNode }>(tree)) throw new Error('Missing inspector');
       const condition = Children.toArray(tree.props.children).find(
-        child => isValidElement(child) && child.type === WhenBuilder
+        child => isValidElement(child) && child.type === WhenField
       );
-      if (!isValidElement<ComponentProps<typeof WhenBuilder>>(condition)) {
+      if (!isValidElement<ComponentProps<typeof WhenField>>(condition)) {
         throw new Error('Missing condition editor');
       }
-      const editor = WhenBuilder(condition.props);
-      if (!isValidElement<{ children: ReactNode }>(editor)) throw new Error('Missing editor');
-      const input = Children.toArray(editor.props.children).find(
-        child => isValidElement(child) && child.type === 'input'
-      );
-      if (!isValidElement<ConditionInputProps>(input)) throw new Error('Missing condition input');
-      conditionInput = input.props;
+      const field = WhenField(condition.props);
+      if (!isValidElement<ComponentProps<typeof TextField>>(field)) {
+        throw new Error('Missing condition input');
+      }
+      const { onChange } = field.props;
+      conditionInput = { onChange: event => onChange(event.target.value) };
       return tree;
     }
     renderToStaticMarkup(<Probe />);

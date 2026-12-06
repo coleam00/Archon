@@ -20,7 +20,7 @@ import type { getAgentProvider } from '../services/provider-admission';
 import type { WorkflowCommandSurface } from '@archon/workflows/deps';
 import { getLog } from './agent-log';
 import * as messageDb from '../db/messages';
-import { filterToolIndicators, shiftReplyChunk, type ReplyChunk } from './batch-reply';
+import { joinReplyBlocks, shiftReplyChunk, type ReplyChunk } from './batch-reply';
 
 // ─── Constants ───────────────────────────────────────────────────────────────
 
@@ -383,7 +383,7 @@ async function streamReply(input: ChatTurnInput) {
 }
 
 /**
- * Stream mode: send text chunks immediately for real-time UX (web, Telegram stream).
+ * Stream mode: send text chunks immediately for real-time UX (web, stream-mode chat plugins).
  */
 export async function handleStreamMode(input: ChatTurnInput): Promise<void> {
   const { session, conversationId } = input;
@@ -483,8 +483,8 @@ async function collectBatchChunks(input: ChatTurnInput) {
 }
 
 /**
- * Batch mode: accumulate chunks and filter tool indicators, falling back to the originals.
- * Used by Slack, GitHub, Discord (batch), and CLI.
+ * Batch mode: accumulate the message chunks and send them as one reply.
+ * Used by Slack, GitHub, batch-mode chat plugins, and CLI.
  */
 export async function handleBatchMode(input: ChatTurnInput): Promise<void> {
   const batch = await collectBatchChunks(input);
@@ -520,8 +520,8 @@ export async function handleBatchMode(input: ChatTurnInput): Promise<void> {
     'batch_mode_chunks_received'
   );
 
-  // Filter tool indicators and build final message
-  const finalMessage = filterToolIndicators(assistantMessages);
+  // Tool calls never reach assistantMessages: they arrive as their own events.
+  const finalMessage = joinReplyBlocks(assistantMessages);
 
   if (stopped) {
     if (finalMessage) await platform.sendMessage(conversationId, finalMessage);

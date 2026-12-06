@@ -1171,17 +1171,22 @@ describe('orchestrator-agent handleMessage', () => {
       expect(sentMessage).toContain('Final summary');
     });
 
-    test('filters emoji tool indicators from batch response', async () => {
+    test('leaves tool calls out of the batch response by their event type, not their text', async () => {
       mockClient.sendQuery.mockImplementation(async function* () {
-        yield { type: 'agent_message_chunk', text: '🔧 BASH\nnpm test\n\nClean summary here' };
+        yield {
+          type: 'tool_call',
+          toolCallId: 'call-1',
+          name: 'Bash',
+          rawInput: { command: 'npm test' },
+        };
+        yield { type: 'agent_message_chunk', text: '🔍 Findings\n\nClean summary here' };
         yield { type: 'result', sessionId: 'session-id' };
       });
 
       await handleMessage(platform, 'chat-456', 'run tests', { actor: operator });
 
-      const sentMessage = platform.sendMessage.mock.calls[0][1] as string;
-      expect(sentMessage).not.toContain('🔧');
-      expect(sentMessage).toContain('Clean summary');
+      expect(platform.sendMessage).toHaveBeenCalledTimes(1);
+      expect(platform.sendMessage.mock.calls[0][1]).toBe('🔍 Findings\n\nClean summary here');
     });
 
     test('sends nothing when AI returns empty response', async () => {

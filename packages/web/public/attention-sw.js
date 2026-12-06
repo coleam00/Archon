@@ -24,9 +24,10 @@ self.addEventListener('push', event => {
 
 self.addEventListener('notificationclick', event => {
   event.notification.close();
+  // The scope is the UI's root, base path included (the page registers it there).
   const target = new URL(
-    `/runs/${encodeURIComponent(event.notification.data.runId)}`,
-    self.location.origin
+    `runs/${encodeURIComponent(event.notification.data.runId)}`,
+    self.registration.scope
   );
   event.waitUntil(
     (async () => {

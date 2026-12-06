@@ -22,7 +22,6 @@ import type { ReactFlowInstance } from '@xyflow/react';
 import { useKeymap } from '../lib/keymap';
 import { KeymapHelp } from '../components/KeymapHelp';
 import type { BuilderWorkflow, Issue, VariantId } from './types';
-import { runValidation } from './validation';
 import { toWorkflowDefinition } from './model';
 import { serializeToYaml } from './yaml';
 import { builderToFlow } from './flow';
@@ -48,15 +47,11 @@ interface BuilderPageProps {
   initialWorkflow: BuilderWorkflow;
   onChange?: (bw: BuilderWorkflow) => void;
   /**
-   * Issues produced outside the client validation tiers — import issues from the
-   * round-trip and server-tier validation/save errors (PR-3). Merged into the
-   * panel alongside the debounced `runValidation` output and deduped by id, so a
-   * re-validation never clobbers a server/import issue.
+   * The validation panel's issues: import issues from the round-trip, and the
+   * server's validation and save errors. The builder validates nothing itself.
    */
-  extraIssues?: readonly Issue[];
+  issues?: readonly Issue[];
 }
-
-const VALIDATION_DEBOUNCE_MS = 300;
 
 /** Distributive omit of `at` across the timestamped action union. */
 type UnstampedAction = EditorAction extends infer A
@@ -65,13 +60,8 @@ type UnstampedAction = EditorAction extends infer A
     : never
   : never;
 
-export function BuilderPage({
-  initialWorkflow,
-  onChange,
-  extraIssues,
-}: BuilderPageProps): ReactElement {
+export function BuilderPage({ initialWorkflow, onChange, issues }: BuilderPageProps): ReactElement {
   const [state, dispatch] = useReducer(editorReducer, initialWorkflow, createEditorState);
-  const [issues, setIssues] = useState<Issue[]>(() => runValidation(initialWorkflow));
   const [helpOpen, setHelpOpen] = useState(false);
   const [rightTab, setRightTab] = useState<'inspect' | 'yaml'>('inspect');
   const flowRef = useRef<ReactFlowInstance<BuilderFlowNode, BuilderFlowEdge> | null>(null);
@@ -80,16 +70,6 @@ export function BuilderPage({
   const stamped = useCallback((action: UnstampedAction): void => {
     dispatch({ ...action, at: Date.now() } as EditorAction);
   }, []);
-
-  // Re-validate on a debounce after edits (PR-1 client tiers only).
-  useEffect(() => {
-    const timer = setTimeout(() => {
-      setIssues(runValidation(state.workflow));
-    }, VALIDATION_DEBOUNCE_MS);
-    return (): void => {
-      clearTimeout(timer);
-    };
-  }, [state.workflow]);
 
   // Report workflow edits (not position/selection churn) to the wrapper.
   // Compare against the last-reported value instead of a fired-once flag:
@@ -127,15 +107,12 @@ export function BuilderPage({
     [state.workflow]
   );
 
-  // Merge client-tier issues with import/server issues (`extraIssues`), deduped
-  // by stable id. Kept separate in state so the debounced client re-validation
-  // (which calls setIssues) can never clobber a persisted server/import issue.
+  // Deduped by stable id: a save-time and a live validation can report the same finding.
   const mergedIssues = useMemo(() => {
     const byId = new Map<string, Issue>();
-    for (const issue of issues) byId.set(issue.id, issue);
-    for (const issue of extraIssues ?? []) byId.set(issue.id, issue);
+    for (const issue of issues ?? []) byId.set(issue.id, issue);
     return [...byId.values()];
-  }, [issues, extraIssues]);
+  }, [issues]);
 
   const selectedNode =
     state.selectedNodes.size === 1

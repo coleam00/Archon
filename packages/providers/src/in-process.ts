@@ -3,8 +3,6 @@ import { createProvider as createClaudeProvider, descriptor as claudeDescriptor 
 import { createProvider as createCodexProvider, descriptor as codexDescriptor } from './codex';
 import { parseClaudeConfigStrict } from './claude/config';
 import { parseCodexConfigStrict } from './codex/config';
-import { registerCopilotProvider } from './community/copilot/registration';
-import { registerOpencodeProvider } from './community/opencode/registration';
 import { registerPiProvider } from './community/pi/registration';
 import type { ProviderRegistration } from './types';
 import { registerProvider, isRegisteredProvider } from './registry';
@@ -44,9 +42,7 @@ export function registerBuiltinProviders(): void {
 
 /** Register the remaining bundled providers; new community providers install as plugins. */
 export function registerCommunityProviders(): void {
-  registerOpencodeProvider();
   registerPiProvider();
-  registerCopilotProvider();
 }
 
 export function registerInProcessProviders(): void {
@@ -54,8 +50,6 @@ export function registerInProcessProviders(): void {
   registerCommunityProviders();
 }
 export { registerPiProvider } from './community/pi/registration';
-export { registerOpencodeProvider, introspectOpencodeCredentials } from './community/opencode';
-export { registerCopilotProvider } from './community/copilot';
 export { claimPiExtensionProcessError, listPiModels } from './community/pi';
 export { registerProvider } from './registry';
 export { ClaudeProvider } from './claude/provider';

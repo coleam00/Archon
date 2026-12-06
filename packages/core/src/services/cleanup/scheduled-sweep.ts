@@ -1,5 +1,6 @@
 // One environment's pass through the scheduled cleanup cycle: a missing checkout,
-// then a merged branch, then a stale one.
+// then a merged branch, then a run's own unmerged one whose tips are all on the remote,
+// then a stale one.
 import { readWorktreeBranchCreated } from '@archon/isolation';
 import type { RetentionReport } from './run-retention';
 import type { PrLookup } from '@archon/isolation';
@@ -21,12 +22,14 @@ import {
   skipReasonFor,
 } from './merge-verdict';
 import {
+  checkOnRemoteRemoval,
   checkRemoval,
   countUnpushedCommits,
   getUseBlocker,
   toUnpushedLock,
   useBlockerLogFields,
   type ReleasedFailedRun,
+  type RemoteTipsReader,
   type RemovalBlocker,
 } from './run-lock';
 import {
@@ -52,6 +55,8 @@ export interface ScheduledSweep {
   staleDays: number;
   /** Invocation cache shared across every registered repository. */
   prStateCache: Map<string, PrLookup>;
+  /** Each repository's remote tips, listed once per cycle (sweepRemoteTips). */
+  remoteTips: RemoteTipsReader;
   report: CleanupReport;
 }
 
@@ -59,7 +64,7 @@ type SweptEnvironment = Awaited<
   ReturnType<typeof isolationEnvDb.listAllActiveWithCodebase>
 >[number];
 
-type RemovalTrigger = 'path missing' | 'merged' | 'stale';
+type RemovalTrigger = 'path missing' | 'merged' | 'on remote' | 'stale';
 
 function recordRemoval(
   report: CleanupReport,
@@ -113,6 +118,8 @@ export async function sweepScheduledEnvironment(
   // environment for the next cycle. It must not fall through to the staleness
   // sweep: an unresolved merge check would then be indistinguishable from
   // confirmed-unmerged work and lose its branch to age.
+  // Fetches the remote once per cycle, so the judgment's base is current.
+  await sweep.remoteTips(mainRepoPath);
   const verdict = await judgeBranchForRemoval({
     repoPath: mainRepoPath,
     branchName: toBranchName(env.branch_name),
@@ -123,6 +130,11 @@ export async function sweepScheduledEnvironment(
 
   if (verdict === 'merged' || verdict === 'pr-closed') {
     await sweepMerged(env, mainRepoPath, sweep);
+    return;
+  }
+  // Only `unmerged`: every tip was found and no open PR was seen. Under `unknown-commit` a
+  // commit the repository lacks is on none of its refs, so nothing here could remove it.
+  if (verdict === 'unmerged' && (await sweepOnRemote(env, mainRepoPath, sweep))) {
     return;
   }
 
@@ -167,8 +179,9 @@ async function sweepMissingPath(env: SweptEnvironment, sweep: ScheduledSweep): P
   if (inUse) return false;
   // Removal deletes a branch this environment created, so a branch holding
   // commits on no remote stays, as it does in the stale sweep.
+  const repo = toRepoPath(env.codebase_default_cwd);
   const commits = readWorktreeBranchCreated(env.metadata)
-    ? await countUnpushedCommits(env, toRepoPath(env.codebase_default_cwd))
+    ? await countUnpushedCommits(env, repo, await sweep.remoteTips(repo))
     : 0;
   if (commits > 0) {
     sweep.report.skipped.push({
@@ -212,6 +225,23 @@ async function sweepMerged(
   recordRemoval(sweep.report, env.id, mergedResult, 'merged', check.released);
 }
 
+/**
+ * A run's own unmerged worktree whose every tip is on the remote. True when removal ran;
+ * false when the worktree is not run-owned or something keeps it, which leaves it to the
+ * checks below. The remote branch is kept: nothing about it is merged.
+ */
+async function sweepOnRemote(
+  env: SweptEnvironment,
+  mainRepoPath: RepoPath,
+  sweep: ScheduledSweep
+): Promise<boolean> {
+  const check = await checkOnRemoteRemoval(env, mainRepoPath, sweep.remoteTips);
+  if (!check || check.blocker) return false;
+  const removal = await removeEnvironment(env, { force: false });
+  recordRemoval(sweep.report, env.id, removal, 'on remote', check.released);
+  return true;
+}
+
 async function sweepStale(
   env: SweptEnvironment,
   mainRepoPath: RepoPath,
@@ -221,6 +251,7 @@ async function sweepStale(
   const check = await checkRemoval(env, mainRepoPath, {
     kind: 'stale',
     staleDays: sweep.staleDays,
+    remoteTips: sweep.remoteTips,
   });
   if (check.blocker) {
     sweep.report.skipped.push({ id: env.id, reason: `stale but ${check.blocker.display}` });

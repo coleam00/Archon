@@ -1,10 +1,12 @@
 /**
- * Who still uses an isolation environment: a run that can still claim it, or a start a
- * run's end handed its checkout that has not been admitted yet. Cleanup reads both in
- * one statement (getEnvUse), because ownership moves between them in single
- * transactions: a run's completion records its hand-off, and admission turns a queued
- * request into a pending run. Two separate reads, in either order, can miss one of those
- * moves and see a used checkout as unused.
+ * Who still uses an isolation environment: a run that can still claim it, a start a
+ * run's end handed its checkout that has not been admitted yet, or an ended run's open
+ * asks or waits that will hand its checkout to the start that follows them. Cleanup
+ * reads all of them in one statement (getEnvUse), because ownership moves between them
+ * in single transactions: a run's completion records its hand-off, closing the last ask
+ * or meeting a wait writes the start it hands the checkout to, and admission turns a
+ * queued request into a pending run. Separate reads, in any order, can miss one of
+ * those moves and see a used checkout as unused.
  */
 import {
   resourceStartRequestStatusSchema,
@@ -131,17 +133,24 @@ export function liveRunOwnerSql(
      LIMIT 1`;
 }
 
-/** A start handed environment `$1`'s checkout that has not been admitted yet. */
-export type WaitingHandoff = {
-  receiptId: string;
-  bindingId: string;
-  /** The run whose estate holds the handed checkout (`checkout_from.runId`). */
-  fromRunId: string;
-} & (
-  | { waitingFor: 'preparation' }
-  // Prepared and queued for a resource slot; `archon trigger withdraw` takes `requestId`.
-  | { waitingFor: 'capacity'; requestId: string }
-);
+/**
+ * Environment `$1`'s checkout promised to a start that has not been admitted yet: a
+ * start already handed it, or the open asks or waits of the run that recorded it
+ * (`asks_checkout`), which hand it over once they settle or are met.
+ */
+export type WaitingHandoff =
+  | ({
+      receiptId: string;
+      bindingId: string;
+      /** The run whose estate holds the handed checkout (`checkout_from.runId`). */
+      fromRunId: string;
+    } & (
+      | { waitingFor: 'preparation' }
+      // Prepared and queued for a resource slot; `archon trigger withdraw` takes `requestId`.
+      | { waitingFor: 'capacity'; requestId: string }
+    ))
+  // No start exists yet: the run's asks are open, or its waits are.
+  | { waitingFor: 'asks' | 'waits'; fromRunId: string; itemKey: string };
 
 const PREPARING_BINDING_STATUSES = startBindingPreparationStatusSchema.extract([
   'pending',
@@ -185,6 +194,30 @@ function waitingHandoffSql(params: unknown[]): string {
      LIMIT 1`;
 }
 
+/**
+ * SELECT of the newest run whose recorded `asks_checkout` worktree is environment `$1`'s
+ * checkout while it still has an open ask or wait, with what it waits for. Settling the
+ * last ask or meeting a wait writes the start's binding in the same transaction, which
+ * waitingHandoffSql reads from then on. A refused record names no worktree, and a
+ * replaced ask is closed, so neither holds.
+ */
+function openAsksHoldSql(): string {
+  const postgres = getDatabaseType() === 'postgresql';
+  const runId = postgres ? 'a.id::text' : 'a.id';
+  const open = (table: string) =>
+    `EXISTS (SELECT 1 FROM ${table} o WHERE o.run_id = ${runId} AND o.closed_as IS NULL)`;
+  return `SELECT a.id AS asking_run_id, i.key AS asking_item_key,
+       CASE WHEN ${open('remote_agent_item_asks')} THEN 'asks' ELSE 'waits' END AS held_by
+     FROM remote_agent_workflow_runs a
+     JOIN remote_agent_items i ON i.id = a.item_id
+     JOIN remote_agent_isolation_environments e
+       ON ${postgres ? 'e.id::text' : 'e.id'} = $1 AND e.codebase_id = a.codebase_id
+         AND e.working_path = ${getDialect().jsonText('a.metadata', 'asks_checkout.worktree')}
+     WHERE ${open('remote_agent_item_asks')} OR ${open('remote_agent_item_waits')}
+     ORDER BY a.started_at DESC
+     LIMIT 1`;
+}
+
 type OwnerRun = { id: string; status: WorkflowRunStatus };
 
 /** Everything that still uses an environment, read in one statement. */
@@ -206,6 +239,7 @@ export async function getEnvUse(envId: string, release?: FailedRunRelease): Prom
   const owner = liveRunOwnerSql(params);
   const released = release ? liveRunOwnerSql(params, release) : undefined;
   const handoff = waitingHandoffSql(params);
+  const hold = openAsksHoldSql();
   const result = await pool.query<{
     owner_id: string | null;
     owner_status: string | null;
@@ -215,14 +249,19 @@ export async function getEnvUse(envId: string, release?: FailedRunRelease): Prom
     binding_id: string | null;
     from_run_id: string | null;
     request_id: string | null;
+    asking_run_id: string | null;
+    asking_item_key: string | null;
+    held_by: 'asks' | 'waits' | null;
   }>(
     `SELECT o.id AS owner_id, o.status AS owner_status,
        ${released ? 's.id' : 'NULL'} AS released_id, ${released ? 's.status' : 'NULL'} AS released_status,
-       w.receipt_id, w.binding_id, w.from_run_id, w.request_id
+       w.receipt_id, w.binding_id, w.from_run_id, w.request_id,
+       k.asking_run_id, k.asking_item_key, k.held_by
      FROM (SELECT 1 AS one) base
      LEFT JOIN (${owner}) o ON 1 = 1
      ${released ? `LEFT JOIN (${released}) s ON 1 = 1` : ''}
-     LEFT JOIN (${handoff}) w ON 1 = 1`,
+     LEFT JOIN (${handoff}) w ON 1 = 1
+     LEFT JOIN (${hold}) k ON 1 = 1`,
     params
   );
   const row = result.rows[0];
@@ -234,7 +273,18 @@ export async function getEnvUse(envId: string, release?: FailedRunRelease): Prom
   return {
     owner: run(row?.owner_id, row?.owner_status),
     releasedOwner: run(row?.released_id, row?.released_status),
-    handoff: row?.receipt_id && row.binding_id && row.from_run_id ? toWaitingHandoff(row) : null,
+    // A start already handed the checkout comes later in the same hand-off than the asks
+    // or waits that lead to it, so it is the one reported.
+    handoff:
+      row?.receipt_id && row.binding_id && row.from_run_id
+        ? toWaitingHandoff(row)
+        : row?.asking_run_id && row.asking_item_key && row.held_by
+          ? {
+              waitingFor: row.held_by,
+              fromRunId: String(row.asking_run_id),
+              itemKey: String(row.asking_item_key),
+            }
+          : null,
   };
 }
 
@@ -243,7 +293,7 @@ function toWaitingHandoff(row: {
   binding_id: string | null;
   from_run_id: string | null;
   request_id: string | null;
-}): WaitingHandoff {
+}): Extract<WaitingHandoff, { receiptId: string }> {
   const start = {
     receiptId: String(row.receipt_id),
     bindingId: String(row.binding_id),

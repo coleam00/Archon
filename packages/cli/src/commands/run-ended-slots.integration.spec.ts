@@ -184,6 +184,94 @@ describe('a start limit', () => {
   });
 });
 
+const BUILD = `name: build
+description: Build the item and hand it to check.
+returns: { node: build, outcome: outcome }
+nodes:
+  - id: build
+    bash: |
+      echo '{"outcome": "built"}'
+    output_format:
+      type: object
+      properties:
+        outcome: { type: string, enum: [built] }
+      required: [outcome]
+`;
+
+// Ends with no outcome, so nothing starts after it.
+const ESCALATE = `name: escalate
+description: Ask what to do with an item that ran out of rounds.
+nodes:
+  - id: escalate
+    bash: echo escalated
+`;
+
+describe('a start limit with an at-limit stage', () => {
+  test('the return past the limit starts the at-limit stage on the item once, and the item read says why', async () => {
+    const fixture = await makeFixture(track, 'at-limit');
+    const workflows = join(fixture.projectRoot, '.archon', 'workflows');
+    writeFileSync(join(workflows, 'build.yaml'), BUILD);
+    writeFileSync(join(workflows, 'check.yaml'), CHECK);
+    writeFileSync(join(workflows, 'escalate.yaml'), ESCALATE);
+    fixture.bind(
+      'check-after-build',
+      { runEnded: { workflowName: 'build', outcome: 'built' } },
+      { workflowName: 'check' }
+    );
+    fixture.bind(
+      'build-again',
+      { runEnded: { workflowName: 'check', outcome: 'again' } },
+      { workflowName: 'build' },
+      { limit: { name: 'build-again-limit', starts: 2, atLimit: 'escalate' } }
+    );
+
+    await fixture.cli(route.run, [
+      ...['workflow', 'run', 'build', '--no-worktree', '--item', 'issue-1'],
+    ]);
+    await fixture.settle();
+
+    // The hand build and two returns; the third return is refused and escalate runs once.
+    const count = (name: string) =>
+      completedRuns(fixture, 7).filter(run => run.workflow_name === name).length;
+    expect([count('build'), count('check'), count('escalate')]).toEqual([3, 3, 1]);
+    const rejected = fixture.rows<{ receipt_id: string }>(
+      "SELECT receipt_id FROM remote_agent_start_receipt_bindings WHERE preparation_status = 'rejected'"
+    );
+    expect(rejected).toHaveLength(1);
+    // The refused return does not stop the item: escalate is its next step. Escalate ends
+    // with nothing after it, so the item stops there, with no limit.
+    const attention = JSON.parse(
+      await fixture.cli(route.attention, ['workflow', 'attention', '--all', '--json'])
+    ) as { items: { kind: string; stoppedIn?: { workflow: string }; limit?: unknown }[] };
+    const stopped = attention.items.filter(item => item.kind === 'stopped');
+    expect(stopped.map(item => [item.stoppedIn?.workflow, item.limit])).toEqual([
+      ['escalate', undefined],
+    ]);
+
+    const read = itemReadSchema.parse(
+      JSON.parse(await fixture.cli(route.runs, ['workflow', 'runs', '--item', 'issue-1', '--json']))
+    );
+    const escalated = read.runs.filter(run => run.workflow === 'escalate');
+    expect(escalated.map(run => run.cause)).toEqual([
+      { kind: 'start_limit', limit: 'build-again-limit', receiptId: rejected[0]?.receipt_id },
+    ]);
+    // The refused start's receipt links to the start it requested, as that start stands now.
+    const inspected = JSON.parse(
+      await fixture.cli(route.trigger, ['trigger', 'inspect', rejected[0]?.receipt_id ?? ''])
+    ) as { bindings: { atLimit?: unknown }[] };
+    expect(inspected.bindings[0]?.atLimit).toMatchObject({
+      workflow: 'escalate',
+      status: 'complete',
+      requestStatus: 'admitted',
+      runId: escalated[0]?.id,
+    });
+    expect(read.startLimits.find(entry => entry.name === 'build-again-limit')).toMatchObject({
+      used: 2,
+      left: 0,
+    });
+  });
+});
+
 describe('trigger check', () => {
   test('reports a duplicate stage, a stage bound to itself and a missing launch.cwd', async () => {
     const fixture = await makeFixture(track, 'check');
@@ -206,8 +294,23 @@ describe('trigger check', () => {
       runEnded: { ...RUN_ENDED.runEnded, linked: { ...linked, items: '/start' } },
     });
 
+    // A fire-only file whose limit starts a workflow the project does not have: the check of
+    // its started workflow checks the at-limit one too.
+    const fire = fixture.fireConfig('quick-fire', 'quick', 'pool', 1, HOST, true);
+    const document = JSON.parse(readFileSync(fire, 'utf8')) as {
+      binding: Record<string, unknown>;
+    };
+    document.binding.limit = { name: 'quick-limit', starts: 1, atLimit: 'missing-escalate' };
+    writeFileSync(fire, JSON.stringify(document));
+
     const checked = await fixture.attempt(route.trigger, ['trigger', 'check']);
     expect(checked.exitCode).not.toBe(0);
+    const fires = (
+      JSON.parse(checked.stdout) as { bindings: { file: string; problems: string[] }[] }
+    ).bindings.filter(entry => basename(entry.file, '.json') === 'quick-fire');
+    expect(fires.map(entry => entry.problems)).toEqual([
+      [expect.stringContaining("workflow 'missing-escalate'")],
+    ]);
     const problems = new Map(
       (
         JSON.parse(checked.stdout) as { runEnded: { file: string; problems: string[] }[] }

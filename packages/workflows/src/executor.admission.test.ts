@@ -309,6 +309,90 @@ describe('concurrent-run guard', () => {
 
 // The lock query returns running, paused and fresh-pending rows, and each needs its own
 // next action: telling a user to "wait" on a run paused for their own approval strands them.
+describe('guarded scratch cleanup (#6750)', () => {
+  const cleanupFlag = (): unknown =>
+    mockExecuteDagWorkflow.mock.calls[0]?.[0].guardedScratchCleanup;
+  const child = (metadata: Record<string, unknown> = {}): WorkflowRun =>
+    makeRun({ parent_run_id: 'parent-run', working_path: '/tmp', metadata });
+
+  const withSubrun = (isolation?: 'inherit' | 'worktree') =>
+    makeWorkflow({
+      nodes: [
+        {
+          id: 'child',
+          kind: 'workflow',
+          workflow: 'child-wf',
+          ...(isolation ? { isolation } : {}),
+        },
+      ],
+    });
+
+  it.each<[string, Parameters<typeof startWorkflow>[0]]>([
+    ['a run holding the path lock alone in a registered worktree', {}],
+    ['a run whose sub-run gets a worktree of its own', { workflow: withSubrun('worktree') }],
+  ])('is on for %s', async (_, input) => {
+    await startWorkflow({ ...input, options: { worktreeEnvId: 'env-1' } });
+    expect(cleanupFlag()).toBe(true);
+  });
+
+  it.each<[string, Parameters<typeof startWorkflow>[0]]>([
+    ['a run with no registered worktree', {}],
+    [
+      // A paused child resumes past the path lock, beside the parent's later nodes.
+      'a run that starts a sub-run in its own checkout',
+      { workflow: withSubrun(), options: { worktreeEnvId: 'env-1' } },
+    ],
+    [
+      'a run without the path lock',
+      { workflow: makeWorkflow({ mutates_checkout: false }), options: { worktreeEnvId: 'env-1' } },
+    ],
+    [
+      'a sub-run whose ancestor works in the same checkout',
+      {
+        store: makeStore({
+          getRunAncestry: mock(async () => [makeRun({ id: 'parent-run', working_path: '/tmp' })]),
+        }),
+        options: { preCreatedRun: child(), worktreeEnvId: 'env-1' },
+      },
+    ],
+    [
+      // A fan-out child takes the full admission path even when lockless; only the
+      // skipped path lock keeps it from counting as alone.
+      'a lockless fan-out child alone in its registered worktree',
+      {
+        workflow: makeWorkflow({ mutates_checkout: false }),
+        options: {
+          preCreatedRun: child({ parent_node_id: 'fan', child_index: 0 }),
+          worktreeEnvId: 'env-1',
+        },
+      },
+    ],
+    [
+      'a fan-out child sharing the checkout with a sibling',
+      {
+        store: makeStore({
+          findChildRuns: mock(async () => [
+            makeRun({
+              id: 'sibling-run',
+              parent_run_id: 'parent-run',
+              working_path: '/tmp',
+              metadata: { parent_node_id: 'fan', child_index: 1 },
+            }),
+          ]),
+        }),
+        options: {
+          preCreatedRun: child({ parent_node_id: 'fan', child_index: 0 }),
+          worktreeEnvId: 'env-1',
+        },
+      },
+    ],
+  ])('is off for %s', async (_, input) => {
+    await startWorkflow(input);
+    expect(mockExecuteDagWorkflow).toHaveBeenCalled();
+    expect(cleanupFlag()).toBe(false);
+  });
+});
+
 describe('checkout-in-use message', () => {
   const blocker = (overrides: Partial<WorkflowRun>) =>
     makeRun({ id: 'abc12345-rest-of-uuid', workflow_name: 'archon-implement', ...overrides });
@@ -865,6 +949,20 @@ describe('result_of inputs without an item', () => {
   });
 });
 
+describe('history_of inputs without an item', () => {
+  it('refuses a pre-created row with no item and no supplied value, naming the key', async () => {
+    const store = makeStore();
+    const result = await startWorkflow({
+      store,
+      workflow: makeWorkflow({ name: 'rounds', inputs: { prior: { history_of: 'check' } } }),
+      options: { preCreatedRun: makeRun({ status: 'pending', item_id: null }) },
+    });
+    if (result.success) throw new Error('Expected the run to be refused');
+    expect(result.error).toContain("reads input 'prior' from history_of 'check'");
+    expect(store.claimPendingWorkflowRun).not.toHaveBeenCalled();
+  });
+});
+
 describe('run limit config', () => {
   it('an invalid concurrency number refuses the start with the config problem, not an ownership one', async () => {
     const invalid = new ConcurrencyConfigError(
@@ -926,4 +1024,87 @@ describe('a start the install holds back', () => {
       expect(mockExecuteDagWorkflow).toHaveBeenCalledTimes(1);
     }
   );
+});
+
+describe('a start waiting for a full resource', () => {
+  /**
+   * Runs a held start with a controlled wait: each poll's sleep resolves at once and is
+   * recorded, and `onPoll(n)` runs before the n-th poll's sleep returns.
+   */
+  async function waitWith(
+    store: Partial<IWorkflowStore>,
+    onPoll: (poll: number) => void | Promise<void>
+  ) {
+    const sleeps: number[] = [];
+    const sleep = spyOn(Bun, 'sleep').mockImplementation(async (ms: number | Date) => {
+      sleeps.push(Number(ms));
+      await onPoll(sleeps.length);
+    });
+    const run = makeRun({ codebase_id: 'codebase-1' });
+    const full = makeStore({ createWorkflowRun: mock(async () => run), ...store });
+    try {
+      const result = await startWorkflow({
+        store: full,
+        workflow: makeWorkflow({ resource: { name: 'pool' } }),
+      });
+      return { result, sleeps, run, store: full };
+    } finally {
+      sleep.mockRestore();
+    }
+  }
+
+  it('asks admission again at the next one-second poll after the slot frees, never failing the run', async () => {
+    let full = true;
+    const admitPendingRun = mock(async () =>
+      full ? { kind: 'run' as const, id: 'holder' } : null
+    );
+    const pendingRunSlotFull = mock(async () => full);
+    const { sleeps, run, store } = await waitWith({ admitPendingRun, pendingRunSlotFull }, poll => {
+      // Polls 1 and 2 find the slot full; it frees just after poll 2's read.
+      if (poll === 2) full = false;
+    });
+    expect(sleeps).toEqual([1000, 1000]);
+    // Try 1 admits and is held; poll 1 reads full and skips admission; poll 2 admits.
+    expect(admitPendingRun).toHaveBeenCalledTimes(2);
+    expect(pendingRunSlotFull).toHaveBeenCalledTimes(2);
+    expect(pendingRunSlotFull).toHaveBeenCalledWith({
+      resource: 'pool',
+      capacity: 1,
+      runId: run.id,
+    });
+    // Waiting never ends the run: nothing writes a terminal status while it waits.
+    expect(store.failWorkflowRun).not.toHaveBeenCalled();
+    expect(store.cancelWorkflowRun).not.toHaveBeenCalled();
+    expect(mockExecuteDagWorkflow).toHaveBeenCalledTimes(1);
+  });
+
+  it('refuses the start when the full-slot read fails, as admission failing does', async () => {
+    const invalid = new ConcurrencyConfigError(
+      '/home/config.yaml',
+      'bad capacity',
+      'Resource admissions'
+    );
+    const run = makeRun({ codebase_id: 'codebase-1' });
+    const { result, store } = await waitWith(
+      {
+        admitPendingRun: mock(async () => ({ kind: 'run' as const, id: 'holder' })),
+        pendingRunSlotFull: mock(async () => {
+          throw invalid;
+        }),
+        getWorkflowRun: mock(async () => ({ ...run, status: 'pending' as const })),
+        cancelWorkflowRun: mock(async () => ({ cancelled: true })),
+      },
+      () => undefined
+    );
+    expect(result).toMatchObject({
+      success: false,
+      error: expect.stringContaining('bad capacity'),
+    });
+    expect(store.cancelWorkflowRun).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.objectContaining({ cancel_reason: 'precondition_failed' }),
+      { pendingOnly: true }
+    );
+    expect(mockExecuteDagWorkflow).not.toHaveBeenCalled();
+  });
 });

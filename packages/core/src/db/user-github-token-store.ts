@@ -178,7 +178,16 @@ async function resolveAccessToken(userId: string): Promise<string | null> {
     return rereadRefreshedAccessToken(userId, key);
   }
 
-  await persistRefreshedToken(userId, row, refreshed, refreshToken);
+  const superseded = await persistRefreshedToken(
+    userId,
+    row.refresh_token_encrypted,
+    refreshed,
+    refreshToken,
+    key
+  );
+  // A disconnect or reconnect landed while GitHub answered. The refreshed token
+  // belongs to the grant the user replaced, so answer from the current row.
+  if (superseded) return rereadRefreshedAccessToken(userId, key);
   return refreshed.access_token;
 }
 
@@ -208,27 +217,43 @@ async function rereadRefreshedAccessToken(
   return null;
 }
 
+/**
+ * Save the rotated pair only while the row still holds the refresh token this
+ * refresh consumed. Every save encrypts with a fresh IV, so a disconnect or any
+ * reconnect (even to the same account) changes the ciphertext and wins.
+ * Returns true when the row was superseded and nothing was written.
+ */
 async function persistRefreshedToken(
   userId: string,
-  row: UserGithubTokenRow,
+  consumedRefreshCiphertext: string,
   refreshed: DeviceAccessToken,
-  refreshToken: string
-): Promise<void> {
+  refreshToken: string,
+  key: ReturnType<typeof getEncryptionKey>
+): Promise<boolean> {
   const now = Date.now();
+  const nextRefreshToken = refreshed.refresh_token ?? refreshToken;
   try {
-    await saveUserGithubToken({
-      userId,
-      githubUserId: row.github_user_id,
-      githubLogin: row.github_login,
-      accessToken: refreshed.access_token,
-      refreshToken: refreshed.refresh_token ?? refreshToken,
-      accessTokenExpiresAt: refreshed.expires_in
-        ? new Date(now + refreshed.expires_in * 1000)
-        : null,
-      refreshTokenExpiresAt: refreshed.refresh_token_expires_in
-        ? new Date(now + refreshed.refresh_token_expires_in * 1000)
-        : null,
-    });
+    const result = await pool.query(
+      `UPDATE remote_agent_user_github_tokens
+         SET access_token_encrypted = $1, refresh_token_encrypted = $2,
+             access_token_expires_at = $3, refresh_token_expires_at = $4,
+             updated_at = ${getDialect().now()}
+       WHERE user_id = $5 AND refresh_token_encrypted = $6`,
+      [
+        encryptToken(refreshed.access_token, key),
+        encryptToken(nextRefreshToken, key),
+        refreshed.expires_in ? new Date(now + refreshed.expires_in * 1000).toISOString() : null,
+        refreshed.refresh_token_expires_in
+          ? new Date(now + refreshed.refresh_token_expires_in * 1000).toISOString()
+          : null,
+        userId,
+        consumedRefreshCiphertext,
+      ]
+    );
+    if (result.rowCount !== 1) {
+      getLog().info({ userId }, 'user_github_token.refresh_superseded');
+      return true;
+    }
     getLog().info({ userId }, 'user_github_token.refreshed');
   } catch (err) {
     // GitHub already rotated the token, but we could not persist the new pair.
@@ -236,4 +261,5 @@ async function persistRefreshedToken(
     // state is visible, but still return the valid token for the current call.
     getLog().error({ err: err as Error, userId }, 'user_github_token.persist_failed');
   }
+  return false;
 }

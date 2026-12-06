@@ -9,6 +9,10 @@ sidebar:
   order: 14
 ---
 
+:::caution[Deprecated]
+The `sdlc` pack is deprecated and will be removed in a future release; every run you start of one of its workflows says so. The [Archon software factory](https://github.com/dynamous-community/archon-software-factory) fully replaces it: `archon plugin add dynamous-community/archon-software-factory`. To keep using the SDLC pack as it is, install its frozen copy as a plugin with `archon plugin add Wirasm/archon-sdlc-pack`. To maintain it yourself, then run `archon plugin copy Wirasm/archon-sdlc-pack`, which copies it into your project's `.archon/workflows/`, or publish your copy as a community plugin.
+:::
+
 This page is the operator manual for the bundled `sdlc` pack. Set the pack up first, with the [setup guide in the pack's README](https://github.com/coleam00/Archon/blob/dev/.archon/workflows/sdlc/README.md#set-up-the-pack). [The SDLC factory](/getting-started/sdlc-factory/) says what the factory is and what it writes. [SDLC pack workflows](/reference/sdlc-workflows/) lists every workflow and what it produces. This page says how the queues behave once they run: what each one picks up, what it decides on its own, what it asks, and what it writes down.
 
 ## Pack settings

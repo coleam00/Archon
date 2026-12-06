@@ -199,6 +199,10 @@ export function useAttentionStreamSSE(): void {
   }, []);
 }
 
+function conversationStreamUrl(conversationPlatformId: string): string {
+  return `${SSE_BASE_URL}/api/stream/${encodeURIComponent(conversationPlatformId)}`;
+}
+
 /**
  * Subscribe to a single run's conversation stream and invalidate the detail
  * caches on every interesting event. Skips connecting until a platform
@@ -216,9 +220,7 @@ export function useRunStreamSSE(conversationPlatformId: string | null, runId: st
   useEffect(() => {
     if (conversationPlatformId === null || runId === null) return;
 
-    const es = new EventSource(
-      `${SSE_BASE_URL}/api/stream/${encodeURIComponent(conversationPlatformId)}`
-    );
+    const es = new EventSource(conversationStreamUrl(conversationPlatformId));
 
     let messagesDirty = false;
     let runDirty = false;
@@ -326,9 +328,7 @@ export function useConversationSSE(
   useEffect(() => {
     if (conversationPlatformId === null) return;
 
-    const es = new EventSource(
-      `${SSE_BASE_URL}/api/stream/${encodeURIComponent(conversationPlatformId)}`
-    );
+    const es = new EventSource(conversationStreamUrl(conversationPlatformId));
 
     let messagesDirty = false;
     let flushTimer: ReturnType<typeof setTimeout> | null = null;

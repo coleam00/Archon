@@ -15,7 +15,7 @@ user/project/plugin MCP by default, including the servers of plugins the node na
 `plugins:`, and expose exactly the external servers in their declared file, plus
 governed native tools that Archon injects for the current workflow when applicable.
 
-MCP works with Claude, Codex, and Copilot workflow nodes. On Pi and OpenCode, a
+MCP works with Claude and Codex workflow nodes. On Pi, a
 node with a required `mcp:` fails the run before any node starts, and
 `archon validate workflows` reports it as an error. A node can instead declare its
 servers [optional](#optional-servers) and run without them.
@@ -70,7 +70,7 @@ file exists. Otherwise it runs without them:
 
 | Reason | When |
 |--------|------|
-| `provider_unsupported` | The node's provider cannot load MCP servers (Pi, OpenCode) |
+| `provider_unsupported` | The node's provider cannot load MCP servers (Pi) |
 | `config_missing` | The config file does not exist |
 
 The node's `node_started` and terminal rows record `mcp_unavailable` with the declared
@@ -278,9 +278,7 @@ nodes:
 This restricts which tools the node can call, not what those tools can do.
 An MCP server that exposes file or shell tools can still provide filesystem
 access or command execution. Codex does not support Archon's `allowed_tools` /
-`denied_tools` restrictions, so this pattern is not enforced on Codex. On Copilot,
-`allowed_tools: []` also removes the MCP tools; use `allowed_tools: ["mcp:*"]`
-there instead.
+`denied_tools` restrictions, so this pattern is not enforced on Codex.
 
 ## Connection Failure Handling
 
@@ -301,9 +299,8 @@ Required MCP server "github" could not connect (failed): spawn ENOENT
 ```
 
 Check your config file path, server command, and environment variables if this happens.
-Copilot still reports the failure as a warning and runs the node without that server's tools.
 
-Claude, Codex, and Copilot report each server's status as an `mcp_server_status`
+Claude and Codex report each server's status as an `mcp_server_status`
 provider event, which the run record keeps with the server name and the vendor's error.
 
 Claude's and Codex's strict workflow configuration prevents undeclared user/plugin MCPs

@@ -7,8 +7,10 @@ import {
 } from './operations';
 import {
   runForgeOverviewConformance,
+  runForgePrHeadConformance,
   runForgeReadConformance,
   type ForgeOverviewConformanceCase,
+  type ForgePrHeadConformanceCase,
   type ForgeReadConformanceCase,
 } from './outbound-conformance';
 
@@ -170,5 +172,35 @@ test('overview conformance reports a wrong count, an invented stat and a missing
   ]);
   expect(await overviewFailures({ repo: { ...repo, path: 'other/repo' } })).toEqual([
     'overview: no valid overview of the requested repository',
+  ]);
+});
+
+const headSha = 'a'.repeat(40);
+const headCase: ForgePrHeadConformanceCase = {
+  name: 'fork head',
+  request: { operationId: 'head', op: 'pr.head', ref },
+  expected: { revision: headSha, ref: 'refs/pull/1/head' },
+};
+const headFailures = (value: object) =>
+  runForgePrHeadConformance(
+    async () =>
+      ({ operationId: 'head', ok: true, result: { op: 'pr.head', value } }) as ForgeResponse,
+    overviewMetadata,
+    [headCase]
+  );
+
+test('pr.head conformance accepts the head commit and ref the fixture set up', async () => {
+  expect(await headFailures({ pr: ref, revision: headSha, ref: 'refs/pull/1/head' })).toEqual([]);
+});
+
+test('pr.head conformance reports another head, another pull request and a malformed ref', async () => {
+  expect(
+    await headFailures({ pr: ref, revision: 'b'.repeat(40), ref: 'refs/pull/1/head' })
+  ).toEqual(['fork head: head revision or ref differs']);
+  expect(
+    await headFailures({ pr: { ...ref, number: 2 }, revision: headSha, ref: 'refs/pull/2/head' })
+  ).toEqual(['fork head: no valid head of the requested pull request']);
+  expect(await headFailures({ pr: ref, revision: headSha, ref: 'pull/1/head' })).toEqual([
+    'fork head: no valid head of the requested pull request',
   ]);
 });

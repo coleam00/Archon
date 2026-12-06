@@ -144,6 +144,8 @@ export const DIRECT_START_HOST_ID = 'direct-start';
 export type StartBindingInspection = z.infer<typeof startBindingInspectionSchema> & {
   requestStatus: ResourceStartRequestInspection['status'] | null;
   disposition: ResourceStartDisposition | null;
+  /** The start a refusal at a limit requested in its place (`RefusedPreparation`). */
+  atLimit?: NonNullable<BindingRefusal['atLimit']>;
 };
 
 export interface StartReceiptInspection {
@@ -268,11 +270,12 @@ export interface HeldPreparation {
 /**
  * A binding start admission refused at its binding's start limit on the item (`limit`), or
  * because a limited start names no item to count on. The binding is `rejected` with
- * `reason`; no request or run is written.
+ * `reason`; no request or run is written for it, but a limit's `atLimit` start was, pending.
  */
 export interface RefusedPreparation {
   status: 'refused';
   reason: string;
+  atLimitReceiptId?: string;
 }
 
 /**
@@ -709,6 +712,17 @@ export interface IResourceStartStore {
     capacity: number;
     launch: PreparedWorkflowLaunch;
   }): Promise<ResourceBlocker | null>;
+  /**
+   * Whether `admitPendingRun` would certainly find `resource` full now. A read that may be stale
+   * and never admits, so a waiting start takes no write lock between tries; core's implementation
+   * states the ordering it gives. False for a run no longer pending, so the next try sees a
+   * cancel; a store with no write lock to spare always answers false.
+   */
+  pendingRunSlotFull(input: {
+    resource: string;
+    capacity: number;
+    runId: string;
+  }): Promise<boolean>;
   drainResourceStarts(options: {
     resource: string;
     hostId: string;

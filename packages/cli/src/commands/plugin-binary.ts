@@ -39,8 +39,6 @@ import {
   type ChatPluginDescriptor,
 } from '@archon/chat-contract/descriptor';
 import { getRegisteredProviders, maintainedDescriptors } from '@archon/providers';
-import { registerCopilotProvider } from '@archon/providers/community/copilot';
-import { registerOpencodeProvider } from '@archon/providers/community/opencode';
 import type { PluginRef, ResolvedBinarySource } from './plugin-source';
 import { inspectChatPlugin } from './inspect-chat-plugin';
 import { publishPlugin } from './publish-plugin';
@@ -91,8 +89,6 @@ async function inspectInstallableProvider(
     throw new Error(providerVersionMismatchMessage(descriptor.id, descriptor.version, version));
   }
   const registration = processProviderRegistration(descriptor, [stagedBinary]);
-  registerOpencodeProvider();
-  registerCopilotProvider();
   // Maintained ids stay reserved whether this host runs them from source or from receipts.
   const reserved = MAINTAINED_PROVIDER_IDS.filter(entry => entry !== descriptor.id).map(entry =>
     processProviderRegistration(maintainedDescriptors[entry], [stagedBinary])

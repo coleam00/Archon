@@ -10,7 +10,7 @@ interface WindowClient {
   navigate: (url: string) => Promise<unknown>;
 }
 
-function worker(windows: WindowClient[] = []) {
+function worker(windows: WindowClient[] = [], scope = 'https://archon.example/') {
   const listeners = new Map<string, (event: unknown) => void>();
   const showNotification = mock(async (_title: string, _options: NotificationOptions) => {});
   const openWindow = mock(async (_url: string) => {});
@@ -22,7 +22,7 @@ function worker(windows: WindowClient[] = []) {
         location: { origin: 'https://archon.example' },
         addEventListener: (name: string, listener: (event: unknown) => void) =>
           listeners.set(name, listener),
-        registration: { showNotification },
+        registration: { showNotification, scope },
         // Mirrors Clients.matchAll: uncontrolled tabs are listed only on request.
         clients: {
           matchAll: async (options: { includeUncontrolled?: boolean } = {}) =>
@@ -95,4 +95,11 @@ test('click opens a new window when the open console tab is not controlled by th
   await sw.dispatch('notificationclick', event);
   expect(navigate).not.toHaveBeenCalled();
   expect(sw.openWindow).toHaveBeenCalledWith('https://archon.example/runs/run-1');
+});
+
+test('click opens the run under the base path the worker was registered at', async () => {
+  const event = { notification: { close: mock(() => {}), data: { runId: 'run-1' } } };
+  const sw = worker([], 'https://archon.example/tools/archon/');
+  await sw.dispatch('notificationclick', event);
+  expect(sw.openWindow).toHaveBeenCalledWith('https://archon.example/tools/archon/runs/run-1');
 });
