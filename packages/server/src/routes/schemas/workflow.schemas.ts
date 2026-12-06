@@ -266,18 +266,16 @@ export const workflowRunListResponseSchema = z
   .object({ runs: z.array(workflowRunSchema) })
   .openapi('WorkflowRunListResponse');
 
-/** Every event type this Archon writes: the engine's closed list. */
-export const workflowEventTypeSchema = z.enum(WORKFLOW_EVENT_TYPES).openapi('WorkflowEventType');
+/**
+ * Every event type this Archon writes: the engine's closed list. Registered beside the routes
+ * rather than referenced from `WorkflowEvent`, whose `event_type` stays a plain string because
+ * a row an older Archon wrote keeps a type that may have left this list.
+ */
+export const workflowEventTypeSchema = z.enum(WORKFLOW_EVENT_TYPES);
 
 /** A workflow event record (wire shape). */
 export const workflowEventSchema = workflowEventRowSchema
   .extend({
-    // A row an older Archon wrote keeps its stored type, which this Archon's list may no
-    // longer hold, so the wire type stays open beside the closed list.
-    event_type: z.union([workflowEventTypeSchema, z.string()]).openapi({
-      description:
-        'One of `WorkflowEventType`, or, on a row an older Archon wrote, a type no longer in that list. A client handles an unknown value.',
-    }),
     created_at: z.string().datetime(),
     cost_scope: nodeCostScopeSchema.optional().openapi({
       description:
