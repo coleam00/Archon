@@ -32,7 +32,7 @@ import {
 } from './schemas/item-held-start';
 import { operatorPause, operatorPauseSchema } from './schemas/operator-pause';
 import { itemLinkDegradedSchema, itemLinkKindSchema, type ItemLink } from './schemas/item-link';
-import { itemRulingDegradedSchema, itemRulingSchema } from './schemas/item-ruling';
+import { itemRulingDegradedSchema } from './schemas/item-ruling';
 import {
   itemMergeDegradedSchema,
   itemMergeSchema,
@@ -48,18 +48,9 @@ import { ItemLandingUnresolvedError, resolveItemLanding } from './item-landing';
 import { itemDependencySchema, readDependsOn } from './item-depends-on';
 import { readWorkOrder } from './work-order';
 import { workOrderMemberUnreadableSchema, workOrderSchema } from './schemas/work-order';
-import { recordSurfaceSchema } from './schemas/record-surface';
 import { parseRunUsage } from './schemas/run-usage';
 import { itemWaitSubjectSchema } from './schemas/item-wait';
-import { workflowRunStatusSchema } from './schemas/run-status';
-import {
-  attentionAnswererSchema,
-  attentionAnsweringRunSchema,
-  attentionAnswerSchema,
-  workflowItemSchema,
-  type WorkflowItem,
-  type WorkflowRun,
-} from './schemas/workflow-run';
+import { workflowItemSchema, type WorkflowItem, type WorkflowRun } from './schemas/workflow-run';
 import type { WorkflowEventRow } from './schemas/workflow-event';
 import { awaitingExecutionSchema } from './schemas/start-executor';
 import {
@@ -67,7 +58,6 @@ import {
   PR_HEAD_METADATA_KEY,
   prHeadRunMetadataSchema,
   queuedItemStartSchema,
-  type QueuedItemStart,
   readResourceStartReceiptId,
   startCause,
   startCauseSchema,
@@ -77,11 +67,8 @@ import type { IWorkflowStore } from './store';
 import {
   awaitingExecution,
   type StartExecutorObserver,
-  type SkippedItemStart,
   type ResourceStartRequestInspection,
 } from './resource-start-store';
-import { itemHolder, itemHolders } from './item-hold';
-import { runOwnerObservationSchema } from './schemas/workflow-run-listing';
 import { readCompletedRunResult, resultCommitOf } from './run-result';
 import { getTerminalRecord } from './terminal-record';
 import { changeSizeSchema } from './schemas/change-size';
@@ -90,29 +77,18 @@ import { runFields, runFieldsSchema } from './run-fields';
 import { itemStartLimitSchema, type LimitBindingsReader, withLimitBindings } from './start-limit';
 import { readLinked } from './item-parts';
 import { itemStanding, itemStandingSchema, type ItemStanding } from './item-standing';
-import { askAnswers, itemAnswer } from './item-answers';
+import { askAnswers, itemAnswer, itemAnswerSchema } from './item-answers';
+import { itemHeldBehindSchema, itemHolds, type ItemHeldBehind } from './item-held-behind';
+
+// Parts of the item read's shape, owned where they are built.
+export type { ItemAnswer } from './item-answers';
+export type { ItemHeldBehind } from './item-held-behind';
 
 let cachedLog: ReturnType<typeof createLogger> | undefined;
 function getLog(): ReturnType<typeof createLogger> {
   if (!cachedLog) cachedLog = createLogger('workflow.item-read');
   return cachedLog;
 }
-
-/**
- * The run of the same workflow that holds the item, which a start waits behind or was
- * refused for. `owner` is what the reading process observes about that run's execution
- * owner while its state needs one (`observeRunOwner`: running, or paused on a sub-run that
- * runs in its process). `unreachable`: its owner is gone, and only an operator's
- * `archon workflow resume` or `archon workflow abandon` moves it. Null when the run needs
- * no owner now or the reader observes no owners. The engine never ends that run by itself.
- */
-export const itemHeldBehindSchema = z.object({
-  runId: z.string(),
-  workflow: z.string(),
-  status: workflowRunStatusSchema,
-  owner: runOwnerObservationSchema.nullable(),
-});
-export type ItemHeldBehind = z.infer<typeof itemHeldBehindSchema>;
 
 export const itemRunSchema = runFieldsSchema.extend({
   /** Whether this run observes its item rather than acting as one of its steps. */
@@ -198,81 +174,6 @@ export const itemSkippedStartSchema = z.object({
   heldBehind: itemHeldBehindSchema.nullable(),
 });
 export type ItemSkippedStart = z.infer<typeof itemSkippedStartSchema>;
-
-/**
- * Where an answer was recorded. A field the event row does not carry is null, so an older
- * row still reads as an answer with its run, node and time.
- */
-const answerFields = {
-  runId: z.string(),
-  node: z.string().nullable(),
-  occurrence: z.string().nullable(),
-  at: z.string(),
-  via: recordSurfaceSchema.nullable(),
-};
-
-/**
- * One recorded answer: `attention` answers a question (`wait_answered`), `gate` resolves an
- * approval gate (`approval_received`), `ruling` is a decision recorded on the item with no
- * question asked (`ItemRuling`), which no run holds. `text` on a gate is its comment, or a
- * rejection's reason. A withdrawn ruling stays, with `withdrawn` set. `ask` answers or
- * withdraws an ask a completed run left, and `asks_settled` records that the last open ask
- * of that run's set closed, with how many were answered and withdrawn: `answered: 0` means
- * nothing was. Both read from the item's ask rows, not from run events, so they stay on the
- * item after the run that left the asks is deleted; `runId` names that run, `node` and
- * `occurrence` are null. A set that a newer one replaced before it closed never settles. A
- * set with an ask row that cannot be read does not settle in the read either; `degraded`
- * names its run.
- */
-export const itemAnswerSchema = z.discriminatedUnion('kind', [
-  z.object({
-    kind: z.literal('attention'),
-    ...answerFields,
-    answer: attentionAnswerSchema.nullable(),
-    by: attentionAnswererSchema.nullable(),
-    /** Reported from the answering run's environment and not verified. */
-    fromRun: attentionAnsweringRunSchema.nullable(),
-  }),
-  z.object({
-    kind: z.literal('gate'),
-    ...answerFields,
-    decision: z.string().nullable(),
-    text: z.string().nullable(),
-  }),
-  itemRulingSchema,
-  z.object({
-    kind: z.literal('ask'),
-    ...answerFields,
-    /** The ask's ref, as the queue listed it. */
-    ref: z.string(),
-    /** What was asked. */
-    question: z.string(),
-    /** Null for a withdrawal. */
-    answer: attentionAnswerSchema.nullable(),
-    /** The option the answer chose and what it does; null when none is recorded. */
-    chosen: z.object({ id: z.string(), does: z.string() }).nullable(),
-    withdrawn: z.boolean(),
-    by: attentionAnswererSchema.nullable(),
-    /** Reported from the answering run's environment and not verified. */
-    fromRun: attentionAnsweringRunSchema.nullable(),
-  }),
-  z.object({
-    kind: z.literal('asks_settled'),
-    ...answerFields,
-    answered: z.number().int().nonnegative(),
-    withdrawn: z.number().int().nonnegative(),
-  }),
-]);
-export type ItemAnswer = z.infer<typeof itemAnswerSchema>;
-
-/** Every answer kind, checked against `ItemAnswer` so a new kind cannot be left out. */
-export const itemAnswerKindSchema = z.enum({
-  attention: 'attention',
-  gate: 'gate',
-  ruling: 'ruling',
-  ask: 'ask',
-  asks_settled: 'asks_settled',
-} satisfies { [Kind in ItemAnswer['kind']]: Kind });
 
 /**
  * A link seen from the item read: `outgoing` when this item is the link's `from` (it
@@ -461,82 +362,6 @@ async function itemRun(
     // One run's unreadable record must not fail the whole item read; that run's own start
     // refuses on it (`readPrHead`).
     prHead: prHeadRunMetadataSchema.safeParse(run.metadata?.[PR_HEAD_METADATA_KEY]).data ?? null,
-  };
-}
-
-/**
- * Who holds the item for each of its workflows, from the item's own runs (`itemHolders`),
- * and a reader of the run a start is held behind. A pending run's start request says
- * whether it was admitted.
- */
-async function itemHolds(source: ItemReadSource, itemId: string, runs: readonly WorkflowRun[]) {
-  const requests = new Map<string, ResourceStartRequestInspection | null>();
-  for (const run of runs)
-    if (run.status === 'pending')
-      requests.set(run.id, await source.store.getResourceStartRequest(run.id));
-  // A start refused because a run held the item records that run on its cancellation.
-  const cancelled = runs.filter(run => run.status === 'cancelled').map(run => run.id);
-  const refusedBy = new Map<string, string>();
-  if (cancelled.length > 0)
-    for (const [runId, events] of await source.store.listEventsForRuns(cancelled, [
-      'workflow_cancelled',
-    ])) {
-      const holder = events.map(event => event.data.held_by_run_id).find(id => id !== undefined);
-      if (typeof holder === 'string') refusedBy.set(runId, holder);
-    }
-  const rows = runs.map(run => ({
-    id: run.id,
-    workflow_name: run.workflow_name,
-    item_id: itemId,
-    status: run.status,
-    admitted: requests.get(run.id)?.status === 'admitted',
-  }));
-  const byId = new Map(runs.map(run => [run.id, run]));
-  const behind = new Map<string, Promise<ItemHeldBehind>>();
-  const describe = (runId: string): Promise<ItemHeldBehind> | null => {
-    const run = byId.get(runId);
-    if (run === undefined) return null;
-    let read = behind.get(runId);
-    if (read === undefined) {
-      read = (async () => ({
-        runId,
-        workflow: run.workflow_name,
-        status: run.status,
-        owner: source.ownerLost === undefined ? null : await source.ownerLost.observe(run),
-      }))();
-      behind.set(runId, read);
-    }
-    return read;
-  };
-  // Leave the start's own run out before choosing the oldest holder, as the claim does: an
-  // admitted pending run holds the item itself and would otherwise hide a newer holder.
-  const holderOf = (runId: string, workflow: string): Promise<ItemHeldBehind> | null => {
-    const held = itemHolders(rows.filter(row => row.id !== runId));
-    const holder = itemHolder(held, { runId, workflow, itemId });
-    return holder === undefined ? null : describe(holder);
-  };
-  return {
-    request: (runId: string) => requests.get(runId) ?? null,
-    /**
-     * A pending run waits behind another run of its workflow on the item: a hand start that
-     * has not won its turn, or an admitted run whose claim is refused for that holder.
-     */
-    runHeldBehind: (run: WorkflowRun) => {
-      const refused = refusedBy.get(run.id);
-      if (refused !== undefined)
-        return byId.get(refused)?.workflow_name === run.workflow_name ? describe(refused) : null;
-      return run.status === 'pending' ? holderOf(run.id, run.workflow_name) : null;
-    },
-    /** A queued start waits behind its workflow's holder now, not the blocker it stored. */
-    queuedHeldBehind: (start: QueuedItemStart) =>
-      start.workflow === null ? null : holderOf(start.requestId, start.workflow),
-    /** A skipped start keeps the blocker it was refused for. */
-    skippedHeldBehind: (start: SkippedItemStart) => {
-      const blocker = start.blockerRunId === null ? undefined : byId.get(start.blockerRunId);
-      return blocker !== undefined && blocker.workflow_name === start.workflow
-        ? describe(blocker.id)
-        : null;
-    },
   };
 }
 
