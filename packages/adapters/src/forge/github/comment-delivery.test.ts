@@ -82,7 +82,7 @@ describe('message splitting', () => {
     expect(payloads(mockCreateComment)).toEqual([first, second]);
   });
 
-  // The comment splitter before the shared one gave these payloads for each reply.
+  // Opening-newline cases, with the payloads the old comment splitter gave.
   test.each<[string, string, string[]]>([
     [
       'one leading newline before two paragraphs',
@@ -99,7 +99,7 @@ describe('message splitting', () => {
       `\n${'a'.repeat(64500)}\n${'b'.repeat(1000)}`,
       ['a'.repeat(64500), 'b'.repeat(1000)],
     ],
-  ])('splits %s as before', async (_, message, expected) => {
+  ])('splits %s', async (_, message, expected) => {
     const mockCreateComment = makeCreateCommentMock();
 
     await createDelivery(mockCreateComment).send('owner/repo#123', message);
