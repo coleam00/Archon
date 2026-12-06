@@ -356,6 +356,21 @@ export function isScheduledWorkflowResume(value: unknown): value is ScheduledWor
   return scheduledWorkflowResumeSchema.safeParse(value).success;
 }
 
+/**
+ * The quota schedule a failed run still waits on: valid and not yet triggered, so a wake pass
+ * resumes the run once `resumeAt` passes. Undefined for any other run.
+ */
+export function pendingScheduledResume(
+  run: Pick<WorkflowRun, 'status' | 'metadata'>
+): ScheduledWorkflowResume | undefined {
+  const scheduled = run.metadata.scheduled_resume;
+  return run.status === 'failed' &&
+    isScheduledWorkflowResume(scheduled) &&
+    scheduled.triggeredAt === undefined
+    ? scheduled
+    : undefined;
+}
+
 export type WorkflowDeadlineWaitContext = Extract<WorkflowWaitContext, { resumeAt: string }>;
 
 /** The validated deadline-bearing wait for a paused run, if it has one. */

@@ -161,7 +161,12 @@ const mockPiEnvVars: Record<string, readonly string[]> = {
   openai: ['OPENAI_API_KEY'],
 };
 
+const { processScopedProviderSettings } = await import(
+  '../../../../providers/src/maintained-descriptors'
+);
+
 mock.module('@archon/providers', () => ({
+  processScopedProviderSettings,
   providerRegistry,
   isRegisteredProvider: () => true,
   getRegistration: () => ({
