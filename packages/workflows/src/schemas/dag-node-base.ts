@@ -136,7 +136,9 @@ export const dagNodeBaseSchema = z.object({
   // Post-run tree-integrity assertion (#2771): when explicitly `false`, the engine
   // snapshots the git working tree before the node runs and fails the node with an
   // error naming it if the snapshot changed — outside the run's engine-owned
-  // directories (artifacts/state/logs). Enforced for exec and agent nodes; warned
+  // directories (artifacts/state/logs). New untracked files alone are moved to the
+  // run's artifacts with a warning instead when the run holds its worktree alone
+  // (#6750, see assertCheckoutUntouched). Enforced for exec and agent nodes; warned
   // as ignored on wait and workflow (sub-run) nodes, whose execution is not a
   // single checkout-scoped payload. Absent means no enforcement. A layer of guarded
   // nodes only runs concurrently; a layer mixing guarded nodes with any node that

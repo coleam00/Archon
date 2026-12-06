@@ -25,13 +25,8 @@ mock.module('@archon/paths', () => ({
   createLogger: mock(() => mockLogger),
 }));
 
-const {
-  registerGiteaWebhookRoute,
-  registerGitlabWebhookRoute,
-  registerGithubWebhookRoute,
-  registerWebhookSourceRoutes,
-  MAX_WEBHOOK_BODY_BYTES,
-} = await import('./webhooks');
+const { registerGithubWebhookRoute, registerWebhookSourceRoutes, MAX_WEBHOOK_BODY_BYTES } =
+  await import('./webhooks');
 type GithubWebhookTarget = import('./webhooks').GithubWebhookTarget;
 
 const mockReceiveWebhook = mock(
@@ -585,120 +580,4 @@ test('the webhook limit does not apply to other routes', async () => {
   });
   expect(response.status).toBe(200);
   expect(await response.json()).toEqual({ size: bodyLimit + 1 });
-});
-
-describe('POST /webhooks/gitea', () => {
-  const secret = 'gitea-route-test-secret';
-  const sign = (bytes: Uint8Array) => createHmac('sha256', secret).update(bytes).digest('hex');
-
-  function setup() {
-    const app = new OpenAPIHono();
-    const handleWebhook = mock(async (_payload: Uint8Array, _signature: string) => undefined);
-    registerGiteaWebhookRoute(app, { handleWebhook });
-    return { app, handleWebhook };
-  }
-
-  test('hands the adapter the exact signed bytes, BOM included', async () => {
-    const { app, handleWebhook } = setup();
-    const bytes = new Uint8Array([0xef, 0xbb, 0xbf, ...new TextEncoder().encode('{}')]);
-    const response = await app.request('/webhooks/gitea', {
-      method: 'POST',
-      headers: { 'x-gitea-signature': sign(bytes) },
-      body: bytes,
-    });
-    expect(response.status).toBe(200);
-    const [received, signature] = handleWebhook.mock.calls[0] ?? [];
-    expect(received).toEqual(bytes);
-    expect(signature).toBe(sign(bytes));
-  });
-
-  test('rejects a request without a signature header before reading the body', async () => {
-    const { app, handleWebhook } = setup();
-    const stream = streamedBody([new Uint8Array([1])]);
-    const response = await app.request('/webhooks/gitea', { method: 'POST', body: stream.body });
-    expect(response.status).toBe(400);
-    expect(stream.pulls).toBe(0);
-    expect(handleWebhook).not.toHaveBeenCalled();
-  });
-
-  test('returns 413 on a declared oversize body before pulling', async () => {
-    const { app, handleWebhook } = setup();
-    const stream = streamedBody([new Uint8Array([1])]);
-    const response = await app.request('/webhooks/gitea', {
-      method: 'POST',
-      headers: { 'x-gitea-signature': 'signed', 'content-length': String(bodyLimit + 1) },
-      body: stream.body,
-    });
-    expect(response.status).toBe(413);
-    expect(stream.pulls).toBe(0);
-    expect(handleWebhook).not.toHaveBeenCalled();
-  });
-
-  test('stops and cancels a streamed body on the chunk that crosses the limit', async () => {
-    const { app, handleWebhook } = setup();
-    const stream = streamedBody([new Uint8Array(bodyLimit), new Uint8Array([1])]);
-    const response = await app.request('/webhooks/gitea', {
-      method: 'POST',
-      headers: { 'x-gitea-signature': 'signed' },
-      body: stream.body,
-    });
-    expect(response.status).toBe(413);
-    expect(stream.cancelled).toBe(true);
-    expect(handleWebhook).not.toHaveBeenCalled();
-  });
-});
-
-describe('POST /webhooks/gitlab', () => {
-  function setup() {
-    const app = new OpenAPIHono();
-    const handleWebhook = mock(async (_payload: string, _token: string) => undefined);
-    registerGitlabWebhookRoute(app, { handleWebhook });
-    return { app, handleWebhook };
-  }
-
-  test('hands the adapter the body and token', async () => {
-    const { app, handleWebhook } = setup();
-    const response = await app.request('/webhooks/gitlab', {
-      method: 'POST',
-      headers: { 'x-gitlab-token': 'secret' },
-      body: '{"a":1}',
-    });
-    expect(response.status).toBe(200);
-    expect(handleWebhook).toHaveBeenCalledWith('{"a":1}', 'secret');
-  });
-
-  test('rejects a request without a token header before reading the body', async () => {
-    const { app, handleWebhook } = setup();
-    const stream = streamedBody([new Uint8Array([1])]);
-    const response = await app.request('/webhooks/gitlab', { method: 'POST', body: stream.body });
-    expect(response.status).toBe(400);
-    expect(stream.pulls).toBe(0);
-    expect(handleWebhook).not.toHaveBeenCalled();
-  });
-
-  test('returns 413 on a declared oversize body before pulling', async () => {
-    const { app, handleWebhook } = setup();
-    const stream = streamedBody([new Uint8Array([1])]);
-    const response = await app.request('/webhooks/gitlab', {
-      method: 'POST',
-      headers: { 'x-gitlab-token': 'any', 'content-length': String(bodyLimit + 1) },
-      body: stream.body,
-    });
-    expect(response.status).toBe(413);
-    expect(stream.pulls).toBe(0);
-    expect(handleWebhook).not.toHaveBeenCalled();
-  });
-
-  test('stops and cancels a streamed body on the chunk that crosses the limit', async () => {
-    const { app, handleWebhook } = setup();
-    const stream = streamedBody([new Uint8Array(bodyLimit), new Uint8Array([1])]);
-    const response = await app.request('/webhooks/gitlab', {
-      method: 'POST',
-      headers: { 'x-gitlab-token': 'any' },
-      body: stream.body,
-    });
-    expect(response.status).toBe(413);
-    expect(stream.cancelled).toBe(true);
-    expect(handleWebhook).not.toHaveBeenCalled();
-  });
 });

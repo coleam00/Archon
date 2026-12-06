@@ -40,10 +40,10 @@ export const roadmapItems: RoadmapItem[] = [
     title: 'Adapters & Deployment',
     status: 'shipped',
     version: 'v0.2',
-    description: 'Trigger Archon workflows from any surface — Slack, Telegram, GitHub, Web UI, Discord — and deploy anywhere.',
+    description: 'Trigger Archon workflows from Slack, GitHub, the Web UI or the CLI, and deploy anywhere.',
     bullets: [
-      'Official adapters: Slack, Telegram, GitHub, Web',
-      'Community adapters: Discord, GitLab, Gitea',
+      'Adapters: Slack (chat plugin), GitHub, Web UI, CLI',
+      'Other chat platforms and forges as community plugins',
       'Docker & cloud deployment guides',
       'Windows native support',
     ],

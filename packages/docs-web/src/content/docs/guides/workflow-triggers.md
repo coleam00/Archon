@@ -970,7 +970,7 @@ To update Archon, you do not need to wait for running runs to end: a run that en
 
 ## Configure GitHub event starts
 
-Every webhook route (`/webhooks/github`, `/webhooks/gitea`, and `/webhooks/sources/:sourceInstanceId`) accepts bodies up to **32 MiB (33,554,432 bytes)**, inclusive. A larger body receives HTTP **413** before its signature is checked, including a streamed delivery without `Content-Length`. Archon stops reading at the limit and creates no receipt or workflow start. Other API routes do not have this limit.
+Every webhook route (`/webhooks/github` and `/webhooks/sources/:sourceInstanceId`) accepts bodies up to **32 MiB (33,554,432 bytes)**, inclusive. A larger body receives HTTP **413** before its signature is checked, including a streamed delivery without `Content-Length`. Archon stops reading at the limit and creates no receipt or workflow start. Other API routes do not have this limit.
 
 GitHub event starts use the GitHub source plugin. Archon carries it: name it in a source's entry as `"module": "archon:github"`, as below. There is nothing to install or build, on a release binary, Homebrew or a source checkout, and it does not require the GitHub chat adapter or an outbound GitHub token. A release binary carries the plugin of its own version, and a source checkout runs it from source, so it always matches the engine that loads it, also after an upgrade. An `archon:` name this Archon does not carry fails to load, naming the ones it does.
 
