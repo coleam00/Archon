@@ -41,10 +41,14 @@ interface CheckoutEntry {
 
 type CheckoutSnapshot = ReadonlyMap<string, CheckoutEntry>;
 
-/** A guarded node's pre-run observation: its dirty paths, and HEAD when cleanup may run. */
+/**
+ * A guarded node's pre-run observation: its dirty paths and, when the run may clean up
+ * scratch, the evidence `scratchOnly` needs to prove a path was absent before the node.
+ */
 interface GuardBaseline {
   paths: CheckoutSnapshot;
-  head: string | undefined;
+  /** `undefined` when cleanup is off or Git could not say: nothing is then scratch. */
+  absence: { head: string; ignored: readonly string[] } | undefined;
 }
 
 async function fingerprint(path: string): Promise<CheckoutContent> {
@@ -120,11 +124,39 @@ export async function snapshotGuardedNode(
 ): Promise<GuardBaseline | undefined> {
   if (node.mutates_checkout !== false) return undefined;
   ctx.guardedLayerSnapshots?.add(node.id);
-  const [paths, head] = await Promise.all([
+  const [paths, absence] = await Promise.all([
     snapshotCheckout(ctx.cwd, excludeDirs),
-    ctx.guardedScratchCleanup === true ? readHead(ctx.cwd) : undefined,
+    ctx.guardedScratchCleanup === true ? readAbsenceEvidence(ctx.cwd) : undefined,
   ]);
-  return paths === undefined ? undefined : { paths, head };
+  return paths === undefined ? undefined : { paths, absence };
+}
+
+/**
+ * HEAD and the paths Git ignores (a wholly ignored directory as one `dir/` entry): the
+ * dirty snapshot omits a clean tracked file and an ignored one, so these say a path
+ * the node leaves untracked was not there before. An unborn HEAD or a failed read gives
+ * `undefined`, which only withholds cleanup.
+ */
+async function readAbsenceEvidence(cwd: string): Promise<GuardBaseline['absence']> {
+  try {
+    const [head, { stdout }] = await Promise.all([
+      readHead(cwd),
+      execFileAsync(
+        'git',
+        ['status', '--porcelain=v1', '-z', '--ignored=matching', '--untracked-files=all'],
+        { cwd, timeout: 10_000 }
+      ),
+    ]);
+    if (head === undefined) return undefined;
+    const ignored = stdout
+      .split('\0')
+      .filter(record => record.startsWith('!! '))
+      .map(record => record.slice(3));
+    return { head, ignored };
+  } catch (error) {
+    getLog().warn({ cwd, err: error }, 'dag_checkout_scratch_evidence_unavailable');
+    return undefined;
+  }
 }
 
 /**
@@ -148,27 +180,47 @@ async function readHead(cwd: string): Promise<string | undefined> {
 }
 
 /**
- * The changed paths when the whole change is new scratch (#6750): HEAD was born and did
- * not move (so nothing was committed, including an untracking), and every changed path
- * was absent from the pre-run dirty set, is untracked now, and is a file or symlink.
- * Any other change — a deletion, a staged or renamed path, an edit to a file that was
- * already dirty or untracked, a directory — returns `undefined`.
+ * The one validator for scratch cleanup (#6750): the changed paths when the whole report
+ * is new scratch, else `undefined`. HEAD was born and did not move, so nothing was
+ * committed, an untracking included. Every changed path is untracked now and a file or
+ * symlink, and provably absent before the node: not dirty then, not ignored then (a
+ * cleared exclude rule surfaces an old file), and not a spelling of a path the index
+ * tracks (a case-only rename on a case-insensitive checkout shows only `?? NEW`).
+ * Paths are compared without case, so an alias never passes as new.
  */
-function scratchOnly(
+async function scratchOnly(
+  cwd: string,
   before: GuardBaseline,
-  after: GuardBaseline,
+  after: { paths: CheckoutSnapshot; head: string | undefined },
   changed: readonly string[]
-): string[] | undefined {
-  if (before.head === undefined || before.head !== after.head) return undefined;
-  const scratch = changed.every(path => {
+): Promise<string[] | undefined> {
+  const { absence } = before;
+  if (absence === undefined || absence.head !== after.head) return undefined;
+  const fold = (path: string): string => path.toLowerCase();
+  const dirtyBefore = new Set([...before.paths.keys()].map(fold));
+  const ignoredBefore = absence.ignored.map(fold);
+  const candidate = (path: string): boolean => {
     const entry = after.paths.get(path);
+    const folded = fold(path);
     return (
-      !before.paths.has(path) &&
       entry?.status === '??' &&
-      (entry.content.kind === 'file' || entry.content.kind === 'symlink')
+      (entry.content.kind === 'file' || entry.content.kind === 'symlink') &&
+      !dirtyBefore.has(folded) &&
+      !ignoredBefore.some(i => (i.endsWith('/') ? folded.startsWith(i) : folded === i))
     );
-  });
-  return scratch ? [...changed] : undefined;
+  };
+  if (!changed.every(candidate)) return undefined;
+  try {
+    const { stdout } = await execFileAsync(
+      'git',
+      ['ls-files', '-z', '--', ...changed.map(path => `:(icase,literal,top)${path}`)],
+      { cwd, timeout: 10_000 }
+    );
+    return stdout === '' ? [...changed] : undefined;
+  } catch (error) {
+    getLog().warn({ cwd, err: error }, 'dag_checkout_scratch_evidence_unavailable');
+    return undefined;
+  }
 }
 
 /**
@@ -182,7 +234,7 @@ async function moveScratch(
   ctx: Pick<RunLayersContext, 'deps' | 'artifactsDir'>,
   execution: NonNullable<NodeExecutionResult['execution']>,
   paths: readonly string[],
-  after: GuardBaseline
+  after: CheckoutSnapshot
 ): Promise<boolean> {
   const root = resolvePath(
     ctx.artifactsDir,
@@ -192,7 +244,7 @@ async function moveScratch(
   );
   try {
     const moves = paths.map(path => {
-      const source = after.paths.get(path)?.absolute;
+      const source = after.get(path)?.absolute;
       const dest = resolvePath(root, path);
       // Porcelain paths are repository-relative; confine the copy anyway.
       if (source === undefined || !isPathInside(root, dest, { lexical: true })) {
@@ -265,10 +317,10 @@ export async function assertCheckoutUntouched(
   }
   const [afterPaths, afterHead] = await Promise.all([
     snapshotCheckout(ctx.cwd, excludeDirs),
-    before.head !== undefined ? readHead(ctx.cwd) : undefined,
+    before.absence !== undefined ? readHead(ctx.cwd) : undefined,
   ]);
   if (afterPaths === undefined) return result;
-  const after: GuardBaseline = { paths: afterPaths, head: afterHead };
+  const after = { paths: afterPaths, head: afterHead };
   const changed = [...new Set([...before.paths.keys(), ...after.paths.keys()])].filter(path => {
     const a = before.paths.get(path);
     const b = after.paths.get(path);
@@ -282,11 +334,11 @@ export async function assertCheckoutUntouched(
   });
   if (changed.length === 0) return result;
   const alone = [...(guardedLayerSnapshots ?? [])].every(id => id === node.id);
-  const scratch = alone ? scratchOnly(before, after, changed) : undefined;
+  const scratch = alone ? await scratchOnly(ctx.cwd, before, after, changed) : undefined;
   if (
     scratch !== undefined &&
     result.execution !== undefined &&
-    (await moveScratch(ctx, result.execution, scratch, after))
+    (await moveScratch(ctx, result.execution, scratch, after.paths))
   ) {
     return result;
   }

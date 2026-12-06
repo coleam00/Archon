@@ -690,19 +690,53 @@ describe('executeDagWorkflow -- node-level mutates_checkout: false (#2771)', () 
 
     it('moves a new untracked file out of the checkout and warns, and the node completes', async () => {
       await initRepo(testDir);
-      const deps = await run([guarded('echo scratch > stray.txt')]);
+      const deps = await run([guarded('echo scratch > stray.txt && echo prev > prev.json')]);
       expect(nodeFailedError(deps, 'guarded')).toBeUndefined();
       expect(deps.store.completeWorkflowRun).toHaveBeenCalled();
       expect(existsSync(join(testDir, 'stray.txt'))).toBe(false);
+      expect(existsSync(join(testDir, 'prev.json'))).toBe(false);
       const copy = await scratchCopy('guarded', 'stray.txt');
       expect(await readFile(copy, 'utf8')).toBe('scratch\n');
       const [warning, ...others] = warnings(deps);
       expect(others).toEqual([]);
       expect(warning?.workflow_run_id).toBe('mc-run-id');
       expect(warning?.step_name).toBe('guarded');
-      expect(warning?.data?.warnings).toHaveLength(1);
-      expect(warning?.data?.warnings?.[0]).toContain('`stray.txt`');
-      expect(warning?.data?.warnings?.[0]).toContain(copy);
+      const text = warning?.data?.warnings?.join('\n') ?? '';
+      expect(text).toContain('`stray.txt`');
+      expect(text).toContain('`prev.json`');
+      expect(text).toContain(copy);
+    });
+
+    it('never touches scratch for a node that does not declare mutates_checkout: false', async () => {
+      await initRepo(testDir);
+      const deps = await run([
+        { id: 'plain', kind: 'exec', runtime: 'sh', script: 'touch stray.txt' },
+      ]);
+      expect(nodeFailedError(deps, 'plain')).toBeUndefined();
+      expect(existsSync(join(testDir, 'stray.txt'))).toBe(true);
+      expect(warnings(deps)).toEqual([]);
+    });
+
+    it('an ignored file that a cleared exclude rule makes visible fails and stays', async () => {
+      await initRepo(testDir);
+      await writeFile(join(testDir, '.git', 'info', 'exclude'), 'old.json\n');
+      await writeFile(join(testDir, 'old.json'), 'before');
+      const deps = await run([guarded('printf "" > .git/info/exclude')]);
+      expect(nodeFailedError(deps, 'guarded')).toContain('modified the working tree: old.json');
+      expect(await readFile(join(testDir, 'old.json'), 'utf8')).toBe('before');
+      expect(warnings(deps)).toEqual([]);
+    });
+
+    it('a case-only rename of a tracked file fails and stays', async () => {
+      await writeFile(join(testDir, 'tracked.txt'), 'clean');
+      await initRepo(testDir);
+      // On a case-insensitive checkout Git then shows only `?? TRACKED.txt`.
+      await git.execFileAsync('git', ['config', 'core.ignorecase', 'false'], { cwd: testDir });
+      const deps = await run([guarded('mv tracked.txt TRACKED.txt')]);
+      expect(nodeFailedError(deps, 'guarded')).toContain('modified the working tree:');
+      expect(nodeFailedError(deps, 'guarded')).toContain('TRACKED.txt');
+      expect(existsSync(join(testDir, 'TRACKED.txt'))).toBe(true);
+      expect(warnings(deps)).toEqual([]);
     });
 
     it("moves a guarded agent node's scratch too", async () => {
