@@ -490,9 +490,10 @@ describe('a pack graph', () => {
     expect(withFallback.arrows.map(arrow => [arrow.active, arrow.atLimit])).toEqual([
       [true, 'escalate'],
     ]);
-    // A file that lost the fallback shows without it.
+    // A file that lost the fallback shows without it, and its stage is out of flow.
     const lost = graphOf(staged, { declared, installed: [file] });
     expect(lost.arrows.map(arrow => [arrow.active, arrow.atLimit])).toEqual([[true, undefined]]);
+    expect(lost.stages.find(entry => entry.name === 'escalate')?.inFlow).toBe(false);
 
     // An entry binding has no arrow; its at-limit stage is in flow all the same.
     const event = packEventBindingSchema.parse({

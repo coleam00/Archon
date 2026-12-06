@@ -1,3 +1,4 @@
+import { prRefSchema } from '@archon/forge';
 import { z } from 'zod';
 import { isJsonPointer } from '../json-pointer';
 import { jsonValueSchema } from '../output-ref';
@@ -419,6 +420,40 @@ export function readCheckoutHandoff(run: {
   return parsed.data;
 }
 
+/** The pull request a `checkout: pr-head` binding starts on; see the intent's `checkoutPr`. */
+export const checkoutPrSchema = prRefSchema;
+
+/**
+ * Run metadata key of a run started on a pull request's head by a `checkout: pr-head`
+ * binding: the pull request, the head commit the forge reported when the start was
+ * prepared, and the ref the run's checkout fetched it through. The run works in a checkout
+ * of its own with a detached HEAD at `commit`: no branch of the checkout tracks the
+ * contributor's, so an ordinary `git push` has nothing to send there. The record is never rewritten: a head that moves later leaves it
+ * naming the commit the run read.
+ */
+export const PR_HEAD_METADATA_KEY = 'pr_head';
+export const prHeadRunMetadataSchema = z.object({
+  pr: checkoutPrSchema,
+  commit: z.string().regex(/^[0-9a-f]{40,64}$/, 'Expected a full commit id'),
+  ref: z.string().regex(/^refs\/\S+$/, 'Expected a full ref name'),
+});
+export type PrHeadRunMetadata = z.infer<typeof prHeadRunMetadataSchema>;
+
+/**
+ * The pull-request head a run was started on, or undefined when it was not. A value that
+ * does not parse throws: reading it as none would start the run from the base branch.
+ */
+export function readPrHead(run: {
+  id: string;
+  metadata: Readonly<Record<string, unknown>> | null | undefined;
+}): PrHeadRunMetadata | undefined {
+  const value = run.metadata?.[PR_HEAD_METADATA_KEY];
+  if (value === undefined) return undefined;
+  const parsed = prHeadRunMetadataSchema.safeParse(value);
+  if (!parsed.success) throw new Error(`Run '${run.id}' has an invalid ${PR_HEAD_METADATA_KEY}`);
+  return parsed.data;
+}
+
 /**
  * Run metadata key of the checkout a run left for the start that follows it later: a run
  * that completed leaving asks while an asks-settled binding with `checkout: "asking-run"`
@@ -575,6 +610,13 @@ export const resourceStartBindingIntentSchema = z
      * `storableIntent` in core's start-receipt-writes.
      */
     checkoutFrom: checkoutHandoffSchema.optional(),
+    /**
+     * The pull request a source plugin's `checkout: pr-head` binding starts on, from its
+     * event. Preparation reads the head through the forge's `pr.head` and records it as the
+     * run's `pr_head`; a forge that cannot answer refuses the start. Operator configs omit
+     * this field, and the SQL store keeps it out of the `intent` column (`checkout_pr`).
+     */
+    checkoutPr: checkoutPrSchema.optional(),
     /**
      * A source plugin's binding that wakes waiting work: the open wait `wait` a run of
      * `workflowName` left, on an item of the project this binding launches in, whose `about`
@@ -868,6 +910,7 @@ export const triggerConfigSchema = z
     binding: resourceStartBindingIntentSchema.omit({
       eventInputs: true,
       checkoutFrom: true,
+      checkoutPr: true,
       itemKey: true,
       wake: true,
       // A binding file cannot choose the config and models of its starts.

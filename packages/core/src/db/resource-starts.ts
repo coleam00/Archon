@@ -40,6 +40,7 @@ import {
   sourceReceiptInputSchema,
   preparedWorkflowLaunchSchema,
   checkoutHandoffSchema,
+  checkoutPrSchema,
   forgeRefusalSchema,
   type ForgeRefusal,
 } from '@archon/workflows/schemas/resource-start';
@@ -338,13 +339,18 @@ function readStoredIntent(row: Record<string, unknown>): ResourceStartBindingInt
           startOverrides: startOverridesSchema.parse(parseStoredJson(row.start_overrides)),
         };
   // A malformed field beside the intent throws like a malformed intent: read as absent, the
-  // start would run on a config the operator did not choose, or with no commit pin.
-  return row.checkout_from == null
-    ? withOverrides
-    : {
-        ...withOverrides,
-        checkoutFrom: checkoutHandoffSchema.parse(parseStoredJson(row.checkout_from)),
-      };
+  // start would run on a config the operator did not choose, with no commit pin, or from the
+  // base branch instead of a pull request's head.
+  const withHandoff =
+    row.checkout_from == null
+      ? withOverrides
+      : {
+          ...withOverrides,
+          checkoutFrom: checkoutHandoffSchema.parse(parseStoredJson(row.checkout_from)),
+        };
+  return row.checkout_pr == null
+    ? withHandoff
+    : { ...withHandoff, checkoutPr: checkoutPrSchema.parse(parseStoredJson(row.checkout_pr)) };
 }
 
 function withEventInputs(
@@ -702,8 +708,8 @@ export async function completeStartBindingPreparation(
 ): Promise<ResourceStartDisposition | HeldPreparation | RefusedPreparation | null> {
   return getDatabase().withTransaction(async query => {
     const binding = await query<Record<string, unknown> & { item_key: string | null }>(
-      `SELECT intent, item_key, event_input_names, checkout_from, start_limit, grants_limit, start_overrides
-         FROM remote_agent_start_receipt_bindings
+      // Every column `readStoredIntent` reads, so the at-limit start copies the whole intent.
+      `SELECT * FROM remote_agent_start_receipt_bindings
         WHERE receipt_id = $1 AND binding_id = $2 AND preparation_status = 'preparing' AND preparation_owner = $3${getDialect().rowLock()}`,
       [input.receiptId, input.bindingId, input.ownerId]
     );
@@ -787,7 +793,8 @@ export async function replaceStartBindingIntent(input: {
   intent: ResourceStartBindingIntent;
 }): Promise<boolean> {
   const { intent } = input;
-  // The hand-off column is kept: a rebuilt intent carries the hand-off it was recorded with.
+  // The hand-off and pull-request columns are kept: a rebuilt intent carries what it was
+  // recorded with.
   const [stored, eventInputNames] = storableIntent(intent);
   const result = await getDatabase().query(
     `UPDATE remote_agent_start_receipt_bindings

@@ -531,7 +531,11 @@ absent, goes one of two other ways. Each has a limit:
   `event_input_names`, `checkout_from`, `item_key`, `start_limit` and `grants_limit`
   columns are built this way, beside an intent older binaries parse strictly. The older
   binary still reads the row and carries on with its older behaviour, so this fits only a
-  field whose absence is acceptable to the older binary.
+  field whose absence is acceptable to the older binary. `checkout_pr`, the pull request a
+  `checkout: pr-head` binding starts on, is a column too, and is the one exception: an
+  older binary that prepares such a start runs it from the base branch, not the pull
+  request's head. A start prepared by a binary that has the column is not affected,
+  because its prepared launch names the head commit.
 - **A new `version` of the record**, which the older binary refuses as unreadable. This
   protects only a reader that checks a version. The prepared launch has one. The run
   metadata records above do not: an added `version` key is ignored like any other

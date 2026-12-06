@@ -13,6 +13,8 @@ import {
   resolveModelSpec,
   resolveTierWithFallback,
   resolvePresetEffort,
+  tierResolutionMessage,
+  TierResolutionError,
   type ModelAliasPreset,
   type TierName,
 } from '@archon/workflows/model-validation';
@@ -123,7 +125,7 @@ export function resolveChatModelRequest(
       );
     }
   }
-  const request = resolveModelRequest(aiProfile, 'large', configuredProviderKey);
+  const request = resolveTierRequestFor(aiProfile, 'large', configuredProviderKey, 'chat');
   if (request.matchedTier === undefined) return request;
 
   const tierConfigured =
@@ -136,6 +138,28 @@ export function resolveChatModelRequest(
     return { ...request, model: installModel };
   }
   return request;
+}
+
+/**
+ * Resolve `tier` for one chat-side use. When no tier resolves, the
+ * TierResolutionError names the use and the tier it needs (`large` for chat,
+ * `small` for titles) and where to set it. Tiers stay the one contract chat
+ * resolves through (#3007): a missing tier is never filled from `assistants.<p>.model`.
+ */
+function resolveTierRequestFor(
+  aiProfile: ReturnType<typeof buildAiProfile>,
+  tier: TierName,
+  provider: string,
+  purpose: string
+): ResolvedModelRequest {
+  try {
+    return resolveModelRequest(aiProfile, tier, provider);
+  } catch (err) {
+    if (!(err instanceof TierResolutionError)) throw err;
+    throw new TierResolutionError(
+      tierResolutionMessage(tier, aiProfile.defaultProvider ?? provider, purpose)
+    );
+  }
 }
 
 /** A resolved title-generation request: which provider to call, with fully resolved options. */
@@ -154,7 +178,12 @@ export function titleRequestOptions(
   config: Pick<MergedConfig, 'assistants'>,
   env?: Record<string, string>
 ): TitleRequest {
-  const titleRequest = resolveModelRequest(aiProfile, 'small', providerKey);
+  const titleRequest = resolveTierRequestFor(
+    aiProfile,
+    'small',
+    providerKey,
+    'conversation titles'
+  );
   const options: SendQueryOptions = {
     model: titleRequest.model,
     assistantConfig: { ...(config.assistants[titleRequest.provider] ?? {}) },

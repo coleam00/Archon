@@ -283,6 +283,7 @@ function generate(
             inputMapping: fields,
             ...(kinded.binding.item ? { item: kinded.binding.item } : {}),
             ...wakeDocument(kinded.binding.wake, pack, id, waitInput, fromRun),
+            ...(kinded.binding.checkout ? { checkout: kinded.binding.checkout } : {}),
           },
         },
       ];

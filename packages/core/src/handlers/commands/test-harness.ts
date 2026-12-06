@@ -527,6 +527,10 @@ mock.module('../../services/cleanup-service', () => ({
   getWorktreeStatusBreakdown: mockGetWorktreeStatusBreakdown,
 }));
 mock.module('../../services/cleanup/run-lock', () => ({
+  getActiveUseBlocker: mock(async () => null),
+  listRemoteTips: mock(),
+  sweepRemoteTips: mock(),
+  checkOnRemoteRemoval: mock(),
   getUseBlocker: mockGetUseBlocker,
   useBlockerLogFields: () => ({}),
   getCleanupRunLock: mock(),

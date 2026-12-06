@@ -1,7 +1,8 @@
 /**
  * The GitHub source plugin's configuration schema, apart from the plugin so that a reader
  * that must not bundle the plugin (the CLI's `pack bindings`) checks a binding against the
- * plugin's own schema rather than a copy of it.
+ * plugin's own schema rather than a copy of it. It also reads the pull request a
+ * `checkout: pr-head` binding starts on, beside the rules for that field.
  */
 import { isAbsolute } from 'node:path';
 import { z } from '@hono/zod-openapi';
@@ -11,6 +12,10 @@ import {
   forgeEventFieldSchema,
   forgeEventSelectorSchema,
   isForgeEventFieldAvailable,
+  readForgeEventField,
+  type ForgeEvent,
+  type ForgeEventSelector,
+  type PrRef,
 } from '@archon/forge';
 import { jsonValueSchema } from '@archon/workflows/output-ref';
 import {
@@ -26,6 +31,7 @@ export const githubSourceBindingSchema = resourceStartBindingIntentSchema
     bindingRevision: true,
     eventInputs: true,
     checkoutFrom: true,
+    checkoutPr: true,
     itemKey: true,
     wake: true,
     // Only an asks-settled binding grants a limit one more start.
@@ -58,22 +64,86 @@ export const githubSourceBindingSchema = resourceStartBindingIntentSchema
       })
       .strict()
       .optional(),
+    /**
+     * `pr-head` starts the stage in a checkout of its own at the head of the pull request
+     * the event is about, read through the forge's `pr.head` when the start is prepared.
+     * Its HEAD is detached and no branch of it tracks the contributor's, so an ordinary
+     * `git push` sends nothing there; it is not a sandbox against an explicit push.
+     */
+    checkout: z.literal('pr-head').optional(),
   });
 
-/** Why a binding cannot be read, by path within it: its `wake`, and its limit's `atLimit`. */
+type GitHubSourceBindingConfig = z.infer<typeof githubSourceBindingSchema>;
+
+/** True when every event `selector` matches is about a pull request. */
+function selectsOnlyPullRequests(selector: ForgeEventSelector): boolean {
+  if (
+    selector.kind === 'pr.lifecycle' ||
+    selector.kind === 'review.changed' ||
+    selector.kind === 'checks.settled' ||
+    selector.subject?.kind === 'pr'
+  )
+    return true;
+  return (selector.predicates ?? []).some(
+    predicate =>
+      predicate.field === 'subject.kind' &&
+      (predicate.equals === 'pr' || (predicate.in?.every(kind => kind === 'pr') ?? false))
+  );
+}
+
+/** Why a binding's `checkout: pr-head` cannot start on a pull request's head. */
+function prHeadProblems(binding: GitHubSourceBindingConfig): { path: string[]; message: string }[] {
+  if (binding.checkout === undefined) return [];
+  const problems: { path: string[]; message: string }[] = [];
+  if (!selectsOnlyPullRequests(binding.selector))
+    problems.push({
+      path: ['selector'],
+      message: 'checkout: pr-head needs a selector that matches only pull requests',
+    });
+  if (binding.wake?.checkout !== undefined)
+    problems.push({ path: ['wake', 'checkout'], message: 'a binding takes one checkout' });
+  if (binding.launch.isolation.kind !== 'default')
+    problems.push({
+      path: ['launch', 'isolation'],
+      message: "with checkout, isolation must be left out: the engine picks the start's lane",
+    });
+  return problems;
+}
+
+/**
+ * The pull request a binding with `checkout` starts on: the one `event` is about, or why
+ * there is none. A binding without `checkout` starts on none.
+ */
+export function prHeadCheckout(
+  checkout: GitHubSourceBindingConfig['checkout'],
+  event: ForgeEvent
+): { checkoutPr?: PrRef } | { reason: string } {
+  if (checkout === undefined) return {};
+  const host = readForgeEventField(event, 'repository.host');
+  const path = readForgeEventField(event, 'repository.path');
+  const number = readForgeEventField(event, 'subject.number');
+  if (
+    readForgeEventField(event, 'subject.kind') !== 'pr' ||
+    typeof host !== 'string' ||
+    typeof path !== 'string' ||
+    typeof number !== 'number'
+  )
+    return { reason: 'checkout: pr-head: the event names no pull request' };
+  return { checkoutPr: { repo: { host, path }, number } };
+}
+
+/** Why a binding cannot be read, by path within it: its limit's `atLimit`, `wake` and `checkout`. */
 function bindingProblems(
-  binding: z.infer<typeof githubSourceBindingSchema>
+  binding: GitHubSourceBindingConfig
 ): { path: string[]; message: string }[] {
   const atLimit = startsItselfAtLimit(binding)
     ? [{ path: ['limit', 'atLimit'], message: AT_LIMIT_SELF_TARGET }]
     : [];
-  return [...atLimit, ...wakeProblems(binding)];
+  return [...atLimit, ...wakeProblems(binding), ...prHeadProblems(binding)];
 }
 
 /** Why a binding's `wake` cannot be read against its selector, by path within the binding. */
-function wakeProblems(
-  binding: z.infer<typeof githubSourceBindingSchema>
-): { path: string[]; message: string }[] {
+function wakeProblems(binding: GitHubSourceBindingConfig): { path: string[]; message: string }[] {
   const { wake, selector } = binding;
   if (wake === undefined) return [];
   const problems: { path: string[]; message: string }[] = [];

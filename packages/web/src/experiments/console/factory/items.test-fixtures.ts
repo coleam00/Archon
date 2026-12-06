@@ -40,6 +40,7 @@ export function itemOn(
         hasResult: false,
         resultCommit: null,
         changeSize: null,
+        prHead: null,
       },
     ],
     queued: [],

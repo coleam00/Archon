@@ -12,6 +12,7 @@
     "./pack-settings": "./src/pack-settings.ts",
     "./run-credential-env": "./src/run-credential-env.ts",
     "./run-forge-access": "./src/run-forge-access.ts",
+    "./pr-head-start": "./src/pr-head-start.ts",
     "./run-paths": "./src/run-paths.ts",
     "./run-source": "./src/run-source.ts",
     "./run-result": "./src/run-result.ts",

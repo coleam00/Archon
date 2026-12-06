@@ -416,6 +416,37 @@ describe('archon pack bindings', () => {
     );
   });
 
+  it('writes an event binding that starts on the pull request head, and refuses one that may match issues', async () => {
+    const INSPECT = `bindings:
+  inspect:
+    workflow: fixture-build
+    resource: build
+    overlap: queue
+    event:
+      kind: label.changed
+      actions: [added]
+      predicates: [{ field: subject.kind, equals: pr }]
+    checkout: pr-head
+`;
+    const github = () => options({ repo: 'github.com/acme/widgets' });
+    await writePack(INSPECT);
+    await packCommand('bindings', ['fixture'], github());
+    const [binding] = githubWebhookSourceConfigSchema.parse({
+      version: 1,
+      webhookSecretEnv: 'WEBHOOK_SECRET',
+      host: 'github.com',
+      bindings: [await readJson(await fileFor('inspect'))],
+    }).bindings;
+    expect(binding?.checkout).toBe('pr-head');
+
+    await writePack(
+      INSPECT.replace('      predicates: [{ field: subject.kind, equals: pr }]\n', '')
+    );
+    await expect(
+      packCommand('bindings', ['fixture'], { ...github(), force: true })
+    ).rejects.toThrow("Binding 'inspect' does not generate a valid GitHub source plugin binding");
+  });
+
   it('refuses an event binding for a host the source plugin does not read, writing nothing', async () => {
     await writePack(DECLARATION);
     await expect(packCommand('bindings', ['fixture'], options())).rejects.toThrow(

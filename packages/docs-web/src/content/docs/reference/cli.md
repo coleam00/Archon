@@ -2895,6 +2895,11 @@ archon isolation cleanup 14
 archon isolation cleanup --merged
 ```
 
+Before any evidence counts, merged cleanup asks the forge about the branch and each
+local tip. An open PR on any of them keeps the environment as active review (`PR is
+open (active review)`), whatever Git integration or a merged PR shows, and a lookup
+that fails keeps it too (`PR state lookup failed`): it cannot rule an open PR out.
+
 Merged cleanup accepts ancestry into the configured base branch or patch equivalence
 through `git cherry`. Patch equivalence cannot cover a tip with merge commits outside
 that base's history, because `git cherry` omits their conflict resolutions. Both the
@@ -2906,9 +2911,6 @@ also accept a closed but unmerged PR with the same coverage check.
 The PR path first checks the PR found by the local branch name. If it cannot prove
 coverage, cleanup discovers PRs associated with the worktree's HEAD, then the local
 branch tip when it is different. This also finds work published under another name.
-An open branch PR does not suppress an independently covering merged PR. When no
-merged candidate proves coverage and every inspected local commit was found in the
-configured repository, an open PR keeps the environment as active review.
 Coverage from different PR heads is never combined. With no local tips remaining,
 a merged branch PR can settle the registration on its own.
 
@@ -2916,13 +2918,31 @@ Missing PR heads are fetched by SHA from the configured remote. A failed compari
 stops the judgment, reports the error, and keeps the environment. A failed PR lookup
 (auth, rate limit, or unreadable response) keeps the environment and reports
 `PR state lookup failed`. The optional `gh` CLI currently supplies GitHub PR evidence;
-without it, or on unsupported remotes, merged cleanup retains unproven environments.
+without it, merged cleanup keeps every environment on a GitHub remote, Git-integrated
+ones included. On unsupported remotes there is no PR evidence: Git integration alone
+can settle a merge, and other environments stay unproven and kept.
 For commit association lookups, an error-free GitHub object query distinguishes a
 local commit not found in the configured repository from a lookup failure. This does
 not establish whether the commit exists in another repository. Without covering
 evidence, cleanup reports
 `no pull request covers all local work — a local commit was not found in the configured repository`
 and keeps the environment, including during scheduled cleanup.
+
+A worktree a run created on its own generated branch, from a platform that does not keep
+workspaces, needs no merge evidence once its run has ended. When the judgment finds every
+local commit in the configured repository, sees no open pull request and no evidence
+covers the tips (an ordinary unmerged verdict), merged cleanup and the server's scheduled
+cleanup still remove it when no run or waiting start uses it, it has no uncommitted
+changes, and every commit on its HEAD and branch is reachable from a ref the remote
+advertises during that pass: a branch, a tag, or a pull request's head ref such as
+`refs/pull/<n>/head` (see "on no remote" below). This is the judgment a completing run
+makes (see the end of this section), so a worktree kept then, because a lookup failed or
+a commit was published later, is removed by a later pass. Its remote branch is kept, with
+no warning: nothing about it is merged. This never releases a failed run's lock; the
+rules for a failed run below still apply.
+Otherwise `--merged` reports what keeps it, such as `<n> unpushed commit(s); remove it
+explicitly with archon complete <branch> --force` or `has uncommitted changes`, instead of
+`no cleanup evidence covers all local tips`.
 
 When a project's checkout directory no longer exists, for example a checkout under a
 temporary directory a restart emptied or a disk that is not mounted, `--merged` does not
@@ -2972,9 +2992,12 @@ it waits: still being prepared, or queued for its resource. Its run then keeps i
 admitted. The skip reason names the start; `archon trigger withdraw <request-id>`
 withdraws a queued one. A start that was withdrawn, skipped or refused keeps nothing. A
 run that left asks for a `checkout: "asking-run"` binding keeps its worktree at completion
-(`retained`, `in_use`), but nothing holds it while the asks are open: cleanup may remove
-it, and the start its answers cause is then refused, naming the worktree, whether it is
-removed before the asks settle or before the start runs.
+(`retained`, `in_use`), and cleanup keeps the worktree it recorded while those asks are
+open, as it does for waits a `checkout: waiting-run` wake binding will hand on. The skip
+reason names the run, and `archon workflow runs --item <key>` lists its open asks or
+waits. Once they close, the start they cause keeps the worktree as above. A worktree
+removed anyway, by hand, refuses that start, naming the worktree, whether it is removed
+before the asks settle or before the start runs.
 
 A **failed** run keeps its environment only until its outcome is settled:
 
@@ -2997,9 +3020,27 @@ any other as `<n> unpushed commit(s); remove it explicitly with archon complete 
 The scheduled cleanup keeps an environment whose checkout is missing the same way while
 the branch Archon created for it holds such a commit.
 
+"On no remote" means that no ref the remote advertises during that pass reaches the
+commit: a branch, a tag or a pull request's head ref. The remote is `worktree.remote`,
+else `origin` or the repository's only remote. Every cleanup and a completing run read
+the refs from the remote itself (`git ls-remote`), once per repository per pass. A
+remote-tracking ref is not evidence, since it outlives a remote branch deleted since the
+last prune. When the remote cannot be read, the environment is kept and the failure is
+reported; a repository with no such remote keeps every environment whose tips hold
+commits.
+
+Each cleanup pass (`--merged`, the server's scheduled cleanup, and age-based cleanup)
+runs `git fetch <remote>` once per repository, the same fetch a run start does, before it
+judges a merge or counts unpushed commits there. Git integration is then judged against the
+remote's current base rather than a tracking ref from an older fetch, and a commit that
+reached the remote through a newer branch tip counts as on the remote. The fetch updates
+the project checkout's remote-tracking refs and prunes nothing (`--no-prune`), whatever
+`fetch.prune` or `remote.<name>.prune` is set to. When it fails, the pass
+keeps the repository's environments and reports the error.
+
 A completed run removes the worktree it created on its own generated branch when it
-completes, if the checkout is clean and every commit on its HEAD and branch is on a
-remote. A published branch does not keep it. The removal keeps the local and remote
+completes, if the checkout is clean and no commit on its HEAD or branch is on no remote,
+as defined above. A published branch does not keep it. The removal keeps the local and remote
 branch, so the run can still be adopted. Otherwise the worktree stays, the run prints a
 warning naming the path and what removing it would lose, and the run's
 `terminal_record.worktree_disposition` records the reason (see
@@ -3587,7 +3628,7 @@ A continuation started with `--adopt <run-id>` or `--supersedes <run-id>` and no
 
 A fresh start on an item runs on the [run config](#per-run-config-files) the item's most recent run was started with, so a later round keeps the config the item was started on. This holds for a binding start (`trigger fire`, a run-ended or an asks-settled binding) and for `workflow run` on an item, by `--item` or inherited through `--supersedes`, that passes neither `--config` nor `--config-from-run`. That item is the one in the project the run starts in, so `workflow run --project <name> --item <key>` reads the item in the selected project, the one the run is written onto. An `--adopt` start inherits the adopted run's AI configuration instead. The new run records where that config came from: its `metadata.run_config.source.label` reads `run <id> (<label>)`, naming the run it was carried from, one level more for each run it is carried through. A binding start on an item applies the binding's own `launch.configSource` only while the item's most recent run recorded no config, or the item has no run yet; with neither, it runs on the install's config, as before. A binding start on no item applies `launch.configSource` as before. To change an item's config, start a run on it with `workflow run --item <key> --config <file>`; later starts carry that one. A `--config` file with no keys returns the item to the install's config. When the item's most recent run cannot be read, the start is refused: a binding start is rejected as `run_configuration_failed`, and `workflow run` exits with an error naming the run. It never falls back to an older run or to the install's config. A start on no item reads no earlier run.
 
-A run started with no item, and no run to inherit one from, has none. One item is worked by at most one run of a workflow at a time: a start of a workflow on an item waits, or is skipped or refused, while another run of that workflow on the item is not terminal. See [one run of a workflow per item](/guides/workflow-triggers/#one-run-of-a-workflow-per-item). `archon workflow runs --item <key>` reads an item: its runs, open questions, and answers with rulings. Each run carries its `cause`: the run whose end started it, the run whose asks settling started it, the run and node that fired it, the start limit that started it in place of a start it refused, the trigger source that started it, or `null` for a start by hand, and `hasResult`: whether it completed with a readable `returns:` value, which `archon workflow get <id> --json` shows at `terminal_record.returns.value` and [`workflow result`](#workflow-result) reads and a later run on the item reads through a [`result_of` input](/reference/workflow-language/#reading-an-earlier-runs-result), and `resultCommit`: the commit that result holds at, which an [`at: checkout`](/reference/workflow-language/#the-result-that-holds-at-this-runs-commit) input matches, or `null`, and `changeSize`: `{ base, commit, files, added, removed }`, the change from `base`, the commit the item's work was cut from, to `commit`, the clean commit a completed or failed run ended on, with renames detected. It is measured once when the run ends, whether or not the workflow declares `returns:`, and kept on the run's row. A run on a checkout another run left (started on a `checkout: ended-run` hand-off, or with `--adopt`) measures from that run's base, so a read-only check on its own copy shows the size of the build it checks, and a run that changed nothing shows the size the run before it left. `changeSize` is `null`, never zero, when the checkout ended dirty or on no commit, when no cut-from is known for the work (a run in place, or a branch reused with `--branch`), and on runs that ended before sizes were recorded. The text output prints it on a `change:` line. `GET /api/items?project=<project>&key=<key>` is the same read over HTTP. `workflow wait`, `cancel` and `abandon` also accept `--item <key>` and never choose between an item's runs: `wait` reports every run that settled, and `cancel` and `abandon` refuse when more than one run applies unless `--all-runs` is passed.
+A run started with no item, and no run to inherit one from, has none. One item is worked by at most one run of a workflow at a time: a start of a workflow on an item waits, or is skipped or refused, while another run of that workflow on the item is not terminal. See [one run of a workflow per item](/guides/workflow-triggers/#one-run-of-a-workflow-per-item). `archon workflow runs --item <key>` reads an item: its runs, open questions, and answers with rulings. Each run carries its `cause`: the run whose end started it, the run whose asks settling started it, the run and node that fired it, the start limit that started it in place of a start it refused, the trigger source that started it, or `null` for a start by hand, and `hasResult`: whether it completed with a readable `returns:` value, which `archon workflow get <id> --json` shows at `terminal_record.returns.value` and [`workflow result`](#workflow-result) reads and a later run on the item reads through a [`result_of` input](/reference/workflow-language/#reading-an-earlier-runs-result), and `resultCommit`: the commit that result holds at, which an [`at: checkout`](/reference/workflow-language/#the-result-that-holds-at-this-runs-commit) input matches, or `null`, and `changeSize`: `{ base, commit, files, added, removed }`, the change from `base`, the commit the item's work was cut from, to `commit`, the clean commit a completed or failed run ended on, with renames detected. It is measured once when the run ends, whether or not the workflow declares `returns:`, and kept on the run's row. A run on a checkout another run left (started on a `checkout: ended-run` hand-off, or with `--adopt`) measures from that run's base, so a read-only check on its own copy shows the size of the build it checks, and a run that changed nothing shows the size the run before it left. `changeSize` is `null`, never zero, when the checkout ended dirty or on no commit, when no cut-from is known for the work (a run in place, or a branch reused with `--branch`), and on runs that ended before sizes were recorded. The text output prints it on a `change:` line. With `--json`, a run a [`checkout: pr-head`](/guides/workflow-triggers/#start-on-a-pull-requests-head) binding started carries `prHead`: `{ pr, commit, ref }`, the pull request and the head commit it checked out as the forge reported them when the start was prepared, unchanged when the head moves later; it is `null` for any other start. `GET /api/items?project=<project>&key=<key>` is the same read over HTTP. `workflow wait`, `cancel` and `abandon` also accept `--item <key>` and never choose between an item's runs: `wait` reports every run that settled, and `cancel` and `abandon` refuse when more than one run applies unless `--all-runs` is passed.
 
 `archon workflow items` reads every item of the project that had a run in a window, a page at a time ([`workflow items`](#workflow-items)).
 

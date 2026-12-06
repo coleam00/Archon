@@ -810,13 +810,14 @@ export function buildPackGraph(
     input.installed.filter(entry => entry.problems.length === 0)
   );
   const entries = entryStages(input);
-  // Work reaches a stage as an entry, along an arrow, or in place of a start a limit refused.
+  // Work reaches a stage as an entry, along an arrow, or in place of a start a limit refused:
+  // an arrow's as its installed file has it, an entry binding's (which has no arrow) as declared.
   const names = input.stages.map(stage => stage.name);
   const inFlow = new Set([
     ...entries,
     ...arrows.flatMap(arrow => [arrow.from.stage, arrow.to, arrow.atLimit ?? []].flat()),
     ...Object.values(input.declared ?? {}).flatMap(binding =>
-      binding.limit?.at_limit === undefined
+      declaredFrom(binding) !== undefined || binding.limit?.at_limit === undefined
         ? []
         : [qualifiedPackWorkflowName(names, binding.limit.at_limit)]
     ),

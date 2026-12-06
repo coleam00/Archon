@@ -63,6 +63,8 @@ import type { WorkflowEventRow } from './schemas/workflow-event';
 import { awaitingExecutionSchema } from './schemas/start-executor';
 import {
   installHoldSchema,
+  PR_HEAD_METADATA_KEY,
+  prHeadRunMetadataSchema,
   queuedItemStartSchema,
   type QueuedItemStart,
   readResourceStartReceiptId,
@@ -161,6 +163,12 @@ export const itemRunSchema = runFieldsSchema.extend({
   resultCommit: z.string().nullable(),
   /** The change the run ended with, as `archon workflow runs --item` documents it; null when unknown, never zero. */
   changeSize: changeSizeSchema.nullable(),
+  /**
+   * The pull request and head commit a `checkout: pr-head` start checked out, with the ref it
+   * was fetched through, as the forge reported them when the start was prepared. It is not
+   * updated when the pull request's head moves later. Null for any other start.
+   */
+  prHead: prHeadRunMetadataSchema.nullable(),
 });
 export type ItemRun = z.infer<typeof itemRunSchema>;
 
@@ -446,6 +454,9 @@ async function itemRun(
     operatorPause: operatorPause(run),
     ...readResult(run, terminalEvents.get(run.id) ?? []),
     changeSize: readChangeSize(run),
+    // One run's unreadable record must not fail the whole item read; that run's own start
+    // refuses on it (`readPrHead`).
+    prHead: prHeadRunMetadataSchema.safeParse(run.metadata?.[PR_HEAD_METADATA_KEY]).data ?? null,
   };
 }
 

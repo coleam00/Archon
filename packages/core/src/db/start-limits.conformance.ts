@@ -30,7 +30,7 @@ const LIMIT = { name: 'check', starts: 3, resetOn: 'plan' };
 type Harness = WorkflowStoreHarness;
 type LimitFields = Pick<
   ResourceStartBindingIntent,
-  'limit' | 'grants' | 'eventInputs' | 'checkoutFrom'
+  'limit' | 'grants' | 'eventInputs' | 'checkoutFrom' | 'checkoutPr'
 > & { inputs?: Record<string, string> };
 
 /**
@@ -78,6 +78,7 @@ export function starts(harness: Harness) {
           ...(fields.grants ? { grants: fields.grants } : {}),
           ...(fields.eventInputs ? { eventInputs: fields.eventInputs } : {}),
           ...(fields.checkoutFrom ? { checkoutFrom: fields.checkoutFrom } : {}),
+          ...(fields.checkoutPr ? { checkoutPr: fields.checkoutPr } : {}),
         },
       ],
     });
@@ -318,6 +319,24 @@ export function describeSqlStartLimitConformance(makeHarness: () => Promise<Harn
       });
       expect(admittedFollowUp?.status).toBe('admitted');
       expect(await standing(run?.item_id ?? '')).toMatchObject({ used: 2, left: 0 });
+    } finally {
+      await harness.close();
+    }
+  });
+
+  test('an at-limit start keeps the pull request a pr-head binding starts on', async () => {
+    const harness = await makeHarness();
+    try {
+      const { store } = harness;
+      const { start, admitted } = starts(harness);
+      const limit = { name: 'check', starts: 1, atLimit: 'escalate' };
+      const checkoutPr = { repo: { host: 'github.com', path: 'acme/widgets' }, number: 7 };
+      await admitted('p', { limit });
+      const refused = await start('p', { limit, checkoutPr });
+      if (refused.result?.status !== 'refused' || refused.result.atLimitReceiptId === undefined)
+        throw new Error('Expected a refusal that requested the at-limit workflow');
+      const followUp = await store.getStartReceipt(refused.result.atLimitReceiptId);
+      expect(followUp?.bindings[0]?.intent?.checkoutPr).toEqual(checkoutPr);
     } finally {
       await harness.close();
     }

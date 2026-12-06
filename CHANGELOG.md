@@ -10,10 +10,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - A binding's start limit can name what starts when it refuses a start on an item: `limit.at_limit: <workflow>` in a pack (`limit.atLimit` in a trigger file). The transaction that refuses the start also starts that workflow on the item with the refused start's inputs, uncounted under the limit; the run's `cause` is `{ kind: "start_limit", limit, receiptId }`. A pack can end a build-and-check loop after N rounds with no script reading the count. (#6201)
+- A workflow input can declare `history_of: <workflow>` to receive every completed run of that workflow on the same item, oldest first, each with its id, when it completed, its result and the asks it left with their answers. `reset_on: <workflow>` counts only the runs since that workflow last completed on the item. A stage reads its earlier rounds from its inputs instead of walking the item's runs through the CLI. (#6627)
 
 ### Fixed
 
 - In GitHub App mode the Console's forge tab reads with the installation token a run of the project gets, through the App's `gh` refresh shim where a run uses it, so the server needs no `gh` login of its own. It read as the server's own `gh` login before, and failed on a server without one. `archon forge` and CLI wake select credentials as before. (#6625)
+### Changed
+
+- When chat or conversation titles cannot resolve a model tier, the error names the tier each uses (`large` for chat, `small` for titles) and points to the console Settings page (`/console/settings` -> Model Tiers). `archon setup` says the same for a provider without built-in tiers, and no longer implies its chosen default model serves chat. (#6638)
 
 ## [0.18.0] - 2026-12-02
 
