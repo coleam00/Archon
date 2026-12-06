@@ -149,6 +149,41 @@ test('approval renders host-supplied decisions and exact gate identity', async (
   expect(rendered()).toContain('workflow resumed');
   expect(rendered()).toContain('Ship?');
 });
+test('a long prompt is cut so the settled card keeps the refusal reason within Slack limits', async () => {
+  await started();
+  const prompt = 'x'.repeat(2830);
+  await plugin.onRunEvent({
+    type: 'approval_pending',
+    runId: 'run',
+    nodeId: 'review',
+    pauseId: 'pause',
+    message: prompt,
+    decisions: [{ id: 'ship', label: 'Ship it' }],
+  });
+  const reason =
+    "Item 'issue-6824' is held by run 3f2b1c9e-7a4d-4c1e-9b2a-5d6e7f8a9b0c of workflow 'archon-fix-github-issue'.";
+  runAction.mockResolvedValueOnce({
+    status: 'done',
+    result: {
+      kind: 'approved',
+      type: 'approval_gate',
+      resumed: false,
+      refusal: { kind: 'item_held', message: reason },
+    },
+  });
+  await click(
+    'respond:0',
+    JSON.stringify({ runId: 'run', nodeId: 'review', pauseId: 'pause', decision: 'ship' })
+  );
+  const settled = slack.updates.at(-1);
+  expect(JSON.stringify(settled)).toContain(reason);
+  const sections = (settled && 'blocks' in settled ? (settled.blocks ?? []) : []).flatMap(block =>
+    block.type === 'section' && 'text' in block && block.text ? [block.text.text] : []
+  );
+  expect(sections.length).toBeGreaterThan(0);
+  for (const text of sections) expect(text.length).toBeLessThanOrEqual(3000);
+});
+
 test('legacy action IDs with colon-containing node IDs remain usable', async () => {
   await started();
   await click('approve:run:parent:review');
