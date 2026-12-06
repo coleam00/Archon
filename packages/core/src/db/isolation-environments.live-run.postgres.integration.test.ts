@@ -143,52 +143,6 @@ describe.skipIf(!baseUrl)('isolation environments — real Postgres behavior', (
     expect(remove).not.toHaveBeenCalled();
   });
 
-  // A JSONB string arrives decoded as a JavaScript string; one holding object text must
-  // not read as that object.
-  test.each(['null', '[1]', '7', '"{\\"probe\\":true}"'])(
-    'stored JSONB %s reads as {} and is not rewritten',
-    async stored => {
-      const env = await createEnv(`pg-not-object-${stored}`);
-      await db.query(
-        'UPDATE remote_agent_isolation_environments SET metadata = $1::jsonb WHERE id = $2',
-        [stored, env.id]
-      );
-      expect((await getById(env.id))?.metadata).toEqual({});
-      const raw = await db.query<{ metadata: string }>(
-        'SELECT metadata::text AS metadata FROM remote_agent_isolation_environments WHERE id = $1',
-        [env.id]
-      );
-      expect(JSON.parse(raw.rows[0].metadata)).toEqual(JSON.parse(stored));
-    }
-  );
-
-  // PostgreSQL's || on a non-object makes an array; the claim must still leave a top-level
-  // owner that other writers and the settle step can read.
-  test.each(['null', '[1]', '7', '"{\\"probe\\":true}"'])(
-    'cleanup of an unchanged row with stored JSONB %s holds a visible claim and retires it',
-    async stored => {
-      const env = await createEnv(`pg-claim-${stored}`);
-      await db.query(
-        'UPDATE remote_agent_isolation_environments SET metadata = $1::jsonb WHERE id = $2',
-        [stored, env.id]
-      );
-      const observed = await getById(env.id);
-      if (!observed) throw new Error('row missing');
-      let ownerDuringRemoval: unknown;
-      await withWorktreeRegistration(observed, async markDestroyed => {
-        const { rows } = await db.query<{ owner: unknown }>(
-          `SELECT metadata->'${WORKTREE_REMOVAL_OWNER}' AS owner
-             FROM remote_agent_isolation_environments WHERE id = $1`,
-          [env.id]
-        );
-        ownerDuringRemoval = rows[0]?.owner;
-        await markDestroyed();
-      });
-      expect(ownerDuringRemoval).toEqual(expect.objectContaining({ instance: expect.any(String) }));
-      expect((await getById(env.id))?.status).toBe('destroyed');
-    }
-  );
-
   test('legacy conditional adoption rejects a metadata-only replacement and accepts the fresh snapshot', async () => {
     const created = await createEnv('pg-legacy-adoption');
     await db.query(
@@ -469,4 +423,50 @@ describe.skipIf(!baseUrl)('isolation environments — real Postgres behavior', (
       await rm(config, { force: true });
     }
   });
+
+  // A JSONB string arrives decoded as a JavaScript string; one holding object text must
+  // not read as that object.
+  test.each(['null', '[1]', '7', '"{\\"probe\\":true}"'])(
+    'stored JSONB %s reads as {} and is not rewritten',
+    async stored => {
+      const env = await createEnv(`pg-not-object-${stored}`);
+      await db.query(
+        'UPDATE remote_agent_isolation_environments SET metadata = $1::jsonb WHERE id = $2',
+        [stored, env.id]
+      );
+      expect((await getById(env.id))?.metadata).toEqual({});
+      const raw = await db.query<{ metadata: string }>(
+        'SELECT metadata::text AS metadata FROM remote_agent_isolation_environments WHERE id = $1',
+        [env.id]
+      );
+      expect(JSON.parse(raw.rows[0].metadata)).toEqual(JSON.parse(stored));
+    }
+  );
+
+  // PostgreSQL's || on a non-object makes an array; the claim must still leave a top-level
+  // owner that other writers and the settle step can read.
+  test.each(['null', '[1]', '7', '"{\\"probe\\":true}"'])(
+    'cleanup of an unchanged row with stored JSONB %s holds a visible claim and retires it',
+    async stored => {
+      const env = await createEnv(`pg-claim-${stored}`);
+      await db.query(
+        'UPDATE remote_agent_isolation_environments SET metadata = $1::jsonb WHERE id = $2',
+        [stored, env.id]
+      );
+      const observed = await getById(env.id);
+      if (!observed) throw new Error('row missing');
+      let ownerDuringRemoval: unknown;
+      await withWorktreeRegistration(observed, async markDestroyed => {
+        const { rows } = await db.query<{ owner: unknown }>(
+          `SELECT metadata->'${WORKTREE_REMOVAL_OWNER}' AS owner
+             FROM remote_agent_isolation_environments WHERE id = $1`,
+          [env.id]
+        );
+        ownerDuringRemoval = rows[0]?.owner;
+        await markDestroyed();
+      });
+      expect(ownerDuringRemoval).toEqual(expect.objectContaining({ instance: expect.any(String) }));
+      expect((await getById(env.id))?.status).toBe('destroyed');
+    }
+  );
 });
