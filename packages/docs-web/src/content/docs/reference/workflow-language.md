@@ -116,10 +116,10 @@ A node without `depends_on` starts in the first layer. A node starts when every 
 | `display` | `{ label, text? }` | unset | The node's name for a person (up to 80 characters), and an optional longer line (up to 160), served by the pack graph under the id the node runs as (`<include>__<id>` for an included node). Never read by the executor. On an `include:` node without `fan_out` it is ignored with a warning: put it on the included workflow's node. An unknown key is ignored, and a block that does not parse is dropped, each with a warning; the node still loads |
 | `when` | string | unset | Condition expression. Node is skipped if false. See [Condition Syntax](#when-condition-syntax) |
 | `trigger_rule` | string | `all_success` | Join semantics when multiple upstreams exist. Distinct from a fan-out node's [`fan_out.join`](#the-four-fields), which reduces one node's N children and defaults to `all_done` |
-| `context` | `'fresh'` \| `'shared'` \| `'same'` \| `{ resume: node-id }` | unset | `fresh` = new session; `shared` = inherit the ambient prior session in a sequential layer; `same` = continue the session this node itself last had, in its previous loop round or an earlier run on the same item (see [Continuing a node's own session](#continuing-a-nodes-own-session)); `resume` = fork the exact completed upstream node's session. Parallel layers require named resume, `same`, or fresh context |
+| `context` | `'fresh'` \| `'shared'` \| `'same'` \| `{ resume: node-id }` | unset | `fresh` = new session; `shared` = inherit the ambient prior session in a sequential layer; `same` = continue the session this node itself last had, in its previous loop round or an earlier run on the same item (see [Continuing a node's own session](#continuing-a-nodes-own-session)); `resume` = fork the named upstream node's conversation, as continued by the upstream nodes that also resumed it (see [Addressable session ancestry](#addressable-session-ancestry)). Parallel layers require named resume, `same`, or fresh context |
 | `idle_timeout` | number | unset | Kill node after this many milliseconds without a provider chunk. Any chunk counts as progress, thinking included. Time spent waiting for a provider concurrency slot does not count. Open tool calls and reported live background work suspend the timer until a result arrives. After a result, silence counts toward this timeout while waiting for turn settlement, even if work remains live; a timeout fails the node as incomplete. A new running wake turn or newly started tool or subtask restores live-work protection until its next result |
 | `retry` | object | unset | Per-node retry configuration. See [Retry Configuration](#retry-configuration) |
-| `mutates_checkout` | boolean | unset | `false` asserts this node leaves the git checkout untouched. The engine compares before/after Git status and content fingerprints of Git-visible dirty and individually listed untracked paths, excluding the run's artifacts, state, and log directories. It fails the node naming changed paths, including edits to already-dirty files and additions inside already-untracked directories. Dirty checkout cost scales with the visible dirty/untracked bytes read. This observation does not prevent writes or detect changes restored before the final snapshot; ignored paths and recursive submodule contents are not fingerprinted. Enforced on `command`, `prompt`, `bash`, and `script` nodes; the check is skipped outside a git repository or when Git or required filesystem reads fail. This includes Git status output exceeding the subprocess buffer limit (1 MiB on stdout or stderr); a large untracked tree can skip the entire assertion, even when those paths would be excluded from fingerprinting. A layer whose parallel nodes all declare it still runs in parallel, and a violation there also names the guarded siblings that ran in the same layer, since the change may not be the failing node's alone. Since one snapshot covers the whole checkout, every guarded node running when the write lands fails, not only the writer. A layer that mixes guarded nodes with any node that isn't checkout-guarded (a node of another kind, or one without `mutates_checkout: false`) runs one node at a time, so a sibling's write is never blamed on a guarded node. Distinct from the workflow-level [`mutates_checkout`](#running-sub-runs-side-by-side), which controls the path lock |
+| `mutates_checkout` | boolean | unset | `false` asserts this node leaves the git checkout untouched. The engine compares before/after Git status and content fingerprints of Git-visible dirty and individually listed untracked paths, excluding the run's artifacts, state, and log directories. It fails the node naming changed paths, including edits to already-dirty files and additions inside already-untracked directories. One exception: when the run holds its checkout alone (it took the path lock, it runs in a registered Archon worktree on the host, no ancestor run or fan-out sibling shares that path, and its graph starts no sub-run there: no `workflow:` node without `isolation: worktree` and no composed fan-out), and the node is not inside a loop_group body, a composed fan-out instance or a parallel layer of guarded nodes, a change made only of new untracked files, with HEAD unchanged, does not fail the node. A file counts as new only if neither it nor any of its parent directories is the same file on disk (same device and inode) as a path Git tracks at that depth, or as a path that was dirty or ignored when the node started. So clearing an exclude rule does not make an old file new, and the checkout's filesystem decides whether two spellings (letter case, Unicode normalization) name one file. Git lists a wholly ignored directory as one entry, so a file the node moves out of such a directory to a visible path is not recognised as old and is moved like scratch; its copy in artifacts keeps it recoverable. When the engine cannot establish this for every path, nothing moves. The engine copies each file to `$ARTIFACTS_DIR/checkout-scratch/<step>/<invocation-id>/<path>`, records a `workflow_cleanup_warning` event on the run naming every file and its copy, removes the files from the checkout, and the node completes. If a copy or the warning cannot be written, nothing is removed and the node fails as before. A workflow that declares workflow-level `mutates_checkout: false` holds no path lock, so a file it writes into that worktree during the node's run would be moved too; the copy in artifacts keeps it recoverable. Dirty checkout cost scales with the visible dirty/untracked bytes read. This observation does not prevent writes or detect changes restored before the final snapshot; ignored paths and recursive submodule contents are not fingerprinted. Enforced on `command`, `prompt`, `bash`, and `script` nodes; the check is skipped outside a git repository or when Git or required filesystem reads fail. This includes Git status output exceeding the subprocess buffer limit (1 MiB on stdout or stderr); a large untracked tree can skip the entire assertion, even when those paths would be excluded from fingerprinting. A layer whose parallel nodes all declare it still runs in parallel, and a violation there also names the guarded siblings that ran in the same layer, since the change may not be the failing node's alone. Since one snapshot covers the whole checkout, every guarded node running when the write lands fails, not only the writer. A layer that mixes guarded nodes with any node that isn't checkout-guarded (a node of another kind, or one without `mutates_checkout: false`) runs one node at a time, so a sibling's write is never blamed on a guarded node. Distinct from the workflow-level [`mutates_checkout`](#running-sub-runs-side-by-side), which controls the path lock |
 | `always_run` | boolean | `false` | Not a scheduling field: it does not change whether the node runs in a normal pass (use `when:` and `trigger_rule` for that). It opts the node out of the resume cache, so on resume it is evaluated again instead of replaying a prior completion, and still runs only if its `when:` and `trigger_rule` allow it. See [Opting Out of Resume Caching](#opting-out-of-resume-caching) |
 | `output_type` | string | unset | Semantic label for this node's output (e.g. `'plan'`, `'findings'`, `'code'`). When set, the executor writes a typed output + metadata pair after the node completes (best-effort). Top-level nodes use `$ARTIFACTS_DIR/nodes/<id>.md` + `<id>.meta.json`; loop-body executions use [iteration-specific paths](#the-artifact-chain). |
 | `asks` | boolean | `false` | The node writes asks for an operator: the engine adds its ask schema to the node's `output_format` as the required property `asks`, limited to the workflow's `returns.options`. Needs an object `output_format` the engine enforces. See [Asks written before the returns node](#asks-written-before-the-returns-node) |
@@ -229,18 +229,45 @@ nodes:
 
 `synthesize` forks the exact provider session produced by `scope`; the parallel lenses do not change that ancestry. The source must be a transitively upstream command, prompt, or plain `loop:` node, and the consumer must be a command or prompt node. The source may be an `include:` node: the reference then names the node the included workflow returns (its `returns:` node, or its first sink when it declares none), exactly as `$<includeId>.output` does. That node must be a command, prompt, or plain `loop:` node, or the workflow fails to load with both ids named. An include with `fan_out:` runs one instance per item and has no single session, so it is not a source. Inside a `loop_group` body, the source takes one of two forms:
 
-- **An enclosing ancestor** that completes before entry into the group: a command, prompt, or plain `loop:` node outside the body. The first owner turn forks that source; later iterations continue the private branch with the same session ID. Fresh reviewers and `fresh_context: true` leave that branch intact. Terminal body attention waits and other durable waits, and the deprecated interactive gates and terminal body approvals, restore its provider-tagged cursor. A missing cursor snapshot, lost session, or changed session ID fails rather than silently starting over. A [failure resume](/guides/loop-nodes/#resume) continues in the iteration the group stopped in, but no cursor is persisted for it, so the first owner turn after it forks the source again. See [Named owner sessions](/guides/loop-nodes/#named-owner-sessions) for an example.
+- **An enclosing ancestor** that completes before entry into the group: a command, prompt, or plain `loop:` node outside the body. The first owner turn forks the point the group is reached with: the newest completed resumer of that source upstream of the group, or the source itself (see [Chains of resumers](#chains-of-resumers)); each later owner turn forks the owner's own last completed turn, so the branch carries every completed turn while a failed or rejected attempt never enters it. Fresh reviewers and `fresh_context: true` leave that branch intact. Terminal body attention waits and other durable waits, and the deprecated interactive gates and terminal body approvals, restore its provider-tagged cursor. A missing cursor snapshot, a lost session, or a provider that hands back the session it was asked to fork fails rather than silently starting over. A [failure resume](/guides/loop-nodes/#resume) continues in the iteration the group stopped in, but no cursor is persisted for it, so the first owner turn after it forks that point again. See [Named owner sessions](/guides/loop-nodes/#named-owner-sessions) for an example.
 - **An upstream node in the same body**: each iteration's consumer forks that iteration's session of the source. It never continues an earlier iteration's branch. A nested group's pause between the source and the consumer resumes within the paused iteration, which re-runs the source, so the consumer forks the re-run source. A terminal body attention wait compares the question on the first answer and may ask again in the same iteration; after one re-ask, it accepts the next answer even if the question changes again. Once an answer is accepted, `until_bash` determines whether the group completes or starts the next iteration. See [Same-iteration sessions](/guides/loop-nodes/#same-iteration-sessions).
 
 Scalar `context: shared` is only for ambient session threading through a sequential layer. It is rejected on a node in a structurally parallel layer because there is no single unambiguous ambient lineage there. Use named resume as above, or add dependencies to serialize the nodes. This remains a structural rule when sibling `when:` conditions appear mutually exclusive: Archon constructs the parallel layer before evaluating those conditions.
 
-This is an exact, immutable fork contract:
+#### Chains of resumers
+
+When several nodes resume the same source one after another, each continues the conversation the one before it left:
+
+```yaml
+nodes:
+  - id: implement
+    prompt: Implement the change.
+  - id: fix
+    prompt: Address the review findings.
+    context: { resume: implement }
+    depends_on: [implement]
+  - id: report
+    prompt: Summarize what you changed and why.
+    context: { resume: implement }
+    depends_on: [fix]
+```
+
+`report` forks the session `fix` left, which holds `implement`'s turns and `fix`'s. A node with `resume: S` forks the newest completed node upstream of it that also resumed S, or S itself when there is none. The dependency graph decides which node that is, not the order nodes finished in, so every attempt and every run resume of a node forks the same point:
+
+- A resumer upstream that was skipped, failed, or never ran passes its own starting point through. A node that does not resume S does the same.
+- Nodes that resume S in parallel each fork the point they share, and neither sees the other's turns. Their branches stay unresolved through nodes that do not resume S, so an extra edge to one branch never picks it. The next node that resumes S continues their last shared point, which may be S itself, and its node record lists the branches it gave up in `session_dropped_branches`. In the `scope` example above the lenses do not resume `scope`, so `synthesize` forks `scope` and drops nothing; had both lenses resumed `scope`, it would still fork `scope` and name both lenses as dropped. When that joining node resumes S, nodes after it continue its conversation, even one that also depends directly on any step of a branch the join gave up.
+- A completed `loop_group` counts as a resumer of S: nodes after the group continue the latest session all its owners of S continued, nested groups' owners included. Every owner turn records the sessions it was forked from, so the group compares what its owners actually continued rather than how its body is wired. When the owners diverged, the group passes on their last shared session and its own node record lists the branches it gave up in `session_dropped_branches`; when they share nothing past the point the group was entered with, nodes after it continue that point. An owner that joins other owners resolves them, as at top level, in every round it runs. A nested group's export also reaches the nodes after it in the same iteration of the enclosing body; for a source defined in that body it is not carried into the next iteration. The export is recorded under the reserved key `<group>__archon_resume__<source>`, so node ids may not contain `__archon_resume__`. A group that failed exports nothing.
+- A retry, a structured-output reask, or an attempt cut off mid-way starts from the same point as the first attempt. It never continues a failed attempt's session. A reask on a provider that otherwise corrects within the rejected answer's thread, such as Codex, forks the starting point again with the original prompt and the errors.
+
+The node record names the source in `session_source_node_id` and, when it forked a newer resumer instead, that node, or a group's export key, in `session_forked_node_id`; a loop owner's later turns name the owner itself, whose last turn they fork. A dry run shows the same choice as each named resume's `session`, and a fixture asserts it with [`fixture.session-continues`](/reference/cli/#workflow-test).
+
+Every fork is immutable: the source and each resumer's session stay exactly as they were, and what the graph decides is which of them is forked.
 
 - Source and consumer must resolve to the same provider.
 - Claude, Codex and Pi support immutable forks. A provider that omits the fork capability does not.
-- A missing source handle, unavailable prior context, missing branch handle, or provider that reuses the source session fails the node. Named resume never falls back to a fresh session.
+- A missing handle for the node to fork, unavailable prior context, missing branch handle, or provider that reuses the source session fails the node. Named resume never falls back to a fresh session.
 - Two parallel consumers may name the same source; each receives its own branch while the source remains unchanged.
-- Run resume restores these private handles for completed nodes, so a pause or process restart does not lose declared ancestry. Each node's full session ID is recorded on its node record; transcripts and logs carry at most an eight-character preview.
+- Run resume restores these private handles for completed nodes, every completed resumer and a completed group's owner sessions included, so a pause or process restart does not lose declared ancestry. Each node's full session ID is recorded on its node record; transcripts and logs carry at most an eight-character preview.
 
 This is separate from `persist_session`: `{ resume: source }` selects ancestry within one governed run, while `persist_session` continues the same node across separate workflow invocations. If both apply to a consumer, the named source wins for the current invocation and the resulting branch is still saved for its next invocation.
 
@@ -1146,7 +1173,7 @@ Plain `archon workflow run` never resumes implicitly.
 
 > Not to be confused with `archon workflow cleanup [days]`, which **deletes** old terminal runs (`completed`/`failed`/`cancelled`) from the database for disk hygiene. It does not transition `running` rows.
 
-**Session context on resume**: Handles required by an explicit `context: { resume: node-id }` selector are restored for completed nodes. The ambient sequential cursor is not reconstructed; a downstream node that relies on implicit inherited context should use an explicit selector or re-read durable artifacts. A failed AI node starts a new provider session when resume runs it again, so the reading and tool calls it had already made before the failure are repeated; resume does not replay its in-progress conversation. A node that must not repeat that work has to leave what it learned in durable artifacts and re-read them.
+**Session context on resume**: Handles required by an explicit `context: { resume: node-id }` selector are restored for completed nodes, including every completed node that itself resumed a source and a completed loop group's owner sessions, so a resumed run continues the same [chain of resumers](#chains-of-resumers). The ambient sequential cursor is not reconstructed; a downstream node that relies on implicit inherited context should use an explicit selector or re-read durable artifacts. A failed AI node starts a new provider session when resume runs it again, so the reading and tool calls it had already made before the failure are repeated; resume does not replay its in-progress conversation. A node that must not repeat that work has to leave what it learned in durable artifacts and re-read them.
 
 **Fresh start**: If zero nodes completed in the prior run, Archon starts fresh (no nodes to skip).
 
@@ -1279,7 +1306,7 @@ A node with `context: fresh` skips persistence (and in-run threading). The expli
 | CLI | `archon workflow reset-sessions <workflow-name> [--scope <key>] [--node <id>] [--yes]` |
 | REST | `DELETE /api/workflows/{name}/node-sessions?scope=<key>&node=<id>` |
 
-Cross-scope resets are guarded so a dropped scope can't silently wipe every conversation's memory: the CLI requires `--yes` when `--scope` is omitted, and REST requires `?confirm=all-scopes`. When conversations are private to their owner (web auth enabled, or `ARCHON_WEB_AUTH_HEADER` set), REST refuses the cross-scope reset with `403`, and `scope` must name an existing conversation: a web or CLI conversation must be one you own, while a chat or forge conversation (Slack, Discord, Telegram, GitHub, GitLab, Gitea) keeps its platform's own access model and needs no ownership. Chat always scopes automatically to the current conversation.
+Cross-scope resets are guarded so a dropped scope can't silently wipe every conversation's memory: the CLI requires `--yes` when `--scope` is omitted, and REST requires `?confirm=all-scopes`. When conversations are private to their owner (web auth enabled, or `ARCHON_WEB_AUTH_HEADER` set), REST refuses the cross-scope reset with `403`, and `scope` must name an existing conversation: a web or CLI conversation must be one you own, while a chat or forge conversation (Slack, GitHub) keeps its platform's own access model and needs no ownership. Chat always scopes automatically to the current conversation.
 
 ### Cost caveat
 
@@ -3105,7 +3132,7 @@ paused one cannot, so beside it you declare a different terminal run.
 An accepted fresh supersede records the replaced run ID and `supersede` continuation mode on the
 new run. Adoption and supersede cannot be declared together.
 
-In chat (Slack, Telegram, Discord, GitHub, Web UI), the assistant sees each workflow's declared
+In chat (Slack, GitHub, Web UI), the assistant sees each workflow's declared
 inputs, asks you for missing required values in conversation, and passes them through its
 `invoke_workflow` tool. The same validation and pre-cost refusal apply. Assistants without
 [in-process native tools](/reference/provider-capabilities/) use the existing CLI after you
@@ -3125,7 +3152,8 @@ same input again. Every workflow of the pack reads them as `$INPUTS.<name>` and
 
 The pack declares them in `<pack>/.pack/pack.yaml`, a top-level `inputs:` block in the same
 shape as a workflow's, plus a `type` and the optional `section` and `file` keys. The file holds only `inputs:`,
-[`bindings:`](#pack-bindings) and [`forge:`](#pack-forge-needs):
+[`bindings:`](#pack-bindings), [`forge:`](#pack-forge-needs) and
+[`deprecated:`](#pack-deprecation):
 
 ```yaml
 # .archon/workflows/review-kit/.pack/pack.yaml
@@ -3339,7 +3367,7 @@ bindings:
     workflow: review-fix
     resource: fix
     overlap: queue
-    limit: { starts: 3, reset_on: plan }  # optional, on any binding: starts per item
+    limit: { starts: 3, reset_on: plan, at_limit: escalate }  # optional, on any binding: starts per item
     grants: fix-again                 # optional, asks-settled only: one more start of a limited binding
     asks_settled:                     # starts when the asks a run of this pack's workflow left settle
       workflow: review-fix
@@ -3407,7 +3435,20 @@ its workflow on one item, as
 [`binding.limit`](/guides/workflow-triggers/#limit-how-often-a-stage-starts-on-an-item) does:
 admission refuses the start past the limit with a reason, and a completed run of `reset_on`, a
 workflow of this pack, on the item starts the count again. Every file the binding is written as
-counts under one name. `grants: <binding id>`, on an asks-settled binding only, allows that
+counts under one name. `limit.at_limit: <workflow>`, a workflow of this pack, says what starts
+when the limit refuses a start on an item: the same admission requests that workflow on the
+item in its place, with the inputs, event inputs and checkout the refused start had. It takes a
+slot of the binding's `resource` unless the workflow declares a `resource:` of its own, which
+wins, as it does for any binding start. That start is not counted under the limit and raises
+none, and the run's `cause` names the limit and the refused start's receipt. The refused start
+stops its item as any start refused at its limit does, and the at-limit start moves the item on;
+if that start is refused in turn, its refusal is shown with the limit on the same item: on the
+stop, or, for a linked start, beside the limited start's own refusal on the item it was for.
+`at_limit` may not name the binding's own workflow. On a run-ended, asks-settled or event
+binding, `archon pack bindings` refuses one that does not take the binding's inputs, as it
+refuses the started workflow; on a timer or fire-only binding, `archon trigger check` reports
+it, with the started workflow, once the file is registered. The pack graph shows it on the
+binding's arrow, and counts it in flow for an entry binding too. Without `at_limit` the refused start starts nothing. `grants: <binding id>`, on an asks-settled binding only, allows that
 binding one more start on the item each time this one starts; it must name a declared binding
 with a `limit`. A binding without `limit` starts as often as it matches.
 
@@ -3537,6 +3578,27 @@ check proves only that the credential resolves.
 A pack that declares no `forge:` block is not checked.
 [`archon validate workflows`](/reference/cli/#validate-workflows-name) warns about a listed
 capability no installed plugin advertises.
+
+### Pack deprecation
+
+A pack that is on its way out says so in a top-level `deprecated:` message in the same
+`<pack>/.pack/pack.yaml`:
+
+```yaml
+# .archon/workflows/review-kit/.pack/pack.yaml
+deprecated: >-
+  review-kit is deprecated and will be removed in a future release. Use acme/review instead:
+  archon plugin add acme/review.
+```
+
+Every top-level run of a workflow of the pack starts as before and gives the message once: in
+its startup message and as a [notice](/getting-started/operate/#notices-what-the-work-did)
+labelled `kind: pack_deprecated` and `pack: <pack key>`. A resumed run does not give it again,
+and a `workflow:` sub-run does not give it at all. [`archon workflow list`](/reference/cli/#workflow-list-name) prints it on a
+`Deprecated:` line under each of the pack's workflows, and `--json` carries it as `deprecated`.
+The message is one line of at most 300 characters, the limit of a notice; a longer or
+multi-line message fails every workflow of the pack, naming the file. Archon 0.18.0 and earlier
+refuse the key, so a pack that sets it fails to load on those versions.
 
 ## Launching a Separate Governed Run with `workflow:`
 

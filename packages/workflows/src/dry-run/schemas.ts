@@ -60,6 +60,18 @@ const dryRunTraceBaseSchema = z.object({
   iteration: z.number().int().positive().optional(),
   /** Present for nodes that take an AI turn; absent for bash/script/approval/cancel. */
   resolution: dryRunResolutionSchema.optional(),
+  /**
+   * For a `context: { resume }` node: the source it names, the node whose session it
+   * continues (the source, a newer upstream resumer, or its own owner session), and the
+   * parallel resumer branches it gave up.
+   */
+  session: z
+    .object({
+      source: z.string(),
+      continues: z.string(),
+      dropped: z.array(z.string()).optional(),
+    })
+    .optional(),
   /** The fully resolved operator ask; excluded from narrow fixture summaries. */
   attentionAsk: z
     .object({

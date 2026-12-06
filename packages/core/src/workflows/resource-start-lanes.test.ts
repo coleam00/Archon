@@ -4,11 +4,16 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { IsolationEnvironmentRow } from '@archon/isolation/types';
 import { trackTempRoots } from '@archon/paths/test-utils';
+import {
+  ASKS_SETTLED_SOURCE_ACTOR,
+  RESOURCE_START_METADATA_KEY,
+  START_LIMIT_SOURCE_ACTOR,
+} from '@archon/workflows/schemas/resource-start';
 import type { ResolvedWorkflow } from '@archon/workflows/schemas/workflow';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { Codebase } from '../schemas/codebase';
 import type { WorkflowHost } from './host-store';
-import { executionLane, handoffIsolation } from './resource-start-lanes';
+import { executionLane, executionLaneOptions, handoffIsolation } from './resource-start-lanes';
 
 const track = trackTempRoots();
 
@@ -45,6 +50,18 @@ function git(cwd: string, ...args: string[]): string {
   if (result.exitCode !== 0) throw new Error(result.stderr.toString());
   return result.stdout.toString().trim();
 }
+
+describe('what a lane tells the engine about its checkout', () => {
+  test('a worktree lane, a handed-on one included, names its registered environment', () => {
+    expect(
+      executionLaneOptions({ cwd: '/wt/build', envId: 'env-1', resolvedBaseBranch: 'dev' })
+    ).toEqual({ ownedWorktree: undefined, worktreeEnvId: 'env-1', resolvedBaseBranch: 'dev' });
+  });
+
+  test('an in-place lane names none', () => {
+    expect(executionLaneOptions({ cwd: '/repo' }).worktreeEnvId).toBeUndefined();
+  });
+});
 
 describe('a continue hand-off', () => {
   // The environment now registered at the source run's path is on another branch, while
@@ -114,6 +131,45 @@ describe('a continue hand-off', () => {
       setupExecutor: (async () => undefined) as never,
     });
     await expect(started).rejects.toThrow(handoff.runId);
+  });
+});
+
+describe('a start a limit requested in place of a refused one', () => {
+  // The refused start took the asking run's checkout, so its at-limit start did too.
+  test("is refused, as the refused start would be, once the asking run's checkout is gone", async () => {
+    const atLimit = '11111111-1111-4111-8111-111111111111';
+    const refused = '22222222-2222-4222-8222-222222222222';
+    const receipts: Record<string, { sourceActor: { source: string; id: string } }> = {
+      [atLimit]: { sourceActor: { source: START_LIMIT_SOURCE_ACTOR, id: refused } },
+      [refused]: { sourceActor: { source: ASKS_SETTLED_SOURCE_ACTOR, id: 'asking-run' } },
+    };
+    const asking = { id: 'asking-run', workflow_name: 'ask', metadata: {} } as WorkflowRun;
+    const host = {
+      deps: {
+        store: {
+          getStartReceipt: async (id: string) =>
+            receipts[id] ? { id, sourceInstanceId: 'source', ...receipts[id] } : null,
+          getWorkflowRun: async (id: string) => (id === asking.id ? asking : null),
+        },
+      },
+    } as unknown as WorkflowHost;
+    const started = executionLane(host, {
+      run: {
+        id: 'started-run',
+        workflow_name: 'escalate',
+        user_id: null,
+        metadata: {
+          [RESOURCE_START_METADATA_KEY]: { receiptId: atLimit, bindingId: 'binding' },
+          checkout_handoff: { ...HANDOFF, runId: asking.id, lane: 'continue' },
+        },
+      },
+      lane: { kind: 'worktree', branch: HANDOFF.branch },
+      codebase: { ...REPO, id: 'codebase', default_cwd: '/repo' } as Codebase,
+      cwd: '/repo',
+      platformType: 'cli',
+      setupExecutor: (async () => undefined) as never,
+    });
+    await expect(started).rejects.toThrow('no longer records the checkout it handed on');
   });
 });
 

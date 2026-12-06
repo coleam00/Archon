@@ -94,10 +94,9 @@ export async function validateWorkflowResources(
     // Include directives carry no resources to check — the target workflow is resolved
     // and inlined at DISCOVERY time (see include-expander.ts), so discovery-fed
     // validation (CLI `validate workflows`) sees the already-expanded nodes and checks
-    // their commands/mcp/skills normally. This skip is DEFENSIVE-ONLY: no current
-    // caller reaches it with an unexpanded include (POST /api/workflows/validate only
-    // runs parseWorkflow, not this resource pass). Kept so a future raw caller can't
-    // crash here.
+    // their commands/mcp/skills normally. POST /api/workflows/validate runs this pass on
+    // a single parsed file, so it does reach an unexpanded include: its target's
+    // resources are checked when that target is validated itself.
     if (isIncludeDirective(node)) continue;
     await validateNodeResources(
       validation,

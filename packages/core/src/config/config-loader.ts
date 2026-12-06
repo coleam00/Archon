@@ -207,8 +207,6 @@ const DEFAULT_CONFIG_CONTENT = `# Archon Global Configuration
 
 # Streaming mode per platform (stream or batch)
 # streaming:
-#   telegram: stream
-#   discord: batch
 #   slack: batch
 
 # Concurrency settings

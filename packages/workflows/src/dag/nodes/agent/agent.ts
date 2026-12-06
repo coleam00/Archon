@@ -19,6 +19,7 @@ import {
   type SessionCheckpoint,
   type SessionResumeIntent,
 } from '../../run-context';
+import type { ResumeFork } from '../../resume-lineage';
 import { substituteLoopBodyText } from '../../loop-scope';
 import { rejectedArtifactPointer } from '../../node-output';
 import { lastNodeCancelCheck, lastNodeActivityUpdate } from '../../run-control';
@@ -49,7 +50,7 @@ export async function executeAgentNode(
   iteration?: number,
   checkpointSession?: SessionCheckpoint,
   listings?: InvocationListings,
-  resumeIntent: SessionResumeIntent = 'ordinary',
+  sessionStart: SessionStart = { intent: 'ordinary' },
   /** `$REJECTION_REASON` for an approval gate's rework prompt; undefined elsewhere. */
   rejectionReason?: string
 ): Promise<NodeExecutionResult> {
@@ -60,6 +61,7 @@ export async function executeAgentNode(
   // '' for the top-level DAG → identical to node.id. The in-process emitter payloads
   // below stay raw (node.id) — live SSE/CLI consumers key off those. See #2090.
   const stepName = stepNamePrefix + node.id;
+  const resumeIntent = sessionStart.intent;
   const session: AttemptSession = {
     resumeSessionId,
     resumeIntent,
@@ -84,6 +86,7 @@ export async function executeAgentNode(
     resumeSessionId,
     resumeIntent,
     namedResumeSourceNodeId: session.namedResumeSourceNodeId,
+    fork: sessionStart.fork,
     iteration,
     nodeContext,
   });
@@ -260,6 +263,12 @@ async function offerDeclaredTools(
     if (error instanceof RunSourceUnreadableError) throw error;
     return (error as Error).message;
   }
+}
+
+/** How an agent node starts its session: its intent, and for a named fork, the point it forks. */
+export interface SessionStart {
+  intent: SessionResumeIntent;
+  fork?: ResumeFork;
 }
 
 /** The session the attempt resumes, and what it must prove about the session it ends on. */

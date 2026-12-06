@@ -16,7 +16,7 @@ import { checkFolderProject } from './doctor-folder-project';
 import { checkConnectedProviders } from './doctor-connected-providers';
 import { checkWorkspaceWritable, checkBundledDefaults, checkTelemetry } from './doctor-install';
 import { checkArchonSkill } from './doctor-skill';
-import { checkGitHubApp, checkSlack, checkTelegram } from './doctor-platforms';
+import { checkGitHubApp, checkSlack } from './doctor-platforms';
 import { checkWorkflows } from './doctor-workflow-providers';
 
 type CheckOutcome = Promise<CheckResult | CheckResult[]>;
@@ -41,7 +41,6 @@ async function runDefaultChecks(env: NodeJS.ProcessEnv): Promise<CheckOutcome[]>
     checkArchonSkill(),
     checkTelemetry(),
     checkSlack(env),
-    checkTelegram(env),
   ];
 }
 

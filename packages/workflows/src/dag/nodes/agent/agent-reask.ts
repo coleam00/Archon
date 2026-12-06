@@ -31,7 +31,9 @@ interface StructuredOutputMiss {
  * asked again with the errors, up to STRUCTURED_OUTPUT_MAX_REASKS times. 'fresh-session' (Pi,
  * Copilot) re-runs the original prompt plus the errors in a throwaway session; 'same-session'
  * (Codex) sends only the errors into the thread the failed answer ended in, so its work is kept.
- * Other providers and nodes without output_format run exactly once. Exhaustion throws a
+ * A named `context: resume` never continues a rejected pass: every pass forks the node's fixed
+ * starting point with the original prompt plus the errors, so the session a later resumer
+ * continues holds no rejected answer (#6470). Other providers and nodes without output_format run exactly once. Exhaustion throws a
  * NodeFailure.
  */
 export async function runUntilStructuredOutputValid(
@@ -55,7 +57,7 @@ export async function runUntilStructuredOutputValid(
           reaskAttempt,
           resumeSessionId,
           forksNamedSource,
-          correctionThreadId(pc, state)
+          correctionThreadId(pc, state, forksNamedSource)
         )
       );
     } finally {
@@ -79,34 +81,48 @@ export async function runUntilStructuredOutputValid(
       reaskAttempt < maxReasks &&
       !state.cutOff &&
       !pc.abortController.signal.aborted &&
-      hasSessionToCorrect(pc, state);
+      hasSessionToCorrect(pc, state, forksNamedSource);
     if (!canReask) throw structuredOutputFailure(pc, state, miss);
     reaskAttempt++;
-    reaskPrompt = correctionPrompt(pc, finalPrompt, miss.errors);
+    reaskPrompt = correctionPrompt(pc, finalPrompt, miss.errors, forksNamedSource);
     await emitReask(pc, reaskAttempt, maxReasks);
   }
+}
+
+/** A correction continues the rejected pass's thread: same-session providers, outside a named fork. */
+function continuesRejectedThread(pc: AgentPassContext, forksNamedSource: boolean): boolean {
+  return !forksNamedSource && pc.capabilities.structuredOutputCorrection === 'same-session';
 }
 
 /**
  * The thread a same-session correction continues. state.sessionId is the node's thread:
  * only a threading pass writes it.
  */
-function correctionThreadId(pc: AgentPassContext, state: AgentAttemptState): string | undefined {
-  return pc.capabilities.structuredOutputCorrection === 'same-session'
-    ? state.sessionId
-    : undefined;
+function correctionThreadId(
+  pc: AgentPassContext,
+  state: AgentAttemptState,
+  forksNamedSource: boolean
+): string | undefined {
+  return continuesRejectedThread(pc, forksNamedSource) ? state.sessionId : undefined;
 }
 
 /** A same-session correction needs a session to continue; without one, the miss fails the node. */
-function hasSessionToCorrect(pc: AgentPassContext, state: AgentAttemptState): boolean {
-  return (
-    pc.capabilities.structuredOutputCorrection !== 'same-session' || state.sessionId !== undefined
-  );
+function hasSessionToCorrect(
+  pc: AgentPassContext,
+  state: AgentAttemptState,
+  forksNamedSource: boolean
+): boolean {
+  return !continuesRejectedThread(pc, forksNamedSource) || state.sessionId !== undefined;
 }
 
 /** Same-session: only the errors, since the thread already holds the task and its work. */
-function correctionPrompt(pc: AgentPassContext, finalPrompt: string, errors: string[]): string {
-  return pc.capabilities.structuredOutputCorrection === 'same-session'
+function correctionPrompt(
+  pc: AgentPassContext,
+  finalPrompt: string,
+  errors: string[],
+  forksNamedSource: boolean
+): string {
+  return continuesRejectedThread(pc, forksNamedSource)
     ? structuredOutputCorrectionBlock(errors)
     : buildReaskPrompt(finalPrompt, errors);
 }

@@ -247,6 +247,8 @@ describe('workflowRunCommand — adopt lane source recapture (#2660/#2747)', () 
     const executed = (executeWorkflow as ReturnType<typeof mock>).mock.calls.at(-1) as unknown[];
     expect((executed[4] as { description: string }).description).toBe('Branch vintage');
     expect(executed[3]).toBe('/wt/adopted');
+    // The run works in a registered worktree it was handed: the id reaches execution.
+    expect((executed.at(-1) as { worktreeEnvId?: string }).worktreeEnvId).toBe('env-9');
     expect((isolationDb.updateMetadata as ReturnType<typeof mock>).mock.calls).toEqual([
       [
         'env-9',

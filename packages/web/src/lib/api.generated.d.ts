@@ -4402,7 +4402,9 @@ export interface paths {
     /** Validate a workflow definition without saving */
     post: {
       parameters: {
-        query?: never;
+        query?: {
+          cwd?: string;
+        };
         header?: never;
         path?: never;
         cookie?: never;
@@ -7332,6 +7334,13 @@ export interface components {
             sessionId: string;
             provider: string;
             model?: string;
+            lineage?: {
+              key: string;
+              sessionId: string;
+              provider: string;
+              model?: string;
+            }[];
+            resolves?: string[];
           };
         };
         bodySessionCursorAncestry?: {
@@ -7340,6 +7349,13 @@ export interface components {
               sessionId: string;
               provider: string;
               model?: string;
+              lineage?: {
+                key: string;
+                sessionId: string;
+                provider: string;
+                model?: string;
+              }[];
+              resolves?: string[];
             };
           };
         };
@@ -7997,6 +8013,13 @@ export interface components {
               sessionId: string;
               provider: string;
               model?: string;
+              lineage?: {
+                key: string;
+                sessionId: string;
+                provider: string;
+                model?: string;
+              }[];
+              resolves?: string[];
             };
           };
           bodySessionCursorAncestry?: {
@@ -8005,6 +8028,13 @@ export interface components {
                 sessionId: string;
                 provider: string;
                 model?: string;
+                lineage?: {
+                  key: string;
+                  sessionId: string;
+                  provider: string;
+                  model?: string;
+                }[];
+                resolves?: string[];
               };
             };
           };
@@ -8029,6 +8059,13 @@ export interface components {
               sessionId: string;
               provider: string;
               model?: string;
+              lineage?: {
+                key: string;
+                sessionId: string;
+                provider: string;
+                model?: string;
+              }[];
+              resolves?: string[];
             };
           };
           bodySessionCursorAncestry?: {
@@ -8037,6 +8074,13 @@ export interface components {
                 sessionId: string;
                 provider: string;
                 model?: string;
+                lineage?: {
+                  key: string;
+                  sessionId: string;
+                  provider: string;
+                  model?: string;
+                }[];
+                resolves?: string[];
               };
             };
           };
@@ -8065,6 +8109,13 @@ export interface components {
               sessionId: string;
               provider: string;
               model?: string;
+              lineage?: {
+                key: string;
+                sessionId: string;
+                provider: string;
+                model?: string;
+              }[];
+              resolves?: string[];
             };
           };
           bodySessionCursorAncestry?: {
@@ -8073,6 +8124,13 @@ export interface components {
                 sessionId: string;
                 provider: string;
                 model?: string;
+                lineage?: {
+                  key: string;
+                  sessionId: string;
+                  provider: string;
+                  model?: string;
+                }[];
+                resolves?: string[];
               };
             };
           };
@@ -8564,6 +8622,10 @@ export interface components {
               granted: number;
               used: number;
               bindingId: string;
+              workflow: string;
+            };
+            atLimit?: {
+              receiptId: string;
               workflow: string;
             };
             fileSetting?: {
@@ -9119,6 +9181,10 @@ export interface components {
                 bindingId: string;
                 workflow: string;
               };
+              atLimit?: {
+                receiptId: string;
+                workflow: string;
+              };
               fileSetting?: {
                 setting: string;
                 path: string;
@@ -9287,6 +9353,12 @@ export interface components {
               kind: 'run_fired';
               runId: string;
               node: string | null;
+            }
+          | {
+              /** @enum {string} */
+              kind: 'start_limit';
+              limit: string;
+              receiptId: string;
             }
           | {
               /** @enum {string} */
@@ -9841,6 +9913,10 @@ export interface components {
                 bindingId: string;
                 workflow: string;
               };
+              atLimit?: {
+                receiptId: string;
+                workflow: string;
+              };
               fileSetting?: {
                 setting: string;
                 path: string;
@@ -10355,6 +10431,12 @@ export interface components {
                 kind: 'run_fired';
                 runId: string;
                 node: string | null;
+              }
+            | {
+                /** @enum {string} */
+                kind: 'start_limit';
+                limit: string;
+                receiptId: string;
               }
             | {
                 /** @enum {string} */
@@ -10913,6 +10995,10 @@ export interface components {
                   granted: number;
                   used: number;
                   bindingId: string;
+                  workflow: string;
+                };
+                atLimit?: {
+                  receiptId: string;
                   workflow: string;
                 };
                 fileSetting?: {
@@ -11888,6 +11974,10 @@ export interface components {
                     granted: number;
                     used: number;
                     bindingId: string;
+                    workflow: string;
+                  };
+                  atLimit?: {
+                    receiptId: string;
                     workflow: string;
                   };
                   fileSetting?: {
@@ -13913,6 +14003,7 @@ export interface components {
                 [key: string]: string;
               };
             } | null;
+            atLimit?: string;
             /** @enum {boolean} */
             active: true;
             declared: {
@@ -13948,6 +14039,7 @@ export interface components {
                 [key: string]: string;
               };
             } | null;
+            atLimit?: string;
             /** @enum {boolean} */
             active: false;
             declared: {
@@ -13986,6 +14078,15 @@ export interface components {
     ValidateWorkflowResponse: {
       valid: boolean;
       errors?: string[];
+      issues?: components['schemas']['WorkflowValidationIssue'][];
+    };
+    WorkflowValidationIssue: {
+      /** @enum {string} */
+      level: 'error' | 'warning';
+      nodeId?: string;
+      field: string;
+      message: string;
+      hint?: string;
     };
     ValidateWorkflowBody: {
       definition: {

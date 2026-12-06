@@ -446,6 +446,9 @@ Presence is relative to the containing object: a required child of an optional p
 | `diagnostics.sessionSourceNodeId` | `string` | optional | — |
 | `diagnostics.sessionForkRequested` | `boolean` | optional | — |
 | `diagnostics.sessionForked` | `boolean` | optional | — |
+| `diagnostics.sessionForkedNodeId` | `string` | optional | — |
+| `diagnostics.sessionDroppedBranches` | `array<string>` | optional | — |
+| `diagnostics.sessionDroppedBranches[]` | `string` | item | — |
 | `diagnostics.backgroundTasksIncomplete` | `array<string>` | optional | — |
 | `diagnostics.backgroundTasksIncomplete[]` | `string` | item | — |
 | `diagnostics.childRunId` | `string` | optional | — |
@@ -1333,6 +1336,9 @@ Presence is relative to the containing object: a required child of an optional p
 | `session_source_node_id` | `string` | optional | — |
 | `session_fork_requested` | `boolean` | optional | — |
 | `session_forked` | `boolean` | optional | — |
+| `session_forked_node_id` | `string` | optional | — |
+| `session_dropped_branches` | `array<string>` | optional | — |
+| `session_dropped_branches[]` | `string` | item | — |
 | `background_tasks_incomplete` | `array<string>` | optional | — |
 | `background_tasks_incomplete[]` | `string` | item | — |
 | `child_run_id` | `string` | optional | — |

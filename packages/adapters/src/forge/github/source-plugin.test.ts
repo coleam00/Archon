@@ -209,6 +209,21 @@ describe('GitHub source plugin', () => {
     ]);
   });
 
+  test("refuses a limit whose at-limit workflow is the binding's own", () => {
+    const parsed = githubWebhookSourceConfigSchema.safeParse({
+      version: 1,
+      webhookSecretEnv: 'ARCHON_SOURCE_PLUGIN_TEST_SECRET',
+      host: 'github.com',
+      bindings: [
+        binding({ limit: { name: 'react', starts: 2, atLimit: 'react-to-check' } }),
+        binding({ bindingId: 'other', limit: { name: 'react', starts: 2, atLimit: 'escalate' } }),
+      ],
+    });
+    expect(parsed.error?.issues.map(issue => issue.path.join('.'))).toEqual([
+      'bindings.0.limit.atLimit',
+    ]);
+  });
+
   test('authenticates signed delivery and resolves its configured binding', async () => {
     const recorded = recorder();
     const github = await adapter(config(), recorded.intake);

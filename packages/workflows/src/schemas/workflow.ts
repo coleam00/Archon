@@ -587,8 +587,19 @@ export const workflowLoadErrorSchema = z.object({
   errorType: z.enum(['read_error', 'parse_error', 'validation_error']),
 });
 
+/** One node's share of a load error. `message` is the text `error` joins, unchanged. */
+export interface NodeLoadProblem {
+  readonly nodeId: string;
+  readonly message: string;
+}
+
 export type WorkflowLoadError = Readonly<z.infer<typeof workflowLoadErrorSchema>> & {
   readonly cause?: unknown;
+  /**
+   * The per-node problems `error` reports, when the failing check knows its node. Only
+   * node schema validation sets it today; other load errors name no node.
+   */
+  readonly problems?: readonly NodeLoadProblem[];
 };
 
 /** Errors without a known workflow name keep their full path to avoid aliasing a bare target. */

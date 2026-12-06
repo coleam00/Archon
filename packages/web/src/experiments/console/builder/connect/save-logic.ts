@@ -4,13 +4,13 @@
  * `fetch`. `BuilderConnected.tsx` owns the actual skill calls and wires these in.
  */
 import type { Issue } from '../types';
-import { makeIssue } from '../validation/make-issue';
+import { makeIssue } from '../model/make-issue';
 import { HttpError, serverErrorMessage } from '../../lib/http';
-import type { WorkflowSaveSource } from '../../skills/workflows';
+import type { ValidateWorkflowResponse, WorkflowSaveSource } from '../../skills/workflows';
 
-/** A client-side instant error for the panel (name validation, save gate). */
+/** A client-side error for the panel (rename and new-name checks). */
 export function clientIssue(rule: string, message: string): Issue {
-  return makeIssue({ rule, severity: 'error', source: 'client-instant', message, path: {} });
+  return makeIssue({ rule, severity: 'error', source: 'client', message, path: {} });
 }
 
 /** A server-tier error issue for the panel. */
@@ -27,27 +27,29 @@ export function serverErrorToIssues(err: HttpError): Issue[] {
 }
 
 /**
- * Map the `errors[]` of a `POST /api/workflows/validate` response (HTTP 200 with
- * `valid:false`) into `source:'server'` issues. One issue per error string.
+ * Map a `POST /api/workflows/validate` response into panel issues, keeping each
+ * issue's node so the panel can select it. Guarantees an error issue when the
+ * server says `valid:false`, so Save is never blocked without an explanation.
  */
-export function serverValidationToIssues(errors: readonly string[]): Issue[] {
-  return errors.map(message => serverIssue('server.validation', message));
-}
-
-/**
- * Issues for a rejected server validation. Guarantees at least one issue so the
- * panel is never silently cleared when the server returns `valid:false` with no
- * `errors` — otherwise Save/Rename would re-enable with no explanation.
- */
-export function validationFailureToIssues(errors: readonly string[] | undefined): Issue[] {
-  const issues = serverValidationToIssues(errors ?? []);
-  if (issues.length > 0) return issues;
-  return [
-    serverIssue(
-      'server.validation',
-      'The server rejected the workflow but returned no error details.'
-    ),
-  ];
+export function validationToIssues(res: ValidateWorkflowResponse): Issue[] {
+  const issues = (res.issues ?? []).map(issue =>
+    makeIssue({
+      rule: `server.${issue.field}`,
+      severity: issue.level,
+      source: 'server',
+      message: issue.hint === undefined ? issue.message : `${issue.message} ${issue.hint}`,
+      path: issue.nodeId === undefined ? {} : { nodeId: issue.nodeId },
+    })
+  );
+  if (!res.valid && blockingErrors(issues).length === 0) {
+    issues.push(
+      serverIssue(
+        'server.validation',
+        'The server rejected the workflow but returned no error details.'
+      )
+    );
+  }
+  return issues;
 }
 
 /** Map a thrown error to panel issues: HttpError → server detail, else a fallback. */
@@ -85,42 +87,24 @@ export function saveTargetFor(source: string): WorkflowSaveSource {
   return source === 'global' ? 'global' : 'project';
 }
 
-/**
- * Mirror of the server's `isValidCommandName` (`command-validation.ts`) —
- * EXACTLY, not a stricter kebab/alnum regex: reject only names containing `/`,
- * `\`, or `..`, empty names, or names starting with `.`. Dots mid-name (`a.b`)
- * are allowed because the server accepts them.
- */
-export function isValidWorkflowName(name: string): boolean {
-  if (name.includes('/') || name.includes('\\') || name.includes('..')) return false;
-  if (name === '' || name.startsWith('.')) return false;
-  return true;
-}
-
 /** Human-readable reason for a blocked rename / rejected new name. */
-export function renameReasonMessage(
-  reason: 'collision' | 'invalid-name' | 'noop',
-  to: string
-): string {
+export function renameReasonMessage(reason: 'collision' | 'noop', to: string): string {
   switch (reason) {
     case 'collision':
       return `A workflow named "${to}" already exists in this project.`;
-    case 'invalid-name':
-      return `"${to}" is not a valid workflow name (no "/", "\\", "..", leading dot, or empty).`;
     case 'noop':
       return 'The new name is the same as the current one.';
   }
 }
 
 /** A planned rename decision. On success the caller PUTs the new name, then DELETEs the old. */
-export type RenamePlan =
-  | { ok: true }
-  | { ok: false; reason: 'collision' | 'invalid-name' | 'noop' };
+export type RenamePlan = { ok: true } | { ok: false; reason: 'collision' | 'noop' };
 
 /**
- * Decide whether a rename from `from` → `to` can proceed. Blocks an invalid
- * target name, a no-op (`to === from`), and a collision (`to` already exists in
- * `existingNames`). The caller executes new-then-old so a failed delete still
+ * Decide whether a rename from `from` → `to` can proceed. Blocks a no-op
+ * (`to === from`) and a collision (`to` already exists in `existingNames`). The
+ * name rule itself is the server's: the PUT refuses an invalid name before the
+ * old file is touched. The caller executes new-then-old so a failed delete still
  * leaves the authoritative new file on disk.
  */
 export function planRename(input: {
@@ -129,7 +113,6 @@ export function planRename(input: {
   existingNames: readonly string[];
 }): RenamePlan {
   const { from, to, existingNames } = input;
-  if (!isValidWorkflowName(to)) return { ok: false, reason: 'invalid-name' };
   if (to === from) return { ok: false, reason: 'noop' };
   if (existingNames.includes(to)) return { ok: false, reason: 'collision' };
   return { ok: true };

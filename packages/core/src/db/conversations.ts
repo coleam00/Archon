@@ -89,7 +89,7 @@ export async function getOrCreateConversation(
     return existing.rows[0];
   }
 
-  // Check if we should inherit from a parent conversation (e.g., Discord thread inheriting from parent channel)
+  // Check if we should inherit from a parent conversation (e.g., a chat thread inheriting from its parent channel)
   let inheritedCodebaseId: string | null = null;
   let inheritedCwd: string | null = null;
   let assistantType: string | undefined;

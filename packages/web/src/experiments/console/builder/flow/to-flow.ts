@@ -14,9 +14,12 @@ import type { BuilderFlowEdge, BuilderFlowNode, XYPosition } from './types';
 /** The xyflow `nodeTypes` key every builder node renders under. */
 export const BUILDER_NODE_TYPE = 'builderNode';
 
+/** Joins an edge's endpoints in its id, so no node id may contain it. */
+export const EDGE_ID_SEPARATOR = '->';
+
 /** Stable edge id for a `depends_on` pair. */
 export function edgeId(source: string, target: string): string {
-  return `${source}->${target}`;
+  return `${source}${EDGE_ID_SEPARATOR}${target}`;
 }
 
 /**
