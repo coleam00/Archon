@@ -293,6 +293,14 @@ function isAnswerContinuationEndedAs(
   return false;
 }
 
+/** The refusal text when the answered run kept its place waiting for capacity. */
+function capacityWaitOf(error: unknown): string | undefined {
+  const refusal = error instanceof Error ? resumeRefusalOf(error.cause) : undefined;
+  return refusal?.kind === 'resource_busy' && refusal.state === 'waiting'
+    ? refusal.message
+    : undefined;
+}
+
 /**
  * What to print when another process already finished the answered run: it completed, or it
  * ended at its own `cancel:` node. Any other refusal, or a failed read, is not handled here.
@@ -378,11 +386,11 @@ async function continueAnsweredRun(
       console.log(continued);
       return;
     }
-    const refusal = error instanceof Error ? resumeRefusalOf(error.cause) : undefined;
-    if (refusal?.kind === 'resource_busy' && refusal.state === 'waiting') {
+    const capacityWait = capacityWaitOf(error);
+    if (capacityWait !== undefined) {
       console.log(
         `The answer was recorded. Workflow '${result.workflowName}' is waiting for capacity and continues when a slot frees.\n` +
-          refusal.message
+          capacityWait
       );
       return;
     }
