@@ -46,6 +46,7 @@ import {
 } from '../db/workflow-run-writes';
 import { listUnfinishedRuns } from '../db/unfinished-runs';
 import * as resourceStarts from '../db/resource-starts';
+import { pendingRunSlotFull } from '../db/resource-slots';
 import { acceptStartReceipt } from '../db/start-receipt-writes';
 import { createWakeMapping } from './wake-start';
 import { updateWorkflowRunMetadataIfPending } from '../db/workflow-run-writes';
@@ -320,6 +321,7 @@ export function createWorkflowStore(): IWorkflowStore {
     getRunLimit: installHold.getRunLimit,
     admitResourceStart: resourceStarts.admitResourceStart,
     admitPendingRun: resourceStarts.admitPendingRun,
+    pendingRunSlotFull,
     drainResourceStarts: resourceStarts.drainResourceStarts,
     hasStartReceiptForDelivery: resourceStarts.hasStartReceiptForDelivery,
     acceptStartReceipt: input => acceptStartReceipt(input, launchProjectKeyOf, wakes),

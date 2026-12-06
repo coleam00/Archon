@@ -172,6 +172,7 @@ export function makeStore(overrides: Partial<IWorkflowStore> = {}): IWorkflowSto
       getRunAncestry: mock(async () => []),
       createWorkflowRun: mock(async () => makeRun()),
       claimPendingWorkflowRun: mock(async () => makeRun()),
+      pendingRunSlotFull: mock(async () => false),
       recordWorkflowRunCheckoutBaseline: mock(
         async (_id: string, baseline: CheckoutObservation) => baseline
       ),

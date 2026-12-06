@@ -430,6 +430,66 @@ describe.skipIf(!baseUrl)('scratch PostgreSQL', () => {
   describeSqlRunDeleteConformance(makeHarness);
   describeSqlRunEventRetentionConformance(makeHarness);
   describeSqlStartLimitConformance(makeHarness);
+  test('a hand start release counts from its commit: a poll during it reads the last commit', async () => {
+    const harness = await makeHarness();
+    const other = new Pool({ connectionString: harness.url, max: 1 });
+    try {
+      const { store } = harness;
+      const { launch, start } = resourceStartFixtures(
+        CONFORMANCE_CODEBASE_ID,
+        CONFORMANCE_CONVERSATION_ID
+      );
+      const holder = start();
+      const holderId = holder.launch.run.id;
+      expect(await store.admitResourceStart(holder)).toMatchObject({ status: 'admitted' });
+      const [first, second] = [launch(), launch()];
+      const admit = (waiter: typeof first) =>
+        store.admitPendingRun({ resource: 'resource', capacity: 1, launch: waiter });
+      for (const waiter of [first, second]) {
+        await store.createWorkflowRun({ ...waiter.run, working_path: waiter.execution.cwd });
+        expect(await admit(waiter)).toEqual({ kind: 'run', id: holderId });
+      }
+      // A later poll, as `holdWorkflowResource` makes it: the read first, admission if it may fit.
+      const poll = async (waiter: typeof first) =>
+        (await store.pendingRunSlotFull({
+          resource: 'resource',
+          capacity: 1,
+          runId: waiter.run.id,
+        }))
+          ? 'full'
+          : admit(waiter);
+
+      // The release runs on another connection and holds the slot's lock, as a release does.
+      const release = await other.connect();
+      let overlapping: Promise<unknown> | undefined;
+      try {
+        await release.query('BEGIN');
+        await release.query(
+          "UPDATE remote_agent_resource_slots SET resource_key = resource_key WHERE resource_key = 'resource'"
+        );
+        await release.query(
+          "UPDATE remote_agent_workflow_runs SET status = 'completed' WHERE id = $1",
+          [holderId]
+        );
+        overlapping = poll(first);
+        // The read does not wait on the open release: it sees the holder at once.
+        expect(
+          await Promise.race([overlapping, Bun.sleep(1000).then(() => 'blocked' as const)])
+        ).toBe('full');
+        await release.query('COMMIT');
+      } finally {
+        await release.query('ROLLBACK').catch(() => undefined);
+        release.release();
+        await overlapping?.catch(() => undefined);
+      }
+      expect(await poll(second)).toBeNull();
+      // The earlier waiter is held again and keeps waiting; nothing fails it.
+      expect(await admit(first)).toEqual({ kind: 'run', id: second.run.id });
+    } finally {
+      await other.end();
+      await harness.close();
+    }
+  });
   describeSqlLaunchRecordConformance(makeHarness);
   describeSqlChildItemRefusalConformance(makeHarness);
   // Each claim locks the rows it selects, so a resume committed while it waits leaves the
