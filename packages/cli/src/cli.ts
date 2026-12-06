@@ -61,17 +61,7 @@ import { withDrainedExit } from './utils/exit-with-drain';
 import { escapeRunJobIfRequested } from './utils/run-job-escape';
 // The dispatcher: argv parsing, the project gate and the command routes.
 import { runCli } from './run-cli';
-import { hasInstallCredentialEnv } from '@archon/provider-contract';
-import { descriptor as claudeDescriptor } from '@archon/providers/claude/descriptor';
 installPipeSafeConsole();
-
-// Smart defaults for Claude auth
-// If no explicit tokens, default to global auth from `claude /login`
-if (!hasInstallCredentialEnv(claudeDescriptor.credentials.specs[0], process.env)) {
-  if (process.env.CLAUDE_USE_GLOBAL_AUTH === undefined) {
-    process.env.CLAUDE_USE_GLOBAL_AUTH = 'true';
-  }
-}
 
 import { publishArchonCliCommand } from '@archon/paths/cli-command';
 
