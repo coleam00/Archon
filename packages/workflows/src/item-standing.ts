@@ -62,10 +62,11 @@ import { LIVE_WORKFLOW_STATUSES, type WorkflowRun } from './schemas/workflow-run
  *   completed with no stop recorded, was cancelled, declared no outcome, or failed with no
  *   stop listed, or it has no run.
  *
- * A `failed` or `stopped` item needs a decision: it stays so while the queue lists its stop,
- * which a newer run, a merge or an end closes, except that a run that failed with an unknown
- * outcome stays listed until it is resumed or abandoned, and a loss of ownership stays until
- * its work is resumed, abandoned, executed or recovered. An item reads `done` only when the engine knows it is.
+ * A `failed` or `stopped` item needs a decision: it stays so while the queue lists its stop.
+ * A newer run, a merge or an end closes an ordinary stop, except that a run that failed with an
+ * unknown outcome stays listed until it is resumed or abandoned. A loss of ownership is the
+ * exception: none of those close it, only resuming, abandoning, executing or recovering its
+ * work. An item reads `done` only when the engine knows it is.
  */
 export const ITEM_STANDING_STATES = [
   'running',
