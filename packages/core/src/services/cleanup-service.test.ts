@@ -39,7 +39,7 @@ import {
   mockLocalBranchExists,
   mockGetLastCommitDate,
   mockIsRevCoveredBy,
-  mockCountCommitsMissingFromRemotes,
+  mockCountCommitsNotReachedBy,
   mockDestroy,
   mockGetPrState,
   mockGetPrsForCommit,
@@ -447,19 +447,22 @@ describe('runScheduledCleanup', () => {
     expect(mockGetPrsForCommit).toHaveBeenCalledWith('a'.repeat(40), '/workspace/repo', 'origin');
   });
 
-  test('scheduled cleanup finds merged proof on the second tip despite an open branch PR', async () => {
+  test('scheduled cleanup keeps a worktree whose branch PR is open despite merged proof on the second tip', async () => {
     scheduledSweepFinds(sweptWorktreeEnv('two-tips'));
     mockWorktreeExists.mockResolvedValue(true);
     mockGetPrState.mockResolvedValue(prAt('OPEN'));
-    mockExecFileAsync
-      .mockResolvedValueOnce({ stdout: 'a'.repeat(40), stderr: '' })
-      .mockResolvedValueOnce({ stdout: 'b'.repeat(40), stderr: '' });
+    // The worktree HEAD and the branch tip resolve to two distinct commits.
+    mockExecFileAsync.mockImplementation(async (_file, args) => ({
+      stdout: (args.includes('HEAD^{commit}') ? 'a' : 'b').repeat(40),
+      stderr: '',
+    }));
     mockGetPrsForCommit.mockResolvedValueOnce({ state: 'NONE' }).mockResolvedValueOnce({
       state: 'FOUND',
       prs: [{ state: 'MERGED', headSha: PR_HEAD_SHA }],
     });
     const report = await runScheduledCleanup();
-    expect(report.removed).toEqual(['env-two-tips (merged)']);
+    expect(report.removed).toEqual([]);
+    expect(report.skipped).toEqual([{ id: 'env-two-tips', reason: 'PR is open (active review)' }]);
     expect(report.errors).toEqual([]);
   });
 
@@ -1376,8 +1379,8 @@ describe('failed-run lock release', () => {
     expect(result.releasedFailedRuns).toEqual([
       { branchName: 'settled', runId: FAILED_RUN.id, reason: 'merged' },
     ]);
-    expect(mockGetLiveRunOwningEnv).toHaveBeenLastCalledWith('env-1', { kind: 'settled' });
-    expect(mockCountCommitsMissingFromRemotes).not.toHaveBeenCalled();
+    expect(mockGetLiveRunOwningEnv).toHaveBeenCalledWith('env-1', { kind: 'settled' });
+    expect(mockCountCommitsNotReachedBy).not.toHaveBeenCalled();
   });
 
   test('the stale sweep removes a failed run inactive past the window with nothing unpushed', async () => {
@@ -1390,14 +1393,15 @@ describe('failed-run lock release', () => {
     expect(report.releasedFailedRuns).toEqual([
       { id: 'env-stale-failed', runId: FAILED_RUN.id, reason: 'stale' },
     ]);
-    expect(mockGetLiveRunOwningEnv).toHaveBeenLastCalledWith('env-stale-failed', {
+    expect(mockGetLiveRunOwningEnv).toHaveBeenCalledWith('env-stale-failed', {
       kind: 'stale',
       staleDays: 14,
     });
-    expect(mockCountCommitsMissingFromRemotes).toHaveBeenCalledWith('/workspace/worktrees/task-1', [
-      'HEAD',
-      'refs/heads/stale-failed',
-    ]);
+    expect(mockCountCommitsNotReachedBy).toHaveBeenCalledWith(
+      '/workspace/worktrees/task-1',
+      ['HEAD', 'refs/heads/stale-failed'],
+      expect.any(Array)
+    );
   });
 
   test.each(
@@ -1422,7 +1426,7 @@ describe('failed-run lock release', () => {
 
       const report = await runScheduledCleanup();
 
-      expect(mockGetLiveRunOwningEnv).toHaveBeenLastCalledWith(
+      expect(mockGetLiveRunOwningEnv).toHaveBeenCalledWith(
         env.id,
         sweep === 'merged' ? { kind: 'settled' } : { kind: 'stale', staleDays: 14 }
       );
@@ -1440,7 +1444,7 @@ describe('failed-run lock release', () => {
   test('the stale sweep keeps a released failed run whose commits are on no remote', async () => {
     mockListAllActiveWithCodebase.mockResolvedValue([staleEnv()]);
     releasedByTheSweep();
-    mockCountCommitsMissingFromRemotes.mockResolvedValueOnce(2);
+    mockCountCommitsNotReachedBy.mockResolvedValueOnce(2);
 
     const report = await runScheduledCleanup();
 
@@ -1455,7 +1459,7 @@ describe('failed-run lock release', () => {
 
   test('the stale sweep keeps an environment no run owns whose commits are on no remote', async () => {
     mockListAllActiveWithCodebase.mockResolvedValue([staleEnv()]);
-    mockCountCommitsMissingFromRemotes.mockResolvedValueOnce(3);
+    mockCountCommitsNotReachedBy.mockResolvedValueOnce(3);
 
     const report = await runScheduledCleanup();
 
@@ -1482,7 +1486,7 @@ describe('failed-run lock release', () => {
       mockWorktreeExists.mockResolvedValue(worktreeLeft);
       mockLocalBranchExists.mockResolvedValue(branchLeft);
       releasedByTheSweep();
-      mockCountCommitsMissingFromRemotes.mockImplementation((path, revs) =>
+      mockCountCommitsNotReachedBy.mockImplementation((path, revs) =>
         Promise.resolve(path === countPath && Bun.deepEquals(revs, countRevs) ? 1 : 0)
       );
 
@@ -1516,7 +1520,11 @@ describe('failed-run lock release', () => {
       expect(report.releasedFailedRuns).toEqual([
         { id: 'env-stale-failed', runId: FAILED_RUN.id, reason: 'stale' },
       ]);
-      expect(mockCountCommitsMissingFromRemotes).toHaveBeenCalledWith('/workspace/repo', countRevs);
+      expect(mockCountCommitsNotReachedBy).toHaveBeenCalledWith(
+        '/workspace/repo',
+        countRevs,
+        expect.any(Array)
+      );
       expect(mockMarkWorktreeDestroyed).toHaveBeenCalledWith(
         expect.objectContaining({ id: 'env-stale-failed' })
       );
