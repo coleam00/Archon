@@ -216,11 +216,11 @@ export async function listWorkflowEvents(
        ORDER BY COALESCE(event_order, 0) ASC, created_at ASC, id ASC`,
       [workflowRunId, ...excluded]
     );
-    return [...result.rows].map(row => ({
-      ...row,
-      data: typeof row.data === 'string' ? JSON.parse(row.data) : row.data,
-    }));
+    return [...result.rows].map(row => parseEventDataStrict(row));
   } catch (error) {
+    // Already logged by id, and its message names no event text: pass it up as it is, so a
+    // caller can tell an unreadable row from a storage failure.
+    if (error instanceof UnreadableEventDataError) throw error;
     getLog().error({ err: error as Error, runId: workflowRunId }, 'db.workflow_events_list_failed');
     throw new Error(`Failed to list workflow events: ${(error as Error).message}`);
   }
