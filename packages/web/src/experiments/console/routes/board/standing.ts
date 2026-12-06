@@ -101,8 +101,9 @@ export function runToOpen(read: ItemRead): ItemRead['runs'][number] | undefined 
 }
 
 /**
- * A failed or stopped item stays so until a newer run starts on it or its change merges, so an
- * operator has to decide.
+ * A failed or stopped item stays so until its stop closes, so an operator has to decide: for an
+ * ordinary stop, a newer run on it or its change merging; for a lost owner, only resuming,
+ * abandoning, executing or recovering that work.
  */
 export const needsDecision = (read: ItemRead): boolean =>
   read.standing.state === 'failed' || read.standing.state === 'stopped';
