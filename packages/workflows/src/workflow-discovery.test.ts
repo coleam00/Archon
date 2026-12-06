@@ -359,6 +359,26 @@ nodes:
       ]);
     });
 
+    it("refuses a named script whose declared runtime is not its file's", async () => {
+      await mkdir(join(testDir, '.archon', 'scripts'), { recursive: true });
+      await writeFile(join(testDir, '.archon', 'scripts', 'check.ts'), 'console.log("ok")\n');
+      await writeWorkflowFile(
+        testDir,
+        'checker.yaml',
+        'name: checker\ndescription: checks\nnodes:\n  - id: run\n    script: check\n    runtime: uv\n'
+      );
+      const result = await discoverWorkflows(testDir, { loadDefaults: false });
+      expect(result.workflows.map(entry => entry.workflow.name)).not.toContain('checker');
+      expect(result.errors).toEqual([
+        expect.objectContaining({
+          errorType: 'validation_error',
+          error:
+            "Node 'run' declares runtime 'uv', but named script 'check' is check.ts, which runs " +
+            "with 'bun'. Set the node's runtime to 'bun', or name a .py script.",
+        }),
+      ]);
+    });
+
     it('reserves pack .shared folders for modules without workflow discovery errors', async () => {
       const pack = join(testDir, '.archon', 'workflows', 'module-pack');
       await mkdir(join(pack, '.shared'), { recursive: true });

@@ -10,7 +10,11 @@ import { type NodeExecutionResult } from '../../../node-record-serialization';
 import { type NodeExecutionRecord } from '../../../schemas/node-execution';
 import { recordNodeState } from '../../../node-event-write';
 import { readFile } from 'node:fs/promises';
-import { discoverScriptsForCwd, type ScriptDefinition } from '../../../script-discovery';
+import {
+  discoverScriptsForCwd,
+  resolveNamedScript,
+  type ScriptDefinition,
+} from '../../../script-discovery';
 import {
   capturedSourceReadGuard,
   assertCapturedFilesPresent,
@@ -70,7 +74,7 @@ export async function executeScriptNode(
   const execution = await startScriptExecution(ctx, node);
   const subprocessEnv = scriptEnvironment(ctx, bound, listings, execution);
 
-  const lookup = resolveScriptInvocation(ctx, node, finalScript, source.namedScripts);
+  const lookup = resolveScriptInvocation(ctx, node, finalScript, source.namedScripts, node);
   if ('errorMsg' in lookup) return recordScriptConfigFailure(ctx, node, execution, lookup.errorMsg);
   await recheckNamedScriptSource(source, finalScript, stepName);
 
@@ -101,6 +105,7 @@ export async function prepareToolScript(
 }> {
   const listings = await writeInvocationListings(ctx);
   const source = await captureScriptSource(ctx, node.script, execution.path);
+  // A tool declares no runtime: its file's extension alone decides how it runs.
   const invocation = resolveScriptInvocation(ctx, node, node.script, source.namedScripts);
   if ('errorMsg' in invocation) throw new Error(invocation.errorMsg);
   const env = scriptEnvironment(ctx, node, listings, execution);
@@ -237,12 +242,14 @@ function scriptEnvironment(
 /**
  * Named scripts are looked up across repo and home scopes.
  * Precedence: <cwd>/.archon/scripts/ > ~/.archon/scripts/ (repo wins).
+ * `declared` is the script node whose runtime the file must match; an agent tool has none.
  */
 function resolveScriptInvocation(
   ctx: RunLayersContext,
   node: ExecNode,
   finalScript: string,
-  namedScripts: ScriptSource['namedScripts']
+  namedScripts: ScriptSource['namedScripts'],
+  declared?: ExecNode
 ): ScriptInvocation | { errorMsg: string } {
   if (isInlineScript(finalScript)) {
     const runtime = node.runtime === 'bun' ? 'bun' : 'uv';
@@ -260,16 +267,17 @@ function resolveScriptInvocation(
       errorMsg: `Script node '${node.id}': failed to discover scripts — ${err.message}`,
     };
   }
-  const scriptDef = namedScripts?.get(finalScript);
-  if (!scriptDef) {
+  const resolved = resolveNamedScript(namedScripts ?? new Map(), finalScript, declared);
+  if (!resolved.ok && resolved.reason === 'runtime_mismatch') return { errorMsg: resolved.message };
+  if (!resolved.ok) {
     getLog().error({ nodeId: node.id, scriptName: finalScript }, 'script_not_found');
     return {
       errorMsg: `Script node '${node.id}': named script '${finalScript}' not found in .archon/scripts/ or ~/.archon/scripts/`,
     };
   }
   return scriptInvocation(
-    scriptDef.runtime,
-    { kind: 'file', path: scriptDef.path },
+    resolved.script.runtime,
+    { kind: 'file', path: resolved.script.path },
     node.deps,
     ctx.artifactsDir
   );

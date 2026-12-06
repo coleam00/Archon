@@ -2,6 +2,7 @@
 import { foldDagResumeSnapshot } from '../../../dag-resume-snapshot';
 import { describe, it, expect, beforeEach, afterEach, mock, spyOn } from 'bun:test';
 import { chmod, mkdir, writeFile, readFile } from 'fs/promises';
+import { existsSync } from 'fs';
 import { removeTempTree, testTimeout } from '@archon/paths/test-utils';
 import { recordNodeProcessTrees } from '../../../subprocess';
 import { join } from 'path';
@@ -1523,6 +1524,46 @@ describe('executeDagWorkflow -- script nodes', () => {
     expect(failed?.data?.error).toBe(resolutionFailure);
     expect(mockDeps.store.failWorkflowRun).toHaveBeenCalledTimes(1);
     expect(mockDeps.store.releaseRunForUnreadableSource).not.toHaveBeenCalled();
+  });
+
+  it("a named script whose declared runtime is not its file's fails without running", async () => {
+    const mockDeps = createMockDeps();
+    const platform = createMockPlatform();
+    const workflowRun = makeWorkflowRun('script-mismatch-run-id', {
+      workflow_name: 'script-mismatch-test',
+      conversation_id: 'conv-mismatch',
+      user_message: 'mismatch test',
+    });
+    const scriptsDir = join(testDir, '.archon', 'scripts');
+    await mkdir(scriptsDir, { recursive: true });
+    const marker = join(testDir, 'mismatch-ran');
+    await writeFile(
+      join(scriptsDir, 'check.ts'),
+      `await Bun.write(${JSON.stringify(marker)}, 'x')`
+    );
+
+    await executeDagWorkflow(
+      dagOptions({
+        deps: mockDeps,
+        platform,
+        conversationId: 'conv-mismatch',
+        cwd: testDir,
+        workflow: {
+          name: 'script-mismatch-test',
+          nodes: [{ id: 'run', kind: 'exec', script: 'check', runtime: 'uv' }],
+        },
+        workflowRun,
+      })
+    );
+
+    const failed = persistedEvents(mockDeps.store).find(
+      event => event.event_type === 'node_failed' && event.step_name === 'run'
+    );
+    expect(failed?.data?.error).toBe(
+      "Node 'run' declares runtime 'uv', but named script 'check' is check.ts, which runs " +
+        "with 'bun'. Set the node's runtime to 'bun', or name a .py script."
+    );
+    expect(existsSync(marker)).toBe(false);
   });
 
   it('bun script node does not leak repo .env from execution cwd (#1135)', async () => {
