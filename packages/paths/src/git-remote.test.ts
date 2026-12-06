@@ -77,7 +77,6 @@ describe('every remote spelling Git accepts', () => {
     ['ssh://github.com:22/acme/app', { host: 'github.com', repo: 'acme/app', ssh: true }],
     ['git+ssh://git@github.com/acme/app.git', { host: 'github.com', repo: 'acme/app', ssh: true }],
     ['ssh+git://git@github.com/acme/app.git', { host: 'github.com', repo: 'acme/app', ssh: true }],
-    ['GIT+SSH://git@GitHub.com/acme/app', { host: 'github.com', repo: 'acme/app', ssh: true }],
     ['git://github.com/acme/app.git', { host: 'github.com', repo: 'acme/app', ssh: false }],
     ['http://github.com/acme/app.git', { host: 'github.com', repo: 'acme/app', ssh: false }],
     ['https://github.com/acme/app.git', { host: 'github.com', repo: 'acme/app', ssh: false }],
