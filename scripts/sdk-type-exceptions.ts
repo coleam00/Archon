@@ -12,7 +12,8 @@ export type SdkTypeException = {
     }
 );
 
-export const CONFORMANCE = 'scripts/sdk-type-conformance.test.ts';
+/** Type-checked comparisons of every boundary entry with its installed SDK type. */
+export const CONFORMANCE = 'scripts/sdk-boundary-conformance.ts';
 
 export const SDK_TYPE_EXCEPTIONS: readonly SdkTypeException[] = [
   {

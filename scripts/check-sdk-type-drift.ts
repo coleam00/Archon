@@ -151,8 +151,11 @@ function checkBoundary(
   const key = `${entry.file}:${entry.name}`;
   if (entry.conformanceTest !== CONFORMANCE) {
     failures.push(`${key}: boundary comparisons must use ${CONFORMANCE}`);
-  } else if (!sources.has(CONFORMANCE)) {
-    failures.push(`${key}: conformance test does not exist: ${CONFORMANCE}`);
+  } else {
+    const proof = sources.get(CONFORMANCE);
+    if (proof === undefined)
+      failures.push(`${key}: conformance file does not exist: ${CONFORMANCE}`);
+    else failures.push(...checkComparison(entry, proof));
   }
   if (
     !sdkTypes
@@ -161,6 +164,57 @@ function checkBoundary(
   ) {
     failures.push(`${key}: comparison must import this type from its installed SDK owner`);
   }
+  return failures;
+}
+
+/**
+ * The conformance file must import the entry's own local declaration and SDK export, and assert
+ * the entry's relationship between exactly those two, so a comparison cannot drift from the
+ * ledger or compare a stand-in.
+ */
+function checkComparison(
+  entry: Extract<SdkTypeException, { kind: 'boundary' }>,
+  text: string
+): string[] {
+  const key = `${entry.file}:${entry.name}`;
+  const local = entry.name;
+  const sdk = `Sdk${entry.name}`;
+  const localModule = `../${entry.file.replace(/\.(?:[cm]?ts|tsx)$/, '')}`;
+  const drift =
+    entry.comparison === 'fields'
+      ? `FieldDrift<${local}, ${sdk}>`
+      : entry.comparison === 'sdk-subset'
+        ? `Exclude<${sdk}, ${local}>`
+        : `Exclude<${local}, ${sdk}>`;
+  const source = ts.createSourceFile(CONFORMANCE, text, ts.ScriptTarget.Latest, true);
+  const imports = (module: string): ts.ImportSpecifier[] =>
+    source.statements.flatMap(statement =>
+      ts.isImportDeclaration(statement) &&
+      ts.isStringLiteral(statement.moduleSpecifier) &&
+      statement.moduleSpecifier.text === module &&
+      statement.importClause?.namedBindings &&
+      ts.isNamedImports(statement.importClause.namedBindings)
+        ? [...statement.importClause.namedBindings.elements]
+        : []
+    );
+  const failures: string[] = [];
+  if (!imports(localModule).some(spec => !spec.propertyName && spec.name.text === local))
+    failures.push(`${key}: ${CONFORMANCE} must import ${local} from '${localModule}'`);
+  if (
+    !imports(entry.sdkModule).some(
+      spec => spec.propertyName?.getText(source) === local && spec.name.text === sdk
+    )
+  )
+    failures.push(
+      `${key}: ${CONFORMANCE} must import ${local} as ${sdk} from '${entry.sdkModule}'`
+    );
+  const asserted = source.statements.some(
+    statement =>
+      ts.isTypeAliasDeclaration(statement) &&
+      statement.type.getText(source).replace(/\s+/g, '') ===
+        `AssertNever<${drift}>`.replace(/\s+/g, '')
+  );
+  if (!asserted) failures.push(`${key}: ${CONFORMANCE} must assert AssertNever<${drift}>`);
   return failures;
 }
 

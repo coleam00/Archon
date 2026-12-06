@@ -47,7 +47,7 @@ test('ledger entries cover exactly one named declaration', () => {
   ).toEqual([expect.stringContaining('multiple declarations')]);
 });
 
-test('boundary exceptions need an existing conformance test and every entry needs a reason', () => {
+test('boundary exceptions need an existing conformance file and every entry needs a reason', () => {
   expect(
     checkSources(sources, sdkTypes, [
       {
@@ -58,7 +58,7 @@ test('boundary exceptions need an existing conformance test and every entry need
         comparison: 'fields',
       },
     ])
-  ).toEqual([expect.stringContaining('conformance test does not exist')]);
+  ).toEqual([expect.stringContaining('conformance file does not exist')]);
   expect(checkSources(sources, sdkTypes, [{ ...entry, reason: '' }])).toEqual([
     expect.stringContaining('needs a reason'),
   ]);
@@ -97,7 +97,7 @@ test('checks nested interfaces, aliases, TSX and declarations but allows imports
 
 const trackTempRoot = trackTempRoots();
 
-test('boundary comparisons require their SDK owner and the generating test', () => {
+test('boundary comparisons require their SDK owner and their own comparison', () => {
   const boundary: SdkTypeException = {
     ...entry,
     kind: 'boundary',
@@ -105,15 +105,35 @@ test('boundary comparisons require their SDK owner and the generating test', () 
     comparison: 'fields',
     conformanceTest: CONFORMANCE,
   };
-  const withTest = new Map([...sources, [CONFORMANCE, '']]);
-  expect(checkSources(withTest, sdkTypes, [boundary])).toEqual([]);
-  expect(checkSources(withTest, sdkTypes, [{ ...boundary, sdkModule: 'local/tautology' }])).toEqual(
-    [expect.stringContaining('installed SDK owner')]
-  );
+  const proof = (body: string) =>
+    new Map([
+      ...sources,
+      [
+        CONFORMANCE,
+        `import type { OAuthAuthInfo as SdkOAuthAuthInfo } from '@earendil-works/pi-ai/oauth';
+import type { OAuthAuthInfo } from '../packages/example/src/copy';
+${body}`,
+      ],
+    ]);
+  const valid = 'export type C = AssertNever<FieldDrift<OAuthAuthInfo, SdkOAuthAuthInfo>>;';
+  expect(checkSources(proof(valid), sdkTypes, [boundary])).toEqual([]);
+  expect(
+    checkSources(proof(valid), sdkTypes, [{ ...boundary, sdkModule: 'local/tautology' }])
+  ).toEqual([
+    expect.stringContaining("must import OAuthAuthInfo as SdkOAuthAuthInfo from 'local/tautology'"),
+    expect.stringContaining('installed SDK owner'),
+  ]);
+  // A missing comparison, or one in the wrong direction, does not satisfy the entry.
+  for (const body of ['', 'export type C = AssertNever<Exclude<OAuthAuthInfo, SdkOAuthAuthInfo>>;'])
+    expect(checkSources(proof(body), sdkTypes, [boundary])).toEqual([
+      expect.stringContaining(
+        'must assert AssertNever<FieldDrift<OAuthAuthInfo, SdkOAuthAuthInfo>>'
+      ),
+    ]);
   for (const extension of ['.ts', '.d.ts', '.d.mts', '.d.cts']) {
     const invalid = { ...boundary, conformanceTest: `scripts/vacuous${extension}` };
     expect(
-      checkSources(withTest, sdkTypes, [
+      checkSources(proof(valid), sdkTypes, [
         // @ts-expect-error Arbitrary proof paths cannot satisfy the boundary contract.
         invalid,
       ])
