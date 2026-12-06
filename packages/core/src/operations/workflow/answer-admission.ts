@@ -95,9 +95,10 @@ export function staleGateError(runId: string, current: WorkflowRun | null): Stal
  * The checks every answer passes before anything else judges it: the surface id is
  * well formed, and a named occurrence is the run's open one. The occurrence goes first
  * so an answer prepared for an earlier pause is reported as stale, not as an invalid
- * decision for a gate its sender never saw. Mirrors the store's own CAS predicate,
- * which still decides a race after this read. Read-only, so the CLI's detached
- * pre-flight runs it too.
+ * decision for a gate its sender never saw. For a gate it is the TypeScript form of the
+ * store's compare-and-swap predicate (`unresolvedGateClause`), which still decides a race
+ * after this read; `workflows.resume-cas.integration.test.ts` runs both on the same gates.
+ * Read-only, so the CLI's detached pre-flight runs it too.
  */
 export function assertAnswerAdmissible(run: WorkflowRun, origin: GateAnswerOrigin): void {
   recordSurfaceSchema.parse(origin.via);

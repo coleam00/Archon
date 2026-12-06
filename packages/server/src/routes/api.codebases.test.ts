@@ -251,6 +251,8 @@ mock.module('@archon/core/db/codebases', () => ({
 
 mock.module('@archon/core/db/isolation-environments', () => ({
   listByCodebase: mockListByCodebase,
+  // Project deletion reads every active registration for one inside a managed clone.
+  listActive: mock(async () => []),
   withCheckoutRemoval: (...args: Parameters<typeof withCheckoutRemoval>) =>
     mockWithCheckoutRemoval(...args),
 }));
@@ -1115,6 +1117,8 @@ describe('POST /api/codebases', () => {
 
 describe('DELETE /api/codebases/:id', () => {
   beforeEach(() => {
+    // A managed clone's deletion reads every project for one registered inside it.
+    mockListCodebaseClaims.mockResolvedValue([]);
     mockGetCodebase.mockReset();
     mockDeleteCodebase.mockReset();
     mockListByCodebase.mockReset();

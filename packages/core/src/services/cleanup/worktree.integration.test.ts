@@ -141,7 +141,7 @@ async function seedRunAt(path: string | null, status: string): Promise<string> {
  * A completed run on an item with an open ask, whose handoff names this checkout. `asking`
  * is an existing run to record it on, else a new one.
  */
-async function seedOpenAsks(asking?: string, worktree = env.working_path): Promise<string> {
+async function seedOpenAsks(asking?: string): Promise<string> {
   const runId = asking ?? (await seedRunAt(null, 'completed'));
   const itemId = randomUUID();
   await db.query(
@@ -160,7 +160,7 @@ async function seedOpenAsks(asking?: string, worktree = env.working_path): Promi
         ...(JSON.parse(rows[0]?.metadata ?? '{}') as Record<string, unknown>),
         asks_checkout: {
           handoff: { runId, branch: env.branch_name, commit: cutFrom },
-          worktree,
+          worktree: env.working_path,
         },
       }),
       runId,
@@ -2577,87 +2577,50 @@ describe('a checkout someone holds is never removed', () => {
     expect(await codebaseDb.getCodebase(codebaseId)).not.toBeNull();
   });
 
-  test("deleting a project keeps Archon's clone while a project registered inside it runs", async () => {
-    const { deleteProject, ProjectCheckoutsHeldError } = await import(
+  test("an unforced deletion keeps Archon's clone while another project is registered inside it by its real path", async () => {
+    const { deleteProject, ProjectCloneHoldsOtherCheckoutsError } = await import(
       '../../operations/project-delete'
     );
+    // The clone is recorded through the symlinked workspaces root; the nested project and
+    // its idle repo-local worktree by their real paths, with nothing holding them.
     const { clone, restore } = await asManagedClone();
-    const nested = join(clone, 'nested');
-    await mkdir(nested);
-    await writeFile(join(nested, 'local-only'), 'work');
-    const nestedId = randomUUID();
-    await db.query(
-      `INSERT INTO remote_agent_codebases (id, name, default_cwd) VALUES ($1, 'test/nested', $2)`,
-      [nestedId, nested]
-    );
-    const runId = randomUUID();
-    await db.query(
-      `INSERT INTO remote_agent_conversations (id, platform_type, platform_conversation_id)
-       VALUES ($1, 'cli', $1)`,
-      [runId]
-    );
-    await db.query(
-      `INSERT INTO remote_agent_workflow_runs
-         (id, conversation_id, workflow_name, user_message, status, metadata, codebase_id, working_path)
-       VALUES ($1, $1, 'test-wf', 'test', 'running', '{}', $2, $3)`,
-      [runId, nestedId, nested]
-    );
-    try {
-      const refused = await deleteProject({ id: codebaseId, default_cwd: clone }).catch(
-        (error: unknown) => error
-      );
-      expect(refused).toBeInstanceOf(ProjectCheckoutsHeldError);
-      expect((refused as Error).message).toContain(runId.slice(0, 8));
-    } finally {
-      restore();
-    }
-    expect(existsSync(join(repo, 'nested', 'local-only'))).toBe(true);
-    expect(existsSync(env.working_path)).toBe(true);
-    expect(await status()).toBe('active');
-    expect(await codebaseDb.getCodebase(codebaseId)).not.toBeNull();
-  });
-
-  test("deleting a project keeps Archon's clone while another project's worktree in it is held by an open ask", async () => {
-    const { deleteProject, ProjectCheckoutsHeldError } = await import(
-      '../../operations/project-delete'
-    );
-    const { clone, restore } = await asManagedClone();
-    // A project registered inside the clone, with a repo-local worktree of its own.
-    const nested = join(clone, 'nested');
+    const nested = join(repo, 'nested');
     await initRepo(nested);
     await git(nested, 'commit', '-q', '--allow-empty', '-m', 'nested');
-    const nestedWorktree = join(nested, '.worktrees', 'held');
-    await git(nested, 'worktree', 'add', '-q', '-b', 'held', nestedWorktree);
-    await writeFile(join(nestedWorktree, 'local-only'), 'promised to the next stage');
+    const nestedWorktree = join(nested, '.worktrees', 'idle');
+    await git(nested, 'worktree', 'add', '-q', '-b', 'idle', nestedWorktree);
+    await writeFile(join(nestedWorktree, 'uncommitted'), 'work');
     const nestedId = randomUUID();
     await db.query(
       `INSERT INTO remote_agent_codebases (id, name, default_cwd) VALUES ($1, 'test/nested', $2)`,
       [nestedId, nested]
     );
-    await isolationDb.create({
+    const foreign = await isolationDb.create({
       codebase_id: nestedId,
       workflow_type: 'task',
-      workflow_id: 'held',
+      workflow_id: 'idle',
       working_path: nestedWorktree,
-      branch_name: toBranchName('held'),
+      branch_name: toBranchName('idle'),
     });
-    const asking = await seedOpenAsks(undefined, nestedWorktree);
-    // The asking run is the nested project's.
-    await db.query('UPDATE remote_agent_workflow_runs SET codebase_id = $1 WHERE id = $2', [
-      nestedId,
-      asking,
-    ]);
     try {
       const refused = await deleteProject({ id: codebaseId, default_cwd: clone }).catch(
         (error: unknown) => error
       );
-      expect(refused).toBeInstanceOf(ProjectCheckoutsHeldError);
-      expect((refused as Error).message).toContain(asking.slice(0, 8));
+      expect(refused).toBeInstanceOf(ProjectCloneHoldsOtherCheckoutsError);
+      expect((refused as Error).message).toContain('test/nested');
+      expect((refused as Error).message).toContain(foreign.id);
+      expect(existsSync(join(nestedWorktree, 'uncommitted'))).toBe(true);
+      expect(existsSync(env.working_path)).toBe(true);
+      expect(await status()).toBe('active');
+      expect(await codebaseDb.getCodebase(codebaseId)).not.toBeNull();
+
+      // Force removes the clone with what it holds, as before.
+      await deleteProject({ id: codebaseId, default_cwd: clone }, { force: true });
     } finally {
       restore();
     }
-    expect(existsSync(join(repo, 'nested', '.worktrees', 'held', 'local-only'))).toBe(true);
-    expect(await codebaseDb.getCodebase(codebaseId)).not.toBeNull();
+    expect(existsSync(join(repo, 'file'))).toBe(false);
+    expect(await codebaseDb.getCodebase(codebaseId)).toBeNull();
   });
 
   test("a run in a sibling named like Archon's clone does not keep it; one inside it does", async () => {

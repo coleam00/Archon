@@ -80,7 +80,7 @@ describe('resolveCodexBinaryPath (binary mode)', () => {
     [
       'assistants.codex.codexBinaryPath',
       'codexBinaryPath',
-      'Please verify the path in .archon/config.yaml points to the Codex CLI binary.',
+      'Please verify the path points to the Codex CLI binary.',
       false,
     ],
   ] as const)(
@@ -119,7 +119,7 @@ describe('resolveCodexBinaryPath (binary mode)', () => {
 
     expect(await rejectionMessage(resolver.resolveCodexBinaryPath('/nonexistent/codex'))).toBe(
       'assistants.codex.codexBinaryPath is set to "/nonexistent/codex" but the file does not exist.\n' +
-        'Please verify the path in .archon/config.yaml points to the Codex CLI binary.'
+        'Please verify the path points to the Codex CLI binary.'
     );
   });
 

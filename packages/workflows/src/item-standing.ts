@@ -4,6 +4,8 @@
  */
 import { z } from 'zod';
 import { runPackKey } from './run-pack';
+import type { AttentionQueueItem, StoppedQueueItem } from './attention-queue';
+import { pendingScheduledResume } from './schemas/run-wait';
 import { observesItemRecorded } from './schemas/item-role';
 import type { WorkflowRun } from './schemas/workflow-run';
 
@@ -11,8 +13,10 @@ import type { WorkflowRun } from './schemas/workflow-run';
  * `runId` is the own run that says which workflow the item is on: the latest started of its
  * steps that have not ended (pending, running or paused), else the latest started of all its
  * steps. A run that observes the item (`observesItemRecorded`) is no step: it moves the item
- * nowhere, so the state below reads past it as the engine's stop and end rules do. Null when
- * the item has no readable step. The run's `workflow` and `pack` are in `runs`.
+ * nowhere, so the state below reads past it as the engine's stop and end rules do. A `failed`
+ * item instead names the run whose failure the attention queue lists (`stoppedIn`): a run that
+ * failed with an unknown outcome stays listed after a later run, and may observe the item.
+ * Null when the item has no readable step. The run's `workflow` and `pack` are in `runs`.
  *
  * `pack` is the key of the pack the item counts for: the pack `runId`'s run recorded at
  * dispatch, else the one the newest of its other runs, observers included, recorded. Only the key is needed, so
@@ -25,6 +29,12 @@ import type { WorkflowRun } from './schemas/workflow-run';
  * members. What it depends on are the items its own active `depends_on` links point at; one
  * of those is done when it merged or stands `done`: the engine's end counts, because it
  * stands the item `done`, and an operator's end does not.
+ *
+ * Whether the item is stopped, and whether by a failure, is the attention queue's stop rule
+ * (`listStoppedItemRuns`), read here as the `stopped` and `refused_start` questions the queue
+ * holds for the item; standing never decides it from a run's status. A failed run that the
+ * rule does not list (a later run moved the item on, even one deleted since; it has a parent;
+ * or it waits for a scheduled resume) does not fail the item.
  *
  * `state`, the first that holds:
  * - `running`: a run of the item is running.
@@ -39,17 +49,20 @@ import type { WorkflowRun } from './schemas/workflow-run';
  *   outcome its workflow declares finishes the item (`returns.ends`).
  * - `resting`, when an operator's end holds on it: the end is the decision a failed or
  *   stopped item waited for, and nothing more will happen on it.
- * - `failed`: that run failed.
+ * - `failed`: the queue holds a stop for a run of the item that failed.
+ * - `waiting`, when the step the item is on failed with a scheduled resume still to come
+ *   (`pendingScheduledResume`): a wake pass resumes it.
  * - `waiting`, when an item it depends on is not done: it waits for that item.
- * - `stopped`: the engine's own stop rule says so, and nothing else does: the attention
- *   queue holds a `stopped` item for it (a run completed with an outcome and the engine
- *   recorded the stop), or a start no run caused was refused on it and nothing started since
- *   (`refused_start`).
+ * - `stopped`: the queue holds any other stop for it: a run completed with an outcome and the
+ *   engine recorded the stop, or a start no run caused was refused on it and nothing started
+ *   since (`refused_start`).
  * - `resting`: nothing runs, is queued or waits, and none of the above: its last run
- *   completed with no stop recorded, was cancelled or declared no outcome, or it has no run.
+ *   completed with no stop recorded, was cancelled, declared no outcome, or failed with no
+ *   stop listed, or it has no run.
  *
- * A `failed` or `stopped` item needs a decision: it stays so until a newer run starts on it,
- * its change merges or it is ended. An item reads `done` only when the engine knows it is.
+ * A `failed` or `stopped` item needs a decision: it stays so while the queue lists its stop,
+ * which a newer run, a merge or an end closes, except that a run that failed with an unknown
+ * outcome stays listed until it is resumed or abandoned. An item reads `done` only when the engine knows it is.
  */
 export const ITEM_STANDING_STATES = [
   'running',
@@ -73,7 +86,8 @@ export function itemStanding(facts: {
   queued: readonly unknown[];
   held: readonly unknown[];
   waits: readonly unknown[];
-  questions: readonly { kind: string }[];
+  /** The item's questions as the attention queue lists them; a failed run's stop carries `failed`. */
+  questions: readonly StandingQuestion[];
   merged: boolean;
   /**
    * Who recorded the end that holds on the item (`readHoldingItemEnd`), or null: the engine,
@@ -90,26 +104,40 @@ export function itemStanding(facts: {
   const status = (wanted: WorkflowRun['status']): boolean =>
     steps.some(run => run.status === wanted);
   const live = steps.filter(run => ['pending', 'running', 'paused'].includes(run.status));
-  const at = live.at(-1) ?? steps.at(-1);
   // A stop and a refused start take no answer: they need a decision, so they do not make the
   // item wait. Every other question is one the item waits on.
   const needsDecision = (kind: string): boolean => kind === 'stopped' || kind === 'refused_start';
-  const stopped = facts.questions.some(question => needsDecision(question.kind));
+  const stops = facts.questions.filter(question => needsDecision(question.kind));
   const asked = facts.questions.some(question => !needsDecision(question.kind));
+  const at = live.at(-1) ?? steps.at(-1);
+  const failedStop = stops.find(stop => stop.kind === 'stopped' && stop.failed !== undefined);
   const state = ((): ItemStanding['state'] => {
     if (status('running')) return 'running';
     if (status('paused') || asked || facts.waits.length > 0) return 'waiting';
     if (status('pending') || facts.queued.length > 0 || facts.held.length > 0) return 'queued';
     const finished = finishedState(facts);
     if (finished !== undefined) return finished;
-    if (at?.status === 'failed') return 'failed';
+    if (failedStop !== undefined) return 'failed';
+    // The step the item is on failed and a wake pass resumes it by itself.
+    if (at !== undefined && pendingScheduledResume(at) !== undefined) return 'waiting';
     if (facts.dependsOn.some(other => !other.done)) return 'waiting';
-    return stopped ? 'stopped' : 'resting';
+    return stops.length > 0 ? 'stopped' : 'resting';
   })();
+  // A failed item stands at the run its stop names, which may be an observing run, or one a
+  // later run followed when its outcome is unknown.
+  const failedId = state === 'failed' ? failedStop?.stoppedIn?.runId : undefined;
+  const standingAt = failedId === undefined ? at : runs.find(run => run.id === failedId);
   const keys = runs.map(runPackKey).filter(key => key !== null);
-  const pack = (at === undefined ? null : runPackKey(at)) ?? keys.at(-1) ?? null;
-  return { runId: at?.id ?? null, state, pack };
+  const pack = (standingAt === undefined ? null : runPackKey(standingAt)) ?? keys.at(-1) ?? null;
+  return { runId: failedId ?? at?.id ?? null, state, pack };
 }
+
+/**
+ * What standing reads of a question the attention queue lists: its kind, and for a stop the
+ * failure it carries and the run that stopped the item.
+ */
+type StandingQuestion = Pick<AttentionQueueItem, 'kind'> &
+  Partial<Pick<StoppedQueueItem, 'failed' | 'stoppedIn'>>;
 
 /**
  * `done` or `resting` when a merge, the item's parts or an end that holds decide where an item

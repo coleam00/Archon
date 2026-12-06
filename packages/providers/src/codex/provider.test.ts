@@ -2658,6 +2658,21 @@ describe('CodexProvider', () => {
       });
     });
 
+    test('a status outside HTTP’s range is unknown, as it is for every provider', async () => {
+      const result = resultOf(
+        await streamOf({
+          completion: {
+            status: 'failed',
+            error: turnError(
+              { responseStreamDisconnected: { httpStatusCode: 600 } },
+              '503: upstream error'
+            ),
+          },
+        })
+      );
+      expect(result.failure?.class).toBe('unknown');
+    });
+
     test('an unavailable model gets model-access advice before Codex’s own words', async () => {
       const result = resultOf(
         await streamOf(
