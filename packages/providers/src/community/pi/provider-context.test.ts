@@ -45,11 +45,15 @@ describe('PiProvider context', () => {
   test('appendSystemPrompt becomes the session system prompt when nothing replaces it', async () => {
     process.env.GEMINI_API_KEY = 'sk-test';
     resetScript(scriptedAgentEnd());
+    // A host from before the node copy was removed still sends it; it is not part of the
+    // contract, so Pi must not read it.
+    const legacyNodeConfig = { nodeId: 'n', systemPrompt: 'stale node copy' };
 
     await consume(
       new PiProvider().sendQuery('hi', '/tmp', undefined, {
         model: 'google/gemini-2.5-pro',
         appendSystemPrompt: 'orchestrator instructions',
+        nodeConfig: legacyNodeConfig,
       })
     );
 
@@ -67,6 +71,7 @@ describe('PiProvider context', () => {
       new PiProvider().sendQuery('hi', '/tmp', undefined, {
         model: 'google/gemini-2.5-pro',
         systemPrompt: ['part one', 'part two'],
+        appendSystemPrompt: 'appended instructions',
       })
     );
 
