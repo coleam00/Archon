@@ -172,3 +172,28 @@ for (const error of ['supplied error', undefined, '']) {
     });
   }
 }
+
+for (const kind of ['workflow', 'compose'] as const) {
+  it(`${kind} join keeps a text-only result that looks like JSON as text`, () => {
+    const outcomes = [
+      { status: 'completed', childRunId: 'text', output: '{"v":1}' },
+    ] satisfies ChildWorkflowOutcome[];
+    const actual =
+      kind === 'workflow'
+        ? joinFanOutOutcomes(
+            'parent',
+            workflowNode,
+            'all_done',
+            outcomes,
+            fanOutOutcome([{ index: 0, outcome: 'completed', child_run_id: 'text' }]).slots
+          )
+        : joinComposeOutcomes(
+            composeNode,
+            'all_done',
+            buildInstanceSnapshots([0]),
+            outcomes,
+            () => undefined
+          );
+    expect(actual).toEqual({ status: 'completed', elements: ['{"v":1}'] });
+  });
+}
