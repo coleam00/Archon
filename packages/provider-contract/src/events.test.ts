@@ -156,6 +156,14 @@ describe('provider event vocabulary', () => {
       'refused: false',
       { type: 'tool_call_update', toolCallId: 'a', status: 'failed', refused: false },
     ],
+    [
+      'a refusal on a completed call',
+      { type: 'tool_call_update', toolCallId: 'a', status: 'completed', refused: true },
+    ],
+    [
+      'a refusal on a cancelled call',
+      { type: 'tool_call_update', toolCallId: 'a', status: 'cancelled', refused: true },
+    ],
     ['a refused status', { type: 'tool_call_update', toolCallId: 'a', status: 'refused' }],
     ['an unknown subtask status', { type: 'subtask', taskId: 't', status: 'paused' }],
     ['a warning without a code', { type: 'warning', code: '', message: 'm' }],

@@ -21,6 +21,7 @@ mock.module('@archon/paths', () => ({
 
 import {
   TOOL_OUTPUT_MAX_CHARS,
+  awaitingTurnSettlement,
   createTurnMessageQueue,
   TURN_MESSAGE_REFUSED_WARNING_CODE,
   type ProviderFailureClass,
@@ -822,7 +823,7 @@ describe('CodexProvider', () => {
           status === 'declined' ? 'stopped' : status,
         ]);
         const expectedTypes: MessageChunk['type'][] = ['session', 'subtask', 'subtask'];
-        if (status === 'declined') expectedTypes.push('tool_call', 'tool_call_update');
+        if (status === 'declined') expectedTypes.push('tool_call_update');
         expectedTypes.push('result', 'settled');
         expect(chunks.map(c => c.type)).toEqual(expectedTypes);
         expect(chunks.at(-1)).toEqual({ type: 'settled' });
@@ -830,7 +831,7 @@ describe('CodexProvider', () => {
     );
 
     test.each([true, false])(
-      'a declined unified exec command is a refused tool call (start observed: %s)',
+      'a declined unified exec command records one refusal and no foreground start (start observed: %s)',
       async withStart => {
         const bg = { ...command('exec-1', 'exit 1'), source: 'unifiedExecStartup' as const };
         const declined = {
@@ -844,7 +845,8 @@ describe('CodexProvider', () => {
         const { provider, server } = providerWith({
           notifications: [
             ...(withStart ? [itemStarted(bg)] : []),
-            ...(withStart ? [] : [itemCompleted(declined)]),
+            // The completion-only fixture replays the completion, as a resend would.
+            ...(withStart ? [] : [itemCompleted(declined), itemCompleted(declined)]),
             turnCompleted('failed', turnError('other', 'parent failed')),
           ],
           completion: null,
@@ -855,15 +857,7 @@ describe('CodexProvider', () => {
           if (chunk.type === 'subtask' && chunk.status === 'started')
             server.processes[0].send(itemCompleted(declined));
         }
-        expect(chunks.filter(c => c.type === 'tool_call')).toEqual([
-          {
-            type: 'tool_call',
-            toolCallId: 'exec-1',
-            name: 'command_execution',
-            title: 'exit 1',
-            rawInput: { command: 'exit 1' },
-          },
-        ]);
+        expect(chunks.filter(c => c.type === 'tool_call')).toEqual([]);
         expect(chunks.filter(c => c.type === 'tool_call_update')).toEqual([
           {
             type: 'tool_call_update',
@@ -879,6 +873,51 @@ describe('CodexProvider', () => {
         );
       }
     );
+
+    test('a decline after the parent result leaves the result boundary settled', async () => {
+      const bg = { ...command('exec-1', 'sleep 20'), source: 'unifiedExecStartup' as const };
+      const declined = {
+        ...command('exec-1', 'sleep 20', {
+          status: 'declined',
+          output: 'Provider refused execution',
+        }),
+        source: 'unifiedExecStartup' as const,
+      };
+      const { provider, server } = providerWith({
+        notifications: [itemStarted(bg), agentMessage('parent answer'), turnCompleted('completed')],
+        completion: null,
+      });
+      const chunks: MessageChunk[] = [];
+      for await (const chunk of provider.sendQuery('p', '/workspace')) {
+        chunks.push(chunk);
+        // No usage is reported after the result, so the turn owes no second one.
+        if (chunk.type === 'result') server.processes[0].send(itemCompleted(declined));
+      }
+      expect(chunks.map(c => c.type)).toEqual([
+        'session',
+        'subtask',
+        'agent_message_chunk',
+        'result',
+        'subtask',
+        'tool_call_update',
+        'settled',
+      ]);
+      expect(chunks.filter(c => c.type === 'tool_call_update')).toEqual([
+        {
+          type: 'tool_call_update',
+          toolCallId: 'exec-1',
+          status: 'failed',
+          refused: true,
+          output: 'Provider refused execution',
+        },
+      ]);
+      let awaiting = false;
+      for (const chunk of chunks) {
+        if (chunk.type === 'settled') break;
+        awaiting = awaitingTurnSettlement(awaiting, chunk);
+      }
+      expect(awaiting).toBe(true);
+    });
 
     test('drains observed work before a failed result can make the executor stop reading', async () => {
       const { provider, server } = providerWith({
@@ -1825,6 +1864,14 @@ describe('CodexProvider', () => {
             },
           }),
           itemCompleted(mcpToolCall('mcp-2', 'server', 'read', 'failed', {})),
+          itemCompleted({
+            ...mcpToolCall('mcp-3', 'server', 'read', 'completed', {}),
+            // The wire decoder does not validate a result's nested content, so it can arrive absent.
+            result: { structuredContent: null, _meta: null } as unknown as Extract<
+              ThreadItem,
+              { type: 'mcpToolCall' }
+            >['result'],
+          }),
         ],
       });
       expect(chunks.filter(chunk => chunk.type === 'tool_call_update')).toEqual([
@@ -1839,6 +1886,12 @@ describe('CodexProvider', () => {
           toolCallId: 'mcp-2',
           status: 'failed',
           output: 'MCP tool failed',
+        },
+        {
+          type: 'tool_call_update',
+          toolCallId: 'mcp-3',
+          status: 'completed',
+          output: '',
         },
       ]);
     });

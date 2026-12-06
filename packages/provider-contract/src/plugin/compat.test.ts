@@ -71,16 +71,11 @@ test('a refused update remains a failed terminal update for a protocol-4 reader'
     output: 'Provider policy denied this call',
   } as const;
   expect(providerChunkSchema.parse(chunk)).toEqual(chunk);
-  expect(
-    baselineDef('ProviderChunkNotification').parse({ sessionId: 'session', chunk })
-  ).toMatchObject({
+  // The baseline declares no `refused`, and its parser keeps an unknown key rather than
+  // dropping it, so an old reader sees the failed update with the marker it never named.
+  expect(baselineDef('ProviderChunkNotification').parse({ sessionId: 'session', chunk })).toEqual({
     sessionId: 'session',
-    chunk: {
-      type: 'tool_call_update',
-      toolCallId: 'denied-tool',
-      status: 'failed',
-      output: 'Provider policy denied this call',
-    },
+    chunk,
   });
 });
 
