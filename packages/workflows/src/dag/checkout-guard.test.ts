@@ -5,7 +5,14 @@ import { tmpdir } from 'os';
 import { mkdir, writeFile, readFile, rm, symlink, readdir } from 'fs/promises';
 import { existsSync } from 'fs';
 import * as fsPromises from 'node:fs/promises';
-import { snapshotCheckout, checkoutSnapshotExcludes } from './checkout-guard';
+import {
+  assertCheckoutUntouched,
+  checkoutSnapshotExcludes,
+  snapshotCheckout,
+  snapshotGuardedNode,
+} from './checkout-guard';
+import { finishNodeExecution, newNodeInvocation, startNodeExecution } from '../node-execution';
+import { serializeNodeOutput } from '../node-record-serialization';
 import * as git from '@archon/git';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { dagNodeSchema, type ExecNode, type DagNode } from '../schemas';
@@ -871,18 +878,41 @@ describe('executeDagWorkflow -- node-level mutates_checkout: false (#2771)', () 
       }
     });
 
-    it('a parallel layer of guarded nodes still fails on a new file', async () => {
+    it('a node whose parallel layer holds another guarded snapshot still fails on a new file', async () => {
       await initRepo(testDir);
-      // The writer writes only after the reader has taken its snapshot.
-      const deps = await run([
-        guarded(
-          'i=0; while [ ! -f "$ARTIFACTS_DIR/reader" ]; do i=$((i+1)); ' +
-            '[ $i -gt 40 ] && exit 1; sleep 0.1; done; touch stray.txt',
-          'writer'
-        ),
-        guarded('mkdir -p "$ARTIFACTS_DIR" && touch "$ARTIFACTS_DIR/reader"', 'reader'),
-      ]);
-      expect(nodeFailedError(deps, 'writer')).toContain('stray.txt');
+      const node = guarded('touch stray.txt', 'writer');
+      const deps = createMockDeps();
+      // What the scheduler records once a sibling in the same parallel layer has taken its
+      // snapshot: the new file may be the sibling's, so it is never moved.
+      const ctx = {
+        cwd: testDir,
+        deps,
+        logDir: join(testDir, 'logs'),
+        artifactsDir: join(testDir, 'artifacts'),
+        guardedLayerSnapshots: new Set(['reader']),
+        guardedScratchCleanup: true,
+      };
+      const before = await snapshotGuardedNode(ctx, node, []);
+      await writeFile(join(testDir, 'stray.txt'), '');
+      const execution = finishNodeExecution(
+        startNodeExecution({
+          runId: 'mc-run-id',
+          path: node.id,
+          node,
+          invocation: newNodeInvocation(),
+        }),
+        { status: 'completed' },
+        { output: { text: 'done' } }
+      );
+      const result = await assertCheckoutUntouched(
+        ctx,
+        node,
+        [],
+        before,
+        serializeNodeOutput(execution)
+      );
+      expect(result.state).toBe('failed');
+      expect(result.state === 'failed' ? result.error : '').toContain('guarded siblings `reader`');
       expect(existsSync(join(testDir, 'stray.txt'))).toBe(true);
       expect(warnings(deps)).toEqual([]);
     });
