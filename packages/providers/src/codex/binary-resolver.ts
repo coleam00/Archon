@@ -19,9 +19,11 @@ import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { BUNDLED_IS_BINARY, getArchonHome, createLogger } from '@archon/paths';
 import {
-  appendBinaryCandidateHint,
   classifyBinaryPath,
+  resolvePinnedBinary,
   type BinaryPathKind,
+  type BinaryPinSource,
+  type PinnedBinarySpec,
 } from '../shared/binary-resolution';
 import { ClassifiedProviderError } from '../shared/failure';
 
@@ -45,30 +47,23 @@ const SUPPORTED_PLATFORMS = ['darwin', 'linux', 'win32'];
 const CODEX_BINARY_NAME = process.platform === 'win32' ? 'codex.exe' : 'codex';
 
 /** Which resolution tier produced the Codex binary path. */
-export type CodexBinarySource = 'env' | 'config' | 'vendor' | 'autodetect';
+export type CodexBinarySource = BinaryPinSource | 'vendor' | 'autodetect';
 
 interface CodexBinaryResolution {
   path: string;
   source: CodexBinarySource;
 }
 
-interface CodexBinaryPin {
-  sourceLabel: string;
-  removableSetting: string;
-  missingInstruction: string;
-}
-
-const CODEX_ENV_PIN: CodexBinaryPin = {
-  sourceLabel: 'CODEX_BIN_PATH',
-  removableSetting: 'CODEX_BIN_PATH',
-  missingInstruction: 'Please verify the path points to the Codex CLI binary.',
-};
-
-const CODEX_CONFIG_PIN: CodexBinaryPin = {
-  sourceLabel: 'assistants.codex.codexBinaryPath',
-  removableSetting: 'codexBinaryPath',
-  missingInstruction:
-    'Please verify the path in .archon/config.yaml points to the Codex CLI binary.',
+const CODEX_PIN: PinnedBinarySpec = {
+  binaryName: CODEX_BINARY_NAME,
+  binaryLabel: 'Codex',
+  executable: 'the Codex CLI binary',
+  envVar: 'CODEX_BIN_PATH',
+  configKey: 'codexBinaryPath',
+  provider: 'codex',
+  // Late-bound so a spy on this module's pathKind export applies.
+  pathKind: path => pathKind(path),
+  findUnpinnedCandidate: () => findLowerTierBinary()?.path,
 };
 
 /** Returns the vendor binary filename for the current platform, or undefined if unsupported. */
@@ -96,36 +91,6 @@ function findLowerTierBinary(): CodexBinaryResolution | undefined {
   return undefined;
 }
 
-function validateAndExpand(rawPath: string, pin: CodexBinaryPin): string {
-  const kind = pathKind(rawPath);
-  if (kind === 'file') return rawPath;
-
-  let message: string;
-  if (kind === 'directory') {
-    const executablePath = join(rawPath, CODEX_BINARY_NAME);
-    if (pathKind(executablePath) === 'file') return executablePath;
-    message =
-      `${pin.sourceLabel} is set to "${rawPath}", which is a directory, but it does not contain ${CODEX_BINARY_NAME}.\n` +
-      'Please point this setting at the Codex CLI binary itself.';
-  } else {
-    message =
-      `${pin.sourceLabel} is set to "${rawPath}" but the file does not exist.\n` +
-      pin.missingInstruction;
-  }
-
-  // Only compiled installs use the vendor/autodetect fallback after removing a pin.
-  const candidate = BUNDLED_IS_BINARY ? findLowerTierBinary() : undefined;
-  throw new ClassifiedProviderError(
-    'misconfigured',
-    appendBinaryCandidateHint(message, {
-      candidatePath: candidate?.path,
-      binaryLabel: 'Codex',
-      sourceLabel: pin.sourceLabel,
-      removableSetting: pin.removableSetting,
-    })
-  );
-}
-
 /**
  * Resolve the path to the Codex native binary.
  *
@@ -150,34 +115,18 @@ export async function resolveCodexBinaryPath(
 export async function resolveCodexBinaryWithSource(
   configCodexBinaryPath?: string
 ): Promise<CodexBinaryResolution | undefined> {
-  // 1. Environment variable override
-  const envPath = process.env.CODEX_BIN_PATH;
-  if (envPath) {
-    const resolvedEnv = validateAndExpand(envPath, CODEX_ENV_PIN);
-    getLog().info({ binaryPath: resolvedEnv, source: 'env' }, 'codex.binary_resolved');
-    return { path: resolvedEnv, source: 'env' };
+  // 1-2. CODEX_BIN_PATH, then config; honored by source installs too.
+  // 3-4. Compiled builds only: vendor, then autodetect. Source installs fall
+  // back to the bundled package instead.
+  const resolved =
+    resolvePinnedBinary(CODEX_PIN, configCodexBinaryPath) ??
+    (BUNDLED_IS_BINARY ? findLowerTierBinary() : undefined);
+  if (resolved) {
+    getLog().info({ binaryPath: resolved.path, source: resolved.source }, 'codex.binary_resolved');
+    return resolved;
   }
 
-  // 2. Config file override
-  if (configCodexBinaryPath) {
-    const resolvedConfig = validateAndExpand(configCodexBinaryPath, CODEX_CONFIG_PIN);
-    getLog().info({ binaryPath: resolvedConfig, source: 'config' }, 'codex.binary_resolved');
-    return { path: resolvedConfig, source: 'config' };
-  }
-
-  // Source installs honor explicit pins too; the bundled package remains the unpinned default.
   if (!BUNDLED_IS_BINARY) return undefined;
-
-  // 3-4. Vendor then autodetect. The same search supplies diagnostics for an
-  // invalid explicit pin, but a candidate is returned only when no pin exists.
-  const lowerTierBinary = findLowerTierBinary();
-  if (lowerTierBinary) {
-    getLog().info(
-      { binaryPath: lowerTierBinary.path, source: lowerTierBinary.source },
-      'codex.binary_resolved'
-    );
-    return lowerTierBinary;
-  }
 
   // 5. Not found — throw with install instructions
   const vendorPath = `~/.archon/${CODEX_VENDOR_DIR}/`;
