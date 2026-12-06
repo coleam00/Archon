@@ -115,10 +115,20 @@ describe('retry usage completeness', () => {
         { ...node, mutates_checkout: false },
         '/unused',
         [],
-        new Map([['changed', { status: ' M', content: { kind: 'file', value: 'before' } }]]),
+        new Map([
+          [
+            'changed',
+            {
+              status: ' M',
+              content: { kind: 'file', value: 'before' },
+              absolute: '/unused/changed',
+            },
+          ],
+        ]),
         { ...serializeNodeOutput(execution), costPartial: true },
         deps,
         '/unused',
+        '/unused/artifacts',
         undefined
       );
       expect(result).toMatchObject({

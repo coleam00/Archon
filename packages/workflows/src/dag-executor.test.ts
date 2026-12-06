@@ -576,7 +576,9 @@ describe('executeDagWorkflow -- unified node-state sinks (#3255)', () => {
   });
 
   it('assertCheckoutUntouched writes node_error transcript row on mutates_checkout failure', async () => {
+    await writeFile(join(testDir, 'tracked-file.txt'), 'clean');
     await git.execFileAsync('git', ['init', '-q'], { cwd: testDir });
+    await git.execFileAsync('git', ['add', '-A'], { cwd: testDir });
     await git.execFileAsync(
       'git',
       ['-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-qm', 'init', '--allow-empty'],
@@ -591,7 +593,7 @@ describe('executeDagWorkflow -- unified node-state sinks (#3255)', () => {
       id: 'violator',
       kind: 'exec',
       runtime: 'sh',
-      script: 'touch modified-file.txt',
+      script: 'echo dirty > tracked-file.txt',
       mutates_checkout: false,
     };
 

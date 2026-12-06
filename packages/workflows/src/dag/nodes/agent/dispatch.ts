@@ -128,6 +128,7 @@ export async function dispatchAgentNode(
     retriedOutput,
     ctx.deps,
     ctx.logDir,
+    ctx.artifactsDir,
     ctx.guardedLayerSnapshots
   );
 
