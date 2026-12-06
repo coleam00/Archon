@@ -146,6 +146,17 @@ export interface MetricRecordRow {
 }
 
 /**
+ * What a stopped-item read covers (`IWorkflowStore.listStoppedItemRuns`): the stops of `runs`
+ * and of the last step of each one's item, which are every stop a change to those runs can
+ * show or hide on their items; with `dependents`, also the last step of every item with an
+ * active `depends_on` link, which are every stop a dependency may hold back.
+ */
+export interface StoppedItemRunsScope {
+  runs: readonly string[];
+  dependents: boolean;
+}
+
+/**
  * Every metric completion on the install, in the order it was recorded, across runs. Rows
  * are raw: which completions count, for which codebase, and what a record means, is
  * decided once in `queryMetrics`.
@@ -412,11 +423,10 @@ export interface IWorkflowStore
   /**
    * Steps (not `observes: true` runs) that stopped their item while its last step, and every
    * run that failed with stop reason `outcome_unknown` until resumed or abandoned. With
-   * `runIds`, only the runs the whole read would return that are among them, or are the last
-   * step of one's item or of an item with a live link to one's item, in its order; an empty
-   * list returns none without reading.
+   * `scope`, only those the whole read would return that it covers, in the whole read's
+   * order; a scope that covers nothing returns none without reading.
    */
-  listStoppedItemRuns(runIds?: readonly string[]): Promise<AttentionRead<WorkflowRun>[]>;
+  listStoppedItemRuns(scope?: StoppedItemRunsScope): Promise<AttentionRead<WorkflowRun>[]>;
   /** Top-level `pending`, `running` or `paused` runs, oldest first; see `OwnerObserver`. */
   listUnfinishedRuns(): Promise<AttentionRead<WorkflowRun>[]>;
   deleteOldWorkflowRuns(olderThanDays: number): Promise<{ runs: DeletedWorkflowRun[] }>;

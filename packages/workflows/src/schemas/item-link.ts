@@ -22,6 +22,12 @@ import { workflowItemSchema } from './workflow-run';
 export const itemLinkKindSchema = z.enum(['depends_on', 'part_of', 'duplicate_of']);
 export type ItemLinkKind = z.infer<typeof itemLinkKindSchema>;
 
+/**
+ * The kind of link whose open target holds back a quiet stop on the item it is from
+ * (`readDependsOn`); the stopped-item read finds the stops it may hold by it.
+ */
+export const DEPENDS_ON_LINK_KIND = 'depends_on' satisfies ItemLinkKind;
+
 export const itemLinkSchema = z.object({
   id: z.string().min(1),
   kind: itemLinkKindSchema,

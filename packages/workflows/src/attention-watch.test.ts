@@ -1934,6 +1934,8 @@ describe('items runs stopped', () => {
     stops: AttentionQueueItemWithoutRun[];
     itemOf: Map<string, string>;
     scopes: (readonly string[] | undefined)[];
+    /** Whether each read also asked for the stops a dependency may hold. */
+    dependents: (boolean | undefined)[];
     failScoped: boolean;
     host: AttentionWatchHost;
   } => {
@@ -1941,6 +1943,7 @@ describe('items runs stopped', () => {
       stops: [] as AttentionQueueItemWithoutRun[],
       itemOf: new Map<string, string>(),
       scopes: [] as (readonly string[] | undefined)[],
+      dependents: [] as (boolean | undefined)[],
       failScoped: false,
       host,
     };
@@ -1948,6 +1951,7 @@ describe('items runs stopped', () => {
       ...host,
       itemsWithoutRun: async scope => {
         state.scopes.push(scope?.runs);
+        state.dependents.push(scope?.dependents);
         if (scope === undefined) return state.stops;
         if (state.failScoped) throw new Error('database unavailable');
         const items = new Set(scope.runs.map(runId => state.itemOf.get(runId)));
@@ -2015,11 +2019,16 @@ describe('items runs stopped', () => {
       source.stops = [stop('r1'), stop('earlier')];
       await event(store, runId);
       await stream.next(about('stopped:earlier', 'attention'));
-      expect(source.scopes).toContainEqual(['r1', runId]);
+      const read = source.scopes.findIndex(scope => scope?.includes(runId) === true);
+      expect(source.scopes[read]).toEqual(['r1', runId]);
       expect(source.scopes.slice(1).every(scope => scope !== undefined)).toBe(true);
-      // Once read, the run leaves the scope.
+      // That tick also asked for the stops a dependency may hold; the quiet ticks did not.
+      expect(source.dependents[read]).toBe(true);
+      expect(source.dependents.slice(1, read)).not.toContain(true);
+      // Once read, the run leaves the scope, and quiet ticks look for no dependents.
       await ticks(source.scopes, 2);
       expect(source.scopes.at(-1)).toEqual(['r1', 'earlier']);
+      expect(source.dependents.at(-1)).toBe(false);
     } finally {
       await stream.close();
     }

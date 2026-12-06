@@ -4,6 +4,8 @@
  * runs, read for the attention queue while each is still its item's last step.
  */
 import type { AttentionRead } from '@archon/workflows/schemas/attention-degraded';
+import { DEPENDS_ON_LINK_KIND } from '@archon/workflows/schemas/item-link';
+import type { StoppedItemRunsScope } from '@archon/workflows/store';
 import {
   ASKS_SETTLED_SOURCE_ACTOR,
   RUN_ENDED_SOURCE_ACTOR,
@@ -44,16 +46,18 @@ import { getLog } from './workflow-run-shared';
  * A run that failed with stop reason `outcome_unknown` is listed by status alone, child runs
  * and runs with no item included: only resuming or abandoning it ends that.
  *
- * With `runIds`, only the runs the whole read would list that are among them, or are the last
- * step of one's item or of an item with a live link to one's item; an empty list reads nothing.
+ * With `scope`, only the runs it covers (`StoppedItemRunsScope`); one that covers nothing
+ * reads nothing.
  */
 export async function listStoppedItemRuns(
-  runIds?: readonly string[]
+  scope?: StoppedItemRunsScope
 ): Promise<AttentionRead<WorkflowRun>[]> {
-  if (runIds?.length === 0) return [];
+  if (scope !== undefined && scope.runs.length === 0 && !scope.dependents) return [];
   const result = await pool.query<WorkflowRunRow>(
-    stoppedItemRunsSql(runIds?.length),
-    runIds === undefined ? undefined : [...runIds]
+    stoppedItemRunsSql(
+      scope === undefined ? undefined : { runs: scope.runs.length, dependents: scope.dependents }
+    ),
+    scope === undefined ? undefined : [...scope.runs]
   );
   const runs: AttentionRead<WorkflowRun>[] = [];
   for (const row of result.rows) {
@@ -78,39 +82,58 @@ export async function listStoppedItemRuns(
  * item still owed" check reading each observing run and its metadata: one shown stop on an item
  * a workflow kept observing cost 1.5 s per read at 49 000 runs.
  *
- * `scopedTo` runs, bound as `$1`..`$n`, narrow the same rule to those runs and to the last
- * step of their items and of the items linked to theirs. The rule lists no other run of an
- * item, so these are every stop a change to the named runs can show or hide: on their own
- * items, and on an item that depends on theirs, whose stop waits while theirs is open
- * (`stoppedItems`). Any live link counts, so which kinds hold a stop stays the reader's to
- * decide. The read costs what they cost, not what the run history does. The candidates come
- * first in a CROSS JOIN, which SQLite never reorders: given `r.id IN (...)` beside the rule's
- * OR of statuses, its planner chose the status index past a handful of ids and read the
- * history. The last step is ordered as the later-step check below orders runs, so both agree
- * on ties.
+ * A scope (`StoppedItemRunsScope`) narrows the same rule to its candidates: the named runs,
+ * bound as `$1`..`$n`, and the last step of their items and, with `dependents`, of every item
+ * with an active `depends_on` link. The rule lists no other run of an item, so a change to the
+ * named runs can show or hide no other stop on their items. Whether a dependency still holds
+ * a stop back is `stoppedItems`'s to decide, through work orders however nested, so this read
+ * does not follow links toward the blocker: it hands over every stop a dependency may hold,
+ * found through `idx_item_links_depends_on`, which holds only active `depends_on` links. The
+ * read costs what the named runs and the open dependencies cost, not what the run history
+ * does. The candidates come first in a CROSS JOIN, which SQLite never reorders: given
+ * `r.id IN (...)` beside the rule's OR of statuses, its planner chose the status index past a
+ * handful of ids and read the history. The last step is ordered as the later-step check below
+ * orders runs, so both agree on ties.
  */
-export function stoppedItemRunsSql(scopedTo = 0): string {
+export function stoppedItemRunsSql(scope?: { runs: number; dependents: boolean }): string {
   const tie = getDatabaseType() === 'sqlite' ? 'rowid' : 'id';
-  const ids = Array.from({ length: scopedTo }, (_, i) => `$${String(i + 1)}`).join(', ');
+  const ids = Array.from({ length: scope?.runs ?? 0 }, (_, i) => `$${String(i + 1)}`).join(', ');
+  const named = ids.length > 0;
+  const items = [
+    ...(named
+      ? [
+          `SELECT s.item_id FROM remote_agent_workflow_runs s
+            WHERE s.id IN (${ids}) AND s.item_id IS NOT NULL`,
+        ]
+      : []),
+    ...(scope?.dependents === true
+      ? [
+          // Without statistics SQLite prefers the index of every active link, of any kind.
+          `SELECT k.from_item_id AS item_id FROM remote_agent_item_links k${
+            getDatabaseType() === 'sqlite' ? ' INDEXED BY idx_item_links_depends_on' : ''
+          }
+            WHERE k.kind = '${DEPENDS_ON_LINK_KIND}' AND k.ended_at IS NULL`,
+        ]
+      : []),
+  ];
+  const candidates = [
+    ...(named
+      ? [`SELECT id AS scoped_id FROM remote_agent_workflow_runs WHERE id IN (${ids})`]
+      : []),
+    `SELECT (SELECT l.id FROM remote_agent_workflow_runs l
+              WHERE l.item_id = t.item_id AND ${stepRun('l')}
+              ORDER BY l.started_at DESC, l.${tie} DESC LIMIT 1) AS scoped_id
+       FROM (${items.join(' UNION ')}) t`,
+  ];
   const from =
-    scopedTo === 0
+    scope === undefined
       ? 'remote_agent_workflow_runs r'
-      : `(SELECT id AS scoped_id FROM remote_agent_workflow_runs WHERE id IN (${ids})
-        UNION
-        SELECT (SELECT l.id FROM remote_agent_workflow_runs l
-                 WHERE l.item_id = t.item_id AND ${stepRun('l')}
-                 ORDER BY l.started_at DESC, l.${tie} DESC LIMIT 1)
-          FROM (SELECT s.item_id FROM remote_agent_workflow_runs s
-                 WHERE s.id IN (${ids}) AND s.item_id IS NOT NULL
-                UNION
-                SELECT k.from_item_id FROM remote_agent_workflow_runs s
-                  JOIN remote_agent_item_links k ON k.to_item_id = s.item_id
-                 WHERE s.id IN (${ids}) AND k.ended_at IS NULL) t) c
+      : `(${candidates.join(' UNION ')}) c
      CROSS JOIN remote_agent_workflow_runs r`;
-  const scope = scopedTo === 0 ? '' : 'r.id = c.scoped_id AND ';
+  const where = scope === undefined ? '' : 'r.id = c.scoped_id AND ';
   return `SELECT r.*, CAST(r.origin AS TEXT) AS origin
      FROM ${from}
-     WHERE ${scope}((r.status = 'failed'
+     WHERE ${where}((r.status = 'failed'
             AND ${getDialect().jsonText('r.metadata', `${RUN_STOP_REASON_METADATA_KEY}.reason`)} = 'outcome_unknown')
        OR (r.item_id IS NOT NULL AND ${stepRun('r')}
        AND ((r.status = 'completed'

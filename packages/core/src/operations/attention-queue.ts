@@ -79,7 +79,7 @@ export function attentionQueueSource<
     itemsWithoutRun: async scope => [
       ...(await openAskItems(store)),
       ...(await overdueWaitItems(store)),
-      ...(await stoppedItems(store, scope?.runs)),
+      ...(await stoppedItems(store, scope)),
       ...(await refusedStartItems(store)),
       ...(await preparationLostItems(store)),
       ...(await unreadableStartItems(store)),

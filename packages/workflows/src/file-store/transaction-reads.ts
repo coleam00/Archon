@@ -272,11 +272,11 @@ export function createTransactionReads(
       ),
     // This store holds no items, so the only runs that stop one are those whose outcome is
     // unknown, which are listed with no item until resumed or abandoned; a scope names them
-    // by id, and has no item, or linked item, whose last step it could add.
-    listStoppedItemRuns: async runIds =>
+    // by id, and has no item, and no dependency, whose last step it could add.
+    listStoppedItemRuns: async scope =>
       structuredClone(
         [...runs.values()]
-          .filter(run => isOutcomeUnknownRun(run) && (runIds?.includes(run.id) ?? true))
+          .filter(run => isOutcomeUnknownRun(run) && (scope?.runs.includes(run.id) ?? true))
           // The id breaks a tie, so a scoped read, which loads runs in the scope's order,
           // orders them as the whole read does.
           .sort(

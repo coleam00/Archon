@@ -1091,6 +1091,11 @@ CREATE INDEX IF NOT EXISTS idx_item_links_from_item_id
   ON remote_agent_item_links(from_item_id);
 CREATE INDEX IF NOT EXISTS idx_item_links_to_item_id
   ON remote_agent_item_links(to_item_id);
+-- The items an open dependency may hold a stop on: after a run event the stopped-item read
+-- re-reads their last steps, and this keeps it off ended links and other kinds.
+CREATE INDEX IF NOT EXISTS idx_item_links_depends_on
+  ON remote_agent_item_links(from_item_id)
+  WHERE kind = 'depends_on' AND ended_at IS NULL;
 -- Item asks
 CREATE INDEX IF NOT EXISTS idx_item_asks_open
   ON remote_agent_item_asks(item_id, workflow_name) WHERE closed_as IS NULL;

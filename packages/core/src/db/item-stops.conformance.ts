@@ -218,7 +218,7 @@ export function describeSqlItemStopConformance(makeHarness: () => Promise<Harnes
       await queue('build', { deliveryId: 'y', sourceActor: endedBy, itemKey: 'pr-7' });
       expect(await stopped()).toEqual([]);
       // A read scoped to the run holds it back too.
-      expect(await store.listStoppedItemRuns([planned])).toEqual([]);
+      expect(await store.listStoppedItemRuns({ runs: [planned], dependents: false })).toEqual([]);
 
       // So does a step one of its nodes fired onto the item.
       const again = await completeOnItem(harness, 'review', 'not_ready', 'Not ready.');
@@ -370,7 +370,9 @@ export function describeSqlItemStopConformance(makeHarness: () => Promise<Harnes
       // The ask is what needs someone; the stop it also leaves is not listed beside it.
       expect(await stopped()).toEqual([]);
       // Nor by a read scoped to the run, as a quiet attention watch reads.
-      expect(await harness.store.listStoppedItemRuns([run])).toEqual([]);
+      expect(await harness.store.listStoppedItemRuns({ runs: [run], dependents: false })).toEqual(
+        []
+      );
       const [askRef] = await openRefs(harness);
       expect(askRef).toBeDefined();
 
@@ -378,7 +380,7 @@ export function describeSqlItemStopConformance(makeHarness: () => Promise<Harnes
       // The stop case above already pins the ref, workflow and outcome; this one pins that
       // the answered-ask path puts the run's own stop back in the list.
       expect(await stopped()).toMatchObject([{ stoppedIn: { runId: run } }]);
-      const scoped = await harness.store.listStoppedItemRuns([run]);
+      const scoped = await harness.store.listStoppedItemRuns({ runs: [run], dependents: false });
       expect(scoped.map(listed => 'id' in listed && listed.id)).toEqual([run]);
     } finally {
       await harness.close();
@@ -440,9 +442,9 @@ export function describeSqlItemStopConformance(makeHarness: () => Promise<Harnes
       expect(lines.map(line => line.type)).toEqual(['attention', 'ready']);
       while (reads.mock.calls.length < 4) await Bun.sleep(5);
       // The snapshot reads every stop; each quiet tick after it names the one it shows.
-      const [snapshot, ...ticks] = reads.mock.calls.map(([runIds]) => runIds);
+      const [snapshot, ...ticks] = reads.mock.calls.map(([scope]) => scope);
       expect(snapshot).toBeUndefined();
-      expect(ticks).toEqual(ticks.map(() => [shown]));
+      expect(ticks).toEqual(ticks.map(() => ({ runs: [shown], dependents: false })));
     } finally {
       await watch.close();
       reads.mockRestore();
@@ -450,24 +452,30 @@ export function describeSqlItemStopConformance(makeHarness: () => Promise<Harnes
     }
   });
 
-  test('a blocker run that ends its item shows the stop that waited on it, on that tick', async () => {
+  test('a run that closes the last open member of a nested work order shows the stop that waited on it, on that tick', async () => {
     const harness = await makeHarness();
     const projectKey = projectKeyForCodebase(
       { name: 'conformance', default_cwd: '/conformance' },
       ''
     );
-    await harness.store.recordItemLink({
-      projectKey,
-      fromKey: 'pr-1',
-      toKey: 'pr-2',
-      kind: 'depends_on',
-      via: 'cli',
-      by: { declared: 'maintainer' },
-      fromRun: null,
-    });
+    const link = (fromKey: string, toKey: string, kind: 'depends_on' | 'part_of') =>
+      harness.store.recordItemLink({
+        projectKey,
+        fromKey,
+        toKey,
+        kind,
+        via: 'cli',
+        by: { declared: 'maintainer' },
+        fromRun: null,
+      });
+    // pr-1 depends on work order pr-2, whose only member pr-3 is a work order of pr-4.
+    await link('pr-1', 'pr-2', 'depends_on');
+    await link('pr-3', 'pr-2', 'part_of');
+    await link('pr-4', 'pr-3', 'part_of');
     const waiting = await completeOnItem(harness, 'review', 'blocked', 'Blocked.', 'pr-1');
-    const blocker = await createOnItem(harness, 'deliver', 'pr-2');
-    await harness.store.claimPendingWorkflowRun(blocker);
+    const member = await createOnItem(harness, 'deliver', 'pr-4');
+    await harness.store.claimPendingWorkflowRun(member);
+    const reads = spyOn(harness.store, 'listStoppedItemRuns');
     const lines: AttentionStreamLine[] = [];
     const watch = await watchAttentionQueue(
       harness.store,
@@ -477,30 +485,34 @@ export function describeSqlItemStopConformance(makeHarness: () => Promise<Harnes
       },
       { scope: { kind: 'all' }, pollIntervalMs: 5 }
     );
+    const isWaiting = (item: { kind?: string; stoppedIn?: { runId: string } }): boolean =>
+      item.kind === 'stopped' && item.stoppedIn?.runId === waiting;
     const shown = (): boolean =>
-      lines.some(
-        line =>
-          line.type === 'attention' &&
-          line.item.kind === 'stopped' &&
-          line.item.stoppedIn.runId === waiting
-      );
+      lines.some(line => line.type === 'attention' && isWaiting(line.item));
     try {
-      // While pr-2 is open the stop on pr-1 waits, and is not shown.
+      // While pr-4 is open the stop on pr-1 waits, and is not shown.
       expect(lines.map(line => line.type)).toEqual(['ready']);
-      // A read scoped to the blocker reaches the item that depends on its item; holding the
-      // stop while its blocker is open is the attention reader's (`stoppedItems`).
-      const scoped = await harness.store.listStoppedItemRuns([blocker]);
-      expect(scoped.map(run => 'id' in run && run.id)).toEqual([waiting]);
+      while (reads.mock.calls.length < 3) await Bun.sleep(5);
+      // A quiet tick does not look for the stops a dependency may hold.
+      expect(reads.mock.calls.slice(1).map(([scope]) => scope?.dependents)).not.toContain(true);
+      // Only a read for dependents reaches the stop; the queue's rule decides that it waits.
+      const ids = async (scope: { runs: string[]; dependents: boolean }) =>
+        (await harness.store.listStoppedItemRuns(scope)).map(run => 'id' in run && run.id);
+      expect(await ids({ runs: [member], dependents: false })).toEqual([]);
+      expect(await ids({ runs: [], dependents: true })).toEqual([waiting]);
 
-      await harness.store.completeWorkflowRun(blocker, { duration_ms: 1 }, undefined, {
+      await harness.store.completeWorkflowRun(member, { duration_ms: 1 }, undefined, {
         outcome: { kind: 'enum', value: 'close' },
         end: { reason: "Workflow 'deliver' ended the item with outcome 'close'", node: 'decide' },
       });
-      // Well inside the 30 s sweep: the blocker's terminal event brings it.
+      // A fresh queue read shows it, and the watch shows it well inside the 30 s sweep.
+      const queue = await listAttentionQueue(itemDeps(harness).queue);
+      expect(queue.some(item => 'kind' in item && isWaiting(item))).toBe(true);
       for (let waited = 0; waited < 2000 && !shown(); waited += 5) await Bun.sleep(5);
       expect(shown()).toBe(true);
     } finally {
       await watch.close();
+      reads.mockRestore();
       await harness.close();
     }
   });
@@ -519,7 +531,10 @@ export function describeSqlItemStopConformance(makeHarness: () => Promise<Harnes
         expect(listed).toMatchObject([{ stoppedIn: { runId: later }, summary: 'second' }]);
         // A read scoped to the earlier run lists the item's last step, which a tie within
         // the second orders as the whole read does, and not the earlier run.
-        const scoped = await harness.store.listStoppedItemRuns([first]);
+        const scoped = await harness.store.listStoppedItemRuns({
+          runs: [first],
+          dependents: false,
+        });
         expect(scoped.map(run => 'id' in run && run.id)).toEqual([later]);
       }
     } finally {
@@ -531,7 +546,11 @@ export function describeSqlItemStopConformance(makeHarness: () => Promise<Harnes
     const harness = await makeHarness();
     try {
       const ids = async (runIds?: readonly string[]): Promise<unknown[]> =>
-        (await harness.store.listStoppedItemRuns(runIds)).map(run => 'id' in run && run.id);
+        (
+          await harness.store.listStoppedItemRuns(
+            runIds === undefined ? undefined : { runs: runIds, dependents: false }
+          )
+        ).map(run => 'id' in run && run.id);
       // pr-1: a stop, then a run that observes the item, which leaves the stop listed.
       const stopped = await completeOnItem(harness, 'review', 'blocked', 'Blocked.', 'pr-1');
       const observer = await createOnItem(harness, 'shadow', 'pr-1', true);

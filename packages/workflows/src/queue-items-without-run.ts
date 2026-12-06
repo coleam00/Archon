@@ -58,7 +58,7 @@ import type { StoredItemAsk } from './schemas/item-ask';
 import type { StoredItemWait } from './schemas/item-wait';
 import { OTHER_ATTENTION_OPTION } from './schemas/wait-node';
 import { stateProjectKeySchema } from './state-document-store';
-import type { IWorkflowStore, WorkflowStoreKind } from './store';
+import type { IWorkflowStore, StoppedItemRunsScope, WorkflowStoreKind } from './store';
 
 /** The store reads an ask's queue item needs. */
 export type AskItemStore = Pick<
@@ -325,16 +325,16 @@ function failedStop(
  * The items runs stopped, for `AttentionQueueSource.itemsWithoutRun`, but for an item whose
  * end holds (`readHoldingItemEnd`), where an operator said nothing more happens on it, or
  * whose merge is recorded (`getItemMerge`), where its change landed. Neither compares times:
- * a run that failed after the merge leaves the item done. With `runIds`, only the items those
- * runs and the items they reach stopped (`IWorkflowStore.listStoppedItemRuns`).
+ * a run that failed after the merge leaves the item done. With `scope`, only the items the stops
+ * it covers stopped (`IWorkflowStore.listStoppedItemRuns`).
  */
 export async function stoppedItems(
   store: StoppedItemStore,
-  runIds?: readonly string[]
+  scope?: StoppedItemRunsScope
 ): Promise<AttentionRead<StoppedQueueItem>[]> {
   const codebases: CodebaseCache = new Map();
   const items: AttentionRead<StoppedQueueItem>[] = [];
-  const runs = await store.listStoppedItemRuns(runIds);
+  const runs = await store.listStoppedItemRuns(scope);
   const failedIds = runs.flatMap(run =>
     !isAttentionDegraded(run) && run.status === 'failed' ? [run.id] : []
   );

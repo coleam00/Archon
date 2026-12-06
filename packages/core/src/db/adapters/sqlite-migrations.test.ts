@@ -18,6 +18,8 @@ import { countedTrees, liveItemRuns, resourceStartOccupancy } from '../resource-
 import { dueWorkflowContinuationsSql } from '../workflow-run-waits';
 import { activeWorkflowRunByPathQuery } from '../workflow-run-reads';
 import { stoppedItemRunsSql } from '../item-stops';
+import { DEPENDS_ON_LINK_KIND } from '@archon/workflows/schemas/item-link';
+import { OBSERVES_ITEM_METADATA_KEY } from '@archon/workflows/schemas/item-role';
 import { SqliteAdapter, sqliteDialect } from './sqlite';
 import { isSqliteSchemaCurrent } from './sqlite-schema-state';
 import { prepareAll, prepareGet } from './sqlite-statements';
@@ -805,6 +807,18 @@ describe('idx_workflow_events_run_type', () => {
 });
 
 describe('item run index', () => {
+  /** The WHERE of a partial index as it was created, whitespace collapsed. */
+  const indexPredicate = (path: string, index: string): string | undefined =>
+    (
+      raw_query(
+        path,
+        `SELECT sql FROM sqlite_master WHERE type = 'index' AND name = '${index}'`
+      ) as {
+        sql: string;
+      }[]
+    )[0]?.sql
+      .replace(/\s+/g, ' ')
+      .split(' WHERE ')[1];
   /** The ordered key columns of an index, as the planner sees them. */
   const keyColumns = (path: string, index: string): string[] =>
     (
@@ -843,24 +857,33 @@ describe('item run index', () => {
     // runs nor the runs that observe it cost anything; nothing reads the runs table whole. The
     // steps index is used only while the read states its predicate as the index does.
     expect(keyColumns(path, 'idx_workflow_runs_item_steps')).toEqual(['item_id', 'started_at']);
+    // The index holds steps only: its predicate is the read's own step term, so an index that
+    // let observing runs in would still be chosen and would read them all again.
+    expect(indexPredicate(path, 'idx_workflow_runs_item_steps')).toBe(
+      `item_id IS NOT NULL AND ${sqliteDialect.jsonText('metadata', OBSERVES_ITEM_METADATA_KEY)} IS NULL`
+    );
     expect(plan).toContain(
       'SEARCH n USING INDEX idx_workflow_runs_item_steps (item_id=? AND started_at>?)'
     );
     expect(plan).not.toMatch(/^SCAN r\b/m);
     expect(plan).not.toMatch(/^SCAN n\b/m);
 
-    // Scoped to the runs a watch shows or was told of, the read seeks them by key, their links
-    // by the linked item, and each reached item's last step through the steps index, whatever
-    // the history and however many are named: an `IN` list beside the statuses lost to the
-    // status index at 20.
+    // Scoped to the runs a watch shows or was told of, the read seeks them by key and each
+    // one's item's last step through the steps index, whatever the history and however many
+    // are named: an `IN` list beside the statuses lost to the status index at 20. A quiet
+    // tick's scope reads no links.
     for (const shown of [1, 20, 2000]) {
       const scoped = (
-        raw_query(path, `EXPLAIN QUERY PLAN ${stoppedItemRunsSql(shown)}`) as { detail: string }[]
+        raw_query(
+          path,
+          `EXPLAIN QUERY PLAN ${stoppedItemRunsSql({ runs: shown, dependents: false })}`
+        ) as { detail: string }[]
       )
         .map(row => row.detail)
         .join('\n');
       expect(scoped).toMatch(/^SEARCH r USING INDEX \S+ \(id=\?\)/m);
-      expect(scoped).toContain('SEARCH k USING INDEX idx_item_links_to_item_id (to_item_id=?)');
+      expect(scoped).not.toContain('remote_agent_item_links');
+      expect(scoped).not.toMatch(/\bk\b/);
       expect(scoped).toContain('SEARCH l USING INDEX idx_workflow_runs_item_steps (item_id=?)');
       expect(scoped).toContain(
         'SEARCH n USING INDEX idx_workflow_runs_item_steps (item_id=? AND started_at>?)'
@@ -868,6 +891,22 @@ describe('item run index', () => {
       expect(scoped).not.toContain('idx_workflow_runs_status');
       expect(scoped).not.toMatch(/^SCAN r\b/m);
     }
+
+    // After events the read takes the items an open dependency may hold a stop on from an
+    // index of active `depends_on` links only, so ended links and other kinds cost nothing.
+    expect(indexPredicate(path, 'idx_item_links_depends_on')).toBe(
+      `kind = '${DEPENDS_ON_LINK_KIND}' AND ended_at IS NULL`
+    );
+    const dependents = (
+      raw_query(
+        path,
+        `EXPLAIN QUERY PLAN ${stoppedItemRunsSql({ runs: 1, dependents: true })}`
+      ) as { detail: string }[]
+    )
+      .map(row => row.detail)
+      .join('\n');
+    expect(dependents).toMatch(/^SCAN k USING (COVERING )?INDEX idx_item_links_depends_on$/m);
+    expect(dependents).not.toMatch(/^SCAN k\b(?! USING)/m);
   });
 });
 

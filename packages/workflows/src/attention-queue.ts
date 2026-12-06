@@ -52,7 +52,7 @@ import { resolveRunAttention } from './run-attention-resolution';
 import { givenUpAttention } from './given-up-attention';
 import { stateProjectKeySchema } from './state-document-store';
 import type { AttentionQueueCounts } from './attention-counts';
-import type { IWorkflowStore } from './store';
+import type { IWorkflowStore, StoppedItemRunsScope } from './store';
 import { isItemWithoutRunRef } from './attention-item-refs';
 import { limitFailureProvider } from './node-record-reader';
 
@@ -512,15 +512,6 @@ export function toAttentionQueueItem(
   }
 }
 
-/**
- * What a read of the items no run holds narrows its stopped items to: those of `runs`, and of
- * the last step of each one's item and of the items linked to it
- * (`IWorkflowStore.listStoppedItemRuns`).
- */
-export interface AttentionItemsWithoutRunScope {
-  runs: readonly string[];
-}
-
 /** What the queue reads: the store, and the host's record of each checkout's branch. */
 export interface AttentionQueueSource {
   store: Pick<
@@ -540,11 +531,11 @@ export interface AttentionQueueSource {
    * items they stopped (`openAskItems`, `overdueWaitItems`, `stoppedItems` in
    * `queue-items-without-run.ts`), which a host sets here. It is where a source of such items joins the one reader. An entry
    * that does not read is reported in its place. With `scope`, the items runs stopped are read
-   * only for `scope.runs` and the items they reach, and every other kind whole: a stopped
-   * item outside the scope is absent whether or not it is still open.
+   * only for the stops it covers (`IWorkflowStore.listStoppedItemRuns`), and every other kind
+   * whole: a stopped item outside the scope is absent whether or not it is still open.
    */
   itemsWithoutRun?(
-    scope?: AttentionItemsWithoutRunScope
+    scope?: StoppedItemRunsScope
   ): Promise<readonly AttentionRead<AttentionQueueItemWithoutRun>[]>;
   /** Without it the queue lists no `owner_lost` items and an item read observes no owners. */
   ownerLost?: OwnerObserver;

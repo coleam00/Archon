@@ -22,7 +22,6 @@ import {
   projectRefSchema,
   runProject,
   selectAttentionQueue,
-  type AttentionItemsWithoutRunScope,
   type AttentionQueueItem,
   type AttentionQueueSource,
   type ProjectRef,
@@ -62,6 +61,7 @@ import {
 } from './schemas/workflow-run';
 import {
   executionClaim,
+  type StoppedItemRunsScope,
   WorkflowEventCursorError,
   workflowEventCursor,
   type IWorkflowStore,
@@ -78,10 +78,11 @@ function getLog(): ReturnType<typeof createLogger> {
 const DEFAULT_POLL_INTERVAL_MS = 1000;
 const DEFAULT_BOOKMARK_INTERVAL_MS = 30_000;
 /**
- * How long a stop no event on its item or on an item it depends on announces can go unseen: a
- * refusal recorded after its run ended, an item end or link end recorded by hand, a queued or
- * unprepared start leaving the item without a run, a wait withdrawn. Between sweeps a tick
- * reads only the stops it shows and those the runs it was delivered events for can show or hide.
+ * How long a stop no run event announces can go unseen: a refusal recorded after its run
+ * ended, an item end, merge or link end recorded by hand, a queued or unprepared start leaving
+ * the item without a run, a wait withdrawn. Between sweeps a tick reads only the stops it
+ * shows and, after events, those the runs it was delivered events for or a dependency may
+ * show or hide.
  */
 const SWEEP_INTERVAL_MS = 30_000;
 const RUNNING_PAGE_LIMIT = 100;
@@ -685,22 +686,24 @@ export async function watchAttentionQueue(
    * or withdrawal writes an event on the run that left it, which brings the tail here.
    *
    * Reading every stop scans the install's run history, so that whole read runs once per
-   * sweep interval. Any other read, passed the runs that `changed`, is scoped to them and to
-   * the stops this stream shows, with the last step of each one's item and of the items linked
-   * to it. A run that ended with a stop, a run that started on an item and so ended or released
-   * a stop there, and a blocker's run that ended so a stop on an item depending on it shows,
-   * all show on the tick that delivered the event; an item end, a start or a priority on a
-   * shown stop shows within a poll. Every other kind is read whole, as those are bounded by
-   * open rows. The scope names every open stop, so either read can close any open item it no
-   * longer lists.
+   * sweep interval. Any other read is scoped (`StoppedItemRunsScope`) to the stops this stream
+   * shows and the runs that `changed`, with each one's item's last step, so an item end, a
+   * start or a priority on a shown stop shows within a poll. After events it also reads every
+   * stop a dependency may hold back, as an event may close a blocker however far through work
+   * orders, and the queue's rule decides which it still holds: a run that ended with a stop, a
+   * run that started on an item and so ended or released a stop there, and a run that closed a
+   * blocker all show on the tick that delivered the event. A quiet tick does not. Every other
+   * kind is read whole, as those are bounded by open rows. The scope names every open stop, so
+   * either read can close any open item it no longer lists.
    */
   const reconcileItemsWithoutRun = async (changed?: readonly string[]): Promise<void> => {
     if (source.itemsWithoutRun === undefined) return;
     const cursor = position();
     const whole = changed === undefined;
-    const scope: AttentionItemsWithoutRunScope | undefined = whole
+    const scope: StoppedItemRunsScope | undefined = whole
       ? undefined
       : {
+          dependents: changed.length > 0,
           runs: [
             ...new Set([
               ...[...open.values()].flatMap(item =>
