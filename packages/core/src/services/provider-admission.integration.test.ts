@@ -393,14 +393,21 @@ describe('provider admission wrapper', () => {
     // Removed while C waits: C proceeds uncapped without a holder.
     await writeCaps({ [PROVIDER]: 2 });
     const cWaiting = waitingEvent();
+    const cStates: ProviderAdmissionEvent['state'][] = [];
     const runC = drain(
-      provider.sendQuery('c', '/tmp', undefined, { onAdmission: cWaiting.onAdmission })
+      provider.sendQuery('c', '/tmp', undefined, {
+        onAdmission: event => {
+          cStates.push(event.state);
+          cWaiting.onAdmission(event);
+        },
+      })
     );
     await cWaiting.reached;
     expect(calls).toHaveLength(2);
     await writeCaps({ claude: 1 });
     await c.started;
     expect(await holderCount()).toBe(2);
+    expect(cStates).toEqual(['waiting', 'admitted']);
 
     for (const g of [a, b, c]) g.release();
     await Promise.all([runA, runB, runC]);

@@ -83,7 +83,12 @@ class ProviderSlot {
         throw new ProviderAdmissionAbortedError(this.provider);
       }
       const capacity = (await loadProviderConcurrencyCaps()).get(this.provider);
-      if (capacity === undefined) return false;
+      if (capacity === undefined) {
+        // A cap removed mid-wait lets the attempt proceed uncapped. Report that it proceeds so
+        // an observer holding for the wait (the node idle watchdog) lets go; no slot is held.
+        if (waiting) this.emit('admitted', attemptId);
+        return false;
+      }
       this.capacity = capacity;
       const { admitted, live } = await tryAdmitProviderAttempt({
         provider: this.provider,

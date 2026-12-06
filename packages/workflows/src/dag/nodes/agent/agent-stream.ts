@@ -3,6 +3,7 @@ import { DEFAULT_TOOL_CALL_ATTENTION_MS } from '../../../schemas/run-config';
 import type {
   IAgentProvider,
   MessageChunk,
+  ProviderAdmissionEvent,
   ProviderCapabilities,
   ResolvedModel,
   ResultChunk,
@@ -38,6 +39,7 @@ import {
   type WatchdogReset,
   type StructuredOutputPass,
   providerReportedFailure,
+  admissionWait,
   assertResultBeforeSettlement,
   isProviderEvent,
 } from '../../ai-turn';
@@ -133,11 +135,14 @@ function passChunks(
   pc: AgentPassContext,
   prompt: string,
   pass: StructuredOutputPass,
-  stallMessages: StallMessagePass
+  stallMessages: StallMessagePass,
+  onAdmission: (event: ProviderAdmissionEvent) => void
 ): AsyncGenerator<MessageChunk> {
-  const queryOptions: SendQueryOptions = stallMessages.turnMessages
-    ? { ...pc.queryOptions, turnMessages: stallMessages.turnMessages }
-    : pc.queryOptions;
+  const queryOptions: SendQueryOptions = {
+    ...pc.queryOptions,
+    onAdmission,
+    ...(stallMessages.turnMessages ? { turnMessages: stallMessages.turnMessages } : {}),
+  };
   // A same-session correction continues the thread this attempt wrote seconds ago, never a
   // fork of it. A stale-resume fallback would start a fresh session holding only the
   // correction text, so a failed resume here surfaces as the error it is.
@@ -170,9 +175,10 @@ export async function runStreamPass(
   const stallMessages = pc.stallMessenger.openPass();
   const providerEvents = createPassEventHandler(pc, state, stallMessages);
   const shouldStopStream = stopCheck(pc, state, providerEvents, stallMessages);
+  const admission = admissionWait();
   try {
     for await (const msg of withIdleTimeout(
-      passChunks(pc, prompt, pass, stallMessages),
+      passChunks(pc, prompt, pass, stallMessages, admission.onAdmission),
       pc.idleTimeoutMs,
       () => onIdleTimeout(pc, state),
       (msg, resetAt) => {
@@ -184,7 +190,9 @@ export async function runStreamPass(
         !state.awaitingSettlement &&
         (providerEvents.hasOpenTools() ||
           (pc.capabilities.backgroundWork === 'reported' &&
-            providerEvents.liveSubtaskIds().length > 0)),
+            providerEvents.liveSubtaskIds().length > 0))
+          ? Infinity
+          : admission.heldUntil(),
       shouldStopStream
     )) {
       state.awaitingSettlement = awaitingTurnSettlement(state.awaitingSettlement, msg);
