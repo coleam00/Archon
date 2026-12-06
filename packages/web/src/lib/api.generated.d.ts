@@ -1497,7 +1497,7 @@ export interface paths {
     delete: {
       parameters: {
         query?: {
-          /** @description `true` removes the project and its checkouts even while a run, a waiting start, or open asks or waits hold a worktree, or a run works anywhere in the managed clone. It skips only that holder check. Without it such a request is refused with 409 and nothing is removed. */
+          /** @description `true` removes the project and its checkouts even while a run, a waiting start, or open asks or waits hold a worktree, a run works in the managed clone, or the clone holds another registered project or worktree (removed with it). It skips only those checks: active containers and a worktree Git will not remove still keep the project. Without it such a request is refused with 409 and nothing is removed. */
           force?: 'true' | 'false';
         };
         header?: never;
@@ -1517,6 +1517,15 @@ export interface paths {
             'application/json': components['schemas']['DeleteCodebaseResponse'];
           };
         };
+        /** @description Invalid force value: only "true" or "false" is accepted */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
         /** @description Not found */
         404: {
           headers: {
@@ -1526,7 +1535,7 @@ export interface paths {
             'application/json': components['schemas']['Error'];
           };
         };
-        /** @description A run, a waiting start, or open asks or waits hold one of its worktrees, or a run works anywhere in the managed clone (nothing is removed; retry with force=true to remove them anyway); active container environments remain; or a worktree was re-registered during cleanup */
+        /** @description Nothing is removed when: a run, a waiting start, or open asks or waits hold one of its worktrees, or one of its runs works in the managed clone (retry with force=true to remove them anyway); the managed clone holds another registered project or another project's worktree (force=true removes the clone with them); or active container environments remain. Also returned when a worktree was re-registered during cleanup */
         409: {
           headers: {
             [name: string]: unknown;

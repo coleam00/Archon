@@ -19,6 +19,7 @@ import {
 import {
   deleteProject,
   ProjectCheckoutsHeldError,
+  ProjectCloneHoldsOtherCheckoutsError,
   ProjectWorkspaceRetainedError,
   ProjectWorktreeCleanupError,
 } from '../operations/project-delete';
@@ -218,6 +219,7 @@ export async function handleRemoveProject(message: string): Promise<string> {
   } catch (error) {
     if (
       error instanceof ProjectCheckoutsHeldError ||
+      error instanceof ProjectCloneHoldsOtherCheckoutsError ||
       error instanceof ActiveContainerEnvironmentsError ||
       error instanceof ActiveWorktreeEnvironmentsError ||
       error instanceof WorktreeRegistrationChangedError ||

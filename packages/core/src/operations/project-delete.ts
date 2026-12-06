@@ -3,8 +3,10 @@
  * Its worktrees go through the checkout lease before the row goes, so no directory is
  * left behind with nothing pointing at it, and a held one keeps the project.
  */
+import { realpath } from 'fs';
 import { rm, stat } from 'fs/promises';
-import { isAbsolute, normalize } from 'path';
+import { promisify } from 'util';
+import { basename, dirname, isAbsolute, join, normalize, resolve } from 'path';
 import type { CheckoutHolder, IsolationEnvironmentRow } from '@archon/isolation/types';
 import {
   isWorktreeRegistered,
@@ -44,6 +46,20 @@ export class ProjectCheckoutsHeldError extends Error {
         'Wait for that work to finish or release it, or delete with force to remove the checkouts anyway.'
     );
     this.name = 'ProjectCheckoutsHeldError';
+  }
+}
+
+/**
+ * The project is kept, and nothing was removed: its managed clone holds another project's
+ * checkout, which an unforced deletion never removes with it.
+ */
+export class ProjectCloneHoldsOtherCheckoutsError extends Error {
+  constructor(inside: readonly string[]) {
+    super(
+      `Project kept: its clone holds ${inside.join('; ')}. ` +
+        'Remove those first, or delete with force to remove the clone with them.'
+    );
+    this.name = 'ProjectCloneHoldsOtherCheckoutsError';
   }
 }
 
@@ -98,7 +114,11 @@ export async function deleteProject(
   }
   const worktrees = environments.filter(env => env.provider === 'worktree');
   const managedClone = managedClonePath(codebase.default_cwd);
-  if (!force) await refuseHeldCheckouts(codebase.id, managedClone, worktrees);
+  if (!force) {
+    const realClone = managedClone ? await realPath(managedClone) : undefined;
+    if (realClone) await refuseOtherCheckoutsInClone(codebase.id, realClone);
+    await refuseHeldCheckouts(realClone, worktrees);
+  }
   const outcome = await removeWorktrees(toRepoPath(codebase.default_cwd), worktrees, force, []);
   if (outcome?.kind === 'held') throw new ProjectCheckoutsHeldError([outcome.held]);
   if (outcome?.kind === 'failed')
@@ -109,29 +129,25 @@ export async function deleteProject(
 }
 
 /**
- * The early holder read: every holder of every checkout, for one complete refusal. The
- * project's own worktrees are read again inside their claims. The managed clone is removed
- * whole, so anything inside it holds it: a run working anywhere in it (in place, or in a
- * project registered inside it), or another project's worktree registered inside it that
- * has a holder of its own (a run, open asks or waits, a waiting start). Those are never
- * leased here; the clone is kept instead.
+ * The early holder read, for one complete refusal: every holder of the project's own
+ * worktrees (read again inside their claims), and any run of the project working in the
+ * managed clone itself. Other projects inside the clone are refused by
+ * refuseOtherCheckoutsInClone, whatever holds them.
  */
 async function refuseHeldCheckouts(
-  codebaseId: string,
-  managedClone: string | undefined,
+  realClone: string | undefined,
   worktrees: readonly IsolationEnvironmentRow[]
 ): Promise<void> {
   const held: HeldCheckout[] = [];
-  if (managedClone) {
-    const inClone = (path: string) => isPathInside(managedClone, path, { includeRoot: true });
-    const run = (await readClaimableRunPaths()).find(entry => inClone(entry.path));
-    if (run) held.push({ envId: null, holder: run.holder });
-    const foreign = (await isolationDb.listActive()).filter(
-      env => env.codebase_id !== codebaseId && inClone(env.working_path)
-    );
-    for (const env of foreign) {
-      const { holder } = await readCheckoutHolders(env.id);
-      if (holder) held.push({ envId: env.id, holder });
+  if (realClone) {
+    for (const entry of await readClaimableRunPaths()) {
+      if (
+        isAbsolute(entry.path) &&
+        isPathInside(realClone, await realPath(entry.path), { includeRoot: true })
+      ) {
+        held.push({ envId: null, holder: entry.holder });
+        break;
+      }
     }
   }
   for (const env of worktrees) {
@@ -139,6 +155,49 @@ async function refuseHeldCheckouts(
     if (holder) held.push({ envId: env.id, holder });
   }
   if (held.length > 0) throw new ProjectCheckoutsHeldError(held);
+}
+
+/**
+ * The clone is removed whole, so an unforced deletion never removes another project's
+ * checkout with it: any other registered project, or another project's active worktree,
+ * whose real path lies inside the clone's real path keeps the clone, held or not. Paths
+ * are compared by filesystem identity (native realpath), so a workspace reached through a
+ * symlink and a checkout recorded by its real path still match.
+ */
+async function refuseOtherCheckoutsInClone(codebaseId: string, realClone: string): Promise<void> {
+  // A relative legacy path names no place on disk without a base, so it is not inside.
+  const inClone = async (path: string) =>
+    isAbsolute(path) && isPathInside(realClone, await realPath(path), { includeRoot: true });
+  const inside: string[] = [];
+  for (const other of await codebaseDb.listCodebaseClaims()) {
+    if (other.id !== codebaseId && (await inClone(other.default_cwd))) {
+      inside.push(`project ${other.name} at ${other.default_cwd}`);
+    }
+  }
+  for (const env of await isolationDb.listActive()) {
+    if (env.codebase_id !== codebaseId && (await inClone(env.working_path))) {
+      inside.push(`worktree ${env.id} at ${env.working_path}`);
+    }
+  }
+  if (inside.length > 0) throw new ProjectCloneHoldsOtherCheckoutsError(inside);
+}
+
+/**
+ * A path's native realpath; a missing path, which a deletion cannot remove, resolves its
+ * deepest existing ancestor so an alias above it still compares by identity.
+ */
+// The OS's own resolution (its case and separators on Windows), not Node's JS walk.
+const realpathNative = promisify(realpath.native);
+
+async function realPath(path: string): Promise<string> {
+  try {
+    return await realpathNative(path);
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code !== 'ENOENT' && code !== 'ENOTDIR') throw error;
+    const parent = dirname(path);
+    return parent === path ? resolve(path) : join(await realPath(parent), basename(path));
+  }
 }
 
 type RemovalOutcome =

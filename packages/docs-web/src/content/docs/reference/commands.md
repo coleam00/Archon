@@ -23,7 +23,7 @@ These commands are handled deterministically by the orchestrator — they always
 |---------|-------------|
 | `/register-project <name> <path>` | Register a local directory as a project |
 | `/update-project <name> <path>` | Update a project's directory path |
-| `/remove-project <name>` | Remove a project: its worktrees, its registration, and the clone when Archon manages it. Refused, with nothing removed, while a run, a waiting start, or open asks or waits hold one of its worktrees, or a run works anywhere in the managed clone (a project registered inside it included), or another project's worktree inside the clone has a holder |
+| `/remove-project <name>` | Remove a project: its worktrees, its registration, and the clone when Archon manages it. Refused, with nothing removed, while a run, a waiting start, or open asks or waits hold one of its worktrees, or a run works in the managed clone, or the clone holds another registered project or another project's worktree (held or not) |
 | `/setproject <name>` | Bind this conversation to a registered project. Clears any working-directory/worktree override and starts a fresh AI session on the next message (chat history stays visible) |
 | `/detach-project "<current-project-name>"` | Make only this conversation neutral; the project stays registered. Requires the exact, unambiguous current name (quote names containing spaces). Refuses pending/running/paused/resumable failed runs and any attached worktree or container. Resolve runs through `manage_run`, CLI or Web controls, and clean the environment through existing isolation controls before retrying. Supported on Web and independently scoped Slack conversations; refuses children with bound parents, forge conversations and ephemeral CLI chat |
 
