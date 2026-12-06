@@ -647,6 +647,21 @@ describe('item usage', () => {
       runId: 'pending',
       reason: 'record_unreadable',
     });
+    // The gap has to survive into the item report, not only into the run's own.
+    expect(usage.aggregate.coverage.usd.gaps).toContainEqual({
+      runId: 'pending',
+      reason: 'record_unreadable',
+    });
+  });
+
+  it('reads the same item report with and without a start refused before execution', async () => {
+    const recorded = run('recorded');
+    const refused = { ...run('refused', {}), status: 'cancelled' as const };
+    const fixture = source([recorded], [agentEvent('recorded')]);
+    const without = await readItemUsage(fixture.store, [recorded], []);
+    const withRefused = await readItemUsage(fixture.store, [recorded, refused], []);
+    expect(withRefused.reports[1].coverage.usd.state).toBe('not_applicable');
+    expect(withRefused.aggregate).toEqual(without.aggregate);
   });
 
   it('keeps what a cancelled run recorded instead of calling it not started', async () => {
