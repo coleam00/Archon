@@ -511,7 +511,7 @@ describe.skipIf(!baseUrl)('isolation environments — real Postgres behavior', (
       const observed = await getById(env.id);
       if (!observed) throw new Error('row missing');
       let ownerDuringRemoval: unknown;
-      await withWorktreeRegistration(observed, async markDestroyed => {
+      await withCheckoutRemoval(observed, {}, async markDestroyed => {
         const { rows } = await db.query<{ owner: unknown }>(
           `SELECT metadata->'${WORKTREE_REMOVAL_OWNER}' AS owner
              FROM remote_agent_isolation_environments WHERE id = $1`,
@@ -548,8 +548,8 @@ describe.skipIf(!baseUrl)('isolation environments — real Postgres behavior', (
       const removed = mock(async (markDestroyed: () => Promise<void>) => {
         await markDestroyed();
       });
-      const cleanup = withWorktreeRegistration(observed, removed);
-      if (unchanged) await expect(cleanup).resolves.toBeUndefined();
+      const cleanup = withCheckoutRemoval(observed, {}, removed);
+      if (unchanged) await expect(cleanup).resolves.toMatchObject({ kind: 'claimed' });
       else await expect(cleanup).rejects.toThrow('changed during cleanup');
       expect(removed).toHaveBeenCalledTimes(unchanged ? 1 : 0);
     }

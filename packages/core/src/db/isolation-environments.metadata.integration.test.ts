@@ -53,7 +53,7 @@ const {
   listByCodebase,
   updateMetadata,
   findLatestByCodebaseAndWorkingPath,
-  withWorktreeRegistration,
+  withCheckoutRemoval,
 } = await import('./isolation-environments');
 const { resolveRegisteredWorktree } = await import('../operations/workflow-adoption');
 
@@ -170,7 +170,7 @@ describe('isolation-environments metadata — real SQLite round trip', () => {
       const removed = mock(async (markDestroyed: () => Promise<void>) => {
         await markDestroyed();
       });
-      await withWorktreeRegistration(observed, removed);
+      await withCheckoutRemoval(observed, {}, removed);
       expect(removed).toHaveBeenCalledTimes(1);
       expect((await getById(created.id))?.status).toBe('destroyed');
     }
@@ -205,7 +205,7 @@ describe('isolation-environments metadata — real SQLite round trip', () => {
       await setStored(after);
 
       const removed = mock(async () => {});
-      await expect(withWorktreeRegistration(observed, removed)).rejects.toBeInstanceOf(
+      await expect(withCheckoutRemoval(observed, {}, removed)).rejects.toBeInstanceOf(
         WorktreeRegistrationChangedError
       );
       expect(removed).not.toHaveBeenCalled();
@@ -401,7 +401,7 @@ for (const [before, after, unchanged] of storedRegistrationCases) {
     const removed = mock(async (markDestroyed: () => Promise<void>) => {
       await markDestroyed();
     });
-    const cleanup = withWorktreeRegistration(removal.observed, removed);
+    const cleanup = withCheckoutRemoval(removal.observed, {}, removed);
     if (unchanged) {
       await cleanup;
       expect((await getById(removal.id))?.status).toBe('destroyed');
@@ -433,7 +433,7 @@ test('an observation copied without its stored value is refused by both write fe
     'changed during adoption'
   );
   const removed = mock(async () => {});
-  await expect(withWorktreeRegistration(copied, removed)).rejects.toBeInstanceOf(
+  await expect(withCheckoutRemoval(copied, {}, removed)).rejects.toBeInstanceOf(
     WorktreeRegistrationChangedError
   );
   expect(removed).not.toHaveBeenCalled();
