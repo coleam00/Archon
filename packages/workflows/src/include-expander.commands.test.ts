@@ -156,16 +156,15 @@ describe('expandWorkflowIncludes — included command compilation', () => {
     );
   });
 
-  test('rejects an empty command body during composition', () => {
+  test('leaves an empty command body for admission to refuse on its own node', () => {
     const [block, parent] = blockWithCommand();
     const { workflows, errors } = expandWorkflowIncludes(
       mapOf(block, parent),
       commandBodies([['my-cmd', '  \n\t']])
     );
-    expect(workflows.has('parent')).toBe(false);
-    const message = errors.find(error => error.filename === 'parent')?.error;
-    expect(message).toContain("command 'my-cmd' is empty");
-    expect(message).toContain('non-whitespace prompt body');
+    expect(errors).toEqual([]);
+    const runner = workflows.get('parent')?.nodes.find(node => node.id === 'inc__runner');
+    expect(runner).toMatchObject({ source: { kind: 'command', name: 'my-cmd' } });
   });
 
   // #2964 — a command node's own `with:` map is a RUNTIME channel: the executor resolves
@@ -341,6 +340,8 @@ describe('expandWorkflowIncludes — included command compilation', () => {
     );
   });
 
+  // Discovery refuses the workflow at admission (`emptyCommandProblems`); expansion keeps
+  // the compiled error so a run admitted earlier still fails at the loop's first turn.
   test('keeps a whitespace-only loop command as an actionable compiled error', () => {
     const block = wf('empty-loop-block', [
       { id: 'repeat', loop: { command: 'empty-loop-cmd', until: 'DONE', max_iterations: 1 } },
@@ -356,7 +357,7 @@ describe('expandWorkflowIncludes — included command compilation', () => {
       repeat && 'loop' in repeat
         ? (repeat.loop as typeof repeat.loop & LoopWithCompiledCommand)[COMPILED_LOOP_COMMAND]
         : undefined;
-    expect(compiled?.error).toContain("command 'empty-loop-cmd' is empty");
+    expect(compiled?.error).toContain('Command file is empty: empty-loop-cmd.md');
   });
 
   test('materializes a nested loop command and namespaces an enclosing top-level ref', () => {
