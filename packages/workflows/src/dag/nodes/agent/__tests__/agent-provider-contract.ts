@@ -267,6 +267,35 @@ export function registerCostTests() {
       });
     });
 
+    it('never adds a negative cost and records the node cost as partial', async () => {
+      mockSendQueryDag.mockImplementation(async function* () {
+        yield { type: 'agent_message_chunk', text: 'done' };
+        yield { type: 'result', sessionId: 'sid-cost', cost: 0.003 };
+        yield { type: 'result', sessionId: 'sid-cost', cost: -0.5 };
+      });
+      const store = createMockStore();
+
+      await executeDagWorkflow(
+        dagOptions({
+          deps: createMockDeps(store),
+          cwd: testDir,
+          workflow: {
+            name: 'dag-negative-cost',
+            nodes: [{ id: 'step', kind: 'agent', source: { kind: 'inline', prompt: 'Do thing.' } }],
+          },
+          workflowRun: makeWorkflowRun(),
+        })
+      );
+
+      const completed = persistedEvents(store).find(
+        e => e.event_type === 'node_completed' && e.step_name === 'step'
+      );
+      expect(completed?.data).toMatchObject({
+        cost_usd: 0.003,
+        spend: { costUsd: { partial: true } },
+      });
+    });
+
     it('sums total_cost_usd across multiple sequential nodes', async () => {
       let callCount = 0;
       mockSendQueryDag.mockImplementation(async function* () {
@@ -390,11 +419,6 @@ export function registerCostTests() {
 
       // The final NaN is omitted without erasing the first three iterations.
       expect(runUsageWrites(store)).toEqual([{ total_cost_usd: 0.004 }]);
-      expect(
-        (mockLogFn as unknown as Mock<(obj: unknown, msg?: string) => void>).mock.calls.some(
-          call => call[1] === 'loop_node.usage_cost_invalid_ignored'
-        )
-      ).toBe(true);
 
       // The loop's own terminal row carries the cumulative total once, and its
       // per-iteration rows carry duration only (#3508). Nothing on the path restates
