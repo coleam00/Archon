@@ -494,6 +494,7 @@ describe('loop node execution', () => {
     let status: 'running' | 'cancelled' = 'running';
     store.getWorkflowRunStatus.mockImplementation(async () => status);
     const start = Date.now();
+    let advancedPastResult = false;
     mockSendQueryDag.mockImplementation(async function* () {
       setSystemTime(new Date(start + 5_000));
       yield { type: 'agent_message_chunk', text: 'Working' };
@@ -502,6 +503,8 @@ describe('loop node execution', () => {
       setSystemTime(new Date(start + 12_000));
       yield { type: 'agent_message_chunk', text: '<promise>COMPLETE</promise>' };
       yield { type: 'result', sessionId: 'loop-cancel-late', cost: 0.0731 };
+      advancedPastResult = true;
+      yield { type: 'settled' };
     });
 
     try {
@@ -537,6 +540,8 @@ describe('loop node execution', () => {
     expect(rows.find(e => e.event_type === 'node_failed')?.data).toMatchObject({
       cost_usd: 0.0731,
     });
+    // The stream stopped on the result itself, before the turn could settle.
+    expect(advancedPastResult).toBe(false);
   });
 
   it('stops an iteration whose settlement arrives after the run was cancelled', async () => {
