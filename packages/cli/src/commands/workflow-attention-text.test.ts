@@ -346,6 +346,11 @@ test('a refused start names its item, its reason and what moves it on', () => {
   expect(provider).toContain('on item issue-1');
   expect(provider).toContain('archon ai default <provider>');
   expect(provider).toContain('archon trigger inspect r-1');
+  // It says how it clears: a step on the item, or its binding firing again.
+  expect(provider).toContain(
+    'this clears when a step starts on item issue-1: archon workflow run build --item issue-1'
+  );
+  expect(provider).toContain('or when binding build fires again and starts it');
   const limited = lines('start_limit', {
     name: 'rounds',
     starts: 1,
@@ -372,6 +377,8 @@ test('a refused start names its item, its reason and what moves it on', () => {
     'brief'
   ).join('\n');
   expect(linked).toContain('caused by run run-7 (deliver) on another item');
+  expect(linked).toContain('archon workflow run build --item issue-1');
+  expect(linked).toContain("closing run run-7's stop does not clear this");
 });
 
 test('a lost preparation names its start and the recovery that returns it to pending', () => {
