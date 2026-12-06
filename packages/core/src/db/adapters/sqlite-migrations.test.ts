@@ -820,10 +820,10 @@ describe('item run index', () => {
 
   /**
    * The stopped-item read asks, for each candidate run, whether a later run of the same item is
-   * still owed. With only `(item_id)` indexed it visited every run of that item and parsed each
-   * one's metadata; the start time is what the comparison uses, so an index that carries it
-   * answers from the key. Measured on a copy of a registry with 6 049 runs: 103 ms per pass
-   * before, 37 ms after.
+   * still owed. Both shapes seek on `item_id` alone and visit every run of the item; carrying
+   * `started_at` in the key is what lets a run that is not later be rejected from the key, without
+   * reading its row and parsing its metadata. Measured on a copy of a registry with 6 049 runs:
+   * 103 ms per pass before, 37 ms after.
    */
   test('carries the item and its start time, and replaces the single-column index', async () => {
     const path = await upgradeFixturePath();
@@ -839,7 +839,8 @@ describe('item run index', () => {
     )
       .map(row => row.detail)
       .join('\n');
-    // The anti-join seeks the item's runs; nothing reads the runs table whole.
+    // The seek is on `item_id` alone: `started_at` is the key's order, not a range constraint, so
+    // the plan says `(item_id=?)` and nothing reads the runs table whole.
     expect(plan).toContain('SEARCH n USING INDEX idx_workflow_runs_item_started (item_id=?)');
     expect(plan).not.toMatch(/^SCAN r\b/m);
     expect(plan).not.toMatch(/^SCAN n\b/m);

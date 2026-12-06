@@ -605,10 +605,10 @@ function addItemColumns(db: Database): void {
   if (!columnNames(db, 'remote_agent_items').has('moved_on_tie')) {
     db.run('ALTER TABLE remote_agent_items ADD COLUMN moved_on_tie INTEGER');
   }
-  // An item's runs, in start order. `(item_id)` alone left the stopped-item read visiting every
-  // run of the item to answer "is a later step run still owed", parsing each one's metadata; the
-  // start time is the key it compares, so the same seek answers from the index. It replaces the
-  // single-column index rather than joining it, so the table keeps one.
+  // An item's runs, in start order. The stopped-item read's seek names `item_id` alone, so it
+  // still visits every run of the item; carrying `started_at` is what lets the "is a later step
+  // run still owed" check reject one from the key instead of reading its row and parsing its
+  // metadata. It replaces the single-column index rather than joining it, so the table keeps one.
   db.run(
     'CREATE INDEX IF NOT EXISTS idx_workflow_runs_item_started ON remote_agent_workflow_runs(item_id, started_at) WHERE item_id IS NOT NULL'
   );
