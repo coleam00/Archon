@@ -33,13 +33,13 @@ export class WorkflowNotResumableError extends Error {
  * What a refused resume leaves behind: a failed run stays failed; a paused run stays
  * paused, and `waiting` means it also keeps its place as a capacity waiter.
  */
-export type ResumeRefusal = 'failed' | 'paused' | 'waiting';
+export type ResumeRefusedState = 'failed' | 'paused' | 'waiting';
 
 export class WorkflowResourceBusyError extends Error {
   constructor(
     public readonly runId: string,
     public readonly blocker: ResourceBlocker,
-    public readonly refusal: ResumeRefusal = 'failed'
+    public readonly refusal: ResumeRefusedState = 'failed'
   ) {
     const reason = `Workflow run '${runId}' cannot resume while ${blocker.kind === 'run' ? 'resource owner' : 'queued request'} '${blocker.id}' has priority.`;
     super(

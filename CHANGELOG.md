@@ -35,6 +35,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `POST /api/workflows/runs/{runId}/resume` gives the real reason a resume was refused instead of the false 400 "created outside the web UI, use the CLI". It returns 409 when another run holds the run's item or another process is already continuing it, 400 with the retention reason when the run's files were retired, 400 with the reason when this server cannot resume the run (for example a container run), and 500 for an unexpected failure such as a database or config read error. The CLI and chat show the same reason for each refusal. (#6820)
 - When chat or conversation titles cannot resolve a model tier, the error names the tier each uses (`large` for chat, `small` for titles) and points to the console Settings page (`/console/settings` -> Model Tiers). `archon setup` says the same for a provider without built-in tiers, and no longer implies its chosen default model serves chat. (#6638)
 
 ### Removed

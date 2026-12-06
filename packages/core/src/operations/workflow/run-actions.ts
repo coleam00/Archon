@@ -19,43 +19,10 @@ import { hostname } from 'node:os';
 import { getLog, type OperationContext } from './context';
 import { isSubrun } from './teardown';
 import { removeRunFiles, type RunFilesReport } from '../../services/cleanup/run-files';
+import { ResumeRefusedError, notResumable } from './resume-refusal';
 
 export interface WorkflowStatusData {
   runs: DashboardWorkflowRun[];
-}
-
-/**
- * Why resume left a run unchanged.
- *
- * `not_resumable`: the run is in a status resume cannot continue, or it failed before it
- *   got a checkout to continue in.
- * `awaiting_answer`: the run is paused at an attention wait that needs an answer.
- * `live_owner`: the run is `running` and its owner, or its root run's owner, answers on
- *   this host. A second executor would run the same work. It resumes once that process
- *   is gone; cancelling it instead ends the run.
- * `owner_unreachable`: the run is `running` and its recorded owner is on another host or
- *   ran as another user, so this process cannot ask whether it is still alive.
- */
-export type ResumeRefusal =
-  | 'not_resumable'
-  | 'awaiting_answer'
-  | 'live_owner'
-  | 'owner_unreachable';
-
-/**
- * Resume refused; the run is unchanged. The message states why. `restartCommand` is set
- * when the refusal is final for this run and the message ends with the command that
- * starts it again from its record ({@link restartCommandFor}).
- */
-export class ResumeRefusedError extends Error {
-  constructor(
-    readonly reason: ResumeRefusal,
-    message: string,
-    readonly restartCommand?: string
-  ) {
-    super(message);
-    this.name = 'ResumeRefusedError';
-  }
 }
 
 export async function signalWorkflowWait(
@@ -158,9 +125,7 @@ export async function resumeWorkflow(
   if (retired) {
     const restart = restartCommandFor(run);
     throw new ResumeRefusedError(
-      'not_resumable',
-      restart ? `${retired} Start it again with: ${restart}` : retired,
-      restart
+      notResumable(restart ? `${retired} Start it again with: ${restart}` : retired, restart)
     );
   }
   if (run.status === 'running') {
@@ -173,28 +138,31 @@ export async function resumeWorkflow(
   const restart = restartCommandFor(run);
   if (run.status === 'cancelled' && restart) {
     throw new ResumeRefusedError(
-      'not_resumable',
-      `Run ${run.id} was cancelled, so there is nothing to resume. ` +
-        `Start it again from its record, without its completed nodes, with: ${restart}`,
-      restart
+      notResumable(
+        `Run ${run.id} was cancelled, so there is nothing to resume. ` +
+          `Start it again from its record, without its completed nodes, with: ${restart}`,
+        restart
+      )
     );
   }
   if (!RESUMABLE_WORKFLOW_STATUSES.includes(run.status)) {
     throw new ResumeRefusedError(
-      'not_resumable',
-      `Cannot resume run with status '${run.status}'. Only failed, paused, or running runs ` +
-        'whose owner is gone can be resumed.'
+      notResumable(
+        `Cannot resume run with status '${run.status}'. Only failed, paused, or running runs ` +
+          'whose owner is gone can be resumed.'
+      )
     );
   }
   // A bare resume continues a message-form wait with empty text, which keeps waits from
   // before answers continuable. Any other form has no answer to continue with.
   const wait = pausedAttentionWait(run);
   if (wait !== undefined && wait.answer === undefined && attentionForm(wait) !== 'message') {
-    throw new ResumeRefusedError(
-      'awaiting_answer',
-      `Run ${run.id} is waiting for an answer to its '${attentionForm(wait)}' attention wait. ` +
-        'Answer it with answer instead of resuming it.'
-    );
+    throw new ResumeRefusedError({
+      kind: 'awaiting_answer',
+      message:
+        `Run ${run.id} is waiting for an answer to its '${attentionForm(wait)}' attention wait. ` +
+        'Answer it with answer instead of resuming it.',
+    });
   }
   assertHasCheckout(run);
   return run;
@@ -225,10 +193,11 @@ function assertHasCheckout(run: WorkflowRun): void {
   if (run.working_path) return;
   const restart = restartCommandFor(run);
   throw new ResumeRefusedError(
-    'not_resumable',
-    `Run ${run.id} failed before its checkout was prepared, so there is nothing to resume.` +
-      (restart ? ` Start it again with: ${restart}` : ''),
-    restart
+    notResumable(
+      `Run ${run.id} failed before its checkout was prepared, so there is nothing to resume.` +
+        (restart ? ` Start it again with: ${restart}` : ''),
+      restart
+    )
   );
 }
 
@@ -248,27 +217,28 @@ async function assertNoLiveOwner(ctx: OperationContext, run: WorkflowRun): Promi
     : 'no recorded owner';
   const notChanged = `Resuming it would start a second executor, so run ${run.id} was not changed.`;
   if (ctx.isRunOwnedByThisProcess(run.id) || (await ctx.isRunOwnerAnswering(run.id))) {
-    throw new ResumeRefusedError(
-      'live_owner',
-      `Run ${run.id} is still running: its owner (${ownerName}) answers on this host. ${notChanged}`
-    );
+    throw new ResumeRefusedError({
+      kind: 'live_owner',
+      message: `Run ${run.id} is still running: its owner (${ownerName}) answers on this host. ${notChanged}`,
+    });
   }
   const ancestors = run.parent_run_id ? await ctx.store.getRunAncestry(run.id) : [];
   for (const ancestor of ancestors) {
     if (ctx.isRunOwnedByThisProcess(ancestor.id) || (await ctx.isRunOwnerAnswering(ancestor.id)))
-      throw new ResumeRefusedError(
-        'live_owner',
-        `Run ${run.id} is a sub-run of ${ancestor.id}, whose owner still answers on this host. ${notChanged}`
-      );
+      throw new ResumeRefusedError({
+        kind: 'live_owner',
+        message: `Run ${run.id} is a sub-run of ${ancestor.id}, whose owner still answers on this host. ${notChanged}`,
+      });
   }
   const where = unreachableOwner(recorded);
   if (where !== undefined) {
-    throw new ResumeRefusedError(
-      'owner_unreachable',
-      `Run ${run.id} is marked running and its recorded owner ran ${where}. ` +
+    throw new ResumeRefusedError({
+      kind: 'owner_unreachable',
+      message:
+        `Run ${run.id} is marked running and its recorded owner ran ${where}. ` +
         `Its owner cannot be asked from here, so run ${run.id} was not changed. ` +
-        'Resume it from that host and user, or abandon it if its process is gone.'
-    );
+        'Resume it from that host and user, or abandon it if its process is gone.',
+    });
   }
 }
 

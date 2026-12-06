@@ -1,4 +1,3 @@
-import { createLogger } from '@archon/paths';
 import {
   WorkflowSourceIntegrityError,
   resolveContinuationWorkflow,
@@ -13,9 +12,6 @@ import {
 } from '@archon/workflows/deps';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import { discoverWorkflowsWithConfig } from '@archon/workflows/workflow-discovery';
-import { toError } from '../utils/error';
-
-const log = createLogger('resolve-run-workflow');
 
 export async function resolveRunWorkflow(
   deps: WorkflowDeps,
@@ -35,29 +31,21 @@ export async function resolveRunWorkflow(
     const continuation = await resolveContinuationWorkflow(deps, run, workflowCwd);
     if (continuation) return { ok: true, workflow: continuation.workflow };
   } catch (error) {
-    const err = toError(error);
-    // Retention removing the source is an expected state, not a fault to log.
+    // Only a source that is positively gone or unverifiable is a refusal; any other failure
+    // is a fault the caller reports as one.
     if (!(error instanceof WorkflowSourceIntegrityError || error instanceof RunFilesRetiredError))
-      log.error({ err, runId: run.id }, 'workflow.continuation_source_failed');
+      throw error;
     return {
       ok: false,
-      message: `its recorded workflow source is unavailable: ${err.message}`,
+      message: `its recorded workflow source is unavailable: ${error.message}`,
       resumeHint: 'Start a fresh run to execute the current workflow.',
       ...(error instanceof WorkflowSourceIntegrityError ? { sourceError: error } : {}),
     };
   }
 
-  let discovery: Awaited<ReturnType<typeof discoverWorkflowsWithConfig>>;
-  try {
-    discovery = await discoverWorkflowsWithConfig(workflowCwd, deps.loadConfig, deps.providers);
-  } catch (error) {
-    const err = toError(error);
-    log.error({ err, cwd: workflowCwd, runId: run.id }, 'workflow.resume_discovery_failed');
-    return {
-      ok: false,
-      message: `Failed to load workflows: ${err.message}`,
-    };
-  }
+  // A config or discovery failure is a fault, not a refusal: it propagates to the caller's
+  // error boundary rather than reading as an unavailable source.
+  const discovery = await discoverWorkflowsWithConfig(workflowCwd, deps.loadConfig, deps.providers);
 
   const workflow = resolveWorkflowName(
     run.workflow_name,
