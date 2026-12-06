@@ -37,6 +37,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The API's OpenAPI document publishes the engine's run event types as the `WorkflowEventType` schema. A run event's `event_type` stays a plain string, because a row an older Archon wrote keeps a type that may have left the list; `isWorkflowEventType` from `@archon/workflows/store` narrows a type to the list. Wire values do not change. The Console maps every listed type, so a new one fails its type-check until it is handled. (#6860)
 - When chat or conversation titles cannot resolve a model tier, the error names the tier each uses (`large` for chat, `small` for titles) and points to the console Settings page (`/console/settings` -> Model Tiers). `archon setup` says the same for a provider without built-in tiers, and no longer implies its chosen default model serves chat. (#6638)
 - An item's `standing.state` (`archon workflow runs --item`, the item API and the console board) reads `failed` or `stopped` only when `archon workflow attention` lists a stop for the item. A failed item that a later run moved on, even one deleted since, now reads `resting`, and a failed run waiting for a scheduled resume reads `waiting`. (#6856)
 

@@ -826,7 +826,7 @@ export async function runWorkflowEvent(route: WorkflowRoute): Promise<number> {
   if (!eventType) {
     return await fail(json, `${EVENT_EMIT_USAGE}\nError: --type is required`);
   }
-  if (!commands.isValidEventType(eventType)) {
+  if (!commands.isWorkflowEventType(eventType)) {
     const { WORKFLOW_EVENT_TYPES } = await import('@archon/workflows/store');
     return await fail(
       json,

@@ -65,7 +65,11 @@ import { registerWorkflowDefinitionRoutes, registerWorkflowListRoute } from './a
 import type { AppCommit } from './schemas/system.schemas';
 import type { ObservingSource } from '@archon/core/workflows/source-plugins';
 import { readWakeLastPass } from '@archon/core/workflows/wake-last-pass';
-import { RUN_ATTENTION_SCHEMA_NAME, runAttentionSchema } from './schemas/workflow.schemas';
+import {
+  RUN_ATTENTION_SCHEMA_NAME,
+  runAttentionSchema,
+  workflowEventTypeSchema,
+} from './schemas/workflow.schemas';
 
 /**
  * Register all /api/* routes on the Hono app, one registrar per area.
@@ -102,6 +106,7 @@ export function registerApiRoutes(
   const dispatchToOrchestrator = createOrchestratorDispatch(webAdapter, lockManager);
 
   app.openAPIRegistry.register('DagNodeSseEvent', dagNodeSseEventSchema);
+  app.openAPIRegistry.register('WorkflowEventType', workflowEventTypeSchema);
   app.openAPIRegistry.register('WebPushPayload', webPushPayloadSchema);
   app.openAPIRegistry.register(RUN_ATTENTION_SCHEMA_NAME, runAttentionSchema);
 
