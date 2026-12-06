@@ -348,6 +348,22 @@ describe.skipIf(!baseUrl)('resource slot holders — real Postgres behavior', ()
     return undefined;
   }
 
+  /**
+   * How many run trees count against the run limit now. Earlier tests leave live runs and a long
+   * history behind; a limit set relative to this count leaves them as they are.
+   */
+  async function liveTrees(): Promise<number> {
+    return (await db.withTransaction(query => slots.countedTrees(query))).length;
+  }
+
+  async function runningRun(): Promise<void> {
+    await db.query(
+      `INSERT INTO remote_agent_workflow_runs (id, conversation_id, workflow_name, user_message, status)
+       VALUES ($1, $2, 'test', '', 'running')`,
+      [crypto.randomUUID(), conversationId]
+    );
+  }
+
   async function writeRunLimit(limit: number | undefined): Promise<void> {
     const configPath = join(home, 'config.yaml');
     if (limit === undefined) rmSync(configPath, { force: true });
@@ -475,14 +491,10 @@ describe.skipIf(!baseUrl)('resource slot holders — real Postgres behavior', ()
   });
 
   test('a run limit tightened while a claim waits for the exclusive lock decides that claim', async () => {
-    await db.query(`UPDATE remote_agent_workflow_runs SET status = 'completed'`);
-    await db.query(
-      `INSERT INTO remote_agent_workflow_runs (id, conversation_id, workflow_name, user_message, status)
-       VALUES ($1, $2, 'test', '', 'running')`,
-      [crypto.randomUUID(), conversationId]
-    );
+    await runningRun();
+    const live = await liveTrees();
     const [id] = await pendingRuns(1);
-    await writeRunLimit(2);
+    await writeRunLimit(live + 1);
     // Another reader holds the lock shared: the claim gets it shared too, reads the limit, and
     // then waits for the lock exclusive.
     const release = await holdAdmission('shared');
@@ -490,7 +502,7 @@ describe.skipIf(!baseUrl)('resource slot holders — real Postgres behavior', ()
       const claim = transitions.claimPendingWorkflowRun(id);
       claim.catch(() => undefined);
       expect(await admissionWaiter({ done: false })).toBe('waiting');
-      await writeRunLimit(1);
+      await writeRunLimit(live);
       await release();
       await expect(claim).rejects.toBeInstanceOf(RunLimitError);
     } finally {
@@ -500,18 +512,14 @@ describe.skipIf(!baseUrl)('resource slot holders — real Postgres behavior', ()
   });
 
   test('a run limit written while a claim waits for the lock decides that claim', async () => {
-    await db.query(`UPDATE remote_agent_workflow_runs SET status = 'completed'`);
-    await db.query(
-      `INSERT INTO remote_agent_workflow_runs (id, conversation_id, workflow_name, user_message, status)
-       VALUES ($1, $2, 'test', '', 'running')`,
-      [crypto.randomUUID(), conversationId]
-    );
+    await runningRun();
+    const live = await liveTrees();
     const [id] = await pendingRuns(1);
     const release = await holdAdmission('exclusive');
     try {
       const claim = transitions.claimPendingWorkflowRun(id);
       expect(await admissionWaiter({ done: false })).toBe('waiting');
-      await writeRunLimit(1);
+      await writeRunLimit(live);
       await release();
       await expect(claim).rejects.toBeInstanceOf(RunLimitError);
     } finally {
@@ -535,9 +543,7 @@ describe.skipIf(!baseUrl)('resource slot holders — real Postgres behavior', ()
   });
 
   test('claims that take the admission lock exclusive do not deadlock with shared ones', async () => {
-    // Earlier tests leave running runs that would count against the limit.
-    await db.query(`UPDATE remote_agent_workflow_runs SET status = 'completed'`);
-    await writeRunLimit(10);
+    await writeRunLimit((await liveTrees()) + 10);
     try {
       const itemId = (
         await db.query<{ id: string }>(
