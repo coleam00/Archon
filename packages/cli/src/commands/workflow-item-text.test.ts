@@ -451,11 +451,13 @@ test('a start being prepared names its owner and the recovery for when that proc
     claimedAt: '2026-11-01T09:40:00.000Z',
   };
   const text = itemReadLines({ ...read, queued: [], preparing: [start] }, SERVED).join('\n');
-  expect(text).toContain('preparing since');
+  expect(text).toContain('preparing since 2026-11-01T09:40Z (owner owner-1)');
   expect(text).toContain(
     'archon trigger recover-preparation receipt-1 build --owner owner-1 --yes'
   );
-  expect(text).not.toContain('Waiting to start:\n  none');
+  const lines = text.split('\n');
+  const section = lines.slice(lines.indexOf('Waiting to start:') + 1);
+  expect(section.slice(0, section.indexOf(''))).not.toContain('  none');
 });
 
 test('the waiting section says when the run limit is full, and only then', () => {

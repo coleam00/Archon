@@ -146,10 +146,11 @@ export const DIRECT_START_HOST_ID = 'direct-start';
 export type StartBindingInspection = z.infer<typeof startBindingInspectionSchema> & {
   requestStatus: ResourceStartRequestInspection['status'] | null;
   disposition: ResourceStartDisposition | null;
-  /** Why a `rejected` binding was refused, as its row records it (`bindingRefusalSchema`). */
+  /**
+   * Why a `rejected` binding was refused, as its row records it (`bindingRefusalSchema`),
+   * with the start a refusal at a limit requested in its place (`atLimit`).
+   */
   refusal?: BindingRefusal;
-  /** The start a refusal at a limit requested in its place (`RefusedPreparation`). */
-  atLimit?: NonNullable<BindingRefusal['atLimit']>;
 };
 
 export interface StartReceiptInspection {
