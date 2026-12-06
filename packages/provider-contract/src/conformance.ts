@@ -277,6 +277,8 @@ function toolAndSubtaskClosure(chunks: readonly ProviderChunk[]): string[] {
   const violations: string[] = [];
   const startedCalls = new Set<string>();
   const openCalls = new Set<string>();
+  /** Calls a refusal closed without a start; that update is their terminal one. */
+  const refusedOnlyCalls = new Set<string>();
   /** Calls already reported open at a `result`; their late update is not reported again. */
   const lateCalls = new Set<string>();
   const openSubtasks = new Set<string>();
@@ -284,7 +286,14 @@ function toolAndSubtaskClosure(chunks: readonly ProviderChunk[]): string[] {
     switch (chunk.type) {
       case 'tool_call':
       case 'tool_call_update':
-        observeToolCallClosure(chunk, startedCalls, openCalls, lateCalls, violations);
+        observeToolCallClosure(
+          chunk,
+          startedCalls,
+          openCalls,
+          refusedOnlyCalls,
+          lateCalls,
+          violations
+        );
         break;
       case 'subtask':
         if (TERMINAL_SUBTASK_STATUSES.has(chunk.status)) openSubtasks.delete(chunk.taskId);
@@ -315,11 +324,16 @@ function observeToolCallClosure(
   chunk: Extract<ProviderChunk, { type: 'tool_call' | 'tool_call_update' }>,
   startedCalls: Set<string>,
   openCalls: Set<string>,
+  refusedOnlyCalls: Set<string>,
   lateCalls: ReadonlySet<string>,
   violations: string[]
 ): void {
   if (chunk.type === 'tool_call') {
-    if (startedCalls.has(chunk.toolCallId)) {
+    if (refusedOnlyCalls.has(chunk.toolCallId)) {
+      violations.push(
+        `rule 2, tool call ${chunk.toolCallId} is started after its refusal closed it`
+      );
+    } else if (startedCalls.has(chunk.toolCallId)) {
       violations.push(`rule 2, tool call ${chunk.toolCallId} is started twice`);
     } else {
       startedCalls.add(chunk.toolCallId);
@@ -328,7 +342,18 @@ function observeToolCallClosure(
     return;
   }
   if (!startedCalls.has(chunk.toolCallId)) {
-    violations.push(`rule 3, tool call ${chunk.toolCallId} is updated before it starts`);
+    // A refusal is the one update that may close a call the turn never started: a background
+    // command the provider declined after the turn's result reports only its refused update,
+    // because a start would reopen the result boundary the engine settles on. That one update
+    // closes the call, so a second update or a later start for it is a violation. Every other
+    // unmatched update is still a violation.
+    if (refusedOnlyCalls.has(chunk.toolCallId)) {
+      violations.push(`rule 2, tool call ${chunk.toolCallId} is closed twice`);
+    } else if (chunk.refused === true) {
+      refusedOnlyCalls.add(chunk.toolCallId);
+    } else {
+      violations.push(`rule 3, tool call ${chunk.toolCallId} is updated before it starts`);
+    }
   } else if (!openCalls.delete(chunk.toolCallId) && !lateCalls.has(chunk.toolCallId)) {
     violations.push(`rule 2, tool call ${chunk.toolCallId} is closed twice`);
   }
