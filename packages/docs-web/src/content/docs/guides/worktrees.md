@@ -52,7 +52,7 @@ Commands run in order in the new checkout, after submodules and copied files. A 
 archon isolation list                         # active worktrees and containers
 archon isolation cleanup                      # remove eligible environments older than 7 days
 archon isolation cleanup 14                   # ... older than 14 days
-archon isolation cleanup --merged             # remove worktrees covered by Git integration or a merged PR
+archon isolation cleanup --merged             # remove merged worktrees, and ended runs' worktrees whose commits are all on the remote
 archon complete fix/login                     # remove a branch's worktree and local branch; retain its remote branch
 ```
 

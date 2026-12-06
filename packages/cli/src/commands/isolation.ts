@@ -387,7 +387,9 @@ export async function isolationCleanupMergedCommand(
 ): Promise<0 | 1> {
   const { json = false, ...sweepOptions } = options;
   if (!json)
-    console.log('Finding worktrees covered by Git integration or eligible pull requests...');
+    console.log(
+      "Finding worktrees covered by Git integration or eligible pull requests, and ended runs' worktrees whose commits are all on the remote..."
+    );
 
   const { codebases } = await listEnvironments();
 
