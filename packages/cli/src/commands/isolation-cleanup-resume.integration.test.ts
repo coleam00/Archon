@@ -15,12 +15,12 @@ const envs = { ...(await import('@archon/core/db/isolation-environments')) };
 let beforeClaim: (() => Promise<void>) | undefined;
 mock.module('@archon/core/db/isolation-environments', () => ({
   ...envs,
-  withWorktreeRegistration: (async (env, remove) => {
+  withCheckoutRemoval: (async (env, lease, remove) => {
     const hook = beforeClaim;
     beforeClaim = undefined;
     await hook?.();
-    return envs.withWorktreeRegistration(env, remove);
-  }) satisfies typeof envs.withWorktreeRegistration,
+    return envs.withCheckoutRemoval(env, lease, remove);
+  }) satisfies typeof envs.withCheckoutRemoval,
 }));
 
 const { captureCommand, captureWorkflowCommand } = await import('../test-support/command');

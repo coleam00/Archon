@@ -1,6 +1,6 @@
 // @archon-test-isolated
 /**
- * Integration test: getLiveRunOwningEnv against a REAL bun:sqlite database.
+ * Integration test: holdingRun against a REAL bun:sqlite database.
  *
  * The mock-based isolation-environments.test.ts asserts the SQL string, not its
  * behavior. This file proves the actual query semantics that decide whether
@@ -12,6 +12,7 @@
  * ./connection with a real adapter, conflicting with isolation-environments.test.ts's
  * fake.
  */
+import type { FailedRunRelease } from '@archon/isolation';
 import { describe, test, expect, mock } from 'bun:test';
 import { isolationStatusReadTests } from './isolation-status-read-harness';
 
@@ -38,7 +39,18 @@ mock.module('./connection', () => ({
   getDatabaseType: () => 'sqlite',
 }));
 
-const { create, getLiveRunOwningEnv } = await import('./isolation-environments');
+const { create } = await import('./isolation-environments');
+const { readCheckoutHolders } = await import('./isolation-env-users');
+
+/** The run the lease reads as holding `envId`'s checkout. */
+async function holdingRun(
+  envId: string,
+  release?: FailedRunRelease,
+  excludeRunId?: string
+): Promise<{ id: string; status: string } | null> {
+  const { holder } = await readCheckoutHolders(envId, { release, excludeRunId });
+  return holder?.reason === 'live_run' ? { id: holder.runId, status: holder.runStatus } : null;
+}
 
 // isolation_environments.codebase_id is NOT NULL with an enforced FK — seed a parent.
 await db.query(
@@ -90,7 +102,7 @@ async function failedDaysAgo(id: string, days: number): Promise<void> {
   );
 }
 
-describe('getLiveRunOwningEnv — real SQLite behavior', () => {
+describe('the run that holds a checkout — real SQLite behavior', () => {
   test('an env whose conversation holds only terminal runs is NOT pinned (#2868)', async () => {
     const env = await create({
       codebase_id: 'cb-1',
@@ -102,7 +114,7 @@ describe('getLiveRunOwningEnv — real SQLite behavior', () => {
     await seedConversation('conv-historical', env.id);
     await seedRun('run-done', 'conv-historical', 'completed');
 
-    await expect(getLiveRunOwningEnv(env.id)).resolves.toBeNull();
+    await expect(holdingRun(env.id)).resolves.toBeNull();
   });
 
   test('a running run attached through its conversation pins the env', async () => {
@@ -117,7 +129,7 @@ describe('getLiveRunOwningEnv — real SQLite behavior', () => {
     await seedRun('run-old', 'conv-live', 'completed');
     await seedRun('run-active', 'conv-live', 'running');
 
-    await expect(getLiveRunOwningEnv(env.id)).resolves.toEqual({
+    await expect(holdingRun(env.id)).resolves.toEqual({
       id: 'run-active',
       status: 'running',
     });
@@ -134,7 +146,7 @@ describe('getLiveRunOwningEnv — real SQLite behavior', () => {
     await seedConversation('conv-detached', null);
     await seedRun('run-paused', 'conv-detached', 'paused', { isolation_env_id: env.id });
 
-    await expect(getLiveRunOwningEnv(env.id)).resolves.toEqual({
+    await expect(holdingRun(env.id)).resolves.toEqual({
       id: 'run-paused',
       status: 'paused',
     });
@@ -150,7 +162,7 @@ describe('getLiveRunOwningEnv — real SQLite behavior', () => {
     });
     await seedConversation('conv-empty', env.id);
 
-    await expect(getLiveRunOwningEnv(env.id)).resolves.toBeNull();
+    await expect(holdingRun(env.id)).resolves.toBeNull();
   });
 
   // 'failed' is terminal but resumable: without a release it keeps its pin while
@@ -166,7 +178,7 @@ describe('getLiveRunOwningEnv — real SQLite behavior', () => {
     await seedConversation('conv-failed', env.id);
     await seedRun('run-failed', 'conv-failed', 'failed');
 
-    await expect(getLiveRunOwningEnv(env.id)).resolves.toEqual({
+    await expect(holdingRun(env.id)).resolves.toEqual({
       id: 'run-failed',
       status: 'failed',
     });
@@ -183,7 +195,7 @@ describe('getLiveRunOwningEnv — real SQLite behavior', () => {
     await seedConversation('conv-failed-settled', env.id);
     await seedRun('run-failed-settled', 'conv-failed-settled', 'failed');
 
-    await expect(getLiveRunOwningEnv(env.id, { kind: 'settled' })).resolves.toBeNull();
+    await expect(holdingRun(env.id, { kind: 'settled' })).resolves.toBeNull();
   });
 
   test('a failed run stops pinning only once it has been inactive past the stale window', async () => {
@@ -199,13 +211,13 @@ describe('getLiveRunOwningEnv — real SQLite behavior', () => {
     const stale = { kind: 'stale', staleDays: 7 } as const;
 
     await failedDaysAgo('run-failed-stale', 1);
-    await expect(getLiveRunOwningEnv(env.id, stale)).resolves.toEqual({
+    await expect(holdingRun(env.id, stale)).resolves.toEqual({
       id: 'run-failed-stale',
       status: 'failed',
     });
 
     await failedDaysAgo('run-failed-stale', 10);
-    await expect(getLiveRunOwningEnv(env.id, stale)).resolves.toBeNull();
+    await expect(holdingRun(env.id, stale)).resolves.toBeNull();
   });
 
   // The cutoff is datetime() text ('YYYY-MM-DD HH:MM:SS'). Compared as raw text, an
@@ -227,7 +239,7 @@ describe('getLiveRunOwningEnv — real SQLite behavior', () => {
       ['run-failed-iso']
     );
 
-    await expect(getLiveRunOwningEnv(env.id, { kind: 'stale', staleDays: 7 })).resolves.toBeNull();
+    await expect(holdingRun(env.id, { kind: 'stale', staleDays: 7 })).resolves.toBeNull();
   });
 
   test('a paused run pins the env through every release, whatever its age', async () => {
@@ -244,10 +256,8 @@ describe('getLiveRunOwningEnv — real SQLite behavior', () => {
     await failedDaysAgo('run-newer-failed', 30);
     const paused = { id: 'run-old-paused', status: 'paused' } as const;
 
-    await expect(getLiveRunOwningEnv(env.id, { kind: 'settled' })).resolves.toEqual(paused);
-    await expect(getLiveRunOwningEnv(env.id, { kind: 'stale', staleDays: 7 })).resolves.toEqual(
-      paused
-    );
+    await expect(holdingRun(env.id, { kind: 'settled' })).resolves.toEqual(paused);
+    await expect(holdingRun(env.id, { kind: 'stale', staleDays: 7 })).resolves.toEqual(paused);
   });
 
   test.each(['completed', 'cancelled'])(
@@ -263,7 +273,7 @@ describe('getLiveRunOwningEnv — real SQLite behavior', () => {
       await seedConversation(`conv-${status}`, env.id);
       await seedRun(`run-${status}`, `conv-${status}`, status);
 
-      await expect(getLiveRunOwningEnv(env.id)).resolves.toBeNull();
+      await expect(holdingRun(env.id)).resolves.toBeNull();
     }
   );
 
@@ -282,7 +292,7 @@ describe('getLiveRunOwningEnv — real SQLite behavior', () => {
     await seedRunAt('run-still-paused', 'conv-shadowed', 'paused', '2026-08-01T00:00:00.000Z');
     await seedRunAt('run-newer-done', 'conv-shadowed', 'completed', '2026-08-02T00:00:00.000Z');
 
-    await expect(getLiveRunOwningEnv(env.id)).resolves.toEqual({
+    await expect(holdingRun(env.id)).resolves.toEqual({
       id: 'run-still-paused',
       status: 'paused',
     });
@@ -300,19 +310,17 @@ describe('getLiveRunOwningEnv — real SQLite behavior', () => {
     await seedRunAt('run-deciding', 'conv-exclude', 'running', '2026-08-02T00:00:00.000Z');
     const deciding = { id: 'run-deciding', status: 'running' } as const;
 
-    await expect(getLiveRunOwningEnv(env.id)).resolves.toEqual(deciding);
-    await expect(getLiveRunOwningEnv(env.id, undefined, 'run-deciding')).resolves.toBeNull();
+    await expect(holdingRun(env.id)).resolves.toEqual(deciding);
+    await expect(holdingRun(env.id, undefined, 'run-deciding')).resolves.toBeNull();
 
     await seedRunAt('run-other', 'conv-exclude', 'failed', '2026-08-01T00:00:00.000Z');
     const other = { id: 'run-other', status: 'failed' } as const;
-    await expect(getLiveRunOwningEnv(env.id, undefined, 'run-deciding')).resolves.toEqual(other);
+    await expect(holdingRun(env.id, undefined, 'run-deciding')).resolves.toEqual(other);
     // The exclusion's placeholder follows the release filter's parameters.
     await expect(
-      getLiveRunOwningEnv(env.id, { kind: 'stale', staleDays: 7 }, 'run-deciding')
+      holdingRun(env.id, { kind: 'stale', staleDays: 7 }, 'run-deciding')
     ).resolves.toEqual(other);
-    await expect(
-      getLiveRunOwningEnv(env.id, { kind: 'settled' }, 'run-deciding')
-    ).resolves.toBeNull();
+    await expect(holdingRun(env.id, { kind: 'settled' }, 'run-deciding')).resolves.toBeNull();
   });
 });
 
@@ -334,7 +342,7 @@ test.each(['pending', 'running', 'paused', 'failed'])(
       'UPDATE remote_agent_workflow_runs SET codebase_id = $1, working_path = $2 WHERE id = $3',
       ['cb-1', env.working_path, run]
     );
-    await expect(getLiveRunOwningEnv(env.id)).resolves.toEqual({ id: run, status });
+    await expect(holdingRun(env.id)).resolves.toEqual({ id: run, status });
   }
 );
 
