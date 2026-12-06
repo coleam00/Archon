@@ -39,7 +39,12 @@ import {
 } from './run-context';
 import { resolveRunInputs } from './references';
 import { formatPersistedNodeOutput, persistedExecutionOutput } from './node-output';
-import { isCheckoutGuarded } from './checkout-guard';
+import {
+  type GuardedLayer,
+  isCheckoutGuarded,
+  newGuardedLayer,
+  settleGuardedLayer,
+} from './checkout-guard';
 import { checkComposedBlockBoundaries, checkTriggerRule } from './trigger-rule';
 import { skipNode } from './skip-node';
 import { dispatchNode } from './dispatch';
@@ -95,11 +100,11 @@ async function runLayer(
   // siblings whose internal execution would overlap the window), that sibling's
   // legitimate write would be blamed on the guarded node: such a mixed layer runs
   // sequentially. A layer of guarded nodes only runs concurrently, since no node in
-  // it may write: the writer still sees its own write and fails, and a sibling
-  // whose window overlapped fails with it, its error naming the siblings.
+  // it may write: a new untracked file there is some guarded node's scratch, moved once
+  // the phase settles, and any other change fails every node whose window it landed
+  // in, its error naming the siblings.
   const guardedCount = layer.filter(isCheckoutGuarded).length;
   const serializeLayer = guardedCount > 0 && guardedCount < layer.length;
-  const guardedLayerSnapshots = serializeLayer ? undefined : new Set<string>();
   // A nested interaction can persist a pause before its ordinary sibling settles.
   // Settle ordinary peers first inside loop bodies so admission sees their failures.
   const phases = ctx.interactionAdmission
@@ -114,7 +119,6 @@ async function runLayer(
       phase,
       isParallelLayer,
       serializeLayer,
-      guardedLayerSnapshots,
       pause
     );
 
@@ -129,7 +133,6 @@ async function runLayerPhase(
   layer: readonly DagNode[],
   isParallelLayer: boolean,
   serializeLayer: boolean,
-  guardedLayerSnapshots: Set<string> | undefined,
   pause: OperatorPauseBoundary | undefined
 ): Promise<{ failed: boolean; stopped: boolean }> {
   const peers =
@@ -139,16 +142,21 @@ async function runLayerPhase(
   // Mixed checkout guards still require sequential execution within each phase.
   const sequential = serializeLayer && layer.some(isCheckoutGuarded);
   const mayRun = sequential ? undefined : new Set(layer.map(node => node.id));
+  // Scratch a guarded node leaves is moved only when no node that might own it still
+  // runs: after the whole phase when its nodes run concurrently, otherwise right after
+  // the node, before anything else touches the checkout.
+  const sharedGuardedLayer = sequential || layer.length === 1 ? undefined : newGuardedLayer(ctx);
   let stopped = false; // a node failed over an unknown outcome: nothing queued starts
   const nodeThunks = layer.map(
     (node, index): (() => Promise<LayerNodeResult>) =>
       async (): Promise<LayerNodeResult> => {
         const invocation = walkInvocation(ctx, node.id);
+        const guardedLayer = sharedGuardedLayer ?? newGuardedLayer(ctx);
         const nodeCtx: RunLayersContext = {
           ...ctx,
           currentExecution: undefined,
           interactionAdmission: peers?.[index].admission ?? ctx.interactionAdmission,
-          guardedLayerSnapshots,
+          guardedLayer,
           nodeInvocation: invocation,
         };
         let settled: LayerNodeResult;
@@ -164,7 +172,7 @@ async function runLayerPhase(
               ctx.priorCompletedNodes
             );
           }
-          const result =
+          const dispatched =
             admitted ??
             (await runInNodeScratch(nodeCtx, node, invocation.id, async () =>
               runWithPackDir(
@@ -172,6 +180,10 @@ async function runLayerPhase(
                 () => dispatchNode(nodeCtx, node, isParallelLayer)
               )
             ));
+          const result =
+            sharedGuardedLayer === undefined
+              ? (await settleScratch(nodeCtx, guardedLayer))(dispatched)
+              : dispatched;
           if (admitted === undefined)
             await observeReturnsCheckout(nodeCtx, node.id, result.output, mayRun);
           if (result.output.state === 'failed') nodeCtx.interactionAdmission?.failed(node.id);
@@ -191,14 +203,36 @@ async function runLayerPhase(
       }
   );
   const stopBefore = async () => stopped || (pause !== undefined && (await pause.stopsHere()));
-  const layerResults = sequential
+  const settledResults = sequential
     ? await settleSequentially(nodeThunks, stopBefore)
     : await Promise.allSettled(nodeThunks.map(thunk => thunk()));
+  let layerResults = settledResults;
+  if (sharedGuardedLayer !== undefined) {
+    const settle = await settleScratch(ctx, sharedGuardedLayer);
+    layerResults = settledResults.map(r =>
+      r.status === 'fulfilled' ? { ...r, value: settle(r.value) } : r
+    );
+  }
 
   const failed = await aggregateLayerResults(ctx, layer, layerResults, isParallelLayer);
   settledValuesOrThrow(layerResults, ctx.workflowRun.id);
 
   return { failed, stopped };
+}
+
+/**
+ * Move a guarded layer's scratch once its nodes have settled. Returns how to read a
+ * node's result after it: a node the move failed is replaced by its amended failure.
+ */
+async function settleScratch(
+  ctx: RunLayersContext,
+  layer: GuardedLayer
+): Promise<(result: LayerNodeResult) => LayerNodeResult> {
+  const amended = await settleGuardedLayer(layer, ctx.deps, ctx.logDir, ctx.artifactsDir);
+  return result => {
+    const output = amended.get(result.nodeId);
+    return output === undefined ? result : { ...result, output };
+  };
 }
 
 /**

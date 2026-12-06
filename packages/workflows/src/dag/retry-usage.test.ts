@@ -131,7 +131,6 @@ describe('retry usage completeness', () => {
         { ...serializeNodeOutput(execution), costPartial: true },
         deps,
         '/unused',
-        '/unused/artifacts',
         undefined
       );
       expect(result).toMatchObject({

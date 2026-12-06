@@ -135,18 +135,60 @@ interface GuardBaseline {
 }
 
 /**
+ * The guarded nodes whose windows may overlap, and the scratch they saw: one per
+ * concurrent layer phase, one per node where nodes run one at a time. Created and
+ * settled by the layer walker (`run-layers.ts`), which alone knows when every node
+ * that might own a new file has finished.
+ */
+export interface GuardedLayer {
+  /**
+   * Nodes that took their snapshot in this layer. A violation names the others as
+   * nodes that also ran; add-only, so a named node may have finished before the write.
+   */
+  readonly snapshotted: Set<string>;
+  /**
+   * The new untracked files each node saw, by node id, moved by `settleGuardedLayer`.
+   * `undefined` inside a composed fan-out instance: sibling instances share the
+   * checkout and may run unguarded writers, so a new file there is never provably
+   * scratch and fails the node as any other change does.
+   */
+  readonly scratch: Map<string, ScratchReport> | undefined;
+  /** Paths a node of this layer failed on: never moved, so the failure names what is there. */
+  readonly violations: Set<string>;
+}
+
+/** A guarded node's completed result, with the execution record its amendment needs. */
+type GuardedResult = NodeExecutionResult & {
+  state: 'completed';
+  execution: NonNullable<NodeExecutionResult['execution']>;
+};
+
+interface ScratchReport {
+  node: DagNode;
+  result: GuardedResult;
+  paths: ReadonlyArray<[path: string, entry: CheckoutEntry]>;
+}
+
+export function newGuardedLayer(ctx: Pick<RunLayersContext, 'fanOutPath'>): GuardedLayer {
+  return {
+    snapshotted: new Set(),
+    scratch: ctx.fanOutPath.length === 0 ? new Map() : undefined,
+    violations: new Set(),
+  };
+}
+
+/**
  * Take a `mutates_checkout: false` node's pre-run snapshot and record it in its
- * concurrent layer's snapshot set, so a sibling's violation can name it. Returns
- * `undefined` for an undeclared node, or when the snapshot is unavailable: nothing
- * to assert.
+ * layer, so a sibling's violation can name it. Returns `undefined` for an undeclared
+ * node, or when the snapshot is unavailable: nothing to assert.
  */
 export async function snapshotGuardedNode(
-  ctx: Pick<RunLayersContext, 'cwd' | 'guardedLayerSnapshots'>,
+  ctx: Pick<RunLayersContext, 'cwd' | 'guardedLayer'>,
   node: DagNode,
   excludeDirs: readonly string[]
 ): Promise<GuardBaseline | undefined> {
   if (node.mutates_checkout !== false) return undefined;
-  ctx.guardedLayerSnapshots?.add(node.id);
+  ctx.guardedLayer?.snapshotted.add(node.id);
   const [entries, ignored] = await Promise.all([
     snapshotCheckout(ctx.cwd, excludeDirs),
     listIgnored(ctx.cwd),
@@ -179,27 +221,29 @@ function isNewScratch(before: GuardBaseline, path: string, entry: CheckoutEntry)
 }
 
 /**
- * Move scratch files out of the checkout into the invocation's own directory under
- * `<artifactsDir>/checkout-scratch/`, never overwriting an earlier copy. Moved, not
- * deleted: in a `--no-worktree` run or a checkout several runs share, a new untracked
- * file seen during the node's window is not provably the node's, so it must stay
- * recoverable. The warning is persisted (a write that reports failure) after the copies
- * and before any file leaves the checkout, so a file is removed only once the run
- * records where it went. Copy-then-unlink, because the artifacts dir may be on another
- * filesystem than the checkout; `verbatimSymlinks` keeps a symlink a link. Returns the
- * paths that stayed in the checkout.
+ * Move scratch files out of the checkout into the reporting invocation's own directory
+ * under `<artifactsDir>/checkout-scratch/`, never overwriting an earlier copy. Moved,
+ * not deleted: in a `--no-worktree` run or a checkout several runs share, a new
+ * untracked file seen during a node's window is not provably the node's, so it must
+ * stay recoverable. The warning is persisted (a write that reports failure) after the
+ * copies and before any file leaves the checkout, so a file is removed only once the
+ * run records where it went. Copy-then-unlink, because the artifacts dir may be on
+ * another filesystem than the checkout; `verbatimSymlinks` keeps a symlink a link.
+ * Returns the paths that stayed in the checkout.
  */
 async function moveScratch(
-  nodeId: string,
-  execution: NonNullable<NodeExecutionResult['execution']>,
+  report: ScratchReport,
+  paths: ReadonlyArray<[path: string, entry: CheckoutEntry]>,
+  seenBy: ReadonlyMap<string, readonly string[]>,
   artifactsDir: string,
-  scratch: ReadonlyArray<[path: string, entry: CheckoutEntry]>,
   deps: WorkflowDeps
 ): Promise<string[]> {
+  const nodeId = report.node.id;
+  const { execution } = report.result;
   const root = join(artifactsDir, 'checkout-scratch', nodeId, execution.invocation.id);
   const copied: Array<{ path: string; absolute: string; dest: string }> = [];
   const kept: string[] = [];
-  for (const [path, entry] of scratch) {
+  for (const [path, entry] of paths) {
     const dest = join(root, path);
     try {
       await mkdir(dirname(dest), { recursive: true });
@@ -217,14 +261,14 @@ async function moveScratch(
       event_type: 'workflow_cleanup_warning',
       step_name: execution.path,
       data: {
-        warnings: copied.map(
-          ({ path, dest }) =>
-            `Node \`${nodeId}\` declared \`mutates_checkout: false\` and left the new untracked file \`${path}\`; moved it out of the checkout to \`${dest}\`.`
-        ),
+        warnings: copied.map(({ path, dest }) => {
+          const nodes = (seenBy.get(path) ?? [nodeId]).map(id => `\`${id}\``).join(', ');
+          return `The new untracked file \`${path}\` appeared in the checkout while ${nodes}, declared \`mutates_checkout: false\`, ran; moved it out of the checkout to \`${dest}\`.`;
+        }),
       },
     });
   } catch (err) {
-    // Unrecorded, the files stay where the node left them and the node fails naming them.
+    // Unrecorded, the files stay where they were left and the node fails naming them.
     getLog().error({ err, nodeId }, 'dag_mutates_checkout_scratch_warning_persist_failed');
     return [...kept, ...copied.map(c => c.path)];
   }
@@ -246,12 +290,11 @@ async function moveScratch(
 
 /**
  * Enforce a node's `mutates_checkout: false` declaration (#2771). When the node ran
- * successfully and only left new untracked files, with no guarded sibling running in
- * its layer, those files are moved out of the checkout (see `moveScratch`) and a
- * `workflow_cleanup_warning` names each one; the node stays completed (#6750). Any
- * other change — a tracked edit, a deletion, a change to a path that was already dirty,
- * a new file in a concurrent guarded layer (it may be a sibling's), or a scratch file
- * that could not be moved — rewrites the result to a failure that names the node and
+ * successfully and its only change is new untracked files, it records them in its
+ * layer and stays completed; the layer walker moves them once every node of the layer
+ * has settled (`settleGuardedLayer`, #6750). Any other change — a tracked edit, a
+ * deletion, a change to a path that was already dirty or ignored, or a new file where
+ * the layer cannot move it — rewrites the result to a failure that names the node and
  * lists what changed, and persists the standard `node_failed` event. Applied OUTSIDE
  * the retry loop so the failure is non-retryable by construction — retrying a node that
  * provably mutates would only multiply the damage. A node that already failed keeps its
@@ -266,8 +309,7 @@ export async function assertCheckoutUntouched(
   result: NodeExecutionResult,
   deps: WorkflowDeps,
   logDir: string,
-  artifactsDir: string,
-  guardedLayerSnapshots: ReadonlySet<string> | undefined
+  layer: GuardedLayer | undefined
 ): Promise<NodeExecutionResult> {
   if (node.mutates_checkout !== false || before === undefined || result.state !== 'completed') {
     return result;
@@ -286,22 +328,83 @@ export async function assertCheckoutUntouched(
     );
   });
   if (changed.length === 0) return result;
-  if (result.execution === undefined) {
+  const { execution } = result;
+  if (execution === undefined) {
     throw new Error(`Node '${node.id}' completed without its execution record`);
   }
-  const concurrentGuardedSiblings = [...(guardedLayerSnapshots ?? [])].filter(id => id !== node.id);
-  let violations = changed;
+  const guarded: GuardedResult = { ...result, state: 'completed', execution };
   const scratch = changed.flatMap(path => {
     const entry = after.get(path);
     return entry !== undefined && isNewScratch(before, path, entry)
       ? [[path, entry] as [string, CheckoutEntry]]
       : [];
   });
-  if (concurrentGuardedSiblings.length === 0 && scratch.length === changed.length) {
-    violations = await moveScratch(node.id, result.execution, artifactsDir, scratch, deps);
-    if (violations.length === 0) return result;
+  if (layer?.scratch !== undefined && scratch.length === changed.length) {
+    layer.scratch.set(node.id, { node, result: guarded, paths: scratch });
+    return result;
   }
-  const changedPaths = violations.sort().slice(0, 10).join(', ');
+  for (const path of changed) layer?.violations.add(path);
+  return failCheckoutContract(node, guarded, changed, deps, logDir, layer);
+}
+
+/**
+ * Move the scratch a layer's guarded nodes saw, once all of them have settled. A path
+ * a node of the layer failed on stays; a path several nodes saw moves once, into the
+ * first reporter's directory, and its warning names every node that saw it. A node
+ * whose scratch could not be moved, or whose warning could not be recorded, fails
+ * naming what stayed. Returns those amended results by node id.
+ */
+export async function settleGuardedLayer(
+  layer: GuardedLayer,
+  deps: WorkflowDeps,
+  logDir: string,
+  artifactsDir: string
+): Promise<ReadonlyMap<string, NodeExecutionResult>> {
+  const amended = new Map<string, NodeExecutionResult>();
+  const reports = [...(layer.scratch?.values() ?? [])].sort((a, b) =>
+    a.node.id.localeCompare(b.node.id)
+  );
+  const seenBy = new Map<string, string[]>();
+  for (const report of reports) {
+    for (const [path] of report.paths)
+      seenBy.set(path, [...(seenBy.get(path) ?? []), report.node.id]);
+  }
+  const kept = new Set<string>();
+  const handled = new Set(layer.violations);
+  for (const report of reports) {
+    const paths = report.paths.filter(([path]) => !handled.has(path));
+    for (const [path] of paths) handled.add(path);
+    if (paths.length > 0) {
+      for (const path of await moveScratch(report, paths, seenBy, artifactsDir, deps)) {
+        kept.add(path);
+      }
+    }
+  }
+  for (const report of reports) {
+    const stayed = report.paths.map(([path]) => path).filter(path => kept.has(path));
+    if (stayed.length === 0) continue;
+    amended.set(
+      report.node.id,
+      await failCheckoutContract(report.node, report.result, stayed, deps, logDir, layer)
+    );
+  }
+  return amended;
+}
+
+/**
+ * Rewrite a completed guarded node to the `output_contract` failure naming what it
+ * changed, persisting the standard `node_failed` event as an amendment of its attempt.
+ */
+async function failCheckoutContract(
+  node: DagNode,
+  result: GuardedResult,
+  changed: readonly string[],
+  deps: WorkflowDeps,
+  logDir: string,
+  layer: GuardedLayer | undefined
+): Promise<NodeExecutionResult> {
+  const changedPaths = [...changed].sort().slice(0, 10).join(', ');
+  const concurrentGuardedSiblings = [...(layer?.snapshotted ?? [])].filter(id => id !== node.id);
   const error =
     concurrentGuardedSiblings.length === 0
       ? `Node \`${node.id}\` declared \`mutates_checkout: false\` but modified the working tree: ${changedPaths}`

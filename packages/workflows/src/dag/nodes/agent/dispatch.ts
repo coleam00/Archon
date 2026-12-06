@@ -128,8 +128,7 @@ export async function dispatchAgentNode(
     retriedOutput,
     ctx.deps,
     ctx.logDir,
-    ctx.artifactsDir,
-    ctx.guardedLayerSnapshots
+    ctx.guardedLayer
   );
 
   // Cold-resume surfacing: this node requested a session resume but the

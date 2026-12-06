@@ -759,27 +759,91 @@ describe('executeDagWorkflow -- node-level mutates_checkout: false (#2771)', () 
     expect(nodeFailedError(deps, 'second')).toBeUndefined();
   });
 
-  it('a write in a concurrent guarded layer fails every guarded node whose window it landed in', async () => {
+  // The writer acts only after the reader has started, and the reader exits only after
+  // it sees the write, so the write lands inside both nodes' windows.
+  const waitForReader = (write: string): string =>
+    'i=0; while [ ! -f "$ARTIFACTS_DIR/reader" ]; do i=$((i+1)); ' +
+    `[ $i -gt 40 ] && exit 1; sleep 0.1; done; ${write}`;
+  const readerUntil = (seen: string, then = 'true'): string =>
+    'mkdir -p "$ARTIFACTS_DIR" && touch "$ARTIFACTS_DIR/reader" && i=0; ' +
+    `while ! ${seen}; do i=$((i+1)); [ $i -gt 40 ] && exit 1; sleep 0.1; done; ${then}`;
+
+  it('scratch in a concurrent guarded layer is moved once the layer settles', async () => {
     await initRepo(testDir);
-    // The writer writes only after the reader has started, and the reader exits only
-    // after the write, so the write lands inside both nodes' windows.
     const deps = await runGuardedLayer({
-      writer:
-        'i=0; while [ ! -f "$ARTIFACTS_DIR/reader" ]; do i=$((i+1)); ' +
-        '[ $i -gt 40 ] && exit 1; sleep 0.1; done; touch stray.txt',
-      reader:
-        'mkdir -p "$ARTIFACTS_DIR" && touch "$ARTIFACTS_DIR/reader" && i=0; ' +
-        'while [ ! -f stray.txt ]; do i=$((i+1)); [ $i -gt 40 ] && exit 1; sleep 0.1; done',
+      writer: waitForReader('touch stray.txt'),
+      // Still running after the writer finished: the file must not move under it.
+      reader: readerUntil('[ -f stray.txt ]', 'sleep 0.5; [ -f stray.txt ]'),
+    });
+    expect(nodeFailedError(deps, 'writer')).toBeUndefined();
+    expect(nodeFailedError(deps, 'reader')).toBeUndefined();
+    expect(deps.store.completeWorkflowRun).toHaveBeenCalled();
+    expect(existsSync(join(testDir, 'stray.txt'))).toBe(false);
+    expect(existsSync(await scratchCopy('reader', 'stray.txt'))).toBe(true);
+    const warnings = cleanupWarnings(deps);
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]?.warnings).toHaveLength(1);
+    expect(warnings[0]?.warnings[0]).toContain('`stray.txt`');
+    expect(warnings[0]?.warnings[0]).toContain('`reader`, `writer`');
+  });
+
+  it('any other change in a concurrent guarded layer fails every guarded node whose window it landed in', async () => {
+    await initRepoWithTracked();
+    const deps = await runGuardedLayer({
+      writer: waitForReader('echo edited > tracked.txt'),
+      reader: readerUntil('grep -q edited tracked.txt'),
     });
     const writerError = nodeFailedError(deps, 'writer');
-    expect(writerError).toContain('stray.txt');
+    expect(writerError).toContain('tracked.txt');
     expect(writerError).toContain('guarded siblings `reader`');
     expect(writerError).toContain("may not be this node's alone");
     // The innocent reader fails too: one repo-wide snapshot cannot tell whose write it saw.
     const readerError = nodeFailedError(deps, 'reader');
-    expect(readerError).toContain('stray.txt');
+    expect(readerError).toContain('tracked.txt');
     expect(readerError).toContain('guarded siblings `writer`');
-    // A file that may be a sibling's is never moved.
+  });
+
+  it('a composed fan-out instance never moves a new file: sibling instances share the checkout', async () => {
+    await mkdir(join(testDir, '.archon', 'workflows'), { recursive: true });
+    await writeFile(
+      join(testDir, '.archon', 'workflows', 'scratch-blk.yaml'),
+      `name: scratch-blk
+description: block
+nodes:
+  - id: guarded
+    bash: touch stray.txt
+    mutates_checkout: false
+`
+    );
+    await initRepo(testDir);
+    const deps = createMockDeps();
+    await executeDagWorkflow(
+      dagOptions({
+        deps,
+        platform: createMockPlatform(),
+        conversationId: 'conv-mc',
+        cwd: testDir,
+        workflowRun: makeWorkflowRun('mc-run-id'),
+        workflow: {
+          name: 'mc-test',
+          nodes: [
+            {
+              id: 'fan',
+              kind: 'compose_fan_out',
+              include: 'scratch-blk',
+              fan_out: { items: '[1]', as: 'item', max_parallel: 2, join: 'all_done' },
+            },
+          ],
+        },
+      })
+    );
+    const calls = (deps.store.createWorkflowEvent as ReturnType<typeof mock>).mock.calls as Array<
+      [{ event_type: string; step_name?: string; data?: { error?: string } }]
+    >;
+    const failed = calls.find(
+      ([e]) => e.event_type === 'node_failed' && e.step_name?.endsWith('guarded')
+    );
+    expect(failed?.[0].data?.error).toContain('modified the working tree: stray.txt');
     expect(existsSync(join(testDir, 'stray.txt'))).toBe(true);
     expect(cleanupWarnings(deps)).toEqual([]);
   });

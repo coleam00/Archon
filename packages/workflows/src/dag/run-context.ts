@@ -31,6 +31,7 @@ import type { RunBudgetLedger } from '../run-budget';
 import type { ModelAliasPreset, ResolvedAiProfile, TierName } from '../model-validation';
 import type { ExecutionContext, ProviderCapabilities, TokenUsage } from '@archon/provider-contract';
 import type { LoopBodyScope } from './loop-scope';
+import type { GuardedLayer } from './checkout-guard';
 import type { RunChildWorkflowFn } from './child-run';
 
 /** Workflow-level provider options. The provider options have node-level
@@ -200,14 +201,11 @@ export interface RunLayersContext extends RunInputs, RunDerived {
   /** Last captured attempt for this isolated dispatch; unexpected failures retain its attribution. */
   currentExecution?: NodeExecutionRecord;
   /**
-   * Ids of the nodes in this concurrent layer that have taken their
-   * `mutates_checkout: false` snapshot in this run, shared by the layer's nodes. A
-   * violation names the others as nodes that also ran in the layer; add-only, so a
-   * named node may have finished before the write. A node that was skipped or
-   * reused from a prior run never snapshots and is never named. Undefined when the
-   * layer runs sequentially. Set per layer; never inherited.
+   * The `mutates_checkout: false` nodes whose windows may overlap this node's, and the
+   * scratch they saw (see `GuardedLayer`). Shared by a concurrent layer phase's nodes;
+   * a node of a layer that runs one at a time has its own. Set per layer; never inherited.
    */
-  guardedLayerSnapshots?: Set<string>;
+  guardedLayer?: GuardedLayer;
   bodyGateOwner?: { nodeId: string; bodyGateId: string; iteration: number };
   unfinishedInvocations?: DagResumeSnapshot['unfinishedInvocations'];
   loopUsageBaselines?: DagResumeSnapshot['loopUsageBaselines'];
