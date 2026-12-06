@@ -1469,6 +1469,8 @@ test.each([false, true])(
     await git(env.working_path, 'commit', '-qm', 'feature outside the base');
     const sharedTip = await git(env.working_path, 'rev-parse', 'HEAD');
     const remoteUrl = 'git@github.com:test/repo.git';
+    // The selector cleanup's PR lookup passes `gh --repo` for that remote.
+    const configuredRepo = 'github.com/test/repo';
     const originalGhRepo = process.env.GH_REPO;
     process.env.GH_REPO = 'other/repo';
     const originalExec = gitModule.execFileAsync;
@@ -1486,7 +1488,7 @@ test.each([false, true])(
         let payload: unknown = [[]];
         if (args[0] === 'pr')
           payload =
-            selectedRepo === remoteUrl && !merged
+            selectedRepo === configuredRepo && !merged
               ? []
               : [{ state: 'MERGED', headRefOid: sharedTip }];
         if (args[0] === 'repo') payload = { nameWithOwner: 'test/repo' };
