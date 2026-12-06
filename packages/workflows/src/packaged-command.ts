@@ -16,7 +16,7 @@ import type { WorkflowSourceRoots } from './workflow-source/roots';
  */
 export type PackagedCommand =
   | { kind: 'found'; path: string; packPath: string; content: string }
-  | { kind: 'empty'; path: string }
+  | { kind: 'empty'; path: string; packPath: string }
   | { kind: 'unreadable'; path: string; message: string; cause?: unknown }
   | { kind: 'not_found'; tried: readonly string[] };
 
@@ -25,7 +25,9 @@ function choose(own: PackFile, shared: PackFile | undefined): PackagedCommand {
   const file = own.kind === 'missing' && shared !== undefined ? shared : own;
   switch (file.kind) {
     case 'found':
-      return file.content.trim() ? file : { kind: 'empty', path: file.path };
+      return file.content.trim()
+        ? file
+        : { kind: 'empty', path: file.path, packPath: file.packPath };
     case 'unreadable':
       return file;
     case 'missing':
@@ -76,18 +78,4 @@ export function resolveEmbeddedPackagedCommand(
       ? readEmbeddedPackFile(files, sharedCommandPath(packaged.name))
       : undefined;
   return choose(own, shared);
-}
-
-export function packagedCommandProblem(
-  name: string,
-  command: Exclude<PackagedCommand, { kind: 'found' }>
-): string {
-  switch (command.kind) {
-    case 'empty':
-      return `Command file is empty: ${command.path}`;
-    case 'unreadable':
-      return `Packaged command '${name}' cannot be read: ${command.message}`;
-    case 'not_found':
-      return `Packaged command '${name}' not found (searched: ${command.tried.join(', ')})`;
-  }
 }
