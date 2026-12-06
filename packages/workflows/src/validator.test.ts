@@ -1081,6 +1081,29 @@ describe('validateWorkflowResources — script nodes', () => {
     ]);
   });
 
+  test('a duplicate name the node does not select is not an issue, as at run', async () => {
+    const scriptsDir = join(tmpDir, '.archon', 'scripts');
+    await mkdir(scriptsDir, { recursive: true });
+    await writeFile(join(scriptsDir, 'check.ts'), 'console.log("ok")');
+    await writeFile(join(scriptsDir, 'unrelated.ts'), '');
+    await writeFile(join(scriptsDir, 'unrelated.py'), '');
+    const tool = {
+      description: 'Check',
+      script: 'check',
+      input_schema: { type: 'object', properties: {}, additionalProperties: false },
+      output_schema: { type: 'object', properties: {} },
+    };
+    const workflow = makeTestWorkflow({
+      name: 'test',
+      nodes: [
+        { id: 'run', script: 'check', runtime: 'bun' },
+        { id: 'ask', prompt: 'Use check', provider: 'claude', tools: { check: tool } },
+      ],
+    });
+    const issues = await validateWorkflowResources(workflow, tmpDir, providerRegistry);
+    expect(issues.filter(i => i.level === 'error')).toEqual([]);
+  });
+
   test('no error when named bun script file exists', async () => {
     const scriptsDir = join(tmpDir, '.archon', 'scripts');
     await mkdir(scriptsDir, { recursive: true });
