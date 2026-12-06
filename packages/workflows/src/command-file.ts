@@ -1,6 +1,10 @@
 import type { DagNode, IncludeDirective } from './schemas';
 import { isAgentNode, isIncludeDirective, isLoopGroupNode, isLoopNode } from './schemas';
-import { readComposedFanOutBody } from './compiled-command';
+import {
+  COMPILED_LOOP_COMMAND,
+  readComposedFanOutBody,
+  type LoopWithCompiledCommand,
+} from './compiled-command';
 
 /** One node's use of a command file: where it is, the field that names it, and the name. */
 export interface CommandFileUse {
@@ -12,7 +16,13 @@ export interface CommandFileUse {
   nodeId: string;
   field: 'command' | 'loop.command';
   name: string;
-  node: DagNode;
+  /** A loop's prompt as composition compiled it, with its caller's `with:` values in place. */
+  compiledPrompt?: string;
+  /**
+   * Inside a composed fan-out body. The fan-out node's own `with:` carries every value
+   * such a body receives, so what the body reads is decided there, not here.
+   */
+  inFanOutBody: boolean;
 }
 
 /**
@@ -21,20 +31,29 @@ export interface CommandFileUse {
  */
 export function commandFileUses(nodes: readonly (DagNode | IncludeDirective)[]): CommandFileUse[] {
   const uses: CommandFileUse[] = [];
-  const visit = (node: DagNode | IncludeDirective, path: string): void => {
+  const visit = (node: DagNode | IncludeDirective, path: string, inFanOutBody: boolean): void => {
     if (isIncludeDirective(node)) return;
     const nodeId = path + node.id;
     if (isAgentNode(node) && node.source.kind === 'command') {
-      uses.push({ nodeId, field: 'command', name: node.source.name, node });
+      uses.push({ nodeId, field: 'command', name: node.source.name, inFanOutBody });
     } else if (isLoopNode(node) && typeof node.loop.command === 'string') {
-      uses.push({ nodeId, field: 'loop.command', name: node.loop.command, node });
+      const compiled = (node.loop as typeof node.loop & LoopWithCompiledCommand)[
+        COMPILED_LOOP_COMMAND
+      ];
+      uses.push({
+        nodeId,
+        field: 'loop.command',
+        name: node.loop.command,
+        inFanOutBody,
+        ...(compiled?.prompt !== undefined ? { compiledPrompt: compiled.prompt } : {}),
+      });
     }
-    const children = isLoopGroupNode(node)
-      ? node.loop_group.nodes
-      : (readComposedFanOutBody(node) ?? []);
-    for (const child of children) visit(child, `${nodeId}/`);
+    if (isLoopGroupNode(node)) {
+      for (const child of node.loop_group.nodes) visit(child, `${nodeId}/`, inFanOutBody);
+    }
+    for (const child of readComposedFanOutBody(node) ?? []) visit(child, `${nodeId}/`, true);
   };
-  for (const node of nodes) visit(node, '');
+  for (const node of nodes) visit(node, '', false);
   return uses;
 }
 

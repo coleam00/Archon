@@ -11,6 +11,13 @@ import {
 } from './include-expander.fixtures';
 import { readComposedMeta, readForwardedFanOutWith } from './compiled-command';
 import { commandBodies } from './test-utils';
+import { mkdtemp } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { trackTempRoots } from '@archon/paths/test-utils';
+import { FileSettingError, resolveRunStartInputs } from './pack-settings';
+
+const trackTempRoot = trackTempRoots();
 
 describe('expandWorkflowIncludes — with input mapping', () => {
   test('inlines literals, preserves caller refs, and still namespaces internal refs', () => {
@@ -973,6 +980,27 @@ describe('expandWorkflowIncludes — the file settings a workflow reads', () => 
     with: bound,
   });
 
+  const blockInputs = { policy: { required: true }, item: { required: false } };
+  const missingDefault = {
+    ...pack.settings,
+    policy: { type: 'string' as const, file: true as const, default: 'missing.md' },
+  };
+  const loopOn = (command: string) => ({
+    id: 'repeat',
+    loop: { command, until: 'DONE', max_iterations: 1 },
+  });
+  const fanOutOf = (bound: Record<string, string>) => ({
+    id: 'fan',
+    include: 'block',
+    with: bound,
+    fan_out: { items: '["x"]', as: 'item' },
+  });
+  const wrap = (bound: Record<string, string>) => ({
+    id: 'wrapped',
+    include: 'inner',
+    with: bound,
+  });
+
   test('counts prompt, bash env, command-body and same-pack include reads, and nothing else', () => {
     expect(
       readsOf(
@@ -1023,25 +1051,45 @@ describe('expandWorkflowIncludes — the file settings a workflow reads', () => 
     ).toEqual({ shadowed: [], passed: ['my-policy'] });
   });
 
-  test('a fanned-out loop command whose caller passes the setting does not read it', () => {
-    const repeat = { id: 'repeat', loop: { command: 'land', until: 'DONE', max_iterations: 1 } };
-    const fanned = {
-      id: 'fan',
-      include: 'block',
-      with: { policy: './fixed.md' },
-      fan_out: { items: '["x"]', as: 'item' },
-    };
-    const inputs = { policy: { required: true }, item: { required: false } };
+  // A fan-out body gets only what its fan-out node's `with:` passes, through every
+  // include around it, so a start checks a file setting only when that binding forwards it.
+  test.each([
+    ['passes a file directly', [fanOutOf({ policy: './fixed.md' })], []],
+    ['forwards the setting', [fanOutOf({ policy: '$INPUTS.policy' })], ['policy']],
+    ['is wrapped by an include that passes a file', [wrap({ policy: './fixed.md' })], []],
+    ['is wrapped by an include that forwards it', [wrap({ policy: '$INPUTS.policy' })], ['policy']],
+  ])('a fanned-out loop command whose caller %s', async (_shape, hostNodes, expected) => {
+    const result = expandWorkflowIncludes(
+      mapOf(
+        wf('block', [loopOn('land')], { pack, inputs: blockInputs }),
+        wf('inner', [fanOutOf({ policy: '$INPUTS.policy' })], {
+          pack,
+          inputs: { policy: { required: false } },
+        }),
+        wf('host', hostNodes, { pack: { ...pack, settings: missingDefault } })
+      ),
+      commandBodies([['land', 'read $INPUTS.policy first']])
+    );
+    expect(result.errors).toHaveLength(0);
+    const host = result.workflows.get('host');
+    expect(host?.pack?.fileSettingReads).toEqual(expected);
+    // The start refuses the missing pack default only when the run would read it.
+    const cwd = trackTempRoot(await mkdtemp(join(tmpdir(), 'archon-fan-out-reads-')));
+    const start = host === undefined ? undefined : resolveRunStartInputs(cwd, host, undefined);
+    if (expected.length === 0) await expect(start).resolves.toBeDefined();
+    else await expect(start).rejects.toBeInstanceOf(FileSettingError);
+  });
+
+  test('an included loop command whose caller passes a file does not read the setting', () => {
     expect(
       readsOf(
         mapOf(
-          wf('block', [repeat], { pack, inputs }),
-          wf('host', [fanned], { pack }),
-          wf('fed', [{ ...fanned, with: { policy: '$INPUTS.policy' } }], { pack })
+          wf('block', [loopOn('land')], { pack, inputs: blockInputs }),
+          wf('host', [{ id: 'inc', include: 'block', with: { policy: './fixed.md' } }], { pack })
         ),
         [['land', 'read $INPUTS.policy first']]
       )
-    ).toMatchObject({ host: [], fed: ['policy'] });
+    ).toMatchObject({ host: [] });
   });
 
   test('a command body it cannot read counts as reading every file setting', () => {

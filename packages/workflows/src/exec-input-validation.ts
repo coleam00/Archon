@@ -1,12 +1,7 @@
 import type { DagNode, ExecNode, WorkflowDefinition } from './schemas';
-import { inputEnvKey, isExecNode, isIncludeDirective, isLoopNode } from './schemas';
+import { inputEnvKey, isExecNode, isIncludeDirective } from './schemas';
 import { EXEC_NODE_ENVIRONMENT_NAMES } from './exec-environment';
-import {
-  COMPILED_LOOP_COMMAND,
-  readComposedMeta,
-  type IncludeCommandContent,
-  type LoopWithCompiledCommand,
-} from './compiled-command';
+import { readComposedMeta, type IncludeCommandContent } from './compiled-command';
 import { commandFileUses } from './command-file';
 import { INPUTS_REF } from './output-ref';
 import { isInlineScript } from './executor-shared';
@@ -297,14 +292,12 @@ export function packSettingReads(
       }
     });
   }
-  for (const { name, node } of commandFileUses(nodes)) {
-    // A loop compiled by composition already has its caller's `with:` values in place, so
-    // its prompt, not the file's template, says which settings it reads.
-    const compiled = isLoopNode(node)
-      ? (node.loop as typeof node.loop & LoopWithCompiledCommand)[COMPILED_LOOP_COMMAND]?.prompt
-      : undefined;
-    if (compiled !== undefined) {
-      scanTemplate(compiled);
+  for (const { name, compiledPrompt, inFanOutBody } of commandFileUses(nodes)) {
+    // A fan-out body receives only what its fan-out node's `with:` passes, and that
+    // binding was scanned above with the node's other slots.
+    if (inFanOutBody) continue;
+    if (compiledPrompt !== undefined) {
+      scanTemplate(compiledPrompt);
       continue;
     }
     const body = commandContents.get(name);
