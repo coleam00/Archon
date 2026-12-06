@@ -23,7 +23,6 @@ import { shouldContinueStreamingForStatus } from '../../run-control';
 import {
   createAttemptState,
   runStreamPass,
-  watchdogId,
   type AgentAttemptState,
   type AgentPassContext,
 } from '../agent/agent-stream';
@@ -251,7 +250,6 @@ function iterationTurn(run: LoopRun, i: number, iterationStart: number): AgentPa
     capabilities: run.capabilities,
     configuredMcpServers: new Set(),
     aiClient: run.aiClient,
-    nodeOptions: run.resolvedOptions,
     queryOptions: {
       ...run.resolvedOptions,
       env: run.iterationEnv,
@@ -263,7 +261,8 @@ function iterationTurn(run: LoopRun, i: number, iterationStart: number): AgentPa
     presentText: text => stripCompletionTags(text, node.loop.until),
     abortController,
     idleTimeoutMs: node.idle_timeout ?? STEP_IDLE_TIMEOUT_MS,
-    throttle: { statusCheckAt: 0, activityAt: 0 },
+    statusCheck: { at: 0 },
+    activity: run.activity,
     nodeStartTime: iterationStart,
     staleResumeRetry: true,
     onStaleResume: async () => {
@@ -303,7 +302,7 @@ async function streamIterationAttempt(
   listings: InvocationListings,
   position: AttemptPosition
 ): Promise<StreamedAttempt | AttemptVerdict> {
-  const { ctx, node } = run;
+  const { node } = run;
   const { pc } = position;
   // A same-session correction continues the thread this iteration wrote seconds ago; any
   // other reask runs in a throwaway session (structuredOutputPass).
@@ -315,7 +314,7 @@ async function streamIterationAttempt(
       ? position.thread.sessionId
       : undefined
   );
-  const turn = createAttemptState(ctx, watchdogId(node, i));
+  const turn = createAttemptState();
   try {
     const prompt = attemptPrompt(run, state, i, listings, position.reask);
     state.providerCalled = true;
@@ -340,8 +339,6 @@ async function streamIterationAttempt(
       },
       position.retry
     );
-  } finally {
-    await turn.watchdogResets.flush();
   }
   return {
     kind: 'streamed',

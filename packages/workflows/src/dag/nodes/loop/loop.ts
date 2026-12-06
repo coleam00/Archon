@@ -230,6 +230,7 @@ export async function executeLoopNode(
     resume,
     retryConfig: getEffectiveNodeRetryConfig(node),
     checkpointSession,
+    activity: { at: 0 },
   };
   for (let i = resume.startIteration; i <= resume.iterationLimit; i++) {
     const result = await runSettledLoopIteration(run, state, i);

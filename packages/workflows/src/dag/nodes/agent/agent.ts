@@ -90,7 +90,7 @@ export async function executeAgentNode(
     nodeContext,
   });
   const { execution, nodeMcp } = binding;
-  const state = createAttemptState(ctx, node.id);
+  const state = createAttemptState();
 
   const failAgentNode = (
     error: string,
@@ -153,14 +153,14 @@ export async function executeAgentNode(
     capabilities: binding.capabilities,
     configuredMcpServers: nodeMcp.kind === 'load' ? nodeMcp.servers : new Set(),
     aiClient: binding.aiClient,
-    nodeOptions,
     queryOptions: attemptQueryOptions(ctx, binding, nodeOptions, session, abortController),
     attemptEvents: createAttemptEventSequence(execution.attempt.id),
     nodeContext,
     streamingMode: platform.getStreamingMode(),
     abortController,
     idleTimeoutMs: node.idle_timeout ?? STEP_IDLE_TIMEOUT_MS,
-    throttle: { statusCheckAt: 0, activityAt: 0 },
+    statusCheck: { at: 0 },
+    activity: { at: 0 },
     nodeStartTime,
     staleResumeRetry: session.namedResumeSourceNodeId === undefined,
     stallMessenger: createStallMessenger({
@@ -401,7 +401,7 @@ async function finishTurnOutput(
 
   if (pc.streamingMode === 'batch' && state.batchMessages.length > 0) {
     const batchContent =
-      state.structuredOutput !== undefined && pc.nodeOptions?.outputFormat
+      state.structuredOutput !== undefined && pc.queryOptions.outputFormat
         ? state.outputText
         : state.batchMessages.join('\n\n');
     await safeSendMessage(pc.ctx.platform, pc.ctx.conversationId, batchContent, pc.nodeContext, {

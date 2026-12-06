@@ -17,7 +17,7 @@ import {
   type AttemptEventSequence,
   type ProviderEventHandler,
 } from '../../../provider-events';
-import { createWatchdogResetRecorder, type WatchdogResetRecorder } from '../../../logger';
+import { createWatchdogResetRecorder } from '../../../logger';
 import { withIdleTimeout } from '../../../utils/idle-timeout';
 import { withStaleResumeRetry } from '../../../stale-resume';
 import { isEndTurnRequested } from '../../../end-turn-request';
@@ -56,9 +56,7 @@ export interface AgentPassContext {
   /** The MCP servers the node itself configured. A loop node takes no `mcp:`, so none. */
   configuredMcpServers: ReadonlySet<string>;
   aiClient: IAgentProvider;
-  /** The dispatcher's options: output_format and the budget cap are read from here. */
-  nodeOptions: SendQueryOptions | undefined;
-  /** What `sendQuery` receives: the node options plus the attempt's env, MCP file, abort signal and fork mode. */
+  /** What `sendQuery` receives: the node options (output_format and the budget cap are read here) plus the attempt's env, MCP file, abort signal and fork mode. */
   queryOptions: SendQueryOptions;
   /** Every pass of the attempt (a structured-output reask is a second pass) numbers its provider events from one sequence. */
   attemptEvents: AttemptEventSequence;
@@ -73,8 +71,13 @@ export interface AgentPassContext {
   presentText?: (text: string) => string;
   abortController: AbortController;
   idleTimeoutMs: number;
-  /** When the run status was last read and run activity last written, for throttling. */
-  throttle: { statusCheckAt: number; activityAt: number };
+  /** When this turn last read the run status, for throttling. */
+  statusCheck: { at: number };
+  /**
+   * When run activity was last written, for throttling. A loop shares one across all its
+   * turns, so short iterations do not each write the run row.
+   */
+  activity: { at: number };
   nodeStartTime: number;
   /** False for a named resume, which never falls back to a fresh session. */
   staleResumeRetry: boolean;
@@ -108,7 +111,6 @@ export interface AgentAttemptState {
   /** What cut the last pass off before it settled, if anything did. */
   cutOff: TurnCutOff | undefined;
   lastWatchdogReset: WatchdogReset | undefined;
-  watchdogResets: WatchdogResetRecorder;
   /**
    * Task ids still live when the stream ended abnormally (idle timeout / operator cutoff / subprocess death),
    * recorded on the node_completed event so an incomplete node never masquerades as a clean
@@ -136,11 +138,13 @@ function turnLog(pc: AgentPassContext): { nodeId: string; iteration?: number } {
 }
 
 /** The id a turn's watchdog resets are recorded under. */
-export function watchdogId(node: { id: string }, loopIteration?: number): string {
-  return loopIteration === undefined ? node.id : `${node.id}-iteration-${String(loopIteration)}`;
+function watchdogId(pc: AgentPassContext): string {
+  return pc.loopIteration === undefined
+    ? pc.node.id
+    : `${pc.node.id}-iteration-${String(pc.loopIteration)}`;
 }
 
-export function createAttemptState(ctx: RunLayersContext, watchdogKey: string): AgentAttemptState {
+export function createAttemptState(): AgentAttemptState {
   return {
     tokens: undefined,
     tokensUnknown: false,
@@ -158,7 +162,6 @@ export function createAttemptState(ctx: RunLayersContext, watchdogKey: string): 
     batchMessages: [],
     cutOff: undefined,
     lastWatchdogReset: undefined,
-    watchdogResets: createWatchdogResetRecorder(ctx.logDir, ctx.workflowRun.id, watchdogKey),
     backgroundTasksIncomplete: [],
     settled: false,
     stopStatus: undefined,
@@ -206,11 +209,16 @@ export async function runStreamPass(
   prompt: string,
   pass: StructuredOutputPass
 ): Promise<void> {
-  resetPass(pc, state, pass);
+  resetPass(state, pass);
   const stallMessages = pc.stallMessenger.openPass();
   const providerEvents = createPassEventHandler(pc, state, stallMessages);
   const shouldStopStream = stopCheck(pc, state, providerEvents, stallMessages);
   const admission = admissionWait();
+  const watchdogResets = createWatchdogResetRecorder(
+    pc.ctx.logDir,
+    pc.ctx.workflowRun.id,
+    watchdogId(pc)
+  );
   try {
     for await (const msg of withIdleTimeout(
       passChunks(pc, prompt, pass, stallMessages, admission.onAdmission),
@@ -219,7 +227,7 @@ export async function runStreamPass(
       (msg, resetAt) => {
         const type = msg.type;
         state.lastWatchdogReset = { type, at: resetAt };
-        state.watchdogResets.observe(type, resetAt);
+        watchdogResets.observe(type, resetAt);
       },
       () =>
         !state.awaitingSettlement &&
@@ -228,7 +236,7 @@ export async function runStreamPass(
             providerEvents.liveSubtaskIds().length > 0))
           ? Infinity
           : admission.heldUntil(),
-      shouldStopStream
+      () => shouldStopStream()
     )) {
       state.awaitingSettlement = awaitingTurnSettlement(state.awaitingSettlement, msg);
       assertResultBeforeSettlement(msg, state.awaitingSettlement, pc.provider);
@@ -236,7 +244,9 @@ export async function runStreamPass(
 
       if (msg.type === 'result') recordResult(pc, state, pass, msg);
       else if (isProviderEvent(msg)) await providerEvents.handle(msg);
-      const stopped = await shouldStopStream();
+      // A result is checked against the run status at once: a run stopped since the last
+      // throttled check must not have this turn's reply accepted.
+      const stopped = await shouldStopStream(msg.type === 'result');
       if (msg.type === 'result' && (!stopped || state.cutOff)) throwOnResultError(pc, msg);
       if (stopped) break;
 
@@ -252,6 +262,7 @@ export async function runStreamPass(
   } finally {
     stallMessages.close();
     await providerEvents.clearAttention();
+    await watchdogResets.flush();
   }
 
   // Stream ended with subtasks still live: the SDK subprocess died, the idle
@@ -273,11 +284,7 @@ export async function runStreamPass(
   }
 }
 
-function resetPass(
-  pc: AgentPassContext,
-  state: AgentAttemptState,
-  pass: StructuredOutputPass
-): void {
+function resetPass(state: AgentAttemptState, pass: StructuredOutputPass): void {
   state.outputText = '';
   state.structuredOutput = undefined;
   // A same-session correction stays in the thread: its id and the node's resumed origin carry over.
@@ -293,11 +300,6 @@ function resetPass(
   state.cutOff = undefined;
   state.lastWatchdogReset = undefined;
   state.settled = false;
-  state.watchdogResets = createWatchdogResetRecorder(
-    pc.ctx.logDir,
-    pc.ctx.workflowRun.id,
-    watchdogId(pc.node, pc.loopIteration)
-  );
   state.backgroundTasksIncomplete = [];
   state.stopStatus = undefined;
 }
@@ -348,7 +350,7 @@ function createPassEventHandler(
     // before the node blocks), so the batched reply before it goes out first. A
     // structured-output node is left alone: its batch is replaced by the parsed output.
     beforeWarning: async () => {
-      if (state.batchMessages.length === 0 || pc.nodeOptions?.outputFormat) return;
+      if (state.batchMessages.length === 0 || pc.queryOptions.outputFormat) return;
       await safeSendMessage(
         platform,
         conversationId,
@@ -370,15 +372,15 @@ function stopCheck(
   state: AgentAttemptState,
   providerEvents: ProviderEventHandler,
   stallMessages: StallMessagePass
-): () => Promise<boolean> {
+): (force?: boolean) => Promise<boolean> {
   const { ctx } = pc;
-  return async () => {
+  return async (force = false) => {
     await ctx.toolAttention.refresh();
     await providerEvents.refreshAttention();
     await stallMessages.check(providerEvents.stall());
     const tickNow = Date.now();
-    if (tickNow - pc.throttle.statusCheckAt > CANCEL_CHECK_INTERVAL_MS) {
-      pc.throttle.statusCheckAt = tickNow;
+    if (force || tickNow - pc.statusCheck.at > CANCEL_CHECK_INTERVAL_MS) {
+      pc.statusCheck.at = tickNow;
       try {
         const streamStatus = await ctx.deps.store.getWorkflowRunStatus(ctx.workflowRun.id);
         if (!shouldContinueStreamingForStatus(streamStatus)) {
@@ -445,8 +447,8 @@ async function operatorEndedTurn(
  * console's progress and tool-call attention, and a fan-out parent's orphan check read it.
  */
 async function heartbeat(pc: AgentPassContext, tickNow: number): Promise<void> {
-  if (tickNow - pc.throttle.activityAt <= ACTIVITY_HEARTBEAT_INTERVAL_MS) return;
-  pc.throttle.activityAt = tickNow;
+  if (tickNow - pc.activity.at <= ACTIVITY_HEARTBEAT_INTERVAL_MS) return;
+  pc.activity.at = tickNow;
   const workflowRunId = pc.ctx.workflowRun.id;
   try {
     await pc.ctx.deps.store.updateWorkflowActivity(workflowRunId);
@@ -477,7 +479,10 @@ function recordResult(
   state.resolvedModel = msg.resolvedModel;
   if (msg.text !== undefined) {
     state.outputText = msg.text;
-    state.batchMessages.splice(0, state.batchMessages.length, msg.text);
+    // Only a batch turn sends its buffer; the other modes never fill it.
+    if (pc.streamingMode === 'batch') {
+      state.batchMessages.splice(0, state.batchMessages.length, msg.text);
+    }
   }
   state.structuredOutput = msg.structuredOutput;
 }
@@ -509,7 +514,7 @@ function recordResultUsage(pc: AgentPassContext, state: AgentAttemptState, msg: 
 
 function throwOnResultError(pc: AgentPassContext, msg: ResultChunk): void {
   if (msg.failure !== undefined) {
-    throw providerReportedFailure(turnSubject(pc), msg.failure, pc.nodeOptions?.maxBudgetUsd, {
+    throw providerReportedFailure(turnSubject(pc), msg.failure, pc.queryOptions.maxBudgetUsd, {
       ...turnLog(pc),
       durationMs: Date.now() - pc.nodeStartTime,
     });
