@@ -268,11 +268,14 @@ export interface HeldPreparation {
 /**
  * A binding start admission refused at its binding's start limit on the item (`limit`), or
  * because a limited start names no item to count on. The binding is `rejected` with
- * `reason`; no request or run is written.
+ * `reason`; no request or run is written for it. When the limit names `atLimit`, the same
+ * transaction wrote the receipt that starts that workflow on the item in its place
+ * (`atLimitReceiptId`), pending preparation like any other receipt.
  */
 export interface RefusedPreparation {
   status: 'refused';
   reason: string;
+  atLimitReceiptId?: string;
 }
 
 /**
@@ -792,7 +795,8 @@ export interface IResourceStartStore {
    * `preparedBindingStart` for what it changes. Under the install hold nothing is admitted
    * and the binding is pending again, so the lift prepares it anew. A binding at its start
    * limit on the item is refused (`RefusedPreparation`) in the same transaction that would
-   * admit it, so two starts cannot both take the last one.
+   * admit it, so two starts cannot both take the last one; that transaction also writes the
+   * receipt of the limit's `atLimit` start, when it names one.
    */
   completeStartBindingPreparation(
     input: PreparedBindingInput & { ownerId: string }

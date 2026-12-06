@@ -116,8 +116,9 @@ export const itemRunSchema = runFieldsSchema.extend({
   observes: z.boolean(),
   /**
    * What started the run, read from the start receipt its start recorded: a run that
-   * ended (on this item, or on an item linked to it), a node that fired it, or another
-   * trigger source. Null for a start by hand, which has no receipt.
+   * ended (on this item, or on an item linked to it), a node that fired it, a start limit
+   * that refused a start in its place, or another trigger source. Null for a start by
+   * hand, which has no receipt.
    */
   cause: startCauseSchema.nullable(),
   /** Set while the run's start is admitted but no executor has claimed it. */

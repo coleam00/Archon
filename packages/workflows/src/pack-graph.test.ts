@@ -810,10 +810,10 @@ describe('bindingWorkflowNames', () => {
       resource: 'build',
       overlap: 'queue',
       event: { kind: 'issue.comment' },
-      limit: { starts: 2, reset_on: 'plan' },
+      limit: { starts: 2, reset_on: 'plan', at_limit: 'escalate' },
       wake: { workflow: 'review', wait: 'answer', about: 'subject.number' },
     });
-    expect(bindingWorkflowNames(event)).toEqual(['build', 'plan', 'review']);
+    expect(bindingWorkflowNames(event)).toEqual(['build', 'plan', 'escalate', 'review']);
     const settled = packAsksSettledBindingSchema.parse({
       workflow: 'build',
       resource: 'build',

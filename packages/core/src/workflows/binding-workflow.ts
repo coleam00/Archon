@@ -18,6 +18,20 @@ import type { ResourceStartBindingIntent } from '@archon/workflows/schemas/resou
 export type StartedWorkflow = { workflow: ResolvedWorkflow } | { refused: string };
 
 /**
+ * Each launch a binding can start: its own, then, when its limit names `atLimit`, the same
+ * launch with that workflow, which starts in its place when the limit refuses a start. A
+ * check of the started workflow checks each.
+ */
+export function startedLaunches(
+  binding: Pick<ResourceStartBindingIntent, 'launch' | 'limit'>
+): ResourceStartBindingIntent['launch'][] {
+  const atLimit = binding.limit?.atLimit;
+  return atLimit === undefined
+    ? [binding.launch]
+    : [binding.launch, { ...binding.launch, workflowName: atLimit }];
+}
+
+/**
  * Without `discoveryCwd` the name resolves across every scope. With it, the workflow must
  * come from `<discoveryCwd>/.archon/workflows`: another scope's copy of the same name would
  * run while the run records the directory as its source (#5853). Commands, scripts and

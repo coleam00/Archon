@@ -70,6 +70,8 @@ function causeText(cause: ItemRun['cause']): string {
     return ` · after the asks of run ${cause.runId.slice(0, 8)} settled`;
   if (cause.kind === 'run_fired')
     return ` · fired by run ${cause.runId.slice(0, 8)}${cause.node === null ? '' : ` (${cause.node})`}`;
+  if (cause.kind === 'start_limit')
+    return ` · started at start limit '${cause.limit}' (refused start: receipt ${cause.receiptId.slice(0, 8)})`;
   return ` · trigger ${cause.sourceInstanceId}`;
 }
 

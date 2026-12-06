@@ -472,7 +472,7 @@ export function bindingWorkflowNames(binding: PackBinding): string[] {
   const kinded = kindedPackBinding(binding);
   const from = declaredFrom(binding);
   const wake = kinded.kind === 'event' ? kinded.binding.wake?.workflow : undefined;
-  return [binding.workflow, from, binding.limit?.reset_on, wake].filter(
+  return [binding.workflow, from, binding.limit?.reset_on, binding.limit?.at_limit, wake].filter(
     (name): name is string => name !== undefined
   );
 }

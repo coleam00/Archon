@@ -313,6 +313,9 @@ function limitFields(
             ...(limit.reset_on === undefined
               ? {}
               : { resetOn: workflowNameFor(pack, id, limit.reset_on) }),
+            ...(limit.at_limit === undefined
+              ? {}
+              : { atLimit: workflowNameFor(pack, id, limit.at_limit) }),
           },
         }),
     ...(grants === undefined ? {} : { grants: bindingName(target, grants) }),

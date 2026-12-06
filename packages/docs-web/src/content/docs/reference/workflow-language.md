@@ -3238,7 +3238,7 @@ bindings:
     workflow: review-fix
     resource: fix
     overlap: queue
-    limit: { starts: 3, reset_on: plan }  # optional, on any binding: starts per item
+    limit: { starts: 3, reset_on: plan, at_limit: escalate }  # optional, on any binding: starts per item
     grants: fix-again                 # optional, asks-settled only: one more start of a limited binding
     asks_settled:                     # starts when the asks a run of this pack's workflow left settle
       workflow: review-fix
@@ -3306,7 +3306,14 @@ its workflow on one item, as
 [`binding.limit`](/guides/workflow-triggers/#limit-how-often-a-stage-starts-on-an-item) does:
 admission refuses the start past the limit with a reason, and a completed run of `reset_on`, a
 workflow of this pack, on the item starts the count again. Every file the binding is written as
-counts under one name. `grants: <binding id>`, on an asks-settled binding only, allows that
+counts under one name. `limit.at_limit: <workflow>`, a workflow of this pack, says what starts
+when the limit refuses a start on an item: the same admission starts that workflow on the item
+in its place, with the inputs, event inputs, checkout and resource the refused start had. That
+start is not counted under the limit and raises none, no stop is recorded for the refused
+start, and the run's `cause` names the limit and the refused start's receipt. `at_limit` may
+not name the binding's own workflow, and `archon pack bindings` refuses one that does not take
+the binding's inputs, as it refuses the started workflow. Without `at_limit` the refused start
+starts nothing. `grants: <binding id>`, on an asks-settled binding only, allows that
 binding one more start on the item each time this one starts; it must name a declared binding
 with a `limit`. A binding without `limit` starts as often as it matches.
 

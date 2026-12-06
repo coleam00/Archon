@@ -229,7 +229,7 @@ async function listStoppedItemRuns(): ReturnType<IWorkflowStore['listStoppedItem
         start.phase === 'unprepared' ||
         (start.role !== 'observer' &&
           start.cause !== null &&
-          start.cause.kind !== 'receipt' &&
+          'runId' in start.cause &&
           start.cause.runId === run.id)
     );
     if (!heldBack) stopped.push(run);

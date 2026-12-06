@@ -690,13 +690,9 @@ export async function completeStartBindingPreparation(
   input: PreparedBindingInput & { ownerId: string }
 ): Promise<ResourceStartDisposition | HeldPreparation | RefusedPreparation | null> {
   return getDatabase().withTransaction(async query => {
-    const binding = await query<{
-      intent: unknown;
-      item_key: string | null;
-      start_limit: unknown;
-      grants_limit: unknown;
-    }>(
-      `SELECT intent, item_key, start_limit, grants_limit FROM remote_agent_start_receipt_bindings
+    const binding = await query<Record<string, unknown> & { item_key: string | null }>(
+      `SELECT intent, item_key, event_input_names, checkout_from, start_limit, grants_limit, start_overrides
+         FROM remote_agent_start_receipt_bindings
         WHERE receipt_id = $1 AND binding_id = $2 AND preparation_status = 'preparing' AND preparation_owner = $3${getDialect().rowLock()}`,
       [input.receiptId, input.bindingId, input.ownerId]
     );
@@ -708,10 +704,14 @@ export async function completeStartBindingPreparation(
       await resetStartBindingPreparation(input, query);
       return { status: 'held', hold };
     }
-    const persisted = parseStoredResourceStartIntent(parseStoredJson(row.intent));
-    const { limit, grants } = storedLimitFields(row.start_limit, row.grants_limit);
-    const item = await namedItem(query, input, row.item_key);
-    const counted = await countStartLimits(query, item, limit, grants, { ...input, persisted });
+    const persisted = readStoredIntent(row);
+    const receipt = await receiptSource(query, input.receiptId);
+    const item = await namedItem(query, input, row.item_key, receipt.itemKey);
+    const counted = await countStartLimits(query, item, persisted.limit, persisted.grants, {
+      ...input,
+      sourceInstanceId: receipt.sourceInstanceId,
+      persisted,
+    });
     if ('refused' in counted) {
       await query(
         `UPDATE remote_agent_start_receipt_bindings SET preparation_status = 'rejected', preparation_error = $4, forge_refusal = NULL, refusal = $5, updated_at = ${getDialect().now()}
@@ -721,10 +721,14 @@ export async function completeStartBindingPreparation(
           input.bindingId,
           input.ownerId,
           counted.refused,
-          storedBindingRefusal('start_limit', { limit: counted.limit }),
+          storedBindingRefusal('start_limit', { limit: counted.limit, atLimit: counted.atLimit }),
         ]
       );
-      return { status: 'refused', reason: counted.refused };
+      return {
+        status: 'refused',
+        reason: counted.refused,
+        ...(counted.atLimit ? { atLimitReceiptId: counted.atLimit.receiptId } : {}),
+      };
     }
     const disposition = await admitResourceStartWithQuery(
       query,
@@ -749,15 +753,27 @@ export async function completeStartBindingPreparation(
 async function namedItem(
   query: Query,
   input: PreparedBindingInput,
-  bindingItemKey: string | null
+  bindingItemKey: string | null,
+  receiptItemKey: string | null
 ): Promise<{ id: string; key: string } | null> {
-  const receipt = await query<{ item_key: string | null }>(
-    'SELECT item_key FROM remote_agent_start_receipts WHERE id = $1',
-    [input.receiptId]
-  );
-  const key = bindingItemKey ?? receipt.rows[0]?.item_key;
+  const key = bindingItemKey ?? receiptItemKey;
   if (!key) return null;
   return { id: await ensureItem(query, input.launch.run.codebase_id, key), key };
+}
+
+/** The source and item of the receipt a binding being admitted belongs to. */
+async function receiptSource(
+  query: Query,
+  receiptId: string
+): Promise<{ sourceInstanceId: string; itemKey: string | null }> {
+  const receipt = (
+    await query<{ source_instance_id: string; item_key: string | null }>(
+      'SELECT source_instance_id, item_key FROM remote_agent_start_receipts WHERE id = $1',
+      [receiptId]
+    )
+  ).rows[0];
+  if (receipt === undefined) throw new Error(`Start receipt '${receiptId}' is missing`);
+  return { sourceInstanceId: receipt.source_instance_id, itemKey: receipt.item_key };
 }
 
 export { failStartBindingPreparation } from './refused-preparation';

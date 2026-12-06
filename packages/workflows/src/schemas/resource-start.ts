@@ -168,8 +168,16 @@ export const RUN_ENDED_SOURCE_ACTOR = 'archon-run-ended';
 export const ASKS_SETTLED_SOURCE_ACTOR = 'archon-asks-settled';
 
 /**
+ * `sourceActor.source` of a receipt a start limit caused: admission refused a start at
+ * the limit, and the limit's `atLimit` stage starts in its place. `id` is the refused
+ * start's receipt and `display` the limit's name.
+ */
+export const START_LIMIT_SOURCE_ACTOR = 'archon-start-limit';
+
+/**
  * What caused a start, read from its receipt's source actor: a run that ended, the asks a
- * run left settling, a node that fired, or another source (a schedule, a webhook, an
+ * run left settling, a node that fired, a start limit that refused a start (`receiptId` is
+ * the refused start's receipt), or another source (a schedule, a webhook, an
  * operator's fire).
  */
 export const startCauseSchema = z.discriminatedUnion('kind', [
@@ -177,6 +185,7 @@ export const startCauseSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('run_ended'), runId: z.string(), sourceInstanceId: z.string() }),
   z.object({ kind: z.literal('asks_settled'), runId: z.string() }),
   z.object({ kind: z.literal('run_fired'), runId: z.string(), node: z.string().nullable() }),
+  z.object({ kind: z.literal('start_limit'), limit: z.string(), receiptId: z.string() }),
   z.object({ kind: z.literal('receipt'), receiptId: z.string(), sourceInstanceId: z.string() }),
 ]);
 export type StartCause = z.infer<typeof startCauseSchema>;
@@ -192,6 +201,8 @@ export function startCause(receipt: {
   if (actor?.source === ASKS_SETTLED_SOURCE_ACTOR) return { kind: 'asks_settled', runId: actor.id };
   if (actor?.source === RUN_SOURCE_ACTOR)
     return { kind: 'run_fired', runId: actor.id, node: actor.display ?? null };
+  if (actor?.source === START_LIMIT_SOURCE_ACTOR)
+    return { kind: 'start_limit', limit: actor.display ?? '', receiptId: actor.id };
   return { kind: 'receipt', receiptId: receipt.id, sourceInstanceId: receipt.sourceInstanceId };
 }
 
@@ -481,13 +492,16 @@ export type BindingWake = z.infer<typeof bindingWakeSchema>;
  * withdrawn start does not. Every file of one pack binding shares the name, so they share
  * one count. When a run of `resetOn` completes on the item the count starts again; without
  * it the count never resets by itself. An asks-settled binding that `grants` the name
- * allows one more start on that item each time it starts.
+ * allows one more start on that item each time it starts. When the limit refuses a start
+ * on an item and names `atLimit`, the same admission starts that workflow on the item in
+ * its place, with the refused start's inputs, uncounted under any limit (`atLimitStart`).
  */
 export const startLimitSchema = z
   .object({
     name: z.string().min(1),
     starts: z.number().int().positive(),
     resetOn: z.string().min(1).optional(),
+    atLimit: z.string().min(1).optional(),
   })
   .strict();
 export type StartLimit = z.infer<typeof startLimitSchema>;
@@ -879,6 +893,16 @@ export const triggerConfigSchema = z
     message: 'Only an asks-settled binding grants: an answer is how an operator allows one more',
     path: ['binding', 'grants'],
   })
+  .refine(
+    config =>
+      config.binding.limit?.atLimit === undefined ||
+      config.binding.limit.atLimit !== config.binding.launch.workflowName,
+    {
+      message:
+        'At its limit this binding would start its own workflow again, uncounted, so the loop would never end: name another workflow in limit.atLimit',
+      path: ['binding', 'limit', 'atLimit'],
+    }
+  )
   // The engine picks the lane of a start on another run's checkout; a fixed one here
   // would contradict it.
   .superRefine((config, context) => {

@@ -810,6 +810,43 @@ describe('archon pack bindings: start limits', () => {
     await writePack(LIMITED.replace(from, to));
     await expect(packCommand('bindings', ['fixture'], options())).rejects.toThrow(reason);
   });
+
+  // `fixture-escalate` takes the inputs `build` starts `fixture-build` with.
+  const atLimit = (workflow: string) =>
+    LIMITED.replace('reset_on: fixture-plan }', `reset_on: fixture-plan, at_limit: ${workflow} }`);
+  const writeEscalate = () =>
+    writeWorkflow(
+      join(cwd, '.archon', 'workflows', 'fixture'),
+      'fixture-escalate',
+      BUILD_WORKFLOW.replace('name: fixture-build', 'name: fixture-escalate')
+    );
+
+  it('writes the at-limit workflow by its installed name into the limit', async () => {
+    await writePack(atLimit('fixture-escalate'));
+    await writeEscalate();
+    await packCommand('bindings', ['fixture'], options());
+
+    const [planned] = await readRunEndedBindings(out);
+    expect(planned?.binding.limit).toMatchObject({
+      resetOn: 'fixture-plan',
+      atLimit: 'fixture-escalate',
+    });
+  });
+
+  it.each([
+    ['a workflow the pack does not provide', 'missing', "names workflow 'missing'"],
+    ["the binding's own workflow", 'fixture-build', 'would start its own workflow again'],
+    [
+      'a workflow that does not take its inputs',
+      'fixture-sweep',
+      "'fixture-sweep' declares no inputs",
+    ],
+  ])('refuses an at-limit workflow that is %s, writing nothing', async (_case, name, reason) => {
+    await writePack(atLimit(name));
+    await writeEscalate();
+    await expect(packCommand('bindings', ['fixture'], options())).rejects.toThrow(reason);
+    expect(existsSync(out)).toBe(false);
+  });
 });
 
 describe('archon pack bindings: --labellers', () => {

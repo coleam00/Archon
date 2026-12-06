@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- A binding's start limit can name what starts when it refuses a start on an item: `limit.at_limit: <workflow>` in a pack (`limit.atLimit` in a trigger file). The transaction that refuses the start also starts that workflow on the item with the refused start's inputs, uncounted under the limit, and records no stop; the run's `cause` is `{ kind: "start_limit", limit, receiptId }`. A pack can end a build-and-check loop after N rounds with no script reading the count. (#6201)
+
 ### Fixed
 
 - In GitHub App mode the Console's forge tab reads with the installation token a run of the project gets, through the App's `gh` refresh shim where a run uses it, so the server needs no `gh` login of its own. It read as the server's own `gh` login before, and failed on a server without one. `archon forge` and CLI wake select credentials as before. (#6625)

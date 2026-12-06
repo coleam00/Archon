@@ -2506,6 +2506,10 @@ declare module 'archon:script' {
         readonly runId: string;
         readonly node: string | null;
       } | {
+        readonly kind: 'start_limit';
+        readonly limit: string;
+        readonly receiptId: string;
+      } | {
         readonly kind: 'receipt';
         readonly receiptId: string;
         readonly sourceInstanceId: string;
@@ -2952,6 +2956,10 @@ declare module 'archon:script' {
           readonly bindingId: string;
           readonly workflow: string;
         };
+        readonly atLimit?: {
+          readonly receiptId: string;
+          readonly workflow: string;
+        };
         readonly fileSetting?: {
           readonly setting: string;
           readonly path: string;
@@ -3348,6 +3356,10 @@ declare module 'archon:script' {
           readonly kind: 'run_fired';
           readonly runId: string;
           readonly node: string | null;
+        } | {
+          readonly kind: 'start_limit';
+          readonly limit: string;
+          readonly receiptId: string;
         } | {
           readonly kind: 'receipt';
           readonly receiptId: string;
@@ -3793,6 +3805,10 @@ declare module 'archon:script' {
             readonly granted: number;
             readonly used: number;
             readonly bindingId: string;
+            readonly workflow: string;
+          };
+          readonly atLimit?: {
+            readonly receiptId: string;
             readonly workflow: string;
           };
           readonly fileSetting?: {

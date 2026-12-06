@@ -71,11 +71,14 @@ const bindingShape = {
    * How many times this binding may start its stage on one item. `reset_on`, a workflow of
    * this pack, starts the count again when a run of it completes on the item; without it
    * the count never resets by itself. Every file the binding is written as shares one count.
+   * `at_limit`, a workflow of this pack, starts on the item in place of a start the limit
+   * refuses, with that start's inputs and uncounted under the limit.
    */
   limit: z
     .object({
       starts: startLimitSchema.shape.starts,
       reset_on: z.string().min(1).optional(),
+      at_limit: z.string().min(1).optional(),
     })
     .strict()
     .optional(),
