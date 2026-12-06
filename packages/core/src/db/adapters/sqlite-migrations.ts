@@ -169,6 +169,12 @@ const sqliteMigrations: readonly Migration[] = [
   {
     kind: 'tolerated',
     scope: 'schema',
+    failureEvent: 'db.sqlite_migration_checkout_pr_column_failed',
+    apply: addCheckoutPrColumn,
+  },
+  {
+    kind: 'tolerated',
+    scope: 'schema',
     failureEvent: 'db.sqlite_migration_completed_outcome_column_failed',
     apply: addCompletedOutcomeColumn,
   },
@@ -563,6 +569,14 @@ function addStartLimitColumns(db: Database): void {
 function addStartOverridesColumn(db: Database): void {
   if (!columnNames(db, 'remote_agent_start_receipt_bindings').has('start_overrides')) {
     db.run('ALTER TABLE remote_agent_start_receipt_bindings ADD COLUMN start_overrides TEXT');
+  }
+}
+
+// The pull request a `checkout: pr-head` binding starts on, beside the intent for the same
+// reason as `start_overrides`.
+function addCheckoutPrColumn(db: Database): void {
+  if (!columnNames(db, 'remote_agent_start_receipt_bindings').has('checkout_pr')) {
+    db.run('ALTER TABLE remote_agent_start_receipt_bindings ADD COLUMN checkout_pr TEXT');
   }
 }
 

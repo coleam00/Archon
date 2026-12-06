@@ -1,8 +1,8 @@
 /**
- * Where an admitted resource start works: in place, in a worktree of its own (cut fresh, or
- * on an explicit branch's reusable checkout), or in the checkout another run handed it
- * (`checkout_handoff`). Preparation picks the lane and admission keys it; this lays it out
- * when the run starts.
+ * Where an admitted resource start works: in place, in a worktree of its own (cut fresh, on
+ * an explicit branch's reusable checkout, or at a pull request's head: `pr_head`), or in the
+ * checkout another run handed it (`checkout_handoff`). Preparation picks the lane and
+ * admission keys it; this lays it out when the run starts.
  */
 import { execFileAsync, toBranchName, toRepoPath, type BranchName } from '@archon/git';
 import {
@@ -10,11 +10,13 @@ import {
   getIsolationProvider,
   readWorktreeBaseBranch,
   recordWorktreeAdoption,
+  type TaskIsolationRequest,
   type WorktreeSetupExecutor,
 } from '@archon/isolation';
 import {
   readAsksCheckout,
   readCheckoutHandoff,
+  readPrHead,
   readResourceStartReceiptId,
   startCause,
   type CheckoutHandoff,
@@ -44,17 +46,25 @@ export function handoffIsolation(
   isolation: PreparedWorkflowLaunch['execution']['isolation'];
   lane: CheckoutHandoffRunMetadata['lane'];
 } {
-  if (codebase.kind === 'folder')
-    throw new Error(
-      `Folder project '${codebase.name}' has no branch to continue run '${handoff.runId}''s checkout.`
-    );
-  if (workflow.worktree?.enabled === false)
-    throw new Error(
-      `Workflow '${workflow.name}' runs in place, so it cannot take run '${handoff.runId}''s checkout.`
-    );
+  assertWorktreeStart(workflow, codebase, `run '${handoff.runId}''s checkout`);
   return workflow.mutates_checkout === false
     ? { isolation: { kind: 'worktree', fromBranch: handoff.commit }, lane: 'copy' }
     : { isolation: { kind: 'worktree', branch: handoff.branch }, lane: 'continue' };
+}
+
+/**
+ * Refuse a start on a checkout it is given (`what`: another run's, or a pull request's
+ * head) when it would have no git worktree to work in.
+ */
+export function assertWorktreeStart(
+  workflow: ResolvedWorkflow,
+  codebase: Codebase,
+  what: string
+): void {
+  if (codebase.kind === 'folder')
+    throw new Error(`Folder project '${codebase.name}' has no git checkout to start on ${what}.`);
+  if (workflow.worktree?.enabled === false)
+    throw new Error(`Workflow '${workflow.name}' runs in place, so it cannot start on ${what}.`);
 }
 
 /**
@@ -69,7 +79,7 @@ export async function assertLaneStartable(
 ): Promise<void> {
   if (lane.kind !== 'worktree' || lane.branch) return;
   ensureIsolationConfigured();
-  await checkWorktreeStartable(worktreeLaneRequest(lane, codebase, '', undefined));
+  await checkWorktreeStartable(worktreeLaneRequest(lane, codebase, '', {}));
 }
 
 type WorktreeLaneSpec = Extract<
@@ -107,11 +117,18 @@ async function adoptBranchWorktree(
 /** The base commit a run's definitions were captured at; see `TaskIsolationRequest.startCommit`. */
 type StartCommit = { commit: string; branch: BranchName };
 
+/**
+ * Where a fresh worktree's cut comes from besides the lane's `fromBranch`: the commit the
+ * run's definitions were captured at, or the pull-request head the lane names, which the
+ * cut fetches when it is not here yet.
+ */
+type LaneCut = Pick<TaskIsolationRequest, 'startCommit' | 'prHead'>;
+
 function worktreeLaneRequest(
   lane: WorktreeLaneSpec,
   codebase: Codebase,
   identifier: string,
-  startCommit: StartCommit | undefined
+  cut: LaneCut
 ): RegisteredWorktreeInput['request'] {
   const fromBranch = lane.fromBranch ? toBranchName(lane.fromBranch) : undefined;
   const defaultBranch = codebase.default_branch?.trim();
@@ -128,7 +145,7 @@ function worktreeLaneRequest(
         : undefined,
     baseBranch: defaultBranch ? toBranchName(defaultBranch) : undefined,
     baseOverride: lane.baseOverride ? toBranchName(lane.baseOverride) : undefined,
-    ...(startCommit ? { startCommit } : {}),
+    ...cut,
     codebaseId: codebase.id,
     codebaseName: codebase.name,
     canonicalRepoPath: toRepoPath(codebase.default_cwd),
@@ -144,13 +161,13 @@ async function worktreeLane(
   platformType: string,
   userId: string | undefined,
   setupExecutor: WorktreeSetupExecutor,
-  startCommit: StartCommit | undefined
+  cut: LaneCut
 ): Promise<WorktreeLane> {
   ensureIsolationConfigured();
   const adopted = await adoptBranchWorktree(host, lane, codebase);
   if (adopted) return adopted;
   const created = await createRegisteredWorktree(host.records.isolation, {
-    request: worktreeLaneRequest(lane, codebase, identifier, startCommit),
+    request: worktreeLaneRequest(lane, codebase, identifier, cut),
     setupExecutor,
     createdByPlatform: platformType,
     ...(userId ? { createdByUserId: userId } : {}),
@@ -324,6 +341,14 @@ export async function executionLane(
     return continueLane(host, handoff, codebase, platformType, userId, setupExecutor);
   if (handoff?.lane === 'copy') await assertBranchAtHandoff(codebase, handoff);
   if (lane.kind === 'in-place') return { cwd: input.cwd };
+  // A pull-request head is checked out detached at the commit preparation read and recorded,
+  // in a worktree of the run's own, so concurrent starts on one pull request never share one.
+  const prHead = readPrHead(run);
+  const cut: LaneCut = prHead
+    ? { prHead: { commit: prHead.commit, ref: prHead.ref } }
+    : handoff || !input.startCommit
+      ? {}
+      : { startCommit: input.startCommit };
   return worktreeLane(
     host,
     lane,
@@ -332,6 +357,6 @@ export async function executionLane(
     platformType,
     userId,
     setupExecutor,
-    handoff ? undefined : input.startCommit
+    cut
   );
 }

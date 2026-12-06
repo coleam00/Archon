@@ -72,7 +72,13 @@ function structuralFields(data: DagNodeFields) {
 function executableFields(data: DagNodeFields) {
   return {
     ...structuralFields(data),
-    ...definedFields(data, ['idle_timeout', 'always_run', 'mutates_checkout', 'output_type']),
+    ...definedFields(data, [
+      'idle_timeout',
+      'always_run',
+      'mutates_checkout',
+      'output_type',
+      'asks',
+    ]),
   };
 }
 
@@ -223,7 +229,8 @@ const NODE_BUILDERS: Record<NodeMode, NodeBuilder> = {
     ({
       ...structuralFields(data),
       kind: 'workflow',
-      ...definedFields(data, ['output_type', 'output_format']),
+      // `asks` too, so the result contract refuses it on a node with no output of its own.
+      ...definedFields(data, ['output_type', 'output_format', 'asks']),
       workflow: selectedField(data.workflow, 'workflow').trim(),
       ...definedFields(data, ['input']),
       // `with:` supplies named $INPUTS to the child sub-run (#2470), validated in shape

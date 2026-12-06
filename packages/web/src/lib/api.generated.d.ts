@@ -6578,6 +6578,8 @@ export interface components {
           result_of?: string;
           /** @enum {string} */
           at?: 'checkout';
+          history_of?: string;
+          reset_on?: string;
         };
       };
       returns?: string;
@@ -6930,6 +6932,7 @@ export interface components {
       mutates_checkout?: boolean;
       persist_session?: boolean;
       output_type?: string;
+      asks?: boolean;
       command?: string;
       with?: unknown;
       prompt?: string;
@@ -9347,6 +9350,19 @@ export interface components {
           added: number;
           removed: number;
         } | null;
+        prHead: {
+          pr: {
+            repo: {
+              host: string;
+              path: string;
+              /** @enum {boolean} */
+              hostClaim?: true;
+            };
+            number: number;
+          };
+          commit: string;
+          ref: string;
+        } | null;
       }[];
       queued: {
         requestId: string;
@@ -10401,6 +10417,19 @@ export interface components {
             files: number;
             added: number;
             removed: number;
+          } | null;
+          prHead: {
+            pr: {
+              repo: {
+                host: string;
+                path: string;
+                /** @enum {boolean} */
+                hostClaim?: true;
+              };
+              number: number;
+            };
+            commit: string;
+            ref: string;
           } | null;
         }[];
         queued: {

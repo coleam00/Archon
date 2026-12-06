@@ -769,6 +769,9 @@ ALTER TABLE remote_agent_start_receipt_bindings ADD COLUMN IF NOT EXISTS grants_
 -- A fire's own choices for its starts (`trigger fire --config`, `--model`), kept beside
 -- `intent` because an older binary parses that column strictly.
 ALTER TABLE remote_agent_start_receipt_bindings ADD COLUMN IF NOT EXISTS start_overrides TEXT;
+-- The pull request a `checkout: pr-head` binding starts on, kept beside `intent` for the
+-- same reason.
+ALTER TABLE remote_agent_start_receipt_bindings ADD COLUMN IF NOT EXISTS checkout_pr TEXT;
 ALTER TABLE remote_agent_resource_start_requests ADD COLUMN IF NOT EXISTS start_limit TEXT;
 ALTER TABLE remote_agent_resource_start_requests ADD COLUMN IF NOT EXISTS grants_limit TEXT;
 

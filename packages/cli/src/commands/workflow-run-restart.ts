@@ -1,6 +1,7 @@
 import {
   type CheckoutHandoffRunMetadata,
   readCheckoutHandoff,
+  readPrHead,
 } from '@archon/workflows/schemas/resource-start';
 import {
   SUBRUN_METADATA_KEYS,
@@ -33,9 +34,18 @@ export interface RunRestart {
 /**
  * The start a run's record describes. Throws when the record cannot say where the run was
  * meant to start: a malformed hand-off, an unreadable source record, or inputs not stored
- * as text. Restarting without them would run something other than what was started.
+ * as text. Restarting without them would run something other than what was started. A run
+ * started on a pull request's head is refused too: a restart has no lane that fetches it,
+ * so it would run on the base branch instead.
  */
 export function restartOfRun(run: WorkflowRun): RunRestart {
+  const prHead = readPrHead(run);
+  if (prHead) {
+    throw new Error(
+      `Cannot restart run '${run.id}': it was started on pull request #${String(prHead.pr.number)}'s head. ` +
+        'Start it again from its binding, which reads the head again.'
+    );
+  }
   const handoff = readCheckoutHandoff(run);
   const source = readWorkflowSourceState(run.metadata);
   if (source.kind === 'unreadable') {

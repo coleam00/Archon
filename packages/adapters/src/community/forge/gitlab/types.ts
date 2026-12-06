@@ -49,6 +49,8 @@ export interface GitLabMergeRequest {
   target_branch: string;
   source_project_id: number;
   target_project_id: number;
+  /** The MR's head commit; GitLab sends it on a note event's merge request. */
+  last_commit?: { id: string };
 }
 
 export interface GitLabNoteEvent {

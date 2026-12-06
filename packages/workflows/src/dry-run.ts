@@ -13,7 +13,7 @@ import type { ResolvedAiProfile } from './model-validation';
 import type { WorkflowConfig } from './deps';
 import { liveSourceRoots, type WorkflowSourceRoots } from './workflow-source';
 import { resolveRunStartInputs, type RunStartInputs } from './pack-settings';
-import { unsuppliedResultInputs } from './run-result';
+import { unsuppliedItemInputs } from './run-result';
 import { runRepositorySource } from './run-forge-access';
 import { runWithRunRepository } from './workflow-variables';
 import {
@@ -141,8 +141,9 @@ interface DryRunOptions {
    * same contract a real run enforces before any cost. Pack settings and declared
    * defaults are layered under them here, by the function a real run starts with
    * (`resolveRunStartInputs`), so the effective `$INPUTS` map cannot diverge between
-   * simulation and execution (#2610). A `result_of` input left unsupplied previews as
-   * `null`: a dry run has no item to read it from.
+   * simulation and execution (#2610). A dry run has no item to read from, so an unsupplied
+   * `result_of` input previews as `null` and an unsupplied `history_of` input as `[]`: the
+   * values an item with no such run gives.
    */
   inputs?: Record<string, string>;
   /**
@@ -234,12 +235,17 @@ export async function dryRunWorkflow(options: DryRunOptions): Promise<DryRunResu
   // The same layering a real run fixes at its start: pack defaults, then declared
   // defaults, then the project's `.archon/packs/` file, then supplied values.
   const { inputs } = await resolveRunStartInputs(options.cwd, options.workflow, options.inputs);
-  const unread = unsuppliedResultInputs(options.workflow, inputs);
+  const unread = unsuppliedItemInputs(options.workflow, inputs);
   const ctx = createDryRunContext(options, tempRoot, {
     inputs:
       unread.size === 0
         ? inputs
-        : { ...Object.fromEntries([...unread.keys()].map(name => [name, null])), ...inputs },
+        : {
+            ...Object.fromEntries(
+              [...unread].map(([name, spec]) => [name, spec.kind === 'history' ? [] : null])
+            ),
+            ...inputs,
+          },
   });
   const outputs = new Map<string, NodeOutput>();
   try {
