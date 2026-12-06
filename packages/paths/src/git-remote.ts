@@ -29,7 +29,10 @@ export interface GitRemote {
    * zeros kept. Use it where the spelling is stored, such as a directory name.
    */
   authority: string;
-  /** The repository path as written, without the leading slash, a query or a fragment. */
+  /**
+   * The repository path as written, without the leading slash. An http(s)
+   * remote's query and fragment are dropped; elsewhere `?` and `#` are kept.
+   */
   path: string;
   /** `path` split on `/`, without empty segments, with a trailing `.git` removed. */
   segments: string[];
@@ -40,7 +43,7 @@ export type ParsedGitRemote = { ok: true; remote: GitRemote } | { ok: false };
 const UNRECOGNIZED: ParsedGitRemote = { ok: false };
 
 const URL_REMOTE =
-  /^([a-z][a-z\d+.-]*):\/\/(?:([^@/?#]*)@)?(\[[^\]/?#]+\]|[^:/?#@[\]\s]*)(?::(\d*))?(?:\/([^?#]*))?(?:[?#].*)?$/i;
+  /^([a-z][a-z\d+.-]*):\/\/(?:([^@/?#]*)@)?(\[[^\]/?#]+\]|[^:/?#@[\]\s]*)(?::(\d*))?([/?#].*)?$/i;
 
 // Git reads `host:path` as scp-like only when no slash comes before the colon.
 // The path may hold spaces; the trimmed value cannot end in one.
@@ -59,18 +62,22 @@ export function parseGitRemote(remote: string): ParsedGitRemote {
   return recognized({ form: 'scp', sshUser: user, host, port: undefined, authority: host, path });
 }
 
-function urlRemote([, scheme, userinfo, host, port, path = '']: RegExpExecArray): ParsedGitRemote {
+function urlRemote([, scheme, userinfo, host, port, rest = '']: RegExpExecArray): ParsedGitRemote {
   const lowered = scheme.toLowerCase();
   const name = lowered === 'git+ssh' || lowered === 'ssh+git' ? 'ssh' : lowered;
   const form = URL_FORMS.find(candidate => candidate === name);
   if (!form || (host === '' && form !== 'file')) return UNRECOGNIZED;
+  // Only http(s) has a query and a fragment; in every other form `?` and `#`
+  // are literal path characters, as Git reads them.
+  const path = form === 'http' || form === 'https' ? rest.replace(/[?#].*$/, '') : rest;
+  if (path !== '' && !path.startsWith('/')) return UNRECOGNIZED;
   return recognized({
     form,
     sshUser: form === 'ssh' ? userinfo?.split(':')[0] || undefined : undefined,
     host,
     port: port ? Number(port) : undefined,
     authority: port ? `${host}:${port}` : host,
-    path,
+    path: path.slice(1),
   });
 }
 
