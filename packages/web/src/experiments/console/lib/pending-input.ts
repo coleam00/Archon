@@ -1,18 +1,41 @@
 /**
  * What waits on the operator in a scope: paused runs that need input, runs holding an item
  * while their owner is gone, and the asks completed runs left on items. The runs page pins
- * it above its feed and the Needs you page shows it for the whole install.
+ * it above its feed and the Needs you page shows it for the whole install. A project's own
+ * Needs you tab reads the project's list as the server selects it (`useProjectAttention`).
  */
 import { useEffect, useMemo, useState } from 'react';
 import { useItemAsks, type ItemAsks } from '../components/ItemAsksSection';
-import type { OwnerLostHolder, Run } from '../primitives/run';
+import type { OwnerLostHolder, Run, RunsAttention } from '../primitives/run';
 import * as skill from '../skills';
-import { useEntity } from '../store/cache';
+import { useEntity, type EntityView } from '../store/cache';
 import { K, type Scope } from '../store/keys';
 
 function attentionKey(run: Run): string {
   const attention = run.attention;
   return `${run.id}:${attention?.kind === 'awaiting_response' || attention?.kind === 'attention' ? attention.occurrence : ''}`;
+}
+
+/**
+ * How many things wait on the operator: the Needs you page's count and the rail's badge, so
+ * both count the same kinds.
+ */
+export function waitingCount(
+  waiting: Pick<RunsAttention, 'runs' | 'ownerLost' | 'entries' | 'asks'>
+): number {
+  return (
+    waiting.runs.length + waiting.ownerLost.length + waiting.entries.length + waiting.asks.length
+  );
+}
+
+/**
+ * A project's attention list, selected by the server with the rule `archon workflow attention
+ * --project` uses, so the console never decides a second time which items are the project's.
+ */
+export function useProjectAttention(projectId: string): EntityView<RunsAttention> {
+  return useEntity<RunsAttention>(K.projectAttention(projectId), () =>
+    skill.listRunsNeedingAttention(projectId)
+  );
 }
 
 export interface PendingInput {

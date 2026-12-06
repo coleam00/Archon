@@ -93,7 +93,7 @@ export async function dispatchForeground(
       preparedAiConfiguration,
     });
     if (isolation === undefined) return;
-    const { cwd, cutFromCommit, resolvedBaseBranch, ownedWorktree } = isolation;
+    const { cwd, cutFromCommit, resolvedBaseBranch, ownedWorktree, worktreeEnvId } = isolation;
 
     if (adoptionLane?.kind === 'checkout-branch' && freshCaptured) {
       freshCaptured = {
@@ -108,7 +108,7 @@ export async function dispatchForeground(
     // resumable state (paused — including approved-awaiting-resume, but excluding an
     // attention wait unless explicitly resumed — or failed) in this conversation+
     // codebase is continued rather than dispatched fresh. This ensures chat platforms
-    // (slack, telegram, discord, github) resume after approval gates just like web does.
+    // (slack, github, other chat plugins) resume after approval gates just like web does.
     if (resumableRun?.working_path) {
       await continueForegroundResume(scope, {
         workflow,
@@ -124,6 +124,7 @@ export async function dispatchForeground(
         cutFromCommit,
         resolvedBaseBranch,
         ownedWorktree,
+        worktreeEnvId,
         preparedAiConfiguration,
         setupRun,
         setupOwner,

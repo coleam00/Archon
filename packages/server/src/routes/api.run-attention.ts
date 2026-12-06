@@ -34,7 +34,9 @@ import {
   selectAttentionQueue,
   type AttentionQueueScope,
   heldRunOf,
+  isHeldByRun,
 } from '@archon/workflows/attention-queue';
+import { attentionItemWithoutRunLines } from '@archon/workflows/attention-text';
 import { attentionWatchReader } from '@archon/workflows/attention-needs';
 import type { AttentionStreamLine } from '@archon/workflows/attention-watch';
 import type { IWorkflowEngine } from '@archon/workflows/engine-port';
@@ -412,11 +414,16 @@ export function registerRunAttentionRoutes(
         const permission = await answerPermission(answerDeps, item, actor);
         if (permission.kind === 'refused') answerRefusals[item.ref] = permission.reason;
       }
+      // The CLI's own text for what no run holds, so every surface says the same thing.
+      const lines: Record<string, string[]> = {};
+      for (const item of selected)
+        if (!isHeldByRun(item)) lines[item.ref] = attentionItemWithoutRunLines(item);
       // A row is a paused run, and only a running run has an owner to observe.
       return c.json({
         runs: runs.map(run => toApiDashboardWorkflowRun(run, null, null)),
         items: selected,
         answerRefusals,
+        lines,
         ...reports,
       });
     } catch (error) {

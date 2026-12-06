@@ -31,11 +31,13 @@ import {
   isWaitNode,
   isWorkflowNode,
   type DagNode,
+  type SessionCursor,
   type NodeOutput,
   type SkipCause,
   type ResolvedWorkflow,
 } from '../schemas';
 import type { DryRunNodeType, DryRunResolution, DryRunTraceEntry } from './schemas';
+import { isExportedSessionKey, type ResumeLineage } from '../dag/resume-lineage';
 import {
   assertAuthoredStubSatisfiesSchema,
   generatedStubFor,
@@ -133,6 +135,39 @@ export interface DryRunContext
   scope: WorkflowModelScope;
   assistantModels: Readonly<Record<string, string | undefined>>;
   aiProfile?: ResolvedAiProfile;
+  /** What a named resume in the graph being simulated continues; swapped for each loop body. */
+  sessionScope: DryRunSessionScope;
+}
+
+/**
+ * The sessions a named resume may continue within one graph, as the executor holds them in
+ * `nodeSessionHandles`, `resumeEntryLineages` and `bodySessionCursors` (#6470).
+ */
+export interface DryRunSessionScope {
+  /** The graph's nodes: the workflow's, or a loop_group body's. */
+  nodes: readonly DagNode[];
+  /** Per outside source, the lineage the enclosing group was reached with. */
+  entry: ReadonlyMap<string, ResumeLineage>;
+  /** Simulated sessions of the resumers this scope completed, and the exports it can see. */
+  handles: Map<string, SessionCursor>;
+  /** Inside a body: owner cursors and nested exports, kept across the group's iterations. */
+  bodyCursors: Map<string, SessionCursor> | undefined;
+}
+
+/**
+ * The simulated session a named resume may fork under `key`, read as the executor reads
+ * `forkableHandle`. A completed node that resumed nothing stands for itself by its key.
+ */
+export function dryRunHandle(
+  key: string,
+  outputs: ReadonlyMap<string, NodeOutput>,
+  scope: DryRunSessionScope
+): SessionCursor | undefined {
+  return (
+    scope.handles.get(key) ??
+    (isExportedSessionKey(key) ? scope.bodyCursors?.get(key) : undefined) ??
+    (outputs.get(key)?.state === 'completed' ? { sessionId: key, provider: 'dry-run' } : undefined)
+  );
 }
 
 export async function loadDryRunCommand(

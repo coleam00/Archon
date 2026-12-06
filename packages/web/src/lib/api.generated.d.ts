@@ -2391,6 +2391,8 @@ export interface paths {
           states?: string;
           /** @description Keep only the items that count for this pack (standing.pack), by pack key. Ordered and counted as with states. Name it on every page. */
           pack?: string;
+          /** @description true answers every item of the window in one answer, with next null. With states or pack, each page places every item of the window again, so a reader that wants them all reads them this way to place each once. Not with after or limit. */
+          all?: 'true' | 'false';
         };
         header?: never;
         path?: never;
@@ -4400,7 +4402,9 @@ export interface paths {
     /** Validate a workflow definition without saving */
     post: {
       parameters: {
-        query?: never;
+        query?: {
+          cwd?: string;
+        };
         header?: never;
         path?: never;
         cookie?: never;
@@ -5160,54 +5164,6 @@ export interface paths {
           };
           content: {
             'application/json': components['schemas']['PiModelListResponse'];
-          };
-        };
-      };
-    };
-    put?: never;
-    post?: never;
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
-  '/api/providers/opencode/credentials': {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    /**
-     * Introspect OpenCode's backend providers and auth state
-     * @description Proxies the embedded OpenCode server's provider introspection (catalog, env var names, install-wide connected state). Heavyweight: starts the embedded server when not already running — call on demand from the settings card, never on passive page load (#1955).
-     */
-    get: {
-      parameters: {
-        query?: never;
-        header?: never;
-        path?: never;
-        cookie?: never;
-      };
-      requestBody?: never;
-      responses: {
-        /** @description OpenCode backend providers (metadata only, no secrets) */
-        200: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['OpencodeCredentialListResponse'];
-          };
-        };
-        /** @description Embedded OpenCode runtime unavailable */
-        503: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
           };
         };
       };
@@ -6578,6 +6534,8 @@ export interface components {
           result_of?: string;
           /** @enum {string} */
           at?: 'checkout';
+          history_of?: string;
+          reset_on?: string;
         };
       };
       returns?: string;
@@ -6930,6 +6888,7 @@ export interface components {
       mutates_checkout?: boolean;
       persist_session?: boolean;
       output_type?: string;
+      asks?: boolean;
       command?: string;
       with?: unknown;
       prompt?: string;
@@ -7153,6 +7112,9 @@ export interface components {
       answerRefusals: {
         [key: string]: string;
       };
+      lines: {
+        [key: string]: string[];
+      };
       degraded?: {
         /** @enum {string} */
         type: 'degraded';
@@ -7324,6 +7286,13 @@ export interface components {
             sessionId: string;
             provider: string;
             model?: string;
+            lineage?: {
+              key: string;
+              sessionId: string;
+              provider: string;
+              model?: string;
+            }[];
+            resolves?: string[];
           };
         };
         bodySessionCursorAncestry?: {
@@ -7332,6 +7301,13 @@ export interface components {
               sessionId: string;
               provider: string;
               model?: string;
+              lineage?: {
+                key: string;
+                sessionId: string;
+                provider: string;
+                model?: string;
+              }[];
+              resolves?: string[];
             };
           };
         };
@@ -7989,6 +7965,13 @@ export interface components {
               sessionId: string;
               provider: string;
               model?: string;
+              lineage?: {
+                key: string;
+                sessionId: string;
+                provider: string;
+                model?: string;
+              }[];
+              resolves?: string[];
             };
           };
           bodySessionCursorAncestry?: {
@@ -7997,6 +7980,13 @@ export interface components {
                 sessionId: string;
                 provider: string;
                 model?: string;
+                lineage?: {
+                  key: string;
+                  sessionId: string;
+                  provider: string;
+                  model?: string;
+                }[];
+                resolves?: string[];
               };
             };
           };
@@ -8021,6 +8011,13 @@ export interface components {
               sessionId: string;
               provider: string;
               model?: string;
+              lineage?: {
+                key: string;
+                sessionId: string;
+                provider: string;
+                model?: string;
+              }[];
+              resolves?: string[];
             };
           };
           bodySessionCursorAncestry?: {
@@ -8029,6 +8026,13 @@ export interface components {
                 sessionId: string;
                 provider: string;
                 model?: string;
+                lineage?: {
+                  key: string;
+                  sessionId: string;
+                  provider: string;
+                  model?: string;
+                }[];
+                resolves?: string[];
               };
             };
           };
@@ -8057,6 +8061,13 @@ export interface components {
               sessionId: string;
               provider: string;
               model?: string;
+              lineage?: {
+                key: string;
+                sessionId: string;
+                provider: string;
+                model?: string;
+              }[];
+              resolves?: string[];
             };
           };
           bodySessionCursorAncestry?: {
@@ -8065,6 +8076,13 @@ export interface components {
                 sessionId: string;
                 provider: string;
                 model?: string;
+                lineage?: {
+                  key: string;
+                  sessionId: string;
+                  provider: string;
+                  model?: string;
+                }[];
+                resolves?: string[];
               };
             };
           };
@@ -8556,6 +8574,10 @@ export interface components {
               granted: number;
               used: number;
               bindingId: string;
+              workflow: string;
+            };
+            atLimit?: {
+              receiptId: string;
               workflow: string;
             };
             fileSetting?: {
@@ -9111,6 +9133,10 @@ export interface components {
                 bindingId: string;
                 workflow: string;
               };
+              atLimit?: {
+                receiptId: string;
+                workflow: string;
+              };
               fileSetting?: {
                 setting: string;
                 path: string;
@@ -9386,6 +9412,12 @@ export interface components {
             }
           | {
               /** @enum {string} */
+              kind: 'start_limit';
+              limit: string;
+              receiptId: string;
+            }
+          | {
+              /** @enum {string} */
               kind: 'receipt';
               receiptId: string;
               sourceInstanceId: string;
@@ -9545,6 +9577,19 @@ export interface components {
           files: number;
           added: number;
           removed: number;
+        } | null;
+        prHead: {
+          pr: {
+            repo: {
+              host: string;
+              path: string;
+              /** @enum {boolean} */
+              hostClaim?: true;
+            };
+            number: number;
+          };
+          commit: string;
+          ref: string;
         } | null;
       }[];
       queued: {
@@ -10020,6 +10065,10 @@ export interface components {
                 granted: number;
                 used: number;
                 bindingId: string;
+                workflow: string;
+              };
+              atLimit?: {
+                receiptId: string;
                 workflow: string;
               };
               fileSetting?: {
@@ -10643,6 +10692,12 @@ export interface components {
               }
             | {
                 /** @enum {string} */
+                kind: 'start_limit';
+                limit: string;
+                receiptId: string;
+              }
+            | {
+                /** @enum {string} */
                 kind: 'receipt';
                 receiptId: string;
                 sourceInstanceId: string;
@@ -10802,6 +10857,19 @@ export interface components {
             files: number;
             added: number;
             removed: number;
+          } | null;
+          prHead: {
+            pr: {
+              repo: {
+                host: string;
+                path: string;
+                /** @enum {boolean} */
+                hostClaim?: true;
+              };
+              number: number;
+            };
+            commit: string;
+            ref: string;
           } | null;
         }[];
         queued: {
@@ -11283,6 +11351,10 @@ export interface components {
                   granted: number;
                   used: number;
                   bindingId: string;
+                  workflow: string;
+                };
+                atLimit?: {
+                  receiptId: string;
                   workflow: string;
                 };
                 fileSetting?: {
@@ -12260,6 +12332,10 @@ export interface components {
                     bindingId: string;
                     workflow: string;
                   };
+                  atLimit?: {
+                    receiptId: string;
+                    workflow: string;
+                  };
                   fileSetting?: {
                     setting: string;
                     path: string;
@@ -13211,6 +13287,111 @@ export interface components {
                   | 'unobserved';
               };
         } | null;
+        usage: {
+          totals: {
+            usd: number | null;
+            inputTokens: number | null;
+            outputTokens: number | null;
+          };
+          coverage: {
+            usd: {
+              /** @enum {string} */
+              state: 'complete' | 'partial' | 'unknown' | 'not_applicable';
+              recordedNodes: number;
+              expectedNodes: number | null;
+              gaps: {
+                path?: string;
+                /** @enum {string} */
+                reason:
+                  | 'unsupported'
+                  | 'not_reported'
+                  | 'unknown'
+                  | 'not_applicable'
+                  | 'invalid'
+                  | 'incomplete'
+                  | 'history_unavailable'
+                  | 'history_absent'
+                  | 'record_unreadable'
+                  | 'measurement_source_absent'
+                  | 'node_kind_unavailable'
+                  | 'unfinished_execution'
+                  | 'total_unavailable'
+                  | 'total_invalid'
+                  | 'total_mismatch'
+                  | 'scope_unattributed'
+                  | 'child_unavailable'
+                  | 'child_usage_mismatch'
+                  | 'child_cycle'
+                  | 'partial_measurement';
+                runId?: string;
+              }[];
+            };
+            inputTokens: {
+              /** @enum {string} */
+              state: 'complete' | 'partial' | 'unknown' | 'not_applicable';
+              recordedNodes: number;
+              expectedNodes: number | null;
+              gaps: {
+                path?: string;
+                /** @enum {string} */
+                reason:
+                  | 'unsupported'
+                  | 'not_reported'
+                  | 'unknown'
+                  | 'not_applicable'
+                  | 'invalid'
+                  | 'incomplete'
+                  | 'history_unavailable'
+                  | 'history_absent'
+                  | 'record_unreadable'
+                  | 'measurement_source_absent'
+                  | 'node_kind_unavailable'
+                  | 'unfinished_execution'
+                  | 'total_unavailable'
+                  | 'total_invalid'
+                  | 'total_mismatch'
+                  | 'scope_unattributed'
+                  | 'child_unavailable'
+                  | 'child_usage_mismatch'
+                  | 'child_cycle'
+                  | 'partial_measurement';
+                runId?: string;
+              }[];
+            };
+            outputTokens: {
+              /** @enum {string} */
+              state: 'complete' | 'partial' | 'unknown' | 'not_applicable';
+              recordedNodes: number;
+              expectedNodes: number | null;
+              gaps: {
+                path?: string;
+                /** @enum {string} */
+                reason:
+                  | 'unsupported'
+                  | 'not_reported'
+                  | 'unknown'
+                  | 'not_applicable'
+                  | 'invalid'
+                  | 'incomplete'
+                  | 'history_unavailable'
+                  | 'history_absent'
+                  | 'record_unreadable'
+                  | 'measurement_source_absent'
+                  | 'node_kind_unavailable'
+                  | 'unfinished_execution'
+                  | 'total_unavailable'
+                  | 'total_invalid'
+                  | 'total_mismatch'
+                  | 'scope_unattributed'
+                  | 'child_unavailable'
+                  | 'child_usage_mismatch'
+                  | 'child_cycle'
+                  | 'partial_measurement';
+                runId?: string;
+              }[];
+            };
+          };
+        };
         /** @description The engine's node states: the terminal record's when present, otherwise the engine fold over the events recorded so far. A loop body node holds its latest round. */
         nodes: {
           node_id: string;
@@ -13545,6 +13726,8 @@ export interface components {
             toolCallId: string;
             /** @enum {string} */
             status: 'completed' | 'failed' | 'cancelled';
+            /** @enum {boolean} */
+            refused?: true;
             output?: string;
             /** @enum {boolean} */
             outputTruncated?: true;
@@ -14283,6 +14466,7 @@ export interface components {
                 [key: string]: string;
               };
             } | null;
+            atLimit?: string;
             /** @enum {boolean} */
             active: true;
             declared: {
@@ -14318,6 +14502,7 @@ export interface components {
                 [key: string]: string;
               };
             } | null;
+            atLimit?: string;
             /** @enum {boolean} */
             active: false;
             declared: {
@@ -14356,6 +14541,15 @@ export interface components {
     ValidateWorkflowResponse: {
       valid: boolean;
       errors?: string[];
+      issues?: components['schemas']['WorkflowValidationIssue'][];
+    };
+    WorkflowValidationIssue: {
+      /** @enum {string} */
+      level: 'error' | 'warning';
+      nodeId?: string;
+      field: string;
+      message: string;
+      hint?: string;
     };
     ValidateWorkflowBody: {
       definition: {
@@ -14537,21 +14731,6 @@ export interface components {
         output: number;
       };
       contextWindow: number;
-    };
-    OpencodeCredentialListResponse: {
-      providers: components['schemas']['OpencodeCredentialProvider'][];
-    };
-    OpencodeCredentialProvider: {
-      id: string;
-      name: string;
-      env: string[];
-      connected: boolean;
-      modelCount: number;
-      authMethods: {
-        /** @enum {string} */
-        type: 'oauth' | 'api';
-        label: string;
-      }[];
     };
     CodebaseEnvironmentsResponse: {
       environments: components['schemas']['IsolationEnvironment'][];

@@ -15,7 +15,7 @@ import {
   type ItemLinkKind,
   type ItemLinkRead,
 } from '@archon/workflows/schemas/item-link';
-import { getDatabase, pool } from './connection';
+import { getDatabase, getDatabaseType, pool } from './connection';
 import { actColumns, actRead, type ActColumns } from './item-act';
 import { ensureItemInProject } from './items';
 import type { TransactionQuery } from './resource-slots';
@@ -76,19 +76,44 @@ function linkRead(row: LinkRow): ItemLinkRead {
   return { type: 'degraded', reason: 'link_unreadable', linkId: row.id };
 }
 
-const LINKS_SELECT = `SELECT l.*, f.project_key AS from_project_key, f.key AS from_key,
+/** The link columns and both items' names; `indexedBy` names an index for SQLite to use. */
+function linksSelect(indexedBy?: string): string {
+  const hint =
+    indexedBy !== undefined && getDatabaseType() === 'sqlite' ? ` INDEXED BY ${indexedBy}` : '';
+  return `SELECT l.*, f.project_key AS from_project_key, f.key AS from_key,
     f.title AS from_title, t.project_key AS to_project_key, t.key AS to_key, t.title AS to_title
-  FROM remote_agent_item_links l
+  FROM remote_agent_item_links l${hint}
   JOIN remote_agent_items f ON f.id = l.from_item_id
   JOIN remote_agent_items t ON t.id = l.to_item_id`;
+}
+const LINKS_SELECT = linksSelect();
 
-/** Every link from or to the item, ended ones included, in recording order. */
-export async function listItemLinks(itemId: string): Promise<ItemLinkRead[]> {
-  const result = await pool.query<LinkRow>(
-    `${LINKS_SELECT} WHERE l.from_item_id = $1 OR l.to_item_id = $1 ORDER BY l.seq`,
-    [itemId]
-  );
+/**
+ * Every link from or to the item, ended ones included, in recording order; with `active`,
+ * only those not ended. The active form reads each side through its partial index
+ * (`idx_item_links_active`, `idx_item_links_active_to`), so an item's ended link history
+ * costs it nothing.
+ */
+export async function listItemLinks(
+  itemId: string,
+  filter?: { active: true }
+): Promise<ItemLinkRead[]> {
+  const result = await pool.query<LinkRow>(listItemLinksSql(filter), [itemId]);
   return result.rows.map(linkRead);
+}
+
+/**
+ * The read behind `listItemLinks`, named so a test can explain it. Without statistics SQLite
+ * seeks the from side by `idx_item_links_from_item_id`, which holds ended links too, so the
+ * active form names `idx_item_links_active` there.
+ */
+export function listItemLinksSql(filter?: { active: true }): string {
+  return filter?.active
+    ? `${linksSelect('idx_item_links_active')} WHERE l.from_item_id = $1 AND l.ended_at IS NULL
+       UNION ALL
+       ${LINKS_SELECT} WHERE l.to_item_id = $1 AND l.ended_at IS NULL
+       ORDER BY seq`
+    : `${LINKS_SELECT} WHERE l.from_item_id = $1 OR l.to_item_id = $1 ORDER BY l.seq`;
 }
 
 async function readLink(query: TransactionQuery, linkId: string): Promise<ItemLink> {

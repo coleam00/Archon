@@ -150,6 +150,8 @@ export function createFileAdmissionStore(
     admitResourceStart: intent => write((tx, runs) => tx.admit(intent, runs)),
     admitPendingRun: ({ resource, capacity, launch }) =>
       write(tx => tx.admitPending(resource, capacity, preparedWorkflowLaunchSchema.parse(launch))),
+    // The file store has no shared write lock for a waiter to spare, so a waiter always tries.
+    pendingRunSlotFull: async () => false,
     drainResourceStarts: options =>
       write(async (tx, runs) => {
         const admitted: ResourceStartDisposition[] = [];

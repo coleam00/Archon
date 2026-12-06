@@ -45,6 +45,7 @@ import { readDependsOn, waitsOn } from './item-depends-on';
 import { readHoldingItemEnd, type ItemEndStore } from './item-end';
 import { readItemStopped, type ItemStopped } from './schemas/run-metadata';
 import { readOwnClose } from './work-order';
+import { stoppedRunsScope, type AttentionScope } from './attention-scope';
 import type { WorkflowEventRow } from './schemas/workflow-event';
 import { getTerminalRecord, terminalReason } from './terminal-record';
 import type { TerminalRecord } from './schemas/terminal-record';
@@ -239,6 +240,7 @@ export type StoppedItemStore = Pick<
   | 'getCodebase'
   | 'getItemMerge'
   | 'listItemLinks'
+  | 'getWorkflowRunItemIds'
 > &
   ItemEndStore;
 
@@ -325,14 +327,16 @@ function failedStop(
  * The items runs stopped, for `AttentionQueueSource.itemsWithoutRun`, but for an item whose
  * end holds (`readHoldingItemEnd`), where an operator said nothing more happens on it, or
  * whose merge is recorded (`getItemMerge`), where its change landed. Neither compares times:
- * a run that failed after the merge leaves the item done.
+ * a run that failed after the merge leaves the item done. With `scope`, only the stops it covers
+ * (`AttentionScope`).
  */
 export async function stoppedItems(
-  store: StoppedItemStore
+  store: StoppedItemStore,
+  scope?: AttentionScope
 ): Promise<AttentionRead<StoppedQueueItem>[]> {
   const codebases: CodebaseCache = new Map();
   const items: AttentionRead<StoppedQueueItem>[] = [];
-  const runs = await store.listStoppedItemRuns();
+  const runs = await store.listStoppedItemRuns(await stoppedRunsScope(store, scope));
   const failedIds = runs.flatMap(run =>
     !isAttentionDegraded(run) && run.status === 'failed' ? [run.id] : []
   );
@@ -389,7 +393,7 @@ async function waitsOnOpenItem(store: StoppedItemStore, run: WorkflowRun): Promi
   if (run.status !== 'completed' || run.item_id === null) return false;
   const stopped = readItemStopped(run.metadata);
   if (stopped?.limit !== undefined || stopped?.refused !== undefined) return false;
-  const links = await store.listItemLinks(run.item_id);
+  const links = await store.listItemLinks(run.item_id, { active: true });
   return waitsOn(await readDependsOn(store, run.item_id, links)).length > 0;
 }
 

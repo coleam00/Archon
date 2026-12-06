@@ -256,6 +256,112 @@ export function isolationStatusReadTests(
     }
   });
 
+  /**
+   * A completed asking run on an item that recorded `env`'s checkout for the start its
+   * asks or waits lead to (`asks_checkout`), as completion writes it.
+   */
+  async function seedAskingRun(env: IsolationEnvironmentRow, recorded: 'handoff' | 'refused') {
+    const db = getDb();
+    const id = await seedRun(randomUUID(), 'completed');
+    const itemId = randomUUID();
+    const itemKey = `issue-${itemId.slice(0, 8)}`;
+    await db.query('INSERT INTO remote_agent_items (id, project_key, key) VALUES ($1, $2, $3)', [
+      itemId,
+      'acme/web',
+      itemKey,
+    ]);
+    const asksCheckout =
+      recorded === 'refused'
+        ? { refused: 'the worktree is gone' }
+        : {
+            handoff: { runId: id, branch: 'task-ask', commit: 'a'.repeat(40) },
+            worktree: env.working_path,
+          };
+    await db.query(
+      `UPDATE remote_agent_workflow_runs SET codebase_id = $1, item_id = $2, metadata = $3, working_path = $4
+       WHERE id = $5`,
+      [
+        env.codebase_id,
+        itemId,
+        JSON.stringify({ asks_checkout: asksCheckout }),
+        env.working_path,
+        id,
+      ]
+    );
+    const ask = () =>
+      db.query(
+        `INSERT INTO remote_agent_item_asks (item_id, run_id, workflow_name, position, ask)
+         VALUES ($1, $2, 'asking', 0, '{}')`,
+        [itemId, id]
+      );
+    const wait = () =>
+      db.query(
+        `INSERT INTO remote_agent_item_waits (item_id, run_id, workflow_name, position, event, about, deadline_at)
+         VALUES ($1, $2, 'asking', 0, 'pr.merged', 'the PR', $3)`,
+        [itemId, id, new Date(Date.now() + 86_400_000).toISOString()]
+      );
+    const close = (table: 'remote_agent_item_asks' | 'remote_agent_item_waits') =>
+      db.query(`UPDATE ${table} SET closed_as = 'withdrawn' WHERE run_id = $1`, [id]);
+    return { id, itemKey, ask, wait, close };
+  }
+
+  /** An environment at a checkout path of its own, so a recorded worktree names only it. */
+  async function createEnvAtOwnPath(): Promise<IsolationEnvironmentRow> {
+    const env = await createEnv(randomUUID());
+    const workingPath = `/tmp/held-${randomUUID()}`;
+    await getDb().query(
+      'UPDATE remote_agent_isolation_environments SET working_path = $1 WHERE id = $2',
+      [workingPath, env.id]
+    );
+    return { ...env, working_path: workingPath };
+  }
+
+  test('cleanup keeps a checkout the open asks or waits of an ended run will hand over', async () => {
+    const { getEnvUse } = await import('./isolation-env-users');
+    const env = await createEnvAtOwnPath();
+    const other = await createEnvAtOwnPath();
+    const asking = await seedAskingRun(env, 'handoff');
+    expect((await getEnvUse(env.id)).handoff).toBeNull();
+
+    await asking.ask();
+    expect((await getEnvUse(env.id)).handoff).toEqual({
+      waitingFor: 'asks',
+      fromRunId: asking.id,
+      itemKey: asking.itemKey,
+    });
+    const held = await cleanupLock(env);
+    expect(held).toMatchObject({ kind: 'locked', blocker: { reason: 'pending_handoff' } });
+    expect(held.kind === 'locked' && held.blocker.display).toContain(
+      `archon workflow runs --item ${asking.itemKey}`
+    );
+    // Only the recorded worktree is held, not every environment of the codebase.
+    expect((await getEnvUse(other.id)).handoff).toBeNull();
+
+    await asking.wait();
+    await asking.close('remote_agent_item_asks');
+    expect((await getEnvUse(env.id)).handoff).toMatchObject({ waitingFor: 'waits' });
+
+    // A start the settled set handed the checkout is what is reported from then on.
+    const { from } = await handOff(asking.id);
+    expect((await getEnvUse(env.id)).handoff).toMatchObject({
+      waitingFor: 'preparation',
+      fromRunId: from,
+    });
+
+    await asking.close('remote_agent_item_waits');
+    await getDb().query('DELETE FROM remote_agent_start_receipt_bindings');
+    expect((await getEnvUse(env.id)).handoff).toBeNull();
+    expect(await cleanupLock(env)).toEqual({ kind: 'free' });
+  });
+
+  test('a refused asks_checkout record holds nothing', async () => {
+    const { getEnvUse } = await import('./isolation-env-users');
+    const env = await createEnvAtOwnPath();
+    const asking = await seedAskingRun(env, 'refused');
+    await asking.ask();
+    expect((await getEnvUse(env.id)).handoff).toBeNull();
+  });
+
   test.each(['unexpected', ''])(
     'isolation reads reject %j without changing persisted state',
     async status => {

@@ -1,5 +1,12 @@
 import { describe, expect, test } from 'bun:test';
-import { ItemWindowQueryError, readItemWindow, type ItemWindowSource } from './item-window';
+import {
+  ITEM_WINDOW_MAX_LIMIT,
+  ItemWindowQueryError,
+  readItemWindow,
+  type ItemWindowQuery,
+  type ItemWindowSource,
+} from './item-window';
+import { ITEM_STANDING_STATES } from './item-standing';
 import { finishNodeExecution, newNodeInvocation, startNodeExecution } from './node-execution';
 import { serializeNodeStateRecord } from './node-record-serialization';
 import type { AttentionRead } from './schemas/attention-degraded';
@@ -75,6 +82,8 @@ interface World {
   items?: WorkflowItem[];
   runsByItem?: Map<string, WorkflowRun[]>;
   links?: ItemLink[];
+  /** Counts `getItemRuns` reads by item key, when given. */
+  runReads?: Map<string, number>;
 }
 
 function source(world: World = {}): ItemWindowSource {
@@ -88,6 +97,7 @@ function source(world: World = {}): ItemWindowSource {
     items = defaultItems,
     runsByItem = defaultRuns,
     links = [],
+    runReads,
   } = world;
   return {
     branchOf: async () => null,
@@ -125,6 +135,7 @@ function source(world: World = {}): ItemWindowSource {
           )
           .slice(0, query.limit),
       getItemRuns: async (_project, key) => {
+        runReads?.set(key, (runReads.get(key) ?? 0) + 1);
         const item = items.find(entry => entry.key === key);
         if (!item) return null;
         const runs = (runsByItem.get(item.id) ?? [])
@@ -502,6 +513,142 @@ describe('reading items over a window', () => {
     const a = page.items.find(read => read.item.key === 'a');
     expect(a?.runs.map(row => row.id)).toEqual(['a2']);
     expect(a?.degraded).toEqual([{ type: 'degraded', reason: 'run_unreadable', runId: 'a1' }]);
+  });
+
+  test('all answers every item at once, in the order and with the totals its pages give', async () => {
+    const wide = { since: '2026-10-01T00:00:00Z', until: '2027-01-01T00:00:00Z' };
+    // b, d and f end at the same moment, so their order is the tie-break on item id.
+    const ends: Record<string, string> = {
+      a: '2026-11-05',
+      b: '2026-11-09',
+      c: '2026-11-02',
+      d: '2026-11-09',
+      e: '2026-11-07',
+      f: '2026-11-09',
+    };
+    const keys = Object.keys(ends);
+    const flow = { dispatch: { base_branch: 'dev', pack: 'flow' } };
+    const world = (): ItemWindowSource =>
+      source({
+        items: keys.map(key => ({ id: `item-${key}`, projectKey: PROJECT, key })),
+        runsByItem: new Map(
+          keys.map(key => [
+            `item-${key}`,
+            [run(`${key}1`, `item-${key}`, 'build', `${ends[key]}T00:00:00.000Z`)],
+          ])
+        ),
+        statuses: { a1: 'running', e1: 'failed' },
+        mergedIds: ['item-b', 'item-c', 'item-d'],
+        metadata: { b1: flow, e1: flow, f1: flow },
+      });
+    const paged = async (query: ItemWindowQuery) => {
+      let page = await readItemWindow(world(), PROJECT, { ...wide, ...query, limit: 1 });
+      const { totals } = page;
+      const items = [...page.items];
+      while (page.next !== null) {
+        page = await readItemWindow(world(), PROJECT, { ...query, after: page.next, limit: 1 });
+        items.push(...page.items);
+      }
+      return { items, totals };
+    };
+    const queries: ItemWindowQuery[] = [
+      { states: ITEM_STANDING_STATES },
+      { states: ['done', 'failed'] },
+      { pack: 'flow' },
+      {},
+    ];
+    for (const query of queries) {
+      const whole = await readItemWindow(world(), PROJECT, { ...wide, ...query, all: true });
+      expect(whole.next).toBeNull();
+      expect({ items: whole.items, totals: whole.totals }).toEqual(await paged(query));
+    }
+    const every = await readItemWindow(world(), PROJECT, {
+      ...wide,
+      states: ITEM_STANDING_STATES,
+      all: true,
+    });
+    expect(every.items.map(read => read.item.key)).toEqual(['b', 'd', 'f', 'e', 'a', 'c']);
+    const ofFlow = await readItemWindow(world(), PROJECT, { ...wide, pack: 'flow', all: true });
+    expect(ofFlow.items.map(read => read.item.key)).toEqual(['b', 'f', 'e']);
+  });
+
+  test('an all read reads each item once, however many storage chunks the window spans or links reach it', async () => {
+    const wide = { since: '2026-10-01T00:00:00Z', until: '2027-01-01T00:00:00Z' };
+    // Past two chunks of the store's listing, so placing per chunk or per page would show.
+    const count = 2 * ITEM_WINDOW_MAX_LIMIT + 1;
+    const items = Array.from({ length: count }, (_, i) => ({
+      id: `item-${String(i).padStart(4, '0')}`,
+      projectKey: PROJECT,
+      key: `k${String(i)}`,
+    }));
+    const runsByItem = new Map(
+      items.map((item, i) => [
+        item.id,
+        [
+          run(
+            `r${String(i)}`,
+            item.id,
+            'build',
+            `2026-11-${String(1 + (i % 28)).padStart(2, '0')}T00:00:00.000Z`
+          ),
+        ],
+      ])
+    );
+    // Items that are rows of the window and also placed as linked items: k1 is what k0
+    // depends on, and k2 is a part of the work order k3.
+    const act = { at: '2026-11-01T00:00:00.000Z', via: 'cli', by: null, fromRun: null } as const;
+    const links: ItemLink[] = [
+      { id: 'dep', kind: 'depends_on', from: items[0], to: items[1], ...act, ended: null },
+      { id: 'part', kind: 'part_of', from: items[2], to: items[3], ...act, ended: null },
+    ];
+    const reads = async (query: ItemWindowQuery) => {
+      const runReads = new Map<string, number>();
+      const answer = await readItemWindow(
+        source({ items, runsByItem, links, statuses: { r1: 'failed' }, runReads }),
+        PROJECT,
+        // A later page's cursor carries its window.
+        { ...(query.after === undefined ? wide : {}), ...query }
+      );
+      return { answer, runReads };
+    };
+    for (const query of [{ states: ITEM_STANDING_STATES }, { pack: 'flow' }]) {
+      const { answer, runReads } = await reads({ ...query, all: true });
+      expect(answer.next).toBeNull();
+      expect([...runReads.values()].every(n => n === 1)).toBe(true);
+      expect(runReads.size).toBe(count);
+    }
+    // Sharing the reads leaves where the linked items stand, and the order, as pages give them.
+    const { answer: whole } = await reads({ states: ITEM_STANDING_STATES, all: true });
+    const standing = (key: string) =>
+      whole.items.find(read => read.item.key === key)?.standing.state;
+    expect(['k0', 'k1', 'k2', 'k3'].map(standing)).toEqual([
+      'waiting',
+      'failed',
+      'resting',
+      'resting',
+    ]);
+    const paged: string[] = [];
+    for (let page = await reads({ states: ITEM_STANDING_STATES, limit: 100 }); ; ) {
+      paged.push(...page.answer.items.map(read => read.item.key));
+      if (page.answer.next === null) break;
+      page = await reads({ states: ITEM_STANDING_STATES, after: page.answer.next, limit: 100 });
+    }
+    expect(whole.items.map(read => read.item.key)).toEqual(paged);
+    // A filtered page still places the whole window, once, as it did before `all`: the page's
+    // own items are read from their placement.
+    const { answer, runReads } = await reads({ states: ITEM_STANDING_STATES, limit: 100 });
+    expect(answer.items).toHaveLength(100);
+    expect([runReads.size, [...runReads.values()].every(n => n === 1)]).toEqual([count, true]);
+  });
+
+  test('all is refused with a cursor or a limit', async () => {
+    const first = await readItemWindow(source(), PROJECT, { ...NOVEMBER, limit: 1 });
+    await expect(
+      readItemWindow(source(), PROJECT, { after: first.next ?? '', all: true })
+    ).rejects.toThrow(ItemWindowQueryError);
+    await expect(
+      readItemWindow(source(), PROJECT, { ...NOVEMBER, limit: 5, all: true })
+    ).rejects.toThrow(ItemWindowQueryError);
   });
 
   test('a cursor for another project, or a window beside a cursor, is refused', async () => {

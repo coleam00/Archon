@@ -475,6 +475,27 @@ describe('POST /api/workflows/runs/:runId/resume', () => {
     expect(mockExecuteWorkflow).not.toHaveBeenCalled();
   });
 
+  test('returns 409 with the refusal when the run checkout was released', async () => {
+    const { ResumeCheckoutReleasedError } = await import('@archon/workflows/store');
+    mockGetWorkflowRun.mockResolvedValue({
+      ...MOCK_FAILED_RUN,
+      origin: null,
+      conversation_id: null,
+      parent_conversation_id: null,
+      working_path: '/tmp/worktrees/run-released',
+    });
+    const released = new ResumeCheckoutReleasedError('run-released');
+    mockHydrateResumableRun.mockRejectedValueOnce(released);
+    const { app } = makeApp();
+    const response = await app.request('/api/workflows/runs/run-released/resume', {
+      method: 'POST',
+    });
+    expect(response.status).toBe(409);
+    const body = (await response.json()) as { error: string };
+    expect(body.error).toBe(released.message);
+    expect(mockExecuteWorkflow).not.toHaveBeenCalled();
+  });
+
   test('resumes an origin-free run without looking up a conversation', async () => {
     mockGetWorkflowRun.mockResolvedValue({
       ...MOCK_FAILED_RUN,

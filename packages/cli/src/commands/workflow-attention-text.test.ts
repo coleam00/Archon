@@ -1,12 +1,12 @@
 import { expect, test } from 'bun:test';
 import type { AttentionQueueItem, AttentionQueueScope } from '@archon/workflows/attention-queue';
+import { refusedStartLines } from '@archon/workflows/attention-text';
 import type { AttentionStreamLine } from '@archon/workflows/attention-watch';
 import { workflowEventCursor } from '@archon/workflows/store';
 import {
   attentionItemLines,
   attentionListBlocks,
   attentionStreamText,
-  refusedStartLines,
 } from './workflow-attention-text';
 
 const scope: AttentionQueueScope = { kind: 'all' };

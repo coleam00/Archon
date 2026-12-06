@@ -249,6 +249,7 @@ The tables defined in `migrations/000_combined.sql` are prefixed with `remote_ag
   - Nullable `parent_run_id` (#2121 Phase 2) — self-referential FK (`ON DELETE SET NULL`) linking a `workflow:` sub-run to the run that spawned it; null for top-level runs. Makes the run tree walkable (`findChildRuns`/`getRunAncestry`) for the abandon cascade and cost roll-up.
   - `conversation_id` cascades on conversation delete: a hard `DELETE` of a conversation would erase its run rows and silently drop the live-run cleanup pin for their isolation environments (#2868). Soft delete is the only supported path — a future hard-delete must resolve live runs first.
   - The partial indexes `idx_workflow_runs_live` on `(started_at, id)` and `idx_workflow_runs_live_path` on `working_path` hold only runs that are not terminal. Resource and run-limit admission read the live runs through the first inside their write transaction, and the path lock looks up one checkout's live runs through the second, so neither reads the run history. Their predicate, and the term these reads state, names the live statuses (`status IN ('pending', 'running', 'paused')`) rather than excluding the terminal ones. SQLite uses a partial index only when the query states its predicate as written. PostgreSQL, before it has statistics for a restored or bulk-loaded history, estimates a `NOT IN` as matching nearly every row and would scan that history. The admission read of one item's live runs also names `idx_workflow_runs_live` with `INDEXED BY` on SQLite, which would otherwise search `idx_workflow_runs_item_started` through every terminal run of a long-lived item
+  - The partial index `idx_workflow_runs_item_steps` on `(item_id, started_at)` holds only the runs on an item that do not observe it (no `observes_item` key in `metadata`). The stopped-item read seeks an item's later steps and its last step through it, so an item that workflows keep observing adds nothing to the read, and the attention stream's per-tick read stays bounded by the runs and items it names. Its predicate is the read's step term as the read states it, which SQLite and PostgreSQL both need in order to use the index. The full `idx_workflow_runs_item_started` stays for reads of every run on an item
   - The partial index `idx_workflow_runs_wake` holds the wake pass's candidates: paused runs, and failed runs whose `scheduled_resume` (a quota resume an older binary scheduled) has a `resumeAt` and no `triggeredAt`. The 5-second wake query states that predicate as a term its branches already imply, and on SQLite names the index with `INDEXED BY`, because without `ANALYZE` statistics SQLite prefers the `status` index, and with them it scans the table
 
 - **`remote_agent_workflow_events`** - Step-level workflow event log; see [node execution records](/reference/node-execution/) for payloads and resume compatibility
@@ -284,7 +285,7 @@ The tables defined in `migrations/000_combined.sql` are prefixed with `remote_ag
   - `role` (`VARCHAR`, default `'admin'`) stores `admin` or `member`. Archon explicitly writes `member` when creating a user. The database default stays `admin` for older binaries; upgrading preserves every existing user's role. Operators manage roles with [`archon user`](/reference/cli/#user). Only a run's starter or an admin can act on it; see [Who can act on a run](/reference/security/#who-can-act-on-a-run). Existing multi-user installs remain unprotected until the operator demotes users who should not be admins
 
 - **`remote_agent_user_identities`** - Platform-to-Archon user mapping
-  - One row per `(platform, platform_user_id)` pair — Slack U-id, Telegram chat id, Discord snowflake, GitHub login, the `web` Better Auth user id, etc.
+  - One row per `(platform, platform_user_id)` pair — Slack U-id, GitHub login, the `web` Better Auth user id, etc.
   - `UNIQUE(platform, platform_user_id)` enforces deduplication at the DB level
   - References `users.id` with `ON DELETE CASCADE` (deleting a user removes their identity mappings)
   - All user_id FKs on the four tables above use `ON DELETE SET NULL` so future user deletion never destructively cascades
@@ -374,6 +375,7 @@ The tables defined in `migrations/000_combined.sql` are prefixed with `remote_ag
   - `by_declared` or `by_user_id`, `via`, `from_run_id`, `from_node_path` and `created_at` record who recorded the link, as for rulings. They and the link itself are never updated
   - Ending a link writes the `ended_*` columns once (`ended_at`, `ended_via`, who, and the calling run); the row is kept, never deleted. `ended_at` and `ended_via` are set together
   - While `ended_at` is null, `(from_item_id, to_item_id, kind)` is unique (a partial unique index), so an active link is stored once. A link joins two different items. The schema allows the two items to be in different projects; the CLI records links within one
+  - The partial index `idx_item_links_active_to` on `to_item_id` holds only links not ended. With `idx_item_links_active`, which leads with `from_item_id`, an item's active links are read from both sides without its ended link history; the attention stream reads them to find which items a run's change can show or hide a stopped item on
   - `seq` orders links as they were recorded. `id` is text in both dialects
 - **`remote_agent_item_asks`** - Asks a completed run left on its item ([`returns.asks`](/reference/workflow-language/#asks-decisions-a-run-leaves-on-its-item))
   - Opened in the write that completes the run; `run_id` is the run that left the ask and names its set, `workflow_name` the run's workflow, `position` its place in the set and `ask` the JSON the run left
@@ -531,7 +533,11 @@ absent, goes one of two other ways. Each has a limit:
   `event_input_names`, `checkout_from`, `item_key`, `start_limit` and `grants_limit`
   columns are built this way, beside an intent older binaries parse strictly. The older
   binary still reads the row and carries on with its older behaviour, so this fits only a
-  field whose absence is acceptable to the older binary.
+  field whose absence is acceptable to the older binary. `checkout_pr`, the pull request a
+  `checkout: pr-head` binding starts on, is a column too, and is the one exception: an
+  older binary that prepares such a start runs it from the base branch, not the pull
+  request's head. A start prepared by a binary that has the column is not affected,
+  because its prepared launch names the head commit.
 - **A new `version` of the record**, which the older binary refuses as unreadable. This
   protects only a reader that checks a version. The prepared launch has one. The run
   metadata records above do not: an added `version` key is ignored like any other

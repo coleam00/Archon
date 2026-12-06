@@ -769,6 +769,9 @@ ALTER TABLE remote_agent_start_receipt_bindings ADD COLUMN IF NOT EXISTS grants_
 -- A fire's own choices for its starts (`trigger fire --config`, `--model`), kept beside
 -- `intent` because an older binary parses that column strictly.
 ALTER TABLE remote_agent_start_receipt_bindings ADD COLUMN IF NOT EXISTS start_overrides TEXT;
+-- The pull request a `checkout: pr-head` binding starts on, kept beside `intent` for the
+-- same reason.
+ALTER TABLE remote_agent_start_receipt_bindings ADD COLUMN IF NOT EXISTS checkout_pr TEXT;
 ALTER TABLE remote_agent_resource_start_requests ADD COLUMN IF NOT EXISTS start_limit TEXT;
 ALTER TABLE remote_agent_resource_start_requests ADD COLUMN IF NOT EXISTS grants_limit TEXT;
 
@@ -1088,6 +1091,11 @@ CREATE INDEX IF NOT EXISTS idx_item_links_from_item_id
   ON remote_agent_item_links(from_item_id);
 CREATE INDEX IF NOT EXISTS idx_item_links_to_item_id
   ON remote_agent_item_links(to_item_id);
+-- An item's active links from the other side: with `idx_item_links_active`, which leads with
+-- `from_item_id`, an item's active links are read without its ended link history.
+CREATE INDEX IF NOT EXISTS idx_item_links_active_to
+  ON remote_agent_item_links(to_item_id)
+  WHERE ended_at IS NULL;
 -- Item asks
 CREATE INDEX IF NOT EXISTS idx_item_asks_open
   ON remote_agent_item_asks(item_id, workflow_name) WHERE closed_as IS NULL;
@@ -1188,6 +1196,12 @@ CREATE INDEX IF NOT EXISTS idx_workflow_runs_parent_run
 CREATE INDEX IF NOT EXISTS idx_workflow_runs_item_started
   ON remote_agent_workflow_runs(item_id, started_at) WHERE item_id IS NOT NULL;
 DROP INDEX IF EXISTS idx_workflow_runs_item;
+-- An item's steps, in start order: the stopped-item read's later-step and last-step seeks.
+-- Observing runs are left out, so an item a workflow keeps observing costs those seeks nothing;
+-- the predicate is the stop read's `stepRun` term as it states it.
+CREATE INDEX IF NOT EXISTS idx_workflow_runs_item_steps
+  ON remote_agent_workflow_runs(item_id, started_at)
+  WHERE item_id IS NOT NULL AND (metadata->>'observes_item') IS NULL;
 -- Open-work inbox (#2747): adopter lookup by adopted run.
 CREATE INDEX IF NOT EXISTS idx_workflow_runs_adopted_from
   ON remote_agent_workflow_runs(adopted_from_run_id) WHERE adopted_from_run_id IS NOT NULL;
@@ -1222,6 +1236,13 @@ CREATE INDEX IF NOT EXISTS idx_resource_start_receipt
   ON remote_agent_resource_start_requests(receipt_id, binding_id);
 CREATE INDEX IF NOT EXISTS idx_start_binding_preparation
   ON remote_agent_start_receipt_bindings(host_id, preparation_status, created_at);
+-- The start ledger's three reads — preparing bindings, held starts and refusals, run by the hold
+-- commands and the item readers — each ask for a preparation status and no host, so the index
+-- above cannot serve them. Preparing and rejected order by updated_at, binding_id; the held starts
+-- merge pending and failed and order by created_at, binding_id, so their rows are sorted either
+-- way. One index is enough.
+CREATE INDEX IF NOT EXISTS idx_start_binding_status_updated
+  ON remote_agent_start_receipt_bindings(preparation_status, updated_at, binding_id);
 
 -- Workflow events
 CREATE INDEX IF NOT EXISTS idx_workflow_events_run_id

@@ -450,21 +450,31 @@ export async function countCommitsAhead(
 }
 
 /**
- * Count commits reachable from `revs` (a worktree's `HEAD`, a branch ref) that no
- * remote-tracking ref reaches: the commits that exist only in this clone. Throws
- * when git cannot answer, so a caller deciding whether deletion loses work never
- * reads an error as zero.
+ * Count commits reachable from `revs` (a worktree's `HEAD`, a branch ref) that none of
+ * `tips` reaches. A tip this clone lacks covers nothing. Throws when git cannot answer,
+ * an unknown rev included, so a caller deciding whether deletion loses work never reads
+ * an error as zero.
  */
-export async function countCommitsMissingFromRemotes(
+export async function countCommitsNotReachedBy(
   workingPath: RepoPath | WorktreePath,
-  revs: readonly string[]
+  revs: readonly string[],
+  tips: readonly string[]
 ): Promise<number> {
   if (revs.length === 0) return 0;
   try {
+    // `--ignore-missing` lets a tip this clone lacks pass; it would pass an unknown rev
+    // too, so the revs are resolved first.
+    await execFileAsync(
+      'git',
+      ['-C', workingPath, 'rev-parse', ...revs.map(rev => `${rev}^{commit}`)],
+      {
+        timeout: 10000,
+      }
+    );
     const { stdout } = await execFileAsync(
       'git',
-      ['-C', workingPath, 'rev-list', '--count', ...revs, '--not', '--remotes'],
-      { timeout: 10000 }
+      ['-C', workingPath, 'rev-list', '--count', '--ignore-missing', '--stdin'],
+      { timeout: 10000, input: [...revs, '--not', ...tips].join('\n') }
     );
     return parseInt(stdout.trim(), 10);
   } catch (error) {

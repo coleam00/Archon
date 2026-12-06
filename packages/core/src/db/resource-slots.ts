@@ -54,7 +54,7 @@ export type TransactionQuery = Parameters<
   Parameters<ReturnType<typeof getDatabase>['withTransaction']>[0]
 >[0];
 
-/** A new kind adds its liveness rule to `liveResourceSlotHolders`. */
+/** A new kind adds its liveness rule to `readSlotHolders`. */
 export type ResourceSlotHolder =
   | { kind: 'run'; id: string }
   | { kind: 'attempt'; id: string; owner: ProcessOwner };
@@ -64,14 +64,18 @@ export type ResourceSlotHolder =
 // the live-run indexes; here it would steer Postgres off the key onto them.
 const terminalList = TERMINAL_WORKFLOW_STATUSES.map(status => `'${status}'`).join(', ');
 
+const ADMISSION_LOCK_KEY = 1797;
+
 /**
  * Serialize admission decisions for the rest of the transaction. Different resource rows
  * can reserve the same checkout, and starts of one workflow on one item can name different
- * resources, so one lock covers every slot. On SQLite every transaction already holds the
+ * resources, so one lock covers every slot. A claim decided by the install hold alone takes
+ * it shared (`claimAdmissionRefusal`). On SQLite every transaction already holds the
  * database's write lock from BEGIN.
  */
 export async function lockAdmission(query: TransactionQuery): Promise<void> {
-  if (getDatabaseType() === 'postgresql') await query('SELECT pg_advisory_xact_lock(1797)');
+  if (getDatabaseType() === 'postgresql')
+    await query(`SELECT pg_advisory_xact_lock(${ADMISSION_LOCK_KEY})`);
 }
 
 /**
@@ -163,30 +167,73 @@ export async function readInstallHold(query: TransactionQuery): Promise<InstallH
   return row ? { setBy: row.set_by, setAt: toHydratedTimestamp(row.set_at).toISOString() } : null;
 }
 
-/** Whether `runId` is a pending top-level run that nothing admitted: it has no start request. */
-async function isUnadmittedPendingRoot(query: TransactionQuery, runId: string): Promise<boolean> {
-  const unadmitted = await query(
-    `SELECT 1 FROM remote_agent_workflow_runs w
-      WHERE w.id = $1 AND w.status = 'pending' AND w.parent_run_id IS NULL
-        AND NOT EXISTS (SELECT 1 FROM remote_agent_resource_start_requests q WHERE q.id = w.id)`,
+/**
+ * The refusal for claiming run `runId` now, or undefined when it may start: the install hold,
+ * then the item rule, then the run limit, so a start the run limit refuses waits for nothing
+ * else. The hold applies to a pending top-level run that nothing admitted (it has no start
+ * request); a run admitted before the hold, and a child of a running parent, are not new work
+ * and are never held. Only a run still pending once the locks are held is checked against the
+ * limit: a start cancelled while it waits learns that from the claim.
+ *
+ * This owns how a claim takes the admission lock, and so which decision is made under it. A
+ * hand start with no item, on an install with no run limit, is decided by the hold alone: it
+ * holds the lock shared (`shareAdmissionWithoutLimit`), so such claims do not queue behind each
+ * other, and the hold's writers take it exclusive, so none commits after the hold. Every other
+ * claim decides under the exclusive lock, as every other admission point does.
+ */
+export async function claimAdmissionRefusal(
+  query: TransactionQuery,
+  runId: string
+): Promise<InstallHeldError | WorkflowItemHeldError | RunLimitError | undefined> {
+  const run = (
+    await query<{ item_id: string | null }>(
+      `SELECT w.item_id FROM remote_agent_workflow_runs w
+        WHERE w.id = $1 AND w.status = 'pending' AND w.parent_run_id IS NULL
+          AND NOT EXISTS (SELECT 1 FROM remote_agent_resource_start_requests q WHERE q.id = w.id)`,
+      [runId]
+    )
+  ).rows[0];
+  if (run !== undefined) {
+    if (run.item_id === null && (await shareAdmissionWithoutLimit(query)))
+      return holdRefusal(query);
+    await lockAdmission(query);
+    const held = await holdRefusal(query);
+    if (held) return held;
+  }
+  const item = await heldItemRefusal(query, runId, ['pending']);
+  if (item) return item;
+  const pending = await query(
+    "SELECT 1 FROM remote_agent_workflow_runs WHERE id = $1 AND status = 'pending'",
     [runId]
   );
-  return unadmitted.rows.length > 0;
+  return pending.rows.length > 0 ? runLimitRefusal(query, runId) : undefined;
+}
+
+async function holdRefusal(query: TransactionQuery): Promise<InstallHeldError | undefined> {
+  const hold = await readInstallHold(query);
+  return hold ? new InstallHeldError(hold) : undefined;
 }
 
 /**
- * The refusal for claiming pending run `runId` while the hold is set, when nothing admitted
- * the run: a top-level run with no start request. A run admitted before the hold, and a
- * child of a running parent, are not new work and are never held.
+ * On PostgreSQL, take the admission lock shared and keep it when no run limit is set once it is
+ * held (true). The limit is read after the lock is granted, as `runLimitRefusal` reads it under
+ * the exclusive lock, so a limit written while the claim waited still decides the claim. When a
+ * limit is set, or its config cannot be read, rolling back to the savepoint taken before the
+ * lock releases it, and false tells the caller to take `lockAdmission` and decide again:
+ * advisory locks do not upgrade, and exclusive after shared deadlocks with another holder doing
+ * the same. A config error is then reported by `runLimitRefusal`, after the hold. On SQLite,
+ * false: the write lock from BEGIN already orders everything.
  */
-export async function installHoldRefusal(
-  query: TransactionQuery,
-  runId: string
-): Promise<InstallHeldError | undefined> {
-  if (!(await isUnadmittedPendingRoot(query, runId))) return undefined;
-  await lockAdmission(query);
-  const hold = await readInstallHold(query);
-  return hold ? new InstallHeldError(hold) : undefined;
+async function shareAdmissionWithoutLimit(query: TransactionQuery): Promise<boolean> {
+  if (getDatabaseType() !== 'postgresql') return false;
+  await query('SAVEPOINT admission_shared');
+  await query(`SELECT pg_advisory_xact_lock_shared(${ADMISSION_LOCK_KEY})`);
+  const unlimited = await loadRunLimit().then(
+    limit => limit === undefined,
+    () => false
+  );
+  if (!unlimited) await query('ROLLBACK TO SAVEPOINT admission_shared');
+  return unlimited;
 }
 
 /**
@@ -310,12 +357,9 @@ async function recordedSlotCapacity(query: TransactionQuery, resource: string): 
   return recordedResourceCapacity(stored === undefined ? undefined : Number(stored), undefined);
 }
 
-/** The capacity admission uses now: the install config's number for the resource wins. */
-async function admissionCapacity(
-  resource: string,
-  recorded: number
-): Promise<{ capacity: number }> {
-  return { capacity: (await loadResourceCapacities()).get(resource) ?? recorded };
+/** The capacity admission uses now: the install config's number for the resource wins over `fallback`. */
+export async function admissionCapacity(resource: string, fallback: number): Promise<number> {
+  return (await loadResourceCapacities()).get(resource) ?? fallback;
 }
 
 /** `lockResourceSlot`, returning the capacity admission uses now (`admissionCapacity`). */
@@ -325,7 +369,7 @@ export async function lockResourceSlotForAdmission(
   declaredCapacity?: number
 ): Promise<{ capacity: number }> {
   const { capacity } = await lockResourceSlot(query, resource, declaredCapacity);
-  return admissionCapacity(resource, capacity);
+  return { capacity: await admissionCapacity(resource, capacity) };
 }
 
 /**
@@ -336,7 +380,9 @@ export async function readResourceSlotForAdmission(
   query: TransactionQuery,
   resource: string
 ): Promise<{ capacity: number }> {
-  return admissionCapacity(resource, await recordedSlotCapacity(query, resource));
+  return {
+    capacity: await admissionCapacity(resource, await recordedSlotCapacity(query, resource)),
+  };
 }
 
 /**
@@ -357,6 +403,52 @@ export async function lockConfiguredResourceSlot(
 }
 
 /**
+ * The SQL condition under which a `run` holder row (`holders` names the table or its alias)
+ * names a live run: one that exists and is not terminal. Every reader and the cleanup take
+ * the rule from here.
+ *
+ * The run side stays a bare column its primary key can serve, because this runs on every
+ * scheduler tick against the ever-growing runs table. Postgres types the run ID as UUID, so
+ * the text holder ID is cast instead; SQLite stores both as text, and has no UUID type.
+ */
+function liveRunHolderCondition(holders: string): string {
+  const holderRunId =
+    getDatabaseType() === 'postgresql'
+      ? `CAST(${holders}.holder_id AS UUID)`
+      : `${holders}.holder_id`;
+  return `EXISTS (
+    SELECT 1 FROM remote_agent_workflow_runs w
+     WHERE w.id = ${holderRunId} AND w.status NOT IN (${terminalList})
+  )`;
+}
+
+/**
+ * Read a slot's holders, oldest first, without writing: the live ones, and the `attempt`
+ * holders whose owner process is provably gone. A `run` holder whose run ended is neither.
+ */
+async function readSlotHolders(
+  query: TransactionQuery,
+  resource: string
+): Promise<{ live: ResourceSlotHolder[]; goneAttempts: ResourceSlotHolder[] }> {
+  const rows = await query<HolderRow>(
+    `SELECT holder_kind, holder_id, owner_host, owner_pid, owner_instance
+       FROM remote_agent_resource_slot_holders
+      WHERE resource_key = $1
+        AND (holder_kind <> 'run' OR ${liveRunHolderCondition('remote_agent_resource_slot_holders')})
+      ORDER BY acquired_at, holder_id`,
+    [resource]
+  );
+  const live: ResourceSlotHolder[] = [];
+  const goneAttempts: ResourceSlotHolder[] = [];
+  for (const row of rows.rows) {
+    const holder = holderFromRow(resource, row);
+    if (holder.kind === 'attempt' && isOwnerProvablyGone(holder.owner)) goneAttempts.push(holder);
+    else live.push(holder);
+  }
+  return { live, goneAttempts };
+}
+
+/**
  * Release holders whose run ended or whose owner process is provably gone, then return the live
  * ones, oldest first. `readOnly` leaves the dead holders in place and only skips them.
  */
@@ -365,42 +457,29 @@ export async function liveResourceSlotHolders(
   resource: string,
   { readOnly = false }: { readOnly?: boolean } = {}
 ): Promise<ResourceSlotHolder[]> {
-  // This runs on every scheduler tick against the ever-growing runs table, so the
-  // run side stays a bare column its primary key can serve. Postgres types the run
-  // ID as UUID, so the text holder ID is cast instead; SQLite stores both as text,
-  // and has no UUID type to cast to.
-  const holderRunId =
-    getDatabaseType() === 'postgresql'
-      ? 'CAST(remote_agent_resource_slot_holders.holder_id AS UUID)'
-      : 'remote_agent_resource_slot_holders.holder_id';
-  const endedRun = `holder_kind = 'run'
-        AND NOT EXISTS (
-          SELECT 1 FROM remote_agent_workflow_runs w
-           WHERE w.id = ${holderRunId}
-             AND w.status NOT IN (${terminalList})
-        )`;
-  if (!readOnly)
-    await query(
-      `DELETE FROM remote_agent_resource_slot_holders WHERE resource_key = $1 AND ${endedRun}`,
-      [resource]
-    );
-  const rows = await query<HolderRow>(
-    `SELECT holder_kind, holder_id, owner_host, owner_pid, owner_instance
-       FROM remote_agent_resource_slot_holders
-      WHERE resource_key = $1${readOnly ? ` AND NOT (${endedRun})` : ''}
-      ORDER BY acquired_at, holder_id`,
+  if (readOnly) return (await readSlotHolders(query, resource)).live;
+  await query(
+    `DELETE FROM remote_agent_resource_slot_holders
+      WHERE resource_key = $1 AND holder_kind = 'run'
+        AND NOT ${liveRunHolderCondition('remote_agent_resource_slot_holders')}`,
     [resource]
   );
-  const live: ResourceSlotHolder[] = [];
-  for (const row of rows.rows) {
-    const holder = holderFromRow(resource, row);
-    if (holder.kind === 'attempt' && isOwnerProvablyGone(holder.owner)) {
-      if (!readOnly) await removeResourceSlotHolder(query, resource, holder);
-      continue;
-    }
-    live.push(holder);
-  }
+  const { live, goneAttempts } = await readSlotHolders(query, resource);
+  for (const holder of goneAttempts) await removeResourceSlotHolder(query, resource, holder);
   return live;
+}
+
+/**
+ * How many live holders a slot has, read outside any transaction: it takes no write lock
+ * and releases nothing. It reads the last commit on both adapters, so a release still open
+ * counts once it commits. The count may be stale by the time the caller acts, so it can only
+ * tell a waiter that admitting now would certainly fail; the decision itself stays in the
+ * locked transaction.
+ */
+export async function countLiveSlotHolders(resource: string): Promise<number> {
+  const db = getDatabase();
+  const read: TransactionQuery = (sql, params) => db.query(sql, params);
+  return (await readSlotHolders(read, resource)).live.length;
 }
 
 interface HolderRow {
@@ -464,6 +543,31 @@ export async function removeResourceSlotHolder(
     [resource, holder.kind, holder.id]
   );
   return result.rowCount > 0;
+}
+
+/**
+ * Whether admitting the pending run now would certainly find its slot full, read without a
+ * transaction (`ResourceStartStore.pendingRunSlotFull`). Live holders that fill the capacity
+ * block every admission `resourceStartBlocker` decides, whatever else the slot holds.
+ *
+ * Waiting hand starts are not queued among themselves: the first check after a slot frees takes
+ * it. A release counts once it commits, wherever it runs, so a check that overlaps it can find
+ * the slot full and wait for its next try while a later check takes the slot.
+ */
+export async function pendingRunSlotFull(input: {
+  resource: string;
+  capacity: number;
+  runId: string;
+}): Promise<boolean> {
+  const run = await getDatabase().query<{ status: string }>(
+    'SELECT status FROM remote_agent_workflow_runs WHERE id = $1',
+    [input.runId]
+  );
+  if (run.rows[0]?.status !== 'pending') return false;
+  return (
+    (await countLiveSlotHolders(input.resource)) >=
+    (await admissionCapacity(input.resource, input.capacity))
+  );
 }
 
 /**
@@ -628,9 +732,6 @@ export async function listSlotOccupancy(
   const slots = new Map<string, { capacity: number; held: number }>();
   if (resources.length === 0) return slots;
   const named = resources.map((_, index) => `$${String(index + 1)}`).join(', ');
-  // SQLite stores the holder id as text; PostgreSQL compares it with a UUID column.
-  const holderRunId =
-    getDatabaseType() === 'postgresql' ? 'CAST(h.holder_id AS UUID)' : 'h.holder_id';
   const result = await getDatabase().query<{
     resource_key: string;
     capacity: number;
@@ -639,8 +740,7 @@ export async function listSlotOccupancy(
     `SELECT s.resource_key, s.capacity,
             (SELECT COUNT(*) FROM remote_agent_resource_slot_holders h
               WHERE h.resource_key = s.resource_key AND h.holder_kind = 'run'
-                AND EXISTS (SELECT 1 FROM remote_agent_workflow_runs w
-                             WHERE w.id = ${holderRunId} AND w.status NOT IN (${terminalList}))) AS held
+                AND ${liveRunHolderCondition('h')}) AS held
        FROM remote_agent_resource_slots s WHERE s.resource_key IN (${named})`,
     [...resources]
   );

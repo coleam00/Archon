@@ -14,7 +14,8 @@ export function arrowText(arrow: PackGraph['arrows'][number]): string {
     'outcome' in arrow.from
       ? `${arrow.from.stage}:${arrow.from.outcome}`
       : `${arrow.from.stage}:asks(${arrow.from.settled}${arrow.from.option === undefined ? '' : `: ${arrow.from.option}`})`;
-  return `  ${from} -> ${arrow.to}${arrow.linked ? linkText(arrow.linked) : ''} [${state}]${note}`;
+  const atLimit = arrow.atLimit === undefined ? '' : `, at its limit -> ${arrow.atLimit}`;
+  return `  ${from} -> ${arrow.to}${arrow.linked ? linkText(arrow.linked) : ''}${atLimit} [${state}]${note}`;
 }
 
 /** ` linked <kind> <holder>`, then the items it names and each input read from an entry. */

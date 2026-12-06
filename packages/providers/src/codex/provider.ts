@@ -290,7 +290,7 @@ export class CodexProvider implements IAgentProvider {
       signal.throwIfAborted();
       if (codexLogin(env)) return { state: 'usable', source: 'native' };
       // Created only once a process is due: every await below races it, so its rejection
-      // is always observed. One subscription spans both processes and their cleanup.
+      // is always observed.
       const aborted = new Promise<never>((_resolve, reject) => {
         onAbort = (): void => {
           const reason: unknown = signal.reason;
@@ -299,12 +299,11 @@ export class CodexProvider implements IAgentProvider {
         signal.addEventListener('abort', onAbort, { once: true });
       });
       const binary = await Promise.race([aborted, resolveBinary()]);
-      const status = await this.readNativeAccount(binary, env, signal, aborted);
+      const status = await this.readNativeAccount(binary, env, false, signal, aborted);
       if (status.state !== 'unusable') return status;
-      // Concurrent Codex processes can refresh the same native login. The losing process
-      // retains its rejected token even after the winner saves a working one. A new process
-      // reloads that login; it must still pass the refresh check within the caller's deadline.
-      const rechecked = await this.readNativeAccount(binary, env, signal, aborted);
+      const refreshed = await this.readNativeAccount(binary, env, true, signal, aborted);
+      if (refreshed.state !== 'unusable') return refreshed;
+      const rechecked = await this.readNativeAccount(binary, env, false, signal, aborted);
       getLog().info({ state: rechecked.state }, 'codex.native_login_rechecked');
       return rechecked;
     } catch (error) {
@@ -330,6 +329,7 @@ export class CodexProvider implements IAgentProvider {
   private async readNativeAccount(
     binary: CodexBinary,
     env: Record<string, string>,
+    refreshToken: boolean,
     signal: AbortSignal,
     aborted: Promise<never>
   ): Promise<CredentialStatus> {
@@ -350,9 +350,7 @@ export class CodexProvider implements IAgentProvider {
       connection.notify('initialized');
       response = await Promise.race([
         aborted,
-        // Ask for a refresh so a revoked sign-in reads as no account. A turn never sends
-        // account/read, so this refresh is the check's own.
-        connection.request('account/read', { refreshToken: true }),
+        connection.request('account/read', { refreshToken }),
       ]);
     } catch (error) {
       errors.push(

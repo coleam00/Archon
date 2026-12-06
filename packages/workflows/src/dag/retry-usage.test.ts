@@ -112,14 +112,23 @@ describe('retry usage completeness', () => {
     try {
       const deps = createMockDeps();
       const result = await assertCheckoutUntouched(
+        { cwd: '/unused', deps, logDir: '/unused', artifactsDir: '/unused/artifacts' },
         { ...node, mutates_checkout: false },
-        '/unused',
         [],
-        new Map([['changed', { status: ' M', content: { kind: 'file', value: 'before' } }]]),
-        { ...serializeNodeOutput(execution), costPartial: true },
-        deps,
-        '/unused',
-        undefined
+        {
+          paths: new Map([
+            [
+              'changed',
+              {
+                status: ' M',
+                content: { kind: 'file', value: 'before' },
+                absolute: '/unused/changed',
+              },
+            ],
+          ]),
+          absence: undefined,
+        },
+        { ...serializeNodeOutput(execution), costPartial: true }
       );
       expect(result).toMatchObject({
         state: 'failed',

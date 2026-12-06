@@ -19,7 +19,10 @@ import { pool, getDialect } from './connection';
 import type { QueryResult } from './adapters/types';
 import type { WorkflowEventRow } from '../schemas/workflow-event';
 import { createLogger } from '@archon/paths';
-import { foldDagResumeSnapshot } from '@archon/workflows/dag-resume-snapshot';
+import {
+  DAG_RESUME_EVENT_TYPES,
+  foldDagResumeSnapshot,
+} from '@archon/workflows/dag-resume-snapshot';
 import {
   type ProviderEventQuery,
   type ProviderEventRecord,
@@ -30,8 +33,6 @@ import {
   PROVIDER_EVENT_ROW_TYPES,
   NODE_LIFECYCLE_EVENT_TYPES,
   foldActiveNodeIds,
-  DURABLE_WORKFLOW_EVENT_TYPES,
-  type DurableWorkflowEventType,
   type NodeLifecycleEventType,
   type DagResumeSnapshot,
   type WorkflowEventInput,
@@ -215,11 +216,11 @@ export async function listWorkflowEvents(
        ORDER BY COALESCE(event_order, 0) ASC, created_at ASC, id ASC`,
       [workflowRunId, ...excluded]
     );
-    return [...result.rows].map(row => ({
-      ...row,
-      data: typeof row.data === 'string' ? JSON.parse(row.data) : row.data,
-    }));
+    return [...result.rows].map(row => parseEventDataStrict(row));
   } catch (error) {
+    // Already logged by id, and its message names no event text: pass it up as it is, so a
+    // caller can tell an unreadable row from a storage failure.
+    if (error instanceof UnreadableEventDataError) throw error;
     getLog().error({ err: error as Error, runId: workflowRunId }, 'db.workflow_events_list_failed');
     throw new Error(`Failed to list workflow events: ${(error as Error).message}`);
   }
@@ -439,16 +440,12 @@ async function readLatestAgentMessage(runId: string): Promise<LatestAgentMessage
 export async function getDagResumeSnapshot(workflowRunId: string): Promise<DagResumeSnapshot> {
   const result = await pool.query<{
     step_name: string | null;
-    event_type: DurableWorkflowEventType | 'fan_out_instances';
+    event_type: (typeof DAG_RESUME_EVENT_TYPES)[number];
     data: string | Record<string, unknown>;
-  }>(
-    `SELECT step_name, event_type, data FROM remote_agent_workflow_events
-     WHERE workflow_run_id = $1 AND event_type IN (${DURABLE_WORKFLOW_EVENT_TYPES.map(
-       (_, index) => `$${String(index + 2)}`
-     ).join(', ')}, $${String(DURABLE_WORKFLOW_EVENT_TYPES.length + 2)})
-     ORDER BY COALESCE(event_order, 0) ASC, created_at ASC, id ASC`,
-    [workflowRunId, ...DURABLE_WORKFLOW_EVENT_TYPES, 'fan_out_instances']
-  );
+  }>(runEventsSql('step_name, event_type, data', 1, DAG_RESUME_EVENT_TYPES.length), [
+    workflowRunId,
+    ...DAG_RESUME_EVENT_TYPES,
+  ]);
   return foldDagResumeSnapshot(result.rows, workflowRunId);
 }
 

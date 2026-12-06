@@ -8,7 +8,7 @@ sidebar:
   order: 1
 ---
 
-> **TL;DR**: Archon lets you control AI coding assistants (Claude Code, Codex) from your phone via Telegram, Slack, Discord, or GitHub. Think of it as a remote control for AI pair programming.
+> **TL;DR**: Archon lets you control AI coding assistants (Claude Code, Codex) from your phone via Slack or GitHub. Think of it as a remote control for AI pair programming.
 
 ---
 
@@ -32,7 +32,7 @@ sidebar:
 │                         WITH ARCHON                                 │
 │                                                                     │
 │   ┌──────────┐                       ┌──────────────────┐          │
-│   │  Phone   │ ─────Telegram────────▶│  Archon Server   │          │
+│   │  Phone   │ ─────Slack───────────▶│  Archon Server   │          │
 │   │          │     "fix issue #42"   │                  │          │
 │   └──────────┘                       │  ┌────────────┐  │          │
 │        │                             │  │Claude Code │  │          │
@@ -59,10 +59,10 @@ sidebar:
 │   USER                    ARCHON                         CODEBASE        │
 │                                                                          │
 │   ┌─────────┐            ┌─────────────────┐            ┌──────────┐    │
-│   │Telegram │            │                 │            │          │    │
-│   │  Slack  │───Message─▶│   Orchestrator  │───Claude──▶│ Git Repo │    │
-│   │ Discord │            │                 │   Code     │          │    │
-│   │ GitHub  │◀──Response─│   (routes to    │◀──────────│ (files)  │    │
+│   │  Slack  │            │                 │            │          │    │
+│   │ GitHub  │───Message─▶│   Orchestrator  │───Claude──▶│ Git Repo │    │
+│   │ Web UI  │            │                 │   Code     │          │    │
+│   │   CLI   │◀──Response─│   (routes to    │◀──────────│ (files)  │    │
 │   └─────────┘            │    AI client)   │            └──────────┘    │
 │                          └─────────────────┘                             │
 │                                                                          │
@@ -114,7 +114,7 @@ Just talk to the AI like you would in Claude Code terminal:
 
 ```
 ┌─────────────────────────────────────────────────────────────────┐
-│ TELEGRAM CHAT                                                   │
+│ SLACK CHAT                                                      │
 ├─────────────────────────────────────────────────────────────────┤
 │                                                                 │
 │ You: What does the handleMessage function do?                   │
@@ -368,16 +368,6 @@ Review never edits code. Fixing findings belongs to `archon-implement`, or to `a
 │                                                                         │
 ├─────────────────────────────────────────────────────────────────────────┤
 │                                                                         │
-│   TELEGRAM                          HOW IT WORKS                        │
-│   ─────────────────────────────────────────────────────────────────    │
-│   ┌──────────────────┐              - Bot polls for messages           │
-│   │  @archon_bot     │              - Real-time streaming (default)    │
-│   │                  │              - DM the bot directly              │
-│   │  "fix issue #42" │              - Good for mobile use              │
-│   └──────────────────┘                                                  │
-│                                                                         │
-├─────────────────────────────────────────────────────────────────────────┤
-│                                                                         │
 │   SLACK                             HOW IT WORKS                        │
 │   ─────────────────────────────────────────────────────────────────    │
 │   ┌──────────────────┐              - Socket Mode (no webhooks)        │
@@ -385,17 +375,6 @@ Review never edits code. Fixing findings belongs to `archon-implement`, or to `a
 │   │                  │              - DM the bot                       │
 │   │  @archon review  │              - Good for team visibility         │
 │   │  this PR         │                                                  │
-│   └──────────────────┘                                                  │
-│                                                                         │
-├─────────────────────────────────────────────────────────────────────────┤
-│                                                                         │
-│   DISCORD                           HOW IT WORKS                        │
-│   ─────────────────────────────────────────────────────────────────    │
-│   ┌──────────────────┐              - WebSocket connection             │
-│   │  #coding-help    │              - @mention to activate             │
-│   │                  │              - Thread support                   │
-│   │  @Archon what    │              - Good for communities             │
-│   │  does this do?   │                                                  │
 │   └──────────────────┘                                                  │
 │                                                                         │
 ├─────────────────────────────────────────────────────────────────────────┤
@@ -415,6 +394,8 @@ Review never edits code. Fixing findings belongs to `archon-implement`, or to `a
 ---
 
 Batch mode assembles the reply before delivery. Adapters may split long replies into multiple messages or comments.
+
+The Web UI is the fourth surface. Other chat platforms and forges can be added as community plugins; see [Publishing plugins](/guides/publishing-plugins/).
 
 ## Isolation: Git Worktrees
 
@@ -456,7 +437,7 @@ Each conversation gets its own isolated copy of the repo:
 │   ┌─────────────────────────────────────────────────────────────────┐  │
 │   │ 1. DEFAULTS (hardcoded)                                         │  │
 │   │    assistant: claude                                            │  │
-│   │    streaming.telegram: stream                                   │  │
+│   │    streaming.slack: batch                                       │  │
 │   └─────────────────────────────────────────────────────────────────┘  │
 │                              │                                          │
 │                              ▼                                          │
@@ -477,7 +458,7 @@ Each conversation gets its own isolated copy of the repo:
 │                              ▼                                          │
 │   ┌─────────────────────────────────────────────────────────────────┐  │
 │   │ 4. ENVIRONMENT VARIABLES (highest priority)                     │  │
-│   │    TELEGRAM_STREAMING_MODE=batch                                │  │
+│   │    SLACK_STREAMING_MODE=stream                                  │  │
 │   │    DEFAULT_AI_ASSISTANT=claude                                  │  │
 │   └─────────────────────────────────────────────────────────────────┘  │
 │                                                                         │

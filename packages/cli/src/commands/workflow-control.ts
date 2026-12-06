@@ -1,3 +1,4 @@
+import { CLI_WORKFLOW_SURFACE } from '@archon/workflows/deps';
 import {
   abandonOneRun,
   cancelOneRun,
@@ -28,7 +29,6 @@ import {
 } from '@archon/core/operations/workflow-operations';
 import { cliActor } from '../utils/calling-node';
 import { writeJsonLine } from '../utils/stdout';
-import { CLI_WORKFLOW_SURFACE } from '../utils/workflow-surface';
 import {
   getLog,
   printJsonWriteError,

@@ -1,4 +1,7 @@
-import { storedBindingRefusal } from '@archon/workflows/schemas/binding-refusal';
+import {
+  bindingRefusalSchema,
+  storedBindingRefusal,
+} from '@archon/workflows/schemas/binding-refusal';
 import { WORKFLOW_NOTICE_LIMITS } from '@archon/workflows/workflow-notice';
 import { insertWorkflowEvent } from './workflow-events';
 import { z } from 'zod';
@@ -37,6 +40,7 @@ import {
   sourceReceiptInputSchema,
   preparedWorkflowLaunchSchema,
   checkoutHandoffSchema,
+  checkoutPrSchema,
   forgeRefusalSchema,
   type ForgeRefusal,
 } from '@archon/workflows/schemas/resource-start';
@@ -47,6 +51,7 @@ import { workflowRunStatusSchema } from '@archon/workflows/schemas/workflow-run'
 import { getDatabase, getDialect } from './connection';
 import {
   addResourceSlotHolder,
+  admissionCapacity,
   lockAdmission,
   lockResourceSlot,
   lockResourceSlotForAdmission,
@@ -64,7 +69,6 @@ import {
   queueOrderSql,
   queueRankSql,
 } from './item-priorities';
-import { loadResourceCapacities } from '../config/concurrency-config';
 import { insertWorkflowRun } from './workflows';
 import { ensureItem } from './items';
 import { launchRunsStep } from './item-step';
@@ -244,7 +248,7 @@ export async function admitPendingRun(input: {
     await lockAdmission(query);
     // A hand start is checked against its own number and leaves the slot's recorded one.
     await lockResourceSlot(query, input.resource);
-    const capacity = (await loadResourceCapacities()).get(input.resource) ?? input.capacity;
+    const capacity = await admissionCapacity(input.resource, input.capacity);
     const existing = await query<RequestRow>(
       'SELECT * FROM remote_agent_resource_start_requests WHERE id = $1',
       [id]
@@ -335,13 +339,18 @@ function readStoredIntent(row: Record<string, unknown>): ResourceStartBindingInt
           startOverrides: startOverridesSchema.parse(parseStoredJson(row.start_overrides)),
         };
   // A malformed field beside the intent throws like a malformed intent: read as absent, the
-  // start would run on a config the operator did not choose, or with no commit pin.
-  return row.checkout_from == null
-    ? withOverrides
-    : {
-        ...withOverrides,
-        checkoutFrom: checkoutHandoffSchema.parse(parseStoredJson(row.checkout_from)),
-      };
+  // start would run on a config the operator did not choose, with no commit pin, or from the
+  // base branch instead of a pull request's head.
+  const withHandoff =
+    row.checkout_from == null
+      ? withOverrides
+      : {
+          ...withOverrides,
+          checkoutFrom: checkoutHandoffSchema.parse(parseStoredJson(row.checkout_from)),
+        };
+  return row.checkout_pr == null
+    ? withHandoff
+    : { ...withHandoff, checkoutPr: checkoutPrSchema.parse(parseStoredJson(row.checkout_pr)) };
 }
 
 function withEventInputs(
@@ -407,7 +416,15 @@ function inspectBinding(row: Record<string, unknown>): StartBindingInspection {
     intent: row.intent == null ? null : readStoredIntent(row),
     requestStatus,
     disposition: requestDisposition,
+    ...atLimitOf(row.refusal),
   };
+}
+
+/** The at-limit start a refusal at a start limit requested, when it requested one. */
+function atLimitOf(stored: unknown): Pick<StartBindingInspection, 'atLimit'> {
+  if (stored == null) return {};
+  const refusal = bindingRefusalSchema.safeParse(parseStoredJson(stored));
+  return refusal.success && refusal.data.atLimit ? { atLimit: refusal.data.atLimit } : {};
 }
 
 export const receiptBindingsSql = `SELECT b.*, r.id AS request_id, r.status AS request_status,
@@ -690,13 +707,9 @@ export async function completeStartBindingPreparation(
   input: PreparedBindingInput & { ownerId: string }
 ): Promise<ResourceStartDisposition | HeldPreparation | RefusedPreparation | null> {
   return getDatabase().withTransaction(async query => {
-    const binding = await query<{
-      intent: unknown;
-      item_key: string | null;
-      start_limit: unknown;
-      grants_limit: unknown;
-    }>(
-      `SELECT intent, item_key, start_limit, grants_limit FROM remote_agent_start_receipt_bindings
+    const binding = await query<Record<string, unknown> & { item_key: string | null }>(
+      // Every column `readStoredIntent` reads, so the at-limit start copies the whole intent.
+      `SELECT * FROM remote_agent_start_receipt_bindings
         WHERE receipt_id = $1 AND binding_id = $2 AND preparation_status = 'preparing' AND preparation_owner = $3${getDialect().rowLock()}`,
       [input.receiptId, input.bindingId, input.ownerId]
     );
@@ -708,10 +721,13 @@ export async function completeStartBindingPreparation(
       await resetStartBindingPreparation(input, query);
       return { status: 'held', hold };
     }
-    const persisted = parseStoredResourceStartIntent(parseStoredJson(row.intent));
-    const { limit, grants } = storedLimitFields(row.start_limit, row.grants_limit);
-    const item = await namedItem(query, input, row.item_key);
-    const counted = await countStartLimits(query, item, limit, grants, { ...input, persisted });
+    const persisted = readStoredIntent(row);
+    const { item, sourceInstanceId } = await namedItem(query, input, row.item_key);
+    const counted = await countStartLimits(query, item, persisted.limit, persisted.grants, {
+      ...input,
+      sourceInstanceId,
+      persisted,
+    });
     if ('refused' in counted) {
       await query(
         `UPDATE remote_agent_start_receipt_bindings SET preparation_status = 'rejected', preparation_error = $4, forge_refusal = NULL, refusal = $5, updated_at = ${getDialect().now()}
@@ -721,10 +737,14 @@ export async function completeStartBindingPreparation(
           input.bindingId,
           input.ownerId,
           counted.refused,
-          storedBindingRefusal('start_limit', { limit: counted.limit }),
+          storedBindingRefusal('start_limit', { limit: counted.limit, atLimit: counted.atLimit }),
         ]
       );
-      return { status: 'refused', reason: counted.refused };
+      return {
+        status: 'refused',
+        reason: counted.refused,
+        ...(counted.atLimit ? { atLimitReceiptId: counted.atLimit.receiptId } : {}),
+      };
     }
     const disposition = await admitResourceStartWithQuery(
       query,
@@ -743,21 +763,24 @@ export async function completeStartBindingPreparation(
 
 /**
  * The item the binding mapped, else the one its receipt named, in the project preparation
- * resolved. It is written with the start request, so a start that waits for capacity
- * already has its item.
+ * resolved, and the receipt's source. The item is written with the start request, so a start
+ * that waits for capacity already has its item.
  */
 async function namedItem(
   query: Query,
   input: PreparedBindingInput,
   bindingItemKey: string | null
-): Promise<{ id: string; key: string } | null> {
-  const receipt = await query<{ item_key: string | null }>(
-    'SELECT item_key FROM remote_agent_start_receipts WHERE id = $1',
-    [input.receiptId]
-  );
-  const key = bindingItemKey ?? receipt.rows[0]?.item_key;
-  if (!key) return null;
-  return { id: await ensureItem(query, input.launch.run.codebase_id, key), key };
+): Promise<{ item: { id: string; key: string } | null; sourceInstanceId: string }> {
+  const receipt = (
+    await query<{ source_instance_id: string; item_key: string | null }>(
+      'SELECT source_instance_id, item_key FROM remote_agent_start_receipts WHERE id = $1',
+      [input.receiptId]
+    )
+  ).rows[0];
+  if (receipt === undefined) throw new Error(`Start receipt '${input.receiptId}' is missing`);
+  const key = bindingItemKey ?? receipt.item_key;
+  const item = key ? { id: await ensureItem(query, input.launch.run.codebase_id, key), key } : null;
+  return { item, sourceInstanceId: receipt.source_instance_id };
 }
 
 export { failStartBindingPreparation } from './refused-preparation';
@@ -770,7 +793,8 @@ export async function replaceStartBindingIntent(input: {
   intent: ResourceStartBindingIntent;
 }): Promise<boolean> {
   const { intent } = input;
-  // The hand-off column is kept: a rebuilt intent carries the hand-off it was recorded with.
+  // The hand-off and pull-request columns are kept: a rebuilt intent carries what it was
+  // recorded with.
   const [stored, eventInputNames] = storableIntent(intent);
   const result = await getDatabase().query(
     `UPDATE remote_agent_start_receipt_bindings

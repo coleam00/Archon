@@ -21,6 +21,7 @@ import { useBuilderProject, useProjectSearchParam } from './connect/use-builder-
 import { useBuilderLoad, type BuilderNavState } from './connect/use-builder-load';
 import { useBuilderEditor } from './connect/use-builder-editor';
 import { useBuilderActions } from './connect/use-builder-actions';
+import { useLiveValidation } from './connect/use-live-validation';
 import { BuilderHeader } from './connect/BuilderHeader';
 import { BuilderBody } from './connect/BuilderBody';
 
@@ -44,6 +45,11 @@ export function BuilderConnected(): ReactElement {
     notices: navState?.notices,
   });
   const { confirmIfDirty, readOnly } = editor;
+  const liveIssues = useLiveValidation(editor.currentWorkflow, cwd, name);
+  const issues = useMemo(
+    () => [...editor.extraIssues, ...liveIssues],
+    [editor.extraIssues, liveIssues]
+  );
 
   const projectQuery = `?project=${encodeURIComponent(projectId ?? '')}`;
   const { doSave, doDelete, doRename, doNew } = useBuilderActions({
@@ -164,7 +170,7 @@ export function BuilderConnected(): ReactElement {
           imported={imported}
           currentWorkflow={editor.currentWorkflow}
           editorKey={editorKey}
-          extraIssues={editor.extraIssues}
+          issues={issues}
           onChange={editor.handleChange}
           onNew={onNew}
           onCreateFirst={doNew}

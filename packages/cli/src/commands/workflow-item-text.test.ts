@@ -48,6 +48,7 @@ const read: ItemRead = {
       hasResult: true,
       resultCommit: 'a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2',
       changeSize: null,
+      prHead: null,
     },
   ],
   queued: [
@@ -534,6 +535,7 @@ test('an admitted start shows the execute command only when nobody runs it', () 
             hasResult: false,
             resultCommit: null,
             changeSize: null,
+            prHead: null,
             awaitingExecution: { requestId, hostId: 'host', state, executor },
           },
         ],
