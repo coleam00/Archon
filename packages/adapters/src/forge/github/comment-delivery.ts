@@ -35,25 +35,17 @@ export function parseConversationId(conversationId: string): CommentTarget | nul
   return { owner: match[1], repo: match[2], number: parseInt(match[3], 10) };
 }
 
-/**
- * The HTTP status of an Octokit failure, null when no response arrived, or
- * undefined when the error is not an HTTP failure at all. Octokit reports a
- * request that got no response as status 500 without a `response`.
- */
-function octokitFailureStatus(error: unknown): number | null | undefined {
-  if (!(error instanceof Error) || !('status' in error) || typeof error.status !== 'number') {
-    return undefined;
-  }
-  return 'response' in error && error.response ? error.status : null;
-}
-
 /** Rate limiting and gateway failures; every other status is the answer. */
 const RETRYABLE_STATUSES: ReadonlySet<number> = new Set([429, 502, 503, 504]);
 
 /** Retry on a retryable status or a missing response; never on message text. */
 function isRetryableError(error: unknown): boolean {
-  const status = octokitFailureStatus(error);
-  return status === null || (status !== undefined && RETRYABLE_STATUSES.has(status));
+  if (!(error instanceof Error) || !('status' in error) || typeof error.status !== 'number') {
+    return false;
+  }
+  // Octokit reports a request that got no response as status 500 without a `response`.
+  if (!('response' in error) || !error.response) return true;
+  return RETRYABLE_STATUSES.has(error.status);
 }
 
 export interface CommentDeliveryOptions {

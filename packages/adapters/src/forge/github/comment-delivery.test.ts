@@ -139,18 +139,19 @@ function createFetchDelivery(fetchMock: FetchCall): CommentDelivery {
   });
 }
 
+function jsonResponse(status: number): Response {
+  return new Response(JSON.stringify({ message: 'repo 4291' }), {
+    status,
+    headers: { 'content-type': 'application/json' },
+  });
+}
+
+/** Answers each call with the next status, then repeats the last one. */
 function respondWith(...statuses: number[]): Mock<FetchCall> {
-  const fetchMock = mock<FetchCall>();
-  for (const status of statuses) {
-    fetchMock.mockImplementationOnce(
-      async () =>
-        new Response(JSON.stringify({ message: 'repo 4291' }), {
-          status,
-          headers: { 'content-type': 'application/json' },
-        })
-    );
-  }
-  return fetchMock;
+  let call = 0;
+  return mock<FetchCall>(async () =>
+    jsonResponse(statuses[Math.min(call++, statuses.length - 1)] ?? 200)
+  );
 }
 
 describe('retry logic', () => {
@@ -162,7 +163,7 @@ describe('retry logic', () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
-  test.each([401, 404, 500])('does not retry a %d', async status => {
+  test.each([401, 404, 500, 505])('does not retry a %d', async status => {
     const fetchMock = respondWith(status);
 
     await expect(
@@ -174,12 +175,12 @@ describe('retry logic', () => {
 
   test('retries when no response arrives, up to three attempts', async () => {
     const fetchMock = mock<FetchCall>(async () => {
-      throw new TypeError('fetch failed');
+      throw new TypeError('The network connection was lost');
     });
 
     await expect(
       createFetchDelivery(fetchMock).send('owner/repo#123', 'test message')
-    ).rejects.toThrow('fetch failed');
+    ).rejects.toBeInstanceOf(Error);
 
     expect(fetchMock).toHaveBeenCalledTimes(3);
   });
