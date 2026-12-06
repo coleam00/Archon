@@ -78,9 +78,10 @@ function getLog(): ReturnType<typeof createLogger> {
 const DEFAULT_POLL_INTERVAL_MS = 1000;
 const DEFAULT_BOOKMARK_INTERVAL_MS = 30_000;
 /**
- * How long a stop no feed event announces can go unseen: a refusal recorded after its run
- * ended, a dependency ending that releases a held stop, a queued start leaving the item.
- * Between sweeps a tick that delivered no event reads only the stops it already shows.
+ * How long a stop no event on its item announces can go unseen: a refusal recorded after its
+ * run ended, a dependency ending that releases a held stop, a queued or unprepared start
+ * leaving the item without a run, a wait withdrawn. Between sweeps a tick reads only the stops
+ * it shows and those the runs it was delivered events for can show or hide.
  */
 const SWEEP_INTERVAL_MS = 30_000;
 const RUNNING_PAGE_LIMIT = 100;
@@ -466,10 +467,10 @@ export async function watchAttentionQueue(
   }
   // Runs with an unreadable row, already reported: a reconcile warns again only for a new one.
   let unreadableAskRuns = new Set(degraded.map(report => report.runId));
-  // The snapshot read every item no run holds. A page with events owes the next whole read
-  // until one succeeds.
+  // The snapshot read every item no run holds.
   let lastFullReadAt = Date.now();
-  let fullReadOwed = false;
+  /** The runs delivered events since the last read of the items no run holds succeeded. */
+  const changedRuns = new Set<string>();
   await emit({ type: 'ready', cursor: start });
 
   // 2. Arm liveness for every run running in scope, at start and on every caught-up read:
@@ -683,21 +684,29 @@ export async function watchAttentionQueue(
    * each time the tail reaches the head and compared with the open set. An ask's answer
    * or withdrawal writes an event on the run that left it, which brings the tail here.
    *
-   * Finding a new stop scans the install's run history, so only a `whole` read looks for one:
-   * after a tick that delivered events, or once per sweep interval. Any other read is scoped
-   * to the stops this stream shows, so an item end, a start or a priority on one still shows
-   * within a poll, and reads every other kind whole, as those are bounded by open rows. The
+   * Reading every stop scans the install's run history, so that whole read runs once per
+   * sweep interval. Any other read, passed the runs that `changed`, is scoped to them and to
+   * the stops this stream shows, with each one's item's last step: a run that ended with a
+   * stop, or a run that started on an item and so ended or released a stop there, shows on
+   * the tick that delivered its event, and an item end, a start or a priority on a shown stop
+   * within a poll. Every other kind is read whole, as those are bounded by open rows. The
    * scope names every open stop, so either read can close any open item it no longer lists.
    */
-  const reconcileItemsWithoutRun = async (whole: boolean): Promise<void> => {
+  const reconcileItemsWithoutRun = async (changed?: readonly string[]): Promise<void> => {
     if (source.itemsWithoutRun === undefined) return;
     const cursor = position();
+    const whole = changed === undefined;
     const scope: AttentionItemsWithoutRunScope | undefined = whole
       ? undefined
       : {
-          stoppedRuns: [...open.values()].flatMap(item =>
-            item.kind === 'stopped' ? [item.stoppedIn.runId] : []
-          ),
+          runs: [
+            ...new Set([
+              ...[...open.values()].flatMap(item =>
+                item.kind === 'stopped' ? [item.stoppedIn.runId] : []
+              ),
+              ...changed,
+            ]),
+          ],
         };
     const read = splitAttentionRead(await source.itemsWithoutRun(scope));
     const now = new Map(read.values.filter(inQuery).map(item => [item.ref, item]));
@@ -842,7 +851,8 @@ export async function watchAttentionQueue(
       pollIntervalMs,
       ...(host.doorbell ? { doorbell: host.doorbell } : {}),
       beginPage: page => {
-        if (page.events.length > 0) fullReadOwed = true;
+        // Here, not in `handle`, which returns early for some runs whose events still count.
+        for (const { event } of page.events) changedRuns.add(event.workflow_run_id);
         views = new Map();
         codebases = new Map();
         reconciled.clear();
@@ -853,12 +863,13 @@ export async function watchAttentionQueue(
         // Owner-loss discovery must not wait on an unrelated read: the reconcile's failure
         // still reaches the follower, after the scan ran.
         try {
-          if (fullReadOwed || Date.now() - lastFullReadAt >= SWEEP_INTERVAL_MS) {
+          // A failed read keeps the changed runs for the next tick's.
+          if (Date.now() - lastFullReadAt >= SWEEP_INTERVAL_MS) {
             const startedAt = Date.now();
-            await reconcileItemsWithoutRun(true);
-            fullReadOwed = false;
+            await reconcileItemsWithoutRun();
             lastFullReadAt = startedAt;
-          } else await reconcileItemsWithoutRun(false);
+          } else await reconcileItemsWithoutRun([...changedRuns]);
+          changedRuns.clear();
           await refreshPriorities();
         } finally {
           await armRunning(true);

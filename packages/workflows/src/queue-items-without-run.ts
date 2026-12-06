@@ -326,7 +326,7 @@ function failedStop(
  * end holds (`readHoldingItemEnd`), where an operator said nothing more happens on it, or
  * whose merge is recorded (`getItemMerge`), where its change landed. Neither compares times:
  * a run that failed after the merge leaves the item done. With `runIds`, only the items those
- * runs stopped (`IWorkflowStore.listStoppedItemRuns`).
+ * runs and their items' last steps stopped (`IWorkflowStore.listStoppedItemRuns`).
  */
 export async function stoppedItems(
   store: StoppedItemStore,

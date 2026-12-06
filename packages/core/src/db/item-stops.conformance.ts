@@ -462,10 +462,39 @@ export function describeSqlItemStopConformance(makeHarness: () => Promise<Harnes
           item => 'kind' in item && item.kind === 'stopped'
         );
         expect(listed).toMatchObject([{ stoppedIn: { runId: later }, summary: 'second' }]);
-        // Naming the earlier run in a scoped read does not list it again.
-        const scoped = await harness.store.listStoppedItemRuns([first, later]);
+        // A read scoped to the earlier run lists the item's last step, which a tie within
+        // the second orders as the whole read does, and not the earlier run.
+        const scoped = await harness.store.listStoppedItemRuns([first]);
         expect(scoped.map(run => 'id' in run && run.id)).toEqual([later]);
       }
+    } finally {
+      await harness.close();
+    }
+  });
+
+  test("a scoped read lists the stops of the named runs and of their items' last steps", async () => {
+    const harness = await makeHarness();
+    try {
+      const ids = async (runIds?: readonly string[]): Promise<unknown[]> =>
+        (await harness.store.listStoppedItemRuns(runIds)).map(run => 'id' in run && run.id);
+      // pr-1: a stop, then a run that observes the item, which leaves the stop listed.
+      const stopped = await completeOnItem(harness, 'review', 'blocked', 'Blocked.', 'pr-1');
+      const observer = await createOnItem(harness, 'shadow', 'pr-1', true);
+      // pr-2: a stop, then a step that is still running, which ends it.
+      const ended = await completeOnItem(harness, 'review', 'blocked', 'Blocked.', 'pr-2');
+      const next = await createOnItem(harness, 'build', 'pr-2');
+      // pr-3: a stop nothing in the scopes below names.
+      const elsewhere = await completeOnItem(harness, 'review', 'blocked', 'Blocked.', 'pr-3');
+      expect(await ids()).toEqual([stopped, elsewhere]);
+
+      // The observer's item's last step is the stop it left listed.
+      expect(await ids([observer])).toEqual([stopped]);
+      // A later step is its item's last step, and stopped nothing.
+      expect(await ids([ended])).toEqual([]);
+      expect(await ids([next])).toEqual([]);
+      // In the whole read's order, whichever order the scope names them in.
+      expect(await ids([elsewhere, observer, next])).toEqual([stopped, elsewhere]);
+      expect(await ids([crypto.randomUUID()])).toEqual([]);
     } finally {
       await harness.close();
     }

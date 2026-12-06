@@ -839,13 +839,17 @@ describe('item run index', () => {
     )
       .map(row => row.detail)
       .join('\n');
-    // The anti-join seeks the item's runs; nothing reads the runs table whole.
-    expect(plan).toContain('SEARCH n USING INDEX idx_workflow_runs_item_started (item_id=?)');
+    // The anti-join seeks the item's runs from this run's start, so an item's older runs cost
+    // nothing; nothing reads the runs table whole.
+    expect(plan).toContain(
+      'SEARCH n USING INDEX idx_workflow_runs_item_started (item_id=? AND started_at>?)'
+    );
     expect(plan).not.toMatch(/^SCAN r\b/m);
     expect(plan).not.toMatch(/^SCAN n\b/m);
 
-    // Scoped to the runs a watch shows, the read seeks them by key, whatever the history and
-    // however many are shown: an `IN` list beside the statuses lost to the status index at 20.
+    // Scoped to the runs a watch shows or was told of, the read seeks them by key, and each
+    // one's item's last step through the item's index, whatever the history and however many
+    // are named: an `IN` list beside the statuses lost to the status index at 20.
     for (const shown of [1, 20, 2000]) {
       const scoped = (
         raw_query(path, `EXPLAIN QUERY PLAN ${stoppedItemRunsSql(shown)}`) as { detail: string }[]
@@ -853,6 +857,10 @@ describe('item run index', () => {
         .map(row => row.detail)
         .join('\n');
       expect(scoped).toMatch(/^SEARCH r USING INDEX \S+ \(id=\?\)/m);
+      expect(scoped).toContain('SEARCH l USING INDEX idx_workflow_runs_item_started (item_id=?)');
+      expect(scoped).toContain(
+        'SEARCH n USING INDEX idx_workflow_runs_item_started (item_id=? AND started_at>?)'
+      );
       expect(scoped).not.toContain('idx_workflow_runs_status');
       expect(scoped).not.toMatch(/^SCAN r\b/m);
     }
