@@ -244,6 +244,7 @@ export {
   workflowRunSchema,
   artifactTypeSchema,
   TERMINAL_WORKFLOW_STATUSES,
+  LIVE_WORKFLOW_STATUSES,
   RESUMABLE_WORKFLOW_STATUSES,
   isApprovalContext,
   isGateResolved,
