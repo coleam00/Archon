@@ -7,12 +7,14 @@ import {
   attentionQueueItemForRun,
   fanOutPosition,
   listAttentionQueue,
+} from './attention-queue';
+import {
   parseAttentionLabelPairs,
   parseAttentionQueueCountBy,
   parseAttentionQueueOrder,
   parseAttentionQueueRequest,
-  projectRefForRun,
-} from './attention-queue';
+} from './attention-query';
+import { projectRefForRun } from './project-ref';
 import { OWNER_OBSERVATION_CONCURRENCY, OWNER_OBSERVATION_DEADLINE_MS } from './owner-observation';
 import { queuedRunAttention, type WorkflowRun } from './schemas/workflow-run';
 

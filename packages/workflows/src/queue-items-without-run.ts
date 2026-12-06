@@ -25,8 +25,6 @@ import {
 } from './attention-item-refs';
 import { isAttentionDegraded, type AttentionRead } from './schemas/attention-degraded';
 import {
-  projectRef,
-  projectRefForRun,
   queueItemOf,
   runProject,
   withPriority,
@@ -41,6 +39,7 @@ import {
   type StoppedQueueItem,
   type UnreadableStartQueueItem,
 } from './attention-queue';
+import { projectRef, projectRefForRun } from './project-ref';
 import { readDependsOn, waitsOn } from './item-depends-on';
 import { readHoldingItemEnd, type ItemEndStore } from './item-end';
 import { readItemStopped, type ItemStopped } from './schemas/run-metadata';
