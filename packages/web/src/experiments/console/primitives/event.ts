@@ -8,19 +8,9 @@
 
 import type { components } from '../../../lib/api.generated';
 
-export type RunEventKind =
-  | 'text'
-  | 'tool_call'
-  | 'artifact'
-  | 'node_transition'
-  | 'approval'
-  | 'error'
-  | 'system';
-
 interface RunEventBase {
   id: string;
   runId: string;
-  kind: RunEventKind;
   timestamp: string;
   nodeId: string | null;
 }
