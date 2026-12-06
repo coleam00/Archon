@@ -1,7 +1,7 @@
 import { validateCommand } from '@archon/paths/plugin-process';
 import { z } from 'zod';
 
-// The spawn path enforces the same rule, so a command config accepts is one it can run.
+// The same command-path rule, and message, the spawn path applies. It does not check that the file exists.
 const commandSchema = z.string().superRefine((command, ctx) => {
   const invalid = validateCommand(command);
   if (invalid) ctx.addIssue({ code: 'custom', message: invalid });
