@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Breaking
 
+- Provider plugin protocol 5: the system prompt travels only as the request's `systemPrompt`; `NodeConfig.systemPrompt` is removed from `@archon/provider-contract`, and the host no longer sends it inside `nodeConfig`. A protocol-4 plugin now fails at connect with a protocol version error instead of running without its instructions. Plugins must move to protocol 5 and read the request's `systemPrompt` through the new `systemPromptText`, which turns a multi-part prompt into one text joined by blank lines. Claude, Codex and Pi all use it, so a multi-part prompt is the same instructions on each; Pi dropped one before. Workflow nodes send the same instructions to the bundled providers as before. (#6887)
 - A `workflow:` fan-out keeps a text-only child's output as text in its aggregate, even when the text is valid JSON. It parsed such text before, so a child printing `{"v":1}` without declaring structured output put the object `{"v":1}` in `$<id>.output`; it now puts the string `"{\"v\":1}"`, as the composed (`include:` + `fan_out:`) fan-out and the 1:1 `workflow:` node already did. A child that should contribute an object declares it through `output_format` on its `returns:` node. (#6827)
 
 ### Deprecated
