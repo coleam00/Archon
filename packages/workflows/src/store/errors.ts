@@ -185,15 +185,15 @@ export function liveDescendantsRefusal(
  * `resumeWorkflowRun` refused a failed run because the worktree it runs in was released: no
  * record of its checkout is active, or one is being removed. Nothing was written and the run
  * stays failed. Unlike `PendingClaimRefusedError`, the caller must not fail the run again.
- * The store cannot tell a removal that will fail from one that will finish, so the message
- * says what to do in each case.
+ * The store cannot see whether the checkout's directory survived, so the message says when a
+ * retry can work and what to do otherwise.
  */
 export class ResumeCheckoutReleasedError extends Error {
   constructor(public readonly runId: string) {
     super(
-      `Run ${runId} cannot resume: the worktree it runs in was removed, or is being removed now. It stays failed. ` +
-        'If a removal in progress fails, the worktree is kept and resume works again. ' +
-        `Once it is removed, start the run again from its record with: archon workflow run --supersedes ${runId} ` +
+      `Run ${runId} cannot resume: the worktree it runs in was removed, or is being removed. It stays failed. ` +
+        'Resuming again can work only while its checkout still exists and no removal holds it. ' +
+        `If the checkout is gone, start the run again from its record with: archon workflow run --supersedes ${runId} ` +
         '(for a workflow: sub-run, resume or abandon its parent instead).'
     );
     this.name = 'ResumeCheckoutReleasedError';

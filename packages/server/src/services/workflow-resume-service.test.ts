@@ -6,6 +6,7 @@ import type { IWorkflowPlatform, WorkflowDeps } from '@archon/workflows/deps';
 import type { IWorkflowStore } from '@archon/workflows/store';
 import type { IWorkflowHostStore } from '@archon/core/workflows/host-store';
 import {
+  ResumeCheckoutReleasedError,
   RunLimitError,
   WorkflowNotResumableError,
   WorkflowResourceBusyError,
@@ -820,6 +821,23 @@ describe('workflow continuation scanner', () => {
       kind: 'run_limit_full',
       message: full.message,
     });
+  });
+
+  test('a released checkout reports checkout_released with its message', async () => {
+    const failed = run('checkout-released', 'failed', {});
+    mockResumeWorkflow.mockResolvedValueOnce(failed);
+    mockResolveRunWorkflow.mockResolvedValueOnce({
+      ok: true,
+      workflow: makeTestResolvedWorkflow({ name: 'deliver' }),
+    });
+    const released = new ResumeCheckoutReleasedError(failed.id);
+    mockHydrateResumableRun.mockRejectedValueOnce(released);
+
+    await expect(resumeWorkflowRunFromServer(host, failed)).resolves.toEqual({
+      kind: 'checkout_released',
+      message: released.message,
+    });
+    expect(mockExecuteWorkflow).not.toHaveBeenCalled();
   });
 
   test.each(['running', 'completed', 'failed', 'cancelled'] as const)(
