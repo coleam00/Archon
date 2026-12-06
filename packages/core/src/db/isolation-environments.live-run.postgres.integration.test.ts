@@ -378,18 +378,18 @@ describe.skipIf(!baseUrl)('isolation environments — real Postgres behavior', (
   });
 
   /** Wait until a backend of this database waits on a lock while running `statement`. */
-  async function lockWaitOn(statement: string): Promise<void> {
+  /** The backend that `blocker` (a backend pid) blocks, once one waits on it. */
+  async function backendBlockedBy(blocker: number): Promise<number> {
     for (let attempt = 0; attempt < 250; attempt++) {
-      const { rows } = await db.query(
-        `SELECT 1 FROM pg_stat_activity
-          WHERE datname = current_database() AND wait_event_type = 'Lock'
-            AND position($1 in query) > 0`,
-        [statement]
+      const { rows } = await db.query<{ pid: number }>(
+        `SELECT pid FROM pg_stat_activity
+          WHERE datname = current_database() AND $1 = ANY(pg_blocking_pids(pid))`,
+        [blocker]
       );
-      if (rows.length > 0) return;
+      if (rows[0]) return Number(rows[0].pid);
       await Bun.sleep(20);
     }
-    throw new Error(`no backend waited on a lock in: ${statement}`);
+    throw new Error(`no backend waited on backend ${String(blocker)}`);
   }
 
   /**
@@ -404,23 +404,25 @@ describe.skipIf(!baseUrl)('isolation environments — real Postgres behavior', (
     const config = join(scratchHome, 'config.yaml');
     await writeFile(config, 'concurrency:\n  runs: 100\n');
     let release!: () => void;
-    let held!: () => void;
+    let held!: (pid: number) => void;
     const released = new Promise<void>(resolve => (release = resolve));
-    const isHeld = new Promise<void>(resolve => (held = resolve));
+    const isHeld = new Promise<number>(resolve => (held = resolve));
     const holder = db.withTransaction(async query => {
       await lockAdmission(query);
-      held();
+      const { rows } = await query<{ pid: number }>('SELECT pg_backend_pid() AS pid', []);
+      held(Number(rows[0]?.pid));
       await released;
     });
     try {
-      await isHeld;
+      const holderPid = await isHeld;
       const started = start();
-      await lockWaitOn('pg_advisory_xact_lock');
+      // The start waits on the admission lock, past its run row and checkout locks.
+      const startPid = await backendBlockedBy(holderPid);
       const removal = withCheckoutRemoval(env, { release: { kind: 'settled' } }, markDestroyed =>
         markDestroyed()
       );
       // The claim cannot land while the start's transaction holds the checkout's records.
-      await lockWaitOn('UPDATE remote_agent_isolation_environments');
+      await backendBlockedBy(startPid);
       release();
       await holder;
       return { started: await started, removal: await removal };

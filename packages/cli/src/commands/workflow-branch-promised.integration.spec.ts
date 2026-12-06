@@ -4,7 +4,7 @@
  * the stage its answer starts. Real git and SQLite; every command runs in this process.
  */
 import { describe, expect, test } from 'bun:test';
-import { writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import {
@@ -67,4 +67,49 @@ describe('a --branch start on a promised worktree', () => {
       ]);
     });
   }
+
+  test('a trigger start naming the promised branch refuses before it records a run, and the answer still hands the worktree on', async () => {
+    const fixture = await makeFixture(track, 'trigger-promised', `printf '{"outcome": "pass"}'`);
+    fixture.bindAsks('carry-on-after-asks', 'ask-build', 'carry-on');
+    const asked = await fixture.cli(route.run, [
+      ...['workflow', 'run', 'ask-build', '--item', 'issue-1', '--branch', 'promised'],
+    ]);
+    if (asked.exitCode !== 0) throw new Error(asked.stderr || asked.stdout);
+    const [asking] = await settledRuns(fixture, 1);
+    // A binding that starts `build` on the branch the asks promised to `carry-on`.
+    const triggers = join(fixture.home, 'triggers');
+    const { on: _asksSettled, ...sample } = JSON.parse(
+      readFileSync(join(triggers, 'carry-on-after-asks.json'), 'utf8')
+    ) as { on: unknown; binding: Record<string, unknown> & { launch: Record<string, unknown> } };
+    const bindingFile = join(triggers, 'build-on-promised.json');
+    writeFileSync(
+      bindingFile,
+      JSON.stringify({
+        ...sample,
+        sourceInstanceId: 'build-on-promised',
+        binding: {
+          ...sample.binding,
+          bindingId: 'build-on-promised',
+          resource: 'build',
+          launch: {
+            ...sample.binding.launch,
+            workflowName: 'build',
+            isolation: { kind: 'worktree', branch: 'promised' },
+          },
+        },
+      })
+    );
+
+    const fired = await fixture.cli(route.trigger, ['trigger', 'fire', '--binding', bindingFile]);
+    await fixture.settle();
+    expect(fired.stderr + fired.stdout).toContain(`run ${asking?.id.slice(0, 8)}`);
+    expect(runs(fixture).map(run => run.workflow_name)).toEqual(['ask-build']);
+
+    await answerTheAsk(fixture);
+    await fixture.settle();
+    const [, carried] = runs(fixture);
+    expect([carried?.workflow_name, carried?.status]).toEqual(['carry-on', 'completed']);
+    // The bound stage works on the asking run's checkout.
+    expect(carried?.working_path).toBe(asking?.working_path);
+  });
 });
