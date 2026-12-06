@@ -44,7 +44,7 @@ const waitingForCapacity = z.literal(true).optional();
  * state. `message` says why, for the operator. `kind` names the refusal; the set is open, so
  * a plugin shows `message` and treats a kind it does not know like any other refusal.
  */
-const refusal = z.object({ kind: z.string().min(1), message: z.string() }).optional();
+const refusal = z.object({ kind: z.string(), message: z.string() }).optional();
 // A presentation projection: database rows and execution paths never cross this wire.
 export const runActionResultSchema = z.discriminatedUnion('kind', [
   z.object({

@@ -1306,8 +1306,7 @@
               "type": "object",
               "properties": {
                 "kind": {
-                  "type": "string",
-                  "minLength": 1
+                  "type": "string"
                 },
                 "message": {
                   "type": "string"
@@ -1355,8 +1354,7 @@
               "type": "object",
               "properties": {
                 "kind": {
-                  "type": "string",
-                  "minLength": 1
+                  "type": "string"
                 },
                 "message": {
                   "type": "string"
@@ -1401,8 +1399,7 @@
               "type": "object",
               "properties": {
                 "kind": {
-                  "type": "string",
-                  "minLength": 1
+                  "type": "string"
                 },
                 "message": {
                   "type": "string"
@@ -1437,8 +1434,7 @@
               "type": "object",
               "properties": {
                 "kind": {
-                  "type": "string",
-                  "minLength": 1
+                  "type": "string"
                 },
                 "message": {
                   "type": "string"

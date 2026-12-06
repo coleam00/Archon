@@ -138,6 +138,26 @@ test("a continuation refusal is additive: a baseline plugin parses the host's re
   });
 });
 
+test('the current parser keeps a refusal of a kind it does not know on every result that continues', () => {
+  const refusal = { kind: 'a_kind_from_a_newer_host', message: 'why' };
+  const results = [
+    { kind: 'approved', type: 'approval_gate', resumed: false, refusal },
+    {
+      kind: 'rejected',
+      cancelled: false,
+      maxAttemptsReached: false,
+      writeBack: false,
+      newMode: true,
+      resumed: false,
+      refusal,
+    },
+    { kind: 'answered', resumed: false, refusal },
+    { kind: 'resumed', resumed: false, refusal },
+  ];
+  for (const result of results)
+    expect(runActionResultSchema.parse(result) as unknown).toEqual(result);
+});
+
 test('the baseline is the current protocol', () => {
   expect(baseline.$defs.ChatPluginDescriptor.properties.protocol.const).toBe(CHAT_PLUGIN_PROTOCOL);
 });
