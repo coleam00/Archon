@@ -46,7 +46,7 @@ function standing(
     held: [],
     waits: [],
     questions: [
-      ...(facts.stopped === true ? [{ kind: 'stopped' }] : []),
+      ...(facts.stopped === true ? [{ kind: 'stopped' as const }] : []),
       ...(facts.failed === true
         ? [
             {
@@ -61,7 +61,7 @@ function standing(
             },
           ]
         : []),
-      ...(facts.refused === true ? [{ kind: 'refused_start' }] : []),
+      ...(facts.refused === true ? [{ kind: 'refused_start' as const }] : []),
     ],
     merged: facts.merged ?? false,
     ended: facts.ended ?? null,
