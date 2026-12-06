@@ -2,7 +2,6 @@
  * Database operations for per-codebase environment variables.
  */
 import { pool, getDialect } from './connection';
-import type { CodebaseEnvVar } from '../schemas/env-var';
 import { createLogger } from '@archon/paths';
 
 let cachedLog: ReturnType<typeof createLogger> | undefined;
@@ -11,11 +10,9 @@ function getLog(): ReturnType<typeof createLogger> {
   return cachedLog;
 }
 
-export type { CodebaseEnvVar } from '../schemas/env-var';
-
 /** Get all env vars for a codebase as a flat Record. */
 export async function getCodebaseEnvVars(codebaseId: string): Promise<Record<string, string>> {
-  const result = await pool.query<CodebaseEnvVar>(
+  const result = await pool.query<{ key: string; value: string }>(
     'SELECT key, value FROM remote_agent_codebase_env_vars WHERE codebase_id = $1 ORDER BY key ASC',
     [codebaseId]
   );

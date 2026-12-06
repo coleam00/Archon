@@ -50,10 +50,10 @@ async function setup(
           throw new Error('unused');
         },
         updateStatus: async () => {},
-        withWorktreeRegistration: async () => {
+        readCheckoutHolder: async () => null,
+        withCheckoutRemoval: async () => {
           throw new Error('Unexpected worktree removal');
         },
-        markWorktreeDestroyed: async () => {},
         updateMetadata: async () => undefined,
         countActiveByCodebase: async () => 0,
       },

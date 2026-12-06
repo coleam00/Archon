@@ -1374,10 +1374,10 @@ describe('manage_run authorization refusal', () => {
             listActive: unexpected,
             create: unexpected,
             updateStatus: unexpected,
-            withWorktreeRegistration: async () => {
+            readCheckoutHolder: unexpected,
+            withCheckoutRemoval: async () => {
               throw new Error('Unexpected worktree removal');
             },
-            markWorktreeDestroyed: unexpected,
             updateMetadata: unexpected,
             countActiveByCodebase: unexpected,
           },

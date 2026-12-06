@@ -54,6 +54,7 @@ import { normalizeWorkflowRun, type WorkflowRunRow } from './workflow-run-normal
 import { getWorkflowRunStatus } from './workflow-run-reads';
 import {
   claimCheckoutReleased,
+  lockRunCheckout,
   getLog,
   lockedRunRow,
   normalizeMetadata,
@@ -258,6 +259,8 @@ export async function claimPendingWorkflowRun(
   workingPath?: string
 ): Promise<WorkflowRun | null> {
   return getDatabase().withTransaction(async query => {
+    // Run row and checkout records first, as every start orders them (lockRunCheckout).
+    await lockRunCheckout(query, id, workingPath ?? null);
     const held = await claimAdmissionRefusal(query, id);
     if (held) throw held;
     const checkoutReleased = claimCheckoutReleased();

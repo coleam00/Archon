@@ -22,7 +22,6 @@ import {
 import type { ResumeFork } from '../../resume-lineage';
 import { substituteLoopBodyText } from '../../loop-scope';
 import { rejectedArtifactPointer } from '../../node-output';
-import { lastNodeCancelCheck, lastNodeActivityUpdate } from '../../run-control';
 import {
   formatWatchdogResetDiagnostic,
   cutOffClause,
@@ -91,15 +90,14 @@ export async function executeAgentNode(
     nodeContext,
   });
   const { execution, nodeMcp } = binding;
-  const state = createAttemptState(ctx, node.id);
-  const nodeKey = `${workflowRun.id}:${node.id}`;
+  const state = createAttemptState();
 
-  const failAgentNode = async (
+  const failAgentNode = (
     error: string,
     failureKind: NodeFailureKind,
     extras: { output?: string; providerFailure?: ProviderFailure; providerNotCalled?: boolean } = {}
-  ): Promise<NodeExecutionResult> => {
-    const result = await recordNodeState(
+  ): Promise<NodeExecutionResult> =>
+    recordNodeState(
       { store: deps.store, logDir },
       finishNodeExecution(
         execution,
@@ -125,10 +123,6 @@ export async function executeAgentNode(
         }
       )
     );
-    lastNodeCancelCheck.delete(nodeKey);
-    lastNodeActivityUpdate.delete(nodeKey);
-    return result;
-  };
 
   const prompt = loadAgentPrompt(ctx, node, stepName, commandPrompt, {
     listings,
@@ -157,16 +151,16 @@ export async function executeAgentNode(
     stepName,
     provider,
     capabilities: binding.capabilities,
-    nodeMcp,
+    configuredMcpServers: nodeMcp.kind === 'load' ? nodeMcp.servers : new Set(),
     aiClient: binding.aiClient,
-    nodeOptions,
     queryOptions: attemptQueryOptions(ctx, binding, nodeOptions, session, abortController),
     attemptEvents: createAttemptEventSequence(execution.attempt.id),
     nodeContext,
     streamingMode: platform.getStreamingMode(),
     abortController,
     idleTimeoutMs: node.idle_timeout ?? STEP_IDLE_TIMEOUT_MS,
-    nodeKey,
+    statusCheckAt: 0,
+    activity: { at: 0 },
     nodeStartTime,
     staleResumeRetry: session.namedResumeSourceNodeId === undefined,
     stallMessenger: createStallMessenger({
@@ -181,7 +175,7 @@ export async function executeAgentNode(
     }),
   };
 
-  const toolsError = await offerDeclaredTools(pc, execution);
+  const toolsError = await offerDeclaredTools(pc, node, execution);
   if (toolsError !== undefined) {
     return failAgentNode(toolsError, 'config', { providerNotCalled: true });
   }
@@ -203,7 +197,7 @@ export async function executeAgentNode(
   getLog().info({ nodeId: node.id, durationMs: duration }, 'dag_node_completed');
 
   const { namedResumeSourceNodeId } = session;
-  const completed = await recordNodeState(
+  return recordNodeState(
     { store: deps.store, logDir },
     finishNodeExecution(
       execution,
@@ -238,12 +232,6 @@ export async function executeAgentNode(
     ),
     { resumed: result.resumed }
   );
-
-  // Clean up throttle entries on completion
-  lastNodeCancelCheck.delete(nodeKey);
-  lastNodeActivityUpdate.delete(nodeKey);
-
-  return completed;
 }
 
 /**
@@ -252,11 +240,12 @@ export async function executeAgentNode(
  */
 async function offerDeclaredTools(
   pc: AgentPassContext,
+  node: AgentNode,
   execution: AgentBinding['execution']
 ): Promise<string | undefined> {
-  if (!pc.node.tools) return undefined;
+  if (!node.tools) return undefined;
   try {
-    const tools = await createScriptTools(pc.ctx, pc.node, execution);
+    const tools = await createScriptTools(pc.ctx, node, execution);
     pc.queryOptions.nativeTools = [...(pc.queryOptions.nativeTools ?? []), ...tools];
     return undefined;
   } catch (error) {
@@ -412,7 +401,7 @@ async function finishTurnOutput(
 
   if (pc.streamingMode === 'batch' && state.batchMessages.length > 0) {
     const batchContent =
-      state.structuredOutput !== undefined && pc.nodeOptions?.outputFormat
+      state.structuredOutput !== undefined && pc.queryOptions.outputFormat
         ? state.outputText
         : state.batchMessages.join('\n\n');
     await safeSendMessage(pc.ctx.platform, pc.ctx.conversationId, batchContent, pc.nodeContext, {
