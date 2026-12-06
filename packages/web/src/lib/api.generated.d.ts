@@ -6930,6 +6930,7 @@ export interface components {
       mutates_checkout?: boolean;
       persist_session?: boolean;
       output_type?: string;
+      asks?: boolean;
       command?: string;
       with?: unknown;
       prompt?: string;

@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import type { DagNode, IncludeDirective } from '../schemas';
-import { isComposeFanOutNode, isIncludeDirective } from '../schemas';
+import { isComposeFanOutNode, isIncludeDirective, isLoopGroupNode } from '../schemas';
+import { NODE_ASKS_PROPERTY } from '../schemas/item-ask';
 import { dagNodeSchema } from '../schemas/dag-node';
 import { ignoredFieldsForNode } from '../schemas/node-ignored-fields';
 import { nodeDisplaySchema } from '../schemas/display';
@@ -36,6 +37,30 @@ function composedCheckoutError(
   if (isComposeFanOutNode(node) && raw.mutates_checkout !== undefined) {
     return `Node '${id}': 'mutates_checkout' is not supported on a composed fan-out node: its instances run inside this run and share its checkout. Set 'fan_out.max_parallel: 1' to run them one at a time, or use a 'workflow:' fan-out for separate governed runs.`;
   }
+  return undefined;
+}
+
+/**
+ * The engine defines the `asks` property of a node that declares `asks: true`, so an authored
+ * one is refused, in loop bodies too. Only an authored node is checked: an expanded or
+ * resolved one carries the engine's property.
+ */
+function authoredAsksPropertyError(node: DagNode | IncludeDirective): string | undefined {
+  if (isIncludeDirective(node)) return undefined;
+  if (isLoopGroupNode(node)) {
+    for (const body of node.loop_group.nodes) {
+      const error = authoredAsksPropertyError(body);
+      if (error !== undefined) return error;
+    }
+  }
+  const properties = node.output_format?.properties;
+  if (
+    node.asks === true &&
+    properties !== null &&
+    typeof properties === 'object' &&
+    Object.hasOwn(properties, NODE_ASKS_PROPERTY)
+  )
+    return `Node '${node.id}': asks: true — the engine defines the '${NODE_ASKS_PROPERTY}' property; remove it from output_format`;
   return undefined;
 }
 
@@ -139,9 +164,11 @@ function parseDagNode(
 
   const node = result.data;
 
-  const checkoutError = composedCheckoutError(node, raw as Record<string, unknown>, id);
-  if (checkoutError !== undefined) {
-    errors.push(checkoutError);
+  const nodeError =
+    composedCheckoutError(node, raw as Record<string, unknown>, id) ??
+    authoredAsksPropertyError(node);
+  if (nodeError !== undefined) {
+    errors.push(nodeError);
     return null;
   }
   collectUnknownNodeKeys(raw, id, `Node '${id}'`, warnings);

@@ -156,6 +156,11 @@ export const dagNodeBaseSchema = z.object({
   // of guessing filenames. Valid on every node type (bash/script produce typed
   // outputs too) — not an AI-only field.
   output_type: z.string().min(1).optional(),
+  // The node writes asks for an operator: the engine adds the run's ask schema to its
+  // `output_format` as the required property `asks`, with recommendations limited to the
+  // resolving workflow's `returns.options`, so no node restates that schema. `false` and
+  // absent mean the same. The engine still opens a run's asks only from `returns.asks`.
+  asks: z.boolean().optional(),
 });
 
 export type DagNodeBase = z.infer<typeof dagNodeBaseSchema>;

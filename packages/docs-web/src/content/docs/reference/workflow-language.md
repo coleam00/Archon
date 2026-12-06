@@ -122,6 +122,7 @@ A node without `depends_on` starts in the first layer. A node starts when every 
 | `mutates_checkout` | boolean | unset | `false` asserts this node leaves the git checkout untouched. The engine compares before/after Git status and content fingerprints of Git-visible dirty and individually listed untracked paths, excluding the run's artifacts, state, and log directories. It fails the node naming changed paths, including edits to already-dirty files and additions inside already-untracked directories. Dirty checkout cost scales with the visible dirty/untracked bytes read. This observation does not prevent writes or detect changes restored before the final snapshot; ignored paths and recursive submodule contents are not fingerprinted. Enforced on `command`, `prompt`, `bash`, and `script` nodes; the check is skipped outside a git repository or when Git or required filesystem reads fail. This includes Git status output exceeding the subprocess buffer limit (1 MiB on stdout or stderr); a large untracked tree can skip the entire assertion, even when those paths would be excluded from fingerprinting. A layer whose parallel nodes all declare it still runs in parallel, and a violation there also names the guarded siblings that ran in the same layer, since the change may not be the failing node's alone. Since one snapshot covers the whole checkout, every guarded node running when the write lands fails, not only the writer. A layer that mixes guarded nodes with any node that isn't checkout-guarded (a node of another kind, or one without `mutates_checkout: false`) runs one node at a time, so a sibling's write is never blamed on a guarded node. Distinct from the workflow-level [`mutates_checkout`](#running-sub-runs-side-by-side), which controls the path lock |
 | `always_run` | boolean | `false` | Not a scheduling field: it does not change whether the node runs in a normal pass (use `when:` and `trigger_rule` for that). It opts the node out of the resume cache, so on resume it is evaluated again instead of replaying a prior completion, and still runs only if its `when:` and `trigger_rule` allow it. See [Opting Out of Resume Caching](#opting-out-of-resume-caching) |
 | `output_type` | string | unset | Semantic label for this node's output (e.g. `'plan'`, `'findings'`, `'code'`). When set, the executor writes a typed output + metadata pair after the node completes (best-effort). Top-level nodes use `$ARTIFACTS_DIR/nodes/<id>.md` + `<id>.meta.json`; loop-body executions use [iteration-specific paths](#the-artifact-chain). |
+| `asks` | boolean | `false` | The node writes asks for an operator: the engine adds its ask schema to the node's `output_format` as the required property `asks`, limited to the workflow's `returns.options`. Needs an object `output_format` the engine enforces. See [Asks written before the returns node](#asks-written-before-the-returns-node) |
 
 **AI node options**: apply to `command` and `prompt` nodes:
 
@@ -2681,8 +2682,9 @@ none. An ask holds:
 The schema's descriptions are how a node learns what an ask is, with no line in its prompt:
 providers receive the output schema whole (`json_schema` on Claude, `outputSchema` on Codex).
 Pi has no native structured output; its best-effort path sends the whole schema, descriptions
-included, as the `structured_output` tool's parameters and in the prompt. A node of a workflow
-that declares no asks sees none of this. The property's description reads:
+included, as the `structured_output` tool's parameters and in the prompt. A node sees none of
+this unless it is the returns node of a workflow that declares asks or it declares
+[`asks: true`](#asks-written-before-the-returns-node). The property's description reads:
 
 > Decisions you leave for an operator. Leave one when finishing your work needs a decision that is not yours to make: the work can be read two ways that lead to different changes; doing it means giving up something the project holds to; or the right answer depends on where the project is going or what it costs someone else. Do not leave one for a choice you can make yourself (make it and say why), for something the project already decided, for something you can find out by reading or running, for a doubt rather than a decision, or to ask permission to do your work. If nobody would choose differently from you, it is not an ask. Leave every decision you need, not only the first. What happens after: when this run completes, each ask opens for an operator on the item the run is for. The operator answers it (choosing an option, accepting the recommendation, or saying what to do instead) or withdraws it. When every ask is answered or withdrawn, the set is settled and the engine records it on the item. A later completed run of this workflow on the same item replaces the asks still open. Work that depends on an open ask should wait for its answer, not build on your recommendation. Leave the list empty when there is nothing to decide.
 
@@ -2737,6 +2739,41 @@ returns:
 
 A workflow that declares no options works as before: each ask carries the options its node
 wrote.
+
+#### Asks written before the returns node
+
+The agent that judges is often not the returns node: a check or a verdict runs earlier, and
+the returns node (often a `script:`) gathers what the run leaves. Declare `asks: true` on that
+earlier node instead of restating the ask schema in its `output_format`:
+
+```yaml
+nodes:
+  - id: verdict
+    prompt: Judge the change.
+    asks: true
+    output_format:
+      type: object
+      properties:
+        verdict: { type: string }
+      required: [verdict]
+```
+
+- When the workflow is resolved, the engine adds the property `asks` to the node's
+  `output_format` and to its `required`, with the schema the returns node gets: limited to
+  `returns.options` when the workflow declares them, the free-options form when it does not.
+  The node's output is validated against it, so a recommendation that names no declared option,
+  or an ask that writes its own options, fails that node's output validation.
+- The options are those of the workflow that runs the node. A node inlined by `include:` takes
+  the including workflow's options; a `workflow:` child runs its own nodes with its own.
+- A `loop_group` body node may declare it too.
+- The engine still opens a run's asks only from `returns.asks` on the returns node, so that
+  node passes the asks on, such as a script that reads `$verdict.output.asks`.
+
+The workflow fails to load, naming the node and `asks: true`, when the node has no object
+`output_format` the engine enforces (a `loop_group`, a `workflow:` node and a `wait:` node
+included), when its `output_format` declares `asks` itself (`the engine defines the 'asks'
+property; remove it from output_format`), or when it is the returns node and the workflow's
+`returns:` declares `asks`, or names the property `asks` for another value.
 
 What the engine does with them:
 
