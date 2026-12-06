@@ -47,12 +47,7 @@ import type { NodeFailureKind } from '@archon/workflows/schemas/node-execution';
 import type { IDatabase } from './adapters/types';
 import { getDatabase, getDialect } from './connection';
 import { lockConversationOwnership } from './conversation-ownership';
-import {
-  heldItemRefusal,
-  installHoldRefusal,
-  runLimitRefusal,
-  type TransactionQuery,
-} from './resource-slots';
+import { claimAdmissionRefusal, runLimitRefusal, type TransactionQuery } from './resource-slots';
 import { continuedItem, ensureItem } from './items';
 import { insertWorkflowEvent } from './workflow-events';
 import { assertPublicConversation, ensureWorkflowOriginAnchor } from './workflow-origin-anchor';
@@ -225,14 +220,6 @@ export async function createWorkflowRun(data: WorkflowRunInsert): Promise<Workfl
   }
 }
 
-async function isPending(query: TransactionQuery, id: string): Promise<boolean> {
-  const run = await query<{ status: string }>(
-    'SELECT status FROM remote_agent_workflow_runs WHERE id = $1',
-    [id]
-  );
-  return run.rows[0]?.status === 'pending';
-}
-
 /**
  * True when the checkout the run in `remote_agent_workflow_runs` starts from (its path, or
  * `$2`) has worktree records and none is active, or one is being removed: no claim may start
@@ -284,12 +271,7 @@ export async function claimPendingWorkflowRun(
   workingPath?: string
 ): Promise<WorkflowRun | null> {
   return getDatabase().withTransaction(async query => {
-    // The run limit goes last, so a start it refuses waits for nothing else. Only a pending run
-    // is about to execute: a start cancelled while it waits learns that from this claim.
-    const held =
-      (await installHoldRefusal(query, id)) ??
-      (await heldItemRefusal(query, id, ['pending'])) ??
-      ((await isPending(query, id)) ? await runLimitRefusal(query, id) : undefined);
+    const held = await claimAdmissionRefusal(query, id);
     if (held) throw held;
     const checkoutReleased = claimCheckoutReleased();
     const admissionHeld = claimAdmissionHeld();

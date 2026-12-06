@@ -64,14 +64,18 @@ export type ResourceSlotHolder =
 // the live-run indexes; here it would steer Postgres off the key onto them.
 const terminalList = TERMINAL_WORKFLOW_STATUSES.map(status => `'${status}'`).join(', ');
 
+const ADMISSION_LOCK_KEY = 1797;
+
 /**
  * Serialize admission decisions for the rest of the transaction. Different resource rows
  * can reserve the same checkout, and starts of one workflow on one item can name different
- * resources, so one lock covers every slot. On SQLite every transaction already holds the
+ * resources, so one lock covers every slot. A claim decided by the install hold alone takes
+ * it shared (`claimAdmissionRefusal`). On SQLite every transaction already holds the
  * database's write lock from BEGIN.
  */
 export async function lockAdmission(query: TransactionQuery): Promise<void> {
-  if (getDatabaseType() === 'postgresql') await query('SELECT pg_advisory_xact_lock(1797)');
+  if (getDatabaseType() === 'postgresql')
+    await query(`SELECT pg_advisory_xact_lock(${ADMISSION_LOCK_KEY})`);
 }
 
 /**
@@ -163,30 +167,73 @@ export async function readInstallHold(query: TransactionQuery): Promise<InstallH
   return row ? { setBy: row.set_by, setAt: toHydratedTimestamp(row.set_at).toISOString() } : null;
 }
 
-/** Whether `runId` is a pending top-level run that nothing admitted: it has no start request. */
-async function isUnadmittedPendingRoot(query: TransactionQuery, runId: string): Promise<boolean> {
-  const unadmitted = await query(
-    `SELECT 1 FROM remote_agent_workflow_runs w
-      WHERE w.id = $1 AND w.status = 'pending' AND w.parent_run_id IS NULL
-        AND NOT EXISTS (SELECT 1 FROM remote_agent_resource_start_requests q WHERE q.id = w.id)`,
+/**
+ * The refusal for claiming run `runId` now, or undefined when it may start: the install hold,
+ * then the item rule, then the run limit, so a start the run limit refuses waits for nothing
+ * else. The hold applies to a pending top-level run that nothing admitted (it has no start
+ * request); a run admitted before the hold, and a child of a running parent, are not new work
+ * and are never held. Only a run still pending once the locks are held is checked against the
+ * limit: a start cancelled while it waits learns that from the claim.
+ *
+ * This owns how a claim takes the admission lock, and so which decision is made under it. A
+ * hand start with no item, on an install with no run limit, is decided by the hold alone: it
+ * holds the lock shared (`shareAdmissionWithoutLimit`), so such claims do not queue behind each
+ * other, and the hold's writers take it exclusive, so none commits after the hold. Every other
+ * claim decides under the exclusive lock, as every other admission point does.
+ */
+export async function claimAdmissionRefusal(
+  query: TransactionQuery,
+  runId: string
+): Promise<InstallHeldError | WorkflowItemHeldError | RunLimitError | undefined> {
+  const run = (
+    await query<{ item_id: string | null }>(
+      `SELECT w.item_id FROM remote_agent_workflow_runs w
+        WHERE w.id = $1 AND w.status = 'pending' AND w.parent_run_id IS NULL
+          AND NOT EXISTS (SELECT 1 FROM remote_agent_resource_start_requests q WHERE q.id = w.id)`,
+      [runId]
+    )
+  ).rows[0];
+  if (run !== undefined) {
+    if (run.item_id === null && (await shareAdmissionWithoutLimit(query)))
+      return holdRefusal(query);
+    await lockAdmission(query);
+    const held = await holdRefusal(query);
+    if (held) return held;
+  }
+  const item = await heldItemRefusal(query, runId, ['pending']);
+  if (item) return item;
+  const pending = await query(
+    "SELECT 1 FROM remote_agent_workflow_runs WHERE id = $1 AND status = 'pending'",
     [runId]
   );
-  return unadmitted.rows.length > 0;
+  return pending.rows.length > 0 ? runLimitRefusal(query, runId) : undefined;
+}
+
+async function holdRefusal(query: TransactionQuery): Promise<InstallHeldError | undefined> {
+  const hold = await readInstallHold(query);
+  return hold ? new InstallHeldError(hold) : undefined;
 }
 
 /**
- * The refusal for claiming pending run `runId` while the hold is set, when nothing admitted
- * the run: a top-level run with no start request. A run admitted before the hold, and a
- * child of a running parent, are not new work and are never held.
+ * On PostgreSQL, take the admission lock shared and keep it when no run limit is set once it is
+ * held (true). The limit is read after the lock is granted, as `runLimitRefusal` reads it under
+ * the exclusive lock, so a limit written while the claim waited still decides the claim. When a
+ * limit is set, or its config cannot be read, rolling back to the savepoint taken before the
+ * lock releases it, and false tells the caller to take `lockAdmission` and decide again:
+ * advisory locks do not upgrade, and exclusive after shared deadlocks with another holder doing
+ * the same. A config error is then reported by `runLimitRefusal`, after the hold. On SQLite,
+ * false: the write lock from BEGIN already orders everything.
  */
-export async function installHoldRefusal(
-  query: TransactionQuery,
-  runId: string
-): Promise<InstallHeldError | undefined> {
-  if (!(await isUnadmittedPendingRoot(query, runId))) return undefined;
-  await lockAdmission(query);
-  const hold = await readInstallHold(query);
-  return hold ? new InstallHeldError(hold) : undefined;
+async function shareAdmissionWithoutLimit(query: TransactionQuery): Promise<boolean> {
+  if (getDatabaseType() !== 'postgresql') return false;
+  await query('SAVEPOINT admission_shared');
+  await query(`SELECT pg_advisory_xact_lock_shared(${ADMISSION_LOCK_KEY})`);
+  const unlimited = await loadRunLimit().then(
+    limit => limit === undefined,
+    () => false
+  );
+  if (!unlimited) await query('ROLLBACK TO SAVEPOINT admission_shared');
+  return unlimited;
 }
 
 /**
