@@ -108,6 +108,28 @@ test('an unreadable terminal record fails the reader instead of reading as no re
   expect(fixture.rows().map(row => row.status)).toEqual(['completed', 'failed']);
 });
 
+test('a damaged record of a run that is only ordered does not stop a reader', async () => {
+  const fixture = await makeFixture(track, 'damaged-older');
+  await fixture.cli(route.run, run('stage-a', 'tag=r1'));
+  await fixture.cli(route.run, run('stage-b'));
+  await fixture.cli(route.run, run('stage-a', 'tag=r2'));
+  const [superseded, reset, latest] = fixture.rows();
+  // The superseded round and the reset run are ordered, not read.
+  fixture.corruptTerminalEvent(String(superseded?.id), '{not json');
+  fixture.corruptTerminalEvent(String(reset?.id), '{not json');
+
+  await fixture.cli(route.run, run('stage-c'));
+  await fixture.cli(route.run, run('stage-d'));
+  const runs = await itemRuns(fixture);
+  expect((await detail(fixture, runs[3]?.id)).terminal_record.returns.value).toEqual({
+    read: { tag: 'r2', pad: '' },
+  });
+  const { rounds } = (await detail(fixture, runs[4]?.id)).terminal_record.returns.value as {
+    rounds: { run_id: string }[];
+  };
+  expect(rounds.map(round => round.run_id)).toEqual([String(latest?.id)]);
+});
+
 test('a stage reads the latest result of its own workflow on the item', async () => {
   const fixture = await makeFixture(track, 'again');
   await fixture.cli(route.run, run('again'));

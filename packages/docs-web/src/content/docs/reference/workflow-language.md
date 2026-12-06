@@ -1893,8 +1893,7 @@ When a run starts, after any wait for its [resource](/guides/workflow-triggers/#
   to read another installed pack's workflow, write its qualified name.
 - A run on the item that the engine cannot read fails the starting run, naming that run: it
   may be the latest one, so no value is read in its place. An unreadable terminal record of
-  any completed run of the named workflow fails the starting run too: which run completed
-  last is read from all of them.
+  the run read fails the starting run too; one of an older run does not.
 - The value is read from the database, not the run's artifacts directory, so it reads the same
   on every host that shares the database. A typed result is stored whole whatever its size.
   An untyped `returns:` node's text past the 32 KiB node output cap is kept whole only in a
@@ -2058,9 +2057,9 @@ Each entry is one completed run:
   counts from that reset.
 - The list has no size bound: each entry holds its run's whole result.
 - The start says on the run's conversation how many runs each input read and since which run.
-- An unreadable run on the item, terminal record of a completed run of either workflow, or
-  ask row of a run in the list fails the starting run; no part of the list is read in its
-  place.
+- An unreadable run on the item, or an unreadable terminal record or ask row of a run in the
+  list, fails the starting run; no part of the list is read in its place. An unreadable
+  terminal record of a run outside the list, such as the reset run, does not.
 - In a pack's workflow, bare names in `history_of` and `reset_on` name the pack's own
   workflows, as they do in `result_of`.
 - As with `result_of`: a supplied value wins, the value is kept on resume, a run with no item

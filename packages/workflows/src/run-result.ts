@@ -323,9 +323,10 @@ type ItemInputStore = Pick<IWorkflowStore, 'getItemRuns' | 'listEventsForRuns' |
  * completed run of its workflow after the last completed run of its `resetOn` in that order.
  * No older run is read in place of the one chosen, and no history is read in part, so an item
  * run whose row does not read throws: it may be one of them, and an unreadable row names no
- * workflow to rule it out. The completion record of every completed run of a named workflow
- * is read, because the order depends on all of them, so an unreadable one throws too: its
- * run may be the latest. An unreadable ask row of a run a history reads throws as well.
+ * workflow to rule it out. An unreadable completion record of a run whose value is read
+ * throws too, as does an unreadable ask row of a run a history reads. The order needs only
+ * each completion event's place in the event sequence, so a damaged record of a run that is
+ * only ordered (a superseded run, one before the window, the reset run) does not.
  */
 export async function readItemInputs(
   store: ItemInputStore,
@@ -349,21 +350,39 @@ export async function readItemInputs(
   const candidates = runs.filter(
     run => run.status === 'completed' && run.completed_at !== null && named.has(run.workflow_name)
   );
-  const events: ReadonlyMap<string, WorkflowEventRow[]> =
+  // Ordering reads only each event's `event_order`, which a tolerant read keeps when the
+  // event's data does not parse.
+  const placed: ReadonlyMap<string, WorkflowEventRow[]> =
     candidates.length === 0
       ? new Map()
       : await store.listEventsForRuns(
           candidates.map(run => run.id),
-          ['workflow_completed'],
-          // A tolerant read turns a malformed record into an empty one, which reads as none.
-          { strict: true }
+          ['workflow_completed']
         );
-  const completed = completedInOrder(candidates, events);
+  const completed = completedInOrder(candidates, placed);
   const byWorkflow = groupBy(completed, run => run.workflow_name);
   const windows = new Map<string, { runs: WorkflowRun[]; reset: WorkflowRun | undefined }>();
   for (const [input, request] of requests)
     if (request.kind === 'history') windows.set(input, historyWindow(completed, request));
   const inWindows = [...windows.values()].flatMap(window => window.runs);
+  // A plain request reads only the latest run; a request at a commit may read any of them.
+  const read = [
+    ...[...requests.values()].flatMap(request =>
+      request.kind === 'result'
+        ? (byWorkflow.get(request.workflow) ?? []).slice(request.at === undefined ? -1 : 0)
+        : []
+    ),
+    ...inWindows,
+  ];
+  const events: ReadonlyMap<string, TerminalRecordEvent[]> =
+    read.length === 0
+      ? new Map()
+      : await store.listEventsForRuns(
+          [...new Set(read.map(run => run.id))],
+          ['workflow_completed'],
+          // A tolerant read turns a malformed record into an empty one, which reads as none.
+          { strict: true }
+        );
   const asks = inWindows.length === 0 ? new Map() : await asksByRun(store, item.id, inWindows);
   const results = new Map<string, ItemInputRead>();
   for (const [input, request] of requests) {
