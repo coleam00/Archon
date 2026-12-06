@@ -20,8 +20,12 @@ export interface InlineToolCall
       'output' | 'outputTruncated' | 'status' | 'refused' | 'exitCode'
     >
   > {
-  /** The tool's own name (`Bash`, `command_execution`, an MCP tool). */
-  name: string;
+  /**
+   * The tool's own name (`Bash`, `command_execution`, an MCP tool). Absent only for a
+   * refusal the turn never started: the provider declined a call it never announced, so
+   * no name was ever recorded.
+   */
+  name?: string;
   /** The provider's display title for this call when it gave one, such as the command it runs. */
   title?: string;
   input: Extract<ProviderEvent, { type: 'tool_call' }>['rawInput'];
