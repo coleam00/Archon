@@ -424,26 +424,13 @@ export async function liveResourceSlotHolders(
 
 /**
  * How many live holders a slot has, read outside any transaction: it takes no write lock
- * and releases nothing. The count may be stale by the time the caller acts, so it can only
+ * and releases nothing. It reads the last commit on both adapters, so a release still open
+ * counts once it commits. The count may be stale by the time the caller acts, so it can only
  * tell a waiter that admitting now would certainly fail; the decision itself stays in the
  * locked transaction.
- *
- * Undefined when a transaction holding the slot's lock (`lockResourceSlot`) is still open, as
- * a release can be: the caller then goes to admission, which waits on that lock and so keeps
- * the order a waiter already had. SQLite needs no check: it runs a process's statements after
- * its open transaction, and another process's release counts from its commit. PostgreSQL reads
- * the last commit without waiting, so it tries a share lock on the slot row that skips a
- * locked row and ends with the statement; a slot with no row yet also reads as undefined.
  */
-export async function countLiveSlotHolders(resource: string): Promise<number | undefined> {
+export async function countLiveSlotHolders(resource: string): Promise<number> {
   const db = getDatabase();
-  if (getDatabaseType() === 'postgresql') {
-    const slot = await db.query(
-      'SELECT 1 FROM remote_agent_resource_slots WHERE resource_key = $1 FOR SHARE SKIP LOCKED',
-      [resource]
-    );
-    if (slot.rows.length === 0) return undefined;
-  }
   const read: TransactionQuery = (sql, params) => db.query(sql, params);
   return (await readSlotHolders(read, resource)).live.length;
 }
@@ -517,7 +504,8 @@ export async function removeResourceSlotHolder(
  * block every admission `resourceStartBlocker` decides, whatever else the slot holds.
  *
  * Waiting hand starts are not queued among themselves: the first check after a slot frees takes
- * it, and a slot freed by another process counts as free once that process commits the release.
+ * it. A release counts once it commits, wherever it runs, so a check that overlaps it can find
+ * the slot full and wait for its next try while a later check takes the slot.
  */
 export async function pendingRunSlotFull(input: {
   resource: string;
@@ -529,8 +517,10 @@ export async function pendingRunSlotFull(input: {
     [input.runId]
   );
   if (run.rows[0]?.status !== 'pending') return false;
-  const seen = await countLiveSlotHolders(input.resource);
-  return seen !== undefined && seen >= (await admissionCapacity(input.resource, input.capacity));
+  return (
+    (await countLiveSlotHolders(input.resource)) >=
+    (await admissionCapacity(input.resource, input.capacity))
+  );
 }
 
 /**

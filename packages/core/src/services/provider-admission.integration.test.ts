@@ -459,7 +459,7 @@ describe('attempt holder liveness', () => {
       return { holder, first, second };
     }
 
-    test('a release in another process counts from its commit: a poll during it waits for the next release', async () => {
+    test('a release counts from its commit: a poll during it waits for the next release', async () => {
       const { holder, first, second } = await waitingBehind();
       const other = new Database(join(root, 'archon.db'));
       try {
@@ -476,34 +476,6 @@ describe('attempt holder liveness', () => {
       expect(await attempt(second)).toEqual({ admitted: true, live: 1 });
       // The earlier waiter is refused again and keeps waiting; nothing fails it.
       expect(await attempt(first)).toEqual({ admitted: false, live: 1 });
-    });
-
-    test("a release in the same process keeps the earlier waiter's place", async () => {
-      const { holder, first, second } = await waitingBehind();
-      let deleted!: () => void;
-      const releaseOpen = new Promise<void>(resolve => {
-        deleted = resolve;
-      });
-      let commit!: () => void;
-      const committed = new Promise<void>(resolve => {
-        commit = resolve;
-      });
-      const release = getDatabase().withTransaction(async query => {
-        await query('DELETE FROM remote_agent_resource_slot_holders WHERE holder_id = $1', [
-          holder,
-        ]);
-        deleted();
-        await committed;
-      });
-      await releaseOpen;
-      // SQLite: the adapter runs this process's statements in order, so the poll reads after the commit.
-      const firstPoll = attempt(first);
-      commit();
-      await release;
-      // The two attempts compete once the release has committed; the earlier one wins.
-      const secondPoll = attempt(second);
-      expect(await firstPoll).toEqual({ admitted: true, live: 1 });
-      expect(await secondPoll).toEqual({ admitted: false, live: 1 });
     });
   });
 

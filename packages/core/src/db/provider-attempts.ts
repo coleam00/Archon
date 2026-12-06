@@ -40,7 +40,8 @@ export function providerResourceKey(provider: string): string {
  * provably gone is not counted, so the transaction still reaches it and releases it.
  *
  * Waiting attempts are not queued among themselves: the first check after a slot frees takes
- * it, and a slot freed by another process counts as free once that process commits the release.
+ * it. A release counts once it commits, wherever it runs, so a check that overlaps it can find
+ * the slot full and wait for its next try while a later check takes the slot.
  */
 export async function tryAdmitProviderAttempt(input: {
   provider: string;
@@ -50,7 +51,7 @@ export async function tryAdmitProviderAttempt(input: {
 }): Promise<{ admitted: boolean; live: number }> {
   const resource = providerResourceKey(input.provider);
   const seen = await countLiveSlotHolders(resource);
-  if (seen !== undefined && seen >= input.capacity) return { admitted: false, live: seen };
+  if (seen >= input.capacity) return { admitted: false, live: seen };
   return getDatabase().withTransaction(async query => {
     await lockConfiguredResourceSlot(query, resource, input.capacity);
     const live = (await liveResourceSlotHolders(query, resource)).length;

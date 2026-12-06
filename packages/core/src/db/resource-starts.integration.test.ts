@@ -1379,7 +1379,7 @@ describe('resource slot holders', () => {
     }
     const endRun = "UPDATE remote_agent_workflow_runs SET status = 'completed' WHERE id = ?";
 
-    test('a release in another process counts from its commit: a poll during it waits for the next release', async () => {
+    test('a release counts from its commit: a poll during it waits for the next release', async () => {
       const { holder, first, second, admit, poll } = await waitingBehind();
       const other = new Database(join(root, 'archon.db'));
       try {
