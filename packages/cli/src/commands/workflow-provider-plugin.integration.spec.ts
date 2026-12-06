@@ -289,7 +289,7 @@ integration(
         expect(rejected.code).not.toBe(0);
         expect(rejected.output).toContain(field);
         expect(rejected.output).toContain('test-provider');
-        expect(rejected.output).toContain('cannot load what the node names');
+        expect(rejected.output).toContain('cannot honour what the node names');
       }
       await writeFile(
         join(workflowDir, 'echo.yaml'),

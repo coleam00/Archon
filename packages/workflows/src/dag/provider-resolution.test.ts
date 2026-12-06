@@ -94,7 +94,7 @@ describe('executor capability ownership', () => {
           })
         )
       ).rejects.toThrow(
-        "Node 'work' (provider 'claude') names skills, but that provider cannot load what the node names."
+        "Node 'work' (provider 'claude') names skills, but that provider cannot honour what the node names."
       );
       expect(factory).not.toHaveBeenCalled();
     });
@@ -684,7 +684,7 @@ describe('executeDagWorkflow -- skills options', () => {
     expect(nodeConfig?.agents).toEqual(agentsMap);
   });
 
-  it('warns user when Codex DAG node has inline agents', async () => {
+  it('refuses a Codex DAG node with inline agents before any node runs', async () => {
     mockGetAgentProviderDag.mockReturnValue({
       sendQuery: mockSendQueryDag,
       checkCredential: async () => ({ state: 'not_checked' as const, source: 'native' as const }),
@@ -696,34 +696,65 @@ describe('executeDagWorkflow -- skills options', () => {
     const platform = createMockPlatform();
     const workflowRun = makeWorkflowRun();
 
-    await executeDagWorkflow(
-      dagOptions({
-        deps: mockDeps,
-        platform,
-        cwd: testDir,
-        workflow: {
-          name: 'dag-codex-agents',
-          nodes: [
-            {
-              id: 'review',
-              kind: 'agent',
-              source: { kind: 'command', name: 'my-cmd' },
-              provider: 'codex',
-              agents: {
-                'brief-gen': { description: 'd', prompt: 'p' },
+    await expect(
+      executeDagWorkflow(
+        dagOptions({
+          deps: mockDeps,
+          platform,
+          cwd: testDir,
+          workflow: {
+            name: 'dag-codex-agents',
+            nodes: [
+              {
+                id: 'review',
+                kind: 'agent',
+                source: { kind: 'command', name: 'my-cmd' },
+                provider: 'codex',
+                agents: {
+                  'brief-gen': { description: 'd', prompt: 'p' },
+                },
               },
-            },
-          ],
-        },
-        workflowRun,
-        workflowProvider: 'codex',
-        config: { ...minimalConfig, assistant: 'codex' },
-      })
-    );
+            ],
+          },
+          workflowRun,
+          workflowProvider: 'codex',
+          config: { ...minimalConfig, assistant: 'codex' },
+        })
+      )
+    ).rejects.toThrow("Node 'review' (provider 'codex') names agents");
+    expect(mockSendQueryDag).not.toHaveBeenCalled();
+  });
 
-    expect(deliveredMessages(platform)).toContain(
-      "Warning: Node 'review' uses agents but codex doesn't support it — this will be ignored."
-    );
+  it('refuses a Codex DAG node that declares a tool restriction before any node runs', async () => {
+    const mockDeps = createMockDeps();
+    const platform = createMockPlatform();
+    const workflowRun = makeWorkflowRun();
+
+    await expect(
+      executeDagWorkflow(
+        dagOptions({
+          deps: mockDeps,
+          platform,
+          cwd: testDir,
+          workflow: {
+            name: 'dag-codex-tools',
+            nodes: [
+              {
+                id: 'scout',
+                kind: 'agent',
+                source: { kind: 'command', name: 'my-cmd' },
+                provider: 'codex',
+                allowed_tools: ['Read'],
+              },
+            ],
+          },
+          workflowRun,
+          workflowProvider: 'codex',
+          config: { ...minimalConfig, assistant: 'codex' },
+        })
+      )
+    ).rejects.toThrow("Node 'scout' (provider 'codex') names allowed_tools/denied_tools");
+    expect(mockSendQueryDag).not.toHaveBeenCalled();
   });
 });
 

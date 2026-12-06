@@ -285,6 +285,11 @@ skill. Direct Codex chat and other non-workflow calls keep their normal Codex be
   required names and write the explicit `$skill-name` invocation instead. An
   all-optional list runs without those skills and records why (see
   [Optional skills](#optional-skills)).
+- **`agents:` and tool restrictions fail the run on Codex** — Codex cannot start a
+  declared role or apply `allowed_tools`/`denied_tools`, so a node naming either on
+  Codex fails the run before any node starts, naming the field. Codex's own
+  multi-agent tools keep working; use `fan_out:` for independent isolation. For a
+  read-only scout, run it on a provider whose `toolRestrictions` capability is true.
 - **Omission and `skills: []`** — both keep the automatic catalog off on Codex
   workflow nodes. Exact-loading providers interpret `[]` as an empty declared set.
 - **SKILL.md format** — Codex parses the same `name`/`description` frontmatter

@@ -422,13 +422,7 @@ export function ignoredNodeFields(
   const inherited = (own: unknown, workflow: unknown): IgnoredField['source'] | undefined =>
     own !== undefined ? 'node' : workflow !== undefined ? 'workflow' : undefined;
   const capChecks: [string, keyof ProviderCapabilities, IgnoredField['source'] | undefined][] = [
-    [
-      'allowed_tools/denied_tools',
-      'toolRestrictions',
-      node.allowed_tools !== undefined || node.denied_tools !== undefined ? 'node' : undefined,
-    ],
     ['hooks', 'hooks', inherited(node.hooks, undefined)],
-    ['agents', 'agents', inherited(node.agents, undefined)],
     [
       'effort',
       'effortControl',
@@ -635,16 +629,38 @@ function reportedEffort(
 }
 
 /**
- * Node fields that name a capability for the node to load. Each is also the key of
- * the provider capability that honours it. Running the node without what it named
+ * Node fields that name a capability the node's provider must honour. Each is also the key
+ * of the provider capability that honours it. Running the node without what it named
  * would produce output from a setup its author did not intend, so a mismatch fails
  * the run instead of warning like the other capability axes. An `mcp:` or skill
  * declared `optional: true` names no requirement; resolution records its absence.
  * `tools:` is honoured by the `nativeTools` capability.
+ *
+ * `allowed_tools`/`denied_tools` and `agents:` are here for the same reason from the other
+ * side: a provider that cannot apply a restriction or start a declared role would run the
+ * node wider than its author wrote it, which #3568 rules out ("unsupported exact selection
+ * fails before any spend, never silently broadens access").
  */
-export const SCOPED_CAPABILITIES = ['mcp', 'skills', 'plugins', 'nativeTools'] as const;
+export const SCOPED_CAPABILITIES = [
+  'mcp',
+  'skills',
+  'plugins',
+  'nativeTools',
+  'toolRestrictions',
+  'agents',
+] as const;
 
 export type ScopedCapability = (typeof SCOPED_CAPABILITIES)[number];
+
+/** The node field each scoped capability is named by, as an author writes it. */
+export const SCOPED_CAPABILITY_FIELD: Record<ScopedCapability, string> = {
+  mcp: 'mcp',
+  skills: 'skills',
+  plugins: 'plugins',
+  nativeTools: 'tools',
+  toolRestrictions: 'allowed_tools/denied_tools',
+  agents: 'agents',
+};
 
 export function namesScopedCapability(node: DagNode, capability: ScopedCapability): boolean {
   switch (capability) {
@@ -660,6 +676,10 @@ export function namesScopedCapability(node: DagNode, capability: ScopedCapabilit
       return 'plugins' in node && (node.plugins?.length ?? 0) > 0;
     case 'nativeTools':
       return node.kind === 'agent' && node.tools !== undefined;
+    case 'toolRestrictions':
+      return node.allowed_tools !== undefined || node.denied_tools !== undefined;
+    case 'agents':
+      return node.agents !== undefined;
   }
 }
 
@@ -674,11 +694,16 @@ export function scopedCapabilityMismatchMessage(
   mismatches: readonly ScopedCapabilityMismatch[]
 ): string {
   const list = mismatches
-    .map(m => `Node '${m.nodeId}' (provider '${m.provider}') names ${m.capabilities.join(', ')}`)
+    .map(
+      m =>
+        `Node '${m.nodeId}' (provider '${m.provider}') names ${m.capabilities
+          .map(capability => SCOPED_CAPABILITY_FIELD[capability])
+          .join(', ')}`
+    )
     .join('; ');
   return (
     `${list}, but ${mismatches.length === 1 ? 'that provider cannot' : 'those providers cannot'} ` +
-    'load what the node names. Remove the field from the node or use a provider whose ' +
+    'honour what the node names. Remove the field from the node or use a provider whose ' +
     'capability is true (see the provider capability matrix).'
   );
 }
