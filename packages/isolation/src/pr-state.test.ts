@@ -18,6 +18,14 @@ interface ExecResult {
   stderr: string;
 }
 
+// The GITHUB_URL readGitHubHost() sees; unset means github.com only.
+let githubUrl: string | undefined;
+// readGitHubHost() for a bare origin: the host it names, or github.com when unset.
+function testGitHubHost(): { host: string; webUrl: string } {
+  const web = new URL(githubUrl ?? 'https://github.com');
+  return { host: web.host, webUrl: web.origin };
+}
+
 const mockExecFileAsync = mock(
   (_cmd: string, _args: string[]): Promise<ExecResult> =>
     Promise.resolve({ stdout: '', stderr: '' })
@@ -27,21 +35,16 @@ mock.module('@archon/git', () => ({
   toRepoPath: (p: string) => p,
   toBranchName: (b: string) => b,
   GITHUB_COM_HOST: { host: 'github.com', webUrl: 'https://github.com' },
-  readGitHubHost: () => mockReadGitHubHost(),
+  readGitHubHost: () => testGitHubHost(),
 }));
 
 import { getPrState, getPrsForCommit, type PrLookup } from './pr-state';
-import { toBranchName, toRepoPath, type GitHubHost } from '@archon/git';
+import { afterEach } from 'bun:test';
+import { toBranchName, toRepoPath } from '@archon/git';
 
-// readGitHubHost() with GITHUB_URL unset: github.com only.
-const mockReadGitHubHost = mock((): Partial<GitHubHost> | null => ({
-  host: 'github.com',
-  webUrl: 'https://github.com',
-}));
-const ENTERPRISE: Partial<GitHubHost> = {
-  host: 'ghe.example.com',
-  webUrl: 'https://ghe.example.com',
-};
+afterEach(() => {
+  githubUrl = undefined;
+});
 
 const REPO = toRepoPath('/workspace/repo');
 const BRANCH = toBranchName('feature-branch');
@@ -194,7 +197,7 @@ describe('getPrState', () => {
   );
 
   test('asks the GitHub Enterprise Server that GITHUB_URL names about a remote on it', async () => {
-    mockReadGitHubHost.mockReturnValueOnce(ENTERPRISE);
+    githubUrl = 'https://ghe.example.com';
     setupGhResponse(
       'deploy@ghe.example.com:owner/repo.git',
       '[{"state":"MERGED","headRefOid":"abc123"}]'
@@ -206,6 +209,34 @@ describe('getPrState', () => {
       expect.any(Object)
     );
   });
+
+  test.each([
+    ['https://github.com/owner/repo?tab=readme', 'github.com/owner/repo'],
+    ['https://github.com/owner/%72epo.git#readme', 'github.com/owner/repo'],
+    ['ssh://git@github.com:22/owner/repo.git', 'github.com/owner/repo'],
+  ])('asks about %s by the selector %s', async (remote, selector) => {
+    setupGhResponse(remote, '[{"state":"MERGED","headRefOid":"abc123"}]');
+    expect(await getPrState(BRANCH, REPO)).toEqual({ state: 'MERGED', headSha: 'abc123' });
+    expect(mockExecFileAsync.mock.calls[1][1]).toContain(selector);
+  });
+
+  test.each([
+    ['https://github.com/repo', undefined],
+    ['https://github.com/group/sub/repo', undefined],
+    ['https://github.com/owner/re%2Fpo', undefined],
+    ['https://github.com:8443/owner/repo', undefined],
+    ['http://ghe.example.com/owner/repo', 'https://ghe.example.com'],
+    ['git@ghe.example.com:owner/repo.git', 'https://ghe.example.com:8443'],
+  ])(
+    'reads %s on a GitHub host it cannot ask about as unavailable, not as no PR',
+    async (remote, configured) => {
+      githubUrl = configured;
+      setupGhResponse(remote, '[]');
+      expect(await getPrState(BRANCH, REPO)).toEqual({ state: 'UNAVAILABLE' });
+      expect(await getPrsForCommit('a'.repeat(40), REPO)).toEqual({ state: 'UNAVAILABLE' });
+      expect(mockExecFileAsync.mock.calls.filter(([cmd]) => cmd === 'gh')).toHaveLength(0);
+    }
+  );
 
   test('queries the custom remote when provided', async () => {
     setupGhResponse(
@@ -431,7 +462,7 @@ describe('getPrsForCommit', () => {
   });
 
   test('asks the GitHub Enterprise Server that GITHUB_URL names about a commit on it', async () => {
-    mockReadGitHubHost.mockReturnValueOnce(ENTERPRISE);
+    githubUrl = 'https://ghe.example.com';
     setupCommitResponse([[]], undefined, undefined, 'https://ghe.example.com/owner/repo.git');
     expect(await getPrsForCommit(COMMIT, REPO)).toEqual({ state: 'NONE' });
     const ghCalls = mockExecFileAsync.mock.calls.filter(([cmd]) => cmd === 'gh');

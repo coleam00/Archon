@@ -8,7 +8,7 @@ import {
   type ProjectBaseBranchInspection,
 } from '../schemas/codebase';
 import { access, rm, stat } from 'fs/promises';
-import { join, basename, isAbsolute, resolve } from 'path';
+import { join, basename, dirname, isAbsolute, resolve } from 'path';
 import type { IWorkflowHostStore } from '../workflows/host-store';
 import type { Codebase } from '../types';
 import {
@@ -289,11 +289,7 @@ function deriveRepoCloneTarget(validatedUrl: string): {
   targetPath: string;
 } {
   const workingUrl = validatedUrl.replace(/\/+$/, '');
-  const named = remoteOwnerRepo(workingUrl);
-  if (!named) {
-    throw new Error('Failed to clone repository: cannot read a host and repository from the URL');
-  }
-  const { owner: ownerName, repo: repoName } = named;
+  const { owner: ownerName, repo: repoName } = cloneOwnerRepo(workingUrl);
 
   // Clone into project-centric source/ directory
   const targetPath = getProjectSourcePath(ownerName, repoName);
@@ -302,9 +298,42 @@ function deriveRepoCloneTarget(validatedUrl: string): {
 }
 
 /**
- * The owner and repository a remote names: its last two path segments, or its
- * host and its only segment. A sub-group path keeps only the last two segments.
- * Project names (`codebases.name`) and clone directories are built from this.
+ * The owner and repository directory a clone is stored under: the last two path
+ * segments of a remote. A single-segment remote keeps its host and port as the
+ * owner, so repositories on two ports of one host stay apart. A source the
+ * parser does not read, such as the relative path `mirrors/app.git`, is a path:
+ * its parent directory and base name.
+ */
+function cloneOwnerRepo(source: string): { owner: string; repo: string } {
+  const parsed = parseGitRemote(source);
+  let owner: string | undefined;
+  let repo: string | undefined;
+  if (parsed.ok) {
+    const { host, port, segments } = parsed.remote;
+    repo = segments.at(-1);
+    owner = segments.at(-2) ?? (port === undefined ? host : `${host}:${port}`);
+  } else {
+    repo = basename(source).replace(/\.git$/, '');
+    const parent = dirname(source);
+    owner = parent === '.' ? undefined : basename(parent);
+  }
+  if (!isDirectoryName(owner) || !isDirectoryName(repo)) {
+    throw new Error(
+      'Failed to clone repository: cannot derive an owner and repository directory from the URL'
+    );
+  }
+  return { owner, repo };
+}
+
+/** One path component that stays inside its parent directory. */
+function isDirectoryName(name: string | undefined): name is string {
+  return !!name && name !== '.' && name !== '..' && !/[/\\\0]/.test(name);
+}
+
+/**
+ * The owner and repository a remote names for its project name: its last two
+ * path segments, or its host and its only segment. A sub-group path keeps only
+ * the last two segments.
  */
 function remoteOwnerRepo(remoteUrl: string): { owner: string; repo: string } | null {
   const parsed = parseGitRemote(remoteUrl);

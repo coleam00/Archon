@@ -166,7 +166,7 @@ With `GITHUB_URL` set, the adapter calls `https://github.example.com/api/v3`, cl
 - **Webhook:** create it on the Enterprise repository or organization, pointing at the same `/webhooks/github` endpoint with the same secret (Step 3).
 - **GitHub App mode:** register the App on the Enterprise instance (**Settings → Developer settings → GitHub Apps**) with the permissions listed in [GitHub App Setup](/adapters/github-app-setup/). The App's API calls and installation tokens go to the Enterprise instance.
 - **SDLC workflows:** the forge plugin needs a `forge.hosts` entry for the Enterprise host; see [forge plugin configuration](/reference/forge/#plugin-configuration).
-- **Worktree cleanup:** merged cleanup asks the Enterprise instance about a branch's pull requests through `gh`, so `gh` needs a login for that host (`gh auth login --hostname github.example.com`). Without one the lookup fails and cleanup keeps the worktree.
+- **Worktree cleanup:** merged cleanup asks the Enterprise instance about a branch's pull requests through `gh`, so `gh` needs a login for that host (`gh auth login --hostname github.example.com`). `gh` takes a host name without a port, so it cannot ask an instance whose `GITHUB_URL` names a non-default port. When the lookup cannot run or fails, cleanup keeps the worktree.
 
 Current limits: in App mode, git operations after the first clone (sync, workflow pushes) and per-user identity (`archon auth github`, the device flow) still target github.com. Use PAT mode on Enterprise Server for now.
 

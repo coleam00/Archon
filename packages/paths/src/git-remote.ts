@@ -23,7 +23,7 @@ export interface GitRemote {
   host: string;
   /** The port as written, even when it is the scheme's default. */
   port: number | undefined;
-  /** The repository path as written, without the leading slash. */
+  /** The repository path as written, without the leading slash, a query or a fragment. */
   path: string;
   /** `path` split on `/`, without empty segments, with a trailing `.git` removed. */
   segments: string[];
@@ -34,10 +34,11 @@ export type ParsedGitRemote = { ok: true; remote: GitRemote } | { ok: false };
 const UNRECOGNIZED: ParsedGitRemote = { ok: false };
 
 const URL_REMOTE =
-  /^([a-z][a-z\d+.-]*):\/\/(?:([^@/?#]*)@)?(\[[^\]/?#]+\]|[^:/?#@[\]\s]*)(?::(\d*))?(?:\/([^?#]*))?$/i;
+  /^([a-z][a-z\d+.-]*):\/\/(?:([^@/?#]*)@)?(\[[^\]/?#]+\]|[^:/?#@[\]\s]*)(?::(\d*))?(?:\/([^?#]*))?(?:[?#].*)?$/i;
 
 // Git reads `host:path` as scp-like only when no slash comes before the colon.
-const SCP_REMOTE = /^(?:([^@/:\s]+)@)?(\[[^\]/]+\]|[^@/:[\]\s]+):([^\s]+)$/;
+// The path may hold spaces; the trimmed value cannot end in one.
+const SCP_REMOTE = /^(?:([^@/:\s]+)@)?(\[[^\]/]+\]|[^@/:[\]\s]+):(.+)$/;
 
 export function parseGitRemote(remote: string): ParsedGitRemote {
   const value = remote.trim();

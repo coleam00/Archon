@@ -28,6 +28,13 @@ describe('parseGitRemote', () => {
     ['git://git.example.com/acme/app.git', { form: 'git', sshUser: undefined }],
     ['https://user:token@github.com/acme/app', { sshUser: undefined, path: 'acme/app' }],
     ['git@[::1]:acme/app', { host: '[::1]', segments: ['acme', 'app'] }],
+    ['git@host:acme/my app.git', { path: 'acme/my app.git', segments: ['acme', 'my app'] }],
+    ['https://github.com/acme/app?tab=readme', { path: 'acme/app', segments: ['acme', 'app'] }],
+    [
+      'https://github.com/acme/%61pp.git#x',
+      { path: 'acme/%61pp.git', segments: ['acme', '%61pp'] },
+    ],
+    ['https://localhost:8443/app', { host: 'localhost', port: 8443, segments: ['app'] }],
     ['file:///srv/git/app.git', { form: 'file', host: '', segments: ['srv', 'git', 'app'] }],
   ])('reads %s', (remote, expected) => {
     const parsed = parseGitRemote(remote);
@@ -45,7 +52,6 @@ describe('parseGitRemote', () => {
     'C:/repos/app',
     'C:\\repos\\app',
     'ftp://host/acme/app',
-    'https://github.com/acme/app?tab=readme',
     'app',
     '',
   ])('does not guess at %s', remote => {

@@ -2415,11 +2415,51 @@ describe('project names and clone targets from remotes', () => {
     }
   );
 
-  test('cloning over SSH as a user other than git keeps the SSH remote and names the repository', async () => {
+  test('cloning an scp remote as a user other than git hands git that remote and names the repository', async () => {
     expect(await cloned('deploy@github.com:acme/app.git')).toEqual({
       name: 'acme/app',
       repositoryUrl: 'deploy@github.com:acme/app.git',
       targetPath: '/home/test/.archon/workspaces/acme/app/source',
     });
+    expect(getGitCloneCall()?.[0]).toBe('deploy@github.com:acme/app.git');
   });
+
+  test.each([
+    [
+      'https://git.example.com:8443/app.git',
+      'https://git.example.com:8443/app.git',
+      'git.example.com:8443/app',
+    ],
+    ['https://git.example.com/app.git', 'https://git.example.com/app.git', 'git.example.com/app'],
+    [
+      'ssh://git.example.com:2222/app.git',
+      'ssh://git.example.com:2222/app.git',
+      'git.example.com:2222/app',
+    ],
+    [
+      'git@git.example.com:acme/my app.git',
+      'https://git.example.com/acme/my%20app.git',
+      'acme/my%20app',
+    ],
+  ])('cloning %s hands git %s and clones into %s', async (url, source, directory) => {
+    expect((await cloned(url)).targetPath).toBe(
+      `/home/test/.archon/workspaces/${directory}/source`
+    );
+    expect(getGitCloneCall()?.[0]).toBe(source);
+  });
+
+  test.each(['foo', 'deploy@github.com:acme/..'])(
+    'refuses to clone %s, which names no directory inside the workspace',
+    async url => {
+      await expect(cloneRepository(url)).rejects.toThrow('Failed to clone repository');
+      expect(getGitCloneCall()).toBeUndefined();
+    }
+  );
+
+  test.each([['git@git.example.com:acme/my app.git', 'acme/my app']])(
+    'a checkout with remote %s registers as %s',
+    async (remote, name) => {
+      expect(await registeredName(remote)).toBe(name);
+    }
+  );
 });
