@@ -168,7 +168,8 @@ export function describeSqlItemStopScopeConformance(makeHarness: () => Promise<H
         codebase_id: CONFORMANCE_CODEBASE_ID,
         parent_run_id: stop,
       });
-      const itemId = (await harness.store.getWorkflowRun(stop))?.item_id;
+      const itemId = (await harness.store.getWorkflowRun(stop))?.item_id ?? '';
+      expect(itemId).not.toBe('');
       expect(await harness.store.getWorkflowRunItemIds([child.id])).toEqual([itemId]);
       // A child's event, such as its resume, can reopen its root's item, so the read reaches it.
       const read =
