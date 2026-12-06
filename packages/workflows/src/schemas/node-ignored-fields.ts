@@ -175,5 +175,14 @@ export function ignoredFieldsForNode(
  * consulted, so its answer there is never reached.
  */
 export function isOutputFormatEnforced(node: DagNode | IncludeDirective): boolean {
-  return !ignoredFieldsForNode(node)?.fields.includes('output_format');
+  return !nodeIgnoresField(node, 'output_format');
+}
+
+/**
+ * Whether this node's kind accepts `field` in YAML but never reads it. The loader warns
+ * about such a field, and the resource validator skips checking what it names, since
+ * the run never loads it.
+ */
+export function nodeIgnoresField(node: DagNode | IncludeDirective, field: string): boolean {
+  return ignoredFieldsForNode(node)?.fields.includes(field) ?? false;
 }
