@@ -50,6 +50,8 @@ export interface LoopRun {
   resume: LoopResume;
   retryConfig: ReturnType<typeof getEffectiveNodeRetryConfig>;
   checkpointSession: SessionCheckpoint | undefined;
+  /** When run activity was last written; every iteration's turn shares it. */
+  activity: { at: number };
 }
 
 /** What a loop node accumulates across iterations; its failure, gate and completion records read it. */

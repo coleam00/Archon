@@ -128,6 +128,7 @@ const mockAdoptionMetadata = mock<typeof import('../../db/isolation-environments
 const mockAdoptedEnv = mock(async (): Promise<IsolationEnvironmentRow | null> => makeEnvRow());
 const mockUpdateIsolationStatus = mock(() => Promise.resolve());
 mock.module('../../db/isolation-environments', () => ({
+  withCheckoutRemoval: mock(),
   getById: mockAdoptedEnv,
   updateMetadata: mockAdoptionMetadata,
   createIsolationStore: mock(() => ({
@@ -161,7 +162,12 @@ const mockPiEnvVars: Record<string, readonly string[]> = {
   openai: ['OPENAI_API_KEY'],
 };
 
+const { processScopedProviderSettings } = await import(
+  '../../../../providers/src/maintained-descriptors'
+);
+
 mock.module('@archon/providers', () => ({
+  processScopedProviderSettings,
   providerRegistry,
   isRegisteredProvider: () => true,
   getRegistration: () => ({

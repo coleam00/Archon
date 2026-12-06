@@ -125,7 +125,7 @@ function priorMatchesCursor(prior: PriorRunRow, cursor: ResumeClaimCursor | unde
  * record of it is destroyed, or cleanup's removal claim is set on one. The checkout's records
  * are locked first, in their own statement, so a removal claim waits for this transaction:
  * either the claim committed before and is read here, or it lands after the resume commits
- * and removal's re-read (`getActiveUseBlocker`) sees the run running. Without the lock, a
+ * and the lease's holder read inside the claim sees the run running. Without the lock, a
  * PostgreSQL READ COMMITTED snapshot could let an uncommitted resume and the claim pass each
  * other. SQLite's write transaction gives the same order, and `rowLock` is empty there.
  * Locks run row (`lockPriorRun`) before records; removal locks only records.

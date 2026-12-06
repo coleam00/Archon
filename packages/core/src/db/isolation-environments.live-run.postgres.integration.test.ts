@@ -21,7 +21,11 @@ import { mkdtempSync } from 'node:fs';
 import { rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { WorktreeRemovalInProgressError } from '@archon/isolation';
+import {
+  WorktreeRemovalInProgressError,
+  type FailedRunRelease,
+  type IsolationEnvironmentRow,
+} from '@archon/isolation';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { ResumeCheckoutReleasedError } from '@archon/workflows/store';
 
@@ -48,13 +52,11 @@ describe.skipIf(!baseUrl)('isolation environments — real Postgres behavior', (
   let admin: PgPool;
   let db: import('./adapters/postgres').PostgresAdapter;
   let create: typeof import('./isolation-environments').create;
-  let withWorktreeRegistration: typeof import('./isolation-environments').withWorktreeRegistration;
+  let withCheckoutRemoval: typeof import('./isolation-environments').withCheckoutRemoval;
   let getById: typeof import('./isolation-environments').getById;
   let updateMetadata: typeof import('./isolation-environments').updateMetadata;
-  let getLiveRunOwningEnv: typeof import('./isolation-environments').getLiveRunOwningEnv;
-  let markWorktreeDestroyed: typeof import('./isolation-environments').markWorktreeDestroyed;
   let resumeWorkflowRun: typeof import('./workflow-run-resume').resumeWorkflowRun;
-  let getEnvUse: typeof import('./isolation-env-users').getEnvUse;
+  let readCheckoutHolders: typeof import('./isolation-env-users').readCheckoutHolders;
   let lockAdmission: typeof import('./resource-slots').lockAdmission;
 
   beforeAll(async () => {
@@ -75,16 +77,11 @@ describe.skipIf(!baseUrl)('isolation environments — real Postgres behavior', (
       getDatabaseType: () => 'postgresql',
     }));
 
-    ({
-      create,
-      getLiveRunOwningEnv,
-      getById,
-      updateMetadata,
-      markWorktreeDestroyed,
-      withWorktreeRegistration,
-    } = await import('./isolation-environments'));
+    ({ create, getById, updateMetadata, withCheckoutRemoval } = await import(
+      './isolation-environments'
+    ));
     ({ resumeWorkflowRun } = await import('./workflow-run-resume'));
-    ({ getEnvUse } = await import('./isolation-env-users'));
+    ({ readCheckoutHolders } = await import('./isolation-env-users'));
     ({ lockAdmission } = await import('./resource-slots'));
   }, 120000);
 
@@ -115,9 +112,22 @@ describe.skipIf(!baseUrl)('isolation environments — real Postgres behavior', (
 
   isolationStatusReadTests(() => db, createEnv);
 
+  /** The run the lease reads as holding `envId`'s checkout. */
+  async function holdingRun(
+    envId: string,
+    release?: FailedRunRelease,
+    excludeRunId?: string
+  ): Promise<{ id: string; status: string } | null> {
+    const { holder } = await readCheckoutHolders(envId, { release, excludeRunId });
+    return holder?.reason === 'live_run' ? { id: holder.runId, status: holder.runStatus } : null;
+  }
+
+  const retire = (observed: IsolationEnvironmentRow) =>
+    withCheckoutRemoval(observed, {}, markDestroyed => markDestroyed());
+
   test('removal holds no row lock, refuses a replacement registration and retires after removal', async () => {
     const env = await createEnv('pg-destruction-lock');
-    await withWorktreeRegistration(env, async markDestroyed => {
+    await withCheckoutRemoval(env, {}, async markDestroyed => {
       await db.withTransaction(async query => {
         await query("SET LOCAL lock_timeout = '20ms'");
         await query(
@@ -138,7 +148,7 @@ describe.skipIf(!baseUrl)('isolation environments — real Postgres behavior', (
     });
     expect((await getById(env.id))?.status).toBe('destroyed');
     const remove = mock(async () => undefined);
-    await expect(withWorktreeRegistration(env, remove)).rejects.toThrow('changed during cleanup');
+    await expect(withCheckoutRemoval(env, {}, remove)).rejects.toThrow('changed during cleanup');
     expect(remove).not.toHaveBeenCalled();
   });
 
@@ -169,37 +179,11 @@ describe.skipIf(!baseUrl)('isolation environments — real Postgres behavior', (
     const observed = (await getById(created.id))!;
     await updateMetadata(created.id, { label: 'replacement' });
     const replacement = (await getById(created.id))!;
-    await expect(markWorktreeDestroyed(observed)).rejects.toThrow('changed during cleanup');
+    await expect(retire(observed)).rejects.toThrow('changed during cleanup');
     expect(await getById(created.id)).toEqual(replacement);
-    await markWorktreeDestroyed(replacement);
+    await retire(replacement);
     expect((await getById(created.id))?.status).toBe('destroyed');
   });
-
-  for (const legacy of [false, true]) {
-    test(`retirement of the observed registration is idempotent (legacy: ${legacy})`, async () => {
-      const created = await createEnv(`pg-idempotent-${legacy}`);
-      if (legacy)
-        await db.query(
-          "UPDATE remote_agent_isolation_environments SET metadata = '{}'::jsonb WHERE id = $1",
-          [created.id]
-        );
-      const observed = (await getById(created.id))!;
-      await markWorktreeDestroyed(observed);
-      const destroyed = (await getById(created.id))!;
-      await markWorktreeDestroyed(observed);
-      await markWorktreeDestroyed(destroyed);
-      expect(await getById(created.id)).toEqual(destroyed);
-      await expect(updateMetadata(created.id, { adopted: true }, destroyed)).rejects.toThrow(
-        'changed during adoption'
-      );
-      if (legacy) {
-        await updateMetadata(created.id, { replaced: true });
-        const replacement = await getById(created.id);
-        await expect(markWorktreeDestroyed(observed)).rejects.toThrow('changed during cleanup');
-        expect(await getById(created.id)).toEqual(replacement);
-      }
-    });
-  }
 
   async function seedConversation(id: string, envId: string | null): Promise<void> {
     // One param per column: $1 doubles as a UUID id and a varchar platform id,
@@ -231,8 +215,8 @@ describe.skipIf(!baseUrl)('isolation environments — real Postgres behavior', (
     await seedConversation(conversationId, env.id);
     await seedRun(runId, conversationId, 'running');
 
-    await expect(getLiveRunOwningEnv(env.id)).resolves.toEqual({ id: runId, status: 'running' });
-    await expect(getLiveRunOwningEnv(env.id, undefined, runId)).resolves.toBeNull();
+    await expect(holdingRun(env.id)).resolves.toEqual({ id: runId, status: 'running' });
+    await expect(holdingRun(env.id, undefined, runId)).resolves.toBeNull();
   });
 
   test('a paused run attached through run metadata (sub-run / container stamp) pins the env', async () => {
@@ -242,7 +226,7 @@ describe.skipIf(!baseUrl)('isolation environments — real Postgres behavior', (
     await seedConversation(conversationId, null);
     await seedRun(runId, conversationId, 'paused', { isolation_env_id: env.id });
 
-    await expect(getLiveRunOwningEnv(env.id)).resolves.toEqual({ id: runId, status: 'paused' });
+    await expect(holdingRun(env.id)).resolves.toEqual({ id: runId, status: 'paused' });
   });
 
   test('an env whose conversation holds only terminal runs is NOT pinned (#2868)', async () => {
@@ -251,7 +235,7 @@ describe.skipIf(!baseUrl)('isolation environments — real Postgres behavior', (
     await seedConversation(conversationId, env.id);
     await seedRun('66666666-6666-4666-8666-666666666666', conversationId, 'completed');
 
-    await expect(getLiveRunOwningEnv(env.id)).resolves.toBeNull();
+    await expect(holdingRun(env.id)).resolves.toBeNull();
   });
 
   // The claimable set is one shared parameter list, but prove it on both dialects
@@ -263,7 +247,7 @@ describe.skipIf(!baseUrl)('isolation environments — real Postgres behavior', (
     await seedConversation(conversationId, env.id);
     await seedRun(runId, conversationId, 'failed');
 
-    await expect(getLiveRunOwningEnv(env.id)).resolves.toEqual({ id: runId, status: 'failed' });
+    await expect(holdingRun(env.id)).resolves.toEqual({ id: runId, status: 'failed' });
   });
 
   test('a failed run stops pinning once settled, or once inactive past the stale window', async () => {
@@ -274,14 +258,14 @@ describe.skipIf(!baseUrl)('isolation environments — real Postgres behavior', (
     await seedRun(runId, conversationId, 'failed');
     const stale = { kind: 'stale', staleDays: 7 } as const;
 
-    await expect(getLiveRunOwningEnv(env.id, { kind: 'settled' })).resolves.toBeNull();
+    await expect(holdingRun(env.id, { kind: 'settled' })).resolves.toBeNull();
     await failedDaysAgo(runId, 1);
-    await expect(getLiveRunOwningEnv(env.id, stale)).resolves.toEqual({
+    await expect(holdingRun(env.id, stale)).resolves.toEqual({
       id: runId,
       status: 'failed',
     });
     await failedDaysAgo(runId, 10);
-    await expect(getLiveRunOwningEnv(env.id, stale)).resolves.toBeNull();
+    await expect(holdingRun(env.id, stale)).resolves.toBeNull();
   });
 
   test('an old paused run pins the env through every release', async () => {
@@ -296,10 +280,8 @@ describe.skipIf(!baseUrl)('isolation environments — real Postgres behavior', (
     );
     const paused = { id: runId, status: 'paused' } as const;
 
-    await expect(getLiveRunOwningEnv(env.id, { kind: 'settled' })).resolves.toEqual(paused);
-    await expect(getLiveRunOwningEnv(env.id, { kind: 'stale', staleDays: 7 })).resolves.toEqual(
-      paused
-    );
+    await expect(holdingRun(env.id, { kind: 'settled' })).resolves.toEqual(paused);
+    await expect(holdingRun(env.id, { kind: 'stale', staleDays: 7 })).resolves.toEqual(paused);
   });
 
   async function failedDaysAgo(id: string, days: number): Promise<void> {
@@ -322,7 +304,7 @@ describe.skipIf(!baseUrl)('isolation environments — real Postgres behavior', (
         'UPDATE remote_agent_workflow_runs SET codebase_id = $1, working_path = $2 WHERE id = $3',
         [env.codebase_id, env.working_path, run]
       );
-      await expect(getLiveRunOwningEnv(env.id)).resolves.toEqual({ id: run, status });
+      await expect(holdingRun(env.id)).resolves.toEqual({ id: run, status });
     }
   );
 
@@ -351,7 +333,7 @@ describe.skipIf(!baseUrl)('isolation environments — real Postgres behavior', (
     const env = await createEnv('pg-resume-refused');
     const runId = await seedFailedRunOn(env);
     await expect(
-      withWorktreeRegistration(env, async () => {
+      withCheckoutRemoval(env, { force: true }, async () => {
         await expect(resumeWorkflowRun(runId)).rejects.toBeInstanceOf(ResumeCheckoutReleasedError);
         expect(await runStatus(runId)).toBe('failed');
         throw new Error('removal failed');
@@ -363,7 +345,7 @@ describe.skipIf(!baseUrl)('isolation environments — real Postgres behavior', (
   test('a failed run whose checkout was removed is refused on resume', async () => {
     const env = await createEnv('pg-resume-after-removal');
     const runId = await seedFailedRunOn(env);
-    await withWorktreeRegistration(env, markDestroyed => markDestroyed());
+    await withCheckoutRemoval(env, { force: true }, markDestroyed => markDestroyed());
     await expect(resumeWorkflowRun(runId)).rejects.toBeInstanceOf(ResumeCheckoutReleasedError);
     expect(await runStatus(runId)).toBe('failed');
   });
@@ -383,7 +365,7 @@ describe.skipIf(!baseUrl)('isolation environments — real Postgres behavior', (
     throw new Error(`no backend waited on a lock in: ${statement}`);
   }
 
-  test('a removal claim waits for a resume holding the checkout, whose run removal then re-reads as running', async () => {
+  test('a removal claim waits for a resume holding the checkout, whose run the lease then reads as running', async () => {
     const env = await createEnv('pg-resume-lock');
     const runId = await seedFailedRunOn(env);
     // With a run limit the resume takes the admission lock after its checkout lock. Holding
@@ -403,18 +385,18 @@ describe.skipIf(!baseUrl)('isolation environments — real Postgres behavior', (
       await isHeld;
       const resume = resumeWorkflowRun(runId);
       await lockWaitOn('pg_advisory_xact_lock');
-      // As removeEnvironment does: retire only when the re-read finds no running owner.
-      const removal = withWorktreeRegistration(env, async markDestroyed => {
-        const { releasedOwner } = await getEnvUse(env.id, { kind: 'settled' });
-        if (!releasedOwner) await markDestroyed();
-        return releasedOwner;
-      });
+      const removal = withCheckoutRemoval(env, { release: { kind: 'settled' } }, markDestroyed =>
+        markDestroyed()
+      );
       // The claim cannot land while the resume's transaction holds the checkout's records.
       await lockWaitOn('UPDATE remote_agent_isolation_environments');
       release();
       await holder;
       expect((await resume).status).toBe('running');
-      expect(await removal).toEqual({ id: runId, status: 'running' });
+      expect(await removal).toMatchObject({
+        kind: 'held',
+        holder: { runId, runStatus: 'running' },
+      });
       expect((await getById(env.id))?.status).toBe('active');
     } finally {
       release();

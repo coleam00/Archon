@@ -43,7 +43,7 @@ export async function runUntilStructuredOutputValid(
   resumeSessionId: string | undefined,
   forksNamedSource: boolean
 ): Promise<void> {
-  const maxReasks = structuredOutputMaxReasks(pc.capabilities, !!pc.nodeOptions?.outputFormat);
+  const maxReasks = structuredOutputMaxReasks(pc.capabilities, !!pc.queryOptions.outputFormat);
   const total: AttemptUsage = { costUsd: undefined, tokens: undefined };
   let reaskAttempt = 0;
   let reaskPrompt = finalPrompt;
@@ -61,7 +61,6 @@ export async function runUntilStructuredOutputValid(
         )
       );
     } finally {
-      await state.watchdogResets.flush();
       foldPassUsage(pc.node.id, state, total);
     }
 
@@ -71,7 +70,7 @@ export async function runUntilStructuredOutputValid(
     // When output_format is set and the provider returned structured_output, use
     // it instead of the concatenated assistant text. Each provider normalizes its
     // own structured output onto the result chunk — no provider branching here.
-    if (!pc.nodeOptions?.outputFormat) return;
+    if (!pc.queryOptions.outputFormat) return;
 
     const miss = acceptStructuredOutput(pc, state);
     if (miss === undefined) return;

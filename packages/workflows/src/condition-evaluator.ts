@@ -46,9 +46,8 @@ import {
   type JsonValue,
 } from './output-ref';
 import {
-  findUnsupportedNestedWhenRef,
-  assertSupportedWhenOutputRefs,
   parseWhenExpression,
+  unsupportedWhenReference,
   type WhenAtom,
   type WhenAtomRef,
 } from './when-atom';
@@ -282,15 +281,12 @@ export function evaluateCondition(
   options?: { loopPrevOutputs?: ReadonlyMap<string, NodeOutput> }
 ): { result: boolean; parsed: boolean } {
   const trimmed = expr.trim();
-  assertSupportedWhenOutputRefs(trimmed);
-  const nestedRef = findUnsupportedNestedWhenRef(trimmed);
-  if (nestedRef)
-    throw new Error(
-      `Reference '${nestedRef.reference}' uses nested shorthand; use canonical '.output' spelling for nested paths.`
-    );
-
   const orClauses = parseWhenExpression(trimmed, options?.loopPrevOutputs !== undefined);
   if (orClauses === null) {
+    // An unsupported reference form fails the node like any unresolvable reference;
+    // other bad syntax skips it.
+    const unsupported = unsupportedWhenReference(trimmed);
+    if (unsupported !== undefined) throw new Error(unsupported);
     getLog().debug({ expr }, 'condition_parse_failed');
     return { result: false, parsed: false };
   }

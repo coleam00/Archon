@@ -11,10 +11,9 @@ import {
  */
 import type { WorkflowRun, WorkflowRunStatus } from '@archon/workflows/schemas/workflow-run';
 import {
+  LIVE_WORKFLOW_STATUSES,
   RESUMABLE_WORKFLOW_STATUSES,
   TERMINAL_WORKFLOW_STATUSES,
-  isTerminalRunStatus,
-  workflowRunStatusSchema,
 } from '@archon/workflows/schemas/workflow-run';
 import { getDatabaseType, getDialect, pool } from './connection';
 import type { TransactionQuery } from './resource-slots';
@@ -112,8 +111,8 @@ export async function getWorkflowRunForAttention(
 
 /**
  * Find the newest run with `metadata.isolation_env_id === envId` for container
- * listing. A null result only means no metadata match; cleanup uses
- * `getLiveRunOwningEnv` to check wider ownership before removing an environment.
+ * listing. A null result only means no metadata match; cleanup reads the checkout's
+ * holders (`readCheckoutHolders`) before removing an environment.
  */
 export async function getRunByIsolationEnvId(envId: string): Promise<WorkflowRun | null> {
   const extract = getDialect().jsonText('metadata', ISOLATION_ENV_ID_METADATA_KEY);
@@ -234,9 +233,9 @@ export async function getPausedWorkflowRun(
 export { STALE_PENDING_AGE_MS } from '@archon/workflows/workflow-path-lock';
 
 /**
- * The term that keeps a run read to live runs: `status IN (<every status that is not
- * terminal>)`, on `alias.status` when given. Every writer holds `status` to
- * `workflowRunStatusSchema`, so it selects the same rows as `NOT IN (<terminal statuses>)`.
+ * The term that keeps a run read to live runs: `status IN (<LIVE_WORKFLOW_STATUSES>)`, on
+ * `alias.status` when given. Every writer holds `status` to `workflowRunStatusSchema`, so it
+ * selects the same rows as `NOT IN (<terminal statuses>)`.
  * It is stated positively for both planners. Postgres estimates a `NOT IN` it has no statistics
  * for as nearly every row, and so scans a restored or bulk-loaded history until it is analyzed.
  * It is the predicate of the live-run partial indexes (`idx_workflow_runs_live`,
@@ -244,10 +243,7 @@ export { STALE_PENDING_AGE_MS } from '@archon/workflows/workflow-path-lock';
  * its terms as written, list order included.
  */
 export function liveRunCondition(alias?: string): string {
-  const statuses = workflowRunStatusSchema.options
-    .filter(status => !isTerminalRunStatus(status))
-    .map(status => `'${status}'`)
-    .join(', ');
+  const statuses = LIVE_WORKFLOW_STATUSES.map(status => `'${status}'`).join(', ');
   return `${alias === undefined ? '' : `${alias}.`}status IN (${statuses})`;
 }
 

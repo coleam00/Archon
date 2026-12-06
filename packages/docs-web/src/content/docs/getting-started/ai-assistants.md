@@ -84,7 +84,7 @@ Claude Code authenticates from its environment, or from its own login when the e
 - **OAuth token.** Run `claude setup-token` and set `CLAUDE_CODE_OAUTH_TOKEN=sk-ant-oat01-...` in `~/.archon/.env`.
 - **API key.** Create a key at [console.anthropic.com/settings/keys](https://console.anthropic.com/settings/keys) and set `CLAUDE_API_KEY=sk-ant-...`. Archon hands it to Claude Code as `ANTHROPIC_API_KEY` only when neither `CLAUDE_CODE_OAUTH_TOKEN` nor `ANTHROPIC_API_KEY` is set, so an OAuth token wins over `CLAUDE_API_KEY`.
 
-`CLAUDE_USE_GLOBAL_AUTH=true` tells the server's startup check that you rely on `claude /login`. Claude Code never reads it. The CLI sets it when no Claude token or key is set, and so does the server unless `TOKEN_ENCRYPTION_KEY` is set. With `store: database`, a credential a user connects in Archon takes precedence over these install-wide settings for that user's runs (see [Per-user credentials](#per-user-credentials-and-ai-settings)).
+`CLAUDE_USE_GLOBAL_AUTH=true` tells the server's startup check that you rely on `claude /login`. Claude Code never reads it. The server sets it at startup when no Claude token or key is set, unless `TOKEN_ENCRYPTION_KEY` is set. With `store: database`, a credential a user connects in Archon takes precedence over these install-wide settings for that user's runs (see [Per-user credentials](#per-user-credentials-and-ai-settings)).
 
 ### Claude config keys
 
@@ -228,7 +228,7 @@ assistants:
     maxConcurrent: 2                    # install-wide cap on concurrent Pi attempts; read from ~/.archon/config.yaml
 ```
 
-`env` applies to the whole process, and `maxConcurrent` is an install-wide cap enforced by [provider admission](/reference/configuration/#provider-concurrency-caps); a per-run `--config` layer refuses both. Use codebase env vars, not `assistants.pi.env`, for secrets that vary per project.
+`env` applies to the whole process, and `maxConcurrent` is an install-wide cap enforced by [provider admission](/reference/configuration/#provider-concurrency-caps); repository `.archon/config.yaml` and per-run `--config` layers refuse both. Set them in `~/.archon/config.yaml`. Use codebase env vars, not `assistants.pi.env`, for secrets that vary per project.
 
 Model references can nest slashes, as in `openrouter/qwen/qwen3-coder`. Archon reads Pi's model catalog from `~/.pi/agent/models-store.json`, or `$PI_CODING_AGENT_DIR/models-store.json` when that variable is set. If a model is newer than your catalog, run `pi update --models` and retry. Archon never refreshes the catalog itself and never substitutes another model when a lookup fails.
 

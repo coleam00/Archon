@@ -32,7 +32,8 @@
     "./env-path": "./src/env-path.ts",
     "./home-identity": "./src/home-identity.ts",
     "./managed-script": "./src/managed-script.ts",
-    "./source-commit": "./src/source-commit.ts"
+    "./source-commit": "./src/source-commit.ts",
+    "./git-remote": "./src/git-remote.ts"
   },
   "scripts": {
     "test": "bun run ../../scripts/package-tests.ts"

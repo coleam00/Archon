@@ -3,9 +3,6 @@ import type { WorkflowDeps } from '../deps';
 import { runSubprocess } from '../subprocess';
 import { getLog } from './log';
 
-/** Throttle state for cancel checks (reads — no write contention in WAL mode) */
-export const lastNodeCancelCheck = new Map<string, number>();
-
 export const CANCEL_CHECK_INTERVAL_MS = 10_000;
 
 /**
@@ -103,8 +100,5 @@ export async function runSubprocessUntilRunStops(
     clearInterval(poll);
   }
 }
-
-/** Throttle state for activity heartbeat writes (only used for stale/zombie detection) */
-export const lastNodeActivityUpdate = new Map<string, number>();
 
 export const ACTIVITY_HEARTBEAT_INTERVAL_MS = 60_000;

@@ -404,7 +404,12 @@ const mockPiEnvVars: Record<string, readonly string[]> = {
   huggingface: ['HF_TOKEN'],
 };
 
+const { processScopedProviderSettings } = await import(
+  '../../../providers/src/maintained-descriptors'
+);
+
 mock.module('@archon/providers', () => ({
+  processScopedProviderSettings,
   providerRegistry,
   getRegistration: (provider: string) => {
     // The real registry throws for an unknown id.
@@ -568,6 +573,9 @@ mock.module('../orchestrator/prompt-builder', () => ({
 }));
 
 mock.module('../db/isolation-environments', () => ({
+  withCheckoutRemoval: mock(),
+  // Project deletion lists the project's environments; these projects have none.
+  listByCodebase: mock(async () => []),
   getById: mockAdoptedEnvironment,
   findLatestByCodebaseAndWorkingPath: mockResumedEnvironment,
   updateMetadata: mockAdoptionMetadata,

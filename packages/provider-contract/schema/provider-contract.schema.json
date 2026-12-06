@@ -915,6 +915,13 @@
             ]
           },
           "minItems": 1
+        },
+        "envVars": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
         }
       },
       "required": [
