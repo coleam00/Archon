@@ -32,6 +32,7 @@ import {
   withPriority,
   type AskQueueItem,
   type AttentionQueueItemSources,
+  type AttentionScope,
   type AttentionQueueItemWithoutRun,
   type CodebaseCache,
   type AttentionQueueItem,
@@ -44,7 +45,7 @@ import {
 import { readDependsOn, waitsOn } from './item-depends-on';
 import { readHoldingItemEnd, type ItemEndStore } from './item-end';
 import { readItemStopped, type ItemStopped } from './schemas/run-metadata';
-import { readOwnClose } from './work-order';
+import { itemsAffectedBy, readOwnClose } from './work-order';
 import type { WorkflowEventRow } from './schemas/workflow-event';
 import { getTerminalRecord, terminalReason } from './terminal-record';
 import type { TerminalRecord } from './schemas/terminal-record';
@@ -239,6 +240,7 @@ export type StoppedItemStore = Pick<
   | 'getCodebase'
   | 'getItemMerge'
   | 'listItemLinks'
+  | 'getWorkflowRunsByIds'
 > &
   ItemEndStore;
 
@@ -325,16 +327,16 @@ function failedStop(
  * The items runs stopped, for `AttentionQueueSource.itemsWithoutRun`, but for an item whose
  * end holds (`readHoldingItemEnd`), where an operator said nothing more happens on it, or
  * whose merge is recorded (`getItemMerge`), where its change landed. Neither compares times:
- * a run that failed after the merge leaves the item done. With `scope`, only the items the stops
- * it covers stopped (`IWorkflowStore.listStoppedItemRuns`).
+ * a run that failed after the merge leaves the item done. With `scope`, only the stops it covers
+ * (`AttentionScope`).
  */
 export async function stoppedItems(
   store: StoppedItemStore,
-  scope?: StoppedItemRunsScope
+  scope?: AttentionScope
 ): Promise<AttentionRead<StoppedQueueItem>[]> {
   const codebases: CodebaseCache = new Map();
   const items: AttentionRead<StoppedQueueItem>[] = [];
-  const runs = await store.listStoppedItemRuns(scope);
+  const runs = await store.listStoppedItemRuns(scope && (await stoppedRunsScope(store, scope)));
   const failedIds = runs.flatMap(run =>
     !isAttentionDegraded(run) && run.status === 'failed' ? [run.id] : []
   );
@@ -376,6 +378,25 @@ export async function stoppedItems(
 }
 
 /**
+ * The stops a watch read covers: those of its shown and changed runs, and, on the items of
+ * the changed runs, those a change there can show or hide (`itemsAffectedBy`). A quiet read
+ * reads no links.
+ */
+async function stoppedRunsScope(
+  store: StoppedItemStore,
+  { shown, changed }: AttentionScope
+): Promise<StoppedItemRunsScope> {
+  if (changed.length === 0) return { runs: shown, items: [] };
+  const changedItems = (await store.getWorkflowRunsByIds(changed)).flatMap(run =>
+    run.item_id === null ? [] : [run.item_id]
+  );
+  return {
+    runs: [...new Set([...shown, ...changed])],
+    items: await itemsAffectedBy(store, [...new Set(changedItems)]),
+  };
+}
+
+/**
  * Whether item `itemId` needs nothing more: its end holds or its merge is recorded. An
  * unreadable end or merge row reads as not done, so it does not hide the stop.
  */
@@ -391,7 +412,7 @@ async function waitsOnOpenItem(store: StoppedItemStore, run: WorkflowRun): Promi
   if (run.status !== 'completed' || run.item_id === null) return false;
   const stopped = readItemStopped(run.metadata);
   if (stopped?.limit !== undefined || stopped?.refused !== undefined) return false;
-  const links = await store.listItemLinks(run.item_id);
+  const links = await store.listItemLinks(run.item_id, { active: true });
   return waitsOn(await readDependsOn(store, run.item_id, links)).length > 0;
 }
 

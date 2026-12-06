@@ -147,7 +147,7 @@ export function describeAttentionConformance(getHarness: () => WorkflowStoreHarn
       const listed = async (runIds?: readonly string[]): Promise<string[]> =>
         (
           await store.listStoppedItemRuns(
-            runIds === undefined ? undefined : { runs: runIds, dependents: false }
+            runIds === undefined ? undefined : { runs: runIds, items: [] }
           )
         ).flatMap(run => ('id' in run ? [run.id] : []));
       const whole = await listed();

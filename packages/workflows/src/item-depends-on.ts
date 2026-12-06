@@ -7,7 +7,7 @@
  * the stop shows again. Nothing is stored and no timer runs.
  */
 import { z } from 'zod';
-import { DEPENDS_ON_LINK_KIND, type ItemLink, type ItemLinkRead } from './schemas/item-link';
+import type { ItemLink, ItemLinkRead } from './schemas/item-link';
 import { workOrderMemberStateSchema } from './schemas/work-order';
 import { workflowItemSchema, type WorkflowItem } from './schemas/workflow-run';
 import { readItemState, type WorkOrderStore } from './work-order';
@@ -33,7 +33,7 @@ export async function readDependsOn(
     .filter(
       (link): link is ItemLink =>
         !('type' in link) &&
-        link.kind === DEPENDS_ON_LINK_KIND &&
+        link.kind === 'depends_on' &&
         link.ended === null &&
         link.from.id === itemId
     )

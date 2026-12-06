@@ -14,6 +14,7 @@ import {
   readAttentionQueueItem,
   readAttentionQueueItemByRef,
   type AttentionQueueItemWithoutRun,
+  type AttentionScope,
   heldRunOf,
 } from './attention-queue';
 import {
@@ -1927,41 +1928,37 @@ describe('items runs stopped', () => {
     checkout: null,
   });
   /**
-   * A source that narrows its stops to a scope the way the store does: the stops of the named
-   * runs and of the runs on their items (`itemOf`). It records each scope it is given.
+   * A source that narrows its stops to a scope the way the queue does: the stops of the shown
+   * and changed runs, and those on the items of the changed runs (`itemOf`). It records each
+   * scope it is given.
    */
   const stoppedSource = (): {
     stops: AttentionQueueItemWithoutRun[];
     itemOf: Map<string, string>;
-    scopes: (readonly string[] | undefined)[];
-    /** Whether each read also asked for the stops a dependency may hold. */
-    dependents: (boolean | undefined)[];
+    scopes: (AttentionScope | undefined)[];
     failScoped: boolean;
     host: AttentionWatchHost;
   } => {
     const state = {
       stops: [] as AttentionQueueItemWithoutRun[],
       itemOf: new Map<string, string>(),
-      scopes: [] as (readonly string[] | undefined)[],
-      dependents: [] as (boolean | undefined)[],
+      scopes: [] as (AttentionScope | undefined)[],
       failScoped: false,
       host,
     };
     state.host = {
       ...host,
       itemsWithoutRun: async scope => {
-        state.scopes.push(scope?.runs);
-        state.dependents.push(scope?.dependents);
+        state.scopes.push(scope);
         if (scope === undefined) return state.stops;
         if (state.failScoped) throw new Error('database unavailable');
-        const items = new Set(scope.runs.map(runId => state.itemOf.get(runId)));
-        return state.stops.filter(
-          item =>
-            item.kind === 'stopped' &&
-            (scope.runs.includes(item.stoppedIn.runId) ||
-              (state.itemOf.has(item.stoppedIn.runId) &&
-                items.has(state.itemOf.get(item.stoppedIn.runId))))
-        );
+        const runs = new Set([...scope.shown, ...scope.changed]);
+        const items = new Set(scope.changed.map(runId => state.itemOf.get(runId)));
+        return state.stops.filter(item => {
+          if (item.kind !== 'stopped') return false;
+          const itemId = state.itemOf.get(item.stoppedIn.runId);
+          return runs.has(item.stoppedIn.runId) || (itemId !== undefined && items.has(itemId));
+        });
       },
     };
     return state;
@@ -1980,6 +1977,7 @@ describe('items runs stopped', () => {
       data: {},
     });
   };
+  const quiet = (shown: string[]): AttentionScope => ({ shown, changed: [] });
 
   test('a quiet tick reads only the stops it shows', async () => {
     const store = await makeStore();
@@ -1990,7 +1988,7 @@ describe('items runs stopped', () => {
       await ticks(source.scopes, 3);
       // The snapshot is the one whole read.
       expect(source.scopes[0]).toBeUndefined();
-      expect(source.scopes.slice(1)).toEqual(source.scopes.slice(1).map(() => ['r1']));
+      expect(source.scopes.slice(1)).toEqual(source.scopes.slice(1).map(() => quiet(['r1'])));
 
       // A new stop no event announces waits for the sweep.
       source.stops = [stop('r1'), stop('r2')];
@@ -2006,7 +2004,7 @@ describe('items runs stopped', () => {
     }
   });
 
-  test("a tick with events reads the stops of their runs' items, not the history", async () => {
+  test("a tick with events reads the stops a change to their runs' items can show", async () => {
     const store = await makeStore();
     const source = stoppedSource();
     source.stops = [stop('r1')];
@@ -2019,16 +2017,11 @@ describe('items runs stopped', () => {
       source.stops = [stop('r1'), stop('earlier')];
       await event(store, runId);
       await stream.next(about('stopped:earlier', 'attention'));
-      const read = source.scopes.findIndex(scope => scope?.includes(runId) === true);
-      expect(source.scopes[read]).toEqual(['r1', runId]);
+      expect(source.scopes).toContainEqual({ shown: ['r1'], changed: [runId] });
       expect(source.scopes.slice(1).every(scope => scope !== undefined)).toBe(true);
-      // That tick also asked for the stops a dependency may hold; the quiet ticks did not.
-      expect(source.dependents[read]).toBe(true);
-      expect(source.dependents.slice(1, read)).not.toContain(true);
-      // Once read, the run leaves the scope, and quiet ticks look for no dependents.
+      // Once read, the run leaves the scope.
       await ticks(source.scopes, 2);
-      expect(source.scopes.at(-1)).toEqual(['r1', 'earlier']);
-      expect(source.dependents.at(-1)).toBe(false);
+      expect(source.scopes.at(-1)).toEqual(quiet(['r1', 'earlier']));
     } finally {
       await stream.close();
     }
@@ -2043,7 +2036,8 @@ describe('items runs stopped', () => {
       const runId = await running(store);
       source.stops = [stop(runId)];
       await event(store, runId);
-      while (source.scopes.filter(scope => scope?.includes(runId)).length < 3) await Bun.sleep(5);
+      while (source.scopes.filter(scope => scope?.changed.includes(runId)).length < 3)
+        await Bun.sleep(5);
       source.failScoped = false;
       await stream.next(about(`stopped:${runId}`, 'attention'));
     } finally {
@@ -2051,9 +2045,12 @@ describe('items runs stopped', () => {
     }
   });
 
-  test('a sweep 30 seconds after the last whole read finds a stop no event announces', async () => {
+  test('a sweep 30 seconds after the last whole read finds a stop no event announces, and logs its cost', async () => {
     const start = Date.parse('2026-12-06T00:00:00.000Z');
     setSystemTime(new Date(start));
+    const logger = paths.createLogger('test');
+    const info = spyOn(logger, 'info').mockImplementation(() => {});
+    const log = spyOn(paths, 'createLogger').mockReturnValue(logger);
     const store = await makeStore();
     const source = stoppedSource();
     const stream = await watch(store, {}, source.host);
@@ -2064,12 +2061,19 @@ describe('items runs stopped', () => {
       expect(stream.lines.some(about('stopped:r1', 'attention'))).toBe(false);
       setSystemTime(new Date(start + 30_000));
       await stream.next(about('stopped:r1', 'attention'));
-      // The sweep restarts the interval: the ticks after it are scoped again.
+      // The sweep read whole, logged what it cost, and restarted the interval.
+      expect(source.scopes.filter(scope => scope === undefined)).toHaveLength(2);
+      expect(info).toHaveBeenCalledWith(
+        { durationMs: expect.any(Number), stops: 1 },
+        'workflow.attention_watch_sweep_completed'
+      );
       await ticks(source.scopes, 2);
-      expect(source.scopes.at(-1)).toEqual(['r1']);
+      expect(source.scopes.at(-1)).toEqual(quiet(['r1']));
     } finally {
       await stream.close();
       setSystemTime();
+      log.mockRestore();
+      info.mockRestore();
     }
   });
 

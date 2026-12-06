@@ -18,7 +18,7 @@ import { countedTrees, liveItemRuns, resourceStartOccupancy } from '../resource-
 import { dueWorkflowContinuationsSql } from '../workflow-run-waits';
 import { activeWorkflowRunByPathQuery } from '../workflow-run-reads';
 import { stoppedItemRunsSql } from '../item-stops';
-import { DEPENDS_ON_LINK_KIND } from '@archon/workflows/schemas/item-link';
+import { listItemLinksSql } from '../item-links';
 import { OBSERVES_ITEM_METADATA_KEY } from '@archon/workflows/schemas/item-role';
 import { SqliteAdapter, sqliteDialect } from './sqlite';
 import { isSqliteSchemaCurrent } from './sqlite-schema-state';
@@ -868,45 +868,41 @@ describe('item run index', () => {
     expect(plan).not.toMatch(/^SCAN r\b/m);
     expect(plan).not.toMatch(/^SCAN n\b/m);
 
-    // Scoped to the runs a watch shows or was told of, the read seeks them by key and each
-    // one's item's last step through the steps index, whatever the history and however many
-    // are named: an `IN` list beside the statuses lost to the status index at 20. A quiet
-    // tick's scope reads no links.
-    for (const shown of [1, 20, 2000]) {
+    // Scoped to the runs and items a watch names, the read seeks the runs by key and each
+    // item's last step through the steps index, whatever the history and however many are
+    // named: an `IN` list beside the statuses lost to the status index at 20.
+    for (const named of [1, 20, 2000]) {
       const scoped = (
         raw_query(
           path,
-          `EXPLAIN QUERY PLAN ${stoppedItemRunsSql({ runs: shown, dependents: false })}`
+          `EXPLAIN QUERY PLAN ${stoppedItemRunsSql({ runs: named, items: named })}`
         ) as { detail: string }[]
       )
         .map(row => row.detail)
         .join('\n');
       expect(scoped).toMatch(/^SEARCH r USING INDEX \S+ \(id=\?\)/m);
-      expect(scoped).not.toContain('remote_agent_item_links');
-      expect(scoped).not.toMatch(/\bk\b/);
       expect(scoped).toContain('SEARCH l USING INDEX idx_workflow_runs_item_steps (item_id=?)');
       expect(scoped).toContain(
         'SEARCH n USING INDEX idx_workflow_runs_item_steps (item_id=? AND started_at>?)'
       );
       expect(scoped).not.toContain('idx_workflow_runs_status');
-      expect(scoped).not.toMatch(/^SCAN r\b/m);
+      expect(scoped).not.toMatch(/^SCAN (r|l|n)\b/m);
     }
 
-    // After events the read takes the items an open dependency may hold a stop on from an
-    // index of active `depends_on` links only, so ended links and other kinds cost nothing.
-    expect(indexPredicate(path, 'idx_item_links_depends_on')).toBe(
-      `kind = '${DEPENDS_ON_LINK_KIND}' AND ended_at IS NULL`
-    );
-    const dependents = (
-      raw_query(
-        path,
-        `EXPLAIN QUERY PLAN ${stoppedItemRunsSql({ runs: 1, dependents: true })}`
-      ) as { detail: string }[]
+    // Which items a change reaches is read from active links only: the database this fixture
+    // made before the to-side index existed gains it, and each side seeks its partial index,
+    // so ended links cost nothing.
+    expect(indexPredicate(path, 'idx_item_links_active_to')).toBe('ended_at IS NULL');
+    const links = (
+      raw_query(path, `EXPLAIN QUERY PLAN ${listItemLinksSql({ active: true })}`) as {
+        detail: string;
+      }[]
     )
       .map(row => row.detail)
       .join('\n');
-    expect(dependents).toMatch(/^SCAN k USING (COVERING )?INDEX idx_item_links_depends_on$/m);
-    expect(dependents).not.toMatch(/^SCAN k\b(?! USING)/m);
+    expect(links).toContain('SEARCH l USING INDEX idx_item_links_active (from_item_id=?)');
+    expect(links).toContain('SEARCH l USING INDEX idx_item_links_active_to (to_item_id=?)');
+    expect(links).not.toMatch(/^SCAN l\b/m);
   });
 });
 

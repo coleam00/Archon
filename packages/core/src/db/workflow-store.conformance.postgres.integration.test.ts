@@ -35,7 +35,7 @@ import {
 } from './run-event-retention.conformance';
 import { describeSqlItemStopConformance } from './item-stops.conformance';
 import { stoppedItemRunsSql } from './item-stops';
-import { DEPENDS_ON_LINK_KIND } from '@archon/workflows/schemas/item-link';
+import { listItemLinksSql } from './item-links';
 import { OBSERVES_ITEM_METADATA_KEY } from '@archon/workflows/schemas/item-role';
 import {
   describePostgresItemEndOverlap,
@@ -95,8 +95,8 @@ describe.skipIf(!baseUrl)('scratch PostgreSQL', () => {
   test("the stopped-item read seeks an item's steps through the steps index", async () => {
     const harness = await makeHarness();
     try {
-      // The indexes hold what the read asks for and nothing more: steps, and active
-      // `depends_on` links. A broader predicate would still be chosen and read the rest.
+      // The indexes hold what the reads ask for and nothing more: steps, and active links. A
+      // broader predicate would still be chosen and read the rest.
       const predicate = async (index: string): Promise<string | undefined> =>
         (
           await harness.db.query<{ predicate: string }>(
@@ -107,9 +107,7 @@ describe.skipIf(!baseUrl)('scratch PostgreSQL', () => {
       expect(await predicate('idx_workflow_runs_item_steps')).toBe(
         `((item_id IS NOT NULL) AND ((metadata ->> '${OBSERVES_ITEM_METADATA_KEY}'::text) IS NULL))`
       );
-      expect(await predicate('idx_item_links_depends_on')).toBe(
-        `((kind = '${DEPENDS_ON_LINK_KIND}'::text) AND (ended_at IS NULL))`
-      );
+      expect(await predicate('idx_item_links_active_to')).toBe('(ended_at IS NULL)');
 
       /** The plan node that reads `alias`, with its conditions and filters. */
       const node = (plan: string[], alias: string): string => {
@@ -121,17 +119,19 @@ describe.skipIf(!baseUrl)('scratch PostgreSQL', () => {
           .findIndex(line => line.search(/\S/) <= depth || line.trimStart().startsWith('->'));
         return plan.slice(at, details === -1 ? undefined : at + 1 + details).join('\n');
       };
-      for (const scope of [undefined, { runs: 2, dependents: true }]) {
-        const plan = await harness.db.withTransaction(async query => {
+      const explain = (sql: string, params: string[]): Promise<string[]> =>
+        harness.db.withTransaction(async query => {
           // A tiny table is cheapest to scan; disabling that choice leaves the planner a
           // scan only when the predicate cannot use the index at all.
           await query('SET LOCAL enable_seqscan = off');
-          const explained = await query<{ 'QUERY PLAN': string }>(
-            `EXPLAIN ${stoppedItemRunsSql(scope)}`,
-            Array.from({ length: scope?.runs ?? 0 }, () => randomUUID())
-          );
+          const explained = await query<{ 'QUERY PLAN': string }>(`EXPLAIN ${sql}`, params);
           return explained.rows.map(row => row['QUERY PLAN']);
         });
+      for (const scope of [undefined, { runs: 2, items: 2 }]) {
+        const plan = await explain(
+          stoppedItemRunsSql(scope),
+          Array.from({ length: (scope?.runs ?? 0) + (scope?.items ?? 0) }, () => randomUUID())
+        );
         // The later-step check seeks from the run's start, and the last-step seek and it
         // read only steps: neither filters observing runs out after the lookup.
         const later = node(plan, 'n');
@@ -142,9 +142,14 @@ describe.skipIf(!baseUrl)('scratch PostgreSQL', () => {
           const last = node(plan, 'l');
           expect(last).toContain('using idx_workflow_runs_item_steps');
           expect(last).not.toContain(OBSERVES_ITEM_METADATA_KEY);
-          expect(node(plan, 'k')).toContain('idx_item_links_depends_on');
         }
       }
+      // An item's active links are read from each side's partial index, so its ended link
+      // history costs nothing.
+      const links = (await explain(listItemLinksSql({ active: true }), [randomUUID()])).join('\n');
+      expect(links).toContain('idx_item_links_active on remote_agent_item_links l');
+      expect(links).toContain('idx_item_links_active_to on remote_agent_item_links l');
+      expect(links).not.toMatch(/Filter: .*ended_at/);
     } finally {
       await harness.close();
     }

@@ -24,6 +24,7 @@ import {
   selectAttentionQueue,
   type AttentionQueueItem,
   type AttentionQueueSource,
+  type AttentionScope,
   type ProjectRef,
   type RunAttentionQueueItem,
   heldRunOf,
@@ -61,7 +62,6 @@ import {
 } from './schemas/workflow-run';
 import {
   executionClaim,
-  type StoppedItemRunsScope,
   WorkflowEventCursorError,
   workflowEventCursor,
   type IWorkflowStore,
@@ -80,9 +80,9 @@ const DEFAULT_BOOKMARK_INTERVAL_MS = 30_000;
 /**
  * How long a stop no run event announces can go unseen: a refusal recorded after its run
  * ended, an item end, merge or link end recorded by hand, a queued or unprepared start leaving
- * the item without a run, a wait withdrawn. Between sweeps a tick reads only the stops it
- * shows and, after events, those the runs it was delivered events for or a dependency may
- * show or hide.
+ * the item without a run, a run created and not yet started, a wait withdrawn. Between sweeps
+ * a tick reads only the stops it shows and, after events, those a change to the runs it was
+ * delivered events for can show or hide.
  */
 const SWEEP_INTERVAL_MS = 30_000;
 const RUNNING_PAGE_LIMIT = 100;
@@ -686,32 +686,27 @@ export async function watchAttentionQueue(
    * or withdrawal writes an event on the run that left it, which brings the tail here.
    *
    * Reading every stop scans the install's run history, so that whole read runs once per
-   * sweep interval. Any other read is scoped (`StoppedItemRunsScope`) to the stops this stream
-   * shows and the runs that `changed`, with each one's item's last step, so an item end, a
-   * start or a priority on a shown stop shows within a poll. After events it also reads every
-   * stop a dependency may hold back, as an event may close a blocker however far through work
-   * orders, and the queue's rule decides which it still holds: a run that ended with a stop, a
-   * run that started on an item and so ended or released a stop there, and a run that closed a
-   * blocker all show on the tick that delivered the event. A quiet tick does not. Every other
-   * kind is read whole, as those are bounded by open rows. The scope names every open stop, so
-   * either read can close any open item it no longer lists.
+   * sweep interval. Any other read is scoped (`AttentionScope`) to the stops this stream shows,
+   * so an item end, a start or a priority on one shows within a poll, and to the runs that
+   * `changed`, with the stops a change to their items can show or hide through the queue's
+   * dependency rule (`itemsAffectedBy`): a run that ended with a stop, a run that started on
+   * an item and so ended or released a stop there, and a run that closed a blocker, however
+   * far through work orders, all show on the tick that delivered the event. A quiet tick reads
+   * only the stops it shows. Every other kind is read whole, as those are bounded by open
+   * rows. The scope names every open stop, so either read can close any open item it no
+   * longer lists. Resolves to the number of stopped items the read listed.
    */
-  const reconcileItemsWithoutRun = async (changed?: readonly string[]): Promise<void> => {
-    if (source.itemsWithoutRun === undefined) return;
+  const reconcileItemsWithoutRun = async (changed?: readonly string[]): Promise<number> => {
+    if (source.itemsWithoutRun === undefined) return 0;
     const cursor = position();
     const whole = changed === undefined;
-    const scope: StoppedItemRunsScope | undefined = whole
+    const scope: AttentionScope | undefined = whole
       ? undefined
       : {
-          dependents: changed.length > 0,
-          runs: [
-            ...new Set([
-              ...[...open.values()].flatMap(item =>
-                item.kind === 'stopped' ? [item.stoppedIn.runId] : []
-              ),
-              ...changed,
-            ]),
-          ],
+          shown: [...open.values()].flatMap(item =>
+            item.kind === 'stopped' ? [item.stoppedIn.runId] : []
+          ),
+          changed,
         };
     const read = splitAttentionRead(await source.itemsWithoutRun(scope));
     const now = new Map(read.values.filter(inQuery).map(item => [item.ref, item]));
@@ -738,6 +733,7 @@ export async function watchAttentionQueue(
       }
     for (const item of now.values())
       if (!isDeepStrictEqual(open.get(item.ref), item)) await emitOpen(item, cursor, false);
+    return read.values.filter(item => item.kind === 'stopped').length;
   };
 
   /**
@@ -871,8 +867,14 @@ export async function watchAttentionQueue(
           // A failed read keeps the changed runs for the next tick's.
           if (Date.now() - lastFullReadAt >= SWEEP_INTERVAL_MS) {
             const startedAt = Date.now();
-            await reconcileItemsWithoutRun();
+            const stops = await reconcileItemsWithoutRun();
             lastFullReadAt = startedAt;
+            // Info, not debug: the sweep is the one read left that grows with history, and
+            // its cost on a real install decides whether it needs bounding too.
+            getLog().info(
+              { durationMs: Date.now() - startedAt, stops },
+              'workflow.attention_watch_sweep_completed'
+            );
           } else await reconcileItemsWithoutRun([...changedRuns]);
           changedRuns.clear();
           await refreshPriorities();

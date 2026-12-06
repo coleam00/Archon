@@ -146,14 +146,14 @@ export interface MetricRecordRow {
 }
 
 /**
- * What a stopped-item read covers (`IWorkflowStore.listStoppedItemRuns`): the stops of `runs`
- * and of the last step of each one's item, which are every stop a change to those runs can
- * show or hide on their items; with `dependents`, also the last step of every item with an
- * active `depends_on` link, which are every stop a dependency may hold back.
+ * What a stopped-item read covers (`IWorkflowStore.listStoppedItemRuns`): the stops among
+ * `runs`, and the stop of each item in `items` whose last step (not an `observes: true` run)
+ * stopped it. A reader names the items whose stops a change may show or hide
+ * (`itemsAffectedBy`).
  */
 export interface StoppedItemRunsScope {
   runs: readonly string[];
-  dependents: boolean;
+  items: readonly string[];
 }
 
 /**
@@ -356,10 +356,14 @@ export interface IWorkflowStore
     input: import('./schemas/item-priority').ItemPriorityTarget
   ): Promise<{ priority: import('./schemas/item-priority').ItemPriority | null } | null>;
   /**
-   * Every link from or to an item, ended ones included, in recording order. A row that does
-   * not read is reported as unreadable in its place, not thrown.
+   * Every link from or to an item, ended ones included, in recording order; with `active`,
+   * only those not ended. A row that does not read is reported as unreadable in its place,
+   * not thrown.
    */
-  listItemLinks(itemId: string): Promise<import('./schemas/item-link').ItemLinkRead[]>;
+  listItemLinks(
+    itemId: string,
+    filter?: { active: true }
+  ): Promise<import('./schemas/item-link').ItemLinkRead[]>;
   /**
    * Record a link between the items two keys name in a project, writing each on first use.
    * An active link of the same kind and direction is returned with `created: false`.

@@ -705,9 +705,9 @@ export class SqliteAdapter implements IDatabase {
         ON remote_agent_item_links(from_item_id, to_item_id, kind) WHERE ended_at IS NULL;
       CREATE INDEX IF NOT EXISTS idx_item_links_from_item_id ON remote_agent_item_links(from_item_id);
       CREATE INDEX IF NOT EXISTS idx_item_links_to_item_id ON remote_agent_item_links(to_item_id);
-      -- The items an open dependency may hold a stop on; see migrations/000_combined.sql.
-      CREATE INDEX IF NOT EXISTS idx_item_links_depends_on ON remote_agent_item_links(from_item_id)
-        WHERE kind = 'depends_on' AND ended_at IS NULL;
+      -- An item's active links from the other side; see migrations/000_combined.sql.
+      CREATE INDEX IF NOT EXISTS idx_item_links_active_to ON remote_agent_item_links(to_item_id)
+        WHERE ended_at IS NULL;
       -- Asks a completed run left on its item; see migrations/000_combined.sql.
       CREATE TABLE IF NOT EXISTS remote_agent_item_asks (
         id TEXT PRIMARY KEY DEFAULT (lower(hex(randomblob(16)))),
