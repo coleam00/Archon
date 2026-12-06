@@ -16,9 +16,12 @@ export const configStringSchema = normalizedConfigString(
 
 export function parseConfigSchema<T extends z.ZodType>(
   schema: T,
-  raw: Record<string, unknown>
+  raw: Record<string, unknown>,
+  normalizeUnknownKeyMessage = true
 ): z.output<T> {
-  const parsed = schema.safeParse(raw);
+  const parsed = schema.safeParse(raw, {
+    error: issue => (issue.inst instanceof z.ZodNever ? issue.inst.description : undefined),
+  });
   if (!parsed.success) {
     const issue = parsed.error.issues[0];
     const path = [
@@ -27,7 +30,9 @@ export function parseConfigSchema<T extends z.ZodType>(
     ].join('.');
     throw new InvalidProviderRunConfigError(
       path,
-      issue.code === 'unrecognized_keys' ? 'unknown provider setting' : issue.message
+      issue.code === 'unrecognized_keys' && normalizeUnknownKeyMessage
+        ? 'unknown provider setting'
+        : issue.message
     );
   }
   return parsed.data;
