@@ -33,11 +33,16 @@ function loginFixture() {
   return { path, original, env: { CODEX_HOME: home, CODEX_API_KEY: '' } };
 }
 
-function expectRefreshes(server: ReturnType<typeof createFakeAppServer>, count: number) {
-  expect(server.processes).toHaveLength(count);
+function expectRefreshes(
+  server: ReturnType<typeof createFakeAppServer>,
+  refreshTokens: readonly boolean[]
+) {
+  expect(server.processes).toHaveLength(refreshTokens.length);
+  expect(server.processes.map(process => process.requests[1]?.params.refreshToken)).toEqual([
+    ...refreshTokens,
+  ]);
   for (const process of server.processes) {
     expect(process.methods).toEqual(['initialize', 'account/read']);
-    expect(process.requests[1]?.params).toEqual({ refreshToken: true });
     expect(process.stdinEnded).toBe(true);
     expect(process.env).toEqual(server.processes[0]?.env);
     expect(process.binary).toBe(server.processes[0]?.binary);
@@ -51,6 +56,7 @@ describe('Codex native login recheck', () => {
     { attempt: 1, script: { account: null, requiresOpenaiAuth: false } },
     { attempt: 1, script: { accountResponse: 'invalid' } },
     { attempt: 2, script: { account } },
+    { attempt: 3, script: { account } },
   ])(
     'cleanup failure in account process $attempt fails the check for $script',
     async ({ attempt, script }) => {
@@ -80,7 +86,7 @@ describe('Codex native login recheck', () => {
           source: 'native',
           evidence: expect.stringContaining('credential cleanup refused'),
         });
-        expectRefreshes(server, attempt);
+        expectRefreshes(server, [false, true, false].slice(0, attempt));
       } finally {
         Object.defineProperty(process, 'platform', { value: originalPlatform });
         stop.mockRestore();
@@ -88,7 +94,7 @@ describe('Codex native login recheck', () => {
     }
   );
 
-  for (const attempt of [1, 2]) {
+  for (const attempt of [1, 2, 3]) {
     test.each([
       { name: 'code 1', script: { stdinCloseExitCode: 1 } },
       { name: 'signal SIGTERM', script: { ignoreStdinClose: true } },
@@ -108,7 +114,7 @@ describe('Codex native login recheck', () => {
           source: 'native',
           evidence: expect.stringContaining(name),
         });
-        expectRefreshes(server, attempt);
+        expectRefreshes(server, [false, true, false].slice(0, attempt));
       }
     );
 
@@ -159,55 +165,39 @@ describe('Codex native login recheck', () => {
     }
   }
 
-  test('two simultaneous refreshes succeed after the loser reloads the saved login', async () => {
+  test('a fresh plain read recovers a login another process saved during the forced refresh', async () => {
     log.info.mockClear();
     const fixture = loginFixture();
     const refreshed = JSON.stringify({ refresh_token: 'fixture-new-refresh-token' });
     const loaded: string[] = [];
-    const waiting: (() => void)[] = [];
-    const bothReading = Promise.withResolvers<void>();
     const server = createFakeAppServer(() => {
       const login = readFileSync(fixture.path, 'utf8');
       loaded.push(login);
-      // Both first processes load the old token. The winner saves a new one; the
-      // loser keeps its now-reused token and reports no account, as Codex does.
-      const reused = loaded.length === 2 && login === fixture.original;
       return {
-        account: reused ? null : account,
+        account: login === refreshed ? account : null,
         deferAccountRead: answer => {
-          if (login === refreshed) answer();
-          else {
-            waiting.push(() => {
-              if (!reused) writeFileSync(fixture.path, refreshed);
-              answer();
-            });
-            if (waiting.length === 2) bothReading.resolve();
+          if (loaded.length === 2) {
+            writeFileSync(fixture.path, refreshed);
           }
+          answer();
         },
       };
     });
-    const provider = new CodexProvider(server, 1);
-    const signal = AbortSignal.timeout(1000);
-    const winner = provider.checkCredential({ env: fixture.env, signal });
-    const loser = provider.checkCredential({ env: fixture.env, signal });
-    await bothReading.promise;
-    expect(loaded).toEqual([fixture.original, fixture.original]);
-    expect(server.processes.every(process => !process.stdinEnded)).toBe(true);
-    for (const answer of waiting) answer();
-
-    expect(await Promise.all([winner, loser])).toEqual([
-      { state: 'usable', source: 'native' },
-      { state: 'usable', source: 'native' },
-    ]);
+    expect(
+      await new CodexProvider(server, 1).checkCredential({
+        env: fixture.env,
+        signal: AbortSignal.timeout(1000),
+      })
+    ).toEqual({ state: 'usable', source: 'native' });
     expect(loaded).toEqual([fixture.original, fixture.original, refreshed]);
     expect(readFileSync(fixture.path, 'utf8')).toBe(refreshed);
-    expectRefreshes(server, 3);
-    expect(
-      log.info.mock.calls.filter(([, event]) => event === 'codex.native_login_rechecked')
-    ).toEqual([[{ state: 'usable' }, 'codex.native_login_rechecked']]);
+    expectRefreshes(server, [false, true, false]);
+    expect(JSON.stringify(log.info.mock.calls)).not.toContain(account.email);
+    expect(JSON.stringify(log.info.mock.calls)).not.toContain('fixture-old-refresh-token');
+    expect(JSON.stringify(log.info.mock.calls)).not.toContain('fixture-new-refresh-token');
   });
 
-  test('persistent refresh rejection is unusable after two reads and leaves the login unchanged', async () => {
+  test('three empty reads are unusable and leave the login unchanged', async () => {
     const fixture = loginFixture();
     const loaded: string[] = [];
     const server = createFakeAppServer(() => {
@@ -221,17 +211,16 @@ describe('Codex native login recheck', () => {
         signal: AbortSignal.timeout(1000),
       })
     ).toMatchObject({ state: 'unusable', evidence: expect.stringContaining('codex login') });
-    expectRefreshes(server, 2);
-    expect(loaded).toEqual([fixture.original, fixture.original]);
+    expectRefreshes(server, [false, true, false]);
+    expect(loaded).toEqual([fixture.original, fixture.original, fixture.original]);
     expect(readFileSync(fixture.path, 'utf8')).toBe(fixture.original);
-    expect(
-      log.info.mock.calls.filter(([, event]) => event === 'codex.native_login_rechecked')
-    ).toEqual([[{ state: 'unusable' }, 'codex.native_login_rechecked']]);
+    expect(JSON.stringify(log.info.mock.calls)).not.toContain('fixture-old-refresh-token');
   });
 
   for (const { attempt, state, script } of [
     { attempt: 1, state: 'unusable', script: { account: null } },
     { attempt: 2, state: 'usable', script: { account } },
+    { attempt: 3, state: 'usable', script: { account } },
   ]) {
     test(`abort during process ${attempt} shutdown overrides ${state} before exit`, async () => {
       log.info.mockClear();
@@ -270,10 +259,8 @@ describe('Codex native login recheck', () => {
           state: 'check_failed',
           evidence: 'cancelled during shutdown',
         });
-        expectRefreshes(server, attempt);
-        expect(
-          log.info.mock.calls.filter(([, event]) => event === 'codex.native_login_rechecked')
-        ).toEqual([]);
+        expectRefreshes(server, [false, true, false].slice(0, attempt));
+        expect(log.info).not.toHaveBeenCalled();
         await terminated.promise;
       } finally {
         server.processes.at(-1)?.exit(0);
