@@ -1,8 +1,7 @@
 import { useState } from 'react';
 import { Navigate, useLocation, useNavigate } from 'react-router';
-import { useQuery } from '@tanstack/react-query';
 import { consoleReturnDestination } from '@/lib/auth-navigation';
-import { authStatusQuery } from '@/lib/auth-status';
+import { useAuthStatus } from '@/lib/auth-status';
 import { signIn, signUp, useSession } from '@/lib/auth-client';
 
 type Mode = 'login' | 'signup';
@@ -20,7 +19,7 @@ export function LoginPage(): React.ReactElement {
   const location = useLocation();
   const returnTo = consoleReturnDestination(location.state);
   const { data: session } = useSession();
-  const { data: status } = useQuery(authStatusQuery);
+  const { data: status } = useAuthStatus();
 
   const [mode, setMode] = useState<Mode>('login');
   const [name, setName] = useState('');

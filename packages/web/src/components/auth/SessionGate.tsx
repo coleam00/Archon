@@ -1,27 +1,20 @@
 import type { ReactNode } from 'react';
 import { Navigate, useLocation } from 'react-router';
-import { useQuery } from '@tanstack/react-query';
-import { authStatusQuery } from '@/lib/auth-status';
+import { useAuthStatus } from '@/lib/auth-status';
 import { useSession } from '@/lib/auth-client';
 
 /**
  * Gates the app behind a Better Auth session — but ONLY when the server has web
  * auth enabled. When disabled (the default / solo installs), it renders a brief
- * full-screen loader until GET /api/auth/status resolves (cached for the
- * session), then passes children through unchanged.
+ * full-screen loader until GET /api/auth/status resolves (read once
+ * per page load), then passes children through unchanged.
  *
  * Enabled + no session → redirect to /login. Enabled + session → render the app.
  */
 export function SessionGate({ children }: { children: ReactNode }): React.ReactElement {
   const location = useLocation();
-  const { data: status, isPending: statusPending, error, refetch } = useQuery(authStatusQuery);
+  const { data: status, error, refetch } = useAuthStatus();
   const { data: session, isPending: sessionPending } = useSession();
-
-  // While we don't yet know whether auth is on, avoid flashing protected
-  // content. (status resolves fast and is cached for the session.)
-  if (statusPending) {
-    return <FullScreenLoader />;
-  }
 
   if (error) {
     return (
@@ -30,15 +23,17 @@ export function SessionGate({ children }: { children: ReactNode }): React.ReactE
         className="flex h-screen flex-col items-center justify-center gap-4 p-6 text-center"
       >
         <p>Could not check authentication. Try again when the server is reachable.</p>
-        <button
-          type="button"
-          onClick={() => void refetch()}
-          className="rounded border border-border px-4 py-2"
-        >
+        <button type="button" onClick={refetch} className="rounded border border-border px-4 py-2">
           Try again
         </button>
       </div>
     );
+  }
+
+  // While we don't yet know whether auth is on, avoid flashing protected
+  // content. (status resolves fast and is cached for the page load.)
+  if (!status) {
+    return <FullScreenLoader />;
   }
 
   if (!status.enabled) {
