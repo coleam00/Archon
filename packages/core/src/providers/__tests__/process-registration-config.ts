@@ -420,7 +420,7 @@ export function registerConfigTests() {
             kind: 'static',
             specs: [{ vendor: 'unknown', displayName: 'Unknown', kinds: ['api_key'] }],
           },
-          config: { ...descriptor.config, run: { $ref: '#/$defs/missing' } },
+          config: { install: {}, run: { $ref: '#/$defs/missing' }, snapshot: {} },
         },
         argv
       )
