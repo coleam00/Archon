@@ -157,6 +157,22 @@ test('only allowlisted traffic resolves identity and dispatches through the conv
   });
 });
 
+test('an allowlist that is set but names no valid entry refuses everyone', async () => {
+  process.env.FIXTURE_ALLOWED_USERS = ' , ';
+  registerChatInbound(connection, descriptor, platform, new ConversationLockManager(), platforms);
+  expect(
+    await inbound({ conversationId: 'thread-1', text: 'hi', sender: { platformUserId: 'starter' } })
+  ).toEqual({ status: 'rejected', reason: 'not_allowed' });
+  expect(
+    await action({
+      runId: 'does-not-exist',
+      action: 'cancel',
+      sender: { platformUserId: 'starter' },
+    })
+  ).toEqual({ status: 'rejected', reason: 'not_allowed' });
+  expect(handleMessage).not.toHaveBeenCalled();
+});
+
 test('starter cancel succeeds; another member is forbidden; admins can act', async () => {
   const started = await run();
   const owner = await startRunLiveOwner(started.id);

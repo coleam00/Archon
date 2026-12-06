@@ -84,14 +84,24 @@ export function registerChatInbound(
   lockManager: ConversationLockManager,
   platforms: ReadonlyMap<string, IWorkflowPlatform>
 ): void {
-  const configured = descriptor.allowlist ? process.env[descriptor.allowlist.envVar] : undefined;
+  const configured = descriptor.allowlist
+    ? process.env[descriptor.allowlist.envVar]?.trim()
+    : undefined;
   const allowed = new Set(
     configured
       ?.split(',')
       .map(id => id.trim())
       .filter(Boolean)
   );
-  const isAllowed = (id: string): boolean => allowed.size === 0 || allowed.has(id);
+  // Only an unset or empty allowlist is open. One that names no valid entry, such as
+  // " , ", is a misconfiguration, and refusing everyone is the safe reading of it.
+  const open = !configured;
+  if (!open && allowed.size === 0)
+    getLog().warn(
+      { plugin: descriptor.id, envVar: descriptor.allowlist?.envVar },
+      'chat.allowlist_no_valid_entry'
+    );
+  const isAllowed = (id: string): boolean => open || allowed.has(id);
   const actorFor = async (sender: {
     platformUserId: string;
     displayName?: string;
