@@ -96,6 +96,20 @@ describe('message splitting', () => {
     expect(secondChunkBody.length).toBeLessThanOrEqual(65000);
   });
 
+  test('a single line longer than the comment limit goes out in parts that each fit', async () => {
+    const mockCreateComment = makeCreateCommentMock();
+    const line = 'x'.repeat(150000);
+
+    await createDelivery(mockCreateComment).send('owner/repo#123', line);
+
+    const bodies = mockCreateComment.mock.calls.map(([params]) => params.body as string);
+    expect(bodies.length).toBeGreaterThan(1);
+    // GitHub rejects a comment body over 65,536 characters.
+    expect(bodies.every(body => body.length <= 65536)).toBe(true);
+    const marker = '\n\n<!-- archon-bot-response -->';
+    expect(bodies.map(body => body.slice(0, -marker.length)).join('')).toBe(line);
+  });
+
   test('should not split message at exactly MAX_LENGTH', async () => {
     const mockCreateComment = makeCreateCommentMock();
 
