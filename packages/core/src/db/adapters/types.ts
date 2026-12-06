@@ -111,10 +111,12 @@ export interface SqlDialect {
   now(): string;
 
   /**
-   * Tie-breaker for message timestamps: SQLite insertion order (`rowid`),
-   * PostgreSQL's existing stable ID order. Used descending for newest-first reads.
+   * Column that orders rows of one table whose timestamps tie. SQLite records timestamps to the
+   * second, so rows written in one second tie and `rowid` (insertion order) breaks the tie truly;
+   * PostgreSQL records microseconds and `id` only settles an exact tie. Every read and write that
+   * must agree on an order (messages, an item's runs) takes it from here.
    */
-  readonly messageOrderTieBreaker: string;
+  readonly rowOrderTieBreaker: string;
 
   /**
    * SQL expression for a top-level JSON merge (existing || new). A null value in the
