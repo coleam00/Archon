@@ -2,11 +2,14 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import type { components } from '@/lib/api.generated';
 import { detailFixture, terminalRecord } from '../primitives/run.test-fixtures';
 import { toRun } from '../primitives/run';
+import { HttpError } from '../lib/http';
 import { getRun, listRuns, respondRun, fetchArtifact, listRunsNeedingAttention } from './runs';
 
 const originalFetch = globalThis.fetch;
+const originalWindow = globalThis.window;
 afterEach(() => {
   globalThis.fetch = originalFetch;
+  globalThis.window = originalWindow;
 });
 
 function respond(payload: unknown): void {
@@ -155,6 +158,21 @@ test('artifact bytes use a generated route with the complete encoded filename', 
     return Promise.resolve(new Response('# artifact\n'));
   }) as typeof fetch;
   expect(await fetchArtifact('run/1', 'nested/a b%.md')).toBe('# artifact\n');
+});
+
+test('a failed artifact read keeps its status and the server message with its whole detail', async () => {
+  globalThis.window = { location: { origin: 'http://localhost' } } as Window & typeof globalThis;
+  const detail = `${'x'.repeat(300)} DETAIL-TAIL`;
+  globalThis.fetch = Object.assign(
+    () => Promise.resolve(Response.json({ error: 'Artifact not found', detail }, { status: 404 })),
+    { preconnect: originalFetch.preconnect }
+  );
+  const failure = await fetchArtifact('run-1', 'a.md').catch((e: unknown) => e);
+  expect(failure).toBeInstanceOf(HttpError);
+  if (!(failure instanceof HttpError)) throw new Error('unreachable');
+  expect(failure.status).toBe(404);
+  expect(failure.message).toContain('Artifact not found');
+  expect(failure.message).toContain('DETAIL-TAIL');
 });
 
 test('attention list refuses a count response instead of claiming an empty queue', async () => {

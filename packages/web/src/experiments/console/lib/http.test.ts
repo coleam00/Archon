@@ -59,6 +59,25 @@ describe('requestJson errors', () => {
     expect(error.serverDetail).toBeUndefined();
   });
 
+  test('a 404 reaches the caller with its status', async () => {
+    respond(404, JSON.stringify({ error: 'Run not found' }));
+
+    const error = await caught();
+
+    expect(error.status).toBe(404);
+    expect(error.message).toBe('Run not found');
+  });
+
+  test('shows JSON whose error is not a string as bounded raw text', async () => {
+    const body = JSON.stringify({ error: 42, detail: 'x'.repeat(300) });
+    respond(400, body);
+
+    const error = await caught();
+
+    expect(error.serverError).toBeUndefined();
+    expect(error.message).toBe(`${body.slice(0, 200)}...`);
+  });
+
   test('leaves serverError undefined for a body that is not apiError JSON', async () => {
     respond(502, '<html>Bad gateway</html>');
 

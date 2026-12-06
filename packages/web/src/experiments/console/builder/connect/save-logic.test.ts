@@ -46,7 +46,7 @@ describe('serverErrorToIssues', () => {
 
   test('falls back to a verb-neutral status message when the snippet is empty', () => {
     const err = new HttpError(500, '/api/workflows/foo', '');
-    expect(serverErrorToIssues(err)[0]?.message).toBe('Request failed (500)');
+    expect(serverErrorToIssues(err)[0]?.message).toBe('API error 500 (/api/workflows/foo)');
   });
 
   test('empty parsed error field falls back to the raw snippet (not the empty field)', () => {

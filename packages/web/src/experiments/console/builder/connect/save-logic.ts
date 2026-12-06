@@ -5,7 +5,7 @@
  */
 import type { Issue } from '../types';
 import { makeIssue } from '../model/make-issue';
-import { HttpError, serverErrorMessage } from '../../lib/http';
+import { HttpError } from '../../lib/http';
 import type { ValidateWorkflowResponse, WorkflowSaveSource } from '../../skills/workflows';
 
 /** A client-side error for the panel (rename and new-name checks). */
@@ -23,7 +23,7 @@ function serverIssue(rule: string, message: string): Issue {
  * issue for the panel.
  */
 export function serverErrorToIssues(err: HttpError): Issue[] {
-  return [serverIssue('server.validation', serverErrorMessage(err))];
+  return [serverIssue('server.validation', err.message)];
 }
 
 /**

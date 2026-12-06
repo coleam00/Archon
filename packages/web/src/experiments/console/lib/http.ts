@@ -42,7 +42,11 @@ function apiErrorBody(body: string): ApiErrorBody | undefined {
 
 const SNIPPET_MAX = 200;
 
-/** A failed API request. Build it from the whole response body, so nothing reads a cut-off copy. */
+/**
+ * A failed API request, built from the whole response body so nothing reads a cut-off copy.
+ * `message` is what the Console shows: the server's `error: detail` (or `error`) when the
+ * body is the API's error shape, else the capped body, else the status and path.
+ */
 export class HttpError extends Error {
   readonly status: number;
   readonly path: string;
@@ -55,12 +59,18 @@ export class HttpError extends Error {
   readonly serverDetail: string | undefined;
   constructor(status: number, path: string, body: string) {
     const bodySnippet = body.length > SNIPPET_MAX ? `${body.slice(0, SNIPPET_MAX)}...` : body;
-    super(`API error ${status.toString()} (${path}): ${bodySnippet}`);
+    const apiError = apiErrorBody(body);
+    super(
+      apiError?.error
+        ? apiError.detail
+          ? `${apiError.error}: ${apiError.detail}`
+          : apiError.error
+        : bodySnippet || `API error ${status.toString()} (${path})`
+    );
     this.name = 'HttpError';
     this.status = status;
     this.path = path;
     this.bodySnippet = bodySnippet;
-    const apiError = apiErrorBody(body);
     this.serverError = apiError?.error;
     this.serverDetail = apiError?.detail;
   }
@@ -72,19 +82,9 @@ export async function failedResponse(res: Response, url: string): Promise<HttpEr
   return new HttpError(res.status, new URL(url, window.location.origin).pathname, body);
 }
 
-/** The server's own message from a failed request, with its detail; the snippet otherwise. */
-export function serverErrorMessage(err: HttpError): string {
-  if (err.serverError) {
-    return err.serverDetail ? `${err.serverError}: ${err.serverDetail}` : err.serverError;
-  }
-  return err.bodySnippet || `Request failed (${String(err.status)})`;
-}
-
-/** Best-effort human detail from a thrown error (the server message for an HttpError). */
+/** The message of a thrown value; an `HttpError`'s message is the server's own. */
 export function errorDetail(e: unknown): string {
-  if (e instanceof HttpError) return serverErrorMessage(e);
-  if (e instanceof Error) return e.message;
-  return String(e);
+  return e instanceof Error ? e.message : String(e);
 }
 
 function mergeHeaders(base: Record<string, string>, extra: HeadersInit | undefined): Headers {
