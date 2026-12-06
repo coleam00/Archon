@@ -14,7 +14,6 @@ import { isSystemCategory } from '../primitives/message';
 import { foldNodeRuns } from '../primitives/event';
 import type {
   ArtifactEvent,
-  ErrorEvent,
   NodeRun,
   RunEvent,
   RunNodeState,
@@ -300,7 +299,7 @@ export type LogEntry =
   | { kind: 'calls'; key: string; at: number; items: TurnItem[] }
   | { kind: 'text'; key: string; at: number; event: TextEvent }
   | { kind: 'artifact'; key: string; at: number; event: ArtifactEvent }
-  | { kind: 'system'; key: string; at: number; event: SystemEvent | ErrorEvent }
+  | { kind: 'system'; key: string; at: number; event: SystemEvent }
   | { kind: 'system_row'; key: string; at: number; row: SystemRow };
 
 export interface RunLog {
@@ -417,7 +416,7 @@ function runEventEntries(events: RunEvent[]): LogEntry[] {
     const at = timeOf(e.timestamp);
     if (e.kind === 'artifact') entries.push({ kind: 'artifact', key: `a:${e.id}`, at, event: e });
     else if (e.kind === 'text') entries.push({ kind: 'text', key: `text:${e.id}`, at, event: e });
-    else if (e.kind === 'system' || e.kind === 'error') {
+    else if (e.kind === 'system') {
       entries.push({ kind: 'system', key: `s:${e.id}`, at, event: e });
     }
   }
