@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test, type Mock } from 'bun:test';
 import { existsSync } from 'node:fs';
 import { mkdtemp, writeFile } from 'node:fs/promises';
+import { createServer, type AddressInfo, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import * as git from '@archon/git';
@@ -16,7 +17,7 @@ const commit = 'b'.repeat(40);
 const movedHead = 'c'.repeat(40);
 const token = 'ghp_push_secret_123';
 const branch = 'feature/push';
-const refspec = `${commit}:refs/heads/${branch}`;
+const refspec = `${commit}^{commit}:refs/heads/${branch}`;
 const request = {
   operationId: 'push',
   op: 'pr.push',
@@ -144,7 +145,7 @@ describe('verified PR head pushes', () => {
 
   test('a URL-delimiting head branch is read at its encoded ref endpoint', async () => {
     const headBranch = 'feature#push';
-    const encodedRefspec = `${commit}:refs/heads/${headBranch}`;
+    const encodedRefspec = `${commit}^{commit}:refs/heads/${headBranch}`;
     github.state.head.ref = headBranch;
     exec.mockImplementation(async (_command, args) => {
       if (args[0] === 'check-ref-format') return { stdout: `${args[2]}\n`, stderr: '' };
@@ -513,7 +514,7 @@ test('real ordinary Git pushes succeed and refuse divergent history on a scratch
   const hookMarker = join(root, 'pre-push-ran');
   await writeFile(
     join(checkout, '.git', 'hooks', 'pre-push'),
-    `#!/bin/sh\nprintf '%s' "\${ARCHON_GIT_PASSWORD:-unset}" > ${hookMarker}\n`,
+    `#!/bin/sh\nprintf '%s' "\${ARCHON_GIT_PASSWORD:-unset}" > "${hookMarker}"\n`,
     { mode: 0o755 }
   );
   const branchesBefore = await branches(remote);
@@ -563,6 +564,61 @@ test('real ordinary Git pushes succeed and refuse divergent history on a scratch
   expect(pushed).toHaveLength(2);
   expect(pushed.every(env => env?.ARCHON_GIT_PASSWORD === token)).toBe(true);
   expect(existsSync(hookMarker)).toBe(false);
+});
+
+test('a push publishes the commit it validated when a local ref is named after its object id', async () => {
+  const fixture = await scratchGit();
+  const { checkout, remote, local, branches } = fixture;
+  await local('-c', 'commit.gpgSign=false', 'commit', '--allow-empty', '-qm', 'initial');
+  const initial = await local('rev-parse', 'HEAD');
+  const tree = await local('rev-parse', 'HEAD^{tree}');
+  const candidate = await local('commit-tree', tree, '-p', initial, '-m', 'candidate');
+  const decoy = await local('commit-tree', tree, '-p', initial, '-m', 'decoy');
+  await local('push', '--porcelain', remote, `${initial}:refs/heads/${branch}`);
+  // A ref named after the requested object id, pointing at a commit the preflight never read.
+  await local('branch', candidate, decoy);
+  github.state.head.sha = initial;
+  github.head.revision = initial;
+  scratchPushes(fixture, () => {
+    github.state.head.sha = candidate;
+    github.head.revision = candidate;
+  });
+  expect(
+    await run({ ...request, checkout, commit: candidate, expectedHead: initial })
+  ).toMatchObject({ ok: true, result: { value: { changed: true } } });
+  expect(await branches(remote)).toBe(`refs/heads/${branch} ${candidate}`);
+});
+
+test('a checkout configured to sign pushes never runs its signer with the credential', async () => {
+  const fixture = await scratchGit();
+  const { root, checkout, remote, local, real, branches } = fixture;
+  const marker = join(root, 'signer-ran');
+  const signer = join(root, 'fake-signer');
+  await writeFile(
+    signer,
+    `#!/bin/sh\nprintf '%s' "\${ARCHON_GIT_PASSWORD:+present}" > "${marker}"\nexit 1\n`,
+    { mode: 0o755 }
+  );
+  await real('git', ['--git-dir', remote, 'config', 'receive.certNonceSeed', 'seed']);
+  await local('-c', 'commit.gpgSign=false', 'commit', '--allow-empty', '-qm', 'initial');
+  const initial = await local('rev-parse', 'HEAD');
+  const tree = await local('rev-parse', 'HEAD^{tree}');
+  const candidate = await local('commit-tree', tree, '-p', initial, '-m', 'candidate');
+  await local('push', '--porcelain', remote, `${initial}:refs/heads/${branch}`);
+  await local('config', 'push.gpgSign', 'true');
+  await local('config', 'gpg.program', signer);
+  await local('config', 'user.signingkey', 'ARCHONTEST');
+  github.state.head.sha = initial;
+  github.head.revision = initial;
+  scratchPushes(fixture, () => {
+    github.state.head.sha = candidate;
+    github.head.revision = candidate;
+  });
+  expect(
+    await run({ ...request, checkout, commit: candidate, expectedHead: initial })
+  ).toMatchObject({ ok: true, result: { value: { changed: true } } });
+  expect(existsSync(marker)).toBe(false);
+  expect(await branches(remote)).toBe(`refs/heads/${branch} ${candidate}`);
 });
 
 test('a real push never publishes a submodule commit the pushed head references', async () => {
@@ -680,6 +736,49 @@ test('a GitHub read that never answers fails within its own bound and never reac
   expect(Date.now() - started).toBeLessThan(5_000);
   expect(phases).toEqual([]);
   expect(exec.mock.calls.some(([, args]) => (args as string[]).includes('push'))).toBe(false);
+});
+
+test('a read that never answers is cancelled at its phase deadline, not left running', async () => {
+  const { pushPullRequest } = await import('./push');
+  const sockets = new Set<Socket>();
+  let closed: (() => void) | undefined;
+  const socketClosed = new Promise<void>(resolve => {
+    closed = resolve;
+  });
+  // A server that accepts the request and never answers it, so only the client can end the read.
+  const server = createServer(socket => {
+    sockets.add(socket);
+    socket.on('close', () => {
+      sockets.delete(socket);
+      closed?.();
+    });
+  });
+  await new Promise<void>(done => server.listen(0, '127.0.0.1', done));
+  const { port } = server.address() as AddressInfo;
+  try {
+    const phases: string[] = [];
+    await expect(
+      pushPullRequest(
+        request,
+        // `Bun.fetch` rather than the ambient `fetch`, which this package's preload blocks.
+        (input, init) =>
+          Bun.fetch(`http://127.0.0.1:${String(port)}${new URL(String(input)).pathname}`, init),
+        token,
+        phase => phases.push(phase),
+        { preflightMs: 200, aftermathMs: 200, localReadMs: 200 }
+      )
+    ).rejects.toMatchObject({ detail: { kind: 'unavailable' } });
+    expect(phases).toEqual([]);
+    expect(
+      await Promise.race([
+        socketClosed.then(() => 'closed' as const),
+        new Promise<'still open'>(resolve => setTimeout(() => resolve('still open'), 2_000)),
+      ])
+    ).toBe('closed');
+  } finally {
+    for (const socket of sockets) socket.destroy();
+    await new Promise(done => server.close(done));
+  }
 });
 
 test('the branch-name check runs under the same local-read budget as the other reads', async () => {

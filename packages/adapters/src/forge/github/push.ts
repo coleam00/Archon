@@ -51,21 +51,33 @@ const DEFAULT_BUDGETS: PushBudgets = {
   localReadMs: PR_PUSH_LOCAL_READ_TIMEOUT_MS,
 };
 
-/** A read that answers before its phase's deadline, or fails the operation. */
+/**
+ * A read that answers before its phase's deadline, or fails the operation. The deadline cancels
+ * the read as it fires, because the plugin process exits only once its event loop drains: a
+ * request that outlives the answer keeps the host waiting for a process that already answered.
+ */
 async function boundedUntil<T>(
   phase: string,
   deadline: number,
-  read: () => Promise<T>
+  fetchImpl: Fetch,
+  read: (bounded: Fetch) => Promise<T>
 ): Promise<T> {
+  const controller = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
   const expired = new Promise<never>((_, reject) => {
     timer = setTimeout(
-      () => reject(new GitHubError({ kind: 'unavailable', message: `${phase} timed out` })),
+      () => {
+        reject(new GitHubError({ kind: 'unavailable', message: `${phase} timed out` }));
+        controller.abort();
+      },
       Math.max(0, deadline - Date.now())
     );
   });
   try {
-    return await Promise.race([read(), expired]);
+    return await Promise.race([
+      read((input, init) => fetchImpl(input, { ...init, signal: controller.signal })),
+      expired,
+    ]);
   } finally {
     clearTimeout(timer);
   }
@@ -243,9 +255,10 @@ async function rejectedPush(
     const classified = await boundedUntil(
       'The GitHub reads that classify a rejected push',
       deadline,
-      async () => {
-        const pr = prRecord(request.ref.repo, await readPull(fetchImpl, token, request.ref));
-        return { pr, preflight: await pushPreflight(request, fetchImpl, token, pr) };
+      fetchImpl,
+      async bounded => {
+        const pr = prRecord(request.ref.repo, await readPull(bounded, token, request.ref));
+        return { pr, preflight: await pushPreflight(request, bounded, token, pr) };
       }
     );
     return refused(
@@ -272,18 +285,25 @@ export async function pushPullRequest(
   budgets: PushBudgets = DEFAULT_BUDGETS
 ): Promise<ForgeResponse> {
   const preflightDeadline = Date.now() + budgets.preflightMs;
-  const before = await boundedUntil('The GitHub reads before the push', preflightDeadline, () =>
-    readPull(fetchImpl, token, request.ref).then(pull => prRecord(request.ref.repo, pull))
+  const before = await boundedUntil(
+    'The GitHub reads before the push',
+    preflightDeadline,
+    fetchImpl,
+    bounded => readPull(bounded, token, request.ref).then(pull => prRecord(request.ref.repo, pull))
   );
   if (before.head_revision === request.commit)
     return applied(request, { changed: false, pr: before });
-  const preflight = await boundedUntil('The GitHub reads before the push', preflightDeadline, () =>
-    pushPreflight(request, fetchImpl, token, before)
+  const preflight = await boundedUntil(
+    'The GitHub reads before the push',
+    preflightDeadline,
+    fetchImpl,
+    bounded => pushPreflight(request, bounded, token, before)
   );
   if (!preflight.ok) return refused(request, preflight.error, before);
   const { head } = preflight;
   const { path } = location(head);
   const url = new URL(`https://${head.host}/${path}.git`);
+  let object: string;
   try {
     await validateBranchName(before.head, budgets.localReadMs);
     const local = await execFileAsync(
@@ -298,7 +318,8 @@ export async function pushPullRequest(
       ],
       { timeout: budgets.localReadMs }
     );
-    if (local.stdout.trim() !== request.commit)
+    object = local.stdout.trim();
+    if (object !== request.commit)
       return refused(
         request,
         { kind: 'invalid_request', message: 'commit must identify a local commit object' },
@@ -318,7 +339,9 @@ export async function pushPullRequest(
     return refused(request, { ...pushError(cause, token), kind: 'invalid_request' }, before);
   }
   const { args, env } = gitCredentialOptions(url, githubTokenCredentials(token));
-  const refspec = `${request.commit}:refs/heads/${before.head}`;
+  // A bare object id is not the commit this operation validated: a local ref named after it wins
+  // the push's own resolution and publishes a commit the preflight never read.
+  const refspec = `${object}^{commit}:refs/heads/${before.head}`;
   submit('submitted');
   try {
     await execFileAsync(
@@ -331,6 +354,9 @@ export async function pushPullRequest(
         // inherit it, so this one push runs no hooks at all.
         '-c',
         'core.hooksPath=',
+        // A checkout configured to sign pushes would launch its signer with that same environment.
+        '-c',
+        'push.gpgSign=false',
         'push',
         '--porcelain',
         '--no-follow-tags',
@@ -355,7 +381,9 @@ export async function pushPullRequest(
     after = await boundedUntil(
       'The GitHub read-back after the push',
       Date.now() + budgets.aftermathMs,
-      () => readPull(fetchImpl, token, request.ref).then(pull => prRecord(request.ref.repo, pull))
+      fetchImpl,
+      bounded =>
+        readPull(bounded, token, request.ref).then(pull => prRecord(request.ref.repo, pull))
     );
   } catch (cause) {
     return unreadable(request, 'Pushed pull request could not be read back', cause, leaveBehind);
