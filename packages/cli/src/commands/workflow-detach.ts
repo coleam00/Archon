@@ -595,7 +595,7 @@ async function claimDetachedRun(launch: DetachedLaunch): Promise<DetachedRunClai
     );
   }
   // Every refusal admission would make on this row (a broken run-ended binding, asks or an
-  // unsupplied result_of input with no item) is made here, before the fork, so the caller
+  // unsupplied result_of or history_of input with no item) is made here, before the fork, so the caller
   // hears it instead of an acknowledgement. Read on the created row, which carries the item
   // the store resolved from --item; the child's admission checks again before its claim (#5783).
   const refusal = await refusePendingStart(host.deps, workflow, created, startInputs);

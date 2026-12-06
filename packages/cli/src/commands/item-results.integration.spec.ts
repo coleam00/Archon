@@ -39,6 +39,29 @@ test('a reader gets the latest result of the workflow it names, from the databas
   expect(returns.value).toEqual({ read: { tag: 'r2', pad: 'x'.repeat(40_000) } });
 });
 
+test('a history reader gets every completed run of its workflow since the reset, oldest first', async () => {
+  const fixture = await makeFixture(track, 'history');
+  await fixture.cli(route.run, run('stage-a', 'tag=r1'));
+  await fixture.cli(route.run, run('stage-b'));
+  await fixture.cli(route.run, run('stage-a', 'tag=r2'));
+  await fixture.cli(route.run, run('stage-a', 'tag=r3'));
+  const [, reset, second, third] = await itemRuns(fixture);
+
+  const output = await fixture.cli(route.run, run('stage-d'));
+  expect(output).toContain(
+    `2 completed runs of \`stage-a\` since \`stage-b\` last completed (run \`${String(reset?.id)}\`)`
+  );
+  const runs = await itemRuns(fixture);
+  const { returns } = (await detail(fixture, runs[4]?.id)).terminal_record;
+  const { rounds } = returns.value as {
+    rounds: { run_id: string; completed_at: string; result: unknown; asks: unknown[] }[];
+  };
+  expect(rounds.map(({ run_id, result, asks }) => ({ run_id, result, asks }))).toEqual([
+    { run_id: String(second?.id), result: { tag: 'r2', pad: '' }, asks: [] },
+    { run_id: String(third?.id), result: { tag: 'r3', pad: '' }, asks: [] },
+  ]);
+});
+
 test('a run that failed after its returns node completed has no result for a reader', async () => {
   const fixture = await makeFixture(track, 'failed');
   expect((await fixture.attempt(route.run, run('fails-late'))).exitCode).not.toBe(0);
@@ -80,7 +103,7 @@ test('an unreadable terminal record fails the reader instead of reading as no re
   const failed = await fixture.attempt(route.run, run('stage-c'));
   expect(failed.exitCode).not.toBe(0);
   expect(`${failed.stdout}${failed.stderr}`).toContain(
-    'Unable to read the earlier results its result_of inputs name'
+    'Unable to read the earlier runs its item inputs name'
   );
   expect(fixture.rows().map(row => row.status)).toEqual(['completed', 'failed']);
 });

@@ -7,12 +7,15 @@ import { readCheckoutMark } from './checkout-mark';
 import * as checkout from './checkout-observation';
 import { REPOSITORY_SELECTORS } from './checkout-observation';
 import {
-  latestResultsOnItem,
+  readItemInputs,
   observeReturnsCheckout,
   sampleResultCommit,
   type ReturnsCheckout,
 } from './run-result';
+import type { AttentionRead } from './schemas/attention-degraded';
+import type { StoredItemAsk } from './schemas/item-ask';
 import type { WorkflowItem, WorkflowRun } from './schemas/workflow-run';
+import type { WorkflowEventRow } from './schemas/workflow-event';
 
 const item: WorkflowItem = { id: 'item-row', projectKey: 'acme/web', key: 'issue-7' };
 
@@ -44,7 +47,7 @@ const older: WorkflowRun = {
 
 test('an unreadable item run fails the read instead of yielding an older run as the latest', async () => {
   let eventsRead = false;
-  const read = latestResultsOnItem(
+  const read = readItemInputs(
     {
       getItemRuns: async () => ({
         item,
@@ -55,9 +58,10 @@ test('an unreadable item run fails the read instead of yielding an older run as 
         eventsRead = true;
         return new Map();
       },
+      listItemAsks: async () => [],
     },
     item,
-    new Map([['build', { workflow: 'build' }]])
+    new Map([['build', { kind: 'result', workflow: 'build' }]])
   );
   await expect(read).rejects.toThrow('item runs lost-run did not read');
   expect(eventsRead).toBe(false);
@@ -65,19 +69,286 @@ test('an unreadable item run fails the read instead of yielding an older run as 
 
 test('a reader whose checkout is at no commit reads no result, even from a run that holds at none', async () => {
   // `older` has no terminal record, so it holds at no commit, as runs recorded before #5769 do.
-  const read = await latestResultsOnItem(
+  const read = await readItemInputs(
     {
       getItemRuns: async () => ({ item, runs: [older], descendantIds: [] }),
       listEventsForRuns: async () => new Map(),
+      listItemAsks: async () => [],
     },
     item,
-    new Map([['approval', { workflow: 'build', at: { commit: null } }]])
+    new Map([['approval', { kind: 'result', workflow: 'build', at: { commit: null } }]])
   );
   expect(read.get('approval')).toEqual({
+    kind: 'result',
     runId: null,
     result: { kind: 'none', reason: "this run's checkout is at no commit" },
     latest: { runId: 'older-build', holdsAt: undefined },
   });
+});
+
+/** A run of `workflow` on the item, started and completed at the given seconds. */
+function runOf(
+  id: string,
+  workflow: string,
+  started: number,
+  completed: number,
+  status: WorkflowRun['status'] = 'completed'
+): WorkflowRun {
+  return {
+    ...older,
+    id,
+    workflow_name: workflow,
+    status,
+    started_at: new Date(started * 1000),
+    completed_at: new Date(completed * 1000),
+  };
+}
+
+/** A completed run's terminal event returning `value`. */
+function returned(run: WorkflowRun, value: unknown): WorkflowEventRow {
+  const record = {
+    run_id: run.id,
+    status: 'completed',
+    outcome: null,
+    error: null,
+    first_failed_node: null,
+    nodes: [],
+    returns: { availability: 'available', node_id: 'decide', value },
+    artifacts: { root: null, files: [], limitations: [] },
+  };
+  return {
+    id: `${run.id}-completed`,
+    workflow_run_id: run.id,
+    event_type: 'workflow_completed',
+    step_index: null,
+    step_name: null,
+    data: { terminal_record: record },
+    created_at: '1970-01-01T00:00:00.000Z',
+  };
+}
+
+function askOf(runId: string, position: number, closed: StoredItemAsk['closed']): StoredItemAsk {
+  return {
+    id: `${runId}-ask-${String(position)}`,
+    itemId: item.id,
+    runId,
+    workflowName: 'check',
+    position,
+    ask: {
+      question: `question ${String(position)}`,
+      context: 'context',
+      options: [
+        { id: 'fix', does: 'fix it', cost: 'time' },
+        { id: 'ship', does: 'ship it', cost: 'risk' },
+      ],
+      recommendation: { option: 'fix', why: 'safer' },
+      artifacts: [],
+    },
+    openedAt: '2026-11-01T10:00:00.000Z',
+    closed,
+  };
+}
+
+const act = { by: null, via: 'cli', at: '2026-11-01T11:00:00.000Z', fromRun: null } as const;
+
+/** A store holding `runs` (in start order), the results in `results` and the item's asks. */
+function historyStore(
+  runs: AttentionRead<WorkflowRun>[],
+  results: ReadonlyMap<string, unknown> = new Map(),
+  asks: AttentionRead<StoredItemAsk>[] = []
+) {
+  const reads = { itemRuns: 0, asks: 0 };
+  const store = {
+    getItemRuns: async () => {
+      reads.itemRuns++;
+      return { item, runs, descendantIds: [] };
+    },
+    listEventsForRuns: async (ids: readonly string[]) =>
+      new Map(
+        ids.flatMap(id => {
+          const run = runs.find(candidate => 'id' in candidate && candidate.id === id);
+          return run !== undefined && 'id' in run && results.has(id)
+            ? [[id, [returned(run, results.get(id))]] as [string, WorkflowEventRow[]]]
+            : [];
+        })
+      ),
+    listItemAsks: async () => {
+      reads.asks++;
+      return asks;
+    },
+  };
+  return { store, reads };
+}
+
+async function historyOf(
+  store: ReturnType<typeof historyStore>['store'],
+  workflow: string,
+  resetOn?: string
+) {
+  const read = await readItemInputs(
+    store,
+    item,
+    new Map([
+      ['rounds', { kind: 'history', workflow, ...(resetOn === undefined ? {} : { resetOn }) }],
+    ])
+  );
+  const got = read.get('rounds');
+  if (got?.kind !== 'history') throw new Error('no history read');
+  return got;
+}
+
+test('a history reads the runs of its workflow since the last reset, oldest first', async () => {
+  const runs = [
+    runOf('check-1', 'check', 1, 2),
+    runOf('plan-1', 'plan', 3, 4),
+    runOf('check-2', 'check', 5, 6),
+    runOf('plan-2', 'plan', 7, 8),
+    runOf('check-3', 'check', 9, 10),
+    runOf('other', 'build', 11, 12),
+    runOf('check-4', 'check', 13, 14),
+  ];
+  const results = new Map(runs.map(run => [run.id, { round: run.id }]));
+  const { store } = historyStore(runs, results);
+  const sincePlan = await historyOf(store, 'check', 'plan');
+  expect(sincePlan.resetRunId).toBe('plan-2');
+  expect(sincePlan.runs).toEqual([
+    {
+      run_id: 'check-3',
+      completed_at: '1970-01-01T00:00:10.000Z',
+      result: { round: 'check-3' },
+      asks: [],
+    },
+    {
+      run_id: 'check-4',
+      completed_at: '1970-01-01T00:00:14.000Z',
+      result: { round: 'check-4' },
+      asks: [],
+    },
+  ]);
+  const all = await historyOf(store, 'check');
+  expect(all.resetRunId).toBeNull();
+  expect(all.runs.map(entry => entry.run_id)).toEqual(['check-1', 'check-2', 'check-3', 'check-4']);
+  // A reset workflow that has not completed on the item leaves every run in the window.
+  const neverReset = await historyOf(store, 'check', 'land');
+  expect(neverReset.resetRunId).toBeNull();
+  expect(neverReset.runs).toHaveLength(4);
+});
+
+test('a history leaves out runs that did not complete, and a completed run with no result reads null', async () => {
+  const runs = [
+    runOf('failed', 'check', 1, 2, 'failed'),
+    runOf('cancelled', 'check', 3, 4, 'cancelled'),
+    { ...runOf('running', 'check', 5, 6, 'running'), completed_at: null },
+    runOf('quiet', 'check', 7, 8),
+    runOf('done', 'check', 9, 10),
+  ];
+  const { store } = historyStore(runs, new Map([['done', { ok: true }]]));
+  const { runs: entries } = await historyOf(store, 'check');
+  expect(entries.map(entry => [entry.run_id, entry.result])).toEqual([
+    ['quiet', null],
+    ['done', { ok: true }],
+  ]);
+});
+
+test('a history entry holds the asks its run left, with their answers and how they closed', async () => {
+  const runs = [runOf('check-1', 'check', 1, 2), runOf('check-2', 'check', 3, 4)];
+  const asks: StoredItemAsk[] = [
+    askOf('check-1', 1, {
+      as: 'answered',
+      answer: { decision: 'other', text: 'do neither' },
+      act,
+    }),
+    askOf('check-1', 0, { as: 'answered', answer: { decision: 'ship', text: 'ship it' }, act }),
+    askOf('check-1', 2, { as: 'withdrawn', act }),
+    askOf('check-1', 3, { as: 'replaced', at: act.at, byRunId: 'check-2' }),
+    askOf('check-2', 0, null),
+    // Another workflow's ask on the item is not this history's.
+    { ...askOf('build-1', 0, null), workflowName: 'build' },
+  ];
+  const { store } = historyStore(runs, new Map(), asks);
+  const { runs: entries } = await historyOf(store, 'check');
+  const recommendation = { option: 'fix', why: 'safer' };
+  expect(entries.map(entry => entry.asks)).toEqual([
+    [
+      {
+        question: 'question 0',
+        recommendation,
+        answer: { option: 'ship', text: 'ship it' },
+        closed: 'answered',
+      },
+      {
+        question: 'question 1',
+        recommendation,
+        answer: { option: 'other', text: 'do neither' },
+        closed: 'answered',
+      },
+      { question: 'question 2', recommendation, answer: null, closed: 'withdrawn' },
+      { question: 'question 3', recommendation, answer: null, closed: 'replaced' },
+    ],
+    [{ question: 'question 0', recommendation, answer: null, closed: null }],
+  ]);
+});
+
+test('a run that completed in the same second as the reset counts by which started first', async () => {
+  // Rows come in start order; SQLite keeps whole seconds, so all three complete together.
+  const runs = [
+    runOf('before', 'check', 1, 5),
+    runOf('plan', 'plan', 2, 5),
+    runOf('after', 'check', 3, 5),
+  ];
+  const { store } = historyStore(runs);
+  const window = await historyOf(store, 'check', 'plan');
+  expect(window.resetRunId).toBe('plan');
+  expect(window.runs.map(entry => entry.run_id)).toEqual(['after']);
+});
+
+test('an unreadable ask row of a run in the window fails the history instead of reading part of it', async () => {
+  const runs = [runOf('plan', 'plan', 1, 2), runOf('check-1', 'check', 3, 4)];
+  const { store } = historyStore(runs, new Map(), [
+    { type: 'degraded', reason: 'run_unreadable', runId: 'check-1' },
+  ]);
+  await expect(historyOf(store, 'check', 'plan')).rejects.toThrow(
+    'the asks of item runs check-1 did not read'
+  );
+  // An unreadable ask row of a run outside the window does not stop the read.
+  const { store: outside } = historyStore(runs, new Map(), [
+    { type: 'degraded', reason: 'run_unreadable', runId: 'plan' },
+  ]);
+  expect((await historyOf(outside, 'check', 'plan')).runs).toHaveLength(1);
+});
+
+test('a history with no run of its workflow on the item is an empty list', async () => {
+  const { store, reads } = historyStore([runOf('plan', 'plan', 1, 2)]);
+  expect(await historyOf(store, 'check', 'plan')).toEqual({
+    kind: 'history',
+    runs: [],
+    resetRunId: 'plan',
+  });
+  expect(reads.asks).toBe(0);
+});
+
+test('a result and a history read the item runs once', async () => {
+  const runs = [runOf('check-1', 'check', 1, 2), runOf('check-2', 'check', 3, 4)];
+  const { store, reads } = historyStore(runs, new Map([['check-2', { last: true }]]));
+  const read = await readItemInputs(
+    store,
+    item,
+    new Map([
+      ['latest', { kind: 'result', workflow: 'check' }],
+      ['rounds', { kind: 'history', workflow: 'check' }],
+    ])
+  );
+  expect(reads).toEqual({ itemRuns: 1, asks: 1 });
+  expect(read.get('latest')).toEqual({
+    kind: 'result',
+    runId: 'check-2',
+    result: { kind: 'result', value: { last: true } },
+  });
+  const rounds = read.get('rounds');
+  expect(rounds?.kind === 'history' ? rounds.runs.map(entry => entry.result) : []).toEqual([
+    null,
+    { last: true },
+  ]);
 });
 
 const trackTempRoot = trackTempRoots();

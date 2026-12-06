@@ -146,7 +146,8 @@ export function qualifyWorkflowResources(
 /**
  * Rewrite an installed pack workflow's references to workflows of the same pack from
  * their authored `name:` to their qualified discovery identity: `include:` targets
- * (a fan-out's too), `workflow:` targets, and inputs' `result_of`, since a run is stored
+ * (a fan-out's too), `workflow:` targets, and inputs' `result_of`, `history_of` and
+ * `reset_on`, since a run is stored
  * under the qualified name. A name the pack does not hold is left as written. Public
  * identities take precedence over authored aliases, including other packs' entrypoints
  * and targets that failed to load.
@@ -193,6 +194,9 @@ export function qualifyPackReferences(
   visit(workflow.nodes);
   for (const spec of Object.values(workflow.inputs ?? {})) {
     if (spec.result_of !== undefined) spec.result_of = resolve(spec.result_of) ?? spec.result_of;
+    if (spec.history_of !== undefined)
+      spec.history_of = resolve(spec.history_of) ?? spec.history_of;
+    if (spec.reset_on !== undefined) spec.reset_on = resolve(spec.reset_on) ?? spec.reset_on;
   }
   return { supportChildren, ambiguousReferences: [...ambiguousReferences] };
 }

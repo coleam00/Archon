@@ -6578,6 +6578,8 @@ export interface components {
           result_of?: string;
           /** @enum {string} */
           at?: 'checkout';
+          history_of?: string;
+          reset_on?: string;
         };
       };
       returns?: string;

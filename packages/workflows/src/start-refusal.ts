@@ -1,6 +1,6 @@
 import type { WorkflowDeps } from './deps';
 import type { JsonValue } from './output-ref';
-import { unsuppliedResultInputs } from './run-result';
+import { itemInputKey, unsuppliedItemInputs } from './run-result';
 import type { ResolvedWorkflow } from './schemas';
 import type { WorkflowRun } from './schemas/workflow-run';
 import { requireTerminalStatusWrite } from './terminal-status-write';
@@ -84,7 +84,7 @@ function itemResultWithoutItem(
 }
 
 /**
- * A `result_of` input the run was not supplied is read from its item, so a run with no item
+ * A `result_of` or `history_of` input the run was not supplied is read from its item, so a run with no item
  * is refused unless every such input is supplied. A `workflow:` child carries no item, so its
  * parent must pass such an input through `with:`. Judged on the inputs the fill reads, so a
  * value from the project's pack settings counts as supplied on every kind of start.
@@ -95,11 +95,11 @@ function resultInputWithoutItem(
   startInputs: Readonly<Record<string, JsonValue>> | undefined
 ): Refusal | undefined {
   if (run.item_id !== null) return undefined;
-  const [first] = unsuppliedResultInputs(workflow, startInputs);
+  const [first] = unsuppliedItemInputs(workflow, startInputs);
   if (first === undefined) return undefined;
-  const [input, { workflow: source }] = first;
+  const [input, spec] = first;
   return {
-    text: `Workflow '${workflow.name}' reads input '${input}' from result_of '${source}', which resolves from the run's item: start it with --item <key>, or supply '${input}'`,
+    text: `Workflow '${workflow.name}' reads input '${input}' from ${itemInputKey(spec)} '${spec.workflow}', which resolves from the run's item: start it with --item <key>, or supply '${input}'`,
     site: 'workflow.result_inputs_without_item_refused',
   };
 }

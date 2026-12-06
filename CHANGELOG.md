@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- A workflow input can declare `history_of: <workflow>` to receive every completed run of that workflow on the same item, oldest first, each with its id, when it completed, its result and the asks it left with their answers. `reset_on: <workflow>` counts only the runs since that workflow last completed on the item. A stage reads its earlier rounds from its inputs instead of walking the item's runs through the CLI. (#6627)
+
 ### Fixed
 
 - In GitHub App mode the Console's forge tab reads with the installation token a run of the project gets, through the App's `gh` refresh shim where a run uses it, so the server needs no `gh` login of its own. It read as the server's own `gh` login before, and failed on a server without one. `archon forge` and CLI wake select credentials as before. (#6625)

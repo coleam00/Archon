@@ -227,9 +227,10 @@ export function parseRequires(raw: unknown, filename: string): WorkflowRequireme
 /**
  * Parse optional inputs — the declared signature (#2470). Per-key warn-and-drop:
  * an invalid spec, a non-identifier name (env mangling needs identifier names), or
- * a contradictory `required: true` + `default:` pair is dropped with a warning. A
- * `result_of` input that also declares `required` or `default`, or `at` without
- * `result_of`, is a load error: either reading would silently pick one meaning. The
+ * a contradictory `required: true` + `default:` pair is dropped with a warning. An input
+ * filled from the item (`result_of`, `history_of`) that also declares `required`,
+ * `default` or the other, and `at` without `result_of` or `reset_on` without `history_of`,
+ * is a load error: either reading would silently pick one meaning. The
  * surviving record is set only when non-empty. Absent/invalid block leaves `inputs`
  * undefined — a workflow with no declared inputs keeps Phase-1 behaviour untouched.
  */
@@ -269,7 +270,7 @@ function validInputSpecs(
       getLog().warn({ filename, name, value: spec }, 'invalid_workflow_input_spec_ignored');
       continue;
     }
-    const contradiction = resultOfContradiction(name, parsed.data);
+    const contradiction = itemInputContradiction(name, parsed.data);
     if (contradiction !== null) return contradiction;
     if (parsed.data.required === true && parsed.data.default !== undefined) {
       getLog().warn(
@@ -283,17 +284,30 @@ function validInputSpecs(
   return valid;
 }
 
-/** A `result_of` input is filled from the item: a `required` or `default` contradicts it. */
-function resultOfContradiction(name: string, spec: WorkflowInputSpec): string | null {
-  if (spec.result_of === undefined) {
-    return spec.at === undefined
-      ? null
-      : `Input '${name}' declares 'at' without 'result_of': 'at' only says which result a result_of input reads`;
-  }
+/**
+ * An input filled from the item (`result_of`, `history_of`) takes no `required` or
+ * `default`, reads one of them, and the keys that qualify one (`at`, `reset_on`) need it.
+ */
+function itemInputContradiction(name: string, spec: WorkflowInputSpec): string | null {
+  if (spec.result_of !== undefined && spec.history_of !== undefined)
+    return `Input '${name}' declares both 'result_of' and 'history_of': an input reads either the latest result or the runs`;
+  if (spec.at !== undefined && spec.result_of === undefined)
+    return `Input '${name}' declares 'at' without 'result_of': 'at' only says which result a result_of input reads`;
+  if (spec.reset_on !== undefined && spec.history_of === undefined)
+    return `Input '${name}' declares 'reset_on' without 'history_of': 'reset_on' only says where a history_of input's runs start`;
+  if (spec.reset_on !== undefined && spec.reset_on === spec.history_of)
+    return `Input '${name}' declares 'reset_on' equal to 'history_of': every run of '${spec.history_of}' would end its own window, so the input would always be empty`;
+  const key =
+    spec.result_of !== undefined
+      ? 'result_of'
+      : spec.history_of !== undefined
+        ? 'history_of'
+        : null;
+  if (key === null) return null;
   const other = spec.required === true ? 'required' : spec.default !== undefined ? 'default' : null;
   return other === null
     ? null
-    : `Input '${name}' declares both 'result_of' and '${other}': a result_of input is filled from the run's item, so it takes no '${other}'`;
+    : `Input '${name}' declares both '${key}' and '${other}': a ${key} input is filled from the run's item, so it takes no '${other}'`;
 }
 
 /**
