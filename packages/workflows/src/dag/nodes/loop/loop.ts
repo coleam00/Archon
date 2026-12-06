@@ -598,11 +598,16 @@ async function finalizeOnBareApprove(
   }
 ): Promise<NodeExecutionResult | undefined> {
   const { resume, sessionId, savedExecution } = approval;
-  const signaled = await signaledCompletion(ctx, node, resume.gate, resume.feedbackGiven);
+  const signaled = await signaledCompletion(
+    ctx,
+    node,
+    resume.gate,
+    resume.feedbackGiven,
+    async () => {
+      if (sessionId !== undefined) await approval.checkpointSession?.(sessionId);
+    }
+  );
   if (signaled === undefined) return undefined;
-  if (sessionId !== undefined) {
-    await approval.checkpointSession?.(sessionId);
-  }
   const { output: text, structuredOutput } = signaled;
   const usage = {
     ...(resume.costUsd !== undefined ? { costUsd: resume.costUsd } : {}),

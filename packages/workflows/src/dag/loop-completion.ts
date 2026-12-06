@@ -71,9 +71,12 @@ export async function signaledCompletion(
   ctx: Pick<RunLayersContext, 'platform' | 'conversationId' | 'workflowRun'>,
   node: LoopNode | LoopGroupNode,
   gate: ApprovalContext | undefined,
-  feedbackGiven: boolean
+  feedbackGiven: boolean,
+  /** Work that must succeed before the operator is told the node was accepted. */
+  beforeNotice?: () => Promise<void>
 ): Promise<{ output: string; structuredOutput: unknown } | undefined> {
   if (gate?.completionSignaled !== true || feedbackGiven) return undefined;
+  await beforeNotice?.();
   const output = gate.signaledOutput ?? '';
   // Impossible by construction today (the gate writes signaledOutput whenever
   // completionSignaled is true) — this warn guards a future decoupling so a
