@@ -1,7 +1,9 @@
 import { describe, expect, test } from 'bun:test';
 
 import { InvalidProviderRunConfigError } from '@archon/provider-contract';
-import { parsePiConfig, parsePiConfigStrict, resolvePiExtensionSettings } from './config';
+import { parsePiConfig, resolvePiExtensionSettings } from './config';
+import { descriptorRegistration } from '../../descriptor-registration';
+import { descriptor } from './descriptor';
 
 describe('parsePiConfig', () => {
   test('parses valid model string', () => {
@@ -160,10 +162,15 @@ describe('parsePiConfig', () => {
   });
 });
 
-describe('parsePiConfigStrict', () => {
-  test('explains that invalid models need a Pi vendor prefix', () => {
-    expect(() => parsePiConfigStrict({ model: 'minimax-m3' }, 'run')).toThrow(
-      "expected a Pi vendor/model reference such as 'minimax/minimax-m3'"
+// Config load parses through the registration built from the descriptor, as the host does.
+const { parseConfig: parseRegisteredPiConfig } = descriptorRegistration(descriptor, () => {
+  throw new Error('not started');
+});
+
+describe('Pi registration config parsing', () => {
+  test('refuses a model without a Pi vendor prefix', () => {
+    expect(() => parseRegisteredPiConfig({ model: 'minimax-m3' }, 'run')).toThrow(
+      expect.objectContaining({ fieldPath: 'model' })
     );
   });
 
@@ -173,9 +180,11 @@ describe('parsePiConfigStrict', () => {
   ] as const)(
     'accepts process-scoped %s globally and refuses it for repositories and runs',
     (key, value) => {
-      expect(parsePiConfigStrict({ [key]: value }, 'install')).toEqual({ [key]: value });
-      expect(() => parsePiConfigStrict({ [key]: value }, 'run')).toThrow(/process/);
-      expect(() => parsePiConfigStrict({ [key]: value }, 'run')).toThrow('~/.archon/config.yaml');
+      expect(parseRegisteredPiConfig({ [key]: value }, 'install')).toEqual({ [key]: value });
+      expect(() => parseRegisteredPiConfig({ [key]: value }, 'run')).toThrow(/process/);
+      expect(() => parseRegisteredPiConfig({ [key]: value }, 'run')).toThrow(
+        '~/.archon/config.yaml'
+      );
     }
   );
 
@@ -185,7 +194,7 @@ describe('parsePiConfigStrict', () => {
     ['maxConcurrent', 1.5, 'maxConcurrent'],
   ] as const)('rejects a malformed %s in config.yaml', (key, value, field) => {
     try {
-      parsePiConfigStrict({ [key]: value }, 'install');
+      parseRegisteredPiConfig({ [key]: value }, 'install');
       throw new Error('expected a rejection');
     } catch (error) {
       expect((error as InvalidProviderRunConfigError).fieldPath).toBe(field);
@@ -388,10 +397,10 @@ test('snapshot scope validates portable settings and excludes process environmen
     maxConcurrent: 3,
     enableExtensions: false,
   };
-  expect(parsePiConfigStrict(raw, 'snapshot')).toEqual({
+  expect(parseRegisteredPiConfig(raw, 'snapshot')).toEqual({
     model: 'openai/gpt',
     enableExtensions: false,
   });
-  expect(() => parsePiConfigStrict({ env: { API_KEY: 1 } }, 'snapshot')).toThrow();
-  expect(() => parsePiConfigStrict({ model: 'missing-vendor' }, 'snapshot')).toThrow();
+  expect(() => parseRegisteredPiConfig({ env: { API_KEY: 1 } }, 'snapshot')).toThrow();
+  expect(() => parseRegisteredPiConfig({ model: 'missing-vendor' }, 'snapshot')).toThrow();
 });
