@@ -29,13 +29,15 @@ import { createWorkflowStore } from '@archon/core/workflows/store-adapter';
 import { countAttentionQueue } from '@archon/workflows/attention-counts';
 import {
   listAttentionQueue,
-  parseAttentionQueueRequest,
   readAttentionQueueItem,
-  selectAttentionQueue,
-  type AttentionQueueScope,
   heldRunOf,
   isHeldByRun,
 } from '@archon/workflows/attention-queue';
+import {
+  parseAttentionQueueRequest,
+  selectAttentionQueue,
+  type AttentionQueueScope,
+} from '@archon/workflows/attention-query';
 import { attentionItemWithoutRunLines } from '@archon/workflows/attention-text';
 import { attentionWatchReader } from '@archon/workflows/attention-needs';
 import type { AttentionStreamLine } from '@archon/workflows/attention-watch';

@@ -2638,6 +2638,14 @@ declare module 'archon:script' {
       readonly workflow: string | null;
       readonly receivedAt: string;
     }>;
+    readonly preparing: ReadonlyArray<{
+      readonly receiptId: string;
+      readonly bindingId: string;
+      readonly hostId: string | null;
+      readonly workflow: string | null;
+      readonly ownerId: string;
+      readonly claimedAt: string;
+    }>;
     readonly runLimit: {
       readonly limit: number;
       readonly live: number;
@@ -3500,6 +3508,14 @@ declare module 'archon:script' {
         readonly hostId: string | null;
         readonly workflow: string | null;
         readonly receivedAt: string;
+      }>;
+      readonly preparing: ReadonlyArray<{
+        readonly receiptId: string;
+        readonly bindingId: string;
+        readonly hostId: string | null;
+        readonly workflow: string | null;
+        readonly ownerId: string;
+        readonly claimedAt: string;
       }>;
       readonly runLimit: {
         readonly limit: number;

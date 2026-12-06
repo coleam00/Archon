@@ -3,16 +3,14 @@
  * under each project, label value or answerer.
  */
 import { z } from 'zod';
+import { runProject, type AttentionQueueItem, type CodebaseCache } from './attention-queue';
 import {
   compareStrings,
   inQuery,
-  projectRefSchema,
-  runProject,
   type AttentionQueueCountBy,
-  type AttentionQueueItem,
   type AttentionQueueQuery,
-  type CodebaseCache,
-} from './attention-queue';
+} from './attention-query';
+import { projectRefSchema } from './project-ref';
 import { attentionLabelsSchema } from './schemas/wait-node';
 import { attentionAnswererSchema, type AttentionAnswerer } from './schemas/workflow-run';
 import type { WorkflowEventRow } from './schemas/workflow-event';

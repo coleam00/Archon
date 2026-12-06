@@ -2,6 +2,8 @@ import { requestingRun } from './schemas/resource-start';
 import type { ItemStart } from './schemas/item-role';
 import type { HeldItemStart, ItemNamingHeldStart } from './schemas/item-held-start';
 export type { HeldItemStart } from './schemas/item-held-start';
+import { launchCheckout, type ReusableCheckout } from './checkout-keys';
+export { checkoutKeys, heldCheckouts, type ReusableCheckout } from './checkout-keys';
 import { workflowNoticeDataSchema, WORKFLOW_NOTICE_LIMITS } from './workflow-notice';
 import { createLogger } from '@archon/paths';
 import {
@@ -39,7 +41,7 @@ import {
 } from './schemas/workflow-run';
 import type { ProcessOwner } from '@archon/paths/process-owner';
 import type { WorkflowResource } from './schemas/resource-name';
-import type { ResumeClaimCursor, ResumeRefusal } from './store';
+import type { ResumeClaimCursor, ResumeRefusedState } from './store';
 import { itemHolder } from './item-hold';
 import type { StartLimitStanding } from './start-limit';
 
@@ -144,8 +146,11 @@ export const DIRECT_START_HOST_ID = 'direct-start';
 export type StartBindingInspection = z.infer<typeof startBindingInspectionSchema> & {
   requestStatus: ResourceStartRequestInspection['status'] | null;
   disposition: ResourceStartDisposition | null;
-  /** The start a refusal at a limit requested in its place (`RefusedPreparation`). */
-  atLimit?: NonNullable<BindingRefusal['atLimit']>;
+  /**
+   * Why a `rejected` binding was refused, as its row records it (`bindingRefusalSchema`),
+   * with the start a refusal at a limit requested in its place (`atLimit`).
+   */
+  refusal?: BindingRefusal;
 };
 
 export interface StartReceiptInspection {
@@ -389,63 +394,6 @@ function compareCapacityWaiters(a: CapacityWaiter, b: CapacityWaiter): number {
   return compareCodeUnits(a.since, b.since) || compareCodeUnits(a.id, b.id);
 }
 
-const checkoutPath = (path: string): string => JSON.stringify(['path', path]);
-const checkoutBranch = (codebaseId: string, branch: string): string =>
-  JSON.stringify(['branch', codebaseId, branch]);
-
-/**
- * The checkout a launch locks, when admission can know it before execution starts: the
- * in-place path, or the reusable worktree an explicit branch names in its codebase. A
- * worktree lane without a branch gets a checkout of its own, so it never shares one.
- */
-function launchCheckout(launch: PreparedWorkflowLaunch): string | undefined {
-  const { cwd, isolation } = launch.execution;
-  if (isolation.kind === 'in-place') return checkoutPath(cwd);
-  return isolation.branch === undefined
-    ? undefined
-    : checkoutBranch(launch.run.codebase_id, isolation.branch);
-}
-
-export interface ReusableCheckout {
-  codebaseId: string;
-  branch: string;
-  workingPath: string;
-}
-
-/** The checkout keys a run holds: its launch checkout, its working path, and their aliases. */
-export function checkoutKeys(
-  launch: PreparedWorkflowLaunch | undefined,
-  workingPath: string | null | undefined,
-  reusable: readonly ReusableCheckout[]
-): Set<string> {
-  const keys = new Set(
-    [
-      launch ? launchCheckout(launch) : undefined,
-      workingPath ? checkoutPath(workingPath) : undefined,
-    ].filter((key): key is string => key !== undefined)
-  );
-  for (const checkout of reusable)
-    if (keys.has(checkoutBranch(checkout.codebaseId, checkout.branch)))
-      keys.add(checkoutPath(checkout.workingPath));
-  for (const checkout of reusable)
-    if (keys.has(checkoutPath(checkout.workingPath)))
-      keys.add(checkoutBranch(checkout.codebaseId, checkout.branch));
-  return keys;
-}
-
-/** Oldest-first holders contribute launch identities, paths and registered branch aliases. */
-export function heldCheckouts(
-  live: Iterable<{ id: string; working_path?: string | null; launch?: PreparedWorkflowLaunch }>,
-  reusable: readonly ReusableCheckout[] = []
-): Map<string, string> {
-  const held = new Map<string, string>();
-  for (const run of live) {
-    for (const key of checkoutKeys(run.launch, run.working_path, reusable))
-      if (!held.has(key)) held.set(key, run.id);
-  }
-  return held;
-}
-
 /** A queued start request with what admission needs to decide it. */
 export interface QueuedStart {
   id: string;
@@ -643,7 +591,7 @@ export function resourceResumeBlocker(
 export function resumeRefusal(
   run: Pick<WorkflowRun, 'status' | 'metadata'>,
   cursor: ResumeClaimCursor | undefined
-): ResumeRefusal {
+): ResumeRefusedState {
   if (run.status !== 'paused') return 'failed';
   const wait = pendingWorkflowWaitDeadline(run);
   const ready =

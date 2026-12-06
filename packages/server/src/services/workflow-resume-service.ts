@@ -15,7 +15,8 @@ import { TerminalStatusWriteError } from '@archon/workflows/terminal-status-writ
 import { cancelledByNodeLabel } from '@archon/workflows/schemas/run-terminal-reason';
 import { spellWorkflowCommand, type IWorkflowPlatform } from '@archon/workflows/deps';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
-import { ResumeCheckoutReleasedError, type ResumeRequestCursor } from '@archon/workflows/store';
+import type { ResumeRequestCursor } from '@archon/workflows/store';
+import type { ResumeRefusal } from '@archon/core/operations/workflow-operations';
 
 const log = createLogger('workflow-resume-service');
 let continuationScheduler: ReturnType<typeof setInterval> | undefined;
@@ -104,19 +105,14 @@ export async function workflowResumeTargetForRun(
 }
 
 /**
- * The run's resource is busy: `waiting_for_capacity` keeps the paused run's place as a
- * capacity waiter, `resource_busy` leaves it failed or not-ready paused with no place.
- * `run_limit_full`: the install's run limit is full and the run keeps its state.
- * `checkout_released`: the failed run's worktree was removed or is being removed; it stays failed.
- * `message` says what blocks it and what to do.
+ * How a server-side resume ended: the run continues, the resume was refused with the run
+ * unchanged, or this host cannot resume it (`reason` says why). An unexpected failure is
+ * thrown, never reported as a refusal.
  */
 export type ServerResumeOutcome =
   | { kind: 'resumed' }
-  | {
-      kind: 'waiting_for_capacity' | 'resource_busy' | 'run_limit_full' | 'checkout_released';
-      message: string;
-    }
-  | { kind: 'not_resumed' };
+  | { kind: 'refused'; refusal: ResumeRefusal }
+  | { kind: 'unavailable'; reason: string };
 
 export async function resumeWorkflowRunFromServer(
   host: WorkflowHost,
@@ -125,27 +121,20 @@ export async function resumeWorkflowRunFromServer(
   target: WorkflowResumeTarget = { kind: 'headless' },
   cursor?: ResumeRequestCursor
 ): Promise<ServerResumeOutcome> {
-  try {
-    const admission = await admitFromServer(host, run, async () => target, cursor, actorUserId);
-    if (admission.kind === 'unavailable' && admission.sourceError) {
-      log.warn(
-        { err: admission.sourceError, runId: run.id, path: admission.sourceError.path },
-        `Cannot resume run ${run.id}: ${unverifiableSourceGuidance(run.id, admission.sourceError)}`
-      );
-    }
-    if (admission.kind === 'accepted') return { kind: 'resumed' };
-    if (
-      admission.kind === 'waiting_for_capacity' ||
-      admission.kind === 'resource_busy' ||
-      admission.kind === 'run_limit_full'
-    )
-      return { kind: admission.kind, message: admission.message };
-    return { kind: 'not_resumed' };
-  } catch (error) {
-    if (error instanceof ResumeCheckoutReleasedError)
-      return { kind: 'checkout_released', message: error.message };
-    log.warn({ err: error, runId: run.id }, 'workflow_resume_headless_unexpected_error');
-    return { kind: 'not_resumed' };
+  const admission = await admitFromServer(host, run, async () => target, cursor, actorUserId);
+  if (admission.kind === 'unavailable' && admission.sourceError) {
+    log.warn(
+      { err: admission.sourceError, runId: run.id, path: admission.sourceError.path },
+      `Cannot resume run ${run.id}: ${unverifiableSourceGuidance(run.id, admission.sourceError)}`
+    );
+  }
+  switch (admission.kind) {
+    case 'accepted':
+      return { kind: 'resumed' };
+    case 'refused':
+      return { kind: 'refused', refusal: admission.refusal };
+    case 'unavailable':
+      return { kind: 'unavailable', reason: admission.reason };
   }
 }
 

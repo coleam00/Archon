@@ -17,6 +17,7 @@ import { createWorkflowDeps } from '../../workflows/store-adapter';
 import { recordSetupRunSource, retainSetupRunSource } from '../../workflows/worktree-setup';
 import { submitFreshForeground } from './fresh';
 import { resolveForegroundIsolation } from './isolation';
+import type { DispatchLanding } from './landing';
 import type { Continuation } from './request';
 import { continueForegroundResume } from './resume';
 import type {
@@ -37,6 +38,8 @@ export interface ForegroundLaunch {
   preparedAiConfiguration: PreparedAiConfiguration | undefined;
   resolvedInputs: Record<string, string> | undefined;
   deferredInputError: Error | undefined;
+  /** A fresh run's landing branch and the identity that fetches it. */
+  landing: DispatchLanding | undefined;
 }
 
 /**
@@ -91,6 +94,7 @@ export async function dispatchForeground(
       setupDeps,
       setupRun,
       preparedAiConfiguration,
+      landing: launch.landing,
     });
     if (isolation === undefined) return;
     const { cwd, cutFromCommit, resolvedBaseBranch, ownedWorktree, worktreeEnvId } = isolation;
@@ -129,6 +133,7 @@ export async function dispatchForeground(
         setupRun,
         setupOwner,
         resolvedInputs: launch.resolvedInputs,
+        baseOverride: launch.landing?.branch,
         onSubmitted: () => {
           foregroundSubmitted = true;
         },

@@ -94,6 +94,7 @@ export {
   agentDefinitionSchema,
   executionContextSchema,
   systemPromptInputSchema,
+  systemPromptText,
   type AgentDefinition,
   CONTAINER_ENV_DENYLIST,
   defineNativeToolInputSchema,

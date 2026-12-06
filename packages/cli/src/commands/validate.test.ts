@@ -142,6 +142,38 @@ describe('validateWorkflowsCommand', () => {
     }
   });
 
+  test('reports a load error that names its node field on that node and field', async () => {
+    mockDiscoverWorkflowsWithConfig.mockResolvedValue({
+      workflows: [],
+      errors: [
+        {
+          filename: 'planner.yaml',
+          workflowName: 'planner',
+          error: "Node 'plan' field 'command': Command file is empty: plan.md",
+          errorType: 'validation_error',
+          problems: [
+            { nodeId: 'plan', field: 'command', message: 'Command file is empty: plan.md' },
+          ],
+        },
+      ],
+    });
+    const write = spyOn(stdout, 'writeStdout').mockResolvedValue(undefined);
+    try {
+      expect(await validateWorkflowsCommand(validationCwd, undefined, true)).toBe(1);
+      const output = JSON.parse(String(write.mock.calls[0]?.[0]));
+      expect(output.results[0].issues).toEqual([
+        {
+          level: 'error',
+          nodeId: 'plan',
+          field: 'command',
+          message: 'Command file is empty: plan.md',
+        },
+      ]);
+    } finally {
+      write.mockRestore();
+    }
+  });
+
   test('reports undeclared pack settings in JSON with the run-start diagnostic', async () => {
     discoverPackWorkflow();
     const path = await writePackSettings('settings:\n  unknown: value\n');
