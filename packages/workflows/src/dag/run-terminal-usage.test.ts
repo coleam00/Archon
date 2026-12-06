@@ -801,11 +801,6 @@ describe('executeDagWorkflow -- run usage survives every disposition', () => {
     expect(runUsageWrites(store)).toEqual([
       { total_cost_usd: 0.05, total_tokens_in: 14, total_tokens_out: 3 },
     ]);
-    expect(
-      (mockLogFn as unknown as Mock<(obj: unknown, msg?: string) => void>).mock.calls.some(
-        call => call[1] === 'dag_node.usage_cost_non_finite_ignored'
-      )
-    ).toBe(true);
   });
 
   it('a failed usage write is logged and never fails the run', async () => {

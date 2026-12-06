@@ -133,6 +133,7 @@ export {
   type ProviderCredentialCatalog,
   type StoredCredentialKind,
   consumesStoredCredential,
+  hasInstallCredentialEnv,
   unconsumedStoredCredentialReason,
   type ProviderRegistration,
   type ProviderDescriptor,

@@ -8,7 +8,7 @@ import {
   type ProjectBaseBranchInspection,
 } from '../schemas/codebase';
 import { access, rm, stat } from 'fs/promises';
-import { join, basename, isAbsolute, resolve } from 'path';
+import { join, basename, dirname, isAbsolute, resolve } from 'path';
 import type { IWorkflowHostStore } from '../workflows/host-store';
 import type { Codebase } from '../types';
 import {
@@ -58,6 +58,7 @@ import {
   resolveRepoProjectIdentity,
   slugifyFolderName,
 } from '@archon/paths';
+import { parseGitRemote } from '@archon/paths/git-remote';
 import { findCommandFiles } from '../utils/commands';
 import { createLogger } from '@archon/paths';
 import type { IGitHubAppAuthProvider } from '../github-auth/types';
@@ -288,15 +289,58 @@ function deriveRepoCloneTarget(validatedUrl: string): {
   targetPath: string;
 } {
   const workingUrl = validatedUrl.replace(/\/+$/, '');
-
-  const urlParts = workingUrl.replace(/\.git$/, '').split('/');
-  const repoName = urlParts.pop() ?? 'unknown';
-  const ownerName = urlParts.pop() ?? 'unknown';
+  const { owner: ownerName, repo: repoName } = cloneOwnerRepo(workingUrl);
 
   // Clone into project-centric source/ directory
   const targetPath = getProjectSourcePath(ownerName, repoName);
 
   return { workingUrl, ownerName, repoName, targetPath };
+}
+
+/**
+ * The owner and repository directory a clone is stored under: the last two path
+ * segments of a remote. A single-segment remote keeps its host and port, as
+ * written, as the owner, so repositories on two ports of one host stay apart. A source the
+ * parser does not read, such as the relative path `mirrors/app.git`, is a path:
+ * its parent directory and base name.
+ */
+function cloneOwnerRepo(source: string): { owner: string; repo: string } {
+  const parsed = parseGitRemote(source);
+  let owner: string | undefined;
+  let repo: string | undefined;
+  if (parsed.ok) {
+    const { authority, segments } = parsed.remote;
+    repo = segments.at(-1);
+    owner = segments.at(-2) ?? authority;
+  } else {
+    repo = basename(source).replace(/\.git$/, '');
+    const parent = dirname(source);
+    owner = parent === '.' ? undefined : basename(parent);
+  }
+  if (!isDirectoryName(owner) || !isDirectoryName(repo)) {
+    throw new Error(
+      'Failed to clone repository: cannot derive an owner and repository directory from the URL'
+    );
+  }
+  return { owner, repo };
+}
+
+/** One path component that stays inside its parent directory. */
+function isDirectoryName(name: string | undefined): name is string {
+  return !!name && name !== '.' && name !== '..' && !/[/\\\0]/.test(name);
+}
+
+/**
+ * The owner and repository a remote names for its project name: its last two
+ * path segments, or its host and its only segment. A sub-group path keeps only
+ * the last two segments.
+ */
+function remoteOwnerRepo(remoteUrl: string): { owner: string; repo: string } | null {
+  const parsed = parseGitRemote(remoteUrl);
+  if (!parsed.ok) return null;
+  const { host, segments } = parsed.remote;
+  const repo = segments.at(-1);
+  return repo ? { owner: segments.at(-2) ?? host, repo } : null;
 }
 
 async function cloneCheckout(
@@ -594,16 +638,8 @@ async function unclaimedRegistrationRemote(
 
 /** `owner/repo` from the remote URL, else the checkout's directory name. */
 function registrationName(localPath: string, remoteUrl: string | null): string {
-  if (!remoteUrl) return basename(localPath);
-  const cleaned = remoteUrl.replace(/\/+$/, '').replace(/\.git$/, '');
-  const sshRemoteMatch = /^git@([^:]+):(.+)$/.exec(cleaned);
-  const workingRemote = sshRemoteMatch
-    ? `https://${sshRemoteMatch[1]}/${sshRemoteMatch[2]}`
-    : cleaned;
-  const parts = workingRemote.split('/');
-  const r = parts.pop();
-  const o = parts.pop();
-  return o && r ? `${o}/${r}` : basename(localPath);
+  const named = remoteUrl ? remoteOwnerRepo(remoteUrl) : null;
+  return named ? `${named.owner}/${named.repo}` : basename(localPath);
 }
 
 /** Create the project structure and its source symlink to the real checkout. */
