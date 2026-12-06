@@ -280,7 +280,8 @@ function templateReferenceSources(
     visitNodeTemplateSlots(
       node,
       slot => {
-        if (!slot.outputReference) return;
+        // `when:` is checked from its parsed atoms by `checkWhenCondition`.
+        if (!slot.outputReference || slot.surface === 'condition') return;
         sources.push({
           field: slot.path,
           text: slot.value,
@@ -345,13 +346,11 @@ function checkTemplateReferenceSource(
 ): string | null {
   const unsupported = unsupportedReferenceError(nodeId, source);
   if (unsupported !== null) return unsupported;
-  const refs = outputPathRefs(nodeId, source, scope);
-  if (typeof refs === 'string') return refs;
+  const refs = textOutputPathRefs(source.text);
   return (
     unknownPriorNodeError(nodeId, source, refs, scope) ??
     declaredOutputPathError(nodeId, source, refs, scope) ??
-    // A condition's unknown nodes are checked from its atoms by `checkWhenCondition`.
-    (source.surface === 'condition' ? null : unknownTemplateNodeError(nodeId, source, scope))
+    unknownTemplateNodeError(nodeId, source, scope)
   );
 }
 
@@ -408,9 +407,7 @@ function unknownPriorNodeError(
   return null;
 }
 
-/** A condition's unsupported references are reported with its syntax error (`outputPathRefs`). */
 function unsupportedReferenceError(nodeId: string, source: TemplateReferenceSource): string | null {
-  if (source.surface === 'condition') return null;
   try {
     assertSupportedOutputRefs(source.text);
   } catch (error) {
@@ -419,27 +416,17 @@ function unsupportedReferenceError(nodeId: string, source: TemplateReferenceSour
   return null;
 }
 
-/** The source's `$node.output.path` references, or the condition's syntax error. */
-function outputPathRefs(
-  nodeId: string,
-  source: TemplateReferenceSource,
-  scope: DagScope
-): OutputPathRef[] | string {
-  if (source.surface !== 'condition') return textOutputPathRefs(source.text);
-  const expression = parseWhenExpression(source.text, scope.enclosingNodes !== undefined);
-  if (expression === null) {
-    return unsupportedConditionSyntax(nodeId, source.field, source.text);
-  }
+/** The node-output references a parsed `when:` reads; `$INPUTS` atoms are inputs. */
+function whenOutputPathRefs(expression: readonly (readonly WhenAtom[])[]): OutputPathRef[] {
   const refs: OutputPathRef[] = [];
-  for (const atom of expression.flat()) {
-    if (atom.ref.kind === 'input') continue;
-    const { nodeId: producerId, field } = atom.ref;
-    const prior = atom.ref.kind === 'loop_prev';
+  for (const { ref } of expression.flat()) {
+    if (ref.kind === 'input') continue;
+    const prior = ref.kind === 'loop_prev';
     refs.push({
-      nodeId: producerId,
-      field,
+      nodeId: ref.nodeId,
+      field: ref.field,
       prior,
-      reference: outputRefText(producerId, field, prior ? 'prior' : 'current'),
+      reference: outputRefText(ref.nodeId, ref.field, prior ? 'prior' : 'current'),
     });
   }
   return refs;
@@ -598,6 +585,20 @@ function checkWhenCondition(node: DagNode | IncludeDirective, scope: DagScope): 
   const expression = parseWhenExpression(node.when, scope.enclosingNodes !== undefined);
   if (expression === null) {
     return unsupportedConditionSyntax(node.id, 'when', node.when);
+  }
+  // A real node's references are checked against producers' declared outputs here; an
+  // include directive's are checked once it is flattened into real nodes.
+  if (!isIncludeDirective(node)) {
+    const source: TemplateReferenceSource = {
+      field: 'when',
+      text: node.when,
+      surface: 'condition',
+    };
+    const refs = whenOutputPathRefs(expression);
+    const error =
+      unknownPriorNodeError(node.id, source, refs, scope) ??
+      declaredOutputPathError(node.id, source, refs, scope);
+    if (error !== null) return error;
   }
   return (
     unknownWhenNodeError(node.id, node.when, expression, scope) ??

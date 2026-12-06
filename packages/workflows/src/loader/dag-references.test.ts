@@ -946,7 +946,7 @@ nodes:
 
   it('keeps the literal when the block is included', async () => {
     const result = await discoverFiles(root(), {
-      'block.yaml': gated("$a.output.status == '$a.status'").replace(
+      'block.yaml': gated("$a.output.status == '$a.status' && $a.status != 'done'").replace(
         'name: literal-ref',
         'name: block'
       ),
@@ -961,6 +961,6 @@ nodes:
     const b = result.workflows
       .find(w => w.workflow.name === 'parent')
       ?.workflow.nodes.find(n => n.id === 'inc__b');
-    expect(b?.when).toBe("$inc__a.output.status == '$a.status'");
+    expect(b?.when).toBe("$inc__a.output.status == '$a.status' && $inc__a.status != 'done'");
   });
 });

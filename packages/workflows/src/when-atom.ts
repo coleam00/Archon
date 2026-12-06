@@ -60,13 +60,14 @@ const NESTED_SHORTHAND_WHEN_REF_PATTERN = new RegExp(
 
 /**
  * Capture groups:
- *   1. inputName   — `$INPUTS.<name>` (the input branch; tried first)
- *   2. nodeId      — `$nodeId`
- *   3. segment1    — first path segment (`output` for canonical refs, else a shorthand field)
- *   4. segment2    — optional object-field path (when segment1 is `output`)
- *   5. operator
- *   6. quotedValue — single-quoted RHS literal (may be empty)
- *   7. unquotedValue — bare numeric or boolean RHS
+ *   1. refText     — the whole left-hand reference as written
+ *   2. inputName   — `$INPUTS.<name>` (the input branch; tried first)
+ *   3. nodeId      — `$nodeId`
+ *   4. segment1    — first path segment (`output` for canonical refs, else a shorthand field)
+ *   5. segment2    — optional object-field path (when segment1 is `output`)
+ *   6. operator
+ *   7. quotedValue — single-quoted RHS literal (may be empty)
+ *   8. unquotedValue — bare numeric or boolean RHS
  *
  * The input branch is first so `$INPUTS.mode` binds to the input scope. `$INPUTS.a.b`
  * fails that branch (an input name cannot carry a sub-field) and backtracks into the
@@ -75,11 +76,11 @@ const NESTED_SHORTHAND_WHEN_REF_PATTERN = new RegExp(
  * `parseWhenAtom` is the API; callers that reach for the pattern are re-implementing it.
  */
 const WHEN_ATOM_PATTERN = new RegExp(
-  '^(?:' +
+  '^((?:' +
     String.raw`\$${INPUTS_SCOPE}\.(${INPUT_NAME_SOURCE})` +
     '|' +
     String.raw`\$(${NODE_ID_SOURCE})\.(${PATH_SEGMENT_SOURCE})(?:\.(${OUTPUT_PATH_SOURCE}))?` +
-    ')' +
+    '))' +
     String.raw`\s*(${WHEN_OPERATORS.join('|')})\s*` +
     String.raw`(?:'([^']*)'|(-?\d+(?:\.\d+)?|true|false))$`
 );
@@ -87,7 +88,7 @@ const WHEN_ATOM_PATTERN = new RegExp(
 const LOOP_PREV_PREFIX = '$LOOP_PREV.';
 
 const LOOP_PREV_WHEN_ATOM_PATTERN = new RegExp(
-  String.raw`^\$LOOP_PREV\.(${NODE_ID_SOURCE})\.output(?:\.(${OUTPUT_PATH_SOURCE}))?` +
+  String.raw`^(\$LOOP_PREV\.(${NODE_ID_SOURCE})\.output(?:\.(${OUTPUT_PATH_SOURCE}))?)` +
     String.raw`\s*(${WHEN_OPERATORS.join('|')})\s*` +
     String.raw`(?:'([^']*)'|(-?\d+(?:\.\d+)?|true|false))$`
 );
@@ -235,31 +236,32 @@ export function parseWhenAtom(expr: string): WhenAtom | null {
   return parseWhenAtomInternal(expr, false);
 }
 
-/** A reference as the parser matched it, from its dot-separated parts. */
-function writtenRef(...parts: (string | undefined)[]): string {
-  return parts.filter(part => part !== undefined).join('.');
-}
-
 function parseLoopPrevWhenAtom(expr: string, refStart: number): WhenAtom | null {
   const match = LOOP_PREV_WHEN_ATOM_PATTERN.exec(expr.trim());
   if (!match) return null;
-  const [, nodeId, field, operator, quotedValue, unquotedValue] = match;
-  const expected = quotedValue !== undefined ? quotedValue : unquotedValue;
-  if (
-    nodeId === undefined ||
-    operator === undefined ||
-    !isWhenOperator(operator) ||
-    expected === undefined ||
-    !isComparableLiteral(operator, expected)
-  )
-    return null;
-  const refText = writtenRef('$LOOP_PREV', nodeId, 'output', field);
+  const [, refText, nodeId, field, operator, quotedValue, unquotedValue] = match;
+  const compared = comparison(refText, operator, quotedValue, unquotedValue);
+  if (nodeId === undefined || compared === null) return null;
   return {
     ref: { kind: 'loop_prev', nodeId, field },
-    operator,
-    expected,
-    refSpan: [refStart, refStart + refText.length],
+    operator: compared.operator,
+    expected: compared.expected,
+    refSpan: [refStart, refStart + compared.refText.length],
   };
+}
+
+/** The checked operator and right-hand literal of a matched atom, or null when unusable. */
+function comparison(
+  refText: string | undefined,
+  operator: string | undefined,
+  quotedValue: string | undefined,
+  unquotedValue: string | undefined
+): { refText: string; operator: WhenOperator; expected: string } | null {
+  // Quoted RHS takes precedence; the unquoted alternative covers numbers and booleans.
+  const expected = quotedValue ?? unquotedValue;
+  if (refText === undefined || operator === undefined || expected === undefined) return null;
+  if (!isWhenOperator(operator) || !isComparableLiteral(operator, expected)) return null;
+  return { refText, operator, expected };
 }
 
 function parseWhenAtomInternal(expr: string, allowLoopPrev: boolean, base = 0): WhenAtom | null {
@@ -271,24 +273,15 @@ function parseWhenAtomInternal(expr: string, allowLoopPrev: boolean, base = 0): 
   const match = WHEN_ATOM_PATTERN.exec(expr.trim());
   if (!match) return null;
 
-  const [, inputName, nodeId, segment1, segment2, operator, quotedValue, unquotedValue] = match;
+  const [, refText, inputName, nodeId, segment1, segment2, operator, quotedValue, unquotedValue] =
+    match;
 
-  // Quoted RHS takes precedence; the unquoted alternative covers numbers and booleans.
-  const expected = quotedValue !== undefined ? quotedValue : unquotedValue;
-  if (operator === undefined || !isWhenOperator(operator) || expected === undefined) return null;
-  if (!isComparableLiteral(operator, expected)) return null;
-
-  const span = (refText: string): readonly [number, number] => [
-    refStart,
-    refStart + refText.length,
-  ];
+  const compared = comparison(refText, operator, quotedValue, unquotedValue);
+  if (compared === null) return null;
+  const { operator: op, expected } = compared;
+  const refSpan: readonly [number, number] = [refStart, refStart + compared.refText.length];
   if (inputName !== undefined) {
-    return {
-      ref: { kind: 'input', name: inputName },
-      operator,
-      expected,
-      refSpan: span(writtenRef(`$${INPUTS_SCOPE}`, inputName)),
-    };
+    return { ref: { kind: 'input', name: inputName }, operator: op, expected, refSpan };
   }
 
   if (nodeId === undefined || segment1 === undefined) return null;
@@ -303,10 +296,9 @@ function parseWhenAtomInternal(expr: string, allowLoopPrev: boolean, base = 0): 
   //   - `$node.field`         → shorthand, equivalent to `$node.output.field`
   // The shorthand form cannot carry a sub-field (`$node.field.sub` is rejected).
   if (nodeId === 'LOOP_PREV') return null;
-  const refSpan = span(writtenRef(`$${nodeId}`, segment1, segment2));
   if (segment1 === 'output') {
-    return { ref: { kind: 'node', nodeId, field: segment2 }, operator, expected, refSpan };
+    return { ref: { kind: 'node', nodeId, field: segment2 }, operator: op, expected, refSpan };
   }
   if (segment2 !== undefined) return null;
-  return { ref: { kind: 'node', nodeId, field: segment1 }, operator, expected, refSpan };
+  return { ref: { kind: 'node', nodeId, field: segment1 }, operator: op, expected, refSpan };
 }

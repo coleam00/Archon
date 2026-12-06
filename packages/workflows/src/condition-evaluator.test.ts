@@ -98,6 +98,10 @@ describe('evaluateCondition', () => {
     });
   });
 
+  it('rejects a wildcard path instead of silently skipping', () => {
+    expect(() => evaluateCondition("$review.output.proposal.* == 'add'", new Map())).toThrow();
+  });
+
   it('rejects indexed current and prior paths instead of silently skipping', () => {
     for (const reference of [
       '$review.output.proposal.action[0]',
