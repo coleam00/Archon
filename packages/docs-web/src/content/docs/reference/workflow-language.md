@@ -1893,7 +1893,10 @@ When a run starts, after any wait for its [resource](/guides/workflow-triggers/#
   to read another installed pack's workflow, write its qualified name.
 - A run on the item that the engine cannot read fails the starting run, naming that run: it
   may be the latest one, so no value is read in its place. An unreadable terminal record of
-  the run read fails the starting run too; one of an older run does not.
+  the run read fails the starting run too. For a plain `result_of` input, one of an older
+  run does not. An [`at: checkout`](#the-result-that-holds-at-this-runs-commit) input reads
+  the terminal record of every completed run of the workflow to find the one that holds at
+  the commit, so an unreadable record of any of them fails the start.
 - The value is read from the database, not the run's artifacts directory, so it reads the same
   on every host that shares the database. A typed result is stored whole whatever its size.
   An untyped `returns:` node's text past the 32 KiB node output cap is kept whole only in a
