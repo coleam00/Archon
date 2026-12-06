@@ -333,6 +333,19 @@ async function reportUnansweredToolFailure(input: ChatTurnInput): Promise<void> 
 
 // ─── Streaming Mode ─────────────────────────────────────────────────────────
 
+/**
+ * Whether a tool update leaves the turn unanswered. A refusal for a call this turn never
+ * started is an observation, not a failure: the provider declined a background command
+ * after the answer, and the answer still stands.
+ */
+function updateFailsTheTurn(
+  update: Extract<MessageChunk, { type: 'tool_call_update' }>,
+  startedToolCalls: ReadonlySet<string>
+): boolean {
+  if (update.refused === true && !startedToolCalls.has(update.toolCallId)) return false;
+  return update.status === 'failed' || update.status === 'cancelled';
+}
+
 async function streamReply(input: ChatTurnInput) {
   const { turn, platform, conversationId } = input;
   const allMessages: string[] = [];
@@ -358,12 +371,7 @@ async function streamReply(input: ChatTurnInput) {
         break;
       }
       case 'tool_call_update': {
-        // A refusal for a call this turn never started is an observation, not an
-        // unanswered tool failure: the provider declined a background command after the
-        // answer, and the answer still stands.
-        if (!(msg.refused === true && !startedToolCalls.has(msg.toolCallId))) {
-          toolFailed ||= msg.status === 'failed' || msg.status === 'cancelled';
-        }
+        toolFailed ||= updateFailsTheTurn(msg, startedToolCalls);
         await platform.sendStructuredEvent?.(conversationId, msg);
         break;
       }
@@ -456,9 +464,7 @@ async function collectBatchChunks(input: ChatTurnInput) {
         }
         break;
       case 'tool_call_update':
-        if (!(msg.refused === true && !startedToolCalls.has(msg.toolCallId))) {
-          toolFailed ||= msg.status === 'failed' || msg.status === 'cancelled';
-        }
+        toolFailed ||= updateFailsTheTurn(msg, startedToolCalls);
         break;
       case 'warning':
         // A warning surfaces as it arrives, not batched into the reply.
