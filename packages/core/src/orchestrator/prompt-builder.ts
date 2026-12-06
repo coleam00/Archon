@@ -13,6 +13,7 @@ import {
 import { resolveProjectAssistant } from '../config/project-assistant';
 import type { Codebase, Conversation } from '../types';
 import type { WorkflowDefinition } from '@archon/workflows/schemas/workflow';
+import { sessionInputNames } from '@archon/workflows/workflow-inputs';
 import {
   isApprovalContext,
   isContainerRun,
@@ -71,11 +72,14 @@ function formatInputs(inputs: PromptWorkflow['inputs']): string {
  * Format workflow list for the orchestrator prompt.
  */
 export function formatWorkflowSection(workflows: readonly PromptWorkflow[]): string {
-  if (workflows.length === 0) {
+  // A workflow with a session input runs only when another workflow includes it, and every
+  // launch of it is refused, so it is not offered as a workflow to launch.
+  const launchable = workflows.filter(w => sessionInputNames(w.inputs).size === 0);
+  if (launchable.length === 0) {
     return 'No workflows available. Users can create workflows in `.archon/workflows/` as YAML files.\n';
   }
 
-  return workflows
+  return launchable
     .map(w => {
       const deprecation = w.deprecated ? `  Deprecated: ${w.deprecated.message}\n` : '';
       return `**${w.name}**\n  ${w.description}\n${deprecation}${formatInputs(w.inputs)}  Type: DAG (${String(w.nodes.length)} nodes)\n\n`;

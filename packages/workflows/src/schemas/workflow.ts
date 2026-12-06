@@ -153,6 +153,7 @@ export type WorkflowRunBudget = z.infer<typeof workflowRunBudgetSchema>;
  * against — it coordinates, it does not compute (Workflow Language Constitution).
  */
 export const workflowInputSpecSchema = z.object({
+  session: z.boolean().optional(),
   required: z.boolean().optional(),
   // Any JSON-compatible value (#2637): a boolean/number/array default keeps its
   // logical type through the input contract instead of arriving as text.

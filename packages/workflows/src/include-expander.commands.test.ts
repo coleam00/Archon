@@ -1,5 +1,5 @@
 import { describe, test, expect } from 'bun:test';
-import { expandWorkflowIncludes } from './include-expander';
+import { expandTestWorkflowIncludes as expandWorkflowIncludes } from './test-utils';
 import type { WorkflowDefinition } from './schemas';
 import { COMPILED_LOOP_COMMAND, type LoopWithCompiledCommand } from './compiled-command';
 import {

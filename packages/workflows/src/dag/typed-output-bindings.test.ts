@@ -14,7 +14,7 @@ import {
   spyOnNodeExec,
 } from './test-utils';
 import { executeDagWorkflow } from '../dag-executor';
-import { expandWorkflowIncludes } from '../include-expander';
+import { expandTestWorkflowIncludes as expandWorkflowIncludes } from '../test-utils';
 import { mapOf, wf } from '../include-expander.fixtures';
 import type { DagNode, TypedOutputRecord } from '../schemas';
 

@@ -6614,6 +6614,7 @@ export interface components {
       requires?: 'github'[];
       inputs?: {
         [key: string]: {
+          session?: boolean;
           required?: boolean;
           default?: unknown;
           description?: string;

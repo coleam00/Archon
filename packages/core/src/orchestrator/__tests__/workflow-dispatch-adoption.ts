@@ -1,3 +1,4 @@
+import type { WorkflowDefinition } from '@archon/workflows/schemas/workflow';
 import { beforeEach, expect, mock, spyOn, test } from 'bun:test';
 import { makeTestResolvedWorkflow, makeTestWorkflowWithSource } from '@archon/workflows/test-utils';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
@@ -47,7 +48,7 @@ export function setupRoutingTests() {
       resumeRun?: WorkflowRun;
       args?: string;
       /** Declared `inputs:` on the resolved workflow (#2554). */
-      inputs?: Record<string, { required?: boolean; default?: string }>;
+      inputs?: WorkflowDefinition['inputs'];
     } = {}
   ) {
     return {

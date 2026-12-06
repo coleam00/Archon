@@ -1825,6 +1825,19 @@ nodes:
     expect(err?.error).toContain('not found');
   });
 
+  it('reports why an include target failed to load instead of calling it missing', async () => {
+    const result = await discoverFiles(root(), {
+      'broken-block.yaml': withNodes('  - id: bad\n    depends_on: [nowhere]\n', 'broken-block'),
+      'includer.yaml': withNodes('  - id: sub\n    include: broken-block\n', 'includer'),
+    });
+    const blockError = result.errors.find(e => e.filename === 'broken-block.yaml');
+    expect(blockError?.workflowName).toBe('broken-block');
+    const err = result.errors.find(e => e.filename === 'includer.yaml');
+    expect(err?.error).toBe(
+      `Node 'sub': include target 'broken-block' failed to load from broken-block.yaml: ${blockError?.error}`
+    );
+  });
+
   it('rejects a loop that reaches a budgeted workflow through include: (#2814)', async () => {
     const result = await discoverFiles(root(), {
       'looping-block.yaml':

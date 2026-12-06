@@ -1,5 +1,5 @@
 import { describe, test, expect } from 'bun:test';
-import { expandWorkflowIncludes } from './include-expander';
+import { expandTestWorkflowIncludes as expandWorkflowIncludes } from './test-utils';
 import { wf, mapOf, blockWorkflow } from './include-expander.fixtures';
 
 describe('expandWorkflowIncludes — composed fan-out deferral (#2512)', () => {

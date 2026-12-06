@@ -265,6 +265,8 @@ function validInputSpecs(
       getLog().warn({ filename, name }, 'invalid_workflow_input_name_ignored');
       continue;
     }
+    const sessionConflict = sessionInputContradiction(name, spec);
+    if (sessionConflict !== null) return sessionConflict;
     const parsed = workflowInputSpecSchema.safeParse(spec);
     if (!parsed.success) {
       getLog().warn({ filename, name, value: spec }, 'invalid_workflow_input_spec_ignored');
@@ -282,6 +284,16 @@ function validInputSpecs(
     valid[name] = parsed.data;
   }
   return valid;
+}
+
+function sessionInputContradiction(name: string, spec: unknown): string | null {
+  if (spec === null || typeof spec !== 'object' || !('session' in spec) || spec.session !== true)
+    return null;
+  const conflict =
+    ['default', 'result_of', 'at', 'history_of', 'reset_on'].find(key =>
+      Object.hasOwn(spec, key)
+    ) ?? ('required' in spec && spec.required === false ? 'required' : undefined);
+  return conflict === undefined ? null : `Session input '${name}' cannot declare '${conflict}'`;
 }
 
 /**

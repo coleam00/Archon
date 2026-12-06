@@ -6,13 +6,16 @@ import {
   isLoopGroupNode,
 } from '../schemas';
 import { canonicalValueText, INPUTS_REF, parseWholeInputsRef, type JsonValue } from '../output-ref';
-import { resolveDeclaredInputs } from '../workflow-inputs';
+import { resolveDeclaredInputs, sessionInputNames } from '../workflow-inputs';
 import { parseWhenExpression } from '../when-atom';
 import { mapNodeTemplateSlots, mapNodeTemplateValueSlots } from '../template-walker';
+import { isNodeContextResume } from '../schemas';
+import { referencedSessionInput } from '../loader/session-inputs';
 import {
   attachComposedBindings,
   readComposedBindings,
   readComposedMeta,
+  setSessionArgument,
 } from '../compiled-command';
 import { IncludeExpansionError } from './expansion-error';
 
@@ -53,7 +56,8 @@ export function applyInputsMacro(
   node: DagNode,
   args: Record<string, JsonValue>,
   missing: Set<string>,
-  includeNode: IncludeDirective
+  includeNode: IncludeDirective,
+  resumeInputs: ReadonlyMap<string, string>
 ): void {
   const directiveNames = new Set(
     Object.keys(args).filter(name => isBindingDirectiveShape(args[name]))
@@ -123,17 +127,18 @@ export function applyInputsMacro(
   // A loop_group body node carries the enclosing include's boundary too, so a gate that
   // names an input is substituted there as well. Left as `$INPUTS.<name>`, the body's
   // copy cannot be evaluated and every body node is skipped on the first iteration.
-  const substituteBoundaries = (target: DagNode): void => {
+  const substituteResumeAndBoundaries = (target: DagNode): void => {
+    substituteResume(target, resumeInputs, missing, includeNode.id);
     for (const boundary of readComposedMeta(target)?.boundaries ?? []) {
       if (boundary.when !== undefined) boundary.when = substituteWhen(boundary.when);
     }
     if (isLoopGroupNode(target)) {
       for (const body of target.loop_group.nodes) {
-        if (!isIncludeDirective(body)) substituteBoundaries(body);
+        if (!isIncludeDirective(body)) substituteResumeAndBoundaries(body);
       }
     }
   };
-  substituteBoundaries(node);
+  substituteResumeAndBoundaries(node);
 
   // Values first: the two walks touch disjoint slots, and the text walk attaches
   // composed bindings that this level's value walk must not visit.
@@ -217,6 +222,26 @@ export function applyInputsMacro(
   Object.assign(node, textMapped);
 }
 
+function substituteResume(
+  node: DagNode,
+  inputs: ReadonlyMap<string, string>,
+  missing: Set<string>,
+  includeId: string
+): void {
+  if (!isNodeContextResume(node.context)) return;
+  const name = parseWholeInputsRef(node.context.resume);
+  if (name === undefined) return;
+  const source = inputs.get(name);
+  if (source === undefined) {
+    missing.add(name);
+    return;
+  }
+  node.context = { resume: source };
+  if (parseWholeInputsRef(source) === undefined) {
+    setSessionArgument(node, { include: includeId, input: name });
+  }
+}
+
 /**
  * Resolve a caller's `with:` map against a block's declared `inputs:` (#2470).
  * Only active when the block declares `inputs:` — an undeclared block keeps Phase-1
@@ -240,5 +265,50 @@ export function resolveIncludeInputs(
     // same resilient "drop one workflow, keep the rest" failure as every other
     // expansion error, rather than escaping as an unhandled throw.
     throw new IncludeExpansionError((err as Error).message);
+  }
+}
+
+/** Check authored references before include aliases and generated node ids share a graph. */
+export function validateSessionArguments(
+  include: IncludeDirective,
+  child: Pick<WorkflowDefinition, 'inputs'>,
+  sessions: ReadonlySet<string>,
+  authoredIds: ReadonlySet<string>
+): void {
+  const childSessions = sessionInputNames(child.inputs);
+  for (const [name, value] of Object.entries(include.with ?? {})) {
+    if (childSessions.has(name)) {
+      validateSessionSource(include.id, name, value, sessions, authoredIds);
+      continue;
+    }
+    const session = referencedSessionInput(value, sessions);
+    if (session !== undefined) {
+      throw new IncludeExpansionError(
+        `Node '${include.id}': cannot pass session input '${session}' as a value for non-session input '${name}'`
+      );
+    }
+  }
+}
+
+function validateSessionSource(
+  id: string,
+  name: string,
+  value: JsonValue,
+  sessions: ReadonlySet<string>,
+  authoredIds: ReadonlySet<string>
+): void {
+  const forwarded = typeof value === 'string' ? parseWholeInputsRef(value) : undefined;
+  if (
+    typeof value !== 'string' ||
+    (forwarded !== undefined ? !sessions.has(forwarded) : value.includes('$'))
+  ) {
+    throw new IncludeExpansionError(
+      `Node '${id}': session input '${name}' takes a node id, an include id or a session input`
+    );
+  }
+  if (forwarded === undefined && !authoredIds.has(value)) {
+    throw new IncludeExpansionError(
+      `Node '${id}': session input '${name}' references '${value}', which is not a node or include declared in this scope`
+    );
   }
 }

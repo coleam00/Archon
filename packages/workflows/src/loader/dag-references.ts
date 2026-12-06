@@ -228,6 +228,7 @@ export interface DagScope {
   readonly nodesById: ReadonlyMap<string, DagNode | IncludeDirective>;
   readonly enclosingNodes: ReadonlyMap<string, DagNode | IncludeDirective> | undefined;
   readonly includeAliases: ReadonlyMap<string, string> | undefined;
+  readonly sessionInputs: ReadonlySet<string> | undefined;
   readonly eligibleResumeSources: ReadonlyMap<string, DagNode | IncludeDirective> | undefined;
   readonly loopBodyIds: ReadonlySet<string> | undefined;
   readonly commandContents: ReadonlyMap<string, IncludeCommandContent> | undefined;

@@ -7,6 +7,7 @@ import {
 } from '../schemas';
 import type { JsonValue } from '../output-ref';
 import { validateDagStructure } from '../loader/dag-structure';
+import { sessionInputNames } from '../workflow-inputs';
 import {
   COMPOSED_NODE,
   readComposedMeta,
@@ -154,6 +155,7 @@ interface InlineScope {
   entryTriggerRules: ComposedBlockBoundary['entryTriggerRules'];
   hasActivationBoundary: boolean;
   resolvedInputs: Record<string, JsonValue>;
+  resumeInputs: ReadonlyMap<string, string>;
   /** Names in `resolvedInputs` forwarded implicitly from the includer's `$INPUTS`. */
   forwarded: readonly string[];
   missingInputs: Set<string>;
@@ -176,7 +178,9 @@ function inlineInclude(
   // Prove the child's lexical boundary before its nodes share the parent's flat id/output
   // maps. Discovery already parsed each file independently; this repeat is intentional so
   // direct/programmatic callers of the pure expander cannot bypass the same invariant.
-  const childStructureError = validateDagStructure(child.nodes);
+  const childStructureError = validateDagStructure(child.nodes, {
+    sessionInputs: sessionInputNames(child.inputs),
+  });
   if (childStructureError !== null) {
     throw new IncludeExpansionError(
       `Node '${includeNode.id}': included workflow '${child.name}' is not hermetic: ${childStructureError}`
@@ -315,6 +319,13 @@ function inlineScope(
   forwarded: readonly string[]
 ): InlineScope {
   const prefix = `${includeNode.id}__`;
+  const resumeInputs = new Map<string, string>();
+  const valueInputs = { ...resolvedInputs };
+  for (const name of sessionInputNames(child.inputs)) {
+    const source = valueInputs[name];
+    if (typeof source === 'string') resumeInputs.set(name, source);
+    delete valueInputs[name];
+  }
   const childTopLevelIds = new Set(child.nodes.map(n => n.id));
   const parentDeps = includeNode.depends_on ?? [];
   const [firstEntryTriggerRule, ...remainingEntryTriggerRules] = child.nodes
@@ -338,7 +349,8 @@ function inlineScope(
     parentDeps,
     entryTriggerRules: [firstEntryTriggerRule, ...remainingEntryTriggerRules],
     hasActivationBoundary: parentDeps.length > 0 || includeNode.when !== undefined,
-    resolvedInputs,
+    resolvedInputs: valueInputs,
+    resumeInputs,
     forwarded,
     missingInputs: new Set<string>(),
   };
@@ -392,7 +404,13 @@ function inlineChildNode(scope: InlineScope, cn: DagNode): DagNode {
   // load-bearing: a caller ref such as `$gather.output` must remain parent-scoped even
   // when the included block also has a node named `gather`.
   rewriteNodeOutputRefs(clone, rename, id => [rename(id)], rename);
-  applyInputsMacro(clone, scope.resolvedInputs, scope.missingInputs, includeNode);
+  applyInputsMacro(
+    clone,
+    scope.resolvedInputs,
+    scope.missingInputs,
+    includeNode,
+    scope.resumeInputs
+  );
   // Stamped AFTER both passes, for the same reason the caller's values are inserted
   // after the rename: these are the CALLER's strings, so they stay parent-scoped here
   // and are walked by the next level out, not by this one. Each node gets its own copy
