@@ -411,9 +411,11 @@ export interface IWorkflowStore
   withdrawItemWaits(runId: string): Promise<ItemWaitsWithdrawResult>;
   /**
    * Steps (not `observes: true` runs) that stopped their item while its last step, and every
-   * run that failed with stop reason `outcome_unknown` until resumed or abandoned.
+   * run that failed with stop reason `outcome_unknown` until resumed or abandoned. With
+   * `runIds`, only the runs among them the whole read would return, in its order; an empty
+   * list returns none without reading.
    */
-  listStoppedItemRuns(): Promise<AttentionRead<WorkflowRun>[]>;
+  listStoppedItemRuns(runIds?: readonly string[]): Promise<AttentionRead<WorkflowRun>[]>;
   /** Top-level `pending`, `running` or `paused` runs, oldest first; see `OwnerObserver`. */
   listUnfinishedRuns(): Promise<AttentionRead<WorkflowRun>[]>;
   deleteOldWorkflowRuns(olderThanDays: number): Promise<{ runs: DeletedWorkflowRun[] }>;

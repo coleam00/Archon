@@ -443,7 +443,7 @@ export async function createFileWorkflowStore(
     // A wait belongs to an item too: none are open, and none can be withdrawn.
     listOpenItemWaits: async () => [],
     withdrawItemWaits: async () => ({ kind: 'not_found' }),
-    listStoppedItemRuns: () => query('all', view => view.listStoppedItemRuns()),
+    listStoppedItemRuns: runIds => query('all', view => view.listStoppedItemRuns(runIds)),
     listWorkflowRuns: async options => {
       const result = await query('all', view => view.listWorkflowRuns(options));
       result.runs = await Promise.all(

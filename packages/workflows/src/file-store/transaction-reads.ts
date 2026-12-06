@@ -272,10 +272,10 @@ export function createTransactionReads(
       ),
     // This store holds no items, so the only runs that stop one are those whose outcome is
     // unknown, which are listed with no item until resumed or abandoned.
-    listStoppedItemRuns: async () =>
+    listStoppedItemRuns: async runIds =>
       structuredClone(
         [...runs.values()]
-          .filter(isOutcomeUnknownRun)
+          .filter(run => isOutcomeUnknownRun(run) && (runIds?.includes(run.id) ?? true))
           .sort((a, b) => a.started_at.getTime() - b.started_at.getTime())
       ),
     findOpenWorkRuns: async options => {

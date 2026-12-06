@@ -210,8 +210,10 @@ async function listItemStarts(itemId: string): Promise<ItemStart[]> {
  * observer (`ItemStart`). Once the start's run exists, the store's step rule decides. A run
  * whose outcome is unknown is never held back: only resuming or abandoning it closes it.
  */
-async function listStoppedItemRuns(): ReturnType<IWorkflowStore['listStoppedItemRuns']> {
-  const candidates = await itemStopsDb.listStoppedItemRuns();
+async function listStoppedItemRuns(
+  runIds?: readonly string[]
+): ReturnType<IWorkflowStore['listStoppedItemRuns']> {
+  const candidates = await itemStopsDb.listStoppedItemRuns(runIds);
   const startsOn = new Map<string, Promise<ItemStart[]>>();
   const stopped: Awaited<ReturnType<IWorkflowStore['listStoppedItemRuns']>> = [];
   for (const run of candidates) {

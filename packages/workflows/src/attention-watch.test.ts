@@ -107,7 +107,10 @@ const answer = (pauseId: string) => ({
 /** Starts a watch whose every line is checked against the published schema. */
 async function watch(
   store: IWorkflowStore,
-  options: Partial<AttentionWatchOptions> & { bookmarkIntervalMs?: number } = {},
+  options: Partial<AttentionWatchOptions> & {
+    bookmarkIntervalMs?: number;
+    sweepIntervalMs?: number;
+  } = {},
   watchHost: AttentionWatchHost = host
 ): Promise<{
   lines: AttentionStreamLine[];
@@ -1910,4 +1913,130 @@ test('an open ask whose row turns unreadable stays open, with one degraded line'
     'degraded',
     'attention',
   ]);
+});
+
+describe('items runs stopped', () => {
+  const project = { key: '_cwd/alpha', codebaseId: null, name: 'alpha' };
+  const stop = (runId: string): AttentionQueueItemWithoutRun => ({
+    kind: 'stopped',
+    ref: `stopped:${runId}`,
+    priority: false,
+    project,
+    revision: 1,
+    labels: {},
+    pausedAt: '2026-11-13T00:00:00.000Z',
+    stoppedIn: { runId, workflow: 'wf', outcome: null },
+    summary: null,
+    checkout: null,
+  });
+  /** A source that narrows its stops to a scope the way the store does, recording each scope. */
+  const stoppedSource = (): {
+    stops: AttentionQueueItemWithoutRun[];
+    scopes: (readonly string[] | undefined)[];
+    failWhole: boolean;
+    host: AttentionWatchHost;
+  } => {
+    const state = {
+      stops: [] as AttentionQueueItemWithoutRun[],
+      scopes: [] as (readonly string[] | undefined)[],
+      failWhole: false,
+      host,
+    };
+    state.host = {
+      ...host,
+      itemsWithoutRun: async scope => {
+        state.scopes.push(scope?.stoppedRuns);
+        if (scope === undefined && state.failWhole) throw new Error('database unavailable');
+        return state.stops.filter(
+          item =>
+            item.kind === 'stopped' &&
+            (scope === undefined || scope.stoppedRuns.includes(item.stoppedIn.runId))
+        );
+      },
+    };
+    return state;
+  };
+  const about = (ref: string, type: AttentionStreamLine['type']) => (line: AttentionStreamLine) =>
+    line.type === type &&
+    (line.type === 'attention' ? line.item.ref === ref : 'ref' in line && line.ref === ref);
+  const ticks = async (scopes: unknown[], count: number): Promise<void> => {
+    const until = scopes.length + count;
+    while (scopes.length < until) await Bun.sleep(5);
+  };
+
+  test('an idle tick reads only the stops it shows; a tick with events reads whole', async () => {
+    const store = await makeStore();
+    const source = stoppedSource();
+    source.stops = [stop('r1')];
+    const stream = await watch(store, {}, source.host);
+    try {
+      await ticks(source.scopes, 3);
+      // The snapshot is the one whole read.
+      expect(source.scopes[0]).toBeUndefined();
+      expect(source.scopes.slice(1)).toEqual(source.scopes.slice(1).map(() => ['r1']));
+
+      // A new stop no event announces waits for a whole read.
+      source.stops = [stop('r1'), stop('r2')];
+      await ticks(source.scopes, 3);
+      expect(stream.lines.some(about('stopped:r2', 'attention'))).toBe(false);
+
+      // A shown stop that ended closes on the next idle tick.
+      source.stops = [stop('r2')];
+      await stream.next(about('stopped:r1', 'resolved'));
+      expect(source.scopes.slice(1).every(scope => scope !== undefined)).toBe(true);
+
+      const runId = await running(store);
+      await store.createWorkflowEvent({
+        workflow_run_id: runId,
+        event_type: 'workflow_started',
+        data: {},
+      });
+      await stream.next(about('stopped:r2', 'attention'));
+      expect(source.scopes.slice(1).filter(scope => scope === undefined)).toHaveLength(1);
+      await ticks(source.scopes, 2);
+      expect(source.scopes.at(-1)).toEqual(['r2']);
+    } finally {
+      await stream.close();
+    }
+  });
+
+  test('the sweep finds a stop no event announces', async () => {
+    const store = await makeStore();
+    const source = stoppedSource();
+    const stream = await watch(store, { sweepIntervalMs: 50 }, source.host);
+    try {
+      source.stops = [stop('r1')];
+      await stream.next(about('stopped:r1', 'attention'));
+    } finally {
+      await stream.close();
+    }
+  });
+
+  test('a whole read that fails is owed until one succeeds', async () => {
+    const store = await makeStore();
+    const source = stoppedSource();
+    const stream = await watch(store, {}, source.host);
+    try {
+      source.failWhole = true;
+      source.stops = [stop('r1')];
+      await ticks(source.scopes, 1);
+      const runId = await running(store);
+      await store.createWorkflowEvent({
+        workflow_run_id: runId,
+        event_type: 'workflow_started',
+        data: {},
+      });
+      const firstWhole = (): number => source.scopes.indexOf(undefined, 1);
+      while (firstWhole() === -1 || source.scopes.length < firstWhole() + 3) await Bun.sleep(5);
+      const failedAt = source.scopes.length;
+      source.failWhole = false;
+      await stream.next(about('stopped:r1', 'attention'));
+      // Every tick after the first failed whole read reads whole again.
+      expect(source.scopes.slice(firstWhole(), failedAt)).toEqual(
+        source.scopes.slice(firstWhole(), failedAt).map(() => undefined)
+      );
+    } finally {
+      await stream.close();
+    }
+  });
 });

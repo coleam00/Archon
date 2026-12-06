@@ -325,14 +325,16 @@ function failedStop(
  * The items runs stopped, for `AttentionQueueSource.itemsWithoutRun`, but for an item whose
  * end holds (`readHoldingItemEnd`), where an operator said nothing more happens on it, or
  * whose merge is recorded (`getItemMerge`), where its change landed. Neither compares times:
- * a run that failed after the merge leaves the item done.
+ * a run that failed after the merge leaves the item done. With `runIds`, only the items those
+ * runs stopped (`IWorkflowStore.listStoppedItemRuns`).
  */
 export async function stoppedItems(
-  store: StoppedItemStore
+  store: StoppedItemStore,
+  runIds?: readonly string[]
 ): Promise<AttentionRead<StoppedQueueItem>[]> {
   const codebases: CodebaseCache = new Map();
   const items: AttentionRead<StoppedQueueItem>[] = [];
-  const runs = await store.listStoppedItemRuns();
+  const runs = await store.listStoppedItemRuns(runIds);
   const failedIds = runs.flatMap(run =>
     !isAttentionDegraded(run) && run.status === 'failed' ? [run.id] : []
   );

@@ -512,6 +512,11 @@ export function toAttentionQueueItem(
   }
 }
 
+/** The runs whose stopped items a read of the items no run holds is narrowed to. */
+export interface AttentionItemsWithoutRunScope {
+  stoppedRuns: readonly string[];
+}
+
 /** What the queue reads: the store, and the host's record of each checkout's branch. */
 export interface AttentionQueueSource {
   store: Pick<
@@ -530,9 +535,13 @@ export interface AttentionQueueSource {
    * The open items no run holds: the asks completed runs left, their overdue waits and the
    * items they stopped (`openAskItems`, `overdueWaitItems`, `stoppedItems` in
    * `queue-items-without-run.ts`), which a host sets here. It is where a source of such items joins the one reader. An entry
-   * that does not read is reported in its place.
+   * that does not read is reported in its place. With `scope`, the items runs stopped are read
+   * only for `scope.stoppedRuns` and every other kind whole: a stopped item outside the scope
+   * is absent whether or not it is still open.
    */
-  itemsWithoutRun?(): Promise<readonly AttentionRead<AttentionQueueItemWithoutRun>[]>;
+  itemsWithoutRun?(
+    scope?: AttentionItemsWithoutRunScope
+  ): Promise<readonly AttentionRead<AttentionQueueItemWithoutRun>[]>;
   /** Without it the queue lists no `owner_lost` items and an item read observes no owners. */
   ownerLost?: OwnerObserver;
 }

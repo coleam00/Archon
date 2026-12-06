@@ -843,6 +843,14 @@ describe('item run index', () => {
     expect(plan).toContain('SEARCH n USING INDEX idx_workflow_runs_item_started (item_id=?)');
     expect(plan).not.toMatch(/^SCAN r\b/m);
     expect(plan).not.toMatch(/^SCAN n\b/m);
+
+    // Scoped to the runs a watch shows, the read seeks them by key, whatever the history.
+    const scoped = (
+      raw_query(path, `EXPLAIN QUERY PLAN ${stoppedItemRunsSql(2)}`) as { detail: string }[]
+    )
+      .map(row => row.detail)
+      .join('\n');
+    expect(scoped).toMatch(/^SEARCH r USING INDEX \S+ \(id=\?\)/m);
   });
 });
 

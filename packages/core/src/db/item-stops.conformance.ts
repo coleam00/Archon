@@ -215,6 +215,8 @@ export function describeSqlItemStopConformance(makeHarness: () => Promise<Harnes
       // A step its end started on the item holds the stop back while it waits in the queue.
       await queue('build', { deliveryId: 'y', sourceActor: endedBy, itemKey: 'pr-7' });
       expect(await stopped()).toEqual([]);
+      // A read scoped to the run holds it back too.
+      expect(await store.listStoppedItemRuns([planned])).toEqual([]);
 
       // So does a step one of its nodes fired onto the item.
       const again = await completeOnItem(harness, 'review', 'not_ready', 'Not ready.');
@@ -421,12 +423,15 @@ export function describeSqlItemStopConformance(makeHarness: () => Promise<Harnes
       const deps = itemDeps(harness);
       // Repeated so a tie broken by random ids would show; insertion order breaks it truly.
       for (let round = 0; round < 5; round++) {
-        await completeOnItem(harness, 'deliver', 'replan', 'first');
+        const first = await completeOnItem(harness, 'deliver', 'replan', 'first');
         const later = await completeOnItem(harness, 'review', 'blocked', 'second');
         const listed = (await listAttentionQueue(deps.queue)).filter(
           item => 'kind' in item && item.kind === 'stopped'
         );
         expect(listed).toMatchObject([{ stoppedIn: { runId: later }, summary: 'second' }]);
+        // Naming the earlier run in a scoped read does not list it again.
+        const scoped = await harness.store.listStoppedItemRuns([first, later]);
+        expect(scoped.map(run => 'id' in run && run.id)).toEqual([later]);
       }
     } finally {
       await harness.close();

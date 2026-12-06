@@ -427,7 +427,7 @@ export function createInMemoryWorkflowStore(
     listItemAsks: async () => [],
     getItemAsk: async () => null,
     listOpenItemWaits: async () => [],
-    listStoppedItemRuns: () => write(view => view.listStoppedItemRuns()),
+    listStoppedItemRuns: runIds => write(view => view.listStoppedItemRuns(runIds)),
     listWorkflowRuns: options => write(view => view.listWorkflowRuns(options)),
     listDueWorkflowContinuations: (now, limit) =>
       write(view => view.listDueWorkflowContinuations(now, limit)),

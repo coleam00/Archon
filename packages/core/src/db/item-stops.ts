@@ -43,9 +43,17 @@ import { getLog } from './workflow-run-shared';
  * start: a wait not yet overdue is in no list, so the refusal beside it would show nowhere.
  * A run that failed with stop reason `outcome_unknown` is listed by status alone, child runs
  * and runs with no item included: only resuming or abandoning it ends that.
+ *
+ * With `runIds`, only those among them the whole read would list; an empty list reads nothing.
  */
-export async function listStoppedItemRuns(): Promise<AttentionRead<WorkflowRun>[]> {
-  const result = await pool.query<WorkflowRunRow>(stoppedItemRunsSql());
+export async function listStoppedItemRuns(
+  runIds?: readonly string[]
+): Promise<AttentionRead<WorkflowRun>[]> {
+  if (runIds?.length === 0) return [];
+  const result = await pool.query<WorkflowRunRow>(
+    stoppedItemRunsSql(runIds?.length),
+    runIds === undefined ? undefined : [...runIds]
+  );
   const runs: AttentionRead<WorkflowRun>[] = [];
   for (const row of result.rows) {
     try {
@@ -67,12 +75,20 @@ export async function listStoppedItemRuns(): Promise<AttentionRead<WorkflowRun>[
  * expensive — the "is a later step run of this item still owed" check visited every run of the
  * item and parsed each one's metadata, so the stopped-item read cost the attention sweep ~100 ms
  * per pass on an install with 6 000 runs.
+ *
+ * `scopedTo` runs, bound as `$1`..`$n`, narrow the same rule to those runs by primary key, so
+ * a read of the stops already shown costs what they cost, not what the run history does.
  */
-export function stoppedItemRunsSql(): string {
+export function stoppedItemRunsSql(scopedTo = 0): string {
   const tie = getDatabaseType() === 'sqlite' ? 'rowid' : 'id';
+  const scope =
+    scopedTo === 0
+      ? ''
+      : `r.id IN (${Array.from({ length: scopedTo }, (_, i) => `$${String(i + 1)}`).join(', ')})
+       AND `;
   return `SELECT r.*, CAST(r.origin AS TEXT) AS origin
      FROM remote_agent_workflow_runs r
-     WHERE (r.status = 'failed'
+     WHERE ${scope}((r.status = 'failed'
             AND ${getDialect().jsonText('r.metadata', `${RUN_STOP_REASON_METADATA_KEY}.reason`)} = 'outcome_unknown')
        OR (r.item_id IS NOT NULL AND ${stepRun('r')}
        AND ((r.status = 'completed'
@@ -95,7 +111,7 @@ export function stoppedItemRunsSql(): string {
                         WHERE run_id = CAST(r.id AS TEXT) AND closed_as IS NULL)
        AND (${getDialect().jsonText('r.metadata', `${ITEM_STOPPED_METADATA_KEY}.refused`)} IS NOT NULL
          OR NOT EXISTS (SELECT 1 FROM remote_agent_item_waits
-                         WHERE run_id = CAST(r.id AS TEXT) AND closed_as IS NULL)))
+                         WHERE run_id = CAST(r.id AS TEXT) AND closed_as IS NULL))))
      ORDER BY r.started_at, r.${tie}`;
 }
 
