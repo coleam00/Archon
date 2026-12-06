@@ -293,7 +293,12 @@ curl -X POST http://localhost:3090/api/workflows/validate \
   -d '{"definition": {"name": "my-wf", "description": "Test", "nodes": [{"id": "a", "prompt": "hello"}]}}'
 ```
 
-Returns `{ valid: true }` or `{ valid: false, errors: ["..."] }`. Does not save anything.
+Query parameters:
+- `cwd` (optional) -- A registered project to check the workflow's resources against
+
+Returns `{ valid, issues, errors? }` and saves nothing. `issues[]` holds each finding as `{ level: "error" | "warning", nodeId?, field, message, hint? }`, as `archon validate workflows` reports it. A definition that does not load gives its load error, one issue per failing node when the engine knows the node, and `errors` repeats that load error as one string. A definition that loads gives its parse warnings. With `cwd`, it also gives the resource checks against that project (commands, scripts, MCP configs, skills and models), and `valid` is false when any issue is an error. Without `cwd`, `valid` is false only when the definition does not load.
+
+Workflow names follow one rule in GET, PUT and DELETE: a name may sit one folder deep, such as `triage/review`, sent percent-encoded (`triage%2Freview`).
 
 #### Save a Workflow
 

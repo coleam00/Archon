@@ -6,7 +6,7 @@
  * uncontrolled input so half-typed ids don't thrash the graph).
  */
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactElement } from 'react';
-import { NODE_ID_PATTERN } from '@/lib/node-ref';
+import { EDGE_ID_SEPARATOR } from '../flow/to-flow';
 import { nodeCapabilities, nodeLabel } from '../variants';
 import type { BaseFields, BuilderNode } from '../types';
 import { CheckboxField, Field, SelectField, TextField, modelRefLabel } from './inspector/fields';
@@ -18,7 +18,6 @@ import { LoopFields } from './inspector/LoopFields';
 import { ApprovalFields } from './inspector/ApprovalFields';
 import { CancelFields } from './inspector/CancelFields';
 import { WaitFields } from './inspector/WaitFields';
-import { WhenBuilder } from './WhenBuilder';
 
 interface InspectorProps {
   node: BuilderNode | null;
@@ -171,8 +170,8 @@ export function Inspector({
       setRenameError(null);
       return;
     }
-    if (!NODE_ID_PATTERN.test(next)) {
-      setRenameError('Ids use letters, digits, _ and - (no leading digit).');
+    if (next.includes(EDGE_ID_SEPARATOR)) {
+      setRenameError(`Ids cannot contain '${EDGE_ID_SEPARATOR}'.`);
       return;
     }
     // Collision check mirrors the reducer's silent guard (rename-node rejects a
@@ -240,11 +239,13 @@ export function Inspector({
         </div>
       </Field>
 
-      <WhenBuilder
-        value={node.base.when}
-        upstreamIds={otherIds}
-        onChange={(when): void => {
-          patchBase({ when });
+      <TextField
+        label="When (condition)"
+        value={node.base.when ?? ''}
+        placeholder="$node.output == 'value' && …"
+        mono
+        onChange={(next): void => {
+          patchBase({ when: next.trim().length > 0 ? next : undefined });
         }}
       />
 
