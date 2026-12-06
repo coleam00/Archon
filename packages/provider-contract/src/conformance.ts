@@ -328,7 +328,12 @@ function observeToolCallClosure(
     return;
   }
   if (!startedCalls.has(chunk.toolCallId)) {
-    violations.push(`rule 3, tool call ${chunk.toolCallId} is updated before it starts`);
+    // A refusal is the one update that may close a call the turn never started: a background
+    // command the provider declined after the turn's result reports only its refused update,
+    // because a start would reopen the result boundary the engine settles on. Every other
+    // unmatched update is still a violation.
+    if (chunk.refused !== true)
+      violations.push(`rule 3, tool call ${chunk.toolCallId} is updated before it starts`);
   } else if (!openCalls.delete(chunk.toolCallId) && !lateCalls.has(chunk.toolCallId)) {
     violations.push(`rule 2, tool call ${chunk.toolCallId} is closed twice`);
   }

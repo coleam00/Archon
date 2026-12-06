@@ -119,7 +119,15 @@ function toolLine(row: WorkflowEventRow, openToolCalls: OpenToolCalls): string |
       : `${String(Date.parse(envelope.observedAt) - Date.parse(started.observedAt))}ms, `;
   const exitCode =
     providerEvent.exitCode !== undefined ? `, exit ${String(providerEvent.exitCode)}` : '';
-  return `[${row.step_name}] tool: ${started?.name ?? providerEvent.toolCallId} (${duration}${providerEvent.toolCallId}, ${providerEvent.refused === true ? 'refused' : providerEvent.status}${exitCode})`;
+  // A refusal names why the call was denied when the provider gave a reason; an ordinary
+  // failure keeps the line it always printed.
+  const reason =
+    providerEvent.refused === true &&
+    providerEvent.output !== undefined &&
+    providerEvent.output !== ''
+      ? `: ${providerEvent.output}`
+      : '';
+  return `[${row.step_name}] tool: ${started?.name ?? providerEvent.toolCallId} (${duration}${providerEvent.toolCallId}, ${providerEvent.refused === true ? 'refused' : providerEvent.status}${exitCode})${reason}`;
 }
 
 /** The progress line a persisted workflow event renders as, if any. */

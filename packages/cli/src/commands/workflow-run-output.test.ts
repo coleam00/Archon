@@ -83,6 +83,7 @@ it('foreground output identifies a refused tool without changing ordinary failur
   const refused = workflowEventLine(terminal, true, open);
   expect(refused).toContain('Bash');
   expect(refused).toContain('refused');
+  expect(refused).toContain('Provider policy denied this call');
   expect(refused).not.toContain('failed');
   expect(open.size).toBe(0);
   const ordinary = workflowEventLine(
@@ -90,7 +91,12 @@ it('foreground output identifies a refused tool without changing ordinary failur
       ...terminal,
       data: {
         ...terminal.data,
-        event: { type: 'tool_call_update', toolCallId: 'denied-id', status: 'failed' },
+        event: {
+          type: 'tool_call_update',
+          toolCallId: 'denied-id',
+          status: 'failed',
+          output: 'ordinary failure output',
+        },
       },
     },
     true,
@@ -98,6 +104,25 @@ it('foreground output identifies a refused tool without changing ordinary failur
   );
   expect(ordinary).toContain('failed');
   expect(ordinary).not.toContain('refused');
+  expect(ordinary).not.toContain('ordinary failure output');
+  const silentRefusal = workflowEventLine(
+    {
+      ...terminal,
+      data: {
+        ...terminal.data,
+        event: {
+          type: 'tool_call_update',
+          toolCallId: 'denied-id',
+          status: 'failed',
+          refused: true,
+        },
+      },
+    },
+    true,
+    open
+  );
+  expect(silentRefusal).toContain('refused');
+  expect(silentRefusal).not.toContain(': undefined');
 });
 
 /** An output root in which `runId` recorded a verification build, as `docker build --iidfile` does. */

@@ -28,6 +28,7 @@ import {
 } from '@archon/provider-contract';
 import {
   checkFailureClasses,
+  checkEventVocabulary,
   runProviderConformance,
   type ProviderBackgroundCase,
 } from '@archon/provider-contract/conformance';
@@ -917,6 +918,19 @@ describe('CodexProvider', () => {
         awaiting = awaitingTurnSettlement(awaiting, chunk);
       }
       expect(awaiting).toBe(true);
+      // This refusal-only update is the sequence the event vocabulary has to accept: a refused
+      // update closes a call the turn never started, and every other unmatched update stays a
+      // violation.
+      expect(
+        await checkEventVocabulary([
+          {
+            name: 'declined completion',
+            run: async function* () {
+              for (const chunk of chunks) yield chunk;
+            },
+          },
+        ])
+      ).toEqual([]);
     });
 
     test('drains observed work before a failed result can make the executor stop reading', async () => {

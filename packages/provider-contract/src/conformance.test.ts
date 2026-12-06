@@ -399,6 +399,15 @@ describe('event vocabulary conformance', () => {
     expect(await checkEventVocabulary([{ name: 'tool turn', run: closed }])).toEqual([]);
   });
 
+  test('a refused update closes a call the turn never started', async () => {
+    const declined = turn(
+      { type: 'result', sessionId: 'session-1' },
+      { type: 'tool_call_update', toolCallId: 'z', status: 'failed', refused: true },
+      { type: 'settled' }
+    );
+    expect(await checkEventVocabulary([{ name: 'tool turn', run: declined }])).toEqual([]);
+  });
+
   test('a call started after the first result may close before the next one', async () => {
     const backgroundCall = turn(
       { type: 'result', sessionId: 'session-1' },
