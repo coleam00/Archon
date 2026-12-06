@@ -1,5 +1,6 @@
 import type { ConversationLockManager } from '@archon/core';
 import type { AttentionNoticeRoute } from '@archon/core/config';
+import { readChatAllowlist, type ChatAllowlist } from '@archon/core/platforms/allowlist';
 import type { IWorkflowPlatform } from '@archon/workflows/deps';
 import { ChatSupervisor, type ChatPluginState, type InstalledChatPlugin } from './supervisor';
 import { ChatAttentionDestination } from './attention-destination';
@@ -27,11 +28,15 @@ export function createChatHost(
   for (const plugin of installed) {
     const { descriptor } = plugin;
     const healthName = `Chat: ${descriptor.id}`;
+    // Parsed once here, not per (re)connect: a bad allowlist must stop startup, not loop the supervisor.
+    const allowlist: ChatAllowlist = descriptor.allowlist
+      ? readChatAllowlist(descriptor.allowlist.envVar)
+      : { kind: 'open' };
     let listed: string | undefined;
     const supervisor = new ChatSupervisor(
       plugin,
       connection => {
-        registerChatInbound(connection, descriptor, platform, locks, platforms);
+        registerChatInbound(connection, descriptor, platform, locks, platforms, allowlist);
       },
       state => {
         states.set(descriptor.id, state);

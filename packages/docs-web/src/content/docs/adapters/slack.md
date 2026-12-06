@@ -165,7 +165,7 @@ To restrict bot access to specific users:
 SLACK_ALLOWED_USER_IDS=U01ABC123,U02DEF456
 ```
 
-When set, only listed user IDs can interact with the bot. When empty/unset, the bot responds to all users. The server enforces this list, for messages and for button clicks alike, before anything reaches Archon.
+When set, only listed user IDs can interact with the bot. When empty/unset, the bot responds to all users. A value that lists no ID (only commas, say) stops the server at startup. The server enforces this list, for messages and for button clicks alike, before anything reaches Archon.
 
 ## Configure Streaming Mode (Optional)
 

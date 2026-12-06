@@ -83,6 +83,8 @@ To restrict bot access to specific users, enable Developer Mode in Discord:
 DISCORD_ALLOWED_USER_IDS=123456789012345678,987654321098765432
 ```
 
+When set, only listed user IDs can interact with the bot. When empty/unset, the bot responds to all users. An entry that is not a numeric user ID (a username, say) stops the server at startup with an error naming it.
+
 ## Configure Streaming Mode (Optional)
 
 ```ini

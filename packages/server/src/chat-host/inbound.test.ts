@@ -6,6 +6,7 @@ import { removeTempTree } from '@archon/paths/test-utils';
 import type { ChatActor, ConnectedChat } from '@archon/chat-contract';
 import type { RunActor } from '@archon/core/operations/run-authorization';
 import { ConversationLockManager } from '@archon/core/utils/conversation-lock';
+import { readChatAllowlist } from '@archon/core/platforms/allowlist';
 import { closeDatabase, getDatabase, resetDatabase } from '@archon/core/db/connection';
 import { findOrCreateUserByPlatformIdentity, setUserRole } from '@archon/core/db/users';
 import { createWorkflowRun, getWorkflowRun, pauseWorkflowRun } from '@archon/core/db/workflows';
@@ -84,7 +85,14 @@ beforeEach(async () => {
     `INSERT INTO remote_agent_conversations (id, platform_type, platform_conversation_id) VALUES ($1, $2, 'thread-1')`,
     [conversationId, descriptor.id]
   );
-  registerChatInbound(connection, descriptor, platform, new ConversationLockManager(), platforms);
+  registerChatInbound(
+    connection,
+    descriptor,
+    platform,
+    new ConversationLockManager(),
+    platforms,
+    readChatAllowlist('FIXTURE_ALLOWED_USERS')
+  );
 });
 afterEach(async () => {
   await closeDatabase();
@@ -448,7 +456,8 @@ test('message failures send an error reply despite the lock swallowing handler f
     descriptor,
     failedPlatform,
     new ConversationLockManager(),
-    platforms
+    platforms,
+    readChatAllowlist('FIXTURE_ALLOWED_USERS')
   );
   handleMessage.mockRejectedValueOnce(new Error('PRIVATE_USER_MESSAGE'));
   await inbound({

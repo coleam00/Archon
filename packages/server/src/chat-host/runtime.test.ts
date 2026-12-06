@@ -88,3 +88,27 @@ test('no receipts leave platform and health registries unchanged', async () => {
   expect(platforms.size).toBe(0);
   expect(health).toEqual(['Web']);
 });
+
+test('a set allowlist with no user id stops the chat host from being created', () => {
+  const original = process.env.FIXTURE_ALLOWED_USERS;
+  process.env.FIXTURE_ALLOWED_USERS = ',';
+  try {
+    expect(() =>
+      createChatHost(
+        [
+          {
+            descriptor,
+            argv: [process.execPath, `${import.meta.dir}/fixtures/plugin.ts`, 'normal'],
+          },
+        ],
+        {},
+        new ConversationLockManager(),
+        new Map(),
+        []
+      )
+    ).toThrow('FIXTURE_ALLOWED_USERS');
+  } finally {
+    if (original === undefined) delete process.env.FIXTURE_ALLOWED_USERS;
+    else process.env.FIXTURE_ALLOWED_USERS = original;
+  }
+});

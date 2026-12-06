@@ -7,7 +7,11 @@ import { Bot, Context } from 'grammy';
 import type { IPlatformAdapter, MessageMetadata } from '@archon/core';
 import { createLogger } from '@archon/paths';
 import { deprecatedNotice } from '@archon/providers/community/deprecation';
-import { parseAllowedUserIds, isUserAuthorized } from './auth';
+import {
+  isChatSenderAllowed,
+  readChatAllowlist,
+  type ChatAllowlist,
+} from '@archon/core/platforms/allowlist';
 import { convertToTelegramMarkdown, stripMarkdown } from './markdown';
 import { splitIntoParagraphChunks } from '../../utils/message-splitting';
 import type { TelegramMessageContext } from './types';
@@ -29,7 +33,7 @@ export class TelegramAdapter implements IPlatformAdapter {
   } as const;
   private bot: Bot;
   private streamingMode: 'stream' | 'batch';
-  private allowedUserIds: number[];
+  private allowlist: ChatAllowlist;
   private messageHandler: ((ctx: TelegramMessageContext) => Promise<void>) | null = null;
 
   constructor(token: string, mode: 'stream' | 'batch' = telegramPolicy.streaming.defaultMode) {
@@ -37,13 +41,15 @@ export class TelegramAdapter implements IPlatformAdapter {
     this.bot = new Bot(token);
     this.streamingMode = mode;
 
-    // Parse Telegram user whitelist (optional - empty = open access)
-    // Support both TELEGRAM_ALLOWED_USER_IDS and TELEGRAM_ALLOWED_USERS
-    this.allowedUserIds = parseAllowedUserIds(
-      process.env.TELEGRAM_ALLOWED_USER_IDS ?? process.env.TELEGRAM_ALLOWED_USERS
-    );
-    if (this.allowedUserIds.length > 0) {
-      getLog().info({ userCount: this.allowedUserIds.length }, 'telegram.whitelist_enabled');
+    // TELEGRAM_ALLOWED_USER_IDS wins whenever it is set, even blank; TELEGRAM_ALLOWED_USERS is the
+    // legacy name. Telegram user ids are positive integers.
+    const envVar =
+      process.env.TELEGRAM_ALLOWED_USER_IDS !== undefined
+        ? 'TELEGRAM_ALLOWED_USER_IDS'
+        : 'TELEGRAM_ALLOWED_USERS';
+    this.allowlist = readChatAllowlist(envVar, id => /^[1-9]\d*$/.test(id));
+    if (this.allowlist.kind === 'restricted') {
+      getLog().info({ userCount: this.allowlist.ids.size }, 'telegram.whitelist_enabled');
     } else {
       getLog().info('telegram.whitelist_disabled');
     }
@@ -224,7 +230,7 @@ export class TelegramAdapter implements IPlatformAdapter {
 
       // Authorization check - verify sender is in whitelist
       const userId = ctx.from?.id;
-      if (!isUserAuthorized(userId, this.allowedUserIds)) {
+      if (!isChatSenderAllowed(this.allowlist, userId === undefined ? undefined : String(userId))) {
         getLog().info('telegram.unauthorized_message');
         return; // Silent rejection
       }

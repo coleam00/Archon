@@ -12,8 +12,11 @@ import {
 } from 'discord.js';
 import type { IPlatformAdapter, MessageMetadata } from '@archon/core';
 import { createLogger } from '@archon/paths';
-import { isDiscordUserAuthorized } from './auth';
-import { parseAllowedUserIds } from './auth';
+import {
+  isChatSenderAllowed,
+  readChatAllowlist,
+  type ChatAllowlist,
+} from '@archon/core/platforms/allowlist';
 import { splitIntoParagraphChunks } from '../../../utils/message-splitting';
 import type { DiscordMessageContext } from './types';
 
@@ -36,7 +39,7 @@ export class DiscordAdapter implements IPlatformAdapter {
   private streamingMode: 'stream' | 'batch';
   private token: string;
   private messageHandler: ((ctx: DiscordMessageContext) => Promise<void>) | null = null;
-  private allowedUserIds: string[];
+  private allowlist: ChatAllowlist;
   private pendingThreads = new Map<string, Promise<string>>();
 
   constructor(token: string, mode: 'stream' | 'batch' = 'stream') {
@@ -52,10 +55,10 @@ export class DiscordAdapter implements IPlatformAdapter {
     this.streamingMode = mode;
     this.token = token;
 
-    // Parse Discord user whitelist (optional - empty = open access)
-    this.allowedUserIds = parseAllowedUserIds(process.env.DISCORD_ALLOWED_USER_IDS);
-    if (this.allowedUserIds.length > 0) {
-      getLog().info({ userCount: this.allowedUserIds.length }, 'discord.whitelist_enabled');
+    // Discord user ids are numeric snowflakes.
+    this.allowlist = readChatAllowlist('DISCORD_ALLOWED_USER_IDS', id => /^\d+$/.test(id));
+    if (this.allowlist.kind === 'restricted') {
+      getLog().info({ userCount: this.allowlist.ids.size }, 'discord.whitelist_enabled');
     } else {
       getLog().info('discord.whitelist_disabled');
     }
@@ -296,8 +299,7 @@ export class DiscordAdapter implements IPlatformAdapter {
       if (message.author.bot) return;
 
       // Authorization check - verify sender is in whitelist
-      const userId = message.author.id;
-      if (!isDiscordUserAuthorized(userId, this.allowedUserIds)) {
+      if (!isChatSenderAllowed(this.allowlist, message.author.id)) {
         getLog().info('discord.unauthorized_message');
         return; // Silent rejection
       }

@@ -122,6 +122,21 @@ describe('DiscordAdapter', () => {
     });
   });
 
+  describe('allowlist', () => {
+    test('an allowlist with no valid user id refuses to construct, never opens access', () => {
+      const original = process.env.DISCORD_ALLOWED_USER_IDS;
+      process.env.DISCORD_ALLOWED_USER_IDS = 'alice';
+      try {
+        expect(() => new DiscordAdapter('fake-token-for-testing')).toThrow(
+          /DISCORD_ALLOWED_USER_IDS.*alice/
+        );
+      } finally {
+        if (original === undefined) delete process.env.DISCORD_ALLOWED_USER_IDS;
+        else process.env.DISCORD_ALLOWED_USER_IDS = original;
+      }
+    });
+  });
+
   describe('platform type', () => {
     test('should return discord as platform type', () => {
       const adapter = new DiscordAdapter('fake-token-for-testing');

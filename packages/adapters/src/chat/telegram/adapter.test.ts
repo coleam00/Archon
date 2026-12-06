@@ -184,6 +184,36 @@ describe('TelegramAdapter', () => {
     });
   });
 
+  describe('allowlist', () => {
+    test.each([
+      ['TELEGRAM_ALLOWED_USER_IDS', 'TELEGRAM_ALLOWED_USERS'],
+      ['TELEGRAM_ALLOWED_USERS', 'TELEGRAM_ALLOWED_USER_IDS'],
+    ] as const)(
+      '%s with no valid user id refuses to construct, never opens access',
+      (envVar, unset) => {
+        const original = {
+          ids: process.env.TELEGRAM_ALLOWED_USER_IDS,
+          users: process.env.TELEGRAM_ALLOWED_USERS,
+        };
+        delete process.env[unset];
+        process.env[envVar] = 'alice';
+        try {
+          expect(() => new TelegramAdapter('fake-token-for-testing')).toThrow(
+            new RegExp(`${envVar}.*alice`)
+          );
+        } finally {
+          for (const [key, value] of [
+            ['TELEGRAM_ALLOWED_USER_IDS', original.ids],
+            ['TELEGRAM_ALLOWED_USERS', original.users],
+          ] as const) {
+            if (value === undefined) delete process.env[key];
+            else process.env[key] = value;
+          }
+        }
+      }
+    );
+  });
+
   describe('platform type and streaming mode', () => {
     test('should return telegram as platform type', () => {
       const adapter = new TelegramAdapter('fake-token-for-testing');

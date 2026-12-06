@@ -13,6 +13,7 @@ import {
   type ConversationLockManager,
 } from '@archon/core';
 import * as userDb from '@archon/core/db/users';
+import { isChatSenderAllowed, type ChatAllowlist } from '@archon/core/platforms/allowlist';
 import * as workflowDb from '@archon/core/db/workflows';
 import { RunActionForbiddenError } from '@archon/core/operations/run-authorization';
 import {
@@ -80,16 +81,9 @@ export function registerChatInbound(
   descriptor: ChatPluginDescriptor,
   platform: IPlatformAdapter,
   lockManager: ConversationLockManager,
-  platforms: ReadonlyMap<string, IWorkflowPlatform>
+  platforms: ReadonlyMap<string, IWorkflowPlatform>,
+  allowlist: ChatAllowlist
 ): void {
-  const configured = descriptor.allowlist ? process.env[descriptor.allowlist.envVar] : undefined;
-  const allowed = new Set(
-    configured
-      ?.split(',')
-      .map(id => id.trim())
-      .filter(Boolean)
-  );
-  const isAllowed = (id: string): boolean => allowed.size === 0 || allowed.has(id);
   const actorFor = async (sender: {
     platformUserId: string;
     displayName?: string;
@@ -98,7 +92,7 @@ export function registerChatInbound(
     return userId ? { kind: 'user', userId } : { kind: 'unidentified' };
   };
   connection.onInbound(async message => {
-    if (!isAllowed(message.sender.platformUserId))
+    if (!isChatSenderAllowed(allowlist, message.sender.platformUserId))
       return { status: 'rejected', reason: 'not_allowed' };
     const actor = await actorFor(message.sender);
     void lockManager
@@ -261,7 +255,7 @@ export function registerChatInbound(
     return { status: 'refused', message: 'The run action failed. Check the server diagnostics.' };
   };
   connection.onRunAction(async (action): Promise<ChatRunActionResponse> => {
-    if (!isAllowed(action.sender.platformUserId))
+    if (!isChatSenderAllowed(allowlist, action.sender.platformUserId))
       return { status: 'rejected', reason: 'not_allowed' };
     const actor = await actorFor(action.sender);
     try {
