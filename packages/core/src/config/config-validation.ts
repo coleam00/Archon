@@ -146,24 +146,29 @@ function validateProviderDefaults(provider: string, defaults: unknown, configPat
  * provider, plus a refusal of any setting the provider itself declares process-scoped,
  * which a repository layer cannot honour. That refusal reads the provider's descriptor
  * rather than the registry, so a host without the provider's executable refuses the
- * setting instead of loading a config it would later fail on.
+ * setting instead of loading a config it would later fail on. The refusal runs before
+ * install-scope value validation: a process-scoped key can never work in a repository
+ * layer, so it names the global file whatever its value, instead of an invalid-value
+ * error that sends the operator to fix a value no value can satisfy.
  */
 export function validateRepositoryAssistantDefaults(parsed: unknown, configPath: string): void {
-  validateAssistantDefaults(parsed, configPath);
-  if (!isConfigRecord(parsed)) return;
-  const { assistants } = parsed;
-  if (!isConfigRecord(assistants)) return;
-  for (const [provider, defaults] of Object.entries(assistants)) {
-    if (!isConfigRecord(defaults)) continue;
-    for (const [key, reason] of processScopedProviderSettings(provider)) {
-      if (!Object.hasOwn(defaults, key)) continue;
-      throw new InvalidConfigError(
-        'Invalid assistants config',
-        configPath,
-        `'assistants.${provider}.${key}': ${reason}.`
-      );
+  if (isConfigRecord(parsed)) {
+    const { assistants } = parsed;
+    if (isConfigRecord(assistants)) {
+      for (const [provider, defaults] of Object.entries(assistants)) {
+        if (!isConfigRecord(defaults)) continue;
+        for (const [key, reason] of processScopedProviderSettings(provider)) {
+          if (!Object.hasOwn(defaults, key)) continue;
+          throw new InvalidConfigError(
+            'Invalid assistants config',
+            configPath,
+            `'assistants.${provider}.${key}': ${reason}.`
+          );
+        }
+      }
     }
   }
+  validateAssistantDefaults(parsed, configPath);
 }
 
 export function validateModelBindingConfig(parsed: unknown, configPath: string): void {
