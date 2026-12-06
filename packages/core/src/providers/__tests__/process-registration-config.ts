@@ -32,7 +32,13 @@ export function registerConfigTests() {
         expect(error).toBeInstanceOf(InvalidProviderRunConfigError);
         if (error instanceof InvalidProviderRunConfigError) expect(error.fieldPath).toBe('model');
       }
-      expect(() => registration.parseConfig({ unknown: true }, scope)).toThrow();
+      try {
+        registration.parseConfig({ unknown: true }, scope);
+        throw new Error('accepted an unknown setting');
+      } catch (error) {
+        expect(error).toBeInstanceOf(InvalidProviderRunConfigError);
+        if (error instanceof InvalidProviderRunConfigError) expect(error.fieldPath).toBe('unknown');
+      }
     }
   });
 
@@ -405,6 +411,22 @@ export function registerConfigTests() {
     ).toThrow('process-fixture: no credential delivery rule for unknown');
   });
 
+  test('an undeliverable vendor is reported before a config schema that does not compile', () => {
+    expect(() =>
+      processProviderRegistration(
+        {
+          ...descriptor,
+          credentials: {
+            kind: 'static',
+            specs: [{ vendor: 'unknown', displayName: 'Unknown', kinds: ['api_key'] }],
+          },
+          config: { install: {}, run: { $ref: '#/$defs/missing' }, snapshot: {} },
+        },
+        argv
+      )
+    ).toThrow('process-fixture: no credential delivery rule for unknown');
+  });
+
   test('scoped wire config agrees with the in-process parser', () => {
     const registration = processProviderRegistration(descriptor, argv);
     for (const scope of ['install', 'run', 'snapshot'] as const) {
@@ -440,7 +462,13 @@ export function registerConfigTests() {
     const registration = processProviderRegistration(legacy, argv);
     for (const scope of ['install', 'run', 'snapshot'] as const) {
       expect(registration.parseConfig({ model: 'model' }, scope)).toEqual({ model: 'model' });
-      expect(() => registration.parseConfig({ unknown: true }, scope)).toThrow();
+      try {
+        registration.parseConfig({ unknown: true }, scope);
+        throw new Error('accepted an unknown setting');
+      } catch (error) {
+        expect(error).toBeInstanceOf(InvalidProviderRunConfigError);
+        if (error instanceof InvalidProviderRunConfigError) expect(error.fieldPath).toBe('unknown');
+      }
     }
   });
 }

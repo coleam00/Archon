@@ -44,6 +44,7 @@ mock.module('@archon/core/db/codebases', () => ({
 }));
 
 mock.module('@archon/core/db/isolation-environments', () => ({
+  withCheckoutRemoval: mock(),
   createIsolationStore: mock(() => ({})),
   updateMetadata: mock(async () => undefined),
   getById: mock((): Promise<null> => Promise.resolve(null)),

@@ -124,7 +124,7 @@ for (const scenario of [
       }),
     };
     const resolver = createCodebaseChildResolver(
-      isolation,
+      isolation.createIsolationStore(),
       { id: codebaseId, name: 'test/repo', default_cwd: repo, kind: 'repo' },
       { baseBranch: scenario.fallback, createdByPlatform: 'test', createdByUserId: undefined },
       deps

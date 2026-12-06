@@ -32,7 +32,7 @@ import {
   getUserGithubNoreplyEmail,
   getUserGithubAuthor,
 } from './user-github-token-store';
-import type { UserGithubTokenRow } from '../schemas/user-github-token-row';
+import type { UserGithubTokenRow } from './user-github-token-store';
 
 function tokenRow(overrides: Partial<UserGithubTokenRow> = {}): UserGithubTokenRow {
   const key = getEncryptionKey();
@@ -196,8 +196,9 @@ describe('user-github-token-store', () => {
   describe('getUserGithubTokenRecord / deleteUserGithubToken', () => {
     test('getUserGithubTokenRecord returns the row', async () => {
       const row = tokenRow();
-      mockQuery.mockResolvedValueOnce(createQueryResult([row]));
-      expect(await getUserGithubTokenRecord('user-1')).toEqual(row);
+      // PostgreSQL returns the BIGINT `github_user_id` as a string; the record holds a number.
+      mockQuery.mockResolvedValueOnce(createQueryResult([{ ...row, github_user_id: '42' }]));
+      expect(await getUserGithubTokenRecord('user-1')).toEqual({ ...row, github_user_id: 42 });
     });
 
     test('deleteUserGithubToken issues a DELETE', async () => {

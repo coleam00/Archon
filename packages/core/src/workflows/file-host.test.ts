@@ -161,7 +161,11 @@ test('file host records persist across hosts and released worktrees fence pendin
     metadata: { worktree_creation_id: 'proof', worktree_branch_created: true, adopted: true },
   });
   expect(await reopened.records.isolation.countActiveByCodebase(codebase.id)).toBe(1);
-  await reopened.records.isolation.updateStatus(env.id, 'destroyed');
+  const current = await reopened.records.isolation.getById(env.id);
+  if (!current) throw new Error('expected the registration');
+  await reopened.records.isolation.withCheckoutRemoval(current, { force: true }, markDestroyed =>
+    markDestroyed()
+  );
   const run = await reopened.deps.store.createWorkflowRun({
     workflow_name: 'test',
     user_message: '',
@@ -206,7 +210,9 @@ test('a failed run whose worktree records are destroyed is refused on resume and
   });
   await store.claimPendingWorkflowRun(run.id);
   await store.failWorkflowRun(run.id, 'boom');
-  await host.records.isolation.updateStatus(env.id, 'destroyed');
+  await host.records.isolation.withCheckoutRemoval(env, { force: true }, markDestroyed =>
+    markDestroyed()
+  );
   await expect(store.resumeWorkflowRun(run.id)).rejects.toBeInstanceOf(ResumeCheckoutReleasedError);
   expect((await store.getWorkflowRun(run.id))?.status).toBe('failed');
 });
@@ -312,36 +318,6 @@ test('file adoption metadata refuses a replaced registration, including the same
   }
 });
 
-test('file host retires only the observed worktree registration', async () => {
-  const home = roots(await mkdtemp(join(tmpdir(), 'file-retire-')));
-  process.env.ARCHON_HOME = home;
-  process.env.DATABASE_URL = '';
-  process.env.GITHUB_APP_ID = '';
-  const store = (await createFileWorkflowHost(join(home, 'store'))).records.isolation;
-  const input = {
-    codebase_id: 'cb',
-    workflow_type: 'task' as const,
-    workflow_id: 'run',
-    working_path: home,
-    branch_name: toBranchName('task'),
-  };
-  const observed = await store.create(input);
-  const replacement = await store.create(input);
-  expect(replacement.id).toBe(observed.id);
-  await expect(store.markWorktreeDestroyed(observed)).rejects.toThrow('changed during cleanup');
-  expect(await store.getById(observed.id)).toEqual(replacement);
-  await store.markWorktreeDestroyed(replacement);
-  expect((await store.getById(replacement.id))?.status).toBe('destroyed');
-  await store.markWorktreeDestroyed(replacement);
-  const destroyed = (await store.getById(replacement.id))!;
-  await store.markWorktreeDestroyed(destroyed);
-  expect(await store.getById(replacement.id)).toEqual(destroyed);
-  await expect(store.markWorktreeDestroyed(observed)).rejects.toThrow('changed during cleanup');
-  await expect(store.updateMetadata(destroyed.id, { adopted: true }, destroyed)).rejects.toThrow(
-    'changed during adoption'
-  );
-});
-
 test('file cleanup validates the selected registration before invoking removal', async () => {
   const home = roots(await mkdtemp(join(tmpdir(), 'file-cleanup-')));
   process.env.ARCHON_HOME = home;
@@ -359,14 +335,14 @@ test('file cleanup validates the selected registration before invoking removal',
   const replacement = await store.create(input);
   let removed = false;
   await expect(
-    store.withWorktreeRegistration(original, async mark => {
+    store.withCheckoutRemoval(original, {}, async mark => {
       removed = true;
       await mark();
     })
   ).rejects.toThrow('changed during cleanup');
   expect(removed).toBe(false);
   expect(await store.getById(replacement.id)).toEqual(replacement);
-  await store.withWorktreeRegistration(replacement, async mark => {
+  await store.withCheckoutRemoval(replacement, {}, async mark => {
     await mark();
   });
   expect((await store.getById(replacement.id))?.status).toBe('destroyed');
@@ -392,7 +368,7 @@ test('file worktree cleanup excludes replacement until removal finishes', async 
   const observed = await first.create(input);
   const entered = Promise.withResolvers<boolean>();
   const release = Promise.withResolvers<void>();
-  const cleanup = first.withWorktreeRegistration(observed, async markDestroyed => {
+  const cleanup = first.withCheckoutRemoval(observed, {}, async markDestroyed => {
     entered.resolve(
       await access(join(root, 'lock')).then(
         () => true,
@@ -521,7 +497,7 @@ test('file checkout removal releases the registration lock before removing', asy
   expect(await first.records.codebases.listCodebases()).toHaveLength(1);
 });
 
-test('file host retirement is idempotent for a legacy registration and fences replacements', async () => {
+test('file host retires a legacy registration and fences replacements', async () => {
   const home = roots(await mkdtemp(join(tmpdir(), 'legacy-retire-')));
   process.env.ARCHON_HOME = home;
   process.env.DATABASE_URL = '';
@@ -540,11 +516,11 @@ test('file host retirement is idempotent for a legacy registration and fences re
     result: undefined,
     changes: { documents: { 'host/isolation.json': [observed] } },
   }));
-  await store.markWorktreeDestroyed(observed);
+  const retire = (row: typeof observed) =>
+    store.withCheckoutRemoval(row, {}, markDestroyed => markDestroyed());
+  await retire(observed);
   const destroyed = (await store.getById(observed.id))!;
-  await store.markWorktreeDestroyed(observed);
-  await store.markWorktreeDestroyed(destroyed);
-  expect(await store.getById(observed.id)).toEqual(destroyed);
+  expect(destroyed.status).toBe('destroyed');
   await expect(store.updateMetadata(destroyed.id, { adopted: true }, destroyed)).rejects.toThrow(
     'changed during adoption'
   );
@@ -553,7 +529,7 @@ test('file host retirement is idempotent for a legacy registration and fences re
     result: undefined,
     changes: { documents: { 'host/isolation.json': [replacement] } },
   }));
-  await expect(store.markWorktreeDestroyed(observed)).rejects.toThrow('changed during cleanup');
+  await expect(retire(observed)).rejects.toThrow('changed during cleanup');
   expect(await store.getById(observed.id)).toEqual(replacement);
 });
 

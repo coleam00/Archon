@@ -2,36 +2,16 @@ import type { FanOutConfig, WorkflowNode } from '../../../schemas';
 import type { FanOutOutcome } from '../../../schemas/fan-out-outcome';
 import type { NodeFailureKind } from '../../../schemas/node-execution';
 import type { JsonValue } from '../../../output-ref';
-import { fanOutFailureMarker } from '../fan-out-shared';
+import { fanOutFailureMarker, fanOutJoinElement } from '../fan-out-shared';
 import { getLog } from '../../log';
 import type { ChildWorkflowOutcome } from '../../child-run';
 
 /**
- * The child's terminal LOGICAL value as a fan-out aggregate element: prefer the typed
- * `structuredOutput` (#2637); fall back to parsing the text summary, and keep non-JSON
- * text as the raw string, since a string IS what the child returned.
- */
-function subrunLogicalValue(outcome: ChildWorkflowOutcome): unknown {
-  if (outcome.structuredOutput !== undefined) return outcome.structuredOutput;
-  try {
-    return JSON.parse(outcome.output ?? '') as unknown;
-  } catch {
-    return outcome.output ?? '';
-  }
-}
-
-/**
- * A completed child's aggregate ELEMENT (#2637): its terminal LOGICAL value via
- * {@link subrunLogicalValue}, so a structured child lands single-encoded
- * (`[{"v":1}]`, never `["{\"v\":1}"]`), a text-only child whose summary happens
- * to be JSON lands parsed, and any other child stays the exact string it always was.
- * Each child certified its own element against its own `returns:` contract (#2453);
- * the aggregate is engine-owned and asserts nothing further.
- * I3: parity with the 1:1 asCompleted path — a completed child with no terminal
- * output is indistinguishable downstream from an intentional empty result, so
- * leave a trace before falling back to ''. A structured child always has text too
- * (the canonical serialization), so this warn still covers every genuinely empty
- * completion.
+ * A completed child's aggregate element, built by {@link fanOutJoinElement}. Each child
+ * certified its own value against its own `returns:` contract (#2453); the aggregate is
+ * engine-owned and asserts nothing further. A completed child with no terminal output
+ * reads as '' downstream, indistinguishable from an intentional empty result, so leave a
+ * trace first, as the 1:1 path does.
  */
 function childElement(
   o: ChildWorkflowOutcome,
@@ -39,15 +19,13 @@ function childElement(
   parentRunId: string,
   nodeId: string
 ): JsonValue {
-  if (o.status === 'completed' && o.output === undefined) {
+  if (o.output === undefined) {
     getLog().warn(
       { parentRunId, nodeId, childRunId: o.childRunId, childIndex: index },
       'workflow.subrun_completed_without_output'
     );
   }
-  return o.structuredOutput !== undefined
-    ? (o.structuredOutput as JsonValue)
-    : (subrunLogicalValue(o) as JsonValue);
+  return fanOutJoinElement(o);
 }
 
 /** A fan-out join's verdict over every child's terminal outcome, in item order. */
