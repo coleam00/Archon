@@ -17,18 +17,25 @@
  * ./connection with a real adapter, conflicting with isolation-environments.test.ts's
  * fake.
  */
-import { describe, test, expect, mock } from 'bun:test';
+import { afterAll, describe, test, expect, mock } from 'bun:test';
 import {
   sameWorktreeRegistration,
   WorktreeRegistrationChangedError,
 } from '@archon/isolation/types';
 import { toBranchName } from '@archon/git';
-import { setLogSink } from '@archon/paths';
+import { getLogLevel, setLogLevel, setLogSink } from '@archon/paths';
 
 // The real logger, serialized as it would be written, so a test sees exactly what reaches
-// the log (an Error's message and stack included).
+// the log (an Error's message and stack included). Warnings are enabled before the store's
+// child logger exists, whatever LOG_LEVEL the run inherited.
 const logLines: string[] = [];
+const inheritedLogLevel = getLogLevel();
+setLogLevel('info');
 setLogSink(line => logLines.push(line));
+afterAll(() => {
+  setLogSink(undefined);
+  setLogLevel(inheritedLogLevel);
+});
 
 const { SqliteAdapter, sqliteDialect } = await import('./adapters/sqlite');
 const db = new SqliteAdapter(':memory:');
@@ -48,6 +55,7 @@ const {
   findLatestByCodebaseAndWorkingPath,
   withWorktreeRegistration,
 } = await import('./isolation-environments');
+const { resolveRegisteredWorktree } = await import('../operations/workflow-adoption');
 
 async function storedMetadata(id: string): Promise<unknown> {
   const raw = await db.query<{ metadata: unknown }>(
@@ -329,3 +337,87 @@ for (const [name, persisted, selected] of legacyMetadataCases) {
     }
   });
 }
+
+// Adoption's in-memory check and the store's fence share one rule for a registration read
+// through the store: what was stored, not the {} it reads as. A copy whose metadata lost
+// the stored value proves nothing, so both refuse it.
+const storedRegistrationCases = [
+  ['null', 'null'],
+  ['[1]', '[1]'],
+  ['7', '7'],
+  ['{}', '{}'],
+  ['[1]', '7'],
+  ['{}', '[1]'],
+  ['null', '{}'],
+] as const;
+
+for (const [before, after] of storedRegistrationCases) {
+  const unchanged = before === after;
+  test(`adoption and cleanup agree on a registration observed as ${before}, now ${after}`, async () => {
+    const created = await create({
+      codebase_id: 'cb-1',
+      workflow_type: 'task',
+      workflow_id: `stored-${before}-${after}`,
+      working_path: `/tmp/stored-${before}-${after}`,
+      branch_name: toBranchName('legacy'),
+    });
+    const setStored = (value: string) =>
+      db.query('UPDATE remote_agent_isolation_environments SET metadata = $1 WHERE id = $2', [
+        value,
+        created.id,
+      ]);
+    await setStored(before);
+    const observed = (await getById(created.id))!;
+    await setStored(after);
+    const current = (await getById(created.id))!;
+
+    expect(sameWorktreeRegistration(current, observed)).toBe(unchanged);
+    // A spread copy of the row shares its metadata object, so it is the same observation.
+    expect(sameWorktreeRegistration(current, { ...observed })).toBe(unchanged);
+    const lane = { kind: 'reuse-worktree' as const, environment: observed };
+    if (unchanged) {
+      await expect(
+        updateMetadata(created.id, { adopted: true }, observed)
+      ).resolves.toBeUndefined();
+    } else {
+      await expect(resolveRegisteredWorktree({ getById }, lane)).rejects.toThrow(
+        'changed during adoption'
+      );
+      await expect(updateMetadata(created.id, { adopted: true }, observed)).rejects.toThrow(
+        'changed during adoption'
+      );
+      await expect(withWorktreeRegistration(observed, async () => {})).rejects.toBeInstanceOf(
+        WorktreeRegistrationChangedError
+      );
+    }
+  });
+}
+
+test('a copied observation whose metadata lost the stored value is refused everywhere', async () => {
+  const created = await create({
+    codebase_id: 'cb-1',
+    workflow_type: 'task',
+    workflow_id: 'stored-copied',
+    working_path: '/tmp/stored-copied',
+    branch_name: toBranchName('legacy'),
+  });
+  await db.query('UPDATE remote_agent_isolation_environments SET metadata = $1 WHERE id = $2', [
+    '[1]',
+    created.id,
+  ]);
+  const current = (await getById(created.id))!;
+  const copied = { ...current, metadata: { ...current.metadata } };
+
+  expect(sameWorktreeRegistration(current, copied)).toBe(false);
+  await expect(
+    resolveRegisteredWorktree({ getById }, { kind: 'reuse-worktree', environment: copied })
+  ).rejects.toThrow('changed during adoption');
+  await expect(updateMetadata(created.id, { adopted: true }, copied)).rejects.toThrow(
+    'changed during adoption'
+  );
+  const removed = mock(async () => {});
+  await expect(withWorktreeRegistration(copied, removed)).rejects.toBeInstanceOf(
+    WorktreeRegistrationChangedError
+  );
+  expect(removed).not.toHaveBeenCalled();
+});

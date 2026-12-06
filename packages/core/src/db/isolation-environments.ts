@@ -18,6 +18,7 @@ import type {
 } from '@archon/isolation';
 import { createLogger } from '@archon/paths';
 import { normalizeMetadata } from './workflow-run-normalization';
+import { observedMetadataJson, withStoredMetadata } from '@archon/isolation/types';
 import {
   currentProcessOwner,
   isOwnerProvablyGone,
@@ -42,14 +43,6 @@ function getLog(): ReturnType<typeof createLogger> {
 }
 
 /**
- * The stored metadata, as JSON text, of each row this store read as `{}` (an empty object
- * or a value that is not an object), keyed by the row object it returned. The tokenless registration fence compares
- * this instead of the `{}` the row reads as. A row the caller copied is not found, and the
- * fence then compares its `{}`, which refuses rather than accepts a changed row.
- */
-const storedMetadataJson = new WeakMap<IsolationEnvironmentRow, string>();
-
-/**
  * Normalize an isolation-environment row so it matches the
  * `IsolationEnvironmentRow` type's promise for every consumer, regardless of
  * dialect. SQLite stores `metadata` as TEXT (a JSON string, `JSON.stringify`'d
@@ -72,10 +65,10 @@ const storedMetadataJson = new WeakMap<IsolationEnvironmentRow, string>();
 function normalizeEnvironmentRow<T extends IsolationEnvironmentRow>(row: T): T {
   const stored: unknown = row.metadata;
   row.metadata = normalizeMetadata(stored, { envId: row.id });
-  // {} also stands for every stored value that is not an object; the fence needs which.
+  // {} also stands for every stored value that is not an object; registration checks need which.
   if (Object.keys(row.metadata).length === 0) {
-    storedMetadataJson.set(
-      row,
+    row.metadata = withStoredMetadata(
+      row.metadata,
       typeof stored === 'string' && getDatabaseType() === 'sqlite' ? stored : JSON.stringify(stored)
     );
   }
@@ -286,7 +279,8 @@ export async function updateStatus(
  * process claims its removal. Placeholders start at `$${first}`. Older writers do not
  * rotate a registration token, so a tokenless observation is fenced with the whole
  * observed snapshot instead. Its metadata is compared as it was stored, not as it reads
- * (see `storedMetadataJson`), so a change between two non-object values is still a change.
+ * (`observedMetadataJson`), so a change between two non-object values is still a change,
+ * and an observation that does not carry what was stored never matches.
  */
 function observedRegistrationPredicate(
   observed: IsolationEnvironmentRow,
@@ -294,6 +288,7 @@ function observedRegistrationPredicate(
 ): { sql: string; params: unknown[] } {
   const $ = (offset: number): string => `$${String(first + offset)}`;
   const legacy = typeof observed.metadata[WORKTREE_REGISTRATION_ID] !== 'string';
+  const observedMetadata = legacy ? observedMetadataJson(observed) : undefined;
   const sqlite = getDatabaseType() === 'sqlite';
   const tokenSql = getDialect().jsonText('metadata', WORKTREE_REGISTRATION_ID);
   const sql = ` AND provider = 'worktree'${
@@ -309,7 +304,7 @@ function observedRegistrationPredicate(
        AND ${sqlite ? `julianday(created_at) = julianday(${$(3)})` : `date_trunc('milliseconds', created_at) = ${$(3)}::timestamptz`}
        AND ${
          sqlite
-           ? `NOT EXISTS (
+           ? `${$(4)} IS NOT NULL AND NOT EXISTS (
          WITH current_metadata AS (
            SELECT fullkey, CASE WHEN type = 'integer' THEN 'real' ELSE type END AS type, atom
            FROM json_tree(metadata)
@@ -336,7 +331,7 @@ function observedRegistrationPredicate(
     params.push(
       observed.branch_name,
       observed.created_at.toISOString(),
-      storedMetadataJson.get(observed) ?? JSON.stringify(observed.metadata),
+      observedMetadata ?? null,
       observed.codebase_id,
       observed.workflow_type,
       observed.workflow_id,
@@ -451,6 +446,9 @@ async function claimRemoval(observed: IsolationEnvironmentRow): Promise<void> {
  * The removal claim's metadata write. Stored metadata that is not an object reads as {},
  * so the claim replaces it with the owner instead of merging: PostgreSQL's `||` would make
  * an array with no top-level owner, which the settle step and other writers cannot see.
+ * This is the one exception to "stored metadata is not rewritten": reads never write, but
+ * this claim may replace a non-object value, and a removal that fails then leaves {}. Every
+ * reader already reads that value as {}, so nothing a reader sees is lost.
  */
 function claimMetadataSql(param: number): string {
   const sqlite = getDatabaseType() === 'sqlite';

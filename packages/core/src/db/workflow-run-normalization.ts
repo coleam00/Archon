@@ -66,7 +66,9 @@ function getLog(): ReturnType<typeof createLogger> {
  * A stored metadata column (runs, isolation environments, messages) as the object its
  * readers index. Every value that is not a JSON object reads as {}: a reader that finds
  * no key behaves as for a row that never stored one, and no caller indexes into null or
- * an array. SQLite stores the column as text, so a string there is the JSON document;
+ * an array. Reading never rewrites what is stored; the one write that may replace a
+ * non-object value is a worktree removal claim (`claimMetadataSql` in the isolation store).
+ * SQLite stores the column as text, so a string there is the JSON document;
  * PostgreSQL decodes JSONB, so a string there is a JSON string value, never an object.
  * A null reads as {} quietly: it is SQL NULL, or on PostgreSQL also JSONB null, which the
  * driver decodes to the same value. Anything else is logged with `row` (the row's id)

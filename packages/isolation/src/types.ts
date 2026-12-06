@@ -413,6 +413,54 @@ export class WorktreeRemovalInProgressError extends WorktreeRegistrationChangedE
   }
 }
 
+/**
+ * Metadata that reads as {} may have been stored as {}, JSON null, an array or a scalar.
+ * A store that reads such a row records the stored value, as JSON text, on the metadata
+ * object under this non-enumerable key: JSON, `Object.keys` and equality checks do not see
+ * it, and a spread copy of the row shares the same metadata object, so it keeps it.
+ * `sameWorktreeRegistration` and a store's registration fence both compare what was stored.
+ */
+const STORED_METADATA = Symbol('archon.storedMetadata');
+
+/** `metadata` (which must read as {}) carrying the stored value it was read from. */
+export function withStoredMetadata(
+  metadata: Record<string, unknown>,
+  storedJson: string
+): Record<string, unknown> {
+  Object.defineProperty(metadata, STORED_METADATA, { value: storedJson });
+  return metadata;
+}
+
+/**
+ * The observed registration's stored metadata as JSON text, for a store's fence. An
+ * observation that reads as {} without a recorded stored value (built or deep-copied
+ * outside the store) gives undefined: nothing proves what was stored, so the fence refuses.
+ */
+export function observedMetadataJson(observed: IsolationEnvironmentRow): string | undefined {
+  const stored = storedMetadataOf(observed);
+  if (stored !== undefined) return stored;
+  return Object.keys(observed.metadata).length > 0 ? JSON.stringify(observed.metadata) : undefined;
+}
+
+function storedMetadataOf(row: IsolationEnvironmentRow): string | undefined {
+  const stored = (row.metadata as Record<symbol, unknown>)[STORED_METADATA];
+  return typeof stored === 'string' ? stored : undefined;
+}
+
+/**
+ * Same metadata, as stored. Rows read through a store compare their recorded stored values;
+ * a row with one compared with a row without one never matches. Rows that record none
+ * (a store that keeps objects) compare their metadata.
+ */
+function sameStoredMetadata(a: IsolationEnvironmentRow, b: IsolationEnvironmentRow): boolean {
+  const aStored = storedMetadataOf(a);
+  const bStored = storedMetadataOf(b);
+  if (aStored === undefined && bStored === undefined) {
+    return isDeepStrictEqual(a.metadata, b.metadata);
+  }
+  return aStored === bStored;
+}
+
 export function sameWorktreeRegistration(
   current: IsolationEnvironmentRow,
   observed: IsolationEnvironmentRow
@@ -423,7 +471,10 @@ export function sameWorktreeRegistration(
     ? current.id === observed.id &&
         current.working_path === observed.working_path &&
         current.metadata[WORKTREE_REGISTRATION_ID] === token
-    : isDeepStrictEqual({ ...current, status: observed.status }, observed);
+    : isDeepStrictEqual(
+        { ...current, status: observed.status, metadata: undefined },
+        { ...observed, metadata: undefined }
+      ) && sameStoredMetadata(current, observed);
 }
 
 // --- Config Injection ---
