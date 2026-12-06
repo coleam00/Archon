@@ -1,3 +1,4 @@
+import { commandBody, type CommandResolution } from './command-result';
 import { embeddedPackFiles, packFiles } from './pack-file-source';
 import {
   ownCommandPath,
@@ -10,32 +11,23 @@ import type { PackagedResourceReference } from './packaged-workflow';
 import type { WorkflowSourceRoots } from './workflow-source/roots';
 
 /**
- * What a packaged `command:` resolves to. The workflow's own `commands/<name>.md` wins;
- * only when it is absent does the pack's `.shared/commands/<name>.md` answer. An own file
- * that is empty or cannot be read is reported at its path and stops the lookup there.
+ * A packaged `command:` resolves from the workflow's own `commands/<name>.md`; only when it
+ * is absent does the pack's `.shared/commands/<name>.md` answer. An own file that is empty
+ * or cannot be read is reported at its path and stops the lookup there.
  */
-export type PackagedCommand =
-  | { kind: 'found'; path: string; packPath: string; content: string }
-  | { kind: 'empty'; path: string; packPath: string }
-  | { kind: 'unreadable'; path: string; message: string; cause?: unknown }
-  | { kind: 'not_found'; tried: readonly string[] };
-
-/** The precedence rule, in one place for every source: own first, shared only on absence. */
-function choose(own: PackFile, shared: PackFile | undefined): PackagedCommand {
+function choose(pack: string, own: PackFile, shared: PackFile | undefined): CommandResolution {
   const file = own.kind === 'missing' && shared !== undefined ? shared : own;
   switch (file.kind) {
     case 'found':
-      return file.content.trim()
-        ? file
-        : { kind: 'empty', path: file.path, packPath: file.packPath };
+      return commandBody(`${pack}/${file.packPath}`, file.content);
     case 'unreadable':
-      return file;
+      return { ...file, cause: file.cause, operation: 'read' };
     case 'missing':
       return { kind: 'not_found', tried: shared ? [own.path, shared.path] : [own.path] };
   }
 }
 
-function notFound({ owner, name }: PackagedResourceReference): PackagedCommand {
+function notFound({ owner, name }: PackagedResourceReference): CommandResolution {
   return {
     kind: 'not_found',
     tried: [
@@ -54,7 +46,7 @@ export async function resolvePackagedCommand(
   roots: WorkflowSourceRoots,
   packaged: PackagedResourceReference,
   options: { loadDefaultCommands?: boolean } = {}
-): Promise<PackagedCommand> {
+): Promise<CommandResolution> {
   const { owner, name } = packaged;
   if (owner.source === 'bundled' && options.loadDefaultCommands === false) {
     return notFound(packaged);
@@ -64,18 +56,18 @@ export async function resolvePackagedCommand(
   const own = await readPackFile(files, ownCommandPath(owner.workflow, name));
   const shared =
     own.kind === 'missing' ? await readPackFile(files, sharedCommandPath(name)) : undefined;
-  return choose(own, shared);
+  return choose(owner.pack, own, shared);
 }
 
 /** A bundled packaged command from this build's embedded records, synchronously. */
 export function resolveEmbeddedPackagedCommand(
   packaged: PackagedResourceReference
-): PackagedCommand {
+): CommandResolution {
   const files = embeddedPackFiles(packaged.owner.pack);
   const own = readEmbeddedPackFile(files, ownCommandPath(packaged.owner.workflow, packaged.name));
   const shared =
     own.kind === 'missing'
       ? readEmbeddedPackFile(files, sharedCommandPath(packaged.name))
       : undefined;
-  return choose(own, shared);
+  return choose(packaged.owner.pack, own, shared);
 }

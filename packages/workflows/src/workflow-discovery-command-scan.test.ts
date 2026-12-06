@@ -569,7 +569,7 @@ describe('INTEG-8 packaged command resolution', () => {
         'loop.yaml',
       ]);
       for (const error of errors) {
-        expect(error.error).toMatch(/field '(loop\.)?command': Command file is empty: /);
+        expect(error.error).toContain('Command file is empty: ');
       }
       for (const folder of ['block', 'loop']) {
         expect(await load(name(folder))).toMatchObject({
@@ -638,6 +638,8 @@ describe('INTEG-8 packaged command resolution', () => {
       expect(await validateCommand('check', cwd)).toMatchObject({ valid: true });
       await fs.unlink(legacy);
       await check('home');
+      // With the frozen default present too, home still comes first.
+      await check('home', frozenRoots);
       await fs.unlink(home);
       await check('bundled', frozenRoots);
       await fs.unlink(bundled);

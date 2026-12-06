@@ -352,8 +352,15 @@ nodes:
         expect.objectContaining({
           errorType: 'validation_error',
           error: "Node 'plan' field 'command': Command file is empty: plan.md",
+          problems: [
+            { nodeId: 'plan', field: 'command', message: 'Command file is empty: plan.md' },
+          ],
         }),
       ]);
+      // A run admitted before the file was emptied keeps its graph and fails at the node.
+      const admitted = await discoverWorkflows(testDir, { loadDefaults: false, admittedRun: true });
+      expect(admitted.errors).toEqual([]);
+      expect(admitted.workflows.map(entry => entry.workflow.name)).toContain('planner');
     });
 
     it('rejects a shared module used as a named script while loading the workflow', async () => {

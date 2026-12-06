@@ -1,6 +1,8 @@
 import type { DagNode, IncludeDirective, WorkflowDefinition } from '../schemas';
+import type { NodeLoadProblem } from '../schemas/workflow';
+import { isIncludeDirective, isLoopGroupNode, isLoopNode } from '../schemas';
 import { isValidCommandName } from '../command-validation';
-import { collectFileBackedCommandNames } from '../command-file';
+import { collectFileBackedCommandNames, getFileBackedCommandName } from '../command-file';
 import { parsePackagedResourceReference } from '../packaged-workflow';
 import type { IncludeCommandContent } from '../compiled-command';
 import { commandProblem, resolveCommand, type CommandResolution } from '../command-resolution';
@@ -58,6 +60,30 @@ export function includeCommandContent(
     case 'empty':
       return { kind: 'empty', message: commandProblem(commandName, command) };
   }
+}
+
+/**
+ * Every node of a flattened workflow, loop_group bodies included, whose command file is
+ * empty. Discovery refuses such a workflow when it is admitted, so a run never spends on
+ * earlier nodes and then fails at this one.
+ */
+export function emptyCommandProblems(
+  nodes: readonly (DagNode | IncludeDirective)[],
+  contents: ReadonlyMap<string, IncludeCommandContent>
+): NodeLoadProblem[] {
+  const problems: NodeLoadProblem[] = [];
+  const visit = (node: DagNode | IncludeDirective): void => {
+    if (isIncludeDirective(node)) return;
+    const name = getFileBackedCommandName(node);
+    const content = name === undefined ? undefined : contents.get(name);
+    if (content?.kind === 'empty') {
+      const field = isLoopNode(node) ? 'loop.command' : 'command';
+      problems.push({ nodeId: node.id, field, message: content.message });
+    }
+    if (isLoopGroupNode(node)) node.loop_group.nodes.forEach(visit);
+  };
+  nodes.forEach(visit);
+  return problems;
 }
 
 /**

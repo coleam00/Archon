@@ -83,7 +83,7 @@ async function commandIssue(
       ...(resolved.kind === 'not_found' ? { hint: `Create ${resolved.tried.join(' or ')}` } : {}),
     };
   }
-  const similar = findSimilar(commandName, [...(await availableCommands())]);
+  const similar = findSimilar(commandName, await availableCommands());
   return {
     kind: resolved.kind,
     level: 'error',
@@ -135,7 +135,7 @@ async function validateCommandReference(
     commandName,
     validation.sourceRoot,
     validation.config,
-    async () => [...validation.availableCommands]
+    async () => validation.availableCommands
   );
   if (issue !== undefined) {
     const { kind: _kind, ...reported } = issue;

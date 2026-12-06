@@ -1,31 +1,13 @@
 import { readFile } from 'fs/promises';
 import { join } from 'path';
 import * as archonPaths from '@archon/paths';
-import {
-  parsePackagedResourceReference,
-  type PackagedResourceReference,
-} from './packaged-workflow';
-import { resolvePackagedCommand, type PackagedCommand } from './packaged-command';
+import { parsePackagedResourceReference } from './packaged-workflow';
+import { resolvePackagedCommand } from './packaged-command';
+import { commandBody, type CommandResolution } from './command-result';
 import { assertCapturedFilesPresent, capturedSourceReadGuard } from './workflow-source/integrity';
 import type { WorkflowSourceRoots } from './workflow-source/roots';
 
-/**
- * What a `command:` name resolves to under a workflow source. `path` is the file as an
- * author knows it (`plan.md`, `triage/plan.md`, `<pack>/<workflow>/commands/plan.md`), the
- * same whether the roots are a live checkout or a run's frozen capture.
- */
-export type CommandResolution =
-  | { kind: 'found'; path: string; content: string }
-  | { kind: 'empty'; path: string }
-  | {
-      kind: 'unreadable';
-      path: string;
-      message: string;
-      cause: unknown;
-      /** `inspect`: a search directory could not be listed; `read`: the matched file. */
-      operation: 'inspect' | 'read';
-    }
-  | { kind: 'not_found'; tried: readonly string[] };
+export type { CommandResolution } from './command-result';
 
 export interface CommandLookup {
   /** The configured extra command folder of the project. */
@@ -54,7 +36,7 @@ export async function resolveCommand(
     const command = await resolvePackagedCommand(roots, packaged, lookup);
     // A verified captured file that vanished reads as absent; this refuses the run instead.
     await assertCapturedFilesPresent(lookup.verifiedFiles);
-    return packagedResolution(packaged, command);
+    return command;
   }
 
   const folders = archonPaths.getCommandFolderSearchPaths(lookup.commandFolder);
@@ -77,27 +59,6 @@ export async function resolveCommand(
   return { kind: 'not_found', tried: searched.map(({ label }) => label) };
 }
 
-/** A packaged lookup's result in the shared shape. */
-export function packagedResolution(
-  packaged: PackagedResourceReference,
-  command: PackagedCommand
-): CommandResolution {
-  switch (command.kind) {
-    case 'found':
-      return {
-        kind: 'found',
-        path: `${packaged.owner.pack}/${command.packPath}`,
-        content: command.content,
-      };
-    case 'empty':
-      return { kind: 'empty', path: `${packaged.owner.pack}/${command.packPath}` };
-    case 'unreadable':
-      return { ...command, cause: command.cause, operation: 'read' };
-    case 'not_found':
-      return command;
-  }
-}
-
 /** A command from one search directory; `undefined` when the directory lacks it. */
 async function readCommandFromDir(
   dir: string,
@@ -118,7 +79,7 @@ async function readCommandFromDir(
   const filePath = join(dir, path);
   try {
     const content = await readFile(filePath, 'utf-8');
-    return content.trim() ? { kind: 'found', path, content } : { kind: 'empty', path };
+    return commandBody(path, content);
   } catch (error) {
     return unreadable(filePath, error, 'read');
   }

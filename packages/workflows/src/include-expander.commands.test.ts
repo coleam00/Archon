@@ -1,6 +1,7 @@
 import { describe, test, expect } from 'bun:test';
 import { expandWorkflowIncludes } from './include-expander';
 import type { WorkflowDefinition } from './schemas';
+import { COMPILED_LOOP_COMMAND, type LoopWithCompiledCommand } from './compiled-command';
 import {
   wf,
   mapOf,
@@ -164,7 +165,7 @@ describe('expandWorkflowIncludes — included command compilation', () => {
     expect(workflows.has('parent')).toBe(false);
     const message = errors.find(error => error.filename === 'parent')?.error;
     expect(message).toBe(
-      "Node 'inc': Node 'runner' field 'command': Command file is empty: my-cmd.md"
+      "Node 'inc': included workflow 'cmdblk' node 'runner' command 'my-cmd': Command file is empty: my-cmd.md"
     );
   });
 
@@ -341,7 +342,9 @@ describe('expandWorkflowIncludes — included command compilation', () => {
     );
   });
 
-  test('refuses a whitespace-only loop command during composition', () => {
+  // Discovery refuses the workflow at admission (`emptyCommandProblems`); expansion keeps
+  // the compiled error so a run admitted earlier still fails at the loop's first turn.
+  test('keeps a whitespace-only loop command as an actionable compiled error', () => {
     const block = wf('empty-loop-block', [
       { id: 'repeat', loop: { command: 'empty-loop-cmd', until: 'DONE', max_iterations: 1 } },
     ]);
@@ -350,10 +353,13 @@ describe('expandWorkflowIncludes — included command compilation', () => {
       mapOf(block, parent),
       commandBodies([['empty-loop-cmd', '  \n\t']])
     );
-    expect(workflows.has('parent')).toBe(false);
-    expect(errors.find(error => error.filename === 'parent')?.error).toBe(
-      "Node 'inc': Node 'repeat' field 'loop.command': Command file is empty: empty-loop-cmd.md"
-    );
+    expect(errors).toHaveLength(0);
+    const repeat = nodeById(workflows.get('parent')!, 'inc__repeat');
+    const compiled =
+      repeat && 'loop' in repeat
+        ? (repeat.loop as typeof repeat.loop & LoopWithCompiledCommand)[COMPILED_LOOP_COMMAND]
+        : undefined;
+    expect(compiled?.error).toContain('Command file is empty: empty-loop-cmd.md');
   });
 
   test('materializes a nested loop command and namespaces an enclosing top-level ref', () => {

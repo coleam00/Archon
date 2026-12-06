@@ -274,7 +274,7 @@ export function checkNodeReferences(
  */
 function templateReferenceSources(
   node: DagNode | IncludeDirective,
-  commandBody: TemplateReferenceSource | undefined
+  scope: DagScope
 ): TemplateReferenceSource[] {
   const sources: TemplateReferenceSource[] = [];
   if (!isIncludeDirective(node)) {
@@ -293,22 +293,20 @@ function templateReferenceSources(
       },
       { recursive: false }
     );
+    const commandBody = commandBodySource(node, scope);
     if (commandBody !== undefined) sources.push(commandBody);
   }
   return sources;
 }
 
 /**
- * The command file `node` reads when it runs, with the same include-alias rename the
- * runtime applies: its body as a reference source, a load error when the file is empty,
- * or undefined when the node reads no command file, an include already compiled its
- * loop command into `loop.compiled_prompt`, or discovery found no readable body (a
- * missing or unreadable command is reported by the command validator and the run).
+ * The body of the command file `node` reads when it runs, with the same include-alias
+ * rename the runtime applies. Undefined when the node reads no command file, an include
+ * already compiled its loop command into `loop.compiled_prompt`, or discovery found no
+ * readable, non-empty body: an empty command is refused by discovery
+ * (`emptyCommandProblems`), a missing or unreadable one by the validator and the run.
  */
-function commandBodySource(
-  node: DagNode,
-  scope: DagScope
-): TemplateReferenceSource | string | undefined {
+function commandBodySource(node: DagNode, scope: DagScope): TemplateReferenceSource | undefined {
   let field: string;
   let name: string;
   if (isAgentNode(node) && node.source.kind === 'command') {
@@ -325,8 +323,6 @@ function commandBodySource(
     return undefined;
   }
   const command = scope.commandContents?.get(name);
-  // Refused here, at load, so a run never reaches the node after earlier nodes spent.
-  if (command?.kind === 'empty') return `Node '${node.id}' field '${field}': ${command.message}`;
   if (command?.kind !== 'found') return undefined;
   return {
     field: `${field} ${command.path}`,
@@ -336,9 +332,7 @@ function commandBodySource(
 }
 
 function checkTemplateReferences(node: DagNode | IncludeDirective, scope: DagScope): string | null {
-  const commandBody = isIncludeDirective(node) ? undefined : commandBodySource(node, scope);
-  if (typeof commandBody === 'string') return commandBody;
-  for (const source of templateReferenceSources(node, commandBody)) {
+  for (const source of templateReferenceSources(node, scope)) {
     const error = checkTemplateReferenceSource(node.id, source, scope);
     if (error !== null) return error;
   }

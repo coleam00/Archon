@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Breaking
 
-- A workflow whose `command:` or `loop.command:` file is empty, or only whitespace, now fails to load with `Node '<id>' field 'command': Command file is empty: <file>`, for flat and packaged commands and through `include:`. It loaded before, `archon validate workflows` said nothing, and a run failed only when it reached the node, after earlier nodes had run. The loader, include expansion, `archon validate` and the run now share one command lookup. (#6841)
+- A workflow whose `command:` or `loop.command:` file is empty, or only whitespace, now fails to load with `Node '<id>' field 'command': Command file is empty: <file>` (or `field 'loop.command'` for a loop), for flat and packaged commands and for a loop command inside an included block (named by its flattened node id). Before, such a workflow loaded and a run failed only when it reached the node, after earlier nodes had run; an ordinary command inside an included block was already refused at load and still is, now with `Command file is empty: <file>` in its message. `archon validate workflows` reports the error on the node and field. A run admitted before the file was emptied continues and fails at that node, as before. The loader, include expansion, `archon validate` and the run now share one command lookup. (#6841)
 
 ### Deprecated
 

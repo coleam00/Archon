@@ -234,7 +234,8 @@ export async function resolveContinuationWorkflow(
     cwd,
     deps.loadConfig,
     deps.providers,
-    roots
+    roots,
+    { admittedRun: true }
   );
   const workflow = workflows.find(entry => entry.workflow.name === run.workflow_name)?.workflow;
   if (!workflow) {

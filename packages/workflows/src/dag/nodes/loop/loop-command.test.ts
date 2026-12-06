@@ -5,7 +5,7 @@ import { mkdir, writeFile } from 'fs/promises';
 import * as fs from 'fs/promises';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { unlinkSync } from 'fs';
-import { dirname, join } from 'path';
+import { dirname, join, relative } from 'path';
 import { tmpdir } from 'os';
 import {
   createMockStore,
@@ -200,8 +200,8 @@ describe('loop.command (command-file-backed loop nodes)', () => {
     expect(mockSendQueryDag.mock.calls[0]?.[0]).toContain('Shared loop prompt.');
   });
 
-  // An empty command is refused when the workflow loads (workflow-discovery-command-scan.test.ts).
-  it.each(['missing', 'unreadable'])(
+  // `empty`: the files are emptied after discovery, as for a run admitted before they were.
+  it.each(['missing', 'empty', 'unreadable'])(
     'CHECK-25 INTEG-8 %s packaged commands fail ordinary nodes and loop turns before calling a provider',
     async scenario => {
       const pack = join(testDir, '.archon', 'workflows', 'pack');
@@ -248,11 +248,14 @@ describe('loop.command (command-file-backed loop nodes)', () => {
           loadDefaults: false,
         });
         expect(errors).toEqual([]);
+        if (scenario === 'empty') await Promise.all(ownPaths.map(path => writeFile(path, '  \n')));
         for (const [name, nodeId, own] of [
           ['ordinary', 'ordinary', ownPaths[0]!],
           ['loop', 'loop', ownPaths[1]!],
           ['caller', 'include__loop', ownPaths[1]!],
         ]) {
+          // An included loop compiled its body when it loaded, before the file was emptied.
+          if (scenario === 'empty' && name === 'caller') continue;
           const workflow = workflows.find(entry => entry.workflow.name === name)!.workflow;
           const store = createMockStore();
           await executeDagWorkflow(
@@ -270,7 +273,8 @@ describe('loop.command (command-file-backed loop nodes)', () => {
             event => event.event_type === 'node_failed' && event.step_name === nodeId
           );
           const error = String(failed?.data?.error);
-          expect(error).toContain(own);
+          // An empty command is named by its path in the pack, the same live or captured.
+          expect(error).toContain(scenario === 'empty' ? relative(dirname(pack), own) : own);
           if (scenario === 'missing') expect(error).toContain(shared);
         }
       } finally {
