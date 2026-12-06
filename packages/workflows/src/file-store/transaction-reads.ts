@@ -272,7 +272,7 @@ export function createTransactionReads(
       ),
     // This store holds no items, so the only runs that stop one are those whose outcome is
     // unknown, which are listed with no item until resumed or abandoned; a scope names them
-    // by id, and has no item whose last step it could add.
+    // by id, and has no item, or linked item, whose last step it could add.
     listStoppedItemRuns: async runIds =>
       structuredClone(
         [...runs.values()]

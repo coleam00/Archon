@@ -613,6 +613,12 @@ function addItemColumns(db: Database): void {
     'CREATE INDEX IF NOT EXISTS idx_workflow_runs_item_started ON remote_agent_workflow_runs(item_id, started_at) WHERE item_id IS NOT NULL'
   );
   db.run('DROP INDEX IF EXISTS idx_workflow_runs_item');
+  // An item's steps, in start order: the stopped-item read's later-step and last-step seeks
+  // (`stoppedItemRunsSql`). Observing runs are left out, so an item a workflow keeps observing
+  // costs those seeks nothing; the predicate is `stepRun` as that read states it.
+  db.run(
+    "CREATE INDEX IF NOT EXISTS idx_workflow_runs_item_steps ON remote_agent_workflow_runs(item_id, started_at) WHERE item_id IS NOT NULL AND json_extract(metadata, '$.observes_item') IS NULL"
+  );
   // The item read finds an item's starts by status and a receipt binding's start.
   db.run(
     'CREATE INDEX IF NOT EXISTS idx_resource_start_item ON remote_agent_resource_start_requests(item_id, status)'

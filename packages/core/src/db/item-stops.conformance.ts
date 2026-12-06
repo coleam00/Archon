@@ -450,6 +450,61 @@ export function describeSqlItemStopConformance(makeHarness: () => Promise<Harnes
     }
   });
 
+  test('a blocker run that ends its item shows the stop that waited on it, on that tick', async () => {
+    const harness = await makeHarness();
+    const projectKey = projectKeyForCodebase(
+      { name: 'conformance', default_cwd: '/conformance' },
+      ''
+    );
+    await harness.store.recordItemLink({
+      projectKey,
+      fromKey: 'pr-1',
+      toKey: 'pr-2',
+      kind: 'depends_on',
+      via: 'cli',
+      by: { declared: 'maintainer' },
+      fromRun: null,
+    });
+    const waiting = await completeOnItem(harness, 'review', 'blocked', 'Blocked.', 'pr-1');
+    const blocker = await createOnItem(harness, 'deliver', 'pr-2');
+    await harness.store.claimPendingWorkflowRun(blocker);
+    const lines: AttentionStreamLine[] = [];
+    const watch = await watchAttentionQueue(
+      harness.store,
+      watchSource(itemDeps(harness).queue),
+      line => {
+        lines.push(line);
+      },
+      { scope: { kind: 'all' }, pollIntervalMs: 5 }
+    );
+    const shown = (): boolean =>
+      lines.some(
+        line =>
+          line.type === 'attention' &&
+          line.item.kind === 'stopped' &&
+          line.item.stoppedIn.runId === waiting
+      );
+    try {
+      // While pr-2 is open the stop on pr-1 waits, and is not shown.
+      expect(lines.map(line => line.type)).toEqual(['ready']);
+      // A read scoped to the blocker reaches the item that depends on its item; holding the
+      // stop while its blocker is open is the attention reader's (`stoppedItems`).
+      const scoped = await harness.store.listStoppedItemRuns([blocker]);
+      expect(scoped.map(run => 'id' in run && run.id)).toEqual([waiting]);
+
+      await harness.store.completeWorkflowRun(blocker, { duration_ms: 1 }, undefined, {
+        outcome: { kind: 'enum', value: 'close' },
+        end: { reason: "Workflow 'deliver' ended the item with outcome 'close'", node: 'decide' },
+      });
+      // Well inside the 30 s sweep: the blocker's terminal event brings it.
+      for (let waited = 0; waited < 2000 && !shown(); waited += 5) await Bun.sleep(5);
+      expect(shown()).toBe(true);
+    } finally {
+      await watch.close();
+      await harness.close();
+    }
+  });
+
   test('of two stops on an item only the later run is listed', async () => {
     const harness = await makeHarness();
     try {

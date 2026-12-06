@@ -412,8 +412,9 @@ export interface IWorkflowStore
   /**
    * Steps (not `observes: true` runs) that stopped their item while its last step, and every
    * run that failed with stop reason `outcome_unknown` until resumed or abandoned. With
-   * `runIds`, only the runs the whole read would return that are among them or are the last
-   * step of one's item, in its order; an empty list returns none without reading.
+   * `runIds`, only the runs the whole read would return that are among them, or are the last
+   * step of one's item or of an item with a live link to one's item, in its order; an empty
+   * list returns none without reading.
    */
   listStoppedItemRuns(runIds?: readonly string[]): Promise<AttentionRead<WorkflowRun>[]>;
   /** Top-level `pending`, `running` or `paused` runs, oldest first; see `OwnerObserver`. */

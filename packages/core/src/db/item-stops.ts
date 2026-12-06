@@ -44,8 +44,8 @@ import { getLog } from './workflow-run-shared';
  * A run that failed with stop reason `outcome_unknown` is listed by status alone, child runs
  * and runs with no item included: only resuming or abandoning it ends that.
  *
- * With `runIds`, only the runs the whole read would list that are among them or are the last
- * step of one's item; an empty list reads nothing.
+ * With `runIds`, only the runs the whole read would list that are among them, or are the last
+ * step of one's item or of an item with a live link to one's item; an empty list reads nothing.
  */
 export async function listStoppedItemRuns(
   runIds?: readonly string[]
@@ -71,19 +71,23 @@ export async function listStoppedItemRuns(
 /**
  * The read behind `listStoppedItemRuns`, named so a test can explain it.
  *
- * Every candidate is answered by two seeks: the item's runs, which one index carries in start
- * order, and the item row. Reading the item's runs is what an index on `item_id` alone left
- * expensive — the "is a later step run of this item still owed" check visited every run of the
- * item and parsed each one's metadata, so the stopped-item read cost the attention sweep ~100 ms
- * per pass on an install with 6 000 runs.
+ * Every candidate is answered by two seeks: the item's later steps and the item row. The
+ * steps of an item are read through `idx_workflow_runs_item_steps`, which holds only runs that
+ * do not observe their item, in start order, and whose predicate the `stepRun` terms below
+ * state as written. An index over every run of the item left the "is a later step run of this
+ * item still owed" check reading each observing run and its metadata: one shown stop on an item
+ * a workflow kept observing cost 1.5 s per read at 49 000 runs.
  *
- * `scopedTo` runs, bound as `$1`..`$n`, narrow the same rule to those runs and the last step of
- * each one's item: the rule lists no other run of an item, so these are every stop a change to
- * the named runs can show or hide on their items, and the read costs what they cost, not what
- * the run history does. The candidates come first in a CROSS JOIN, which SQLite never
- * reorders: given `r.id IN (...)` beside the rule's OR of statuses, its planner chose the
- * status index past a handful of ids and read the history. The last step is ordered as the
- * later-step check below orders runs, so both agree on ties.
+ * `scopedTo` runs, bound as `$1`..`$n`, narrow the same rule to those runs and to the last
+ * step of their items and of the items linked to theirs. The rule lists no other run of an
+ * item, so these are every stop a change to the named runs can show or hide: on their own
+ * items, and on an item that depends on theirs, whose stop waits while theirs is open
+ * (`stoppedItems`). Any live link counts, so which kinds hold a stop stays the reader's to
+ * decide. The read costs what they cost, not what the run history does. The candidates come
+ * first in a CROSS JOIN, which SQLite never reorders: given `r.id IN (...)` beside the rule's
+ * OR of statuses, its planner chose the status index past a handful of ids and read the
+ * history. The last step is ordered as the later-step check below orders runs, so both agree
+ * on ties.
  */
 export function stoppedItemRunsSql(scopedTo = 0): string {
   const tie = getDatabaseType() === 'sqlite' ? 'rowid' : 'id';
@@ -94,10 +98,14 @@ export function stoppedItemRunsSql(scopedTo = 0): string {
       : `(SELECT id AS scoped_id FROM remote_agent_workflow_runs WHERE id IN (${ids})
         UNION
         SELECT (SELECT l.id FROM remote_agent_workflow_runs l
-                 WHERE l.item_id = s.item_id AND ${stepRun('l')}
+                 WHERE l.item_id = t.item_id AND ${stepRun('l')}
                  ORDER BY l.started_at DESC, l.${tie} DESC LIMIT 1)
-          FROM remote_agent_workflow_runs s
-         WHERE s.id IN (${ids}) AND s.item_id IS NOT NULL) c
+          FROM (SELECT s.item_id FROM remote_agent_workflow_runs s
+                 WHERE s.id IN (${ids}) AND s.item_id IS NOT NULL
+                UNION
+                SELECT k.from_item_id FROM remote_agent_workflow_runs s
+                  JOIN remote_agent_item_links k ON k.to_item_id = s.item_id
+                 WHERE s.id IN (${ids}) AND k.ended_at IS NULL) t) c
      CROSS JOIN remote_agent_workflow_runs r`;
   const scope = scopedTo === 0 ? '' : 'r.id = c.scoped_id AND ';
   return `SELECT r.*, CAST(r.origin AS TEXT) AS origin
@@ -113,7 +121,7 @@ export function stoppedItemRunsSql(scopedTo = 0): string {
        AND NOT EXISTS (
          SELECT 1 FROM remote_agent_workflow_runs n
          WHERE n.item_id = r.item_id AND n.id <> r.id AND ${stepRun('n')}
-           -- Implied by the OR below; stated so the item's index seeks from this run's start.
+           -- Implied by the OR below; stated so the steps index seeks from this run's start.
            AND n.started_at >= r.started_at
            AND (n.started_at > r.started_at
              OR (n.started_at = r.started_at AND n.${tie} > r.${tie}))

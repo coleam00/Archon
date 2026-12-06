@@ -34,6 +34,7 @@ import {
   replyChunk,
 } from './run-event-retention.conformance';
 import { describeSqlItemStopConformance } from './item-stops.conformance';
+import { stoppedItemRunsSql } from './item-stops';
 import {
   describePostgresItemEndOverlap,
   describeSqlItemEndConformance,
@@ -87,6 +88,35 @@ describe.skipIf(!baseUrl)('scratch PostgreSQL', () => {
     }
   };
   describeWorkflowStoreConformance('PostgreSQL', makeHarness);
+  // PostgreSQL uses a partial index only when the query implies its predicate, so this holds the
+  // read's `stepRun` term and the index's to one expression.
+  test("the stopped-item read seeks an item's steps through the steps index", async () => {
+    const harness = await makeHarness();
+    try {
+      for (const scopedTo of [0, 2]) {
+        const plan = await harness.db.withTransaction(async query => {
+          // A tiny table is cheapest to scan; disabling that choice leaves the planner a
+          // scan only when the predicate cannot use the index at all.
+          await query('SET LOCAL enable_seqscan = off');
+          const explained = await query<{ 'QUERY PLAN': string }>(
+            `EXPLAIN ${stoppedItemRunsSql(scopedTo)}`,
+            Array.from({ length: scopedTo }, () => randomUUID())
+          );
+          return explained.rows.map(row => row['QUERY PLAN']).join('\n');
+        });
+        // The later-step check, and in a scoped read the last-step seek too.
+        expect(plan).toMatch(
+          /using idx_workflow_runs_item_steps on remote_agent_workflow_runs n\b/
+        );
+        if (scopedTo > 0)
+          expect(plan).toMatch(
+            /using idx_workflow_runs_item_steps on remote_agent_workflow_runs l\b/
+          );
+      }
+    } finally {
+      await harness.close();
+    }
+  });
   test.each(['initial', 'resumed', 'recovered', 'legacy-writer'] as const)(
     '%s preserves an admitted holder across submillisecond arrivals in either id order',
     async mode => {

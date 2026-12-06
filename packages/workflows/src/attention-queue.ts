@@ -513,8 +513,9 @@ export function toAttentionQueueItem(
 }
 
 /**
- * What a read of the items no run holds narrows its stopped items to: those of `runs` and of
- * the last step of each one's item (`IWorkflowStore.listStoppedItemRuns`).
+ * What a read of the items no run holds narrows its stopped items to: those of `runs`, and of
+ * the last step of each one's item and of the items linked to it
+ * (`IWorkflowStore.listStoppedItemRuns`).
  */
 export interface AttentionItemsWithoutRunScope {
   runs: readonly string[];
@@ -539,7 +540,7 @@ export interface AttentionQueueSource {
    * items they stopped (`openAskItems`, `overdueWaitItems`, `stoppedItems` in
    * `queue-items-without-run.ts`), which a host sets here. It is where a source of such items joins the one reader. An entry
    * that does not read is reported in its place. With `scope`, the items runs stopped are read
-   * only for `scope.runs` and their items' last steps, and every other kind whole: a stopped
+   * only for `scope.runs` and the items they reach, and every other kind whole: a stopped
    * item outside the scope is absent whether or not it is still open.
    */
   itemsWithoutRun?(

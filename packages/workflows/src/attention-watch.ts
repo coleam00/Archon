@@ -78,10 +78,10 @@ function getLog(): ReturnType<typeof createLogger> {
 const DEFAULT_POLL_INTERVAL_MS = 1000;
 const DEFAULT_BOOKMARK_INTERVAL_MS = 30_000;
 /**
- * How long a stop no event on its item announces can go unseen: a refusal recorded after its
- * run ended, a dependency ending that releases a held stop, a queued or unprepared start
- * leaving the item without a run, a wait withdrawn. Between sweeps a tick reads only the stops
- * it shows and those the runs it was delivered events for can show or hide.
+ * How long a stop no event on its item or on an item it depends on announces can go unseen: a
+ * refusal recorded after its run ended, an item end or link end recorded by hand, a queued or
+ * unprepared start leaving the item without a run, a wait withdrawn. Between sweeps a tick
+ * reads only the stops it shows and those the runs it was delivered events for can show or hide.
  */
 const SWEEP_INTERVAL_MS = 30_000;
 const RUNNING_PAGE_LIMIT = 100;
@@ -686,11 +686,13 @@ export async function watchAttentionQueue(
    *
    * Reading every stop scans the install's run history, so that whole read runs once per
    * sweep interval. Any other read, passed the runs that `changed`, is scoped to them and to
-   * the stops this stream shows, with each one's item's last step: a run that ended with a
-   * stop, or a run that started on an item and so ended or released a stop there, shows on
-   * the tick that delivered its event, and an item end, a start or a priority on a shown stop
-   * within a poll. Every other kind is read whole, as those are bounded by open rows. The
-   * scope names every open stop, so either read can close any open item it no longer lists.
+   * the stops this stream shows, with the last step of each one's item and of the items linked
+   * to it. A run that ended with a stop, a run that started on an item and so ended or released
+   * a stop there, and a blocker's run that ended so a stop on an item depending on it shows,
+   * all show on the tick that delivered the event; an item end, a start or a priority on a
+   * shown stop shows within a poll. Every other kind is read whole, as those are bounded by
+   * open rows. The scope names every open stop, so either read can close any open item it no
+   * longer lists.
    */
   const reconcileItemsWithoutRun = async (changed?: readonly string[]): Promise<void> => {
     if (source.itemsWithoutRun === undefined) return;

@@ -1,5 +1,5 @@
 import { splitAttentionRead } from '../schemas/attention-degraded';
-import { beforeEach, describe, expect, test } from 'bun:test';
+import { beforeEach, describe, expect, setSystemTime, test } from 'bun:test';
 import { WorkflowNotResumableError, type IWorkflowStore } from '../store';
 import { countAttentionQueue, countAttentionWaitStarts } from '../attention-counts';
 import {
@@ -126,10 +126,21 @@ export function describeAttentionConformance(getHarness: () => WorkflowStoreHarn
       await commits(abandoned.id, () => store.cancelWorkflowRun(abandoned.id));
     });
     test('a run that failed with an unknown outcome is a stopped run, with no item or as a child, until resumed or abandoned', async () => {
-      const top = await running(store);
-      const parent = await running(store);
-      const child = await running(store, { parent_run_id: parent.id });
-      const ordinary = await running(store);
+      // One start time for all of them, so their order is the tie-break alone where the store
+      // takes the time from this clock.
+      setSystemTime(new Date('2026-12-06T00:00:00.000Z'));
+      const [top, child, ordinary] = await (async () => {
+        try {
+          const parent = await running(store);
+          return [
+            await running(store),
+            await running(store, { parent_run_id: parent.id }),
+            await running(store),
+          ];
+        } finally {
+          setSystemTime();
+        }
+      })();
       for (const { id } of [top, child])
         await store.failWorkflowRun(id, 'write unknown', { exitReason: 'outcome_unknown' });
       await store.failWorkflowRun(ordinary.id, 'boom', { exitReason: 'node_error' });
@@ -137,8 +148,11 @@ export function describeAttentionConformance(getHarness: () => WorkflowStoreHarn
         (await store.listStoppedItemRuns(runIds)).flatMap(run => ('id' in run ? [run.id] : []));
       const whole = await listed();
       expect([...whole].sort()).toEqual([top.id, child.id].sort());
-      // A scoped read is the whole read narrowed to the runs it names, in the same order.
-      expect(await listed([child.id, ordinary.id, crypto.randomUUID(), top.id])).toEqual(whole);
+      // A scoped read is the whole read narrowed to the runs it names, in the same order,
+      // whichever order it names them in.
+      expect(await listed([...[...whole].reverse(), ordinary.id, crypto.randomUUID()])).toEqual(
+        whole
+      );
       expect(await listed([child.id])).toEqual([child.id]);
       expect(await listed([])).toEqual([]);
       await store.resumeWorkflowRun(top.id);
