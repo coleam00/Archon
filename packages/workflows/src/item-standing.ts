@@ -13,10 +13,10 @@ import type { WorkflowRun } from './schemas/workflow-run';
  * `runId` is the own run that says which workflow the item is on: the latest started of its
  * steps that have not ended (pending, running or paused), else the latest started of all its
  * steps. A run that observes the item (`observesItemRecorded`) is no step: it moves the item
- * nowhere, so the state below reads past it as the engine's stop and end rules do. Null when
- * the item has no readable step. A `failed` item's failed run is the one its stop names
- * (`stoppedIn`), which is not `runId` when a run that failed with an unknown outcome stays
- * listed after a later run ended. The run's `workflow` and `pack` are in `runs`.
+ * nowhere, so the state below reads past it as the engine's stop and end rules do. A `failed`
+ * item instead names the run whose failure the attention queue lists (`stoppedIn`): a run that
+ * failed with an unknown outcome stays listed after a later run, and may observe the item.
+ * Null when the item has no readable step. The run's `workflow` and `pack` are in `runs`.
  *
  * `pack` is the key of the pack the item counts for: the pack `runId`'s run recorded at
  * dispatch, else the one the newest of its other runs, observers included, recorded. Only the key is needed, so
@@ -110,21 +110,26 @@ export function itemStanding(facts: {
   const stops = facts.questions.filter(question => needsDecision(question.kind));
   const asked = facts.questions.some(question => !needsDecision(question.kind));
   const at = live.at(-1) ?? steps.at(-1);
+  const failedStop = stops.find(stop => stop.kind === 'stopped' && stop.failed !== undefined);
   const state = ((): ItemStanding['state'] => {
     if (status('running')) return 'running';
     if (status('paused') || asked || facts.waits.length > 0) return 'waiting';
     if (status('pending') || facts.queued.length > 0 || facts.held.length > 0) return 'queued';
     const finished = finishedState(facts);
     if (finished !== undefined) return finished;
-    if (stops.some(stop => stop.kind === 'stopped' && stop.failed !== undefined)) return 'failed';
+    if (failedStop !== undefined) return 'failed';
     // The step the item is on failed and a wake pass resumes it by itself.
     if (at !== undefined && pendingScheduledResume(at) !== undefined) return 'waiting';
     if (facts.dependsOn.some(other => !other.done)) return 'waiting';
     return stops.length > 0 ? 'stopped' : 'resting';
   })();
+  // A failed item stands at the run its stop names, which may be an observing run, or one a
+  // later run followed when its outcome is unknown.
+  const failedId = state === 'failed' ? failedStop?.stoppedIn?.runId : undefined;
+  const standingAt = failedId === undefined ? at : runs.find(run => run.id === failedId);
   const keys = runs.map(runPackKey).filter(key => key !== null);
-  const pack = (at === undefined ? null : runPackKey(at)) ?? keys.at(-1) ?? null;
-  return { runId: at?.id ?? null, state, pack };
+  const pack = (standingAt === undefined ? null : runPackKey(standingAt)) ?? keys.at(-1) ?? null;
+  return { runId: failedId ?? at?.id ?? null, state, pack };
 }
 
 /**

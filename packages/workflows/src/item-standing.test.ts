@@ -47,7 +47,20 @@ function standing(
     waits: [],
     questions: [
       ...(facts.stopped === true ? [{ kind: 'stopped' }] : []),
-      ...(facts.failed === true ? [{ kind: 'stopped', failed: { error: null } }] : []),
+      ...(facts.failed === true
+        ? [
+            {
+              kind: 'stopped' as const,
+              failed: { error: null },
+              // The stop names the newest failed run, as the stop rule lists it.
+              stoppedIn: {
+                runId: runs.filter(entry => entry.status === 'failed').at(-1)?.id ?? 'none',
+                workflow: 'build',
+                outcome: null,
+              },
+            },
+          ]
+        : []),
       ...(facts.refused === true ? [{ kind: 'refused_start' }] : []),
     ],
     merged: facts.merged ?? false,
@@ -95,7 +108,7 @@ describe('where an item stands', () => {
     expect(standing([scheduled]).state).toBe('waiting');
   });
 
-  test('a failed item stays at its current run when the stop names an older one', () => {
+  test('a failed item stands at the run its stop names, not a later run', () => {
     // A run that failed with an unknown outcome stays listed after a later run on the item.
     const listed = itemStanding({
       runs: [run('r1', 'failed'), run('r2', 'completed')],
@@ -114,7 +127,7 @@ describe('where an item stands', () => {
       parts: [],
       dependsOn: [],
     });
-    expect(listed).toEqual({ runId: 'r2', state: 'failed', pack: null });
+    expect(listed).toEqual({ runId: 'r1', state: 'failed', pack: null });
   });
 
   test('a scheduled resume makes only the current step wait, and yields to a stop or a finish', () => {
