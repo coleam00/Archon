@@ -469,6 +469,38 @@ nodes:
       ]);
     });
 
+    it("refuses a named script whose declared runtime is not its file's", async () => {
+      await mkdir(join(testDir, '.archon', 'scripts'), { recursive: true });
+      await writeFile(join(testDir, '.archon', 'scripts', 'check.ts'), 'console.log("ok")\n');
+      await writeWorkflowFile(
+        testDir,
+        'checker.yaml',
+        'name: checker\ndescription: checks\nnodes:\n  - id: run\n    script: check\n    runtime: uv\n'
+      );
+      const result = await discoverWorkflows(testDir, { loadDefaults: false });
+      expect(result.workflows.map(entry => entry.workflow.name)).not.toContain('checker');
+      // Names the node, the file and both runtimes; the node and field travel as data.
+      const mismatch = expect.stringMatching(/'run'.*'uv'.*check\.ts.*'bun'/);
+      expect(result.errors).toEqual([
+        expect.objectContaining({
+          errorType: 'validation_error',
+          error: mismatch,
+          problems: [{ nodeId: 'run', field: 'script', message: mismatch }],
+        }),
+      ]);
+    });
+
+    it('still loads a workflow whose flat named script is missing', async () => {
+      await writeWorkflowFile(
+        testDir,
+        'absent.yaml',
+        'name: absent\ndescription: absent\nnodes:\n  - id: run\n    script: nowhere\n    runtime: bun\n'
+      );
+      const result = await discoverWorkflows(testDir, { loadDefaults: false });
+      expect(result.errors).toEqual([]);
+      expect(result.workflows.map(entry => entry.workflow.name)).toContain('absent');
+    });
+
     it('reserves pack .shared folders for modules without workflow discovery errors', async () => {
       const pack = join(testDir, '.archon', 'workflows', 'module-pack');
       await mkdir(join(pack, '.shared'), { recursive: true });

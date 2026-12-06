@@ -30,6 +30,8 @@ import { capturedSourceReadGuard } from '../workflow-source';
 import {
   type NodeModelResolution,
   type ResolutionOrigin,
+  providerConflictKey,
+  providerConflictMessage,
   resolveNodeModel,
   assistantModelDefaults,
 } from '../node-model-resolution';
@@ -255,9 +257,10 @@ export async function resolveNodeProviderAndModel(
      */
     resolveAiText: (text: string) => string;
     /**
-     * Provider/model conflicts already reported this run. A conflict declared once at
-     * workflow level is collapsed onto every node (#1764), so without de-duplication one
-     * authoring mistake produces one chat message per node.
+     * Provider/model conflicts already reported this run, seeded with the workflow-level
+     * one run dispatch reports. A conflict declared once at workflow level is collapsed
+     * onto every node (#1764), so without de-duplication one authoring mistake produces
+     * one chat message per node.
      */
     warnedProviderConflicts: Set<string> | undefined;
   }
@@ -339,7 +342,7 @@ async function warnProviderConflict(
   conflict: NonNullable<NodeModelResolution['providerConflict']>,
   warnedProviderConflicts: Set<string> | undefined
 ): Promise<void> {
-  const conflictKey = `${conflict.declared}|${conflict.resolved}|${conflict.modelRef}`;
+  const conflictKey = providerConflictKey(conflict);
   if (warnedProviderConflicts?.has(conflictKey)) return;
   warnedProviderConflicts?.add(conflictKey);
   const workflowRunId = ctx.workflowRun.id;
@@ -355,7 +358,7 @@ async function warnProviderConflict(
   const delivered = await safeSendMessage(
     ctx.platform,
     ctx.conversationId,
-    `Warning: Node '${node.id}' sets provider '${conflict.declared}' but model '${conflict.modelRef}' resolves to provider '${conflict.resolved}' — using '${conflict.resolved}'.`,
+    `Warning: ${providerConflictMessage(`Node '${node.id}'`, conflict)}`,
     { workflowId: workflowRunId, nodeName: node.id }
   );
   if (!delivered) {

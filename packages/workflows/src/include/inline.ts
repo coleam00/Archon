@@ -11,7 +11,6 @@ import {
   COMPOSED_NODE,
   readComposedMeta,
   cloneNodeWithEngineMetadata,
-  attachComposedFanOutBody,
   readComposedFanOutBody,
   attachForwardedFanOutWith,
   readForwardedFanOutWith,
@@ -411,20 +410,14 @@ function inlineChildNode(scope: InlineScope, cn: DagNode): DagNode {
 /**
  * A fan-out's body carries the ids it got when its own workflow was expanded. Prefix them
  * as this include prefixes the fan-out node itself, so a block fanned out under two
- * wrappers reports each body node under its own wrapper. Each include gets its own copy.
+ * wrappers reports each body node under its own wrapper. The node was cloned above, and
+ * cloning gives it its own copy of the body, so renaming here reaches no other include.
  */
 function prefixFanOutBody(node: DagNode, prefix: string): void {
-  const body = readComposedFanOutBody(node);
-  if (body === undefined) return;
-  attachComposedFanOutBody(
-    node,
-    body.map(bodyNode => {
-      const clone = cloneNodeWithEngineMetadata(bodyNode);
-      clone.id = prefix + bodyNode.id;
-      prefixFanOutBody(clone, prefix);
-      return clone;
-    })
-  );
+  for (const bodyNode of readComposedFanOutBody(node) ?? []) {
+    bodyNode.id = prefix + bodyNode.id;
+    prefixFanOutBody(bodyNode, prefix);
+  }
 }
 
 function namespaceBoundaryOwners(node: DagNode, includeId: string): void {

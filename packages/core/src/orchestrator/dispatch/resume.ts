@@ -5,13 +5,10 @@ import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import {
   checkedResumeCursor,
   leasedResumeCursor,
-  ResumeCheckoutReleasedError,
-  RunLimitError,
-  WorkflowItemHeldError,
   type RunOwnerLease,
 } from '@archon/workflows/store';
 import { spellWorkflowCommand } from '@archon/workflows/deps';
-import * as workflowDb from '../../db/workflows';
+import { resumeRefusalOf, type ResumeRefusal } from '../../operations/workflow/resume-refusal';
 import { startRunLiveOwner } from '../../services/run-live-owner';
 import { createWorkflowDeps } from '../../workflows/store-adapter';
 import { getLog } from '../agent-log';
@@ -45,7 +42,13 @@ export async function continueForegroundResume(
   );
   // A lost claim never falls through to a fresh run on another owner's worktree.
   const engine = new InProcessWorkflowEngine(createWorkflowDeps());
-  const resumeOwner = await startRunLiveOwner(resumableRun.id);
+  let resumeOwner: Awaited<ReturnType<typeof startRunLiveOwner>>;
+  try {
+    resumeOwner = await startRunLiveOwner(resumableRun.id);
+  } catch (err) {
+    await reportRefusedResume(scope, input, err);
+    return;
+  }
   try {
     const admission = await admitResume(scope, input, engine, resumeOwner.lease);
     if (admission !== undefined) await admission.settled;
@@ -161,6 +164,20 @@ async function reportRefusedResume(
   { workflow, resumableRun, deferredInputError }: ForegroundResumeInput,
   err: unknown
 ): Promise<void> {
+  // A refused resume never falls through to a fresh run: the run keeps its state, and
+  // another process may own its worktree (#1830 I2).
+  const refusal = resumeRefusalOf(err);
+  if (refusal === undefined) throw err;
+  getLog().info(
+    {
+      workflowName: workflow.name,
+      runId: resumableRun.id,
+      refusal: refusal.kind,
+      ...(refusal.kind === 'item_held' ? { holderRunId: refusal.holderRunId } : {}),
+      ...(refusal.kind === 'resource_busy' ? { blocker: refusal.blocker } : {}),
+    },
+    'orchestrator.resume_refused'
+  );
   // The gate deferred a contract violation because this looked like a
   // continuation; when the run does not continue here it is never surfaced
   // anywhere else. Say it rather than let an already-computed, actionable error die.
@@ -168,75 +185,33 @@ async function reportRefusedResume(
     deferredInputError && options?.inputs && Object.keys(options.inputs).length > 0
       ? `\n\nAlso note: ${deferredInputError.message}`
       : '';
-  // resumeWorkflowRun is a compare-and-swap: if another surface (web Resume,
-  // a concurrent re-dispatch, the CLI) already claimed this run, it throws
-  // WorkflowNotResumableError. Surface a friendly note instead of leaking the
-  // raw internal string to the generic failure catch, and do NOT fall through
-  // to a fresh run — the other resumer owns the worktree (#1830 I2).
-  if (err instanceof workflowDb.WorkflowNotResumableError) {
-    getLog().info(
-      { workflowName: workflow.name, runId: resumableRun.id, status: err.currentStatus },
-      'orchestrator.resume_lost_race'
-    );
-    await platform.sendMessage(
-      conversationId,
-      `⚠️ **${workflow.name}** is already being resumed (status: ${err.currentStatus}). ` +
-        'No action taken — follow the existing run for progress.' +
-        deferredNote
-    );
-    return;
+  await platform.sendMessage(
+    conversationId,
+    chatResumeRefusalText(refusal, workflow.name) + deferredNote
+  );
+}
+
+/**
+ * A resume refusal as chat shows it: an hourglass when the run resumes once other work ends,
+ * a warning otherwise. `workflowName` names the run once its record was read.
+ */
+export function chatResumeRefusalText(refusal: ResumeRefusal, workflowName?: string): string {
+  switch (refusal.kind) {
+    case 'resource_busy':
+    case 'item_held':
+    case 'run_limit_full':
+      return `⏳ ${workflowName === undefined ? 'Cannot' : `**${workflowName}** cannot`} resume yet. ${refusal.message}`;
+    case 'not_resumable':
+    case 'awaiting_answer':
+    case 'live_owner':
+    case 'owner_unreachable':
+    case 'already_continuing':
+    case 'run_files_retired':
+    case 'checkout_released':
+      return `⚠️ ${refusal.message}`;
+    default: {
+      const unhandled: never = refusal;
+      throw new Error(`chatResumeRefusalText: unhandled refusal ${JSON.stringify(unhandled)}`);
+    }
   }
-  // The run keeps its state; only its resource is busy. Never fall through to a fresh run.
-  if (err instanceof workflowDb.WorkflowResourceBusyError) {
-    getLog().info(
-      {
-        workflowName: workflow.name,
-        runId: resumableRun.id,
-        blocker: err.blocker,
-        refusal: err.refusal,
-      },
-      'orchestrator.resume_resource_busy'
-    );
-    await platform.sendMessage(
-      conversationId,
-      `⏳ **${workflow.name}** cannot resume yet. ${err.message}` + deferredNote
-    );
-    return;
-  }
-  // The failed run stays failed while another run of its workflow works its item.
-  if (err instanceof WorkflowItemHeldError) {
-    getLog().info(
-      { workflowName: workflow.name, runId: resumableRun.id, holderRunId: err.holderRunId },
-      'orchestrator.resume_item_held'
-    );
-    await platform.sendMessage(
-      conversationId,
-      `⏳ **${workflow.name}** cannot resume while another run works its item. ${err.message}` +
-        deferredNote
-    );
-    return;
-  }
-  // The failed run stays failed; the install runs as many runs as it holds.
-  if (err instanceof RunLimitError) {
-    getLog().info(
-      { workflowName: workflow.name, runId: resumableRun.id, ...err.runLimit },
-      'orchestrator.resume_run_limit_full'
-    );
-    await platform.sendMessage(
-      conversationId,
-      `⏳ **${workflow.name}** cannot resume yet. ${err.message} Resume it once a run ends.` +
-        deferredNote
-    );
-    return;
-  }
-  // The run keeps its status; its worktree is gone or being removed, so it cannot resume.
-  if (err instanceof ResumeCheckoutReleasedError) {
-    getLog().info(
-      { workflowName: workflow.name, runId: resumableRun.id },
-      'orchestrator.resume_checkout_released'
-    );
-    await platform.sendMessage(conversationId, `⚠️ ${err.message}` + deferredNote);
-    return;
-  }
-  throw err;
 }

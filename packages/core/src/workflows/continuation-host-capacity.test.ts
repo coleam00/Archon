@@ -66,9 +66,14 @@ test('a continuation refused for capacity waits for capacity instead of failing'
     async () => ({ kind: 'ready', platform: new HeadlessPlatform(), conversationId: 'conv' })
   );
   expect(admission).toEqual({
-    kind: 'waiting_for_capacity',
-    blocker,
-    message: expect.stringContaining('keeps its place'),
+    kind: 'refused',
+    refusal: {
+      kind: 'resource_busy',
+      state: 'waiting',
+      blocker,
+      message: expect.stringContaining('keeps its place'),
+    },
+    error: expect.any(Error),
   });
   expect(close).toHaveBeenCalledTimes(1);
 });
