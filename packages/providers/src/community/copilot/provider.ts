@@ -61,7 +61,7 @@ type CopilotReasoningEffort = (typeof COPILOT_EFFORTS)[number];
  *     with authentication info" error from the SDK. We therefore ignore
  *     these unless the user explicitly opts in via `useLoggedInUser: false`.
  */
-const COPILOT_TOKEN_ENV_KEY = 'COPILOT_GITHUB_TOKEN';
+export const COPILOT_TOKEN_ENV_KEY = 'COPILOT_GITHUB_TOKEN';
 const GENERIC_GITHUB_TOKEN_ENV_KEYS = ['GH_TOKEN', 'GITHUB_TOKEN'] as const;
 
 let cachedLog: ReturnType<typeof createLogger> | undefined;

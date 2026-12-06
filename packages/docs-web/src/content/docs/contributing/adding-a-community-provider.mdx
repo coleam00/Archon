@@ -95,6 +95,12 @@ const descriptor: ProviderPluginDescriptor = {
 await serveProvider({ descriptor, create: () => new ExampleProvider() });
 ```
 
+`credentials.specs` lists each vendor credential the provider consumes, as
+`{ vendor, displayName, kinds, envVars? }`. `envVars` names the environment variables
+the provider reads for that vendor. Setup and the Settings page count a provider as
+authenticated from the server environment only when one of those names is set, so a
+spec without `envVars` is never ready from install env alone.
+
 `capabilities` must provide the full `ProviderCapabilities` shape. The descriptor's
 `configSchema` is the fallback for all configuration scopes within protocol 2. Protocol-1
 plugins and hosts must update to protocol 2 before they can initialize together.

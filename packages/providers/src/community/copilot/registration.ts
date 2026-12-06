@@ -4,7 +4,7 @@ import { deprecatedChatProviderNotice } from '../deprecation';
 
 import { COPILOT_CAPABILITIES } from './capabilities';
 import { parseCopilotConfigStrict } from './config';
-import { CopilotProvider } from './provider';
+import { COPILOT_TOKEN_ENV_KEY, CopilotProvider } from './provider';
 
 /**
  * Register the GitHub Copilot community provider.
@@ -29,6 +29,9 @@ export function registerCopilotProvider(): void {
       vendor: 'github-copilot',
       displayName: 'GitHub Copilot',
       kinds: ['api_key', 'subscription'],
+      // GH_TOKEN and GITHUB_TOKEN count only with `useLoggedInUser: false`, a config
+      // readiness does not see.
+      envVars: [COPILOT_TOKEN_ENV_KEY],
     }),
   });
 }

@@ -12,11 +12,7 @@
 import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import {
-  getRegisteredProviders,
-  PI_PROVIDER_ENV_VARS,
-  type CredentialKind,
-} from '@archon/providers';
+import { getRegisteredProviders, type CredentialKind } from '@archon/providers';
 import {
   consumesStoredCredential,
   type CredentialSpec,
@@ -138,24 +134,9 @@ export interface AgentCredentialMatrixEntry {
   credentials: AgentCredentialStatus[];
 }
 
-/**
- * Env vars, beyond the vendor's API-key var, whose presence means the install env already
- * authenticates `agent` for the vendor. Scoped per agent: Pi never reads the Claude SDK's
- * variables, so a `CLAUDE_CODE_OAUTH_TOKEN`-only install leaves Pi unauthenticated.
- */
-const EXTRA_INSTALL_ENV_VARS: Record<string, Record<string, string[]>> = {
-  // CLAUDE_API_KEY: read by the native Claude provider (and set by Archon's
-  // own anthropic api_key delivery) — an install configured with only this
-  // var is authenticated.
-  claude: { anthropic: ['CLAUDE_API_KEY', 'CLAUDE_CODE_OAUTH_TOKEN'] },
-};
-
-function hasInstallEnv(agent: string, vendor: string): boolean {
-  const vars = [
-    ...(PI_PROVIDER_ENV_VARS[vendor] ?? []),
-    ...(EXTRA_INSTALL_ENV_VARS[agent]?.[vendor] ?? []),
-  ];
-  return vars.some(v => !!process.env[v]);
+/** Whether the server env carries a name the agent itself declares for this vendor. */
+function hasInstallEnv(spec: CredentialSpec): boolean {
+  return (spec.envVars ?? []).some(v => !!process.env[v]);
 }
 
 /**
@@ -212,7 +193,7 @@ export function buildAgentCredentialMatrix(
       const connected = connectedByVendor.get(spec.vendor) ?? null;
       const connectionConsumed =
         connected !== null && consumesStoredCredential(catalog, spec.vendor, connected);
-      const installEnv = hasInstallEnv(reg.id, spec.vendor);
+      const installEnv = hasInstallEnv(spec);
       const ambientConfigured = spec.kinds.includes('ambient')
         ? isAmbientConfigured(spec.vendor)
         : undefined;

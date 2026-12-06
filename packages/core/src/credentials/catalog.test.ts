@@ -161,6 +161,8 @@ describe('credentials/catalog', () => {
         'CLAUDE_API_KEY',
         'CLAUDE_CODE_OAUTH_TOKEN',
         'ANTHROPIC_OAUTH_TOKEN',
+        'ANTHROPIC_AUTH_TOKEN',
+        'CODEX_API_KEY',
         'AWS_PROFILE',
         'AWS_ACCESS_KEY_ID',
         'AWS_BEARER_TOKEN_BEDROCK',
@@ -219,6 +221,29 @@ describe('credentials/catalog', () => {
         const pi = anthropicRow(buildAgentCredentialMatrix([]), 'pi');
         expect(pi.row.installEnv).toBe(false);
         expect(pi.ready).toBe(false);
+      });
+    });
+
+    test('Codex reads CODEX_API_KEY as install env, and OPENAI_API_KEY only for Pi', () => {
+      function openaiRow(agentId: string): AgentCredentialStatus {
+        const agent = buildAgentCredentialMatrix([]).find(a => a.id === agentId)!;
+        return agent.credentials.find(s => s.vendor === 'openai')!;
+      }
+      withCredentialEnv({ CODEX_API_KEY: 'sk-codex' }, () => {
+        expect(openaiRow('codex')).toMatchObject({ installEnv: true, usable: true });
+        expect(openaiRow('pi').installEnv).toBe(false);
+      });
+      withCredentialEnv({ OPENAI_API_KEY: 'sk-openai' }, () => {
+        expect(openaiRow('codex')).toMatchObject({ installEnv: false, usable: false });
+        expect(openaiRow('pi').installEnv).toBe(true);
+      });
+    });
+
+    test('Claude reads ANTHROPIC_AUTH_TOKEN as install env, as Claude Code does', () => {
+      withCredentialEnv({ ANTHROPIC_AUTH_TOKEN: 'test-token' }, () => {
+        const matrix = buildAgentCredentialMatrix([]);
+        expect(anthropicRow(matrix, 'claude').row.installEnv).toBe(true);
+        expect(anthropicRow(matrix, 'pi').row.installEnv).toBe(false);
       });
     });
 
