@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Breaking
+
+- A `workflow:` fan-out keeps a text-only child's output as text in its aggregate, even when the text is valid JSON. It parsed such text before, so a child printing `{"v":1}` without declaring structured output put the object `{"v":1}` in `$<id>.output`; it now puts the string `"{\"v\":1}"`, as the composed (`include:` + `fan_out:`) fan-out and the 1:1 `workflow:` node already did. A child that should contribute an object declares it through `output_format` on its `returns:` node. (#6827)
+
 ### Deprecated
 
 - The bundled `sdlc` pack is deprecated and will be removed in a future release. Every top-level run of one of its workflows says so once, in its startup message and as a notice, and `archon workflow list` marks its workflows. The Archon software factory replaces it: `archon plugin add dynamous-community/archon-software-factory`. To keep the SDLC pack as it is, install its frozen copy with `archon plugin add Wirasm/archon-sdlc-pack`.
@@ -19,6 +23,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The Settings page and `GET /api/auth/providers` count Codex as authenticated from the server environment when `CODEX_API_KEY` is set, and no longer when only `OPENAI_API_KEY` is set, which Codex ignores. Claude also counts `ANTHROPIC_AUTH_TOKEN`. A provider's credential spec now names the env vars it reads (`envVars`), and this readiness checks only those. Provider plugins that do not declare `envVars` on their credential spec lose the install-env readiness indicator after upgrade; plugin authors should declare the exact env names their plugin reads. (#6804)
+- A failed Codex turn whose HTTP error carries a status of 600 or above, or no status field at all, is classified `unknown` instead of `transient`, so it is retried only under `on_error: all`. Codex now classifies a status through the same table as Claude and Pi; an explicit `null` status (no response arrived) stays `transient`. (#6826)
 - `archon validate workflows` warns for every node field the node's provider will ignore, with the warning a run sends: `effort` (declared or from a tier), `maxBudgetUsd`, `fallbackModel`, `sandbox`, `settingSources`, configured env vars and `webSearchMode`, besides hooks, inline agents and tool restrictions. It warned only for the last three before, so a Codex node with `maxBudgetUsd` validated clean and ran without its budget cap. The validator now asks the run's own provider resolution and capability decisions instead of keeping copies. (#6789)
 - A GitHub token refresh that finishes after the user disconnected or reconnected no longer writes the old grant back. Disconnect stays disconnected, and a reconnect as another account keeps that account's row. (#6796)
 - In GitHub App mode the Console's forge tab reads with the installation token a run of the project gets, through the App's `gh` refresh shim where a run uses it, so the server needs no `gh` login of its own. It read as the server's own `gh` login before, and failed on a server without one. `archon forge` and CLI wake select credentials as before. (#6625)

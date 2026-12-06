@@ -23,9 +23,11 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { BUNDLED_IS_BINARY, createLogger } from '@archon/paths';
 import {
-  appendBinaryCandidateHint,
   classifyBinaryPath,
+  resolvePinnedBinary,
   type BinaryPathKind,
+  type BinaryPinSource,
+  type PinnedBinarySpec,
 } from '../shared/binary-resolution';
 import { ClassifiedProviderError } from '../shared/failure';
 
@@ -50,46 +52,6 @@ export function pathKind(path: string): PathKind {
   return classifyBinaryPath(path, error => {
     getLog().warn({ err: error, path, code: error.code }, 'claude.path_stat_failed');
   });
-}
-
-/**
- * Distinguishes missing paths from directories-without-the-expected-binary so
- * the error message tells the user what to fix. Users commonly point at the
- * npm platform-package directory (`@anthropic-ai/claude-code-<platform>`),
- * which contains the binary inside — expand to the contained executable
- * transparently in that case.
- */
-function validateAndExpand(
-  rawPath: string,
-  pin: { sourceLabel: string; removableSetting: string },
-  findCandidate?: () => string | undefined
-): string {
-  const kind = pathKind(rawPath);
-  if (kind === 'file') return rawPath;
-  let message: string;
-  if (kind === 'directory') {
-    const candidate = join(rawPath, CLAUDE_BINARY_NAME);
-    if (pathKind(candidate) === 'file') return candidate;
-    message =
-      `${pin.sourceLabel} is set to "${rawPath}", which is a directory, but it does not contain ${CLAUDE_BINARY_NAME}.\n` +
-      'Please point this setting at the Claude Code executable itself (native binary\n' +
-      'from the curl/PowerShell installer, or cli.js from an npm global install).';
-  } else {
-    message =
-      `${pin.sourceLabel} is set to "${rawPath}" but the file does not exist.\n` +
-      'Please verify the path points to the Claude Code executable (native binary\n' +
-      'from the curl/PowerShell installer, or cli.js from an npm global install).';
-  }
-
-  throw new ClassifiedProviderError(
-    'misconfigured',
-    appendBinaryCandidateHint(message, {
-      candidatePath: findCandidate?.(),
-      binaryLabel: 'Claude Code',
-      sourceLabel: pin.sourceLabel,
-      removableSetting: pin.removableSetting,
-    })
-  );
 }
 
 /**
@@ -133,7 +95,21 @@ const INSTALL_INSTRUCTIONS =
   'See: https://archon.diy/docs/reference/configuration#claude';
 
 /** Which resolution tier produced the Claude binary path. */
-export type ClaudeBinarySource = 'env' | 'config' | 'autodetect' | 'path';
+export type ClaudeBinarySource = BinaryPinSource | 'autodetect' | 'path';
+
+const CLAUDE_PIN: PinnedBinarySpec = {
+  binaryName: CLAUDE_BINARY_NAME,
+  binaryLabel: 'Claude Code',
+  executable: 'the Claude Code executable',
+  executableNote:
+    ' (native binary\nfrom the curl/PowerShell installer, or cli.js from an npm global install)',
+  envVar: 'CLAUDE_BIN_PATH',
+  configKey: 'claudeBinaryPath',
+  provider: 'claude',
+  // Late-bound so a spy on this module's pathKind export applies.
+  pathKind: path => pathKind(path),
+  findUnpinnedCandidate: () => findUnpinnedBinary()?.path,
+};
 
 /** A resolved Claude binary path plus the tier that produced it. */
 export interface ClaudeBinaryResolution {
@@ -170,47 +146,23 @@ export async function resolveClaudeBinaryPath(
 export async function resolveClaudeBinaryWithSource(
   configClaudeBinaryPath?: string
 ): Promise<ClaudeBinaryResolution | undefined> {
-  // 1. Environment variable override — honored in dev mode too, so operators
-  // on libc mismatches (e.g. glibc host with the SDK's musl variant first in
-  // its resolution order) can pin a known-good binary without a compiled build.
-  const envPath = process.env.CLAUDE_BIN_PATH;
-  if (envPath) {
-    const resolvedEnv = validateAndExpand(
-      envPath,
-      { sourceLabel: 'CLAUDE_BIN_PATH', removableSetting: 'CLAUDE_BIN_PATH' },
-      BUNDLED_IS_BINARY ? () => findUnpinnedBinary()?.path : undefined
-    );
-    getLog().info({ binaryPath: resolvedEnv, source: 'env' }, 'claude.binary_resolved');
-    return { path: resolvedEnv, source: 'env' };
-  }
-
-  // 2. Config file override
-  if (configClaudeBinaryPath) {
-    const resolvedConfig = validateAndExpand(
-      configClaudeBinaryPath,
-      {
-        sourceLabel: 'assistants.claude.claudeBinaryPath',
-        removableSetting: 'claudeBinaryPath',
-      },
-      BUNDLED_IS_BINARY ? () => findUnpinnedBinary()?.path : undefined
-    );
-    getLog().info({ binaryPath: resolvedConfig, source: 'config' }, 'claude.binary_resolved');
-    return { path: resolvedConfig, source: 'config' };
-  }
-
-  if (!BUNDLED_IS_BINARY) return undefined;
-
-  // 3-4. The Anthropic native installer
+  // 1-2. CLAUDE_BIN_PATH, then config. Honored in dev mode too, so operators on
+  // libc mismatches (e.g. glibc host with the SDK's musl variant first in its
+  // resolution order) can pin a known-good binary without a compiled build.
+  // 3-4. Compiled builds only: the Anthropic native installer
   // (`curl -fsSL https://claude.ai/install.sh | bash` on macOS/Linux,
   // `irm https://claude.ai/install.ps1 | iex` on Windows) writes the
   // executable to a fixed location relative to $HOME; any other install
-  // (Homebrew, npm global) is found on PATH. A path outside both still
-  // needs one of the pins above.
-  const unpinned = findUnpinnedBinary();
-  if (unpinned) {
-    getLog().info({ binaryPath: unpinned.path, source: unpinned.source }, 'claude.binary_resolved');
-    return unpinned;
+  // (Homebrew, npm global) is found on PATH.
+  const resolved =
+    resolvePinnedBinary(CLAUDE_PIN, configClaudeBinaryPath) ??
+    (BUNDLED_IS_BINARY ? findUnpinnedBinary() : undefined);
+  if (resolved) {
+    getLog().info({ binaryPath: resolved.path, source: resolved.source }, 'claude.binary_resolved');
+    return resolved;
   }
+
+  if (!BUNDLED_IS_BINARY) return undefined;
 
   // 5. Not found — throw with install instructions
   throw new ClassifiedProviderError('misconfigured', INSTALL_INSTRUCTIONS);
