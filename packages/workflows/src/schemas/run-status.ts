@@ -60,6 +60,14 @@ export const terminalWorkflowRunStatusSchema =
 /** Statuses that indicate a run has finished and cannot transition further. */
 export const TERMINAL_WORKFLOW_STATUSES: readonly WorkflowRunStatus[] = TERMINAL_STATUS_TUPLE;
 
+/**
+ * Statuses of a run that has not finished — derived from `workflowRunStatusSchema`
+ * as the complement of `TERMINAL_WORKFLOW_STATUSES` so every read agrees when a
+ * status is added to the schema.
+ */
+export const LIVE_WORKFLOW_STATUSES: readonly WorkflowRunStatus[] =
+  workflowRunStatusSchema.options.filter(status => !TERMINAL_WORKFLOW_STATUSES.includes(status));
+
 /** A finished run's status — the narrow half of `TERMINAL_WORKFLOW_STATUSES`. */
 export type RunTerminalStatus = (typeof TERMINAL_STATUS_TUPLE)[number];
 

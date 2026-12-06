@@ -25,6 +25,7 @@ import {
 } from '@archon/workflows/schemas/item-end';
 import { askItemRef } from '@archon/workflows/attention-item-refs';
 import type { ItemAct } from '@archon/workflows/schemas/item-act';
+import { LIVE_WORKFLOW_STATUSES } from '@archon/workflows/schemas/workflow-run';
 import { EXECUTION_CLAIM_METADATA_KEY } from '@archon/workflows/store';
 import { getDatabase, getDatabaseType, getDialect, pool } from './connection';
 import { actColumns, actRead, type ActColumns } from './item-act';
@@ -50,7 +51,7 @@ function endRead(row: EndRow): ItemEnd | ItemEndDegraded {
   return { type: 'degraded', reason: 'end_unreadable', endId: row.id };
 }
 
-const LIVE = "('pending', 'running', 'paused')";
+const LIVE = `(${LIVE_WORKFLOW_STATUSES.map(status => `'${status}'`).join(', ')})`;
 
 /** The execution claim in run `alias`'s metadata, as text. */
 function claim(alias: string): string {
