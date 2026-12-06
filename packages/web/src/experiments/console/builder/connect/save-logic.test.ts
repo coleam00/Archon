@@ -1,6 +1,5 @@
 import { describe, test, expect } from 'bun:test';
 import {
-  serverErrorToIssues,
   validationToIssues,
   clientIssue,
   errorToIssues,
@@ -13,48 +12,6 @@ import {
 import { makeIssue } from '../model/make-issue';
 import { HttpError } from '../../lib/http';
 import type { Issue } from '../types';
-
-describe('serverErrorToIssues', () => {
-  test('parses apiError JSON into error: detail and tags source:server', () => {
-    const err = new HttpError(
-      400,
-      '/api/workflows/foo',
-      JSON.stringify({ error: 'Workflow definition is invalid', detail: 'dangling depends_on' })
-    );
-    const issues = serverErrorToIssues(err);
-    expect(issues).toHaveLength(1);
-    expect(issues[0]?.source).toBe('server');
-    expect(issues[0]?.severity).toBe('error');
-    expect(issues[0]?.message).toBe('Workflow definition is invalid: dangling depends_on');
-  });
-
-  test('uses error alone when no detail', () => {
-    const err = new HttpError(
-      400,
-      '/api/workflows/foo',
-      JSON.stringify({ error: 'Cannot delete bundled default workflow: foo' })
-    );
-    expect(serverErrorToIssues(err)[0]?.message).toBe(
-      'Cannot delete bundled default workflow: foo'
-    );
-  });
-
-  test('falls back to the raw snippet when the body is truncated / non-JSON', () => {
-    const err = new HttpError(400, '/api/workflows/foo', '{"error":"Workflow definition is inval');
-    expect(serverErrorToIssues(err)[0]?.message).toBe('{"error":"Workflow definition is inval');
-  });
-
-  test('falls back to a verb-neutral status message when the snippet is empty', () => {
-    const err = new HttpError(500, '/api/workflows/foo', '');
-    expect(serverErrorToIssues(err)[0]?.message).toBe('Request failed (500)');
-  });
-
-  test('empty parsed error field falls back to the raw snippet (not the empty field)', () => {
-    const body = JSON.stringify({ error: '', detail: 'internal context' });
-    const err = new HttpError(400, '/api/workflows/foo', body);
-    expect(serverErrorToIssues(err)[0]?.message).toBe(body);
-  });
-});
 
 describe('validationToIssues', () => {
   test('keeps each issue on its node, with its severity and hint', () => {
@@ -100,11 +57,25 @@ describe('clientIssue', () => {
 });
 
 describe('errorToIssues', () => {
-  test('HttpError delegates to serverErrorToIssues', () => {
-    const err = new HttpError(400, '/api/workflows/foo', JSON.stringify({ error: 'bad' }));
+  test('a failed request is one server.validation error carrying the server message and detail', () => {
+    const detail = `dangling depends_on ${'x'.repeat(300)} DETAIL-TAIL`;
+    const err = new HttpError(
+      400,
+      '/api/workflows/foo',
+      JSON.stringify({ error: 'Workflow definition is invalid', detail })
+    );
     const issues = errorToIssues(err, 'save.failed', 'fallback');
+    expect(issues).toHaveLength(1);
+    expect(issues[0]?.rule).toBe('server.validation');
     expect(issues[0]?.source).toBe('server');
-    expect(issues[0]?.message).toBe('bad');
+    expect(issues[0]?.severity).toBe('error');
+    expect(issues[0]?.message).toContain('Workflow definition is invalid');
+    expect(issues[0]?.message).toContain('DETAIL-TAIL');
+  });
+
+  test('a failed request with an empty body still names its status', () => {
+    const err = new HttpError(500, '/api/workflows/foo', '');
+    expect(errorToIssues(err, 'save.failed', 'fallback')[0]?.message).toContain('500');
   });
 
   test('generic Error uses e.message and the caller-supplied rule', () => {

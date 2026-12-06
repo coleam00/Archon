@@ -5,7 +5,7 @@
  */
 import type { Issue } from '../types';
 import { makeIssue } from '../model/make-issue';
-import { HttpError, serverErrorMessage } from '../../lib/http';
+import { HttpError } from '../../lib/http';
 import type { ValidateWorkflowResponse, WorkflowSaveSource } from '../../skills/workflows';
 
 /** A client-side error for the panel (rename and new-name checks). */
@@ -16,14 +16,6 @@ export function clientIssue(rule: string, message: string): Issue {
 /** A server-tier error issue for the panel. */
 function serverIssue(rule: string, message: string): Issue {
   return makeIssue({ rule, severity: 'error', source: 'server', message, path: {} });
-}
-
-/**
- * Map a failed `PUT`/`DELETE` (`HttpError`) into a single `source:'server'`
- * issue for the panel.
- */
-export function serverErrorToIssues(err: HttpError): Issue[] {
-  return [serverIssue('server.validation', serverErrorMessage(err))];
 }
 
 /**
@@ -52,10 +44,17 @@ export function validationToIssues(res: ValidateWorkflowResponse): Issue[] {
   return issues;
 }
 
-/** Map a thrown error to panel issues: HttpError → server detail, else a fallback. */
+/**
+ * Map a thrown error to one server-source panel issue: a failed request (`HttpError`, whose
+ * message is the server's own) under `server.validation`, anything else under `rule`.
+ */
 export function errorToIssues(e: unknown, rule: string, fallback: string): Issue[] {
-  if (e instanceof HttpError) return serverErrorToIssues(e);
-  return [serverIssue(rule, e instanceof Error ? e.message : fallback)];
+  return [
+    serverIssue(
+      e instanceof HttpError ? 'server.validation' : rule,
+      e instanceof Error ? e.message : fallback
+    ),
+  ];
 }
 
 /** The subset of issues that must block a save (severity `'error'`). */
