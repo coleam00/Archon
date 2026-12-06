@@ -17,6 +17,7 @@ import {
 } from '@archon/workflows/schemas/resource-start';
 import { readItemStopped } from '@archon/workflows/schemas/run-metadata';
 import { getDatabaseType, pool } from './connection';
+import { ask } from './item-asks.conformance';
 import { listStoredRefusedStarts } from './refused-starts';
 import {
   CONFORMANCE_CODEBASE_ID,
@@ -228,6 +229,44 @@ export function describeSqlStartLimitConformance(makeHarness: () => Promise<Harn
       expect(readItemStopped(run?.metadata ?? {})).toEqual({
         summary: null,
         limit: { ...limit, granted: 0, used: 1, bindingId: 'binding', workflow: 'w' },
+      });
+    } finally {
+      await harness.close();
+    }
+  });
+
+  test('a start refused at its limit while its causing run has an open ask shows once the ask closes', async () => {
+    const harness = await makeHarness();
+    try {
+      const { store } = harness;
+      const { start } = starts(harness);
+      const limit = { name: 'check', starts: 1 };
+      const first = await start('s', { limit });
+      if (first.result?.status !== 'admitted') throw new Error('Expected admitted');
+      const ended = first.result.runId;
+      await store.claimPendingWorkflowRun(ended);
+      await store.completeWorkflowRun(ended, { duration_ms: 1 }, undefined, {
+        asks: [ask('Keep the flag?')],
+      });
+      const refused = await start('s', { limit }, { source: RUN_ENDED_SOURCE_ACTOR, id: ended });
+      expect(refused.result?.status).toBe('refused');
+      const stoppedRuns = async () =>
+        (await store.listStoppedItemRuns()).flatMap(run => ('id' in run ? [run.id] : []));
+      // The open ask is what needs someone; the stop waits for it.
+      expect(await stoppedRuns()).toEqual([]);
+
+      const [open] = await store.listOpenItemAsks();
+      if (open === undefined || !('id' in open)) throw new Error('Expected an open ask');
+      await store.withdrawItemAsk({ askId: open.id, via: 'cli', by: null, fromRun: null });
+      // Nothing started on the item since, so the refusal is what it waits on.
+      expect(await stoppedRuns()).toEqual([ended]);
+      const run = await store.getWorkflowRun(ended);
+      expect(readItemStopped(run?.metadata ?? {})?.limit).toEqual({
+        ...limit,
+        granted: 0,
+        used: 1,
+        bindingId: 'binding',
+        workflow: 'w',
       });
     } finally {
       await harness.close();
