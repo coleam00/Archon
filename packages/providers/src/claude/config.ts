@@ -3,9 +3,9 @@
  * derived from it.
  */
 import { DEFAULT_SETTING_SOURCES, SETTING_SOURCES } from '@archon/paths/skills';
-import { snapshotConfigSchema, type ProviderConfigScope } from '@archon/provider-contract';
+import { snapshotConfigSchema } from '@archon/provider-contract';
 import { z } from 'zod';
-import { configStringSchema, parseConfigLenient, parseConfigSchema } from '../shared/run-config';
+import { configStringSchema, parseConfigLenient } from '../shared/run-config';
 
 const portableFields = {
   model: configStringSchema.optional(),
@@ -42,13 +42,6 @@ export type ClaudeProviderDefaults = z.output<typeof configSchemas.install>;
  */
 export function parseClaudeConfig(raw: Record<string, unknown>): ClaudeProviderDefaults {
   return parseConfigLenient(configSchemas.install, raw, 'claude');
-}
-
-export function parseClaudeConfigStrict(
-  raw: Record<string, unknown>,
-  scope: ProviderConfigScope = 'install'
-): ClaudeProviderDefaults {
-  return parseConfigSchema(configSchemas[scope], raw);
 }
 
 /** The Claude setting sources a run loads: the node's own, then the provider config's. */

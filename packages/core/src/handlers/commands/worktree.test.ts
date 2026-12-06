@@ -22,15 +22,15 @@ import {
   spyListWorktrees,
   mockIsolationEnvDbCreate,
   mockIsolationEnvDbGet,
-  mockMarkWorktreeDestroyed,
-  mockWithWorktreeRegistration,
+  mockMarkDestroyed,
+  mockWithCheckoutRemoval,
   mockCountActiveByCodebase,
   mockIsolationCreate,
   mockIsolationDestroy,
   emptyCleanup,
   mockCleanupMergedWorktrees,
   mockCleanupStaleWorktrees,
-  mockGetUseBlocker,
+  mockReadCheckoutHolders,
   restoreSpies,
   baseConversation,
   resetCommandHandlerMocks,
@@ -402,7 +402,7 @@ describe('CommandHandler', () => {
           expect(result.message).toBe(
             'Worktree has uncommitted changes.\n\nCommit your work first, or use `/worktree remove --force` to discard.'
           );
-          expect(mockMarkWorktreeDestroyed).not.toHaveBeenCalled();
+          expect(mockMarkDestroyed).not.toHaveBeenCalled();
           expect(mockUpdateConversation).not.toHaveBeenCalled();
           expect(mockDeactivateSession).not.toHaveBeenCalled();
         });
@@ -422,7 +422,7 @@ describe('CommandHandler', () => {
             'Failed to remove worktree: worktree metadata could not be modified'
           );
           expect(result.message).not.toContain('--force');
-          expect(mockMarkWorktreeDestroyed).not.toHaveBeenCalled();
+          expect(mockMarkDestroyed).not.toHaveBeenCalled();
           expect(mockUpdateConversation).not.toHaveBeenCalled();
           expect(mockDeactivateSession).not.toHaveBeenCalled();
         });
@@ -447,7 +447,7 @@ describe('CommandHandler', () => {
           expect(result.success).toBe(false);
           expect(result.message).toContain('archon isolation cleanup 0');
           expect(mockIsolationDestroy).not.toHaveBeenCalled();
-          expect(mockMarkWorktreeDestroyed).not.toHaveBeenCalled();
+          expect(mockMarkDestroyed).not.toHaveBeenCalled();
           expect(mockUpdateConversation).not.toHaveBeenCalled();
         });
 
@@ -472,7 +472,7 @@ describe('CommandHandler', () => {
             creationId: 'checkout-proof',
           });
           expect(result.message).toMatch(/worktrees[\\\/]feat-x/);
-          expect(mockMarkWorktreeDestroyed).toHaveBeenCalledWith(featXEnv);
+          expect(mockMarkDestroyed).toHaveBeenCalledWith(featXEnv);
           expect(mockUpdateConversation).toHaveBeenCalled();
         });
 
@@ -487,7 +487,7 @@ describe('CommandHandler', () => {
           const result = await handleCommand(conversation, '/worktree remove', operator);
           expect(result.success).toBe(true);
           expect(mockIsolationDestroy).not.toHaveBeenCalled();
-          expect(mockMarkWorktreeDestroyed).not.toHaveBeenCalled();
+          expect(mockMarkDestroyed).not.toHaveBeenCalled();
           expect(mockUpdateConversation).toHaveBeenCalledWith(conversation.id, {
             isolation_env_id: null,
             cwd: '/workspace/my-repo',
@@ -498,7 +498,7 @@ describe('CommandHandler', () => {
           'refuses a changed registration before destruction (force=%s)',
           async force => {
             mockIsolationEnvDbGet.mockResolvedValue(featXEnv);
-            mockWithWorktreeRegistration.mockRejectedValueOnce(
+            mockWithCheckoutRemoval.mockRejectedValueOnce(
               new WorktreeRegistrationChangedError(featXEnv.id)
             );
             const result = await handleCommand(
@@ -506,8 +506,9 @@ describe('CommandHandler', () => {
               `/worktree remove${force ? ' --force' : ''}`,
               operator
             );
-            expect(mockWithWorktreeRegistration).toHaveBeenLastCalledWith(
+            expect(mockWithCheckoutRemoval).toHaveBeenLastCalledWith(
               featXEnv,
+              {},
               expect.any(Function)
             );
             expect(result.success).toBe(false);
@@ -558,7 +559,7 @@ describe('CommandHandler', () => {
             expect(result.message).toContain(
               mode === 'refusal' ? 'ownership changed' : 'Retained directory'
             );
-            expect(mockMarkWorktreeDestroyed).not.toHaveBeenCalled();
+            expect(mockMarkDestroyed).not.toHaveBeenCalled();
             expect(mockUpdateConversation).not.toHaveBeenCalled();
             expect(mockDeactivateSession).not.toHaveBeenCalled();
           }
@@ -570,20 +571,23 @@ describe('CommandHandler', () => {
             isolation_env_id: 'env-uuid-feat-x',
           });
           mockIsolationEnvDbGet.mockResolvedValue(featXEnv);
-          mockGetUseBlocker.mockResolvedValue({
-            reason: 'live_run',
-            display: 'run run-live is paused',
-            runId: 'run-live-1234',
-            runStatus: 'paused',
+          mockReadCheckoutHolders.mockResolvedValue({
+            holder: {
+              reason: 'live_run',
+              display: 'run run-live is paused',
+              runId: 'run-live-1234',
+              runStatus: 'paused',
+            },
+            releasedRun: null,
           });
 
           const result = await handleCommand(convWithWorktree, '/worktree remove', operator);
 
           expect(result.success).toBe(false);
           expect(result.message).toContain('Worktree kept: run run-live is paused.');
-          expect(mockGetUseBlocker).toHaveBeenCalledWith('env-uuid-feat-x');
+          expect(mockReadCheckoutHolders).toHaveBeenCalledWith('env-uuid-feat-x');
           expect(mockIsolationDestroy).not.toHaveBeenCalled();
-          expect(mockMarkWorktreeDestroyed).not.toHaveBeenCalled();
+          expect(mockMarkDestroyed).not.toHaveBeenCalled();
           expect(mockUpdateConversation).not.toHaveBeenCalled();
         });
 
@@ -593,11 +597,14 @@ describe('CommandHandler', () => {
             isolation_env_id: 'env-uuid-feat-x',
           });
           mockIsolationEnvDbGet.mockResolvedValue(featXEnv);
-          mockGetUseBlocker.mockResolvedValue({
-            reason: 'live_run',
-            display: 'run run-live is paused',
-            runId: 'run-live-1234',
-            runStatus: 'paused',
+          mockReadCheckoutHolders.mockResolvedValue({
+            holder: {
+              reason: 'live_run',
+              display: 'run run-live is paused',
+              runId: 'run-live-1234',
+              runStatus: 'paused',
+            },
+            releasedRun: null,
           });
 
           const result = await handleCommand(
@@ -608,9 +615,9 @@ describe('CommandHandler', () => {
 
           expect(result.success).toBe(false);
           expect(result.message).toContain('Worktree kept: run run-live is paused.');
-          expect(mockGetUseBlocker).toHaveBeenCalledWith('env-uuid-feat-x');
+          expect(mockReadCheckoutHolders).toHaveBeenCalledWith('env-uuid-feat-x');
           expect(mockIsolationDestroy).not.toHaveBeenCalled();
-          expect(mockMarkWorktreeDestroyed).not.toHaveBeenCalled();
+          expect(mockMarkDestroyed).not.toHaveBeenCalled();
           expect(mockUpdateConversation).not.toHaveBeenCalled();
         });
       });

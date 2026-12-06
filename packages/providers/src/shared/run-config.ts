@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { InvalidProviderRunConfigError, normalizedConfigString } from '@archon/provider-contract';
+import { normalizedConfigString } from '@archon/provider-contract';
 import { createLogger } from '@archon/paths';
 
 /** Lazy-initialized logger (deferred so test mocks can intercept createLogger) */
@@ -13,30 +13,6 @@ export const configStringSchema = normalizedConfigString(
   z.string().regex(/\S/, 'expected a non-blank string'),
   'trim'
 );
-
-export function parseConfigSchema<T extends z.ZodType>(
-  schema: T,
-  raw: Record<string, unknown>,
-  normalizeUnknownKeyMessage = true
-): z.output<T> {
-  const parsed = schema.safeParse(raw, {
-    error: issue => (issue.inst instanceof z.ZodNever ? issue.inst.description : undefined),
-  });
-  if (!parsed.success) {
-    const issue = parsed.error.issues[0];
-    const path = [
-      ...issue.path,
-      ...(issue.code === 'unrecognized_keys' ? [issue.keys[0]] : []),
-    ].join('.');
-    throw new InvalidProviderRunConfigError(
-      path,
-      issue.code === 'unrecognized_keys' && normalizeUnknownKeyMessage
-        ? 'unknown provider setting'
-        : issue.message
-    );
-  }
-  return parsed.data;
-}
 
 type ConfigPath = readonly PropertyKey[];
 
@@ -70,7 +46,7 @@ function removeAt(root: unknown, path: ConfigPath): boolean {
 }
 
 /**
- * Runtime counterpart of `parseConfigSchema`: removes every value the schema
+ * Lenient parse for the provider runtime: removes every value the schema
  * rejects (an unknown key, a field, one array element or record entry) and
  * parses what remains, so broken user config cannot block provider
  * registration or workflow discovery. Strict parsing at config load is where

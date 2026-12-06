@@ -39,6 +39,8 @@ mock.module('./connection', () => ({
 
 beforeEach(async () => {
   const codebases = await import('./codebases');
+  // A test's worktree registrations are rows only; retire them so its project can go.
+  await db.query("UPDATE remote_agent_isolation_environments SET status = 'destroyed'", []);
   for (const { id } of await codebases.listCodebaseRegistrations())
     await codebases.deleteCodebase(id);
 });
