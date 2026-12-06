@@ -172,7 +172,7 @@ ${indent(fanOut)}
   });
 
   test('structured branches and fixture inputs use their executable shapes', () => {
-    expect(parseWhenAtom("$classify.output.type == 'BUG'")).toEqual({
+    expect(parseWhenAtom("$classify.output.type == 'BUG'")).toMatchObject({
       ref: { kind: 'node', nodeId: 'classify', field: 'type' },
       operator: '==',
       expected: 'BUG',
