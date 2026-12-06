@@ -38,6 +38,7 @@ const realVerifyWorktreeOwnership = (await import('@archon/git')).verifyWorktree
 const mockVerifyWorktreeOwnership = mock<typeof realVerifyWorktreeOwnership>(async () => {});
 const mockGetCurrentBranchStrict = mock(async (): Promise<string | null> => 'issue-42');
 mock.module('@archon/git', () => ({
+  removeSafeDirectory: mock(async () => undefined),
   getCurrentBranchStrict: mockGetCurrentBranchStrict,
   verifyWorktreeOwnership: mockVerifyWorktreeOwnership,
 }));

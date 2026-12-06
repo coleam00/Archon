@@ -3,6 +3,7 @@
  * unfinished, and how an attempt that fails removes only the checkout it holds.
  */
 
+import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import {
@@ -21,6 +22,7 @@ import { IsolationFailure, recordCleanupFailure } from '../../errors';
 import {
   GIT_OPERATION_TIMEOUT_MS,
   RELEASE_LOCK_REASON,
+  SAFE_DIRECTORY_MARKER,
   SETUP_LOCK_PREFIX,
   directoryExists,
   getLog,
@@ -60,7 +62,8 @@ export async function addLockedWorktree(
       `Worktree at ${worktreePath} is already registered. Inspect its registration before retrying.`
     );
   }
-  await addSafeDirectory(toRepoPath(worktreePath));
+  // Before the add: git's post-checkout hook runs in the new checkout without GIT_DIR.
+  const addedSafeDirectory = await addSafeDirectory(toRepoPath(worktreePath), toRepoPath(repoPath));
   const hookExists = await postCheckoutHookExists(repoPath);
   await rollBackOnFailure(
     toRepoPath(repoPath),
@@ -87,6 +90,10 @@ export async function addLockedWorktree(
           );
         }
         throw new WorktreeAddError(cause, canAdoptConcurrentCheckout);
+      }
+      if (addedSafeDirectory) {
+        const { gitDir } = await getGitCheckoutIdentity(worktreePath);
+        await writeFile(join(gitDir, SAFE_DIRECTORY_MARKER), '');
       }
     },
     { allowMissingIndex: !hookExists }

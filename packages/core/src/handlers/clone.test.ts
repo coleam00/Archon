@@ -198,7 +198,7 @@ function setupSpies(): void {
     stdout: '',
     stderr: '',
   });
-  spyAddSafeDirectory = spyOn(gitUtils, 'addSafeDirectory').mockResolvedValue(undefined);
+  spyAddSafeDirectory = spyOn(gitUtils, 'addSafeDirectory').mockResolvedValue(false);
   spyTrustRegisteredPath = spyOn(gitUtils, 'trustRegisteredPath').mockResolvedValue(undefined);
   spyCloneGitRepository = spyOn(gitUtils, 'cloneRepository').mockResolvedValue({
     ok: true,
