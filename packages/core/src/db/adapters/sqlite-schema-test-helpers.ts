@@ -246,198 +246,218 @@ function indexColumns(list: string): string[] {
   });
 }
 
+/** The migration's tables and indexes as replayed so far. */
+interface Replay {
+  columns: Map<string, Map<string, string>>;
+  indexes: Map<string, { table: string; shape: string; columns: string[] }>;
+  derived: { table: string; owner: string }[];
+  constraintIndexes: number;
+}
+
+const IDENTIFIER = '("?[a-z0-9_]+"?)';
+
+function addIndex(
+  replay: Replay,
+  name: string | null,
+  table: string,
+  keys: string[],
+  unique: boolean,
+  partial: boolean
+): void {
+  // Constraint-backed indexes get a private name; the migration never drops them by name.
+  const key = name ?? `<constraint ${String(replay.constraintIndexes++)}>`;
+  if (replay.indexes.has(key)) return;
+  replay.indexes.set(key, {
+    table,
+    shape: indexShape(table, keys, unique, partial),
+    columns: keys,
+  });
+}
+
+function addColumn(replay: Replay, table: string, declaration: string): void {
+  const tableColumns = replay.columns.get(table);
+  if (!tableColumns) throw new Error(`Schema parity: column added to unknown table ${table}`);
+  const column = parseColumn(declaration);
+  // ADD COLUMN IF NOT EXISTS is a no-op on a column CREATE TABLE already declared.
+  if (tableColumns.has(column.name)) return;
+  tableColumns.set(column.name, columnShape(column.notNull, column.defaultValue));
+  if (column.primary || column.unique) addIndex(replay, null, table, [column.name], true, false);
+}
+
+function addTableConstraint(replay: Replay, table: string, tokens: string[]): void {
+  const kind = (tokens[0].toUpperCase() === 'CONSTRAINT' ? tokens[2] : tokens[0]).toUpperCase();
+  if (kind !== 'PRIMARY' && kind !== 'UNIQUE') return;
+  const list = tokens.find(token => token.startsWith('('));
+  if (!list) throw new Error(`Schema parity: no column list in ${tokens.join(' ')}`);
+  const keys = indexColumns(list.slice(1, -1));
+  addIndex(replay, null, table, keys, true, false);
+  if (kind !== 'PRIMARY') return;
+  const tableColumns = replay.columns.get(table);
+  for (const key of keys) {
+    const shape = tableColumns?.get(key);
+    if (shape) tableColumns?.set(key, shape.replace(/^null/, 'not null'));
+  }
+}
+
+function replayCreateTable(replay: Replay, statement: string): boolean {
+  const match = new RegExp(`^CREATE TABLE (?:IF NOT EXISTS )?${IDENTIFIER} ?\\(`, 'i').exec(
+    statement
+  );
+  if (!match) return false;
+  const table = unquote(match[1]);
+  if (replay.columns.has(table)) return true;
+  replay.columns.set(table, new Map());
+  for (const declaration of splitTopLevelCommas(
+    readBalancedParens(statement, match[0].length - 1)
+  )) {
+    const tokens = topLevelTokens(declaration);
+    if (TABLE_CONSTRAINTS.has(tokens[0].toLowerCase())) addTableConstraint(replay, table, tokens);
+    else addColumn(replay, table, declaration);
+  }
+  return true;
+}
+
+function replayCreateDerivedTable(replay: Replay, statement: string): boolean {
+  const match = new RegExp(
+    `^CREATE TABLE (?:IF NOT EXISTS )?${IDENTIFIER} AS SELECT \\* FROM ${IDENTIFIER} WHERE false$`,
+    'i'
+  ).exec(statement);
+  if (match) replay.derived.push({ table: unquote(match[1]), owner: unquote(match[2]) });
+  return match !== null;
+}
+
+function replayCreateIndex(replay: Replay, statement: string): boolean {
+  const match = new RegExp(
+    `^CREATE (UNIQUE )?INDEX (?:IF NOT EXISTS )?${IDENTIFIER} ON ${IDENTIFIER}(?: USING \\w+)? ?\\(`,
+    'i'
+  ).exec(statement);
+  if (!match) return false;
+  const list = readBalancedParens(statement, match[0].length - 1);
+  const rest = statement.slice(match[0].length + list.length + 1);
+  const partial = /^\s*WHERE\b/i.test(rest);
+  addIndex(replay, unquote(match[2]), unquote(match[3]), indexColumns(list), !!match[1], partial);
+  return true;
+}
+
+function replayDrop(replay: Replay, statement: string): boolean {
+  const match = new RegExp(`^DROP (INDEX|TABLE) (?:IF EXISTS )?${IDENTIFIER}$`, 'i').exec(
+    statement
+  );
+  if (!match) return false;
+  const name = unquote(match[2]);
+  if (match[1].toUpperCase() === 'INDEX') {
+    replay.indexes.delete(name);
+    return true;
+  }
+  replay.columns.delete(name);
+  for (const [index, { table }] of replay.indexes) {
+    if (table === name) replay.indexes.delete(index);
+  }
+  return true;
+}
+
+function dropColumn(replay: Replay, table: string, column: string): void {
+  replay.columns.get(table)?.delete(column);
+  for (const [name, index] of replay.indexes) {
+    if (index.table === table && index.columns.some(key => key.split(' ')[0] === column)) {
+      replay.indexes.delete(name);
+    }
+  }
+}
+
+function alterColumn(replay: Replay, table: string, column: string, change: string): void {
+  const tableColumns = replay.columns.get(table);
+  const current = tableColumns?.get(column);
+  if (!tableColumns || !current) {
+    throw new Error(`Schema parity: ALTER COLUMN on unknown column ${table}.${column}`);
+  }
+  const notNull = current.startsWith('not null');
+  const defaultValue = /default (.*)$/.exec(current)?.[1] ?? null;
+  const setDefault = /^SET DEFAULT (.+)$/is.exec(change);
+  let next: string;
+  if (setDefault) next = columnShape(notNull, normalizeDefault(setDefault[1]));
+  else if (/^DROP DEFAULT$/i.test(change)) next = columnShape(notNull, null);
+  else next = columnShape(/^SET NOT NULL$/i.test(change), defaultValue);
+  tableColumns.set(column, next);
+}
+
+function replayAlterAction(replay: Replay, table: string, action: string): void {
+  const add = /^ADD COLUMN (?:IF NOT EXISTS )?(.*)$/is.exec(action);
+  if (add) return addColumn(replay, table, add[1]);
+  const drop = new RegExp(`^DROP COLUMN (?:IF EXISTS )?${IDENTIFIER}$`, 'i').exec(action);
+  if (drop) return dropColumn(replay, table, unquote(drop[1]));
+  const alter = new RegExp(
+    `^ALTER COLUMN ${IDENTIFIER} (SET DEFAULT .+|DROP DEFAULT|SET NOT NULL|DROP NOT NULL)$`,
+    'is'
+  ).exec(action);
+  if (alter) return alterColumn(replay, table, unquote(alter[1]), alter[2]);
+  // Only CHECK constraints are named and added after CREATE TABLE in this migration;
+  // a dropped name that matches no tracked index changes nothing compared here.
+  if (/^DROP CONSTRAINT /i.test(action) || /^ADD CONSTRAINT "?\w+"? CHECK\b/i.test(action)) return;
+  throw new Error(
+    `Schema parity: the migration replay does not understand "ALTER TABLE ${table} ${action}". ` +
+      'Teach postgresSchemaShape() this form so the comparison stays truthful.'
+  );
+}
+
+function replayAlterTable(replay: Replay, statement: string): boolean {
+  const match = new RegExp(`^ALTER TABLE (?:IF EXISTS )?${IDENTIFIER} `, 'i').exec(statement);
+  if (!match) return false;
+  const table = unquote(match[1]);
+  for (const action of splitTopLevelCommas(statement.slice(match[0].length))) {
+    replayAlterAction(replay, table, action.trim());
+  }
+  return true;
+}
+
+// Tried in order; a statement no handler claims cannot change a column or index.
+const STATEMENT_HANDLERS = [
+  replayCreateTable,
+  replayCreateDerivedTable,
+  replayCreateIndex,
+  replayDrop,
+  replayAlterTable,
+];
+
 /**
  * The schema a fresh database gets from `migrations/000_combined.sql`, read by
- * replaying its DDL in order. A statement this replay does not understand throws
- * rather than being skipped, because a silently wrong shape makes the comparison
- * pass. Statements that cannot change a column or index (comments, functions,
- * triggers, sequences, data) are ignored.
+ * replaying its DDL in order. An ALTER TABLE action this replay does not understand
+ * throws rather than being skipped, because a silently wrong shape makes the
+ * comparison pass. Statements that cannot change a column or index (comments,
+ * functions, triggers, sequences, data) are ignored.
  */
 export function postgresSchemaShape(): SchemaShape {
   // Comments are stripped first: the migration writes `);` inside prose comments
   // as a matter of house style, and the statement split is paren- and semicolon-sensitive.
-  const statements = splitStatements(stripSqlComments(getSchemaSQL()));
-  const columns = new Map<string, Map<string, string>>();
-  const indexes = new Map<string, { table: string; shape: string; columns: string[] }>();
-  const derived: { table: string; owner: string }[] = [];
-  let constraintIndexes = 0;
-
-  const addIndex = (
-    name: string,
-    table: string,
-    keys: string[],
-    unique: boolean,
-    partial: boolean
-  ): void => {
-    if (indexes.has(name)) return;
-    indexes.set(name, { table, shape: indexShape(table, keys, unique, partial), columns: keys });
+  const replay: Replay = {
+    columns: new Map(),
+    indexes: new Map(),
+    derived: [],
+    constraintIndexes: 0,
   };
-  const addColumn = (table: string, declaration: string): void => {
-    const tableColumns = columns.get(table);
-    if (!tableColumns) throw new Error(`Schema parity: column added to unknown table ${table}`);
-    const column = parseColumn(declaration);
-    // ADD COLUMN IF NOT EXISTS is a no-op on a column CREATE TABLE already declared.
-    if (tableColumns.has(column.name)) return;
-    tableColumns.set(column.name, columnShape(column.notNull, column.defaultValue));
-    if (column.primary || column.unique) {
-      addIndex(`<constraint ${String(constraintIndexes++)}>`, table, [column.name], true, false);
-    }
-  };
-
-  for (const statement of statements) {
-    const createTable = /^CREATE TABLE (?:IF NOT EXISTS )?("?[a-z0-9_]+"?) ?\(/i.exec(statement);
-    if (createTable) {
-      const table = unquote(createTable[1]);
-      if (columns.has(table)) continue;
-      columns.set(table, new Map());
-      const body = readBalancedParens(statement, createTable[0].length - 1);
-      for (const declaration of splitTopLevelCommas(body)) {
-        const tokens = topLevelTokens(declaration);
-        if (!TABLE_CONSTRAINTS.has(tokens[0].toLowerCase())) {
-          addColumn(table, declaration);
-          continue;
-        }
-        const kind = (
-          tokens[0].toUpperCase() === 'CONSTRAINT' ? tokens[2] : tokens[0]
-        ).toUpperCase();
-        if (kind !== 'PRIMARY' && kind !== 'UNIQUE') continue;
-        const list = tokens.find(token => token.startsWith('('));
-        if (!list) throw new Error(`Schema parity: no column list in ${declaration.trim()}`);
-        const keys = indexColumns(list.slice(1, -1));
-        addIndex(`<constraint ${String(constraintIndexes++)}>`, table, keys, true, false);
-        if (kind === 'PRIMARY') {
-          const tableColumns = columns.get(table);
-          for (const key of keys) {
-            const shape = tableColumns?.get(key);
-            if (shape) tableColumns?.set(key, shape.replace(/^null/, 'not null'));
-          }
-        }
-      }
-      continue;
-    }
-
-    const createDerived =
-      /^CREATE TABLE (?:IF NOT EXISTS )?("?[a-z0-9_]+"?) AS SELECT \* FROM ("?[a-z0-9_]+"?) WHERE false$/i.exec(
-        statement
-      );
-    if (createDerived) {
-      derived.push({ table: unquote(createDerived[1]), owner: unquote(createDerived[2]) });
-      continue;
-    }
-
-    const createIndex =
-      /^CREATE (UNIQUE )?INDEX (?:IF NOT EXISTS )?("?[a-z0-9_]+"?) ON ("?[a-z0-9_]+"?)(?: USING \w+)? ?\(/i.exec(
-        statement
-      );
-    if (createIndex) {
-      const list = readBalancedParens(statement, createIndex[0].length - 1);
-      const rest = statement.slice(createIndex[0].length + list.length + 1);
-      addIndex(
-        unquote(createIndex[2]),
-        unquote(createIndex[3]),
-        indexColumns(list),
-        createIndex[1] !== undefined,
-        /^\s*WHERE\b/i.test(rest)
-      );
-      continue;
-    }
-
-    const dropIndex = /^DROP INDEX (?:IF EXISTS )?("?[a-z0-9_]+"?)$/i.exec(statement);
-    if (dropIndex) {
-      indexes.delete(unquote(dropIndex[1]));
-      continue;
-    }
-
-    const dropTable = /^DROP TABLE (?:IF EXISTS )?("?[a-z0-9_]+"?)$/i.exec(statement);
-    if (dropTable) {
-      const table = unquote(dropTable[1]);
-      columns.delete(table);
-      for (const [name, index] of indexes) if (index.table === table) indexes.delete(name);
-      continue;
-    }
-
-    const alterTable = /^ALTER TABLE (?:IF EXISTS )?("?[a-z0-9_]+"?) /i.exec(statement);
-    if (alterTable) {
-      const table = unquote(alterTable[1]);
-      for (const action of splitTopLevelCommas(statement.slice(alterTable[0].length))) {
-        applyAlterAction(table, action.trim());
-      }
-      continue;
-    }
-  }
-
-  function applyAlterAction(table: string, action: string): void {
-    const addColumnAction = /^ADD COLUMN (?:IF NOT EXISTS )?(.*)$/is.exec(action);
-    if (addColumnAction) {
-      addColumn(table, addColumnAction[1]);
-      return;
-    }
-    const dropColumn = /^DROP COLUMN (?:IF EXISTS )?("?[a-z0-9_]+"?)$/i.exec(action);
-    if (dropColumn) {
-      const column = unquote(dropColumn[1]);
-      columns.get(table)?.delete(column);
-      for (const [name, index] of indexes) {
-        if (index.table === table && index.columns.some(key => key.split(' ')[0] === column)) {
-          indexes.delete(name);
-        }
-      }
-      return;
-    }
-    const alterColumn =
-      /^ALTER COLUMN ("?[a-z0-9_]+"?) (SET DEFAULT (.+)|DROP DEFAULT|SET NOT NULL|DROP NOT NULL)$/is.exec(
-        action
-      );
-    if (alterColumn) {
-      const column = unquote(alterColumn[1]);
-      const tableColumns = columns.get(table);
-      const current = tableColumns?.get(column);
-      if (!tableColumns || !current) {
-        throw new Error(`Schema parity: ALTER COLUMN on unknown column ${table}.${column}`);
-      }
-      const notNull = current.startsWith('not null');
-      const defaultValue = /default (.*)$/.exec(current)?.[1] ?? null;
-      const change = alterColumn[2].toUpperCase();
-      tableColumns.set(
-        column,
-        change.startsWith('SET DEFAULT')
-          ? columnShape(notNull, normalizeDefault(alterColumn[3]))
-          : change === 'DROP DEFAULT'
-            ? columnShape(notNull, null)
-            : columnShape(change === 'SET NOT NULL', defaultValue)
-      );
-      return;
-    }
-    // Only CHECK constraints are named and added after CREATE TABLE in this migration;
-    // a dropped name that matches no tracked index changes nothing compared here.
-    if (/^DROP CONSTRAINT /i.test(action) || /^ADD CONSTRAINT "?\w+"? CHECK\b/i.test(action)) {
-      return;
-    }
-    throw new Error(
-      `Schema parity: the migration replay does not understand "ALTER TABLE ${table} ${action}". ` +
-        'Teach postgresSchemaShape() this form so the comparison stays truthful.'
-    );
+  for (const statement of splitStatements(stripSqlComments(getSchemaSQL()))) {
+    STATEMENT_HANDLERS.some(handler => handler(replay, statement));
   }
 
   // Applied last: CREATE TABLE AS ran once, and the migration's DO block then adds
   // every later events column to the archive by type alone, so the archive ends with
   // all of its owner's columns, nullable and without defaults or indexes.
-  for (const { table, owner } of derived) {
-    const ownerColumns = columns.get(owner);
+  for (const { table, owner } of replay.derived) {
+    const ownerColumns = replay.columns.get(owner);
     if (!ownerColumns) throw new Error(`Missing schema owner: ${owner}`);
-    columns.set(
+    replay.columns.set(
       table,
       new Map([...ownerColumns.keys()].map(name => [name, columnShape(false, null)]))
     );
   }
 
   const shape: SchemaShape = { columns: new Map(), indexes: new Set() };
-  for (const [table, tableColumns] of columns) {
+  for (const [table, tableColumns] of replay.columns) {
     if (!table.startsWith('remote_agent_')) continue;
-    for (const [column, columnShapeText] of tableColumns) {
-      shape.columns.set(`${table}.${column}`, columnShapeText);
-    }
+    for (const [column, declared] of tableColumns)
+      shape.columns.set(`${table}.${column}`, declared);
   }
-  for (const index of indexes.values()) {
+  for (const index of replay.indexes.values()) {
     if (index.table.startsWith('remote_agent_')) shape.indexes.add(index.shape);
   }
   return shape;
