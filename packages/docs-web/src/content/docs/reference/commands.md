@@ -25,7 +25,7 @@ These commands are handled deterministically by the orchestrator — they always
 | `/update-project <name> <path>` | Update a project's directory path |
 | `/remove-project <name>` | Remove a project: its worktrees, its registration, and the clone when Archon manages it. Refused while a run or open asks hold one of its worktrees |
 | `/setproject <name>` | Bind this conversation to a registered project. Clears any working-directory/worktree override and starts a fresh AI session on the next message (chat history stays visible) |
-| `/detach-project "<current-project-name>"` | Make only this conversation neutral; the project stays registered. Requires the exact, unambiguous current name (quote names containing spaces). Refuses pending/running/paused/resumable failed runs and any attached worktree or container. Resolve runs through `manage_run`, CLI or Web controls, and clean the environment through existing isolation controls before retrying. Supported on Web, Telegram and independently scoped Slack/Discord conversations; refuses children with bound parents, forge conversations and ephemeral CLI chat |
+| `/detach-project "<current-project-name>"` | Make only this conversation neutral; the project stays registered. Requires the exact, unambiguous current name (quote names containing spaces). Refuses pending/running/paused/resumable failed runs and any attached worktree or container. Resolve runs through `manage_run`, CLI or Web controls, and clean the environment through existing isolation controls before retrying. Supported on Web and independently scoped Slack conversations; refuses children with bound parents, forge conversations and ephemeral CLI chat |
 
 ## Workflows
 
@@ -82,7 +82,7 @@ The following commands exist in the command handler but are **not** deterministi
 
 ---
 
-## Example Workflow (Telegram)
+## Example Workflow (Slack)
 
 ### Ask Questions Directly
 
@@ -99,7 +99,7 @@ You: /status
 
 Bot: ## Orchestrator Status
 
-     **Platform**: telegram
+     **Platform**: slack
      **AI Assistant**: claude
 
      ## Registered Projects (1)

@@ -99,7 +99,6 @@ export class GitHubSetupFixture {
         return chosen.value;
       });
       const input = spyOn(prompts, 'text').mockImplementation(async options => {
-        if (options.message === 'Enter allowed Telegram user IDs (comma-separated):') return '222';
         if (
           options.message ===
           'Enter allowed Slack user IDs (comma-separated, or leave empty for all):'
@@ -126,7 +125,6 @@ export class GitHubSetupFixture {
       });
       const secret = spyOn(prompts, 'password').mockImplementation(async options => {
         this.passwordMessages.push(options.message);
-        if (options.message === 'Enter your Telegram Bot Token:') return '123456:new-telegram';
         if (options.message === 'Enter your Slack Bot Token (xoxb-...):') return 'xoxb-new-slack';
         if (options.message === 'Enter your Slack App Token (xapp-...):') return 'xapp-new-slack';
         if (options.message === 'GitHub App private key (PEM):') {

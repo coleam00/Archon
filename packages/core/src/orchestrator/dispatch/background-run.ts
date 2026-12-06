@@ -29,6 +29,8 @@ export interface WorkerCheckout {
   cutFromCommit?: string;
   resolvedBaseBranch?: string;
   ownedWorktree?: OwnedWorktree;
+  /** The registered environment whose worktree is `cwd`; absent when it runs in place. */
+  worktreeEnvId?: string;
   baseBranch?: string;
   resolveChildIsolation?: ReturnType<typeof createCodebaseChildResolver>;
 }
@@ -102,6 +104,7 @@ function submitRun(run: BackgroundRun): Promise<SubmitResult> {
       ...(checkout.cutFromCommit !== undefined ? { cutFromCommit: checkout.cutFromCommit } : {}),
       resolvedBaseBranch: checkout.resolvedBaseBranch,
       ownedWorktree: checkout.ownedWorktree,
+      worktreeEnvId: checkout.worktreeEnvId,
       inputs: ctx.inputs,
       ...(ctx.declaredContinuation
         ? {

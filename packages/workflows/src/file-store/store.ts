@@ -232,6 +232,8 @@ export async function createFileWorkflowStore(
     },
     getWorkflowRun: id => readRun(root, id),
     getWorkflowRunsByIds: ids => query([...new Set(ids)], view => view.getWorkflowRunsByIds(ids)),
+    // This store holds no items, so no run belongs to one.
+    getWorkflowRunItemIds: async () => [],
     getWorkflowRunForAttention: id => readRun(root, id),
     getWorkflowRunStatus: async id => (await readRun(root, id))?.status ?? null,
     claimPendingWorkflowRun: (id, path) =>
@@ -448,7 +450,11 @@ export async function createFileWorkflowStore(
     // A wait belongs to an item too: none are open, and none can be withdrawn.
     listOpenItemWaits: async () => [],
     withdrawItemWaits: async () => ({ kind: 'not_found' }),
-    listStoppedItemRuns: () => query('all', view => view.listStoppedItemRuns()),
+    // A scoped read opens only the named runs' files, so it costs what the scope does.
+    listStoppedItemRuns: async scope =>
+      scope?.runs.length === 0
+        ? []
+        : query(scope?.runs ?? 'all', view => view.listStoppedItemRuns(scope)),
     listWorkflowRuns: async options => {
       const result = await query('all', view => view.listWorkflowRuns(options));
       result.runs = await Promise.all(

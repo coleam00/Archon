@@ -23,8 +23,8 @@ Set these in your shell, `~/.archon/.env` for user-wide settings, or `<cwd>/.arc
 | `DATABASE_URL` | No | PostgreSQL connection string (default: SQLite) |
 | `GH_TOKEN` | No | GitHub personal access token — used to authenticate when cloning private repos from `github.com` or the `GITHUB_URL` host |
 | `GITHUB_URL` | No | GitHub Enterprise Server base URL (e.g. `https://github.example.com`); unset means github.com. See [GitHub Enterprise Server](/adapters/github/#github-enterprise-server) |
-| `GITLAB_TOKEN` | No | GitLab personal/project access token — used to authenticate when cloning private repos from `gitlab.com` or the `GITLAB_URL` host (also used by the GitLab adapter) |
-| `GITEA_TOKEN` | No | Gitea/Forgejo access token — used to authenticate when cloning private repos from `gitea.com` or the `GITEA_URL` / `FORGEJO_URL` host (also used by the Gitea adapter) |
+| `GITLAB_TOKEN` | No | GitLab personal/project access token — used to authenticate when cloning private repos from `gitlab.com` or the `GITLAB_URL` host |
+| `GITEA_TOKEN` | No | Gitea/Forgejo access token — used to authenticate when cloning private repos from `gitea.com` or the `GITEA_URL` / `FORGEJO_URL` host |
 | `LOG_LEVEL` | No | `debug`, `info` (default for the server and `archon serve`), `warn` (default for other CLI commands), `error`. See [CLI logs](/reference/cli/#logs). |
 | `PORT` | No | Server port (default: 3090, Docker: 3000) |
 | `WSL_DISTRO_NAME` | No (WSL sets it automatically) | WSL distro name; Archon reads it to emit Windows-host-friendly `vscode://vscode-remote/wsl+<distro>/...` "Open in IDE" links. Override only to force a specific distro name into the URI. |

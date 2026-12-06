@@ -13,6 +13,7 @@ import {
   type WorkflowEventCursor,
   type WorkflowEventPage,
   type IWorkflowStore,
+  type StoppedItemRunsScope,
   type WorkflowStoreKind,
 } from '@archon/workflows/store';
 import type { WorkflowConfig, WorkflowDeps } from '@archon/workflows/deps';
@@ -50,6 +51,7 @@ import { pendingRunSlotFull } from '../db/resource-slots';
 import { acceptStartReceipt } from '../db/start-receipt-writes';
 import { createWakeMapping } from './wake-start';
 import { updateWorkflowRunMetadataIfPending } from '../db/workflow-run-writes';
+import { getWorkflowRunItemIds } from '../db/workflow-run-reads';
 import * as installHold from '../db/install-hold';
 import { queuedItemStarts } from '../db/item-step';
 import { isOutcomeUnknownRun } from '@archon/workflows/unknown-outcome';
@@ -210,8 +212,10 @@ async function listItemStarts(itemId: string): Promise<ItemStart[]> {
  * observer (`ItemStart`). Once the start's run exists, the store's step rule decides. A run
  * whose outcome is unknown is never held back: only resuming or abandoning it closes it.
  */
-async function listStoppedItemRuns(): ReturnType<IWorkflowStore['listStoppedItemRuns']> {
-  const candidates = await itemStopsDb.listStoppedItemRuns();
+async function listStoppedItemRuns(
+  scope?: StoppedItemRunsScope
+): ReturnType<IWorkflowStore['listStoppedItemRuns']> {
+  const candidates = await itemStopsDb.listStoppedItemRuns(scope);
   const startsOn = new Map<string, Promise<ItemStart[]>>();
   const stopped: Awaited<ReturnType<IWorkflowStore['listStoppedItemRuns']>> = [];
   for (const run of candidates) {
@@ -423,6 +427,7 @@ export function createWorkflowStore(): IWorkflowStore {
     recordWorkflowRunCheckoutBaseline: workflowDb.recordWorkflowRunCheckoutBaseline,
     getWorkflowRun: workflowDb.getWorkflowRun,
     getWorkflowRunsByIds: workflowDb.getWorkflowRunsByIds,
+    getWorkflowRunItemIds,
     getWorkflowRunForAttention: workflowDb.getWorkflowRunForAttention,
     findChildRuns: workflowDb.findChildRuns,
     getRunAncestry: workflowDb.getRunAncestry,
