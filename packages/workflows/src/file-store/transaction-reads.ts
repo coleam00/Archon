@@ -5,6 +5,7 @@ import {
   isContainerRun,
   isScheduledWorkflowResume,
   LIVE_WORKFLOW_STATUSES,
+  pendingScheduledResume,
   pendingWorkflowWaitDeadline,
   readSourceRelease,
   workflowRunStatusSchema,
@@ -116,13 +117,8 @@ export function createTransactionReads(
             if (answeredPauseContinuation(run)) return true;
             if (run.status === 'paused' && readSourceRelease(run.metadata) && !isContainerRun(run))
               return true;
-            const scheduled = run.metadata.scheduled_resume;
-            return (
-              run.status === 'failed' &&
-              isScheduledWorkflowResume(scheduled) &&
-              !scheduled.triggeredAt &&
-              Date.parse(scheduled.resumeAt) <= now.getTime()
-            );
+            const scheduled = pendingScheduledResume(run);
+            return scheduled !== undefined && Date.parse(scheduled.resumeAt) <= now.getTime();
           })
           .sort((a, b) => {
             const [x, y] = [continuationTime(a), continuationTime(b)];

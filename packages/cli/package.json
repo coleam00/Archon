@@ -265,7 +265,7 @@
       "src/commands/auth.test.ts"
     ],
     [
-      "src/test-support/workflow-store.conformance.test.ts"
+      "src/test-support/workflow-host-store.test.ts"
     ],
     [
       "src/commands/state.test.ts",

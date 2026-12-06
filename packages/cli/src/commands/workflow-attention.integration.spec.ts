@@ -27,7 +27,7 @@ import { WorkflowSourceIntegrityError } from '@archon/workflows/run-source';
 import { recordWakePass } from '@archon/core/workflows/wake-last-pass';
 import {
   createInMemoryWorkflowHostStore,
-  createInMemoryWorkflowStore,
+  createScratchWorkflowStore,
 } from '../test-support/workflow-store';
 import { stateCommand } from './state';
 import { workflowAttentionCommand, workflowAttentionLabelCommand } from './workflow-attention';
@@ -44,9 +44,9 @@ afterEach(() => {
   scopeSpy.mockReturnValue(undefined);
 });
 
-function createHost(): WorkflowHost {
+async function createHost(): Promise<WorkflowHost> {
   const records = createInMemoryWorkflowHostStore();
-  const store = createInMemoryWorkflowStore(records);
+  const store = await createScratchWorkflowStore(track, records);
   const deps = {
     store,
     providers: providerRegistry,
@@ -106,7 +106,7 @@ test('the queue scopes by project the way archon state names it, across a rename
   };
   const registeredDir = directory('alpha');
   const scratchDir = directory('scratch');
-  const host = createHost();
+  const host = await createHost();
   const { store } = host.deps;
   // Registered under its new name; the run paused before the rename keeps the old key.
   const codebase = await host.records.codebases.createCodebase({
@@ -365,7 +365,7 @@ async function streamed(
 test('watch writes only open items in the label filter and failed runs', async () => {
   const root = track(mkdtempSync(join(tmpdir(), 'attention-quiet-watch-cli-')));
   process.env.ARCHON_HOME = join(root, 'home');
-  const host = createHost();
+  const host = await createHost();
   const { store } = host.deps;
   mkdirSync(join(root, 'alpha'));
   const dir = realpathSync(join(root, 'alpha'));
@@ -441,7 +441,7 @@ test('watch writes only open items in the label filter and failed runs', async (
 test('--recommended answers as the declared answerer, and the notices watch says what each line needs', async () => {
   const root = track(mkdtempSync(join(tmpdir(), 'attention-recommended-cli-')));
   process.env.ARCHON_HOME = join(root, 'home');
-  const host = createHost();
+  const host = await createHost();
   const { store } = host.deps;
   mkdirSync(join(root, 'alpha'));
   const dir = realpathSync(join(root, 'alpha'));
@@ -609,7 +609,7 @@ test('--recommended answers as the declared answerer, and the notices watch says
 test('watch streams the queue by project, refuses list-only flags, and exits 4 on a foreign cursor', async () => {
   const root = track(mkdtempSync(join(tmpdir(), 'attention-watch-cli-')));
   process.env.ARCHON_HOME = join(root, 'home');
-  const host = createHost();
+  const host = await createHost();
   const { store } = host.deps;
   const projectDir = (name: string): string => {
     mkdirSync(join(root, name));
@@ -748,7 +748,7 @@ async function streamedText(
 test.each([true, false])(
   'watch forwards degradation and continues until a signal (json=%s)',
   async json => {
-    const host = createHost();
+    const host = await createHost();
     const lines: AttentionStreamLine[] = [
       { type: 'ready', cursor: workflowEventCursor('fixture:0') },
       { type: 'degraded', reason: 'run_unreadable', cursor: workflowEventCursor('fixture:0') },
@@ -812,7 +812,7 @@ test.each([true, false])(
 );
 
 test("watch text names a child run's parent and a failure with no recorded error class", async () => {
-  const host = createHost();
+  const host = await createHost();
   const terminal = (runId: string, parentRunId: string | null): AttentionStreamLine => ({
     type: 'terminal',
     runId,
@@ -891,7 +891,7 @@ test.each([
   { phase: 'tail', json: false, type: 'error' },
 ])('watch handles output failures (%s)', async ({ phase, json, type }) => {
   for (const code of ['ENOSPC', 'EPIPE', undefined]) {
-    const host = createHost();
+    const host = await createHost();
     const failure = Object.assign(new Error('write failed'), { code });
     let rejected: unknown;
     let closed = false;
@@ -962,7 +962,7 @@ test.each(['beta', 'scratch'])(
     const { workflowStatusCommand, workflowRunsCommand } = await import('./workflow-query');
     const root = track(mkdtempSync(join(tmpdir(), 'chat-query-scope-')));
     process.env.ARCHON_HOME = join(root, 'home');
-    const host = createHost();
+    const host = await createHost();
     const projects = [];
     for (const name of ['alpha', 'beta']) {
       const dir = join(root, name);
@@ -1093,7 +1093,7 @@ test.each(['', 'missing-project'])(
   'invalid selected chat scope %j refuses every run query',
   async scope => {
     const { workflowStatusCommand, workflowRunsCommand } = await import('./workflow-query');
-    const host = createHost();
+    const host = await createHost();
     scopeSpy.mockReturnValue(scope);
     await expect(workflowStatusCommand(host, process.cwd())).rejects.toThrow('registered project');
     const queries = [
@@ -1121,7 +1121,7 @@ test.each([true, false].flatMap(all => [undefined, 'project'].map(countBy => ({ 
   async ({ all, countBy }) => {
     const root = track(mkdtempSync(join(tmpdir(), 'attention-degraded-')));
     process.env.ARCHON_HOME = join(root, 'home');
-    const host = createHost();
+    const host = await createHost();
     const project = await host.records.codebases.createCodebase({
       name: 'alpha',
       default_cwd: root,
@@ -1202,7 +1202,7 @@ test.each([true, false].flatMap(all => [undefined, 'project'].map(countBy => ({ 
 test('a notice is recorded only from a node of a running run, reaches the notices watch and the window list, and is bounded', async () => {
   const root = track(mkdtempSync(join(tmpdir(), 'attention-notice-cli-')));
   process.env.ARCHON_HOME = join(root, 'home');
-  const host = createHost();
+  const host = await createHost();
   const { store } = host.deps;
   mkdirSync(join(root, 'alpha'));
   const dir = realpathSync(join(root, 'alpha'));
@@ -1364,7 +1364,7 @@ for (const mode of [{ notices: true }, { countBy: 'project' }]) {
   test.each([false, true])(
     `invalid --since in ${JSON.stringify(mode)} is a quiet usage error (json=%s)`,
     async json => {
-      const host = createHost();
+      const host = await createHost();
       const log = spyOn(getLog(), 'error');
       const invoke = () =>
         workflowAttentionCommand(host, process.cwd(), undefined, {
@@ -1396,7 +1396,7 @@ for (const mode of [{ notices: true }, { countBy: 'project' }]) {
 test('runs paused on one provider limit list as one entry until they resume', async () => {
   const root = track(mkdtempSync(join(tmpdir(), 'attention-cli-')));
   process.env.ARCHON_HOME = join(root, 'home');
-  const host = createHost();
+  const host = await createHost();
   const { store } = host.deps;
   const retryAt = (hours: number): string => new Date(Date.now() + hours * 3_600_000).toISOString();
   const pause = async (node: string, provider: string, resumeAt: string): Promise<string> => {
@@ -1469,7 +1469,7 @@ test('runs paused on one provider limit list as one entry until they resume', as
 test('due continuations no waker passes are one item in every scope, with the commands that start one, until they resume', async () => {
   const root = track(mkdtempSync(join(tmpdir(), 'attention-cli-')));
   process.env.ARCHON_HOME = join(root, 'home');
-  const host = createHost();
+  const host = await createHost();
   const { store } = host.deps;
   const minutesAgo = (minutes: number): string =>
     new Date(Date.now() - minutes * 60_000).toISOString();
@@ -1574,7 +1574,7 @@ test('due continuations no waker passes are one item in every scope, with the co
 test('a due run the wake pass gave up on is not listed as waiting for a waker', async () => {
   const root = track(mkdtempSync(join(tmpdir(), 'attention-cli-')));
   process.env.ARCHON_HOME = join(root, 'home');
-  const host = createHost();
+  const host = await createHost();
   const { store } = host.deps;
   const timeWait = async (workflow: string): Promise<string> => {
     const run = await store.createWorkflowRun({ workflow_name: workflow, user_message: '' });

@@ -62,7 +62,7 @@ function claim(alias: string): string {
  * order `listStoppedItemRuns` reads them.
  */
 function runTree(itemId: string, through?: string): string {
-  const tie = getDatabaseType() === 'sqlite' ? 'rowid' : 'id';
+  const tie = getDialect().rowOrderTieBreaker;
   const notAfter =
     through === undefined
       ? ''
