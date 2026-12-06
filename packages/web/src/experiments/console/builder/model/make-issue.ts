@@ -3,10 +3,8 @@
  * stable `Issue.id` from (rule, path, message) so the same finding keeps the
  * same id across re-validations and can be deduped.
  *
- * Because `message` participates in the hash, editing an issue's message text
- * changes its id. That is harmless while issues live only in client memory,
- * but once issues are persisted or served by a server tier (PR-3), message
- * copy edits will invalidate stored ids — coordinate copy changes accordingly.
+ * Because `message` participates in the hash, the same server finding returned
+ * by a save-time and a live validation dedupes to one panel entry.
  */
 import type { Issue, IssueId } from '../types';
 

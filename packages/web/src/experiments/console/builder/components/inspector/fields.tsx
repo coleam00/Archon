@@ -24,6 +24,11 @@ export function Field({ label, children }: { label: string; children: ReactNode 
   );
 }
 
+/** A text value as stored: `undefined` when blank, otherwise exactly as typed. */
+export function unlessBlank(raw: string): string | undefined {
+  return raw.trim().length > 0 ? raw : undefined;
+}
+
 export function TextField({
   label,
   value,

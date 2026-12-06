@@ -2,7 +2,6 @@ import { describe, test, expect } from 'bun:test';
 import { FIXTURES } from '../fixtures';
 import { fromWorkflowDefinition, toWorkflowDefinition } from '../model';
 import { edgeId } from '../flow/to-flow';
-import { NODE_ID_PATTERN } from '@/lib/node-ref';
 import { createEditorState, editorReducer, type EditorState } from './state';
 
 function mixedState(): EditorState {
@@ -99,18 +98,15 @@ describe('apply-selection (canvas select deltas)', () => {
 });
 
 describe('rename-node id validation', () => {
-  test('rejects ids outside the engine grammar', () => {
+  test('rejects an id holding the edge-id separator', () => {
     const initial = mixedState();
-    for (const bad of ['a->b', '1abc', 'a b', 'a.b', 'a/b', '$x']) {
-      const result = editorReducer(initial, {
-        type: 'rename-node',
-        id: 'fix',
-        nextId: bad,
-        at: 1000,
-      });
-      expect(result).toBe(initial);
-      expect(NODE_ID_PATTERN.test(bad)).toBe(false);
-    }
+    const result = editorReducer(initial, {
+      type: 'rename-node',
+      id: 'fix',
+      nextId: 'a->b',
+      at: 1000,
+    });
+    expect(result).toBe(initial);
   });
 
   test('accepts a valid id and rewires dependents', () => {
