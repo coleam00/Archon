@@ -353,7 +353,7 @@ describe('a continuation a host gave up on', () => {
     };
     expect(await goneDetail(null)).toContain('archon workflow abandon parked');
     const child = await goneDetail('parent-run');
-    expect(child).toContain('resume or abandon its parent parent-run');
-    expect(child).not.toContain('--supersedes');
+    expect(child).toContain('archon workflow abandon parent-run');
+    expect(child).not.toContain('--supersedes parked');
   });
 });

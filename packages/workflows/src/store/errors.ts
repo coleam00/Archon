@@ -184,7 +184,9 @@ export function liveDescendantsRefusal(
 
 /**
  * What to do with run `runId` in `status` once its checkout is gone. A `workflow:` sub-run
- * restarted alone would run outside its parent, so its parent is the one to act on.
+ * restarted alone would run outside its parent, and a resumed parent does not move it: it
+ * waits on a paused child again, and a failed child meets the same refusal. So the parent is
+ * ended and restarted.
  */
 export function checkoutGoneAdvice(
   runId: string,
@@ -192,7 +194,7 @@ export function checkoutGoneAdvice(
   parentRunId: string | null
 ): string {
   if (parentRunId !== null)
-    return `It is a workflow: sub-run; resume or abandon its parent ${parentRunId} instead.`;
+    return `It is a workflow: sub-run, and resuming its parent does not continue it. If the checkout is gone, end the parent with archon workflow abandon ${parentRunId}, then start it again from its record with: archon workflow run --supersedes ${parentRunId} (if the parent is a sub-run too, do this with the top run)`;
   const restart = `archon workflow run --supersedes ${runId}`;
   return status === 'failed'
     ? `If the checkout is gone, start the run again from its record with: ${restart}`

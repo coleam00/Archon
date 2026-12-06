@@ -199,8 +199,8 @@ export function describeSqlCheckoutGoneWakeConformance(makeHarness: () => Promis
       const refusal = await harness.store.readCheckoutRefusal(child.runId);
       const [listed] = (await reads(harness, child.runId)).listed;
       for (const advice of [refusal?.message, listed && 'detail' in listed ? listed.detail : '']) {
-        expect(advice).toContain(parent.runId);
-        expect(advice).not.toContain('--supersedes');
+        expect(advice).toContain(`archon workflow abandon ${parent.runId}`);
+        expect(advice).not.toContain(`--supersedes ${child.runId}`);
       }
     } finally {
       await harness.close();
