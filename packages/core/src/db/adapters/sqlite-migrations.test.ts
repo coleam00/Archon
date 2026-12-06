@@ -18,6 +18,9 @@ import { countedTrees, liveItemRuns, resourceStartOccupancy } from '../resource-
 import { dueWorkflowContinuationsSql } from '../workflow-run-waits';
 import { activeWorkflowRunByPathQuery } from '../workflow-run-reads';
 import { stoppedItemRunsSql } from '../item-stops';
+import { listItemLinksSql } from '../item-links';
+import { itemPrioritySql } from '../item-priorities';
+import { OBSERVES_ITEM_METADATA_KEY } from '@archon/workflows/schemas/item-role';
 import { SqliteAdapter, sqliteDialect } from './sqlite';
 import { isSqliteSchemaCurrent } from './sqlite-schema-state';
 import { prepareAll, prepareGet } from './sqlite-statements';
@@ -805,6 +808,18 @@ describe('idx_workflow_events_run_type', () => {
 });
 
 describe('item run index', () => {
+  /** The WHERE of a partial index as it was created, whitespace collapsed. */
+  const indexPredicate = (path: string, index: string): string | undefined =>
+    (
+      raw_query(
+        path,
+        `SELECT sql FROM sqlite_master WHERE type = 'index' AND name = '${index}'`
+      ) as {
+        sql: string;
+      }[]
+    )[0]?.sql
+      .replace(/\s+/g, ' ')
+      .split(' WHERE ')[1];
   /** The ordered key columns of an index, as the planner sees them. */
   const keyColumns = (path: string, index: string): string[] =>
     (
@@ -839,11 +854,86 @@ describe('item run index', () => {
     )
       .map(row => row.detail)
       .join('\n');
-    // The anti-join seeks the item's runs; nothing reads the runs table whole.
-    expect(plan).toContain('SEARCH n USING INDEX idx_workflow_runs_item_started (item_id=?)');
+    // The anti-join seeks the item's steps from this run's start, so neither the item's older
+    // runs nor the runs that observe it cost anything; nothing reads the runs table whole. The
+    // steps index is used only while the read states its predicate as the index does.
+    expect(keyColumns(path, 'idx_workflow_runs_item_steps')).toEqual(['item_id', 'started_at']);
+    // The index holds steps only: its predicate is the read's own step term, so an index that
+    // let observing runs in would still be chosen and would read them all again.
+    expect(indexPredicate(path, 'idx_workflow_runs_item_steps')).toBe(
+      `item_id IS NOT NULL AND CASE WHEN json_valid(metadata) THEN ${sqliteDialect.jsonText('metadata', OBSERVES_ITEM_METADATA_KEY)} END IS NULL`
+    );
+    expect(plan).toContain(
+      'SEARCH n USING INDEX idx_workflow_runs_item_steps (item_id=? AND started_at>?)'
+    );
     expect(plan).not.toMatch(/^SCAN r\b/m);
     expect(plan).not.toMatch(/^SCAN n\b/m);
+
+    // Scoped to the runs and items a watch names, the read seeks the runs by key and each
+    // item's last step through the steps index, whatever the history and however many are
+    // named: an `IN` list beside the statuses lost to the status index at 20.
+    for (const named of [1, 20, 2000]) {
+      const scoped = (
+        raw_query(
+          path,
+          `EXPLAIN QUERY PLAN ${stoppedItemRunsSql({ runs: named, items: named })}`
+        ) as { detail: string }[]
+      )
+        .map(row => row.detail)
+        .join('\n');
+      expect(scoped).toMatch(/^SEARCH r USING INDEX \S+ \(id=\?\)/m);
+      expect(scoped).toContain('SEARCH l USING INDEX idx_workflow_runs_item_steps (item_id=?)');
+      expect(scoped).toContain(
+        'SEARCH n USING INDEX idx_workflow_runs_item_steps (item_id=? AND started_at>?)'
+      );
+      expect(scoped).not.toContain('idx_workflow_runs_status');
+      expect(scoped).not.toMatch(/^SCAN (r|l|n)\b/m);
+    }
+
+    // Which items a change reaches is read from active links only: the database this fixture
+    // made before the to-side index existed gains it, and each side seeks its partial index,
+    // so ended links cost nothing.
+    expect(indexPredicate(path, 'idx_item_links_active_to')).toBe('ended_at IS NULL');
+    const links = (
+      raw_query(path, `EXPLAIN QUERY PLAN ${listItemLinksSql({ active: true })}`) as {
+        detail: string;
+      }[]
+    )
+      .map(row => row.detail)
+      .join('\n');
+    expect(links).toContain('SEARCH l USING INDEX idx_item_links_active (from_item_id=?)');
+    expect(links).toContain('SEARCH l USING INDEX idx_item_links_active_to (to_item_id=?)');
+    expect(links).not.toMatch(/^SCAN l\b/m);
+
+    // One item's priority is read from its own ancestors, not from every priority row.
+    const priority = (
+      raw_query(path, `EXPLAIN QUERY PLAN ${itemPrioritySql()}`) as { detail: string }[]
+    )
+      .map(row => row.detail)
+      .join('\n');
+    expect(priority).toMatch(/SEARCH p USING \S* ?INDEX \S+ \(item_id=\?\)/);
+    expect(priority).not.toMatch(/SCAN p\b/);
+    expect(priority).not.toContain('SCAN remote_agent_item_priorities');
+    expect(priority).not.toMatch(/SCAN l\b/);
+    // The walk up reads active links only, so an item's ended links cost it nothing.
+    expect(priority).toContain('SEARCH l USING INDEX idx_item_links_active (from_item_id=?)');
   });
+});
+
+test('a run on an item whose metadata does not parse leaves the steps index to be created', async () => {
+  const path = await upgradeFixturePath();
+  await new SqliteAdapter(path).close();
+  const raw = new Database(path);
+  try {
+    raw.run('DROP INDEX idx_workflow_runs_item_steps');
+    raw.run(
+      "INSERT INTO remote_agent_workflow_runs (id, conversation_id, workflow_name, user_message, status, item_id, metadata) VALUES ('malformed', 'conversation', 'wf', '', 'completed', 'item', '{not json')"
+    );
+  } finally {
+    raw.close();
+  }
+  await new SqliteAdapter(path).close();
+  expect(raw_indexes(path)).toContain('idx_workflow_runs_item_steps');
 });
 
 describe('start ledger indexes', () => {
