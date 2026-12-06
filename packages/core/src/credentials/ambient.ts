@@ -7,9 +7,12 @@ import { join } from 'node:path';
  * `getEnvApiKey` accepts at run time. Status only: it never reads or returns a secret.
  *
  * A copy, because core stays free of vendor SDKs. `scripts/pi-ambient-conformance.test.ts`
- * pins it to pi-ai. It differs from pi-ai on purpose in two ways: an API key set beside the
- * chain does not hide the chain (the matrix reports keys separately as `installEnv`), and
- * the default ADC file is checked on every call, where pi-ai caches the first answer.
+ * pins it to pi-ai for the inputs it enumerates. It differs from pi-ai on purpose in two ways.
+ * An API key set beside the chain does not hide the chain: Pi uses the key, and the matrix
+ * reports it separately as `installEnv`. The default ADC file is checked on every call:
+ * pi-ai keeps its first default-ADC answer in module scope for the life of the process that
+ * runs Pi, so a long-lived one can lag a file created or removed later, while this reports
+ * the file as it is now.
  */
 export function isAmbientConfigured(
   vendor: string,
