@@ -23,6 +23,7 @@ function run(workflow: string, startedAt: string, outcome: string | null = null)
     hasResult: false,
     resultCommit: null,
     changeSize: null,
+    prHead: null,
   };
 }
 

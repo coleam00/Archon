@@ -422,9 +422,17 @@ export function createInMemoryResourceStartStore(
     ): ReturnType<IResourceStartStore['replaceStartBindingIntent']> => {
       const item = owned(input);
       if (!item?.intent) return false;
-      const { checkoutFrom } = item.intent;
-      const { checkoutFrom: _replaced, ...intent } = structuredClone(input.intent);
-      item.intent = checkoutFrom ? { ...intent, checkoutFrom } : intent;
+      const { checkoutFrom, checkoutPr } = item.intent;
+      const {
+        checkoutFrom: _replaced,
+        checkoutPr: _replacedPr,
+        ...intent
+      } = structuredClone(input.intent);
+      item.intent = {
+        ...intent,
+        ...(checkoutFrom ? { checkoutFrom } : {}),
+        ...(checkoutPr ? { checkoutPr } : {}),
+      };
       item.bindingRevision = input.intent.bindingRevision;
       item.hostId = input.intent.hostId;
       return true;

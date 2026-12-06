@@ -58,6 +58,7 @@ function item(key: string, stage: string | null, state: ItemRead['standing']['st
         hasResult: false,
         resultCommit: null,
         changeSize: null,
+        prHead: null,
       },
     ],
     queued: [],

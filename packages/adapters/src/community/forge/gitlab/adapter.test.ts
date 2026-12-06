@@ -609,6 +609,7 @@ describe('GitLabAdapter', () => {
           target_branch: 'main',
           source_project_id: 999,
           target_project_id: 1,
+          last_commit: { id: 'f00dfeed' },
         },
       });
       // Seed the conversation and a saved codebase so the note reaches handleMessage.
@@ -630,7 +631,12 @@ describe('GitLabAdapter', () => {
         expect.anything(),
         'upstream/project!5',
         expect.anything(),
-        expect.objectContaining({ isolationHints: expect.objectContaining({ isForkPR: true }) })
+        expect.objectContaining({
+          isolationHints: expect.objectContaining({
+            isForkPR: true,
+            prHead: { commit: 'f00dfeed', ref: 'refs/merge-requests/5/head' },
+          }),
+        })
       );
     });
   });

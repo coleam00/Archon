@@ -28,11 +28,9 @@ import {
   setupAttemptOf,
 } from './shared';
 
+/** `git worktree add` itself failed, as opposed to the checks and cleanup around it. */
 export class WorktreeAddError extends Error {
-  constructor(
-    cause: Error,
-    readonly canAdoptConcurrentCheckout: boolean
-  ) {
+  constructor(cause: Error) {
     super(cause.message, { cause });
   }
 }
@@ -74,19 +72,7 @@ export async function addLockedWorktree(
           { timeout: GIT_OPERATION_TIMEOUT_MS }
         );
       } catch (error) {
-        const cause = error instanceof Error ? error : new Error(String(error));
-        let canAdoptConcurrentCheckout = false;
-        try {
-          const registration = await readWorktreeRegistration(toRepoPath(repoPath), worktreePath);
-          canAdoptConcurrentCheckout =
-            registration === null && !(await directoryExists(worktreePath));
-        } catch (ownershipError) {
-          getLog().warn(
-            { repoPath, worktreePath, err: ownershipError },
-            'worktree.failed_add_ownership_unknown'
-          );
-        }
-        throw new WorktreeAddError(cause, canAdoptConcurrentCheckout);
+        throw new WorktreeAddError(error instanceof Error ? error : new Error(String(error)));
       }
     },
     { allowMissingIndex: !hookExists }

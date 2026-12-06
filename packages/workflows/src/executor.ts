@@ -152,9 +152,6 @@ export type ExecuteWorkflowOptions = ResumePayload & {
   /** Worktree / branch metadata for isolation-aware nodes. */
   isolationContext?: {
     branchName?: string;
-    isPrReview?: boolean;
-    prSha?: string;
-    prBranch?: string;
   };
   /**
    * Discovery source of the workflow (bundled / global / project). Used only

@@ -2,6 +2,7 @@ import { getLinkedIssueNumbers } from '@archon/core';
 import { toBranchName } from '@archon/git';
 import type { IsolationHints } from '@archon/isolation';
 import { getLog } from './log';
+import { githubPullHeadRef } from './pull-requests';
 import type { GitHubApiCall, WebhookEvent } from './types';
 
 interface WebhookTarget {
@@ -273,7 +274,7 @@ async function addPullRequestHead(
       })
     );
     isolationHints.prBranch = toBranchName(prData.head.ref);
-    isolationHints.prSha = prData.head.sha;
+    isolationHints.prHead = { commit: prData.head.sha, ref: githubPullHeadRef(number) };
 
     // Detect if PR is from a fork (different repo than base)
     // For fork PRs: head.repo is different from base.repo
