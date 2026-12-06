@@ -53,6 +53,17 @@ export async function resolveRunWorkflow(
   );
   if (workflow) return { ok: true, workflow };
 
+  // Discovery reports a filesystem fault as a load error, not a rejection. While any file or
+  // directory could not be read, it cannot show the workflow is missing: that is a fault too.
+  const readErrors = discovery.errors.filter(error => error.errorType === 'read_error');
+  if (readErrors.length > 0) {
+    throw new Error(
+      `Cannot resolve workflow '${run.workflow_name}' for run ${run.id}: workflow discovery ` +
+        `at ${workflowCwd} could not finish reading its workflows.`,
+      { cause: readErrors }
+    );
+  }
+
   const loadError = findWorkflowLoadError(discovery.errors, run.workflow_name);
   if (loadError) {
     return {

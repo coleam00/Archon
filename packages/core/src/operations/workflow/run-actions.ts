@@ -19,7 +19,7 @@ import { hostname } from 'node:os';
 import { getLog, type OperationContext } from './context';
 import { isSubrun } from './teardown';
 import { removeRunFiles, type RunFilesReport } from '../../services/cleanup/run-files';
-import { ResumeRefusedError, notResumable } from './resume-refusal';
+import { ResumeRefusedError } from './resume-refusal';
 
 export interface WorkflowStatusData {
   runs: DashboardWorkflowRun[];
@@ -124,8 +124,9 @@ export async function resumeWorkflow(
   const retired = runFilesRetiredMessage(run);
   if (retired) {
     const restart = restartCommandFor(run);
-    throw new ResumeRefusedError(
-      notResumable(restart ? `${retired} Start it again with: ${restart}` : retired, restart)
+    throw notResumableError(
+      restart ? `${retired} Start it again with: ${restart}` : retired,
+      restart
     );
   }
   if (run.status === 'running') {
@@ -137,20 +138,16 @@ export async function resumeWorkflow(
   // The text does not say "abandoned": a cancel with a live owner also ends it cancelled.
   const restart = restartCommandFor(run);
   if (run.status === 'cancelled' && restart) {
-    throw new ResumeRefusedError(
-      notResumable(
-        `Run ${run.id} was cancelled, so there is nothing to resume. ` +
-          `Start it again from its record, without its completed nodes, with: ${restart}`,
-        restart
-      )
+    throw notResumableError(
+      `Run ${run.id} was cancelled, so there is nothing to resume. ` +
+        `Start it again from its record, without its completed nodes, with: ${restart}`,
+      restart
     );
   }
   if (!RESUMABLE_WORKFLOW_STATUSES.includes(run.status)) {
-    throw new ResumeRefusedError(
-      notResumable(
-        `Cannot resume run with status '${run.status}'. Only failed, paused, or running runs ` +
-          'whose owner is gone can be resumed.'
-      )
+    throw notResumableError(
+      `Cannot resume run with status '${run.status}'. Only failed, paused, or running runs ` +
+        'whose owner is gone can be resumed.'
     );
   }
   // A bare resume continues a message-form wait with empty text, which keeps waits from
@@ -166,6 +163,15 @@ export async function resumeWorkflow(
   }
   assertHasCheckout(run);
   return run;
+}
+
+/** A `not_resumable` refusal, naming the restart command when the run has one. */
+function notResumableError(message: string, restartCommand?: string): ResumeRefusedError {
+  return new ResumeRefusedError(
+    restartCommand === undefined
+      ? { kind: 'not_resumable', message }
+      : { kind: 'not_resumable', message, restartCommand }
+  );
 }
 
 /**
@@ -192,12 +198,10 @@ export function restartCommandFor(
 function assertHasCheckout(run: WorkflowRun): void {
   if (run.working_path) return;
   const restart = restartCommandFor(run);
-  throw new ResumeRefusedError(
-    notResumable(
-      `Run ${run.id} failed before its checkout was prepared, so there is nothing to resume.` +
-        (restart ? ` Start it again with: ${restart}` : ''),
-      restart
-    )
+  throw notResumableError(
+    `Run ${run.id} failed before its checkout was prepared, so there is nothing to resume.` +
+      (restart ? ` Start it again with: ${restart}` : ''),
+    restart
   );
 }
 

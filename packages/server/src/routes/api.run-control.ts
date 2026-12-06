@@ -97,7 +97,7 @@ const resumeWorkflowRunRoute = createRoute({
     403: jsonError('Run action forbidden'),
     404: jsonError('Not found'),
     409: jsonError(
-      'The run conflicts with other work and keeps its state: a busy resource, held item, full run limit or lost claim clears on retry; a released checkout means restart the run from its record'
+      'The run conflicts with other work and keeps its state: a busy resource, held item, full run limit or lost claim clears on retry; a removed checkout means restart the run from its record, and one still being removed clears only if that removal fails'
     ),
     500: jsonError('Server error'),
   },
@@ -549,9 +549,9 @@ async function resumeHeadlessRun(
 /**
  * The status a resume refusal answers with. 409: the run conflicts with other work. For a
  * busy resource, a held item, a full run limit or a lost claim, the same request can succeed
- * once that work ends; a released checkout is final for this run, which is restarted from
- * its record instead (the message names the command). 400: the run itself cannot continue
- * as asked.
+ * once that work ends. A released checkout is final once the worktree is gone (the run is
+ * restarted from its record; the message names the command) and can clear only if a removal
+ * in progress fails. 400: the run itself cannot continue as asked.
  */
 function resumeRefusalStatus(refusal: ResumeRefusal): 400 | 409 {
   switch (refusal.kind) {

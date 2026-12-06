@@ -625,6 +625,8 @@ describe('POST /api/workflows/runs/:runId/resume', () => {
           method: 'POST',
         });
         expect(response.status).toBe(400);
+        // The precheck refuses before the headless path looks up any conversation.
+        expect(mockGetConversationById).not.toHaveBeenCalled();
       }
     } finally {
       await owner.close();
