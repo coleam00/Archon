@@ -651,6 +651,30 @@ declare module 'archon:script' {
         readonly merge_commit: string | null;
       };
     };
+    'pr.head': {
+      readonly request: {
+        readonly ref: {
+          readonly repo: {
+            readonly host: string;
+            readonly path: string;
+            readonly hostClaim?: true;
+          };
+          readonly number: number;
+        };
+      };
+      readonly result: {
+        readonly pr: {
+          readonly repo: {
+            readonly host: string;
+            readonly path: string;
+            readonly hostClaim?: true;
+          };
+          readonly number: number;
+        };
+        readonly revision: string;
+        readonly ref: string;
+      };
+    };
     'pr.files': {
       readonly request: {
         readonly ref: {
@@ -2558,6 +2582,18 @@ declare module 'archon:script' {
         readonly added: number;
         readonly removed: number;
       } | null;
+      readonly prHead: {
+        readonly pr: {
+          readonly repo: {
+            readonly host: string;
+            readonly path: string;
+            readonly hostClaim?: true;
+          };
+          readonly number: number;
+        };
+        readonly commit: string;
+        readonly ref: string;
+      } | null;
     }>;
     readonly queued: ReadonlyArray<{
       readonly requestId: string;
@@ -3400,6 +3436,18 @@ declare module 'archon:script' {
           readonly files: number;
           readonly added: number;
           readonly removed: number;
+        } | null;
+        readonly prHead: {
+          readonly pr: {
+            readonly repo: {
+              readonly host: string;
+              readonly path: string;
+              readonly hostClaim?: true;
+            };
+            readonly number: number;
+          };
+          readonly commit: string;
+          readonly ref: string;
         } | null;
       }>;
       readonly queued: ReadonlyArray<{

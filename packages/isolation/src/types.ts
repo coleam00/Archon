@@ -87,13 +87,22 @@ export interface IssueIsolationRequest extends IsolationRequestBase {
   identifier: string;
 }
 
+/**
+ * A pull request's head commit, and the ref in the repository's remote that the forge keeps
+ * at that head wherever the head branch lives, so fetching `ref` brings `commit` here.
+ */
+export interface PrHeadFetch {
+  commit: string;
+  ref: string;
+}
+
 export interface PRIsolationRequest extends IsolationRequestBase {
   workflowType: 'pr';
   identifier: string;
   /** The actual branch name of the PR (required for PR workflows) */
   prBranch: BranchName;
-  /** Head commit SHA for reproducible reviews */
-  prSha?: string;
+  /** The head a fork PR is checked out at, as the forge reported it. Required for a fork PR. */
+  head?: PrHeadFetch;
   /** True if PR is from a fork (affects branch strategy) */
   isForkPR: boolean;
 }
@@ -126,6 +135,12 @@ export interface TaskIsolationRequest extends IsolationRequestBase {
    * names a `fromBranch`, or names a branch that already exists.
    */
   startCommit?: { commit: string; branch: BranchName };
+  /**
+   * Check this task out detached at a pull request's head commit, fetching `ref` from the
+   * remote when the commit is not here yet. The lane names the commit as `fromBranch`; the
+   * task's new branch is cut there to hold it, and HEAD is left on no branch.
+   */
+  prHead?: PrHeadFetch;
 }
 
 export type IsolationRequest =
@@ -326,7 +341,7 @@ export interface IsolationHints {
 
   // PR-specific
   prBranch?: BranchName;
-  prSha?: string;
+  prHead?: PrHeadFetch;
   isForkPR?: boolean;
   prFetchFailed?: boolean;
 

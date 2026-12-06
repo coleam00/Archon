@@ -303,11 +303,9 @@ async function sendStartupMessage(
   // Add isolation context to startup message
   const { isolationContext } = opts;
   if (isolationContext) {
-    const { isPrReview, prSha, prBranch, branchName } = isolationContext;
+    const { branchName } = isolationContext;
 
-    if (isPrReview && prSha && prBranch) {
-      startupMessage += `Reviewing PR at commit \`${prSha.substring(0, 7)}\` (branch: \`${prBranch}\`)\n\n`;
-    } else if (branchName) {
+    if (branchName) {
       const repoName = cwd.split(/[/\\]/).pop() || 'repository';
       await sendCriticalMessage(
         platform,
@@ -321,12 +319,7 @@ async function sendStartupMessage(
       getLog().warn(
         {
           workflowId: workflowRun.id,
-          hasFields: {
-            isPrReview: !!isPrReview,
-            prSha: !!prSha,
-            prBranch: !!prBranch,
-            branchName: !!branchName,
-          },
+          hasFields: { branchName: false },
         },
         'isolation_context_incomplete'
       );

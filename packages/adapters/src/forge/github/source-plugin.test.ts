@@ -497,6 +497,82 @@ describe('GitHub source plugin', () => {
   });
 });
 
+describe('GitHub source plugin starting on a pull request head', () => {
+  const prLabelled = binding({
+    bindingId: 'inspect',
+    selector: {
+      kind: 'label.changed',
+      actions: ['added'],
+      predicates: [{ field: 'subject.kind', equals: 'pr' }],
+    },
+    inputMapping: { number: { source: 'field', field: 'subject.number' } },
+    checkout: 'pr-head',
+  });
+  const refused = (overrides: Record<string, unknown>) =>
+    githubWebhookSourceConfigSchema
+      .safeParse({
+        version: 1,
+        webhookSecretEnv: 'ARCHON_SOURCE_PLUGIN_TEST_SECRET',
+        host: 'github.com',
+        bindings: [{ ...prLabelled, ...overrides }],
+      })
+      .error?.issues.map(issue => issue.message);
+
+  test('takes a selector that matches only pull requests, no isolation and no other checkout', () => {
+    expect(refused({})).toBeUndefined();
+    expect(refused({ selector: { kind: 'pr.lifecycle', actions: ['opened'] } })).toBeUndefined();
+    expect(refused({ selector: { kind: 'label.changed', actions: ['added'] } })).toEqual([
+      'checkout: pr-head needs a selector that matches only pull requests',
+    ]);
+    expect(
+      refused({
+        selector: {
+          kind: 'label.changed',
+          actions: ['added'],
+          predicates: [{ field: 'subject.kind', in: ['pr', 'issue'] }],
+        },
+      })
+    ).toEqual(['checkout: pr-head needs a selector that matches only pull requests']);
+    expect(refused({ launch: { ...prLabelled.launch, isolation: { kind: 'in-place' } } })).toEqual([
+      "with checkout, isolation must be left out: the engine picks the start's lane",
+    ]);
+    expect(
+      refused({
+        wake: {
+          workflow: 'host',
+          wait: 'w',
+          about: { field: 'subject.number' },
+          checkout: 'waiting-run',
+        },
+      })
+    ).toContain('a binding takes one checkout');
+  });
+
+  test('names the pull request the event is about for the start', async () => {
+    const recorded = recorder();
+    const github = await adapter(config([prLabelled]), recorded.intake);
+    const labelled = JSON.stringify({
+      action: 'labeled',
+      repository: { full_name: 'owner/repo' },
+      sender: { id: 4242, login: 'maintainer' },
+      pull_request: { number: 7, state: 'open', head: { sha: 'c0ffee', ref: 'feature' } },
+      label: { id: 1, name: 'factory-review' },
+    });
+
+    await github.receiveWebhook(labelled, sign(labelled), 'delivery-pr-label', 'pull_request');
+
+    expect(recorded.calls[0]).toMatchObject({
+      outcome: 'matched',
+      bindings: [
+        {
+          bindingId: 'inspect',
+          checkoutPr: { repo: { host: 'github.com', path: 'owner/repo' }, number: 7 },
+        },
+      ],
+    });
+  });
+});
+
 describe('GitHub source plugin observing open waits', () => {
   /** A webhook's start as the observation of the wait on `item` makes it. */
   const observedFor = (start: ResourceStartBindingIntent, item: string) => ({

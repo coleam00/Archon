@@ -36,7 +36,7 @@ import {
   runLimitHold,
   waitForTurn,
 } from './resource-hold';
-import { resolveResultInputs, unsuppliedResultInputs } from './run-result';
+import { resolveItemInputs, unsuppliedItemInputs } from './run-result';
 import {
   ConcurrencyConfigError,
   InstallHeldError,
@@ -134,7 +134,8 @@ export async function admitWorkflowRun(
 
 /**
  * Claim a fresh run and record a pre-created row's invocation, then fill its `result_of`
- * inputs: read after the resource wait, they are the latest when the run starts work.
+ * and `history_of` inputs: read after the resource wait, they are the latest when the run
+ * starts work.
  */
 async function startFreshRun(
   deps: WorkflowDeps,
@@ -181,12 +182,12 @@ async function startFreshRun(
     if (stamped.stopped) return stamped;
     run = stamped.value;
   }
-  const resolved = await resolveResultInputs(
+  const resolved = await resolveItemInputs(
     deps,
     platform,
     conversationId,
     run,
-    unsuppliedResultInputs(workflow, dispatch.startInputs),
+    unsuppliedItemInputs(workflow, dispatch.startInputs),
     claimed.value
   );
   if (resolved.stopped) return resolved;
