@@ -52,6 +52,7 @@ import { acceptStartReceipt } from '../db/start-receipt-writes';
 import { createWakeMapping } from './wake-start';
 import { updateWorkflowRunMetadataIfPending } from '../db/workflow-run-writes';
 import { getWorkflowRunItemIds } from '../db/workflow-run-reads';
+import { readCheckoutRefusal } from '../db/workflow-run-resume';
 import * as installHold from '../db/install-hold';
 import { queuedItemStarts } from '../db/item-step';
 import { isOutcomeUnknownRun } from '@archon/workflows/unknown-outcome';
@@ -445,7 +446,7 @@ export function createWorkflowStore(): IWorkflowStore {
     listWorkflowNoticeRows,
     signalWorkflowWait: workflowDb.signalWorkflowWait,
     resumeWorkflowRun: workflowDb.resumeWorkflowRun,
-    readCheckoutRefusal: workflowDb.readCheckoutRefusal,
+    readCheckoutRefusal,
     releasePausedRunSlot: workflowDb.releasePausedRunSlot,
     recoverCancelledFanOutRun: workflowDb.recoverCancelledFanOutRun,
     updateWorkflowRun: workflowDb.updateWorkflowRun,
