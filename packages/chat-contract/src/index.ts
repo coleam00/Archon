@@ -5,3 +5,4 @@ export * from './run-actions';
 export * from './attention-notices';
 export * from './serve';
 export * from './connect';
+export * from './split-message';
