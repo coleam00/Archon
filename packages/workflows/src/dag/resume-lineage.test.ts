@@ -169,6 +169,29 @@ describe('resolveResumeLineage', () => {
     });
   });
 
+  it('keeps a join when a later node depends on any step of a branch it resolved', () => {
+    const nodes = [
+      node('s'),
+      node('a1', ['s'], 's'),
+      node('a2', ['a1'], 's'),
+      node('b', ['s'], 's'),
+      node('join', ['a2', 'b'], 's'),
+      node('after-step', ['join', 'a1'], 's'),
+      node('after-tip', ['join', 'a2'], 's'),
+      node('x', ['a1'], 's'),
+      node('independent', ['join', 'x'], 's'),
+    ];
+    for (const id of ['after-step', 'after-tip']) {
+      expect(resolve(nodes, id, 's')).toEqual({ forkKey: 'join', chain: ['join'], dropped: [] });
+    }
+    // `x` continued `a1` without the join, so its turns are not resolved: the two diverge.
+    expect(resolve(nodes, 'independent', 's')).toEqual({
+      forkKey: 's',
+      chain: [],
+      dropped: ['join', 'x'],
+    });
+  });
+
   it('keeps a parallel resumer on a longer path from continuing its sibling', () => {
     const nodes = [node('s'), node('a', ['s'], 's'), node('x', ['s']), node('b', ['x'], 's')];
     expect(resolve(nodes, 'b', 's').forkKey).toBe('s');

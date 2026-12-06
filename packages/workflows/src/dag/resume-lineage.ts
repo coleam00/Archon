@@ -114,9 +114,8 @@ export interface GroupTip {
 /**
  * What a completed group passes on for one source, from the sessions its body ended with:
  * a direct owner's final cursor, or a nested group's export. Each tip's chain is its
- * recorded lineage plus itself, compared by session id. A tip whose session another tip's
- * chain joined and gave up (`resolves`) is absorbed, and so is a chain that is a prefix of
- * another. One chain left is the export. Diverged chains export their last shared
+ * recorded lineage plus itself, compared by session id, and tips are absorbed by
+ * {@link absorb} against every session another tip's chain gave up (`resolves`). One chain left is the export. Diverged chains export their last shared
  * session, and every tip is dropped; when they share nothing beyond the session the group
  * was entered with (`entry`), the group exports nothing and its entry passes through.
  */
@@ -124,17 +123,12 @@ export function resolveGroupExport(
   tips: readonly GroupTip[],
   entry: SessionCursor | undefined
 ): { exported?: SessionCursor; dropped: readonly string[] } {
-  // A tip another tip's chain joined and gave up is resolved, as it is at a top-level join.
   const resolved = new Set(tips.flatMap(({ cursor }) => cursor.resolves ?? []));
-  const chains = tips
-    .filter(({ cursor }) => !resolved.has(cursor.sessionId))
-    .map(({ key, cursor }) => [...(cursor.lineage ?? []), lineageEntry(key, cursor)]);
-  const ids = (chain: readonly SessionLineageEntry[]): string =>
-    chain.map(e => e.sessionId).join('\n');
-  const isStrictPrefix = (a: readonly SessionLineageEntry[], b: readonly SessionLineageEntry[]) =>
-    a.length < b.length && a.every((e, i) => b[i]?.sessionId === e.sessionId);
-  const distinct = [...new Map(chains.map(chain => [ids(chain), chain])).values()];
-  const kept = distinct.filter(chain => !distinct.some(other => isStrictPrefix(chain, other)));
+  const kept = absorb(
+    tips.map(({ key, cursor }) => [...(cursor.lineage ?? []), lineageEntry(key, cursor)]),
+    entry => entry.sessionId,
+    resolved
+  );
   const [first, ...rest] = kept;
   if (first === undefined) return { dropped: [] };
   if (rest.length === 0)
@@ -262,18 +256,25 @@ export interface NamedSessionRecord {
   resolves?: string[];
 }
 
-/** The sessions of every branch reaching a node that it does not continue. */
+/** The sessions of every branch reaching a node that it does not continue, whole. */
 function givenUpSessions(
   lineage: ResumeLineage,
-  fork: ResumeFork,
+  forked: SessionCursor,
   handleOf: (key: string) => SessionCursor | undefined
 ): string[] {
-  return lineage.tips.flatMap(tip => {
+  const branches = lineage.tips.flatMap(tip => {
     const key = tip.at(-1);
-    const sessionId =
-      key === undefined || key === fork.forkKey ? undefined : handleOf(key)?.sessionId;
-    return sessionId === undefined ? [] : [sessionId];
+    const handle = key === undefined ? undefined : handleOf(key);
+    return handle === undefined ? [] : [handle];
   });
+  return [
+    ...givenUp(branches.map(sessionChain), sessionChain(forked)),
+    ...branches.flatMap(handle => handle.resolves ?? []),
+  ];
+}
+
+function sessionChain(cursor: SessionCursor): string[] {
+  return [...(cursor.lineage ?? []).map(entry => entry.sessionId), cursor.sessionId];
 }
 
 /**
@@ -305,7 +306,7 @@ export function namedStart(
   const forked = ownerCursor ?? handleOf(fork.forkKey);
   if (forked === undefined) return { fork, forked };
   const resolves = [
-    ...new Set([...(forked.resolves ?? []), ...givenUpSessions(lineage, fork, handleOf)]),
+    ...new Set([...(forked.resolves ?? []), ...givenUpSessions(lineage, forked, handleOf)]),
   ];
 
   return {
@@ -373,22 +374,53 @@ function scopeLineage(
 /** What a resumer (or a group's export) under `key` passes on: one chain, its branches resolved. */
 function joined(before: ResumeLineage, sourceId: string, key: string): ResumeLineage {
   const fork = forkOf(before, sourceId);
-  return { tips: [[...fork.chain, key]], resolved: [...before.resolved, ...fork.dropped] };
+  return {
+    tips: [[...fork.chain, key]],
+    resolved: [...before.resolved, ...givenUp(before.tips, fork.chain)],
+  };
+}
+
+/** Merge the lineages reaching a node: its tips, absorbed by {@link absorb}. */
+function merge(inputs: readonly ResumeLineage[]): ResumeLineage {
+  const resolved = new Set(inputs.flatMap(i => i.resolved));
+  return {
+    tips: absorb(
+      inputs.flatMap(i => i.tips),
+      key => key,
+      resolved
+    ),
+    resolved: [...resolved],
+  };
 }
 
 /**
- * The fork chains form a tree rooted at the source. A chain that is a prefix of another
- * is absorbed by it: the longer one already holds its turns. A chain ending in a branch an
- * upstream resumer resolved is absorbed by that resumer. Diverged chains all stay.
+ * What a join gives up: every id of the chains it does not continue, past what they share
+ * with the chain it keeps. Chains are paths of one fork tree, so an id stands for its whole
+ * prefix: giving up the last step of a branch gives up every step of it.
  */
-function merge(inputs: readonly ResumeLineage[]): ResumeLineage {
-  const isStrictPrefix = (a: readonly string[], b: readonly string[]): boolean =>
-    a.length < b.length && a.every((key, i) => b[i] === key);
-  const resolved = new Set(inputs.flatMap(i => i.resolved));
-  const all = inputs.flatMap(i => i.tips).filter(tip => !resolved.has(tip.at(-1) ?? ''));
-  const distinct = [...new Map(all.map(tip => [tip.join('\n'), tip])).values()];
-  return {
-    tips: distinct.filter(tip => !distinct.some(other => isStrictPrefix(tip, other))),
-    resolved: [...resolved],
-  };
+function givenUp(chains: readonly (readonly string[])[], kept: readonly string[]): string[] {
+  const keptIds = new Set(kept);
+  return chains.flatMap(chain => chain.filter(id => !keptIds.has(id)));
+}
+
+/**
+ * The one absorption rule, for key chains in the graph and session chains in a group's
+ * export. A chain ending in an id some join gave up is a step of a resolved branch, so the
+ * join absorbs it. A chain that is a prefix of another is absorbed by it: the longer one
+ * holds its turns. Diverged chains that are neither all stay.
+ */
+function absorb<T>(
+  chains: readonly (readonly T[])[],
+  id: (step: T) => string,
+  resolved: ReadonlySet<string>
+): (readonly T[])[] {
+  const ids = (chain: readonly T[]): string[] => chain.map(id);
+  const live = chains.filter(chain => {
+    const last = chain.at(-1);
+    return last === undefined || !resolved.has(id(last));
+  });
+  const distinct = [...new Map(live.map(chain => [ids(chain).join('\n'), chain])).values()];
+  const isStrictPrefix = (a: readonly T[], b: readonly T[]): boolean =>
+    a.length < b.length && a.every((step, i) => b[i] !== undefined && id(b[i]) === id(step));
+  return distinct.filter(chain => !distinct.some(other => isStrictPrefix(chain, other)));
 }

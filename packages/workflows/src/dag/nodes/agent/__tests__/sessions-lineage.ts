@@ -299,6 +299,23 @@ export function registerLineageTests(fixture: ReturnType<typeof setupAddressable
     expect(resumedBy('report')).toEqual([['join-session', true]]);
   });
 
+  it('keeps a joining owner as the export when a branch it joined has two steps', async () => {
+    mockSessionPerPrompt();
+    await fixture.runAddressableWorkflow(
+      aroundGroup([
+        { id: 'a1', prompt: 'a1', context: { resume: 's' } },
+        { id: 'a2', prompt: 'a2', context: { resume: 's' }, depends_on: ['a1'] },
+        { id: 'b', prompt: 'b', context: { resume: 's' } },
+        { id: 'join', prompt: 'join', context: { resume: 's' }, depends_on: ['a2', 'b'] },
+      ])
+    );
+
+    expect(resumedBy('a2')).toEqual([['a1-session', true]]);
+    expect(resumedBy('join')).toEqual([['s-session', true]]);
+    // `a1` is a step of the branch `join` gave up, so it does not compete with `join`.
+    expect(resumedBy('report')).toEqual([['join-session', true]]);
+  });
+
   it('keeps a joining owner as the export across later rounds', async () => {
     mockSessionPerPrompt();
     await fixture.runAddressableWorkflow(
