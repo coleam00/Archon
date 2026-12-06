@@ -1,18 +1,11 @@
-import { extname, isAbsolute } from 'node:path';
+import { validateCommand } from '@archon/paths/plugin-process';
 import { z } from 'zod';
 
-const commandSchema = z
-  .string()
-  .min(1)
-  .refine(isAbsolute, 'plugin command must be absolute')
-  .refine(
-    command => !['.cmd', '.bat'].includes(extname(command).toLowerCase()),
-    'plugin command cannot be a .cmd or .bat file'
-  )
-  .refine(
-    command => process.platform !== 'win32' || extname(command).toLowerCase() === '.exe',
-    'Windows plugin command must be an .exe file'
-  );
+// The spawn path enforces the same rule, so a command config accepts is one it can run.
+const commandSchema = z.string().superRefine((command, ctx) => {
+  const invalid = validateCommand(command);
+  if (invalid) ctx.addIssue({ code: 'custom', message: invalid });
+});
 
 export const forgePluginCommandSchema = z.object({
   plugin: z.string().regex(/^[a-z0-9-]+$/),
