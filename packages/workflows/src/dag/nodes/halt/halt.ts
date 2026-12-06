@@ -1,6 +1,7 @@
 import type { HaltNode, NodeOutput } from '../../../schemas';
-import { serializeNodeOutput } from '../../../node-record-serialization';
-import { recordNodeState } from '../../../node-event-write';
+import { serializeNodeOutput, serializeNodeStateRecord } from '../../../node-record-serialization';
+import { finishNodeExecution } from '../../../node-execution';
+import { recordDerivedNodeState, recordNodeState } from '../../../node-event-write';
 import { getWorkflowEventEmitter } from '../../../event-emitter';
 import { requireTerminalStatusWrite } from '../../../terminal-status-write';
 import { safeSendMessage } from '../../../platform-messages';
@@ -8,6 +9,7 @@ import { beginExecution, type RunLayersContext } from '../../run-context';
 import { substituteNodeOutputRefs } from '../../references';
 
 export async function executeHaltNode(ctx: RunLayersContext, node: HaltNode): Promise<NodeOutput> {
+  const startedAt = Date.now();
   const execution = beginExecution(ctx, node);
   await recordNodeState({ store: ctx.deps.store, logDir: ctx.logDir }, execution);
   // Cancel node dispatch — terminates the workflow run
@@ -17,20 +19,31 @@ export async function executeHaltNode(ctx: RunLayersContext, node: HaltNode): Pr
     workflowId: ctx.workflowRun.id,
     nodeName: node.id,
   });
-  await requireTerminalStatusWrite(
-    ctx.deps.store.cancelWorkflowRun(ctx.workflowRun.id, {
-      step_name: ctx.stepNamePrefix + node.id,
-      reason,
-      cancel_reason: 'halt_node',
-    }),
+  const completion = finishNodeExecution(
+    execution,
+    { status: 'completed' },
+    { durationMs: Date.now() - startedAt }
+  );
+  const { nodeEvent } = await requireTerminalStatusWrite(
+    ctx.deps.store.cancelWorkflowRun(
+      ctx.workflowRun.id,
+      {
+        step_name: ctx.stepNamePrefix + node.id,
+        reason,
+        cancel_reason: 'halt_node',
+      },
+      { nodeEvent: serializeNodeStateRecord(completion) }
+    ),
     { workflowRunId: ctx.workflowRun.id, site: 'dag.halt_cancel' }
   );
+  // The store commits the node's completion only when the cancel records `cancelled_by_node`, so
+  // a cancel on a run another writer cancelled or failed first leaves the node started.
+  if (nodeEvent) await recordDerivedNodeState({ logDir: ctx.logDir }, node, nodeEvent);
   getWorkflowEventEmitter().emit({
     type: 'workflow_cancelled',
     runId: ctx.workflowRun.id,
     nodeId: node.id,
     reason,
   });
-  // The cancellation transaction owns terminality; no node completion was committed.
   return serializeNodeOutput(execution);
 }
