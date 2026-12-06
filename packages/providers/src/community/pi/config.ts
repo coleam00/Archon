@@ -1,10 +1,6 @@
-import {
-  snapshotConfigSchema,
-  type PiExtensionPosture,
-  type ProviderConfigScope,
-} from '@archon/provider-contract';
+import { snapshotConfigSchema, type PiExtensionPosture } from '@archon/provider-contract';
 import { z } from 'zod';
-import { parseConfigLenient, parseConfigSchema } from '../../shared/run-config';
+import { parseConfigLenient } from '../../shared/run-config';
 import { piModelRefSchema } from './model-ref';
 
 /**
@@ -128,11 +124,4 @@ export type PiProviderDefaults = z.output<typeof configSchemas.install>;
 /** Parse raw assistantConfig into typed Pi defaults, dropping invalid values. */
 export function parsePiConfig(raw: Record<string, unknown>): PiProviderDefaults {
   return parseConfigLenient(configSchemas.install, raw, 'pi');
-}
-
-export function parsePiConfigStrict(
-  raw: Record<string, unknown>,
-  scope: ProviderConfigScope
-): PiProviderDefaults {
-  return parseConfigSchema(configSchemas[scope], raw);
 }

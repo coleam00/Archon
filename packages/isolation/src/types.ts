@@ -490,6 +490,8 @@ export function sameWorktreeRegistration(
       ) && sameStoredMetadata(current, observed);
 }
 
+export * from './checkout-lease';
+
 // --- Config Injection ---
 
 export interface WorktreeSetupInput {
