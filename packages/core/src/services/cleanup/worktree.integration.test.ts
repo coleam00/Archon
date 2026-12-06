@@ -2623,6 +2623,34 @@ describe('a checkout someone holds is never removed', () => {
     expect(await codebaseDb.getCodebase(codebaseId)).toBeNull();
   });
 
+  test("a registration replaced by a self-referential symlink does not keep Archon's clone", async () => {
+    const { deleteProject } = await import('../../operations/project-delete');
+    const { clone, restore } = await asManagedClone();
+    // An unrelated project and worktree whose paths now loop: neither can be a checkout.
+    const loop = join(base, `loop-${randomUUID()}`);
+    await symlink(loop, loop);
+    const otherId = randomUUID();
+    await db.query(
+      `INSERT INTO remote_agent_codebases (id, name, default_cwd) VALUES ($1, 'test/loop', $2)`,
+      [otherId, loop]
+    );
+    await isolationDb.create({
+      codebase_id: otherId,
+      workflow_type: 'task',
+      workflow_id: 'loop',
+      working_path: loop,
+      branch_name: toBranchName('loop'),
+    });
+    try {
+      await deleteProject({ id: codebaseId, default_cwd: clone });
+    } finally {
+      restore();
+    }
+    expect(existsSync(join(repo, 'file'))).toBe(false);
+    expect(await codebaseDb.getCodebase(codebaseId)).toBeNull();
+    expect(await codebaseDb.getCodebase(otherId)).not.toBeNull();
+  });
+
   test("a run in a sibling named like Archon's clone does not keep it; one inside it does", async () => {
     const { deleteProject, ProjectCheckoutsHeldError } = await import(
       '../../operations/project-delete'
@@ -2630,6 +2658,7 @@ describe('a checkout someone holds is never removed', () => {
     const { clone, restore } = await asManagedClone();
     // Host paths: `repo-sibling` shares the clone's prefix but is not inside it.
     const sibling = await seedRunAt(`${clone}-sibling`, 'running');
+    await mkdir(join(clone, 'src'));
     const inside = await seedRunAt(join(clone, 'src'), 'running');
     try {
       const refused = await deleteProject({ id: codebaseId, default_cwd: clone }).catch(

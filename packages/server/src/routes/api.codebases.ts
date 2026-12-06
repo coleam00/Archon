@@ -21,6 +21,7 @@ import {
   deleteProject,
   ProjectCheckoutsHeldError,
   ProjectCloneHoldsOtherCheckoutsError,
+  ProjectClonePathUnreadableError,
   ProjectWorkspaceRetainedError,
   ProjectWorktreeCleanupError,
 } from '@archon/core/operations/project-delete';
@@ -172,7 +173,7 @@ const deleteCodebaseRoute = createRoute({
     400: jsonError('Invalid force value: only "true" or "false" is accepted'),
     404: jsonError('Not found'),
     409: jsonError(
-      "Nothing is removed when: a run, a waiting start, or open asks or waits hold one of its worktrees, or one of its runs works in the managed clone (retry with force=true to remove them anyway); the managed clone holds another registered project or another project's worktree (force=true removes the clone with them); or active container environments remain. Also returned when a worktree was re-registered during cleanup"
+      "Nothing is removed when: a run, a waiting start, or open asks or waits hold one of its worktrees, or one of its runs works in the managed clone (retry with force=true to remove them anyway); the managed clone holds another registered project or another project's worktree (force=true removes the clone with them), or a path that check must resolve cannot be read; or active container environments remain. Also returned when a worktree was re-registered during cleanup"
     ),
     500: jsonError('Server error'),
   },
@@ -421,6 +422,8 @@ export function registerCodebaseRoutes(
       if (
         error instanceof ProjectCheckoutsHeldError ||
         error instanceof ProjectCloneHoldsOtherCheckoutsError ||
+        error instanceof ProjectClonePathUnreadableError ||
+        error instanceof ProjectClonePathUnreadableError ||
         error instanceof ProjectCloneHoldsOtherCheckoutsError ||
         error instanceof ActiveContainerEnvironmentsError ||
         error instanceof ActiveWorktreeEnvironmentsError ||
