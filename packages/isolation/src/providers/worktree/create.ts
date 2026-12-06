@@ -394,7 +394,7 @@ async function refreshIndex(worktreePath: string): Promise<void> {
 }
 
 /** The base inputs a request carries; config comes from the repository. */
-type WorktreeBaseInputs = Pick<IsolationRequest, 'baseOverride' | 'baseBranch'>;
+type WorktreeBaseInputs = Pick<IsolationRequest, 'landing' | 'baseOverride' | 'baseBranch'>;
 
 /**
  * The remote and base branch a new worktree is cut from, as creation resolves them.
@@ -414,7 +414,8 @@ export async function resolveWorktreeBase(
 }
 
 /**
- * Base precedence: a per-dispatch --base override (`baseOverride`) wins, then explicit
+ * Base precedence: an item's landing branch (`landing`) or a per-dispatch --base override
+ * (`baseOverride`) wins, then explicit
  * repo config, then the registered codebase's default branch (`baseBranch`). Undefined
  * means auto-detect: the remote's default branch, or with no remote the current branch.
  */
@@ -422,7 +423,9 @@ function preferredBase(
   inputs: WorktreeBaseInputs,
   worktreeConfig: WorktreeCreateConfig | null
 ): string | undefined {
-  return inputs.baseOverride ?? worktreeConfig?.baseBranch ?? inputs.baseBranch;
+  return (
+    inputs.landing?.branch ?? inputs.baseOverride ?? worktreeConfig?.baseBranch ?? inputs.baseBranch
+  );
 }
 
 /** Where a new worktree comes from: a remote to fetch the base from, or a local base. */
@@ -590,13 +593,13 @@ async function ensureStartCommit(
  * All sync failures are fatal — creating a worktree from an unknown
  * start-point risks branching from the wrong commit.
  */
-type SyncRequest = Pick<IsolationRequest, 'baseOverride' | 'remoteEnv'>;
+type SyncRequest = Pick<IsolationRequest, 'landing'>;
 
 async function syncWorkspaceBeforeCreate(
   repoPath: RepoPath,
   configuredBaseBranch: string | undefined,
   remote: string,
-  { baseOverride, remoteEnv }: SyncRequest
+  { landing }: SyncRequest
 ): Promise<string> {
   try {
     getLog().debug(
@@ -605,14 +608,13 @@ async function syncWorkspaceBeforeCreate(
     );
     // Only hard-reset for Archon-managed clones when creating isolated worktrees. A
     // locally registered repository is the operator's checkout: it is only fetched,
-    // never moved, since the cut reads the remote-tracking ref anyway. A per-dispatch base
-    // (`--base`, an item's landing branch) is not the branch the clone has checked out, so
-    // resetting to it would move that branch onto other code: it is only fetched too.
-    const reset = isInsideArchonWorkspaces(repoPath) && baseOverride === undefined;
+    // never moved, since the cut reads the remote-tracking ref anyway. An item's landing
+    // branch is only fetched too (see `WorktreeLanding`).
+    const reset = isInsideArchonWorkspaces(repoPath) && landing === undefined;
     const { branch } = await syncWorkspace(
       repoPath,
       configuredBaseBranch ? toBranchName(configuredBaseBranch) : undefined,
-      { mode: reset ? 'reset' : 'fetch-only', remote, env: remoteEnv }
+      { mode: reset ? 'reset' : 'fetch-only', remote, env: landing?.remoteEnv }
     );
     getLog().debug({ repoPath, branch, remote }, 'workspace_synced');
     return branch;

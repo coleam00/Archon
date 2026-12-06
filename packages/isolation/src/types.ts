@@ -80,12 +80,23 @@ interface IsolationRequestBase {
   baseOverride?: BranchName;
 
   /**
-   * What git authenticates with when it reads the remote to cut a new worktree: the
-   * launching user's credential, or its scrub. This process's env when unset.
+   * A fresh cut from the landing branch of the item the run is on. Its branch outranks
+   * `baseOverride`; see `WorktreeLanding`.
    */
-  remoteEnv?: NodeJS.ProcessEnv;
+  landing?: WorktreeLanding;
 
   description?: string;
+}
+
+/**
+ * The landing branch of the item a fresh run is on, with the env the landing check read
+ * the remote with (the launching user's credential, or its scrub). Every remote read and
+ * fetch of the cut uses that env. An Archon-managed clone's own checkout is only fetched
+ * for it, never reset onto it: the branch belongs to one item, not to the clone.
+ */
+export interface WorktreeLanding {
+  branch: BranchName;
+  remoteEnv: NodeJS.ProcessEnv;
 }
 
 export interface IssueIsolationRequest extends IsolationRequestBase {
@@ -359,14 +370,10 @@ export interface IsolationHints {
   baseBranch?: BranchName;
 
   /**
-   * The base a new worktree is cut from, over repo config and the codebase default: the
-   * landing branch of the item the run is on. Only a new worktree takes it, so a caller
-   * that sets it asks for a checkout of its own.
+   * A new worktree is cut from this landing branch (`IsolationRequest.landing`). Only a
+   * new worktree takes it, so a caller that sets it asks for a checkout of its own.
    */
-  baseOverride?: BranchName;
-
-  /** Carried to a new worktree's `IsolationRequest.remoteEnv`. */
-  remoteEnv?: NodeJS.ProcessEnv;
+  landing?: WorktreeLanding;
 
   // Cross-reference hints
   linkedIssues?: number[];

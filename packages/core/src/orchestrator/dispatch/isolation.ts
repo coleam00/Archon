@@ -196,7 +196,7 @@ function ownCheckoutHints(
     workflowType: 'task',
     ...(adoptionLane?.kind === 'checkout-branch' ? { taskBranch: adoptionLane.taskBranch } : {}),
     ...(landing
-      ? { baseOverride: toBranchName(landing.branch), remoteEnv: landing.remoteEnv }
+      ? { landing: { branch: toBranchName(landing.branch), remoteEnv: landing.remoteEnv } }
       : {}),
   };
 }

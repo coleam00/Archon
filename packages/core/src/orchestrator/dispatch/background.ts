@@ -597,7 +597,12 @@ async function createWorkerWorktree(
       ? { taskBranch: ctx.adoptionLane.taskBranch }
       : {}),
     ...(input.landing
-      ? { baseOverride: toBranchName(input.landing.branch), remoteEnv: input.landing.remoteEnv }
+      ? {
+          landing: {
+            branch: toBranchName(input.landing.branch),
+            remoteEnv: input.landing.remoteEnv,
+          },
+        }
       : {}),
   };
   const result = await validateAndResolveIsolation(
