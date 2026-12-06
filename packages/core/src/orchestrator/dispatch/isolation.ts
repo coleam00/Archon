@@ -4,6 +4,7 @@ import {
   readWorktreeBaseBranch,
   recordWorktreeAdoption,
 } from '@archon/isolation';
+import { toBranchName } from '@archon/git';
 import * as sqlIsolation from '@archon/core/db/isolation-environments';
 import { requireTerminalStatusWrite } from '@archon/workflows/terminal-status-write';
 import type { ResolvedWorkflow } from '@archon/workflows/schemas/workflow';
@@ -14,6 +15,7 @@ import { createWorkflowDeps } from '../../workflows/store-adapter';
 import { createRunWorktreeSetupExecutor } from '../../workflows/worktree-setup';
 import { getLog } from '../agent-log';
 import { validateAndResolveIsolation } from './isolation-resolver';
+import type { DispatchLanding } from './landing';
 import type {
   AdoptedEnvironment,
   AdoptionLane,
@@ -39,6 +41,8 @@ export interface ForegroundIsolationInput {
   setupDeps: ReturnType<typeof createWorkflowDeps>;
   setupRun: WorkflowRun | undefined;
   preparedAiConfiguration: PreparedAiConfiguration | undefined;
+  /** A new worktree's cut-from and the identity that fetches it. */
+  landing: DispatchLanding | undefined;
 }
 
 /**
@@ -103,33 +107,33 @@ async function runInAdoptedWorktree(
 
 async function resolveNewIsolation(
   scope: DispatchScope,
-  { workflow, adoptionLane, setupDeps, setupRun, preparedAiConfiguration }: ForegroundIsolationInput
+  {
+    workflow,
+    adoptionLane,
+    setupDeps,
+    setupRun,
+    preparedAiConfiguration,
+    landing,
+  }: ForegroundIsolationInput
 ): Promise<ForegroundIsolation | undefined> {
-  const { platform, conversationId, conversation, codebase, isolationHints, userId } = scope;
+  const { platform, conversationId, conversation, codebase, userId } = scope;
+  const ownCheckout = adoptionLane?.kind === 'checkout-branch' || landing !== undefined;
   try {
     const result = await validateAndResolveIsolation(
-      // A checkout-branch adoption must not adopt the conversation's existing env:
-      // the resolver short-circuits on `existingEnvId` before hints are read (R7), so a
-      // stale worktree from an earlier run in this conversation would win over the
-      // adopted branch. Null it out — same shape the `stale_cleaned` retry sees.
+      // The resolver short-circuits on `existingEnvId` before hints are read (R7), so the
+      // conversation's existing env would win over a checkout of its own. Null it out —
+      // same shape the `stale_cleaned` retry sees.
       {
         ...conversation,
         codebase_id: codebase.id,
-        ...(adoptionLane?.kind === 'checkout-branch' ? { isolation_env_id: null } : {}),
+        ...(ownCheckout ? { isolation_env_id: null } : {}),
       },
       codebase,
       platform,
       conversationId,
-      adoptionLane?.kind === 'checkout-branch'
-        ? {
-            ...isolationHints,
-            // Unique per dispatch: a shared id would key the reuse lookup to an
-            // earlier adoption's worktree and drop the exact branch on later ones.
-            workflowId: randomUUID(),
-            workflowType: 'task',
-            taskBranch: adoptionLane.taskBranch,
-          }
-        : isolationHints,
+      ownCheckout
+        ? ownCheckoutHints(scope.isolationHints, adoptionLane, landing)
+        : scope.isolationHints,
       false,
       userId,
       setupRun && preparedAiConfiguration
@@ -171,4 +175,28 @@ async function resolveNewIsolation(
     );
     return undefined;
   }
+}
+
+/**
+ * A checkout-branch adoption and a start cut from its item's landing branch need a
+ * checkout of their own: a worktree an earlier run in this conversation holds was cut from
+ * another base. A landing also drops the platform's reuse hints (linked issues, a PR
+ * branch), each of which could hand back such a worktree, and fetches as the launching user.
+ */
+function ownCheckoutHints(
+  isolationHints: DispatchScope['isolationHints'],
+  adoptionLane: AdoptionLane | undefined,
+  landing: DispatchLanding | undefined
+): DispatchScope['isolationHints'] {
+  return {
+    ...(landing === undefined ? isolationHints : {}),
+    // Unique per dispatch: a shared id would key the reuse lookup to an earlier run's
+    // worktree, dropping an adopted exact branch or the landing base.
+    workflowId: randomUUID(),
+    workflowType: 'task',
+    ...(adoptionLane?.kind === 'checkout-branch' ? { taskBranch: adoptionLane.taskBranch } : {}),
+    ...(landing
+      ? { landing: { branch: toBranchName(landing.branch), remoteEnv: landing.remoteEnv } }
+      : {}),
+  };
 }

@@ -135,8 +135,9 @@ export function attachForwardedFanOutWith(node: object, names: readonly string[]
 }
 
 // A composed fan-out node's body, as composition instantiates it once at load. Width is
-// runtime data, but the providers the body's nodes reach are not, so the provider walk
-// checks them before any node runs. Every instance runs these nodes under its own prefix.
+// runtime data, but the commands and providers the body's nodes reach are not, so
+// admission and the provider walk check them before any node runs. Every instance runs
+// these nodes under its own prefix.
 const COMPOSED_FAN_OUT_BODY = Symbol('archon.composed-fan-out-body');
 
 interface NodeWithComposedFanOutBody {

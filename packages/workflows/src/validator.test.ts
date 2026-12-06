@@ -130,6 +130,57 @@ describe('validateWorkflowResources — command nodes', () => {
     ]);
   });
 
+  test('error when the command file is empty, with the message the loader gives', async () => {
+    await createCommandFile('plan', ' \n');
+    const workflow = makeWorkflow('test', [
+      { id: 'plan', kind: 'agent', source: { kind: 'command', name: 'plan' } } as DagNode,
+    ]);
+    const issues = await validateWorkflowResources(workflow, tmpDir, providerRegistry);
+    expect(issues.filter(i => i.level === 'error' && i.field === 'command')).toEqual([
+      expect.objectContaining({ nodeId: 'plan', message: 'Command file is empty: plan.md' }),
+    ]);
+  });
+
+  test('an empty loop or packaged command is an error on its node and field', async () => {
+    await createCommandFile('turn', ' \n');
+    const packCommands = join(tmpDir, '.archon', 'workflows', 'team-pack', 'release', 'commands');
+    await mkdir(packCommands, { recursive: true });
+    await writeFile(join(packCommands, 'publish.md'), ' \n');
+    const publish = formatPackagedResourceReference(
+      { source: 'project', pack: 'team-pack', workflow: 'release' },
+      'publish'
+    );
+    const workflow = makeTestWorkflow({
+      name: 'test',
+      nodes: [
+        { id: 'repeat', loop: { command: 'turn', until: 'DONE', max_iterations: 1 } },
+        { id: 'ship', command: publish },
+      ],
+    });
+    const issues = await validateWorkflowResources(workflow, tmpDir, providerRegistry);
+    const located = issues
+      .filter(i => i.level === 'error' && (i.field === 'command' || i.field === 'loop.command'))
+      .map(({ nodeId, field }) => [nodeId, field]);
+    expect(located).toEqual([
+      ['repeat', 'loop.command'],
+      ['ship', 'command'],
+    ]);
+  });
+
+  test('an unreadable home command folder is an error, not a missing command', async () => {
+    await createCommandFile('plan');
+    // A file where the folder should be cannot be listed.
+    await writeFile(join(tmpHomeDir, 'commands'), 'not a folder');
+    const workflow = makeWorkflow('test', [
+      { id: 'step', kind: 'agent', source: { kind: 'command', name: 'plna' } } as DagNode,
+    ]);
+    const issues = await validateWorkflowResources(workflow, tmpDir, providerRegistry);
+    const errors = issues.filter(i => i.level === 'error' && i.field === 'command');
+    expect(errors).toHaveLength(1);
+    expect(errors[0]).toMatchObject({ nodeId: 'step' });
+    expect(errors[0]?.suggestions).toBeUndefined();
+  });
+
   test('error when command file is missing', async () => {
     const workflow = makeWorkflow('test', [
       { id: 'step1', kind: 'agent', source: { kind: 'command', name: 'nonexistent' } } as DagNode,

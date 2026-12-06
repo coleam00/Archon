@@ -559,7 +559,7 @@ function buildNodeConfig(
   workflowLevelOptions: ProviderResolutionContext['workflowLevelOptions'],
   caps: ProviderCapabilities,
   declaredEffort: EffortLevel | undefined,
-  { systemPrompt, agents, fallbackModel }: NodeAiFields
+  { agents, fallbackModel }: NodeAiFields
 ): NodeConfig {
   return {
     nodeId: node.id,
@@ -588,7 +588,6 @@ function buildNodeConfig(
     betas: node.betas ?? workflowLevelOptions.betas,
     output_format: node.output_format,
     maxBudgetUsd: node.maxBudgetUsd,
-    systemPrompt,
     fallbackModel,
     settingSources: node.settingSources,
   };

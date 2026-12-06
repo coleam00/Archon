@@ -42,7 +42,7 @@ import {
 } from '@archon/workflows/schemas/workflow-run';
 import { loadResourceCapacities, loadRunLimit } from '../config/concurrency-config';
 import { getDatabase, getDatabaseType, getDialect } from './connection';
-import { parseJsonObject } from './workflow-run-normalization';
+import { normalizeMetadata } from './workflow-run-normalization';
 import { getLog } from './workflow-run-shared';
 import {
   isOwnerProvablyGone,
@@ -629,7 +629,7 @@ export async function resourceStartOccupancy(
     return {
       id: String(row.id),
       status: row.status,
-      metadata: parseJsonObject(row.metadata) ?? {},
+      metadata: normalizeMetadata(row.metadata, { workflowRunId: String(row.id) }),
       working_path: row.working_path,
       launch: parseLaunch(row.launch),
     };
