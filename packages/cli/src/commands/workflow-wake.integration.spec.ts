@@ -16,11 +16,17 @@ import { join, resolve } from 'node:path';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { loadConfig } from '@archon/core/config/config-loader';
 import { createCodebase } from '@archon/core/db/codebases';
+import {
+  create as registerCheckout,
+  withCheckoutRemoval,
+} from '@archon/core/db/isolation-environments';
+import { getDatabase } from '@archon/core/db/connection';
 import { getOrCreateConversation } from '@archon/core/db/conversations';
 import { findOrCreateUserByPlatformIdentity } from '@archon/core/db/users';
 import { startRunLiveOwner } from '@archon/core/services/run-live-owner';
 import { HeadlessPlatform } from '@archon/core/workflows/headless-platform';
 import { createWorkflowDeps } from '@archon/core/workflows/store-adapter';
+import { toBranchName } from '@archon/git';
 import { InProcessWorkflowEngine } from '@archon/workflows/in-process-engine';
 import { prepareWorkflowSource } from '@archon/workflows/run-source';
 import { discoverWorkflowsWithConfig } from '@archon/workflows/workflow-discovery';
@@ -50,6 +56,7 @@ interface RunRow {
   status: string;
   metadata: string;
   conversation_id: string;
+  codebase_id: string | null;
   user_id: string | null;
 }
 const HOST_ENV = { TOKEN_ENCRYPTION_KEY: 'ab'.repeat(32) };
@@ -196,6 +203,7 @@ async function seed(first: string, second = ''): Promise<Fixture> {
 function metadata(f: Fixture): {
   wait: { resumeAt: string; pauseId: string; signaledAt?: string };
   continuation_retry_at?: string;
+  continuation_given_up?: { reason?: string };
 } {
   return JSON.parse(row(f).metadata) as ReturnType<typeof metadata>;
 }
@@ -256,6 +264,49 @@ describe('cold CLI continuation host', () => {
     expect(readFileSync(join(f.project, 'marker'), 'utf8')).toBe(FROZEN);
     expect(events(f, 'workflow_completed')).toBe(1);
     expect((await wake(f)).doc.accepted).toBe(0);
+  }, 30_000);
+
+  test('a missing directory is retried until its worktree record is retired, then given up once', async () => {
+    const f = await seed('    wait:\n      duration_ms: 1000');
+    makeDue(f);
+    const path = join(f.root, 'removed-worktree');
+    const inStore = async <T>(act: () => Promise<T>): Promise<T> => {
+      let result: T | undefined;
+      await command(f, async () => {
+        result = await act();
+        return 0;
+      });
+      return result as T;
+    };
+    const checkout = await inStore(async () => {
+      const { id, codebase_id } = row(f);
+      if (codebase_id === null) throw new Error('the seeded run has no codebase');
+      await getDatabase().query(
+        'UPDATE remote_agent_workflow_runs SET working_path = $1 WHERE id = $2',
+        [path, id]
+      );
+      return registerCheckout({
+        codebase_id,
+        workflow_type: 'task',
+        workflow_id: 'removed',
+        working_path: path,
+        branch_name: toBranchName('removed'),
+      });
+    });
+
+    expect((await wake(f)).doc.outcomes).toMatchObject([{ kind: 'unavailable' }]);
+    expect(metadata(f).continuation_given_up).toBeUndefined();
+
+    await inStore(() =>
+      withCheckoutRemoval(checkout, { force: true }, markDestroyed => markDestroyed())
+    );
+    const pastRetry = () =>
+      setMetadata(f, '$.continuation_retry_at', new Date(Date.now() - 1000).toISOString());
+    pastRetry();
+    expect((await wake(f)).doc.outcomes).toMatchObject([{ kind: 'failed' }]);
+    expect(metadata(f).continuation_given_up).toMatchObject({ reason: 'checkout_gone' });
+    pastRetry();
+    expect((await wake(f)).doc.outcomes).toEqual([]);
   }, 30_000);
 
   test('an answer recorded without resuming is continued by the next wake', async () => {

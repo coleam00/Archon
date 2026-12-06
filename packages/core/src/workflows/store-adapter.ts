@@ -445,7 +445,7 @@ export function createWorkflowStore(): IWorkflowStore {
     listWorkflowNoticeRows,
     signalWorkflowWait: workflowDb.signalWorkflowWait,
     resumeWorkflowRun: workflowDb.resumeWorkflowRun,
-    readCheckoutRelease: workflowDb.readCheckoutRelease,
+    readCheckoutRefusal: workflowDb.readCheckoutRefusal,
     releasePausedRunSlot: workflowDb.releasePausedRunSlot,
     recoverCancelledFanOutRun: workflowDb.recoverCancelledFanOutRun,
     updateWorkflowRun: workflowDb.updateWorkflowRun,

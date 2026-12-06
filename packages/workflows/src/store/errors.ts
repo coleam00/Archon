@@ -183,9 +183,8 @@ export function liveDescendantsRefusal(
 }
 
 /**
- * What to do with run `runId` in `status` once its checkout is gone. A `workflow:` sub-run (a
- * cancelled fan-out child is one) restarted alone would run outside its parent, so it is sent
- * to its parent, named when `parentRunId` is known.
+ * What to do with run `runId` in `status` once its checkout is gone. A `workflow:` sub-run
+ * restarted alone would run outside its parent, so its parent is the one to act on.
  */
 export function checkoutGoneAdvice(
   runId: string,
@@ -194,8 +193,6 @@ export function checkoutGoneAdvice(
 ): string {
   if (parentRunId !== null)
     return `It is a workflow: sub-run; resume or abandon its parent ${parentRunId} instead.`;
-  if (status === 'cancelled')
-    return 'It is a workflow: sub-run; resume or abandon its parent instead.';
   const restart = `archon workflow run --supersedes ${runId}`;
   return status === 'failed'
     ? `If the checkout is gone, start the run again from its record with: ${restart}`
@@ -210,8 +207,8 @@ export function checkoutGoneAdvice(
  * run again.
  * The store cannot see whether the checkout's directory survived, so the message says when a
  * retry can work and, for the run's status, what to do otherwise: `--supersedes` takes only
- * an ended run, so a paused or running one is abandoned first, and a cancelled fan-out child
- * belongs to its parent.
+ * an ended run, so a paused or running one is abandoned first, and a sub-run belongs to its
+ * parent.
  */
 export class ResumeCheckoutReleasedError extends Error {
   constructor(

@@ -5,6 +5,7 @@
 import { createLogger } from '@archon/paths';
 import { WORKTREE_REMOVAL_OWNER } from '@archon/isolation/types';
 import type { WorkflowRunStatus } from '@archon/workflows/schemas/workflow-run';
+import { ResumeCheckoutReleasedError } from '@archon/workflows/store';
 import { getDialect } from './connection';
 import type { TransactionQuery } from './resource-slots';
 export { normalizeMetadata } from './workflow-run-normalization';
@@ -97,21 +98,39 @@ export async function lockRunCheckout(
 }
 
 /**
- * Whether run `id`'s checkout is released (`checkoutRelease`), read once the run and its
- * checkout are locked (`lockRunCheckout`): `gone`, or `removing` while a removal claim holds
- * it, which may still clear.
+ * The refusal of a start of run `id` onto its released checkout (`checkoutRelease`), or
+ * undefined, read once the run and its checkout are locked (`lockRunCheckout`).
  */
 export async function runCheckoutReleased(
   query: TransactionQuery,
   id: string
-): Promise<'gone' | 'removing' | undefined> {
+): Promise<ResumeCheckoutReleasedError | undefined> {
   await lockRunCheckout(query, id);
-  const { rows } = await query<{ released: string | null }>(
-    `SELECT ${checkoutRelease()} AS released FROM remote_agent_workflow_runs WHERE id = $1`,
+  return checkoutRefusal(query, id);
+}
+
+/** `runCheckoutReleased` without the locks, for a caller that moves nothing on the answer. */
+export async function checkoutRefusal(
+  query: TransactionQuery,
+  id: string
+): Promise<ResumeCheckoutReleasedError | undefined> {
+  const { rows } = await query<{
+    status: string;
+    parent_run_id: string | null;
+    released: 'gone' | 'removing' | null;
+  }>(
+    `SELECT status, parent_run_id, ${checkoutRelease()} AS released
+       FROM remote_agent_workflow_runs WHERE id = $1`,
     [id, null]
   );
-  const released = rows[0]?.released;
-  return released === 'gone' || released === 'removing' ? released : undefined;
+  const row = rows[0];
+  if (!row?.released) return undefined;
+  return new ResumeCheckoutReleasedError(
+    id,
+    readWorkflowRunStatus(id, row.status),
+    row.released === 'gone',
+    row.parent_run_id
+  );
 }
 
 /** SQL fragment reading an integer from a JSON column at a dotted key path. */

@@ -6,9 +6,12 @@
  * the checkout, which may still clear, every pass retries it.
  */
 import { expect, test } from 'bun:test';
-import { listAttentionQueue } from '@archon/workflows/attention-queue';
+import { hostname } from 'node:os';
+import { WORKTREE_REMOVAL_OWNER } from '@archon/isolation/types';
+import { attentionQueueItemSchema, listAttentionQueue } from '@archon/workflows/attention-queue';
 import { readItemOfRun } from '@archon/workflows/item-read';
 import { CONTINUATION_RETRY_MS, type WorkflowResumeCursor } from '@archon/workflows/store';
+import { readContinuationGiveUp } from '@archon/workflows/schemas/continuation-give-up';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import { CONFORMANCE_CODEBASE_ID } from '@archon/workflows/store-conformance';
 import { resumeRefusalOf } from '../operations/workflow/resume-refusal';
@@ -16,7 +19,11 @@ import {
   wakeDueWorkflowContinuations,
   type ContinuationAdmission,
 } from '../workflows/continuation-resume';
-import { create as registerCheckout, withCheckoutRemoval } from './isolation-environments';
+import {
+  create as registerCheckout,
+  updateMetadata as updateCheckoutMetadata,
+  withCheckoutRemoval,
+} from './isolation-environments';
 import { itemDeps, type Harness } from './item-asks.conformance';
 
 const due = '2026-01-02T00:00:00.000Z';
@@ -40,7 +47,8 @@ export function describeSqlCheckoutGoneWakeConformance(makeHarness: () => Promis
   async function seed(
     harness: Harness,
     key: string,
-    status: 'failed' | 'paused'
+    status: 'failed' | 'paused',
+    parentRunId?: string
   ): Promise<{ runId: string; checkout: Awaited<ReturnType<typeof registerCheckout>> }> {
     const path = `/conformance/worktrees/${key}`;
     const checkout = await registerCheckout({
@@ -56,7 +64,7 @@ export function describeSqlCheckoutGoneWakeConformance(makeHarness: () => Promis
       user_message: '',
       codebase_id: CONFORMANCE_CODEBASE_ID,
       working_path: path,
-      item_key: key,
+      ...(parentRunId === undefined ? { item_key: key } : { parent_run_id: parentRunId }),
     });
     await store.claimPendingWorkflowRun(run.id);
     if (status === 'failed') {
@@ -69,7 +77,7 @@ export function describeSqlCheckoutGoneWakeConformance(makeHarness: () => Promis
   }
 
   /** One wake pass at `now`, resuming through the store as an engine's resume does. */
-  async function pass(harness: Harness, now: Date) {
+  async function pass(harness: Harness, now: Date, store = harness.store) {
     const resume = async (
       run: WorkflowRun,
       cursor: WorkflowResumeCursor
@@ -83,7 +91,7 @@ export function describeSqlCheckoutGoneWakeConformance(makeHarness: () => Promis
         return { kind: 'refused', refusal, error };
       }
     };
-    const outcomes = await wakeDueWorkflowContinuations(harness.store, now, resume);
+    const outcomes = await wakeDueWorkflowContinuations(store, now, resume);
     return new Map(outcomes.map(outcome => [outcome.runId, outcome.kind]));
   }
 
@@ -108,15 +116,35 @@ export function describeSqlCheckoutGoneWakeConformance(makeHarness: () => Promis
         await withCheckoutRemoval(checkout, { force: true }, markDestroyed => markDestroyed());
       const now = new Date(Date.parse(due) + 1000);
 
-      const first = await pass(harness, now);
+      // After every write of the pass, the failed run holds its schedule or the give-up,
+      // never both or neither: a pass cut off between two writes would hide the stop.
+      const store = {
+        ...harness.store,
+        updateWorkflowRun: async (
+          ...write: Parameters<typeof harness.store.updateWorkflowRun>
+        ): Promise<void> => {
+          await harness.store.updateWorkflowRun(...write);
+          const metadata = (await harness.store.getWorkflowRun(failed.runId))?.metadata;
+          expect(metadata?.scheduled_resume == null).toBe(
+            metadata?.continuation_given_up !== undefined
+          );
+        },
+      };
+      const first = await pass(harness, now, store);
       expect(first.get(failed.runId)).toBe('failed');
       expect(first.get(paused.runId)).toBe('failed');
-      for (const { runId } of [failed, paused]) {
+      // The record is read with every key an older binary requires, the cursor included.
+      for (const [{ runId }, cursor] of [
+        [failed, { kind: 'quota', attempt: schedule.attempt, resumeAt: due }],
+        [paused, { kind: 'wait', nodeId: timeWait.nodeId, resumeAt: due }],
+      ] as const) {
         const run = await harness.store.getWorkflowRun(runId);
-        expect(run?.metadata.continuation_given_up).toMatchObject({
+        expect(readContinuationGiveUp(run?.metadata ?? {})).toEqual({
           reason: 'checkout_gone',
+          at: expect.any(String),
           attempts: 1,
-          path: run?.working_path,
+          path: run?.working_path ?? null,
+          cursor: expect.objectContaining(cursor),
         });
       }
 
@@ -131,8 +159,8 @@ export function describeSqlCheckoutGoneWakeConformance(makeHarness: () => Promis
       expect(failedReads.standing).toMatchObject({ state: 'failed', runId: failed.runId });
       expect(failedReads.listed).toEqual([expect.objectContaining({ kind: 'stopped' })]);
 
-      // The paused run is listed with the give-up and what works for a paused run, and the
-      // item stands stopped at it.
+      // The paused run is listed with the give-up, in the published fields of an unreadable
+      // entry alone, and the item stands stopped at it.
       const pausedReads = await reads(harness, paused.runId);
       expect(pausedReads.listed).toEqual([
         expect.objectContaining({
@@ -141,11 +169,13 @@ export function describeSqlCheckoutGoneWakeConformance(makeHarness: () => Promis
           detail: expect.stringContaining(`archon workflow abandon ${paused.runId}`),
         }),
       ]);
+      const [entry] = pausedReads.listed;
+      expect(entry).toEqual(attentionQueueItemSchema.parse(entry));
       expect(pausedReads.standing).toMatchObject({ state: 'stopped', runId: paused.runId });
 
-      // Abandoning the paused run, and a restart superseding the failed one, clear the stops.
+      // Ending the paused run, and a newer step on the failed run's item, close the entries.
       await harness.store.cancelWorkflowRun(paused.runId);
-      const restart = await harness.store.createWorkflowRun({
+      const newer = await harness.store.createWorkflowRun({
         workflow_name: 'build',
         user_message: '',
         codebase_id: CONFORMANCE_CODEBASE_ID,
@@ -153,7 +183,76 @@ export function describeSqlCheckoutGoneWakeConformance(makeHarness: () => Promis
       });
       expect((await reads(harness, paused.runId)).listed).toEqual([]);
       expect((await reads(harness, failed.runId)).listed).toEqual([]);
-      expect((await reads(harness, restart.id)).standing?.state).not.toBe('failed');
+      expect((await reads(harness, newer.id)).standing?.state).not.toBe('failed');
+    } finally {
+      await harness.close();
+    }
+  });
+
+  test('a sub-run on a gone checkout is sent to its parent, not restarted alone', async () => {
+    const harness = await makeHarness();
+    try {
+      const parent = await seed(harness, 'parent', 'paused');
+      const child = await seed(harness, 'child', 'paused', parent.runId);
+      await withCheckoutRemoval(child.checkout, { force: true }, destroyed => destroyed());
+      await pass(harness, new Date(Date.parse(due) + 1000));
+      const refusal = await harness.store.readCheckoutRefusal(child.runId);
+      const [listed] = (await reads(harness, child.runId)).listed;
+      for (const advice of [refusal?.message, listed && 'detail' in listed ? listed.detail : '']) {
+        expect(advice).toContain(parent.runId);
+        expect(advice).not.toContain('--supersedes');
+      }
+    } finally {
+      await harness.close();
+    }
+  });
+
+  test('a paused run a host gave up on for its source stands stopped too', async () => {
+    const harness = await makeHarness();
+    try {
+      const { runId } = await seed(harness, 'source-unreadable', 'paused');
+      await harness.store.updateWorkflowRun(runId, {
+        metadata: {
+          continuation_given_up: {
+            at: due,
+            attempts: 3,
+            path: '/conformance/source/manifest.json',
+            cursor: { kind: 'wait', nodeId: timeWait.nodeId, resumeAt: due },
+          },
+        },
+      });
+      const { standing, listed } = await reads(harness, runId);
+      expect(listed).toMatchObject([{ kind: 'unreadable', reason: 'continuation_given_up' }]);
+      expect(standing).toMatchObject({ state: 'stopped', runId });
+    } finally {
+      await harness.close();
+    }
+  });
+
+  test('a removal claim whose owner died is retried however long it stands', async () => {
+    const harness = await makeHarness();
+    try {
+      const seeded = [
+        await seed(harness, 'failed-dead-claim', 'failed'),
+        await seed(harness, 'paused-dead-claim', 'paused'),
+      ];
+      for (const { checkout } of seeded)
+        await updateCheckoutMetadata(checkout.id, {
+          [WORKTREE_REMOVAL_OWNER]: {
+            host: hostname(),
+            pid: process.pid,
+            instance: 'previous-incarnation',
+          },
+        });
+      const yearLater = Date.parse(due) + 365 * 24 * 60 * 60 * 1000;
+      for (const at of [yearLater, yearLater + CONTINUATION_RETRY_MS + 1000]) {
+        const outcomes = await pass(harness, new Date(at));
+        for (const { runId } of seeded) {
+          expect(outcomes.get(runId)).toBe('failed');
+          const run = await harness.store.getWorkflowRun(runId);
+          expect(run?.metadata.continuation_given_up).toBeUndefined();
+        }
+      }
     } finally {
       await harness.close();
     }

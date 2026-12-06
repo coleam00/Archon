@@ -17,7 +17,6 @@ import {
   TOOL_CALL_ATTENTION_METADATA_KEY,
   readCapacityWait,
   workflowRunStatusSchema,
-  type WorkflowRunStatus,
 } from '@archon/workflows/schemas/workflow-run';
 import { resourceResumeBlocker, resumeRefusal } from '@archon/workflows/resource-start-store';
 import {
@@ -53,7 +52,12 @@ import {
   UNKNOWN_OUTCOME_EVENT_TYPES,
 } from '@archon/workflows/unknown-outcome';
 import { normalizeWorkflowRun, type WorkflowRunRow } from './workflow-run-normalization';
-import { getLog, normalizeMetadata, runCheckoutReleased } from './workflow-run-shared';
+import {
+  checkoutRefusal,
+  getLog,
+  normalizeMetadata,
+  runCheckoutReleased,
+} from './workflow-run-shared';
 
 /**
  * List every resumable (failed/paused) run of a workflow scoped to (parent conversation,
@@ -90,10 +94,7 @@ export async function listResumableRunsByParentConversation(
   }
 }
 
-type PriorRunRow = Pick<
-  WorkflowRunRow,
-  'status' | 'metadata' | 'files_retired_at' | 'parent_run_id'
-> & {
+type PriorRunRow = Pick<WorkflowRunRow, 'status' | 'metadata' | 'files_retired_at'> & {
   resource_key?: string | null;
   item_id?: string | null;
 };
@@ -101,7 +102,7 @@ type PriorRunRow = Pick<
 /** Pin the run row (and its admitted resource request, if any) for the resume transaction. */
 async function lockPriorRun(query: TransactionQuery, id: string): Promise<PriorRunRow | undefined> {
   const priorRows = await query<PriorRunRow>(
-    `SELECT w.status, w.metadata, q.resource_key, w.item_id, w.files_retired_at, w.parent_run_id
+    `SELECT w.status, w.metadata, q.resource_key, w.item_id, w.files_retired_at
        FROM remote_agent_workflow_runs w
        LEFT JOIN remote_agent_resource_start_requests q
          ON q.id = w.id AND q.status = 'admitted'
@@ -285,7 +286,7 @@ export async function resumeWorkflowRun(
     | { rowCount: 0 }
     | { busy: WorkflowResourceBusyError | WorkflowItemHeldError | RunLimitError }
     | { retired: string }
-    | { checkoutReleased: { status: WorkflowRunStatus; gone: boolean; parent: string | null } }
+    | { released: ResumeCheckoutReleasedError }
     | { admitted: WorkflowRun };
   try {
     updateResult = await getDatabase().withTransaction(async query => {
@@ -305,14 +306,7 @@ export async function resumeWorkflowRun(
         return { rowCount: 0 };
       // Refused before any write, so the run keeps its status.
       const released = await runCheckoutReleased(query, id);
-      if (released)
-        return {
-          checkoutReleased: {
-            status: workflowRunStatusSchema.parse(prior.status),
-            gone: released === 'gone',
-            parent: prior.parent_run_id,
-          },
-        };
+      if (released) return { released };
       // A paused or running run still holds its item; a failed one gave it up.
       const held =
         prior.status === 'failed' && prior.item_id != null
@@ -335,13 +329,7 @@ export async function resumeWorkflowRun(
   }
   if ('busy' in updateResult) throw updateResult.busy;
   if ('retired' in updateResult) throw new RunFilesRetiredError(updateResult.retired);
-  if ('checkoutReleased' in updateResult)
-    throw new ResumeCheckoutReleasedError(
-      id,
-      updateResult.checkoutReleased.status,
-      updateResult.checkoutReleased.gone,
-      updateResult.checkoutReleased.parent
-    );
+  if ('released' in updateResult) throw updateResult.released;
 
   if ('rowCount' in updateResult) {
     // CAS miss: the row is no longer resumable — deleted, terminal, or already
@@ -372,9 +360,11 @@ export async function resumeWorkflowRun(
   return updateResult.admitted;
 }
 
-/** See `IWorkflowStore.readCheckoutRelease`. */
-export async function readCheckoutRelease(id: string): Promise<'gone' | 'removing' | undefined> {
-  return getDatabase().withTransaction(query => runCheckoutReleased(query, id));
+/** See `IWorkflowStore.readCheckoutRefusal`. */
+export async function readCheckoutRefusal(
+  id: string
+): Promise<ResumeCheckoutReleasedError | undefined> {
+  return checkoutRefusal((sql, params) => pool.query(sql, params), id);
 }
 
 export async function recoverCancelledFanOutRun(id: string): Promise<WorkflowRun> {
@@ -392,9 +382,7 @@ export async function recoverCancelledFanOutRun(id: string): Promise<WorkflowRun
   try {
     return await getDatabase().withTransaction(async query => {
       const released = await runCheckoutReleased(query, id);
-      // A cancelled fan-out child's message sends it to its parent without naming one.
-      if (released)
-        throw new ResumeCheckoutReleasedError(id, 'cancelled', released === 'gone', null);
+      if (released) throw released;
       // A child recovered after its whole tree ended would revive the tree without room.
       const full = await runLimitRefusal(query, id);
       if (full) throw full;

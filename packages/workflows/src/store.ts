@@ -52,6 +52,7 @@ import type {
   WorkflowEventInput,
   WorkflowEventType,
 } from './store/event-types';
+import type { ResumeCheckoutReleasedError } from './store/errors';
 import type { DagResumeSnapshot } from './store/resume-snapshot';
 import type { WorkflowRunFailureOptions } from './workflow-run-failure';
 import type {
@@ -638,12 +639,11 @@ export interface IWorkflowStore
    */
   resumeWorkflowRun(id: string, cursor?: ResumeClaimCursor): Promise<WorkflowRun>;
   /**
-   * Whether run `id`'s checkout is released, read as `resumeWorkflowRun` reads it: `gone` when
-   * no record of it is active, `removing` while a removal claim holds it, or undefined. A
-   * continuation reads it before any check of this host, so a gone checkout is known even
-   * where its directory is missing; `resumeWorkflowRun` still refuses in its own write.
+   * The refusal `resumeWorkflowRun` would throw now for run `id`'s released checkout, or
+   * undefined. A continuation reads it before any check of its own host, so a gone checkout is
+   * known even where its directory is missing; a resume still refuses in its own write.
    */
-  readCheckoutRelease(id: string): Promise<'gone' | 'removing' | undefined>;
+  readCheckoutRefusal(id: string): Promise<ResumeCheckoutReleasedError | undefined>;
   /**
    * Give back the resource slot of a run admitted through a resource start, while it is
    * still paused at exactly `cursor`, and clear any capacity wait it carries. Called once

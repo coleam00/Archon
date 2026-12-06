@@ -493,8 +493,7 @@ describe('POST /api/workflows/runs/:runId/resume', () => {
       method: 'POST',
     });
     expect(response.status).toBe(409);
-    const body = (await response.json()) as { error: string };
-    expect(body.error).toBe(released.message);
+    expect(await response.json()).toEqual({ error: released.message });
     expect(mockExecuteWorkflow).not.toHaveBeenCalled();
   });
 
