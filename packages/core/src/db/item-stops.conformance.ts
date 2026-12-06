@@ -127,9 +127,25 @@ export function describeSqlItemStopConformance(makeHarness: () => Promise<Harnes
       const stop = await completeOnItem(harness, 'deliver', 'replan', 'The plan missed it.');
       const later = await completeOnItem(harness, 'plan', 'landed');
       expect(await stopped()).toEqual([]);
+      // The stored marker is the deleted run's own tie value, which older binaries also read:
+      // SQLite's rowid, PostgreSQL's id.
+      const { getDatabaseType } = await import('./connection');
+      const tie = getDatabaseType() === 'sqlite' ? 'rowid' : 'id';
+      const deletedTie = (
+        await harness.db.query<{ tie: unknown }>(
+          `SELECT ${tie} AS tie FROM remote_agent_workflow_runs WHERE id = $1`,
+          [later]
+        )
+      ).rows[0]?.tie;
       const { deleteWorkflowRun } = await import('./workflow-run-writes');
       await deleteWorkflowRun(later);
       expect(await stopped()).toEqual([]);
+      const stored = await harness.db.query<{ moved_on_tie: unknown }>(
+        `SELECT i.moved_on_tie FROM remote_agent_items i
+          JOIN remote_agent_workflow_runs r ON r.item_id = i.id WHERE r.id = $1`,
+        [stop]
+      );
+      expect(String(stored.rows[0]?.moved_on_tie)).toBe(String(deletedTie));
       // Nothing about the stop was erased: its run still records it.
       expect((await harness.store.getWorkflowRun(stop))?.metadata).toHaveProperty('item_stopped');
     } finally {

@@ -19,6 +19,13 @@ export const descriptor = providerPluginDescriptorSchema.parse({
       vendor: 'anthropic',
       displayName: 'Anthropic',
       kinds: ['api_key', 'subscription'],
+      // CLAUDE_API_KEY is Archon's alias, mirrored to ANTHROPIC_API_KEY before Claude Code starts.
+      envVars: [
+        'ANTHROPIC_API_KEY',
+        'CLAUDE_API_KEY',
+        'CLAUDE_CODE_OAUTH_TOKEN',
+        'ANTHROPIC_AUTH_TOKEN',
+      ],
     }).specs,
   },
   configSchema: z.toJSONSchema(configSchemas.install, { io: 'input' }),
