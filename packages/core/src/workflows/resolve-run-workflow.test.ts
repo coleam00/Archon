@@ -139,6 +139,27 @@ describe('resolveRunWorkflow', () => {
     if (result.ok) expect(result.workflow.description).toBe('Legacy live graph');
   });
 
+  test('continues a run whose command file is empty, captured or not', async () => {
+    const root = trackTempRoot(await mkdtemp(join(tmpdir(), 'archon-resolve-empty-command-')));
+    const source = join(root, 'source');
+    await mkdir(join(source, '.archon', 'workflows'), { recursive: true });
+    await mkdir(join(source, '.archon', 'commands'), { recursive: true });
+    await writeFile(
+      join(source, '.archon', 'workflows', 'continued.yaml'),
+      'name: continued\ndescription: d\nnodes:\n  - id: plan\n    command: plan\n'
+    );
+    await writeFile(join(source, '.archon', 'commands', 'plan.md'), '');
+    const capture = await captureWorkflowSource({
+      sourceRoot: source,
+      captureRoot: join(root, 'capture'),
+    });
+
+    for (const run of [makeRun({ metadata: capturedMetadata(capture) }), makeRun()]) {
+      const result = await resolveRunWorkflow(workflowDeps(), run, source, {});
+      expect(result.ok).toBe(true);
+    }
+  });
+
   test('refuses a non-exact legacy workflow with a suggestion', async () => {
     const root = trackTempRoot(await mkdtemp(join(tmpdir(), 'archon-exact-legacy-run-')));
     await writeWorkflow(root, 'Exact name only');

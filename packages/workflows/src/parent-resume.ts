@@ -10,6 +10,7 @@ import { safeSendMessage } from './platform-messages';
 import { resolveWorkflowName } from './router';
 import { hydrateResumableRun } from './run-resume';
 import { resolveContinuationWorkflow } from './run-source';
+import { discoverWorkflowsWithConfig } from './workflow-discovery';
 import type {
   ResolvedWorkflow,
   WorkflowExecutionResult,
@@ -19,7 +20,6 @@ import type {
 import { isApprovalContext, isFanOutBlockReleased, isRunBlockedOnChild } from './schemas';
 import { continuablePauseCursor } from './store';
 import { requireTerminalStatusWrite } from './terminal-status-write';
-import { discoverWorkflowsWithConfig } from './workflow-discovery';
 
 /** Lazy-initialized logger, under the executor name these events have always carried. */
 let cachedLog: ReturnType<typeof createLogger> | undefined;
@@ -286,7 +286,13 @@ async function resolveParentResumeWorkflow(
   const continuation = await resolveContinuationWorkflow(deps, parent, cwd);
   if (continuation) return continuation.workflow;
   // Only runs predating source capture may resolve from the live checkout.
-  const { workflows } = await discoverWorkflowsWithConfig(cwd, deps.loadConfig, deps.providers);
+  const { workflows } = await discoverWorkflowsWithConfig(
+    cwd,
+    deps.loadConfig,
+    deps.providers,
+    undefined,
+    { admittedRun: true }
+  );
   return resolveWorkflowName(
     parent.workflow_name,
     workflows.map(entry => entry.workflow)
