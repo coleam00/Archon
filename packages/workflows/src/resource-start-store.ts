@@ -39,7 +39,7 @@ import {
 } from './schemas/workflow-run';
 import type { ProcessOwner } from '@archon/paths/process-owner';
 import type { WorkflowResource } from './schemas/resource-name';
-import type { ResumeClaimCursor, ResumeRefusal } from './store';
+import type { ResumeClaimCursor, ResumeRefusedState } from './store';
 import { itemHolder } from './item-hold';
 import type { StartLimitStanding } from './start-limit';
 
@@ -643,7 +643,7 @@ export function resourceResumeBlocker(
 export function resumeRefusal(
   run: Pick<WorkflowRun, 'status' | 'metadata'>,
   cursor: ResumeClaimCursor | undefined
-): ResumeRefusal {
+): ResumeRefusedState {
   if (run.status !== 'paused') return 'failed';
   const wait = pendingWorkflowWaitDeadline(run);
   const ready =

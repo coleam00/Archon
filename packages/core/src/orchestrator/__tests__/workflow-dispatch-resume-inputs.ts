@@ -323,7 +323,7 @@ export function registerResumeInputTests(fixture: ReturnType<typeof setupRouting
     await fixture.dispatchLosingResumeRace(platform, { stlye: 'terse' });
 
     const sent = platform.sendMessage.mock.calls.map(c => String(c[1])).join('\n');
-    expect(sent).toContain('already being resumed');
+    expect(sent).toContain('is already continuing in another process');
     expect(sent).toContain('stlye');
     expect(mockExecuteWorkflow).not.toHaveBeenCalled();
   });
@@ -337,7 +337,7 @@ export function registerResumeInputTests(fixture: ReturnType<typeof setupRouting
     await fixture.dispatchLosingResumeRace(platform);
 
     const sent = platform.sendMessage.mock.calls.map(c => String(c[1])).join('\n');
-    expect(sent).toContain('already being resumed');
+    expect(sent).toContain('is already continuing in another process');
     expect(sent).not.toContain('--input');
     expect(sent).not.toContain("requires input 'diff'");
     expect(mockExecuteWorkflow).not.toHaveBeenCalled();
@@ -358,8 +358,8 @@ export function registerResumeInputTests(fixture: ReturnType<typeof setupRouting
     expect(sent).not.toContain('Error:');
     expect(mockExecuteWorkflow).not.toHaveBeenCalled();
     expect(mockLogger.info).toHaveBeenCalledWith(
-      expect.objectContaining({ runId: 'raced-run-1', refusal: 'paused' }),
-      'orchestrator.resume_resource_busy'
+      expect.objectContaining({ runId: 'raced-run-1', refusal: 'resource_busy' }),
+      'orchestrator.resume_refused'
     );
   });
 

@@ -9,7 +9,7 @@ import { isResumeSuperseded, pendingDurableWait } from './workflow-wait-continua
 
 describe('isResumeSuperseded', () => {
   it('recognizes a lease collision, directly or as a cause', () => {
-    const collision = new RunLiveOwnerAlreadyOwnedError('/run.sock');
+    const collision = new RunLiveOwnerAlreadyOwnedError('run-1', '/run.sock');
     expect(isResumeSuperseded(collision)).toBe(true);
     expect(isResumeSuperseded(new Error('Cannot resume workflow', { cause: collision }))).toBe(
       true

@@ -20,7 +20,7 @@ import {
   readCancelledByNode,
 } from '@archon/workflows/schemas/run-terminal-reason';
 import {
-  ResumeRefusedError,
+  resumeRefusalOf,
   assertAnswerAdmissible,
   assertResponseAccepted,
   expectedGateForOccurrence,
@@ -35,6 +35,7 @@ import {
   resolveDiscoveryCwdForCodebase,
   resolveRunIdArg,
   spelledForCli,
+  cliResumeRefusalError,
 } from './workflow-shared';
 import { runDetachedControlCommand } from './workflow-detach';
 import { assertResumeWorkingPathExists } from './workflow-isolation';
@@ -53,13 +54,10 @@ export async function workflowResumeCommand(
   cwd?: string,
   detach?: boolean
 ): Promise<number> {
-  // A run whose owner still answers is the one refusal with a CLI next step to name.
-  // Cancel is not that step: it records the run `cancelled`, which resume refuses.
   const resumeWorkflowOp = (id: string): Promise<WorkflowRun> =>
     host.operations.resumeWorkflow(id, { kind: 'operator' }).catch((error: unknown) => {
-      if (!(error instanceof ResumeRefusedError) || error.reason !== 'live_owner') throw error;
-      const hint = 'Resume it once that process is gone; cancel would end the run for good.';
-      throw new Error(`${error.message}\n${hint}`, { cause: error });
+      const refusal = resumeRefusalOf(error);
+      throw refusal === undefined ? error : cliResumeRefusalError(refusal, error);
     });
 
   // --detach: validate read-only (resumeWorkflowOp checks the run is resumable),

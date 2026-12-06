@@ -2960,7 +2960,7 @@ export interface paths {
             'application/json': components['schemas']['Error'];
           };
         };
-        /** @description Resource busy; the run keeps its state */
+        /** @description Other work holds what the run needs (resource, item, run limit, checkout or claim); the run keeps its state */
         409: {
           headers: {
             [name: string]: unknown;

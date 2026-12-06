@@ -305,7 +305,10 @@ test('a row waiting for capacity is deferred and keeps its outcome', async () =>
   const outcomes = await wakeDueWorkflowContinuations(
     store,
     new Date('2026-08-24T11:00:00.000Z'),
-    async () => ({ kind: 'waiting_for_capacity', blocker, message: 'busy' })
+    async () => ({
+      kind: 'refused',
+      refusal: { kind: 'resource_busy', state: 'waiting', blocker, message: 'busy' },
+    })
   );
   expect(outcomes).toEqual([
     { runId: 'full', kind: 'waiting_for_capacity', blocker, message: 'busy' },
@@ -646,7 +649,10 @@ for (const replacement of [false, true]) {
     mockWarn.mockClear();
     const resume = mock(async () => {
       await loadWorkflowSource(root);
-      return { kind: 'not-accepted' as const };
+      return {
+        kind: 'refused' as const,
+        refusal: { kind: 'already_continuing' as const, message: 'continuing' },
+      };
     });
     for (let i = 0; i < 8; i++)
       await wakeDueWorkflowContinuations(store, new Date('2026-08-24T12:00:00Z'), resume);

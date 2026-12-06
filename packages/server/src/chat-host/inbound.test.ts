@@ -30,11 +30,13 @@ const { registerChatInbound } = await import('./inbound');
 /** A resume refused for capacity, with the refusal the store derives from the run's state. */
 const refuseForCapacity = (): void => {
   resume.mockImplementationOnce(async (_host: unknown, run: unknown) => ({
-    kind:
-      resumeRefusal(run as WorkflowRun, undefined) === 'waiting'
-        ? 'waiting_for_capacity'
-        : 'resource_busy',
-    message: 'busy',
+    kind: 'refused',
+    refusal: {
+      kind: 'resource_busy',
+      state: resumeRefusal(run as WorkflowRun, undefined),
+      blocker: { kind: 'run', id: 'holder' },
+      message: 'busy',
+    },
   }));
 };
 
@@ -354,8 +356,8 @@ test('a resume refused for its released checkout is refused with the service mes
     [failed.id]
   );
   resume.mockImplementationOnce(async () => ({
-    kind: 'checkout_released',
-    message: 'worktree removed; restart it',
+    kind: 'refused',
+    refusal: { kind: 'checkout_released', message: 'worktree removed; restart it' },
   }));
   expect(
     await action({ runId: failed.id, action: 'resume', sender: { platformUserId: 'starter' } })
