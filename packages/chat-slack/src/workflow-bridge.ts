@@ -526,8 +526,14 @@ function parseApprovalAction(action: ButtonAction): SlackApprovalAction | undefi
   return nodeId ? { runId, nodeId, decision } : undefined;
 }
 
-function notResumedNote(result: { waitingForCapacity?: true }): string {
-  return result.waitingForCapacity ? CAPACITY_WAIT_NOTE : RESUME_NOT_ACCEPTED_NOTE;
+function notResumedNote(result: {
+  waitingForCapacity?: true;
+  refusal?: { message: string };
+}): string {
+  if (result.waitingForCapacity) return CAPACITY_WAIT_NOTE;
+  return result.refusal
+    ? `recorded — not resumed: ${result.refusal.message}`
+    : RESUME_NOT_ACCEPTED_NOTE;
 }
 
 function rejectionNote(result: Extract<RunActionResult, { kind: 'rejected' }>): string {

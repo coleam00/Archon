@@ -293,6 +293,12 @@ answers existed; continue it with the `resume` run action. The host refuses an a
 occurrence that is no longer open, so a stale button reports the run's current state instead
 of answering a later pause.
 
+A run action that records an answer or a decision reports whether the run continued
+(`resumed`). When it did not because the resume was refused, the result carries
+`refusal: {kind, message}`; show `message` to the operator. The set of `kind` values is open,
+so treat a kind the plugin does not know like any other refusal. `waitingForCapacity: true`
+means the run kept its place and continues once its resource frees.
+
 Crashes and retryable start failures restart with backoff from one to thirty seconds.
 A non-retryable start failure requires a server restart after correcting the configuration.
 Outbound requests time out after thirty seconds; two consecutive timeouts restart the

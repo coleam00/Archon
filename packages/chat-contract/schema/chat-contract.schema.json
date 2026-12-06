@@ -1301,6 +1301,22 @@
             "waitingForCapacity": {
               "type": "boolean",
               "const": true
+            },
+            "refusal": {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "message": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "message"
+              ]
             }
           },
           "required": [
@@ -1335,6 +1351,22 @@
               "type": "boolean",
               "const": true
             },
+            "refusal": {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "message": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "message"
+              ]
+            },
             "cleanupWarnings": {
               "type": "array",
               "items": {
@@ -1364,6 +1396,22 @@
             "waitingForCapacity": {
               "type": "boolean",
               "const": true
+            },
+            "refusal": {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "message": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "message"
+              ]
             }
           },
           "required": [
@@ -1384,6 +1432,22 @@
             "waitingForCapacity": {
               "type": "boolean",
               "const": true
+            },
+            "refusal": {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "message": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind",
+                "message"
+              ]
             }
           },
           "required": [
