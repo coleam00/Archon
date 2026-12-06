@@ -70,6 +70,27 @@ describe('requestJson errors', () => {
 });
 
 describe('errorDetail', () => {
+  afterEach(() => {
+    globalThis.fetch = originalFetch;
+    (globalThis as { window?: unknown }).window = originalWindow;
+  });
+
+  test('shows the server message of a long error body, not truncated JSON', async () => {
+    const detail = `dangling depends_on: ${'x'.repeat(300)}`;
+    respond(400, JSON.stringify({ error: 'Workflow definition is invalid', detail }));
+
+    expect(errorDetail(await caught())).toBe(`Workflow definition is invalid: ${detail}`);
+  });
+
+  test('bounds a long body that is not the API error shape', async () => {
+    respond(502, `<html>${'x'.repeat(300)}</html>`);
+
+    const shown = errorDetail(await caught());
+
+    expect(shown.startsWith('<html>')).toBe(true);
+    expect(shown.length).toBeLessThan(210);
+  });
+
   test('HttpError → parsed server message', () => {
     const err = new HttpError(403, '/api/workflows/foo', JSON.stringify({ error: 'denied' }));
     expect(errorDetail(err)).toBe('denied');
