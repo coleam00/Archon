@@ -422,14 +422,23 @@ export async function readInstallFacts(source: ItemReadSource) {
   const hold = await source.store.getInstallHold();
   const held = await source.store.listAllHeldItemStarts();
   const preparing = await source.store.listPreparingStarts();
+  const { itemsWithoutRun } = source;
   return {
     hold,
     held,
     preparing,
     runLimit: await source.store.getRunLimit(),
     // The one queue reader, so a question here reads as `workflow attention` lists it,
-    // `owner_lost` included: a run whose owner is gone is the item's to decide on.
-    queue: splitAttentionRead(await listAttentionQueue(source)),
+    // `owner_lost` included: a run whose owner is gone is the item's to decide on. Its lost
+    // preparations come from the same read of the preparing starts as `preparing`.
+    queue: splitAttentionRead(
+      await listAttentionQueue({
+        ...source,
+        ...(itemsWithoutRun === undefined
+          ? {}
+          : { itemsWithoutRun: scope => itemsWithoutRun(scope, { preparing }) }),
+      })
+    ),
     // Shared by every placement of this read, so a linked item is placed once (`readLinked`).
     linkedDone: new Map<string, boolean>(),
     // By item id, so an item placed as a row and again as a linked item is read once.

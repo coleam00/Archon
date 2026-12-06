@@ -162,18 +162,11 @@ function inspectBinding(row: Record<string, unknown>): StartBindingInspection {
   };
 }
 
-/**
- * The typed refusal a rejected binding recorded, and the at-limit start a refusal at a start
- * limit requested, when it requested one. A refusal that does not read is left out; its
- * `error` text still says why.
- */
-function refusalOf(stored: unknown): Pick<StartBindingInspection, 'refusal' | 'atLimit'> {
+/** The typed refusal a rejected binding recorded; left out when it does not read. */
+function refusalOf(stored: unknown): Pick<StartBindingInspection, 'refusal'> {
   if (stored == null) return {};
   const refusal = bindingRefusalSchema.safeParse(parseStoredJson(stored));
-  if (!refusal.success) return {};
-  return refusal.data.atLimit
-    ? { refusal: refusal.data, atLimit: refusal.data.atLimit }
-    : { refusal: refusal.data };
+  return refusal.success ? { refusal: refusal.data } : {};
 }
 
 export const receiptBindingsSql = `SELECT b.*, r.id AS request_id, r.status AS request_status,

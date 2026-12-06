@@ -886,6 +886,65 @@ test('trigger list shows a refused binding with its forge refusal and omits the 
   }
 });
 
+test('trigger list shows the typed refusal a database store recorded beside its error', async () => {
+  const root = tempRoots(await mkdtemp(join(tmpdir(), 'archon-trigger-list-refusal-')));
+  const db = new SqliteAdapter(join(root, 'store.db'));
+  const spies = [
+    spyOn(connection, 'getDatabase').mockReturnValue(db),
+    spyOn(connection, 'getDialect').mockReturnValue(sqliteDialect),
+    spyOn(connection, 'getDatabaseType').mockReturnValue('sqlite'),
+  ];
+  const stdout = spyOn(process.stdout, 'write').mockImplementation(((
+    _chunk: unknown,
+    callback?: () => void
+  ) => {
+    callback?.();
+    return true;
+  }) as typeof process.stdout.write);
+  try {
+    const host = await hostForTest({ store: createWorkflowStore() });
+    const binding: ResourceStartBindingIntent = {
+      bindingId: 'refused',
+      bindingRevision: null,
+      hostId: 'host',
+      runAsUserId: 'operator',
+      resource: 'one',
+      capacity: 1,
+      overlap: 'queue',
+      launch: { cwd: root, workflowName: 'build', inputs: {}, isolation: { kind: 'in-place' } },
+    };
+    const accepted = acceptance(binding, 'typed');
+    await host.deps.store.acceptStartReceipt(accepted);
+    const identity = { receiptId: accepted.receipt.id, bindingId: 'refused', ownerId: 'owner' };
+    expect(await host.deps.store.claimStartBindingPreparation(identity)).toBe(true);
+    expect(
+      await host.deps.store.failStartBindingPreparation({
+        ...identity,
+        retryable: false,
+        error: 'launch_preparation_failed',
+        refusal: 'no_default_provider',
+      })
+    ).toBe(true);
+    await triggerCommand(host, 'list', [], {});
+    const [listed] = JSON.parse(stdout.mock.calls.map(call => String(call[0])).join('')) as {
+      refusedBindings: unknown[];
+    }[];
+    expect(listed.refusedBindings).toEqual([
+      {
+        bindingId: 'refused',
+        status: 'rejected',
+        error: 'launch_preparation_failed',
+        forgeRefusal: null,
+        refusal: { reason: 'no_default_provider' },
+      },
+    ]);
+  } finally {
+    stdout.mockRestore();
+    for (const spy of spies) spy.mockRestore();
+    await db.close();
+  }
+});
+
 test('trigger list names the run limit on a receipt whose queued start only the limit holds', async () => {
   const host = await hostForTest();
   const accepted = acceptance(

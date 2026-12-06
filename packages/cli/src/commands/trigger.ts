@@ -586,7 +586,9 @@ async function triggerInspect(host: WorkflowHost, args: string[]): Promise<void>
       bindings: await Promise.all(
         value.bindings.map(async binding => ({
           ...binding,
-          ...(binding.atLimit ? { atLimit: await atLimitStanding(host, binding.atLimit) } : {}),
+          ...(binding.refusal?.atLimit
+            ? { atLimit: await atLimitStanding(host, binding.refusal.atLimit) }
+            : {}),
           run:
             binding.disposition?.status === 'admitted'
               ? await inspectedRun(host, binding.disposition.runId)

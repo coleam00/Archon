@@ -338,7 +338,6 @@ export function describeSqlStartLimitConformance(makeHarness: () => Promise<Harn
       // The receipt read links the refused start to the start it requested, and carries the
       // typed refusal that `trigger list` and `trigger inspect` print.
       const inspected = (await store.getStartReceipt(refused.receiptId))?.bindings[0];
-      expect(inspected?.atLimit).toEqual({ receiptId: followUpId, workflow: 'escalate' });
       expect(inspected?.refusal).toEqual({
         reason: 'start_limit',
         limit: stop,

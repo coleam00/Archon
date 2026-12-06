@@ -245,6 +245,27 @@ test('an item that waits on a question with no open ask shows its state label, n
   }
 });
 
+test('a card whose run lost its owner says so and offers no answer', async () => {
+  const base = READS[0]!;
+  const runId = base.runs[0]?.id ?? 'run';
+  const read: ItemRead = {
+    ...base,
+    item: { ...base.item, id: 'id-issue-10', key: 'issue-10' },
+    standing: { runId, state: 'stopped', pack: base.standing.pack },
+    questions: [{ kind: 'owner_lost', ref: runId, run: { id: runId }, observedStatus: 'running' }],
+  } as unknown as ItemRead;
+  const view = await mount([read]);
+  try {
+    const card = view.container.querySelector('[data-item="issue-10"]');
+    expect(card?.textContent).not.toContain('waits for an answer');
+    expect(card?.querySelector('[data-item-reason]')?.textContent).toContain(
+      'lost the process running it'
+    );
+  } finally {
+    await view.unmount();
+  }
+});
+
 test('a failed card keeps its label top right and its PR as a button at its bottom', async () => {
   const base = READS[0]!;
   const failed: ItemRead = {
