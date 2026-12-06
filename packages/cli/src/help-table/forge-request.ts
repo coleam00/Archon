@@ -9,20 +9,33 @@ function isSchema(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-/** Every way to take one template from each list, in order. */
-function combinations(lists: string[][]): string[][] {
-  return lists.reduce<string[][]>(
-    (combined, list) => combined.flatMap(prefix => list.map(template => [...prefix, template])),
-    [[]]
-  );
+/** The placeholder that offers `values` for `name`, such as `<kind: issue|pr>`. */
+function choiceTemplate(name: string, values: unknown[]): string {
+  return `<${name}: ${values.join('|')}>`;
+}
+
+/** A field of an object template: its name and the templates of its value. */
+type FieldTemplates = [string, string[]];
+
+/** Every object that takes one template for each field, in field order. */
+function objectTemplates(fields: FieldTemplates[]): string[] {
+  return fields
+    .reduce<string[][]>(
+      (combined, [property, templates]) =>
+        combined.flatMap(prefix =>
+          templates.map(template => [...prefix, `${JSON.stringify(property)}:${template}`])
+        ),
+      [[]]
+    )
+    .map(chosen => `{${chosen.join(',')}}`);
 }
 
 /**
- * One object schema for alternatives that require the same properties with the same
- * templates and differ at most in the `const` of one property, which becomes the choice
- * between them. Undefined otherwise.
+ * The required fields and their templates, for alternatives that require the same properties
+ * with the same templates and differ at most in the `const` of one property, which becomes
+ * the choice between them. Undefined otherwise.
  */
-function mergedAlternatives(alternatives: unknown[]): Record<string, unknown> | undefined {
+function mergedAlternatives(alternatives: unknown[]): FieldTemplates[] | undefined {
   const objects = alternatives.filter(
     (alternative): alternative is Record<string, unknown> =>
       isSchema(alternative) &&
@@ -36,23 +49,26 @@ function mergedAlternatives(alternatives: unknown[]): Record<string, unknown> | 
     return fields.length === required.length && required.every(field => fields.includes(field));
   });
   if (!sameFields) return undefined;
-  const properties: Record<string, unknown> = {};
+  const merged: FieldTemplates[] = [];
   let choices = 0;
   for (const property of required) {
     const schemas = objects.map(object => (object.properties as Record<string, unknown>)[property]);
     if (schemas.every(schema => isSchema(schema) && 'const' in schema)) {
       const values = [...new Set(schemas.map(schema => (schema as { const: unknown }).const))];
       if (values.length > 1) choices += 1;
-      properties[property] = values.length === 1 ? { const: values[0] } : { enum: values };
+      const template =
+        values.length === 1 ? JSON.stringify(values[0]) : choiceTemplate(property, values);
+      merged.push([property, [template]]);
       continue;
     }
-    const templates = schemas.map(schema => JSON.stringify(exampleTemplates(schema, property)));
-    if (templates.some(template => template !== templates[0])) return undefined;
-    properties[property] = schemas[0];
+    const templates = schemas.map(schema => exampleTemplates(schema, property));
+    const first = JSON.stringify(templates[0]);
+    if (templates.some(other => JSON.stringify(other) !== first)) return undefined;
+    merged.push([property, templates[0]]);
   }
   // Two choices filled in independently would admit pairs that no alternative allows.
   if (choices > 1) return undefined;
-  return { type: 'object', properties, required };
+  return merged;
 }
 
 /**
@@ -70,7 +86,7 @@ function mergedAlternatives(alternatives: unknown[]): Record<string, unknown> | 
 export function exampleTemplates(schema: unknown, name = 'value'): string[] {
   if (!isSchema(schema)) throw new Error(`request schema at '${name}' is not an object`);
   if ('const' in schema) return [JSON.stringify(schema.const)];
-  if (Array.isArray(schema.enum)) return [`<${name}: ${schema.enum.join('|')}>`];
+  if (Array.isArray(schema.enum)) return [choiceTemplate(name, schema.enum)];
   const alternatives = schema.anyOf ?? schema.oneOf;
   if (Array.isArray(alternatives)) {
     // A `null` alternative adds no template: the request type above the example shows `| null`.
@@ -79,19 +95,16 @@ export function exampleTemplates(schema: unknown, name = 'value'): string[] {
     );
     const shapes = valued.length > 0 ? valued : alternatives;
     const merged = mergedAlternatives(shapes);
-    if (merged) return exampleTemplates(merged, name);
+    if (merged) return objectTemplates(merged);
     return [...new Set(shapes.flatMap(alternative => exampleTemplates(alternative, name)))];
   }
   switch (schema.type) {
     case 'object': {
       const properties = isSchema(schema.properties) ? schema.properties : {};
       const required = Array.isArray(schema.required) ? (schema.required as string[]) : [];
-      const fields = required.map(property =>
-        exampleTemplates(properties[property], property).map(
-          template => `${JSON.stringify(property)}:${template}`
-        )
+      return objectTemplates(
+        required.map(property => [property, exampleTemplates(properties[property], property)])
       );
-      return combinations(fields).map(chosen => `{${chosen.join(',')}}`);
     }
     case 'array':
       return exampleTemplates(schema.items, name).map(item => `[${item}]`);
