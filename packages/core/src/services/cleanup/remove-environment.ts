@@ -121,8 +121,9 @@ function destroyRegisteredWorktree(
 ): Promise<DestroyResult> {
   return isolationEnvDb.withWorktreeRegistration(env, async markDestroyed => {
     // The caller checked use before this claim. A run that started since then is not
-    // refused by it, while any run claimed from now on is (claimCheckoutReleased), so
-    // reading use again here closes the window. Throwing releases the claim.
+    // refused by it, so use is read again here. From now on the claim refuses a pending
+    // run's claim and a failed run's resume (claimCheckoutReleased); a paused or running
+    // run is counted by this re-read. Throwing releases the claim.
     if (!options?.force) {
       const inUse = await getActiveUseBlocker(env.id);
       if (inUse) throw new Error(`${inUse.display}; checkout kept`);

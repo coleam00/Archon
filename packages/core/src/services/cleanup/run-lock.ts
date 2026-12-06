@@ -53,7 +53,9 @@ export async function getUseBlocker(envId: string): Promise<UseBlocker | null> {
  * A running, pending or paused run on the environment, or a start that waits for its
  * checkout: what a removal re-reads once its claim is set (see removeEnvironment). A
  * failed run is left out, because the caller's own check already decided whether its
- * lock holds, and resuming it needs a claim the removal claim refuses.
+ * lock holds. Resuming it is refused while the claim is set: `resumeWorkflowRun` locks the
+ * checkout's records and reads `claimCheckoutReleased`, the predicate that also refuses a
+ * pending run's claim.
  */
 export async function getActiveUseBlocker(envId: string): Promise<UseBlocker | null> {
   const { releasedOwner, handoff } = await getEnvUse(envId, { kind: 'settled' });

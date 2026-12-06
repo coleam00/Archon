@@ -2290,6 +2290,8 @@ A run that failed before its checkout was prepared, such as a trigger start whos
 
 A `cancelled` run, such as one [`workflow abandon`](#workflow-abandon) ended, is refused too: abandon removes its worktree, so there is no checkout left to continue. That refusal prints the same command, which starts the run fresh from its record, without its completed nodes. With `--json`, either refusal's `{ "ok": false }` line carries the command as `restartCommand`. A `workflow:` sub-run gets no command: restarting it alone would run it outside its parent, so resume or abandon the parent instead.
 
+A failed run whose worktree directory is gone is refused before anything is admitted: resume reports that the run's working path no longer exists. A failed run whose worktree records were removed, or are being removed (for example by worktree cleanup) when the resume is admitted, is refused too and stays failed. That refusal says a retry can work only while the checkout still exists and no removal holds it, and otherwise names the same `--supersedes` command, with the same sub-run exception.
+
 With `--json` the command validates that the run is resumable, reports its state and returns without executing, because execution output would corrupt the JSON. To drive the run to completion, use the blocking form or `--detach`.
 
 `--detach` hands the resume to a background child that runs it without `--json`, so the run does continue, outside your shell. The acknowledgement carries `continues: true` and is sent only after the engine accepts the resume and clears the old pause. An immediate `workflow wait` can therefore report a new pause, even repeated attention at the same node, but never the cleared one. See [Detached control verbs](#detached-control-verbs).
