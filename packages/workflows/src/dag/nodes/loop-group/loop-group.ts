@@ -238,7 +238,8 @@ async function executeLoopGroupBody(
  * A completed group counts as a resumer for the nodes after it (#6470): for each outside
  * source it publishes the session `groupExports` resolves from what its owners forked.
  * At top level the export becomes a handle and a checkpoint row, which run resume restores
- * once the group completed. Inside an enclosing body it joins that body's owner cursors,
+ * once the group completed. Inside an enclosing body it is a handle of the current
+ * iteration, and for a source outside that body it also joins the body's owner cursors,
  * which every pause of the enclosing group persists, so it survives an approval there. A
  * failed or suspended group exports nothing.
  */
@@ -256,17 +257,19 @@ async function publishGroupExports({ ctx, node, resume }: LoopGroupRun): Promise
   });
   const inBody = ctx.loopGroupPath.length > 0;
   for (const { key, sourceId, cursor } of exports) {
-    if (inBody) {
-      // A source of the enclosing body is forked afresh each iteration, never carried.
-      if (!scopeNodes.some(n => n.id === sourceId)) ctx.bodySessionCursors?.set(key, cursor);
-      continue;
+    if (!inBody) {
+      await ctx.deps.store.upsertWorkflowRunNodeSession({
+        workflow_run_id: ctx.workflowRun.id,
+        node_id: ctx.stepNamePrefix + key,
+        provider: cursor.provider,
+        provider_session_id: cursor.sessionId,
+      });
+    } else if (!scopeNodes.some(n => n.id === sourceId)) {
+      // Carried with the owner cursors across iterations and pauses. A source of the
+      // enclosing body is forked afresh each iteration, so its export stays in this
+      // iteration's handles only.
+      ctx.bodySessionCursors?.set(key, cursor);
     }
-    await ctx.deps.store.upsertWorkflowRunNodeSession({
-      workflow_run_id: ctx.workflowRun.id,
-      node_id: ctx.stepNamePrefix + key,
-      provider: cursor.provider,
-      provider_session_id: cursor.sessionId,
-    });
     ctx.nodeSessionHandles?.set(key, cursor);
   }
   if (dropped.length > 0) {

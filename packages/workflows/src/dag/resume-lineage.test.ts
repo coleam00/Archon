@@ -153,6 +153,22 @@ describe('resolveResumeLineage', () => {
     });
   });
 
+  it('keeps a join after a later node also depends on a branch the join resolved', () => {
+    const nodes = [
+      node('s'),
+      node('a', ['s'], 's'),
+      node('b', ['s'], 's'),
+      node('join', ['a', 'b'], 's'),
+      node('report', ['join', 'a'], 's'),
+    ];
+    // The extra edge to `a` changes nothing: `join` already resolved it.
+    expect(resolve(nodes, 'report', 's')).toEqual({
+      forkKey: 'join',
+      chain: ['join'],
+      dropped: [],
+    });
+  });
+
   it('keeps a parallel resumer on a longer path from continuing its sibling', () => {
     const nodes = [node('s'), node('a', ['s'], 's'), node('x', ['s']), node('b', ['x'], 's')];
     expect(resolve(nodes, 'b', 's').forkKey).toBe('s');
@@ -203,6 +219,7 @@ describe('resolveResumeLineage', () => {
         ['fix', 'a'],
         ['fix', 'b'],
       ],
+      resolved: [],
     };
     expect(resolve(body, 'owner', 'source', [], entry)).toEqual({
       forkKey: 'fix',

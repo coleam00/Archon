@@ -299,6 +299,54 @@ export function registerLineageTests(fixture: ReturnType<typeof setupAddressable
     expect(resumedBy('report')).toEqual([['join-session', true]]);
   });
 
+  it('keeps a joining owner as the export across later rounds', async () => {
+    mockSessionPerPrompt();
+    await fixture.runAddressableWorkflow(
+      aroundGroup(
+        [
+          { id: 'a', prompt: 'a', context: { resume: 's' } },
+          { id: 'b', prompt: 'b', context: { resume: 's' } },
+          { id: 'join', prompt: 'join', context: { resume: 's' }, depends_on: ['a', 'b'] },
+        ],
+        2
+      )
+    );
+
+    // Round two: each owner forks its own last turn, and `join` again gives up `a` and `b`.
+    expect(resumedBy('join')).toEqual([
+      ['s-session', true],
+      ['join-session', true],
+    ]);
+    expect(resumedBy('report')).toEqual([['join-session-2', true]]);
+  });
+
+  it("hands a nested group's export to a consumer in the same iteration of the enclosing body", async () => {
+    mockSessionPerPrompt();
+    const loop = (nodes: unknown[]) => ({
+      max_iterations: 1,
+      until_bash: 'exit 1',
+      on_exhausted: 'complete',
+      nodes,
+    });
+    await fixture.runAddressableWorkflow([
+      parsed({
+        id: 'outer',
+        loop_group: loop([
+          { id: 'source', prompt: 'source' },
+          {
+            id: 'inner',
+            depends_on: ['source'],
+            loop_group: loop([{ id: 'owner', prompt: 'owner', context: { resume: 'source' } }]),
+          },
+          { id: 'report', prompt: 'report', context: { resume: 'source' }, depends_on: ['inner'] },
+        ]),
+      }),
+    ]);
+
+    expect(resumedBy('owner')).toEqual([['source-session', true]]);
+    expect(resumedBy('report')).toEqual([['owner-session', true]]);
+  });
+
   it('forks the source after owners that ran in different rounds without joining', async () => {
     mockSessionPerPrompt();
     const store = await fixture.runAddressableWorkflow(
@@ -483,7 +531,11 @@ export function registerLineageTests(fixture: ReturnType<typeof setupAddressable
    * Run `nodes` with `fail`'s first call throwing, then resume the run from what the first
    * pass recorded: its folded event log and its checkpointed session rows.
    */
-  async function runThenResume(nodes: DagNode[], fail: string): Promise<void> {
+  async function runThenResume(
+    nodes: DagNode[],
+    fail: string,
+    extraRows: WorkflowRunNodeSession[] = []
+  ): Promise<void> {
     mockSessionPerPrompt([fail]);
     const first = await fixture.runAddressableWorkflow(nodes);
     expect(first.failWorkflowRun).toHaveBeenCalled();
@@ -492,16 +544,16 @@ export function registerLineageTests(fixture: ReturnType<typeof setupAddressable
       sessionRow(row.node_id, row.provider_session_id)
     );
     mockSendQueryDag.mockClear();
-    await fixture.runAddressableWorkflow(
-      nodes,
-      createMockStore(),
-      snapshot.completedNodeOutputs,
-      rows
-    );
+    await fixture.runAddressableWorkflow(nodes, createMockStore(), snapshot.completedNodeOutputs, [
+      ...rows,
+      ...extraRows,
+    ]);
   }
 
   it("never restores a group's export row while the group itself has not completed", async () => {
-    mockSessionPerPrompt();
+    // The group runs again and fails, so it publishes no export of its own; the report
+    // runs anyway (all_done) and must not find the stale row.
+    mockSessionPerPrompt(['owner']);
     await fixture.runAddressableWorkflow(
       chainThroughGroup(2),
       createMockStore(),
@@ -516,16 +568,15 @@ export function registerLineageTests(fixture: ReturnType<typeof setupAddressable
       ]
     );
 
-    // The group runs again and exports its new session; the stale row never comes back.
-    expect(resumedBy('owner')).toEqual([
-      ['prior-fix', true],
-      ['owner-session', true],
-    ]);
-    expect(resumedBy('report')).toEqual([['owner-session-2', true]]);
+    expect(resumedBy('owner')).toEqual([['prior-fix', true]]);
+    expect(resumedBy('report')).toEqual([['prior-fix', true]]);
   });
 
   it('restores the middle resumer the first pass recorded and continues it', async () => {
-    await runThenResume(implementFixReport, 'report');
+    // An interrupted attempt of `report` itself left a checkpoint; resume never forks it.
+    await runThenResume(implementFixReport, 'report', [
+      sessionRow('report', 'interrupted-report-session'),
+    ]);
 
     expect(mockSendQueryDag.mock.calls.map(call => call[0])).toEqual(['report']);
     expect(resumedBy('report')).toEqual([['fix-session', true]]);

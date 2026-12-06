@@ -29,6 +29,12 @@ import { resolvedBodyNodes } from '../graph-plan';
  */
 export interface ResumeLineage {
   tips: readonly (readonly string[])[];
+  /**
+   * Branch keys an upstream resumer already joined and gave up. A merge drops a tip that
+   * ends in one, so a later node that also depends on that branch directly continues the
+   * join, as its transitive dependencies say, rather than reviving the branch.
+   */
+  resolved: readonly string[];
 }
 
 /** A node's starting point for its source: the key it forks, and the branches it gave up. */
@@ -40,7 +46,7 @@ export interface ResumeFork {
   dropped: readonly string[];
 }
 
-export const SOURCE_LINEAGE: ResumeLineage = { tips: [[]] };
+export const SOURCE_LINEAGE: ResumeLineage = { tips: [[]], resolved: [] };
 
 /**
  * A loop_group body node owns a private session cursor continued across iterations when
@@ -175,7 +181,7 @@ function cursorAt(
 }
 
 /** The lineage a session forked under `key` from `forked` descends from. */
-export function forkedLineage(key: string, forked: SessionCursor): SessionLineageEntry[] {
+function forkedLineage(key: string, forked: SessionCursor): SessionLineageEntry[] {
   return [...(forked.lineage ?? []), lineageEntry(key, forked)];
 }
 
@@ -250,6 +256,68 @@ export function resolveResumeLineage(
   return forkOf(lineageAt(nodes, nodeId, sourceId, leftSession, entry), sourceId);
 }
 
+/** What a named session records on its cursor. */
+export interface NamedSessionRecord {
+  lineage: SessionLineageEntry[];
+  resolves?: string[];
+}
+
+/** The sessions of every branch reaching a node that it does not continue. */
+function givenUpSessions(
+  lineage: ResumeLineage,
+  fork: ResumeFork,
+  handleOf: (key: string) => SessionCursor | undefined
+): string[] {
+  return lineage.tips.flatMap(tip => {
+    const key = tip.at(-1);
+    const sessionId =
+      key === undefined || key === fork.forkKey ? undefined : handleOf(key)?.sessionId;
+    return sessionId === undefined ? [] : [sessionId];
+  });
+}
+
+/**
+ * How a named resume of `sourceId` starts, the one rule the executor and the dry run share.
+ * `handleOf(key)` is the session a key left, if any. A loop owner that already holds a turn
+ * (`ownerCursor`) forks that turn; any other node forks the point the graph resolves.
+ * `record` is what the session it completes in stores on its cursor: the sessions it was
+ * forked from, and the sessions of every branch reaching it that it does not continue, so
+ * a group export treats it as their join (`resolveGroupExport`). Undefined when the key to
+ * fork left no session, which the caller reports.
+ */
+export function namedStart(
+  nodes: readonly DagNode[],
+  nodeId: string,
+  sourceId: string,
+  handleOf: (key: string) => SessionCursor | undefined,
+  entry: ResumeLineage | undefined,
+  ownerCursor: SessionCursor | undefined
+): {
+  fork: ResumeFork;
+  forked: SessionCursor | undefined;
+  record?: NamedSessionRecord;
+} {
+  const lineage = lineageAt(nodes, nodeId, sourceId, key => handleOf(key) !== undefined, entry);
+  const fork: ResumeFork =
+    ownerCursor !== undefined
+      ? { forkKey: nodeId, chain: [nodeId], dropped: [] }
+      : forkOf(lineage, sourceId);
+  const forked = ownerCursor ?? handleOf(fork.forkKey);
+  if (forked === undefined) return { fork, forked };
+  const resolves = [
+    ...new Set([...(forked.resolves ?? []), ...givenUpSessions(lineage, fork, handleOf)]),
+  ];
+
+  return {
+    fork,
+    forked,
+    record: {
+      lineage: forkedLineage(fork.forkKey, forked),
+      ...(resolves.length > 0 ? { resolves } : {}),
+    },
+  };
+}
+
 /** Where a lineage meets: its tips' longest common prefix; every tip beyond it is dropped. */
 function forkOf(lineage: ResumeLineage, sourceId: string): ResumeFork {
   const [first = [], ...rest] = lineage.tips;
@@ -288,14 +356,12 @@ function scopeLineage(
     if (node !== undefined && isNodeContextResume(node.context)) {
       // A resumer joins whatever branches reached it: it continues their shared point.
       if (node.context.resume === sourceId && leftSession(nodeId)) {
-        result = { tips: [[...forkOf(before, sourceId).chain, nodeId]] };
+        result = joined(before, sourceId, nodeId);
       }
     } else if (node !== undefined && isLoopGroupNode(node)) {
       // A group's own export, chosen from what its owners actually forked.
       const exportKey = exportedSessionKey(nodeId, sourceId);
-      if (leftSession(exportKey)) {
-        result = { tips: [[...forkOf(before, sourceId).chain, exportKey]] };
-      }
+      if (leftSession(exportKey)) result = joined(before, sourceId, exportKey);
     }
     memo.set(nodeId, result);
     return result;
@@ -304,14 +370,25 @@ function scopeLineage(
   return { at };
 }
 
+/** What a resumer (or a group's export) under `key` passes on: one chain, its branches resolved. */
+function joined(before: ResumeLineage, sourceId: string, key: string): ResumeLineage {
+  const fork = forkOf(before, sourceId);
+  return { tips: [[...fork.chain, key]], resolved: [...before.resolved, ...fork.dropped] };
+}
+
 /**
  * The fork chains form a tree rooted at the source. A chain that is a prefix of another
- * is absorbed by it: the longer one already holds its turns. Diverged chains all stay.
+ * is absorbed by it: the longer one already holds its turns. A chain ending in a branch an
+ * upstream resumer resolved is absorbed by that resumer. Diverged chains all stay.
  */
 function merge(inputs: readonly ResumeLineage[]): ResumeLineage {
   const isStrictPrefix = (a: readonly string[], b: readonly string[]): boolean =>
     a.length < b.length && a.every((key, i) => b[i] === key);
-  const all = inputs.flatMap(i => i.tips);
+  const resolved = new Set(inputs.flatMap(i => i.resolved));
+  const all = inputs.flatMap(i => i.tips).filter(tip => !resolved.has(tip.at(-1) ?? ''));
   const distinct = [...new Map(all.map(tip => [tip.join('\n'), tip])).values()];
-  return { tips: distinct.filter(tip => !distinct.some(other => isStrictPrefix(tip, other))) };
+  return {
+    tips: distinct.filter(tip => !distinct.some(other => isStrictPrefix(tip, other))),
+    resolved: [...resolved],
+  };
 }

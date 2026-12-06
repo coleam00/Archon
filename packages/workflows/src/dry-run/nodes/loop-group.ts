@@ -208,8 +208,8 @@ function publishGroupExports(
     return dryRunHandle(forkKey, outputs, scope);
   });
   for (const { key, sourceId, cursor } of exports) {
-    if (scope.bodyCursors === undefined) scope.handles.set(key, cursor);
-    else if (!scope.nodes.some(n => n.id === sourceId)) scope.bodyCursors.set(key, cursor);
+    scope.handles.set(key, cursor);
+    if (!scope.nodes.some(n => n.id === sourceId)) scope.bodyCursors?.set(key, cursor);
   }
 }
 

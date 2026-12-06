@@ -1277,6 +1277,46 @@ describe('runFixtures', () => {
     });
   });
 
+  it('models a joining loop owner as the export, as the executor does', async () => {
+    const { cwd } = writeTempProject({
+      workflowYaml: [
+        'name: test-wf',
+        'description: test',
+        'nodes:',
+        '  - id: s',
+        '    prompt: s',
+        '  - id: g',
+        '    depends_on: [s]',
+        '    loop_group:',
+        '      until: DONE',
+        '      max_iterations: 2',
+        '      on_exhausted: complete',
+        '      nodes:',
+        '        - { id: a, prompt: a, context: { resume: s } }',
+        '        - { id: b, prompt: b, context: { resume: s } }',
+        '        - { id: join, prompt: j, context: { resume: s }, depends_on: [a, b] }',
+        '  - id: report',
+        '    prompt: report',
+        '    context: { resume: s }',
+        '    depends_on: [g]',
+      ].join('\n'),
+      body: [
+        'fixture:',
+        '  session-continues:',
+        '    report: g__archon_resume__s',
+        's: done',
+        'a: done',
+        'b: done',
+        'join: done',
+        'report: done',
+      ].join('\n'),
+    });
+
+    const report = await runFixtures({ workflows: workflowsOnDisk(cwd, ['test-wf']), cwd });
+
+    expect(report.results[0]).toMatchObject({ pass: true, outcome: 'completed' });
+  });
+
   it('models the session two loop owners both forked, as the executor exports it', async () => {
     const { cwd } = writeTempProject({
       workflowYaml: [

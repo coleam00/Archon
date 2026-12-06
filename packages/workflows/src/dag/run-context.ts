@@ -21,14 +21,17 @@ import type {
   NodeOutput,
   SandboxSettings,
   SessionCursor,
-  SessionLineageEntry,
   WebSearchMode,
   WorkflowNodeSession,
   WorkflowRun,
 } from '../schemas';
 import type { DagResumeSnapshot, PersistedNodeOutput, PriorFailedNode } from '../store';
 import type { RunBudgetLedger } from '../run-budget';
-import { isExportedSessionKey, type ResumeLineage } from './resume-lineage';
+import {
+  isExportedSessionKey,
+  type NamedSessionRecord,
+  type ResumeLineage,
+} from './resume-lineage';
 import type { ModelAliasPreset, ResolvedAiProfile, TierName } from '../model-validation';
 import type { ExecutionContext, ProviderCapabilities, TokenUsage } from '@archon/provider-contract';
 import type { LoopBodyScope } from './loop-scope';
@@ -67,10 +70,8 @@ export interface LayerNodeResult {
   sessionProvider?: string;
   /** The model the node resolved to, when it resolved one; recorded with its session. */
   sessionModel?: string;
-  /** For a named resume: the sessions the one it completed in was forked from, oldest first. */
-  sessionLineage?: readonly SessionLineageEntry[];
-  /** For a named resume: the branch sessions its chain joined and gave up. */
-  sessionResolves?: readonly string[];
+  /** For a named resume: what its session records on its cursor (`namedStart`). */
+  sessionRecord?: NamedSessionRecord;
 }
 
 /**

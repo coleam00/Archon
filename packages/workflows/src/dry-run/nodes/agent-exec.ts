@@ -26,11 +26,7 @@ import {
   type DryRunContext,
 } from '../context';
 import type { DryRunTraceEntry } from '../schemas';
-import {
-  forkedLineage,
-  ownsBodySessionCursor,
-  resolveResumeLineage,
-} from '../../dag/resume-lineage';
+import { namedStart, ownsBodySessionCursor } from '../../dag/resume-lineage';
 import { completedOutput, generatedStubFor, type DryRunStubValue } from '../stubs';
 import {
   assertAuthoredBindings,
@@ -243,24 +239,20 @@ function continuedSession(
   if (!isNodeContextResume(node.context)) return undefined;
   const source = node.context.resume;
   const scope = ctx.sessionScope;
-  const ownerCursor = scope.bodyCursors?.get(node.id);
-  const fork =
-    ownerCursor !== undefined
-      ? { forkKey: node.id, dropped: [] }
-      : resolveResumeLineage(
-          scope.nodes,
-          node.id,
-          source,
-          key => dryRunHandle(key, outputs, scope) !== undefined,
-          scope.entry.get(source)
-        );
-  const forked = ownerCursor ?? dryRunHandle(fork.forkKey, outputs, scope);
-  if (forked !== undefined) {
+  const { fork, record } = namedStart(
+    scope.nodes,
+    node.id,
+    source,
+    key => dryRunHandle(key, outputs, scope),
+    scope.entry.get(source),
+    scope.bodyCursors?.get(node.id)
+  );
+  if (record !== undefined) {
     const sessionId = [
       ...ctx.loopGroupPath.map(frame => `${frame.groupId}#${String(frame.iteration)}`),
       node.id,
     ].join('/');
-    const cursor = { sessionId, provider: 'dry-run', lineage: forkedLineage(fork.forkKey, forked) };
+    const cursor = { sessionId, provider: 'dry-run', ...record };
     scope.handles.set(node.id, cursor);
     const bodyIds = new Set(scope.nodes.map(n => n.id));
     if (ownsBodySessionCursor(node, bodyIds)) scope.bodyCursors?.set(node.id, cursor);

@@ -656,8 +656,7 @@ function completedSession({
   output,
   sessionProvider,
   sessionModel,
-  sessionLineage,
-  sessionResolves,
+  sessionRecord,
 }: LayerNodeResult): SessionCursor | undefined {
   if (output.state !== 'completed' || output.sessionId === undefined) return undefined;
   if (sessionProvider === undefined) return undefined;
@@ -665,10 +664,7 @@ function completedSession({
     sessionId: output.sessionId,
     provider: sessionProvider,
     ...(sessionModel !== undefined ? { model: sessionModel } : {}),
-    ...(sessionLineage !== undefined ? { lineage: [...sessionLineage] } : {}),
-    ...(sessionResolves !== undefined && sessionResolves.length > 0
-      ? { resolves: [...sessionResolves] }
-      : {}),
+    ...sessionRecord,
   };
 }
 
