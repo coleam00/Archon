@@ -809,10 +809,35 @@ nodes:${nodes}
     );
   });
 
-  it('leaves a workflow with no asks: true node as it is', () => {
-    const { workflow } = parse(VERDICT.replace('asks: true', 'asks: false'), '{ node: end }');
+  it.each([
+    ['omits asks', VERDICT.replace('\n    asks: true', '')],
+    ['declares asks: false', VERDICT.replace('asks: true', 'asks: false')],
+  ])(
+    'gives no asks property to a node that %s, though the workflow declares options',
+    (_case, nodes) => {
+      const { workflow, error } = parse(nodes);
+      expect(error).toBeNull();
+      if (workflow === null) throw new Error('Expected the workflow to load');
+      const verdict = resolveWorkflow(workflow).nodes.find(node => node.id === 'verdict');
+      expect(verdict?.output_format).toEqual({
+        type: 'object',
+        properties: { verdict: { type: 'string' } },
+        required: ['verdict'],
+      });
+      // With no returns.asks either, resolving changes nothing.
+      const { workflow: plain } = parse(nodes, '{ node: end }');
+      if (plain === null) throw new Error('Expected the workflow to load');
+      expect(withEngineResultSchemas(plain)).toBe(plain);
+    }
+  );
+
+  it('warns that asks: true on an include node is ignored', () => {
+    const { workflow, warnings } = parse(`
+  - id: verdict
+    include: verdict-block
+    asks: true`);
     if (workflow === null) throw new Error('Expected the workflow to load');
-    expect(withEngineResultSchemas(workflow)).toBe(workflow);
+    expect(warnings).toContainEqual(expect.stringContaining("Node 'verdict': 'asks' is ignored"));
   });
 
   it.each([

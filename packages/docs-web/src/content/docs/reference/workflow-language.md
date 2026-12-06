@@ -2765,6 +2765,8 @@ nodes:
   or an ask that writes its own options, fails that node's output validation.
 - The options are those of the workflow that runs the node. A node inlined by `include:` takes
   the including workflow's options; a `workflow:` child runs its own nodes with its own.
+  `asks: true` on the `include:` node itself is ignored with a load warning, like the other
+  fields an include does not read: declare it on the included node that judges.
 - A `loop_group` body node may declare it too.
 - The engine still opens a run's asks only from `returns.asks` on the returns node, so that
   node passes the asks on, such as a script that reads `$verdict.output.asks`.
