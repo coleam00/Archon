@@ -103,6 +103,11 @@ test('boundary comparisons need their SDK owner and the comparisons rendered fro
   expect(rendered).toContain(
     'export type OAuthAuthInfoConformance = AssertNever<FieldDrift<OAuthAuthInfo, SdkOAuthAuthInfo>>;'
   );
+  expect(
+    renderComparisons([{ ...boundary, comparison: 'local-subset', exactExcept: ['url'] }])
+  ).toContain(
+    "export type OAuthAuthInfoFields = AssertNever<FieldDrift<Omit<OAuthAuthInfo, 'url'>, Omit<SdkOAuthAuthInfo, 'url'>>>;"
+  );
   const withComparisons = (text: string) => new Map([...sources, [COMPARISONS, text]]);
   expect(checkSources(withComparisons(rendered), sdkTypes, [boundary])).toEqual([]);
   // A comparison file that does not match the ledger, or none, is refused.

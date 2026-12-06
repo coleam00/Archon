@@ -9,14 +9,8 @@
  * Both files only declare types. They live in the root scripts project because it can import
  * every package's source; it resolves the SDKs through the paths in `scripts/tsconfig.json`.
  */
-import type {
-  OAuthCredentials as SdkOAuthCredentials,
-  OAuthLoginCallbacks as SdkOAuthLoginCallbacks,
-} from '@earendil-works/pi-ai/oauth';
-import type {
-  OAuthLoginCallbacks,
-  SubscriptionOAuthCredentials,
-} from '../packages/core/src/credentials/subscription-oauth';
+import type { OAuthCredentials as SdkOAuthCredentials } from '@earendil-works/pi-ai/oauth';
+import type { SubscriptionOAuthCredentials } from '../packages/core/src/credentials/subscription-oauth';
 import type { AssertNever } from '../packages/provider-contract/src/effort';
 
 export type KnownFields<T> = {
@@ -50,15 +44,34 @@ export type FieldDrift<L, S> =
 
 type ValueDrift<L, S> = [L] extends [readonly unknown[]]
   ? SameValue<L, S>
-  : [L] extends [object]
-    ? [keyof KnownFields<L>] extends [never]
-      ? SameValue<L, S>
-      : [S] extends [object]
-        ? ObjectDrift<L, S>
-        : 'different value'
-    : SameValue<L, S>;
+  : [L] extends [(...args: never[]) => unknown]
+    ? FunctionDrift<L, S>
+    : [L] extends [object]
+      ? [keyof KnownFields<L>] extends [never]
+        ? SameValue<L, S>
+        : [S] extends [object]
+          ? ObjectDrift<L, S>
+          : 'different value'
+      : SameValue<L, S>;
+
+// Method parameters are bivariant under assignability, so a widened parameter would pass a
+// whole-function comparison. Parameters and return type are compared exactly instead.
+type FunctionDrift<L, S> = L extends (...args: infer LArgs) => infer LReturn
+  ? S extends (...args: infer SArgs) => infer SReturn
+    ?
+        | FieldPath<'(parameters)', SameValue<LArgs, SArgs>>
+        | FieldPath<'(return)', SameValue<LReturn, SReturn>>
+    : 'different value'
+  : 'different value';
 
 type Shared<L, S> = keyof KnownFields<L> & keyof KnownFields<S>;
+
+/**
+ * FieldDrift over only the fields both sides declare by name. For a type whose index signature
+ * would otherwise make an SDK-only key look like a local field, such as core's subscription
+ * credentials, which inherit `Record<string, unknown>`.
+ */
+export type SharedFieldDrift<L, S> = FieldDrift<Pick<L, Shared<L, S>>, Pick<S, Shared<L, S>>>;
 
 type ObjectDrift<L, S> =
   KeyDrift<L, S> extends infer Drift
@@ -82,19 +95,8 @@ type FieldPath<K, Drift> = Drift extends 'different value'
     ? `${K & string}.${Drift}`
     : never;
 
-// The ledger compares the callbacks directionally, because three members differ on purpose:
-// core requires manual code input, accepts any prompt, and allows unlabeled select options.
-// Every other member must match exactly, by name.
-type CallbackDifferences = 'onManualCodeInput' | 'onPrompt' | 'onSelect';
-export type OAuthLoginCallbackFields = AssertNever<
-  FieldDrift<
-    Omit<OAuthLoginCallbacks, CallbackDifferences>,
-    Omit<SdkOAuthLoginCallbacks, CallbackDifferences>
-  >
->;
-
-// Core's subscription credentials must stay assignable to Pi's, and the token fields Pi
-// declares must match exactly, by name. Core cannot import the Pi SDK and providers cannot
+// Core's subscription credentials must stay assignable to Pi's, and the token fields both
+// declare must match exactly, by name; token fields only Pi declares stay allowed. Core cannot import the Pi SDK and providers cannot
 // import core, so this is where they meet.
 export type SubscriptionTokenConformance = AssertNever<
   SubscriptionOAuthCredentials extends SdkOAuthCredentials
@@ -102,10 +104,7 @@ export type SubscriptionTokenConformance = AssertNever<
     : 'incompatible subscription tokens'
 >;
 export type SubscriptionTokenFields = AssertNever<
-  FieldDrift<
-    Pick<SubscriptionOAuthCredentials, keyof KnownFields<SdkOAuthCredentials>>,
-    SdkOAuthCredentials
-  >
+  SharedFieldDrift<SubscriptionOAuthCredentials, SdkOAuthCredentials>
 >;
 
 // FieldDrift's own cases. Each probe must fail to compile; a probe that compiles fails the
@@ -119,6 +118,10 @@ type Nullable = { network?: Probe['network'] | null };
 type ExtraField = { other?: string };
 type Dictionary = { tags?: Record<string, number[]> };
 type Passthrough = { label?: string; [key: string]: unknown };
+type Callbacks = { onProgress?(message: string): void };
+type WidenedParameter = { onProgress?(message: string | number): void };
+type Token = { access: string; [key: string]: unknown };
+type TokenWithMetadata = { access: string; tokenType?: string; [key: string]: unknown };
 type NarrowedIndex = { label?: string; [key: string]: string | undefined };
 // @ts-expect-error a changed nested field type
 export type NestedTypeProbe = AssertNever<FieldDrift<NestedType, Probe>>;
@@ -136,3 +139,6 @@ export type DictionaryProbe = AssertNever<FieldDrift<Dictionary, Probe>>;
 export type NarrowedIndexProbe = AssertNever<FieldDrift<NarrowedIndex, Passthrough>>;
 export type SubsetProbe = AssertNever<FieldDrift<{ tags?: Probe['tags'] }, Probe>>;
 export type PassthroughProbe = AssertNever<FieldDrift<Passthrough, Passthrough>>;
+// @ts-expect-error a method parameter widened, which method assignability would accept
+export type WidenedParameterProbe = AssertNever<FieldDrift<WidenedParameter, Callbacks>>;
+export type SdkOnlyTokenFieldProbe = AssertNever<SharedFieldDrift<Token, TokenWithMetadata>>;

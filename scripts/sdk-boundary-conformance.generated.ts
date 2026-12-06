@@ -16,4 +16,5 @@ export type OAuthAuthInfoConformance = AssertNever<FieldDrift<OAuthAuthInfo, Sdk
 export type OAuthCredentialsConformance = AssertNever<Exclude<SdkOAuthCredentials, OAuthCredentials>>;
 export type OAuthDeviceCodeInfoConformance = AssertNever<FieldDrift<OAuthDeviceCodeInfo, SdkOAuthDeviceCodeInfo>>;
 export type OAuthLoginCallbacksConformance = AssertNever<Exclude<OAuthLoginCallbacks, SdkOAuthLoginCallbacks>>;
+export type OAuthLoginCallbacksFields = AssertNever<FieldDrift<Omit<OAuthLoginCallbacks, 'onManualCodeInput' | 'onPrompt' | 'onSelect'>, Omit<SdkOAuthLoginCallbacks, 'onManualCodeInput' | 'onPrompt' | 'onSelect'>>>;
 export type SandboxSettingsConformance = AssertNever<FieldDrift<SandboxSettings, SdkSandboxSettings>>;
