@@ -1078,7 +1078,7 @@
       "properties": {
         "protocol": {
           "type": "number",
-          "const": 4
+          "const": 5
         },
         "id": {
           "type": "string",
@@ -1533,7 +1533,7 @@
                   "properties": {
                     "protocol": {
                       "type": "number",
-                      "const": 4
+                      "const": 5
                     }
                   },
                   "required": [

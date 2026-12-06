@@ -45,7 +45,7 @@ mock.module('@archon/core/db/codebases', () => ({
 
 mock.module('@archon/core/db/isolation-environments', () => ({
   withCheckoutRemoval: mock(),
-  createIsolationStore: mock(() => ({})),
+  createIsolationStore: mock(() => ({ readCheckoutHolder: async () => null })),
   updateMetadata: mock(async () => undefined),
   getById: mock((): Promise<null> => Promise.resolve(null)),
   findActiveByWorkflow: mock(() => Promise.resolve(null)),
