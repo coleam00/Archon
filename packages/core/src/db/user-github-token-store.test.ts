@@ -32,7 +32,7 @@ import {
   getUserGithubNoreplyEmail,
   getUserGithubAuthor,
 } from './user-github-token-store';
-import type { UserGithubTokenRow } from '../schemas/user-github-token-row';
+import type { UserGithubTokenRow } from './user-github-token-store';
 
 function tokenRow(overrides: Partial<UserGithubTokenRow> = {}): UserGithubTokenRow {
   const key = getEncryptionKey();
