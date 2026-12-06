@@ -980,7 +980,7 @@ export class SqliteAdapter implements IDatabase {
  * SQLite SQL dialect helpers
  */
 export const sqliteDialect: SqlDialect = {
-  messageOrderTieBreaker: 'rowid',
+  rowOrderTieBreaker: 'rowid',
   generateUuid(): string {
     return crypto.randomUUID();
   },
