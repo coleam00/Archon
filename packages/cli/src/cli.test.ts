@@ -3039,7 +3039,8 @@ it('validate workflows --workflow-source reports the source and only its workflo
 });
 
 // Validate and dry run answer for the CLI user's stored preferences, as a run does: a
-// user-scope alias resolves, and preferences that cannot be used are refused with the fix.
+// user-scope alias resolves, and one that cannot be used is refused with the fix. One pass
+// through the CLI: which preferences refuse what is tested on the rule itself.
 it('validate and dry run use the CLI user AI preferences and refuse unusable ones', async () => {
   const root = mkdtempSync(join(tmpdir(), 'archon-validate-prefs-'));
   const repo = join(root, 'repo');
@@ -3052,15 +3053,10 @@ it('validate and dry run use the CLI user AI preferences and refuse unusable one
     join(repo, '.archon', 'config.yaml'),
     'assistant: claude\ndefaults:\n  loadDefaultCommands: false\n  loadDefaultWorkflows: false\n'
   );
-  for (const [name, model] of [
-    ['aliased', "'@reviewer'"],
-    ['literal', 'sonnet'],
-    ['tiered', 'large'],
-  ])
-    writeFileSync(
-      join(workflows, `${name}.yaml`),
-      `name: ${name}\ndescription: Probe\nnodes:\n  - id: ask\n    prompt: hi\n    model: ${model}\n`
-    );
+  writeFileSync(
+    join(workflows, 'aliased.yaml'),
+    "name: aliased\ndescription: Probe\nnodes:\n  - id: ask\n    prompt: hi\n    model: '@reviewer'\n"
+  );
   const git = (...args: string[]) =>
     expect(
       spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd: repo }).status
@@ -3073,92 +3069,27 @@ it('validate and dry run use the CLI user AI preferences and refuse unusable one
       ARCHON_USER_ID: 'prefs-user',
       DATABASE_URL: '',
     });
-  const validate = (name: string) => cli(['validate', 'workflows', name, '--json']);
-  const dryRun = (name: string) =>
-    cli(['workflow', 'run', name, 'hi', '--dry-run', '--default-stubs']);
-  const expectRefused = async (fix: string) => {
-    for (const result of [await validate('aliased'), await dryRun('aliased')]) {
-      expect(result.status, result.stdout + result.stderr).toBe(1);
-      expect(result.stdout + result.stderr).toContain(fix);
-    }
-    for (const result of [await validate('literal'), await dryRun('literal')])
-      expect(result.status, result.stdout + result.stderr).toBe(0);
-  };
+  const validate = () => cli(['validate', 'workflows', 'aliased', '--json']);
+  const dryRun = () => cli(['workflow', 'run', 'aliased', 'hi', '--dry-run', '--default-stubs']);
+  const run = () => cli(['workflow', 'run', 'aliased', 'hi', '--no-worktree']);
   try {
     const set = await cli(['ai', 'alias', 'set', '@reviewer', 'claude', 'opus', '--scope', 'user']);
-    expect(set.status, set.stdout + set.stderr).toBe(0);
-    for (const result of [await validate('aliased'), await dryRun('aliased')])
+    for (const result of [set, await validate(), await dryRun()])
       expect(result.status, result.stdout + result.stderr).toBe(0);
 
-    const store = (column: 'tiers' | 'aliases', value: object) => {
-      const db = new Database(join(home, 'archon.db'));
-      db.run(`UPDATE remote_agent_user_ai_prefs SET ${column} = ?`, [JSON.stringify(value)]);
-      db.close();
-    };
-    const setUser = (kind: 'tier' | 'alias', name: string) =>
-      cli(['ai', kind, 'set', name, 'claude', 'opus', '--scope', 'user']);
-
-    // An uninstalled provider: refused without showing it, kept by a write to another alias,
-    // and repaired by name.
-    store('aliases', { '@reviewer': { provider: 'retired-provider', model: 'm' } });
-    const refusals = [];
-    for (const write of [undefined, '@other']) {
-      if (write) expect((await setUser('alias', write)).stdout).not.toContain('@reviewer');
-      refusals.push(await validate('aliased'), await dryRun('aliased'));
-      refusals.push(await cli(['workflow', 'run', 'aliased', 'hi', '--no-worktree']));
-    }
-    for (const { status, stdout, stderr } of refusals) {
-      expect(status).toBe(1);
+    const db = new Database(join(home, 'archon.db'));
+    db.run('UPDATE remote_agent_user_ai_prefs SET aliases = ?', [
+      JSON.stringify({ '@reviewer': { provider: 'retired-provider', model: 'm' } }),
+    ]);
+    db.close();
+    for (const { status, stdout, stderr } of [await validate(), await dryRun(), await run()]) {
+      expect(status, stdout + stderr).toBe(1);
       expect(stdout + stderr).toContain('archon ai alias set @reviewer');
       expect(stdout + stderr).not.toContain('retired-provider');
     }
-    await setUser('alias', '@reviewer');
-    expect((await validate('aliased')).status).toBe(0);
 
-    // A default that names one refuses only what resolves through the default.
-    const storeDefault = (provider: string | null) => {
-      const db = new Database(join(home, 'archon.db'));
-      db.run('UPDATE remote_agent_user_ai_prefs SET default_provider = ?', [provider]);
-      db.close();
-    };
-    storeDefault('retired-provider');
-    for (const result of [await validate('aliased'), await dryRun('aliased')])
-      expect(result.status, result.stdout + result.stderr).toBe(0);
-    for (const { status, stdout, stderr } of [
-      await validate('tiered'),
-      await dryRun('tiered'),
-      await cli(['workflow', 'run', 'tiered', 'hi', '--no-worktree']),
-    ]) {
-      expect(status).toBe(1);
-      expect(stdout + stderr).toContain('archon ai default');
-      expect(stdout + stderr).not.toContain('retired-provider');
-    }
-    storeDefault(null);
-
-    store('tiers', { medium: {} });
-    expect((await setUser('tier', 'small')).stdout).toContain('medium');
-
-    store('aliases', { '@reviewer': { provider: 'claude' } });
-    await expectRefused('archon ai alias set');
-    expect((await setUser('alias', '@other')).stdout).toContain('@reviewer');
-
+    // A run whose user record cannot be read stops before its first credential check.
     const createHost = workflowHost.createCliWorkflowHost;
-    const failingRead = spyOn(workflowHost, 'createCliWorkflowHost').mockImplementation(
-      async (...args) => {
-        const host = await createHost(...args);
-        const getUserAiPrefs = () => Promise.reject(new Error('read failed'));
-        return { ...host, deps: { ...host.deps, getUserAiPrefs } };
-      }
-    );
-    try {
-      await expectRefused('archon doctor');
-    } finally {
-      failingRead.mockRestore();
-    }
-
-    // A run whose user record cannot be read stops before its first credential check, even
-    // when its model needs no preferences. Validate and dry run start nothing, so they
-    // refuse only what needs the preferences.
     const failingLookup = spyOn(workflowHost, 'createCliWorkflowHost').mockImplementation(
       async (...args) => {
         const host = await createHost(...args);
@@ -3177,14 +3108,11 @@ it('validate and dry run use the CLI user AI preferences and refuse unusable one
       }
     );
     try {
-      const refused = await cli(['workflow', 'run', 'literal', 'hi', '--no-worktree']);
+      const refused = await run();
       expect(refused.status).toBe(1);
       expect(refused.stderr).toContain('archon doctor');
       expect(refused.stderr).not.toContain('reached the credential check');
       expect(refused.stderr).not.toContain('private-detail');
-      expect((await validate('aliased')).stdout).toContain('archon doctor');
-      const literal = await dryRun('literal');
-      expect(literal.status, literal.stdout + literal.stderr).toBe(0);
     } finally {
       failingLookup.mockRestore();
     }

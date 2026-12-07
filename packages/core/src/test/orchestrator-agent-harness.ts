@@ -705,6 +705,7 @@ mock.module('../db/user-provider-key-store', () => ({
 }));
 mock.module('../db/user-ai-prefs-store', () => ({
   getUserAiPrefs: mock(() => Promise.resolve({})),
+  getUserAiPrefsWithProblems: mock(() => Promise.resolve({})),
   requireUserAiPrefs: mockRequireUserAiPrefs,
   setUserTiers: mock(() => Promise.resolve()),
   setUserAliases: mock(() => Promise.resolve()),
