@@ -187,6 +187,30 @@ describe('user-ai-prefs-store', () => {
     }
   );
 
+  test('an entry whose provider is not installed is unusable by name, and other writes keep it', async () => {
+    const opus = { provider: 'claude', model: 'opus' };
+    const retired = { provider: 'secret-provider', model: 'secret-model' };
+    const row = prefsRow({
+      tiers: JSON.stringify({ large: retired }),
+      aliases: JSON.stringify({ '@fine': opus, '@retired': retired }),
+    });
+    mockQuery.mockResolvedValueOnce(createQueryResult([row]));
+    const { unusable } = await requireUserAiPrefs(USER);
+    expect(Object.keys(unusable ?? {}).sort()).toEqual(['@retired', 'large']);
+    expect(unusable?.['@retired']?.fix).toContain('archon ai alias set @retired');
+    expect(unusable?.large?.fix).toContain('archon ai tier set large');
+    expect(Bun.inspect(unusable, { depth: 10 })).not.toContain('secret');
+
+    mockQuery.mockResolvedValueOnce(createQueryResult([row]));
+    expect(await setUserAliases(USER, { '@new': opus })).toBeUndefined();
+    const [, params] = mockQuery.mock.lastCall as unknown as [string, unknown[]];
+    expect(JSON.parse(params[2] as string)).toEqual({
+      '@fine': opus,
+      '@retired': retired,
+      '@new': opus,
+    });
+  });
+
   // The refusal names these writes as the fix, so each must leave a column that reads back.
   test('a write to a column removes its invalid entries and keeps the valid ones', async () => {
     const opus = { provider: 'claude', model: 'opus' };

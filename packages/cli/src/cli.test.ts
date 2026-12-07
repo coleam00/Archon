@@ -3089,22 +3089,37 @@ it('validate and dry run use the CLI user AI preferences and refuse unusable one
     for (const result of [await validate('aliased'), await dryRun('aliased')])
       expect(result.status, result.stdout + result.stderr).toBe(0);
 
-    const db = new Database(join(home, 'archon.db'));
-    db.run(`UPDATE remote_agent_user_ai_prefs SET aliases = '{"@reviewer":{"provider":"claude"}}'`);
-    db.close();
-    await expectRefused('archon ai alias set');
+    const store = (column: 'tiers' | 'aliases', value: object) => {
+      const db = new Database(join(home, 'archon.db'));
+      db.run(`UPDATE remote_agent_user_ai_prefs SET ${column} = ?`, [JSON.stringify(value)]);
+      db.close();
+    };
+    const setUser = (kind: 'tier' | 'alias', name: string) =>
+      cli(['ai', kind, 'set', name, 'claude', 'opus', '--scope', 'user']);
 
-    const repaired = await cli([
-      'ai',
-      'alias',
-      'set',
-      '@other',
-      'claude',
-      'opus',
-      '--scope',
-      'user',
-    ]);
-    expect(repaired.stdout).toContain('@reviewer');
+    // An uninstalled provider: refused without showing it, kept by a write to another alias,
+    // and repaired by name.
+    store('aliases', { '@reviewer': { provider: 'retired-provider', model: 'm' } });
+    const refusals = [];
+    for (const write of [undefined, '@other']) {
+      if (write) expect((await setUser('alias', write)).stdout).not.toContain('@reviewer');
+      refusals.push(await validate('aliased'), await dryRun('aliased'));
+      refusals.push(await cli(['workflow', 'run', 'aliased', 'hi', '--no-worktree']));
+    }
+    for (const { status, stdout, stderr } of refusals) {
+      expect(status).toBe(1);
+      expect(stdout + stderr).toContain('archon ai alias set @reviewer');
+      expect(stdout + stderr).not.toContain('retired-provider');
+    }
+    await setUser('alias', '@reviewer');
+    expect((await validate('aliased')).status).toBe(0);
+
+    store('tiers', { medium: {} });
+    expect((await setUser('tier', 'small')).stdout).toContain('medium');
+
+    store('aliases', { '@reviewer': { provider: 'claude' } });
+    await expectRefused('archon ai alias set');
+    expect((await setUser('alias', '@other')).stdout).toContain('@reviewer');
 
     const createHost = workflowHost.createCliWorkflowHost;
     const failingRead = spyOn(workflowHost, 'createCliWorkflowHost').mockImplementation(

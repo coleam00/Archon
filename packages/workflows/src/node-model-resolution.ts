@@ -1,3 +1,4 @@
+import { UserAiPrefsError } from './base-ai-profile';
 import { NoDefaultProviderError } from '@archon/provider-contract';
 /**
  * Which provider and model a node will actually run on — and where each value came from.
@@ -131,14 +132,19 @@ export function workflowProviderConflict(
   workflow: AuthoredWorkflowModel,
   aiProfile: ResolvedAiProfile | undefined
 ): NodeModelResolution['providerConflict'] {
-  // An unused workflow-level ref must not refuse the run; a node that uses it does.
-  if (!aiProfile || aiProfile.userPrefsError) return undefined;
+  if (!aiProfile) return undefined;
   const { provider, model } =
     (workflow as WithAuthoredWorkflowModel)[AUTHORED_WORKFLOW_MODEL] ?? workflow;
-  const modelRef = selectModelRef(model, aiProfile);
-  if (!modelRef) return undefined;
-  const preset = findModelRefPreset(aiProfile, modelRef);
-  return preset ? providerConflict(provider, preset, modelRef).providerConflict : undefined;
+  try {
+    const modelRef = selectModelRef(model, aiProfile);
+    if (!modelRef) return undefined;
+    const preset = findModelRefPreset(aiProfile, modelRef);
+    return preset ? providerConflict(provider, preset, modelRef).providerConflict : undefined;
+  } catch (error) {
+    // An unused workflow-level ref must not refuse the run; a node that uses it does.
+    if (error instanceof UserAiPrefsError) return undefined;
+    throw error;
+  }
 }
 
 /**

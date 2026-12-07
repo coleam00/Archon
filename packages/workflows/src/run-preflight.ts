@@ -21,7 +21,7 @@ import type { DagNode, IncludeDirective, ResolvedWorkflow, WorkflowRun } from '.
 import {
   buildBaseAiProfile,
   readUserAiPrefs,
-  type UserAiPrefsError,
+  UserAiPrefsError,
   type UserAiPrefsLayer,
 } from './base-ai-profile';
 import { readComposedFanOutBody } from './compiled-command';
@@ -279,11 +279,11 @@ function overridesAiConfiguration(options: RunAiConfigurationOptions): boolean {
 }
 
 /** The preferences of the user a run executes as; none without a user or a database. */
-export async function loadUserAiPrefs(
-  deps: Pick<WorkflowDeps, 'getUserAiPrefs'>,
+export async function loadUserAiPrefs<Prefs extends UserAiPrefsLayer>(
+  deps: { getUserAiPrefs?: (userId: string) => Promise<Prefs> },
   executionUserId: string | undefined,
   userLookupError: Error | undefined
-): Promise<UserAiPrefsLayer | UserAiPrefsError> {
+): Promise<Partial<Prefs> | UserAiPrefsError> {
   const { getUserAiPrefs } = deps;
   if (!getUserAiPrefs) return {};
   if (userLookupError) return readUserAiPrefs(() => Promise.reject(userLookupError));
@@ -303,20 +303,22 @@ function childRunNodes(nodes: readonly (DagNode | IncludeDirective)[]): DagNode[
 }
 
 /**
- * The nodes a run would refuse because the user's preferences could not be used, by id, for
+ * The nodes a run would refuse because the user's preferences cannot be used, and why, for
  * the callers that prepare no run. `workflow` is collapsed, as a run's is: a workflow-level
  * model no node uses needs nothing.
  */
-export function nodesNeedingUserAiPrefs(
+export function userAiPrefsRefusals(
   workflow: Parameters<typeof resolveWorkflowModelScope>[0] & {
     readonly nodes: readonly (DagNode | IncludeDirective)[];
   },
   config: Pick<WorkflowConfig, 'assistant'> & Parameters<typeof assistantModelDefaults>[0],
   aiProfile: ResolvedAiProfile
-): string[] {
-  const { userPrefsError } = aiProfile;
-  if (!userPrefsError) return [];
-  const ids = childRunNodes(workflow.nodes).map(node => node.id);
+): { nodeId: string; error: UserAiPrefsError }[] {
+  const { userPrefsError: error, unusableUserBindings } = aiProfile;
+  if (!error && !unusableUserBindings) return [];
+  const refusals = error
+    ? childRunNodes(workflow.nodes).map(node => ({ nodeId: node.id, error }))
+    : [];
   const assistantModels = assistantModelDefaults(config);
   walkProviderInvokingNodes(
     workflow.nodes,
@@ -327,10 +329,12 @@ export function nodesNeedingUserAiPrefs(
       persistSessions: false,
     },
     ({ invoked, resolved }) => {
-      if (!resolved.ok && resolved.error === userPrefsError) ids.push(invoked.id);
+      if (!resolved.ok && resolved.error instanceof UserAiPrefsError) {
+        refusals.push({ nodeId: invoked.id, error: resolved.error });
+      }
     }
   );
-  return ids;
+  return refusals;
 }
 
 /** Recorded overrides win, then a continuation's persisted bindings, then this dispatch's. */

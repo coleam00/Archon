@@ -633,6 +633,61 @@ describe('user AI preferences that cannot be used', () => {
     expect(prepared.aiConfigurationSnapshot.baseAiProfile).not.toHaveProperty('userPrefsError');
   });
 
+  describe('a stored binding whose provider is not installed', () => {
+    const retired = { provider: 'retired', model: 'm' };
+    const prefs = {
+      tiers: { large: retired },
+      aliases: { '@fine': { provider: 'claude', model: 'opus' }, '@retired': retired },
+      unusable: {
+        large: new UserAiPrefsError({ uninstalled: 'large' }, new Error('not installed')),
+        '@retired': new UserAiPrefsError({ uninstalled: '@retired' }, new Error('not installed')),
+      },
+    };
+    const startWith = (
+      workflow: ReturnType<typeof makeTestResolvedWorkflow>,
+      options: Parameters<typeof prepareRunAiConfiguration>[3] = {}
+    ) =>
+      prepareRunAiConfiguration(
+        { ...fixture().deps, getUserAiPrefs: async () => prefs, sealRunConfig },
+        workflow,
+        '/p',
+        { userId: 'u', ...options }
+      );
+
+    test.each([
+      ['its alias', agent('@retired'), prefs.unusable['@retired']],
+      ['a list that reaches it', agent(['@retired', 'sonnet']), prefs.unusable['@retired']],
+      ['its tier', agent('large'), prefs.unusable.large],
+    ])('refuses a start that needs %s', async (_case, workflow, error) => {
+      await expect(startWith(workflow)).rejects.toBe(error);
+    });
+
+    test.each([
+      ['another alias', agent('@fine'), {}],
+      ['another tier', agent('small'), {}],
+      ['the tier, bound by the run config', agent('large'), runTiers],
+      ['the tier, bound by an override', agent('large'), override({ large: 'claude/opus' })],
+      [
+        'a child run',
+        makeTestResolvedWorkflow({
+          name: 'p',
+          nodes: [
+            { id: 'a', prompt: 'a', provider: 'claude', model: 'sonnet' },
+            { id: 'c', workflow: 'child' },
+          ],
+        }),
+        {},
+      ],
+    ])('does not refuse a start that needs %s', async (_case, workflow, options) => {
+      const prepared = await startWith(workflow, options);
+      expect(prepared.requirements.map(r => r.provider)).toEqual(['claude']);
+      // Recorded as stored, so a child or adopting run never falls back past it.
+      const recorded = prepared.aiConfigurationSnapshot.baseAiProfile;
+      expect(recorded.aliases['@retired']).toEqual(retired);
+      expect(recorded).not.toHaveProperty('unusableUserBindings');
+    });
+  });
+
   test('a user whose record could not be read is refused like a failed preference read', async () => {
     const lookupFailed = { userId: undefined, userLookupError: new Error('db down') };
     await expect(start(agent('large'), lookupFailed)).rejects.toBeInstanceOf(UserAiPrefsError);

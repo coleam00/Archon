@@ -15,7 +15,7 @@
 import { pool, getDialect } from './connection';
 import { createLogger } from '@archon/paths';
 import { isRegisteredProvider } from '@archon/providers';
-import { UserAiPrefsError } from '@archon/workflows/base-ai-profile';
+import { UserAiPrefsError, type UserAiPrefsLayer } from '@archon/workflows/base-ai-profile';
 import {
   modelAliasPresetSchema,
   tierNameSchema,
@@ -172,14 +172,25 @@ export async function getUserAiPrefs(userId: string): Promise<UserAiPrefs> {
 
 /**
  * The preferences a run or chat resolves models with. Throws {@link UserAiPrefsError} when
- * any stored part is not valid, since leaving it out would pick another model.
+ * any stored part is not valid, since leaving it out would pick another model. A tier or
+ * alias whose provider is not installed is valid but `unusable`: it refuses only a lookup of
+ * its name, and stays stored for when the provider is installed again.
  */
-export async function requireUserAiPrefs(userId: string): Promise<UserAiPrefs> {
+export async function requireUserAiPrefs(userId: string): Promise<UserAiPrefs & UserAiPrefsLayer> {
   const { prefs, problems } = await readStoredUserAiPrefs(userId);
   if (problems.tiers) throw new UserAiPrefsError('tiers', problems.tiers.error);
   if (problems.aliases) throw new UserAiPrefsError('aliases', problems.aliases.error);
   assertValidDefault(prefs);
-  return prefs;
+  const unusable = Object.entries({ ...prefs.tiers, ...prefs.aliases })
+    .filter(([, entry]) => !isRegisteredProvider(entry.provider))
+    .map(([name]) => [
+      name,
+      new UserAiPrefsError(
+        { uninstalled: name },
+        new Error('A stored entry names a provider that is not installed')
+      ),
+    ]);
+  return unusable.length > 0 ? { ...prefs, unusable: Object.fromEntries(unusable) } : prefs;
 }
 
 /** Only SQL NULL is unset, and a model is only ever stored with its provider. */

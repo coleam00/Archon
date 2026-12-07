@@ -98,6 +98,11 @@ export type ResolvedAiProfile = z.infer<typeof resolvedAiProfileSchema> & {
    * schema drops it when a profile is recorded.
    */
   readonly userPrefsError?: UserAiPrefsError;
+  /**
+   * The user's bindings in `aliases` that cannot be used, by name; looking one up throws its
+   * error. In memory only, as above, so a recorded profile keeps the binding itself.
+   */
+  readonly unusableUserBindings?: Readonly<Record<string, UserAiPrefsError>>;
 };
 
 export const runModelBindingsMetadataSchema = z.object({

@@ -452,18 +452,25 @@ export function resolveRunModelOverrides(
   };
 }
 
+/** The unusable user bindings that `bound`, a layer above the user's, does not replace. */
+export function unusableExcept(
+  unusable: ResolvedAiProfile['unusableUserBindings'],
+  bound: Readonly<Record<string, unknown>>
+): Pick<ResolvedAiProfile, 'unusableUserBindings'> {
+  const left = Object.entries(unusable ?? {}).filter(([name]) => !Object.hasOwn(bound, name));
+  return { unusableUserBindings: left.length > 0 ? Object.fromEntries(left) : undefined };
+}
+
 /** Apply already validated sparse run bindings without rebuilding lower config layers. */
 export function applyResolvedRunModelOverrides(
   profile: ResolvedAiProfile,
   overrides: ResolvedRunModelOverrides
 ): ResolvedAiProfile {
+  const bound = { ...overrides.tiers, ...overrides.aliases };
   return {
     ...profile,
-    aliases: {
-      ...profile.aliases,
-      ...overrides.tiers,
-      ...overrides.aliases,
-    },
+    ...unusableExcept(profile.unusableUserBindings, bound),
+    aliases: { ...profile.aliases, ...bound },
   };
 }
 

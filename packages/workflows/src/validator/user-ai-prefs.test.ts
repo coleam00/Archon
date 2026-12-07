@@ -49,6 +49,29 @@ describe("the validating user's AI preferences", () => {
     ).not.toEqual([]);
   });
 
+  test('a binding whose provider is not installed refuses only the node that uses it', async () => {
+    const error = new UserAiPrefsError({ uninstalled: '@retired' }, new Error('not installed'));
+    const workflow = makeTestWorkflow({
+      name: 'w',
+      nodes: [
+        { id: 'fine', prompt: 'hi', model: '@fine' },
+        { id: 'broken', prompt: 'hi', model: '@retired' },
+      ],
+    });
+    const issues = await validate(workflow, {
+      userAiPrefs: {
+        aliases: {
+          '@fine': { provider: 'claude', model: 'opus' },
+          '@retired': { provider: 'secret-provider', model: 'm' },
+        },
+        unusable: { '@retired': error },
+      },
+    });
+    expect(issues.filter(issue => issue.level === 'error')).toEqual([
+      { level: 'error', nodeId: 'broken', field: 'model', message: error.problem, hint: error.fix },
+    ]);
+  });
+
   const refusedNodes = async (definition: TestWorkflow) => {
     const error = new UserAiPrefsError('unreadable', new Error('read failed'));
     const raw = makeTestWorkflow({ ...definition, name: 'w' });

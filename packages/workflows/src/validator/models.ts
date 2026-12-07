@@ -1,5 +1,5 @@
 import { collapseWorkflowScope } from '../include/workflow-scope';
-import { nodesNeedingUserAiPrefs } from '../run-preflight';
+import { userAiPrefsRefusals } from '../run-preflight';
 import type { DagNode } from '../schemas';
 import { buildBaseAiProfile, UserAiPrefsError } from '../base-ai-profile';
 import { isAliasRef, resolveModelRef } from '../model-validation';
@@ -34,21 +34,20 @@ export function buildValidationAiProfile(
 }
 
 /**
- * Report each node a run would refuse because the user's preferences could not be used. The
+ * Report each node a run would refuse because the user's preferences cannot be used. The
  * run's own walk decides, over the collapsed definition a run starts from.
  */
 export function validateUserAiPrefs(
   { config, defaultProvider, aiProfile, issues }: ResourceValidation,
   workflow: ValidatedWorkflow
 ): void {
-  const error = aiProfile?.userPrefsError;
-  if (!aiProfile || !error) return;
-  const needing = nodesNeedingUserAiPrefs(
+  if (!aiProfile) return;
+  const refusals = userAiPrefsRefusals(
     collapseWorkflowScope({ ...workflow, nodes: [...workflow.nodes] }),
     { assistant: config?.assistant ?? defaultProvider, assistants: config?.assistants ?? {} },
     aiProfile
   );
-  for (const nodeId of needing) {
+  for (const { nodeId, error } of refusals) {
     issues.push({
       level: 'error',
       nodeId,

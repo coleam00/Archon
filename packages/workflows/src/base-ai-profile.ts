@@ -4,7 +4,7 @@
  * dry run, chat and validation all build it here.
  */
 import { createLogger } from '@archon/paths';
-import { buildAiProfile } from './model-validation';
+import { buildAiProfile, isTierName, unusableExcept } from './model-validation';
 import type { RawAliasesConfig, RawTiersConfig, ResolvedAiProfile } from './schemas/model-binding';
 import type { WorkflowRunConfigLayer } from './schemas/run-config';
 
@@ -15,12 +15,19 @@ export interface UserAiPrefsLayer {
   tiers?: RawTiersConfig;
   aliases?: RawAliasesConfig;
   defaultProvider?: string;
+  /** Why a stored tier or alias cannot be used, by name. Only a lookup of that name refuses. */
+  unusable?: Readonly<Record<string, UserAiPrefsError>>;
 }
 
-/** `unreadable`: the read failed. Otherwise the stored part that is not valid. */
-export type UserAiPrefsProblem = 'unreadable' | 'tiers' | 'aliases' | 'default provider or model';
+type StoredPart = 'tiers' | 'aliases' | 'default provider or model';
 
-const PROBLEM_FIXES: Record<UserAiPrefsProblem, string> = {
+/**
+ * `unreadable`: the read failed. `uninstalled`: the tier or alias whose provider is not
+ * installed. Otherwise the stored part that is not valid.
+ */
+export type UserAiPrefsProblem = 'unreadable' | StoredPart | { uninstalled: string };
+
+const PROBLEM_FIXES: Record<'unreadable' | StoredPart, string> = {
   unreadable: 'Check the database with `archon doctor`, then try again.',
   tiers:
     'Set one again with `archon ai tier set <small|medium|large> <provider> <model> --scope user`, or remove one with `archon ai tier unset <small|medium|large> --scope user`. Either command also removes every stored tier that is not valid.',
@@ -30,22 +37,38 @@ const PROBLEM_FIXES: Record<UserAiPrefsProblem, string> = {
     'Set it again with `archon ai default <provider> [<model>] --scope user`.',
 };
 
+function describeProblem(kind: UserAiPrefsProblem): { problem: string; fix: string } {
+  if (kind === 'unreadable') {
+    return {
+      problem: 'Your stored AI preferences could not be read.',
+      fix: PROBLEM_FIXES[kind],
+    };
+  }
+  if (typeof kind === 'string') {
+    return {
+      problem: `Your stored AI preferences are not valid: ${kind}.`,
+      fix: PROBLEM_FIXES[kind],
+    };
+  }
+  const name = kind.uninstalled;
+  const command = `archon ai ${isTierName(name) ? 'tier' : 'alias'}`;
+  return {
+    problem: `Your stored AI preferences bind '${name}' to a provider that is not installed.`,
+    fix: `Install the provider again, set '${name}' with \`${command} set ${name} <provider> <model> --scope user\`, or remove it with \`${command} unset ${name} --scope user\`.`,
+  };
+}
+
 /**
  * The user's stored AI preferences are needed and cannot be used. Continuing without them
  * would run a model or provider the user did not choose. The message carries no stored
- * value, so it is shown as is; `cause` is logged, so it
- * must not carry one either.
+ * provider or model, so it is shown as is; `cause` is logged, so it must not carry one either.
  */
 export class UserAiPrefsError extends Error {
   readonly problem: string;
   readonly fix: string;
 
   constructor(kind: UserAiPrefsProblem, cause: unknown) {
-    const problem =
-      kind === 'unreadable'
-        ? 'Your stored AI preferences could not be read.'
-        : `Your stored AI preferences are not valid: ${kind}.`;
-    const fix = PROBLEM_FIXES[kind];
+    const { problem, fix } = describeProblem(kind);
     super(`${problem} ${fix}`, { cause });
     this.name = 'UserAiPrefsError';
     this.problem = problem;
@@ -84,11 +107,18 @@ export function buildBaseAiProfile(
       userPrefsError: userPrefs,
     };
   }
-  return buildAiProfile(runLayer?.assistant ?? userPrefs.defaultProvider ?? config.assistant, {
-    repoTiers: config.tiers,
-    repoAliases: config.aliases,
-    userTiers: userPrefs.tiers,
-    userAliases: userPrefs.aliases,
-    ...runBindings,
-  });
+  const profile = buildAiProfile(
+    runLayer?.assistant ?? userPrefs.defaultProvider ?? config.assistant,
+    {
+      repoTiers: config.tiers,
+      repoAliases: config.aliases,
+      userTiers: userPrefs.tiers,
+      userAliases: userPrefs.aliases,
+      ...runBindings,
+    }
+  );
+  return {
+    ...profile,
+    ...unusableExcept(userPrefs.unusable, { ...runLayer?.tiers, ...runLayer?.aliases }),
+  };
 }

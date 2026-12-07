@@ -121,9 +121,10 @@ mock.module('@archon/core/db/conversations', () => ({
   getConversationById: mock(async () => null),
 }));
 
+const mockGetCodebase = mock(async () => null);
 mock.module('@archon/core/db/codebases', () => ({
   listCodebases: mock(async () => []),
-  getCodebase: mock(async () => null),
+  getCodebase: mockGetCodebase,
   deleteCodebase: mock(async () => {}),
 }));
 
@@ -438,6 +439,19 @@ describe('runs ?mine filter — non-enforcing', () => {
       expect(mockListConversations).not.toHaveBeenCalled();
     }
   );
+
+  test('the project forge read is refused when the caller cannot be looked up', async () => {
+    apiGateEnabled = false;
+    mockGetCodebase.mockClear();
+    const path = '/api/codebases/project-1/forge';
+    mockFindOrCreateUser.mockRejectedValueOnce(new Error('identity store unavailable'));
+    const refused = await makeApp().request(path, { headers: { 'X-Archon-User': 'alice' } });
+    expect(refused.status).toBe(503);
+    expect(mockGetCodebase).not.toHaveBeenCalled();
+    // An anonymous caller gets as far as the project, which does not exist here.
+    expect((await makeApp().request(path)).status).toBe(404);
+    expect(mockGetCodebase).toHaveBeenCalledTimes(1);
+  });
 
   // Resilience: a Better Auth session lookup that throws (e.g. DB outage) must
   // fall through to the trusted proxy header rather than dropping attribution.
