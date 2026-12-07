@@ -569,14 +569,10 @@ mock.module('../orchestrator/dispatch/background', () => ({
 export const mockResolveWorkflowAdoption = mock<typeof WorkflowAdoption.resolveWorkflowAdoption>(
   () => Promise.reject(new Error('Workflow adoption mock is not configured'))
 );
+const realWorkflowAdoption = await import('../operations/workflow-adoption');
 mock.module('../operations/workflow-adoption', () => ({
+  ...realWorkflowAdoption,
   resolveWorkflowAdoption: mockResolveWorkflowAdoption,
-  WorkflowAdoptionError: class WorkflowAdoptionError extends Error {
-    constructor(message: string) {
-      super(message);
-      this.name = 'WorkflowAdoptionError';
-    }
-  },
 }));
 
 mock.module('../orchestrator/prompt-builder', () => ({

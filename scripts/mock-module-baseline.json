@@ -318,7 +318,6 @@
       "../db/workflow-events",
       "../db/workflows",
       "../handlers/sql-registration",
-      "../operations/workflow-adoption",
       "../orchestrator/prompt-builder",
       "../services/run-live-owner",
       "../utils/error-formatter",
@@ -1876,7 +1875,6 @@
       "workflowOperations"
     ],
     "packages/core/src/operations/workflow-adoption.ts": [
-      "WorkflowAdoptionError",
       "adoptRegisteredWorktree",
       "resolveRegisteredWorktree"
     ],
