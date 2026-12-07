@@ -166,4 +166,36 @@ export function describeCheckoutConformance(getHarness: () => WorkflowStoreHarne
       expect(refusal).not.toBeInstanceOf(ResumeCheckoutHeldError);
     }
   });
+
+  test('a sub-run takes a slot beside the runs it shares its checkout with, and no others', async () => {
+    const { store } = getHarness();
+    const path = '/checkout/slot';
+    const takeSlot = (run: WorkflowRun) => {
+      const { launch } = start('queue', 'host', 3, { cwd: path });
+      launch.run = { ...launch.run, id: run.id, working_path: path };
+      return store.admitPendingRun({ resource: 'sub-run', capacity: 3, launch });
+    };
+    const parent = await running(path);
+    const child = (node: string, index?: number, parentId = parent.id) =>
+      create(path, {
+        parent_run_id: parentId,
+        metadata: {
+          parent_node_id: node,
+          ...(index === undefined ? {} : { child_index: index }),
+        },
+      });
+    const first = await child('fan', 0);
+    const sibling = await child('fan', 1);
+    const grandchild = await child('leaf', undefined, first.id);
+    for (const run of [first, sibling, grandchild]) {
+      expect(await takeSlot(run)).toBeNull();
+      expect((await store.claimPendingWorkflowRun(run.id))?.status).toBe('running');
+    }
+    for (const run of [grandchild, sibling]) await store.cancelWorkflowRun(run.id);
+    // The parent holds the checkout first, and does not hide the run of another node behind it.
+    const other = await child('other');
+    expect(await takeSlot(other)).toEqual({ kind: 'run', id: first.id });
+    await store.cancelWorkflowRun(first.id);
+    expect(await takeSlot(other)).toBeNull();
+  });
 }

@@ -2,7 +2,12 @@
  * The checkout decision (`decideCheckout`) of a run about to become `running`, read and taken
  * in the transaction that moves it.
  */
-import { decideCheckout, holdsCheckout, type CheckoutRun } from '@archon/workflows/checkout-rule';
+import {
+  decideCheckout,
+  holdsCheckout,
+  sharesCheckout,
+  type CheckoutRun,
+} from '@archon/workflows/checkout-rule';
 import type { WorkflowRunStatus } from '@archon/workflows/schemas/workflow-run';
 import type { CheckoutClaimedRun, CheckoutUse } from '@archon/workflows/store';
 import { readStartHolders } from './isolation-env-users';
@@ -49,6 +54,20 @@ export async function claimCheckout(
   return decision.heldBy === undefined
     ? { checkoutShared: decision.shared }
     : { heldBy: { runId: decision.heldBy, path } };
+}
+
+/**
+ * The runs at `path` that never keep sub-run `id` out of it (`sharesCheckout`). Read under
+ * `lockAdmission`, for the slot the sub-run takes before its claim.
+ */
+export async function checkoutSharers(
+  query: TransactionQuery,
+  id: string,
+  path: string
+): Promise<ReadonlySet<string>> {
+  const holders = await readStartHolders(query, path);
+  const runs = await withAncestors(query, [id, ...holders]);
+  return new Set(holders.filter(holder => sharesCheckout(id, holder, path, runs)));
 }
 
 /** The runs `ids` and their ancestors, by id, one primary-key read per generation. */

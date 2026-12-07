@@ -579,13 +579,13 @@ export async function pendingRunSlotFull(input: {
  * live holders, capacity waiters, the checkouts live admitted runs hold, the items live runs
  * hold, the items with priority, and the queued start requests in queue order
  * (`queueOrderSql`). The queued rows are locked too, so a concurrent withdrawal cannot race
- * their admission.
+ * their admission. The checkouts of `sharers` are left out: the start works beside those runs.
  */
 export async function resourceStartOccupancy(
   query: TransactionQuery,
   resource: string,
   capacity: number,
-  options: { readOnly?: boolean } = {}
+  options: { readOnly?: boolean; sharers?: ReadonlySet<string> } = {}
 ): Promise<ResourceSlotOccupancy> {
   const holders = await liveResourceSlotHolders(query, resource, options);
   const holding = new Set(holders.filter(holder => holder.kind === 'run').map(holder => holder.id));
@@ -665,6 +665,7 @@ export async function resourceStartOccupancy(
         return run;
       }
     });
+  const keepsOut = (run: { id: string }): boolean => !options.sharers?.has(run.id);
   const queue: QueuedStart[] = [];
   let queueError: Error | undefined;
   for (const row of queued.rows) {
@@ -687,8 +688,8 @@ export async function resourceStartOccupancy(
     waiters: capacityWaiters(liveRuns.filter(run => !holding.has(run.id))),
     queue,
     queueError,
-    heldCheckouts: heldCheckouts(liveRuns, reusable),
-    foreignHeldCheckouts: heldCheckouts(foreign, reusable),
+    heldCheckouts: heldCheckouts(liveRuns.filter(keepsOut), reusable),
+    foreignHeldCheckouts: heldCheckouts(foreign.filter(keepsOut), reusable),
     unknownForeignCheckoutHolder,
     heldItems: itemHolders(await liveItemRuns(query)),
     priorityItems: await readPriorityItems(query),

@@ -50,6 +50,7 @@ import {
   parseQueuedResourceStart,
   type TransactionQuery as Query,
 } from './resource-slots';
+import { checkoutSharers } from './checkout-claim';
 import { drainAdmits, runLimitBlocker } from './run-room';
 import {
   isQueuedAhead,
@@ -221,18 +222,23 @@ export async function admitPendingRun(input: {
     const request = existing.rows[0];
     if (request?.status === 'admitted') return null;
     if (request) throw new Error(`Run '${id}' already has a ${request.status} resource request`);
-    const run = await query<{ status: string; item_id: string | null }>(
-      'SELECT status, item_id FROM remote_agent_workflow_runs WHERE id = $1',
-      [id]
-    );
+    const run = await query<{
+      status: string;
+      item_id: string | null;
+      parent_run_id: string | null;
+    }>('SELECT status, item_id, parent_run_id FROM remote_agent_workflow_runs WHERE id = $1', [id]);
     const status = run.rows[0]?.status;
     // Checked before the hold, so a start cancelled while it waits for the lift stops waiting.
     if (status !== 'pending') throw new Error(`Run '${id}' is ${status ?? 'missing'}, not pending`);
     const hold = await readInstallHold(query);
     if (hold) throw new InstallHeldError(hold);
     const itemId = run.rows[0]?.item_id;
+    const sharers =
+      run.rows[0]?.parent_run_id == null
+        ? undefined
+        : await checkoutSharers(query, id, launch.execution.cwd);
     const blocker = resourceStartBlocker(
-      await resourceStartOccupancy(query, input.resource, capacity),
+      await resourceStartOccupancy(query, input.resource, capacity, { sharers }),
       launch,
       DIRECT_START_HOST_ID,
       itemId == null ? null : String(itemId)

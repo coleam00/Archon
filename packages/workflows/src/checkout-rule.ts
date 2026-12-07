@@ -70,14 +70,28 @@ export function decideCheckout(input: {
 }): CheckoutDecision {
   const { id, path, runs } = input;
   const others = input.holders.filter(holder => holder !== id);
-  const own = lineage(id, runs);
   if (!input.alreadyHolds) {
-    const heldBy = others.find(holder => !shareByDesign(path, own, lineage(holder, runs)));
+    const heldBy = others.find(holder => !sharesCheckout(id, holder, path, runs));
     if (heldBy !== undefined) return { heldBy };
   }
+  const ancestors = lineage(id, runs).slice(1);
   return {
-    shared: others.length > 0 || own.slice(1).some(ancestor => ancestor.working_path === path),
+    shared: others.length > 0 || ancestors.some(ancestor => ancestor.working_path === path),
   };
+}
+
+/**
+ * Whether run `other` never keeps run `id` out of `path` (`shareByDesign`). The slot a sub-run
+ * takes for its own `resource:` asks this too: its parent holds the checkout until the sub-run
+ * ends, so waiting for the parent would never end.
+ */
+export function sharesCheckout(
+  id: string,
+  other: string,
+  path: string,
+  runs: ReadonlyMap<string, CheckoutRun>
+): boolean {
+  return shareByDesign(path, lineage(id, runs), lineage(other, runs));
 }
 
 /** The run, then its ancestors, nearest first. */

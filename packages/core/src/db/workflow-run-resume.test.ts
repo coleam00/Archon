@@ -28,7 +28,11 @@ mock.module('./workflow-run-shared', () => ({
   runCheckoutReleased: mock(async () => false),
 }));
 // Likewise who holds the checkout: the store conformance suites prove it; here nobody does.
-mock.module('./checkout-claim', () => ({ claimCheckout: mock(async () => ({})) }));
+const checkoutClaim = await import('./checkout-claim');
+mock.module('./checkout-claim', () => ({
+  ...checkoutClaim,
+  claimCheckout: mock(async () => ({})),
+}));
 
 import { currentExecutionOwner, WorkflowNotResumableError } from '@archon/workflows/store';
 import { testRunOwnerLease } from '@archon/workflows/store-conformance';
