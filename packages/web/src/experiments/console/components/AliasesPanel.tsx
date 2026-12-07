@@ -10,7 +10,7 @@ import type {
   UpdatedUserAiPrefs,
   UserAiPrefs,
 } from '../skills';
-import { useEntity, invalidate } from '../store/cache';
+import { useEntity, invalidate, reload } from '../store/cache';
 import { K } from '../store/keys';
 import { providerOptionHint } from '../lib/agent-status';
 import { effortOptionsForAgent, normalizeEffortForAgent } from '../lib/model-options';
@@ -117,9 +117,10 @@ export function AliasesPanel(): ReactElement {
       const body = skill.buildAliasesUpdate(rows, baselineNamesRef.current);
       if (scope === 'user') {
         const saved = await skill.updateUserAliases(body);
+        // Re-seed from the response, so the next save can unset what this one stored.
+        await reload(K.userAiPrefs, () => Promise.resolve(saved));
         if (cancelledRef.current) return;
         setDropped(saved.dropped);
-        invalidate(K.userAiPrefs);
       } else {
         await skill.updateAliases(body);
         if (cancelledRef.current) return;

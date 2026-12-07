@@ -4,7 +4,6 @@ import {
   setUserTiers,
   setUserAliases,
   setUserDefault,
-  type DroppedUserAiPrefs,
   type UserTiersPatch,
   type UserAliasesPatch,
 } from '@archon/core';
@@ -112,13 +111,6 @@ const userAiPrefsDefaultRoute = createRoute({
   },
 });
 
-async function updatedPrefs(
-  userId: string,
-  dropped: DroppedUserAiPrefs | undefined
-): Promise<UpdatedUserAiPrefsResponse> {
-  return { ...(await getUserAiPrefs(userId)), ...(dropped ? { dropped } : {}) };
-}
-
 export function registerUserAiPrefsRoutes(app: OpenAPIHono): void {
   const registerOpenApiRoute = openApiRouteRegistrar(app);
 
@@ -155,7 +147,8 @@ export function registerUserAiPrefsRoutes(app: OpenAPIHono): void {
     }
     try {
       const dropped = await setUserTiers(web.userId, patch);
-      return c.json(await updatedPrefs(web.userId, dropped));
+      const prefs = await getUserAiPrefs(web.userId);
+      return c.json({ ...prefs, dropped } satisfies UpdatedUserAiPrefsResponse);
     } catch (err) {
       getLog().error({ err: err as Error, userId: web.userId }, 'auth.user_ai_prefs_tiers_failed');
       return apiError(c, 500, 'Failed to update AI tier preferences');
@@ -180,7 +173,8 @@ export function registerUserAiPrefsRoutes(app: OpenAPIHono): void {
     }
     try {
       const dropped = await setUserAliases(web.userId, patch);
-      return c.json(await updatedPrefs(web.userId, dropped));
+      const prefs = await getUserAiPrefs(web.userId);
+      return c.json({ ...prefs, dropped } satisfies UpdatedUserAiPrefsResponse);
     } catch (err) {
       getLog().error(
         { err: err as Error, userId: web.userId },

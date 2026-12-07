@@ -400,11 +400,11 @@ describe('PATCH /api/auth/me/ai-prefs/aliases', () => {
   });
 });
 
-describe('entries a write removed because they were not valid', () => {
-  const tiers = { large: { provider: 'claude', model: 'opus' } };
-  const aliases = { '@keep': { provider: 'claude', model: 'haiku' } };
-
-  async function patch(column: 'tiers' | 'aliases', body: unknown): Promise<unknown> {
+describe.each([
+  ['tiers', { tiers: { large: { provider: 'claude', model: 'opus' } } }],
+  ['aliases', { aliases: { '@keep': { provider: 'claude', model: 'haiku' } } }],
+])('entries a %s write removed because they were not valid', (column, body) => {
+  async function patch(): Promise<unknown> {
     const res = await makeApp().request(`/api/auth/me/ai-prefs/${column}`, {
       method: 'PATCH',
       headers: JSON_HEADERS,
@@ -414,22 +414,16 @@ describe('entries a write removed because they were not valid', () => {
     return res.json();
   }
 
-  test('a tiers write passes on what the store removed', async () => {
-    storeDrops = { kind: 'entries', names: ['small'] };
-    expect(await patch('tiers', { tiers })).toEqual({
-      tiers,
-      dropped: { kind: 'entries', names: ['small'] },
-    });
-  });
-
-  test('an aliases write passes on what the store removed', async () => {
-    storeDrops = { kind: 'all' };
-    expect(await patch('aliases', { aliases })).toEqual({ aliases, dropped: { kind: 'all' } });
-  });
+  test.each<[DroppedUserAiPrefs]>([[{ kind: 'entries', names: ['old'] }], [{ kind: 'all' }]])(
+    'the response passes on %j from the store',
+    async dropped => {
+      storeDrops = dropped;
+      expect(await patch()).toEqual({ ...body, dropped });
+    }
+  );
 
   test('the field is absent when nothing was removed', async () => {
-    expect(await patch('tiers', { tiers })).not.toHaveProperty('dropped');
-    expect(await patch('aliases', { aliases })).not.toHaveProperty('dropped');
+    expect(await patch()).not.toHaveProperty('dropped');
   });
 });
 

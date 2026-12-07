@@ -13,7 +13,7 @@ import type {
   UserAiPrefs,
 } from '../skills';
 import { TIER_ORDER } from '../skills';
-import { useEntity, invalidate } from '../store/cache';
+import { useEntity, invalidate, reload } from '../store/cache';
 import { K } from '../store/keys';
 import { providerOptionHint } from '../lib/agent-status';
 import { effortOptionsForAgent, normalizeEffortForAgent } from '../lib/model-options';
@@ -135,9 +135,10 @@ export function ModelTiersPanel(): ReactElement {
       if (scope === 'user') {
         const loaded = TIER_ORDER.filter(t => userPrefs?.tiers?.[t] !== undefined);
         const saved = await skill.updateUserTiers(skill.buildTiersUpdate(form, loaded));
+        // Re-seed from the response, so the next save can unset what this one stored.
+        await reload(K.userAiPrefs, () => Promise.resolve(saved));
         if (cancelledRef.current) return;
         setDropped(saved.dropped);
-        invalidate(K.userAiPrefs); // refetch re-seeds the form and clears `dirty`
       } else {
         await skill.updateTiers(skill.buildTiersUpdate(form));
         if (cancelledRef.current) return;

@@ -2,7 +2,7 @@
  * Stored entries a write to a user's tiers or aliases removed because they were not valid,
  * by name and never by value. The store returns it, and the preference routes serve it as is.
  */
-import { z } from '@hono/zod-openapi';
+import { z } from 'zod';
 
 export const droppedUserAiPrefsSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('entries'), names: z.array(z.string()).min(1) }),
