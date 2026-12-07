@@ -11,6 +11,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { getRunArtifactsDirForRoot } from '@archon/paths';
 import { itemReadSchema } from '@archon/workflows/item-read';
+import { saveUserGithubToken } from '@archon/core/db/user-github-token-store';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import {
   type RequestRow,
@@ -354,7 +355,7 @@ describe('trigger durable execution', () => {
     expect(readFileSync(out, 'utf8')).toBe('untouched');
   }, 60_000);
 
-  test('a queued stage runs at its captured commit after the remote loses its landing branch, and is refused once its item lands elsewhere', async () => {
+  test('a queued stage runs at its captured commit after the remote loses its landing branch, and is refused once its item lands elsewhere, read as its run-as user', async () => {
     const fixture = await heldTriggerRun('landing-queued');
     const root = fixture.root;
     const out = join(root, 'commit.out');
@@ -414,14 +415,47 @@ describe('trigger durable execution', () => {
     const last = fixture.requests().find(request => request.status === 'queued');
     if (!last) throw new Error('Expected the third start to still wait');
     await land('feat/other');
+    // From here the remote records the token each read presents. The host and the run-as
+    // user hold different ones, and per-user GitHub mode is on.
+    const tokens = join(root, 'tokens.out');
+    await git(['config', 'protocol.ext.allow', 'always']);
+    await git([
+      'remote',
+      'set-url',
+      'origin',
+      `ext::sh -c echo% "$GH_TOKEN"% >>% '${tokens}'% &&% exec% %S% '${join(root, 'remote.git')}'`,
+    ]);
+    const userId: string = JSON.parse(readFileSync(fixture.configPath, 'utf8')).binding.runAsUserId;
+    const perUser = {
+      GITHUB_APP_ID: '1',
+      TOKEN_ENCRYPTION_KEY: 'ab'.repeat(32),
+      GH_TOKEN: 'host-token',
+    };
+    const saved = Object.keys(perUser).map(key => [key, process.env[key]] as const);
+    writeFileSync(out, 'untouched');
     await inProcess(fixture.archonHome, async host => {
-      await expect(drain(host, fixture.hostId)).rejects.toThrow();
+      // Set once the host exists: it would refuse an App id that has no key.
+      Object.assign(process.env, perUser);
+      try {
+        await saveUserGithubToken({
+          userId,
+          githubUserId: 7,
+          githubLogin: 'run-as',
+          accessToken: 'run-as-token',
+        });
+        await expect(drain(host, fixture.hostId)).rejects.toThrow();
+      } finally {
+        for (const [key, value] of saved) {
+          if (value === undefined) Reflect.deleteProperty(process.env, key);
+          else process.env[key] = value;
+        }
+      }
     });
-    const refused = fixture.runs().find(run => run.id === last.id);
-    expect(refused?.status).toBe('failed');
-    expect(JSON.parse(refused?.metadata ?? '{}').error).toContain(
-      "now starts on base 'feat/other'"
-    );
+    expect(readFileSync(tokens, 'utf8').trim().split('\n')).toEqual(['run-as-token']);
+    // The branch was readable, so what refuses the start is that its definitions came from
+    // the old one.
+    expect(fixture.runs().find(run => run.id === last.id)?.status).toBe('failed');
+    expect(readFileSync(out, 'utf8')).toBe('untouched');
   }, 60_000);
 
   // Which item wins is decided in-process (trigger.test.ts); these fires prove a mapped key

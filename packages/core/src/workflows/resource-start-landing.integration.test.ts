@@ -20,11 +20,12 @@ import { LandingBranchRefusedError } from './item-landing';
 import { landingLane } from './resource-start-landing';
 import { createSqlWorkflowHost } from './sql-host';
 
-// Per-user GitHub mode, and no host credential: only a run's own user can read the remote.
+// Per-user GitHub mode. The host's own token can read the remote, so a read made with it
+// instead of the run user's credential succeeds where it must be refused.
 const env = {
   GITHUB_APP_ID: '1',
   TOKEN_ENCRYPTION_KEY: 'ab'.repeat(32),
-  GH_TOKEN: '',
+  GH_TOKEN: 'host-token',
   ARCHON_HOME: '',
   DATABASE_URL: '',
 };
@@ -35,7 +36,7 @@ let codebase: Codebase;
 function git(cwd: string, args: string[]): void {
   const done = Bun.spawnSync(['git', '-c', 'user.name=t', '-c', 'user.email=t@t', ...args], {
     cwd,
-    env: { ...process.env, GH_TOKEN: 'setup-token' },
+    env: process.env,
   });
   if (done.exitCode !== 0) throw new Error(done.stderr.toString());
 }
