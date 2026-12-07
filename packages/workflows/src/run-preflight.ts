@@ -167,9 +167,8 @@ async function prepareAiConfiguration(
   );
   const aiProfile = applyResolvedRunModelOverrides(baseAiProfile, resolvedModelOverrides);
   // A node that resolves through them is refused below, where its model is looked up.
-  if (aiProfile.userPrefsError && childRunNodes(workflow.nodes).length > 0) {
-    throw aiProfile.userPrefsError;
-  }
+  const incomplete = incompleteProfileError(aiProfile);
+  if (incomplete && childRunNodes(workflow.nodes).length > 0) throw incomplete;
   const modelBindingsMetadata = createRunModelBindingsMetadata(resolvedModelOverrides, aiProfile);
   const initialScope = resolveWorkflowModelScope(
     workflow,
@@ -291,8 +290,19 @@ export async function loadUserAiPrefs<Prefs extends UserAiPrefsLayer>(
 }
 
 /**
+ * Why the recorded profile would miss names the user's preferences decide. An unusable tier
+ * or alias is recorded as stored, so only a tier left to an unusable default is missing.
+ */
+function incompleteProfileError(profile: ResolvedAiProfile): UserAiPrefsError | undefined {
+  if (profile.userPrefsError) return profile.userPrefsError;
+  return Object.entries(profile.unusableUserBindings ?? {}).find(
+    ([name]) => !Object.hasOwn(profile.aliases, name)
+  )?.[1];
+}
+
+/**
  * The nodes that start a child run. A child resolves its models against this run's recorded
- * profile, so these need the user's preferences whatever the child's own models are.
+ * profile, so these need that profile complete whatever the child's own models are.
  */
 function childRunNodes(nodes: readonly (DagNode | IncludeDirective)[]): DagNode[] {
   return nodes.flatMap(node => {
@@ -314,8 +324,8 @@ export function userAiPrefsRefusals(
   config: Pick<WorkflowConfig, 'assistant'> & Parameters<typeof assistantModelDefaults>[0],
   aiProfile: ResolvedAiProfile
 ): { nodeId: string; error: UserAiPrefsError }[] {
-  const { userPrefsError: error, unusableUserBindings } = aiProfile;
-  if (!error && !unusableUserBindings) return [];
+  if (!aiProfile.userPrefsError && !aiProfile.unusableUserBindings) return [];
+  const error = incompleteProfileError(aiProfile);
   const refusals = error
     ? childRunNodes(workflow.nodes).map(node => ({ nodeId: node.id, error }))
     : [];

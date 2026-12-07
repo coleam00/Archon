@@ -4,6 +4,7 @@
  * forms of the three verbs. The engine never chooses between runs; an ambiguous item is
  * refused with its runs listed.
  */
+import { formatAge } from '@archon/paths/duration';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import { projectRefForCodebase } from '@archon/core/operations/attention-queue';
 import { findCodebaseForCheckoutPath } from '@archon/core/services/codebase-checkout-resolver';
@@ -28,7 +29,6 @@ import {
 } from './workflow-run-stop';
 import {
   cliRefusalText,
-  formatAge,
   getLog,
   inheritedWorkflowCodebase,
   jsonWriteError,

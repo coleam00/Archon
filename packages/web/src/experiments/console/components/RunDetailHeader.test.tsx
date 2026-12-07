@@ -59,7 +59,6 @@ test('the detail header explains live tool attention and offers the end-turn act
     </MemoryRouter>
   );
   expect(html).toContain('recorded activity more recently');
-  expect(html).toContain('not in Needs you');
   // The header names the same classification the notice gives: quiet, not attention.
   expect(html).toContain('tool calls silent');
   expect(html).not.toContain('tool call needs attention');

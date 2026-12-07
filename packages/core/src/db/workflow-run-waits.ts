@@ -41,7 +41,13 @@ import {
   parseJsonObject,
   type WorkflowRunRow,
 } from './workflow-run-normalization';
-import { getLog, jsonIntExtract, lockedRunRow, normalizeMetadata } from './workflow-run-shared';
+import {
+  getLog,
+  jsonIntExtract,
+  lockedRunRow,
+  normalizeMetadata,
+  validJson,
+} from './workflow-run-shared';
 import { WorkflowStatusReadError } from './workflow-run-status';
 
 /** Replace the engine-owned wait object and remove any stale human approval. */
@@ -127,16 +133,6 @@ export async function clearWorkflowWaitContext(
     getLog().error({ err, workflowRunId: id }, 'db.workflow_wait_clear_failed');
     throw new Error(`Failed to clear workflow wait: ${err.message}`);
   }
-}
-
-/**
- * `expr`, a read of JSON in `column`, guarded for SQLite: it stores JSON as TEXT, so a
- * malformed row must read as NULL instead of failing the whole scan.
- */
-function validJson(column: string, expr: string): string {
-  return getDatabaseType() === 'postgresql'
-    ? expr
-    : `CASE WHEN json_valid(${column}) THEN ${expr} END`;
 }
 
 /**

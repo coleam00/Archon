@@ -6,7 +6,7 @@ import { createLogger } from '@archon/paths';
 import { WORKTREE_REMOVAL_OWNER } from '@archon/isolation/types';
 import type { WorkflowRunStatus } from '@archon/workflows/schemas/workflow-run';
 import { ResumeCheckoutReleasedError } from '@archon/workflows/store';
-import { getDialect } from './connection';
+import { getDatabaseType, getDialect } from './connection';
 import type { TransactionQuery } from './resource-slots';
 export { normalizeMetadata } from './workflow-run-normalization';
 import { readWorkflowRunStatus } from './workflow-run-status';
@@ -138,4 +138,14 @@ export async function checkoutRefusal(
 /** SQL fragment reading an integer from a JSON column at a dotted key path. */
 export function jsonIntExtract(col: string, path: string): string {
   return `CAST(${getDialect().jsonText(col, path)} AS INTEGER)`;
+}
+
+/**
+ * `expr`, a read of JSON in `column`, guarded for SQLite: it stores JSON as TEXT, so a
+ * malformed row must read as NULL instead of failing the whole scan.
+ */
+export function validJson(column: string, expr: string): string {
+  return getDatabaseType() === 'postgresql'
+    ? expr
+    : `CASE WHEN json_valid(${column}) THEN ${expr} END`;
 }

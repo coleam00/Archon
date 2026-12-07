@@ -15,6 +15,7 @@ import type { IWorkflowStore } from './store';
 import { describeAdmissionConformance } from './store-conformance/admission';
 import { describeAttentionConformance } from './store-conformance/attention';
 import { describeCheckoutConformance } from './store-conformance/checkout';
+import { describeStalledAttentionConformance } from './store-conformance/stalled-attention';
 import { describeEventFeedConformance } from './store-conformance/event-feed';
 import { CONFORMANCE_CODEBASE_ID, CONFORMANCE_CONVERSATION_ID } from './store-conformance/fixtures';
 import { describeGatesAndTerminalsConformance } from './store-conformance/gates-and-terminals';
@@ -76,6 +77,7 @@ export function describeWorkflowStoreConformance(
     describeSourceReleaseConformance(() => harness.store);
     describeOperatorPauseConformance(() => harness.store);
     describeAttentionConformance(current);
+    describeStalledAttentionConformance(current);
     describeGatesAndTerminalsConformance(current);
     describeResumeReductionConformance(current);
     describeListingConformance(current);
