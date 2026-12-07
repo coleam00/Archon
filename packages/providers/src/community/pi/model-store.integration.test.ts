@@ -30,6 +30,7 @@ import { dirname, join } from 'node:path';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { listPiModels } from './model-catalog';
+import { PiProvider } from './provider';
 
 interface RealPiSdk {
   ModelRuntime: {
@@ -119,7 +120,7 @@ describe('dynamic model catalog (models-store.json)', () => {
   });
 
   test.skipIf(!realSdkAvailable)(
-    'a model present only in models-store.json resolves via ModelRegistry.find',
+    'a store-only model resolves in a turn and its catalog levels follow local overrides',
     async () => {
       // The store shape the Pi TUI writes: per-provider model lists learned
       // from the provider's live catalog.
@@ -134,7 +135,7 @@ describe('dynamic model catalog (models-store.json)', () => {
                 api: 'openai-completions',
                 baseUrl: 'https://openrouter.ai/api/v1',
                 provider: STORE_ONLY_MODEL.provider,
-                reasoning: false,
+                reasoning: true,
                 input: ['text'],
                 cost: { input: 1, output: 2, cacheRead: 0, cacheWrite: 0 },
                 contextWindow: 131072,
@@ -157,6 +158,35 @@ describe('dynamic model catalog (models-store.json)', () => {
       expect(model).toBeDefined();
       expect(model?.provider).toBe(STORE_ONLY_MODEL.provider);
       expect(model?.id).toBe(STORE_ONLY_MODEL.id);
+
+      const provider = new PiProvider();
+      const catalogEntry = async () => {
+        const { models } = await provider.listModels({ signal: new AbortController().signal });
+        return models.find(
+          entry => entry.id === `${STORE_ONLY_MODEL.provider}/${STORE_ONLY_MODEL.id}`
+        );
+      };
+      expect(await catalogEntry()).toMatchObject({
+        effortLevels: ['minimal', 'low', 'medium', 'high'],
+      });
+
+      writeFileSync(
+        join(scratchDir, 'models.json'),
+        JSON.stringify({
+          providers: {
+            [STORE_ONLY_MODEL.provider]: {
+              modelOverrides: {
+                [STORE_ONLY_MODEL.id]: {
+                  thinkingLevelMap: { high: null, xhigh: 'xhigh', max: 'max' },
+                },
+              },
+            },
+          },
+        })
+      );
+      expect(await catalogEntry()).toMatchObject({
+        effortLevels: ['minimal', 'low', 'medium', 'xhigh', 'max'],
+      });
     }
   );
 

@@ -7,7 +7,7 @@
  * config.js reads a package.json at module init, which crashes inside a
  * compiled binary without the PI_PACKAGE_DIR shim).
  */
-import { ProviderDiagnosticError } from '@archon/provider-contract';
+import { isEffortRung, ProviderDiagnosticError, type EffortRung } from '@archon/provider-contract';
 import { ensurePiPackageDirShim } from './sdk-setup';
 
 /** One Pi catalog entry — metadata only, no credentials. */
@@ -18,6 +18,7 @@ export interface PiModelInfo {
   id: string;
   name: string;
   reasoning: boolean;
+  effortLevels: EffortRung[];
   /** USD per million tokens. */
   cost: { input: number; output: number };
   contextWindow: number;
@@ -27,7 +28,10 @@ export interface PiModelInfo {
 export async function listPiModels(signal: AbortSignal): Promise<PiModelInfo[]> {
   signal.throwIfAborted();
   ensurePiPackageDirShim();
-  const piCodingAgent = await import('@earendil-works/pi-coding-agent');
+  const [piCodingAgent, { getSupportedThinkingLevels }] = await Promise.all([
+    import('@earendil-works/pi-coding-agent'),
+    import('@earendil-works/pi-ai/models'),
+  ]);
   signal.throwIfAborted();
   const modelRuntime = await piCodingAgent.ModelRuntime.create({ signal });
   signal.throwIfAborted();
@@ -44,6 +48,7 @@ export async function listPiModels(signal: AbortSignal): Promise<PiModelInfo[]> 
     id: m.id,
     name: m.name,
     reasoning: m.reasoning,
+    effortLevels: getSupportedThinkingLevels(m).filter(level => isEffortRung(level)),
     cost: { input: m.cost.input, output: m.cost.output },
     contextWindow: m.contextWindow,
   }));

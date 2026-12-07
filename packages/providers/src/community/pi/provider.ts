@@ -72,6 +72,7 @@ export class PiProvider implements IAgentProvider {
       models: (await listPiModels(request.signal)).map(model => ({
         id: model.ref,
         label: model.name,
+        effortLevels: model.effortLevels,
         details: {
           provider: model.provider,
           modelId: model.id,

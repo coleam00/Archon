@@ -339,6 +339,8 @@ The model fields in **Model Tiers**, **Model Aliases**, and **Defaults** open a 
 
 When you add or change a provider, model or reasoning effort, Settings checks any explicit effort against the levels reported for that model. Other saved bindings can stay in place while their provider is offline. If a required lookup fails, retry it or clear the effort. To set a new Codex effort in Defaults, enter a model ID or use the existing Archon model override. Choosing **inherit** for the effort clears the saved level.
 
+For Pi tiers and aliases, the effort choices come from the selected model in Pi's local catalog, including its custom model settings. A model with no supported reasoning levels can be saved with the effort field empty. Leaving the field empty lets Pi choose its effective thinking level.
+
 When you are signed in to the web UI, those sections and **Defaults** have a **This install / Just me** toggle. Just-me settings are stored in Archon's database and win over the install config for runs and chats you start. The CLI equivalent is `--scope user`:
 
 ```bash

@@ -514,6 +514,51 @@ test('Defaults searches the catalog, saves only on request, and clears incompati
   });
 });
 
+test('Pi tiers reject a new effort for a model with no supported levels, then save it without effort', async () => {
+  seedSettings();
+  const small = { provider: 'pi', model: 'example/plain' };
+  set(K.providers, [{ id: 'pi', displayName: 'Pi', effortLevels: ['low', 'high'] }]);
+  set(K.config, { config: { tiers: { small: { ...small, model: 'example/previous' } } } });
+  const writes: unknown[] = [];
+  mockFetch((url, init) => {
+    if (url === '/api/providers/pi/model-catalog?scope=install') {
+      return Response.json({
+        status: 'ready',
+        source: 'catalog',
+        credentialScope: 'install',
+        models: [{ id: small.model, effortLevels: [] }],
+      } satisfies ProviderModelCatalog);
+    }
+    if (url === '/api/config/tiers' && init?.method === 'PATCH' && typeof init.body === 'string') {
+      writes.push(JSON.parse(init.body));
+    } else if (url !== '/api/config') {
+      throw new Error(`Unexpected request: ${url}`);
+    }
+    return Response.json({ config: { tiers: { small } } });
+  });
+
+  const tree = await mount(<ModelTiersPanel />);
+  unmount = tree.unmount;
+  await changeSelect(tree.container, 'small effort', 'high');
+  await enterText(input(tree.container, 'small model'), small.model);
+  const effort = select(tree.container, 'small effort');
+  expect(effort.value).toBe('high');
+  expect(
+    [...effort.options].filter(option => !option.disabled).map(option => option.value)
+  ).toEqual(['']);
+  const save = button(tree.container, 'Save changes');
+  await act(async () => save.click());
+  expect(tree.container.querySelector('[role="alert"]')?.textContent).toContain(
+    'does not support high'
+  );
+  expect(writes).toEqual([]);
+
+  await changeSelect(tree.container, 'small effort', '');
+  await act(async () => save.click());
+  expect(writes).toEqual([{ tiers: { small, medium: null, large: null } }]);
+  expect(save.disabled).toBe(true);
+});
+
 test.each([
   ['Defaults', 'Codex effort', 'install', '/api/config/assistants'],
   ['Tiers', 'small effort', 'install', '/api/config/tiers'],

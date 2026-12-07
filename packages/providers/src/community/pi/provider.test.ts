@@ -300,6 +300,7 @@ describe('PiProvider contract', () => {
         {
           id: 'google/gemini-2.5-pro',
           label: 'google/gemini-2.5-pro',
+          effortLevels: [],
           details: {
             provider: 'google',
             modelId: 'gemini-2.5-pro',
