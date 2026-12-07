@@ -8,7 +8,7 @@ import { afterEach, expect, test } from 'bun:test';
 import { act } from 'react';
 import { Link, MemoryRouter, Route, Routes } from 'react-router';
 import { installDom } from '../factory/test-dom.test-helpers';
-import type { AttentionEntry, ItemAsk } from '../primitives/run';
+import type { AttentionEntry, ItemAsk, TextEntry } from '../primitives/run';
 import { invalidate, set } from '../store/cache';
 import { K } from '../store/keys';
 
@@ -270,7 +270,7 @@ test("moving to another project's tab leaves the asks answered here behind", asy
 });
 
 /** A stopped item on `key`, with the lines the server wrote for it. */
-function stopped(ref: string, key: string, lines: string[]): AttentionEntry {
+function stopped(ref: string, key: string, lines: string[]): TextEntry {
   return {
     ref,
     kind: 'stopped',
@@ -375,44 +375,44 @@ test('a project with only a stopped item is not empty', async () => {
   expect(entryLines(root, 'stopped:run-3')).toEqual(unfollowed.lines);
 });
 
-test("each stalled stream is a card with its open calls, and its action ends all of the run's stalled turns", async () => {
-  const minutesAgo = (minutes: number): string =>
-    new Date(Date.now() - minutes * 60_000).toISOString();
-  const call = (stream: string, title: string) => ({
-    streamId: stream,
-    nodeId: stream,
-    provider: 'codex',
-    toolCallId: `call-${stream}`,
-    name: 'shell',
-    title,
-    startedAt: minutesAgo(50),
-    lastProgressAt: minutesAgo(45),
-    raisedAt: minutesAgo(15),
-    thresholdMs: 1_800_000,
-  });
-  const calls = [call('inspect', 'bun test'), call('security', 'bun audit')];
-  const entries = calls.map(
-    (open): AttentionEntry => ({
-      ref: `run-9:${open.streamId}`,
-      kind: 'stalled',
-      project: { key: 'acme/web', codebaseId: 'web', name: 'web' },
-      item: undefined,
-      pausedAt: open.raisedAt,
-      stall: {
-        run: {
-          id: 'run-9',
-          workflow: 'review',
-          parentRunId: null,
-          fanOut: null,
-          context: { artifactsDir: null, transcript: null, workingPath: null, branch: null },
-          node: open.nodeId,
-        },
-        quietSince: open.lastProgressAt,
-        calls: [open],
+const minutesAgo = (minutes: number): string =>
+  new Date(Date.now() - minutes * 60_000).toISOString();
+const stalledCall = (stream: string, title: string) => ({
+  streamId: stream,
+  nodeId: stream,
+  provider: 'codex',
+  toolCallId: `call-${stream}`,
+  name: 'shell',
+  title,
+  startedAt: minutesAgo(50),
+  lastProgressAt: minutesAgo(45),
+  raisedAt: minutesAgo(15),
+  thresholdMs: 1_800_000,
+});
+const STALLED_CALLS = [stalledCall('inspect', 'bun test'), stalledCall('security', 'bun audit')];
+const STALLED_ENTRIES = STALLED_CALLS.map(
+  (open): AttentionEntry => ({
+    ref: `run-9:${open.streamId}`,
+    kind: 'stalled',
+    project: { key: 'acme/web', codebaseId: 'web', name: 'web' },
+    item: undefined,
+    pausedAt: open.raisedAt,
+    stall: {
+      run: {
+        id: 'run-9',
+        workflow: 'review',
+        parentRunId: null,
+        fanOut: null,
+        context: { artifactsDir: null, transcript: null, workingPath: null, branch: null },
+        node: open.nodeId,
       },
-      lines: ['archon workflow end-turn run-9'],
-    })
-  );
+      quietSince: open.lastProgressAt,
+      calls: [open],
+    },
+  })
+);
+/** Answers a read of the stalled run as `run` has it, and keeps the body of each end-turn request. */
+function serveStalledRun(run: object): { bodies: string[]; restore: () => void } {
   const bodies: string[] = [];
   const originalFetch = globalThis.fetch;
   globalThis.fetch = Object.assign(
@@ -429,7 +429,8 @@ test("each stalled stream is a card with its open calls, and its action ends all
           codebase_id: 'web',
           status: 'running',
           started_at: minutesAgo(60),
-          metadata: { tool_call_attention: calls },
+          metadata: { tool_call_attention: STALLED_CALLS },
+          ...run,
           nodes: [],
           known_paths: [],
         },
@@ -438,8 +439,23 @@ test("each stalled stream is a card with its open calls, and its action ends all
     },
     { preconnect: originalFetch.preconnect }
   );
+  return {
+    bodies,
+    restore: () => {
+      globalThis.fetch = originalFetch;
+    },
+  };
+}
+
+const pressIn = async (card: Element | undefined, text: string): Promise<void> => {
+  await press([...(card?.querySelectorAll('button') ?? [])].find(b => b.textContent === text));
+  await settle();
+};
+
+test("each stalled stream is a card with its open calls, and its action ends all of the run's stalled turns", async () => {
+  const { bodies, restore } = serveStalledRun({});
   try {
-    const root = await mount('/console/p/web/needs-you', [], entries);
+    const root = await mount('/console/p/web/needs-you', [], STALLED_ENTRIES);
     const cards = [...root.querySelectorAll('[data-attention-entry]')];
     expect(cards.length).toBe(2);
     const [inspect] = cards;
@@ -448,20 +464,14 @@ test("each stalled stream is a card with its open calls, and its action ends all
     expect(root.textContent).not.toContain('archon workflow');
     expect(root.textContent).not.toMatch(/\d{4}-\d{2}-\d{2}T/);
 
-    const pressIn = async (text: string): Promise<void> => {
-      await press(
-        [...(inspect?.querySelectorAll('button') ?? [])].find(b => b.textContent === text)
-      );
-      await settle();
-    };
-    await pressIn("End the run's stalled turns…");
+    await pressIn(inspect, "End the run's stalled turns…");
     // The confirmation names the other card's node too, because it ends that turn as well.
     expect(inspect?.textContent).toContain('inspect, security');
     expect(bodies).toEqual([]);
-    await pressIn('Record end-turn request');
+    await pressIn(inspect, 'Record end-turn request');
     expect(bodies.map(body => JSON.parse(body))).toEqual([
       {
-        stalls: calls.map(({ streamId, toolCallId, raisedAt }) => ({
+        stalls: STALLED_CALLS.map(({ streamId, toolCallId, raisedAt }) => ({
           streamId,
           toolCallId,
           raisedAt,
@@ -469,6 +479,28 @@ test("each stalled stream is a card with its open calls, and its action ends all
       },
     ]);
   } finally {
-    globalThis.fetch = originalFetch;
+    restore();
   }
 });
+
+test.each([
+  ['cleared', { metadata: { tool_call_attention: [] } }, /cleared/],
+  ['was left by an owner that is gone', { owner_observation: 'unreachable' }, /owner is gone/],
+])(
+  'a card whose stall %s since it was drawn says so and sends nothing',
+  async (_case, run, says) => {
+    const { bodies, restore } = serveStalledRun(run);
+    try {
+      const root = await mount('/console/p/web/needs-you', [], STALLED_ENTRIES);
+      const card = root.querySelector('[data-attention-entry]') ?? undefined;
+      const buttons = card?.querySelectorAll('button').length;
+      await pressIn(card, "End the run's stalled turns…");
+      expect(card?.querySelector('[role="status"]')?.textContent).toMatch(says);
+      // No confirmation opened, so there is nothing to press that would send a request.
+      expect(card?.querySelectorAll('button').length).toBe(buttons);
+      expect(bodies).toEqual([]);
+    } finally {
+      restore();
+    }
+  }
+);

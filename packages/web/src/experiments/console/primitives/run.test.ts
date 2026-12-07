@@ -673,6 +673,15 @@ test('running advisories are normalized through API metadata and disappear for t
   expect(runStatusLabel({ ...live, ownerObservation: 'unreachable' })).toBe(
     'Running · owner not answering'
   );
+  // No process is left to carry out a requested pause either.
+  const requested = { by: null, via: 'cli', at: new Date(now).toISOString(), fromRun: null };
+  expect(
+    runStatusLabel({
+      ...live,
+      ownerObservation: 'unreachable',
+      operatorPause: { state: 'requested', requested, pausedAt: null },
+    })
+  ).toBe('Running · owner not answering');
   expect(
     toRun(raw({ id: 'done', workflow_name: 'work', status: 'completed', metadata }))
       .toolCallAttention

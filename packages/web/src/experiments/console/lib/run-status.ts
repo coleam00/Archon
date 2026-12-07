@@ -93,11 +93,12 @@ export function runTone(
   return isStalled(run) ? 'paused' : run.status;
 }
 
-// A stall outranks an unknown owner and a requested pause: it is the one to act on.
+// A stall outranks an unknown owner and a requested pause: it is the one to act on. So does an
+// owner that is gone, because no process is left to carry the pause out.
 function runningStatusLabel(run: Run): string {
   if (isStalled(run)) return `Running · ${STALLED_LABEL.toLowerCase()}`;
-  if (run.operatorPause?.state === 'requested') return 'Running · pause requested';
   if (run.ownerObservation === 'unreachable') return 'Running · owner not answering';
+  if (run.operatorPause?.state === 'requested') return 'Running · pause requested';
   if (run.ownerObservation === 'unknown') return 'Running · owner unknown';
   return statusLabel.running;
 }

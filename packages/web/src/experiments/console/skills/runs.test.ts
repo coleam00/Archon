@@ -317,9 +317,18 @@ describe('an entry no run holds that is not an ask', () => {
     ]);
   });
 
-  test('a stalled run is an entry that names its run', async () => {
+  test('a stalled run is an entry that names its run and its open calls', async () => {
     const held = { artifactsDir: null, transcript: null, workingPath: null, branch: null };
     const ref = 'run-3:stream';
+    const calls = [
+      {
+        toolCallId: 'call-1',
+        name: 'shell',
+        title: 'bun test',
+        startedAt: '2026-12-07T02:31:00.000Z',
+        lastProgressAt: '2026-12-07T02:36:00.000Z',
+      },
+    ];
     respond({
       runs: [],
       items: [
@@ -340,7 +349,7 @@ describe('an entry no run holds that is not an ask', () => {
             node: 'inspect',
           },
           quietSince: '2026-12-07T02:36:00.000Z',
-          calls: [],
+          calls,
         },
       ],
       answerRefusals: {},
@@ -353,6 +362,7 @@ describe('an entry no run holds that is not an ask', () => {
         stall: {
           run: { id: 'run-3', workflow: 'review', node: 'inspect' },
           quietSince: '2026-12-07T02:36:00.000Z',
+          calls,
         },
       },
     ]);

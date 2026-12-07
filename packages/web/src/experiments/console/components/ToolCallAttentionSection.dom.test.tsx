@@ -1,8 +1,8 @@
-import { expect, test } from 'bun:test';
+import { afterAll, beforeAll, expect, test } from 'bun:test';
 import { act, useState, type ReactElement } from 'react';
 import { MemoryRouter } from 'react-router';
 import { installDom } from '../factory/test-dom.test-helpers';
-import { toRun } from '../primitives/run';
+import { toRun, type Run } from '../primitives/run';
 import { set, invalidate } from '../store/cache';
 import { K } from '../store/keys';
 import type { HealthResponse } from '../skills/settings';
@@ -11,6 +11,10 @@ import { RunDetailHeader } from './RunDetailHeader';
 import { ToolCallAttentionSection } from './ToolCallAttentionSection';
 
 const { mount, settle } = await installDom();
+
+// Read by both views; held so that only the action under test makes a request.
+beforeAll(() => set(K.health, { is_docker: true } as HealthResponse));
+afterAll(() => invalidate(K.health));
 
 const now = new Date();
 const stalledCall = {
@@ -38,6 +42,12 @@ function stalledRun(lastActivityAt: string | null, calls: (typeof stalledCall)[]
   });
 }
 
+const runPage = (run: Run): ReactElement => (
+  <MemoryRouter>
+    <RunDetailHeader run={run} projectName="Archon" projectId={undefined} />
+  </MemoryRouter>
+);
+
 /** The text of every live status region, so a result is checkable where focus does not move. */
 function statusText(container: HTMLElement): string {
   return [...container.querySelectorAll('[role="status"]')]
@@ -54,7 +64,6 @@ function button(container: HTMLElement, text: string): HTMLButtonElement {
 }
 
 test('a stall reads as one on the run card and the run page, however recently the run was active', async () => {
-  set(K.health, { is_docker: true } as HealthResponse);
   const run = stalledRun(now.toISOString());
   const views: ReactElement[] = [
     <ActiveRunCard key="card" run={run} />,
@@ -72,18 +81,12 @@ test('a stall reads as one on the run card and the run page, however recently th
       await mounted.unmount();
     }
   }
-  invalidate(K.health);
 });
 
 test('a run whose owner is gone shows no stall and offers no turn to end', async () => {
-  const mounted = await mount(
-    <ToolCallAttentionSection
-      run={{ ...stalledRun(null), ownerObservation: 'unreachable' }}
-      allowEndTurn
-    />
-  );
+  const mounted = await mount(runPage({ ...stalledRun(null), ownerObservation: 'unreachable' }));
   try {
-    expect(mounted.container.textContent).toBe('');
+    expect(mounted.container.textContent).not.toMatch(/stalled/i);
   } finally {
     await mounted.unmount();
   }
@@ -96,10 +99,7 @@ test('every open call is listed, and the run activity is stated once', async () 
     title: 'bun run lint',
   };
   const mounted = await mount(
-    <ToolCallAttentionSection
-      run={stalledRun(null, [stalledCall, secondCall])}
-      allowEndTurn={false}
-    />
+    <ToolCallAttentionSection run={stalledRun(null, [stalledCall, secondCall])} />
   );
   try {
     expect(mounted.container.firstElementChild?.className).toContain('text-warning');
@@ -122,9 +122,7 @@ test('a stale confirmation closes the prompt and keeps the server refusal visibl
       ),
     { preconnect: originalFetch.preconnect }
   );
-  const mounted = await mount(
-    <ToolCallAttentionSection run={stalledRun(now.toISOString())} allowEndTurn />
-  );
+  const mounted = await mount(runPage(stalledRun(now.toISOString())));
   try {
     await act(async () => button(mounted.container, "End the run's stalled turns…").click());
     await act(async () => button(mounted.container, 'Record end-turn request').click());
@@ -150,9 +148,7 @@ test('a cleared-stall refusal also closes the confirmation', async () => {
       ),
     { preconnect: originalFetch.preconnect }
   );
-  const mounted = await mount(
-    <ToolCallAttentionSection run={stalledRun(now.toISOString())} allowEndTurn />
-  );
+  const mounted = await mount(runPage(stalledRun(now.toISOString())));
   try {
     await act(async () => button(mounted.container, "End the run's stalled turns…").click());
     await act(async () => button(mounted.container, 'Record end-turn request').click());
@@ -183,9 +179,7 @@ test('keep waiting records nothing, and the confirmed action sends one request',
     },
     { preconnect: originalFetch.preconnect }
   );
-  const mounted = await mount(
-    <ToolCallAttentionSection run={stalledRun(now.toISOString())} allowEndTurn />
-  );
+  const mounted = await mount(runPage(stalledRun(now.toISOString())));
   try {
     await act(async () => button(mounted.container, "End the run's stalled turns…").click());
     await act(async () => button(mounted.container, 'Keep waiting').click());
@@ -229,7 +223,7 @@ test('a confirmation sends the stalls it opened on, not the ones a refetch bring
           metadata: { tool_call_attention: [{ ...stalledCall, toolCallId: 'tool-2' }] },
         })
       );
-    return <ToolCallAttentionSection run={run} allowEndTurn />;
+    return runPage(run);
   }
   const bodies: unknown[] = [];
   const originalFetch = globalThis.fetch;
@@ -277,7 +271,7 @@ test('the recorded notice survives the refetch that clears the stall list', asyn
           metadata: { tool_call_attention: [] },
         })
       );
-    return <ToolCallAttentionSection run={run} allowEndTurn />;
+    return runPage(run);
   }
   const originalFetch = globalThis.fetch;
   globalThis.fetch = Object.assign(

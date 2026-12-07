@@ -5,6 +5,7 @@
 import { useState, type ReactElement } from 'react';
 import type { Run } from '../primitives/run';
 import { HttpError, errorDetail } from '../lib/http';
+import { isStalled } from '../lib/run-status';
 import * as skill from '../skills';
 import { invalidate } from '../store/cache';
 import { K } from '../store/keys';
@@ -14,13 +15,13 @@ type StalledCalls = NonNullable<Run['toolCallAttention']>;
 export function EndStalledTurns({
   runId,
   stalled,
-  readCalls,
+  readRun,
 }: {
   runId: string;
   /** False once the stall cleared: only the server's account of a request is left to show. */
   stalled: boolean;
-  /** Every overdue call of the run, from all its streams, as it stands when confirmation opens. */
-  readCalls: () => Promise<StalledCalls>;
+  /** The run as it stands when the confirmation opens, with the overdue calls of all its streams. */
+  readRun: () => Promise<Run>;
 }): ReactElement | null {
   // The calls the confirmation named. A refetch that swaps them goes to the server as a
   // changed confirmation, not as a request for whatever is there now.
@@ -50,12 +51,16 @@ export function EndStalledTurns({
     }
   };
   const open = async (): Promise<void> => {
-    const calls = await readCalls();
-    if (calls.length > 0) {
-      setConfirmed(calls);
+    const run = await readRun();
+    if (isStalled(run)) {
+      setConfirmed(run.toolCallAttention ?? []);
       return;
     }
-    setNotice('The stall cleared. There is no turn to end.');
+    setNotice(
+      run.status === 'running' && run.ownerObservation === 'unreachable'
+        ? "The run's owner is gone, so no process can end the turn. Nothing was sent."
+        : 'The stall cleared. There is no turn to end.'
+    );
     refresh();
   };
   const request = async (calls: StalledCalls): Promise<void> => {

@@ -1,3 +1,4 @@
+import { EndStalledTurns } from './EndStalledTurns';
 import { ToolCallAttentionSection } from './ToolCallAttentionSection';
 import type { ReactElement } from 'react';
 import { Link } from 'react-router';
@@ -97,7 +98,16 @@ export function RunDetailHeader({
         </span>
       </div>
 
-      <ToolCallAttentionSection run={run} allowEndTurn />
+      <ToolCallAttentionSection run={run} />
+      {/* Kept mounted when the stall clears, so the answer to a request stays readable. */}
+      <div className="w-full px-4 text-xs text-warning empty:hidden">
+        <EndStalledTurns
+          key={run.id}
+          runId={run.id}
+          stalled={isStalled(run)}
+          readRun={() => Promise.resolve(run)}
+        />
+      </div>
       <RunOutcomeBadge outcome={run.outcome} terminalRecord={run.terminalRecord} />
 
       {/* Workflow name */}

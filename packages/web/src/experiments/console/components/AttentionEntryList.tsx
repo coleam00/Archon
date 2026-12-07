@@ -13,7 +13,7 @@ import { useNow } from '../lib/use-now';
 import * as skill from '../skills';
 import { EndStalledTurns } from './EndStalledTurns';
 import { displayItemKey } from '../lib/item-key';
-import { runDetailPath, type AttentionEntry } from '../primitives/run';
+import { runDetailPath, type AttentionEntry, type StalledEntry } from '../primitives/run';
 import { StatusStrip } from './StatusStrip';
 import { ago, callText } from './ToolCallAttentionSection';
 
@@ -29,7 +29,7 @@ const KIND_LABELS: Record<AttentionEntry['kind'], string> = {
 };
 
 /** Where a run stalled, what is still open, and the action that ends its stalled turns. */
-function StallBody({ stall }: { stall: NonNullable<AttentionEntry['stall']> }): ReactElement {
+function StallBody({ stall }: { stall: StalledEntry['stall'] }): ReactElement {
   useNow(30_000);
   const { run, quietSince, calls } = stall;
   return (
@@ -50,7 +50,7 @@ function StallBody({ stall }: { stall: NonNullable<AttentionEntry['stall']> }): 
         runId={run.id}
         stalled
         // The action covers the run's other stalled streams too, which other cards show.
-        readCalls={async () => (await skill.getRun(run.id)).run.toolCallAttention ?? []}
+        readRun={async () => (await skill.getRun(run.id)).run}
       />
     </div>
   );
@@ -74,7 +74,7 @@ function EntryCard({
           <span className="shrink-0 text-console-10 font-semibold uppercase tracking-console-label text-warning">
             {KIND_LABELS[entry.kind]}
           </span>
-          {entry.stall === undefined ? null : (
+          {entry.kind !== 'stalled' ? null : (
             <>
               <span className="text-sm font-medium text-text-primary">
                 {entry.stall.run.workflow}
@@ -114,18 +114,21 @@ function EntryCard({
             </span>
           )}
         </div>
-        {entry.stall === undefined ? null : <StallBody stall={entry.stall} />}
-        <div className="mt-3 flex flex-col gap-1 select-text empty:hidden">
-          {(entry.stall === undefined ? entry.lines : []).map((line, index) => (
-            <p
-              // A line can repeat within an entry, and the lines never reorder: its place keys it.
-              key={index}
-              className="whitespace-pre-wrap break-words font-mono text-console-12 text-text-primary"
-            >
-              {line}
-            </p>
-          ))}
-        </div>
+        {entry.kind === 'stalled' ? (
+          <StallBody stall={entry.stall} />
+        ) : (
+          <div className="mt-3 flex flex-col gap-1 select-text">
+            {entry.lines.map((line, index) => (
+              <p
+                // A line can repeat within an entry, and the lines never reorder: its place keys it.
+                key={index}
+                className="whitespace-pre-wrap break-words font-mono text-console-12 text-text-primary"
+              >
+                {line}
+              </p>
+            ))}
+          </div>
+        )}
       </div>
     </article>
   );

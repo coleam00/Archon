@@ -382,7 +382,7 @@ type StalledItem = Extract<AttentionQueueItem, { kind: 'stalled' }>;
 /**
  * A stalled run, or an item no run holds that is not an ask: a stopped item, a refused or lost
  * start, an overdue wait, an unreadable queued start, or due continuations no waker resumes. No
- * answer form fits it; what moves it on is a command, which its `lines` name.
+ * answer form fits it.
  */
 type EntryItem =
   | Exclude<AttentionQueueItem, { run: unknown } | { kind: 'attention' }>
@@ -392,27 +392,33 @@ function isEntryItem(item: AttentionQueueItem): item is EntryItem {
   return item.kind === 'stalled' || (item.kind !== 'attention' && !('run' in item));
 }
 
-export interface AttentionEntry {
+interface EntryFacts {
   ref: string;
-  kind: EntryItem['kind'];
   project: EntryItem['project'];
   item: EntryItem['item'];
   pausedAt: string | null;
-  /** The run a stall is in and its open calls; absent for an entry no run holds. */
-  stall?: Pick<StalledItem, 'run' | 'quietSince' | 'calls'>;
-  /**
-   * What `archon workflow attention` prints under the entry's heading, next step included, as
-   * the server wrote it. The console draws these lines for every entry but a stall, whose
-   * next step it offers as an action.
-   */
+}
+
+/** A stall: its card draws the open calls and offers the next step as an action. */
+export interface StalledEntry extends EntryFacts {
+  kind: 'stalled';
+  stall: Pick<StalledItem, 'run' | 'quietSince' | 'calls'>;
+}
+
+/** Any other entry: its card draws what `archon workflow attention` prints under the heading. */
+export interface TextEntry extends EntryFacts {
+  kind: Exclude<EntryItem['kind'], 'stalled'>;
+  /** The server's own text, next step included. */
   lines: string[];
 }
+
+export type AttentionEntry = StalledEntry | TextEntry;
 
 export interface RunsAttention {
   runs: Run[];
   ownerLost: OwnerLostHolder[];
   asks: ItemAsk[];
-  /** Stalled runs and everything else no run holds, with their text. */
+  /** Stalled runs, and everything no run holds that is not an ask. */
   entries: AttentionEntry[];
   /** Each listed ref the caller may not answer, with the server's reason. */
   answerRefusals: AttentionResponse['answerRefusals'];
@@ -442,27 +448,23 @@ export function toOwnerLostHolders(items: AttentionQueueItem[]): OwnerLostHolder
 }
 
 /**
- * The listed entries (`AttentionEntry`) with the server's text for each. An entry the server
- * sent no text for breaks the response's contract, so it throws rather than vanish from the page.
+ * The listed entries (`AttentionEntry`), with the server's text for each but a stall. An entry
+ * drawn from text the server did not send breaks the response's contract, so it throws rather
+ * than vanish from the page.
  */
 export function toAttentionEntries(
   items: AttentionQueueItem[],
   lines: AttentionResponse['lines']
 ): AttentionEntry[] {
-  return items.filter(isEntryItem).map(item => {
-    const text = lines[item.ref];
-    if (text === undefined)
-      throw new Error(`Attention endpoint listed ${item.ref} without its text`);
-    return {
-      ref: item.ref,
-      kind: item.kind,
-      project: item.project,
-      item: item.item,
-      pausedAt: item.pausedAt,
-      ...(item.kind === 'stalled'
-        ? { stall: { run: item.run, quietSince: item.quietSince, calls: item.calls } }
-        : {}),
-      lines: text,
-    };
+  return items.filter(isEntryItem).map((item): AttentionEntry => {
+    const { ref, project, pausedAt } = item;
+    const entry = { ref, project, item: item.item, pausedAt };
+    if (item.kind === 'stalled') {
+      const { run, quietSince, calls } = item;
+      return { ...entry, kind: item.kind, stall: { run, quietSince, calls } };
+    }
+    const text = lines[ref];
+    if (text === undefined) throw new Error(`Attention endpoint listed ${ref} without its text`);
+    return { ...entry, kind: item.kind, lines: text };
   });
 }
