@@ -490,6 +490,13 @@ describe('cloneRepository', () => {
       expect(mockEnsureProjectStructure).not.toHaveBeenCalled();
     });
 
+    test('does not log a password embedded in an SSH clone URL', async () => {
+      await cloneRepository('ssh://git:synthetic-secret@git.example.com/owner/repo');
+      const logged = [mockLogger.info, mockLogger.debug, mockLogger.warn, mockLogger.error];
+      expect(mockLogger.info).toHaveBeenCalled();
+      expect(JSON.stringify(logged.map(log => log.mock.calls))).not.toContain('synthetic-secret');
+    });
+
     test('restricts App credentials and helper setup to the exact GitHub host', async () => {
       await cloneRepository('https://github.com/owner/repo', options);
       await cloneRepository('https://github.com.attacker.test/owner/repo', options);

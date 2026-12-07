@@ -9,6 +9,7 @@ import {
   makeStore,
   makeWorkflow,
   mockExecuteDagWorkflow,
+  mockLogger,
   recordedEvents,
   resetExecutorMocks,
   resumeOf,
@@ -341,8 +342,15 @@ describe('GitHub credentials', () => {
     ['ssh://git@github.com/acme/demo.git', 'token'],
     ['https://x-access-token@github.com/acme/demo.git', 'token'],
     ['github.com:acme/demo', 'token'],
+    ['https://me@corp.example:synthetic-secret@github.com/acme/demo', 'token'],
+    ['svn://github.com/acme/demo', 'token'],
+    ['https://github.com/acme/demo.GIT', 'token'],
     ['https://github.com/acme/demo/tree/main', 'fail'],
     ['git@github.com:acme', 'fail'],
+    ['git@github.com:', 'fail'],
+    // Git fetches both of these from github.com.
+    ['https://u:synthetic-secret@github%2Ecom/acme/demo', 'fail'],
+    ['https:///github.com/acme/demo', 'fail'],
     ['https://gitlab.com/acme/demo', 'inherit'],
   ] as const) {
     it(`resolves the App token for ${repositoryUrl} as ${expected}`, async () => {
@@ -355,6 +363,8 @@ describe('GitHub credentials', () => {
         origin: { conversationId: 'db-c1' },
         options: { codebaseId: 'codebase-1' },
       });
+      const logged = Object.values(mockLogger).flatMap(log => log.mock.calls);
+      expect(JSON.stringify([result, logged])).not.toContain('synthetic-secret');
 
       if (expected === 'fail') {
         // A github.com remote without a resolvable owner/repo must not run on whatever

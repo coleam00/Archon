@@ -63,7 +63,7 @@ import { findCommandFiles } from '../utils/commands';
 import { createLogger } from '@archon/paths';
 import type { IGitHubAppAuthProvider } from '../github-auth/types';
 import { installCredentialHelper } from '../github-auth/credential-helper-install';
-import { resolveForgeAuth, safeParseUrl } from './forge-auth';
+import { resolveForgeAuth } from './forge-auth';
 export { resolveForgeAuth } from './forge-auth';
 
 /** Lazy-initialized logger (deferred so test mocks can intercept createLogger) */
@@ -94,18 +94,14 @@ export interface CloneOptions extends RegistrationOptions {
 
 function appRepository(url: string, options: CloneOptions): { owner: string; repo: string } | null {
   if (!options.githubAppAuth) return null;
-  const parsed = safeParseUrl(url);
+  const parsed = parseGitRemote(url);
   const github = new URL(resolveGitHubHost().webUrl);
-  if (!parsed || parsed.host.toLowerCase() !== github.host) return null;
-  if (parsed.protocol === 'http:' && github.protocol === 'https:')
+  if (parsed.kind !== 'git' || parsed.remote.endpoint !== github.host) return null;
+  const { form, repository } = parsed.remote;
+  if (form === 'http' && github.protocol === 'https:')
     throw new ProjectRegistrationError('GitHub App URLs require HTTPS.');
-  if (parsed.protocol !== github.protocol) return null;
-  const identity = parseOwnerRepo(
-    parsed.pathname
-      .replace(/\/+$/, '')
-      .replace(/\.git$/, '')
-      .slice(1)
-  );
+  if (`${form}:` !== github.protocol) return null;
+  const identity = parseOwnerRepo(repository);
   if (!identity)
     throw new ProjectRegistrationError('GitHub App URLs must identify an owner/repository.');
   return identity;
@@ -308,7 +304,7 @@ function cloneOwnerRepo(source: string): { owner: string; repo: string } {
   const parsed = parseGitRemote(source);
   let owner: string | undefined;
   let repo: string | undefined;
-  if (parsed.ok) {
+  if (parsed.kind === 'git') {
     const { authority, segments } = parsed.remote;
     repo = segments.at(-1);
     owner = segments.at(-2) ?? authority;
@@ -337,7 +333,7 @@ function isDirectoryName(name: string | undefined): name is string {
  */
 function remoteOwnerRepo(remoteUrl: string): { owner: string; repo: string } | null {
   const parsed = parseGitRemote(remoteUrl);
-  if (!parsed.ok) return null;
+  if (parsed.kind !== 'git') return null;
   const { host, segments } = parsed.remote;
   const repo = segments.at(-1);
   return repo ? { owner: segments.at(-2) ?? host, repo } : null;
@@ -505,7 +501,7 @@ export async function cloneRepository(
   }
 
   const result = await loadRepositoryCommands(codebases, codebase, targetPath, workingUrl, false);
-  getLog().info({ url: workingUrl, targetPath }, 'clone_completed');
+  getLog().info({ name, targetPath }, 'clone_completed');
   return result;
 }
 

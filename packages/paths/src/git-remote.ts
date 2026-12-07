@@ -13,41 +13,64 @@ const URL_FORMS = ['ssh', 'git', 'http', 'https', 'ftp', 'ftps', 'file'] as cons
 /** How a remote is written: Git's scp-like `[user@]host:path`, or a URL scheme. */
 export type GitRemoteForm = 'scp' | (typeof URL_FORMS)[number];
 
-export interface GitRemote {
+/** Where a remote points. It never holds a password, a token or an http(s) userinfo. */
+export interface RemoteLocation {
+  /** Lowercased host; an IPv6 literal keeps its brackets. Empty only for `file:///path`. */
+  host: string;
+  /**
+   * The authority as written, `host[:port]` without the user: case and leading
+   * zeros kept. Use it where the spelling is stored, such as a directory name.
+   */
+  authority: string;
+  /** `host[:port]` for comparing servers: the port is left out when it is the scheme's default. */
+  endpoint: string;
+  /**
+   * The repository path as written, without the leading slash of a URL. The query
+   * and fragment of an http(s) or `other` remote are dropped; elsewhere `?` and
+   * `#` are kept.
+   */
+  path: string;
+  /** `path` without trailing slashes and a trailing `.git`. */
+  repository: string;
+  /** `repository` split on `/`, without empty segments. */
+  segments: string[];
+}
+
+export interface GitRemote extends RemoteLocation {
   form: GitRemoteForm;
   /**
    * The login of an `scp` or `ssh` remote. An http(s) userinfo is a credential,
    * so it is never kept, and a password is dropped from every form.
    */
   sshUser: string | undefined;
-  /** Lowercased host; an IPv6 literal keeps its brackets. Empty only for `file:///path`. */
-  host: string;
-  /** The port as a number, even when it is the scheme's default. */
-  port: number | undefined;
-  /**
-   * The authority as written, `host[:port]` without the user: case and leading
-   * zeros kept. Use it where the spelling is stored, such as a directory name.
-   */
-  authority: string;
-  /**
-   * The repository path as written, without the leading slash. An http(s)
-   * remote's query and fragment are dropped; elsewhere `?` and `#` are kept.
-   */
-  path: string;
-  /** `path` split on `/`, without empty segments, with a trailing `.git` removed. */
-  segments: string[];
 }
 
-export type ParsedGitRemote = { ok: true; remote: GitRemote } | { ok: false };
+/**
+ * `other` names a host but is no remote Git itself can fetch: a scheme only a
+ * remote helper serves (`s3://bucket/app`), or `git@host:` without a path.
+ */
+export type ParsedGitRemote =
+  | { kind: 'git'; remote: GitRemote }
+  | { kind: 'other'; remote: RemoteLocation }
+  | { kind: 'unrecognized' };
 
-const UNRECOGNIZED: ParsedGitRemote = { ok: false };
+const UNRECOGNIZED: ParsedGitRemote = { kind: 'unrecognized' };
 
+const DEFAULT_PORTS: Partial<Record<GitRemoteForm, number>> = {
+  ssh: 22,
+  http: 80,
+  https: 443,
+  ftp: 21,
+};
+
+// The userinfo runs to the last `@`: an email address is a valid login. A host
+// with `%` or `\` is refused, because an HTTP client may read another host from it.
 const URL_REMOTE =
-  /^([a-z][a-z\d+.-]*):\/\/(?:([^@/?#]*)@)?(\[[^\]/?#]+\]|[^:/?#@[\]\s]*)(?::(\d*))?(?:\/([^?#]*(?:[?#].*)?)|[?#].*)?$/i;
+  /^([a-z][a-z\d+.-]*):\/\/(?:([^/?#]*)@)?(\[[^\]/?#]+\]|[^:/?#@[\]\s%\\]*)(?::(\d*))?(?:\/([^?#]*(?:[?#].*)?)|[?#].*)?$/i;
 
 // Git reads `host:path` as scp-like only when no slash comes before the colon.
 // The path may hold spaces; the trimmed value cannot end in one.
-const SCP_REMOTE = /^(?:([^@/:\s]+)@)?(\[[^\]/]+\]|[^@/:[\]\s]+):(.+)$/;
+const SCP_REMOTE = /^(?:([^/:\s]+)@)?(\[[^\]/]+\]|[^@/:[\]\s]+):(.*)$/;
 
 export function parseGitRemote(remote: string): ParsedGitRemote {
   const value = remote.trim();
@@ -56,33 +79,53 @@ export function parseGitRemote(remote: string): ParsedGitRemote {
   if (value.includes('://')) return UNRECOGNIZED;
   const scp = SCP_REMOTE.exec(value);
   if (!scp) return UNRECOGNIZED;
-  const [, user, host, path] = scp;
+  const [, sshUser, host, path] = scp;
   // `C:/repo` and `C:\repo` are Windows drive paths, not a host named C.
-  if (/^[A-Za-z]$/.test(host) && /^[/\\]/.test(path)) return UNRECOGNIZED;
-  return recognized({ form: 'scp', sshUser: user, host, port: undefined, authority: host, path });
+  if (!sshUser && /^[A-Za-z]$/.test(host) && /^(?:[/\\]|$)/.test(path)) return UNRECOGNIZED;
+  const at = location({ host, port: '', path, defaultPort: undefined });
+  return path === ''
+    ? { kind: 'other', remote: at }
+    : { kind: 'git', remote: { ...at, form: 'scp', sshUser } };
 }
 
-function urlRemote([, scheme, userinfo, host, port, rest = '']: RegExpExecArray): ParsedGitRemote {
+function urlRemote([
+  ,
+  scheme,
+  userinfo,
+  host,
+  port = '',
+  rest = '',
+]: RegExpExecArray): ParsedGitRemote {
   const lowered = scheme.toLowerCase();
   const name = lowered === 'git+ssh' || lowered === 'ssh+git' ? 'ssh' : lowered;
   const form = URL_FORMS.find(candidate => candidate === name);
-  if (!form || (host === '' && form !== 'file')) return UNRECOGNIZED;
-  // Only http(s) has a query and a fragment; in every other form `?` and `#`
-  // are literal path characters, as Git reads them.
-  const path = form === 'http' || form === 'https' ? rest.replace(/[?#].*$/, '') : rest;
-  return recognized({
-    form,
-    sshUser: form === 'ssh' ? userinfo?.split(':')[0] || undefined : undefined,
-    host,
-    port: port ? Number(port) : undefined,
-    authority: port ? `${host}:${port}` : host,
-    path,
-  });
+  if (host === '' && form !== 'file') return UNRECOGNIZED;
+  // In Git's own non-http forms `?` and `#` are literal path characters. A query
+  // can carry a token, so every other form drops it.
+  const literal = form !== undefined && form !== 'http' && form !== 'https';
+  const path = literal ? rest : rest.replace(/[?#].*$/, '');
+  const at = location({ host, port, path, defaultPort: form && DEFAULT_PORTS[form] });
+  if (!form) return { kind: 'other', remote: at };
+  const sshUser = form === 'ssh' ? userinfo?.split(':')[0] || undefined : undefined;
+  return { kind: 'git', remote: { ...at, form, sshUser } };
 }
 
-function recognized(remote: Omit<GitRemote, 'segments'>): ParsedGitRemote {
-  const segments = remote.path.split('/').filter(segment => segment !== '');
-  const last = segments.pop()?.replace(/\.git$/, '');
-  if (last) segments.push(last);
-  return { ok: true, remote: { ...remote, host: remote.host.toLowerCase(), segments } };
+function location(parts: {
+  host: string;
+  port: string;
+  path: string;
+  defaultPort: number | undefined;
+}): RemoteLocation {
+  const { path } = parts;
+  const host = parts.host.toLowerCase();
+  const port = parts.port ? Number(parts.port) : undefined;
+  const repository = path.replace(/\/+$/, '').replace(/\.git$/, '');
+  return {
+    host,
+    authority: parts.port ? `${parts.host}:${parts.port}` : parts.host,
+    endpoint: port === undefined || port === parts.defaultPort ? host : `${host}:${port}`,
+    path,
+    repository,
+    segments: repository.split('/').filter(segment => segment !== ''),
+  };
 }
