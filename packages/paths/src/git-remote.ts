@@ -165,6 +165,11 @@ export function maskRemoteCredentials(address: string): string {
   return `${scheme}${shown}${rest.replace(/([?#]).+$/s, '$1***')}`;
 }
 
+/** Whether `address` was masked by {@link maskRemoteCredentials}, so it no longer names the remote. */
+export function isMaskedRemote(address: string): boolean {
+  return /(?:^|:\/\/)\*{3}(?:@|$)|[?#]\*{3}$/.test(address.trim());
+}
+
 /** The parts of an address that may be secret, also as ssh receives them: percent-decoded. */
 function secretParts(address: string): string[] {
   const split = splitLogin(address);

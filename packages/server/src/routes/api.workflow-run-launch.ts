@@ -18,7 +18,6 @@ import { isValidWorkflowName } from '@archon/workflows/command-validation';
 import { TIER_NAMES, isTierName } from '@archon/workflows/model-validation';
 import type { RunModelOverrides } from '@archon/workflows/model-validation';
 import type { WorkflowRunConfigInput } from '@archon/workflows/schemas/run-config';
-import type { WebAdapter } from '../adapters/web';
 import { type OrchestratorDispatch, persistUploadedFiles } from './api-message-dispatch';
 import { authorizeDispatchConversation } from './api-request-auth';
 import { apiError, getLog, jsonError, openApiRouteRegistrar } from './api-route-kit';
@@ -43,18 +42,23 @@ const runWorkflowRoute = createRoute({
     '(#2554). A start the engine refuses returns HTTP 400 with its reason before anything is ' +
     'written or queued: a workflow that does not resolve, a missing required input, an ' +
     'undeclared key, or an unmet `requires:`. For the input refusals the reason is the text ' +
-    '`archon workflow run` prints. A start that names `adopt_run_id`, whose conversation sits ' +
-    'in a worktree, or that continues a paused run of the same workflow in the conversation, ' +
-    'is judged by the dispatch on the definition it will run and is answered on conversation ' +
-    'SSE after an HTTP 200. `config` ' +
+    '`archon workflow run` prints. A start that names `adopt_run_id` is also refused with HTTP ' +
+    "400 when admission refuses the adoption: the project's codebase, a missing estate, a reused " +
+    'worktree that is not this project, or the worktree setting of the workflow it resolves. ' +
+    "An adoption's input and capability gates are still judged by the dispatch on the definition " +
+    'its lane executes. A start whose conversation sits in a worktree, or that continues a ' +
+    'paused run of the same workflow in the conversation, is judged by the dispatch and is ' +
+    'answered on conversation SSE after an HTTP 200. `config` ' +
     'supplies a sparse runtime layer; `tiers` and `aliases` rebind named model presets above it. ' +
-    'Caller-supplied filesystem config paths are rejected. JSON requests may supply ' +
+    'Caller-supplied filesystem config paths are rejected. JSON and multipart requests may supply ' +
     '`adopt_run_id` or `supersedes_run_id`, but not both. Unique prefixes resolve in the conversation selected project; ' +
     'full IDs select the exact run. Missing project scope for a prefix, unknown or ambiguous IDs, and non-terminal targets ' +
     'return HTTP 400 before queuing; ambiguity errors list candidates. Execution rechecks targets after queuing. If the ' +
     'conversation holds a run of the same workflow that dispatch would continue, or several ' +
     'it would list, either declaration returns HTTP 400 before anything is written or queued, ' +
     'and execution refuses it again before any of those runs is resumed. ' +
+    'Beside one failed run the declaration starts a fresh run instead of offering that run ' +
+    'for resume; a failed run can itself be the declaration target. ' +
     'Other execution-time refusals arrive on conversation SSE after an HTTP 200 accepted response. ' +
     'The refusal names the existing runs: resume one with `/workflow resume <id>`, abandon it ' +
     'with `/workflow abandon <id>` before retrying, or use a conversation with no open run. ' +
@@ -278,6 +282,8 @@ async function parseMultipartRunRequest(
 
   const options = parseMultipartRunOptions(body, workflowName);
   if (!options.ok) return options;
+  const continuation = parseContinuationFields(body);
+  if (!continuation.ok) return continuation;
   const files =
     body.files === undefined ? [] : Array.isArray(body.files) ? body.files : [body.files];
   const fileEntries: File[] = [];
@@ -291,6 +297,7 @@ async function parseMultipartRunRequest(
       conversationId,
       message,
       ...options.value,
+      ...continuation.value,
       fileEntries,
     },
   };
@@ -397,17 +404,13 @@ async function removeLaunchFiles(launch: RunLaunch): Promise<void> {
 }
 
 /**
- * Persist the user message and register its DB ID (same as the message endpoint). File
+ * Persist the user message (same as the message endpoint). File
  * metadata (name/mime/size — no path, since the on-disk file is ephemeral) goes into message
  * metadata when present. Returns false, with the uploads removed, when the message cannot be
  * saved. A run started with an empty message gets no chat row, which would render as an
  * empty bubble, and no title request, which would have nothing to summarize.
  */
-async function recordLaunchMessage(
-  conv: Conversation,
-  launch: RunLaunch,
-  webAdapter: WebAdapter
-): Promise<boolean> {
+async function recordLaunchMessage(conv: Conversation, launch: RunLaunch): Promise<boolean> {
   const { workflowName, request, savedFiles } = launch;
   const user = executionUserOf(launch.actor);
   const { userId } = user;
@@ -415,10 +418,7 @@ async function recordLaunchMessage(
     savedFiles.length > 0
       ? { files: savedFiles.map(f => ({ name: f.name, mimeType: f.mimeType, size: f.size })) }
       : undefined;
-  if (!request.message.trim()) {
-    webAdapter.setConversationDbId(request.conversationId, conv.id);
-    return true;
-  }
+  if (!request.message.trim()) return true;
   try {
     await messageDb.addMessage(conv.id, 'user', request.message, meta, userId);
   } catch (e: unknown) {
@@ -426,7 +426,6 @@ async function recordLaunchMessage(
     await removeLaunchFiles(launch);
     return false;
   }
-  webAdapter.setConversationDbId(request.conversationId, conv.id);
   if (!conv.title) {
     // Resolve the `small` tier (config tiers + per-user prefs) instead of the raw
     // assistant default (#1855). Both calls never throw.
@@ -467,7 +466,6 @@ function launchContext(launch: RunLaunch): Omit<HandleMessageContext, 'isolation
 }
 
 interface RunLaunchDeps {
-  webAdapter: WebAdapter;
   dispatchToOrchestrator: OrchestratorDispatch;
 }
 
@@ -489,7 +487,7 @@ async function launchWorkflowRun(
   c: Context,
   workflowName: string,
   request: RunLaunchRequest,
-  { webAdapter, dispatchToOrchestrator }: RunLaunchDeps
+  { dispatchToOrchestrator }: RunLaunchDeps
 ): Promise<Response> {
   // The conversation id arrives in the body, so attachments are written only
   // once it is known that the caller may reach this conversation.
@@ -544,7 +542,7 @@ async function launchWorkflowRun(
 
   try {
     if (access.conversation) {
-      const recorded = await recordLaunchMessage(access.conversation, launch, webAdapter);
+      const recorded = await recordLaunchMessage(access.conversation, launch);
       if (!recorded) return apiError(c, 500, 'Failed to save workflow request to history');
     }
     const result = await dispatchToOrchestrator(

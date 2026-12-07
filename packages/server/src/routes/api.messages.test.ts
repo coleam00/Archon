@@ -223,7 +223,6 @@ function makeApp(
   const mockWebAdapter =
     webAdapter ??
     ({
-      setConversationDbId: mock((_platformId: string, _dbId: string) => {}),
       emitSSE: mock(async () => {}),
       emitLockEvent: mock(async () => {}),
     } as unknown as WebAdapter);

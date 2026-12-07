@@ -188,6 +188,8 @@ curl http://localhost:3090/api/codebases
 
 Returns codebases sorted by name. Repository registrations that resolve to the same remote use registration's remote equality rules, including GitHub HTTPS/SSH spellings, trailing slashes, `.git` suffixes, GitHub repository-path case variants, and equivalent local paths. Repository paths on other hosts remain case-sensitive. A non-default port is part of the remote: `ssh://git@host:2222/owner/repo` and `https://host/owner/repo` are separate registrations. Only the most recently updated row for each resolved remote is returned. Folder registrations and rows without a repository URL remain separate.
 
+Every response with a project shows a credential in `repository_url` as `***`; an address shown that way is refused with `400` when it is sent back to register a project.
+
 If a stored checkout path is invalid or a remote identity cannot be resolved, the affected row is returned unchanged and separately. Each failure logs a warning with the codebase ID, name and original error; healthy rows remain available. Database query failures still return HTTP 500.
 
 When all stored checkout paths validate, [`archon project list --json`](/reference/cli/#project-list) returns a complete inventory of registrations without collapsing duplicate remotes. An invalid stored checkout path makes that command fail and must be repaired before it can return the inventory. The API list summarizes duplicate remotes; it does not remove stored rows.
@@ -346,7 +348,7 @@ Only user-defined workflows can be deleted. Bundled defaults cannot be removed.
 
 | Method | Path | Description |
 |--------|------|-------------|
-| POST | `/api/workflows/{name}/run` | Run a workflow (JSON or multipart). A start the engine refuses (a workflow that does not resolve, a missing required input, an undeclared input, an unmet `requires:`) returns **400** with the engine's reason, and nothing is written or queued; for the input refusals it is the text `archon workflow run` prints. A start that names `adopt_run_id`, whose conversation sits in a worktree, or that continues a paused run of the same workflow in the conversation, is judged on the definition it will run and is answered on the conversation after a **200** |
+| POST | `/api/workflows/{name}/run` | Run a workflow (JSON or multipart). A start the engine refuses (a workflow that does not resolve, a missing required input, an undeclared input, an unmet `requires:`) returns **400** with the engine's reason, and nothing is written or queued; for the input refusals it is the text `archon workflow run` prints. A start that names `adopt_run_id` is also refused with **400** when admission refuses the adoption: the run cannot be adopted, or the workflow it resolves disables worktrees. A start whose conversation sits in a worktree, or that continues a paused run of the same workflow in the conversation, is judged on the definition it will run and is answered on the conversation after a **200** |
 | GET | `/api/workflows/runs` | List workflow runs |
 | GET | `/api/workflows/runs/{runId}` | Get run details with events (provider events are served by the route below). `run.nodes[]` is the engine's per-node state; a `workflow:` fan-out node also carries `fan_out_outcome`, its [per-slot record and tally](/reference/workflow-language/#a-completed-fan-out-node-is-not-completed-child-work). A loop body node in `nodes[]` holds its latest round; `run.loop_rounds[]` lists every round of each `loop_group` the run entered, with its body nodes' state, timing and output, and is absent for a run with no loop. `run.known_paths[]` names the directories the run's record holds (`worktree`, `run_artifacts`, `artifact_runs`, `workflow_source`), derived per request for display only; a kind is absent when the run does not record that directory. See [node execution records](/reference/node-execution/) for event fields, reporting availability, and cost scope |
 | GET | `/api/workflows/runs/records` | The records of up to 100 runs without their events: `?runId=` repeated once per run. Each record has the run's `status`, `completed_at`, its terminal record's `returns` (absent without one), `node_outcomes` (every node invocation with a completed node's structured output, as `$NODE_OUTCOMES_FILE` lists them), `loop_iterations` (each loop iteration started, its `group`, bound and whether it completed) and `running` (the steps running now, in start order). `?outputKey=` and `?resultKey=`, each repeatable, keep only those top-level fields of each output and of the result. An unknown id is listed under `missing`, a run whose events do not fold under `unreadable`. More than 100 ids returns **400** |
@@ -410,12 +412,17 @@ curl -X POST http://localhost:3090/api/workflows/archon-investigate/run \
   -F "files=@screenshot.png"
 ```
 
-**Adoption and supersede.** JSON requests may supply `adopt_run_id` or `supersedes_run_id`,
-but cannot supply both. Unique prefixes resolve within the conversation's selected project;
-a prefix without a selected project is refused. Full IDs select the exact run without prefix
-lookup; adoption still requires the same project. Unknown or ambiguous targets and non-terminal
-targets return HTTP 400 before uploads, history writes or queuing. Ambiguity errors list candidate
-IDs. Targets are checked again when execution begins, since their status can change while queued.
+**Adoption and supersede.** JSON and multipart requests may supply `adopt_run_id` or
+`supersedes_run_id`, but cannot supply both. Unique prefixes resolve within the conversation's
+selected project; a prefix without a selected project is refused. Full IDs select the exact run
+without prefix lookup; adoption still requires the same project. Unknown or ambiguous targets and
+non-terminal targets return HTTP 400 before uploads, history writes or queuing. Ambiguity errors
+list candidate IDs. An adoption admission refuses also returns HTTP 400 before uploads, history
+writes or queuing: one whose worktree and branch are both gone (unless the prior run recorded
+releasing a clean worktree, which continues on a fresh worktree), one whose reused worktree is not
+this repository's, or one whose workflow disables worktrees (only a folder project adopts in
+place). Execution then judges an adoption again on the definition its lane executes, so a refusal
+can still arrive after a 200. Targets are checked again when execution begins, since their status can change while queued.
 If the conversation holds a run of the same workflow it would continue, or several it would
 list, either declaration returns HTTP 400 before uploads, history writes or queuing, and is
 refused again at execution before any of those runs is resumed. The refusal names the existing
