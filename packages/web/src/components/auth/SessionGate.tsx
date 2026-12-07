@@ -18,7 +18,7 @@ export function SessionGate({ children }: { children: ReactNode }): React.ReactE
   const { data: session, isPending: sessionPending } = useSession();
 
   if (error) {
-    return <AuthStatusError onRetry={refetch} />;
+    return <AuthStatusError error={error} onRetry={refetch} />;
   }
 
   // While we don't yet know whether auth is on, avoid flashing protected

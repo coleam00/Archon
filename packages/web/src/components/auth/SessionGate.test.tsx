@@ -102,7 +102,6 @@ describe('while auth status is unknown', () => {
   async function answer(request: number, response: Response): Promise<void> {
     await act(async () => {
       requests[request]?.(response);
-      await new Promise(resolve => setTimeout(resolve, 10));
     });
   }
 
@@ -130,6 +129,24 @@ describe('while auth status is unknown', () => {
     await act(async () => retryButton()?.click());
     expect(requests).toHaveLength(2);
     await answer(1, authOff());
+    expect(container.textContent).toContain('Protected console');
+  });
+
+  test('a second click during a retry starts no request, so a success sticks', async () => {
+    const clickTwice = async (): Promise<void> => {
+      await act(async () => retryButton()?.click());
+      await act(async () => retryButton()?.click());
+    };
+    await visit('/console');
+    await answer(0, unavailable());
+    await clickTwice();
+    await answer(1, unavailable());
+    expect(requests).toHaveLength(2);
+
+    // The failed retry can itself be retried.
+    await clickTwice();
+    await answer(2, authOff());
+    expect(requests).toHaveLength(3);
     expect(container.textContent).toContain('Protected console');
   });
 

@@ -31,7 +31,7 @@ export function LoginPage(): React.ReactElement {
 
   // Without a status, auth may be off and the form would ask for credentials nobody has.
   if (statusError) {
-    return <AuthStatusError onRetry={refetch} />;
+    return <AuthStatusError error={statusError} onRetry={refetch} />;
   }
 
   // Already signed in (or auth disabled) → bounce to the app. Declarative
