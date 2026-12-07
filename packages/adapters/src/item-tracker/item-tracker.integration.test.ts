@@ -354,6 +354,22 @@ test('a plugin without the comment operation is reported once and nothing is wri
   expect(tracker.health()).toEqual([{ id: 'tracker:acme/widgets', state: 'misconfigured' }]);
 });
 
+test('a forge check that throws is reported with its reason', async () => {
+  const { forge } = fakeForge();
+  const tracker = await activeTracker({
+    ...forge,
+    check: () => Promise.reject(new Error("Invalid forge config in 'config.yaml'")),
+  });
+  expect(await tracker.scan()).toEqual([
+    {
+      project: PROJECT,
+      outcome: 'misconfigured',
+      errorKind: 'check_failed',
+      message: "Invalid forge config in 'config.yaml'",
+    },
+  ]);
+});
+
 test('turning the tracker on writes nothing for work that ended before', async () => {
   const fake = fakeForge();
   for (const number of [7, 8]) {

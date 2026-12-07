@@ -1,6 +1,7 @@
 import { validateCommand } from '@archon/paths/plugin-process';
 import { z } from 'zod';
 import { forgePluginNameSchema } from './operations';
+import { remoteWithoutCredentials } from './remote-url';
 
 // The same command-path rule, and message, the spawn path applies. It does not check that the file exists.
 const commandSchema = z.string().superRefine((command, ctx) => {
@@ -32,9 +33,21 @@ export const forgeHostPluginSchema = z.union([
 ]);
 export type ForgeHostPlugin = z.infer<typeof forgeHostPluginSchema>;
 
+// A remote is matched by its `host[:port]`, which never holds a slash, so a key with one
+// would be accepted and then serve no repository.
+const hostsSchema = z.record(z.string().min(1), forgeHostPluginSchema).superRefine((hosts, ctx) => {
+  for (const key of Object.keys(hosts).filter(host => host.includes('/')))
+    ctx.addIssue({
+      code: 'custom',
+      path: [remoteWithoutCredentials(key)],
+      message:
+        'the key must be the host with an optional port, such as git.example.com or git.example.com:8443; a URL or a path is not supported',
+    });
+});
+
 export const forgePluginConfigSchema = z.object({
   plugins: z.array(forgePluginCommandSchema).default([]),
-  hosts: z.record(z.string().min(1), forgeHostPluginSchema).default({}),
+  hosts: hostsSchema.default({}),
   pluginDirs: z.array(z.string().min(1)).default([]),
   scanPath: z.boolean().default(true),
 });

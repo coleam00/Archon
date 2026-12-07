@@ -104,6 +104,8 @@ export type TrackerState = 'active' | 'misconfigured';
 export interface TrackerProblem {
   errorKind: string;
   unsupported?: string[];
+  /** Why the check itself failed, such as a forge config Archon refuses. */
+  message?: string;
 }
 
 /** One comment a pass wrote, by the item's key and the comment's marker. */
@@ -205,7 +207,7 @@ export class ItemTracker {
       check = await this.forge.check({ host: repo.data.host, operations: [UPSERT_OPERATION] });
     } catch (err) {
       this.log.error({ err, project: project.project }, 'item_tracker.check_failed');
-      return { problem: { errorKind: 'check_failed' } };
+      return { problem: { errorKind: 'check_failed', message: (err as Error).message } };
     }
     if (check.ok) return { repo: repo.data };
     return {

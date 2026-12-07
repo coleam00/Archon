@@ -26,6 +26,11 @@ test.each([
     { hosts: { 'forge.example': { plugin: 'x', command: 'bin/x' } } },
     'forge.hosts.forge.example.command',
   ],
+  [
+    'a host key with a path',
+    { hosts: { 'forge.example/git': 'x' } },
+    'forge.hosts.forge.example/git',
+  ],
   ['an explicit empty block', null, 'forge'],
 ])('refuses %s, naming the file and key path', async (_case, block, key) => {
   const error = await hostForgeDiscovery(env, {

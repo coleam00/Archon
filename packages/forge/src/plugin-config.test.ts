@@ -15,6 +15,26 @@ test('config refuses a plugin or host command with the rule the spawn path appli
   }
 });
 
+test('config refuses a host key no remote can match, and keeps every form one can', () => {
+  const parse = (key: string) => forgePluginConfigSchema.safeParse({ hosts: { [key]: 'x' } });
+  for (const key of ['forge.example/git', 'forge.example/', 'https://forge.example']) {
+    const { error } = parse(key);
+    expect(error?.issues.map(issue => issue.path)).toEqual([['hosts', key]]);
+  }
+  // A pasted clone URL can carry a token, which the refusal must not repeat.
+  expect(JSON.stringify(parse('https://me:s3cret@forge.example/a/b').error?.issues)).not.toContain(
+    's3cret'
+  );
+  for (const key of [
+    'forge.example',
+    'Forge.Example:8443',
+    'forge.example:443',
+    '[::1]:3000',
+    'work_alias',
+  ])
+    expect([key, parse(key).success]).toEqual([key, true]);
+});
+
 test('config checks a plugin name with the plugin name rule in every entry', () => {
   // An absolute `.exe` command passes the command rule on every platform, so a refusal below
   // can only come from the name.
