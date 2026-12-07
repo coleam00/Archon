@@ -1018,7 +1018,7 @@ describe('a start waiting for a full resource', () => {
     );
     expect(mockExecuteDagWorkflow).toHaveBeenCalledTimes(1);
     expect(sentMessages(platform)).toContainEqual(
-      expect.stringMatching(/run checkout-holder \('deploy'\), which holds this checkout/)
+      expect.stringMatching(/run checkout-holder \('deploy'\) holds this checkout/)
     );
     expect(store.cancelWorkflowRun).not.toHaveBeenCalled();
   });

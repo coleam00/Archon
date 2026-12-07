@@ -112,7 +112,8 @@ export async function waitForTurn(input: {
 /**
  * The hold behind `blocker`. A run of the same workflow on the same item holds the item,
  * not a slot: admission checks the item first and reports the holding run either way.
- * A run in the same checkout is reported as its holder: the start waits for it at any capacity.
+ * A run in the same checkout is reported as holding it, not the resource: the start waits for
+ * it whether or not a slot is free.
  */
 async function resourceHold(
   deps: WorkflowDeps,
@@ -132,8 +133,8 @@ async function resourceHold(
   }
   if (holder?.working_path === cwd)
     return {
-      waiting: `run ${holder.id} ('${holder.workflow_name}'), which holds this checkout. The run takes a slot on resource '${resource}' once that run ends.`,
-      refusal: `Run ${holder.id} ('${holder.workflow_name}') holds this checkout; the start does not wait.`,
+      waiting: `resource '${resource}' (run ${holder.id} ('${holder.workflow_name}') holds this checkout). The run starts once that run ends and a slot is free.`,
+      refusal: `Resource '${resource}' gives no slot while run ${holder.id} ('${holder.workflow_name}') holds this checkout; the start does not wait.`,
       log: { resource, blocker },
     };
   const held = `${blocker.kind === 'run' ? 'held by run' : 'behind queued start'} ${blocker.id}`;

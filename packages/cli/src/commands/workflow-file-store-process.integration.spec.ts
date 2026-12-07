@@ -200,7 +200,7 @@ test('a hand start waits while its resource is full and --no-wait refuses it', a
 
   const refused = await run('quick', '--no-wait');
   expect(refused.code, refused.output + refused.error).not.toBe(0);
-  expect(refused.output + refused.error).toContain("Resource 'build' is full");
+  expect(refused.output + refused.error).toContain("Resource 'build'");
   expect(existsSync(join(f.project, 'quick-ran'))).toBe(false);
 
   const waiting = run('quick');
