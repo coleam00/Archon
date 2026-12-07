@@ -568,7 +568,7 @@ A path given as an input, such as a policy file, is not a definition: an agent r
 
 Some repo settings are read at launch from fixed places rather than the launch checkout:
 
-- **`worktree.*`** (`baseBranch`, `remote`, `path`, `copyFiles`, `linkFiles`, `initSubmodules`, `postCreate`, `postCreateTimeout`) is read from the project's registered checkout as it is, when Archon finds the base branch and when it creates the worktree. Registration also reads `worktree.remote` from the checkout being registered to select its remote, even for runs using `--no-worktree`.
+- **`worktree.*`** (`baseBranch`, `remote`, `path`, `copyFiles`, `linkFiles`, `initSubmodules`, `postCreate`, `postCreateTimeout`) is read from the project's registered checkout as it is when Archon finds the base branch. A run whose definitions came from the base branch creates its worktree with the `worktree` settings of those definitions, the config the run records, so a setup command changed on the base applies without pulling the checkout. Other runs create it with the registered checkout's. Registration also reads `worktree.remote` from the checkout being registered to select its remote, even for runs using `--no-worktree`.
 - **Workflow-source settings** (`defaults.loadDefaultWorkflows`, `defaults.loadDefaultCommands`, `commands.folder`) are read from the run's definitions when it captures its source (the base branch with local changes, the checkout, or `--workflow-source`), and are recorded with that capture.
 
 To change the configuration a run uses:

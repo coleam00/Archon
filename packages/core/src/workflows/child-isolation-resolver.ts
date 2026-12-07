@@ -28,6 +28,7 @@ import { createHash } from 'node:crypto';
 import * as git from '@archon/git';
 import { createLogger } from '@archon/paths';
 import type { IIsolationStore } from '@archon/isolation';
+import { runProjectConfigRoot } from '@archon/workflows/workflow-source';
 import type { Codebase } from '../schemas/codebase';
 import { createRegisteredWorktree } from './registered-worktree';
 
@@ -167,6 +168,8 @@ export function createCodebaseChildResolver(
             codebaseId: codebase.id,
             codebaseName: codebase.name,
             canonicalRepoPath: git.toRepoPath(codebase.default_cwd),
+            // The parent run's recorded config, as its setup environment is the parent's.
+            configRoot: runProjectConfigRoot(req.parentRun.metadata, codebase.default_cwd),
             description: `sub-run child ${String(childIndex)} (node ${req.nodeId})`,
           },
           setupExecutor: createRunWorktreeSetupExecutor(deps, req.parentRun, req.setupEnvironment, {

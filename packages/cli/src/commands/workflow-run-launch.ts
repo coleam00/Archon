@@ -72,7 +72,7 @@ import {
   type OwnedRunRequest,
 } from './workflow-run-admission';
 import { resolveLaunchBase, type LaunchBase } from './workflow-run-config';
-import { definitionsStartCommit } from './workflow-run-definitions';
+import { definitionsWorktreeRequest } from './workflow-run-definitions';
 
 /**
  * Preflight before handing execution to a detached child. Refusals must reach the
@@ -704,7 +704,7 @@ async function createRunWorktree(
       taskBranch: worktreeTaskBranch(options, launch.continuation.adoptedTaskBranch),
       baseBranch: codebaseDefaultBranch ? git.toBranchName(codebaseDefaultBranch) : undefined,
       baseOverride: launch.base ? git.toBranchName(launch.base.branch) : undefined,
-      ...definitionsStartCommit(admission.preparedSource),
+      ...definitionsWorktreeRequest(admission.preparedSource, codebase.default_cwd),
       codebaseId: codebase.id,
       // owner/repo name lets resolveOwnerRepo use the registered identity
       // instead of the _local/<basename> path fallback (#2022, #2227)
