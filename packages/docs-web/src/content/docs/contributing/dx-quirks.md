@@ -58,7 +58,7 @@ What the check does not prove:
 - It checks only literal specifiers, and refuses a non-literal one.
 - It refuses a module TypeScript cannot read (no type declarations, or a path that does not resolve) unless the site is grandfathered.
 - A grandfathered factory can drop a key that another grandfathered site of the same module already omits.
-- It says nothing about a client a test never stubbed, or about I/O outside `mock.module()`. The adapters package preloads `no-network` (it traps only `globalThis.fetch`) and `no-archon-home-writes` guards for part of that; Bun reads `bunfig.toml` only from the working directory, so those guards apply only when the tests run from `packages/adapters`. Their headers list the limits.
+- It says nothing about a client a test never stubbed, or about I/O outside `mock.module()`. Two guards cover part of that. Every test run refuses requests to hosts other than loopback, in the test process and in its Bun children (`packages/paths/src/network-guard.ts`); a file that needs the network calls `allowNetwork()` from `@archon/paths/test-utils`. The adapters package also preloads `no-archon-home-writes`, which applies only when its tests run from `packages/adapters`, because Bun reads `bunfig.toml` only from the working directory. Each guard's header lists its limits.
 - It runs in validate and CI, not inside `bun test`.
 
 ## `mock.module()` Pollution
