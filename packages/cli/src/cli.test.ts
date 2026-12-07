@@ -3040,8 +3040,9 @@ it('validate workflows --workflow-source reports the source and only its workflo
 });
 
 // A personal default does not reach a node that names no provider: the install's default
-// decides, and without one every surface refuses what the run refuses.
-it('a node without a provider uses the install default in validate, dry run and run', async () => {
+// decides. A dry run refuses the model bindings the run refuses; validate warns about a
+// provider that is not installed. The combinations are tested at the rule (run-preflight).
+it('validate and dry run resolve providers as the run does, and refuse what it refuses', async () => {
   const root = mkdtempSync(join(tmpdir(), 'archon-install-default-'));
   const repo = join(root, 'repo');
   const home = join(root, 'home');
@@ -3050,12 +3051,16 @@ it('a node without a provider uses the install default in validate, dry run and 
   const configure = (assistant: string) =>
     writeFileSync(
       join(repo, '.archon', 'config.yaml'),
-      `${assistant}defaults:\n  loadDefaultCommands: false\n  loadDefaultWorkflows: false\n`
+      `${assistant}aliases:\n  '@gone': { provider: retired, model: m }\ndefaults:\n  loadDefaultCommands: false\n  loadDefaultWorkflows: false\n`
     );
-  writeFileSync(
-    join(repo, '.archon', 'workflows', 'bare.yaml'),
-    'name: bare\ndescription: Probe\nnodes:\n  - id: ask\n    prompt: hi\n'
-  );
+  for (const [name, model] of [
+    ['bare', ''],
+    ['uninstalled', "    model: '@gone'\n"],
+  ])
+    writeFileSync(
+      join(repo, '.archon', 'workflows', `${name}.yaml`),
+      `name: ${name}\ndescription: Probe\nnodes:\n  - id: ask\n    prompt: hi\n${model}`
+    );
   configure('');
   for (const args of [
     ['init', '-q'],
@@ -3070,9 +3075,9 @@ it('a node without a provider uses the install default in validate, dry run and 
       DATABASE_URL: '',
       DEFAULT_AI_ASSISTANT: '',
     });
-  const validate = () => cli('validate', 'workflows', 'bare', '--json');
-  const dryRun = () =>
-    cli('workflow', 'run', 'bare', 'hi', '--dry-run', '--default-stubs', '--json');
+  const validate = (name = 'bare') => cli('validate', 'workflows', name, '--json');
+  const dryRun = (name = 'bare') =>
+    cli('workflow', 'run', name, 'hi', '--dry-run', '--default-stubs', '--json');
   const expectRefused = ({ status, stdout, stderr }: Awaited<ReturnType<typeof cli>>) => {
     expect(status, stdout + stderr).toBe(1);
     expect(stdout + stderr).toContain(NO_DEFAULT_PROVIDER_MESSAGE);
@@ -3089,6 +3094,14 @@ it('a node without a provider uses the install default in validate, dry run and 
     const traced = await dryRun();
     expect(traced.status, traced.stderr).toBe(0);
     expect(JSON.parse(traced.stdout).trace[0].resolution.provider).toBe('claude');
+
+    // A provider that is not installed: validate warns, the dry run refuses as the run does.
+    const warned = await validate('uninstalled');
+    expect(warned.status, warned.stdout + warned.stderr).toBe(0);
+    expect(warned.stdout).toContain("Unknown provider: 'retired'");
+    const refused = await dryRun('uninstalled');
+    expect(refused.status).toBe(1);
+    expect(refused.stdout + refused.stderr).toContain("Unknown provider: 'retired'");
   } finally {
     await removeTempTree(root);
   }
@@ -3151,7 +3164,7 @@ it('validate and dry run use the CLI user AI preferences and refuse unusable one
         const host = await createHost(...args);
         const users = {
           ...host.records.users,
-          findOrCreateUserByPlatformIdentity: () => Promise.reject(new Error('lookup failed')),
+          findOrCreateUserByPlatformIdentity: () => Promise.reject(new Error('private-detail')),
         };
         const getAgentProvider = () => {
           throw new Error('reached the credential check');
@@ -3168,9 +3181,111 @@ it('validate and dry run use the CLI user AI preferences and refuse unusable one
       expect(refused.status).toBe(1);
       expect(refused.stderr).toContain('archon doctor');
       expect(refused.stderr).not.toContain('reached the credential check');
+      expect(refused.stderr).not.toContain('private-detail');
     } finally {
       failingLookup.mockRestore();
     }
+  } finally {
+    await removeTempTree(root);
+  }
+});
+
+// Programs that wrap the CLI choose their own identity, or have none.
+it('a run starts for a user name seen for the first time, seen before, or not set', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'archon-wrapper-identity-'));
+  const repo = join(root, 'repo');
+  const home = join(root, 'home');
+  mkdirSync(join(repo, '.archon', 'workflows'), { recursive: true });
+  mkdirSync(home);
+  expect(spawnSync('git', ['init', '-q', repo]).status).toBe(0);
+  writeFileSync(
+    join(repo, '.archon', 'workflows', 'probe.yaml'),
+    'name: probe\ndescription: Probe\nnodes:\n  - id: probe\n    bash: echo probe\n'
+  );
+  try {
+    for (const name of ['new-wrapper', 'new-wrapper', '']) {
+      const result = await captureCli(
+        ['workflow', 'run', 'probe', 'hi', '--no-worktree', '--cwd', repo],
+        { ARCHON_HOME: home, ARCHON_USER_ID: name, USER: '', USERNAME: '', DATABASE_URL: '' }
+      );
+      expect(result.status, result.stdout + result.stderr).toBe(0);
+    }
+    const db = new Database(join(home, 'archon.db'));
+    const runs = db
+      .query<{ status: string; name: string | null }, []>(
+        `SELECT r.status, i.platform_user_id AS name FROM remote_agent_workflow_runs r
+         LEFT JOIN remote_agent_user_identities i ON i.user_id = r.user_id ORDER BY r.rowid`
+      )
+      .all();
+    const users = db.query('SELECT id FROM remote_agent_users').all();
+    db.close();
+    expect(runs).toEqual([
+      { status: 'completed', name: 'new-wrapper' },
+      { status: 'completed', name: 'new-wrapper' },
+      { status: 'completed', name: null },
+    ]);
+    expect(users).toHaveLength(1);
+  } finally {
+    await removeTempTree(root);
+  }
+});
+
+it('a file-store run is refused when its user record cannot be read', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'archon-file-store-user-'));
+  const repo = join(root, 'repo');
+  const home = join(root, 'home');
+  const marker = join(root, 'node-ran');
+  mkdirSync(join(repo, '.archon', 'workflows'), { recursive: true });
+  mkdirSync(home);
+  writeFileSync(join(home, 'config.yaml'), 'store: files\n');
+  expect(spawnSync('git', ['init', '-q', repo]).status).toBe(0);
+  writeFileSync(
+    join(repo, '.archon', 'workflows', 'probe.yaml'),
+    `name: probe\ndescription: Probe\nnodes:\n  - id: probe\n    bash: touch '${marker}'\n`
+  );
+  const git = (...args: string[]) => {
+    const done = spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], {
+      cwd: repo,
+      encoding: 'utf8',
+    });
+    expect(done.status, done.stderr).toBe(0);
+    return done.stdout;
+  };
+  git('add', '.');
+  git('commit', '-qm', 'workflow');
+  const cli = (...args: string[]) =>
+    captureCli([...args, '--cwd', repo], {
+      ARCHON_HOME: home,
+      ARCHON_USER_ID: 'file-user',
+      DATABASE_URL: '',
+    });
+  const run = (...flags: string[]) => cli('workflow', 'run', 'probe', 'hi', ...flags);
+  const created = async () => ({
+    worktrees: git('worktree', 'list', '--porcelain'),
+    branches: git('branch', '--list'),
+    runs: (JSON.parse((await cli('workflow', 'runs', '--json')).stdout) as { runs: unknown[] }).runs
+      .length,
+  });
+  const initial = git('worktree', 'list', '--porcelain');
+  try {
+    const started = await run();
+    expect(started.status, started.stdout + started.stderr).toBe(0);
+    expect(existsSync(marker)).toBe(true);
+    const before = await created();
+    expect(before.runs).toBe(1);
+    expect(before.worktrees).not.toBe(initial);
+
+    rmSync(marker);
+    writeFileSync(join(home, 'store', 'host', 'users.json'), 'privatedetail');
+    const refused = await run();
+    expect(refused.status).toBe(1);
+    expect(refused.stderr).toContain('archon doctor');
+    const json = await run('--json');
+    expect(json.status).toBe(1);
+    expect(JSON.parse(json.stdout)).toEqual({ ok: false, error: expect.any(String) });
+    expect(refused.stderr + json.stdout).not.toContain('privatedetail');
+    expect(existsSync(marker)).toBe(false);
+    expect(await created()).toEqual(before);
   } finally {
     await removeTempTree(root);
   }

@@ -40,7 +40,7 @@ import {
 } from '@archon/chat-contract/descriptor';
 import { getRegisteredProviders, maintainedDescriptors } from '@archon/providers';
 import type { PluginRef, ResolvedBinarySource } from './plugin-source';
-import { inspectChatPlugin } from './inspect-chat-plugin';
+import { inspectChatPlugin } from '@archon/core/platforms/inspect-chat-plugin';
 import { publishPlugin } from './publish-plugin';
 import { removeUnlocked } from './unlocked-file';
 import {

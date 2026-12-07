@@ -11,7 +11,6 @@ import {
   runWorkflowAnswer,
   runWorkflowApprove,
   runWorkflowAttention,
-  runWorkflowContinuation,
   runWorkflowGet,
   runWorkflowLanding,
   runWorkflowLink,
@@ -22,6 +21,7 @@ import {
   type WorkflowRoute,
 } from '../routes/workflow';
 import { runWorkflowRun } from '../routes/workflow-run';
+import { runWorkflowContinuation } from '../routes/workflow-continuation';
 import { type CommandOutput, captureCommand, captureStreams } from './command';
 
 /** One CLI route, as the CLI's dispatch calls it with a parsed invocation. */

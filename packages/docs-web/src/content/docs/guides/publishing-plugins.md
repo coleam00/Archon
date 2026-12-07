@@ -175,7 +175,7 @@ Remove provider plugins before downgrading to a release without provider-plugin 
 
 ## Chat plugins
 
-To build a chat plugin, start with [Write a chat plugin](/contributing/writing-a-chat-plugin/).
+To build a chat plugin, start with [Write a chat plugin](/contributing/writing-a-chat-plugin/). To run one without a release, add it to [`chat.plugins`](/reference/configuration/#run-a-chat-plugin-from-a-command).
 
 Slack is the worked example: its manifest is
 [`plugins/chat-slack`](https://github.com/coleam00/Archon/tree/dev/plugins/chat-slack) and its source is

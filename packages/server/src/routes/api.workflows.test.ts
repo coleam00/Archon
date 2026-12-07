@@ -1,4 +1,5 @@
-import { providerRegistry } from '@archon/providers';
+import { clearRegistry, providerRegistry } from '@archon/providers';
+import { registerBuiltinProviders } from '@archon/providers/in-process';
 import { describe, test, expect, mock, spyOn } from 'bun:test';
 import { OpenAPIHono } from '@hono/zod-openapi';
 import type { ConversationLockManager, User } from '@archon/core';
@@ -461,6 +462,7 @@ describe('POST /api/workflows/validate', () => {
       return { valid: body.valid, issues: body.issues.filter(issue => issue.field === 'model') };
     };
     const requirePrefs = spyOn(userAiPrefsStore, 'requireUserAiPrefs');
+    registerBuiltinProviders();
     try {
       requirePrefs.mockImplementation(async userId =>
         userId === 'user-ada'
@@ -496,6 +498,7 @@ describe('POST /api/workflows/validate', () => {
       });
       await expectRefused();
     } finally {
+      clearRegistry();
       requirePrefs.mockRestore();
       findUser.mockRestore();
       await removeTempTree(testDir);

@@ -14,7 +14,7 @@ import type { DispatchScope } from '../orchestrator/dispatch/scope';
 import type { Conversation, WorkflowRequest } from '../types';
 import { resolveWorkflowSourceRoot } from '../utils/workflow-source-root';
 import { createWorkflowDeps } from '../workflows/store-adapter';
-import type { RunActor } from './run-authorization';
+import { executionUserIdOf, type StartActor } from './run-authorization';
 import {
   assertAdoptionWorktreePolicy,
   resolveRegisteredWorktree,
@@ -33,7 +33,7 @@ export interface WorkflowStart {
   inputs: Readonly<Record<string, string>> | undefined;
   /** Set when the start adopts or supersedes another run. */
   declaredContinuation: ResolvedRunContinuation | undefined;
-  actor: RunActor;
+  actor: StartActor;
 }
 
 type Codebase = Awaited<ReturnType<typeof codebaseDb.getCodebase>>;
@@ -144,7 +144,7 @@ async function judgeStartDefinition(
   const verdict = await judgeSignatureGates(
     {
       conversationId: start.conversationId,
-      userId: start.actor.kind === 'user' ? start.actor.userId : undefined,
+      userId: executionUserIdOf(start.actor),
       options: { inputs: start.inputs },
     },
     request.definition,

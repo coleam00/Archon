@@ -21,6 +21,7 @@ import {
 import { NeedsYouLink } from '../../factory/NeedsYouLink';
 import { StalledLink } from '../../factory/StalledLink';
 import { relativeTime } from '../../lib/format';
+import { stuckLabel } from '../../primitives/run';
 import type { ItemRead } from '../../skills/items';
 import {
   CHIP,
@@ -30,7 +31,9 @@ import {
   runPath,
   runToOpen,
   stalledRunId,
+  startHolder,
   standingRun,
+  stateChip,
 } from './standing';
 
 /**
@@ -75,7 +78,7 @@ export function ItemCard({
         at => runStageName(packs === null ? null : packOf(packs, read), at),
         words
       )
-    : undefined;
+    : startHolder(read)?.text;
   const meta = [
     stage,
     run === undefined
@@ -137,8 +140,8 @@ export function ItemCard({
 
 /**
  * The card's actions, a row of buttons at its bottom: the PR, "Needs you · N" for open asks,
- * a run that waits for an answer (not one whose owner is gone), and a stalled run. Nothing when
- * it has none. Keyed on the asks, not the state: an item can wait with an open ask its standing
+ * a run that waits for an answer, each run nothing moves, and a stalled run. Nothing when it has
+ * none. Keyed on the asks, not the state: an item can wait with an open ask its standing
  * names no question for. Each button sits above the card-wide link on its own, so the row's gaps
  * still open the run log.
  */
@@ -151,10 +154,17 @@ function CardActions({
   projectId: string;
   progress: CardProgress;
 }): ReactElement | null {
-  // A run whose owner is gone waits for no answer: resume, abandon or execute moves it. Nor does
-  // a stalled run, which is still running.
+  // A run whose owner is gone, or that nothing can read or continue, waits for no answer: its
+  // page offers what moves it, and for a sub-run that is not the page the card opens. Nor does a
+  // stalled run, which is still running.
+  const stuckRuns = read.questions.flatMap(question =>
+    question.kind === 'unreadable' || question.kind === 'owner_lost'
+      ? [{ id: question.run.id, label: stuckLabel(question) }]
+      : []
+  );
   const [heldByRun] = read.questions.flatMap(question =>
     question.kind !== 'owner_lost' &&
+    question.kind !== 'unreadable' &&
     question.kind !== 'stalled' &&
     'run' in question &&
     question.run !== undefined
@@ -162,11 +172,14 @@ function CardActions({
       : []
   );
   const stalledRun = stalledRunId(read);
+  const holder = startHolder(read)?.holderRunId;
   if (
     progress.pr === null &&
     progress.needsYou === null &&
     heldByRun === undefined &&
-    stalledRun === undefined
+    stuckRuns.length === 0 &&
+    stalledRun === undefined &&
+    holder === undefined
   )
     return null;
   return (
@@ -180,7 +193,17 @@ function CardActions({
           Its run waits for an answer
         </Link>
       )}
+      {stuckRuns.map(({ id, label }) => (
+        <Link key={id} to={runPath(projectId, id)} className={CARD_BUTTON}>
+          {label} · open its run
+        </Link>
+      ))}
       {stalledRun === undefined ? null : <StalledLink projectId={projectId} runId={stalledRun} />}
+      {holder === undefined ? null : (
+        <Link to={runPath(projectId, holder)} className={CARD_BUTTON}>
+          Open the run holding it
+        </Link>
+      )}
     </div>
   );
 }
@@ -190,7 +213,7 @@ function CardActions({
  * as a control. An item's asks are its Needs you button, never this label.
  */
 export function StateLabel({ read }: { read: ItemRead }): ReactElement {
-  const { state } = read.standing;
+  const state = stateChip(read);
   const packs = useFactoryCards()?.packs ?? null;
   return (
     <span

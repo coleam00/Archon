@@ -34,6 +34,7 @@ import {
 } from './run-event-retention.conformance';
 import { describeSqlItemStopConformance } from './item-stops.conformance';
 import { describeSqlCheckoutGoneWakeConformance } from './checkout-gone-wake.conformance';
+import { describeSqlFailedObserverConformance } from './failed-observers.conformance';
 import { describeSqlItemStopScopeConformance } from './item-stop-scopes.conformance';
 import { stoppedItemRunsSql } from './item-stops';
 import { listItemLinksSql } from './item-links';
@@ -423,6 +424,7 @@ describe.skipIf(!baseUrl)('scratch PostgreSQL', () => {
   describeSqlItemStopConformance(makeHarness);
   describeSqlCheckoutGoneWakeConformance(makeHarness);
   describeSqlItemStopScopeConformance(makeHarness);
+  describeSqlFailedObserverConformance(makeHarness);
   describeSqlItemEndConformance(makeHarness);
   describePostgresItemEndOverlap(makeHarness);
   describeSqlItemAskStartConformance(makeHarness);
@@ -485,7 +487,7 @@ describe.skipIf(!baseUrl)('scratch PostgreSQL', () => {
       // The earlier waiter is held again and keeps waiting; nothing fails it.
       expect(await admit(first)).toEqual({ kind: 'run', id: second.run.id, holds: 'slot' });
     } finally {
-      await other.end();
+      await endPgPool(other);
       await harness.close();
     }
   });

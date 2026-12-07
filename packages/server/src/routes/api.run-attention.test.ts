@@ -167,6 +167,40 @@ describe('the attention queue over HTTP', () => {
     }
   });
 
+  test('a paused parent whose owner is gone is one item, with no row to answer beside it', async () => {
+    const parent: WorkflowRun = {
+      ...MOCK_RUNNING_RUN,
+      id: 'run-parent',
+      status: 'paused',
+      metadata: {
+        approval: { nodeId: 'parts', message: '', type: 'fan_out', childRunIds: ['run-child'] },
+      },
+    };
+    mockListAttentionQueueRows.mockImplementationOnce(async () => [
+      makeDashboardWorkflowRun(parent),
+    ]);
+    mockGetWorkflowRun.mockImplementation(async id =>
+      id === 'run-child'
+        ? // Finished: a parent paused on an unfinished sub-run is not listed, the sub-run is.
+          { ...MOCK_RUNNING_RUN, id, parent_run_id: parent.id, status: 'completed' }
+        : id === parent.id
+          ? parent
+          : null
+    );
+    const unfinished = spyOn(unfinishedRuns, 'listUnfinishedRuns').mockResolvedValue([parent]);
+    mockObserveRunOwner.mockImplementationOnce(async () => 'unreachable');
+    try {
+      const body = runsNeedingAttentionResponseSchema.parse(
+        await (await makeApp().app.request('/api/runs/attention')).json()
+      );
+      expect(body.items).toMatchObject([{ kind: 'owner_lost', run: { id: 'run-parent' } }]);
+      expect(body.runs).toEqual([]);
+    } finally {
+      unfinished.mockRestore();
+      mockGetWorkflowRun.mockImplementation(async () => null);
+    }
+  });
+
   test('lists typed items with the console rows, filtered by label, and counts by label', async () => {
     mockListAttentionQueueRows.mockImplementation(async () => [
       makeDashboardWorkflowRun(other),
@@ -708,9 +742,13 @@ const realItemStops = { ...(await import('@archon/core/db/item-stops')) };
 const mockListStoppedItemRuns = mock<
   typeof import('@archon/core/db/item-stops')['listStoppedItemRuns']
 >(async () => []);
+const mockListFailedObserverRuns = mock<
+  typeof import('@archon/core/db/item-stops')['listFailedObserverRuns']
+>(async () => []);
 mock.module('@archon/core/db/item-stops', () => ({
   ...realItemStops,
   listStoppedItemRuns: mockListStoppedItemRuns,
+  listFailedObserverRuns: mockListFailedObserverRuns,
 }));
 
 describe('stopped items over HTTP', () => {
@@ -751,6 +789,30 @@ describe('stopped items over HTTP', () => {
     status: 'completed',
     completed_outcome: 'waiting',
     metadata: { item_stopped: { summary: null } },
+  });
+
+  test('lists a failed observing run with the lines the console draws it from', async () => {
+    const observing = onItem('run-observing', 'inspect', {
+      status: 'failed',
+      metadata: { error: 'refused', observes_item: true, observer_failed: true },
+    });
+    mockListFailedObserverRuns.mockImplementation(async () => [observing]);
+    mockListAttentionQueueRows.mockImplementation(async () => []);
+    try {
+      const response = await makeApp().app.request('/api/runs/attention');
+      const { items, lines } = runsNeedingAttentionResponseSchema.parse(await response.json());
+      expect(items).toMatchObject([
+        {
+          kind: 'observer_failed',
+          failedIn: { runId: 'run-observing' },
+          failed: { error: 'refused' },
+        },
+      ]);
+      expect(lines['observer-failed:run-observing']).toContain('inspect failed: refused');
+    } finally {
+      mockListFailedObserverRuns.mockImplementation(async () => []);
+      mockListAttentionQueueRows.mockReset();
+    }
   });
 
   test('lists each stop with the lines the CLI prints for it, its next step included', async () => {
@@ -1042,6 +1104,9 @@ test('a linked refused start keeps the run that caused it in the body and its li
     const [refused] = items;
     if (refused?.kind !== 'refused_start') throw new Error('Expected the refused start');
     expect(refused.start.causedBy).toEqual({ runId: 'run-member', workflow: 'stage-a' });
+    // The code stays the contract; its words come with it, so no reader needs the code list.
+    expect(refused.start.reason).toBe('no_default_provider');
+    expect(refused.start.reasonText).toBe('no default AI provider is set');
     expect(lines[refused.ref]).toContainEqual(
       expect.stringContaining('caused by run run-member (stage-a) on another item')
     );

@@ -313,6 +313,35 @@ test('a live stalled sub-run still shows on a card whose run lost its owner', as
   }
 });
 
+test('a card links to each run nothing moves, a sub-run too, and offers no answer', async () => {
+  const base = READS[0]!;
+  const read: ItemRead = {
+    ...base,
+    item: { ...base.item, id: 'id-issue-13', key: 'issue-13' },
+    standing: { runId: 'broken', state: 'waiting', pack: base.standing.pack },
+    questions: [
+      { kind: 'unreadable', reason: 'malformed_gate', run: { id: 'broken' } },
+      { kind: 'unreadable', reason: 'continuation_given_up', run: { id: 'given-up-child' } },
+      { kind: 'owner_lost', run: { id: 'lost-child' }, observedStatus: 'running' },
+    ],
+  } as unknown as ItemRead;
+  const view = await mount([read]);
+  try {
+    const actions = view.container.querySelector('[data-item="issue-13"] [data-card-actions]');
+    expect(actions?.textContent).not.toContain('answer');
+    for (const [run, label] of [
+      ['broken', 'Repair needed'],
+      ['given-up-child', 'Cannot continue'],
+      ['lost-child', 'Owner gone'],
+    ])
+      expect(actions?.querySelector(`a[href="/console/p/web/r/${run}"]`)?.textContent).toContain(
+        label
+      );
+  } finally {
+    await view.unmount();
+  }
+});
+
 test('a failed card keeps its label top right and its PR as a button at its bottom', async () => {
   const base = READS[0]!;
   const failed: ItemRead = {
@@ -499,7 +528,7 @@ test("a card's Needs you N is the number the tab its link opens shows, twins and
   });
   const attention = {
     runs: [paused],
-    ownerLost: [],
+    stuck: [],
     asks,
     entries: [],
     answerRefusals: {},

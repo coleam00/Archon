@@ -351,6 +351,14 @@ export async function readForgeBlock(configPath: string): Promise<unknown> {
   return read.config.forge === undefined ? {} : read.config.forge;
 }
 
+/** The raw `chat.plugins` entries of the install config at `configPath`; none when it has no such key. */
+export async function readChatPluginEntries(configPath: string): Promise<readonly unknown[]> {
+  const read = await readConfigFileAt(configPath, 'global');
+  if (read === undefined) return [];
+  logConfigWarnings(configPath, 'global', read.warnings);
+  return read.config.chat?.plugins ?? [];
+}
+
 /**
  * The `store` setting of `~/.archon/config.yaml`, checked by its own schema field and nothing
  * else, for CLI route preflight. Undefined only when the file or the key is absent: a blank

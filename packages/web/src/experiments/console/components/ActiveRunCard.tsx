@@ -1,4 +1,6 @@
+import { useStuckRun } from '../lib/use-stuck-run';
 import type { ReactElement, ReactNode } from 'react';
+import { StartWaitNote } from './StartWaitNote';
 import { Link, useNavigate } from 'react-router';
 import { CircleDollarSign, Cpu, GitBranch, type LucideIcon } from 'lucide-react';
 import { RunAttention } from './RunAttention';
@@ -37,11 +39,6 @@ interface ActiveRunCardProps {
   run: Run;
   showProject?: boolean;
   selected?: boolean;
-  /**
-   * The banner above the feed holds this run's actions, so the card does not repeat them.
-   * Dismissing the banner restores the inline controls.
-   */
-  inputPromoted?: boolean;
   /** Adds the details below the compact card; the runs page sets it for every card at once. */
   expanded?: boolean;
 }
@@ -101,7 +98,8 @@ function RunCardMeta({
   showProject: boolean;
   isLive: boolean;
 }): ReactElement {
-  const status = runStatusLabel(run);
+  const stuck = useStuckRun(run);
+  const status = stuck?.label ?? runStatusLabel(run);
   return (
     <div className="mt-1.25 flex min-h-5.5 flex-wrap items-center gap-x-2 gap-y-1 text-console-12 text-text-secondary">
       <span
@@ -113,11 +111,12 @@ function RunCardMeta({
       {/* The dot already says a run is running; the label is for every other state. */}
       {status !== statusLabel.running ? (
         <span
-          className={`shrink-0 text-console-10 font-semibold uppercase tracking-console-label ${statusTextClass[runTone(run)]}`}
+          className={`shrink-0 text-console-10 font-semibold uppercase tracking-console-label ${statusTextClass[stuck === undefined ? runTone(run) : 'failed']}`}
         >
           {status}
         </span>
       ) : null}
+      <StartWaitNote run={run} />
       <RunOutcomeBadge outcome={run.outcome} />
       <RunPositionText run={run} isLive={isLive} />
       <RunModels steps={run.progress?.steps ?? []} variant="chips" />
@@ -296,7 +295,6 @@ export function ActiveRunCard({
   run,
   showProject = false,
   selected = false,
-  inputPromoted = false,
   expanded = false,
 }: ActiveRunCardProps): ReactElement {
   const navigate = useNavigate();
@@ -360,7 +358,7 @@ export function ActiveRunCard({
               className="mt-2.75"
             />
           ) : null}
-          <RunAttention run={run} inputPromoted={inputPromoted} />
+          <RunAttention run={run} />
           {expanded ? <RunCardDetails run={run} quietMinutes={quietMinutes} /> : null}
         </div>
       </div>

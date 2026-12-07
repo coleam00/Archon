@@ -185,8 +185,6 @@ function BuilderPreview(): ReactElement {
   );
 }
 
-const NO_PROMOTED_RUNS: ReadonlySet<string> = new Set();
-
 /** The Runs page's feed over sample runs, in both views, compact or with details. */
 export function RunsFeedPreview(): ReactElement {
   const [runs] = useState(buildDemoRuns);
@@ -205,7 +203,6 @@ export function RunsFeedPreview(): ReactElement {
         showProject={false}
         draftProject={null}
         selectedRunId={null}
-        promotedRunIds={NO_PROMOTED_RUNS}
         recentLabel="Finished recently"
         view={view}
         expanded={expanded}
