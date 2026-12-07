@@ -299,7 +299,7 @@ interface TreeRun {
   answers?: true;
   stalled?: true;
   /** Left `running` without it. */
-  state?: 'completed' | { pausedOn: string[] };
+  state?: 'pending' | 'completed' | 'cancelled' | { pausedOn: string[] };
 }
 
 /** Create `tree` in `files`; the runs' ids and names, each from the other. */
@@ -315,7 +315,7 @@ async function createTree(files: IWorkflowStore, tree: Record<string, TreeRun>) 
       ...(run.parent === undefined ? {} : { parent_run_id: id(run.parent) }),
     });
     ids.set(name, created.id);
-    await files.claimPendingWorkflowRun(created.id);
+    if (run.state !== 'pending') await files.claimPendingWorkflowRun(created.id);
     const { execution_owner: owner } = localOwner;
     await files.updateWorkflowRun(created.id, {
       metadata: {
@@ -327,7 +327,8 @@ async function createTree(files: IWorkflowStore, tree: Record<string, TreeRun>) 
   for (const [name, { state }] of Object.entries(tree)) {
     if (state === 'completed')
       await files.completeWorkflowRun(id(name), { duration_ms: 1 }, undefined);
-    else if (state !== undefined)
+    else if (state === 'cancelled') await files.cancelWorkflowRun(id(name));
+    else if (typeof state === 'object')
       await files.pauseWorkflowRun(id(name), {
         nodeId: 'work',
         message: '',
@@ -425,6 +426,25 @@ describe('the list, the single read and the watch name the same runs for a gone 
         later: { parent: 'parent', process: 3, state: 'completed' },
       },
       lost: [],
+      stalled: [],
+    },
+    {
+      name: 'a paused parent whose only open sub-run was abandoned: the parent',
+      tree: {
+        parent: { process: 1, state: { pausedOn: ['done', 'abandoned'] } },
+        done: { parent: 'parent', process: 2, state: 'completed' },
+        abandoned: { parent: 'parent', process: 3, state: 'cancelled' },
+      },
+      lost: ['parent'],
+      stalled: [],
+    },
+    {
+      name: 'a pending sub-run under a live parent whose process did not make it: the sub-run',
+      tree: {
+        parent: { process: 1, answers: true },
+        child: { parent: 'parent', process: 2, state: 'pending' },
+      },
+      lost: ['child'],
       stalled: [],
     },
     {

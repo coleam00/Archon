@@ -3,19 +3,12 @@ import { describe, expect, expectTypeOf, spyOn, test } from 'bun:test';
 import type { z } from 'zod';
 import type { ProcessGroupStop } from '@archon/paths/plugin-process';
 import { processGroupStopSchema } from './run-owner-preparation';
-import {
-  chmodSync,
-  existsSync,
-  linkSync,
-  renameSync,
-  rmSync,
-  statSync,
-  writeFileSync,
-} from 'node:fs';
+import { chmodSync, existsSync, linkSync, renameSync, rmSync, statSync } from 'node:fs';
 import { createServer, type Server, Socket } from 'node:net';
 import { dirname } from 'node:path';
 import {
-  canConnectToRunLiveOwner,
+  probeRunOwnerEndpoint,
+  RunLiveOwnerAlreadyOwnedError,
   isRunOwnedByThisProcess,
   requestRunLiveOwnerStop,
   runLiveOwnerPath,
@@ -79,13 +72,26 @@ async function close(server: Server): Promise<void> {
   await new Promise<void>(resolve => server.close(() => resolve()));
 }
 
+/**
+ * Leave at `path` the socket of an owner that died without closing. A second link keeps the
+ * socket inode when close() unlinks the path, which stages that without killing a process.
+ */
+async function leaveStaleSocket(path: string): Promise<void> {
+  const residue = `${path}.residue`;
+  const server = createServer(() => undefined);
+  await listen(server, path);
+  linkSync(path, residue);
+  await close(server);
+  renameSync(residue, path);
+}
+
 describe('run live owner', () => {
   test('publishes one exact-run endpoint and treats a connection as a harmless probe', async () => {
     const runId = `owner-${crypto.randomUUID()}`;
     const path = runLiveOwnerPath(runId);
     const owner = await startRunLiveOwner(runId);
     try {
-      expect(await canConnectToRunLiveOwner(path)).toBe(true);
+      expect(await probeRunOwnerEndpoint(path)).toBe('answers');
       expect(owner.isStopRequested()).toBe(false);
       await expect(startRunLiveOwner(runId)).rejects.toThrow(/already owned/);
       if (process.platform !== 'win32') {
@@ -95,7 +101,7 @@ describe('run live owner', () => {
     } finally {
       await owner.close();
     }
-    expect(await canConnectToRunLiveOwner(path)).toBe(false);
+    expect(await probeRunOwnerEndpoint(path)).toBe('absent');
     if (process.platform !== 'win32') {
       expect(existsSync(path)).toBe(false);
       expect(existsSync(path.replace(/\.sock$/, '.lock'))).toBe(false);
@@ -135,11 +141,11 @@ describe('run live owner', () => {
     const first = await startRunLiveOwner(firstId);
     const second = await startRunLiveOwner(secondId);
     try {
-      expect(await canConnectToRunLiveOwner(firstPath)).toBe(true);
-      expect(await canConnectToRunLiveOwner(secondPath)).toBe(true);
+      expect(await probeRunOwnerEndpoint(firstPath)).toBe('answers');
+      expect(await probeRunOwnerEndpoint(secondPath)).toBe('answers');
       await first.close();
-      expect(await canConnectToRunLiveOwner(firstPath)).toBe(false);
-      expect(await canConnectToRunLiveOwner(secondPath)).toBe(true);
+      expect(await probeRunOwnerEndpoint(firstPath)).toBe('absent');
+      expect(await probeRunOwnerEndpoint(secondPath)).toBe('answers');
     } finally {
       await first.close();
       await second.close();
@@ -183,7 +189,7 @@ describe('run live owner', () => {
     expect(rejection).toBe(executionError);
     await waitForOwnerEvent(() => events.length === 1);
     expect(events).toEqual(['attention']);
-    expect(await canConnectToRunLiveOwner(path)).toBe(false);
+    expect(await probeRunOwnerEndpoint(path)).toBe('absent');
   });
 
   test('foreground and server owners refuse active stop without changing owner state', async () => {
@@ -296,12 +302,12 @@ describe('run live owner', () => {
     await waitForOwnerEvent(() => owner.isStopRequested());
 
     const closing = owner.close();
-    expect(await canConnectToRunLiveOwner(path)).toBe(true);
+    expect(await probeRunOwnerEndpoint(path)).toBe('answers');
     expect(owner.isStopRequested()).toBe(true);
 
     await closing;
     expect(owner.isStopRequested()).toBe(false);
-    expect(await canConnectToRunLiveOwner(path)).toBe(false);
+    expect(await probeRunOwnerEndpoint(path)).toBe('absent');
     client.destroy();
   });
 
@@ -386,18 +392,11 @@ describe('run live owner', () => {
     expect((await stopRefusal(absentRunId)).reason).toBe('unreachable');
     expect(await watchRunLiveOwner(absentRunId, () => undefined)).toEqual({ kind: 'unreachable' });
 
-    // A socket left behind by an owner that died without closing refuses the
-    // connection. A second link keeps the socket inode when close() unlinks the path,
-    // which stages that residue without killing a process.
+    // A socket left behind by an owner that died without closing refuses the connection.
     if (process.platform === 'win32') return;
     const runId = `stale-stop-${crypto.randomUUID()}`;
     const path = runLiveOwnerPath(runId);
-    const residue = `${path}.residue`;
-    const server = createServer(() => undefined);
-    await listen(server, path);
-    linkSync(path, residue);
-    await close(server);
-    renameSync(residue, path);
+    await leaveStaleSocket(path);
     try {
       expect((await stopRefusal(runId)).reason).toBe('unreachable');
       expect(await watchRunLiveOwner(runId, () => undefined)).toEqual({ kind: 'unreachable' });
@@ -421,6 +420,10 @@ describe('run live owner', () => {
       expect(refusal.detail).toBe('EACCES');
       expect(refusal.reason).toBe('unproven');
       expect(await watchRunLiveOwner(runId, () => undefined)).toEqual({ kind: 'unproven' });
+      expect(await probeRunOwnerEndpoint(path)).toBe('unproven');
+      // Nor may a second process take the endpoint over: that would remove a live owner's.
+      await expect(startRunLiveOwner(runId)).rejects.toBeInstanceOf(RunLiveOwnerAlreadyOwnedError);
+      expect(existsSync(path)).toBe(true);
     } finally {
       await close(server);
       rmSync(path, { force: true });
@@ -431,12 +434,11 @@ describe('run live owner', () => {
     if (process.platform === 'win32') return;
     const runId = `stale-${crypto.randomUUID()}`;
     const path = runLiveOwnerPath(runId);
-    writeFileSync(path, 'stale');
-    chmodSync(path, 0o600);
+    await leaveStaleSocket(path);
 
     const owner = await startRunLiveOwner(runId);
     try {
-      expect(await canConnectToRunLiveOwner(path)).toBe(true);
+      expect(await probeRunOwnerEndpoint(path)).toBe('answers');
     } finally {
       await owner.close();
     }

@@ -210,20 +210,31 @@ function assertHasCheckout(run: WorkflowRun): void {
  * Refuse to resume a `running` run unless this process can tell its owner is gone, by
  * the rule attention lists a lost owner with (`runExecutor`). The process that executes a run
  * may have published its endpoint for another run of the tree, an ancestor or a sub-run, so
- * each one that records the same process is asked too. A recorded owner on another host or user cannot
- * be asked from here, so it is refused rather than assumed dead. A run with no recorded
- * owner (from before owner recording) and nothing answering resumes.
+ * each one that records the same process is asked too. Only an endpoint nobody listens at
+ * counts as gone: one that does not answer in time may be a busy owner, so it is refused.
+ * A recorded owner on another host or user, the run's own or the ancestor's it ran under,
+ * cannot be asked from here, so it is refused rather than assumed dead. A run with no
+ * recorded owner (from before owner recording) and nothing answering resumes.
  */
 async function assertNoLiveOwner(ctx: OperationContext, run: WorkflowRun): Promise<void> {
-  const recorded = readExecutionOwner(run.metadata);
+  const executor = await runExecutor(ctx.store, run);
+  const recorded = executor.recordedOwner;
   const ownerName = recorded
     ? `host ${recorded.host}, pid ${String(recorded.pid)}`
     : 'no recorded owner';
   const notChanged = `Resuming it would start a second executor, so run ${run.id} was not changed.`;
-  const executor = await runExecutor(ctx.store, run);
   for await (const id of executor.endpointRunIds()) {
-    if (!(await ctx.isRunOwnerAnswering(id))) continue;
+    const probe = await ctx.probeRunOwner(id);
+    if (probe === 'absent') continue;
     const at = id === run.id ? '' : ` at run ${id}`;
+    if (probe === 'unproven')
+      throw new ResumeRefusedError({
+        kind: 'owner_unreachable',
+        message:
+          `Run ${run.id} is marked running and its process (${ownerName}) did not answer in time${at}, ` +
+          `so it may still be running. The run was not changed. Try again. If it still does not answer, ` +
+          'stop that process and resume the run.',
+      });
     throw new ResumeRefusedError({
       kind: 'live_owner',
       message: `Run ${run.id} is still running: its owner (${ownerName}) answers on this host${at}. ${notChanged}`,

@@ -101,13 +101,19 @@ export class RunLiveOwnerStopUnavailableError extends Error {
 /**
  * Connection errors that prove nothing is listening at the endpoint: no socket or pipe
  * exists, or a socket file is left over from an owner that is gone. Any other failure
- * leaves an owner possible, so it is not proof of absence.
+ * leaves an owner possible, so it is not proof of absence. A Windows pipe nobody serves is
+ * ENOENT; one whose instances are all taken is EBUSY, which is a live owner.
  */
 const NO_LISTENER_CODES: ReadonlySet<string> = new Set(['ENOENT', 'ECONNREFUSED']);
 
+/** True when `error` proves nothing is listening (`NO_LISTENER_CODES`). */
+function provesNoListener(error: NodeJS.ErrnoException): boolean {
+  return error.code !== undefined && NO_LISTENER_CODES.has(error.code);
+}
+
 /**
- * Another live process already owns this run's endpoint. Thrown where ownership is
- * claimed, so a caller that raced another owner can stop instead of dying on a
+ * Another live process already owns this run's endpoint, or cannot be ruled out because the
+ * endpoint exists and did not answer in time. Thrown where ownership is claimed, so a caller that raced another owner can stop instead of dying on a
  * string it had to match.
  */
 export class RunLiveOwnerAlreadyOwnedError extends Error {
@@ -133,12 +139,20 @@ export function isRunOwnedByThisProcess(runId: string): boolean {
 }
 
 /**
- * True when a live process on this host answers for `runId`: this process owns it, or
- * something accepts a connection at its endpoint. It only proves an owner is listening;
- * stopping one goes through {@link requestRunLiveOwnerStop}.
+ * What a probe of a run's endpoint on this host proves: `answers`, a process owns the run;
+ * `absent`, nothing listens there; `unproven`, it did not answer in time or failed in a way
+ * that leaves an owner possible. Only `absent` may be acted on as "no owner".
  */
-export async function isRunOwnerAnswering(runId: string): Promise<boolean> {
-  return isRunOwnedByThisProcess(runId) || canConnectToRunLiveOwner(runLiveOwnerPath(runId));
+export type RunOwnerProbe = 'answers' | 'absent' | 'unproven';
+
+/**
+ * Probe `runId`'s owner: this process, or whatever accepts a connection at its endpoint. It
+ * only proves an owner is listening; stopping one goes through {@link requestRunLiveOwnerStop}.
+ */
+export async function probeRunOwner(runId: string): Promise<RunOwnerProbe> {
+  return isRunOwnedByThisProcess(runId)
+    ? 'answers'
+    : probeRunOwnerEndpoint(runLiveOwnerPath(runId));
 }
 
 function endpointToken(runId: string): string {
@@ -194,25 +208,25 @@ function listen(server: Server, path: string): Promise<void> {
   });
 }
 
-/** Reachability probe used by stale-path recovery and integration tests. */
-export function canConnectToRunLiveOwner(path: string): Promise<boolean> {
+/** Probe the endpoint itself, whichever process holds it; see `RunOwnerProbe`. */
+export function probeRunOwnerEndpoint(path: string): Promise<RunOwnerProbe> {
   return new Promise(resolve => {
     const socket = new Socket();
     let settled = false;
-    const finish = (connected: boolean): void => {
+    const finish = (probe: RunOwnerProbe): void => {
       if (settled) return;
       settled = true;
       socket.destroy();
-      resolve(connected);
+      resolve(probe);
     };
     socket.setTimeout(RUN_LIVE_OWNER_IPC_TIMEOUT_MS, () => {
-      finish(false);
+      finish('unproven');
     });
     socket.once('connect', () => {
-      finish(true);
+      finish('answers');
     });
-    socket.once('error', () => {
-      finish(false);
+    socket.once('error', error => {
+      finish(provesNoListener(error) ? 'absent' : 'unproven');
     });
     socket.connect(path);
   });
@@ -236,7 +250,7 @@ async function listenWithoutReplacingOwner(
     }
   }
 
-  if (await canConnectToRunLiveOwner(path)) {
+  if ((await probeRunOwnerEndpoint(path)) !== 'absent') {
     throw new RunLiveOwnerAlreadyOwnedError(runId, path);
   }
 
@@ -254,13 +268,13 @@ async function acquireOwnerLock(runId: string, endpointPath: string): Promise<nu
     if (!isNodeError(error) || error.code !== 'EEXIST') throw error;
   }
 
-  if (await canConnectToRunLiveOwner(endpointPath)) {
+  if ((await probeRunOwnerEndpoint(endpointPath)) !== 'absent') {
     throw new RunLiveOwnerAlreadyOwnedError(runId, endpointPath);
   }
   // The lock is created immediately before listen. Give that startup window one
   // chance to become reachable before treating both paths as crash residue.
   await new Promise<void>(resolve => setTimeout(resolve, STARTUP_RECHECK_MS));
-  if (await canConnectToRunLiveOwner(endpointPath)) {
+  if ((await probeRunOwnerEndpoint(endpointPath)) !== 'absent') {
     throw new RunLiveOwnerAlreadyOwnedError(runId, endpointPath);
   }
 
@@ -529,10 +543,7 @@ export function watchRunLiveOwner(
     });
     socket.once('error', error => {
       if (attached) disconnected();
-      else {
-        const code = isNodeError(error) ? error.code : undefined;
-        unavailable(code !== undefined && NO_LISTENER_CODES.has(code) ? 'unreachable' : 'unproven');
-      }
+      else unavailable(provesNoListener(error) ? 'unreachable' : 'unproven');
     });
     socket.once('end', disconnected);
     socket.once('close', disconnected);
@@ -657,7 +668,7 @@ export function requestRunLiveOwnerStop(runId: string): Promise<RunLiveOwnerStop
       const code = (error as NodeJS.ErrnoException).code;
       fail(
         code ?? error.message,
-        !connected && code !== undefined && NO_LISTENER_CODES.has(code) ? 'unreachable' : 'unproven'
+        !connected && provesNoListener(error) ? 'unreachable' : 'unproven'
       );
     });
     socket.once('end', onEnd);

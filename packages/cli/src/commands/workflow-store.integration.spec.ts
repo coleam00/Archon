@@ -70,7 +70,7 @@ async function createTestHost(): Promise<WorkflowHost> {
         throw new Error('No detached run');
       },
       isRunOwnedByThisProcess: () => false,
-      isRunOwnerAnswering: async () => false,
+      probeRunOwner: async () => 'absent',
       reclaimRunWorktree: async () => {
         throw new Error('No worktree');
       },

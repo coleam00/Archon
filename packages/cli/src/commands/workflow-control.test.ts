@@ -8,7 +8,7 @@ import {
   mockReclaimContainerEnv,
   mockRequestDetachedRunStop,
   noOwnerAnswers,
-  mockIsRunOwnerAnswering,
+  mockProbeRunOwner,
   mockDiscoverWorkflowsWithConfig,
   mockLookupWorkflowRun,
   mockCancelWorkflowRunCommand,
@@ -1310,12 +1310,12 @@ describe('workflowCancelCommand', () => {
         { id: 'root-run', status: 'running', parent_run_id: null },
       ]);
       mockRequestDetachedRunStop.mockImplementation(noOwnerAnswers);
-      mockIsRunOwnerAnswering.mockResolvedValueOnce(true);
+      mockProbeRunOwner.mockResolvedValueOnce('answers');
 
       await workflowCancelCommand(createTestWorkflowHost(), runId, json);
 
       expect(mockRequestDetachedRunStop).toHaveBeenCalledWith(runId);
-      expect(mockIsRunOwnerAnswering).toHaveBeenCalledWith('root-run');
+      expect(mockProbeRunOwner).toHaveBeenCalledWith('root-run');
       // Cooperative cancellation reports possible host-command leftovers only on POSIX hosts.
       const posixHost = process.platform !== 'win32';
       if (json) {
