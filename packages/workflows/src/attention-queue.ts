@@ -691,11 +691,10 @@ async function runQueueItems(
 ): Promise<RunAttentionQueueItem[]> {
   const lost = (await lostOwnersOf(source, [run])).get(run.id);
   if (lost !== undefined) return [await ownerLostItem(source, run, lost, new Map())];
+  const own = await ownQueuedAttention(source, run);
+  if (own !== undefined) return itemsFor(source, run, own, new Map(), () => false);
   const resolution = await resolveRunAttention(source.store, run);
-  if (resolution.kind === 'attention' && resolution.attention.runId === run.id) {
-    const attention = queuedRunAttention(run, resolution.attention);
-    return attention === undefined ? [] : itemsFor(source, run, attention, new Map(), () => false);
-  }
+  if (resolution.kind === 'attention' && resolution.attention.runId === run.id) return [];
   const standIns =
     resolution.kind === 'attention' ? [resolution.attention.runId] : blockingRunIds(run);
   for (const id of standIns) {
