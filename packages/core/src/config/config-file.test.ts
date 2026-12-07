@@ -253,6 +253,21 @@ describe('config file schema', () => {
       expect(message).not.toContain(token);
     });
 
+    test.each([
+      ['a blank copied path', `copyFiles: [${token}, " "]`, ['worktree.copyFiles.1']],
+      [
+        'linked paths that overlap a copied one',
+        `copyFiles: [${token}]\n  linkFiles: [${token}, " ${token} "]`,
+        ['linkFiles.0', 'linkFiles.1'],
+      ],
+    ])('%s in a repository worktree block', async (_case, setting, keys) => {
+      files('', `worktree:\n  ${setting}\n`);
+      const message = await refusal(() => loadRepoConfig('/repo'));
+      expect(message).toContain(join('/repo', '.archon', 'config.yaml'));
+      for (const key of keys) expect(message).toContain(key);
+      expect(message).not.toContain(token);
+    });
+
     test('an invalid store read by CLI route preflight', async () => {
       files(`store: ${token}\n`);
       const message = await refusal(() => loadStoreKindSetting());

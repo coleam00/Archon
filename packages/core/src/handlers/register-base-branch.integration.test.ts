@@ -214,7 +214,7 @@ test('prefill distinguishes unavailable remote, unknown HEAD, absent or ambiguou
     reason: 'ambiguous_remote',
   });
   await mkdir(join(local, '.archon'));
-  await writeFile(join(local, '.archon', 'config.yaml'), 'worktree:\n  remote: upstream\n');
+  await writeFile(join(local, '.archon', 'config.yaml'), 'worktree:\n  remote: " upstream "\n');
   expect(await inspectProjectBaseBranch({ path: local })).toEqual({
     kind: 'repo',
     defaultBranch: null,
@@ -257,7 +257,7 @@ test('configured upstream controls the worktree commit, dispatch metadata and BA
   git(local, 'remote', 'add', 'upstream', upstream);
   git(local, 'checkout', 'release');
   await mkdir(join(local, '.archon'));
-  const config = 'worktree:\n  remote: upstream\n';
+  const config = 'worktree:\n  remote: " upstream "\n';
   await writeFile(join(local, '.archon', 'config.yaml'), config);
   git(local, 'add', '.archon/config.yaml');
   git(local, 'commit', '-qm', 'select upstream');

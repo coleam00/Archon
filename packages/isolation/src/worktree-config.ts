@@ -59,15 +59,15 @@ export function validateWorktreeConfig(config: WorktreeCreateConfig | null | und
   // belongs, and the link step then finds the destination taken: the operator
   // silently gets a copy.
   const copied = (config?.copyFiles ?? []).map(pathSegments);
-  const conflicts = linkFiles.filter(entry => {
+  // Names the entries by position, not by path: config errors never repeat values.
+  const conflicts = linkFiles.flatMap((entry, index) => {
     const linked = pathSegments(entry);
-    return copied.some(copy => startsWith(copy, linked) || startsWith(linked, copy));
+    const overlaps = copied.some(copy => startsWith(copy, linked) || startsWith(linked, copy));
+    return overlaps ? [`linkFiles.${index}`] : [];
   });
   if (conflicts.length > 0) {
-    // Names the entries by position, not by path: config errors never repeat values.
-    const positions = conflicts.map(entry => `linkFiles.${linkFiles.indexOf(entry)}`).join(', ');
     throw new Error(
-      `worktree.${positions} overlaps a worktree.copyFiles path (the same path, inside it or containing it); keep each path in one list`
+      `worktree.${conflicts.join(', ')} overlaps a worktree.copyFiles path (the same path, inside it or containing it); keep each path in one list`
     );
   }
 }
