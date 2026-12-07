@@ -115,6 +115,11 @@ export class GitHubAdapter implements IPlatformAdapter {
     return this.auth.kind;
   }
 
+  /** The GitHub host this adapter serves: github.com, or the one `GITHUB_URL` names. */
+  getGitHubHost(): GitHubHost {
+    return this.github;
+  }
+
   /**
    * Resolve a fresh installation token for the (owner, repo). App mode only —
    * throws in PAT mode so the server's internal endpoint surface fails fast if
