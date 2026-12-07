@@ -214,6 +214,7 @@ mock.module('@archon/core', () => ({
       signalWorkflowWait: mockSignalWorkflowWait,
       listDueWorkflowContinuations: mockListDueWorkflowContinuations,
       deferWorkflowContinuation: mock(async () => {}),
+      listCheckoutPaths: async () => [],
     },
   })),
   createCodebaseChildResolver: mockCreateCodebaseChildResolver,
