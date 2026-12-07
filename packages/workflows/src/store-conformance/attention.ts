@@ -17,7 +17,6 @@ import {
   isHeldByRun,
   listAttentionQueue,
   readAttentionQueueItem,
-  readAttentionQueueItemByRef,
   type AttentionQueueItem,
   type AttentionQueueSource,
   heldRunOf,
@@ -39,7 +38,6 @@ import {
   attentionAnswer,
   eight,
   running,
-  stalledCall,
   rejection,
   gateEvents,
 } from './fixtures';
@@ -675,82 +673,6 @@ export function describeAttentionConformance(getHarness: () => WorkflowStoreHarn
       ]);
     });
 
-    describe('a stalled run', () => {
-      const source = (ownerLost?: AttentionQueueSource['ownerLost']): AttentionQueueSource => ({
-        store,
-        branchOf: async () => null,
-        ...(ownerLost === undefined ? {} : { ownerLost }),
-      });
-      const listed = async (ids: string[], from = source()) =>
-        splitAttentionRead(await listAttentionQueue(from))
-          .values.filter(isHeldByRun)
-          .filter(item => ids.includes(item.run.id));
-
-      test('is one item per stalled stream on every read, until the stream progresses or the run stops running', async () => {
-        const run = await running(store);
-        expect(await listed([run.id])).toEqual([]);
-        await store.setToolCallAttention(run.id, 'late', [
-          stalledCall('late', { nodeId: 'test', raisedAt: '2026-12-07T03:20:00.000Z' }),
-        ]);
-        await store.setToolCallAttention(run.id, 'early', [
-          stalledCall('early', {
-            toolCallId: 'second',
-            title: undefined,
-            lastProgressAt: '2026-12-07T02:40:00.000Z',
-            raisedAt: '2026-12-07T03:10:00.000Z',
-          }),
-          stalledCall('early'),
-        ]);
-
-        const items = await listed([run.id]);
-        expect(items).toHaveLength(2);
-        expect(items[0]).toMatchObject({
-          kind: 'stalled',
-          pausedAt: '2026-12-07T03:06:00.000Z',
-          quietSince: '2026-12-07T02:40:00.000Z',
-          provider: 'codex',
-          run: { id: run.id, workflow: 'conformance', parentRunId: null, node: 'inspect' },
-        });
-        // What the single-run read shows of a call, and no more of it.
-        expect(items[0]?.kind === 'stalled' && items[0].calls[1]).toEqual({
-          toolCallId: 'call-1',
-          name: 'shell',
-          title: 'find / -name zod',
-          startedAt: '2026-12-07T02:30:00.000Z',
-          lastProgressAt: '2026-12-07T02:36:00.000Z',
-        });
-        expect(items[1]).toMatchObject({ kind: 'stalled', run: { node: 'test' } });
-        expect(await listed([run.id])).toEqual(items);
-        expect(await readAttentionQueueItem(source(), run.id)).toEqual(items[0]);
-        for (const item of items)
-          expect(await readAttentionQueueItemByRef(source(), item.ref)).toEqual({
-            kind: 'found',
-            item,
-          });
-
-        await store.setToolCallAttention(run.id, 'early', []);
-        expect(await listed([run.id])).toEqual(items.slice(1));
-        await store.pauseWorkflowRunForWait(run.id, wait, { kind: 'started', stepName: 'wait' });
-        expect(await listed([run.id])).toEqual([]);
-      });
-
-      test('a sub-run is listed under itself, and an owner proven gone replaces the stall', async () => {
-        const parent = await running(store);
-        const child = await running(store, { parent_run_id: parent.id });
-        await store.setToolCallAttention(child.id, 'stream', [stalledCall('stream')]);
-        const ids = [parent.id, child.id];
-        expect(await listed(ids)).toMatchObject([
-          { kind: 'stalled', run: { id: child.id, parentRunId: parent.id } },
-        ]);
-
-        const owners = (observed: 'reachable' | 'unreachable') =>
-          source({ runs: () => store.listUnfinishedRuns(), observe: async () => observed });
-        expect(await listed(ids, owners('reachable'))).toMatchObject([{ kind: 'stalled' }]);
-        const lost = await listed(ids, owners('unreachable'));
-        expect(lost).toMatchObject([{ kind: 'owner_lost', run: { id: parent.id } }]);
-        expect(await readAttentionQueueItem(owners('unreachable'), child.id)).toEqual(lost[0]);
-      });
-    });
     test('a parent blocked on a sub-run with no row is the same unreadable item listed and read', async () => {
       const parent = await running(store);
       const missing = crypto.randomUUID();

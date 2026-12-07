@@ -131,6 +131,14 @@ function itemBody(item: RunAttentionQueueItem, detail: AttentionItemDetail): str
   }
 }
 
+/** When the run that holds `item` paused or stalled, as its heading says it. */
+function heldSince(item: RunAttentionQueueItem): string {
+  if (item.kind === 'owner_lost') return 'owner gone';
+  if (item.pausedAt === null) return 'pause time not recorded';
+  const age = `${formatAge(item.pausedAt)} ago`;
+  return item.kind === 'stalled' ? `stalled, noticed ${age}` : `paused ${age}`;
+}
+
 /**
  * The line that heads an item: the run that holds it, or, for an item no run
  * holds, its ref as an open ask with the item it belongs to and when it opened.
@@ -140,13 +148,7 @@ function headingLine(item: AttentionQueueItem): string {
     item.kind === 'no_waker' ? 'this install' : (item.project?.name ?? '(no project)');
   const mark = item.priority ? '  priority' : '';
   if (isHeldByRun(item)) {
-    const paused =
-      item.kind === 'owner_lost'
-        ? 'owner gone'
-        : item.pausedAt === null
-          ? 'pause time not recorded'
-          : `${item.kind === 'stalled' ? 'stalled, noticed' : 'paused'} ${formatAge(item.pausedAt)} ago`;
-    return `  ${item.run.id}  ${item.run.workflow}  ${project}  ${paused}${mark}`;
+    return `  ${item.run.id}  ${item.run.workflow}  ${project}  ${heldSince(item)}${mark}`;
   }
   const key = item.item === undefined ? '' : `  item ${item.item.key}`;
   const [what, event] = withoutRunHeading[item.kind];
