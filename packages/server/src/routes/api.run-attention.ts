@@ -408,11 +408,12 @@ export function registerRunAttentionRoutes(
           ...reports,
         });
       const selected = selectAttentionQueue(items, { scope, labels, order });
-      // A stall's run is running, not a pause to answer: the console shows it by its lines.
-      const ids = new Set(
-        selected.map(item => (item.kind === 'stalled' ? undefined : heldRunOf(item)?.id))
+      const ids = new Set(selected.map(item => heldRunOf(item)?.id));
+      // A stalled run's row is running, not a pause to answer: the console shows it by its
+      // lines, or as `owner_lost` once its owner is gone.
+      const runs = splitAttentionRead(rows).values.filter(
+        run => run.status === 'paused' && ids.has(run.id)
       );
-      const runs = splitAttentionRead(rows).values.filter(run => ids.has(run.id));
       const actor = await resolveRunActor(c);
       const answerRefusals: Record<string, string> = {};
       for (const item of selected) {

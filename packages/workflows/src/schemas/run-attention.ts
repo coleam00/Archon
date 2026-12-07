@@ -426,7 +426,8 @@ export function queuedRunAttention(
   run: RunAttentionInput,
   attention: RunAttention | null = runAttention(run)
 ): QueuedRunAttention | undefined {
-  if (attention?.kind === 'stalled_tool_calls') return attention;
+  if (attention?.kind === 'stalled_tool_calls')
+    return run.status === 'running' ? attention : undefined;
   if (run.status !== 'paused' || attention === null) return undefined;
   switch (attention.kind) {
     case 'attention':

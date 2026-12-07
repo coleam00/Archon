@@ -1,5 +1,6 @@
 import {
   mockGetWorkflowRun,
+  mockObserveRunOwner,
   mockListAttentionQueueRows,
   mockListWorkflowEvents,
   mockGetConversationById,
@@ -26,7 +27,8 @@ import {
   makeDashboardWorkflowRun,
   makeApp,
 } from '../test/api-workflow-runs-harness';
-import { describe, test, expect, mock } from 'bun:test';
+import { describe, test, expect, mock, spyOn } from 'bun:test';
+import * as unfinishedRuns from '@archon/core/db/unfinished-runs';
 import { heldRunOf, isHeldByRun } from '@archon/workflows/attention-queue';
 import { attentionItemWithoutRunLines } from '@archon/workflows/attention-text';
 import { itemReadSchema } from '@archon/workflows/item-read';
@@ -141,6 +143,22 @@ describe('the attention queue over HTTP', () => {
     expect(body.lines[body.items[0]?.ref ?? '']?.join('\n')).toContain(
       'archon workflow end-turn run-stalled'
     );
+
+    // A process that died mid-call leaves the stall: only its `owner_lost` item shows the run.
+    mockListAttentionQueueRows.mockImplementationOnce(async () => [
+      makeDashboardWorkflowRun(stalled),
+    ]);
+    const unfinished = spyOn(unfinishedRuns, 'listUnfinishedRuns').mockResolvedValue([stalled]);
+    mockObserveRunOwner.mockImplementationOnce(async () => 'unreachable');
+    try {
+      const gone = runsNeedingAttentionResponseSchema.parse(
+        await (await makeApp().app.request('/api/runs/attention')).json()
+      );
+      expect(gone.items.map(item => item.kind)).toEqual(['owner_lost']);
+      expect(gone.runs).toEqual([]);
+    } finally {
+      unfinished.mockRestore();
+    }
   });
 
   test('lists typed items with the console rows, filtered by label, and counts by label', async () => {
