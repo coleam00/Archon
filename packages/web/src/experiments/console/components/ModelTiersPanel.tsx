@@ -121,6 +121,10 @@ export function ModelTiersPanel(): ReactElement {
     setDropped(undefined);
     try {
       const body = await skill.buildTiersUpdate(form, scope, bindings);
+      if (Object.keys(body.tiers).length === 0) {
+        if (!cancelledRef.current) reset();
+        return;
+      }
       if (scope === 'user') {
         const saved = await skill.updateUserTiers(body);
         await reload(K.userAiPrefs, () => Promise.resolve(saved));

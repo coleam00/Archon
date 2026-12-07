@@ -55,17 +55,32 @@ const agents: AgentCredentials[] = [
 
 describe('catalog model options', () => {
   test('matches canonical IDs and display names case-insensitively', () => {
-    expect(catalogModelOptions(models, 'GROQ/LLAMA', 30).options).toEqual([models[2]]);
-    expect(catalogModelOptions(models, '4.5', 30).options).toEqual([models[0]]);
+    expect(catalogModelOptions('pi', models, 'GROQ/LLAMA', 30).options).toEqual([models[2]]);
+    expect(catalogModelOptions('pi', models, '4.5', 30).options).toEqual([models[0]]);
+  });
+
+  test('matches Pi ID spellings while preserving literal label searches and non-Pi IDs', () => {
+    const items = [model('local/plain', 'Plain / Model', 'local')];
+    expect(catalogModelOptions('pi', items, 'local / pl', 30).options).toEqual(items);
+    expect(catalogModelOptions('pi', items, 'plain / model', 30).options).toEqual(items);
+    expect(catalogModelOptions('other', items, 'local / pl', 30).options).toEqual([]);
+  });
+
+  test('a query can also match a literal slash inside the Pi model name', () => {
+    const items = [model('openrouter/Qwen / Model', 'Other label', 'openrouter')];
+    expect(catalogModelOptions('pi', items, 'Qwen / Model', 30).options).toEqual(items);
+    expect(catalogModelOptions('pi', items, 'openrouter / Qwen / Model', 30).options).toEqual(
+      items
+    );
   });
 
   test('caps visible results and distinguishes models hidden by the backend filter', () => {
-    expect(catalogModelOptions(models, '', 1, usablePiBackends(agents))).toEqual({
+    expect(catalogModelOptions('pi', models, '', 1, usablePiBackends(agents))).toEqual({
       options: [models[0]],
       more: 1,
       hiddenByFilter: 1,
     });
-    expect(catalogModelOptions(models, '', 30).options).toEqual(models);
+    expect(catalogModelOptions('pi', models, '', 30).options).toEqual(models);
   });
 
   test('keeps backend readiness separate from model metadata', () => {

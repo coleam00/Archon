@@ -2,6 +2,7 @@
  * Zod schemas for configuration API endpoints.
  */
 import {
+  expectedCodexDefaultsSchema,
   platformStreamingSchema,
   type SafeConfig,
   type SafeProjectConfig,
@@ -77,6 +78,11 @@ export const updateAssistantConfigBodySchema = z
   .object({
     assistant: z.string().min(1).optional(),
     assistants: z.record(z.string(), providerDefaultsSchema).optional(),
+    expectedCodex: expectedCodexDefaultsSchema
+      .optional()
+      .describe(
+        'If supplied, the saved Codex model and effort must match these values for this PATCH to apply. Use null for a missing override.'
+      ),
   })
   .openapi('UpdateAssistantConfigBody');
 

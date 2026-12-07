@@ -658,7 +658,7 @@ test('PATCH /api/config/assistants passes an explicit Codex effort clear to the 
     body: JSON.stringify(body),
   });
   expect(response.status).toBe(200);
-  expect(mockUpdateGlobalConfig).toHaveBeenCalledWith(body);
+  expect(mockUpdateGlobalConfig).toHaveBeenCalledWith(body, undefined);
 });
 
 // ---------------------------------------------------------------------------

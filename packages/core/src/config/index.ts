@@ -5,6 +5,10 @@
 export * from './config-types';
 export * from './config-loader';
 export {
+  CodexDefaultsConflictError,
+  expectedCodexDefaultsSchema,
+} from './codex-defaults-precondition';
+export {
   type ConfigWarning,
   describeConfigWarning,
   readConfigFileAt,

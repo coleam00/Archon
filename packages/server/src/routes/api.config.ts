@@ -3,7 +3,12 @@ import type { Context } from 'hono';
 import type { TiersPatch } from '@archon/core';
 import { getDatabaseType, loadConfig, toSafeConfig, updateGlobalConfig } from '@archon/core';
 import type { AliasesPatch } from '@archon/core';
-import { ConfigParseError, InvalidConfigError, toSafeProjectConfig } from '@archon/core/config';
+import {
+  CodexDefaultsConflictError,
+  ConfigParseError,
+  InvalidConfigError,
+  toSafeProjectConfig,
+} from '@archon/core/config';
 import * as codebaseDb from '@archon/core/db/codebases';
 import { missingProviderMessage } from '@archon/provider-contract';
 import { isRegisteredProvider, providerRegistry } from '@archon/providers';
@@ -82,6 +87,7 @@ const patchAssistantConfigRoute = createRoute({
       description: 'Updated configuration',
     },
     400: jsonError('Invalid request body, or the resulting config is invalid'),
+    409: jsonError('The saved Codex model or reasoning effort changed after the caller read it'),
     500: jsonError('Server error'),
   },
 });
@@ -217,7 +223,7 @@ export function registerConfigRoutes(app: OpenAPIHono): void {
         updates.assistants = body.assistants;
       }
 
-      await updateGlobalConfig(updates);
+      await updateGlobalConfig(updates, body.expectedCodex);
 
       const config = await loadConfig();
       return c.json({
@@ -225,6 +231,7 @@ export function registerConfigRoutes(app: OpenAPIHono): void {
         database: getDatabaseType(),
       });
     } catch (error) {
+      if (error instanceof CodexDefaultsConflictError) return apiError(c, 409, error.message);
       return configUpdateFailed(
         c,
         error,

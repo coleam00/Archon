@@ -1,4 +1,5 @@
 import { requestJson } from '../lib/http';
+import { catalogModelId } from '../lib/model-options';
 import type { components } from '@/lib/api.generated';
 import type { ModelBindings, ModelEffortSelection, SettingsScope } from '../primitives/settings';
 import { getSettled, loadIfNeeded } from '../store/cache';
@@ -23,36 +24,43 @@ export function listProviderModels(
   });
 }
 
-function changedEfforts(
-  entries: ModelBindings,
+/** Compare the values the PATCH would write with their exact stored spelling. */
+export async function validatedModelPatch<T extends ModelEffortSelection>(
+  scope: SettingsScope,
+  entries: Readonly<Record<string, T>>,
   baseline: ModelBindings
-): Required<ModelEffortSelection>[] {
-  const changes: Required<ModelEffortSelection>[] = [];
+): Promise<Record<string, T | null>> {
+  const patch: Record<string, T | null> = {};
+  const selections: Required<ModelEffortSelection>[] = [];
   for (const [key, entry] of Object.entries(entries)) {
-    if (!entry?.effort) continue;
-    const { provider, model, effort } = entry;
     const saved = baseline[key];
     if (
-      saved?.provider.trim() === provider &&
-      saved.model.trim() === model &&
-      saved.effort === effort
+      saved?.provider === entry.provider &&
+      saved.model === entry.model &&
+      saved.effort === entry.effort
     )
       continue;
-    if (!model)
-      throw new Error(
-        `Enter an explicit model ID to verify ${effort} effort, or clear the effort.`
-      );
-    changes.push({ provider, model, effort });
+    patch[key] = entry;
+    if (entry.effort) {
+      const model = entry.model.trim();
+      if (!model)
+        throw new Error(
+          `Enter an explicit model ID to verify ${entry.effort} effort, or clear the effort.`
+        );
+      selections.push({ provider: entry.provider, model, effort: entry.effort });
+    }
   }
-  return changes;
+  for (const key of Object.keys(baseline)) {
+    if (!Object.hasOwn(entries, key)) patch[key] = null;
+  }
+  await validateModelEfforts(scope, selections);
+  return patch;
 }
 
-export async function validateModelEfforts(
+async function validateModelEfforts(
   scope: SettingsScope,
-  entries: ModelBindings,
-  baseline: ModelBindings
+  selections: readonly Required<ModelEffortSelection>[]
 ): Promise<void> {
-  const selections = changedEfforts(entries, baseline);
   const providers = new Set(selections.map(row => row.provider));
   await Promise.all(
     [...providers].map(provider =>
@@ -72,7 +80,8 @@ export async function validateModelEfforts(
         `Could not verify reasoning levels for ${model}. Retry the model lookup or clear the effort.`
       );
     }
-    const levels = catalog.models.find(entry => entry.id === model)?.effortLevels;
+    const lookupId = catalogModelId(provider, model);
+    const levels = catalog.models.find(entry => entry.id === lookupId)?.effortLevels;
     if (levels === undefined || levels.some(level => level === effort)) continue;
     const next =
       levels.length === 0 ? 'clear the effort' : `choose ${levels.join(', ')} or clear the effort`;

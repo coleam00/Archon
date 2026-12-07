@@ -10,6 +10,7 @@ import {
 import { listProviderModels } from '../skills/providers';
 import type { AgentCredentials, ProviderModelCatalog, SettingsScope } from '../skills';
 import {
+  catalogModelId,
   catalogModelOptions,
   modelDetailsHint,
   piDisconnectedBackendHint,
@@ -71,10 +72,12 @@ export function ModelPickerField({
   );
 
   const catalog = describeCatalog(data, error);
-  const selected = catalog.models.find(model => model.id === value.trim());
+  const modelId = catalogModelId(agentId, value);
+  const selected = catalog.models.find(model => model.id === modelId);
   const piAgents = scope === 'user' && agentId === 'pi' ? agents : undefined;
   const backends = usablePiBackends(piAgents);
   const matches = catalogModelOptions(
+    agentId,
     catalog.models,
     query,
     MODEL_SUGGESTION_LIMIT,
@@ -83,7 +86,7 @@ export function ModelPickerField({
   const activeIndex = matches.options.findIndex(model => model.id === activeModelId);
   const active = matches.options[activeIndex];
   const activeOptionId = expanded && active ? `${listId}-${activeIndex}` : undefined;
-  const disconnectedHint = piDisconnectedBackendHint(value.trim(), piAgents);
+  const disconnectedHint = piDisconnectedBackendHint(modelId, piAgents);
 
   useEffect(() => {
     if (activeModelId !== null && activeIndex < 0) setActiveModelId(null);

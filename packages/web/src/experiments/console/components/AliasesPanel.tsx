@@ -98,6 +98,10 @@ export function AliasesPanel(): ReactElement {
     setDropped(undefined);
     try {
       const body = await skill.buildAliasesUpdate(rows, bindings, scope);
+      if (Object.keys(body.aliases).length === 0) {
+        if (!cancelledRef.current) reset();
+        return;
+      }
       if (scope === 'user') {
         const saved = await skill.updateUserAliases(body);
         await reload(K.userAiPrefs, () => Promise.resolve(saved));

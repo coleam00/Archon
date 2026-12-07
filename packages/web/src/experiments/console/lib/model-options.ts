@@ -4,6 +4,14 @@ export type CatalogModel = Extract<ProviderModelCatalog, { status: 'ready' }>['m
 
 export type EffortOption = NonNullable<ProviderInfo['effortLevels']>[number];
 
+/** Pi parses a backend and model at the first slash. Later slashes belong to the model ID. */
+export function catalogModelId(agentId: string, value: string): string {
+  const id = value.trim();
+  if (agentId !== 'pi') return id;
+  const slash = id.indexOf('/');
+  return slash < 0 ? id : `${id.slice(0, slash).trimEnd()}/${id.slice(slash + 1).trimStart()}`;
+}
+
 /** Narrow the provider's effort vocabulary only when the current model reports its own. */
 export function effortOptionsForAgent(
   agentId: string,
@@ -39,15 +47,18 @@ export function modelDetailsHint(details: NonNullable<CatalogModel['details']>):
 }
 
 export function catalogModelOptions(
+  agentId: string,
   models: readonly CatalogModel[],
   query: string,
   limit: number,
   backends: ReadonlySet<string> | null = null
 ): { options: CatalogModel[]; more: number; hiddenByFilter: number } {
   const text = query.trim().toLowerCase();
-  const matches = models.filter(
-    model => model.id.toLowerCase().includes(text) || model.label?.toLowerCase().includes(text)
-  );
+  const idQuery = catalogModelId(agentId, query).toLowerCase();
+  const matches = models.filter(model => {
+    const id = model.id.toLowerCase();
+    return id.includes(text) || id.includes(idQuery) || model.label?.toLowerCase().includes(text);
+  });
   const visible =
     backends === null
       ? matches

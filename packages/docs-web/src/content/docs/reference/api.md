@@ -756,6 +756,8 @@ These config routes write non-secret model config to `~/.archon/config.yaml` and
 
 To clear the saved Codex reasoning level, send `assistants.codex.modelReasoningEffort` as `null` in `PATCH /api/config/assistants`. Omitting the field preserves the saved level.
 
+When changing the Codex model or reasoning level, Settings sends a top-level `expectedCodex` object containing the `model` and `modelReasoningEffort` values it read from `GET /api/config`. Each field uses `null` for an absent override. If either value has since changed, the server returns HTTP 409 and applies none of the patch. Read the current configuration and review the edit before retrying. Other API clients can opt into the same check.
+
 A `PATCH` whose resulting config would be invalid is refused with `400` and nothing is written. The `error` field names the refused key, for example `Invalid assistants config: 'assistants.codex.modelReasoningEffort': ...`. This includes an invalid value already in the file that the patch leaves in place: fix that key (in the same request or by editing the file) before other changes save.
 
 ```bash

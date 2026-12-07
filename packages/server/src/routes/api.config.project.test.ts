@@ -18,7 +18,9 @@ mock.module('@archon/core/db/codebases', () => ({
 }));
 
 const { registerConfigRoutes } = await import('./api.config');
-const { projectConfigResponseSchema } = await import('./schemas/config.schemas');
+const { configResponseSchema, projectConfigResponseSchema } = await import(
+  './schemas/config.schemas'
+);
 
 registerBuiltinProviders();
 const trackTempRoot = trackTempRoots();
@@ -91,6 +93,103 @@ function app(): OpenAPIHono {
   registerConfigRoutes(app);
   return app;
 }
+
+describe('PATCH /api/config/assistants with two Settings clients', () => {
+  let server: OpenAPIHono;
+  beforeEach(() => {
+    server = app();
+  });
+  const patch = (body: object) =>
+    server.request('/api/config/assistants', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+
+  test('requires both nullable fields in a supplied precondition before writing', async () => {
+    const assistants = { codex: { model: 'new-model' } };
+    const path = join(home, 'config.yaml');
+    const original = readFileSync(path, 'utf8');
+    for (const invalid of [
+      null,
+      { model: null },
+      { modelReasoningEffort: null },
+      { model: 42, modelReasoningEffort: null },
+    ]) {
+      expect((await patch({ expectedCodex: invalid, assistants })).status).toBe(400);
+      expect(readFileSync(path, 'utf8')).toBe(original);
+    }
+    const expectedCodex = { model: null, modelReasoningEffort: null };
+    expect((await patch({ expectedCodex, assistants })).status).toBe(200);
+    expect(Bun.YAML.parse(readFileSync(path, 'utf8'))).toMatchObject({ assistants });
+  });
+
+  test.each([
+    {
+      order: 'model first',
+      first: { model: 'low-only' },
+      stale: { modelReasoningEffort: 'high' },
+      compatible: { modelReasoningEffort: null },
+      persisted: { model: 'low-only' },
+    },
+    {
+      order: 'effort first',
+      first: { modelReasoningEffort: 'high' },
+      stale: { model: 'low-only' },
+      compatible: { model: 'low-only', modelReasoningEffort: 'low' },
+      persisted: { model: 'low-only', modelReasoningEffort: 'low' },
+    },
+  ])(
+    'rejects a stale low-only/high combination ($order)',
+    async ({ first, stale, compatible, persisted }) => {
+      const readDefaults = async () => {
+        const response = await server.request('/api/config');
+        expect(response.status).toBe(200);
+        const { config } = configResponseSchema.parse(await response.json());
+        return {
+          model: config.assistants.codex?.model ?? null,
+          modelReasoningEffort: config.assistants.codex?.modelReasoningEffort ?? null,
+        };
+      };
+      // Older clients can still set defaults without supplying a precondition.
+      const initial = { model: 'any', modelReasoningEffort: 'low' };
+      expect((await patch({ assistant: 'codex', assistants: { codex: initial } })).status).toBe(
+        200
+      );
+      const clientA = await readDefaults();
+      const clientB = await readDefaults();
+      expect(clientA).toEqual(initial);
+      expect(clientB).toEqual(initial);
+
+      expect((await patch({ expectedCodex: clientA, assistants: { codex: first } })).status).toBe(
+        200
+      );
+      const configPath = join(home, 'config.yaml');
+      const afterFirst = readFileSync(configPath, 'utf8');
+      const secondEdit = (
+        expectedCodex: typeof clientB,
+        codex: typeof stale | typeof compatible
+      ) => ({
+        expectedCodex,
+        assistant: 'claude',
+        assistants: { codex, claude: { model: 'opus' } },
+      });
+      expect((await patch(secondEdit(clientB, stale))).status).toBe(409);
+      expect(readFileSync(configPath, 'utf8')).toBe(afterFirst);
+
+      const refreshed = await readDefaults();
+      expect(refreshed).toEqual({ ...initial, ...first });
+      expect((await patch(secondEdit(refreshed, compatible))).status).toBe(200);
+      expect(await readDefaults()).toEqual({ ...initial, ...first, ...compatible });
+      const written = Bun.YAML.parse(readFileSync(configPath, 'utf8'));
+      expect(written).toMatchObject({
+        defaultAssistant: 'claude',
+        assistants: { claude: { model: 'opus' } },
+      });
+      expect(written).toHaveProperty('assistants.codex', persisted);
+    }
+  );
+});
 
 /** Every file under `root` with its bytes, so a read can be shown to change nothing. */
 function snapshot(root: string): Record<string, string> {

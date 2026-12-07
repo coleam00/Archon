@@ -7,16 +7,18 @@ import type {
   AssistantConfigForm,
   UserAiPrefs,
 } from '../skills';
-import { useEntity, reloadAndWaitForCurrent } from '../store/cache';
+import { useEntity, reloadAndWaitForCurrent, getSettled } from '../store/cache';
 import { K } from '../store/keys';
 import { effortOptionsForAgent } from '../lib/model-options';
 import { useSettingsDraft } from '../lib/use-settings-draft';
 import { useCancelledRef } from '../lib/use-cancelled-ref';
-import { errorDetail } from '../lib/http';
+import { errorDetail, HttpError } from '../lib/http';
 import { SettingsSection } from './SettingsSection';
 import { SELECT_CLASS_COMPACT, SelectShell } from './SettingsFormPrimitives';
 import { ModelEffortSelect, ModelPickerField } from './ModelPickerField';
 import { UserPrefsLoadFailed, userScopeStatus } from './ScopeToggle';
+
+type DefaultsSaveError = { message: string; conflict: boolean };
 
 const WEB_SEARCH_MODES = ['disabled', 'cached', 'live'] as const;
 
@@ -111,17 +113,22 @@ export function AssistantConfigPanel(): ReactElement {
     }
   };
 
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<DefaultsSaveError | null>(null);
+  const conflict = saveError?.conflict === true;
+  const [saveBaseline, setSaveBaseline] = useState<AssistantConfigForm | null>(null);
+  const savedForm = seedForm(config?.config, providers);
+  // A sibling config refresh can finish during this PATCH. Preserve the losing editor's
+  // draft until the save succeeds or the operator explicitly reloads after a conflict.
   const {
     value: form,
     dirty,
     edit,
     reset,
-  } = useSettingsDraft('install', seedForm(config?.config, providers));
+  } = useSettingsDraft('install', saving || conflict ? saveBaseline : savedForm);
 
-  const [saving, setSaving] = useState(false);
-  const [saveError, setSaveError] = useState<string | null>(null);
-
-  const loadError = configError ?? providersError;
+  // A failed conflict reload leaves the draft and its Retry action visible.
+  const loadError = providersError ?? (conflict && config !== undefined ? undefined : configError);
   if (loadError !== undefined) {
     return (
       <SettingsSection title="Defaults">
@@ -145,16 +152,46 @@ export function AssistantConfigPanel(): ReactElement {
   };
 
   const onSave = async (): Promise<void> => {
+    setSaveBaseline(savedForm);
     setSaving(true);
     setSaveError(null);
     try {
-      const body = await skill.buildAssistantUpdate(form, config?.config.assistants.codex);
+      const body = await skill.buildAssistantUpdate(form, config?.config);
+      if (Object.keys(body).length === 0) {
+        if (!cancelledRef.current) reset();
+        return;
+      }
       await skill.updateAssistantConfig(body);
       await reloadAndWaitForCurrent(K.config, skill.getConfig);
       if (!cancelledRef.current) reset();
     } catch (e: unknown) {
       if (!cancelledRef.current)
-        setSaveError(e instanceof Error ? errorDetail(e) : 'Failed to save settings.');
+        setSaveError({
+          message: e instanceof Error ? errorDetail(e) : 'Failed to save settings.',
+          conflict: e instanceof HttpError && e.status === 409,
+        });
+    } finally {
+      if (!cancelledRef.current) setSaving(false);
+    }
+  };
+
+  const reloadDefaults = async (): Promise<void> => {
+    setSaving(true);
+    try {
+      await reloadAndWaitForCurrent(K.config, skill.getConfig);
+      // A failed reload retains the old cache value. Only discard the draft after a successful read.
+      if (!getSettled(K.config))
+        throw new Error('Saved defaults are unavailable. Try reloading again.');
+      if (!cancelledRef.current) {
+        reset();
+        setSaveError(null);
+      }
+    } catch (e: unknown) {
+      if (!cancelledRef.current)
+        setSaveError({
+          message: e instanceof Error ? errorDetail(e) : 'Failed to reload the saved defaults.',
+          conflict: true,
+        });
     } finally {
       if (!cancelledRef.current) setSaving(false);
     }
@@ -374,21 +411,56 @@ export function AssistantConfigPanel(): ReactElement {
         })}
       </div>
 
-      <div className="mt-4.5 flex items-center justify-end gap-3">
-        {saveError !== null ? (
-          <span role="alert" className="font-mono text-console-11 text-error">
-            {saveError}
-          </span>
-        ) : null}
+      <DefaultsSaveActions
+        error={saveError}
+        dirty={dirty}
+        saving={saving}
+        onSave={onSave}
+        onReload={reloadDefaults}
+      />
+    </SettingsSection>
+  );
+}
+
+function DefaultsSaveActions({
+  error,
+  dirty,
+  saving,
+  onSave,
+  onReload,
+}: {
+  error: DefaultsSaveError | null;
+  dirty: boolean;
+  saving: boolean;
+  onSave: () => Promise<void>;
+  onReload: () => Promise<void>;
+}): ReactElement {
+  const conflict = error?.conflict === true;
+  return (
+    <div className="mt-4.5 flex items-center justify-end gap-3">
+      {error !== null ? (
+        <span role="alert" className="font-mono text-console-11 text-error">
+          {error.message}
+        </span>
+      ) : null}
+      {conflict ? (
         <button
           type="button"
-          onClick={() => void onSave()}
-          disabled={!dirty || saving}
-          className="brand-bar rounded-lg px-4.5 py-2.5 text-console-13 font-bold text-white shadow-[0_8px_22px_-10px_color-mix(in_oklch,var(--brand-magenta),transparent_20%)] transition-all hover:-translate-y-px hover:brightness-110 disabled:translate-y-0 disabled:opacity-40 disabled:shadow-none"
+          onClick={() => void onReload()}
+          disabled={saving}
+          className="rounded-lg border border-border px-3.5 py-2 text-console-13 font-bold text-text-primary hover:bg-surface-elevated disabled:opacity-40"
         >
-          {saving ? 'Saving…' : 'Save changes'}
+          {saving ? 'Reloading…' : 'Discard draft and reload Defaults'}
         </button>
-      </div>
-    </SettingsSection>
+      ) : null}
+      <button
+        type="button"
+        onClick={() => void onSave()}
+        disabled={!dirty || saving || conflict}
+        className="brand-bar rounded-lg px-4.5 py-2.5 text-console-13 font-bold text-white shadow-[0_8px_22px_-10px_color-mix(in_oklch,var(--brand-magenta),transparent_20%)] transition-all hover:-translate-y-px hover:brightness-110 disabled:translate-y-0 disabled:opacity-40 disabled:shadow-none"
+      >
+        {saving && !conflict ? 'Saving…' : 'Save changes'}
+      </button>
+    </div>
   );
 }

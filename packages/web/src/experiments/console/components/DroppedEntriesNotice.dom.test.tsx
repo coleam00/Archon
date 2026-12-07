@@ -3,7 +3,7 @@ import { act, type ReactElement } from 'react';
 import { installDom } from '../factory/test-dom.test-helpers';
 import { invalidate } from '../store/cache';
 import { K } from '../store/keys';
-import type { UpdatedUserAiPrefs, UserAiPrefs } from '../skills';
+import type { SettingsScope, UpdatedUserAiPrefs, UserAiPrefs } from '../skills';
 import { AliasesPanel } from './AliasesPanel';
 import { ModelTiersPanel } from './ModelTiersPanel';
 
@@ -16,6 +16,13 @@ let readGate: Promise<void> | undefined;
 let unmount: (() => Promise<void>) | undefined;
 let dropped: UpdatedUserAiPrefs['dropped'];
 let patches: { path: string; body: unknown }[];
+
+const catalog = (credentialScope: SettingsScope) => ({
+  status: 'ready',
+  source: 'runtime',
+  credentialScope,
+  models: [{ id: 'opus', effortLevels: ['low', 'high'] }],
+});
 
 const reads: Record<string, () => unknown> = {
   '/api/config': () => ({
@@ -30,6 +37,8 @@ const reads: Record<string, () => unknown> = {
     return prefs;
   },
   '/api/auth/providers': () => ({ connections: [], agents: [] }),
+  '/api/providers/claude/model-catalog?scope=install': () => catalog('install'),
+  '/api/providers/claude/model-catalog?scope=user': () => catalog('user'),
   '/api/providers/pi/models': () => ({ models: [] }),
 };
 
@@ -48,6 +57,8 @@ globalThis.fetch = Object.assign(
 );
 
 function clearCache(): void {
+  invalidate(K.providerModelCatalogs('install'), { discardData: true });
+  invalidate(K.providerModelCatalogs('user'), { discardData: true });
   for (const key of [K.config, K.providers, K.userAiPrefs, K.providerConnections, K.piModels]) {
     invalidate(key);
   }
@@ -116,23 +127,33 @@ test('a tiers save leaves tiers it did not load to the server and names the remo
   expect(notice(container)).toBeUndefined();
 });
 
-test('a tier the last save returned can be unset before the next read lands', async () => {
+test('a save shows the returned tier immediately and can unset it after the refresh', async () => {
   prefs = { tiers: { large: opus } };
   const container = await open(<ModelTiersPanel />);
+  await click(container, 'Just me');
   const gate = Promise.withResolvers<void>();
   readGate = gate.promise;
-  prefs = { tiers: { small: opus, large: opus } };
-  await click(container, 'Just me');
+  // The PATCH response includes a small tier added since the first read.
+  prefs = { tiers: { small: opus, large: { ...opus, effort: 'high' } } };
   await choose(container, 'select[aria-label="large effort"]', 'high');
   await click(container, 'Save changes');
-  await choose(container, 'select', ''); // the first row's provider: `small` back to "Default"
+  try {
+    expect(patches.map(p => p.body)).toEqual([{ tiers: { large: { ...opus, effort: 'high' } } }]);
+    expect(container.querySelector<HTMLSelectElement>('[aria-label="small provider"]')?.value).toBe(
+      'claude'
+    );
+    expect(container.querySelector('fieldset')?.disabled).toBe(true);
+  } finally {
+    gate.resolve();
+    await settle();
+  }
+  expect(container.querySelector('fieldset')?.disabled).toBe(false);
+  await choose(container, 'select[aria-label="small provider"]', '');
   await click(container, 'Save changes');
-  gate.resolve();
-  await settle();
-  expect(patches[1]?.body).toEqual({ tiers: { small: null, large: opus } });
+  expect(patches[1]?.body).toEqual({ tiers: { small: null } });
 });
 
-test('an install tiers save still sends null for every blank row', async () => {
+test('an install tiers save omits untouched blank rows', async () => {
   prefs = {};
   const container = await open(<ModelTiersPanel />);
   await choose(container, 'select[aria-label="large effort"]', 'high');
@@ -140,7 +161,7 @@ test('an install tiers save still sends null for every blank row', async () => {
   expect(patches).toEqual([
     {
       path: '/api/config/tiers',
-      body: { tiers: { small: null, medium: null, large: { ...opus, effort: 'high' } } },
+      body: { tiers: { large: { ...opus, effort: 'high' } } },
     },
   ]);
 });

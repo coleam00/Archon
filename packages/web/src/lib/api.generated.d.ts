@@ -4987,6 +4987,15 @@ export interface paths {
             'application/json': components['schemas']['Error'];
           };
         };
+        /** @description The saved Codex model or reasoning effort changed after the caller read it */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
         /** @description Server error */
         500: {
           headers: {
@@ -14715,6 +14724,11 @@ export interface components {
       assistant?: string;
       assistants?: {
         [key: string]: components['schemas']['ProviderDefaults'];
+      };
+      /** @description If supplied, the saved Codex model and effort must match these values for this PATCH to apply. Use null for a missing override. */
+      expectedCodex?: {
+        model: string | null;
+        modelReasoningEffort: string | null;
       };
     };
     UpdateTiersBody: {

@@ -1,7 +1,8 @@
-import { validateModelEfforts } from './providers';
+import { validatedModelPatch } from './providers';
 import type {
   AssistantConfigForm,
   SettingsScope,
+  TierRowForm,
   TiersForm,
   AliasRowForm,
 } from '../primitives/settings';
@@ -48,52 +49,67 @@ export function getUpdateCheck(): Promise<UpdateCheckResponse> {
   return requestJson('/api/update-check', 'get');
 }
 
+/** Preserve an untouched ID exactly, including whitespace in older saved settings. */
+function editedId(input: string, saved: string | undefined): string {
+  return input === saved ? saved : input.trim();
+}
+
+function expectedCodexDefaults(previous: SafeConfig['assistants'][string] | undefined) {
+  return {
+    model: typeof previous?.model === 'string' ? previous.model : null,
+    modelReasoningEffort:
+      typeof previous?.modelReasoningEffort === 'string' ? previous.modelReasoningEffort : null,
+  };
+}
+
 async function buildCodexDefaultsUpdate(
   form: AssistantConfigForm,
-  model: string,
-  previousCodex?: SafeConfig['assistants'][string]
+  effectiveModel: string,
+  previous?: SafeConfig['assistants'][string]
 ): Promise<Record<string, unknown>> {
+  const expected = expectedCodexDefaults(previous);
+  const saved = {
+    provider: 'codex',
+    model: expected.model ?? '',
+    effort: expected.modelReasoningEffort ?? undefined,
+  };
+  const effort = form.modelReasoningEffort || undefined;
+  await validatedModelPatch(
+    'install',
+    { codex: { ...saved, model: effectiveModel, effort } },
+    { codex: saved }
+  );
   const entry: Record<string, unknown> = {};
-  if (form.modelReasoningEffort !== '') {
-    const savedEffort = previousCodex?.modelReasoningEffort;
-    const saved = {
-      provider: 'codex',
-      model: typeof previousCodex?.model === 'string' ? previousCodex.model.trim() : '',
-      effort: typeof savedEffort === 'string' ? savedEffort : undefined,
-    };
-    await validateModelEfforts(
-      'install',
-      { codex: { ...saved, model: model || saved.model, effort: form.modelReasoningEffort } },
-      { codex: saved }
-    );
-    entry.modelReasoningEffort = form.modelReasoningEffort;
-  } else if (typeof previousCodex?.modelReasoningEffort === 'string') {
-    entry.modelReasoningEffort = null;
-  }
-  if (form.webSearchMode !== '') entry.webSearchMode = form.webSearchMode;
+  if (effort !== saved.effort) entry.modelReasoningEffort = effort ?? null;
+  if (form.webSearchMode !== '' && form.webSearchMode !== previous?.webSearchMode)
+    entry.webSearchMode = form.webSearchMode;
   return entry;
 }
 
-/**
- * Omits blank model IDs so an empty field preserves the saved model.
- * An explicit null clears the saved Codex effort so the provider can supply its default.
- */
+/** A blank model preserves the stored ID. An explicit null clears the Codex effort. */
 export async function buildAssistantUpdate(
   form: AssistantConfigForm,
-  previousCodex?: SafeConfig['assistants'][string]
+  previous?: Pick<SafeConfig, 'assistant' | 'assistants'>
 ): Promise<UpdateAssistantConfigBody> {
   const assistants: Record<string, Record<string, unknown>> = {};
   for (const [providerId, rawModel] of Object.entries(form.models)) {
-    const model = rawModel.trim();
+    const saved = previous?.assistants[providerId];
+    const savedModel = typeof saved?.model === 'string' ? saved.model : '';
+    const model = editedId(rawModel, savedModel) || savedModel;
     const entry: Record<string, unknown> =
-      providerId === 'codex' ? await buildCodexDefaultsUpdate(form, model, previousCodex) : {};
-    if (model !== '') entry.model = model;
+      providerId === 'codex' ? await buildCodexDefaultsUpdate(form, model, saved) : {};
+    if (model !== savedModel) entry.model = model;
     if (Object.keys(entry).length > 0) assistants[providerId] = entry;
   }
 
-  const body: UpdateAssistantConfigBody =
-    form.assistant === '' ? {} : { assistant: form.assistant };
+  const body: UpdateAssistantConfigBody = {};
+  if (form.assistant && form.assistant !== previous?.assistant) body.assistant = form.assistant;
   if (Object.keys(assistants).length > 0) body.assistants = assistants;
+  const codex = assistants.codex;
+  // Validation depends on the other half of the pair even when only one field is written.
+  if (codex?.model !== undefined || codex?.modelReasoningEffort !== undefined) {
+    body.expectedCodex = expectedCodexDefaults(previous?.assistants.codex);
+  }
   return body;
 }
 
@@ -111,29 +127,35 @@ export function updateTiers(body: UpdateTiersBody): Promise<ConfigResponse> {
   return requestJson('/api/config/tiers', 'patch', { body });
 }
 
-/**
- * A selected provider requires a model ID. Default unsets only tiers the editor loaded.
- */
+function bindingEntry(row: TierRowForm, saved: TierEntry | undefined): TierEntry {
+  const effort = row.effort || undefined;
+  const model = editedId(row.model, saved?.model);
+  if (saved && row.provider === saved.provider && model === saved.model && effort === saved.effort)
+    return saved;
+  return {
+    provider: row.provider.trim(),
+    model: model.trim() === '' ? '' : model,
+    ...(effort && { effort }),
+  };
+}
+
+/** Omit untouched tiers; choosing Default removes an existing override. */
 export async function buildTiersUpdate(
   form: TiersForm,
   scope: SettingsScope,
   baseline: TiersMap | undefined
 ): Promise<UpdateTiersBody> {
-  const tiers: UpdateTiersBody['tiers'] = {};
+  const entries: TiersMap = {};
   for (const tier of TIER_ORDER) {
     const row = form[tier];
-    const provider = row.provider.trim();
-    if (provider === '') {
-      if (scope === 'install' || baseline?.[tier] !== undefined) tiers[tier] = null;
-      continue;
-    }
-    const model = row.model.trim();
-    if (model === '') throw new Error(`Enter a model ID for the ${tier} tier, or choose Default.`);
-    const entry: TierEntry = { provider, model };
-    if (row.effort) entry.effort = row.effort;
-    tiers[tier] = entry;
+    if (row.provider === '') continue;
+    const entry = bindingEntry(row, baseline?.[tier]);
+    if (!entry.provider)
+      throw new Error(`Choose a provider for the ${tier} tier, or choose Default.`);
+    if (!entry.model) throw new Error(`Enter a model ID for the ${tier} tier, or choose Default.`);
+    entries[tier] = entry;
   }
-  await validateModelEfforts(scope, tiers, baseline ?? {});
+  const tiers = await validatedModelPatch(scope, entries, baseline ?? {});
   return { tiers };
 }
 
@@ -212,23 +234,17 @@ export async function buildAliasesUpdate(
   baseline: SafeConfig['aliases'],
   scope: SettingsScope
 ): Promise<UpdateAliasesBody> {
-  const aliases: UpdateAliasesBody['aliases'] = {};
+  const entries: Record<string, TierEntry> = {};
   for (const [index, row] of rows.entries()) {
-    const name = row.name.trim();
-    const provider = row.provider.trim();
-    const model = row.model.trim();
-    if (!name || !provider || !model) {
+    const name = baseline && Object.hasOwn(baseline, row.name) ? row.name : row.name.trim();
+    const entry = bindingEntry(row, baseline?.[name]);
+    if (!name || !entry.provider || !entry.model) {
       throw new Error(`Enter a name, provider, and model ID for alias row ${index + 1}.`);
     }
     const nameError = aliasNameError(name);
     if (nameError !== null) throw new Error(nameError);
-    const entry: TierEntry = { provider, model };
-    if (row.effort) entry.effort = row.effort;
-    aliases[name] = entry;
+    entries[name] = entry;
   }
-  await validateModelEfforts(scope, aliases, baseline ?? {});
-  for (const name of Object.keys(baseline ?? {})) {
-    if (!Object.hasOwn(aliases, name)) aliases[name] = null;
-  }
+  const aliases = await validatedModelPatch(scope, entries, baseline ?? {});
   return { aliases };
 }

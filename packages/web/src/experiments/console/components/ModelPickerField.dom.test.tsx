@@ -2,7 +2,13 @@ import { afterEach, expect, test } from 'bun:test';
 import { act, useState } from 'react';
 import { installDom } from '../factory/test-dom.test-helpers';
 import type { CatalogModel } from '../lib/model-options';
-import type { ProviderKeyList, ProviderModelCatalog, SettingsScope } from '../skills';
+import type {
+  ProviderKeyList,
+  ProviderModelCatalog,
+  SettingsScope,
+  TierEntry,
+  UpdateAssistantConfigBody,
+} from '../skills';
 import { invalidate, set } from '../store/cache';
 import { K } from '../store/keys';
 
@@ -429,6 +435,16 @@ test.each(['Refresh models', 'Retry'])(
 
 const previous = { provider: 'codex', model: 'previous-model' };
 
+function applyBindingPatch(
+  saved: Record<string, TierEntry>,
+  patch: Record<string, TierEntry | null>
+): void {
+  for (const [key, value] of Object.entries(patch)) {
+    if (value === null) delete saved[key];
+    else saved[key] = value;
+  }
+}
+
 function seedSettings(): void {
   set(K.config, { config: { tiers: { small: previous }, aliases: { '@test': previous } } });
   set(K.providers, [
@@ -498,8 +514,8 @@ test('Defaults searches the catalog, saves only on request, and clears incompati
   await settle();
   expect(writes).toEqual([
     {
-      assistant: 'codex',
       assistants: { codex: { model: 'new-model', modelReasoningEffort: null } },
+      expectedCodex: { model: 'old-model', modelReasoningEffort: 'high' },
     },
   ]);
   expect(select(tree.container, 'Codex effort').value).toBe('');
@@ -509,55 +525,170 @@ test('Defaults searches the catalog, saves only on request, and clears incompati
   expect(writes).toHaveLength(1);
   await act(async () => save.click());
   expect(writes[1]).toEqual({
-    assistant: 'codex',
     assistants: { codex: { model: 'custom/manual-model', modelReasoningEffort: 'high' } },
+    expectedCodex: { model: 'new-model', modelReasoningEffort: null },
   });
 });
 
-test('Pi tiers reject a new effort for a model with no supported levels, then save it without effort', async () => {
+test('Defaults lets the operator reload a conflicting Codex edit before saving again', async () => {
   seedSettings();
-  const small = { provider: 'pi', model: 'example/plain' };
-  set(K.providers, [{ id: 'pi', displayName: 'Pi', effortLevels: ['low', 'high'] }]);
-  set(K.config, { config: { tiers: { small: { ...small, model: 'example/previous' } } } });
-  const writes: unknown[] = [];
-  mockFetch((url, init) => {
-    if (url === '/api/providers/pi/model-catalog?scope=install') {
-      return Response.json({
-        status: 'ready',
-        source: 'catalog',
-        credentialScope: 'install',
-        models: [{ id: small.model, effortLevels: [] }],
-      } satisfies ProviderModelCatalog);
+  set(K.providers, [{ id: 'codex', displayName: 'Codex', effortLevels: ['low', 'high'] }]);
+  const previous = { model: 'both', modelReasoningEffort: 'low' };
+  let stored: Record<string, unknown> = { model: 'low-only', modelReasoningEffort: 'low' };
+  const config = (codex: Record<string, unknown>) => ({
+    config: { assistant: 'codex', assistants: { codex } },
+  });
+  set(K.config, config(previous));
+  set(
+    K.providerModelCatalog('codex', 'install'),
+    runtimeCatalog([
+      { id: 'both', effortLevels: ['low', 'high'] },
+      { id: 'low-only', effortLevels: ['low'] },
+    ])
+  );
+  const conflictResponse = Promise.withResolvers<Response>();
+  const attempts: unknown[] = [];
+  let reloads = 0;
+  const requests = mockFetch((url, init) => {
+    if (
+      url === '/api/config/assistants' &&
+      init?.method === 'PATCH' &&
+      typeof init.body === 'string'
+    ) {
+      const update = JSON.parse(init.body) as UpdateAssistantConfigBody;
+      attempts.push(update);
+      if (
+        update.expectedCodex &&
+        (update.expectedCodex.model !== stored.model ||
+          update.expectedCodex.modelReasoningEffort !== stored.modelReasoningEffort)
+      )
+        return conflictResponse.promise;
+      stored = { ...stored, ...update.assistants?.codex };
+      if (stored.modelReasoningEffort === null) delete stored.modelReasoningEffort;
+      return Response.json(config(stored));
     }
-    if (url === '/api/config/tiers' && init?.method === 'PATCH' && typeof init.body === 'string') {
-      writes.push(JSON.parse(init.body));
-    } else if (url !== '/api/config') {
-      throw new Error(`Unexpected request: ${url}`);
+    if (url === '/api/config') {
+      if (++reloads === 1)
+        return Response.json({ error: 'Could not read settings.' }, { status: 503 });
+      return Response.json(config(stored));
     }
-    return Response.json({ config: { tiers: { small } } });
+    throw new Error(`Unexpected request: ${url}`);
   });
 
-  const tree = await mount(<ModelTiersPanel />);
+  const tree = await mount(<AssistantConfigPanel />);
   unmount = tree.unmount;
-  await changeSelect(tree.container, 'small effort', 'high');
-  await enterText(input(tree.container, 'small model'), small.model);
-  const effort = select(tree.container, 'small effort');
-  expect(effort.value).toBe('high');
-  expect(
-    [...effort.options].filter(option => !option.disabled).map(option => option.value)
-  ).toEqual(['']);
+  const model = input(tree.container, 'Codex default model');
+  const effort = select(tree.container, 'Codex effort');
   const save = button(tree.container, 'Save changes');
+  await changeSelect(tree.container, 'Codex effort', 'high');
   await act(async () => save.click());
-  expect(tree.container.querySelector('[role="alert"]')?.textContent).toContain(
-    'does not support high'
+  expect(attempts).toEqual([
+    { assistants: { codex: { modelReasoningEffort: 'high' } }, expectedCodex: previous },
+  ]);
+  // A sibling panel can refresh the shared config before the rejected PATCH returns.
+  await act(async () => set(K.config, config(stored)));
+  expect(model.value).toBe('both');
+  expect(effort.value).toBe('high');
+  conflictResponse.resolve(
+    Response.json({ error: 'Codex defaults have changed.' }, { status: 409 })
   );
-  expect(writes).toEqual([]);
-
-  await changeSelect(tree.container, 'small effort', '');
-  await act(async () => save.click());
-  expect(writes).toEqual([{ tiers: { small, medium: null, large: null } }]);
+  await settle();
+  expect(tree.container.querySelector('[role="alert"]')?.textContent).toContain(
+    'Codex defaults have changed'
+  );
+  expect(model.value).toBe('both');
+  expect(effort.value).toBe('high');
   expect(save.disabled).toBe(true);
+  expect(requests).toEqual(['/api/config/assistants']);
+
+  const reload = button(tree.container, 'Discard draft and reload Defaults');
+  await act(async () => reload.click());
+  expect(tree.container.querySelector('[role="alert"]')?.textContent).toContain(
+    'Could not read settings'
+  );
+  expect(effort.value).toBe('high');
+  await act(async () => reload.click());
+  expect(model.value).toBe('low-only');
+  expect(effort.value).toBe('low');
+  expect(tree.container.querySelector('[role="alert"]')).toBeNull();
+  expect(attempts).toHaveLength(1);
+  expect(save.disabled).toBe(true);
+
+  await changeSelect(tree.container, 'Codex effort', '');
+  await act(async () => save.click());
+  expect(attempts).toHaveLength(2);
+  expect(attempts[1]).toEqual({
+    assistants: { codex: { modelReasoningEffort: null } },
+    expectedCodex: { model: 'low-only', modelReasoningEffort: 'low' },
+  });
+  expect(effort.value).toBe('');
 });
+
+test.each(['example/plain', 'example / plain'])(
+  'Pi checks the catalog levels for %s and preserves the typed ID on save',
+  async typedId => {
+    seedSettings();
+    const small = { provider: 'pi', model: 'example/plain' };
+    set(K.providers, [{ id: 'pi', displayName: 'Pi', effortLevels: ['low', 'high'] }]);
+    const tiers: Record<string, TierEntry> = { small: { ...small, model: 'example/previous' } };
+    set(K.config, { config: { tiers: { ...tiers } } });
+    const writes: unknown[] = [];
+    mockFetch((url, init) => {
+      if (url === '/api/providers/pi/model-catalog?scope=install') {
+        return Response.json({
+          status: 'ready',
+          source: 'catalog',
+          credentialScope: 'install',
+          models: [{ id: small.model, effortLevels: [] }],
+        } satisfies ProviderModelCatalog);
+      }
+      if (
+        url === '/api/config/tiers' &&
+        init?.method === 'PATCH' &&
+        typeof init.body === 'string'
+      ) {
+        const update = JSON.parse(init.body) as { tiers: Record<string, TierEntry | null> };
+        writes.push(update);
+        applyBindingPatch(tiers, update.tiers);
+      } else if (url !== '/api/config') {
+        throw new Error(`Unexpected request: ${url}`);
+      }
+      return Response.json({ config: { tiers } });
+    });
+
+    const tree = await mount(<ModelTiersPanel />);
+    unmount = tree.unmount;
+    await changeSelect(tree.container, 'small effort', 'high');
+    const field = input(tree.container, 'small model');
+    await enterText(field, typedId);
+    const effort = select(tree.container, 'small effort');
+    expect(effort.value).toBe('high');
+    expect(
+      [...effort.options].filter(option => !option.disabled).map(option => option.value)
+    ).toEqual(['']);
+    const save = button(tree.container, 'Save changes');
+    await act(async () => save.click());
+    expect(tree.container.querySelector('[role="alert"]')?.textContent).toContain(
+      `Model ${typedId} does not support high effort`
+    );
+    expect(writes).toEqual([]);
+
+    await changeSelect(tree.container, 'small effort', '');
+    await act(async () => save.click());
+    expect(writes).toEqual([{ tiers: { small: { provider: 'pi', model: typedId } } }]);
+    expect(field.value).toBe(typedId);
+    expect(save.disabled).toBe(true);
+
+    const manual = 'example / custom-manual';
+    await enterText(field, manual);
+    await changeSelect(tree.container, 'small effort', 'high');
+    await act(async () => save.click());
+    expect(writes).toHaveLength(2);
+    expect(writes[1]).toEqual({
+      tiers: { small: { provider: 'pi', model: manual, effort: 'high' } },
+    });
+  }
+);
 
 test.each([
   ['Defaults', 'Codex effort', 'install', '/api/config/assistants'],
@@ -576,21 +707,29 @@ test.each([
       },
     };
     const prefs = { aliases: { '@personal': previous } };
-    set(K.config, config);
-    set(K.userAiPrefs, prefs);
+    set(K.config, structuredClone(config));
+    set(K.userAiPrefs, structuredClone(prefs));
     set(
       K.providerModelCatalog('codex', scope === 'user' ? 'install' : 'user'),
       runtimeCatalog([{ id: previous.model, effortLevels: ['high'] }])
     );
     const pending = Promise.withResolvers<Response>();
-    const writes: string[] = [];
+    const writes: unknown[] = [];
     const catalogUrl = `/api/providers/codex/model-catalog?scope=${scope}`;
     const requests = mockFetch((url, init) => {
       if (url === catalogUrl) return pending.promise;
-      if (url === endpoint && init?.method === 'PATCH' && typeof init.body === 'string')
-        writes.push(init.body);
-      if (url === '/api/config') return Response.json(config);
-      return Response.json(prefs);
+      if (url === endpoint && init?.method === 'PATCH' && typeof init.body === 'string') {
+        const body = JSON.parse(init.body) as {
+          aliases?: Record<string, TierEntry | null>;
+          tiers?: Record<string, TierEntry | null>;
+          assistants?: { codex: Record<string, unknown> };
+        };
+        writes.push(body);
+        if (body.aliases) applyBindingPatch(prefs.aliases, body.aliases);
+        if (body.tiers) applyBindingPatch(config.config.tiers, body.tiers);
+        if (body.assistants) Object.assign(config.config.assistants.codex, body.assistants.codex);
+      }
+      return Response.json(scope === 'user' ? prefs : config);
     });
 
     const tree = await mount(
@@ -631,8 +770,16 @@ test.each([
     );
     await changeSelect(tree.container, label, 'low');
     await act(async () => save.click());
-    expect(writes).toHaveLength(1);
-    expect(writes[0]).toContain('"low"');
+    expect(writes).toEqual([
+      panel === 'Defaults'
+        ? {
+            assistants: { codex: { model: 'typed-model', modelReasoningEffort: 'low' } },
+            expectedCodex: { model: previous.model, modelReasoningEffort: null },
+          }
+        : panel === 'Tiers'
+          ? { tiers: { small: { ...previous, effort: 'low' } } }
+          : { aliases: { '@personal': { ...previous, effort: 'low' } } },
+    ]);
     expect(requests.filter(url => url === catalogUrl)).toHaveLength(1);
   }
 );
@@ -751,27 +898,26 @@ test('a tier provider switch requires a new model before saving and Default stil
   await press(field, 'Enter');
   await act(async () => save.click());
   await settle();
-  expect(writes).toEqual([
-    { tiers: { small: { provider: 'claude', model: 'new-model' }, medium: null, large: null } },
-  ]);
+  expect(writes).toEqual([{ tiers: { small: { provider: 'claude', model: 'new-model' } } }]);
 
   await changeSelect(tree.container, 'small provider', '');
   expect(input(tree.container, 'small model').value).toBe('');
   await act(async () => save.click());
-  expect(writes[1]).toEqual({ tiers: { small: null, medium: null, large: null } });
+  expect(writes[1]).toEqual({ tiers: { small: null } });
 });
 
 test('an incomplete alias rename sends no deletion and a completed rename saves both changes', async () => {
   seedSettings();
   const writes: unknown[] = [];
+  const aliases: Record<string, TierEntry> = { '@test': previous };
   mockFetch((url, init) => {
     if (url.includes('model-catalog')) return catalog([{ id: 'new-model' }]);
     if (init?.method === 'PATCH' && typeof init.body === 'string') {
-      writes.push(JSON.parse(init.body) as unknown);
+      const update = JSON.parse(init.body) as { aliases: Record<string, TierEntry | null> };
+      writes.push(update);
+      applyBindingPatch(aliases, update.aliases);
     }
-    return Response.json({
-      config: { aliases: { '@renamed': { provider: 'claude', model: 'new-model' } } },
-    });
+    return Response.json({ config: { aliases } });
   });
   const tree = await mount(<AliasesPanel />);
   unmount = tree.unmount;
@@ -805,18 +951,21 @@ test.each(['Tiers', 'Aliases'] as const)(
   async panel => {
     seedSettings();
     invalidate(K.userAiPrefs, { discardData: true });
-    const prefs = Promise.withResolvers<Response>();
+    const prefs = Promise.withResolvers<void>();
     const personal = { provider: 'codex', model: 'personal-model' };
-    const retained = { ...personal, effort: 'high' };
-    const saved = {
+    const retained = { ...personal, model: ' padded-model ', effort: 'high' } as const;
+    const saved: Record<'tiers' | 'aliases', Record<string, TierEntry>> = {
       tiers: { small: personal, medium: retained, large: personal },
       aliases: { '@mine': personal, '@retained': retained },
     };
     const writes: unknown[] = [];
     const requests = mockFetch((url, init) => {
-      if (url === '/api/auth/me/ai-prefs') return prefs.promise.then(response => response.clone());
+      if (url === '/api/auth/me/ai-prefs') return prefs.promise.then(() => Response.json(saved));
       if (init?.method === 'PATCH' && typeof init.body === 'string') {
-        writes.push({ url, body: JSON.parse(init.body) });
+        const key = panel === 'Tiers' ? 'tiers' : 'aliases';
+        const body = JSON.parse(init.body) as Record<string, Record<string, TierEntry | null>>;
+        writes.push({ url, body });
+        applyBindingPatch(saved[key], body[key]);
         return Response.json(saved);
       }
       throw new Error(`Unexpected request: ${url}`);
@@ -830,7 +979,7 @@ test.each(['Tiers', 'Aliases'] as const)(
     if (panel === 'Tiers') await changeSelect(tree.container, 'small provider', 'claude');
     else await enterText(field(), '@install-edit');
 
-    prefs.resolve(Response.json(saved));
+    prefs.resolve();
     await settle();
     expect(field().value).toBe(panel === 'Tiers' ? '' : '@install-edit');
     await act(async () => button(tree.container, 'Just me').click());
@@ -844,14 +993,49 @@ test.each(['Tiers', 'Aliases'] as const)(
       panel === 'Tiers'
         ? {
             url: '/api/auth/me/ai-prefs/tiers',
-            body: { tiers: { small: null, medium: retained, large: personal } },
+            body: { tiers: { small: null } },
           }
         : {
             url: '/api/auth/me/ai-prefs/aliases',
-            body: { aliases: { '@renamed': personal, '@mine': null, '@retained': retained } },
+            body: { aliases: { '@renamed': personal, '@mine': null } },
           },
     ]);
     expect(requests.filter(url => url.includes('model-catalog'))).toEqual([]);
+    expect(panel === 'Tiers' ? saved.tiers.medium : saved.aliases['@retained']).toEqual(retained);
+  }
+);
+
+test.each([
+  ['Defaults', 'Codex default model', AssistantConfigPanel],
+  ['Tiers', 'small model', ModelTiersPanel],
+  ['Aliases', 'Model', AliasesPanel],
+] as const)(
+  '%s resets a normalized no-op edit without sending a request',
+  async (_name, label, Panel) => {
+    seedSettings();
+    set(K.config, {
+      config: {
+        assistant: 'codex',
+        assistants: { codex: { model: previous.model } },
+        tiers: { small: previous },
+        aliases: { '@test': previous },
+      },
+    });
+    set(K.providerModelCatalog('codex', 'install'), runtimeCatalog([{ id: previous.model }]));
+    const requests = mockFetch(url => {
+      throw new Error(`Unexpected request: ${url}`);
+    });
+    const tree = await mount(<Panel />);
+    unmount = tree.unmount;
+    const field = input(tree.container, label);
+    const save = button(tree.container, 'Save changes');
+    expect(save.disabled).toBe(true);
+    await enterText(field, `  ${previous.model}  `);
+    expect(save.disabled).toBe(false);
+    await act(async () => save.click());
+    expect(field.value).toBe(previous.model);
+    expect(save.disabled).toBe(true);
+    expect(requests).toEqual([]);
   }
 );
 

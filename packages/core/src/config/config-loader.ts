@@ -13,6 +13,10 @@
 import { readFile as fsReadFile, writeFile, mkdir } from 'fs/promises';
 import { join, dirname } from 'path';
 import { YAMLParseError } from 'yaml';
+import {
+  CodexDefaultsConflictError,
+  type ExpectedCodexDefaults,
+} from './codex-defaults-precondition';
 import { createLogger, getArchonConfigPath } from '@archon/paths';
 import { buildAiProfile, TIER_NAMES } from '@archon/workflows/model-validation';
 import type { RawAliasEntry, TierName } from '@archon/workflows/model-validation';
@@ -400,17 +404,38 @@ type GlobalConfigUpdates = Partial<
   concurrency?: Omit<ConcurrencyConfig, 'providers'> & { providers?: ProviderCapsPatch };
 };
 
+// Include unconditional updates: a concurrent patch of an unrelated field also rewrites the file.
+const pendingConfigWrites = new Map<string, Promise<void>>();
+
 /**
  * Update global config (~/.archon/config.yaml) with partial updates.
  * Reads current config, deep-merges updates, and writes back only the changed keys
  * into the existing YAML text, so comments and block layout are kept.
  * Invalidates the cached config so next loadConfig() picks up changes.
  */
-export async function updateGlobalConfig(updates: GlobalConfigUpdates): Promise<void> {
+export async function updateGlobalConfig(
+  updates: GlobalConfigUpdates,
+  expectedCodex?: ExpectedCodexDefaults
+): Promise<void> {
   const configPath = getArchonConfigPath();
+  const previous = pendingConfigWrites.get(configPath);
+  const completed = Promise.withResolvers<void>();
+  pendingConfigWrites.set(configPath, completed.promise);
 
   try {
+    if (previous) await previous;
     const { text, current } = await readGlobalConfigForUpdate(configPath);
+    if (expectedCodex) {
+      const codex = current.assistants?.codex;
+      if (
+        (codex?.model ?? null) !== expectedCodex.model ||
+        (codex?.modelReasoningEffort ?? null) !== expectedCodex.modelReasoningEffort
+      ) {
+        // Another process may have edited the file since the last cached GET.
+        clearConfigCache();
+        throw new CodexDefaultsConflictError();
+      }
+    }
     const merged = applyGlobalConfigUpdates(current, updates);
 
     // Refuse to persist what the loaders would then refuse to read: a bad value
@@ -432,6 +457,10 @@ export async function updateGlobalConfig(updates: GlobalConfigUpdates): Promise<
   } catch (error) {
     logUpdateFailure(configPath, error);
     throw error;
+  } finally {
+    completed.resolve();
+    if (pendingConfigWrites.get(configPath) === completed.promise)
+      pendingConfigWrites.delete(configPath);
   }
 }
 
@@ -552,7 +581,7 @@ function mergeAssistantsUpdate(
 function logUpdateFailure(configPath: string, error: unknown): void {
   const err = error as { code?: string; message?: string };
 
-  if (error instanceof InvalidConfigError) {
+  if (error instanceof InvalidConfigError || error instanceof CodexDefaultsConflictError) {
     getLog().warn({ configPath, err: error }, 'config.update_refused');
   } else if (err.code === 'EACCES' || err.code === 'EPERM') {
     getLog().error({ configPath, err: error, code: err.code }, 'config.update_permission_denied');

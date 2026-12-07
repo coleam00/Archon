@@ -3,6 +3,7 @@ import { platformStreamingSchema, type AssistantDefaultsConfig } from './config-
 import { clearPlatformPolicies, setPlatformPolicies } from '../platforms/registry';
 import { describe, test, expect, expectTypeOf } from 'bun:test';
 import { join } from 'path';
+import { CodexDefaultsConflictError } from './codex-defaults-precondition';
 import {
   loadGlobalConfig,
   loadRepoConfig,
@@ -733,6 +734,89 @@ assistants:
       mockFsReadFile.mockResolvedValue(written);
       const config = await loadConfig();
       expect(config.assistants.codex).toEqual({ model: 'another-model', webSearchMode: 'cached' });
+    });
+
+    test('concurrent saves compare the committed binding and preserve an intervening unrelated update', async () => {
+      let file = '';
+      mockFsReadFile.mockImplementation(async () => file);
+      const writing = Promise.withResolvers<void>();
+      const release = Promise.withResolvers<void>();
+      mockFsWriteFile.mockImplementation(async (_path, text) => {
+        writing.resolve();
+        await release.promise;
+        file = text;
+      });
+      const absent = { model: null, modelReasoningEffort: null };
+      const first = updateGlobalConfig({ assistants: { codex: { model: 'first' } } }, absent);
+      await writing.promise;
+      const unrelated = updateGlobalConfig({ botName: 'Changed' });
+      const competing = updateGlobalConfig(
+        { assistants: { codex: { modelReasoningEffort: 'low' } } },
+        absent
+      );
+      release.resolve();
+      const results = await Promise.allSettled([first, unrelated, competing]);
+      expect(results.map(result => result.status)).toEqual(['fulfilled', 'fulfilled', 'rejected']);
+      expect(results[2]).toMatchObject({ reason: expect.any(CodexDefaultsConflictError) });
+      expect(mockFsWriteFile).toHaveBeenCalledTimes(2);
+      expect(Bun.YAML.parse(file)).toMatchObject({
+        botName: 'Changed',
+        assistants: { codex: { model: 'first' } },
+      });
+
+      await updateGlobalConfig(
+        { assistants: { codex: { modelReasoningEffort: 'low' } } },
+        { model: 'first', modelReasoningEffort: null }
+      );
+      expect((await loadConfig()).assistants.codex).toEqual({
+        model: 'first',
+        modelReasoningEffort: 'low',
+      });
+    });
+
+    test('a stale cached or trimmed expectation fails against disk and the next read sees the exact model', async () => {
+      let file = 'assistants: { codex: { model: old, modelReasoningEffort: low } }\n';
+      process.env.DEFAULT_AI_ASSISTANT = 'claude';
+      mockFsReadFile.mockImplementation(async () => file);
+      mockFsWriteFile.mockImplementation(async (_path, text) => {
+        file = text;
+      });
+      const seen = await loadConfig();
+      expect(seen.assistant).toBe('claude');
+      const patch = { assistants: { codex: { modelReasoningEffort: 'high' } } } as const;
+      file =
+        'assistants: { codex: { model: " padded ", modelReasoningEffort: low, webSearchMode: cached } }\n';
+      await expect(
+        updateGlobalConfig(patch, { model: 'old', modelReasoningEffort: 'low' })
+      ).rejects.toBeInstanceOf(CodexDefaultsConflictError);
+      expect(toSafeConfig(await loadConfig()).assistants.codex.model).toBe(' padded ');
+      await expect(
+        updateGlobalConfig(patch, { model: 'padded', modelReasoningEffort: 'low' })
+      ).rejects.toBeInstanceOf(CodexDefaultsConflictError);
+      await expect(
+        updateGlobalConfig(patch, { model: ' padded ', modelReasoningEffort: 'medium' })
+      ).rejects.toBeInstanceOf(CodexDefaultsConflictError);
+      expect(mockFsWriteFile).not.toHaveBeenCalled();
+      await updateGlobalConfig(patch, { model: ' padded ', modelReasoningEffort: 'low' });
+      expect((await loadConfig()).assistants.codex).toEqual({
+        model: ' padded ',
+        modelReasoningEffort: 'high',
+        webSearchMode: 'cached',
+      });
+    });
+
+    test('a rejected write releases the next queued save without advancing its precondition', async () => {
+      mockFsReadFile.mockResolvedValue('');
+      mockFsWriteFile.mockRejectedValueOnce(new Error('write failed'));
+      const absent = { model: null, modelReasoningEffort: null };
+      const patch = { assistants: { codex: { model: 'new' } } };
+      const results = await Promise.allSettled([
+        updateGlobalConfig(patch, absent),
+        updateGlobalConfig(patch, absent),
+      ]);
+      expect(results[0]).toMatchObject({ status: 'rejected', reason: new Error('write failed') });
+      expect(results[1].status).toBe('fulfilled');
+      expect(mockFsWriteFile).toHaveBeenCalledTimes(2);
     });
 
     test('merges workflow continuation policy into the persisted config', async () => {

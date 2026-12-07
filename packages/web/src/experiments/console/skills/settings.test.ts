@@ -43,6 +43,7 @@ describe('buildAssistantUpdate', () => {
   test('omits an unselected default while saving provider model settings', async () => {
     expect(await buildAssistantUpdate(form({ assistant: '', models: { codex: 'gpt' } }))).toEqual({
       assistants: { codex: { model: 'gpt' } },
+      expectedCodex: { model: null, modelReasoningEffort: null },
     });
   });
 
@@ -78,18 +79,55 @@ describe('buildAssistantUpdate', () => {
     'requires an explicit model when changing inherited Codex reasoning (saved %j)',
     async previousCodex => {
       await expect(
-        buildAssistantUpdate(
-          form({ models: { codex: '  ' }, modelReasoningEffort: 'high' }),
-          previousCodex
-        )
+        buildAssistantUpdate(form({ models: { codex: '  ' }, modelReasoningEffort: 'high' }), {
+          assistants: { codex: previousCodex },
+        })
       ).rejects.toThrow(/explicit model ID/i);
     }
   );
 
-  test('validates effort against the retained model when an empty model is omitted', async () => {
+  test('validates an explicit model that rewrites a padded saved Codex ID', async () => {
+    const previous = { model: ' retained-model ', modelReasoningEffort: 'high' };
+    await expect(
+      buildAssistantUpdate(
+        form({ models: { codex: 'retained-model' }, modelReasoningEffort: 'high' }),
+        { assistants: { codex: previous } }
+      )
+    ).rejects.toThrow('Model retained-model does not support high');
+  });
+
+  test.each([' ', ' retained-model '])(
+    'preserves a padded Codex ID when the model field is %j',
+    async input => {
+      const previous = { model: ' retained-model ', modelReasoningEffort: 'high' };
+      const update = await buildAssistantUpdate(
+        form({
+          models: { codex: input, pi: 'old/pi' },
+          modelReasoningEffort: 'high',
+          webSearchMode: 'live',
+        }),
+        { assistant: 'claude', assistants: { codex: previous, pi: { model: 'old/pi' } } }
+      );
+      expect(update).toEqual({ assistants: { codex: { webSearchMode: 'live' } } });
+    }
+  );
+
+  test('an effort-only edit sends the exact stored model and effort as its precondition', async () => {
+    const previous = { model: ' retained-model ', modelReasoningEffort: 'high' };
+    const body = await buildAssistantUpdate(
+      form({ models: { codex: '' }, modelReasoningEffort: 'low' }),
+      { assistant: 'claude', assistants: { codex: previous } }
+    );
+    expect(body).toEqual({
+      assistants: { codex: { modelReasoningEffort: 'low' } },
+      expectedCodex: previous,
+    });
+  });
+
+  test('validates a changed effort against the retained model when an empty model is omitted', async () => {
     await expect(
       buildAssistantUpdate(form({ models: { codex: '' }, modelReasoningEffort: 'high' }), {
-        model: 'retained-model',
+        assistants: { codex: { model: ' retained-model ', modelReasoningEffort: 'low' } },
       })
     ).rejects.toThrow('Model retained-model does not support high');
   });
@@ -108,12 +146,26 @@ describe('buildAssistantUpdate', () => {
         (
           await buildAssistantUpdate(
             { ...draft, modelReasoningEffort: '' },
-            { modelReasoningEffort: 'high' }
+            { assistants: { codex: { modelReasoningEffort: 'high' } } }
           )
         ).assistants?.codex
       ).toEqual({ model: 'typed-id', modelReasoningEffort: null });
     }
   );
+
+  test('non-Pi model IDs keep whitespace around a slash when matching catalog efforts', async () => {
+    set(K.providerModelCatalog('codex', 'install'), {
+      status: 'ready',
+      source: 'runtime',
+      credentialScope: 'install',
+      models: [{ id: 'custom/plain', effortLevels: [] }],
+    } satisfies ProviderModelCatalog);
+    const model = 'custom / plain';
+    const body = await buildAssistantUpdate(
+      form({ models: { codex: model }, modelReasoningEffort: 'high' })
+    );
+    expect(body.assistants?.codex).toEqual({ model, modelReasoningEffort: 'high' });
+  });
 
   test('reasoning/web-search are NOT attached to non-codex providers', async () => {
     const body = await buildAssistantUpdate(
@@ -158,6 +210,31 @@ function stubCatalogFetch(respond: () => Promise<Response>) {
 const savedCodex = { provider: 'codex', model: 'retained-model', effort: 'high' } as const;
 const newClaude = { provider: 'claude', model: 'new-manual', effort: '' } as const;
 
+test('unrelated edits leave legacy whitespace-only tier and alias fields untouched', async () => {
+  const oldTier = { ...savedCodex, provider: ' ' };
+  const oldAlias = { ...savedCodex, model: ' ' };
+  await expect(
+    buildTiersUpdate(tierForm({ small: { ...oldTier, model: 'new' } }), 'install', {
+      small: oldTier,
+    })
+  ).rejects.toThrow('Choose a provider');
+  expect(
+    await buildTiersUpdate(tierForm({ small: oldTier, large: newClaude }), 'install', {
+      small: oldTier,
+    })
+  ).toEqual({ tiers: { large: { provider: 'claude', model: 'new-manual' } } });
+  expect(
+    await buildAliasesUpdate(
+      [
+        { name: '@old', ...oldAlias },
+        { name: '@new', ...newClaude },
+      ],
+      { '@old': oldAlias },
+      'install'
+    )
+  ).toEqual({ aliases: { '@new': { provider: 'claude', model: 'new-manual' } } });
+});
+
 test.each([
   {
     edit: 'switching the default assistant',
@@ -168,7 +245,12 @@ test.each([
           models: { codex: savedCodex.model },
           modelReasoningEffort: savedCodex.effort,
         }),
-        { model: savedCodex.model, modelReasoningEffort: savedCodex.effort }
+        {
+          assistant: 'codex',
+          assistants: {
+            codex: { model: savedCodex.model, modelReasoningEffort: savedCodex.effort },
+          },
+        }
       ),
     expected: { assistant: 'claude' },
   },
@@ -177,16 +259,20 @@ test.each([
     save: () =>
       buildAssistantUpdate(
         form({ webSearchMode: 'live', models: { codex: '' }, modelReasoningEffort: 'high' }),
-        { modelReasoningEffort: 'high' }
+        { assistant: 'claude', assistants: { codex: { modelReasoningEffort: 'high' } } }
       ),
     expected: { assistants: { codex: { webSearchMode: 'live' } } },
   },
   {
     edit: 'adding a tier on another provider',
     save: () =>
-      buildTiersUpdate(tierForm({ small: savedCodex, large: newClaude }), 'install', {
-        small: { ...savedCodex, model: ' retained-model ' },
-      }),
+      buildTiersUpdate(
+        tierForm({ small: { ...savedCodex, model: ' retained-model ' }, large: newClaude }),
+        'install',
+        {
+          small: savedCodex,
+        }
+      ),
     expected: { tiers: { large: { provider: 'claude', model: 'new-manual' } } },
   },
   {
@@ -210,10 +296,51 @@ test.each([
       Response.json({ status: 'unavailable', reason: 'timeout' })
     );
     try {
-      expect(await save()).toMatchObject(expected);
+      expect(await save()).toEqual(expected);
       expect(fetchCatalog).not.toHaveBeenCalled();
     } finally {
       fetchCatalog.mockRestore();
+    }
+  }
+);
+
+test.each(['tiers', 'aliases'] as const)(
+  '%s leaves an untouched padded provider alone and uses its registered ID when editing the model',
+  async kind => {
+    const saved = { ...savedCodex, provider: ' codex ', model: 'original-model' };
+    const save = (model: string, effort: 'high' | '') => {
+      const row = { ...saved, model, effort };
+      return kind === 'tiers'
+        ? buildTiersUpdate(tierForm({ small: row }), 'install', { small: saved })
+        : buildAliasesUpdate([{ name: '@saved', ...row }], { '@saved': saved }, 'install');
+    };
+    invalidate(K.providerModelCatalog('codex', 'install'), { discardData: true });
+    const fetchCatalog = stubCatalogFetch(async () =>
+      Response.json({
+        status: 'ready',
+        source: 'runtime',
+        credentialScope: 'install',
+        models: [{ id: 'low-only', effortLevels: ['low'] }],
+      } satisfies ProviderModelCatalog)
+    );
+    try {
+      expect(await save(saved.model, 'high')).toEqual(
+        kind === 'tiers' ? { tiers: {} } : { aliases: {} }
+      );
+      expect(fetchCatalog).not.toHaveBeenCalled();
+      await expect(save('low-only', 'high')).rejects.toThrow(
+        'Model low-only does not support high'
+      );
+      expect(fetchCatalog.mock.calls.map(([url]) => url)).toEqual([
+        '/api/providers/codex/model-catalog?scope=install',
+      ]);
+      const canonical = { provider: 'codex', model: 'low-only' };
+      expect(await save('low-only', '')).toEqual(
+        kind === 'tiers' ? { tiers: { small: canonical } } : { aliases: { '@saved': canonical } }
+      );
+    } finally {
+      fetchCatalog.mockRestore();
+      invalidate(K.providerModelCatalog(saved.provider, 'install'), { discardData: true });
     }
   }
 );
@@ -333,18 +460,28 @@ describe('buildTiersUpdate', () => {
     expect(body.tiers.large).toEqual({ provider: 'claude', model: 'opus' });
   });
 
-  test('blank provider → null (unset)', async () => {
+  test('Default unsets only a previously configured tier', async () => {
     const body = await buildTiersUpdate(
       tierForm({ large: { provider: '', model: 'opus' } }),
       'install',
-      {}
+      { large: { provider: 'claude', model: 'opus' } }
     );
-    expect(body.tiers.large).toBeNull();
+    expect(body.tiers).toEqual({ large: null });
+  });
+
+  test('an untouched padded tier stays out of an unrelated PATCH', async () => {
+    const padded = { ...savedCodex, model: ' retained-model ' };
+    const body = await buildTiersUpdate(tierForm({ small: padded, large: newClaude }), 'install', {
+      small: padded,
+    });
+    expect(body.tiers).toEqual({ large: { provider: 'claude', model: 'new-manual' } });
   });
 
   test.each([
     { provider: 'claude', model: 'retained-model', effort: 'high' },
     { provider: 'codex', model: 'RETAINED-MODEL', effort: 'high' },
+    { provider: ' codex ', model: 'retained-model', effort: 'high' },
+    { provider: 'codex', model: ' retained-model ', effort: 'high' },
     { provider: 'codex', model: 'retained-model', effort: 'low' },
   ] as const)(
     'changing any part of a saved selection validates the new effort (baseline %j)',
@@ -367,15 +504,13 @@ describe('buildTiersUpdate', () => {
     });
   });
 
-  test('always sends all three tiers (set + null)', async () => {
+  test('sends only the newly configured tier on an empty baseline', async () => {
     const body = await buildTiersUpdate(
       tierForm({ small: { provider: 'claude', model: 'haiku' } }),
       'install',
       {}
     );
-    expect(body.tiers.small).toEqual({ provider: 'claude', model: 'haiku' });
-    expect(body.tiers.medium).toBeNull();
-    expect(body.tiers.large).toBeNull();
+    expect(body.tiers).toEqual({ small: { provider: 'claude', model: 'haiku' } });
   });
 
   test('trims whitespace on every field', async () => {
@@ -400,6 +535,26 @@ describe('buildAliasesUpdate / seedAliasRows', () => {
     );
     expect(body.aliases['@fast']).toEqual({ provider: 'claude', model: 'haiku' });
     expect(body.aliases['@deep']).toEqual({ provider: 'codex', model: 'gpt-5.5', effort: 'high' });
+  });
+
+  test('a padded alias model stays untouched until explicitly rewritten', async () => {
+    const baseline = { '@saved': { ...savedCodex, model: ' retained-model ' } };
+    expect(await buildAliasesUpdate(seedAliasRows(baseline), baseline, 'install')).toEqual({
+      aliases: {},
+    });
+    const edited = { name: '@saved', ...savedCodex };
+    await expect(buildAliasesUpdate([edited], baseline, 'install')).rejects.toThrow(
+      'Model retained-model does not support high'
+    );
+    const body = await buildAliasesUpdate([{ ...edited, effort: 'low' }], baseline, 'install');
+    expect(body.aliases).toEqual({ '@saved': { ...savedCodex, effort: 'low' } });
+  });
+
+  test('adding an alias preserves an untouched saved name with a trailing space', async () => {
+    const baseline = { '@saved ': savedCodex };
+    const rows = [...seedAliasRows(baseline), { name: '@new', ...newClaude }];
+    const body = await buildAliasesUpdate(rows, baseline, 'install');
+    expect(body.aliases).toEqual({ '@new': { provider: 'claude', model: 'new-manual' } });
   });
 
   test('a new alias does not inherit the validation exemption of another name', async () => {
