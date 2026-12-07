@@ -72,6 +72,26 @@ describe("the validating user's AI preferences", () => {
     ]);
   });
 
+  test('a default that cannot be used refuses only the node that resolves through it', async () => {
+    const error = new UserAiPrefsError('default provider or model', new Error('not installed'));
+    const workflow = makeTestWorkflow({
+      name: 'w',
+      nodes: [
+        { id: 'fine', prompt: 'hi', model: '@fine' },
+        { id: 'broken', prompt: 'hi', model: 'large' },
+      ],
+    });
+    const issues = await validate(workflow, {
+      userAiPrefs: {
+        aliases: { '@fine': { provider: 'claude', model: 'opus' } },
+        unusableDefault: error,
+      },
+    });
+    expect(issues.filter(issue => issue.level === 'error')).toEqual([
+      { level: 'error', nodeId: 'broken', field: 'model', message: error.problem, hint: error.fix },
+    ]);
+  });
+
   const refusedNodes = async (definition: TestWorkflow) => {
     const error = new UserAiPrefsError('unreadable', new Error('read failed'));
     const raw = makeTestWorkflow({ ...definition, name: 'w' });
