@@ -1239,6 +1239,28 @@ describe('workflowGetCommand', () => {
     expect(JSON.parse(firstJsonPayload(stdoutSpy)).started_at).toBe(creation.toISOString());
   });
 
+  // An age that keeps growing after the end reads as a run still at work (#6667).
+  it('reports when an ended run ended and how long it ran, not its age', async () => {
+    const { createScratchWorkflowStore } = await import('../test-support/workflow-store');
+    const store = await createScratchWorkflowStore(trackStoreRoot);
+    const start = Date.now() - 4 * 3600_000;
+    setSystemTime(new Date(start));
+    let run: Awaited<ReturnType<typeof store.createWorkflowRun>>;
+    try {
+      run = await store.createWorkflowRun({ workflow_name: 'ended', user_message: '' });
+      setSystemTime(new Date(start + 90_000));
+      await store.failWorkflowRun(run.id, 'failed');
+    } finally {
+      setSystemTime();
+    }
+    const host = createTestWorkflowHost();
+    host.deps.store = store;
+    expect(await workflowGetCommand(host, run.id, false)).toBe(0);
+    const text = consoleSpy.mock.calls.map((call: unknown[]) => String(call[0])).join('\n');
+    expect(text).toMatch(/Ended:\s+3h 58m ago \(ran 1m30s\)/);
+    expect(text).not.toMatch(/Age:/);
+  });
+
   it.each([
     [false, false, false],
     [true, false, false],
