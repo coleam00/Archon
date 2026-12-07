@@ -5,7 +5,7 @@
  */
 import type { LoopGroupNode, SessionCursor } from '../../../schemas';
 import { getLog } from '../../log';
-import type { LoopGroupResume } from './loop-group-state';
+import type { LoopGroupBodyResult, LoopGroupResume } from './loop-group-state';
 import { forkableHandle, type RunLayersContext } from '../../run-context';
 import {
   clearGroupExports,
@@ -132,12 +132,12 @@ export async function publishGroupExports(
 /**
  * Single owner of a loop group invocation's exports at settlement: publishes on
  * completion, clears any stale export from an earlier round on failure or skip, and
- * leaves enclosing state intact while paused for recovery.
+ * leaves enclosing state intact while still running (e.g. suspended for approval/wait).
  */
 export async function settleGroupExports(
   ctx: RunLayersContext,
   group: LoopGroupNode,
-  state: 'completed' | 'failed' | 'skipped' | 'paused' | string,
+  state: LoopGroupBodyResult['state'],
   bodyCursors: ReadonlyMap<string, SessionCursor> | undefined,
   invocationId: string
 ): Promise<string[]> {
