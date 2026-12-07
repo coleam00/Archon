@@ -19,7 +19,7 @@ import {
 import { resolveGitHubHost, type GitHubHost } from '@archon/git';
 import * as db from '@archon/core/db/conversations';
 import * as userDb from '@archon/core/db/users';
-import { executionUserOf, type RunActor } from '@archon/core/operations/run-authorization';
+import { UserLookupFailedError, type RunActor } from '@archon/core/operations/run-authorization';
 import { parseAllowlist, type Allowlist } from '@archon/core/utils/allowlist';
 import { isCheckRunCompletedEvent, type WebhookEvent } from './types';
 import type { GitHubAdapterAuth, GitHubApi, GitHubApiCall } from './types';
@@ -425,7 +425,13 @@ export class GitHubAdapter implements IPlatformAdapter {
     // the comment author when present so individual reviewers get their own row.
     const actor = await resolveArchonUser(event.comment?.user?.login ?? event.sender?.login);
     const conversationId = buildConversationId(owner, repo, number);
-    this.comments.rememberActor(conversationId, executionUserOf(actor).userId);
+    this.comments.rememberActor(conversationId, actor.kind === 'user' ? actor.userId : undefined);
+    if (actor.kind === 'unresolved') {
+      // Before the project is registered or cloned and the conversation is stored.
+      const refusal = new UserLookupFailedError(actor.error);
+      await this.reportFailure(conversationId, refusal, 'github.sender_lookup_failed');
+      return;
+    }
 
     const {
       codebase,
@@ -522,7 +528,7 @@ export class GitHubAdapter implements IPlatformAdapter {
 /**
  * Resolve a GitHub login to an Archon user, creating it on first sight.
  * Resolution failure must not drop the webhook: warn-log and continue with an
- * unresolved actor, so the conversation/run rows fall back to NULL.
+ * unresolved actor, which the caller answers on the thread.
  */
 async function resolveArchonUser(login: string | undefined): Promise<RunActor> {
   if (!login) return { kind: 'unidentified' };

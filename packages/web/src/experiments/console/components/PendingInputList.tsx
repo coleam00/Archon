@@ -21,85 +21,19 @@ import {
 import { shortRunId, formatElapsed, elapsedSince } from '../lib/format';
 import { runStatusLabel } from '../lib/run-status';
 
-interface PendingInputBannerProps {
-  /** Paused runs awaiting user input, already filtered to non-dismissed. */
-  runs: Run[];
-  /** Runs nothing moves until someone resumes, starts or abandons them. */
-  stuck?: StuckRun[];
-  /** Show the project name on each card (true on the All-projects view). */
-  showProject: boolean;
-  onDismiss: (runId: string) => void;
-  /** Asks completed runs left on items; they have no run card of their own. */
-  itemAsks: ItemAsks;
-}
-
 export interface PendingInputListProps {
   /** What waits, of every kind but the asks, which `itemAsks` holds. */
   waiting: Pick<RunsAttention, 'runs' | 'stuck' | 'entries'>;
   showProject: boolean;
-  /**
-   * Hides a paused run's card for this session. Only the banner offers it: a Needs you page
-   * shows everything its count counts.
-   */
-  onDismiss?: (runId: string) => void;
   itemAsks: ItemAsks;
   nameOf?: (ask: ItemAsk) => AskName;
   openSingleAsk?: boolean;
 }
 
-/**
- * Pinned above the feed regardless of its filters and pagination. While promoted
- * here, a run's feed card collapses its action panel to avoid duplicate forms.
- * Dismissal lasts only for this occurrence in the current browser session.
- *
- * The banner scrolls inside a bounded height: a card is several hundred pixels
- * tall, so an unbounded list pushes the feed and the draft card off screen.
- */
-export function PendingInputBanner({
-  runs,
-  stuck = [],
-  showProject,
-  onDismiss,
-  itemAsks,
-}: PendingInputBannerProps): ReactElement | null {
-  if (
-    runs.length === 0 &&
-    stuck.length === 0 &&
-    itemAsks.asks.length === 0 &&
-    itemAsks.answered.length === 0
-  )
-    return null;
-
-  return (
-    <div className="flex max-h-[45%] shrink-0 flex-col border-b border-warning/25 bg-warning/[0.04] py-3">
-      <div className="mb-2 flex shrink-0 items-center gap-2 px-6">
-        <span aria-hidden className="text-console-13 leading-none text-warning">
-          ⚠
-        </span>
-        <span className="text-console-10 font-semibold uppercase tracking-console-display text-warning">
-          Needs your input
-        </span>
-        <span className="font-mono text-console-11 tabular-nums text-warning/70">
-          {runs.length + stuck.length + itemAsks.asks.length}
-        </span>
-      </div>
-      <div className="flex min-h-0 flex-col gap-2 overflow-y-auto px-6">
-        <PendingInputList
-          waiting={{ runs, stuck, entries: [] }}
-          showProject={showProject}
-          onDismiss={onDismiss}
-          itemAsks={itemAsks}
-        />
-      </div>
-    </div>
-  );
-}
-
-/** What waits on the operator, one card each: the banner's list and both Needs you pages'. */
+/** What waits on the operator, one card each: both Needs you pages draw it. */
 export function PendingInputList({
   waiting: { runs, stuck, entries },
   showProject,
-  onDismiss,
   itemAsks,
   nameOf,
   openSingleAsk,
@@ -111,7 +45,7 @@ export function PendingInputList({
         <StuckRunCard key={run.runId} stuck={run} showProject={showProject} />
       ))}
       {runs.map(run => (
-        <PendingInputCard key={run.id} run={run} showProject={showProject} onDismiss={onDismiss} />
+        <PendingInputCard key={run.id} run={run} showProject={showProject} />
       ))}
       <AskRows
         itemAsks={itemAsks}
@@ -126,10 +60,9 @@ export function PendingInputList({
 interface PendingInputCardProps {
   run: Run;
   showProject: boolean;
-  onDismiss?: (runId: string) => void;
 }
 
-function PendingInputCard({ run, showProject, onDismiss }: PendingInputCardProps): ReactElement {
+function PendingInputCard({ run, showProject }: PendingInputCardProps): ReactElement {
   const elapsed = formatElapsed(elapsedSince(run.startedAt));
 
   return (
@@ -160,18 +93,6 @@ function PendingInputCard({ run, showProject, onDismiss }: PendingInputCardProps
             <span className="font-mono text-console-11 tabular-nums text-text-tertiary">
               {elapsed}
             </span>
-            {onDismiss === undefined ? null : (
-              <button
-                type="button"
-                onClick={() => {
-                  onDismiss(run.id);
-                }}
-                title="Hide until next load — the run stays paused"
-                className="rounded border border-border px-2 py-0.5 text-console-11 text-text-tertiary transition-colors hover:border-border-bright hover:bg-surface-hover hover:text-text-primary"
-              >
-                Dismiss
-              </button>
-            )}
           </div>
         </div>
 

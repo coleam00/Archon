@@ -687,3 +687,17 @@ test('running advisories are normalized through API metadata and disappear for t
       .toolCallAttention
   ).toEqual([]);
 });
+
+describe('a run waiting to start', () => {
+  // A pending run is kept with the active runs, and says it has not started rather than Running.
+  test('reads Waiting to start, in a waiting tone, and is not live', async () => {
+    const { isRunLive, runTone } = await import('../lib/run-status');
+    const run = toRun(raw({ id: 'p', workflow_name: 'build', status: 'pending' }));
+    expect(run.status).toBe('running');
+    expect(runStatusLabel(run)).toBe('Waiting to start');
+    expect(runTone(run)).toBe('paused');
+    expect(isRunLive(run)).toBe(false);
+    const started = toRun(raw({ id: 'r', workflow_name: 'build', status: 'running' }));
+    expect(runStatusLabel(started)).toBe('Running');
+  });
+});

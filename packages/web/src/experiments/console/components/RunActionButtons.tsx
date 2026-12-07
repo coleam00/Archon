@@ -1,6 +1,7 @@
 /** The buttons and feedback of the actions `useRunActions` runs, wherever they are offered. */
 import type { ReactElement } from 'react';
-import type { RunAction } from '../lib/use-run-actions';
+import { Link } from 'react-router';
+import type { RunAction, RunActions } from '../lib/use-run-actions';
 
 interface ActionButtonProps {
   busy: RunAction | null;
@@ -39,13 +40,25 @@ export function AbandonButton({ busy, onClick }: ActionButtonProps): ReactElemen
 export function ActionFeedback({
   notice,
   error,
-}: {
-  notice: string | null;
-  error: string | null;
-}): ReactElement | null {
+  resumeRefused,
+}: Pick<RunActions, 'notice' | 'error' | 'resumeRefused'>): ReactElement | null {
   if (error !== null) {
+    const holder = resumeRefused?.holderRunId ?? null;
     return (
-      <span className="ml-2 whitespace-pre-line font-mono text-console-11 text-error">{error}</span>
+      <span className="ml-2 min-w-0 whitespace-pre-line font-mono text-console-11 text-error [overflow-wrap:anywhere]">
+        {error}
+        {holder === null ? null : (
+          <>
+            {' '}
+            <Link
+              to={`/console/r/${encodeURIComponent(holder)}`}
+              className="underline hover:text-text-primary"
+            >
+              Open run {holder.slice(0, 8)}
+            </Link>
+          </>
+        )}
+      </span>
     );
   }
   return notice !== null ? (

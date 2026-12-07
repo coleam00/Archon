@@ -22,11 +22,11 @@ Both hosts use the same admission records, so a server and a scheduled CLI comma
 
 ## Find runs needing your input
 
-The console's **Needs you** page lists everything that waits on you across the install, and a project's **Needs you** tab lists the same for that project, with the same actions. The **Needs your input** banner above the all-projects runs list repeats the runs and asks among them. All three include triggered runs and runs older than the first page of the feed. Approval gates keep their decision and response controls. A `wait: attention` run shows its question with answer controls for its form and an **Abandon** action; a wait paused before attention waits took answers shows **Resume** instead. A run whose owner is gone is listed as **Owner gone** with its item, behind which later starts of its workflow on that item wait, and with **Abandon** and, if it had begun, **Resume**; the engine never ends it by itself. An admitted start no process runs is listed as **Not started**, with the command that starts it. A paused run that cannot be read is listed as **Repair needed**, and one no host continues, such as one whose worktree was removed, as **Cannot continue**, each with the reason. The run's own page shows the same answer controls under its log, and for a run listed as one of these three the same reason and actions.
+The console's **Needs you** page lists everything that waits on you across the install, and a project's **Needs you** tab lists the same for that project, with the same actions. The all-projects runs list links to the Needs you page with how many things wait, the count the sidebar shows; a paused run's card in that list can still be answered there. Both pages include triggered runs and runs older than the first page of the feed. Approval gates keep their decision and response controls. A `wait: attention` run shows its question with answer controls for its form and an **Abandon** action; a wait paused before attention waits took answers shows **Resume** instead. A run whose owner is gone is listed as **Owner gone** with its item, behind which later starts of its workflow on that item wait, and with **Abandon** and, if it had begun, **Resume**; the engine never ends it by itself. An admitted start no process runs is listed as **Not started**, with the command that starts it. A paused run that cannot be read is listed as **Repair needed**, and one no host continues, such as one whose worktree was removed, as **Cannot continue**, each with the reason. The run's own page shows the same answer controls under its log, and for a run listed as one of these three the same reason and actions.
 
 If stored run data cannot be read, the console shows a separate repair advisory without answer or abandon controls. These runs receive no browser or chat attention notice. Operator logs identify the unreadable runs without exposing stored origin contents; repair the data and read again. See [incomplete attention reads](/getting-started/operate/#the-queue-contract).
 
-Keep the console open to receive live updates from runs started by another process. **Dismiss** on a paused run, in the banner only, hides that occurrence for this browser session; reloading or a new pause brings it back. Resuming still requires the server to have access to the run's working path.
+Keep the console open to receive live updates from runs started by another process. Resuming still requires the server to have access to the run's working path.
 
 ## Get notified with the console closed
 
@@ -42,7 +42,7 @@ Archon generates VAPID keys once in `ARCHON_HOME/web-push-vapid.json`, with owne
 
 ## Get notified in chat
 
-An installed chat plugin that declares the `attentionNotices` capability can post to a
+A chat plugin that declares the `attentionNotices` capability can post to a
 channel when a run needs attention. Add a route to `~/.archon/config.yaml`; repository
 config cannot carry routes:
 

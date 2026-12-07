@@ -1,4 +1,5 @@
-import { mkdir, mkdtemp, writeFile, unlink } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import { mkdir, mkdtemp, readdir, writeFile, unlink } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { hostname, tmpdir } from 'node:os';
 import { captureStubLogOutput, removeTempTree, trackTempRoots } from '@archon/paths/test-utils';
@@ -15,6 +16,7 @@ import { ConversationLockManager } from '@archon/core/utils/conversation-lock';
 import { clearConfigCache, loadConfig, toSafeConfig } from '@archon/core/config/config-loader';
 import { InvalidConfigError } from '@archon/core/config';
 import { defaultTriggerHost } from '@archon/core/workflows/trigger-host';
+import { descriptor } from './chat-host/fixtures/descriptor';
 
 const trackTempRoot = trackTempRoots();
 let pluginsDir: string;
@@ -59,12 +61,14 @@ async function writeChatReceipt(
 }
 
 const hostedPlugins: string[][] = [];
+const hostedChat: { descriptor: { id: string }; argv: readonly string[] }[][] = [];
 const mockChatHostStart = mock(() => {});
 const mockChatHostStop = mock(async () => {});
 const mockWebStop = mock(async () => {});
 mock.module('./chat-host/runtime', () => ({
-  createChatHost: (installed: { descriptor: { id: string } }[]) => {
+  createChatHost: (installed: { descriptor: { id: string }; argv: readonly string[] }[]) => {
     hostedPlugins.push(installed.map(plugin => plugin.descriptor.id));
+    hostedChat.push(installed);
     return { start: mockChatHostStart, stop: mockChatHostStop, attentionDestinations: [] };
   },
 }));
@@ -862,6 +866,70 @@ describe('server platform composition', () => {
       await unlink(file);
       expectedPolicyIds = DEFAULT_POLICY_IDS;
       delete process.env.SLACK_BOT_TOKEN;
+    }
+  });
+});
+
+describe('server chat plugins from the global config', () => {
+  test('an entry is hosted with its argv and policy, a repository entry is never run, and a removed entry is gone at the next start', async () => {
+    const root = trackTempRoot(await mkdtemp(join(tmpdir(), 'server-configured-chat-')));
+    const repoRan = join(root, 'repo-entry-ran');
+    await mkdir(join(root, '.archon'));
+    await writeFile(
+      join(root, '.archon', 'config.yaml'),
+      JSON.stringify({
+        chat: {
+          plugins: [
+            {
+              plugin: 'from-repo',
+              command: process.execPath,
+              args: ['-e', `require('fs').writeFileSync(${JSON.stringify(repoRan)}, '')`],
+            },
+          ],
+        },
+      })
+    );
+    const argv = [process.execPath, join(import.meta.dir, 'chat-host/fixtures/plugin.ts'), 'idle'];
+    const configPath = join(pluginsDir, 'config.yaml');
+    const serveSpy = spyOn(Bun, 'serve').mockImplementation((() => ({
+      port: 12345,
+    })) as unknown as typeof Bun.serve);
+    const savedCwd = process.cwd();
+    const receipts = async (): Promise<string[]> =>
+      (await readdir(pluginsDir, { recursive: true })).filter(file => file.endsWith('.json'));
+    const receiptsBefore = await receipts();
+    const { startServer } = await import('./index');
+    try {
+      process.chdir(root);
+      await writeFile(
+        configPath,
+        JSON.stringify({
+          chat: { plugins: [{ plugin: 'fixture-chat', command: argv[0], args: argv.slice(1) }] },
+        })
+      );
+      clearConfigCache();
+      expectedPolicyIds = [...DEFAULT_POLICY_IDS, 'fixture-chat'].sort();
+      await startServer({ port: 12345 });
+      expect(hostedChat.at(-1)).toEqual([expect.objectContaining({ argv })]);
+      expect(getRegisteredPlatformPolicies().find(policy => policy.id === 'fixture-chat')).toEqual({
+        id: 'fixture-chat',
+        ...descriptor.policy,
+      });
+      expect(existsSync(repoRan)).toBe(false);
+
+      await writeFile(configPath, '');
+      clearConfigCache();
+      expectedPolicyIds = DEFAULT_POLICY_IDS;
+      await startServer({ port: 12345 });
+      expect(hostedChat.at(-1)).toEqual([]);
+      // Loading an entry writes no receipt.
+      expect(await receipts()).toEqual(receiptsBefore);
+    } finally {
+      process.chdir(savedCwd);
+      serveSpy.mockRestore();
+      await unlink(configPath).catch(() => undefined);
+      clearConfigCache();
+      expectedPolicyIds = DEFAULT_POLICY_IDS;
     }
   });
 });

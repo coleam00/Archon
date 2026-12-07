@@ -5,7 +5,7 @@ import { MemoryRouter } from 'react-router';
 import type { components } from '@/lib/api.generated';
 import { toStuckRuns } from '../primitives/run';
 import { NO_ITEM_ASKS } from './ItemAsksSection';
-import { PendingInputBanner } from './PendingInputBanner';
+import { PendingInputList } from './PendingInputList';
 
 type Item = components['schemas']['RunsNeedingAttentionResponse']['items'][number];
 
@@ -31,11 +31,9 @@ function cards(items: Item[]): { run: string | null; buttons: string[]; text: st
   const dom = new Window();
   dom.document.body.innerHTML = renderToStaticMarkup(
     <MemoryRouter>
-      <PendingInputBanner
-        runs={[]}
-        stuck={toStuckRuns(items)}
+      <PendingInputList
+        waiting={{ runs: [], stuck: toStuckRuns(items), entries: [] }}
         showProject={false}
-        onDismiss={() => undefined}
         itemAsks={NO_ITEM_ASKS}
       />
     </MemoryRouter>

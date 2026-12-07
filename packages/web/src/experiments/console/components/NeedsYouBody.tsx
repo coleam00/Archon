@@ -10,7 +10,7 @@ import type { RunsAttention } from '../primitives/run';
 import { invalidate } from '../store/cache';
 import { K } from '../store/keys';
 import { EmptyState } from './EmptyState';
-import { PendingInputList, type PendingInputListProps } from './PendingInputBanner';
+import { PendingInputList, type PendingInputListProps } from './PendingInputList';
 
 /** The page's status: the read's error, else that it is being read, else how many wait. */
 export function waitingStatus(
@@ -49,7 +49,7 @@ export function NeedsYouBody({
   attention: RunsAttention | undefined;
   error: Error | undefined;
   emptyTitle: string;
-} & Omit<PendingInputListProps, 'waiting' | 'onDismiss'>): ReactElement | null {
+} & Omit<PendingInputListProps, 'waiting'>): ReactElement | null {
   const incomplete = error !== undefined || (attention?.degraded.length ?? 0) > 0;
   if (attention === undefined && !incomplete) return <LoadingRows />;
   const empty =

@@ -8,7 +8,7 @@ import { TerminalStatusWriteError } from '@archon/workflows/terminal-status-writ
 import type { WorkflowSource } from '@archon/workflows/schemas/workflow';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import { spellWorkflowCommand } from '@archon/workflows/deps';
-import type { RunActor } from '../operations/run-authorization';
+import type { StartActor } from '../operations/run-authorization';
 import type {
   IPlatformAdapter,
   HandleMessageContext,
@@ -38,7 +38,7 @@ export async function dispatchOrchestratorWorkflow(
   conversation: Conversation,
   codebase: Codebase,
   request: WorkflowRequest,
-  actor: RunActor,
+  actor: StartActor,
   isolationHints?: HandleMessageContext['isolationHints'],
   source?: WorkflowSource,
   options?: WorkflowDispatchOptions
@@ -90,7 +90,7 @@ export async function continueResolvedGateRun(
   codebase: Codebase | null,
   run: WorkflowRun,
   action: 'approve' | 'reject' | 'respond',
-  actor: RunActor,
+  actor: StartActor,
   isolationHints?: HandleMessageContext['isolationHints']
 ): Promise<void> {
   const decision =
@@ -180,7 +180,7 @@ export async function handleWorkflowRunCommand(
   conversationId: string,
   conversation: Conversation,
   request: WorkflowRequest,
-  actor: RunActor,
+  actor: StartActor,
   isolationHints?: HandleMessageContext['isolationHints'],
   options?: WorkflowDispatchOptions
 ): Promise<void> {

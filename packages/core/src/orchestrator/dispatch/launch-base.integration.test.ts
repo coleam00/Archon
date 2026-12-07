@@ -18,7 +18,7 @@ import { createCodebase } from '../../db/codebases';
 import { closeDatabase, getDatabase, resetDatabase } from '../../db/connection';
 import { getConversationByPlatformId, getOrCreateConversation } from '../../db/conversations';
 import { setPlatformPolicies } from '../../platforms/registry';
-import type { RunActor } from '../../operations/run-authorization';
+import type { StartActor } from '../../operations/run-authorization';
 import type { Codebase, IPlatformAdapter } from '../../types';
 import { LandingBranchRefusedError } from '../../workflows/item-landing';
 import { createWorkflowDeps } from '../../workflows/store-adapter';
@@ -138,7 +138,7 @@ async function dispatch(
   workflowName: string,
   options: { supersedesRunId?: string; adoptRunId?: string } = {},
   mode: 'background' | 'foreground' = 'background',
-  actor: RunActor = { kind: 'operator' },
+  actor: StartActor = { kind: 'operator' },
   chat: string = crypto.randomUUID()
 ): Promise<void> {
   const conversation = await getOrCreateConversation('web', chat, codebase.id);

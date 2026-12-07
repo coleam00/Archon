@@ -28,6 +28,8 @@
     "./schemas": "./src/schemas/index.ts",
     "./schemas/*": "./src/schemas/*.ts",
     "./platforms/chat-plugins": "./src/platforms/chat-plugins.ts",
+    "./platforms/configured-chat-plugins": "./src/platforms/configured-chat-plugins.ts",
+    "./platforms/inspect-chat-plugin": "./src/platforms/inspect-chat-plugin.ts",
     "./platforms/registry": "./src/platforms/registry.ts",
     "./platforms/types": "./src/platforms/types.ts",
     "./github-auth/config": "./src/github-auth/config.ts",

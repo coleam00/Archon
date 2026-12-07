@@ -627,7 +627,7 @@ describe('per-request auth helpers', () => {
     );
     expect(result.error.status).toBe(503);
     expect(await result.error.json()).toEqual({
-      error: 'Could not verify session — backend unavailable',
+      error: expect.stringMatching(/^Could not verify session.*archon doctor/),
     });
     expect(mockFindOrCreateUser).not.toHaveBeenCalled();
     expect(await resolveAuthContext(await request())).toBeUndefined();
@@ -673,7 +673,7 @@ describe('per-request auth helpers', () => {
       );
       expect(result.error.status).toBe(503);
       expect(await result.error.json()).toEqual({
-        error: 'Could not verify web identity — backend unavailable',
+        error: expect.stringMatching(/^Could not verify web identity.*archon doctor/),
       });
     });
   }

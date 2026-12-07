@@ -7,6 +7,7 @@ import { claimedOrThrow } from '@archon/isolation/types';
 import type { FailedRunRelease, IsolationEnvironmentRow } from '@archon/isolation';
 import {
   hasUncommittedChangesStrict,
+  readUncommittedWork,
   toBranchName,
   toRepoPath,
   toWorktreePath,
@@ -27,6 +28,12 @@ export interface RemoveEnvironmentOptions {
   deleteRemoteBranch?: boolean;
   /** A failed run's hold the caller's content checks released (checkRemoval's `release`). */
   release?: FailedRunRelease;
+  /**
+   * Untouched `worktree.copyFiles` copies are not work (checkRemoval's
+   * `removeUntouchedCopies`, set only once a merge verdict ruled out an open PR). The
+   * provider reads the checkout again and lets Git remove them with the checkout.
+   */
+  removeUntouchedCopies?: boolean;
 }
 
 const NON_WORKTREE_CLEANUP_REASON =
@@ -75,7 +82,11 @@ export async function removeEnvironment(
   const pathExists = await worktreeExists(toWorktreePath(env.working_path));
 
   try {
-    if (pathExists && !options?.discardUncommittedWork && (await hasUncommittedWork(env))) {
+    if (
+      pathExists &&
+      !options?.discardUncommittedWork &&
+      (await hasUncommittedWork(env, options))
+    ) {
       return {
         worktreeRemoved: false,
         branchDeleted: false,
@@ -112,8 +123,14 @@ async function readCanonicalRepoPath(env: IsolationEnvironmentRow): Promise<Repo
   return codebase?.default_cwd ? toRepoPath(codebase.default_cwd) : undefined;
 }
 
-async function hasUncommittedWork(env: IsolationEnvironmentRow): Promise<boolean> {
-  const hasChanges = await hasUncommittedChangesStrict(toWorktreePath(env.working_path));
+async function hasUncommittedWork(
+  env: IsolationEnvironmentRow,
+  options: RemoveEnvironmentOptions | undefined
+): Promise<boolean> {
+  const path = toWorktreePath(env.working_path);
+  const hasChanges = options?.removeUntouchedCopies
+    ? (await readUncommittedWork(path)) === 'work'
+    : await hasUncommittedChangesStrict(path);
   if (hasChanges) {
     getLog().warn({ envId: env.id, workingPath: env.working_path }, 'env_has_uncommitted_changes');
   }
@@ -140,6 +157,7 @@ async function destroyRegisteredWorktree(
         force: options?.discardUncommittedWork ?? false,
         creationId: readWorktreeCreationId(env.metadata) ?? undefined,
         ...(deleteBranch ? { branchName: toBranchName(env.branch_name) } : {}),
+        ...(options?.removeUntouchedCopies ? { removeUntouchedCopies: true } : {}),
         canonicalRepoPath,
       });
 
