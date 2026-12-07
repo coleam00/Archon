@@ -490,6 +490,15 @@ describe('cloneRepository', () => {
       expect(mockEnsureProjectStructure).not.toHaveBeenCalled();
     });
 
+    test('does not name a project after the login of an unreadable clone URL', async () => {
+      const error = await cloneRepository('ssh://git:synthetic-secret@bad=host/repo').catch(
+        (reason: unknown) => reason
+      );
+      expect(String(error)).toContain('cannot derive an owner and repository directory');
+      expect(String(error)).not.toContain('synthetic-secret');
+      expect(mockCreateCodebase).not.toHaveBeenCalled();
+    });
+
     test('does not log a password embedded in an SSH clone URL', async () => {
       await cloneRepository('ssh://git:synthetic-secret@git.example.com/owner/repo');
       const logged = [mockLogger.info, mockLogger.debug, mockLogger.warn, mockLogger.error];

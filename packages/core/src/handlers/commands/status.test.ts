@@ -69,6 +69,7 @@ describe('CommandHandler', () => {
         ['secret@gitlab.example:org/path-secret/repo.git', 'gitlab.example'],
         ['file:///local/path-secret/repo', 'local repository'],
         ['invalid-secret', 'repository identity unavailable'],
+        ['git@github.com?token=secret:org/repo', 'repository identity unavailable'],
       ])('shows a credential-free repository identity for %s', async (remote, identity) => {
         mockGetCodebase.mockResolvedValue(makeCodebase({ repository_url: remote }));
         mockListCodebases.mockResolvedValueOnce([makeCodebase({ repository_url: remote })]);

@@ -64,14 +64,17 @@ const DEFAULT_PORTS: Partial<Record<GitRemoteForm, number>> = {
   git: 9418,
 };
 
-// A URL's userinfo runs to the last `@`: an email address is a valid login. A host
-// with `%` or `\` is refused, because an HTTP client may read another host from it.
+// Both patterns admit only host name characters in a host, so text that is not a
+// host name never reaches a caller that shows, logs or compares the host.
+
+// A URL's userinfo runs to the last `@`: an email address is a valid login.
 const URL_REMOTE =
-  /^([a-z][a-z\d+.-]*):\/\/(?:([^/?#]*)@)?(\[[^\]/?#]+\]|[^:/?#@[\]\s%\\]*)(?::(\d*))?(?:\/([^?#]*(?:[?#].*)?)|[?#].*)?$/i;
+  /^([a-z][a-z\d+.-]*):\/\/(?:([^/?#]*)@)?(\[[\da-f:.]+(?:%[\w.-]+)?\]|[\w.\-\u0080-\uffff]*)(?::(\d*))?(?:\/([^?#]*(?:[?#].*)?)|[?#].*)?$/i;
 
 // Git reads `host:path` as scp-like only when no slash comes before the colon.
-// The path may hold spaces; the trimmed value cannot end in one.
-const SCP_REMOTE = /^(?:([^@/:\s]+)@)?(\[[^\]/]+\]|[^@/:[\]\s]+):(.*)$/;
+// The path may hold spaces; the trimmed value cannot end in one. Brackets hold an
+// IPv6 address or `host:port`.
+const SCP_REMOTE = /^(?:([^@/:\s]+)@)?(\[[\w.:%-]+\]|[\w.\-\u0080-\uffff]+):(.*)$/;
 
 export function parseGitRemote(remote: string): ParsedGitRemote {
   const value = remote.trim();

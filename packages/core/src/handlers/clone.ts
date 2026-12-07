@@ -312,6 +312,8 @@ function cloneOwnerRepo(source: string): { owner: string; repo: string } {
     repo = basename(source).replace(/\.git$/, '');
     const parent = dirname(source);
     owner = parent === '.' ? undefined : basename(parent);
+    // A login and host can hold a credential, and these names are stored, shown and logged.
+    if ([owner, repo].some(name => name && /:.*[@?#]|[@?#].*:/.test(name))) owner = undefined;
   }
   if (!isDirectoryName(owner) || !isDirectoryName(repo)) {
     throw new Error(
