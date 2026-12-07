@@ -2693,6 +2693,7 @@ describe('a checkout someone holds is never removed', () => {
 
 describe('merged cleanup of a worktree whose only change is an untracked copyFiles copy', () => {
   let prLookups: { mockRestore(): void }[] = [];
+  let copiedCreationId: string;
 
   beforeEach(async () => {
     // The main checkout's `settings.json` is not ignored, so its copy shows as untracked.
@@ -2704,6 +2705,7 @@ describe('merged cleanup of a worktree whose only change is an untracked copyFil
       identifier: 'copied',
     });
     if (copied.metadata.provenance !== 'created') throw new Error('Expected fresh creation');
+    copiedCreationId = copied.metadata.creationId;
     await db.query('DELETE FROM remote_agent_isolation_environments WHERE id = $1', [env.id]);
     env = await isolationDb.create({
       codebase_id: codebaseId,
@@ -2770,5 +2772,48 @@ describe('merged cleanup of a worktree whose only change is an untracked copyFil
     await rm(join(gitDir, 'archon-copied-files.json'));
 
     expectKept(await sweepMerged(codebaseId, repo), 'has uncommitted changes');
+  });
+
+  test('a submodule keeps the worktree and its contents: Git still judges the removal', async () => {
+    const lib = join(root, 'lib');
+    await initRepo(lib);
+    await writeFile(join(lib, '.gitignore'), 'notes\n');
+    await writeFile(join(lib, 'lib'), 'lib');
+    await git(lib, 'add', '.');
+    await git(lib, 'commit', '-qm', 'lib');
+    await git(
+      env.working_path,
+      '-c',
+      'protocol.file.allow=always',
+      'submodule',
+      'add',
+      '-q',
+      lib,
+      'lib'
+    );
+    await git(env.working_path, 'commit', '-qm', 'add submodule');
+    await git(env.working_path, 'push', '-q', 'origin', 'HEAD:main');
+    // Ignored inside the submodule, so no status shows it; only Git's removal guard keeps it.
+    await writeFile(join(env.working_path, 'lib', 'notes'), 'local notes');
+
+    const result = await sweepMerged(codebaseId, repo);
+
+    expect(result.removed).toEqual([]);
+    expect(result.errors).toEqual([
+      { branchName: env.branch_name, error: expect.stringContaining('submodules') },
+    ]);
+    expect(await readFile(join(env.working_path, 'lib', 'notes'), 'utf8')).toBe('local notes');
+    expect(await status()).toBe('active');
+  });
+
+  test('completed-run release, which never asks about a PR, still counts the copy as work', async () => {
+    run.working_path = env.working_path;
+    run.metadata = { owned_worktree: { envId: env.id, creationId: copiedCreationId } };
+
+    expect(
+      await assessCompletedRunWorktree({ ...run, status: 'completed' }, store, {
+        getCodebase: codebaseDb.getCodebase,
+      })
+    ).toEqual({ disposition: 'retained', reason: 'uncommitted_changes' });
   });
 });

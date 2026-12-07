@@ -30,6 +30,7 @@ import { join, resolve } from 'node:path';
 import {
   execFileAsync,
   hasUncommittedChangesStrict,
+  readUncommittedWork,
   resolveBashPath,
   toBranchName,
   toRepoPath,
@@ -465,37 +466,17 @@ describe('WorktreeProvider against real git', () => {
       provider = new WorktreeProvider(async () => ({ copyFiles: ['settings.json'] }));
       const created = await provider.create(ownedRequest('owned'));
       if (created.metadata.provenance !== 'created') throw new Error('Expected fresh creation');
-      return {
-        created,
-        options: {
-          canonicalRepoPath: request.canonicalRepoPath,
-          creationId: created.metadata.creationId,
-          branchName: created.branchName,
-        },
-      };
+      return { created };
     };
 
-    test('records the copy beside the creation marker and is removed while it is untouched', async () => {
-      const { created, options } = await createWithCopy();
+    test('records the copy beside the creation marker', async () => {
+      const { created } = await createWithCopy();
       const gitDir = (await git(created.workingPath, 'rev-parse', '--absolute-git-dir')).trim();
       expect(existsSync(join(gitDir, 'archon-creation-id'))).toBe(true);
       expect(existsSync(join(gitDir, 'archon-copied-files.json'))).toBe(true);
-
-      // Git's own `worktree remove` refuses any untracked file; destroy must pass it.
-      const result = await provider.destroy(created.workingPath, options);
-
-      expect(result.worktreeRemoved).toBe(true);
-      expect(existsSync(created.workingPath)).toBe(false);
-    });
-
-    test('an edited copy is work destroy refuses', async () => {
-      const { created, options } = await createWithCopy();
-      await writeFile(join(created.workingPath, 'settings.json'), '{"a":2}\n');
-
-      await expect(provider.destroy(created.workingPath, options)).rejects.toBeInstanceOf(
-        WorktreeUncommittedChangesError
+      expect(await readUncommittedWork(toWorktreePath(created.workingPath))).toBe(
+        'untouched-copies'
       );
-      expect(await readFile(join(created.workingPath, 'settings.json'), 'utf8')).toBe('{"a":2}\n');
     });
 
     test('a record that cannot be written fails the creation', async () => {

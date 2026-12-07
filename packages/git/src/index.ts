@@ -55,15 +55,14 @@ export {
   countCommitsNotReachedBy,
   hasUncommittedChanges,
   hasUncommittedChangesStrict,
-  readUncommittedWork,
   isBranchMerged,
   isPatchEquivalent,
   isAncestorOf,
   isRevCoveredBy,
   getLastCommitDate,
 } from './branch';
-export type { UncommittedWork } from './branch';
-export { recordUntrackedCopies } from './copy-record';
+export { discardUntouchedCopies, readUncommittedWork, recordUntrackedCopies } from './copy-record';
+export type { UncommittedWork } from './copy-record';
 
 export { GITHUB_COM_HOST, parseGitHubHost, readGitHubHost, resolveGitHubHost } from './github-host';
 export type { GitHubHost } from './github-host';

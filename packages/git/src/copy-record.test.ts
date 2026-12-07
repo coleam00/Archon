@@ -1,4 +1,4 @@
-/** The copy record against real git: which untracked copies removal does not count as work. */
+/** The copy record against real git: which untracked copies merged cleanup may set aside. */
 import { describe, expect, test } from 'bun:test';
 import {
   cpSync,
@@ -12,8 +12,8 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
-import { hasUncommittedChangesStrict, readUncommittedWork } from './branch';
-import { recordUntrackedCopies } from './copy-record';
+import { hasUncommittedChangesStrict } from './branch';
+import { discardUntouchedCopies, readUncommittedWork, recordUntrackedCopies } from './copy-record';
 import { toWorktreePath } from './types';
 
 const trackTempRoot = trackTempRoots();
@@ -29,11 +29,17 @@ function git(cwd: string, ...args: string[]): string {
   return result.stdout.toString().trim();
 }
 
+interface Fixture {
+  repo: string;
+  worktree: string;
+  record: string;
+}
+
 /**
  * A main checkout holding an untracked `settings.json`, a `conf/` directory and an
  * ignored `.env`, and a linked worktree they were copied into, as `copyFiles` does.
  */
-function copiedWorktree(): { repo: string; worktree: string; record: string } {
+function copiedWorktree(): Fixture {
   const root = trackTempRoot(mkdtempSync(join(tmpdir(), 'copy-record-')));
   const repo = join(root, 'repo');
   mkdirSync(repo);
@@ -55,78 +61,108 @@ function copiedWorktree(): { repo: string; worktree: string; record: string } {
   return { repo, worktree, record: join(gitDir, 'archon-copied-files.json') };
 }
 
-async function recorded(): Promise<{ repo: string; worktree: string; record: string }> {
-  const fixture = copiedWorktree();
-  await recordUntrackedCopies(toWorktreePath(fixture.worktree), ['settings.json', 'conf', '.env']);
+async function record(fixture: Fixture): Promise<Fixture> {
+  await recordUntrackedCopies(toWorktreePath(fixture.worktree), fixture.repo, [
+    'settings.json',
+    'conf',
+    '.env',
+  ]);
   return fixture;
 }
 
-describe('the copy record', () => {
-  test('untouched copies are not work, whatever the main checkout does later', async () => {
-    const { repo, worktree } = await recorded();
-    writeFileSync(join(repo, 'settings.json'), '{"a":2}\n');
-    rmSync(join(repo, 'conf'), { recursive: true });
+const read = (fixture: Fixture) => readUncommittedWork(toWorktreePath(fixture.worktree));
 
-    expect(await readUncommittedWork(toWorktreePath(worktree))).toBe('untouched-copies');
-    expect(await hasUncommittedChangesStrict(toWorktreePath(worktree))).toBe(false);
+describe('the copy record', () => {
+  test('untouched copies are set aside, whatever the main checkout does later', async () => {
+    const fixture = await record(copiedWorktree());
+    writeFileSync(join(fixture.repo, 'settings.json'), '{"a":2}\n');
+    rmSync(join(fixture.repo, 'conf'), { recursive: true });
+
+    expect(await read(fixture)).toBe('untouched-copies');
+    // Every other remover keeps the strict rule.
+    expect(await hasUncommittedChangesStrict(toWorktreePath(fixture.worktree))).toBe(true);
   });
 
-  test.each<[string, (worktree: string) => void]>([
-    ['an edited copy', wt => writeFileSync(join(wt, 'settings.json'), '{"a":3}\n')],
+  test.each<[string, (fixture: Fixture) => void]>([
+    ['an edited copy', f => writeFileSync(join(f.worktree, 'settings.json'), '{"a":3}\n')],
     [
       'an edited file in a copied directory',
-      wt => writeFileSync(join(wt, 'conf', 'one.yaml'), 'x'),
+      f => writeFileSync(join(f.worktree, 'conf', 'one.yaml'), 'x'),
     ],
-    ['a new file in a copied directory', wt => writeFileSync(join(wt, 'conf', 'two.yaml'), 'two')],
     [
-      'a copy replaced by a symlink',
-      wt => {
-        rmSync(join(wt, 'settings.json'));
-        symlinkSync(join(wt, 'README.md'), join(wt, 'settings.json'));
+      'a new file in a copied directory',
+      f => writeFileSync(join(f.worktree, 'conf', 'two.yaml'), 'two'),
+    ],
+    [
+      // Same bytes as the recorded copy, so only the file type tells them apart.
+      'a copy replaced by a symlink to an identical file',
+      f => {
+        rmSync(join(f.worktree, 'settings.json'));
+        symlinkSync(join(f.repo, 'settings.json'), join(f.worktree, 'settings.json'));
       },
     ],
-    ['a tracked change beside the copies', wt => writeFileSync(join(wt, 'README.md'), 'edited')],
+    ['a tracked change beside the copies', f => writeFileSync(join(f.worktree, 'README.md'), 'x')],
   ])('%s is work', async (_name, change) => {
-    const { worktree } = await recorded();
-    change(worktree);
+    const fixture = await record(copiedWorktree());
+    change(fixture);
 
-    expect(await readUncommittedWork(toWorktreePath(worktree))).toBe('work');
+    expect(await read(fixture)).toBe('work');
+  });
+
+  test('a file the copy did not write, under a copied directory, is not recorded', async () => {
+    const fixture = copiedWorktree();
+    // What a post-checkout hook writes before setup copies the directory over it.
+    writeFileSync(join(fixture.worktree, 'conf', 'checkout-note'), 'hook output');
+
+    await record(fixture);
+
+    expect(await read(fixture)).toBe('work');
   });
 
   test('an ignored copy is not recorded', async () => {
-    const { worktree, record } = copiedWorktree();
-    rmSync(join(worktree, 'settings.json'));
-    rmSync(join(worktree, 'conf'), { recursive: true });
+    const fixture = copiedWorktree();
+    rmSync(join(fixture.worktree, 'settings.json'));
+    rmSync(join(fixture.worktree, 'conf'), { recursive: true });
 
-    await recordUntrackedCopies(toWorktreePath(worktree), ['.env']);
+    await recordUntrackedCopies(toWorktreePath(fixture.worktree), fixture.repo, ['.env']);
 
-    expect(existsSync(record)).toBe(false);
-    expect(await readUncommittedWork(toWorktreePath(worktree))).toBe('none');
+    expect(existsSync(fixture.record)).toBe(false);
+    expect(await read(fixture)).toBe('none');
   });
 
   test('without a record, an untracked copy is work', async () => {
-    const { worktree } = copiedWorktree();
-
-    expect(await readUncommittedWork(toWorktreePath(worktree))).toBe('work');
+    expect(await read(copiedWorktree())).toBe('work');
   });
 
   test('a record with keys it does not know is still read', async () => {
-    const { worktree, record } = await recorded();
-    const parsed = (await Bun.file(record).json()) as { files: object[] };
+    const fixture = await record(copiedWorktree());
+    const parsed = (await Bun.file(fixture.record).json()) as { files: object[] };
     writeFileSync(
-      record,
+      fixture.record,
       JSON.stringify({ version: 2, files: parsed.files.map(f => ({ ...f, mode: 1 })) })
     );
 
-    expect(await readUncommittedWork(toWorktreePath(worktree))).toBe('untouched-copies');
+    expect(await read(fixture)).toBe('untouched-copies');
   });
 
   test('a malformed record is an error, not a guess', async () => {
-    const { worktree, record } = await recorded();
-    writeFileSync(record, '{"files":[{"path":"settings.json"}]}');
+    const fixture = await record(copiedWorktree());
+    writeFileSync(fixture.record, '{"files":[{"path":"settings.json"}]}');
 
-    await expect(readUncommittedWork(toWorktreePath(worktree))).rejects.toThrow(
-      `Malformed worktree copy record at ${record}`
+    await expect(read(fixture)).rejects.toThrow(
+      `Malformed worktree copy record at ${fixture.record}`
     );
+  });
+
+  test('discarding deletes untouched copies only, and only when nothing else is there', async () => {
+    const untouched = await record(copiedWorktree());
+    await discardUntouchedCopies(toWorktreePath(untouched.worktree));
+    expect(await read(untouched)).toBe('none');
+    expect(existsSync(join(untouched.worktree, '.env'))).toBe(true);
+
+    const edited = await record(copiedWorktree());
+    writeFileSync(join(edited.worktree, 'conf', 'two.yaml'), 'two');
+    await discardUntouchedCopies(toWorktreePath(edited.worktree));
+    expect(existsSync(join(edited.worktree, 'settings.json'))).toBe(true);
   });
 });

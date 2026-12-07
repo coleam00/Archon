@@ -362,7 +362,7 @@ async function finishWorktreeSetup(
 
   const copied = await copyConfiguredFiles(repoPath, worktreePath, worktreeConfig?.copyFiles ?? []);
   // Before postCreate, so a setup command that edits a copy leaves it counted as work.
-  await recordUntrackedCopies(toWorktreePath(worktreePath), copied);
+  await recordUntrackedCopies(toWorktreePath(worktreePath), repoPath, copied);
   // Before postCreate, so a setup command (a cache warm-up) writes into the shared path.
   await linkConfiguredFiles(repoPath, worktreePath, worktreeConfig?.linkFiles ?? []);
 
@@ -634,8 +634,8 @@ async function syncWorkspaceBeforeCreate(
 /**
  * Copy the files the operator listed under `worktree.copyFiles`, returning the
  * destinations copied. A copy of a file the repository does not ignore shows as
- * untracked; the caller records it so removal does not count it as work while it
- * stays unchanged (`recordUntrackedCopies` in `@archon/git`).
+ * untracked; the caller records it so merged cleanup does not count it as work while
+ * it stays unchanged (`recordUntrackedCopies` in `@archon/git`).
  *
  * `.archon` used to be copied unconditionally, because it was the only way a
  * workflow's own commands and scripts could be seen from inside the worktree it

@@ -1940,6 +1940,7 @@
       "cloneRepository",
       "countCommitsAhead",
       "countCommitsNotReachedBy",
+      "discardUntouchedCopies",
       "execFileAsync",
       "fetchWithRetry",
       "findRepoRoot",

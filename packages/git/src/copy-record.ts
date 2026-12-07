@@ -2,21 +2,24 @@
  * The record of the `worktree.copyFiles` copies Git reports as untracked.
  *
  * A copy of a file the repository does not ignore shows in `git status` as untracked,
- * and every removal guard counts an untracked file as work, so a worktree holding
- * one would never be cleaned up. Creation records each such copy's path and content
- * hash in the worktree's private git dir, beside Archon's creation marker. A removal
- * read skips a path only while it is still a regular file with the recorded hash: an
- * edited copy is work again. The hash comes from the copy itself, never from the main
- * checkout, so a later change there does not decide anything here. A checkout without
- * a record (one created before the record existed, the main checkout, an adopted one)
- * keeps the strict rule.
+ * and every removal guard counts an untracked file as work, so a worktree holding one
+ * would never be cleaned up. Creation records each such copy's path and content hash in
+ * the worktree's private git dir, beside Archon's creation marker. A path counts as an
+ * untouched copy only while it is still a regular file with the recorded hash: an edited
+ * copy is work again. The hash is taken at creation, never compared with the main
+ * checkout later, so a later change there decides nothing. A checkout without a record
+ * (one created before the record existed, the main checkout) keeps the strict rule.
+ *
+ * Only the merged sweep sets untouched copies aside, after its verdict has ruled out an
+ * open PR; every other remover keeps `hasUncommittedChangesStrict`.
  */
 
 import { createHash } from 'crypto';
 import { createReadStream } from 'fs';
-import { lstat, readFile, writeFile } from 'fs/promises';
+import { lstat, readFile, unlink, writeFile } from 'fs/promises';
 import { join } from 'path';
 
+import { readRemovalStatus } from './branch';
 import { execFileAsync } from './exec';
 import type { RepoPath, WorktreePath } from './types';
 import { getGitCheckoutIdentity } from './worktree';
@@ -30,13 +33,21 @@ interface CopiedFile {
 }
 
 /**
- * Record which of the just-copied `destinations` Git reports as untracked, with the
- * hash of each one's bytes. Ignored copies never appear in status, so they are never
- * hashed. A symlink is not recorded and stays work. Writes nothing when no copy is
- * untracked; refuses to overwrite an existing record.
+ * What a checkout holds that removal would discard: nothing, only untouched recorded
+ * copies, or work.
+ */
+export type UncommittedWork = 'none' | 'untouched-copies' | 'work';
+
+/**
+ * Record the just-copied `destinations` that Git reports as untracked. A path is recorded
+ * only when it is a regular file whose bytes equal the source it was copied from, so a
+ * file something else wrote under a copied directory (a post-checkout hook, say) stays
+ * work. Ignored copies never appear in status and are never hashed. A symlink is not
+ * recorded. Writes nothing when no copy qualifies; refuses to overwrite a record.
  */
 export async function recordUntrackedCopies(
   worktreePath: WorktreePath,
+  sourceRoot: string,
   destinations: readonly string[]
 ): Promise<void> {
   if (destinations.length === 0) return;
@@ -55,38 +66,62 @@ export async function recordUntrackedCopies(
   for (const entry of statusEntries(stdout)) {
     if (!entry.startsWith('?? ')) continue;
     const path = entry.slice(3);
-    const absolute = join(worktreePath, path);
-    if (!(await lstat(absolute)).isFile()) continue;
-    files.push({ path, sha256: await sha256Of(absolute) });
+    const copy = join(worktreePath, path);
+    const source = join(sourceRoot, path);
+    if (!(await isRegularFile(copy)) || !(await isRegularFile(source))) continue;
+    const sha256 = await sha256Of(copy);
+    if (sha256 === (await sha256Of(source))) files.push({ path, sha256 });
   }
   if (files.length === 0) return;
   const { gitDir } = await getGitCheckoutIdentity(worktreePath);
   await writeFile(join(gitDir, COPY_RECORD), JSON.stringify({ files }), { flag: 'wx' });
 }
 
+/** `hasUncommittedChangesStrict`'s read, with untouched recorded copies set apart. */
+export async function readUncommittedWork(
+  workingPath: RepoPath | WorktreePath
+): Promise<UncommittedWork> {
+  const status = await readRemovalStatus(workingPath);
+  if (status.length === 0) return 'none';
+  return (await untouchedCopies(workingPath, status)) ? 'untouched-copies' : 'work';
+}
+
 /**
- * Whether every record of a non-empty `git status --porcelain=v1 -z` output is an
- * untracked path the checkout's copy record lists, still a regular file with the
- * recorded hash.
+ * Delete the untracked files when every one is an untouched recorded copy, so Git's own
+ * removal sees a clean checkout and stays the final word on everything else (submodules
+ * included). Leaves the checkout alone when it holds anything else.
  */
-export async function onlyUntouchedCopies(
+export async function discardUntouchedCopies(workingPath: RepoPath | WorktreePath): Promise<void> {
+  const status = await readRemovalStatus(workingPath);
+  if (status.length === 0) return;
+  for (const path of (await untouchedCopies(workingPath, status)) ?? []) {
+    await unlink(join(workingPath, path));
+  }
+}
+
+/**
+ * The paths of a non-empty `git status --porcelain=v1 -z` output when every record is an
+ * untracked path the copy record lists, still a regular file with the recorded hash;
+ * otherwise null.
+ */
+async function untouchedCopies(
   workingPath: RepoPath | WorktreePath,
   statusZ: string
-): Promise<boolean> {
+): Promise<string[] | null> {
   const entries = statusEntries(statusZ);
   // Bail out at the first tracked change, before a rename's second field is reached.
-  if (!entries.every(entry => entry.startsWith('?? '))) return false;
+  if (!entries.every(entry => entry.startsWith('?? '))) return null;
   const recorded = await readCopyRecord(workingPath);
-  if (!recorded) return false;
-  for (const entry of entries) {
-    const path = entry.slice(3);
+  if (!recorded) return null;
+  const paths = entries.map(entry => entry.slice(3));
+  for (const path of paths) {
     const sha256 = recorded.get(path);
-    if (sha256 === undefined) return false;
+    if (sha256 === undefined) return null;
     const absolute = join(workingPath, path);
-    if (!(await lstat(absolute)).isFile()) return false;
-    if ((await sha256Of(absolute)) !== sha256) return false;
+    if (!(await isRegularFile(absolute))) return null;
+    if ((await sha256Of(absolute)) !== sha256) return null;
   }
-  return true;
+  return paths;
 }
 
 /** The recorded hash of each copied path, or null when the checkout has no record. */
@@ -128,6 +163,16 @@ async function readCopyRecord(
 /** The records of `git status -z` output, without the empty entry after the final NUL. */
 function statusEntries(statusZ: string): string[] {
   return statusZ.split('\0').filter(entry => entry.length > 0);
+}
+
+/** Whether `path` is a regular file, not following a symlink; false when it is absent. */
+async function isRegularFile(path: string): Promise<boolean> {
+  try {
+    return (await lstat(path)).isFile();
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
+    throw error;
+  }
 }
 
 async function sha256Of(path: string): Promise<string> {

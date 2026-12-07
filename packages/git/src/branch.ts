@@ -1,4 +1,3 @@
-import { onlyUntouchedCopies } from './copy-record';
 import { GitFailure } from './errors';
 import { inspectRemoteBranches } from './remote-branches';
 import { createLogger } from '@archon/paths';
@@ -83,20 +82,20 @@ export async function getUniqueCommitCount(
 }
 
 /**
- * What a checkout holds that removal would discard: nothing, only untouched
- * `worktree.copyFiles` copies recorded at creation (see `copy-record.ts`), or work.
- */
-export type UncommittedWork = 'none' | 'untouched-copies' | 'work';
-
-/**
  * Removal must see untracked and submodule changes regardless of user status settings.
  * Unlike the legacy helper, command failures propagate instead of becoming dirty evidence.
- * Untracked copies that still match the record written at creation are not work; a
- * checkout without a record treats every untracked file as work.
+ * Strict: every untracked file is work, `worktree.copyFiles` copies included. Only the
+ * merged sweep, which has ruled out an open PR, may set untouched copies aside
+ * (`readUncommittedWork` in `copy-record.ts`).
  */
-export async function readUncommittedWork(
+export async function hasUncommittedChangesStrict(
   workingPath: RepoPath | WorktreePath
-): Promise<UncommittedWork> {
+): Promise<boolean> {
+  return (await readRemovalStatus(workingPath)).length > 0;
+}
+
+/** The `git status --porcelain=v1 -z` output removal judges a checkout by. */
+export async function readRemovalStatus(workingPath: RepoPath | WorktreePath): Promise<string> {
   const { stdout } = await execFileAsync(
     'git',
     [
@@ -110,15 +109,7 @@ export async function readUncommittedWork(
     ],
     { timeout: 5 * 60 * 1000 }
   );
-  if (stdout.length === 0) return 'none';
-  return (await onlyUntouchedCopies(workingPath, stdout)) ? 'untouched-copies' : 'work';
-}
-
-/** Whether removal would discard work, as `readUncommittedWork` judges it. */
-export async function hasUncommittedChangesStrict(
-  workingPath: RepoPath | WorktreePath
-): Promise<boolean> {
-  return (await readUncommittedWork(workingPath)) === 'work';
+  return stdout;
 }
 
 /**

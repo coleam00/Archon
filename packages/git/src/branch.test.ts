@@ -13,8 +13,7 @@ describe('git utilities', () => {
   });
 
   describe('hasUncommittedChangesStrict', () => {
-    // Untracked entries read the copy record, which copy-record.test.ts proves on real git.
-    test.each(['', ' M tracked\0'])(
+    test.each(['', '?? new-file\0', ' M tracked\0'])(
       'uses explicit removal status flags and record presence: %j',
       async stdout => {
         execSpy.mockResolvedValue({ stdout, stderr: '' });
