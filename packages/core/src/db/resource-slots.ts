@@ -15,6 +15,7 @@ import {
   type PreparedWorkflowLaunch,
 } from '@archon/workflows/schemas/resource-start';
 import type { RunLimit } from '@archon/workflows/schemas/run-limit';
+import { decideStart, type RunLimitFact } from '@archon/workflows/start-admission';
 import { itemHolder, itemHolders, type ItemRunRow } from '@archon/workflows/item-hold';
 import { InstallHeldError, RunLimitError, WorkflowItemHeldError } from '@archon/workflows/store';
 import { toHydratedTimestamp } from './timestamps';
@@ -302,27 +303,44 @@ export async function readRunLimit(
 }
 
 /**
- * The one rule for whether run `runId` may execute now under the run limit: it passes while
- * its tree already counts (`countedTrees`), since it executes inside its tree's place, and
- * otherwise needs `live < limit`. Every admission point asks it: a hand start's claim or
- * resource admission, a sub-run's creation (asked for its parent), every resume and a
- * cancelled sub-run's recovery. An admitted root, any sub-run of a counted tree, and a paused
- * root therefore pass; a hand start, a failed tree's resume, and a sub-run created or recovered
- * after its whole tree ended need room. The caller asks only for a run it is about to make
- * execute or create. Takes `lockAdmission` only when a
- * limit is set, so an install without one decides claims and resumes as it did before.
+ * The run limit as run `runId` meets it (`decideStart`): absent while its tree already counts
+ * (`countedTrees`), since it executes inside its tree's place, and when no limit is set. An
+ * admitted root, any sub-run of a counted tree, and a paused root therefore pass; a hand start,
+ * a failed tree's resume, and a sub-run created or recovered after its whole tree ended need
+ * room. Without a `runId`, the fact for a new start, which no tree holds yet. Takes
+ * `lockAdmission` only when a limit is set, so an install without one decides claims and
+ * resumes as it did before. A config that cannot be read is carried, not thrown.
+ */
+export async function runLimitFact(
+  query: TransactionQuery,
+  runId?: string
+): Promise<RunLimitFact | undefined> {
+  let limit: number | undefined;
+  try {
+    limit = await loadRunLimit();
+  } catch (error) {
+    return { unreadable: error };
+  }
+  if (limit === undefined) return undefined;
+  await lockAdmission(query);
+  const trees = await countedTrees(query);
+  const root = runId === undefined ? undefined : await treeRoot(query, runId);
+  if (root !== undefined && trees.includes(root)) return undefined;
+  return { limit, live: trees.length, oldest: trees[0] };
+}
+
+/**
+ * Whether the run limit refuses run `runId` now (`runLimitFact`). Every admission point that
+ * does not yet decide through `decideStart` asks it: a hand start's claim, a sub-run's creation
+ * (asked for its parent), every resume and a cancelled sub-run's recovery. The caller asks only
+ * for a run it is about to make execute or create.
  */
 export async function runLimitRefusal(
   query: TransactionQuery,
   runId: string
 ): Promise<RunLimitError | undefined> {
-  const limit = await loadRunLimit();
-  if (limit === undefined) return undefined;
-  await lockAdmission(query);
-  const trees = await countedTrees(query);
-  const root = await treeRoot(query, runId);
-  if (root !== undefined && trees.includes(root)) return undefined;
-  return trees.length >= limit ? new RunLimitError({ limit, live: trees.length }) : undefined;
+  const held = decideStart({ runLimit: await runLimitFact(query, runId) });
+  return held?.holds === 'run-limit' ? new RunLimitError(held.runLimit) : undefined;
 }
 
 /**
@@ -552,7 +570,7 @@ export async function removeResourceSlotHolder(
 /**
  * Whether admitting the pending run now would certainly find its slot full, read without a
  * transaction (`ResourceStartStore.pendingRunSlotFull`). Live holders that fill the capacity
- * block every admission `resourceStartBlocker` decides, whatever else the slot holds.
+ * block every admission `decideStart` decides, whatever else the slot holds.
  *
  * Waiting hand starts are not queued among themselves: the first check after a slot frees takes
  * it. A release counts once it commits, wherever it runs, so a check that overlaps it can find
