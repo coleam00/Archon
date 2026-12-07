@@ -1,9 +1,10 @@
 /**
- * What an attention queue item no run holds says, for every surface that shows it: the CLI
- * prints these lines under the item's heading, and the server serves them so the Web UI
- * shows the same text and the same next step. Commands are spelled for the CLI, since that
+ * What an attention queue item no run holds, or a stall, says, for every surface that shows
+ * it: the CLI prints these lines under the item's heading, and the server serves them so the
+ * Web UI shows the same text and the same next step. Commands are spelled for the CLI, since that
  * is where an operator runs them.
  */
+import { formatAge } from '@archon/paths/duration';
 import type { AttentionQueueItem, RunAttentionQueueItem } from './attention-queue';
 import { CLI_WORKFLOW_SURFACE, spellWorkflowCommand } from './deps';
 import { PACK_SETTING_ORIGIN_TEXT } from './pack-settings';
@@ -215,7 +216,24 @@ function failedLines(
   ];
 }
 
-/** An item `isHeldByRun` turned away: no paused run holds it. */
+/** The two actions a stall leaves: nothing ends the turn by itself. */
+export const stallActionsLine = (runId: string): string =>
+  `end the run's stalled turns, which discards their unfinished work: ${command(`end-turn ${runId}`)}; or keep waiting: the run is still running`;
+
+/** What a stall says: how long the node's open calls made no progress, each call, what to do. */
+export function stalledLines(item: Extract<AttentionQueueItem, { kind: 'stalled' }>): string[] {
+  const { id, node } = item.run;
+  return [
+    `${node}: no progress on its open calls for ${formatAge(item.quietSince)} (since ${item.quietSince})`,
+    ...item.calls.map(
+      call =>
+        `open call: ${call.name}${call.title === undefined ? '' : `: ${oneLine(call.title)}`} (running ${formatAge(call.startedAt)})`
+    ),
+    stallActionsLine(id),
+  ];
+}
+
+/** An item `isHeldByRun` turned away: no run holds it. */
 type ItemWithoutRun = Exclude<AttentionQueueItem, RunAttentionQueueItem>;
 
 /**

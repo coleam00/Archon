@@ -21,10 +21,12 @@ import {
   openApiRouteRegistrar,
 } from './api-route-kit';
 import {
+  updatedUserAiPrefsResponseSchema,
   userAiPrefsResponseSchema,
   updateUserTiersBodySchema,
   updateUserAliasesBodySchema,
   updateUserDefaultBodySchema,
+  type UpdatedUserAiPrefsResponse,
 } from './schemas/user-ai-prefs.schemas';
 
 const userAiPrefsGetRoute = createRoute({
@@ -55,7 +57,7 @@ const userAiPrefsTiersRoute = createRoute({
   },
   responses: {
     200: {
-      content: { 'application/json': { schema: userAiPrefsResponseSchema } },
+      content: { 'application/json': { schema: updatedUserAiPrefsResponseSchema } },
       description: 'Updated prefs',
     },
     400: jsonError('Unknown provider or invalid effort'),
@@ -77,7 +79,7 @@ const userAiPrefsAliasesRoute = createRoute({
   },
   responses: {
     200: {
-      content: { 'application/json': { schema: userAiPrefsResponseSchema } },
+      content: { 'application/json': { schema: updatedUserAiPrefsResponseSchema } },
       description: 'Updated prefs',
     },
     400: jsonError('Invalid alias name, unknown provider, or invalid effort'),
@@ -144,8 +146,9 @@ export function registerUserAiPrefsRoutes(app: OpenAPIHono): void {
       patch[tier] = toCleanEntry(entry);
     }
     try {
-      await setUserTiers(web.userId, patch);
-      return c.json(await getUserAiPrefs(web.userId));
+      const dropped = await setUserTiers(web.userId, patch);
+      const prefs = await getUserAiPrefs(web.userId);
+      return c.json({ ...prefs, dropped } satisfies UpdatedUserAiPrefsResponse);
     } catch (err) {
       getLog().error({ err: err as Error, userId: web.userId }, 'auth.user_ai_prefs_tiers_failed');
       return apiError(c, 500, 'Failed to update AI tier preferences');
@@ -169,8 +172,9 @@ export function registerUserAiPrefsRoutes(app: OpenAPIHono): void {
       patch[name] = toCleanEntry(entry);
     }
     try {
-      await setUserAliases(web.userId, patch);
-      return c.json(await getUserAiPrefs(web.userId));
+      const dropped = await setUserAliases(web.userId, patch);
+      const prefs = await getUserAiPrefs(web.userId);
+      return c.json({ ...prefs, dropped } satisfies UpdatedUserAiPrefsResponse);
     } catch (err) {
       getLog().error(
         { err: err as Error, userId: web.userId },

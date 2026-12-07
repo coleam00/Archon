@@ -255,7 +255,7 @@ function withdrawn(
       return {
         ok: false,
         code: 'not_an_ask',
-        error: `Item '${ref}' is held by a paused run; answer it, or abandon the run.`,
+        error: `Item '${ref}' cannot be withdrawn: only an ask, or the open waits, a completed run left can be.`,
       };
     case 'refused':
       return {

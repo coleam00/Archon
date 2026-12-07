@@ -3055,6 +3055,7 @@ it('validate and dry run use the CLI user AI preferences and refuse unusable one
   for (const [name, model] of [
     ['aliased', "'@reviewer'"],
     ['literal', 'sonnet'],
+    ['tiered', 'large'],
   ])
     writeFileSync(
       join(workflows, `${name}.yaml`),
@@ -3113,6 +3114,26 @@ it('validate and dry run use the CLI user AI preferences and refuse unusable one
     }
     await setUser('alias', '@reviewer');
     expect((await validate('aliased')).status).toBe(0);
+
+    // A default that names one refuses only what resolves through the default.
+    const storeDefault = (provider: string | null) => {
+      const db = new Database(join(home, 'archon.db'));
+      db.run('UPDATE remote_agent_user_ai_prefs SET default_provider = ?', [provider]);
+      db.close();
+    };
+    storeDefault('retired-provider');
+    for (const result of [await validate('aliased'), await dryRun('aliased')])
+      expect(result.status, result.stdout + result.stderr).toBe(0);
+    for (const { status, stdout, stderr } of [
+      await validate('tiered'),
+      await dryRun('tiered'),
+      await cli(['workflow', 'run', 'tiered', 'hi', '--no-worktree']),
+    ]) {
+      expect(status).toBe(1);
+      expect(stdout + stderr).toContain('archon ai default');
+      expect(stdout + stderr).not.toContain('retired-provider');
+    }
+    storeDefault(null);
 
     store('tiers', { medium: {} });
     expect((await setUser('tier', 'small')).stdout).toContain('medium');

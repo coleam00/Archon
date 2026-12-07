@@ -28,7 +28,8 @@ import {
 import { serializeLoggedError } from '../../../paths/src/log-error-serializer';
 import { handleMessage } from './orchestrator-agent';
 import { resolveChatModelRequest, resolveTitleRequest, titleRequestOptions } from './chat-request';
-import { UserAiPrefsError } from '@archon/workflows/base-ai-profile';
+import { buildBaseAiProfile, UserAiPrefsError } from '@archon/workflows/base-ai-profile';
+import type { UserAiPrefs } from '../db/user-ai-prefs-store';
 import {
   buildAiProfile,
   TIER_SETTINGS_PATH,
@@ -464,6 +465,22 @@ describe('per-user AI prefs in chat + tier-fallback nudge', () => {
     }
   );
 
+  test('a new chat replies on its own tier without a title when the title needs a broken default', async () => {
+    mockGetOrCreateConversation.mockReturnValueOnce(
+      Promise.resolve(makeConversation({ user_id: 'user-9', title: null }))
+    );
+    mockRequireUserAiPrefs.mockResolvedValueOnce({
+      tiers: { large: { provider: 'claude', model: 'opus' } },
+      unusableDefault: new UserAiPrefsError('default provider or model', new Error('x')),
+    });
+    mockGenerateAndSetTitle.mockClear();
+
+    await handleMessage(makePlatform(), 'conv-1', 'Hello', { actor: operator });
+
+    expect(mockSendQuery).toHaveBeenCalledTimes(1);
+    expect(mockGenerateAndSetTitle).not.toHaveBeenCalled();
+  });
+
   // The creator fallback is for a turn with no sender, not for one that could not be read.
   test('a sender whose record could not be read refuses the turn', async () => {
     mockRequireUserAiPrefs.mockClear();
@@ -644,6 +661,19 @@ describe('resolveChatModelRequest', () => {
     const logged = JSON.stringify(serializeLoggedError(error));
     expect(logged).toContain('UserAiPrefsError');
     expect(logged).not.toContain('private-pin');
+  });
+
+  test('an unusable stored default refuses a model pin and an unbound tier, not a bound one', () => {
+    const unusableDefault = new UserAiPrefsError('default provider or model', new Error('x'));
+    const chat = (prefs: UserAiPrefs) => {
+      const stored = { ...prefs, unusableDefault };
+      const profile = buildBaseAiProfile(stored, { assistant: 'claude' });
+      return resolveChatModelRequest(profile, 'claude', stored, emptyConfig);
+    };
+    const tiers = { large: { provider: 'codex', model: 'gpt-5.5' } };
+    expect(() => chat({})).toThrow(unusableDefault);
+    expect(() => chat({ tiers, defaultModel: 'm' })).toThrow(unusableDefault);
+    expect(chat({ tiers })).toMatchObject(tiers.large);
   });
 
   test('install assistants.<p>.model outranks the BUILT-IN large tier default', () => {

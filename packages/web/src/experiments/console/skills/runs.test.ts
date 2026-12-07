@@ -204,7 +204,8 @@ test('attention list keeps asks no run holds apart from run items, with refusals
     lines: { 'ask:a1': ['Keep it?'] },
   });
   expect<unknown>(await listRunsNeedingAttention()).toEqual({
-    runs: [toRun(detailFixture.run)],
+    // The row names no item, as a sub-run's does not; the queue item does.
+    runs: [{ ...toRun(detailFixture.run), itemKey: 'issues/8' }],
     ownerLost: [],
     asks: [ask],
     entries: [],
@@ -313,6 +314,40 @@ describe('an entry no run holds that is not an ask', () => {
         pausedAt: null,
         lines: refusedLines,
       },
+    ]);
+  });
+
+  test('a stalled run is an entry that names its run', async () => {
+    const held = { artifactsDir: null, transcript: null, workingPath: null, branch: null };
+    const ref = 'run-3:stream';
+    respond({
+      runs: [],
+      items: [
+        {
+          kind: 'stalled',
+          ref,
+          project: null,
+          priority: false,
+          revision: 1,
+          labels: {},
+          pausedAt: '2026-12-07T03:06:00.000Z',
+          run: {
+            id: 'run-3',
+            workflow: 'review',
+            parentRunId: null,
+            fanOut: null,
+            context: held,
+            node: 'inspect',
+          },
+          quietSince: '2026-12-07T02:36:00.000Z',
+          calls: [],
+        },
+      ],
+      answerRefusals: {},
+      lines: { [ref]: ['inspect: quiet'] },
+    });
+    expect((await listRunsNeedingAttention()).entries).toMatchObject([
+      { ref, kind: 'stalled', run: { id: 'run-3', workflow: 'review' }, lines: ['inspect: quiet'] },
     ]);
   });
 

@@ -53,6 +53,8 @@ Doctor does not check forge access for the bundled SDLC pack. The engine checks 
 
 Without a resolved default provider, doctor checks discoverable workflows using the runtime provider resolver. If a workflow needs a default, doctor fails and names `archon ai default <provider>` and `archon setup`. Workflows that explicitly select their providers remain supported without a default. When every workflow file loads and no workflow needs a provider (including an empty workflow set), a healthy empty provider inventory is skipped. Otherwise, no registered providers fails and prints `archon provider add <claude|codex|pi>`. The Workflow files check discovers workflows whether or not a default provider is set and fails naming each file that does not load. Broken installed plugins still fail. Stale maintained plugins fail with their installed and CLI versions and the reinstall command.
 
+The Workflow providers check resolves models with your user-scope [AI settings](#ai), as a run does. It fails, with or without a default provider, when those settings cannot be read or a stored tier or alias is not valid, and when a workflow needs a tier, alias or default that cannot be used, for example because its provider is not installed. It warns about one that no workflow needs. Each message names the command that repairs the setting, or points to the Database check when the settings cannot be read. Without a CLI identity, and with `store: files`, there are no user-scope settings to check.
+
 The AI credentials check uses each connected credential the way a database-store run would: it decrypts it and refreshes an expired subscription grant (saving the rotated grant only if the credential it refreshed is still stored). It prints one line per credential and fails when one cannot be used (it cannot be read, the vendor rejected the refresh, or the refresh replaced the refresh token and the new grant could not be saved), naming the command that reconnects it. It warns when a credential could not be verified, for example because the vendor was unreachable or a concurrent credential change superseded the refresh. Run doctor again to verify the replacement. An API key is reported usable once it decrypts; only a model request proves the vendor accepts it.
 
 The assistant login check uses the merged configuration and the provider's own runtime, unless that model's vendor already has a credential connected in Archon that the assistant can use. Provider specifics:
@@ -1474,10 +1476,13 @@ inspect the run normally with `workflow get <run-id>`.
 ### `workflow attention`
 
 List, count, stream or read the [attention queue](/getting-started/operate/): readable paused
-runs that need an answer or inspection, plus observable provider usage- and rate-limit waits.
+runs that need an answer or inspection, stalled running runs, and observable provider usage- and rate-limit waits.
 Batch reads report unreadable stored rows and affected paused parents through `degraded` warnings, described below.
 Branch on `kind`: `attention` and `awaiting_response` accept answers, `usage_limit`
-continues automatically after reset, and `unreadable` needs inspection. `stopped` is an
+continues automatically after reset, and `unreadable` needs inspection. `stalled` is a node of
+a running run whose open `calls` made no progress since `quietSince`; it takes no answer, and
+[`workflow end-turn`](#workflow-end-turn) ends the turn and discards its unfinished work.
+`stopped` is an
 item whose last step ended in an outcome no step followed and left no ask; it takes no
 answer, and a new step on the item (not a run of a workflow that observes it),
 [ending the item](#workflow-end) or
@@ -2163,7 +2168,7 @@ instead of `settled`. A refusal exits 1 and prints `{ ok: false, error, message 
 `error` is `unknown` (nothing the caller may answer has the ref), `closed`, `moved`,
 `takes_no_answer` (an overdue wait is withdrawn, not answered), `already_answered`,
 `already_replaced`, `already_met` (waits an event already met), `not_an_ask` (a
-`--withdraw` of an item a paused run holds) or `error`. Withdrawing an ask or waits that are
+`--withdraw` of any other item, which cannot be withdrawn) or `error`. Withdrawing an ask or waits that are
 already withdrawn is not a refusal: it exits 0 with `{ ok: true, action: "withdraw",
 unchanged: true }`. The HTTP equivalents are
 `POST /api/attention/answer` and `POST /api/attention/withdraw`.
@@ -2552,8 +2557,8 @@ archon workflow wait <run-id> --json
 ```
 
 Before a result, open tools and reported background work remain running when silent. After
-`workflows.toolCallAttentionMs` without progress (30 minutes by default), attention
-shows their node, provider, sanitized description and idle duration. A silent turn
+`workflows.toolCallAttentionMs` without progress (30 minutes by default), a `stalled` item in
+[`workflow attention`](#workflow-attention) shows their node, provider, sanitized description and idle duration. A silent turn
 with no open tool or reported background work still fails after its node's
 `idle_timeout` and follows its existing retry policy. After a result, silence also
 counts toward `idle_timeout` while waiting for settlement, even with live work;
@@ -3275,7 +3280,7 @@ The config subcommands (`tier`, `alias`, `default`) edit the same `tiers:`, `ali
 - `install` (the default) writes `~/.archon/config.yaml`, shared by everyone on the install.
 - `user` writes your personal preferences row in Archon's database. Your tiers, aliases and default then override the install config for runs and chats you start, and nobody else's. It needs a CLI identity but not `TOKEN_ENCRYPTION_KEY`, because model names are not secrets. `ai tier list` and `ai alias list` show both scopes and mark your overrides `[just you]`. The console's "This install / Just me" toggle edits the same scopes.
 
-A run, dry run, `validate workflows` or chat message that resolves a model through your user-scope settings is refused when they cannot be read or a stored one is not valid, because the install config could name another model or provider. The error names the fix: `archon doctor` when the read failed, otherwise the `ai tier`, `ai alias` or `ai default` command to run with `--scope user`. A user-scope `set` or `unset` of a tier or alias also removes the stored tiers or aliases that cannot be read as a provider and model, and prints their names. A tier or alias whose provider is not installed is different: only what uses that tier or alias is refused, and writes to others keep it, so it works again when you reinstall the provider. `set` or `unset` it by name to repair it without the provider. A workflow starts anyway when each of its AI nodes uses a literal model, no model, or a tier or alias the run itself binds with `--config` or `--model`, and it has no `workflow:` node: a child run resolves its models from the parent's record. Chat always needs these settings.
+A run, dry run, `validate workflows` or chat message that resolves a model through your user-scope settings is refused when they cannot be read or a stored one is not valid, because the install config could name another model or provider. The error names the fix: `archon doctor` when the read failed, otherwise the `ai tier`, `ai alias` or `ai default` command to run with `--scope user`. A user-scope `set` or `unset` of a tier or alias also removes the stored tiers or aliases that cannot be read as a provider and model, and prints their names. A tier or alias whose provider is not installed is different: only what uses that tier or alias is refused, and writes to others keep it, so it works again when you reinstall the provider. `set` or `unset` it by name to repair it without the provider. A default that is not valid, or whose provider is not installed, refuses only what resolves through the default: a tier that neither your settings, the install config nor the run sets, a chat message when you pinned a default chat model, and a workflow with a `workflow:` node unless all three tiers are set. When the settings cannot be read or a stored tier or alias is not valid, a workflow starts anyway when each of its AI nodes uses a literal model, no model, or a tier or alias the run itself binds with `--config` or `--model`, and it has no `workflow:` node: a child run resolves its models from the parent's record. Chat does not.
 
 A run or chat message whose user cannot be looked up is refused, whatever models it uses, because it would otherwise run without that user's connected credentials, on the install's own provider login. Nothing is started. Check the database with `archon doctor`, then try again. The command exits with status 1 and prints the message to stderr, or to stdout as `{ "ok": false, "error" }` with `--json`. It never prompts. Only a failed lookup is refused: a name in `ARCHON_USER_ID` that Archon has not seen creates that user, a run with no CLI identity starts without a user, and a resumed run keeps the user it started with.
 
@@ -3744,7 +3749,7 @@ archon trigger schedule install --binding "$BINDING"
 
 ### `forge`
 
-`archon forge <operation> --data <json>` runs one forge operation through the installed forge plugin; `archon forge --help` lists the operations, and `archon forge <operation> --help` prints that operation's request fields and a minimal example `--data` value. Reads return structured observations. Writes report whether they were applied and verified, refused, applied but unverified, or left with an unknown outcome. Pass a request that carries authored text with `--data-file <path>` so it stays out of argv. `archon forge metadata --data '{"host":"github.com"}' --json` inspects the selected plugin's capabilities without credentials or a forge operation.
+`archon forge <operation> --data <json>` runs one forge operation through the installed forge plugin; `archon forge --help` lists the operations, and `archon forge <operation> --help` prints that operation's request fields and one or more template `--data` values. Reads return structured observations. Writes report whether they were applied and verified, refused, applied but unverified, or left with an unknown outcome. Pass a request that carries authored text with `--data-file <path>` so it stays out of argv. `archon forge metadata --data '{"host":"github.com"}' --json` inspects the selected plugin's capabilities without credentials or a forge operation.
 
 `archon forge check --data '{"host":"github.com","operations":["pr.view","pr.merge"]}' --json` answers, before a workflow spends on agents, whether a plugin serves the host, supports every named operation and has a credential. Pass `remote` (a git remote URL) instead of `host` to select the plugin a `resolve` of that remote would, or `repo` (`{"host":…,"path":…}`) to name a repository. A `host` check runs no forge operation; a `remote` or `repo` check whose plugin advertises `pr.view` also makes one read with the credential, a `pr.view` by head that needs pull-request read on the repository, and refuses `authorization` for a credential the forge rejects or that lacks that permission and `not_found` for a repository it cannot see. It exits 1 with a typed reason and, for a reason the operator fixes, a `remedy`. The engine runs it at the start of every run of a pack that declares forge needs. See [Check forge access before a run spends](/reference/forge/#check-forge-access-before-a-run-spends).
 
