@@ -5,7 +5,7 @@ import {
   holdsCheckout,
   type CheckoutCandidate,
 } from '../checkout-rule';
-import type { ReusableCheckout } from '../checkout-keys';
+import { sameCheckout, type ReusableCheckout } from '../checkout-keys';
 import { isTerminalRunStatus, type WorkflowRun } from '../schemas/workflow-run';
 import type { CheckoutClaimedRun, CheckoutUse } from '../store';
 import type { AdmissionTransaction } from './admission-transaction';
@@ -37,7 +37,7 @@ export async function claimCheckout(
     if (
       !isTerminalRunStatus(other.status) &&
       other.id !== run.id &&
-      (other.working_path === null || other.working_path === path)
+      (other.working_path === null || sameCheckout(other.working_path, path))
     )
       candidates.push({ ...other, ...(await admittedLaunch(admission, other)) });
   const decision = decideCheckout({

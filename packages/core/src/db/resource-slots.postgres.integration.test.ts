@@ -258,7 +258,7 @@ describe.skipIf(!baseUrl)('resource slot holders — real Postgres behavior', ()
         sql: waits.dueWorkflowContinuationsSql(),
         params: ['2026-01-01T00:00:00.000Z', 25, 0],
       },
-      startHolders: users.startHoldersQuery('/w/7'),
+      startHolders: { sql: users.startHoldersSql(), params: [] },
     };
 
     // Rows each plan node on the run table produced or filtered out, summed over its loops.
@@ -283,10 +283,9 @@ describe.skipIf(!baseUrl)('resource slot holders — real Postgres behavior', ()
         { work: own, seqScans: seq }
       );
     };
-    // The history is 30,000 runs. Admission and the wake pass may read the live runs and
-    // candidates (running, paused, the due schedule and the first test's live run); the path
-    // lookup reads only the live runs on its checkout, which has none, and those that record
-    // no path, which is the first test's live run: once as a candidate and once as a row.
+    // The history is 30,000 runs. Admission, the checkout's holder read and the wake pass may
+    // read the live runs and candidates (running, paused, the due schedule and the first test's
+    // live run).
     const live = 6 + 2000 + 1 + 1;
     const historyReads = async (): Promise<[string, { work: number; seqScans: number }][]> => {
       const offenders: [string, { work: number; seqScans: number }][] = [];
@@ -296,8 +295,7 @@ describe.skipIf(!baseUrl)('resource slot holders — real Postgres behavior', ()
           params
         );
         const work = runTableWork(explained.rows[0]['QUERY PLAN'][0].Plan);
-        if (work.seqScans > 0 || work.work > (name === 'startHolders' ? 2 : live))
-          offenders.push([name, work]);
+        if (work.seqScans > 0 || work.work > live) offenders.push([name, work]);
       }
       return offenders;
     };

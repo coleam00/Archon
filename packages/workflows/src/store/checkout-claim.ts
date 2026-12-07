@@ -1,5 +1,5 @@
 import { realpath } from 'node:fs/promises';
-import { resolve } from 'node:path';
+import { sameCheckout } from '../checkout-keys';
 import type { WorkflowRun } from '../schemas/workflow-run';
 import { CheckoutMovedError } from './errors';
 
@@ -33,7 +33,7 @@ export async function recordedSpelling(
   { working_path: recorded }: Pick<WorkflowRun, 'working_path'>,
   cwd: string
 ): Promise<string> {
-  if (recorded === null || resolve(recorded) === resolve(cwd)) return cwd;
+  if (recorded === null || sameCheckout(recorded, cwd)) return cwd;
   const [from, to] = await Promise.all(
     [recorded, cwd].map(path => realpath(path).catch(() => undefined))
   );
@@ -48,9 +48,7 @@ export function movedCheckoutRefusal(
   run: Pick<WorkflowRun, 'id' | 'working_path'>,
   cwd: string | undefined
 ): CheckoutMovedError | undefined {
-  return run.working_path === null ||
-    cwd === undefined ||
-    resolve(run.working_path) === resolve(cwd)
+  return run.working_path === null || cwd === undefined || sameCheckout(run.working_path, cwd)
     ? undefined
     : new CheckoutMovedError(run.id);
 }

@@ -7,12 +7,13 @@ import {
   preparedBindingStart,
   skippedFireNotice,
   resourceStartBlocker,
+  startBlocker,
 } from '@archon/workflows/resource-start-store';
 import type {
   HeldPreparation,
   PreparedBindingInput,
   RefusedPreparation,
-  ResourceBlocker,
+  StartBlocker,
   ResourceStartRequestInspection,
   QueuedResourceStartInspection,
   SkippedItemStart,
@@ -207,7 +208,7 @@ export async function admitPendingRun(input: {
   resource: string;
   capacity: number;
   launch: PreparedWorkflowLaunch;
-}): Promise<ResourceBlocker | null> {
+}): Promise<StartBlocker | null> {
   const launch = preparedWorkflowLaunchSchema.parse(input.launch);
   const id = launch.run.id;
   return getDatabase().withTransaction(async query => {
@@ -237,7 +238,7 @@ export async function admitPendingRun(input: {
       run.rows[0]?.parent_run_id == null
         ? undefined
         : await checkoutSharers(query, id, launch.execution.cwd);
-    const blocker = resourceStartBlocker(
+    const blocker = startBlocker(
       await resourceStartOccupancy(query, input.resource, capacity, { sharers }),
       launch,
       DIRECT_START_HOST_ID,

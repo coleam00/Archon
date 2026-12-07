@@ -7,7 +7,7 @@
 import { createLogger } from '@archon/paths';
 import type { IWorkflowPlatform, WorkflowDeps } from './deps';
 import { safeSendMessage, sendCriticalMessage } from './platform-messages';
-import type { ResourceBlocker } from './resource-start-store';
+import type { StartBlocker } from './resource-start-store';
 import type { ResolvedWorkflow, WorkflowExecutionResult, WorkflowRun } from './schemas';
 import {
   ADMISSION_CHECKOUT_GUARD_METADATA_KEY,
@@ -109,32 +109,21 @@ export async function waitForTurn(input: {
   }
 }
 
-/**
- * The hold behind `blocker`. A run of the same workflow on the same item holds the item,
- * not a slot: admission checks the item first and reports the holding run either way.
- * A run in the same checkout is reported as holding it, not the resource: the start waits for
- * it whether or not a slot is free.
- */
+/** The hold behind `blocker`, for the reason admission gave (`StartBlocker`). */
 async function resourceHold(
   deps: WorkflowDeps,
   workflowRun: WorkflowRun,
   resource: string,
-  blocker: ResourceBlocker,
-  cwd: string
+  blocker: StartBlocker
 ): Promise<StartHold> {
-  const holder = blocker.kind === 'run' ? await deps.store.getWorkflowRun(blocker.id) : null;
-  if (
-    workflowRun.item_id !== null &&
-    holder?.item_id === workflowRun.item_id &&
-    holder.workflow_name === workflowRun.workflow_name
-  ) {
+  if (blocker.holds === 'item' && workflowRun.item_id !== null) {
     const item = await deps.store.getItem(workflowRun.item_id);
-    return itemHold(item?.key ?? workflowRun.item_id, blocker.id, holder.workflow_name);
+    return itemHold(item?.key ?? workflowRun.item_id, blocker.id, workflowRun.workflow_name);
   }
-  if (holder?.working_path === cwd)
+  if (blocker.holds === 'checkout')
     return {
-      waiting: `this checkout, held by run ${holder.id} ('${holder.workflow_name}'). The run starts once that run ends and resource '${resource}' has a free slot.`,
-      refusal: `This checkout is held by run ${holder.id} ('${holder.workflow_name}'), so resource '${resource}' gives no slot; the start does not wait.`,
+      waiting: `this checkout, held by run ${blocker.id}. The run starts once that run ends and resource '${resource}' has a free slot.`,
+      refusal: `This checkout is held by run ${blocker.id}, so resource '${resource}' gives no slot; the start does not wait.`,
       log: { resource, blocker },
     };
   const held = `${blocker.kind === 'run' ? 'held by run' : 'behind queued start'} ${blocker.id}`;
@@ -256,20 +245,18 @@ export async function holdWorkflowResource(
     workflowRun,
     noWait,
     attempt: async () => {
-      let blocker: ResourceBlocker | null;
       try {
         const runId = workflowRun.id;
         if (lastHeld && (await deps.store.pendingRunSlotFull({ resource, capacity, runId })))
           return { held: lastHeld };
-        blocker = await deps.store.admitPendingRun({ resource, capacity, launch });
+        const blocker = await deps.store.admitPendingRun({ resource, capacity, launch });
+        if (!blocker) return { done: undefined };
+        lastHeld = await resourceHold(deps, workflowRun, resource, blocker);
       } catch (error) {
         if (error instanceof InstallHeldError) lastHeld = installHold(error.hold);
         else if (error instanceof RunLimitError) lastHeld = runLimitHold(error.runLimit);
         else return { done: await endResourceWait(deps, workflowRun, resource, error, refuse) };
-        return { held: lastHeld };
       }
-      if (!blocker) return { done: undefined };
-      lastHeld = await resourceHold(deps, workflowRun, resource, blocker, cwd);
       return { held: lastHeld };
     },
   });

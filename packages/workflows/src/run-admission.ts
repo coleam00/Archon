@@ -5,6 +5,7 @@ import {
   checkoutUse,
   currentExecutionOwner,
   executionClaim,
+  movedCheckoutRefusal,
   recordedSpelling,
   type CheckoutClaimedRun,
 } from './store';
@@ -192,7 +193,6 @@ async function startFreshRun(
       deps,
       platform,
       conversationId,
-      cwd,
       opts.preCreatedRun,
       opts,
       dispatch
@@ -341,18 +341,25 @@ async function claimPendingRun(
   execContext: NonNullable<ExecuteWorkflowOptions['execContext']>,
   { onExecutionClaimed, noWait }: ExecuteWorkflowOptions
 ): Promise<RunPhase<{ sample: CheckoutSample } & Pick<CheckoutClaimedRun, 'checkoutShared'>>> {
+  // Decided before any wait: a run that recorded another checkout can never start here.
+  const claimPath = await recordedSpelling(workflowRun, cwd);
+  const moved = movedCheckoutRefusal(workflowRun, claimPath);
+  if (moved)
+    return {
+      stopped: true,
+      result: await refuseStart(deps, platform, conversationId, workflowRun, moved.message),
+    };
   const refused = await holdWorkflowResource(
     deps,
     platform,
     conversationId,
-    cwd,
+    claimPath,
     workflow,
     workflowRun,
     noWait === true
   );
   if (refused) return { stopped: true, result: refused };
   const claim: { run?: CheckoutClaimedRun | null; error?: unknown } = {};
-  const claimPath = await recordedSpelling(workflowRun, cwd);
   const itemRefused = await waitForTurn({
     deps,
     platform,
@@ -423,6 +430,7 @@ async function claimPendingRun(
   }
   onExecutionClaimed?.(executionClaim(claimed.metadata));
   workflowRun.status = claimed.status;
+  workflowRun.working_path = claimed.working_path;
   workflowRun.started_at = claimed.started_at;
   workflowRun.active_phase_started_at = claimed.active_phase_started_at;
   // The run's starting checkout is sampled the moment execution ownership is won, with
@@ -521,7 +529,6 @@ async function stampPreCreatedRun(
   deps: WorkflowDeps,
   platform: IWorkflowPlatform,
   conversationId: string,
-  cwd: string,
   preCreatedRun: WorkflowRun,
   opts: ExecuteWorkflowOptions,
   dispatch: RunDispatch
@@ -530,7 +537,6 @@ async function stampPreCreatedRun(
   try {
     await deps.store.updateWorkflowRun(preCreatedRun.id, {
       metadata: invocationMetadata,
-      ...(preCreatedRun.working_path === null ? { working_path: cwd } : {}),
     });
   } catch (error) {
     const err = error as Error;
@@ -568,7 +574,6 @@ async function stampPreCreatedRun(
     stopped: false,
     value: {
       ...preCreatedRun,
-      working_path: preCreatedRun.working_path ?? cwd,
       metadata: {
         ...preCreatedRun.metadata,
         ...invocationMetadata,

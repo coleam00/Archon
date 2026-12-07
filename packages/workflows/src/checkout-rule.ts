@@ -5,7 +5,7 @@
  * in the write that moves the run, so nothing checks the checkout afterwards. Nothing about
  * the hold is stored: the rule reads runs and start requests.
  */
-import { checkoutKeys, pathCheckout, type ReusableCheckout } from './checkout-keys';
+import { checkoutKeys, pathCheckout, sameCheckout, type ReusableCheckout } from './checkout-keys';
 import { holdsItem } from './item-hold';
 import type { PreparedWorkflowLaunch } from './schemas/prepared-launch';
 import { readSubrunMetadata } from './schemas/run-metadata';
@@ -41,7 +41,7 @@ export function checkoutHolderIds(
         holdsCheckout(run) &&
         (run.working_path === null
           ? checkoutKeys(run.launch, null, reusable).has(pathCheckout(path))
-          : run.working_path === path)
+          : sameCheckout(run.working_path, path))
     )
     .map(run => run.id);
 }
@@ -76,7 +76,8 @@ export function decideCheckout(input: {
   }
   const ancestors = lineage(id, runs).slice(1);
   return {
-    shared: others.length > 0 || ancestors.some(ancestor => ancestor.working_path === path),
+    shared:
+      others.length > 0 || ancestors.some(ancestor => sameCheckout(ancestor.working_path, path)),
   };
 }
 
@@ -133,7 +134,7 @@ export function fanOutOf(
   path: string
 ): { parentRunId: string; nodeId: string } | undefined {
   const { parentNodeId, childIndex } = readSubrunMetadata(run.metadata);
-  return run.working_path === path &&
+  return sameCheckout(run.working_path, path) &&
     run.parent_run_id &&
     parentNodeId !== undefined &&
     childIndex !== undefined

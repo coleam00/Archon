@@ -18,7 +18,7 @@ import { dashboardRunsCountsSql, dashboardRunsListSql } from '../workflow-run-li
 import { countedTrees, liveItemRuns, resourceStartOccupancy } from '../resource-slots';
 import { checkoutHoldersQuery } from '../isolation-env-users';
 import { dueWorkflowContinuationsSql } from '../workflow-run-waits';
-import { startHoldersQuery } from '../isolation-env-users';
+import { startHoldersSql } from '../isolation-env-users';
 import { stoppedItemRunsSql } from '../item-stops';
 import { listItemLinksSql } from '../item-links';
 import { itemPrioritySql } from '../item-priorities';
@@ -739,7 +739,7 @@ describe('run indexes for admission, the checkout rule and the wake pass', () =>
         sql => sql.includes('foreign_membership')
       ),
       wake: dueWorkflowContinuationsSql(),
-      startHolders: startHoldersQuery('/w/7').sql,
+      startHolders: startHoldersSql(),
     };
 
     // Every access to the run table goes through the primary key or an index that holds only

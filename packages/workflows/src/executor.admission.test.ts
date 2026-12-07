@@ -112,23 +112,27 @@ describe('concurrent-run guard', () => {
   const inTmp = (store: IWorkflowStore, workflow_name: string) =>
     store.createWorkflowRun({ workflow_name, user_message: '', working_path: '/tmp' });
 
-  it('refuses to resume a failed run while another run holds its checkout, and leaves it failed', async () => {
+  it('refuses a start outside its recorded checkout at once, instead of waiting for a resource', async () => {
     await withFileStore(async store => {
-      const old = await inTmp(store, 'old');
-      await store.claimPendingWorkflowRun(old.id);
-      await store.failWorkflowRun(old.id, 'retry');
+      // It holds the directory the start was sent to, so admission would make the start wait.
       const holder = await inTmp(store, 'holder');
       await store.claimPendingWorkflowRun(holder.id);
-
-      await expect(store.resumeWorkflowRun(old.id)).rejects.toMatchObject({
-        name: 'ResumeCheckoutHeldError',
-        holderRunId: holder.id,
+      const elsewhere = await store.createWorkflowRun({
+        workflow_name: 'recorded',
+        user_message: '',
+        codebase_id: 'codebase-1',
+        working_path: '/tmp/recorded-elsewhere',
       });
-      expect((await store.getWorkflowRun(old.id))?.status).toBe('failed');
-      expect((await store.getWorkflowRun(holder.id))?.status).toBe('running');
-
-      await store.cancelWorkflowRun(holder.id);
-      expect((await store.resumeWorkflowRun(old.id)).status).toBe('running');
+      const result = await startWorkflow({
+        store,
+        workflow: makeWorkflow({ resource: { name: 'pool' } }),
+        options: { preCreatedRun: elsewhere },
+      });
+      expect(result).toMatchObject({
+        success: false,
+        error: expect.stringContaining('only in the checkout it recorded'),
+      });
+      expect((await store.getWorkflowRun(elsewhere.id))?.status).toBe('cancelled');
     });
   });
 
@@ -576,36 +580,23 @@ describe('run row stamps', () => {
 
   // #2872 — `run --detach` writes the row before it forks, so `Started` names a queryable
   // run. Only the child knows the checkout, so it fills the path in.
-  it('fills in the working path of a row created before its checkout existed', async () => {
+  it('leaves the working path of a pre-created row to its claim', async () => {
     const store = makeStore();
     await startWorkflow({
       store,
       cwd: '/tmp/worktree',
       options: { preCreatedRun: makeRun({ id: 'pending-run', status: 'pending' }) },
     });
-    expect(store.updateWorkflowRun).toHaveBeenCalledWith(
+    expect(store.claimPendingWorkflowRun).toHaveBeenCalledWith(
       'pending-run',
-      expect.objectContaining({ working_path: '/tmp/worktree' })
+      '/tmp/worktree',
+      expect.anything()
     );
-  });
-
-  it('never rewrites the working path of a row that already has one', async () => {
-    const updateRun = mock<IWorkflowStore['updateWorkflowRun']>(async () => {});
-    await startWorkflow({
-      store: makeStore({ updateWorkflowRun: updateRun }),
-      cwd: '/tmp/somewhere-else',
-      options: {
-        preCreatedRun: makeRun({
-          id: 'pending-run',
-          status: 'pending',
-          working_path: '/tmp/original',
-        }),
-      },
-    });
-    expect(updateRun).toHaveBeenCalled();
-    for (const [, update] of updateRun.mock.calls) {
-      expect(update).not.toHaveProperty('working_path');
-    }
+    expect(store.updateWorkflowRun).toHaveBeenCalled();
+    expect(store.updateWorkflowRun).not.toHaveBeenCalledWith(
+      'pending-run',
+      expect.objectContaining({ working_path: expect.anything() })
+    );
   });
 
   // Without this stamp a resume of a detached container run (#2872) would silently restart
@@ -975,7 +966,7 @@ describe('a start waiting for a full resource', () => {
   it('asks admission again at the next one-second poll after the slot frees, never failing the run', async () => {
     let full = true;
     const admitPendingRun = mock(async () =>
-      full ? { kind: 'run' as const, id: 'holder' } : null
+      full ? { kind: 'run' as const, id: 'holder', holds: 'slot' as const } : null
     );
     const pendingRunSlotFull = mock(async () => full);
     const { sleeps, run, store } = await waitWith({ admitPendingRun, pendingRunSlotFull }, poll => {
@@ -1003,12 +994,7 @@ describe('a start waiting for a full resource', () => {
     const { store } = await waitWith(
       {
         admitPendingRun: mock(async () =>
-          held ? { kind: 'run' as const, id: 'checkout-holder' } : null
-        ),
-        getWorkflowRun: mock(async (id: string) =>
-          id === 'checkout-holder'
-            ? makeRun({ id, workflow_name: 'deploy', working_path: '/tmp' })
-            : null
+          held ? { kind: 'run' as const, id: 'checkout-holder', holds: 'checkout' as const } : null
         ),
       },
       () => {
@@ -1018,7 +1004,7 @@ describe('a start waiting for a full resource', () => {
     );
     expect(mockExecuteDagWorkflow).toHaveBeenCalledTimes(1);
     expect(sentMessages(platform)).toContainEqual(
-      expect.stringMatching(/this checkout, held by run checkout-holder \('deploy'\)/)
+      expect.stringMatching(/checkout.*checkout-holder/)
     );
     expect(store.cancelWorkflowRun).not.toHaveBeenCalled();
   });
@@ -1032,7 +1018,11 @@ describe('a start waiting for a full resource', () => {
     const run = makeRun({ codebase_id: 'codebase-1' });
     const { result, store } = await waitWith(
       {
-        admitPendingRun: mock(async () => ({ kind: 'run' as const, id: 'holder' })),
+        admitPendingRun: mock(async () => ({
+          kind: 'run' as const,
+          id: 'holder',
+          holds: 'slot' as const,
+        })),
         pendingRunSlotFull: mock(async () => {
           throw invalid;
         }),

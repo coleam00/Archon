@@ -446,7 +446,7 @@ describe.skipIf(!baseUrl)('scratch PostgreSQL', () => {
         store.admitPendingRun({ resource: 'resource', capacity: 1, launch: waiter });
       for (const waiter of [first, second]) {
         await store.createWorkflowRun({ ...waiter.run, working_path: waiter.execution.cwd });
-        expect(await admit(waiter)).toEqual({ kind: 'run', id: holderId });
+        expect(await admit(waiter)).toEqual({ kind: 'run', id: holderId, holds: 'slot' });
       }
       // A later poll, as `holdWorkflowResource` makes it: the read first, admission if it may fit.
       const poll = async (waiter: typeof first) =>
@@ -483,7 +483,7 @@ describe.skipIf(!baseUrl)('scratch PostgreSQL', () => {
       }
       expect(await poll(second)).toBeNull();
       // The earlier waiter is held again and keeps waiting; nothing fails it.
-      expect(await admit(first)).toEqual({ kind: 'run', id: second.run.id });
+      expect(await admit(first)).toEqual({ kind: 'run', id: second.run.id, holds: 'slot' });
     } finally {
       await other.end();
       await harness.close();
@@ -1175,7 +1175,7 @@ describe.skipIf(!baseUrl)('scratch PostgreSQL', () => {
             },
           })
         )
-      ).toEqual({ kind: 'run', id: slotHolder });
+      ).toEqual({ kind: 'run', id: slotHolder, holds: 'slot' });
     } finally {
       await harness.close();
     }

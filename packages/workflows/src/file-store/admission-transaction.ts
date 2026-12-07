@@ -37,8 +37,10 @@ import {
   type ReusableCheckout,
   resourceResumeBlocker,
   resourceStartBlocker,
+  startBlocker,
   type QueuedStart,
   type ResourceBlocker,
+  type StartBlocker,
   type ResourceSlotOccupancy,
   compareCodeUnits,
 } from '../resource-start-store';
@@ -90,7 +92,7 @@ export interface AdmissionTransaction {
     resource: string,
     capacity: number,
     launch: Request['launch']
-  ): Promise<ResourceBlocker | null>;
+  ): Promise<StartBlocker | null>;
   binding(input: BindingIdentity): Promise<Binding | undefined>;
   owned(input: PreparationOwner): Promise<Binding | undefined>;
   canClaim(id: string): Promise<boolean>;
@@ -415,7 +417,7 @@ export function createAdmissionTransaction(
     resourceName: string,
     declaredCapacity: number,
     launch: Request['launch']
-  ): Promise<ResourceBlocker | null> {
+  ): Promise<StartBlocker | null> {
     const id = launch.run.id;
     const resource = await slot(resourceName);
     const previous = await request(id);
@@ -424,7 +426,7 @@ export function createAdmissionTransaction(
     const run = await readSnapshot(root, id);
     if (run?.status !== 'pending')
       throw new Error(`Run '${id}' is ${run?.status ?? 'missing'}, not pending`);
-    const blocker = resourceStartBlocker(
+    const blocker = startBlocker(
       {
         ...(await occupancy(resourceName, launch, true)),
         capacity: (await resourceCapacity(resourceName)) ?? declaredCapacity,

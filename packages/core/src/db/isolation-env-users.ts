@@ -201,44 +201,35 @@ function claimantRunsSql(columns: string, join = ''): string {
 }
 
 /**
- * The start policy's statement: the live runs that may hold the checkout at `path`, oldest
- * first. `claimants` is every live run recorded there, registered worktree or not, and the few
- * that record no path yet, whose launch says whether they will work in it.
+ * The start policy's statement: every live run, oldest first. `checkoutHolderIds` picks those at
+ * a path, because SQL cannot tell that two spellings name one checkout (`pathCheckout`). The
+ * launch is read only of a run that records no path yet: it says where that run will work.
  */
-export function startHoldersQuery(path: string): { sql: string; params: unknown[] } {
-  const sql = `WITH claimants AS (
-       SELECT l.id FROM remote_agent_workflow_runs l
-        WHERE l.working_path = $1 AND ${liveRunCondition('l')}
-       UNION SELECT l.id FROM remote_agent_workflow_runs l
-        WHERE l.working_path IS NULL AND ${liveRunCondition('l')})
-     ${claimantRunsSql(
-       'r.id, r.status, r.working_path, q.launch, q.id AS request_id',
-       "LEFT JOIN remote_agent_resource_start_requests q ON q.id = r.id AND q.status = 'admitted'"
-     )}
-       AND ${liveRunCondition('r')}
-     ORDER BY r.started_at, r.id`;
-  return { sql, params: [path] };
-}
+export const startHoldersSql = (): string => `SELECT r.id, r.status, r.working_path,
+            CASE WHEN r.working_path IS NULL THEN q.launch END AS launch, q.id AS request_id
+       FROM remote_agent_workflow_runs r
+       LEFT JOIN remote_agent_resource_start_requests q ON q.id = r.id AND q.status = 'admitted'
+      WHERE ${liveRunCondition('r')}
+      ORDER BY r.started_at, r.id`;
 
 /**
  * The runs that hold the checkout at `path` against a start (`checkoutHolderIds`), oldest
  * first. Read under `lockAdmission`, in the transaction that moves the starting run.
  */
 export async function readStartHolders(query: TransactionQuery, path: string): Promise<string[]> {
-  const { sql, params } = startHoldersQuery(path);
   const { rows } = await query<{
     id: string;
     status: string;
     working_path: string | null;
     launch: unknown;
     request_id: string | null;
-  }>(sql, params);
+  }>(startHoldersSql());
   const candidates = rows.map(row => ({
     id: String(row.id),
     status: readWorkflowRunStatus(String(row.id), row.status),
     working_path: row.working_path,
     admitted: row.request_id !== null,
-    launch: (row.working_path === null && readableLaunch(row.launch)) || undefined,
+    launch: (row.launch !== null && readableLaunch(row.launch)) || undefined,
   }));
   const reusable = candidates.some(run => run.launch) ? await readReusableCheckouts(query) : [];
   return checkoutHolderIds(path, candidates, reusable);

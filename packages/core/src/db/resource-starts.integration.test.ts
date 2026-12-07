@@ -1333,7 +1333,7 @@ describe('resource slot holders', () => {
     expect(await whileWriterLocked(() => full(waiting))).toBe(true);
     expect(
       await store.admitPendingRun({ resource: 'pool', capacity: 1, launch: launch(waiting) })
-    ).toEqual({ kind: 'run', id: holder });
+    ).toEqual({ kind: 'run', id: holder, holds: 'slot' });
     await setCapacity(2);
     expect(await full(waiting)).toBe(false);
     await setCapacity(1);
@@ -1377,7 +1377,8 @@ describe('resource slot holders', () => {
         );
       const admit = (runId: string) =>
         store.admitPendingRun({ resource: 'pool', capacity: 1, launch: launch(runId) });
-      for (const id of waiters) expect(await admit(id)).toEqual({ kind: 'run', id: holder });
+      for (const id of waiters)
+        expect(await admit(id)).toEqual({ kind: 'run', id: holder, holds: 'slot' });
       // A later poll, as `holdWorkflowResource` makes it: the read first, admission only if it may fit.
       const poll = async (runId: string) =>
         (await store.pendingRunSlotFull({ resource: 'pool', capacity: 1, runId }))
@@ -1404,7 +1405,7 @@ describe('resource slot holders', () => {
       }
       expect(await poll(second)).toBeNull();
       // The earlier waiter is held again and keeps waiting; nothing fails it.
-      expect(await admit(first)).toEqual({ kind: 'run', id: second });
+      expect(await admit(first)).toEqual({ kind: 'run', id: second, holds: 'slot' });
     });
   });
 

@@ -144,6 +144,29 @@ export function describeCheckoutConformance(getHarness: () => WorkflowStoreHarne
     );
   });
 
+  test('two spellings of one path are one checkout', async () => {
+    const { store } = getHarness();
+    for (const [recorded, spelled] of [
+      ['/checkout/spelling', '/checkout/spelling/'],
+      ['/checkout/spelled/.', '/checkout/spelled'],
+    ] as const) {
+      const failed = await running(recorded);
+      await store.failWorkflowRun(failed.id, 'failed');
+      const holder = await running(recorded);
+      const heldBy = { holderRunId: holder.id };
+      const next = await store.createWorkflowRun({ workflow_name: 'next', user_message: '' });
+      await expect(store.claimPendingWorkflowRun(next.id, spelled)).rejects.toMatchObject(heldBy);
+      await expect(
+        store.resumeWorkflowRun(failed.id, undefined, { workingPath: spelled })
+      ).rejects.toMatchObject(heldBy);
+      const { launch } = start('queue', 'host', 1, { cwd: spelled });
+      launch.run = { ...launch.run, id: next.id, working_path: spelled };
+      expect(
+        await store.admitPendingRun({ resource: 'spelling', capacity: 1, launch })
+      ).toMatchObject({ id: holder.id, holds: 'checkout' });
+    }
+  });
+
   test('a resumed run that recorded no checkout is placed by the same rule, and is never moved', async () => {
     const { store } = getHarness();
     const unplaced = async (mode: 'failed' | 'paused' = 'failed') => {
@@ -294,7 +317,7 @@ export function describeCheckoutConformance(getHarness: () => WorkflowStoreHarne
     for (const run of [grandchild, second]) await store.cancelWorkflowRun(run.id);
     // The parent holds the checkout first, and does not hide the run of another node behind it.
     const other = await child('other');
-    expect(await takeSlot(other)).toEqual({ kind: 'run', id: first.id });
+    expect(await takeSlot(other)).toEqual({ kind: 'run', id: first.id, holds: 'checkout' });
     expect(await status(other)).toBe('pending');
     await store.cancelWorkflowRun(first.id);
     expect(await takeSlot(other)).toBeNull();
@@ -332,7 +355,7 @@ export function describeCheckoutConformance(getHarness: () => WorkflowStoreHarne
     // The holder works outside the resource, so the only slot is free.
     const holder = await running(path);
     const next = await create(path);
-    expect(await takeSlot(next)).toEqual({ kind: 'run', id: holder.id });
+    expect(await takeSlot(next)).toEqual({ kind: 'run', id: holder.id, holds: 'checkout' });
     expect(await status(next)).toBe('pending');
     const reader = await create(path);
     expect(await takeSlot(reader, false)).toBeNull();

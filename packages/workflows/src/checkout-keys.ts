@@ -2,10 +2,18 @@
  * The checkout keys a start or run holds, so admission keeps two starts off one checkout: the
  * in-place path, a reusable worktree's branch in its codebase, and the aliases between them.
  */
-import type { PreparedWorkflowLaunch } from './schemas/resource-start';
+import { resolve } from 'node:path';
+import type { ResourceSlotOccupancy } from './resource-start-store';
+import { readAdmissionCheckoutGuard, type PreparedWorkflowLaunch } from './schemas/prepared-launch';
 
-/** The key of the checkout at `path`. */
-export const pathCheckout = (path: string): string => JSON.stringify(['path', path]);
+/**
+ * The key of the checkout at `path`, and the one identity of a checkout path: `B`, `B/` and
+ * `B/.` are one checkout. A link is another path (`recordedSpelling`).
+ */
+export const pathCheckout = (path: string): string => JSON.stringify(['path', resolve(path)]);
+/** Whether two paths name one checkout (`pathCheckout`). */
+export const sameCheckout = (a: string | null, b: string): boolean =>
+  a !== null && pathCheckout(a) === pathCheckout(b);
 const checkoutBranch = (codebaseId: string, branch: string): string =>
   JSON.stringify(['branch', codebaseId, branch]);
 
@@ -88,4 +96,24 @@ export function heldCheckouts(
       if (!held.has(key)) held.set(key, run.id);
   }
   return held;
+}
+
+/** The run that holds the checkout `launch` locks, other than its own run. */
+export function checkoutHolder(
+  slot: Pick<
+    ResourceSlotOccupancy,
+    'heldCheckouts' | 'foreignHeldCheckouts' | 'unknownForeignCheckoutHolder'
+  >,
+  launch: PreparedWorkflowLaunch
+): string | undefined {
+  const checkout = launchCheckout(launch);
+  if (checkout === undefined) return undefined;
+  const holders = [
+    slot.heldCheckouts.get(checkout),
+    ...(readAdmissionCheckoutGuard(launch)
+      ? [slot.foreignHeldCheckouts.get(checkout), slot.unknownForeignCheckoutHolder]
+      : []),
+  ];
+  // A direct start's run row exists before its admission and holds its own checkout.
+  return holders.find(holder => holder !== undefined && holder !== launch.run.id);
 }
