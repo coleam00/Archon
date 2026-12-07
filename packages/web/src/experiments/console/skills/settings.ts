@@ -89,10 +89,14 @@ export function updateTiers(body: UpdateTiersBody): Promise<ConfigResponse> {
 /**
  * Pure form → PATCH body. A row whose provider OR model is blank is sent as
  * `null` (unset → built-in default); a fully-set row carries `effort` when
- * present. The editor always sends all three tiers, so the per-key-merge route
- * cleanly applies sets and unsets in one call.
+ * present. A blank row is left out when its tier is not in `unsettable`: the
+ * "Just me" scope passes the tiers it loaded, so a save never unsets a stored
+ * tier the form could not show.
  */
-export function buildTiersUpdate(form: TiersForm): UpdateTiersBody {
+export function buildTiersUpdate(
+  form: TiersForm,
+  unsettable: readonly TierName[] = TIER_ORDER
+): UpdateTiersBody {
   const tiers: UpdateTiersBody['tiers'] = {};
   for (const tier of TIER_ORDER) {
     const row = form[tier];
@@ -102,7 +106,7 @@ export function buildTiersUpdate(form: TiersForm): UpdateTiersBody {
       const entry: TierEntry = { provider, model };
       if (row.effort) entry.effort = row.effort;
       tiers[tier] = entry;
-    } else {
+    } else if (unsettable.includes(tier)) {
       tiers[tier] = null;
     }
   }
@@ -125,16 +129,18 @@ export function updateAliases(body: UpdateAliasesBody): Promise<ConfigResponse> 
  * hide the "Just me" scope.
  */
 export type UserAiPrefs = components['schemas']['UserAiPrefs'];
+/** What a tiers or aliases write returns: the prefs, and the stored entries it removed. */
+export type UpdatedUserAiPrefs = components['schemas']['UpdatedUserAiPrefs'];
 
 export function getUserAiPrefs(): Promise<UserAiPrefs> {
   return requestJson('/api/auth/me/ai-prefs', 'get');
 }
 
-export function updateUserTiers(body: UpdateUserTiersBody): Promise<UserAiPrefs> {
+export function updateUserTiers(body: UpdateUserTiersBody): Promise<UpdatedUserAiPrefs> {
   return requestJson('/api/auth/me/ai-prefs/tiers', 'patch', { body });
 }
 
-export function updateUserAliases(body: UpdateUserAliasesBody): Promise<UserAiPrefs> {
+export function updateUserAliases(body: UpdateUserAliasesBody): Promise<UpdatedUserAiPrefs> {
   return requestJson('/api/auth/me/ai-prefs/aliases', 'patch', { body });
 }
 
