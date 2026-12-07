@@ -80,6 +80,14 @@ describe('projectListCommand', () => {
     );
   });
 
+  it('shows a project address without its credential', async () => {
+    const repository_url = 'https://user:synthetic-secret@git.example/acme/app';
+    const row = codebase({ id: 'cb', name: 'acme/app', kind: 'repo', repository_url });
+    await projectListCommand({ listCodebases: async () => [row] }, { json: true });
+    const { projects } = JSON.parse(stdout.join('')) as { projects: Codebase[] };
+    expect(projects[0]?.repository_url).toBe('https://***@git.example/acme/app');
+  });
+
   it('prints one line per project, or says none are registered', async () => {
     await projectListCommand({ listCodebases: async () => ROWS }, {});
     expect(logs).toHaveLength(3);

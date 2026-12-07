@@ -47,7 +47,9 @@ function githubAppRepository(remote: string): { owner: string; repo: string } | 
   const [owner, name, ...rest] = segments;
   // The parser strips only a lowercase suffix; no GitHub repository name ends in `.GIT`.
   const repo = name?.replace(/\.git$/i, '');
-  if (!owner || !repo || rest.length > 0) {
+  // `?` and `#` are literal in an SSH path, but no GitHub name holds one; the text after
+  // it may be a credential, which a lookup by that name would log.
+  if (!owner || !repo || rest.length > 0 || /[?#]/.test(owner + repo)) {
     throw new Error('Codebase repository URL is on github.com but names no owner/repo');
   }
   return { owner, repo };
