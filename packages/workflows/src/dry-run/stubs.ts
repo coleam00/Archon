@@ -218,7 +218,14 @@ function placeholderFromSchema(
     return structuredClone(schema.enum[0]);
   }
 
-  switch (schema.type) {
+  // A type union such as [object, 'null'] stubs as its first non-null member, so the
+  // simulation follows the path where a value exists; 'null' is used only when it is
+  // the sole member. generatedStubFor certifies the result against the full schema,
+  // so a member that cannot be satisfied still fails the node with the schema errors.
+  const type: unknown = Array.isArray(schema.type)
+    ? (schema.type.find(member => member !== 'null') ?? schema.type[0])
+    : schema.type;
+  switch (type) {
     case 'object':
       return objectPlaceholder(schema, rootSchema);
     case 'array': {

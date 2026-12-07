@@ -432,6 +432,63 @@ describe('dry-run stub scaffolding and sparse defaults (#2624)', () => {
     });
   });
 
+  test.each([
+    ['nullable object (#6953)', { type: ['object', 'null'] }, {}],
+    ['nullable string', { type: ['string', 'null'] }, 'TODO'],
+    ['nullable integer', { type: ['integer', 'null'] }, 0],
+    ['nullable number', { type: ['number', 'null'] }, 0],
+    ['nullable boolean', { type: ['boolean', 'null'] }, false],
+    ['nullable array', { type: ['array', 'null'] }, []],
+    ['null listed first', { type: ['null', 'object'] }, {}],
+    ['null only', { type: ['null'] }, null],
+    ['enum before the type union', { type: ['object', 'null'], enum: [null] }, null],
+    [
+      'nullable object with required properties',
+      {
+        type: ['object', 'null'],
+        properties: { verdict: { type: 'string' } },
+        required: ['verdict'],
+      },
+      { verdict: 'TODO' },
+    ],
+    [
+      'nullable values nested in an object',
+      {
+        type: 'object',
+        properties: {
+          inner: {
+            type: ['object', 'null'],
+            properties: { x: { type: ['integer', 'null'] } },
+            required: ['x'],
+          },
+        },
+        required: ['inner'],
+      },
+      { inner: { x: 0 } },
+    ],
+    [
+      'nullable object as array items',
+      { type: 'array', minItems: 1, items: { type: ['object', 'null'] } },
+      [{}],
+    ],
+  ])('stubs a type union: %s', (_label, approved, expected) => {
+    const workflow = makeTestWorkflow({
+      name: 'nullable-stub',
+      nodes: [
+        {
+          id: 'read',
+          bash: 'echo unused',
+          output_format: {
+            type: 'object',
+            properties: { approved },
+            required: ['approved'],
+          },
+        },
+      ],
+    });
+    expect(createDryRunStubScaffold(workflow)).toEqual({ read: { approved: expected } });
+  });
+
   test('rejects a composed placeholder that fails the original schema', () => {
     const workflow = makeTestWorkflow({
       name: 'invalid-composed-placeholder',
