@@ -181,7 +181,8 @@ describe('the attention queue over HTTP', () => {
     ]);
     mockGetWorkflowRun.mockImplementation(async id =>
       id === 'run-child'
-        ? { ...MOCK_RUNNING_RUN, id, parent_run_id: parent.id }
+        ? // Finished: a parent paused on an unfinished sub-run is not listed, the sub-run is.
+          { ...MOCK_RUNNING_RUN, id, parent_run_id: parent.id, status: 'completed' }
         : id === parent.id
           ? parent
           : null
