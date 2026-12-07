@@ -13,6 +13,9 @@ mock.module('@archon/core', () => ({
   getSchemaVersion: async () => null,
   loadGitHubAppConfig: () => null,
 }));
+mock.module('@archon/core/config/config-inspect', () => ({
+  inspectConfig: async () => ({ config: { assistant: 'fixture' }, files: [], errors: [] }),
+}));
 mock.module('@archon/core/db/codebases', () => ({
   findCodebaseByDefaultCwd: async () => null,
   findCodebaseByPathPrefix: async () => null,

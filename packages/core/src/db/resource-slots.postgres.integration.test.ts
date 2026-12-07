@@ -26,7 +26,9 @@ const warnings: unknown[][] = [];
 
 // The barrel is fully replaced (no partial merge), so re-export the constants the
 // real module graph needs.
+const realPaths = await import('@archon/paths');
 mock.module('@archon/paths', () => ({
+  ...realPaths,
   BUNDLED_IS_BINARY: false,
   createLogger: () => ({
     info() {},

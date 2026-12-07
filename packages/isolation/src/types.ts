@@ -1,3 +1,5 @@
+import type { z } from 'zod';
+import type { worktreeConfigSchema } from './worktree-config';
 /**
  * Isolation Provider Abstraction Types
  *
@@ -527,56 +529,8 @@ export interface WorktreeSetupInput {
 
 export type WorktreeSetupExecutor = (input: WorktreeSetupInput) => Promise<void>;
 
-export interface WorktreeCreateConfig {
-  postCreate?: string[];
-  /** Per-command timeout in milliseconds; defaults to 300000. */
-  postCreateTimeout?: number;
-  baseBranch?: string;
-  copyFiles?: string[];
-  /**
-   * Repo-relative git-ignored paths that each new worktree gets as a symlink to
-   * the same path in the canonical repo, instead of a copy. Every worktree and
-   * the canonical checkout share the linked content. A missing entry is created
-   * in the canonical repo as an empty directory first.
-   */
-  linkFiles?: string[];
-  /**
-   * Initialize git submodules in the worktree. Defaults to enabled — a worktree
-   * with uninitialized submodules is a silent broken state for monorepos.
-   * Set to `false` to opt out. No-op when `.gitmodules` is absent.
-   */
-  initSubmodules?: boolean;
-  /**
-   * Per-project relative path (from repo root) where worktrees should be created.
-   * When set, worktrees live at `<repoRoot>/<path>/<branch>` with `repo-local` layout.
-   * Highest priority in path resolution — overrides project-scoped and global defaults.
-   *
-   * Must be a safe relative path: no leading `/`, no `..` segments, non-empty after trim.
-   * Validation is enforced in `WorktreeProvider.getWorktreePath()` (fails fast with a
-   * clear error rather than silently falling back).
-   *
-   * Sourced from `.archon/config.yaml > worktree.path` in the repo.
-   * @example '.worktrees'
-   */
-  path?: string;
-  /**
-   * Git remote name to use for fetch/push operations.
-   *
-   * When set, all git operations (fetch, push, branch tracking) use this
-   * remote instead of 'origin'. Useful for repos with multiple remotes or
-   * non-standard naming conventions.
-   *
-   * When omitted, auto-detected via `getDefaultRemote()`:
-   *   1. 'origin' if it exists
-   *   2. The sole remote if only one is configured
-   *   3. null when ambiguous — worktree creation then fails with an
-   *      actionable error listing the available remotes
-   *
-   * Sourced from `.archon/config.yaml > worktree.remote` in the repo.
-   * @example 'upstream'
-   */
-  remote?: string;
-}
+/** A repository's `worktree:` settings; the shape is `worktreeConfigSchema`'s. */
+export type WorktreeCreateConfig = z.output<typeof worktreeConfigSchema>;
 
 export type RepoConfigLoader = (repoPath: string) => Promise<WorktreeCreateConfig | null>;
 

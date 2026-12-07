@@ -246,7 +246,7 @@ describe("a run's definitions", () => {
     expect((await compose(checkout)).read('.archon/config.yaml')).toBe('env: {}\n');
 
     write(checkout, '.archon/config.yaml', 'env: [still-a-list]\n');
-    expect((await refusal(checkout)).message).toContain('env must be a map of names');
+    expect((await refusal(checkout)).message).toContain('Invalid env config');
   });
 
   test('take a local change the base made identically', async () => {

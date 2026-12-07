@@ -110,7 +110,7 @@
     "packages/core/src/credentials/github-copilot-oauth.test.ts": ["node:timers/promises"],
     "packages/core/src/credentials/oauth-bridge.integration.test.ts": ["./connect-service"],
     "packages/core/src/credentials/oauth-bridge.test.ts": ["../db/connection"],
-    "packages/core/src/db/adapters/postgres.test.ts": ["@archon/paths", "pg"],
+    "packages/core/src/db/adapters/postgres.test.ts": ["pg"],
     "packages/core/src/db/codebase-assistant.integration.test.ts": ["./connection"],
     "packages/core/src/db/codebase-delete.integration.test.ts": ["./connection"],
     "packages/core/src/db/codebase-delete.postgres.integration.test.ts": ["./connection"],
@@ -134,20 +134,13 @@
     "packages/core/src/db/isolation-environments.test.ts": ["./connection"],
     "packages/core/src/db/messages.order.integration.test.ts": ["./connection", "@archon/paths"],
     "packages/core/src/db/messages.test.ts": ["./connection", "@archon/paths"],
-    "packages/core/src/db/provider-attempts.postgres.integration.test.ts": [
-      "./connection",
-      "@archon/paths"
-    ],
-    "packages/core/src/db/resource-slots.postgres.integration.test.ts": [
-      "./connection",
-      "@archon/paths"
-    ],
+    "packages/core/src/db/provider-attempts.postgres.integration.test.ts": ["./connection"],
+    "packages/core/src/db/resource-slots.postgres.integration.test.ts": ["./connection"],
     "packages/core/src/db/sessions.test.ts": ["./connection"],
     "packages/core/src/db/subscription-oauth-store.test.ts": ["./connection"],
     "packages/core/src/db/tool-call-attention.integration.test.ts": [
       "../services/run-live-owner",
-      "./connection",
-      "@archon/paths"
+      "./connection"
     ],
     "packages/core/src/db/user-ai-prefs-store.test.ts": ["./connection", "@archon/paths"],
     "packages/core/src/db/user-github-token-store.test.ts": [
@@ -168,8 +161,7 @@
       "@archon/paths"
     ],
     "packages/core/src/db/workflow-events.provider-events.postgres.integration.test.ts": [
-      "./connection",
-      "@archon/paths"
+      "./connection"
     ],
     "packages/core/src/db/workflow-events.resume.integration.test.ts": ["./connection"],
     "packages/core/src/db/workflow-events.sqlite.integration.test.ts": [
@@ -188,10 +180,7 @@
     "packages/core/src/db/workflow-run-waits.test.ts": ["./connection"],
     "packages/core/src/db/workflow-run-writes.test.ts": ["./connection"],
     "packages/core/src/db/workflow-store.conformance-harness.ts": ["./connection"],
-    "packages/core/src/db/workflow-terminal-telemetry.integration.test.ts": [
-      "./connection",
-      "@archon/paths"
-    ],
+    "packages/core/src/db/workflow-terminal-telemetry.integration.test.ts": ["./connection"],
     "packages/core/src/db/workflows.adoption-timestamp.integration.test.ts": ["./connection"],
     "packages/core/src/db/workflows.attention.integration.test.ts": ["./connection"],
     "packages/core/src/db/workflows.cancel-failure.integration.test.ts": ["./connection"],
@@ -200,8 +189,7 @@
     "packages/core/src/db/workflows.origin.postgres.integration.test.ts": ["./connection"],
     "packages/core/src/db/workflows.postgres.integration.test.ts": [
       "../services/run-live-owner",
-      "./connection",
-      "@archon/paths"
+      "./connection"
     ],
     "packages/core/src/db/workflows.resume-cas.integration.test.ts": ["./connection"],
     "packages/core/src/db/workflows.sqlite-busy.integration.test.ts": ["./connection"],
@@ -437,7 +425,6 @@
       "@archon/core/config/store-selection",
       "@archon/core/workflows/sql-host",
       "@archon/core/workflows/store-adapter",
-      "@archon/git",
       "@archon/paths",
       "@archon/paths/cli-command",
       "@archon/paths/env-loader",
