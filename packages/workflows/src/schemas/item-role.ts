@@ -43,6 +43,26 @@ export function observesItemRecorded(metadata: unknown): boolean {
   );
 }
 
+/**
+ * Set on a run that observes its item in the write that marks it failed, so attention tells
+ * someone (`failedObserverItems`): its failure stops no item, so no stop shows it. A resume
+ * removes it, and so does deleting the later run that closed it. A run that failed before this
+ * key existed has none and is never listed.
+ */
+export const OBSERVER_FAILED_METADATA_KEY = 'observer_failed';
+
+/** What a failing run's write adds to its metadata: the fact above, or nothing for a step. */
+export function observerFailedMetadata(metadata: unknown): {
+  [OBSERVER_FAILED_METADATA_KEY]?: true;
+} {
+  return observesItemRecorded(metadata) ? { [OBSERVER_FAILED_METADATA_KEY]: true } : {};
+}
+
+/** Whether run metadata records a failure of an observing run (`observerFailedMetadata`). */
+export function observerFailedRecorded(metadata: Record<string, unknown>): boolean {
+  return metadata[OBSERVER_FAILED_METADATA_KEY] === true;
+}
+
 /** The role a prepared launch records; an unprepared start is outside this schema. */
 export const queuedItemRoleSchema = z.enum(['step', 'observer']);
 export type QueuedItemRole = z.infer<typeof queuedItemRoleSchema>;

@@ -4,7 +4,11 @@ import { useRunActions } from '../lib/use-run-actions';
 import type { StuckRun } from '../primitives/run';
 import { AbandonButton, ActionFeedback, ResumeButton } from './RunActionButtons';
 
-export function StuckRunActions({ stuck }: { stuck: StuckRun }): ReactElement {
+export function StuckRunActions({
+  stuck,
+}: {
+  stuck: Pick<StuckRun, 'runId' | 'workflow' | 'resumable'>;
+}): ReactElement {
   const { busy, error, notice, resumeRefused, call } = useRunActions({
     id: stuck.runId,
     workflow: stuck.workflow,

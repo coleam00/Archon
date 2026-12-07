@@ -381,6 +381,29 @@ describe('attention tool', () => {
     expect(respondToWorkflow).not.toHaveBeenCalled();
   });
 
+  test('a failed observing run shows to whoever may act on it, and says how to clear it', async () => {
+    const mine = { ...webGate, user_id: 'user-1' };
+    const failed: AttentionQueueItemWithoutRun = {
+      kind: 'observer_failed',
+      ref: `observer-failed:${mine.id}`,
+      project: null,
+      priority: false,
+      revision: 1,
+      labels: {},
+      pausedAt: null,
+      failedIn: { runId: mine.id, workflow: 'inspect' },
+      failed: { error: 'the provider refused the request' },
+      checkout: null,
+    };
+    const { tool } = harness([mine], null, { kind: 'user', userId: 'user-1' }, [failed]);
+    expect(
+      listed(await tool.handler({ action: 'list' })).find(item => item.kind === 'observer_failed')
+    ).toMatchObject({ failedIn: failed.failedIn, failed: failed.failed });
+    const answered = await tool.handler({ action: 'answer', item: failed.ref, choose: '["x"]' });
+    expect(answered).toContain('takes no answer');
+    expect(answered).toContain(`archon workflow run --supersedes ${mine.id}`);
+  });
+
   // The install's due continuations are each a run's: an actor sees only their own.
   test('due continuations no waker resumes show an actor their own runs and the commands, and take no answer', async () => {
     const mine = { ...webGate, user_id: 'user-1' };

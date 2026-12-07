@@ -40,7 +40,7 @@ import type {
 import { followWorkflowEventFeed, type WorkflowEventFeedFollower } from './run-subscription';
 import { needsOwnProcess } from './run-attention-resolution';
 import { readRunItemId } from './item-of-run';
-import { stoppedReadSchedule, type AttentionScope } from './attention-scope';
+import { scopedRunOf, stoppedReadSchedule, type AttentionScope } from './attention-scope';
 import {
   answerKey,
   indexAnswers,
@@ -572,7 +572,7 @@ export async function watchAttentionQueue(
    * each time the tail reaches the head and compared with the open set. An ask's answer
    * or withdrawal writes an event on the run that left it, which brings the tail here.
    * Stopped items are read as `stoppedReadSchedule` scopes them; the scope names every open
-   * stop, so either read can close any open item it no longer lists. Resolves to the number
+   * stop and failed observing run (`scopedRunOf`), so either read can close any open item it no longer lists. Resolves to the number
    * of stopped items the read listed.
    */
   const reconcileItemsWithoutRun = async (scope?: AttentionScope): Promise<number> => {
@@ -736,9 +736,7 @@ export async function watchAttentionQueue(
         // still reaches the follower, after the scan ran.
         try {
           await stoppedReads.read(
-            [...open.values()].flatMap(item =>
-              item.kind === 'stopped' ? [item.stoppedIn.runId] : []
-            ),
+            [...open.values()].flatMap(scopedRunOf),
             reconcileItemsWithoutRun
           );
           await refreshPriorities();

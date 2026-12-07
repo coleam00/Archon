@@ -234,6 +234,24 @@ function failedLines(
   ];
 }
 
+/**
+ * A failed run that observes its item: its error, that the item itself did not stop, and the
+ * three ways to clear the entry. No step on the item clears it.
+ */
+export function observerFailedLines({
+  failedIn: { runId, workflow },
+  failed: { error },
+}: Extract<AttentionQueueItem, { kind: 'observer_failed' }>): string[] {
+  return [
+    `${workflow} failed${error === null ? '' : `: ${oneLine(error)}`}`,
+    'it only observes the item, so the item did not stop',
+    `to clear this, start it again from its record: ${command(`run --supersedes ${runId}`)}`,
+    `or resume it: ${command(`resume ${runId}`)}, or abandon it: ${command(`abandon ${runId}`)}`,
+    `show the run: ${command(`get ${runId}`)}`,
+    `read the item: ${command(`runs --item-of ${runId}`)}`,
+  ];
+}
+
 /** The two actions a stall leaves: nothing ends the turn by itself. */
 export const stallActionsLine = (runId: string): string =>
   `end the run's stalled turns, which discards their unfinished work: ${command(`end-turn ${runId}`)}; or keep waiting: the run is still running`;
@@ -264,6 +282,8 @@ export function attentionItemWithoutRunLines(item: ItemWithoutRun): string[] {
       return overdueWaitLines(item);
     case 'stopped':
       return stoppedItemLines(item);
+    case 'observer_failed':
+      return observerFailedLines(item);
     case 'refused_start':
       return refusedStartItemLines(item);
     case 'preparation_lost':
