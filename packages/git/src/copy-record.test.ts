@@ -110,6 +110,17 @@ describe('the copy record', () => {
     expect(await read(fixture)).toBe('work');
   });
 
+  test('a destination written as an absolute or ./ path is recorded as the copy made it', async () => {
+    const fixture = copiedWorktree();
+    // `copyWorktreeFile` joins each entry onto the worktree root, so these name the same files.
+    await recordUntrackedCopies(toWorktreePath(fixture.worktree), fixture.repo, [
+      '/settings.json',
+      './conf',
+    ]);
+
+    expect(await read(fixture)).toBe('untouched-copies');
+  });
+
   test('a file the copy did not write, under a copied directory, is not recorded', async () => {
     const fixture = copiedWorktree();
     // What a post-checkout hook writes before setup copies the directory over it.

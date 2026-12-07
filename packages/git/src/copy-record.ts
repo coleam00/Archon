@@ -18,7 +18,7 @@
 import { createHash } from 'crypto';
 import { createReadStream } from 'fs';
 import { lstat, readFile, stat, writeFile } from 'fs/promises';
-import { join } from 'path';
+import { join, relative, sep } from 'path';
 
 import { hasIndexHidingChanges, readRemovalStatus } from './branch';
 import { execFileAsync } from './exec';
@@ -52,7 +52,13 @@ export async function recordUntrackedCopies(
   destinations: readonly string[]
 ): Promise<void> {
   if (destinations.length === 0) return;
-  // `:(literal)` keeps a copyFiles entry with glob characters from matching other paths.
+  // The copy resolves each destination with `join(worktree, destination)`, so `/a` and
+  // `./a` name `a`; Git reads a leading `/` as outside the repository. `:(literal)` keeps
+  // an entry with glob characters from matching other paths.
+  const pathspecs = destinations.map(destination => {
+    const path = relative(worktreePath, join(worktreePath, destination)).split(sep).join('/');
+    return `:(literal)${path || '.'}`;
+  });
   const { stdout } = await execFileAsync('git', [
     '-C',
     worktreePath,
@@ -61,7 +67,7 @@ export async function recordUntrackedCopies(
     '-z',
     '--untracked-files=all',
     '--',
-    ...destinations.map(destination => `:(literal)${destination}`),
+    ...pathspecs,
   ]);
   const files: CopiedFile[] = [];
   for (const entry of statusEntries(stdout)) {
