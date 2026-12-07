@@ -22,6 +22,29 @@ describe('git utilities', () => {
       expect(failure.stderr).toContain('not a git repository');
     });
 
+    test.each([
+      ['an address argument', 'https://user:synthetic-secret@127.0.0.1:1/o/r', '127.0.0.1:1/o/r'],
+      ['a configured remote', 'up', '@git.invalid'],
+    ])('a failure carries no credential from %s', async (_source, remote, shown) => {
+      const env = {
+        ...process.env,
+        GIT_TERMINAL_PROMPT: '0',
+        GIT_CONFIG_COUNT: '1',
+        GIT_CONFIG_KEY_0: 'remote.up.url',
+        GIT_CONFIG_VALUE_0: 'ssh://user:synthetic-secret@git.invalid/o/r',
+        // Like ssh, repeats the login and host it was given.
+        GIT_SSH_VARIANT: 'ssh',
+        GIT_SSH_COMMAND: 'refuse() { echo "$*: Permission denied" >&2; exit 255; }; refuse',
+      };
+      const failure = await git
+        .execFileAsync('git', ['ls-remote', remote], { env })
+        .catch((error: unknown) => error);
+      if (!(failure instanceof git.GitFailure)) throw new Error('expected GitFailure');
+      expect(Bun.inspect(failure, { depth: 10 })).not.toContain('synthetic-secret');
+      expect(failure.stack).not.toContain('synthetic-secret');
+      expect(failure.stderr).toContain(shown);
+    });
+
     test('a path that no longer exists reads as absent to repository consumers', async () => {
       const root = trackTempRoot(await mkdtemp(join(tmpdir(), 'archon-vanished-')));
       const missing = join(root, 'vanished-worktree');

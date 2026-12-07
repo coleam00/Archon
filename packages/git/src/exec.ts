@@ -1,5 +1,6 @@
 import { realpath, stat } from 'node:fs/promises';
 import { delimiter, dirname, isAbsolute, join } from 'node:path';
+import { maskRemoteCredentials, maskRemoteCredentialsInText } from '@archon/paths/git-remote';
 import { GitFailure, type GitFailureKind } from './errors';
 import { execFile } from 'child_process';
 import { existsSync } from 'fs';
@@ -165,6 +166,20 @@ async function classifyGitFailure(
 }
 
 /**
+ * Mask remote credentials in a failed git command before anything can log, return or
+ * wrap it: its message repeats the command line, and git and ssh repeat the address.
+ */
+function maskGitFailure(cause: unknown, args: readonly string[]): void {
+  if (!(cause instanceof Error)) return;
+  const addresses = args.filter(arg => maskRemoteCredentials(arg) !== arg);
+  const fields: Error & { stderr?: unknown; cmd?: unknown } = cause;
+  for (const key of ['message', 'stack', 'stderr', 'cmd'] as const) {
+    const value = fields[key];
+    if (typeof value === 'string') fields[key] = maskRemoteCredentialsInText(value, addresses);
+  }
+}
+
+/**
  * Wrapper around child_process.execFile for test mockability.
  *
  * `windowsHide` DEFAULTS TO TRUE, and that default is the whole point of it living
@@ -210,6 +225,7 @@ export async function execFileAsync(
   const result = await pending.catch(async (cause: unknown) => {
     if (cause instanceof TypeError || cause instanceof RangeError) throw cause;
     if (cmd !== 'git') throw cause;
+    maskGitFailure(cause, args);
     const detail = cause instanceof Error ? cause.message : String(cause);
     const kind = await classifyGitFailure(cause, args, execOptions);
     throw new GitFailure(kind, detail, cause);

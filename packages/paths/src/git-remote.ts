@@ -133,3 +133,47 @@ function location(parts: {
     segments: repository.split('/').filter(segment => segment !== ''),
   };
 }
+
+/**
+ * `address` as it may be shown or logged: its login and anything after `?` or `#`
+ * become `***`. Only the login `git` stays, since a token can stand in any other
+ * login. A local path comes back unchanged. This works on the text and not on the
+ * parse, so an address the parser cannot read is masked too.
+ */
+export function maskRemoteCredentials(address: string): string {
+  const url = /^([^/]*:\/\/)(.*)$/s.exec(address);
+  const isPath = url
+    ? /^\s*file:/i.test(address)
+    : /^[a-z]:[\\/]/i.test(address) || !/^[^/\\]*:/.test(address);
+  if (isPath) return address;
+  const [, scheme, rest] = url ?? [address, '', address];
+  // A URL's password may hold an unescaped `/`, so its login runs to the last `@`.
+  const login = (url ? /^.*@/s : /^(?:[^/:]*|[^/]*)@/).exec(rest)?.[0] ?? '';
+  const shown = login === '' || login === 'git@' ? login : '***@';
+  return `${scheme}${shown}${rest.slice(login.length).replace(/([?#]).+$/s, '$1***')}`;
+}
+
+/**
+ * `text`, such as a failed command and its stderr, with every remote address in it
+ * masked by {@link maskRemoteCredentials}. `addresses` are ones the caller knows may
+ * be repeated; they are masked whole, whatever characters their credential holds.
+ */
+export function maskRemoteCredentialsInText(
+  text: string,
+  addresses: readonly string[] = []
+): string {
+  let masked = text;
+  for (const address of addresses) {
+    masked = masked.replaceAll(address, () => maskRemoteCredentials(address));
+  }
+  // The lookbehinds start a match only where a word starts, so a long line stays cheap.
+  return (
+    masked
+      // A bare `#anchor` stays: forges print documentation links in their errors.
+      .replace(/(?<![a-z\d+.:-])[a-z\d+.:-]+:\/\/[^\s'"`<>]+/gi, url =>
+        /[@?]/.test(url) ? maskRemoteCredentials(url) : url
+      )
+      // ssh names its target as `user:password@host`, without a scheme.
+      .replace(/(?<![^\s'"`@/])[^\s'"`@/:]+:[^\s'"`/]*@/g, '***@')
+  );
+}
