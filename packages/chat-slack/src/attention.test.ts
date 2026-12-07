@@ -98,6 +98,25 @@ function sent(): unknown {
   return runAction.mock.calls.at(-1)?.[0];
 }
 
+test('a stall posts the node and its open tools without controls', async () => {
+  await plugin.attentionNotice({
+    destination: 'C9:thread',
+    notice: {
+      type: 'stalled',
+      runId: 'run-1',
+      workflowName: 'deploy',
+      nodeId: 'inspect',
+      quietSince: '2026-12-07T02:36:00.000Z',
+      tools: ['shell', 'web_search'],
+    },
+  });
+  expect(slack.posts[0]).toMatchObject({ channel: 'C9', thread_ts: 'thread' });
+  const shown = JSON.stringify(blocksOf(0));
+  for (const fact of ['deploy', '`inspect`', '`shell`, `web_search`', 'end-turn run-1'])
+    expect(shown).toContain(fact);
+  expect(buttons()).toEqual([]);
+});
+
 test('a gate posts to the destination with its decisions and answers with the pause identity', async () => {
   const conversationId = await notify({
     type: 'gate',

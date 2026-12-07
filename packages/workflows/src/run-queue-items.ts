@@ -20,6 +20,7 @@ import {
   type WorkflowItem,
   type WorkflowRun,
 } from './schemas/workflow-run';
+import { stalledStreams, type StalledAttention } from './stalled-streams';
 
 const RUN_REF_SEPARATOR = ':';
 
@@ -82,8 +83,6 @@ export function heldRun(run: WorkflowRun, sources: AttentionQueueItemSources) {
   };
 }
 
-type StalledAttention = Extract<QueuedRunAttention, { kind: 'stalled_tool_calls' }>;
-
 /** One item per stalled stream of `run`, the stall raised first before the others. */
 function stalledItems(
   run: WorkflowRun,
@@ -91,39 +90,31 @@ function stalledItems(
   sources: AttentionQueueItemSources
 ): RunAttentionQueueItem[] {
   const held = heldRun(run, sources);
-  const streams = new Map<string, StalledAttention['calls']>();
-  for (const call of attention.calls)
-    streams.set(call.streamId, [...(streams.get(call.streamId) ?? []), call]);
-  const items: RunAttentionQueueItem[] = [];
-  for (const [streamId, calls] of streams) {
-    const [first] = calls;
-    if (first === undefined) continue;
-    items.push({
-      kind: 'stalled',
-      ref: runItemRef(run.id, streamId),
-      project: projectRefForRun(run, sources.codebase),
-      ...(sources.item === null ? {} : { item: sources.item }),
-      priority: sources.priority,
-      revision: 1,
-      labels: {},
-      pausedAt: calls.map(call => call.raisedAt).reduce(earlier),
-      run: { ...held, node: first.nodeId },
-      provider: first.provider,
-      quietSince: calls.map(call => call.lastProgressAt).reduce(later),
-      calls: calls.map(({ toolCallId, name, title, startedAt, lastProgressAt }) => ({
-        toolCallId,
-        name,
-        ...(title === undefined ? {} : { title }),
-        startedAt,
-        lastProgressAt,
-      })),
-    });
-  }
-  return items.sort(compareAge);
+  return stalledStreams(attention)
+    .map(
+      (stream): RunAttentionQueueItem => ({
+        kind: 'stalled',
+        ref: runItemRef(run.id, stream.streamId),
+        project: projectRefForRun(run, sources.codebase),
+        ...(sources.item === null ? {} : { item: sources.item }),
+        priority: sources.priority,
+        revision: 1,
+        labels: {},
+        pausedAt: stream.raisedAt,
+        run: { ...held, node: stream.nodeId },
+        provider: stream.provider,
+        quietSince: stream.quietSince,
+        calls: stream.calls.map(({ toolCallId, name, title, startedAt, lastProgressAt }) => ({
+          toolCallId,
+          name,
+          ...(title === undefined ? {} : { title }),
+          startedAt,
+          lastProgressAt,
+        })),
+      })
+    )
+    .sort(compareAge);
 }
-
-const earlier = (a: string, b: string): string => (Date.parse(b) < Date.parse(a) ? b : a);
-const later = (a: string, b: string): string => (Date.parse(b) > Date.parse(a) ? b : a);
 
 /** Derive the queue items `run` holds, from its run-attention `attention`. */
 export function toAttentionQueueItems(

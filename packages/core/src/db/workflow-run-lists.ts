@@ -3,11 +3,11 @@
  * queue's rows, filtered lists, the open-work inbox and the health check.
  * Re-exported from the `./workflows` entry.
  */
+import { STALL_NOTICE_KEY_PREFIX } from '@archon/workflows/schemas/attention-notice';
 import type { AttentionRead } from '@archon/workflows/schemas/attention-degraded';
 import type { WorkflowRun, WorkflowRunStatus } from '@archon/workflows/schemas/workflow-run';
 import {
   isAttentionQueueRow,
-  queuedRunAttention,
   TERMINAL_WORKFLOW_STATUSES,
   TOOL_CALL_ATTENTION_METADATA_KEY,
   workflowRunStatusSchema,
@@ -310,17 +310,6 @@ export async function listDashboardRuns(
   }
 }
 
-/** Paused runs that are attention queue items on their own (`queuedRunAttention`). */
-export function listRunsNeedingAttention(
-  query: IDatabase['query'] = pool.query
-): Promise<AttentionRead<DashboardWorkflowRun>[]> {
-  return readAttentionRows(
-    query,
-    "r.status = 'paused'",
-    run => queuedRunAttention(run) !== undefined
-  );
-}
-
 /** The rows the attention queue reads (see `IWorkflowStore.listAttentionQueueRows`). */
 export function listAttentionQueueRows(
   query: IDatabase['query'] = pool.query
@@ -516,6 +505,7 @@ export async function findAdoptingRuns(runId: string): Promise<WorkflowRun[]> {
   }
 }
 
+/** Finished runs some destination was told had paused and is still owed the finish notice for. */
 export async function listNotifiedTerminalRuns(): Promise<WorkflowRun[]> {
   const field = (alias: string, key: string): string => getDialect().jsonText(`${alias}.data`, key);
   const baseline = field('e', 'baseline');
@@ -530,6 +520,7 @@ export async function listNotifiedTerminalRuns(): Promise<WorkflowRun[]> {
       AND EXISTS (SELECT 1 FROM remote_agent_workflow_events e
         WHERE e.workflow_run_id = r.id AND e.event_type = 'attention_notice_sent'
           AND ${nonBaseline} AND ${field('e', 'key')} <> 'terminal'
+          AND ${field('e', 'key')} NOT LIKE '${STALL_NOTICE_KEY_PREFIX}%'
           AND NOT EXISTS (SELECT 1 FROM remote_agent_workflow_events t
             WHERE t.workflow_run_id = r.id AND t.event_type = 'attention_notice_sent'
               AND ${field('t', 'key')} = 'terminal'

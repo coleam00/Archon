@@ -36,7 +36,6 @@ export {
 export {
   getRunningWorkflows,
   listDashboardRuns,
-  listRunsNeedingAttention,
   listAttentionQueueRows,
   listWorkflowRuns,
   findOpenWorkRuns,

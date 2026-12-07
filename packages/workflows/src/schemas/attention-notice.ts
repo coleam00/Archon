@@ -8,5 +8,11 @@ export const attentionNoticeDataSchema = z.object({
 });
 export type AttentionNoticeData = z.infer<typeof attentionNoticeDataSchema>;
 
-export const attentionNoticeKindSchema = z.enum(['gate', 'attention', 'terminal']);
+/**
+ * Starts the `key` of a stall's row. A pause's key starts with its node id, which is never
+ * empty, so no pause key starts with a colon.
+ */
+export const STALL_NOTICE_KEY_PREFIX = ':stalled:';
+
+export const attentionNoticeKindSchema = z.enum(['gate', 'attention', 'terminal', 'stalled']);
 export type AttentionNoticeKind = z.infer<typeof attentionNoticeKindSchema>;
