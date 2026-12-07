@@ -129,10 +129,7 @@
     "packages/core/src/db/isolation-environments.live-run.postgres.integration.test.ts": [
       "./connection"
     ],
-    "packages/core/src/db/isolation-environments.metadata.integration.test.ts": [
-      "./connection",
-      "@archon/paths"
-    ],
+    "packages/core/src/db/isolation-environments.metadata.integration.test.ts": ["./connection"],
     "packages/core/src/db/isolation-environments.retention.integration.test.ts": ["./connection"],
     "packages/core/src/db/isolation-environments.test.ts": ["./connection"],
     "packages/core/src/db/messages.order.integration.test.ts": ["./connection", "@archon/paths"],
@@ -1605,17 +1602,14 @@
       "findLatestByCodebaseAndWorkingPath",
       "findStaleEnvironments",
       "getById",
-      "getLiveRunOwningEnv",
       "isSettleableRunStatus",
       "listActive",
       "listActiveContainerEnvironments",
       "listAllActiveWithCodebase",
       "listByCodebase",
       "listByCodebaseWithAge",
-      "markWorktreeDestroyed",
       "updateMetadata",
-      "updateStatus",
-      "withWorktreeRegistration"
+      "updateStatus"
     ],
     "packages/core/src/db/messages.ts": [
       "addMessage",

@@ -94,6 +94,7 @@ export {
   agentDefinitionSchema,
   executionContextSchema,
   systemPromptInputSchema,
+  systemPromptText,
   type AgentDefinition,
   CONTAINER_ENV_DENYLIST,
   defineNativeToolInputSchema,
@@ -152,7 +153,12 @@ export {
 
 export { buildProviderSubprocessEnv } from './agent-provider';
 
-export { mcpServerMap, type McpServerMap } from './mcp-config';
+export {
+  mcpServerMap,
+  parseMcpConfigText,
+  type CheckedMcpServer,
+  type McpServerMap,
+} from './mcp-config';
 
 export {
   providerDiagnosticsSchema,

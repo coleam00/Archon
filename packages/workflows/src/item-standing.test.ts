@@ -38,6 +38,7 @@ function standing(
     /** The queue holds a stop for a failed run of the item. */
     failed?: boolean;
     refused?: boolean;
+    refusedAtLimit?: boolean;
   } = {}
 ) {
   return itemStanding({
@@ -62,6 +63,21 @@ function standing(
           ]
         : []),
       ...(facts.refused === true ? [{ kind: 'refused_start' as const }] : []),
+      ...(facts.refusedAtLimit === true
+        ? [
+            {
+              kind: 'refused_start' as const,
+              start: {
+                reason: 'start_limit',
+                receiptId: 'r1',
+                bindingId: 'build',
+                hostId: null,
+                workflow: 'build',
+                itemKey: 'order-1',
+              },
+            },
+          ]
+        : []),
     ],
     merged: facts.merged ?? false,
     ended: facts.ended ?? null,
@@ -130,6 +146,34 @@ describe('where an item stands', () => {
     expect(listed).toEqual({ runId: 'r1', state: 'failed', pack: null });
   });
 
+  test('an item with a lost run and a lost preparation stands stopped at the lost run', () => {
+    // Attention lists the timed preparation loss before the run loss, and a newer run is healthy.
+    const read = itemStanding({
+      runs: [run('r1', 'running'), run('r2', 'running')],
+      queued: [],
+      held: [],
+      waits: [],
+      questions: [
+        { kind: 'preparation_lost' },
+        {
+          kind: 'owner_lost',
+          run: {
+            id: 'r1',
+            workflow: 'build',
+            parentRunId: null,
+            fanOut: null,
+            context: { artifactsDir: null, transcript: null, workingPath: null, branch: null },
+          },
+        },
+      ],
+      merged: false,
+      ended: null,
+      parts: [],
+      dependsOn: [],
+    });
+    expect(read).toEqual({ runId: 'r1', state: 'stopped', pack: null });
+  });
+
   test('a scheduled resume makes only the current step wait, and yields to a stop or a finish', () => {
     const resumeAt = new Date(Date.now() + 60_000).toISOString();
     const schedule = {
@@ -166,6 +210,11 @@ describe('where an item stands', () => {
     expect(standing(split, { parts, stopped: true }).state).toBe('resting');
     expect(standing([run('r1', 'failed')], { parts, failed: true }).state).toBe('resting');
     expect(standing([run('r1', 'running')], { parts }).state).toBe('running');
+    // Except a start refused on it: its parts go on, but nothing starts its next stage.
+    expect(standing(split, { parts, refused: true }).state).toBe('stopped');
+    // A start refused at its limit is the item's own decision made: it stays at rest.
+    expect(standing(split, { parts, refusedAtLimit: true }).state).toBe('resting');
+    expect(standing(split, { parts, refused: true, merged: true }).state).toBe('done');
   });
 
   test('an item that waits on an item it depends on is waiting, not in need of a decision', () => {

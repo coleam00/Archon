@@ -1,6 +1,6 @@
 import { Octokit } from '@octokit/rest';
+import { splitMessage } from '@archon/chat-contract';
 import { toError } from '@archon/core';
-import { splitIntoParagraphChunks } from '../../utils/message-splitting';
 import { getLog } from './log';
 import type { GitHubApiCall } from './types';
 
@@ -86,7 +86,7 @@ export class CommentDelivery {
 
   /**
    * Send a message to a GitHub issue or PR.
-   * Splits long messages into paragraph-based chunks.
+   * Splits a long message into parts that each fit a comment.
    * Throws on failure so caller can handle appropriately.
    */
   async send(conversationId: string, message: string): Promise<void> {
@@ -103,7 +103,7 @@ export class CommentDelivery {
       return;
     }
     getLog().debug({ messageLength: message.length }, 'github.message_splitting');
-    const chunks = splitIntoParagraphChunks(message, MAX_LENGTH - 500);
+    const chunks = splitMessage(message, MAX_LENGTH - 500);
 
     // Fail-fast: if any chunk fails, stop and propagate error with context
     for (let i = 0; i < chunks.length; i++) {

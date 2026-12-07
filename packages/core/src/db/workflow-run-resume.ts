@@ -17,6 +17,7 @@ import {
   TOOL_CALL_ATTENTION_METADATA_KEY,
   readCapacityWait,
   workflowRunStatusSchema,
+  type WorkflowRunStatus,
 } from '@archon/workflows/schemas/workflow-run';
 import { resourceResumeBlocker, resumeRefusal } from '@archon/workflows/resource-start-store';
 import {
@@ -52,7 +53,7 @@ import {
   UNKNOWN_OUTCOME_EVENT_TYPES,
 } from '@archon/workflows/unknown-outcome';
 import { normalizeWorkflowRun, type WorkflowRunRow } from './workflow-run-normalization';
-import { claimCheckoutReleased, getLog, normalizeMetadata } from './workflow-run-shared';
+import { getLog, normalizeMetadata, runCheckoutReleased } from './workflow-run-shared';
 
 /**
  * List every resumable (failed/paused) run of a workflow scoped to (parent conversation,
@@ -107,44 +108,21 @@ async function lockPriorRun(query: TransactionQuery, id: string): Promise<PriorR
   return priorRows.rows[0];
 }
 
-function priorMatchesCursor(prior: PriorRunRow, cursor: ResumeClaimCursor | undefined): boolean {
+function priorMatchesCursor(
+  id: string,
+  prior: PriorRunRow,
+  cursor: ResumeClaimCursor | undefined
+): boolean {
   return (
     cursor === undefined ||
     resumeCursorMatches(
       {
         status: workflowRunStatusSchema.parse(prior.status),
-        metadata: normalizeMetadata(prior.metadata),
+        metadata: normalizeMetadata(prior.metadata, { workflowRunId: id }),
       },
       cursor
     )
   );
-}
-
-/**
- * Whether the checkout run `id` runs in is released (`claimCheckoutReleased`): every worktree
- * record of it is destroyed, or cleanup's removal claim is set on one. The checkout's records
- * are locked first, in their own statement, so a removal claim waits for this transaction:
- * either the claim committed before and is read here, or it lands after the resume commits
- * and removal's re-read (`getActiveUseBlocker`) sees the run running. Without the lock, a
- * PostgreSQL READ COMMITTED snapshot could let an uncommitted resume and the claim pass each
- * other. SQLite's write transaction gives the same order, and `rowLock` is empty there.
- * Locks run row (`lockPriorRun`) before records; removal locks only records.
- */
-async function checkoutReleasedForResume(query: TransactionQuery, id: string): Promise<boolean> {
-  await query(
-    `SELECT e.id FROM remote_agent_isolation_environments e
-       JOIN remote_agent_workflow_runs r ON r.id = $1
-      WHERE e.provider = 'worktree'
-        AND e.codebase_id = r.codebase_id
-        AND e.working_path = r.working_path
-      ORDER BY e.id${getDialect().rowLock('e')}`,
-    [id]
-  );
-  const { rows } = await query<{ released: boolean | number }>(
-    `SELECT ${claimCheckoutReleased()} AS released FROM remote_agent_workflow_runs WHERE id = $1`,
-    [id, null]
-  );
-  return Boolean(rows[0]?.released);
 }
 
 /** Whether the run's stored records, read in the claim's transaction, hold a live unknown outcome. */
@@ -162,7 +140,10 @@ async function holdsUnknownOutcome(
     data: typeof row.data === 'string' ? (JSON.parse(row.data) as unknown) : row.data,
   }));
   return (
-    liveUnknownOutcomes({ id, metadata: normalizeMetadata(prior.metadata) }, events).length > 0
+    liveUnknownOutcomes(
+      { id, metadata: normalizeMetadata(prior.metadata, { workflowRunId: id }) },
+      events
+    ).length > 0
   );
 }
 
@@ -182,7 +163,7 @@ async function claimResourceSlot(
   const status = prior.status;
   if (resourceKey === undefined || (status !== 'failed' && status !== 'paused')) return undefined;
   const { capacity } = await lockResourceSlotForAdmission(query, resourceKey);
-  const metadata = normalizeMetadata(prior.metadata);
+  const metadata = normalizeMetadata(prior.metadata, { workflowRunId: id });
   const occupancy = await resourceStartOccupancy(query, resourceKey, capacity);
   const blocker = resourceResumeBlocker(occupancy, { id, status, metadata });
   if (!blocker) {
@@ -242,7 +223,7 @@ async function casResumeRun(
   const { metadataPatch, events } = resumeTransition({
     id,
     status: workflowRunStatusSchema.parse(prior.status),
-    metadata: normalizeMetadata(prior.metadata),
+    metadata: normalizeMetadata(prior.metadata, { workflowRunId: id }),
   });
 
   const params: unknown[] = [id, JSON.stringify(metadataPatch)];
@@ -301,7 +282,7 @@ export async function resumeWorkflowRun(
     | { rowCount: 0 }
     | { busy: WorkflowResourceBusyError | WorkflowItemHeldError | RunLimitError }
     | { retired: string }
-    | { checkoutReleased: true }
+    | { checkoutReleased: WorkflowRunStatus }
     | { admitted: WorkflowRun };
   try {
     updateResult = await getDatabase().withTransaction(async query => {
@@ -315,15 +296,13 @@ export async function resumeWorkflowRun(
           prior.files_retired_at == null ? null : toHydratedTimestamp(prior.files_retired_at),
       });
       if (retired) return { retired };
-      if (!priorMatchesCursor(prior, cursor)) return { rowCount: 0 };
+      if (!priorMatchesCursor(id, prior, cursor)) return { rowCount: 0 };
       // An automatic claim never continues a run holding a live unknown outcome.
       if (isAutomaticClaim(cursor) && (await holdsUnknownOutcome(query, id, prior)))
         return { rowCount: 0 };
-      // Removal's re-read counts paused and running runs but not failed ones, so a failed
-      // run's resume is the start that must read the removal claim itself. Refused before
-      // any write, so the run stays failed.
-      if (prior.status === 'failed' && (await checkoutReleasedForResume(query, id)))
-        return { checkoutReleased: true };
+      // Refused before any write, so the run keeps its status.
+      if (await runCheckoutReleased(query, id))
+        return { checkoutReleased: workflowRunStatusSchema.parse(prior.status) };
       // A paused or running run still holds its item; a failed one gave it up.
       const held =
         prior.status === 'failed' && prior.item_id != null
@@ -346,7 +325,8 @@ export async function resumeWorkflowRun(
   }
   if ('busy' in updateResult) throw updateResult.busy;
   if ('retired' in updateResult) throw new RunFilesRetiredError(updateResult.retired);
-  if ('checkoutReleased' in updateResult) throw new ResumeCheckoutReleasedError(id);
+  if ('checkoutReleased' in updateResult)
+    throw new ResumeCheckoutReleasedError(id, updateResult.checkoutReleased);
 
   if ('rowCount' in updateResult) {
     // CAS miss: the row is no longer resumable — deleted, terminal, or already
@@ -391,6 +371,8 @@ export async function recoverCancelledFanOutRun(id: string): Promise<WorkflowRun
 
   try {
     return await getDatabase().withTransaction(async query => {
+      if (await runCheckoutReleased(query, id))
+        throw new ResumeCheckoutReleasedError(id, 'cancelled');
       // A child recovered after its whole tree ended would revive the tree without room.
       const full = await runLimitRefusal(query, id);
       if (full) throw full;
@@ -441,7 +423,12 @@ export async function recoverCancelledFanOutRun(id: string): Promise<WorkflowRun
     });
   } catch (error) {
     if (error instanceof Error && error.message.startsWith('Workflow run ')) throw error;
-    if (error instanceof RunLimitError || error instanceof RunFilesRetiredError) throw error;
+    if (
+      error instanceof RunLimitError ||
+      error instanceof RunFilesRetiredError ||
+      error instanceof ResumeCheckoutReleasedError
+    )
+      throw error;
     const err = error as Error;
     getLog().error({ err, workflowRunId: id }, 'db.workflow_run_fan_out_recover_failed');
     throw new Error(`Failed to recover cancelled fan-out run: ${err.message}`);
@@ -472,7 +459,7 @@ export async function releasePausedRunSlot(
       !pauseCursorMatches(
         {
           status: workflowRunStatusSchema.parse(row.status),
-          metadata: normalizeMetadata(row.metadata),
+          metadata: normalizeMetadata(row.metadata, { workflowRunId: id }),
         },
         cursor
       )

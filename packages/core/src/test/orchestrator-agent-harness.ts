@@ -203,6 +203,7 @@ mock.module('../db/codebases', () => ({
   createCodebase: mockCreateCodebase,
   updateCodebase: mockUpdateCodebase,
   repairCodebaseRegistration: mockRepairCodebaseRegistration,
+  findCodebaseByDefaultCwd: async () => null,
   deleteCodebase: mockDeleteCodebase,
   CodebaseNotFoundError: MockCodebaseNotFoundError,
 }));
@@ -216,6 +217,21 @@ mock.module('../db/sessions', () => ({
 mock.module('../handlers/sql-registration', () => ({
   registerFolder: mockRegisterFolder,
   registerRepository: mockRegisterRepository,
+}));
+// Chat registers through the one local-path rule, which calls these two.
+const realClone = await import('../handlers/clone');
+mock.module('../handlers/clone', () => ({
+  ...realClone,
+  registerFolder: (_codebases: unknown, path: string, name?: string) =>
+    mockRegisterFolder(path, name),
+  registerRepository: (_codebases: unknown, path: string, options?: { name?: string }) =>
+    mockRegisterRepository(path, options),
+}));
+// No project holds these tests' checkouts through Git; ../db tests prove that lookup.
+const realResolver = await import('../services/codebase-checkout-resolver');
+mock.module('../services/codebase-checkout-resolver', () => ({
+  ...realResolver,
+  findRegisteredCheckout: async () => null,
 }));
 export const mockParseCommand = mock<typeof CommandHandler.parseCommand>(() => ({
   command: 'help',
@@ -573,6 +589,9 @@ mock.module('../orchestrator/prompt-builder', () => ({
 }));
 
 mock.module('../db/isolation-environments', () => ({
+  withCheckoutRemoval: mock(),
+  // Project deletion lists the project's environments; these projects have none.
+  listByCodebase: mock(async () => []),
   getById: mockAdoptedEnvironment,
   findLatestByCodebaseAndWorkingPath: mockResumedEnvironment,
   updateMetadata: mockAdoptionMetadata,

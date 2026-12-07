@@ -227,6 +227,19 @@ test('prefill distinguishes unavailable remote, unknown HEAD, absent or ambiguou
     defaultBranch: null,
     reason: 'ambiguous_remote',
   });
+  // A local clone source in `url` previews the directory it clones; a local path
+  // to register previews its repository root, as registration does.
+  expect(await inspectProjectBaseBranch({ url: subdirectory })).toEqual({
+    kind: 'repo',
+    defaultBranch: null,
+    reason: 'ambiguous_remote',
+  });
+  const { inspectLocalProject } = await import('./register-local-project');
+  expect(await inspectLocalProject(await import('../db/codebases'), subdirectory)).toEqual({
+    kind: 'repo',
+    defaultBranch: null,
+    reason: 'unknown_head',
+  });
   await expect(registerRepository(local, { baseBranch: 'absent' })).rejects.toThrow(
     "Configured base branch 'absent' not found on remote 'upstream'"
   );
@@ -311,7 +324,8 @@ test('the exported inspection seam rejects an ambiguous source before inspecting
 });
 
 test('a repo owned by another user registers as a repo; a plain directory gets no trust', async () => {
-  const { detectProjectKind } = await import('../services/project-kind');
+  const { registerLocalProject } = await import('./register-local-project');
+  const codebases = await import('../db/codebases');
   const checkout = join(root, 'foreign-owned');
   const plain = join(root, 'foreign-plain');
   await mkdir(checkout);
@@ -332,11 +346,13 @@ test('a repo owned by another user registers as a repo; a plain directory gets n
   const sharedGlobalConfig = process.env.GIT_CONFIG_GLOBAL;
   process.env.GIT_CONFIG_GLOBAL = join(root, 'foreign-owned.gitconfig');
   try {
-    // The Settings → Projects route classifies the path, then registers it.
-    expect(await detectProjectKind(checkout)).toBe('repo');
-    const result = await registerRepository(checkout);
-    expect((await getCodebase(result.codebaseId))?.kind).toBe('repo');
-    expect(await detectProjectKind(plain)).toBe('folder');
+    // The one registration operation every surface calls.
+    const registered = await registerLocalProject(codebases, { path: checkout });
+    if (registered.status !== 'registered') throw new Error('Expected a registration');
+    expect((await getCodebase(registered.result.codebaseId))?.kind).toBe('repo');
+    expect(await registerLocalProject(codebases, { path: plain })).toMatchObject({
+      status: 'not_a_repository',
+    });
     expect(grants().split('\n')).toEqual([checkout]);
   } finally {
     delete process.env.GIT_TEST_ASSUME_DIFFERENT_OWNER;

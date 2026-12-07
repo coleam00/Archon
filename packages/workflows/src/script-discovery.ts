@@ -27,11 +27,12 @@ import {
   isValidWorkflowFolderSegment,
   PACK_SHARED_SCRIPTS_PATH,
   parsePackagedResourceReference,
+  unqualifiedResourceName,
 } from './packaged-workflow';
 import { FIXTURES_DIR } from './fixture-layout';
 import { isReservedScopeDirName } from './workflow-discovery/pack-layout';
-import type { WorkflowSource } from './schemas';
-import { getRuntimeForExtension, type ScriptRuntime } from './script-runtime';
+import type { ExecNode, WorkflowSource } from './schemas';
+import { extensionsForRuntime, getRuntimeForExtension, type ScriptRuntime } from './script-runtime';
 
 /** Normalize path separators to forward slashes for cross-platform consistency */
 function normalizeSep(p: string): string {
@@ -52,6 +53,43 @@ export interface ScriptDefinition {
   name: string;
   path: string;
   runtime: ScriptRuntime;
+}
+
+export type NamedScriptResolution =
+  | { readonly ok: true; readonly script: ScriptDefinition }
+  | { readonly ok: false; readonly reason: 'not_found' }
+  | { readonly ok: false; readonly reason: 'runtime_mismatch'; readonly message: string };
+
+/** How to satisfy a declared runtime instead of changing it. */
+function runtimeFix(runtime: ExecNode['runtime']): string {
+  if (runtime === 'sh') return 'write the body under bash:';
+  return `name a ${extensionsForRuntime(runtime).join(' or ')} script`;
+}
+
+/**
+ * The one resolution of a named `script:` reference, shared by the loader, `archon
+ * validate`, dry run and the executor so all four accept and refuse the same node with
+ * the same words. A file's extension decides how it runs, so a node whose declared
+ * `runtime` disagrees with it is refused rather than run under the file's runtime.
+ * `node` is omitted for an agent tool, which declares no runtime.
+ */
+export function resolveNamedScript(
+  scripts: ReadonlyMap<string, ScriptDefinition>,
+  name: string,
+  node?: Pick<ExecNode, 'id' | 'runtime'>
+): NamedScriptResolution {
+  const script = scripts.get(name);
+  if (script === undefined) return { ok: false, reason: 'not_found' };
+  if (node === undefined || node.runtime === script.runtime) return { ok: true, script };
+  const shown = unqualifiedResourceName(name);
+  return {
+    ok: false,
+    reason: 'runtime_mismatch',
+    message:
+      `Node '${node.id}' declares runtime '${node.runtime}', but named script '${shown}' is ` +
+      `${basename(script.path)}, which runs with '${script.runtime}'. Set the node's runtime ` +
+      `to '${script.runtime}', or ${runtimeFix(node.runtime)}.`,
+  };
 }
 
 /**

@@ -134,6 +134,24 @@ export function attachForwardedFanOutWith(node: object, names: readonly string[]
   else delete target[FORWARDED_FAN_OUT_WITH];
 }
 
+// A composed fan-out node's body, as composition instantiates it once at load. Width is
+// runtime data, but the commands and providers the body's nodes reach are not, so
+// admission and the provider walk check them before any node runs. Every instance runs
+// these nodes under its own prefix.
+const COMPOSED_FAN_OUT_BODY = Symbol('archon.composed-fan-out-body');
+
+interface NodeWithComposedFanOutBody {
+  [COMPOSED_FAN_OUT_BODY]?: readonly DagNode[];
+}
+
+export function readComposedFanOutBody(node: object): readonly DagNode[] | undefined {
+  return (node as NodeWithComposedFanOutBody)[COMPOSED_FAN_OUT_BODY];
+}
+
+export function attachComposedFanOutBody(node: object, body: readonly DagNode[]): void {
+  (node as NodeWithComposedFanOutBody)[COMPOSED_FAN_OUT_BODY] = body;
+}
+
 /** @see ComposedNodeMeta */
 export const COMPOSED_NODE = Symbol('archon.composed-node');
 
@@ -264,6 +282,12 @@ function preserveEngineMetadata(
   if (bindings !== undefined) attachComposedBindings(target, structuredClone(bindings));
   setIncludeOutputAliases(target, readIncludeOutputAliases(source));
   attachForwardedFanOutWith(target, readForwardedFanOutWith(source));
+  // Each copy gets its own body: a block included at two sites runs in two scopes, and
+  // the provider walk and the validator key what they resolve by node object.
+  const fanOutBody = readComposedFanOutBody(source);
+  if (fanOutBody !== undefined) {
+    attachComposedFanOutBody(target, fanOutBody.map(cloneNodeWithEngineMetadata));
+  }
   preserveCompiledLoopCommand(source, target);
   if (isLoopGroupNode(source) && isLoopGroupNode(target)) {
     for (const [index, sourceChild] of source.loop_group.nodes.entries()) {

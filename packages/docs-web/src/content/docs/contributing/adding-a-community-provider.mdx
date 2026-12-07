@@ -44,9 +44,13 @@ case as an error. With the `settingSources` capability, the `project` and `user`
 sources gate those roots. A provider without `skillDiscovery` is validated against
 Archon's shared skill roots, and a missing skill is only a warning.
 
-A request's `systemPrompt` uses the provider's native system-instruction behavior. Its
-`appendSystemPrompt` adds instructions to that prompt; a provider that cannot extend
-its prompt uses them as its system prompt, and a `systemPrompt` takes precedence.
+A request's `systemPrompt` uses the provider's native system-instruction behavior. It is
+a string or an array of strings; read its text with `systemPromptText` from
+`@archon/provider-contract`, which joins an array's parts with a blank line, so every
+provider sends the same instructions. The request carries the system prompt once:
+`nodeConfig` has no copy of it. Its `appendSystemPrompt` adds instructions to that
+prompt; a provider that cannot extend its prompt uses them as its system prompt, and a
+`systemPrompt` takes precedence.
 
 ## Streaming event mapping
 

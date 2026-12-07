@@ -10,12 +10,14 @@ import type { WorktreeStatusBreakdown } from '@archon/isolation';
 import { isBranchMerged, isPatchEquivalent, toBranchName, toRepoPath } from '@archon/git';
 import type { RepoPath, BranchName } from '@archon/git';
 import type { PrLookup } from '@archon/isolation';
+import { holderLogFields } from '@archon/isolation/types';
 import {
   getRegisteredPlatformPolicies,
   retainsWorkspace,
   unknownPlatformReason,
 } from '../platforms/registry';
 import * as isolationEnvDb from '../db/isolation-environments';
+import { readCheckoutHolders } from '../db/isolation-env-users';
 import * as conversationDb from '../db/conversations';
 import * as sessionDb from '../db/sessions';
 import { SessionNotFoundError } from '../db/sessions';
@@ -23,12 +25,7 @@ import { ConversationNotFoundError } from '../types';
 import { getLog } from './cleanup/log';
 import { resolveRepoGitContext } from './cleanup/merge-verdict';
 import { statusDiagnostic } from './cleanup/status-diagnostic';
-import {
-  checkRemoval,
-  getUseBlocker,
-  sweepRemoteTips,
-  useBlockerLogFields,
-} from './cleanup/run-lock';
+import { checkRemoval, sweepRemoteTips } from './cleanup/run-lock';
 import { removeEnvironment } from './cleanup/remove-environment';
 import { reapContainerEnvironments, type ContainerCleanupReport } from './cleanup/containers';
 import { recordCleanupRemoval, type CleanupOperationResult } from './cleanup/merged-sweep';
@@ -113,14 +110,13 @@ export async function onConversationClosed(
   // read before the null-out below: a top-level run attaches to its env ONLY
   // through this conversation's reference, so clearing first would erase the
   // pin and let the env be removed under a running or paused run.
-  const inUse = await getUseBlocker(envId);
-  if (inUse) {
-    getLog().info({ envId, ...useBlockerLogFields(inUse) }, 'env_has_live_run');
+  const { holder } = await readCheckoutHolders(envId);
+  if (holder) {
+    getLog().info({ envId, ...holderLogFields(holder) }, 'env_has_live_run');
     return;
   }
 
   const result = await removeEnvironment(env, {
-    force: false,
     deleteRemoteBranch: options?.merged,
   });
   if (result.skippedReason && result.skippedReason !== 'already destroyed') {
@@ -375,7 +371,7 @@ export async function cleanupStaleWorktrees(
         result.skipped.push({ branchName: env.branch_name, reason: check.blocker.display });
         continue;
       }
-      const removeResult = await removeEnvironment(env);
+      const removeResult = await removeEnvironment(env, { release: check.release });
       recordCleanupRemoval(result, env.branch_name, removeResult, check.released);
     } catch (error) {
       const err = error as Error;

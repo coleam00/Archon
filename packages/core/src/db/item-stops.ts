@@ -19,12 +19,17 @@ import {
   type StoppedLimit,
   type StoppedRefusal,
 } from '@archon/workflows/schemas/run-metadata';
+import type { RefusalCause } from '@archon/workflows/schemas/binding-refusal';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { SourceReceiptAcceptance } from '@archon/workflows/schemas/resource-start';
 import { getDialect, pool } from './connection';
 import { stepRun } from './item-step';
 import type { TransactionQuery as Query } from './resource-slots';
-import { normalizeWorkflowRun, type WorkflowRunRow } from './workflow-run-normalization';
+import {
+  normalizeMetadata,
+  normalizeWorkflowRun,
+  type WorkflowRunRow,
+} from './workflow-run-normalization';
 import { getLog } from './workflow-run-shared';
 
 /**
@@ -177,12 +182,13 @@ function storedActor(stored: unknown) {
  * run is on the item. A linked start refused at its limit has no such run, and is listed on
  * its own item instead. Any other refusal is shown on the run that caused it, whichever item
  * the start was for. The one reader of where a refusal belongs, for the stop written here
- * and the refused starts listed without one.
+ * and the refused starts listed without one. With the run come its workflow and the key of
+ * the item it is on (null for none).
  */
 export async function causingRunOf(
   query: Query,
   start: { receiptId: string; bindingId: string; atLimit: boolean }
-): Promise<string | undefined> {
+): Promise<(RefusalCause & { itemKey: string | null }) | undefined> {
   const row = (
     await query<{ source_actor: unknown; item_key: string | null }>(
       `SELECT r.source_actor, COALESCE(b.item_key, r.item_key) AS item_key
@@ -208,15 +214,17 @@ export async function causingRunOf(
   const runId = causingRun(stored);
   if (runId === undefined) return undefined;
   // A deleted run has no stop to show the refusal on.
-  const found = await query(
-    atLimit
-      ? `SELECT 1 FROM remote_agent_workflow_runs w
-           JOIN remote_agent_items i ON i.id = w.item_id
-          WHERE w.id = $1 AND i.key = $2`
-      : 'SELECT 1 FROM remote_agent_workflow_runs WHERE id = $1',
-    atLimit ? [runId, row?.item_key ?? null] : [runId]
-  );
-  return found.rows.length > 0 ? runId : undefined;
+  const found = (
+    await query<{ workflow_name: string; key: string | null }>(
+      `SELECT w.workflow_name, i.key FROM remote_agent_workflow_runs w
+         LEFT JOIN remote_agent_items i ON i.id = w.item_id
+        WHERE w.id = $1${atLimit ? ' AND i.key = $2' : ''}`,
+      atLimit ? [runId, row?.item_key ?? null] : [runId]
+    )
+  ).rows[0];
+  return found === undefined
+    ? undefined
+    : { runId, workflow: found.workflow_name, itemKey: found.key };
 }
 
 /**
@@ -237,7 +245,7 @@ export async function recordRefusedStartStop(
       ? { receiptId, bindingId: refusal.limit.bindingId, atLimit: true }
       : { receiptId, bindingId: refusal.refused.bindingId, atLimit: false }
   );
-  if (causedBy !== undefined) await recordRunRefusedStart(query, causedBy, refusal);
+  if (causedBy !== undefined) await recordRunRefusedStart(query, causedBy.runId, refusal);
 }
 
 /**
@@ -263,17 +271,21 @@ export async function recordRunRefusedStart(
   if (run === undefined) return;
   await query(
     `UPDATE remote_agent_workflow_runs SET metadata = ${getDialect().jsonMerge('metadata', 2)} WHERE id = $1`,
-    [source.id, JSON.stringify(withRefusal(run.metadata, refusal))]
+    [
+      source.id,
+      JSON.stringify(
+        withRefusal(normalizeMetadata(run.metadata, { workflowRunId: source.id }), refusal)
+      ),
+    ]
   );
 }
 
 /** The run's stop with `refusal` added: a limit replaces the limit, a refusal is appended. */
 function withRefusal(
-  metadata: unknown,
+  metadata: Record<string, unknown>,
   refusal: { limit: StoppedLimit } | { refused: StoppedRefusal }
 ): Record<string, unknown> {
-  const stored = typeof metadata === 'string' ? JSON.parse(metadata) : metadata;
-  const { summary, ...prior } = readItemStopped((stored ?? {}) as Record<string, unknown>) ?? {
+  const { summary, ...prior } = readItemStopped(metadata) ?? {
     summary: null,
   };
   return itemStoppedMetadata(
