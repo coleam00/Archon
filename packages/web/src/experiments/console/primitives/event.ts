@@ -490,7 +490,8 @@ function toWaitAnswer(raw: RawWorkflowEvent, base: EventBase): RunEvent {
 function toSlotWait(raw: RawWorkflowEvent, base: EventBase): RunEvent {
   const state = readString(raw.data, 'state');
   // A state a newer engine added is shown as it is, behind the System toggle.
-  if (state !== 'waiting' && state !== 'admitted') return toFallback(raw, base);
+  if (state !== 'waiting' && state !== 'admitted')
+    return systemEvent(base, raw.event_type, JSON.stringify(raw.data).slice(0, 200));
   return {
     ...base,
     kind: 'slot_wait',

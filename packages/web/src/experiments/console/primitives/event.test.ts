@@ -369,6 +369,13 @@ describe('toRunEvent — provider slot wait (#2817)', () => {
     expect(slotWaitText(admitted)).toBe('Took a codex slot');
     // A state this console does not know stays visible as it was written.
     expect(read('released').kind).toBe('system');
+    const worded = toRunEvent(
+      raw({
+        event_type: 'provider_slot_wait',
+        data: { ...slot, state: 'released', message: 'slot released' },
+      })
+    );
+    expect(worded.kind).toBe('system');
   });
 });
 
