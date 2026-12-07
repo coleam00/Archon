@@ -206,7 +206,7 @@ mock.module('@archon/core', () => ({
 
 mock.module('@archon/paths', () => ({
   isInsideArchonWorkspaces: (path: string) => insidePath(workspacesRoot, path),
-  canonicalizeProjectPath: (path: string) => mockCanonicalize(path),
+  canonicalPath: (path: string) => mockCanonicalize(path),
   createLogger: () => ({
     fatal: mock(() => undefined),
     error: mock(() => undefined),

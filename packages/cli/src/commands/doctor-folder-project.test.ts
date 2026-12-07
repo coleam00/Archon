@@ -2,7 +2,7 @@ import { describe, it, expect } from 'bun:test';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import { mkdirSync, mkdtempSync, symlinkSync } from 'fs';
-import { canonicalizeProjectPath } from '@archon/paths';
+import { canonicalPath } from '@archon/paths';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { checkFolderProject, type FolderProjectDeps } from './doctor-folder-project';
 
@@ -102,7 +102,7 @@ describe('checkFolderProject', () => {
 
       await checkFolderProject(link, async () => deps);
 
-      expect(lookedUp).toEqual([await canonicalizeProjectPath(target)]);
+      expect(lookedUp).toEqual([await canonicalPath(target)]);
     } finally {
       await removeTempTree(root);
     }

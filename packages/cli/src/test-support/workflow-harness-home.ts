@@ -68,11 +68,11 @@ export const mockLogger = {
 const mockExpandTilde = (path: string): string =>
   path.startsWith('~') ? join(homedir(), path.slice(1).replace(/^[/\\]/, '')) : path;
 // Identity by default: fixture paths are fake and must keep their spelling on Windows.
-export const mockCanonicalizeProjectPath = mock(async (path: string) => path);
+export const mockCanonicalPath = mock(async (path: string) => path);
 
 // Mock @archon/paths (createLogger moved here from @archon/core)
 mock.module('@archon/paths', () => ({
-  canonicalizeProjectPath: mockCanonicalizeProjectPath,
+  canonicalPath: mockCanonicalPath,
   captureApprovalResolved: () => undefined,
   createLogger: mock(() => mockLogger),
   expandTilde: mockExpandTilde,

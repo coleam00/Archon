@@ -1,5 +1,5 @@
 import { relative } from 'path';
-import { listWorktrees, isSameWorktreePath, execFileAsync, toRepoPath } from '@archon/git';
+import { listWorktrees, sameWorktreeOnDisk, execFileAsync, toRepoPath } from '@archon/git';
 import {
   getIsolationProvider,
   readWorktreeCreationId,
@@ -210,7 +210,7 @@ async function listConversationWorktrees(
       const restOfLine = parts.slice(1).join(' ');
       const shortenedLine = restOfLine ? `${shortPath} ${restOfLine}` : shortPath;
 
-      const isActive = activePath && isSameWorktreePath(fullPath, activePath);
+      const isActive = activePath && (await sameWorktreeOnDisk(fullPath, activePath));
       const marker = isActive ? ' <- active' : '';
       msg += `${shortenedLine}${marker}\n`;
     }
@@ -331,9 +331,9 @@ async function listGitWorktrees(
   mainPath: string
 ): Promise<CommandResult> {
   try {
-    const gitWorktrees = (await listWorktrees(toRepoPath(mainPath))).filter(
-      wt => !isSameWorktreePath(wt.path, mainPath)
-    );
+    const gitWorktrees = [];
+    for (const wt of await listWorktrees(toRepoPath(mainPath)))
+      if (!(await sameWorktreeOnDisk(wt.path, mainPath))) gitWorktrees.push(wt);
 
     if (gitWorktrees.length === 0) {
       return {
@@ -349,7 +349,7 @@ async function listGitWorktrees(
     let msg = 'Local-branch worktrees (from git):\n\n';
     for (const wt of gitWorktrees) {
       const shortPath = shortenPath(wt.path, mainPath);
-      const isCurrent = activePath && isSameWorktreePath(wt.path, activePath);
+      const isCurrent = activePath && (await sameWorktreeOnDisk(wt.path, activePath));
       const marker = isCurrent ? ' ← current' : '';
       msg += `  ${wt.branch} → ${shortPath}${marker}\n`;
     }

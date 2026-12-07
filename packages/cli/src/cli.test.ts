@@ -21,7 +21,7 @@ import ts from 'typescript';
 import { cliArgOptions } from './args';
 import { generateConversationId } from './utils/conversation-id';
 import {
-  canonicalizeProjectPath,
+  canonicalPath,
   getRunArtifactsDirForRoot,
   getRunLogPathForRoot,
   projectKeyForCodebase,
@@ -1080,12 +1080,12 @@ describe('workflow status project scope', () => {
         insertCodebase.run(
           'codebase-a',
           'fixture/a',
-          await canonicalizeProjectPath(projectARoot.stdout.trim())
+          await canonicalPath(projectARoot.stdout.trim())
         );
         insertCodebase.run(
           'codebase-b',
           'fixture/b',
-          await canonicalizeProjectPath(projectBRoot.stdout.trim())
+          await canonicalPath(projectBRoot.stdout.trim())
         );
 
         const insertConversation = database.query(
@@ -1268,7 +1268,7 @@ describe('CLI workflow event dispatch', () => {
       try {
         database.run(
           'INSERT INTO remote_agent_codebases (id, name, default_cwd) VALUES (?, ?, ?)',
-          ['codebase-1', 'fixture', await canonicalizeProjectPath(repoRoot.stdout.trim())]
+          ['codebase-1', 'fixture', await canonicalPath(repoRoot.stdout.trim())]
         );
         database.run(
           'INSERT INTO remote_agent_conversations (id, platform_type, platform_conversation_id, codebase_id) VALUES (?, ?, ?, ?)',
@@ -1792,7 +1792,7 @@ mock.module(bundledPath, () => ({ ...bundled, BUNDLED_IS_BINARY: true }));
   it('lets workflow attention past the git gate in every scope', async () => {
     const outside = mkdtempSync(join(tmpdir(), 'archon-attention-outside-'));
     try {
-      const project = projectKeyForCodebase(null, await canonicalizeProjectPath(outside));
+      const project = projectKeyForCodebase(null, await canonicalPath(outside));
       for (const scope of [['--all'], ['--project', project], []]) {
         const { status, envelope } = await jsonError([
           'workflow',
@@ -1901,15 +1901,15 @@ mock.module(bundledPath, () => ({ ...bundled, BUNDLED_IS_BINARY: true }));
         // The run belongs to the registered folder project; the other directories are outside it.
         db.run(
           'INSERT INTO remote_agent_codebases (id, name, default_cwd, kind) VALUES (?, ?, ?, ?)',
-          ['codebase', 'fixture/by-id', await canonicalizeProjectPath(dirs.project), 'folder']
+          ['codebase', 'fixture/by-id', await canonicalPath(dirs.project), 'folder']
         );
         db.run(
           'INSERT INTO remote_agent_codebases (id, name, default_cwd, kind) VALUES (?, ?, ?, ?)',
-          ['retired', 'fixture/retired', await canonicalizeProjectPath(dirs.retired), 'repo']
+          ['retired', 'fixture/retired', await canonicalPath(dirs.retired), 'repo']
         );
         db.run(
           'INSERT INTO remote_agent_codebases (id, name, default_cwd, kind) VALUES (?, ?, ?, ?)',
-          ['repo', 'fixture/repo', await canonicalizeProjectPath(dirs.repo), 'repo']
+          ['repo', 'fixture/repo', await canonicalPath(dirs.repo), 'repo']
         );
         db.run(
           'INSERT INTO remote_agent_conversations (id, platform_type, platform_conversation_id, codebase_id) VALUES (?, ?, ?, ?)',
@@ -1925,7 +1925,7 @@ mock.module(bundledPath, () => ({ ...bundled, BUNDLED_IS_BINARY: true }));
         ] as const) {
           db.run(
             'INSERT INTO remote_agent_codebases (id, name, default_cwd, kind) VALUES (?, ?, ?, ?)',
-            [id, `fixture/${id}`, await canonicalizeProjectPath(dir), 'repo']
+            [id, `fixture/${id}`, await canonicalPath(dir), 'repo']
           );
           db.run(
             'INSERT INTO remote_agent_conversations (id, platform_type, platform_conversation_id, codebase_id) VALUES (?, ?, ?, ?)',
@@ -2396,7 +2396,7 @@ it('CLI complete ignores an unrelated legacy codebase path', async () => {
     const db = new SqliteAdapter(join(root, 'archon.db'));
     try {
       for (const [id, cwd] of [
-        ['target', await canonicalizeProjectPath(repo)],
+        ['target', await canonicalPath(repo)],
         ['legacy', './old-repo'],
       ]) {
         await db.query(

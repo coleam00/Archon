@@ -151,8 +151,9 @@ export const mockCaptureApprovalResolved = mock(() => undefined);
 // Tests below derive their expected path from it rather than from a POSIX
 // literal: it makes a path absolute, and on Windows `resolve('/path')` is
 // drive-qualified (`D:\path`).
-export const { canonicalizeProjectPath, getProjectStoragePaths, resolveProjectStorageKey } =
-  await import('@archon/paths');
+export const { canonicalPath, getProjectStoragePaths, resolveProjectStorageKey } = await import(
+  '@archon/paths'
+);
 mock.module('@archon/paths', () => ({
   BUNDLED_IS_BINARY: false,
   BUNDLED_VERSION: 'test',

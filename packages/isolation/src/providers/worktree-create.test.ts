@@ -22,6 +22,7 @@ import {
   prRequest,
   forkHeadPresent,
   ranGit,
+  ranGitOn,
   REPO,
   readWorktreeLockSpy,
   readWorktreeRegistrationSpy,
@@ -85,13 +86,13 @@ const failingStore = (message: string): IIsolationStore => ({
   },
   countActiveByCodebase: async () => 0,
 });
-// `.gitmodules` exists; worktree paths exist only between this test's add and remove.
+// `.gitmodules` exists; a worktree path exists only between its own add and remove.
 const gitmodulesPresent = (): void => {
   mockAccess.mockImplementation(async (path: unknown) => {
     if (
       typeof path === 'string' &&
       !path.endsWith('.gitmodules') &&
-      (!ranGit('add') || ranGit('remove'))
+      (!ranGitOn('add', path) || ranGitOn('remove', path))
     ) {
       throw errno('ENOENT');
     }

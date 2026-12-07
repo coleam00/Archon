@@ -3,9 +3,7 @@
  * Its worktrees go through the checkout lease before the row goes, so no directory is
  * left behind with nothing pointing at it, and a held one keeps the project.
  */
-import { realpath } from 'fs';
 import { rm, stat } from 'fs/promises';
-import { promisify } from 'util';
 import { isAbsolute, normalize } from 'path';
 import type { CheckoutHolder, IsolationEnvironmentRow } from '@archon/isolation/types';
 import {
@@ -15,7 +13,7 @@ import {
   toWorktreePath,
   type RepoPath,
 } from '@archon/git';
-import { createLogger, isInsideArchonWorkspaces, isPathInside } from '@archon/paths';
+import { canonicalPath, createLogger, isInsideArchonWorkspaces, isPathInside } from '@archon/paths';
 import * as codebaseDb from '../db/codebases';
 import * as isolationDb from '../db/isolation-environments';
 import { readCheckoutHolders, readClaimableRunPaths } from '../db/isolation-env-users';
@@ -179,7 +177,7 @@ async function refuseHeldCheckouts(
  * The clone is removed whole, so an unforced deletion never removes another project's
  * checkout with it: any other registered project, or another project's active worktree,
  * whose real path lies inside the clone's real path keeps the clone, held or not. Paths
- * are compared by filesystem identity (native realpath), so a workspace reached through a
+ * are compared by their canonical form (`canonicalPath`), so a workspace reached through a
  * symlink and a checkout recorded by its real path still match.
  */
 async function refuseOtherCheckoutsInClone(codebaseId: string, realClone: string): Promise<void> {
@@ -201,23 +199,23 @@ async function refuseOtherCheckoutsInClone(codebaseId: string, realClone: string
   if (inside.length > 0) throw new ProjectCloneHoldsOtherCheckoutsError(inside);
 }
 
-// The OS's own resolution (its case and separators on Windows), not Node's JS walk.
-const realpathNative = promisify(realpath.native);
-
 /**
- * A path's native realpath, or undefined when it cannot name a checkout: it is gone
- * (ENOENT) or a symlink loop (ELOOP). Such a registration cannot sit inside the clone, so
- * it never vetoes an unrelated deletion. Any other failure (EACCES, EIO, ...) leaves the
+ * A path's canonical form (`canonicalPath`), or undefined when it cannot name a checkout: it
+ * is gone, or a symlink loop (ELOOP). Such a registration cannot sit inside the clone, so it
+ * never vetoes an unrelated deletion. Any other failure (EACCES, EIO, ...) leaves the
  * question open, and refuses the deletion naming the path.
  */
 async function checkoutRealPath(path: string): Promise<string | undefined> {
   // A relative legacy path names no place on disk without a base.
   if (!isAbsolute(path)) return undefined;
   try {
-    return await realpathNative(path);
+    const real = await canonicalPath(path);
+    // A missing path keeps its canonical form, but no checkout is there to protect.
+    await stat(real);
+    return real;
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;
-    if (code === 'ENOENT' || code === 'ELOOP') return undefined;
+    if (code === 'ENOENT' || code === 'ENOTDIR' || code === 'ELOOP') return undefined;
     throw new ProjectClonePathUnreadableError(path, error);
   }
 }

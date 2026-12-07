@@ -277,7 +277,7 @@ function storagePathsForRootFake(root: string): {
 
 export const mockCaptureApprovalResolved = mock(() => undefined);
 mock.module('@archon/paths', () => ({
-  canonicalizeProjectPath: async (path: string) => path,
+  canonicalPath: async (path: string) => path,
   captureApprovalResolved: mockCaptureApprovalResolved,
   createLogger: () => ({
     fatal: mock(() => undefined),

@@ -3,6 +3,7 @@
  * is proven to belong to the same repository and to be finished.
  */
 
+import { canonicalPath } from '@archon/paths';
 import {
   addSafeDirectory,
   execFileAsync,
@@ -154,14 +155,16 @@ export async function findRegisteredWorktree(
   branchName: BranchName,
   requireExactBranch = false
 ): Promise<WorktreeCreationEnvironment | null> {
-  const worktreePath = requireExactBranch
+  const listedPath = requireExactBranch
     ? ((await listWorktrees(request.canonicalRepoPath)).find(
         worktree => worktree.branch === branchName
       )?.path ?? null)
     : await findWorktreeByBranch(request.canonicalRepoPath, branchName);
-  if (!worktreePath) {
+  if (!listedPath) {
     return null;
   }
+  // The form the record stores (`canonicalPath`), whatever spelling Git printed it in.
+  const worktreePath = toWorktreePath(await canonicalPath(listedPath));
 
   await addSafeDirectory(toRepoPath(worktreePath));
   await verifySameRepository(request, branchName, worktreePath);

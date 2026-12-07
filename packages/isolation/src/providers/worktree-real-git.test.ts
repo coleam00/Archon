@@ -23,7 +23,17 @@ import {
   spyOn,
 } from 'bun:test';
 import { existsSync } from 'node:fs';
-import { cp, mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises';
+import {
+  cp,
+  mkdir,
+  mkdtemp,
+  readFile,
+  readdir,
+  realpath,
+  rm,
+  symlink,
+  writeFile,
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
@@ -233,7 +243,7 @@ describe('WorktreeProvider against real git', () => {
     // macOS resolves /var to /private/var, and Windows expands the 8.3 short
     // component (`C:\Users\RUNNER~1\…`). `fs/promises.realpath` is the variant
     // whose short-name expansion this repo has verified — see
-    // `canonicalizeProjectPath` in @archon/paths.
+    // `canonicalPath` in @archon/paths.
     root = trackTempRoot(await realpath(await mkdtemp(join(tmpdir(), 'archon-worktree-'))));
     process.env.ARCHON_HOME = join(root, 'archon-home');
 
@@ -280,6 +290,21 @@ describe('WorktreeProvider against real git', () => {
     const recreated = await provider.create(freshRequest);
     if (recreated.metadata.adopted) throw new Error('expected new generation');
     expect(recreated.metadata.creationId).not.toBe(fresh.metadata.creationId);
+  });
+
+  test('a worktree made under a linked ARCHON_HOME is recorded as Git records it', async () => {
+    // The probe of #6973: a home reached through a link gave the record a second spelling.
+    const linkedHome = join(root, 'linked-home');
+    await symlink(join(root, 'archon-home'), linkedHome, 'junction');
+    await mkdir(join(root, 'archon-home'), { recursive: true });
+    process.env.ARCHON_HOME = linkedHome;
+    await git(repoPath, 'remote', 'add', 'origin', repoPath);
+
+    const env = await provider.create(ownedRequest('through-link'));
+
+    expect(env.workingPath.startsWith(join(root, 'archon-home'))).toBe(true);
+    expect(await registeredWorktrees()).toContain(resolve(env.workingPath));
+    expect(env.id).toBe(env.workingPath);
   });
 
   test('a failed add keeps changes git cannot see and the lock that claims them', async () => {

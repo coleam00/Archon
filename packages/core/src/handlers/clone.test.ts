@@ -112,7 +112,7 @@ mock.module('@archon/paths', () => ({
   // Mirrors the real canonicalizer's contract (resolve, then realpath, falling
   // back to the resolved path) and reads `fsPromises.realpath` at call time so
   // the symlink test's spy still drives it.
-  canonicalizeProjectPath: mock(async (p: string) => {
+  canonicalPath: mock(async (p: string) => {
     const absolute = resolve(p.replace(/^~/, '/home/test'));
     try {
       return await fsPromises.realpath(absolute);

@@ -25,7 +25,7 @@ mock.module('@archon/paths', () => ({
   ...realPaths,
   createLogger: mock(() => mockLogger),
   expandTilde: (path: string) => path,
-  canonicalizeProjectPath: async (path: string) => resolve(path),
+  canonicalPath: async (path: string) => resolve(path),
   getCommandFolderSearchPaths: () => [],
   getProjectSourcePath: (owner: string, repo: string) => join(workspaceRoot, owner, repo, 'source'),
   ensureProjectStructure: async (owner: string, repo: string) => {

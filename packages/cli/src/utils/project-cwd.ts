@@ -1,12 +1,12 @@
 import { existsSync } from 'node:fs';
 import { findRepoRoot } from '@archon/git';
-import { canonicalizeProjectPath } from '@archon/paths';
+import { canonicalPath } from '@archon/paths';
 import { loadOpenedStoreKind } from '@archon/core/config/store-selection';
 import { resolveCodebaseForPath } from '@archon/core/services/codebase-checkout-resolver';
 import { createCliWorkflowHost } from './workflow-host';
 
 export async function resolveDiscoveryCwd(cwd: string): Promise<string> {
-  cwd = await canonicalizeProjectPath(cwd);
+  cwd = await canonicalPath(cwd);
   try {
     // No SQLite file means no registered project, and building the host would create the file.
     if (await sqliteFileMissing()) return (await findRepoRoot(cwd)) ?? cwd;

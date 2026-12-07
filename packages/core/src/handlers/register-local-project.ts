@@ -1,6 +1,6 @@
 import { existsSync } from 'fs';
 import { findRepoRoot, trustRegisteredPath } from '@archon/git';
-import { canonicalizeProjectPath } from '@archon/paths';
+import { canonicalPath } from '@archon/paths';
 import type { ProjectBaseBranchInspection } from '../schemas/codebase';
 import { findRegisteredCheckout } from '../services/codebase-checkout-resolver';
 import type { Codebase } from '../types';
@@ -71,7 +71,7 @@ export async function decideLocalProject(
   path: string,
   { folder, mode }: { folder?: boolean; mode: TargetMode }
 ): Promise<LocalProjectDecision> {
-  const canonical = await canonicalizeProjectPath(path);
+  const canonical = await canonicalPath(path);
   const exact = await codebases.findCodebaseByDefaultCwd(canonical);
   if (exact) return { kind: 'held', codebase: exact, exact: true };
   const target = await localProjectTarget(canonical, { folder, mode });
@@ -138,7 +138,7 @@ export async function localProjectTarget(
     throw new ProjectKindDetectionError(error);
   }
   return root
-    ? { kind: 'repo', path: await canonicalizeProjectPath(root) }
+    ? { kind: 'repo', path: await canonicalPath(root) }
     : { kind: 'not_a_repository', path: canonical };
 }
 
@@ -156,7 +156,7 @@ export async function inspectLocalProject(
   path: string,
   options: CloneOptions = {}
 ): Promise<ProjectBaseBranchInspection> {
-  const canonical = await canonicalizeProjectPath(path);
+  const canonical = await canonicalPath(path);
   if (await codebases.findCodebaseByDefaultCwd(canonical)) return { kind: 'registered' };
   const target = await localProjectTarget(canonical, { mode: 'preview' });
   if (target.kind === 'not_a_repository') return { kind: 'folder' };

@@ -1,8 +1,9 @@
 import { GitFailure } from './errors';
-import { readFile, access, realpath } from 'fs/promises';
+import { readFile, access } from 'fs/promises';
 import * as nodePath from 'path';
-import { basename, dirname, isAbsolute, join, relative, resolve } from 'path';
+import { isAbsolute, join, relative, resolve } from 'path';
 import {
+  canonicalPath,
   createLogger,
   getArchonWorkspacesPath,
   getProjectWorktreesPath,
@@ -564,7 +565,7 @@ export function toNativeWorktreePath(
  *
  * Git prints Windows paths with forward slashes and its own drive-letter case,
  * so on win32 both sides are normalized and compared case-insensitively.
- * Symlinks are not resolved here; callers that need that resolve first.
+ * Symlinks are not resolved here: compare a path Git printed with `sameWorktreeOnDisk`.
  */
 export function isSameWorktreePath(
   a: string,
@@ -576,6 +577,16 @@ export function isSameWorktreePath(
     return paths.sep === '\\' ? resolved.toLowerCase() : resolved;
   };
   return normalize(a) === normalize(b);
+}
+
+/**
+ * Whether two paths name one worktree on disk: both canonical (`canonicalPath`), then
+ * compared as `isSameWorktreePath` does. Use it wherever one side comes from Git, which
+ * records the canonical form, and the other from Archon or a caller, which may hold a link.
+ */
+export async function sameWorktreeOnDisk(a: string, b: string): Promise<boolean> {
+  const [left, right] = await Promise.all([canonicalPath(a), canonicalPath(b)]);
+  return isSameWorktreePath(left, right);
 }
 
 /**
@@ -596,36 +607,25 @@ export async function isWorktreeRegistered(
  * listed. `lockReason` is null when unlocked and '' for a lock without a reason.
  *
  * Read from Git's admin entry, so it works after the checkout directory is gone.
- * Git prints symlink-resolved paths, so both sides are compared resolved; a path
- * that no longer exists resolves through its nearest existing ancestor.
+ * Git prints symlink-resolved paths, so both sides are compared in their
+ * canonical form (`canonicalPath`), which a removed path keeps too.
  */
 export async function readWorktreeRegistration(
   repoPath: RepoPath,
   worktreePath: string
 ): Promise<{ lockReason: string | null } | null> {
   const stdout = await readWorktreeListing(repoPath);
-  const target = await resolveThroughExistingAncestor(worktreePath);
+  // Resolved before the loop, so a path whose form cannot be known fails even when Git lists none.
+  const target = await canonicalPath(worktreePath);
   // -z ends each field with NUL and each record with an extra NUL.
   for (const record of stdout.split('\0\0')) {
     const fields = record.split('\0');
     const listedPath = fields.find(field => field.startsWith('worktree '));
     if (!listedPath) continue;
-    const listed = await resolveThroughExistingAncestor(listedPath.slice('worktree '.length));
+    const listed = await canonicalPath(listedPath.slice('worktree '.length));
     if (!isSameWorktreePath(listed, target)) continue;
     const locked = fields.find(field => field === 'locked' || field.startsWith('locked '));
     return { lockReason: locked === undefined ? null : locked.slice('locked '.length) };
   }
   return null;
-}
-
-async function resolveThroughExistingAncestor(path: string): Promise<string> {
-  const absolute = resolve(path);
-  try {
-    return await realpath(absolute);
-  } catch (error) {
-    const parent = dirname(absolute);
-    const { code } = error as NodeJS.ErrnoException;
-    if ((code !== 'ENOENT' && code !== 'ENOTDIR') || parent === absolute) throw error;
-    return join(await resolveThroughExistingAncestor(parent), basename(absolute));
-  }
 }

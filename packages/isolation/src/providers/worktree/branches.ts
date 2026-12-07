@@ -9,11 +9,12 @@ import {
   execFileAsync,
   fetchWithRetry,
   listWorktrees,
-  isSameWorktreePath,
+  sameWorktreeOnDisk,
   syncWorkspace,
   toBranchName,
   toRepoPath,
   type RepoPath,
+  type WorktreeInfo,
 } from '@archon/git';
 import { ExistingBranchDivergedError, IsolationFailure, recordCleanupFailure } from '../../errors';
 import type { DestroyResult, IsolationRequest, PRIsolationRequest, PrHeadFetch } from '../../types';
@@ -377,9 +378,12 @@ async function branchHolderFailure(
   branchName: string,
   cause?: Error
 ): Promise<IsolationFailure | undefined> {
-  const holder = (await listWorktrees(toRepoPath(repoPath))).find(
-    w => w.branch === branchName && !isSameWorktreePath(w.path, worktreePath)
-  );
+  let holder: WorktreeInfo | undefined;
+  for (const w of await listWorktrees(toRepoPath(repoPath)))
+    if (w.branch === branchName && !(await sameWorktreeOnDisk(w.path, worktreePath))) {
+      holder = w;
+      break;
+    }
   if (!holder) return undefined;
   return new IsolationFailure(
     'branch_checked_out',

@@ -24,7 +24,7 @@ import { join } from 'node:path';
 import { AppPrivateKeyError } from '@archon/core';
 import { registerGitHubAppAuthProvider } from '@archon/core/workflows/store-adapter';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
-import { canonicalizeProjectPath } from '@archon/paths';
+import { canonicalPath } from '@archon/paths';
 import { removeTempTree } from '@archon/paths/test-utils';
 import {
   claudeDescriptor,
@@ -359,11 +359,11 @@ function publishGit(root: string, project: string): void {
 }
 
 async function fixture(options: FixtureOptions = {}): Promise<Fixture> {
-  const root = await canonicalizeProjectPath(mkdtempSync(join(tmpdir(), 'archon-cli-app-')));
+  const root = await canonicalPath(mkdtempSync(join(tmpdir(), 'archon-cli-app-')));
   roots.push(root);
   let project = join(root, 'project');
   mkdirSync(join(project, '.archon/workflows'), { recursive: true });
-  project = await canonicalizeProjectPath(project);
+  project = await canonicalPath(project);
   if (options.git) initGit(project);
   const mode = options.mode ?? 'bot';
   const f: Fixture = {

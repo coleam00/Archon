@@ -5,7 +5,7 @@
  */
 import { existsSync } from 'fs';
 import { isAbsolute } from 'node:path';
-import { canonicalizeProjectPath } from '@archon/paths';
+import { canonicalPath } from '@archon/paths';
 import type { IPlatformAdapter, Conversation, Codebase } from '../types';
 import * as db from '../db/conversations';
 import * as codebaseDb from '../db/codebases';
@@ -104,24 +104,24 @@ export async function registerProject({
   projectPath,
   folder,
 }: ProjectRegistration): Promise<string> {
-  // Canonicalize through the one shared `default_cwd` canonicalizer, the same
+  // Canonicalize through the one shared canonicalizer (`canonicalPath`), the same
   // one `registerFolder`, the CLI gate and `archon doctor` use. Calling a
   // different realpath variant here is what made a chat-registered project and a
   // CLI-registered project disagree on Windows and register two rows (#2927).
   // Chat input gets no shell expansion, so `~/work` arrives literally and only
   // this call can resolve it.
-  const canonicalPath = await canonicalizeProjectPath(projectPath);
+  const path = await canonicalPath(projectPath);
 
   // Check if codebase already exists with this name
   const existing = await codebaseDb.listCodebaseRegistrations();
   const alreadyExists = existing.find(c => c.name.toLowerCase() === projectName.toLowerCase());
 
   if (alreadyExists && !isAbsolute(alreadyExists.stored_default_cwd))
-    return repairLegacyRegistration(alreadyExists.id, projectName, canonicalPath, folder);
+    return repairLegacyRegistration(alreadyExists.id, projectName, path, folder);
 
   try {
     const registered = await registerLocalProject(codebaseDb, {
-      path: canonicalPath,
+      path: path,
       folder,
       name: projectName,
     });
@@ -187,7 +187,7 @@ export async function handleUpdateProject(message: string): Promise<string> {
   // wrote a `default_cwd` no reader could match (#2927). Canonicalize before
   // validating, so the path checked is the path stored and a chat-supplied
   // `~/work` resolves (chat input gets no shell expansion).
-  const newPath = await canonicalizeProjectPath(suppliedPath);
+  const newPath = await canonicalPath(suppliedPath);
 
   if (!existsSync(newPath)) {
     return `Path does not exist: ${newPath}`;

@@ -46,7 +46,7 @@ import {
 import { quoteCommandArg } from '../utils/command-args';
 import {
   expandTilde,
-  canonicalizeProjectPath,
+  canonicalPath,
   getCommandFolderSearchPaths,
   ensureProjectStructure,
   ensureFolderProjectStructure,
@@ -208,7 +208,7 @@ export async function inspectProjectBaseBranch(
       credentials: await repositoryCredentials(validated.url, options),
     });
   } else {
-    const path = await canonicalizeProjectPath(source.path);
+    const path = await canonicalPath(source.path);
     const repoRoot = await findRepoRoot(path);
     if (!repoRoot) return { kind: 'folder' };
     const { selected: remote, names } = await registrationRemotes(path);
@@ -542,7 +542,7 @@ export async function registerRepository(
   localPath: string,
   options: RegistrationOptions = {}
 ): Promise<RegisterResult> {
-  localPath = await canonicalizeProjectPath(localPath);
+  localPath = await canonicalPath(localPath);
   await trustRegisteredPath(localPath);
   // Validate path exists and is a git repo
   try {
@@ -696,11 +696,11 @@ export async function registerFolder(
     throw new ProjectRegistrationError(
       'Folder projects have no base branch; remove --base-branch.'
     );
-  // `canonicalizeProjectPath` is the one canonicalizer for `default_cwd`; the CLI
+  // `canonicalPath` is the one canonicalizer for `default_cwd`; the CLI
   // gate, `archon doctor` and `/register-project` all resolve through it, so a
   // symlinked root (macOS `/tmp` → `/private/tmp`) or a Windows 8.3 short path
   // registers under exactly the string those lookups will ask for (#2927).
-  const resolvedPath = await canonicalizeProjectPath(localPath);
+  const resolvedPath = await canonicalPath(localPath);
 
   // The stat below is the existence gate: canonicalization is fail-safe and
   // returns the unresolved path, so a missing/unreadable path surfaces here with

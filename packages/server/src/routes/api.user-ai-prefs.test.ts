@@ -155,7 +155,7 @@ mock.module('@archon/core/db/user-ai-prefs-store', () => ({
 }));
 
 mock.module('@archon/paths', () => ({
-  canonicalizeProjectPath: async (path: string) => path,
+  canonicalPath: async (path: string) => path,
   createLogger: noopLogger,
   getWorkflowFolderSearchPaths: mock(() => ['.archon/workflows']),
   getCommandFolderSearchPaths: mock(() => ['.archon/commands']),

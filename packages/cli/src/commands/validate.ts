@@ -42,7 +42,7 @@ import type { PluginDiscovery } from '@archon/forge/discovery';
 import type { WorkflowPack } from '@archon/workflows/schemas/pack-settings';
 import { manifestBindingRefusals, rootPackDirs } from '@archon/workflows/pack-binding-rule';
 import { PACK_DECLARATION_PATH } from '@archon/workflows/pack-settings';
-import { canonicalizeProjectPath } from '@archon/paths';
+import { canonicalPath } from '@archon/paths';
 import { discoverInstalledForgePlugins } from './forge';
 import {
   checkGroups,
@@ -532,8 +532,7 @@ async function packBindingResults(
   pluginRoot: string | undefined
 ): Promise<WorkflowValidationResult[]> {
   const dirs = new Map<string, string | undefined>();
-  for (const { dir, key } of await rootPackDirs(root))
-    dirs.set(await canonicalizeProjectPath(dir), key);
+  for (const { dir, key } of await rootPackDirs(root)) dirs.set(await canonicalPath(dir), key);
   const located = pluginRoot === undefined ? undefined : await nearestManifestDir(pluginRoot, root);
   if (located !== undefined && !dirs.has(located)) dirs.set(located, undefined);
   const results: WorkflowValidationResult[] = [];
@@ -566,8 +565,8 @@ function refusalResult(key: string, messages: readonly string[]): WorkflowValida
  * only `from` itself when it lies outside `root`. Canonical, as the root from git is.
  */
 async function nearestManifestDir(from: string, root: string): Promise<string | undefined> {
-  const top = await canonicalizeProjectPath(root);
-  let dir = await canonicalizeProjectPath(from);
+  const top = await canonicalPath(root);
+  let dir = await canonicalPath(from);
   const inside = !relative(top, dir).startsWith('..');
   for (;;) {
     const present = await stat(join(dir, PLUGIN_MANIFEST_FILE)).then(
