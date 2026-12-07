@@ -111,7 +111,7 @@ export function setupRoutingTests() {
     );
     const lost = refusal ?? new WorkflowNotResumableError('raced-run-1', 'running');
     if (at === 'owner') mockStartRunLiveOwner.mockRejectedValueOnce(lost);
-    else mockHydrateResumableRun.mockReturnValueOnce(Promise.reject(lost));
+    else mockHydrateResumableRun.mockRejectedValueOnce(lost);
     await handleMessage(platform, 'conv-1', '/workflow run test-workflow', {
       actor: operator,
       ...(workflowInputs ? { workflowInputs } : {}),

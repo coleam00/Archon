@@ -374,6 +374,7 @@ mock.module('../workflows/store-adapter', () => ({
       }),
       updateWorkflowRun: async () => {},
       failWorkflowRun: async () => ({ failed: true }),
+      listCheckoutPaths: async () => [],
     },
     sealRunConfig: (_layer: unknown, source: unknown) => ({
       version: 1,
