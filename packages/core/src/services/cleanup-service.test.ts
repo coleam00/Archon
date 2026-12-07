@@ -678,8 +678,7 @@ describe('runScheduledCleanup', () => {
 
   test.each([
     [undefined, 'origin'],
-    ['   ', 'origin'],
-    ['  upstream  ', 'upstream'],
+    ['upstream', 'upstream'],
   ])(
     'scheduled cleanup retains work when default-branch discovery fails for remote %p',
     async (remote, expected) => {

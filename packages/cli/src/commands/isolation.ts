@@ -479,7 +479,7 @@ async function checkMissingRemoteBranch(
   blockers: string[]
 ): Promise<void> {
   try {
-    const configuredBase = repoConfig?.worktree?.baseBranch?.trim();
+    const configuredBase = repoConfig?.worktree?.baseBranch;
     const baseBranch = configuredBase
       ? toBranchName(configuredBase)
       : await getDefaultBranch(toRepoPath(env.codebase_default_cwd), remote);
@@ -595,7 +595,7 @@ async function checkCompletionCommits(
   let repoConfig: Awaited<ReturnType<typeof loadRepoConfig>> | undefined;
   try {
     repoConfig = await loadRepoConfig(env.codebase_default_cwd);
-    remote = repoConfig.worktree?.remote?.trim() || remote;
+    remote = repoConfig.worktree?.remote ?? remote;
     uniqueCommitCount = await getUniqueCommitCount(
       toRepoPath(env.codebase_default_cwd),
       toBranchName(branch),

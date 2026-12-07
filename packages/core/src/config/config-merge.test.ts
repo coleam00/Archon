@@ -246,28 +246,6 @@ worktree:
       expect(config.baseBranch).toBe('develop');
     });
 
-    test('trims whitespace from baseBranch', async () => {
-      const pathMatches = (path: string, pattern: string): boolean => {
-        const normalizedPath = path.replace(/\\/g, '/');
-        return normalizedPath.includes(pattern);
-      };
-
-      mockFsReadFile.mockImplementation(async (path: string) => {
-        if (pathMatches(path, '/repo/.archon/config.yaml')) {
-          return `
-worktree:
-  baseBranch: "  staging  "
-`;
-        }
-        const error = new Error('ENOENT') as NodeJS.ErrnoException;
-        error.code = 'ENOENT';
-        throw error;
-      });
-
-      const config = await loadConfig('/test/repo');
-      expect(config.baseBranch).toBe('staging');
-    });
-
     test('baseBranch is undefined when not configured', async () => {
       const error = new Error('ENOENT') as NodeJS.ErrnoException;
       error.code = 'ENOENT';
@@ -297,28 +275,6 @@ worktree:
 
       const config = await loadConfig('/test/repo');
       expect(config.remote).toBe('upstream');
-    });
-
-    test('trims whitespace from remote', async () => {
-      const pathMatches = (path: string, pattern: string): boolean => {
-        const normalizedPath = path.replace(/\\/g, '/');
-        return normalizedPath.includes(pattern);
-      };
-
-      mockFsReadFile.mockImplementation(async (path: string) => {
-        if (pathMatches(path, '/repo/.archon/config.yaml')) {
-          return `
-worktree:
-  remote: "  mar  "
-`;
-        }
-        const error = new Error('ENOENT') as NodeJS.ErrnoException;
-        error.code = 'ENOENT';
-        throw error;
-      });
-
-      const config = await loadConfig('/test/repo');
-      expect(config.remote).toBe('mar');
     });
 
     test('remote is undefined when not configured', async () => {

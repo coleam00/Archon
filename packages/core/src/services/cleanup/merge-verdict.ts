@@ -58,8 +58,7 @@ async function remoteBaseRef(
   repoConfig: Awaited<ReturnType<typeof loadRepoConfig>>,
   remote: string
 ): Promise<BranchName> {
-  const branch =
-    repoConfig.worktree?.baseBranch?.trim() || (await getDefaultBranch(repoPath, remote));
+  const branch = repoConfig.worktree?.baseBranch ?? (await getDefaultBranch(repoPath, remote));
   return toBranchName(`${remote}/${branch}`);
 }
 
@@ -73,7 +72,7 @@ export async function resolveMergeRemote(
   repoPath: RepoPath,
   repoConfig: Awaited<ReturnType<typeof loadRepoConfig>>
 ): Promise<string | null> {
-  const configured = repoConfig.worktree?.remote?.trim();
+  const configured = repoConfig.worktree?.remote;
   if (configured) return configured;
   return (await getDefaultRemote(repoPath)) === 'origin' ? 'origin' : null;
 }

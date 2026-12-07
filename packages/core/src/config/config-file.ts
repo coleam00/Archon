@@ -191,10 +191,9 @@ function checkPiCap(config: GlobalConfig, configPath: string): void {
   }
 }
 
-function checkWorktree(worktree: unknown, configPath: string): void {
-  if (worktree === undefined) return;
+function checkWorktree(worktree: RepoConfig['worktree'], configPath: string): void {
   try {
-    validateWorktreeConfig(worktree as Parameters<typeof validateWorktreeConfig>[0]);
+    validateWorktreeConfig(worktree);
   } catch (error) {
     const detail = error instanceof Error ? error.message : String(error);
     throw new InvalidConfigError('Invalid worktree config', configPath, detail, { cause: error });

@@ -146,7 +146,7 @@ async function syncCodebaseBeforeDiscovery(
       // auto-detect ('origin' if present, else the sole remote).
       const repoPath = toRepoPath(codebase.default_cwd);
       const repoConf = await loadRepoConfig(codebase.default_cwd);
-      remote = repoConf.worktree?.remote?.trim() || (await getDefaultRemote(repoPath)) || undefined;
+      remote = repoConf.worktree?.remote ?? (await getDefaultRemote(repoPath)) ?? undefined;
       syncResult = await syncWorkspace(
         repoPath,
         codebase.default_branch ? toBranchName(codebase.default_branch) : undefined,

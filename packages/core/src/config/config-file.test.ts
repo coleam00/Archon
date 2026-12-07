@@ -164,6 +164,10 @@ describe('config file schema', () => {
     ['repo', 'container:\n  image: 3\n', 'container.image', 'repo'],
     ['repo', 'container:\n  pidsLimit: 10.5\n', 'container.pidsLimit', 'repo'],
     ['repo', 'worktree:\n  initSubmodules: nope\n', 'worktree.initSubmodules', 'repo'],
+    ['repo', 'worktree:\n  baseBranch: "  "\n', 'worktree.baseBranch', 'repo'],
+    ['repo', 'worktree:\n  remote: ""\n', 'worktree.remote', 'repo'],
+    ['repo', 'worktree:\n  path: " "\n', 'worktree.path', 'repo'],
+    ['repo', 'worktree:\n  copyFiles: [.env, " "]\n', 'worktree.copyFiles.1', 'repo'],
     ['global', 'concurrency:\n  runs: 1.5\n', 'concurrency.runs', 'global'],
     ['global', 'concurrency:\n  runs: 0\n', 'concurrency.runs', 'global'],
     ['global', 'concurrency:\n  resources:\n    gpu: 0\n', 'concurrency.resources.gpu', 'global'],
@@ -180,6 +184,20 @@ describe('config file schema', () => {
     await expect(
       where === 'repo' ? loadRepoConfig('/repo') : loadGlobalConfig(true)
     ).rejects.toThrow(key);
+  });
+
+  test('worktree names and paths load without their surrounding spaces', async () => {
+    files(
+      '',
+      'worktree:\n  baseBranch: " main "\n  remote: " upstream "\n  path: " .worktrees "\n  copyFiles: [" .env "]\n  linkFiles: [" .cache "]\n'
+    );
+    expect((await loadRepoConfig('/repo')).worktree).toEqual({
+      baseBranch: 'main',
+      remote: 'upstream',
+      path: '.worktrees',
+      copyFiles: ['.env'],
+      linkFiles: ['.cache'],
+    });
   });
 
   test('a block written with nothing under it sets nothing', async () => {

@@ -2017,7 +2017,6 @@
       "isGeneratedTaskBranch",
       "isPRIsolationRequest",
       "isPathWithinRoot",
-      "parseCopyFileEntry",
       "readWorktreeBranchCreated",
       "readWorktreeCreationId",
       "recordWorktreeAdoption",

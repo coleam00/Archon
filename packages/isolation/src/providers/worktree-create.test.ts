@@ -1410,7 +1410,7 @@ describe('setup order and the setup lock', () => {
     const steps: string[] = [];
     const copy = spyOn(worktreeCopy, 'copyWorktreeFiles').mockImplementation(async () => {
       steps.push('copy');
-      return [worktreeCopy.parseCopyFileEntry('.seed')];
+      return [{ source: '.seed', destination: '.seed' }];
     });
     execSpy.mockImplementation(async (_cmd: string, args: string[]) => {
       if (args.includes('add')) steps.push('add');
