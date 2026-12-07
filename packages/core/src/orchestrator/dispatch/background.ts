@@ -96,6 +96,8 @@ export interface WorkflowRoutingContext {
    * worker isolation environment, and downstream workflow_run row.
    */
   readonly userId?: string;
+  /** Why the starting user's record could not be read; see `ExecutionUser`. */
+  readonly userLookupError?: Error;
   /**
    * Discovery source of the workflow — telemetry only (bundled workflows
    * report their real name, custom ones report "custom"). Optional; defaults
@@ -339,6 +341,7 @@ async function prepareLaunch(
     {
       codebaseId: ctx.codebaseId,
       userId: ctx.userId,
+      userLookupError: ctx.userLookupError,
       aiConfigurationRun:
         ctx.declaredContinuation && continuationInheritsEstate(ctx.declaredContinuation.stamp.mode)
           ? ctx.declaredContinuation.run

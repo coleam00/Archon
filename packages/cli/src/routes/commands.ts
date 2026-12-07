@@ -5,6 +5,7 @@
  */
 import { resolve } from 'path';
 import { BUNDLED_VERSION, getPluginsPath } from '@archon/paths';
+import type { ValidationConfig } from '@archon/workflows/validator';
 import { attachmentUsage, isAttachmentVerb, publicAttachmentEntries } from '../attachment-commands';
 import { type CliRouteContext, fail, isPathDirectory, printUsageFor } from './context';
 import { loadRoute, markDatabaseRouteLoaded, usesDatabaseStore } from './route-loader';
@@ -473,6 +474,15 @@ export async function runIsolation({
   }
 }
 
+/** None with the file store, which keeps no preferences. */
+async function validationUserAiPrefs(): Promise<ValidationConfig['userAiPrefs']> {
+  if (!(await usesDatabaseStore())) return undefined;
+  markDatabaseRouteLoaded();
+  const { createCliWorkflowHost } = await import('../utils/workflow-host');
+  const { readCliUserAiPrefs } = await import('../utils/cli-user-ai-prefs');
+  return await readCliUserAiPrefs(await createCliWorkflowHost());
+}
+
 export async function runValidate({
   subcommand,
   positionals,
@@ -499,7 +509,8 @@ export async function runValidate({
         json,
         forgeTrustedEnv,
         cwd,
-        source
+        source,
+        await validationUserAiPrefs()
       );
     }
 

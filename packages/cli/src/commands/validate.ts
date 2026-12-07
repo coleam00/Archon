@@ -138,9 +138,10 @@ export async function validateWorkflowsCommand(
   json?: boolean,
   forgeTrustedEnv: NodeJS.ProcessEnv = process.env,
   pluginRoot: string = cwd,
-  source?: string
+  source?: string,
+  userAiPrefs?: ValidationConfig['userAiPrefs']
 ): Promise<number> {
-  const config = await buildValidationConfig(source ?? cwd);
+  const config = { ...(await buildValidationConfig(source ?? cwd)), userAiPrefs };
   const { results, workflowEntries } = await collectWorkflowResults(
     cwd,
     source,
@@ -230,7 +231,6 @@ async function collectWorkflowResults(
   workflowEntries: readonly WorkflowWithSource[];
 }> {
   const mergedConfig = await loadConfig(cwd);
-  const defaultProvider = mergedConfig.assistant;
   const { workflowEntries, loadErrors } = await discoverForValidation(cwd, workflowSource);
 
   const results: WorkflowValidationResult[] = [];
@@ -251,18 +251,12 @@ async function collectWorkflowResults(
   const stops = stopIssues(workflowEntries);
   const wakeInputs = wakeInputIssues(workflowEntries);
   for (const { workflow, source, parseWarnings } of workflowEntries) {
-    const issues = await validateWorkflowResources(
-      workflow,
-      cwd,
-      providerRegistry,
-      {
-        ...workflowValidationConfig(mergedConfig, config),
-        // Undefined without a source: the validator then reads commands and scripts from cwd.
-        sourceRoot: workflowSource,
-        workflowSource: source,
-      },
-      defaultProvider
-    );
+    const issues = await validateWorkflowResources(workflow, cwd, providerRegistry, {
+      ...workflowValidationConfig(mergedConfig, config),
+      // Undefined without a source: the validator then reads commands and scripts from cwd.
+      sourceRoot: workflowSource,
+      workflowSource: source,
+    });
 
     issues.push(...(await packSettingsIssues(cwd, workflow)));
 

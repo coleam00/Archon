@@ -1,13 +1,14 @@
-import { beforeEach, afterEach, expect, mock, test } from 'bun:test';
+import { beforeEach, afterEach, expect, mock, spyOn, test } from 'bun:test';
 import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { removeTempTree } from '@archon/paths/test-utils';
 import type { ChatActor, ConnectedChat } from '@archon/chat-contract';
 import type { RunActor } from '@archon/core/operations/run-authorization';
+import { parseAllowlist } from '@archon/core/utils/allowlist';
 import { ConversationLockManager } from '@archon/core/utils/conversation-lock';
 import { closeDatabase, getDatabase, resetDatabase } from '@archon/core/db/connection';
-import { findOrCreateUserByPlatformIdentity, setUserRole } from '@archon/core/db/users';
+import * as userDb from '@archon/core/db/users';
 import { createWorkflowRun, getWorkflowRun, pauseWorkflowRun } from '@archon/core/db/workflows';
 import { startRunLiveOwner } from '@archon/core/services/run-live-owner';
 import { resumeRefusal } from '@archon/workflows/resource-start-store';
@@ -15,6 +16,7 @@ import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import { descriptor } from './fixtures/descriptor';
 import { ChatPluginPlatform } from './platform';
 
+const { findOrCreateUserByPlatformIdentity, setUserRole } = userDb;
 const handleMessage = mock(async (..._args: unknown[]) => {});
 mock.module('@archon/core', () => ({
   handleMessage,
@@ -162,6 +164,33 @@ test('only allowlisted traffic resolves identity and dispatches through the conv
     isolationHints: { workflowType: 'thread', workflowId: 'thread-1' },
     actor: { kind: 'user', userId },
   });
+});
+
+test('a failed sender lookup reaches core as unresolved, a message without a sender as unidentified', async () => {
+  registerChatInbound(
+    connection,
+    descriptor,
+    parseAllowlist(undefined),
+    platform,
+    new ConversationLockManager(),
+    platforms
+  );
+  const send = (platformUserId: string) =>
+    inbound({ conversationId: 'thread-1', text: 'hi', sender: { platformUserId } });
+  const error = new Error('identity store unavailable');
+  const lookup = spyOn(userDb, 'findOrCreateUserByPlatformIdentity').mockRejectedValueOnce(error);
+  try {
+    expect(await send('starter')).toEqual({ status: 'accepted' });
+    expect(handleMessage.mock.lastCall?.[3]).toMatchObject({
+      actor: { kind: 'unresolved', error },
+    });
+    handleMessage.mockClear();
+    expect(await send('')).toEqual({ status: 'accepted' });
+    await Bun.sleep(0);
+    expect(handleMessage.mock.lastCall?.[3]).toMatchObject({ actor: { kind: 'unidentified' } });
+  } finally {
+    lookup.mockRestore();
+  }
 });
 
 test('an allowlist that is set but names no valid entry refuses everyone and warns once', async () => {
