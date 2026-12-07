@@ -336,7 +336,8 @@ async function dispatchCommand(base: CliRouteContext): Promise<number> {
   if (command === 'forge') return await routes.runForge(ctx);
   if (command === 'script') return await routes.runScript(ctx);
   if (command === 'workflow' && (subcommand === 'wake' || subcommand === 'signal')) {
-    return await workflowRoutes.runWorkflowContinuation(ctx, subcommand);
+    const { runWorkflowContinuation } = await import('./routes/workflow-continuation');
+    return await runWorkflowContinuation(ctx, subcommand);
   }
   if (command === 'continue') return await routes.runRemovedContinue(ctx);
   if (command === 'provider') return await routes.runProvider(ctx);
