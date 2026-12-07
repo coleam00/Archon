@@ -7,6 +7,7 @@ import {
   runLiveOwnerPath,
   startRunLiveOwner,
 } from '../../services/run-live-owner';
+import { unprovenOwnerAdvice } from '../../services/run-owner-endpoint';
 import { createWorkflowOperations } from '../workflow-operations';
 import {
   operator,
@@ -324,7 +325,7 @@ describe('resumeWorkflow on a running run', () => {
         // Not this process's own endpoint, as the operator's command sees it.
         const error = await createWorkflowOperations({
           ...operationsDeps,
-          probeRunOwner: id => probeRunOwnerEndpoint(runLiveOwnerPath(id)),
+          probeRunOwner: probeRunOwnerEndpoint,
         })
           .resumeWorkflow(run.id, operator)
           .catch((rejection: unknown) => rejection);
@@ -332,6 +333,7 @@ describe('resumeWorkflow on a running run', () => {
         const refused = error as InstanceType<typeof ResumeRefusedError>;
         expect(refused.refusal.kind).toBe('owner_unreachable');
         expect(refused.message).toContain('pid 4242');
+        expect(refused.message).toContain(unprovenOwnerAdvice(run.id));
       } finally {
         await owner.close();
       }

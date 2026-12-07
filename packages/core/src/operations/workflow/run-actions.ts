@@ -11,6 +11,7 @@ import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { DashboardWorkflowRun } from '@archon/workflows/schemas/workflow-run-listing';
 import type { IWorkflowStore } from '@archon/workflows/store';
 import { runExecutor } from '@archon/workflows/run-attention-resolution';
+import { unprovenOwnerAdvice } from '../../services/run-owner-endpoint';
 import {
   signalWorkflowWaitRequestSchema,
   type SignalWorkflowWaitRequest,
@@ -210,8 +211,8 @@ function assertHasCheckout(run: WorkflowRun): void {
  * Refuse to resume a `running` run unless this process can tell its owner is gone, by
  * the rule attention lists a lost owner with (`runExecutor`). The process that executes a run
  * may have published its endpoint for another run of the tree, an ancestor or a sub-run, so
- * each one that records the same process is asked too. Only an endpoint nobody listens at
- * counts as gone: one that does not answer in time may be a busy owner, so it is refused.
+ * each one that records the same process is asked too. Only proof counts as gone
+ * (`RunOwnerProbe`): an owner that does not answer may be busy or hung, so it is refused.
  * A recorded owner on another host or user, the run's own or the ancestor's it ran under,
  * cannot be asked from here, so it is refused rather than assumed dead. A run with no
  * recorded owner (from before owner recording) and nothing answering resumes.
@@ -231,9 +232,8 @@ async function assertNoLiveOwner(ctx: OperationContext, run: WorkflowRun): Promi
       throw new ResumeRefusedError({
         kind: 'owner_unreachable',
         message:
-          `Run ${run.id} is marked running and its process (${ownerName}) did not answer in time${at}, ` +
-          `so it may still be running. The run was not changed. Try again. If it still does not answer, ` +
-          'stop that process and resume the run.',
+          `Run ${run.id} is marked running and its process (${ownerName}) could not be reached${at}, ` +
+          `so it may still be running. The run was not changed. ${unprovenOwnerAdvice(id)}`,
       });
     throw new ResumeRefusedError({
       kind: 'live_owner',
