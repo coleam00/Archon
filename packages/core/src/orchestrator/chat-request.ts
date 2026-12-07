@@ -99,7 +99,8 @@ export function resolveModelRequest(
  *      `default_provider` matches the effective provider (a stale pin must
  *      never ride a different provider). Routed through resolveModelRequest so
  *      `@alias` and tier refs keep working; an unresolvable ref (e.g. deleted
- *      alias) throws `UserAiPrefsError`, since another model is not the one pinned.
+ *      alias) throws `UserAiPrefsError`, since another model is not the one pinned,
+ *      and so does a pin whose stored default cannot be used.
  *   2. tier `large` from CONFIGURED tiers (user > repo > global).
  *   3. install `assistants.<p>.model` — outranks the BUILT-IN tier default
  *      only, never a configured tier ('inherit' means "SDK default", skip).
@@ -112,9 +113,12 @@ export function resolveModelRequest(
 export function resolveChatModelRequest(
   aiProfile: ResolvedAiProfile,
   configuredProviderKey: string,
-  userAiPrefs: UserAiPrefs,
+  userAiPrefs: UserAiPrefs & { unusableDefault?: UserAiPrefsError },
   config: Pick<MergedConfig, 'assistants' | 'tiers'>
 ): ResolvedModelRequest {
+  if (userAiPrefs.defaultModel !== undefined && userAiPrefs.unusableDefault) {
+    throw userAiPrefs.unusableDefault;
+  }
   if (
     userAiPrefs.defaultModel !== undefined &&
     userAiPrefs.defaultProvider === configuredProviderKey
@@ -448,7 +452,7 @@ async function resolveChatProfile(
   fallbackProvider: string,
   config: MergedConfig
 ): Promise<{
-  userAiPrefs: UserAiPrefs;
+  userAiPrefs: UserAiPrefs & { unusableDefault?: UserAiPrefsError };
   configuredProviderKey: string;
   aiProfile: ResolvedAiProfile;
 }> {

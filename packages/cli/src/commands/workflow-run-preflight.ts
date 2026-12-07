@@ -199,6 +199,8 @@ export async function maybePrintTierNotice(
   if (cliUserId) {
     try {
       const prefs = (await host.deps.getUserAiPrefs?.(cliUserId)) ?? {};
+      // Without a usable default the built-in tiers are unknown, and the notice lists them.
+      if (prefs.unusableDefault) return;
       userTiers = prefs.tiers ?? {};
       userAliases = prefs.aliases ?? {};
       userDefaultProvider = prefs.defaultProvider;

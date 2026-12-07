@@ -175,13 +175,13 @@ describe('user-ai-prefs-store', () => {
     ['an empty model', { default_provider: 'claude', default_model: '' }],
     ['a model without a provider', { default_model: 'secret-model' }],
   ])(
-    'a stored default with %s is refused without naming it; settings still open',
+    'a stored default with %s is unusable without naming it; settings still open',
     async (_case, row) => {
       mockQuery.mockResolvedValueOnce(createQueryResult([prefsRow(row)]));
-      const error = await requireUserAiPrefs(USER).catch((e: unknown) => e);
-      if (!(error instanceof UserAiPrefsError)) throw new Error('expected a refusal');
-      expect(error.fix).toContain('archon ai default');
-      expect(Bun.inspect(error)).not.toContain('secret');
+      const { defaultProvider, unusableDefault } = await requireUserAiPrefs(USER);
+      expect(defaultProvider).toBeUndefined();
+      expect(unusableDefault?.fix).toContain('archon ai default');
+      expect(Bun.inspect(unusableDefault)).not.toContain('secret');
       mockQuery.mockResolvedValueOnce(createQueryResult([prefsRow(row)]));
       await expect(getUserAiPrefs(USER)).resolves.toBeDefined();
     }

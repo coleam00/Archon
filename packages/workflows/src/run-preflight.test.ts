@@ -688,6 +688,62 @@ describe('user AI preferences that cannot be used', () => {
     });
   });
 
+  describe('a stored default that cannot be used', () => {
+    const unusableDefault = new UserAiPrefsError(
+      'default provider or model',
+      new Error('not installed')
+    );
+    const opus = { provider: 'claude', model: 'opus' };
+    const prefs = { tiers: { large: opus }, aliases: { '@fine': opus }, unusableDefault };
+    const startWith = (
+      workflow: ReturnType<typeof makeTestResolvedWorkflow>,
+      options: Parameters<typeof prepareRunAiConfiguration>[3] = {},
+      tiers: Partial<Record<'small' | 'medium', typeof opus>> = {}
+    ) =>
+      prepareRunAiConfiguration(
+        {
+          ...fixture().deps,
+          getUserAiPrefs: async () => ({ ...prefs, tiers: { ...prefs.tiers, ...tiers } }),
+          sealRunConfig,
+        },
+        workflow,
+        '/p',
+        { userId: 'u', ...options }
+      );
+    const parent = makeTestResolvedWorkflow({
+      name: 'p',
+      nodes: [
+        { id: 'a', prompt: 'a', provider: 'claude', model: '@fine' },
+        { id: 'c', workflow: 'child' },
+      ],
+    });
+    const runAssistant = {
+      runConfig: {
+        layer: { assistant: 'claude' },
+        source: { kind: 'cli' as const, label: 'test' },
+      },
+    };
+
+    test.each([
+      ['a tier only the default binds', agent('small')],
+      // The child reads this run's record, which has no small or medium tier.
+      ['a child run', parent],
+    ])('refuses a start that needs %s', async (_case, workflow) => {
+      await expect(startWith(workflow)).rejects.toBe(unusableDefault);
+    });
+
+    test.each([
+      ['an alias', agent('@fine'), {}, {}],
+      ['a tier the user binds', agent('large'), {}, {}],
+      ['a tier an override binds', agent('small'), override({ small: 'claude/haiku' }), {}],
+      ['a tier of the assistant the run config names', agent('small'), runAssistant, {}],
+      ['a child run, with every tier bound', parent, {}, { small: opus, medium: opus }],
+    ])('does not refuse a start that needs %s', async (_case, workflow, options, tiers) => {
+      const prepared = await startWith(workflow, options, tiers);
+      expect(prepared.requirements.map(r => r.provider)).toEqual(['claude']);
+    });
+  });
+
   test('a user whose record could not be read is refused like a failed preference read', async () => {
     const lookupFailed = { userId: undefined, userLookupError: new Error('db down') };
     await expect(start(agent('large'), lookupFailed)).rejects.toBeInstanceOf(UserAiPrefsError);

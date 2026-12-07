@@ -172,15 +172,15 @@ export async function getUserAiPrefs(userId: string): Promise<UserAiPrefs> {
 
 /**
  * The preferences a run or chat resolves models with. Throws {@link UserAiPrefsError} when
- * any stored part is not valid, since leaving it out would pick another model. A tier or
- * alias whose provider is not installed is valid but `unusable`: it refuses only a lookup of
- * its name, and stays stored for when the provider is installed again.
+ * the stored tiers or aliases are not valid, since leaving one out would pick another model.
+ * A tier or alias whose provider is not installed is valid but `unusable`: it refuses only a
+ * lookup of its name, and stays stored for when the provider is installed again. A default
+ * that cannot be used refuses only what resolves through the default.
  */
 export async function requireUserAiPrefs(userId: string): Promise<UserAiPrefs & UserAiPrefsLayer> {
   const { prefs, problems } = await readStoredUserAiPrefs(userId);
   if (problems.tiers) throw new UserAiPrefsError('tiers', problems.tiers.error);
   if (problems.aliases) throw new UserAiPrefsError('aliases', problems.aliases.error);
-  assertValidDefault(prefs);
   const unusable = Object.entries({ ...prefs.tiers, ...prefs.aliases })
     .filter(([, entry]) => !isRegisteredProvider(entry.provider))
     .map(([name]) => [
@@ -190,19 +190,27 @@ export async function requireUserAiPrefs(userId: string): Promise<UserAiPrefs & 
         new Error('A stored entry names a provider that is not installed')
       ),
     ]);
-  return unusable.length > 0 ? { ...prefs, unusable: Object.fromEntries(unusable) } : prefs;
+  const unusableDefault = defaultProblem(prefs);
+  return {
+    ...prefs,
+    ...(unusableDefault ? { defaultProvider: undefined, unusableDefault } : {}),
+    ...(unusable.length > 0 ? { unusable: Object.fromEntries(unusable) } : {}),
+  };
 }
 
 /** Only SQL NULL is unset, and a model is only ever stored with its provider. */
-function assertValidDefault({ defaultProvider, defaultModel }: UserAiPrefs): void {
+function defaultProblem({
+  defaultProvider,
+  defaultModel,
+}: UserAiPrefs): UserAiPrefsError | undefined {
   const reason =
     defaultProvider === undefined
       ? defaultModel !== undefined && 'has a model without a provider'
       : !isRegisteredProvider(defaultProvider)
         ? 'names a provider that is not installed'
         : defaultModel === '' && 'has an empty model';
-  if (!reason) return;
-  throw new UserAiPrefsError(
+  if (!reason) return undefined;
+  return new UserAiPrefsError(
     'default provider or model',
     new Error(`The stored default ${reason}`)
   );

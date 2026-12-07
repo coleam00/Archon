@@ -8,9 +8,9 @@ import { removeTempTree } from '@archon/paths/test-utils';
 import { clearRegistry, providerRegistry, registerProvider } from '@archon/providers';
 import { registerBuiltinProviders } from '@archon/providers/in-process';
 import { descriptor } from '@archon/providers/claude/descriptor';
+import { UserAiPrefsError, type UserAiPrefsLayer } from '@archon/workflows/base-ai-profile';
 import type { CheckResult } from './doctor-check';
 import { checkInstalledProviders } from './doctor-providers';
-import { checkWorkflows } from './doctor-workflow-providers';
 
 const hostCheck = async (): Promise<CheckResult> => ({
   label: 'Host check',
@@ -39,6 +39,11 @@ mock.module('./doctor-providers', () => ({
   ...providerChecks,
   checkProviderDiagnostics: async () => [],
 }));
+let readPrefs: () => Promise<UserAiPrefsLayer | UserAiPrefsError>;
+mock.module('../utils/install-user-ai-prefs', () => ({
+  readInstallUserAiPrefs: () => readPrefs(),
+}));
+const { checkWorkflows } = await import('./doctor-workflow-providers');
 const { doctorCommand } = await import('./doctor');
 
 const savedEnv = { ...process.env };
@@ -56,6 +61,7 @@ beforeEach(async () => {
   process.env.DEFAULT_AI_ASSISTANT = '';
   process.env.LOG_LEVEL = 'silent';
   process.chdir(project);
+  readPrefs = async () => ({});
   setPlatformPolicies([]);
   clearRegistry();
   clearConfigCache();
@@ -206,5 +212,67 @@ test('a workflow file that does not load fails Workflow files with or without a 
     const withDefault = await focusedDoctor();
     expectBrokenFile(withDefault);
     expect(withDefault.providers.status).toBe('skip');
+  }
+});
+
+const aliased = "  - id: ai\n    model: '@reviewer'\n    prompt: hello\n";
+
+test('a workflow resolves through the user-scope aliases and default provider', async () => {
+  await workflow(aliased);
+  expect((await focusedDoctor()).printed).toContain("Unknown alias '@reviewer'");
+  readPrefs = async () => ({ aliases: { '@reviewer': { provider: 'codex', model: 'gpt-5.5' } } });
+  expect((await focusedDoctor()).providers.status).toBe('pass');
+
+  await workflow('  - id: ai\n    model: large\n    prompt: hello\n');
+  expect((await focusedDoctor()).providers.status).toBe('fail');
+  readPrefs = async () => ({ defaultProvider: 'codex' });
+  expect((await focusedDoctor()).providers.status).toBe('pass');
+});
+
+test('preferences that cannot be used fail the row and the other rows still print', async () => {
+  await workflow('  - id: shell\n    bash: "true"\n');
+  for (const [read, message] of [
+    [
+      async () => new UserAiPrefsError('aliases', new Error('stored detail')),
+      'archon ai alias set',
+    ],
+    [() => Promise.reject(new Error('stored detail')), 'could not be read'],
+  ] as const) {
+    readPrefs = read;
+    const { exit, printed } = await focusedDoctor();
+    expect(exit).toBe(1);
+    expect(printed).toContain('✗ Workflow providers: Your stored AI preferences');
+    expect(printed).toContain(message);
+    expect(printed).toContain('✓ Workflow files');
+    expect(printed).toContain('Host check');
+    expect(printed).not.toContain('stored detail');
+  }
+});
+
+test('with a default provider, unusable preferences are still reported', async () => {
+  await writeFile(join(project, '.archon/config.yaml'), `${configText}assistant: claude\n`);
+  const literal = '  - id: ai\n    model: sonnet\n    prompt: hello\n';
+  await workflow(literal);
+  expect((await checkWorkflows()).providers.status).toBe('skip');
+
+  readPrefs = async () => new UserAiPrefsError('tiers', new Error('not valid'));
+  expect((await checkWorkflows()).providers.status).toBe('fail');
+
+  // One whose provider is not installed fails only when a workflow needs it.
+  readPrefs = async () => ({
+    aliases: { '@reviewer': { provider: 'secret-provider', model: 'm' } },
+    unusable: {
+      '@reviewer': new UserAiPrefsError({ uninstalled: '@reviewer' }, new Error('not installed')),
+    },
+  });
+  for (const [body, status] of [
+    [literal, 'warn'],
+    [aliased, 'fail'],
+  ] as const) {
+    await workflow(body);
+    const { providers } = await checkWorkflows();
+    expect(providers.status).toBe(status);
+    expect(providers.message).toContain('archon ai alias set @reviewer');
+    expect(providers.message).not.toContain('secret-provider');
   }
 });
