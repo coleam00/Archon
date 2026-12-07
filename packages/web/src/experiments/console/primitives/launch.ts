@@ -18,4 +18,6 @@ export interface StartRunArgs {
   inputs?: NonNullable<LaunchBody['inputs']>;
   tiers?: NonNullable<LaunchBody['tiers']>;
   aliases?: NonNullable<LaunchBody['aliases']>;
+  /** Prior terminal run id to continue with `--adopt` semantics. */
+  adoptRunId?: LaunchBody['adopt_run_id'];
 }

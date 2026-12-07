@@ -1,3 +1,4 @@
+import { maskRemoteCredentials } from '@archon/paths/git-remote';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import { afterEach, beforeEach, describe, expect, spyOn, test, type Mock } from 'bun:test';
 import { createHash } from 'crypto';
@@ -299,6 +300,19 @@ describe('git utilities', () => {
         }
       );
     }
+
+    test.each([
+      'https://user:secret@git.example/acme/app',
+      'ssh://user:secret@git.example/acme/app',
+      'user:secret@git.example:acme/app',
+      'git@git.example:acme/app?secret',
+      'ssh://git.example/acme/app?a@secret',
+    ])('refuses %s once its credential is masked', address => {
+      expect(git.validateCloneUrl(maskRemoteCredentials(address))).toEqual({
+        ok: false,
+        error: expect.stringContaining('hidden as ***'),
+      });
+    });
 
     test('a failed clone neither logs nor returns the credential in its address', async () => {
       execSpy.mockRestore();

@@ -455,7 +455,7 @@ export async function cloneRepository(
 ): Promise<RegisterResult> {
   const validatedUrl = validateCloneUrl(repoUrl);
   if (!validatedUrl.ok) {
-    throw new Error(`Failed to clone repository: ${validatedUrl.error}`);
+    throw new ProjectRegistrationError(`Failed to clone repository: ${validatedUrl.error}`);
   }
   repoUrl = validatedUrl.url;
 
