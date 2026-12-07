@@ -1,5 +1,3 @@
-import { normalizeHost } from './plugin-config';
-
 /** Preserve remote identity before WHATWG URL normalization drops default ports and dot segments. */
 export function parseRemoteUrl(value: string): { url: URL; host: string; pathname: string } {
   const url = new URL(value);
@@ -16,7 +14,9 @@ export function httpsDefaultPortRemoteHost(remote: string): string | undefined {
     const { url, host } = parseRemoteUrl(remote.trim());
     // HTTPS :443 used to select bare-host claims before explicit ports were preserved.
     if (url.protocol === 'https:' && host === `${url.hostname}:443`) {
-      return normalizeHost(url.hostname);
+      // The URL parser already lowercases the host of a special scheme, so this module needs
+      // no host normalizer of its own; importing the forge's would cycle through its schemas.
+      return url.hostname;
     }
   } catch {
     return undefined;
