@@ -1,17 +1,19 @@
 /**
- * The attention entries no run holds and no answer form fits (`AttentionEntry`): a stopped item,
+ * The attention entries no answer form fits (`AttentionEntry`): a stalled run, a stopped item,
  * a refused or lost start, an overdue wait, an unreadable queued start, due continuations no
  * waker resumes. Each card prints the lines `archon workflow attention` prints for it, next step
  * included, as the server sent them; the commands are selectable text to copy, not buttons.
  */
 import type { ReactElement } from 'react';
-import { relativeTime } from '../lib/format';
+import { Link } from 'react-router';
+import { relativeTime, shortRunId } from '../lib/format';
 import { displayItemKey } from '../lib/item-key';
-import type { AttentionEntry } from '../primitives/run';
+import { runDetailPath, type AttentionEntry } from '../primitives/run';
 import { StatusStrip } from './StatusStrip';
 
 /** What a card calls its entry: the nouns the CLI's heading uses. */
 const KIND_LABELS: Record<AttentionEntry['kind'], string> = {
+  stalled: 'Stalled',
   stopped: 'Stopped',
   refused_start: 'Refused start',
   overdue_wait: 'Overdue wait',
@@ -38,6 +40,20 @@ function EntryCard({
           <span className="shrink-0 text-console-10 font-semibold uppercase tracking-console-label text-warning">
             {KIND_LABELS[entry.kind]}
           </span>
+          {entry.run === undefined ? null : (
+            <>
+              <span className="text-sm font-medium text-text-primary">{entry.run.workflow}</span>
+              <Link
+                className="font-mono text-console-11 text-text-tertiary underline"
+                to={runDetailPath({
+                  id: entry.run.id,
+                  projectId: entry.project?.codebaseId ?? null,
+                })}
+              >
+                {shortRunId(entry.run.id)}
+              </Link>
+            </>
+          )}
           {entry.item === undefined ? null : (
             <>
               <span className="mx-1 h-3 w-px shrink-0 bg-border" aria-hidden />
