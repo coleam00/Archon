@@ -5,6 +5,7 @@
  * secret-bearing: model names aren't credentials.
  */
 import { z } from '@hono/zod-openapi';
+import { droppedUserAiPrefsSchema } from '@archon/core/schemas/dropped-user-ai-prefs';
 import { nullableTierEntrySchema, tierEntrySchema, tierFields } from './config.schemas';
 
 /**
@@ -23,6 +24,20 @@ export const userAiPrefsResponseSchema = z
     defaultModel: z.string().optional(),
   })
   .openapi('UserAiPrefs');
+
+/**
+ * PATCH tiers and aliases response: the updated prefs, and the stored entries the write
+ * removed besides those the request names. Built from the shape because extending a
+ * registered schema generates an `allOf`.
+ */
+export const updatedUserAiPrefsResponseSchema = z
+  .object({
+    ...userAiPrefsResponseSchema.shape,
+    dropped: droppedUserAiPrefsSchema.optional(),
+  })
+  .openapi('UpdatedUserAiPrefs');
+
+export type UpdatedUserAiPrefsResponse = z.infer<typeof updatedUserAiPrefsResponseSchema>;
 
 /** PATCH /api/auth/me/ai-prefs/tiers body — per-key merge; `null` unsets that tier. */
 export const updateUserTiersBodySchema = z
