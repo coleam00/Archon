@@ -2,6 +2,7 @@ import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import { makeContinuationRun } from '../test-support/workflow-continuation-fixture';
 import { createTestWorkflowHost } from '../test-support/workflow-command-harness';
 
+import { UserLookupFailedError } from '@archon/core/operations/run-authorization';
 import { WorkflowResourceBusyError } from '@archon/workflows/store';
 
 import { describe, it, expect, beforeEach, afterEach, spyOn, mock } from 'bun:test';
@@ -217,7 +218,7 @@ describe('workflowRunCommand — resume of a prior run', () => {
       const { isPerUserGitHubEnabled } = await import('@archon/core');
       await stubFailedPriorRun('failed', ['github']);
       (isPerUserGitHubEnabled as ReturnType<typeof mock>).mockReturnValueOnce(true);
-      await expect(resume()).rejects.toThrow('could not identify the user');
+      await expect(resume()).rejects.toBeInstanceOf(UserLookupFailedError);
       expect(executeWorkflow).not.toHaveBeenCalled();
     });
   });

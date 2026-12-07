@@ -19,8 +19,7 @@ import {
 import { resolveGitHubHost, type GitHubHost } from '@archon/git';
 import * as db from '@archon/core/db/conversations';
 import * as userDb from '@archon/core/db/users';
-import { assertMessageMayStart } from '@archon/core/operations/message-start';
-import type { RunActor } from '@archon/core/operations/run-authorization';
+import { UserLookupFailedError, type RunActor } from '@archon/core/operations/run-authorization';
 import { parseAllowlist, type Allowlist } from '@archon/core/utils/allowlist';
 import { isCheckRunCompletedEvent, type WebhookEvent } from './types';
 import type { GitHubAdapterAuth, GitHubApi, GitHubApiCall } from './types';
@@ -427,16 +426,10 @@ export class GitHubAdapter implements IPlatformAdapter {
     const actor = await resolveArchonUser(event.comment?.user?.login ?? event.sender?.login);
     const conversationId = buildConversationId(owner, repo, number);
     this.comments.rememberActor(conversationId, actor.kind === 'user' ? actor.userId : undefined);
-    const { message, issueContext } = buildCommentMessage(
-      stripMention(parsed.comment, this.botMention),
-      issue,
-      pullRequest
-    );
-    // Before the project is registered or cloned for a message that will start nothing.
-    try {
-      assertMessageMayStart(message, actor);
-    } catch (error) {
-      await this.reportFailure(conversationId, error, 'github.start_refused');
+    if (actor.kind === 'unresolved') {
+      // Before the project is registered or cloned and the conversation is stored.
+      const refusal = new UserLookupFailedError(actor.error);
+      await this.reportFailure(conversationId, refusal, 'github.sender_lookup_failed');
       return;
     }
 
@@ -464,6 +457,11 @@ export class GitHubAdapter implements IPlatformAdapter {
 
     const isPR = !!pullRequest || !!issue?.pull_request;
     const isolationHints = await buildIsolationHints(this.callApi, parsed, isPR, this.github.host);
+    const { message, issueContext } = buildCommentMessage(
+      stripMention(parsed.comment, this.botMention),
+      issue,
+      pullRequest
+    );
 
     const commentHistory = await fetchCommentHistory(this.callApi, owner, repo, number);
     const threadContext = commentHistory.length > 0 ? commentHistory.join('\n') : undefined;
@@ -530,7 +528,7 @@ export class GitHubAdapter implements IPlatformAdapter {
 /**
  * Resolve a GitHub login to an Archon user, creating it on first sight.
  * Resolution failure must not drop the webhook: warn-log and continue with an
- * unresolved actor, which core answers on the thread and starts nothing for.
+ * unresolved actor, which the caller answers on the thread.
  */
 async function resolveArchonUser(login: string | undefined): Promise<RunActor> {
   if (!login) return { kind: 'unidentified' };

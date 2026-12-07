@@ -132,29 +132,22 @@ async function runsAfter(text: string, platformUserId: string, conversationId = 
   return [...rows];
 }
 
-test('a start is refused when the sender cannot be looked up, and nothing is created', async () => {
-  await runsAfter('/help', 'sender');
-  const [help] = sent.splice(0);
+test('a message is refused when its sender cannot be looked up, and nothing is created', async () => {
   const conversations = async () =>
     (await getDatabase().query('SELECT id FROM remote_agent_conversations')).rows.length;
   const before = await conversations();
-
   await getDatabase().query('ALTER TABLE remote_agent_user_identities RENAME TO unreadable');
+
   expect(await runsAfter('/workflow run proof', 'sender')).toEqual([]);
-  expect(sent[0]).toContain('could not identify the user');
-  expect(sent[0]).not.toContain('remote_agent_user_identities');
-
   // In a new conversation the refusal leaves no row, which would have no owner.
-  for (const text of ['/workflow run proof', 'hello'])
+  for (const text of ['/workflow run proof', 'hello', '/help'])
     expect(await runsAfter(text, 'sender', 'thread-new')).toEqual([]);
-  const refusals = sent.splice(0);
-  expect(refusals).toHaveLength(3);
-  expect(new Set(refusals).size).toBe(1);
   expect(await conversations()).toBe(before);
-
-  // A command that starts nothing still answers.
-  await runsAfter('/help', 'sender');
-  expect(sent).toEqual([help]);
+  expect(sent).toHaveLength(4);
+  for (const reply of sent) {
+    expect(reply).toContain('archon doctor');
+    expect(reply).not.toContain('remote_agent_user_identities');
+  }
 }, 30_000);
 
 test('a known sender starts a run as themselves, and a message without a sender as nobody', async () => {
@@ -224,7 +217,7 @@ test('the web routes that can start work answer 503 and leave no row and no uplo
     const response = await post(path, body);
     expect(response.status, path).toBe(503);
     expect(await response.json()).toEqual({
-      error: expect.stringContaining('could not identify the user'),
+      error: expect.stringContaining('archon doctor'),
     });
     expect(await stored(), path).toEqual(before);
   }

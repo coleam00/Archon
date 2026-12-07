@@ -494,7 +494,7 @@ describe('per-user AI prefs in chat + tier-fallback nudge', () => {
     expect(mockSendQuery).not.toHaveBeenCalled();
     expect(mockRequireUserAiPrefs).not.toHaveBeenCalled();
     const sent = JSON.stringify((platform.sendMessage as ReturnType<typeof mock>).mock.calls);
-    expect(sent).toContain('could not identify the user');
+    expect(sent).toContain('archon doctor');
   });
 
   test("nudges once per conversation (not per message) when tier 'large' falls back", async () => {

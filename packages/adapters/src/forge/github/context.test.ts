@@ -88,9 +88,10 @@ mock.module('@archon/core', () => ({
   },
 }));
 
+const mockCloneRepository = mock(async () => ({ ok: true, value: undefined }));
 mock.module('@archon/git', () => ({
   isWorktreePath: mock(async () => false),
-  cloneRepository: mock(async () => ({ ok: true, value: undefined })),
+  cloneRepository: mockCloneRepository,
   syncRepository: mock(async () => ({ ok: true, value: undefined })),
   addSafeDirectory: mock(async () => undefined),
   toRepoPath: (p: string) => p,
@@ -287,6 +288,7 @@ describe('GitHubAdapter non-slash command context passing', () => {
     mockUpdateConversation.mockClear();
     mockFindCodebaseByRepoUrl.mockClear();
     mockCreateCodebase.mockClear();
+    mockCloneRepository.mockClear();
     mockGetLinkedIssueNumbers.mockClear();
     adapter = createTestAdapter();
   });
@@ -299,24 +301,20 @@ describe('GitHubAdapter non-slash command context passing', () => {
     }
   });
 
-  test('a commenter whose record cannot be read is unresolved, not absent', async () => {
-    const error = new Error('lookup unavailable');
-    mockFindOrCreateUserByPlatformIdentity.mockRejectedValueOnce(error);
-    const payload = createIssueCommentPayload('@archon /workflow approve run-auth');
-    await adapter.handleWebhook(payload, signPayload(payload));
-    expect(mockHandleMessage.mock.calls[0][3]?.actor).toEqual({ kind: 'unresolved', error });
-  });
-
-  test('a message that would start work for them is answered before the project is set up', async () => {
-    mockFindOrCreateUserByPlatformIdentity.mockRejectedValueOnce(new Error('lookup unavailable'));
-    const payload = createIssueCommentPayload('@archon fix this');
-    await adapter.handleWebhook(payload, signPayload(payload));
-    expect(mockHandleMessage).not.toHaveBeenCalled();
-    expect(mockFindCodebaseByRepoUrl).not.toHaveBeenCalled();
-    expect(mockGetOrCreateConversation).not.toHaveBeenCalled();
-    // @ts-expect-error - the stubbed Octokit is private
-    expect(adapter.octokit.rest.issues.createComment).toHaveBeenCalledTimes(1);
-  });
+  test.each(['@archon fix this', '@archon /help'])(
+    'a commenter who cannot be looked up gets a reply and sets nothing up: %s',
+    async comment => {
+      mockFindOrCreateUserByPlatformIdentity.mockRejectedValueOnce(new Error('lookup unavailable'));
+      const payload = createIssueCommentPayload(comment);
+      await adapter.handleWebhook(payload, signPayload(payload));
+      expect(mockHandleMessage).not.toHaveBeenCalled();
+      expect(mockCreateCodebase).not.toHaveBeenCalled();
+      expect(mockCloneRepository).not.toHaveBeenCalled();
+      expect(mockGetOrCreateConversation).not.toHaveBeenCalled();
+      // @ts-expect-error - the stubbed Octokit is private
+      expect(adapter.octokit.rest.issues.createComment).toHaveBeenCalledTimes(1);
+    }
+  );
 
   test('should set contextToAppend for issue_comment events on issues', async () => {
     const payload = createIssueCommentPayload('@archon help me with this issue', {

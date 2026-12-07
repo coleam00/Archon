@@ -3181,7 +3181,7 @@ it('validate and dry run use the CLI user AI preferences and refuse unusable one
       for (const name of ['aliased', 'literal']) {
         const refused = await run(name);
         expect(refused.status).toBe(1);
-        expect(refused.stderr).toContain('could not identify the user');
+        expect(refused.stderr).toContain('archon doctor');
         expect(refused.stderr).not.toContain('reached the credential check');
       }
       await expectRefused('archon doctor');
@@ -3282,7 +3282,7 @@ it('a file-store run is refused when its user record cannot be read', async () =
     writeFileSync(join(home, 'store', 'host', 'users.json'), '{}');
     const refused = await run();
     expect(refused.status).toBe(1);
-    expect(refused.stderr).toContain('could not identify the user');
+    expect(refused.stderr).toContain('archon doctor');
     const json = await run('--json');
     expect(json.status).toBe(1);
     expect(JSON.parse(json.stdout)).toEqual({ ok: false, error: expect.any(String) });

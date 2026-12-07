@@ -927,19 +927,6 @@ describe('GitHubAdapter', () => {
       expect(calls[0]).toEqual(['github', 'reviewer-alice', 'reviewer-alice']);
     });
 
-    test('handleWebhook never throws when identity resolution fails', async () => {
-      const adapter = createSelfFilterAdapter();
-      mockFindOrCreateUserByPlatformIdentity.mockRejectedValueOnce(new Error('db down'));
-      const payload = createCommentPayload('@archon /help', 'user123');
-
-      // Deliberately NOT wrapped in try/catch: "never throws" is the assertion.
-      await adapter.handleWebhook(payload, 'mock-signature');
-
-      // The user-resolution failure was caught and warn-logged; the webhook
-      // handler proceeded past it (DB write for the conversation still happened).
-      expect(mockGetOrCreateConversation).toHaveBeenCalled();
-    });
-
     test('should ignore comments from the bot itself', async () => {
       const adapter = createSelfFilterAdapter();
       const payload = createCommentPayload('@archon fix this', 'archon');

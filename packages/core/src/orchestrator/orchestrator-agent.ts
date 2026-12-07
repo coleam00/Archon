@@ -6,7 +6,6 @@
  * - Can answer directly or invoke workflows
  * - Does NOT require a project to be selected before starting a conversation
  */
-import { assertMessageMayStart, commandOf } from '../operations/message-start';
 import {
   executionUserIdOf,
   requireStartActor,
@@ -81,6 +80,9 @@ import {
   type ResolvedGate,
 } from './workflow-dispatch';
 
+/** A message whose sender is known, or who has none by design. */
+type MessageContext = HandleMessageContext & { readonly actor: StartActor };
+
 // ─── Main Handler ───────────────────────────────────────────────────────────
 
 /**
@@ -93,24 +95,32 @@ export async function handleMessage(
   platform: IPlatformAdapter,
   conversationId: string,
   message: string,
-  context: HandleMessageContext
+  received: HandleMessageContext
 ): Promise<void> {
-  const { issueContext, threadContext, parentConversationId, attachedFiles, actor, workflowName } =
-    context;
-  // Attribution only. What the turn runs as is decided by `requireStartActor`.
-  const userId = actor.kind === 'user' ? actor.userId : undefined;
   // Anchor "is this a slash command" at the true start of the message —
   // leading whitespace (e.g. from a platform that doesn't pre-trim after
   // stripping a bot mention) must not let a command masquerade as a plain
   // AI turn. Mirrors the trim already done inside commandHandler.parseCommand.
   const trimmedMessage = message.trim();
   try {
+    // First, and for commands too: a message refused later would leave a conversation
+    // without an owner.
+    const context: MessageContext = { ...received, actor: requireStartActor(received.actor) };
+    const {
+      issueContext,
+      threadContext,
+      parentConversationId,
+      attachedFiles,
+      actor,
+      workflowName,
+    } = context;
+    const userId = executionUserIdOf(actor);
     getLog().debug({ conversationId, userId }, 'orchestrator_message_received');
 
-    // First, so a refused message leaves no conversation without an owner.
-    assertMessageMayStart(message, actor, workflowName);
-
-    const parsed = commandOf(message, workflowName);
+    const parsed =
+      workflowName === undefined && trimmedMessage.startsWith('/')
+        ? commandHandler.parseCommand(message)
+        : undefined;
     if (parsed?.command === 'detach-project') {
       const reply = await handleDetachProject(
         platform,
@@ -155,9 +165,6 @@ export async function handleMessage(
     ) {
       return;
     }
-
-    // Everything below runs an AI turn.
-    const turnContext = { ...context, actor: requireStartActor(actor) };
 
     // Runs before the persist below so a refused turn leaves no `user` row without its
     // `assistant` pair, and after the deterministic-command early-returns above so
@@ -252,7 +259,7 @@ export async function handleMessage(
       conversation,
       message,
       trimmedMessage,
-      senderUserId: executionUserIdOf(turnContext.actor),
+      senderUserId: userId,
       codebases,
       workflows,
       config,
@@ -265,7 +272,7 @@ export async function handleMessage(
     const { gateResolution, pendingLaunch } = attachNativeTools(
       platform,
       conversation,
-      turnContext.actor,
+      actor,
       workflowsWithSource,
       caps,
       requestOptions
@@ -284,7 +291,7 @@ export async function handleMessage(
       },
       gateResolution,
       discoveredCodebase ?? null,
-      turnContext,
+      context,
       providerKey
     );
 
@@ -294,7 +301,7 @@ export async function handleMessage(
       conversation,
       pendingLaunch.launch,
       turn,
-      turnContext
+      context
     );
     await reportSourceWork(platform, conversationId, conversation, discoveredCodebase);
 
@@ -311,16 +318,13 @@ export async function handleMessage(
   }
 }
 
-/** The context of a message that may start work. */
-type TurnContext = HandleMessageContext & { readonly actor: StartActor };
-
 async function dispatchPendingLaunch(
   platform: IPlatformAdapter,
   conversationId: string,
   conversation: Conversation,
   launch: ChatLaunch | null,
   turn: Pick<ChatTurn, 'failed' | 'stopped'>,
-  context: TurnContext
+  context: MessageContext
 ): Promise<void> {
   // After the gate continuation: a launch has committed nothing yet, so unlike a resolved
   // gate it is dropped when the turn throws, ends in an error result, or is stopped by the
@@ -387,7 +391,7 @@ async function runChatTurn(
   input: Omit<ChatTurnInput, 'turn'>,
   gateResolution: { resolved: ResolvedGate | null },
   codebase: Codebase | null,
-  context: TurnContext,
+  context: MessageContext,
   providerKey: string
 ): Promise<ChatTurn> {
   const { platform, conversationId, conversation, aiClient, requestOptions } = input;
@@ -487,22 +491,18 @@ async function handleDeterministicCommand(
   message: string,
   conversation: Conversation,
   parsed: ReturnType<typeof commandHandler.parseCommand> | undefined,
-  context: HandleMessageContext
+  context: MessageContext
 ): Promise<boolean> {
   const { actor, isolationHints, workflowName } = context;
   const deliverCommandResult = async (result: CommandResult): Promise<void> => {
-    if (!result.workflow) {
-      await platform.sendMessage(conversationId, result.message);
-      return;
-    }
-    const starter = requireStartActor(actor);
     await platform.sendMessage(conversationId, result.message);
+    if (!result.workflow) return;
     await handleWorkflowRunCommand(
       platform,
       conversationId,
       conversation,
       result.workflow,
-      starter,
+      actor,
       isolationHints,
       {
         // Declared inputs (#2554) arrive on the request context, not in the
@@ -526,6 +526,21 @@ async function handleDeterministicCommand(
   }
   if (!parsed) return false;
   const { command } = parsed;
+  const deterministicCommands = [
+    'help',
+    'status',
+    'reset',
+    'workflow',
+    'register-project',
+    'update-project',
+    'remove-project',
+    'setproject',
+    'commands',
+    'init',
+    'worktree',
+  ];
+
+  if (!deterministicCommands.includes(command)) return false;
   getLog().debug({ command, conversationId }, 'deterministic_command');
   if (command === 'register-project') {
     const result = await handleRegisterProject(message);

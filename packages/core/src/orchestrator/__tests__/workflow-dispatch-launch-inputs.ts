@@ -12,6 +12,7 @@ import {
   mockGetCodebase,
   mockGetOrCreateConversation,
   mockHandleCommand,
+  mockParseCommand,
   mockStartWorkflow,
   mockValidateAndResolveIsolation,
   operator,
@@ -51,6 +52,7 @@ export function registerLaunchInputTests(fixture: ReturnType<typeof setupRouting
       workflowInputs: { diff: 'D1' },
     });
 
+    expect(mockParseCommand).not.toHaveBeenCalled();
     expect(mockHandleCommand).not.toHaveBeenCalled();
     expect(mockStartWorkflow).toHaveBeenCalledWith(
       expect.objectContaining({ id: makeDispatchConversation().id }),
@@ -168,7 +170,7 @@ export function registerLaunchInputTests(fixture: ReturnType<typeof setupRouting
           await start('sonnet'),
           await start('sonnet', 'test-workflow'),
         ]) {
-          expect(sent).toContain('could not identify the user');
+          expect(sent).toContain('archon doctor');
           expect(sent).not.toContain('db down');
         }
         expect(started).not.toHaveBeenCalled();
