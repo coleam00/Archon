@@ -58,6 +58,21 @@ export async function checkConfigFiles(
   return { label, status: 'pass', message: `valid (default assistant: ${report.assistant})` };
 }
 
+/** Report a `forge:` block that every use of the forge would refuse, with the same error. */
+export async function checkForgeConfig(env: NodeJS.ProcessEnv): Promise<CheckResult> {
+  const label = 'Forge config';
+  const [{ hostForgeDiscovery }, { readForgeBlock }] = await Promise.all([
+    import('@archon/forge/host-plugins'),
+    import('@archon/core/config/config-file'),
+  ]);
+  try {
+    await hostForgeDiscovery(env, { readConfig: readForgeBlock });
+  } catch (err) {
+    return { label, status: 'fail', message: (err as Error).message };
+  }
+  return { label, status: 'pass', message: 'valid' };
+}
+
 /**
  * Name the target repo env keys this process stripped at boot. This is where an operator
  * reads what the env-leak guard does; commands stay silent about it.

@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import { trackTempRoots } from '@archon/paths/test-utils';
-import { checkConfigFiles, checkCwdEnvIsolation } from './doctor-config';
+import { checkConfigFiles, checkCwdEnvIsolation, checkForgeConfig } from './doctor-config';
 
 describe('checkConfigFiles', () => {
   it('passes and names the resolved default assistant', async () => {
@@ -75,6 +75,28 @@ describe('checkConfigFiles', () => {
       expect(result.message).toContain('env.PORT');
       expect(result.message).toContain('globalTypoKey');
     });
+  });
+});
+
+describe('checkForgeConfig', () => {
+  const roots = trackTempRoots();
+  function home(config: string): string {
+    const dir = roots(mkdtempSync(join(tmpdir(), 'doctor-forge-home-')));
+    writeFileSync(join(dir, 'config.yaml'), config);
+    return dir;
+  }
+
+  it('fails with the file and key of a forge setting every forge use refuses', async () => {
+    const dir = home('forge:\n  hosts:\n    forge.example/git: github\n');
+    const result = await checkForgeConfig({ ARCHON_HOME: dir });
+    expect(result.status).toBe('fail');
+    expect(result.message).toContain(join(dir, 'config.yaml'));
+    expect(result.message).toContain('forge.hosts.forge.example/git: ');
+  });
+
+  it('passes a plain host key', async () => {
+    const dir = home('forge:\n  hosts:\n    forge.example:8443: github\n');
+    expect((await checkForgeConfig({ ARCHON_HOME: dir })).status).toBe('pass');
   });
 });
 

@@ -2,9 +2,10 @@
 import { BUNDLED_IS_BINARY, getPluginsPath } from '@archon/paths';
 import { getArchonConfigPath, getArchonHome } from '@archon/paths/archon-paths';
 import { getSourceGithubForgeEntry } from '@archon/paths/source-tree-paths';
-import type { z } from 'zod';
 import type { SourcePlugin } from './discovery';
-import { type ForgePluginConfig, forgePluginConfigSchema } from './plugin-config';
+import { type ForgePluginConfig, parseForgePluginConfig } from './plugin-config';
+
+export { ForgeConfigError } from './plugin-config';
 
 /**
  * Release binaries carry no forge plugin and load only installed executables. Source
@@ -31,40 +32,6 @@ export interface HostForgeDiscovery {
 }
 
 /**
- * The `forge:` block of an Archon config file does not match `forgePluginConfigSchema`. The
- * message names the file and each refused key path with what was expected, never the value.
- */
-export class ForgeConfigError extends Error {
-  constructor(configPath: string, issues: readonly z.core.$ZodIssue[]) {
-    const detail = leafIssues(issues)
-      .map(issue => `${['forge', ...issue.path.map(String)].join('.')}: ${issue.message}`)
-      .join('; ');
-    super(`Invalid forge config in '${configPath}': ${detail}`);
-    this.name = 'ForgeConfigError';
-  }
-}
-
-/**
- * A union failure resolved to the alternative that applies to the value, so a wrong field
- * inside a host's plugin map is named by its own path, not by the host. An alternative whose
- * only issue is a wrong type at its root does not apply; when none or several apply, the one
- * with the fewest issues is reported.
- */
-function leafIssues(issues: readonly z.core.$ZodIssue[]): z.core.$ZodIssue[] {
-  return issues.flatMap(issue => {
-    if (issue.code !== 'invalid_union' || issue.errors.length === 0) return [issue];
-    const applicable = issue.errors.filter(
-      branch => !branch.every(nested => nested.path.length === 0 && nested.code === 'invalid_type')
-    );
-    const candidates = applicable.length > 0 ? applicable : issue.errors;
-    const chosen = candidates.reduce((best, branch) =>
-      branch.length < best.length ? branch : best
-    );
-    return leafIssues(chosen).map(nested => ({ ...nested, path: [...issue.path, ...nested.path] }));
-  });
-}
-
-/**
  * Where a host finds forge plugins, all from `env`'s Archon home: the `forge:` block of its
  * config, which `readConfig` reads from the path given (the host reads it through the config
  * file schema), the plugins directory `archon plugin add` writes, and the source checkout's
@@ -83,10 +50,8 @@ export async function hostForgeDiscovery(
 ): Promise<HostForgeDiscovery> {
   const archonHome = getArchonHome(env);
   const configPath = overrides.configPath ?? getArchonConfigPath(archonHome);
-  const parsed = forgePluginConfigSchema.safeParse(await overrides.readConfig(configPath));
-  if (!parsed.success) throw new ForgeConfigError(configPath, parsed.error.issues);
   return {
-    config: parsed.data,
+    config: parseForgePluginConfig(await overrides.readConfig(configPath), configPath),
     env,
     pluginsDir: getPluginsPath(archonHome),
     sourcePlugins: overrides.sourcePlugins ?? sourceForgePlugins(),
