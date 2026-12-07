@@ -148,6 +148,13 @@ mock.module('@archon/core/db/workflows', () => ({
   deleteWorkflowRun: mock(() => Promise.resolve()),
 }));
 
+// The engine reads the live checkout paths before a claim or resume (`resolveCheckoutPath`).
+const isolationEnvUsers = await import('@archon/core/db/isolation-env-users');
+mock.module('@archon/core/db/isolation-env-users', () => ({
+  ...isolationEnvUsers,
+  listCheckoutPaths: mock(async () => []),
+}));
+
 mock.module('@archon/core/db/workflow-events', () => ({
   listLatestEventTimes: mock(async () => new Map()),
   listLatestAgentMessages: mock(async () => new Map()),
