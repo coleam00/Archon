@@ -209,6 +209,12 @@ describe('user-ai-prefs-store', () => {
       '@retired': retired,
       '@new': opus,
     });
+
+    // The fix the refusal names: set the entry again by name.
+    mockQuery.mockResolvedValueOnce(createQueryResult([row]));
+    await setUserAliases(USER, { '@retired': opus });
+    const [, repaired] = mockQuery.mock.lastCall as unknown as [string, unknown[]];
+    expect(JSON.parse(repaired[2] as string)).toEqual({ '@fine': opus, '@retired': opus });
   });
 
   // The refusal names these writes as the fix, so each must leave a column that reads back.
