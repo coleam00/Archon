@@ -394,10 +394,7 @@
     "packages/providers/src/native-credential-check.test.ts": ["@anthropic-ai/claude-agent-sdk"],
     "packages/providers/src/shared/run-config.test.ts": ["@archon/paths"],
     "packages/server/src/adapters/web.test.ts": ["@archon/paths"],
-    "packages/server/src/adapters/web/persistence.test.ts": [
-      "@archon/core/db/messages",
-      "@archon/paths"
-    ],
+    "packages/server/src/adapters/web/persistence.test.ts": ["@archon/core/db/messages"],
     "packages/server/src/adapters/web/transport.test.ts": ["@archon/paths"],
     "packages/server/src/adapters/web/workflow-bridge.test.ts": ["@archon/paths"],
     "packages/server/src/auth/instance.test.ts": [
