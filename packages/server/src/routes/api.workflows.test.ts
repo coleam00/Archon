@@ -455,9 +455,10 @@ describe('POST /api/workflows/validate', () => {
       });
       expect(response.status).toBe(200);
       const body = (await response.json()) as {
-        issues: { field: string; message: string; hint?: string }[];
+        valid: boolean;
+        issues: { level: string; field: string; message: string; hint?: string }[];
       };
-      return body.issues.filter(issue => issue.field === 'model');
+      return { valid: body.valid, issues: body.issues.filter(issue => issue.field === 'model') };
     };
     const requirePrefs = spyOn(userAiPrefsStore, 'requireUserAiPrefs');
     try {
@@ -466,16 +467,34 @@ describe('POST /api/workflows/validate', () => {
           ? { aliases: { '@reviewer': { provider: 'claude', model: 'opus' } } }
           : {}
       );
-      expect(await validate('ada')).toEqual([]);
-      expect(await validate('bob')).toHaveLength(1);
-      expect(await validate()).toHaveLength(1);
+      expect(await validate('ada')).toEqual({ valid: true, issues: [] });
+      expect((await validate('bob')).issues).toHaveLength(1);
+      const anonymous = await validate();
+      expect(anonymous.issues).toHaveLength(1);
+      expect(anonymous.issues[0]?.hint).not.toContain('archon doctor');
 
       requirePrefs.mockImplementation(async () => {
         throw new Error('db down');
       });
-      const [refusal] = await validate('ada');
-      expect(refusal?.hint).toContain('archon doctor');
-      expect(JSON.stringify(refusal)).not.toContain('db down');
+      const expectRefused = async () => {
+        const { valid, issues } = await validate('ada');
+        expect(valid).toBe(false);
+        expect(issues).toEqual([
+          expect.objectContaining({
+            level: 'error',
+            hint: expect.stringContaining('archon doctor'),
+          }),
+        ]);
+        expect(JSON.stringify(issues)).not.toContain('db down');
+      };
+      await expectRefused();
+
+      // A named user whose record cannot be read has unknown preferences, not none.
+      requirePrefs.mockImplementation(async () => ({}));
+      findUser.mockImplementation(async () => {
+        throw new Error('db down');
+      });
+      await expectRefused();
     } finally {
       requirePrefs.mockRestore();
       findUser.mockRestore();

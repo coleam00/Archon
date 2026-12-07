@@ -4,10 +4,11 @@ import type { WorkflowConfig } from '@archon/workflows/deps';
 import {
   applyResolvedRunModelOverrides,
   resolveRunModelOverrides,
+  type ResolvedAiProfile,
   type RunModelOverrides,
 } from '@archon/workflows/model-validation';
 import { buildBaseAiProfile } from '@archon/workflows/base-ai-profile';
-import { applyRunEnvironment, assertUserAiPrefsNotNeeded } from '@archon/workflows/run-preflight';
+import { applyRunEnvironment, nodesNeedingUserAiPrefs } from '@archon/workflows/run-preflight';
 import { applyWorkflowRunConfigLayer } from '@archon/workflows/run-config';
 import { resolveCodebaseForPath } from '@archon/core/services/codebase-checkout-resolver';
 import type {
@@ -64,6 +65,25 @@ function assertDryRunFlags(options: WorkflowRunOptions): void {
   if (options.stubsInitPath !== undefined && options.defaultStubs) {
     throw new Error('--stubs-init cannot be combined with --default-stubs.');
   }
+}
+
+/** The AI profile a real run would build, refused where that run's preparation refuses it. */
+async function buildDryRunAiProfile(
+  host: WorkflowHost,
+  workflow: ResolvedWorkflow,
+  { fileConfig, config }: { fileConfig: WorkflowConfig; config: WorkflowConfig },
+  runConfig: WorkflowRunConfigInput | undefined,
+  modelOverrides: RunModelOverrides | undefined
+): Promise<ResolvedAiProfile> {
+  const base = buildBaseAiProfile(await readCliUserAiPrefs(host), fileConfig, runConfig?.layer);
+  const aiProfile = applyResolvedRunModelOverrides(
+    base,
+    resolveRunModelOverrides(host.deps.providers, base, modelOverrides)
+  );
+  if (nodesNeedingUserAiPrefs(workflow, config, aiProfile).length > 0) {
+    throw aiProfile.userPrefsError;
+  }
+  return aiProfile;
 }
 
 /** `workflow run --dry-run`: trace the workflow through the simulator. No run is created. */
@@ -131,18 +151,13 @@ export async function runDryRun(
       ? dryRunFileConfig
       : await host.deps.loadConfig(sourceRoot);
   const sourceRoots = liveSourceRoots(sourceRoot, workflowSourceConfigFrom(sourceFileConfig));
-  const dryRunBaseProfile = buildBaseAiProfile(
-    await readCliUserAiPrefs(host),
-    dryRunFileConfig,
-    runConfig?.layer
-  );
-  const dryRunModelOverrides = resolveRunModelOverrides(
-    host.deps.providers,
-    dryRunBaseProfile,
+  const aiProfile = await buildDryRunAiProfile(
+    host,
+    workflow,
+    { fileConfig: dryRunFileConfig, config: dryRunConfig },
+    runConfig,
     modelOverrides
   );
-  const aiProfile = applyResolvedRunModelOverrides(dryRunBaseProfile, dryRunModelOverrides);
-  assertUserAiPrefsNotNeeded(workflow, dryRunConfig, aiProfile);
   const result = await dryRunWorkflow({
     workflow,
     userMessage,

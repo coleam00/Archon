@@ -120,9 +120,10 @@ mock.module('@archon/core/db/codebases', () => ({
 mock.module('../../../core/src/config/config-loader', () => ({
   loadConfig: async () => ({ assistants: {}, tiers: {}, aliases: {} }),
 }));
+const requireUserAiPrefs = mock(async (_userId: string) => ({}));
 mock.module('../../../core/src/db/user-ai-prefs-store', () => ({
   getUserAiPrefs: async () => ({}),
-  requireUserAiPrefs: async () => ({}),
+  requireUserAiPrefs,
 }));
 const listCredentials = mock(async (_userId: string) => []);
 mock.module('../../../core/src/db/user-provider-key-store', () => ({
@@ -152,27 +153,44 @@ afterAll(() => {
     else process.env[key] = value;
   }
 });
+const untitledConversation = {
+  id: 'workflow-conversation',
+  ai_assistant_type: 'claude',
+  platform_conversation_id: 'web-workflow',
+  title: null,
+  created_at: new Date(),
+  updated_at: new Date(),
+  platform_type: 'web',
+  deleted_at: null,
+  codebase_id: null,
+};
+
+function createTitleApp(): OpenAPIHono {
+  const app = new OpenAPIHono({ defaultHook: validationErrorHook });
+  registerApiRoutes(
+    app,
+    {
+      setConversationDbId() {},
+      emitLockEvent() {},
+      async emitSSE() {},
+    } as unknown as WebAdapter,
+    {
+      async acquireLock(_id: string, run: () => Promise<void>) {
+        await run();
+        return { status: 'started' };
+      },
+    } as unknown as ConversationLockManager
+  );
+  return app;
+}
+
 describe('Web title credential isolation', () => {
   test('skips a per-user title with no connection despite a host login', async () => {
     listCredentials.mockClear();
     process.env.GITHUB_APP_ID = '123';
     process.env.TOKEN_ENCRYPTION_KEY = 'a'.repeat(64);
     process.env.ANTHROPIC_API_KEY = 'host-sentinel';
-    const app = new OpenAPIHono({ defaultHook: validationErrorHook });
-    registerApiRoutes(
-      app,
-      {
-        setConversationDbId() {},
-        emitLockEvent() {},
-        async emitSSE() {},
-      } as unknown as WebAdapter,
-      {
-        async acquireLock(_id: string, run: () => Promise<void>) {
-          await run();
-          return { status: 'started' };
-        },
-      } as unknown as ConversationLockManager
-    );
+    const app = createTitleApp();
     const response = await app.request('/api/conversations', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'X-Archon-User': 'requesting-user' },
@@ -188,32 +206,8 @@ describe('Web title credential isolation', () => {
     process.env.GITHUB_APP_ID = '123';
     process.env.TOKEN_ENCRYPTION_KEY = 'a'.repeat(64);
     send.mockClear();
-    mockFindConversationByPlatformId.mockResolvedValueOnce({
-      id: 'workflow-conversation',
-      ai_assistant_type: 'claude',
-      platform_conversation_id: 'web-workflow',
-      title: null,
-      created_at: new Date(),
-      updated_at: new Date(),
-      platform_type: 'web',
-      deleted_at: null,
-      codebase_id: null,
-    });
-    const app = new OpenAPIHono({ defaultHook: validationErrorHook });
-    registerApiRoutes(
-      app,
-      {
-        setConversationDbId() {},
-        emitLockEvent() {},
-        async emitSSE() {},
-      } as unknown as WebAdapter,
-      {
-        async acquireLock(_id: string, run: () => Promise<void>) {
-          await run();
-          return { status: 'started' };
-        },
-      } as unknown as ConversationLockManager
-    );
+    mockFindConversationByPlatformId.mockResolvedValueOnce(untitledConversation);
+    const app = createTitleApp();
     const response = await app.request('/api/workflows/deploy/run', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'X-Archon-User': 'requesting-user' },
@@ -223,5 +217,31 @@ describe('Web title credential isolation', () => {
     await new Promise(resolve => setTimeout(resolve, 10));
     expect(send).not.toHaveBeenCalled();
     expect(listCredentials).toHaveBeenCalledWith('requesting-user');
+  });
+
+  test.each([
+    ['a conversation', '/api/conversations', { message: 'Explain the project' }],
+    [
+      'a workflow launch',
+      '/api/workflows/deploy/run',
+      { conversationId: 'web-workflow', message: 'Deploy the project' },
+    ],
+  ])('%s gets no title when the AI preferences cannot be used', async (_case, path, body) => {
+    listCredentials.mockClear();
+    send.mockClear();
+    requireUserAiPrefs.mockClear();
+    requireUserAiPrefs.mockRejectedValueOnce(new Error('read failed'));
+    mockFindConversationByPlatformId.mockResolvedValueOnce(untitledConversation);
+    const response = await createTitleApp().request(path, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Archon-User': 'requesting-user' },
+      body: JSON.stringify(body),
+    });
+    expect(response.status).toBe(200);
+    await new Promise(resolve => setTimeout(resolve, 10));
+    expect(requireUserAiPrefs).toHaveBeenCalledWith('requesting-user');
+    // Title generation starts by resolving the credential it would run on.
+    expect(listCredentials).not.toHaveBeenCalled();
+    expect(send).not.toHaveBeenCalled();
   });
 });

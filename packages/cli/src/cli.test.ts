@@ -3092,7 +3092,7 @@ it('validate and dry run use the CLI user AI preferences and refuse unusable one
     const db = new Database(join(home, 'archon.db'));
     db.run(`UPDATE remote_agent_user_ai_prefs SET aliases = '{"@reviewer":{"provider":"claude"}}'`);
     db.close();
-    await expectRefused('archon ai alias set <@name> <provider> <model> --scope user');
+    await expectRefused('archon ai alias set');
 
     const repaired = await cli([
       'ai',

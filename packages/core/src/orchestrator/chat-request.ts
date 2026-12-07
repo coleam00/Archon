@@ -123,8 +123,12 @@ export function resolveChatModelRequest(
   ) {
     try {
       return resolveModelRequest(aiProfile, userAiPrefs.defaultModel, configuredProviderKey);
-    } catch (err) {
-      throw new UserAiPrefsError('default model', err);
+    } catch {
+      // The resolution error names the pin, and a cause is logged.
+      throw new UserAiPrefsError(
+        'default model',
+        new Error('The stored default model does not resolve')
+      );
     }
   }
   const request = resolveTierRequestFor(aiProfile, 'large', configuredProviderKey, 'chat');
@@ -452,14 +456,15 @@ async function resolveChatProfile(
     ? await readUserAiPrefs(() => requireUserAiPrefs(userId))
     : {};
   if (userAiPrefs instanceof UserAiPrefsError) throw userAiPrefs;
+  const aiProfile = buildBaseAiProfile(userAiPrefs, {
+    assistant: fallbackProvider,
+    tiers: config.tiers,
+    aliases: config.aliases,
+  });
   return {
     userAiPrefs,
-    configuredProviderKey: userAiPrefs.defaultProvider ?? fallbackProvider,
-    aiProfile: buildBaseAiProfile(userAiPrefs, {
-      assistant: fallbackProvider,
-      tiers: config.tiers,
-      aliases: config.aliases,
-    }),
+    configuredProviderKey: aiProfile.defaultProvider ?? fallbackProvider,
+    aiProfile,
   };
 }
 

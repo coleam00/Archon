@@ -32,7 +32,8 @@ const PROBLEM_FIXES: Record<UserAiPrefsProblem, string> = {
 /**
  * The user's stored AI preferences are needed and cannot be used. Continuing without them
  * would run a model or provider the user did not choose. The message carries no stored
- * value, so it is shown as is; `cause` is for logs.
+ * value, so it is shown as is; `cause` is logged, so it
+ * must not carry one either.
  */
 export class UserAiPrefsError extends Error {
   readonly problem: string;

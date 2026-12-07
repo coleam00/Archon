@@ -5,7 +5,13 @@ import {
   isConversationVisible,
   type ConversationVisibility,
 } from '@archon/core/db/conversation-visibility';
+import { requireUserAiPrefs } from '@archon/core/db/user-ai-prefs-store';
 import * as userDb from '@archon/core/db/users';
+import {
+  readUserAiPrefs,
+  type UserAiPrefsError,
+  type UserAiPrefsLayer,
+} from '@archon/workflows/base-ai-profile';
 import * as workflowDb from '@archon/core/db/workflows';
 import { getAuth, isWebAuthEnabled, isConversationOwnershipEnforced } from '../auth';
 // Imported from the pure config module rather than the barrel: route tests mock
@@ -18,13 +24,20 @@ interface WebUserContext {
   role: User['role'];
 }
 
+/** `error`: the request names a user whose record could not be read. */
+interface WebUserLookup {
+  user?: WebUserContext;
+  error?: Error;
+}
+
 /**
  * Trusted proxy headers require a proxy that strips client-supplied values, or
  * a loopback-only server. Missing identity leaves solo requests unattributed;
  * the API gate maps it to 401 when authentication is required.
  */
-export async function resolveAuthContext(c: Context): Promise<WebUserContext | undefined> {
+async function lookUpWebUser(c: Context): Promise<WebUserLookup> {
   const auth = getAuth();
+  let sessionError: Error | undefined;
   if (auth) {
     try {
       const session = await auth.api.getSession({ headers: c.req.raw.headers });
@@ -34,29 +47,34 @@ export async function resolveAuthContext(c: Context): Promise<WebUserContext | u
           session.user.id,
           session.user.name ?? session.user.email ?? undefined
         );
-        return { userId: user.id, role: user.role };
+        return { user: { userId: user.id, role: user.role } };
       }
     } catch (err) {
       // Proxy-authenticated installs can keep attributing requests during a
       // session-backend outage. Without a header the API gate fails closed.
+      sessionError = err as Error;
       getLog().warn({ err: err as Error, path: c.req.path }, 'web.session_resolve_failed');
     }
   }
 
   const headerName = webAuthHeaderName();
   const headerVal = c.req.header(headerName)?.trim();
-  if (!headerVal) return undefined;
+  if (!headerVal) return { error: sessionError };
   try {
     const user = await userDb.findOrCreateUserByPlatformIdentity('web', headerVal, headerVal);
-    return { userId: user.id, role: user.role };
+    return { user: { userId: user.id, role: user.role } };
   } catch (err) {
     // Attribution is best-effort; the strict credential guard reports 503.
     getLog().warn(
       { err: err as Error, headerPresent: true, path: c.req.path },
       'web.user_resolve_failed'
     );
-    return undefined;
+    return { error: err as Error };
   }
+}
+
+export async function resolveAuthContext(c: Context): Promise<WebUserContext | undefined> {
+  return (await lookUpWebUser(c)).user;
 }
 
 export async function resolveRunActor(c: Context): Promise<RunActor> {
@@ -69,6 +87,19 @@ export async function resolveRunActor(c: Context): Promise<RunActor> {
 
 export async function resolveWebUserId(c: Context): Promise<string | undefined> {
   return (await resolveAuthContext(c))?.userId;
+}
+
+/**
+ * The stored AI preferences of the user a request names; none for an anonymous request. A
+ * user whose record cannot be read has unknown preferences, not none.
+ */
+export async function readWebUserAiPrefs(c: Context): Promise<UserAiPrefsLayer | UserAiPrefsError> {
+  return readUserAiPrefs(async () => {
+    const { user, error } = await lookUpWebUser(c);
+    if (user) return requireUserAiPrefs(user.userId);
+    if (error) throw error;
+    return {};
+  });
 }
 
 /**

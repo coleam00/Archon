@@ -71,7 +71,7 @@ function parseEntriesColumn(
   raw: string | null,
   nameSchema: ZodType<string>
 ): StoredEntries {
-  if (!raw) return { valid: {} };
+  if (raw === null) return { valid: {} };
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw);

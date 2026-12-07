@@ -155,7 +155,7 @@ async function prepareAiConfiguration(
   const baseAiProfile = snapshot
     ? snapshot.baseAiProfile
     : buildBaseAiProfile(
-        await loadRunUserAiPrefs(deps, executionUserId, options.userLookupError),
+        await loadUserAiPrefs(deps, executionUserId, options.userLookupError),
         fileConfig,
         effectiveRunConfig?.layer
       );
@@ -166,7 +166,10 @@ async function prepareAiConfiguration(
     baseAiProfile
   );
   const aiProfile = applyResolvedRunModelOverrides(baseAiProfile, resolvedModelOverrides);
-  assertUserAiPrefsNotNeeded(workflow, config, aiProfile);
+  // A node that resolves through them is refused below, where its model is looked up.
+  if (aiProfile.userPrefsError && childRunNodes(workflow.nodes).length > 0) {
+    throw aiProfile.userPrefsError;
+  }
   const modelBindingsMetadata = createRunModelBindingsMetadata(resolvedModelOverrides, aiProfile);
   const initialScope = resolveWorkflowModelScope(
     workflow,
@@ -275,8 +278,8 @@ function overridesAiConfiguration(options: RunAiConfigurationOptions): boolean {
   );
 }
 
-/** The preferences of the user the run executes as; none without a user or a database. */
-async function loadRunUserAiPrefs(
+/** The preferences of the user a run executes as; none without a user or a database. */
+export async function loadUserAiPrefs(
   deps: Pick<WorkflowDeps, 'getUserAiPrefs'>,
   executionUserId: string | undefined,
   userLookupError: Error | undefined
@@ -288,18 +291,32 @@ async function loadRunUserAiPrefs(
 }
 
 /**
- * Refuse a workflow that resolves a model through user preferences that could not be used.
- * One whose nodes all resolve without them passes. A child run resolves its own nodes
- * against this run's recorded profile, so a workflow that starts one needs them.
+ * The nodes that start a child run. A child resolves its models against this run's recorded
+ * profile, so these need the user's preferences whatever the child's own models are.
  */
-export function assertUserAiPrefsNotNeeded(
-  workflow: ResolvedWorkflow,
-  config: WorkflowConfig,
+function childRunNodes(nodes: readonly (DagNode | IncludeDirective)[]): DagNode[] {
+  return nodes.flatMap(node => {
+    if (node.kind === 'workflow') return [node];
+    if (node.kind === 'loop_group') return childRunNodes(node.loop_group.nodes);
+    return childRunNodes(readComposedFanOutBody(node) ?? []);
+  });
+}
+
+/**
+ * The nodes a run would refuse because the user's preferences could not be used, by id, for
+ * the callers that prepare no run. `workflow` is collapsed, as a run's is: a workflow-level
+ * model no node uses needs nothing.
+ */
+export function nodesNeedingUserAiPrefs(
+  workflow: Parameters<typeof resolveWorkflowModelScope>[0] & {
+    readonly nodes: readonly (DagNode | IncludeDirective)[];
+  },
+  config: Pick<WorkflowConfig, 'assistant'> & Parameters<typeof assistantModelDefaults>[0],
   aiProfile: ResolvedAiProfile
-): void {
+): string[] {
   const { userPrefsError } = aiProfile;
-  if (!userPrefsError) return;
-  if (startsChildRun(workflow.nodes)) throw userPrefsError;
+  if (!userPrefsError) return [];
+  const ids = childRunNodes(workflow.nodes).map(node => node.id);
   const assistantModels = assistantModelDefaults(config);
   walkProviderInvokingNodes(
     workflow.nodes,
@@ -309,19 +326,11 @@ export function assertUserAiPrefsNotNeeded(
       aiProfile,
       persistSessions: false,
     },
-    ({ resolved }) => {
-      if (!resolved.ok) throw resolved.error;
+    ({ invoked, resolved }) => {
+      if (!resolved.ok && resolved.error === userPrefsError) ids.push(invoked.id);
     }
   );
-}
-
-function startsChildRun(nodes: readonly (DagNode | IncludeDirective)[]): boolean {
-  return nodes.some(
-    node =>
-      node.kind === 'workflow' ||
-      (node.kind === 'loop_group' && startsChildRun(node.loop_group.nodes)) ||
-      startsChildRun(readComposedFanOutBody(node) ?? [])
-  );
+  return ids;
 }
 
 /** Recorded overrides win, then a continuation's persisted bindings, then this dispatch's. */

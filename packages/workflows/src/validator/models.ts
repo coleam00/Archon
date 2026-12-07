@@ -1,3 +1,5 @@
+import { collapseWorkflowScope } from '../include/workflow-scope';
+import { nodesNeedingUserAiPrefs } from '../run-preflight';
 import type { DagNode } from '../schemas';
 import { buildBaseAiProfile, UserAiPrefsError } from '../base-ai-profile';
 import { isAliasRef, resolveModelRef } from '../model-validation';
@@ -31,14 +33,30 @@ export function buildValidationAiProfile(
   }
 }
 
-function userAiPrefsIssue(error: UserAiPrefsError, nodeId?: string): ValidationIssue {
-  return {
-    level: 'error',
-    ...(nodeId !== undefined ? { nodeId } : {}),
-    field: 'model',
-    message: error.problem,
-    hint: error.fix,
-  };
+/**
+ * Report each node a run would refuse because the user's preferences could not be used. The
+ * run's own walk decides, over the collapsed definition a run starts from.
+ */
+export function validateUserAiPrefs(
+  { config, defaultProvider, aiProfile, issues }: ResourceValidation,
+  workflow: ValidatedWorkflow
+): void {
+  const error = aiProfile?.userPrefsError;
+  if (!aiProfile || !error) return;
+  const needing = nodesNeedingUserAiPrefs(
+    collapseWorkflowScope({ ...workflow, nodes: [...workflow.nodes] }),
+    { assistant: config?.assistant ?? defaultProvider, assistants: config?.assistants ?? {} },
+    aiProfile
+  );
+  for (const nodeId of needing) {
+    issues.push({
+      level: 'error',
+      nodeId,
+      field: 'model',
+      message: error.problem,
+      hint: error.fix,
+    });
+  }
 }
 
 function validateModelRef(
@@ -50,10 +68,8 @@ function validateModelRef(
   try {
     resolveModelRef(validation.aiProfile, ref);
   } catch (error) {
-    if (error instanceof UserAiPrefsError) {
-      validation.issues.push(userAiPrefsIssue(error, nodeId));
-      return;
-    }
+    // Whether a run needs this ref is `validateUserAiPrefs`' to say.
+    if (error instanceof UserAiPrefsError) return;
     validation.issues.push({
       level: 'error',
       ...(nodeId !== undefined ? { nodeId } : {}),
@@ -82,11 +98,6 @@ export function validateWorkflowModel(
 }
 
 export function validateNodeModel(validation: ResourceValidation, node: DagNode): void {
-  const userPrefsError = validation.aiProfile?.userPrefsError;
-  // The run refuses to start a child run on a profile that lacks the user's preferences.
-  if (node.kind === 'workflow' && userPrefsError) {
-    validation.issues.push(userAiPrefsIssue(userPrefsError, node.id));
-  }
   if (!('model' in node) || !node.model) return;
   if (validation.requiresPortableModelRefs && isAliasRef(node.model)) {
     validation.issues.push({

@@ -35,6 +35,7 @@ import { validateMcp } from './validator/mcp';
 import {
   buildValidationAiProfile,
   validateNodeModel,
+  validateUserAiPrefs,
   validateWorkflowModel,
 } from './validator/models';
 import { validateOutputFormat } from './validator/output-format';
@@ -92,6 +93,7 @@ export async function validateWorkflowResources(
     issues,
   };
   validateWorkflowModel(validation, workflow);
+  validateUserAiPrefs(validation, workflow);
   const invocations = resolveInvocations(validation, workflow);
 
   for (const node of allNodes(workflow.nodes)) {

@@ -25,6 +25,7 @@ import {
   mockStoredProviderCredentials,
   operator,
 } from '../test/orchestrator-agent-harness';
+import { serializeLoggedError } from '../../../paths/src/log-error-serializer';
 import { handleMessage } from './orchestrator-agent';
 import { resolveChatModelRequest, resolveTitleRequest, titleRequestOptions } from './chat-request';
 import { UserAiPrefsError } from '@archon/workflows/base-ai-profile';
@@ -610,15 +611,23 @@ describe('resolveChatModelRequest', () => {
     expect(req.model).toBe('gpt-5.5');
   });
 
-  test('an unresolvable default_model ref refuses instead of using another model', () => {
-    expect(() =>
+  test('an unresolvable default_model ref refuses without putting the pin in the log', () => {
+    let error: unknown;
+    try {
       resolveChatModelRequest(
         buildAiProfile('claude'),
         'claude',
-        { defaultProvider: 'claude', defaultModel: '@deleted-alias' },
+        { defaultProvider: 'claude', defaultModel: '@private-pin' },
         emptyConfig
-      )
-    ).toThrow(UserAiPrefsError);
+      );
+    } catch (caught) {
+      error = caught;
+    }
+    if (!(error instanceof UserAiPrefsError)) throw new Error('expected a refusal');
+    expect(error.fix).toContain('archon ai default');
+    const logged = JSON.stringify(serializeLoggedError(error));
+    expect(logged).toContain('UserAiPrefsError');
+    expect(logged).not.toContain('private-pin');
   });
 
   test('install assistants.<p>.model outranks the BUILT-IN large tier default', () => {

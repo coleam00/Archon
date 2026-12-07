@@ -67,8 +67,8 @@ import {
   countWorkflowSources,
   emitDeprecationNotice,
   emitParseWarnings,
-  resolveCliUserRecord,
 } from './workflow-run-preflight';
+import { resolveCliUserRecord } from '../utils/cli-user';
 
 /** One attempt of `workflowRunCommand`, with the owner that reclaims its captured source. */
 export interface OwnedRunRequest {
