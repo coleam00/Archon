@@ -418,6 +418,16 @@ describe('the list, the single read and the watch name the same runs for a gone 
       stalled: [],
     },
     {
+      name: 'a paused parent whose own live process continues it after its sub-runs finished: none',
+      tree: {
+        parent: { process: 1, answers: true, state: { pausedOn: ['first', 'later'] } },
+        first: { parent: 'parent', process: 2, state: 'completed' },
+        later: { parent: 'parent', process: 3, state: 'completed' },
+      },
+      lost: [],
+      stalled: [],
+    },
+    {
       name: 'a running parent and sub-run in one gone process: both, as each is resumed',
       tree: { parent: { process: 1 }, child: { parent: 'parent', process: 1 } },
       lost: ['child', 'parent'],
@@ -482,7 +492,7 @@ describe('the list, the single read and the watch name the same runs for a gone 
             run: { id: id(name) },
           });
         // A paused parent stands for the item of a sub-run it waits on.
-        if (typeof tree.parent?.state === 'object')
+        if (typeof tree.parent?.state === 'object' && lost.length + stalled.length > 0)
           expect([...lost, ...stalled]).toContain(
             nameOf((await readAttentionQueueItem(source, id('parent')))?.run.id ?? '')
           );
