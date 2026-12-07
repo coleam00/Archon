@@ -16,6 +16,7 @@
  * reusing its worktree.
  */
 import type { CheckoutPath } from '@archon/workflows/checkout-keys';
+import type { StoredCheckoutPath } from '@archon/workflows/store';
 import { checkoutHolderIds } from '@archon/workflows/checkout-rule';
 import { readableLaunch } from './unreadable-queue';
 import { readReusableCheckouts } from './reusable-checkouts';
@@ -243,21 +244,21 @@ export async function readStartHolders(
  * The checkout paths held for live work (`ICheckoutPathStore`), read without a lock: each live
  * run's recorded path, else its admitted launch's directory, and each active worktree record.
  */
-export async function listCheckoutPaths(): Promise<string[]> {
+export async function listCheckoutPaths(): Promise<StoredCheckoutPath[]> {
   const runs = await pool.query<{ working_path: string | null; launch: unknown }>(
     startHoldersSql()
   );
   const worktrees = await pool.query<{ working_path: string }>(
     "SELECT DISTINCT working_path FROM remote_agent_isolation_environments WHERE status = 'active'"
   );
-  const paths = new Set(worktrees.rows.map(row => row.working_path));
+  const paths = new Map(worktrees.rows.map(row => [row.working_path, true]));
   for (const row of runs.rows) {
     const path =
       row.working_path ??
       ((row.launch !== null && readableLaunch(row.launch)) || undefined)?.execution.cwd;
-    if (path !== undefined) paths.add(path);
+    if (path !== undefined && !paths.has(path)) paths.set(path, false);
   }
-  return [...paths];
+  return [...paths].map(([path, worktree]) => ({ path, worktree }));
 }
 
 const PREPARING_BINDING_STATUSES = startBindingPreparationStatusSchema.extract([

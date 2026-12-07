@@ -54,6 +54,12 @@ export function movedCheckoutRefusal(
     : new CheckoutMovedError(run.id);
 }
 
+/** A checkout path as a store holds it; `worktree` marks an active worktree record's path. */
+export interface StoredCheckoutPath {
+  path: string;
+  worktree: boolean;
+}
+
 /** The checkout paths a store holds for live work, read before a lock (`resolveCheckoutPath`). */
 export interface ICheckoutPathStore {
   /**
@@ -61,7 +67,7 @@ export interface ICheckoutPathStore {
    * a run that is not terminal, an active worktree record, and the launch directory of a start
    * request still queued or admitted. Spelled as stored.
    */
-  listCheckoutPaths(): Promise<string[]>;
+  listCheckoutPaths(): Promise<StoredCheckoutPath[]>;
 }
 
 /** A run its store just made `running`, with what the claim's checkout decision found. */

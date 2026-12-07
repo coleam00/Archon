@@ -7,7 +7,12 @@ import {
 } from '../checkout-rule';
 import { atCheckout, type ReusableCheckout } from '../checkout-keys';
 import { isTerminalRunStatus, type WorkflowRun } from '../schemas/workflow-run';
-import { claimedCheckout, type CheckoutClaimedRun, type CheckoutUse } from '../store';
+import {
+  claimedCheckout,
+  type CheckoutClaimedRun,
+  type CheckoutUse,
+  type StoredCheckoutPath,
+} from '../store';
 import type { AdmissionTransaction } from './admission-transaction';
 import { listRunSnapshots } from './commit';
 
@@ -86,13 +91,13 @@ export async function listCheckoutPaths(
   root: string,
   admission: Pick<AdmissionTransaction, 'request'>,
   listReusableCheckouts: () => Promise<readonly ReusableCheckout[]>
-): Promise<string[]> {
-  const paths = new Set<string>();
+): Promise<StoredCheckoutPath[]> {
+  const paths = new Map<string, boolean>();
+  for (const checkout of await listReusableCheckouts()) paths.set(checkout.workingPath, true);
   for (const run of await listRunSnapshots(root)) {
     if (isTerminalRunStatus(run.status)) continue;
     const path = run.working_path ?? (await admittedLaunch(admission, run)).launch?.execution.cwd;
-    if (path !== undefined) paths.add(path);
+    if (path !== undefined && !paths.has(path)) paths.set(path, false);
   }
-  for (const checkout of await listReusableCheckouts()) paths.add(checkout.workingPath);
-  return [...paths];
+  return [...paths].map(([path, worktree]) => ({ path, worktree }));
 }
