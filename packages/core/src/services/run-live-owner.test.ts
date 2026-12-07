@@ -27,6 +27,7 @@ import {
   withRunLiveOwner,
   type RunLiveOwnerWatchEvent,
 } from './run-live-owner';
+import { currentProcessOwner } from '@archon/paths/process-owner';
 import { unprovenOwnerAdvice } from './run-owner-endpoint';
 
 /**
@@ -444,46 +445,52 @@ describe('run live owner', () => {
 
   // A hung owner refuses once its queue is full, exactly as a dead one's socket does.
   test.skipIf(process.platform === 'win32').each([
-    ['a live process', process.ppid, 'unproven'],
-    ['a dead process', deadPid(), 'absent'],
-    ['an earlier process with our pid', process.pid, 'absent'],
+    // The host is another on purpose: the lock is this machine's, whatever it was called then.
+    ['a live process', { host: 'renamed', pid: process.ppid, instance: 'a' }, 'unproven'],
+    ['a dead process', { host: 'renamed', pid: deadPid(), instance: 'a' }, 'absent'],
+    ['this process', currentProcessOwner, 'unproven'],
+    ['an earlier process with our pid', { ...currentProcessOwner, instance: 'a' }, 'absent'],
     ['nobody (an older lock)', undefined, 'absent'],
-  ] as const)('a refused connection to an endpoint opened by %s', async (_name, pid, expected) => {
-    const runId = `refused-${crypto.randomUUID()}`;
-    const path = runLiveOwnerPath(runId);
-    const lock = path.replace(/\.sock$/, '.lock');
-    await leaveStaleSocket(path);
-    writeFileSync(lock, pid === undefined ? '' : String(pid));
-    try {
-      expect(await probeRunOwnerEndpoint(runId)).toBe(expected);
-      const unreachable = expected === 'absent';
-      expect(await watchRunLiveOwner(runId, () => undefined)).toEqual({
-        kind: unreachable ? 'unreachable' : 'unproven',
-      });
-      expect((await stopRefusal(runId)).reason).toBe(unreachable ? 'unreachable' : 'unproven');
-      // Only a proven absence lets another process take the endpoint over.
-      if (unreachable) await (await startRunLiveOwner(runId)).close();
-      else {
-        if (process.getuid?.() !== 0) {
-          chmodSync(lock, 0o000);
-          expect(await probeRunOwnerEndpoint(runId)).toBe('unproven');
-          chmodSync(lock, 0o600);
+  ] as const)(
+    'a refused connection to an endpoint opened by %s',
+    async (_name, owner, expected) => {
+      const runId = `refused-${crypto.randomUUID()}`;
+      const path = runLiveOwnerPath(runId);
+      const lock = path.replace(/\.sock$/, '.lock');
+      await leaveStaleSocket(path);
+      const record = owner === undefined ? '' : JSON.stringify(owner);
+      writeFileSync(lock, record);
+      try {
+        expect(await probeRunOwnerEndpoint(runId)).toBe(expected);
+        const unreachable = expected === 'absent';
+        expect(await watchRunLiveOwner(runId, () => undefined)).toEqual({
+          kind: unreachable ? 'unreachable' : 'unproven',
+        });
+        expect((await stopRefusal(runId)).reason).toBe(unreachable ? 'unreachable' : 'unproven');
+        // Only a proven absence lets another process take the endpoint over.
+        if (unreachable) await (await startRunLiveOwner(runId)).close();
+        else {
+          if (process.getuid?.() !== 0) {
+            chmodSync(lock, 0o000);
+            expect(await probeRunOwnerEndpoint(runId)).toBe('unproven');
+            chmodSync(lock, 0o600);
+          }
+          await expect(startRunLiveOwner(runId)).rejects.toBeInstanceOf(
+            RunLiveOwnerAlreadyOwnedError
+          );
+          expect(readFileSync(lock, 'utf8')).toBe(record);
+          expect(unprovenOwnerAdvice(runId)).toContain(`pid ${String(owner?.pid)}`);
+          // The way out when that pid is a stranger's: no socket is proof, whoever lives.
+          expect(unprovenOwnerAdvice(runId)).toContain(path);
+          rmSync(path);
+          expect(await probeRunOwnerEndpoint(runId)).toBe('absent');
         }
-        await expect(startRunLiveOwner(runId)).rejects.toBeInstanceOf(
-          RunLiveOwnerAlreadyOwnedError
-        );
-        expect(readFileSync(lock, 'utf8')).toBe(String(pid));
-        expect(unprovenOwnerAdvice(runId)).toContain(`pid ${String(pid)}`);
-        // The way out when that pid is a stranger's: no socket is proof, whoever lives.
-        expect(unprovenOwnerAdvice(runId)).toContain(path);
-        rmSync(path);
-        expect(await probeRunOwnerEndpoint(runId)).toBe('absent');
+      } finally {
+        rmSync(path, { force: true });
+        rmSync(lock, { force: true });
       }
-    } finally {
-      rmSync(path, { force: true });
-      rmSync(lock, { force: true });
     }
-  });
+  );
 
   test('recovers a stale POSIX endpoint only after connection refusal', async () => {
     if (process.platform === 'win32') return;

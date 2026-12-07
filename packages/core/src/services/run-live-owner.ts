@@ -13,11 +13,13 @@ import {
 import type { RunOwnerLease } from '@archon/workflows/store';
 import {
   createOwnerLock,
+  endpointHolder,
   isNodeError,
   provesNoListener,
   releaseOwnerLock,
   runLiveOwnerLockPath,
   runLiveOwnerPath,
+  type EndpointHolder,
 } from './run-owner-endpoint';
 import { currentWindowsRunJob } from './windows-run-job';
 
@@ -163,8 +165,14 @@ function listen(server: Server, path: string): Promise<void> {
   });
 }
 
-/** Probe the endpoint itself, whichever process holds it; see `RunOwnerProbe`. */
-export function probeRunOwnerEndpoint(runId: string): Promise<RunOwnerProbe> {
+/**
+ * Probe the endpoint itself, whichever process holds it; see `RunOwnerProbe`. `socketHolder`
+ * replaces what the lock says, for a caller that has just written the lock itself.
+ */
+export function probeRunOwnerEndpoint(
+  runId: string,
+  socketHolder?: EndpointHolder
+): Promise<RunOwnerProbe> {
   return new Promise(resolve => {
     const socket = new Socket();
     let settled = false;
@@ -181,7 +189,9 @@ export function probeRunOwnerEndpoint(runId: string): Promise<RunOwnerProbe> {
       finish('answers');
     });
     socket.once('error', error => {
-      finish(provesNoListener(runId, error) ? 'absent' : 'unproven');
+      finish(
+        provesNoListener(error, socketHolder ?? endpointHolder(runId)) ? 'absent' : 'unproven'
+      );
     });
     socket.connect(runLiveOwnerPath(runId));
   });
@@ -201,7 +211,8 @@ async function listenWithoutReplacingOwner(
     }
   }
 
-  if ((await probeRunOwnerEndpoint(runId)) !== 'absent') {
+  // This process holds the lock, which therefore names it and not whoever left the socket.
+  if ((await probeRunOwnerEndpoint(runId, 'unnamed')) !== 'absent') {
     throw new RunLiveOwnerAlreadyOwnedError(runId, path);
   }
 
@@ -483,7 +494,7 @@ export function watchRunLiveOwner(
     });
     socket.once('error', error => {
       if (attached) disconnected();
-      else unavailable(provesNoListener(runId, error) ? 'unreachable' : 'unproven');
+      else unavailable(provesNoListener(error, endpointHolder(runId)) ? 'unreachable' : 'unproven');
     });
     socket.once('end', disconnected);
     socket.once('close', disconnected);
@@ -608,7 +619,7 @@ export function requestRunLiveOwnerStop(runId: string): Promise<RunLiveOwnerStop
       const code = (error as NodeJS.ErrnoException).code;
       fail(
         code ?? error.message,
-        !connected && provesNoListener(runId, error) ? 'unreachable' : 'unproven'
+        !connected && provesNoListener(error, endpointHolder(runId)) ? 'unreachable' : 'unproven'
       );
     });
     socket.once('end', onEnd);

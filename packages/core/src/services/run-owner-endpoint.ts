@@ -16,7 +16,12 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { isPidProvablyGone } from '@archon/paths/process-owner';
+import {
+  currentProcessOwner,
+  isLocalOwnerProvablyGone,
+  parseProcessOwner,
+  type ProcessOwner,
+} from '@archon/paths/process-owner';
 
 function endpointToken(runId: string): string {
   return createHash('sha256').update(runId).digest('hex').slice(0, 32);
@@ -58,7 +63,7 @@ export function runLiveOwnerLockPath(runId: string): string {
 /** Create the lock, naming this process as the endpoint's holder (`endpointHolder`). */
 export function createOwnerLock(lockPath: string): number {
   const fd = openSync(lockPath, 'wx', 0o600);
-  writeSync(fd, String(process.pid));
+  writeSync(fd, JSON.stringify(currentProcessOwner));
   return fd;
 }
 
@@ -77,38 +82,41 @@ export function isNodeError(error: unknown): error is NodeJS.ErrnoException {
   return error instanceof Error;
 }
 
+/** Who opened an endpoint: `unnamed` when no record says, `unreadable` when it cannot be read. */
+export type EndpointHolder = ProcessOwner | 'unnamed' | 'unreadable';
+
 /**
- * True when a failed connection to `runId`'s endpoint proves nothing owns it: the one rule
+ * True when a failed connection to an endpoint proves nothing owns its run: the one rule
  * every probe, watch, stop and takeover judges by.
  *
  * - ENOENT: no socket or pipe. That is proof whatever process is alive, because an owner
  *   removes its endpoint when it ends the run and can live on, as a server does.
  * - ECONNREFUSED: a socket a dead owner left, or a live one that stopped accepting. macOS
  *   refuses once 128 connections are queued, and every probe that gave up stays queued. So
- *   it is proof only when the process that opened the endpoint is gone too.
+ *   it is proof only when the `holder` that opened the endpoint is gone too.
  *
  * Anything else leaves an owner possible, such as EBUSY from a Windows pipe in use.
  */
-export function provesNoListener(runId: string, error: NodeJS.ErrnoException): boolean {
+export function provesNoListener(error: NodeJS.ErrnoException, holder: EndpointHolder): boolean {
   if (error.code === 'ENOENT') return true;
-  if (error.code !== 'ECONNREFUSED') return false;
-  const holder = endpointHolder(runId);
-  if (holder === 'unreadable') return false;
-  // A lock from before pids were written names nobody. This process does not refuse itself,
-  // so its own pid is an earlier process's, as after a container restart.
-  return holder === 'unnamed' || holder === process.pid || isPidProvablyGone(holder);
+  if (error.code !== 'ECONNREFUSED' || holder === 'unreadable') return false;
+  return holder === 'unnamed' || isLocalOwnerProvablyGone(holder);
 }
 
-/** The pid that opened `runId`'s endpoint, as its lock file records it. */
-function endpointHolder(runId: string): number | 'unnamed' | 'unreadable' {
+/** The process that opened `runId`'s endpoint, as its lock names it; older locks are empty. */
+export function endpointHolder(runId: string): EndpointHolder {
+  const lockPath = runLiveOwnerLockPath(runId);
   let recorded: string;
   try {
-    recorded = readFileSync(runLiveOwnerLockPath(runId), 'utf8');
+    recorded = readFileSync(lockPath, 'utf8');
   } catch (error) {
     return isNodeError(error) && error.code === 'ENOENT' ? 'unnamed' : 'unreadable';
   }
-  const pid = Number(recorded);
-  return Number.isSafeInteger(pid) && pid > 0 ? pid : 'unnamed';
+  try {
+    return parseProcessOwner(JSON.parse(recorded), lockPath);
+  } catch {
+    return 'unnamed';
+  }
 }
 
 /**
@@ -116,9 +124,9 @@ function endpointHolder(runId: string): number | 'unnamed' | 'unreadable' {
  * says to stop a pid unchecked: the system may have given it to another process since.
  */
 export function unprovenOwnerAdvice(runId: string): string {
-  const pid = endpointHolder(runId);
+  const owner = endpointHolder(runId);
   const holder =
-    typeof pid === 'number' ? `pid ${String(pid)}` : 'the process recorded for the run';
+    typeof owner === 'object' ? `pid ${String(owner.pid)}` : 'the process recorded for the run';
   return (
     `Try again. If that does not help, check whether ${holder} is an Archon process that was ` +
     'already running when the run last made progress. If it is, stop it and try again.' +
