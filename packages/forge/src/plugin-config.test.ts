@@ -21,10 +21,6 @@ test('config refuses a host key no remote can match, and keeps every form one ca
     const { error } = parse(key);
     expect(error?.issues.map(issue => issue.path)).toEqual([['hosts', key]]);
   }
-  // A pasted clone URL can carry a token, which the refusal must not repeat.
-  expect(JSON.stringify(parse('https://me:s3cret@forge.example/a/b').error?.issues)).not.toContain(
-    's3cret'
-  );
   for (const key of [
     'forge.example',
     'Forge.Example:8443',

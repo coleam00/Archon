@@ -207,7 +207,8 @@ export class ItemTracker {
       check = await this.forge.check({ host: repo.data.host, operations: [UPSERT_OPERATION] });
     } catch (err) {
       this.log.error({ err, project: project.project }, 'item_tracker.check_failed');
-      return { problem: { errorKind: 'check_failed', message: (err as Error).message } };
+      const message = err instanceof Error ? err.message : String(err);
+      return { problem: { errorKind: 'check_failed', message } };
     }
     if (check.ok) return { repo: repo.data };
     return {

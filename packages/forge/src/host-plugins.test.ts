@@ -41,3 +41,21 @@ test.each([
   expect((error as Error).message).toContain(join('/trusted', 'home', 'config.yaml'));
   expect((error as Error).message).toContain(`${key}: `);
 });
+
+test.each([
+  ['the key alone', 'https://me:s3cret@forge.example/a/b', 'x'],
+  ['a key after a space', ' https://me:s3cret@forge.example/a/b', 'x'],
+  [
+    'another mistake in its entry',
+    'https://me:s3cret@forge.example/a/b',
+    { plugin: 'x', args: ['a'] },
+  ],
+])('never repeats the token of a clone URL used as a host key: %s', async (_case, key, entry) => {
+  const error = await hostForgeDiscovery(env, {
+    readConfig: async () => ({ hosts: { [key]: entry } }),
+    sourcePlugins: [],
+  }).catch((caught: unknown) => caught);
+  expect(error).toBeInstanceOf(ForgeConfigError);
+  expect((error as Error).message).toContain('forge.hosts.https://forge.example/a/b');
+  expect((error as Error).message).not.toContain('s3cret');
+});

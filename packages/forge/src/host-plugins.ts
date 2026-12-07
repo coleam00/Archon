@@ -5,6 +5,7 @@ import { getSourceGithubForgeEntry } from '@archon/paths/source-tree-paths';
 import type { z } from 'zod';
 import type { SourcePlugin } from './discovery';
 import { type ForgePluginConfig, forgePluginConfigSchema } from './plugin-config';
+import { remoteWithoutCredentials } from './remote-url';
 
 /**
  * Release binaries carry no forge plugin and load only installed executables. Source
@@ -37,11 +38,16 @@ export interface HostForgeDiscovery {
 export class ForgeConfigError extends Error {
   constructor(configPath: string, issues: readonly z.core.$ZodIssue[]) {
     const detail = leafIssues(issues)
-      .map(issue => `${['forge', ...issue.path.map(String)].join('.')}: ${issue.message}`)
+      .map(issue => `${['forge', ...issue.path.map(shownKey)].join('.')}: ${issue.message}`)
       .join('; ');
     super(`Invalid forge config in '${configPath}': ${detail}`);
     this.name = 'ForgeConfigError';
   }
+}
+
+/** A clone URL pasted as a host key can carry a token, which no message may repeat. */
+function shownKey(key: PropertyKey): string {
+  return remoteWithoutCredentials(String(key).trim());
 }
 
 /**
