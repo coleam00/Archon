@@ -23,7 +23,8 @@ const metadata = {
 function config(
   plugins: PluginMetadata[],
   hosts: ForgePluginConfig['hosts'] = {},
-  resolvedRepo?: RepoRef
+  resolvedRepo?: RepoRef,
+  credentials: Record<string, string> = {}
 ): ForgePluginConfig {
   return {
     plugins: plugins.map(plugin => ({
@@ -33,6 +34,7 @@ function config(
         join(import.meta.dir, 'fixtures/remote-alias-plugin.ts'),
         JSON.stringify(plugin),
         JSON.stringify(resolvedRepo ?? { host: plugin.hosts[0] ?? '', path: 'team/repo' }),
+        JSON.stringify(credentials),
       ],
     })),
     hosts,
@@ -140,28 +142,44 @@ test('an alias may target a configured host served by the same plugin', async ()
 
 test('alias resolution retains canonical identity, and the claim an authority holds selects its credential', async () => {
   const discovery = await discoverPlugins({
-    config: config([metadata], {
-      'forge.example': { plugin: 'test', token_env: 'CANONICAL_TOKEN' },
-      'ssh.forge.example': { plugin: 'test', token_env: 'ALIAS_TOKEN' },
-    }),
+    config: config(
+      [metadata],
+      {
+        'forge.example': { plugin: 'test', token_env: 'CANONICAL_TOKEN' },
+        'ssh.forge.example': { plugin: 'test', token_env: 'ALIAS_TOKEN' },
+      },
+      undefined,
+      { 'forge.example': 'canonical-secret', 'ssh.forge.example': 'alias-secret' }
+    ),
     env: {},
   });
   const env = { CANONICAL_TOKEN: 'canonical-secret', ALIAS_TOKEN: 'alias-secret' };
   const repo = { host: 'forge.example', path: 'team/repo' };
-  for (const [remote, claim, token] of [
-    ['git@SSH.Forge.Example:team/repo.git', 'ssh.forge.example', 'ALIAS_TOKEN'],
-    ['ssh://git@ssh.forge.example:443/team/repo.git', 'forge.example', 'CANONICAL_TOKEN'],
+  for (const [remote, claim, token, retained] of [
+    [
+      'git@SSH.Forge.Example:team/repo.git',
+      'ssh.forge.example',
+      'ALIAS_TOKEN',
+      'ssh.forge.example',
+    ],
+    [
+      'ssh://git@ssh.forge.example:443/team/repo.git',
+      'forge.example',
+      'CANONICAL_TOKEN',
+      undefined,
+    ],
   ] as const) {
+    const resolvedRepo = retained === undefined ? repo : { ...repo, claimHost: retained };
     const resolved = await dispatchForge(
       { operationId: 'alias', op: 'resolve', remote },
       { discovery, env }
     );
     expect(resolved.response).toMatchObject({
       ok: true,
-      result: { op: 'resolve', value: { kind: 'resolved', repo } },
+      result: { op: 'resolve', value: { kind: 'resolved', repo: resolvedRepo } },
     });
     expect(resolved.plugin).toEqual({ name: 'test', version: '1' });
-    expect(resolved.audit.target).toEqual(repo);
+    expect(resolved.audit.target).toEqual(resolvedRepo);
     if (
       !resolved.response.ok ||
       resolved.response.result.op !== 'resolve' ||
@@ -169,16 +187,16 @@ test('alias resolution retains canonical identity, and the claim an authority ho
     ) {
       throw new Error('Expected a resolved repository');
     }
-    expect(resolved.response.result.value.repo).toEqual(repo);
+    expect(resolved.response.result.value.repo).toEqual(resolvedRepo);
     const read = await dispatchForge(
       { operationId: 'labels', op: 'repo.labels.list', repo: resolved.response.result.value.repo },
       { discovery, env }
     );
     expect(read.response).toMatchObject({
       ok: true,
-      result: { op: 'repo.labels.list', value: { repo } },
+      result: { op: 'repo.labels.list', value: { repo: resolvedRepo } },
     });
-    expect(read.credentialSource).toBe('CANONICAL_TOKEN');
+    expect(read.credentialSource).toBe(token);
     const checked = await checkForgeAccess(
       { remote, operations: ['repo.labels.list'] },
       { discovery, env }
@@ -207,12 +225,15 @@ test('an exact claim on an aliased authority keeps its credential while identity
       {
         'github.com': { plugin: 'test', token_env: 'GH_TOKEN' },
         'ssh.github.com:443': { plugin: 'test', token_env: 'SSH_TOKEN' },
-      }
+      },
+      undefined,
+      { 'github.com': 'canonical-secret', 'ssh.github.com:443': 'exact-secret' }
     ),
     env: {},
   });
-  const env = { GH_TOKEN: 'canonical-secret', SSH_TOKEN: 'canonical-secret' };
+  const env = { GH_TOKEN: 'canonical-secret', SSH_TOKEN: 'exact-secret' };
   const repo = { host: 'github.com', path: 'team/repo' };
+  const exact = { ...repo, claimHost: 'ssh.github.com:443' };
   const remote = 'ssh://git@ssh.github.com:443/team/repo.git';
   const resolved = await dispatchForge(
     { operationId: 'exact-alias', op: 'resolve', remote },
@@ -221,7 +242,7 @@ test('an exact claim on an aliased authority keeps its credential while identity
   expect(resolved.plugin).toEqual({ name: 'test', version: '1' });
   expect(resolved.response).toMatchObject({
     ok: true,
-    result: { op: 'resolve', value: { kind: 'resolved', repo } },
+    result: { op: 'resolve', value: { kind: 'resolved', repo: exact } },
   });
   if (
     !resolved.response.ok ||
@@ -230,7 +251,7 @@ test('an exact claim on an aliased authority keeps its credential while identity
   ) {
     throw new Error('Expected a resolved repository');
   }
-  expect(resolved.response.result.value.repo).toEqual(repo);
+  expect(resolved.response.result.value.repo).toEqual(exact);
   expect(
     await checkForgeAccess({ remote, operations: ['repo.labels.list'] }, { discovery, env })
   ).toEqual({
@@ -239,6 +260,16 @@ test('an exact claim on an aliased authority keeps its credential while identity
     plugin: { name: 'test', version: '1' },
     credentialSource: 'SSH_TOKEN',
   });
+  const exactRead = await dispatchForge(
+    {
+      operationId: 'exact-read',
+      op: 'repo.labels.list',
+      repo: resolved.response.result.value.repo,
+    },
+    { discovery, env }
+  );
+  expect(exactRead.response.ok).toBe(true);
+  expect(exactRead.credentialSource).toBe('SSH_TOKEN');
   const read = await dispatchForge(
     { operationId: 'canonical-read', op: 'repo.labels.list', repo },
     { discovery, env }
@@ -263,7 +294,8 @@ test('an alias to an exact port claim cannot retain a different authorizing host
         [repo.host]: { plugin: 'test', token_env: 'PORT_TOKEN' },
         'forge.example': { plugin: 'other', token_env: 'BARE_TOKEN' },
       },
-      { ...repo, hostClaim: true }
+      { ...repo, hostClaim: true },
+      { [repo.host]: 'canonical-secret' }
     ),
     env: {},
   });

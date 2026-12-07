@@ -8,6 +8,14 @@ export const repoRefSchema = z
     path: nonEmpty,
     // Preserve the authorizing claim when HTTPS's explicit default port differs from it.
     hostClaim: z.literal(true).optional(),
+    /**
+     * The claim whose plugin and credential serve this repository when that is not the
+     * repository's own host: an alias authority the plugin also claims, or the bare host of
+     * an HTTPS remote on its default port. A `resolve` writes it, so the reads that follow
+     * use the credential that resolved the remote. A reference written before it existed
+     * carries only `hostClaim`, whose derived bare host is then the claim.
+     */
+    claimHost: nonEmpty.optional(),
   })
   .refine(repo => {
     if (!repo.hostClaim) return true;

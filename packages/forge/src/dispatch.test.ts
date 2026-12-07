@@ -32,7 +32,7 @@ test.each(['github.com', 'ghes.example.test'])(
       const repo: RepoRef = {
         host: `${host}:443`,
         path: 'team/repo',
-        ...(claims.includes(`${host}:443`) ? {} : { hostClaim: true }),
+        ...(claims.includes(`${host}:443`) ? {} : { hostClaim: true, claimHost: host }),
       };
       expect(result.response).toMatchObject({
         ok: true,

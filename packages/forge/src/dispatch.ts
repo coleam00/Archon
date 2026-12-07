@@ -114,6 +114,7 @@ function remoteHost(remote: string | null): string | undefined {
 
 /** The claim whose plugin serves `repo`, whose own host is `host`. */
 function repoClaim(repo: RepoRef, host: string): string {
+  if (repo.claimHost !== undefined) return normalizeHost(repo.claimHost);
   return repo.hostClaim ? host.slice(0, -4) : host;
 }
 
@@ -133,16 +134,20 @@ function dispatchHosts(
 /**
  * A resolved repository keeps the identity the plugin answered with. An alias host is not a
  * claim of its own, so its repository carries the canonical host's; an explicit-port authority
- * whose plugin came from its bare host's claim keeps that claim.
+ * whose plugin came from its bare host's claim keeps that claim. The claim that selected the
+ * plugin travels with the reference, so a read that follows a resolve dispatches and reads its
+ * credential the way the resolve did.
  */
 function retainHostClaim(response: ForgeResponse, hosts: DispatchHosts): ForgeResponse {
   if (!response.ok || response.result.op !== 'resolve' || response.result.value.kind !== 'resolved')
     return response;
   const value = response.result.value;
+  const retained = hosts.selected !== hosts.repository;
   const repo: RepoRef = {
     ...value.repo,
     host: normalizeHost(value.repo.host) === hosts.repository ? value.repo.host : hosts.repository,
-    hostClaim: !hosts.aliased && hosts.selected !== hosts.repository ? true : undefined,
+    hostClaim: retained && !hosts.aliased ? true : undefined,
+    claimHost: retained ? hosts.selected : undefined,
   };
   return { ...response, result: { op: 'resolve', value: { ...value, repo } } };
 }
