@@ -273,7 +273,8 @@ function DecisionStrip({
         </span>
       </h2>
       <p className="mt-1 text-console-12 text-text-tertiary">
-        Nothing moves these by itself. Each card says why, and opens its run.
+        Nothing moves these by itself. Each card says why; its run&apos;s page or Needs you has what
+        does.
       </p>
       <CardList
         reads={list.shown}

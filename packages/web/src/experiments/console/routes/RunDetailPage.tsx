@@ -623,7 +623,9 @@ export function RunDetailPage(): ReactElement {
                   showSystem={showSystem}
                   fullPaths={showFullPaths}
                   knownPaths={detail.knownPaths}
-                  live={run.status === 'running' || run.status === 'paused'}
+                  live={
+                    stuck === undefined && (run.status === 'running' || run.status === 'paused')
+                  }
                 />
               </div>
 
