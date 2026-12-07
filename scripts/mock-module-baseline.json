@@ -1664,7 +1664,6 @@
       "undeliveredNoticeKey"
     ],
     "packages/core/src/db/workflows.ts": [
-      "STALE_PENDING_AGE_MS",
       "WorkflowNotResumableError",
       "WorkflowResourceBusyError",
       "WorkflowStatusReadError",
@@ -1686,7 +1685,6 @@
       "findOpenWorkRuns",
       "findWorkflowRunsByIdPrefix",
       "getActiveWorkflowRun",
-      "getActiveWorkflowRunByPath",
       "getPausedWorkflowRun",
       "getRunAncestry",
       "getRunByIsolationEnvId",
