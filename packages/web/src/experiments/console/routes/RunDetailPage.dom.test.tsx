@@ -14,7 +14,11 @@ globalThis.ResizeObserver ??= class {
 // Loaded after the window exists: react-dom reads it when it loads.
 const { RunDetailPage } = await import('./RunDetailPage');
 
-afterEach(() => {
+let unmount = async (): Promise<void> => undefined;
+
+afterEach(async () => {
+  // First, so no page is left to hear a later file's cache writes.
+  await unmount();
   for (const key of ['run', 'artifacts', 'rail', 'health']) invalidate(key);
 });
 
@@ -33,15 +37,26 @@ async function page(raw: Partial<RawRun>, stuck: StuckRun[]): Promise<HTMLElemen
   set(K.run('run-1'), { run, events: [], nodes: [], knownPaths: [] });
   set(K.artifacts('run-1'), []);
   set(K.health, { is_docker: true });
-  set(K.railAttention, { stuck } as unknown as RunsAttention);
-  const { container } = await mount(
+  const attention: RunsAttention = {
+    runs: [],
+    stuck,
+    asks: [],
+    entries: [],
+    answerRefusals: {},
+    itemIds: new Set(),
+    refs: new Set(),
+    degraded: [],
+  };
+  set(K.railAttention, attention);
+  const mounted = await mount(
     <MemoryRouter initialEntries={['/console/r/run-1']}>
       <Routes>
         <Route path="/console/r/:runId" element={<RunDetailPage />} />
       </Routes>
     </MemoryRouter>
   );
-  return container;
+  unmount = mounted.unmount;
+  return mounted.container;
 }
 
 const stuck = (facts: Partial<StuckRun>): StuckRun => ({
