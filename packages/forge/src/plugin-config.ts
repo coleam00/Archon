@@ -68,13 +68,14 @@ export class ForgeConfigError extends Error {
 
 /**
  * A clone URL pasted as a host key can carry a token, which no message may repeat. A raw
- * password can hold any character, so everything before the last `@` goes, and any query.
+ * password can hold any character, so everything before the last `@` goes, and any query,
+ * or the rest of one when that `@` was inside it.
  */
 function shownKey(key: PropertyKey): string {
   return String(key)
     .trim()
     .replace(/^([a-z][a-z\d+.-]*:\/\/)?.*@/is, '$1')
-    .replace(/[?#].*$/s, '');
+    .replace(/[?#&].*$/s, '');
 }
 
 /**
