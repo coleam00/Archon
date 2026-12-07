@@ -53,6 +53,7 @@ import {
 } from './attention-watch-events';
 import type { WorkflowEventRow } from './schemas/workflow-event';
 import {
+  LIVE_WORKFLOW_STATUSES,
   attentionAnsweringRunSchema,
   terminalRunStatusForEventType,
   type AttentionAnsweringRun,
@@ -368,7 +369,7 @@ export async function watchAttentionQueue(
     if (host.ownerLoss === undefined) return;
     for (let offset = 0; ; offset += UNFINISHED_PAGE_LIMIT) {
       const page = await store.listWorkflowRuns({
-        status: ['pending', 'running', 'paused'],
+        status: [...LIVE_WORKFLOW_STATUSES],
         limit: UNFINISHED_PAGE_LIMIT,
         offset,
       });

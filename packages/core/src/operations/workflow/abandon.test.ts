@@ -40,7 +40,7 @@ import {
   createWorkflowOperations,
   AbandonOwnerNotStoppedError,
   isRunOwnedByThisProcess,
-  isRunOwnerAnswering,
+  probeRunOwner,
   abandonWorkflow,
   abandonResumableRunsForConversation,
 } from './test-harness';
@@ -121,7 +121,7 @@ describe('abandonWorkflow', () => {
       hostStore: { isolation: isolationStore },
       requestDetachedRunStop: noOwnerAnswers,
       isRunOwnedByThisProcess: () => false,
-      isRunOwnerAnswering: async () => false,
+      probeRunOwner: async () => 'absent',
       reclaimRunWorktree: async () => ({ warnings: [] }),
       reclaimContainerEnv: mockReclaimContainerEnv,
       releaseRunResources: createRunResourceRelease(operationStore, (id, env) =>
@@ -817,7 +817,7 @@ describe('abandonResumableRunsForConversation', () => {
       hostStore: { isolation: sentinel },
       requestDetachedRunStop: mockRequestDetachedRunStop,
       isRunOwnedByThisProcess,
-      isRunOwnerAnswering,
+      probeRunOwner,
       reclaimRunWorktree: async () => ({ warnings: [] }),
       reclaimContainerEnv: reclaim,
     });
@@ -911,7 +911,7 @@ describe('abandon owned worktrees', () => {
     hostStore: { isolation: isolationStore },
     requestDetachedRunStop: mockRequestDetachedRunStop,
     isRunOwnedByThisProcess,
-    isRunOwnerAnswering,
+    probeRunOwner,
     reclaimContainerEnv: mockReclaimContainerEnv,
     reclaimRunWorktree: reclaim,
   });
@@ -1125,7 +1125,7 @@ describe('abandon owned worktrees', () => {
         hostStore: { isolation: isolationStore },
         requestDetachedRunStop: mockRequestDetachedRunStop,
         isRunOwnedByThisProcess,
-        isRunOwnerAnswering,
+        probeRunOwner,
         reclaimContainerEnv: mockReclaimContainerEnv,
         reclaimRunWorktree: reclaim,
       });
@@ -1420,7 +1420,7 @@ describe('abandon owned worktrees', () => {
         hostStore: { isolation: isolationStore },
         requestDetachedRunStop: mockRequestDetachedRunStop,
         isRunOwnedByThisProcess,
-        isRunOwnerAnswering,
+        probeRunOwner,
         reclaimContainerEnv: mockReclaimContainerEnv,
         reclaimRunWorktree: reclaim,
       });
@@ -1774,7 +1774,7 @@ describe('abandon owned worktrees', () => {
       hostStore: { isolation: sentinel },
       requestDetachedRunStop: mockRequestDetachedRunStop,
       isRunOwnedByThisProcess,
-      isRunOwnerAnswering,
+      probeRunOwner,
       reclaimContainerEnv: mockReclaimContainerEnv,
       reclaimRunWorktree: resetReclaim,
     });

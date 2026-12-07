@@ -62,7 +62,7 @@ async function setup(
       throw new Error('unused');
     },
     isRunOwnedByThisProcess: () => false,
-    isRunOwnerAnswering: async () => false,
+    probeRunOwner: async () => 'absent',
     reclaimContainerEnv: async () => {},
     reclaimRunWorktree: async () => ({ warnings: [] }),
   });

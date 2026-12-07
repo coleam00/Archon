@@ -299,7 +299,26 @@ interface TreeRun {
   answers?: true;
   stalled?: true;
   /** Left `running` without it. */
-  state?: 'completed' | { pausedOn: string[] };
+  state?: 'pending' | 'completed' | 'cancelled' | { pausedOn: string[] };
+}
+
+/** Bring a claimed run to `state`; a pending or running one stays as it is. */
+async function leaveIn(
+  files: IWorkflowStore,
+  runId: string,
+  state: TreeRun['state'],
+  id: (name: string) => string
+): Promise<void> {
+  if (state === 'completed') await files.completeWorkflowRun(runId, { duration_ms: 1 }, undefined);
+  else if (state === 'cancelled') await files.cancelWorkflowRun(runId);
+  else if (typeof state === 'object')
+    await files.pauseWorkflowRun(runId, {
+      nodeId: 'work',
+      message: '',
+      ...(state.pausedOn.length === 1
+        ? { type: 'child_workflow', childRunId: id(state.pausedOn[0] ?? '') }
+        : { type: 'fan_out', childRunIds: state.pausedOn.map(id) }),
+    });
 }
 
 /** Create `tree` in `files`; the runs' ids and names, each from the other. */
@@ -315,7 +334,7 @@ async function createTree(files: IWorkflowStore, tree: Record<string, TreeRun>) 
       ...(run.parent === undefined ? {} : { parent_run_id: id(run.parent) }),
     });
     ids.set(name, created.id);
-    await files.claimPendingWorkflowRun(created.id);
+    if (run.state !== 'pending') await files.claimPendingWorkflowRun(created.id);
     const { execution_owner: owner } = localOwner;
     await files.updateWorkflowRun(created.id, {
       metadata: {
@@ -324,18 +343,7 @@ async function createTree(files: IWorkflowStore, tree: Record<string, TreeRun>) 
     });
     if (run.stalled) await files.setToolCallAttention(created.id, 'stream', [stall]);
   }
-  for (const [name, { state }] of Object.entries(tree)) {
-    if (state === 'completed')
-      await files.completeWorkflowRun(id(name), { duration_ms: 1 }, undefined);
-    else if (state !== undefined)
-      await files.pauseWorkflowRun(id(name), {
-        nodeId: 'work',
-        message: '',
-        ...(state.pausedOn.length === 1
-          ? { type: 'child_workflow', childRunId: id(state.pausedOn[0] ?? '') }
-          : { type: 'fan_out', childRunIds: state.pausedOn.map(id) }),
-      });
-  }
+  for (const [name, { state }] of Object.entries(tree)) await leaveIn(files, id(name), state, id);
   return { id, nameOf };
 }
 
@@ -425,6 +433,25 @@ describe('the list, the single read and the watch name the same runs for a gone 
         later: { parent: 'parent', process: 3, state: 'completed' },
       },
       lost: [],
+      stalled: [],
+    },
+    {
+      name: 'a paused parent whose only open sub-run was abandoned: the parent',
+      tree: {
+        parent: { process: 1, state: { pausedOn: ['done', 'abandoned'] } },
+        done: { parent: 'parent', process: 2, state: 'completed' },
+        abandoned: { parent: 'parent', process: 3, state: 'cancelled' },
+      },
+      lost: ['parent'],
+      stalled: [],
+    },
+    {
+      name: 'a pending sub-run under a live parent whose process did not make it: the sub-run',
+      tree: {
+        parent: { process: 1, answers: true },
+        child: { parent: 'parent', process: 2, state: 'pending' },
+      },
+      lost: ['child'],
       stalled: [],
     },
     {

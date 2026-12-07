@@ -49,7 +49,9 @@ const mockWatchRunLiveOwner = mock(
   }
 );
 let ownedInProcess = new Set<string>();
+const realRunLiveOwner = { ...(await import('./run-live-owner')) };
 mock.module('./run-live-owner', () => ({
+  ...realRunLiveOwner,
   isRunOwnedByThisProcess: (runId: string): boolean => ownedInProcess.has(runId),
   watchRunLiveOwner: mockWatchRunLiveOwner,
 }));

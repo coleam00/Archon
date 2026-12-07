@@ -104,25 +104,28 @@ export async function runExecutor(
     recordedOwner,
     async *endpointRunIds(): AsyncGenerator<string> {
       const own = isTerminalRunStatus(run.status) ? 1 : 0;
-      const ids = chain
-        .filter(
-          (_, index) => index <= own || owners[index] === undefined || executes(owners[index])
-        )
-        .map(({ id }) => id);
+      const ids = new Set(
+        chain
+          .filter(
+            (_, index) => index <= own || owners[index] === undefined || executes(owners[index])
+          )
+          .map(({ id }) => id)
+      );
       yield* ids;
-      // Grows while it is walked: a finished sub-run's own finished sub-runs count too.
-      for (const parentId of ids) {
-        const finished = (await store.findChildRuns(parentId)).filter(
-          child =>
+      // No sub-run can match a process nobody recorded.
+      if (recordedOwner === undefined) return;
+      // Grows while it is walked: a finished sub-run's own finished sub-runs count too. Every
+      // one is asked, however many there are: stopping early would read a live owner as gone.
+      for (const parentId of ids)
+        for (const child of await store.findChildRuns(parentId))
+          if (
+            !ids.has(child.id) &&
             isTerminalRunStatus(child.status) &&
-            executes(readExecutionOwner(child.metadata)) &&
-            !ids.includes(child.id)
-        );
-        for (const { id } of finished.slice(0, MAX_CHAIN_RUNS - ids.length)) {
-          ids.push(id);
-          yield id;
-        }
-      }
+            executes(readExecutionOwner(child.metadata))
+          ) {
+            ids.add(child.id);
+            yield child.id;
+          }
     },
   };
 }
@@ -162,20 +165,20 @@ export async function resolveRunAttention(
   store: RunAttentionReadStore,
   run: WorkflowRun
 ): Promise<RunResolution> {
-  return resolveFrom(store, run, [run], new Set([run.id]));
+  return resolveFrom(store, run, run.id, new Set([run.id]));
 }
 
 async function resolveFrom(
   store: RunAttentionReadStore,
   current: WorkflowRun,
-  executionChain: readonly WorkflowRun[],
+  rootId: string,
   visited: Set<string>
 ): Promise<RunResolution> {
   const attention = runAttention(current);
   if (attention?.kind === 'blocked_on_child' || attention?.kind === 'blocked_on_children') {
-    return resolveBlockedRun(store, current, attention, executionChain, visited);
+    return resolveBlockedRun(store, current, attention, rootId, visited);
   }
-  const isRoot = executionChain.length === 1;
+  const isRoot = current.id === rootId;
   // A terminal child's hook is expected to continue its parent, in the child's process.
   if (attention?.kind === 'terminal' && !isRoot) {
     return { kind: 'owner_required', activeRuns: [current] };
@@ -195,17 +198,17 @@ async function resolveBlockedRun(
   store: RunAttentionReadStore,
   current: WorkflowRun,
   attention: BlockedAttention,
-  executionChain: readonly WorkflowRun[],
+  rootId: string,
   visited: Set<string>
 ): Promise<RunResolution> {
-  const read = await readBlockingChildren(store, attention, executionChain, visited);
+  const read = await readBlockingChildren(store, attention, rootId, visited);
   if (read.kind === 'attention') return read;
   const { children } = read;
   const released = isBlockReleased(current, attention, children);
   const ownerNeeded: OwnerRequired[] = [];
   for (const child of children) {
     if (!released && isTerminalRunStatus(child.status)) continue;
-    const resolution = await resolveFrom(store, child, [...executionChain, child], visited);
+    const resolution = await resolveFrom(store, child, rootId, visited);
     if (resolution.kind === 'attention') return resolution;
     if (resolution.kind === 'owner_required') ownerNeeded.push(resolution);
   }
@@ -215,7 +218,7 @@ async function resolveBlockedRun(
 async function readBlockingChildren(
   store: RunAttentionReadStore,
   attention: BlockedAttention,
-  executionChain: readonly WorkflowRun[],
+  rootId: string,
   visited: Set<string>
 ): Promise<{ kind: 'children'; children: WorkflowRun[] } | AttentionResolution> {
   const childRunIds =
@@ -228,7 +231,7 @@ async function readBlockingChildren(
       return {
         kind: 'attention',
         attention: unreadable(
-          executionChain[0].id,
+          rootId,
           'child_chain_too_deep',
           `sub-run tree is larger than ${String(MAX_CHAIN_RUNS)} runs or revisits a run`
         ),
