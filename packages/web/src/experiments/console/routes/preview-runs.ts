@@ -26,6 +26,7 @@ export function buildDemoRuns(): Run[] {
     workingPath: null as string | null,
     userMessage: '',
     activeNodes: [] as string[],
+    queuedNodes: [],
     finishedAt: null as string | null,
   };
   const done = (node_id: string, seconds: number, model?: string, tier?: Step['tier']): Step => ({

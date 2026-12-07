@@ -48,6 +48,32 @@ import { resolveCliExitCode, WorkflowRunFailedError } from '../utils/workflow-ex
 
 const trackTempRootsForOutput = trackTempRoots();
 
+it('foreground output says when a node waits for a provider slot and when it takes one', () => {
+  const row = (state: 'waiting' | 'admitted', iteration?: number): WorkflowEventRow => ({
+    id: `event-${state}`,
+    workflow_run_id: 'run-1',
+    event_type: 'provider_slot_wait',
+    step_index: null,
+    step_name: 'review',
+    created_at: '2026-10-02T10:00:00.000Z',
+    data: {
+      state,
+      nodeId: 'review',
+      provider: 'codex',
+      attemptId: 'a1',
+      capacity: 2,
+      ...(iteration !== undefined ? { iteration } : {}),
+    },
+  });
+  const open = new Map<string, { name: string; observedAt: string }>();
+  expect(workflowEventLine(row('waiting'), false, open)).toBe(
+    '[review] waiting for a codex slot (cap 2)'
+  );
+  expect(workflowEventLine(row('admitted', 3), false, open)).toBe(
+    '[review iteration 3] took a codex slot'
+  );
+});
+
 it('foreground output identifies a refused tool without changing ordinary failures', () => {
   const row: WorkflowEventRow = {
     id: 'event-1',

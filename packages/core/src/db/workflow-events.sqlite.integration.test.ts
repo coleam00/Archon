@@ -40,7 +40,7 @@ const {
   listEventsForRuns,
   persistWorkflowEventIfRunning,
   readWorkflowEventsAfter,
-  listActiveWorkflowNodeIds,
+  listRunNodeActivity,
   getDagResumeSnapshot,
   listProviderEvents,
   listAttentionNotices,
@@ -245,7 +245,7 @@ test.each(['events', 'active nodes', 'snapshot', 'terminal record'] as const)(
         );
         break;
       case 'active nodes':
-        expect((await listActiveWorkflowNodeIds([runId])).get(runId)).toEqual([]);
+        expect((await listRunNodeActivity([runId])).get(runId)?.active).toEqual([]);
         break;
       case 'snapshot':
         expect((await getDagResumeSnapshot(runId)).completedNodeOutputs.get('build')).toEqual({

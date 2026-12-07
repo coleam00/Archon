@@ -449,6 +449,7 @@ const EVENT_MAPPERS = {
   workflow_notice: toFallback,
   stall_message: toFallback,
   fan_out_instances: toFallback,
+  provider_slot_wait: toSlotWait,
 } satisfies Record<WorkflowEventType, EventMapper>;
 
 function toWaitAnswer(raw: RawWorkflowEvent, base: EventBase): RunEvent {
@@ -462,6 +463,18 @@ function toWaitAnswer(raw: RawWorkflowEvent, base: EventBase): RunEvent {
   return textEvent(
     base,
     `Answered${via ? ` via ${via}` : ''}${chosen.length > 0 ? `: ${chosen.join(', ')}` : ''}${text ? `\n${text}` : ''}`
+  );
+}
+
+/** A node's wait for a provider slot under the provider's concurrency cap, and its end. */
+function toSlotWait(raw: RawWorkflowEvent, base: EventBase): RunEvent {
+  const provider = readString(raw.data, 'provider');
+  const capacity = readNumberOrNull(raw.data, 'capacity');
+  return textEvent(
+    base,
+    readString(raw.data, 'state') === 'admitted'
+      ? `Took a ${provider} slot`
+      : `Waiting for a ${provider} slot${capacity !== null ? ` (cap ${String(capacity)})` : ''}`
   );
 }
 

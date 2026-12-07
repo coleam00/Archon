@@ -26,6 +26,35 @@ export function describeListingConformance(getHarness: () => WorkflowStoreHarnes
       store = harness.store;
     });
 
+    test('a listed run names its active nodes waiting for a provider slot', async () => {
+      const run = await running(store);
+      const event = (
+        step: string,
+        event_type: 'node_started' | 'node_completed' | 'provider_slot_wait',
+        state?: 'waiting' | 'admitted'
+      ) =>
+        store.persistWorkflowEvent({
+          workflow_run_id: run.id,
+          event_type,
+          step_name: step,
+          data:
+            state === undefined
+              ? {}
+              : { state, nodeId: step, provider: 'codex', attemptId: `${step}-a`, capacity: 1 },
+        });
+      await event('queued', 'node_started');
+      await event('queued', 'provider_slot_wait', 'waiting');
+      await event('admitted', 'node_started');
+      await event('admitted', 'provider_slot_wait', 'waiting');
+      await event('admitted', 'provider_slot_wait', 'admitted');
+      await event('ended', 'node_started');
+      await event('ended', 'provider_slot_wait', 'waiting');
+      await event('ended', 'node_completed');
+      const listedRun = (await store.listWorkflowRuns()).runs.find(r => r.id === run.id);
+      expect(listedRun?.active_nodes).toEqual(['queued', 'admitted']);
+      expect(listedRun?.queued_nodes).toEqual([{ node_id: 'queued', provider: 'codex' }]);
+    });
+
     test('run tree orders children and caps nearest-first ancestry', async () => {
       const root = await create(store);
       const first = await create(store, { parent_run_id: root.id });

@@ -352,6 +352,20 @@ describe('toRunEvent — inconclusive credential check (#5185)', () => {
   });
 });
 
+describe('toRunEvent — provider slot wait (#2817)', () => {
+  test('says when a node waits for a provider slot and when it takes one', () => {
+    const slot = { nodeId: 'review', provider: 'codex', attemptId: 'a1', capacity: 2 };
+    const content = (state: string): string | undefined => {
+      const e = toRunEvent(
+        raw({ event_type: 'provider_slot_wait', step_name: 'review', data: { ...slot, state } })
+      );
+      return e.kind === 'text' ? e.content : undefined;
+    };
+    expect(content('waiting')).toBe('Waiting for a codex slot (cap 2)');
+    expect(content('admitted')).toBe('Took a codex slot');
+  });
+});
+
 describe('toRunEvent — workflow lifecycle', () => {
   test('workflow_completed → a system event with a label', () => {
     const e = toRunEvent(raw({ event_type: 'workflow_completed', data: { name: 'deploy' } }));

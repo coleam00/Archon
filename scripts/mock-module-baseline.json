@@ -1623,7 +1623,6 @@
       "getWorkflowEventHead",
       "hasAnyAttentionNotice",
       "insertWorkflowEvent",
-      "listActiveWorkflowNodeIds",
       "listAttentionNotices",
       "listEventsForRuns",
       "listProviderEvents",
