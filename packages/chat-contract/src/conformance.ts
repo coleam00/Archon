@@ -14,7 +14,8 @@ import {
 export interface ChatConformanceFixture {
   chat: ConnectedChat;
   inbound(message: ChatInbound): Promise<ChatInboundResponse>;
-  runAction(action: ChatRunAction): Promise<ChatRunActionResponse>;
+  /** Required of a plugin that offers buttons. Without it the suite skips run actions and says so. */
+  runAction?(action: ChatRunAction): Promise<ChatRunActionResponse>;
   malformedInbound(): Promise<unknown>;
   /** Arrange a rendering failure, then resolve once the event handler has been exercised. */
   failNextRunEvent(): Promise<void>;
@@ -50,6 +51,7 @@ export async function runChatConformance(
     return [`connect: ${error instanceof Error ? error.message : String(error)}`];
   }
   const { chat } = fixture;
+  const runAction = fixture.runAction?.bind(fixture);
   async function check(name: string, run: () => Promise<void>): Promise<void> {
     try {
       await within(run(), graceMs);
@@ -87,6 +89,10 @@ export async function runChatConformance(
       }
     });
     if (started) {
+      if (!runAction)
+        console.warn(
+          `Chat conformance (${chat.descriptor.id}): skipped run actions, the fixture has no runAction driver`
+        );
       await check('long send', () =>
         chat.send({ conversationId: 'fixture', text: '🦊'.repeat(20000) })
       );
@@ -108,10 +114,11 @@ export async function runChatConformance(
           if (result.status === 'rejected')
             assert(result.reason === 'not_allowed', 'unexpected rejection');
         });
+        if (!runAction) continue;
         await check(`run action ${sender}`, async () => {
           const before = actionCalls;
           const result = chatRunActionResponseSchema.parse(
-            await fixture.runAction({
+            await runAction({
               runId: 'fixture',
               action: 'cancel',
               sender: { platformUserId: sender },
