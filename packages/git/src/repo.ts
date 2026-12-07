@@ -19,7 +19,7 @@ import { createLogger } from '@archon/paths';
 import { execFileAsync } from './exec';
 import { waitOutGitLocks } from './lock-wait';
 import { getDefaultBranch } from './branch';
-import { maskRemoteCredentials, parseGitRemote } from '@archon/paths/git-remote';
+import { isMaskedRemote, maskRemoteCredentials, parseGitRemote } from '@archon/paths/git-remote';
 import type {
   RepoPath,
   BranchName,
@@ -449,6 +449,12 @@ function normalizeCloneSource(url: string): string {
 export function validateCloneUrl(
   url: string
 ): { ok: true; url: string; httpUrl: URL | null } | { ok: false; error: string } {
+  if (isMaskedRemote(url)) {
+    return {
+      ok: false,
+      error: 'Repository URL has its credentials hidden as ***. Enter the original URL',
+    };
+  }
   const cloneSource = normalizeCloneSource(url);
   if (!/^\s*https?:/i.test(cloneSource)) {
     return { ok: true, url: cloneSource, httpUrl: null };

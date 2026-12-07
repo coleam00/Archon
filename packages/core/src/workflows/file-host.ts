@@ -54,7 +54,7 @@ import { createWorkflowOperations } from '../operations/workflow-operations';
 import { requestDetachedRunStop } from '../services/run-owner-stop';
 import { runOwnerLossWatch } from '../services/run-attention-watch';
 import { attentionQueueSource, watchSource } from '../operations/attention-queue';
-import { isRunOwnedByThisProcess, isRunOwnerAnswering } from '../services/run-live-owner';
+import { isRunOwnedByThisProcess, probeRunOwner } from '../services/run-live-owner';
 
 const worktreeReferenceSchema = ownedWorktreeSchema.pick({ envId: true }).loose();
 const codebasesSchema = z.array(
@@ -397,7 +397,7 @@ export async function createFileWorkflowHost(
       getUserRole: async () => undefined,
       requestDetachedRunStop,
       isRunOwnedByThisProcess,
-      isRunOwnerAnswering,
+      probeRunOwner,
       reclaimRunWorktree: async (run, isolation) =>
         (await import('../services/cleanup/run-worktree')).reclaimRunWorktree(
           run,

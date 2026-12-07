@@ -72,23 +72,17 @@ export function assertWorktreeStart(
 
 /**
  * Refuse, before admission, a worktree lane that is already known to fail, so it never
- * takes a slot or records a run. A named branch whose worktree is promised to another
- * start refuses (`promisedBranchWorktree`); otherwise it may reuse a checkout at
- * execution, so its cut is not checked. With a remote the base is not checked: creation
+ * takes a slot or records a run. A named branch may reuse a checkout at execution, so its
+ * cut is not checked; admission decides that checkout. With a remote the base is not checked: creation
  * fetches it, and the item's landing branch can replace it when the run starts
  * (`landingLane`).
  */
 export async function assertLaneStartable(
-  host: WorkflowHost,
   lane: PreparedWorkflowLaunch['execution']['isolation'],
   codebase: Codebase
 ): Promise<void> {
-  if (lane.kind !== 'worktree') return;
+  if (lane.kind !== 'worktree' || lane.branch) return;
   ensureIsolationConfigured();
-  if (lane.branch) {
-    await promisedBranchWorktree(host, lane.branch, codebase);
-    return;
-  }
   await checkWorktreeStartable(worktreeLaneRequest(lane, codebase, '', {}));
 }
 
@@ -272,6 +266,10 @@ async function continueLane(
   });
   if (lane.kind === 'in-place')
     throw new Error(`Run '${handoff.runId}' ran in place, so it left no checkout to continue.`);
+  if (lane.kind === 'fresh-worktree')
+    throw new Error(
+      `Run '${handoff.runId}' released its worktree and branch, so it left no checkout to continue.`
+    );
   // A newer environment at the same path can be on another branch.
   const branch =
     lane.kind === 'reuse-worktree' ? lane.environment.branch_name : lane.taskBranch.branch;

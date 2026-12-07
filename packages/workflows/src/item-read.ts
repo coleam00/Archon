@@ -717,7 +717,7 @@ export async function placeItem(
 }
 
 /**
- * Read the item the run `runId` belongs to: the item of its root run, since a `workflow:`
+ * Read the item a run belongs to: the item of its root run, since a `workflow:`
  * child carries no item of its own. Null when the run is unknown or its root names no item.
  */
 export async function readItemOfRun(

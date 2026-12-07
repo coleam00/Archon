@@ -1,3 +1,4 @@
+import { skippedFireNotice } from '../skipped-fire-notice';
 import { WORKFLOW_NOTICE_LIMITS } from '../workflow-notice';
 import type { WorkflowEventRow } from '../schemas/workflow-event';
 import {
@@ -32,7 +33,6 @@ import {
   capacityWaiters,
   recordedResourceCapacity,
   type ResourceCapacityOverride,
-  skippedFireNotice,
   heldCheckouts,
   type ReusableCheckout,
   resourceResumeBlocker,

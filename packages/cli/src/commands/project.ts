@@ -1,5 +1,6 @@
 import { resolve } from 'node:path';
 import { projectKeyForCodebase } from '@archon/paths';
+import { maskRemoteCredentials } from '@archon/paths/git-remote';
 import { loadConfig } from '@archon/core/config/config-loader';
 import { toSafeProjectConfig } from '@archon/core/config';
 import type { Codebase } from '@archon/core/schemas/codebase';
@@ -72,7 +73,11 @@ export async function projectListCommand(
 
 /** A project row as `project list` and `project add` print it. */
 function withKey(codebase: Codebase): Codebase & { key: string } {
-  return { ...codebase, key: projectKeyForCodebase(codebase, codebase.default_cwd) };
+  return {
+    ...codebase,
+    repository_url: codebase.repository_url && maskRemoteCredentials(codebase.repository_url),
+    key: projectKeyForCodebase(codebase, codebase.default_cwd),
+  };
 }
 
 /**

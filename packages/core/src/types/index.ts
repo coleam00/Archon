@@ -122,7 +122,6 @@ export interface IPlatformAdapter {
   prepareBackgroundConversation?(context: {
     workerConversationId: string;
     parentConversationId: string;
-    conversationDbId: string;
   }): Promise<() => Promise<void>>;
 
   /**

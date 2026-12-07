@@ -1,6 +1,7 @@
 /** Fakes for run ownership: the detached owner, the live owner, attention waits and cleanup. */
 import { mock } from 'bun:test';
 import { testRunOwnerLease } from '@archon/workflows/store-conformance';
+import type { probeRunOwner } from '@archon/core/services/run-live-owner';
 import type * as RunOwnerStop from '@archon/core/services/run-owner-stop';
 import { DetachedRunOwnerUnavailableError as RealDetachedRunOwnerUnavailableError } from '@archon/core/services/run-owner-stop';
 
@@ -42,13 +43,15 @@ export function noOwnerAnswers(): Promise<never> {
   return Promise.reject(new RealDetachedRunOwnerUnavailableError('run-1', 'ENOENT', 'unreachable'));
 }
 
-/** Whether a sub-run's root owner answers; cancel asks when the sub-run's own is silent. */
-export const mockIsRunOwnerAnswering = mock((_runId: string) => Promise.resolve(false));
+/** What a probe of a sub-run's root owner proves; cancel asks when the sub-run's own is silent. */
+export const mockProbeRunOwner = mock<typeof probeRunOwner>(async () => 'absent');
+const realRunLiveOwner = { ...(await import('@archon/core/services/run-live-owner')) };
 mock.module('@archon/core/services/run-live-owner', () => ({
+  ...realRunLiveOwner,
   startRunLiveOwner: mockStartRunLiveOwner,
   // The CLI never executes the run it cancels: cancel is a separate process.
   isRunOwnedByThisProcess: () => false,
-  isRunOwnerAnswering: mockIsRunOwnerAnswering,
+  probeRunOwner: mockProbeRunOwner,
 }));
 
 mock.module('@archon/core/services/cleanup/run-worktree', () => ({
