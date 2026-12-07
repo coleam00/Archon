@@ -245,18 +245,8 @@ export function buildOutputSchema(requestOptions?: SendQueryOptions): {
   outputSchema: JsonValue | undefined;
   hasOutputFormat: boolean;
 } {
-  // Preserve the original precedence: an explicit `outputFormat` wins over
-  // `nodeConfig.output_format` even when its `.schema` is undefined. Note the
-  // resulting asymmetry: if `outputFormat` is set but `.schema` is undefined,
-  // no schema is sent yet `hasOutputFormat` is still true — the final message
-  // is still JSON.parsed.
-  const rawSchema =
-    requestOptions?.outputFormat !== undefined
-      ? requestOptions.outputFormat.schema
-      : requestOptions?.nodeConfig?.output_format;
-  const hasOutputFormat = !!(
-    requestOptions?.outputFormat ?? requestOptions?.nodeConfig?.output_format
-  );
+  const rawSchema = requestOptions?.outputFormat?.schema;
+  const hasOutputFormat = requestOptions?.outputFormat !== undefined;
   if (rawSchema === undefined) return { outputSchema: undefined, hasOutputFormat };
   // OpenAI Structured Outputs strict-mode requires additionalProperties:false
   // on every object schema (HTTP 400 invalid_json_schema otherwise). Workflow

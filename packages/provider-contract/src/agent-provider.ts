@@ -236,9 +236,6 @@ export interface NodeConfig {
   effort?: EffortRung;
   sandbox?: unknown;
   betas?: string[];
-  output_format?: Record<string, unknown>;
-  maxBudgetUsd?: number;
-  fallbackModel?: string;
   /**
    * Per-node override for Claude Code settingSources — which filesystem
    * setting sources the SDK loads (CLAUDE.md, skills, commands, agents).
