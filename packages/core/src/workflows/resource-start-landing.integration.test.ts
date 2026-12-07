@@ -132,7 +132,7 @@ test('a recorded landing the item still records is taken without reading the rem
   ).toMatchObject({ baseOverride: 'feat/order' });
 });
 
-test('a recorded landing the item no longer records is read again', async () => {
+test('a recorded landing the item no longer records is read again as the run user', async () => {
   await itemLandingOn('feat/order');
   const item = await itemLandingOn('feat/other');
   const connected = await user('connected', 'user-token');
@@ -145,4 +145,14 @@ test('a recorded landing the item no longer records is read again', async () => 
       worktree('feat/order')
     )
   ).toMatchObject({ baseOverride: 'feat/other' });
+
+  const unconnected = await user('unconnected');
+  await expect(
+    landingLane(
+      createSqlWorkflowHost(),
+      codebase,
+      { item_id: item.id, user_id: unconnected },
+      worktree('feat/order')
+    )
+  ).rejects.toBeInstanceOf(LandingBranchRefusedError);
 });

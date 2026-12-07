@@ -354,18 +354,27 @@ describe('trigger durable execution', () => {
     expect(readFileSync(out, 'utf8')).toBe('untouched');
   }, 60_000);
 
-  test('a queued stage whose item changed its landing branch while it waited is refused', async () => {
-    const fixture = await heldTriggerRun('landing-changed');
+  test('a queued stage runs at its captured commit after the remote loses its landing branch, and is refused once its item lands elsewhere', async () => {
+    const fixture = await heldTriggerRun('landing-queued');
     const root = fixture.root;
+    const out = join(root, 'commit.out');
     const git = async (args: string[], cwd = fixture.projectRoot) =>
       expect(await Bun.spawn(['git', ...args], { cwd, stdout: 'ignore' }).exited).toBe(0);
     await git(['init', '-q', '--bare', '--initial-branch=main', join(root, 'remote.git')], root);
     await commitProject(fixture.projectRoot);
     await git(['branch', '-M', 'main']);
     await git(['remote', 'add', 'origin', join(root, 'remote.git')]);
-    for (const branch of ['main', 'feat/order', 'feat/other'])
+    for (const branch of ['main', 'feat/other'])
       await git(['push', '-q', 'origin', `main:refs/heads/${branch}`]);
-    fixture.writeWorkflow('echo done');
+    // The landing branch holds a commit `main` does not.
+    await git(['checkout', '-q', '-b', 'order']);
+    await commitProject(fixture.projectRoot);
+    const captured = Bun.spawnSync(['git', 'rev-parse', 'HEAD'], { cwd: fixture.projectRoot })
+      .stdout.toString()
+      .trim();
+    await git(['push', '-q', 'origin', 'order:refs/heads/feat/order']);
+    await git(['checkout', '-q', 'main']);
+    fixture.writeWorkflow(`git rev-parse HEAD > '${out}'`);
     fixture.editConfig(config => {
       config.binding.launch.isolation = { kind: 'default' };
     });
@@ -381,26 +390,34 @@ describe('trigger durable execution', () => {
       expect((await execute(host, fixture.hostId, String(setup))).success).toBe(true);
     });
     await land('feat/order');
-    // The second start of the workflow on the item waits behind the first.
+    // The second and third starts of the workflow on the item wait behind the first.
     const { value: first } = await inProcess(fixture.archonHome, async host => {
       const [first] = await fixture.fire(host, { item: 'WO-1' });
       expect(await fixture.fire(host, { item: 'WO-1' })).toEqual([]);
+      expect(await fixture.fire(host, { item: 'WO-1' })).toEqual([]);
       return String(first);
     });
-    const queued = fixture.requests().find(request => request.status === 'queued');
-    if (!queued) throw new Error('Expected the second start to queue');
-    // Preparation records the branch it read, so a start whose item keeps it reads no remote.
-    expect(JSON.parse(queued.launch).execution.isolation.landing).toBe('feat/order');
 
     await inProcess(fixture.archonHome, async host => {
       expect((await execute(host, fixture.hostId, first)).success).toBe(true);
     });
-    // The item moves to another branch while the start waits; the drain then runs it.
+    // The remote loses the branch the item still records. Reading it again would refuse the
+    // start, and so would fetching it for the cut.
+    await git(['push', '-q', 'origin', '--delete', 'feat/order']);
+    writeFileSync(out, '');
+    await inProcess(fixture.archonHome, async host => {
+      expect(await drain(host, fixture.hostId)).toHaveLength(1);
+    });
+    expect(readFileSync(out, 'utf8').trim()).toBe(captured);
+
+    // The item moves to another branch while the last start waits; the drain then runs it.
+    const last = fixture.requests().find(request => request.status === 'queued');
+    if (!last) throw new Error('Expected the third start to still wait');
     await land('feat/other');
     await inProcess(fixture.archonHome, async host => {
       await expect(drain(host, fixture.hostId)).rejects.toThrow();
     });
-    const refused = fixture.runs().find(run => run.id === queued.id);
+    const refused = fixture.runs().find(run => run.id === last.id);
     expect(refused?.status).toBe('failed');
     expect(JSON.parse(refused?.metadata ?? '{}').error).toContain(
       "now starts on base 'feat/other'"

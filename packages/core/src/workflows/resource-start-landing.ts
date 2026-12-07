@@ -2,7 +2,6 @@
  * The base a bound start takes when it runs: the item's landing branch, which outranks the
  * trigger file's static `baseOverride` (the same for every item the file starts).
  */
-import { resolveItemLanding } from '@archon/workflows/item-landing';
 import type { PreparedWorkflowLaunch } from '@archon/workflows/schemas/resource-start';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { Codebase } from '../schemas/codebase';
@@ -33,21 +32,14 @@ export async function landingLane(
   if (run.item_id) {
     const item = await host.deps.store.getItem(run.item_id);
     if (!item) throw new Error(`The run's item '${run.item_id}' is missing from the store.`);
-    const recorded = prepared.kind === 'worktree' ? prepared.landing : undefined;
-    if (
-      recorded !== undefined &&
-      (await resolveItemLanding(host.deps.store, item))?.branch === recorded
-    )
-      landing = recorded;
-    else
-      landing = (
-        await prepareLaunchBase(host.deps.store, codebase, {
-          item,
-          // A hand-off lane is a worktree lane, so only a true in-place start is refused.
-          inPlace: prepared.kind === 'in-place',
-          remoteEnv: () => remoteReadEnv(host.deps, codebase, run.user_id ?? undefined),
-        })
-      )?.branch;
+    const base = await prepareLaunchBase(host.deps.store, codebase, {
+      item,
+      // A hand-off lane is a worktree lane, so only a true in-place start is refused.
+      inPlace: prepared.kind === 'in-place',
+      checkedLanding: prepared.landing,
+      remoteEnv: () => remoteReadEnv(host.deps, codebase, run.user_id ?? undefined),
+    });
+    landing = base?.branch;
   }
   if (prepared.kind !== 'worktree') return { lane: prepared };
   const baseOverride = landing ?? prepared.baseOverride;

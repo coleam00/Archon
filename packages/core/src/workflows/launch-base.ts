@@ -12,7 +12,7 @@ import {
   resolveWorkflowGithubEnvironment,
   type WorkflowGithubDeps,
 } from '@archon/workflows/run-credential-env';
-import { refuseInPlaceLanding, resolveRunLanding } from './item-landing';
+import { type LandingCheck, refuseInPlaceLanding, resolveRunLanding } from './item-landing';
 
 /** The branch a launch is cut from, and where it came from for a reader. */
 export interface LaunchBase {
@@ -21,7 +21,7 @@ export interface LaunchBase {
   source: string;
 }
 
-export interface LaunchBaseRequest {
+export interface LaunchBaseRequest extends LandingCheck {
   /**
    * The item the start is on: its key in the codebase's project, or the item already read.
    * Absent, the item is that of `continuedRun`.
@@ -35,12 +35,6 @@ export interface LaunchBaseRequest {
    * cut-from, so it is not in place here.
    */
   inPlace: boolean;
-  /**
-   * What the remote read authenticates with: the launching user's GitHub credential, or
-   * its scrub (`remoteReadEnv`). Called only when the item records a branch, so a start
-   * on no item resolves no credential. This process's env when unset.
-   */
-  remoteEnv?: () => Promise<NodeJS.ProcessEnv>;
 }
 
 type LaunchBaseStore = Pick<
@@ -64,7 +58,7 @@ export async function prepareLaunchBase(
   if (codebase === null) return undefined;
   const item = await launchItem(store, codebase, request);
   if (!item) return undefined;
-  const landing = await resolveRunLanding(store, codebase, item, request.remoteEnv);
+  const landing = await resolveRunLanding(store, codebase, item, request);
   if (!landing) return undefined;
   if (request.inPlace) refuseInPlaceLanding(item, landing);
   return {
