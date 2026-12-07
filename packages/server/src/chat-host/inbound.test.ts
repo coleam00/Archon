@@ -26,7 +26,7 @@ mock.module('../services/workflow-resume-service', () => ({
   workflowResumeTargetForRun: async () => target,
   resumeWorkflowRunFromServer: resume,
 }));
-const { registerChatInbound } = await import('./inbound');
+const { readChatAllowlist, registerChatInbound } = await import('./inbound');
 /** A resume refused for capacity, with the refusal the store derives from the run's state. */
 const refuseForCapacity = (): void => {
   resume.mockImplementationOnce(async (_host: unknown, run: unknown) => ({
@@ -86,7 +86,14 @@ beforeEach(async () => {
     `INSERT INTO remote_agent_conversations (id, platform_type, platform_conversation_id) VALUES ($1, $2, 'thread-1')`,
     [conversationId, descriptor.id]
   );
-  registerChatInbound(connection, descriptor, platform, new ConversationLockManager(), platforms);
+  registerChatInbound(
+    connection,
+    descriptor,
+    readChatAllowlist(descriptor),
+    platform,
+    new ConversationLockManager(),
+    platforms
+  );
 });
 afterEach(async () => {
   await closeDatabase();
@@ -155,6 +162,38 @@ test('only allowlisted traffic resolves identity and dispatches through the conv
     isolationHints: { workflowType: 'thread', workflowId: 'thread-1' },
     actor: { kind: 'user', userId },
   });
+});
+
+test('an allowlist that is set but names no valid entry refuses everyone and warns once', async () => {
+  const value = ' ,  , ';
+  process.env.FIXTURE_ALLOWED_USERS = value;
+  const warn = mock((..._args: unknown[]) => {});
+  const allowlist = readChatAllowlist(descriptor, { warn });
+  // A plugin that reconnects registers again with the allowlist read at startup.
+  for (let i = 0; i < 2; i++)
+    registerChatInbound(
+      connection,
+      descriptor,
+      allowlist,
+      platform,
+      new ConversationLockManager(),
+      platforms
+    );
+  expect(warn.mock.calls).toEqual([
+    [{ plugin: descriptor.id, envVar: 'FIXTURE_ALLOWED_USERS' }, 'chat.allowlist_no_valid_entry'],
+  ]);
+  expect(JSON.stringify(warn.mock.calls)).not.toContain(value);
+  expect(
+    await inbound({ conversationId: 'thread-1', text: 'hi', sender: { platformUserId: 'starter' } })
+  ).toEqual({ status: 'rejected', reason: 'not_allowed' });
+  expect(
+    await action({
+      runId: 'does-not-exist',
+      action: 'cancel',
+      sender: { platformUserId: 'starter' },
+    })
+  ).toEqual({ status: 'rejected', reason: 'not_allowed' });
+  expect(handleMessage).not.toHaveBeenCalled();
 });
 
 test('starter cancel succeeds; another member is forbidden; admins can act', async () => {
@@ -576,6 +615,7 @@ test('message failures send an error reply despite the lock swallowing handler f
   registerChatInbound(
     connection,
     descriptor,
+    readChatAllowlist(descriptor),
     failedPlatform,
     new ConversationLockManager(),
     platforms

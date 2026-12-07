@@ -52,6 +52,7 @@ import { acceptStartReceipt } from '../db/start-receipt-writes';
 import { createWakeMapping } from './wake-start';
 import { updateWorkflowRunMetadataIfPending } from '../db/workflow-run-writes';
 import { getWorkflowRunItemIds } from '../db/workflow-run-reads';
+import { readCheckoutRefusal } from '../db/workflow-run-resume';
 import * as installHold from '../db/install-hold';
 import { queuedItemStarts } from '../db/item-step';
 import { isOutcomeUnknownRun } from '@archon/workflows/unknown-outcome';
@@ -74,12 +75,12 @@ import type { WorktreeOwnershipReaders } from '../services/cleanup/run-worktree'
 import { loadConfig as loadMergedConfig } from '../config/config-loader';
 import { createLogger } from '@archon/paths';
 import {
-  createRunEndedPreflight,
   createRunEndedStarts,
   getTriggersPath,
   launchProjectKey,
   type RunEndedStartsDependencies,
 } from './run-ended';
+import { createRunEndedPreflight } from './run-ended-checks';
 import {
   createAsksCheckout,
   createAsksSettledPreflight,
@@ -445,6 +446,7 @@ export function createWorkflowStore(): IWorkflowStore {
     listWorkflowNoticeRows,
     signalWorkflowWait: workflowDb.signalWorkflowWait,
     resumeWorkflowRun: workflowDb.resumeWorkflowRun,
+    readCheckoutRefusal,
     releasePausedRunSlot: workflowDb.releasePausedRunSlot,
     recoverCancelledFanOutRun: workflowDb.recoverCancelledFanOutRun,
     updateWorkflowRun: workflowDb.updateWorkflowRun,

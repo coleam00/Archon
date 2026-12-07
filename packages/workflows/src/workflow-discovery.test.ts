@@ -403,12 +403,62 @@ nodes:
       expect(result.errors.find(error => error.filename === 'parent.yaml')?.problems).toEqual([
         { nodeId: 'inc__ask', field: 'command', message },
         { nodeId: 'inc__repeat', field: 'loop.command', message },
-        { nodeId: 'fan__ask', field: 'command', message },
-        { nodeId: 'fan__repeat', field: 'loop.command', message },
+        { nodeId: 'fan/fan__ask', field: 'command', message },
+        { nodeId: 'fan/fan__repeat', field: 'loop.command', message },
       ]);
       const admitted = await discoverWorkflows(testDir, { loadDefaults: false, admittedRun: true });
       expect(admitted.workflows.map(entry => entry.workflow.name)).toContain('parent');
     });
+
+    const group = (id: string, nodes: unknown[]) => ({
+      id,
+      loop_group: { until: 'DONE', max_iterations: 1, nodes },
+    });
+    const fanOut = { id: 'fan', include: 'block', fan_out: { items: '["x"]', as: 'item' } };
+    const ask = { id: 'ask', command: 'plan' };
+    it.each([
+      ['directly', [fanOut], [ask], ['a__fan/fan__ask', 'b__fan/fan__ask']],
+      [
+        'through a loop group around the fan-out',
+        [group('g', [fanOut])],
+        [ask],
+        ['a__g/fan/fan__ask', 'b__g/fan/fan__ask'],
+      ],
+      [
+        'through a loop group inside the block',
+        [fanOut],
+        [group('inner', [ask])],
+        ['a__fan/fan__inner/ask', 'b__fan/fan__inner/ask'],
+      ],
+    ])(
+      'names each wrapper of a fanned-out block in its empty-command problem, %s',
+      async (_shape, fannerNodes, blockNodes, expected) => {
+        await mkdir(join(testDir, '.archon', 'commands'), { recursive: true });
+        await writeFile(join(testDir, '.archon', 'commands', 'plan.md'), '');
+        const workflows = {
+          block: { inputs: { item: { required: false } }, nodes: blockNodes },
+          fanner: { nodes: fannerNodes },
+          parent: {
+            nodes: [
+              { id: 'a', include: 'fanner' },
+              { id: 'b', include: 'fanner' },
+            ],
+          },
+        };
+        for (const [name, body] of Object.entries(workflows)) {
+          await writeWorkflowFile(
+            testDir,
+            `${name}.yaml`,
+            JSON.stringify({ name, description: name, ...body })
+          );
+        }
+        const result = await discoverWorkflows(testDir, { loadDefaults: false });
+        const problems = result.errors.find(error => error.filename === 'parent.yaml')?.problems;
+        expect(problems?.map(({ nodeId, field }) => `${nodeId} ${field}`).sort()).toEqual(
+          expected.map(nodeId => `${nodeId} command`)
+        );
+      }
+    );
 
     it('rejects a shared module used as a named script while loading the workflow', async () => {
       const pack = join(testDir, '.archon', 'workflows', 'module-pack');

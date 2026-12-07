@@ -16,6 +16,7 @@ import {
   type WorkflowWaitContext,
 } from '@archon/workflows/schemas/workflow-run';
 import { CONTAINER_ISOLATION_MARKER } from '@archon/workflows/schemas/run-metadata';
+import { CONTINUATION_GIVEN_UP_METADATA_KEY } from '@archon/workflows/schemas/continuation-give-up';
 import { PAUSE_CAUSE_METADATA_KEY, pauseCauseOfWait } from '@archon/workflows/schemas/pause-cause';
 import {
   answeredAttentionWait,
@@ -177,6 +178,8 @@ export function dueWorkflowContinuationsSql(): string {
        FROM remote_agent_workflow_runs${dialect.indexedBy('idx_workflow_runs_wake')}
        WHERE ${candidate}
          AND (${retryAt} IS NULL OR ${retryAt} <= $1)
+         -- A run whose checkout is gone is no candidate on any host (\`readContinuationGiveUp\`).
+         AND COALESCE(${metadataText(`${CONTINUATION_GIVEN_UP_METADATA_KEY}.reason`)}, '') <> 'checkout_gone'
          AND ((status = 'paused' AND ${metadataText(`${SOURCE_RELEASE_METADATA_KEY}.nodeId`)} IS NULL
                AND ${waitKind} IN ('time', 'event', 'quota')
                AND (${signaledAt} IS NOT NULL OR ${resumeAt} <= $1))
@@ -190,7 +193,7 @@ export function dueWorkflowContinuationsSql(): string {
 }
 
 /**
- * Return a bounded set of runs eligible for a resume claim: due time, event and usage-limit
+ * Return a bounded set of runs eligible for a resume claim, past runs whose checkout is gone: due time, event and usage-limit
  * waits, due quota resumes an older binary scheduled, answered gates and attention waits,
  * and runs released for an unreadable source. The answered clauses mirror
  * `continuablePause`, which the host re-checks when it builds the claim's cursor.

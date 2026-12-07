@@ -949,3 +949,44 @@ describe("answers to a paused run's attention wait by ref over HTTP", () => {
     }
   });
 });
+
+// The attention list reads refused starts from the store; this test names one.
+const realRefusedStarts = { ...(await import('@archon/core/db/refused-starts')) };
+const mockListStoredRefusedStarts = mock<
+  typeof import('@archon/core/db/refused-starts')['listStoredRefusedStarts']
+>(async () => []);
+mock.module('@archon/core/db/refused-starts', () => ({
+  ...realRefusedStarts,
+  listStoredRefusedStarts: mockListStoredRefusedStarts,
+}));
+
+test('a linked refused start keeps the run that caused it in the body and its lines', async () => {
+  mockListStoredRefusedStarts.mockImplementation(async () => [
+    {
+      receiptId: 'receipt-7',
+      bindingId: 'judge-order',
+      hostId: 'host',
+      workflow: 'stage-ai',
+      cwd: null,
+      itemKey: 'order-1',
+      refusal: { reason: 'no_default_provider' },
+      refusedAt: '2026-12-01T10:00:00.000Z',
+      causedBy: { runId: 'run-member', workflow: 'stage-a' },
+    },
+  ]);
+  mockListAttentionQueueRows.mockImplementation(async () => []);
+  try {
+    const response = await makeApp().app.request('/api/runs/attention');
+    expect(response.status).toBe(200);
+    const { items, lines } = runsNeedingAttentionResponseSchema.parse(await response.json());
+    const [refused] = items;
+    if (refused?.kind !== 'refused_start') throw new Error('Expected the refused start');
+    expect(refused.start.causedBy).toEqual({ runId: 'run-member', workflow: 'stage-a' });
+    expect(lines[refused.ref]).toContainEqual(
+      expect.stringContaining('caused by run run-member (stage-a) on another item')
+    );
+  } finally {
+    mockListStoredRefusedStarts.mockImplementation(async () => []);
+    mockListAttentionQueueRows.mockReset();
+  }
+});

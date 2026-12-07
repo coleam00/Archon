@@ -48,10 +48,11 @@ export async function validateScriptNode(
   const script = node.script;
 
   // Named script: resolved as the loader and the run resolve it (repo > home, one
-  // subfolder level), so a missing file or a runtime its file disagrees with is an error.
+  // subfolder level, only the selected name), so a missing file or a runtime its file
+  // disagrees with is an error, and a duplicate name the node does not use is not.
   if (!isInlineScript(script)) {
     const resolved = resolveNamedScript(
-      await discoverScriptsForCwd(validation.sourceRoot),
+      await discoverScriptsForCwd(validation.sourceRoot, undefined, new Set([script])),
       script,
       node
     );
@@ -114,9 +115,9 @@ export async function validateScript(
 ): Promise<ScriptValidationResult> {
   const issues: ValidationIssue[] = [];
 
-  // Look up across repo + home scopes (repo wins). discoverScriptsForCwd handles
-  // both 1-depth subfolders and the repo/home precedence.
-  const scripts = await discoverScriptsForCwd(cwd);
+  // Look up across repo + home scopes (repo wins), asking only for this name as the run
+  // does. discoverScriptsForCwd handles both 1-depth subfolders and the precedence.
+  const scripts = await discoverScriptsForCwd(cwd, undefined, new Set([scriptName]));
   const entry = scripts.get(scriptName);
 
   const foundPath = entry?.path ?? null;

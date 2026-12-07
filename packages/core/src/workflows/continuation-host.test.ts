@@ -303,7 +303,7 @@ describe('a refused continuation keeps the wake report kinds', () => {
     [{ kind: 'item_held', message: 'held', holderRunId: 'holder' }, 'not-accepted'],
     [{ kind: 'already_continuing', message: 'continuing' }, 'not-accepted'],
     [{ kind: 'run_limit_full', message: 'full' }, 'run_limit_full'],
-    [{ kind: 'checkout_released', message: 'removed' }, 'failed'],
+    [{ kind: 'checkout_released', gone: false, message: 'being removed' }, 'failed'],
     [{ kind: 'run_files_retired', message: 'retired' }, 'unavailable'],
     [{ kind: 'resource_busy', message: 'busy', blocker, state: 'waiting' }, 'waiting_for_capacity'],
     [{ kind: 'resource_busy', message: 'busy', blocker, state: 'failed' }, 'resource_busy'],
