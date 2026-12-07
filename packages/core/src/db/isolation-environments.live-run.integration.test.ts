@@ -346,6 +346,42 @@ test.each(['pending', 'running', 'paused', 'failed'])(
   }
 );
 
+// SQLite stores metadata as unvalidated TEXT, so such a row can exist there only.
+test('a run with malformed metadata holds by conversation or path, and breaks no other read', async () => {
+  const envAt = (name: string) =>
+    create({
+      codebase_id: 'cb-1',
+      workflow_type: 'task',
+      workflow_id: name,
+      working_path: `/tmp/${name}`,
+      branch_name: '' as never,
+    });
+  const byConversation = await envAt('malformed-conversation');
+  const byPath = await envAt('malformed-path');
+  const unrelated = await envAt('malformed-unrelated');
+  await seedConversation('malformed-linked', byConversation.id);
+  await seedConversation('malformed-unlinked', null);
+  await seedRun('malformed-a', 'malformed-linked', 'running');
+  await seedRun('malformed-b', 'malformed-unlinked', 'running');
+  await db.query(
+    "UPDATE remote_agent_workflow_runs SET codebase_id = 'cb-1', working_path = $1 WHERE id = 'malformed-b'",
+    [byPath.working_path]
+  );
+  await db.query(
+    "UPDATE remote_agent_workflow_runs SET metadata = '{bad' WHERE id IN ('malformed-a', 'malformed-b')"
+  );
+
+  try {
+    expect(await holdingRun(byConversation.id)).toMatchObject({ id: 'malformed-a' });
+    expect(await holdingRun(byPath.id)).toMatchObject({ id: 'malformed-b' });
+    expect(await holdingRun(unrelated.id)).toBeNull();
+  } finally {
+    await db.query(
+      "DELETE FROM remote_agent_workflow_runs WHERE id IN ('malformed-a', 'malformed-b')"
+    );
+  }
+});
+
 isolationStatusReadTests(
   () => db,
   workflow_id =>

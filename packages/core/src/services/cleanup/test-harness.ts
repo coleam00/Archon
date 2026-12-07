@@ -285,9 +285,9 @@ export const mockListActiveContainerEnvironments =
   mock<typeof IsolationEnvironmentDb.listActiveContainerEnvironments>();
 // The real settlement list, read before the module is mocked, so the mocks below cannot
 // drift from the statuses production derives from the workflow-run schema.
-const { SETTLEABLE_WORKFLOW_STATUSES } = await import('../../db/isolation-env-users');
+const isolationEnvUsers = { ...(await import('../../db/isolation-env-users')) };
 const isSettleable = (status: string): boolean =>
-  (SETTLEABLE_WORKFLOW_STATUSES as readonly string[]).includes(status);
+  (isolationEnvUsers.SETTLEABLE_WORKFLOW_STATUSES as readonly string[]).includes(status);
 
 export const mockGetWaitingHandoffOfEnv = mock<() => Promise<WaitingHandoff | null>>();
 async function readCheckoutHolders(
@@ -306,9 +306,9 @@ async function readCheckoutHolders(
   };
 }
 mock.module('../../db/isolation-env-users', () => ({
+  ...isolationEnvUsers,
   readCheckoutHolders,
   readClaimableRunPaths: mock(async () => []),
-  SETTLEABLE_WORKFLOW_STATUSES,
 }));
 
 // The lease as the database runs it: the holder read inside the claim, unless forced.
