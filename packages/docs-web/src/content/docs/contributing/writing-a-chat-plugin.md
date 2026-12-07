@@ -166,12 +166,13 @@ export class ExampleChatPlugin implements ChatPlugin {
     }
     const answer = await ctx.runAction({ action: 'cancel', runId: event.runId, sender });
     if (answer.status === 'forbidden' || answer.status === 'refused')
-      this.post(event.room, answer.message);
+      this.post(event.room, answer.message, event.user);
   }
 
-  private post(room: string, text: string): void {
+  /** With `onlyTo`, Example Chat shows the message to that user and nobody else. */
+  private post(room: string, text: string, onlyTo?: string): void {
     if (this.socket?.readyState !== WebSocket.OPEN) throw new Error('Example Chat is not connected');
-    this.socket.send(JSON.stringify({ room, text }));
+    this.socket.send(JSON.stringify({ room, text, onlyTo }));
   }
 }
 ```
@@ -405,7 +406,7 @@ Each optional feature is a capability in the descriptor plus a method on the plu
 | `attentionNotices` | `attentionNotice` | A message to a place the operator chose when any run needs attention |
 | `resultFooter` | `resultFooter` | Cost and token use after a reply |
 
-To render an approval request, offer each of its decisions as a control and send the click with `ctx.runAction`. Include the `nodeId` and `pauseId` you were given, so a click on an old message cannot answer a newer question. Show the `message` of a `forbidden` or `refused` answer to the person who clicked.
+To render an approval request, offer each of its decisions as a control and send the click with `ctx.runAction`. Include the `nodeId` and `pauseId` you were given, so a click on an old message cannot answer a newer question. Show the `message` of a `forbidden` or `refused` answer only to the person who clicked.
 
 An attention notice goes to a [route the operator configures](/guides/workflow-triggers/#get-notified-in-chat). You receive the route's `destination` unchanged and decide what it means. Return a `conversationId` if you can post the follow-up in the same thread. Slack's [`attention.ts`](https://github.com/coleam00/Archon/blob/dev/packages/chat-slack/src/attention.ts) shows every form.
 
@@ -425,26 +426,10 @@ Put `archon-plugin.json` at the root of a public GitHub repository:
 }
 ```
 
-Compile one executable for each platform you support, in CI. Build the macOS ones on a macOS runner and the others on Linux:
-
-```sh
-bun build --compile --no-compile-autoload-dotenv --no-compile-autoload-bunfig \
-  --target=bun-linux-x64 src/main.ts --outfile dist/archon-chat-example-linux-x64
-```
-
-The two `--no-compile-autoload` flags stop the executable from reading `.env` and `bunfig.toml` in whatever directory it starts in. The asset name is `<executable>-<os>-<arch>`, with `.exe` on Windows.
-
-Run the suite against the executable for the runner's own platform:
+Then [build and release the executable](/guides/publishing-plugins/#build-and-release-an-executable). Before you create the release, run the suite against the executable for the runner's own platform:
 
 ```sh
 PLUGIN_BINARY="$PWD/dist/archon-chat-example-linux-x64" bun test ./conformance.test.ts
-```
-
-Commit and push the source, `vendor/` and the manifest, but not `node_modules/` or `dist/`: `archon plugin add` reads `archon-plugin.json` from the tagged commit. Then collect the executables in `dist/`, write the checksums and create the release from that commit:
-
-```sh
-(cd dist && sha256sum archon-* > checksums.txt)
-gh release create v0.1.0 --target "$(git rev-parse HEAD)" dist/*
 ```
 
 ## Load it into Archon
@@ -456,14 +441,15 @@ archon plugin add owner/repo@v0.1.0-rc.1
 archon plugin list
 ```
 
-Installation starts the plugin, reads its descriptor and stops it. Set the plugin's variables in the server's environment and restart the server:
+Installation starts the plugin, reads its descriptor and stops it. Stop a running server, set the plugin's variables and start it again, with your platform's own values:
 
 ```sh
-EXAMPLE_CHAT_URL=wss://chat.example.com/socket
-EXAMPLE_CHAT_TOKEN=<token>
-EXAMPLE_CHAT_ALLOWED_USER_IDS=<your user id>
+export EXAMPLE_CHAT_URL='wss://chat.example.com/socket'
+export EXAMPLE_CHAT_TOKEN='your-token'
+export EXAMPLE_CHAT_ALLOWED_USER_IDS='your-user-id'
+archon serve
 ```
 
-The server logs `chat.plugin.started`, and `activePlatforms` in `GET /api/health` lists `Chat: example`. A plugin that is not connected shows its state there, such as `Chat: example (failed)`.
+The server logs `chat.plugin.started`, and `activePlatforms` in `GET /api/health` lists `Chat: example`. A plugin that is not connected shows its state there. `Chat: example (failed)` means a setting is missing or the plugin cannot start. `Chat: example (starting)` that does not change means the platform cannot be reached.
 
-[Publish a plugin](/guides/publishing-plugins/#chat-plugins) has the rules for tags, asset names, restarts and the plugin index.
+[Publish a plugin](/guides/publishing-plugins/#chat-plugins) has the rules for installs, restarts and the plugin index.

@@ -49,7 +49,7 @@ The workspace entry in `package.json` makes the copies resolve under their own n
   "private": true,
   "type": "module",
   "workspaces": ["vendor/*"],
-  "dependencies": { "@archon/forge": "workspace:*" },
+  "dependencies": { "@archon/forge": "workspace:*", "zod": "^4" },
   "devDependencies": { "@types/bun": "latest", "typescript": "^5" }
 }
 ```
@@ -108,28 +108,28 @@ The host does not read your forge's error text, and neither should you. Choose t
 
 ```ts title="src/api.ts"
 import type { ForgeError, PrRef } from '@archon/forge';
+import { z } from 'zod';
 
-export interface Pull {
-  url: string;
-  state: 'open' | 'closed' | 'merged';
-  draft: boolean;
+const pullSchema = z.object({
+  url: z.url(),
+  state: z.enum(['open', 'closed', 'merged']),
+  draft: z.boolean(),
   /** `repo` is the fork a pull request comes from, or null when it was deleted. */
-  head: { branch: string; sha: string; repo: string | null };
-  base: { branch: string; sha: string };
-}
-export interface Check {
-  id: string;
-  name: string;
-  status: 'queued' | 'running' | 'done';
-  passed: boolean | null;
-}
+  head: z.object({ branch: z.string(), sha: z.string(), repo: z.string().nullable() }),
+  base: z.object({ branch: z.string(), sha: z.string() }),
+});
+export type Pull = z.infer<typeof pullSchema>;
+const checkSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  status: z.enum(['queued', 'running', 'done']),
+  passed: z.boolean().nullable(),
+});
+export type Check = z.infer<typeof checkSchema>;
 
-/** `answered` is true when the forge decided against the request, so nothing was written. */
+/** `detail.status` is set only when the forge answered. */
 export class ApiError extends Error {
-  constructor(
-    readonly detail: ForgeError,
-    readonly answered: boolean
-  ) {
+  constructor(readonly detail: ForgeError) {
     super(detail.message);
   }
 }
@@ -150,21 +150,21 @@ export class Api {
     private readonly fetchImpl: Fetch = fetch
   ) {}
 
-  pull = (ref: PrRef) => this.read<Pull>(ref, `pulls/${ref.number}`);
+  pull = (ref: PrRef) => this.read(ref, `pulls/${ref.number}`, pullSchema);
   checks = (ref: PrRef, sha: string) =>
-    this.read<Check[]>(ref, `commits/${encodeURIComponent(sha)}/checks`);
+    this.read(ref, `commits/${encodeURIComponent(sha)}/checks`, z.array(checkSchema));
   closePull = (ref: PrRef) =>
     this.send(ref, `pulls/${ref.number}`, {
       method: 'PATCH',
       body: JSON.stringify({ state: 'closed' }),
     });
 
-  private async read<T>(ref: PrRef, path: string): Promise<T> {
+  private async read<T>(ref: PrRef, path: string, schema: z.ZodType<T>): Promise<T> {
     const response = await this.send(ref, path);
     try {
-      return (await response.json()) as T;
+      return schema.parse(await response.json());
     } catch {
-      throw new ApiError({ kind: 'forge_error', message: 'The forge sent invalid JSON' }, false);
+      throw new ApiError({ kind: 'forge_error', message: 'The forge sent an unexpected answer' });
     }
   }
 
@@ -177,14 +177,15 @@ export class Api {
         headers: { authorization: `Bearer ${this.token}`, 'content-type': 'application/json' },
       });
     } catch {
-      throw new ApiError({ kind: 'unavailable', message: 'The forge did not answer' }, false);
+      throw new ApiError({ kind: 'unavailable', message: 'The forge did not answer' });
     }
     const { status } = response;
     if (!response.ok)
-      throw new ApiError(
-        { kind: errorKind(status), message: `The forge answered ${status}`, status },
-        status < 500
-      );
+      throw new ApiError({
+        kind: errorKind(status),
+        message: `The forge answered ${status}`,
+        status,
+      });
     return response;
   }
 }
@@ -315,8 +316,10 @@ async function closePull(request: Request<'pr.close'>, api: Api): Promise<ForgeR
   try {
     await api.closePull(ref);
   } catch (error) {
-    // An unanswered write may have landed, so only the forge's own refusal is `refused`.
-    if (!(error instanceof ApiError) || error.answered) throw error;
+    if (!(error instanceof ApiError)) throw error;
+    // A 4xx is the forge's own refusal. With any other failure, the write may have landed.
+    const { status } = error.detail;
+    if (status !== undefined && status < 500) throw error;
     return failed(error.detail, { op, target: ref, outcome: 'outcome_unknown' });
   }
 
@@ -489,6 +492,8 @@ function fakeForge(): Fetch {
     }
     // Number 7 applies the write, then answers the read-back with a broken body.
     if (number === 7 && states.has(7)) return new Response('{');
+    // Number 8 does the same with JSON of the wrong shape.
+    if (number === 8 && states.has(8)) return Response.json({ state: 'closed', head: null });
     return Response.json({
       url: `https://forge.example.com/team/app/pulls/${number}`,
       state: states.get(number) ?? 'open',
@@ -543,6 +548,7 @@ test('writes conform', async () => {
         { name: 'answer lost', request: close(5), expectedOutcome: 'outcome_unknown' },
         { name: 'not applied', request: close(6), expectedOutcome: 'verification_failed' },
         { name: 'unreadable', request: close(7), expectedOutcome: 'verification_failed' },
+        { name: 'wrong shape', request: close(8), expectedOutcome: 'verification_failed' },
       ]
     )
   ).toEqual([]);
@@ -596,21 +602,7 @@ Put `archon-plugin.json` at the root of a public GitHub repository:
 }
 ```
 
-Compile one executable for each platform you support, in CI. Build the macOS ones on a macOS runner and the others on Linux:
-
-```sh
-bun build --compile --no-compile-autoload-dotenv --no-compile-autoload-bunfig \
-  --target=bun-linux-x64 src/main.ts --outfile dist/archon-forge-example-linux-x64
-```
-
-The two `--no-compile-autoload` flags stop the executable from reading `.env` and `bunfig.toml` in whatever directory it starts in. The asset name is `<executable>-<os>-<arch>`, with `.exe` on Windows.
-
-Commit and push the source, `vendor/` and the manifest, but not `node_modules/` or `dist/`: `archon plugin add` reads `archon-plugin.json` from the tagged commit. Then collect the executables in `dist/`, write the checksums and create the release from that commit:
-
-```sh
-(cd dist && sha256sum archon-* > checksums.txt)
-gh release create v0.1.0 --target "$(git rev-parse HEAD)" dist/*
-```
+Then [build and release the executable](/guides/publishing-plugins/#build-and-release-an-executable).
 
 Remove the `forge.plugins` entry before you install the release. Archon refuses two plugins with the same name.
 
@@ -618,4 +610,4 @@ Remove the `forge.plugins` entry before you install the release. Archon refuses 
 archon plugin add owner/repo@v0.1.0
 ```
 
-`archon plugin add` checks the file against `checksums.txt` but does not run a forge plugin. Run the `archon forge check` command above to confirm the installed one loads. [Publish a plugin](/guides/publishing-plugins/#tags-and-executable-release-assets) has the rules for tags, asset names and the plugin index.
+`archon plugin add` checks the file against `checksums.txt` but does not run a forge plugin. Run the `archon forge check` command above to confirm the installed one loads.

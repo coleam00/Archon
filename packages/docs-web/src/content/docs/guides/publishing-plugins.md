@@ -78,6 +78,26 @@ To build a forge plugin, start with [Write a forge plugin](/contributing/writing
 
 Publish a GitHub release with `<executable>-<os>-<arch>` assets (`.exe` on Windows), and `checksums.txt` in `sha256sum` format covering the asset names. Supported platform names are `linux`, `darwin`, and `windows`; architectures are `x64` and `arm64`. Build assets for the platforms you support. An untagged forge install uses the latest GitHub release. A tag without the required platform asset cannot install on that platform. Checksums detect damaged downloads; they do not establish publisher trust.
 
+### Build and release an executable
+
+These steps are the same for forge, chat and provider plugins written for Bun. Replace `archon-forge-example` with the `executable` in your manifest.
+
+Compile one executable for each platform you support, in CI. Build the macOS ones on a macOS runner and the others on Linux:
+
+```sh
+bun build --compile --no-compile-autoload-dotenv --no-compile-autoload-bunfig \
+  --target=bun-linux-x64 src/main.ts --outfile dist/archon-forge-example-linux-x64
+```
+
+The two `--no-compile-autoload` flags stop the executable from reading `.env` and `bunfig.toml` in whatever directory it starts in.
+
+Commit and push the source, any `vendor/` packages and the manifest, but not `node_modules/` or `dist/`: `archon plugin add` reads `archon-plugin.json` from the tagged commit. Then collect the executables in `dist/`, write the checksums and create the release from that commit:
+
+```sh
+(cd dist && sha256sum archon-* > checksums.txt)
+gh release create v0.1.0 --target "$(git rev-parse HEAD)" dist/*
+```
+
 ## Provider plugins
 
 A provider plugin runs agent sessions in a separate process. Publish the implementation
