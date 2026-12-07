@@ -19,6 +19,7 @@ import {
   type CardProgress,
 } from '../../factory/lib/item-card';
 import { NeedsYouLink } from '../../factory/NeedsYouLink';
+import { StalledLink } from '../../factory/StalledLink';
 import { relativeTime } from '../../lib/format';
 import type { ItemRead } from '../../skills/items';
 import {
@@ -28,6 +29,7 @@ import {
   needsDecision,
   runPath,
   runToOpen,
+  stalledRunId,
   standingRun,
 } from './standing';
 
@@ -135,7 +137,7 @@ export function ItemCard({
 
 /**
  * The card's actions, a row of buttons at its bottom: the PR, "Needs you · N" for open asks,
- * and a run that waits for an answer (not one whose owner is gone). Nothing when it has none. Keyed on the asks, not the
+ * a run that waits for an answer (not one whose owner is gone), and a stalled run. Nothing when it has none. Keyed on the asks, not the
  * state: an item can wait with an open ask its standing names no question for. Each button
  * sits above the card-wide link on its own, so the row's gaps still open the run log.
  */
@@ -158,7 +160,14 @@ function CardActions({
       ? [question.run]
       : []
   );
-  if (progress.pr === null && progress.asks === null && heldByRun === undefined) return null;
+  const stalledRun = stalledRunId(read);
+  if (
+    progress.pr === null &&
+    progress.asks === null &&
+    heldByRun === undefined &&
+    stalledRun === undefined
+  )
+    return null;
   return (
     <div data-card-actions className="mt-1 flex flex-wrap items-center gap-2">
       <CardPrButton pr={progress.pr} />
@@ -170,6 +179,7 @@ function CardActions({
           Its run waits for an answer
         </Link>
       )}
+      {stalledRun === undefined ? null : <StalledLink projectId={projectId} runId={stalledRun} />}
     </div>
   );
 }

@@ -346,7 +346,14 @@ describe('an entry no run holds that is not an ask', () => {
       lines: { [ref]: ['inspect: quiet'] },
     });
     expect((await listRunsNeedingAttention()).entries).toMatchObject([
-      { ref, kind: 'stalled', run: { id: 'run-3', workflow: 'review' }, lines: ['inspect: quiet'] },
+      {
+        ref,
+        kind: 'stalled',
+        stall: {
+          run: { id: 'run-3', workflow: 'review', node: 'inspect' },
+          quietSince: '2026-12-07T02:36:00.000Z',
+        },
+      },
     ]);
   });
 

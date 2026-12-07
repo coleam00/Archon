@@ -556,7 +556,7 @@ describe('toRun — durable wait', () => {
 
       expect(r.wait).toEqual(waitCase.expected);
       expect(r.approval).toBeNull();
-      expect(runStatusLabel(r, Date.now())).toBe(waitCase.label);
+      expect(runStatusLabel(r)).toBe(waitCase.label);
     });
   }
 });
@@ -590,20 +590,18 @@ describe('stop reason', () => {
   // A signal stop is the one failure the operator caused on purpose, and the run is still
   // resumable — labelling it `Failed` is what sends them looking for a bug (#3479).
   test('labels a signal stop Interrupted, naming the signal', () => {
-    expect(
-      runStatusLabel(interrupted({ reason: 'process_terminated', signal: 'SIGINT' }), Date.now())
-    ).toBe('Interrupted (SIGINT)');
-    expect(
-      runStatusLabel(interrupted({ reason: 'process_terminated', signal: 'SIGTERM' }), Date.now())
-    ).toBe('Interrupted (SIGTERM)');
-    expect(runStatusLabel(interrupted({ reason: 'process_terminated' }), Date.now())).toBe(
-      'Interrupted'
+    expect(runStatusLabel(interrupted({ reason: 'process_terminated', signal: 'SIGINT' }))).toBe(
+      'Interrupted (SIGINT)'
     );
+    expect(runStatusLabel(interrupted({ reason: 'process_terminated', signal: 'SIGTERM' }))).toBe(
+      'Interrupted (SIGTERM)'
+    );
+    expect(runStatusLabel(interrupted({ reason: 'process_terminated' }))).toBe('Interrupted');
   });
 
   test('a genuine execution failure keeps saying Failed', () => {
-    expect(runStatusLabel(interrupted({ reason: 'node_error' }), Date.now())).toBe('Failed');
-    expect(runStatusLabel(interrupted(undefined), Date.now())).toBe('Failed');
+    expect(runStatusLabel(interrupted({ reason: 'node_error' }))).toBe('Failed');
+    expect(runStatusLabel(interrupted(undefined))).toBe('Failed');
   });
 });
 
@@ -621,11 +619,11 @@ describe('a cancelled run', () => {
   });
 
   test('ended by its own cancel node is labelled Ended by the workflow', () => {
-    expect(runStatusLabel(cancelled(endedByStop), Date.now())).toBe('Ended by the workflow');
+    expect(runStatusLabel(cancelled(endedByStop))).toBe('Ended by the workflow');
   });
 
   test('cancelled by the operator keeps saying Cancelled', () => {
-    expect(runStatusLabel(cancelled({}), Date.now())).toBe('Cancelled');
+    expect(runStatusLabel(cancelled({}))).toBe('Cancelled');
   });
 });
 
@@ -665,28 +663,16 @@ test('running advisories are normalized through API metadata and disappear for t
   const metadata = { tool_call_attention: [call] };
   const live = toRun(raw({ id: 'live', workflow_name: 'work', status: 'running', metadata }));
   expect(live.toolCallAttention).toEqual([call]);
-  expect(runStatusLabel(live, now)).toBe('Running · tool call needs attention');
-  // Recent run activity makes the same stall informational, and the label says what is
-  // observed rather than what to act on.
-  expect(
-    runStatusLabel({ ...live, lastActivityAt: new Date(now - 60_000).toISOString() }, now)
-  ).toBe('Running · tool calls silent');
-  // A heartbeat moments after old progress is not evidence the run is still moving.
-  expect(
-    runStatusLabel(
-      { ...live, lastActivityAt: new Date(now - 3 * 60 * 60_000 + 50).toISOString() },
-      now
-    )
-  ).toBe('Running · tool call needs attention');
-  // Activity newer than progress but older than the stall threshold is history, not liveness.
-  expect(
-    runStatusLabel({ ...live, lastActivityAt: new Date(now - 2 * 60 * 60_000).toISOString() }, now)
-  ).toBe('Running · tool call needs attention');
-  // A stalled tool call keeps naming its cause when the owner is also gone or unobservable.
-  for (const observation of ['unreachable', 'unknown'] as const)
-    expect(runStatusLabel({ ...live, ownerObservation: observation }, now)).toBe(
-      'Running · tool call needs attention'
-    );
+  expect(runStatusLabel(live)).toBe('Running · stalled');
+  // Other activity of the run does not undo a stall: the attention list still holds it.
+  expect(runStatusLabel({ ...live, lastActivityAt: new Date(now).toISOString() })).toBe(
+    'Running · stalled'
+  );
+  expect(runStatusLabel({ ...live, ownerObservation: 'unknown' })).toBe('Running · stalled');
+  // The list shows a gone owner in place of the stall it left.
+  expect(runStatusLabel({ ...live, ownerObservation: 'unreachable' })).toBe(
+    'Running · owner not answering'
+  );
   expect(
     toRun(raw({ id: 'done', workflow_name: 'work', status: 'completed', metadata }))
       .toolCallAttention

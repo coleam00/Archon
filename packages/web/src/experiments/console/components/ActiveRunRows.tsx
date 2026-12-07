@@ -19,8 +19,8 @@ import {
 import { RunStepList, RunStepStrip } from './RunStepStrip';
 import { runDetailPath, type Run } from '../primitives/run';
 import { runActivity } from '../lib/run-view';
-import { isRunLive, runStatusLabel, statusTextClass } from '../lib/run-status';
-import { useStallClock } from '../lib/use-now';
+import { isRunLive, isStalled, runStatusLabel, runTone, statusTextClass } from '../lib/run-status';
+import { useNow } from '../lib/use-now';
 
 /**
  * One grid template for the header and every row, so the columns line up: dot | Item |
@@ -142,10 +142,12 @@ function ActiveRunRow({
   expanded: boolean;
 }): ReactElement {
   const navigate = useNavigate();
-  const now = useStallClock(run, 30_000);
+  const now = useNow(30_000);
   const isLive = isRunLive(run);
   const activity = runActivity(run, now);
   const quietMinutes = activity?.kind === 'quiet' ? activity.minutes : null;
+  const stalled = isStalled(run);
+  const amber = quietMinutes !== null || stalled;
   const canOpen = !run.id.startsWith('demo-');
   const open = (): void => {
     if (canOpen) navigate(runDetailPath(run));
@@ -153,7 +155,7 @@ function ActiveRunRow({
   return (
     <div
       data-run-id={run.id}
-      className={`border-t ${quietMinutes !== null ? 'bg-warning/10' : ''} ${
+      className={`border-t ${amber ? 'bg-warning/10' : ''} ${
         selected ? 'ring-2 ring-inset ring-accent-bright/40' : ''
       }`}
       style={{ borderColor: 'var(--border)' }}
@@ -177,7 +179,7 @@ function ActiveRunRow({
         }`}
       >
         <span className="flex w-3.5 justify-center">
-          <RunStatusDot run={run} isLive={isLive} quiet={quietMinutes !== null} />
+          <RunStatusDot run={run} isLive={isLive} quiet={amber} />
         </span>
         <span className="min-w-0">
           <RunItemLine run={run} className="font-semibold text-text-primary" />
@@ -195,7 +197,7 @@ function ActiveRunRow({
               size="mini"
               live={isLive}
               paused={run.status === 'paused'}
-              quiet={quietMinutes !== null}
+              quiet={amber}
             />
           ) : null}
           <span className="hidden min-w-0 truncate sm:inline">
@@ -216,15 +218,15 @@ function ActiveRunRow({
           ) : null}
         </span>
         <span className={`${ACTIVITY_CELL} text-console-11`}>
-          {run.status === 'running' ? (
+          {run.status === 'running' && !stalled ? (
             <RunActivityText activity={activity} />
           ) : (
-            <span className={statusTextClass[run.status]}>{runStatusLabel(run, now)}</span>
+            <span className={statusTextClass[runTone(run)]}>{runStatusLabel(run)}</span>
           )}
         </span>
       </div>
       <div className="px-3.5 pb-2.5 empty:hidden sm:pl-10.5">
-        <RunAttention run={run} now={now} inputPromoted={inputPromoted} />
+        <RunAttention run={run} inputPromoted={inputPromoted} />
       </div>
       {expanded ? <RunRowDetails run={run} isLive={isLive} quietMinutes={quietMinutes} /> : null}
     </div>

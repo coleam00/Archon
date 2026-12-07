@@ -398,11 +398,12 @@ export interface AttentionEntry {
   project: EntryItem['project'];
   item: EntryItem['item'];
   pausedAt: string | null;
-  /** The run a stall is in; absent for an entry no run holds. */
-  run?: { id: string; workflow: string };
+  /** The run a stall is in and its open calls; absent for an entry no run holds. */
+  stall?: Pick<StalledItem, 'run' | 'quietSince' | 'calls'>;
   /**
    * What `archon workflow attention` prints under the entry's heading, next step included, as
-   * the server wrote it. The console draws these lines and never words an entry itself.
+   * the server wrote it. The console draws these lines for every entry but a stall, whose
+   * next step it offers as an action.
    */
   lines: string[];
 }
@@ -458,7 +459,9 @@ export function toAttentionEntries(
       project: item.project,
       item: item.item,
       pausedAt: item.pausedAt,
-      ...(item.kind === 'stalled' ? { run: { id: item.run.id, workflow: item.run.workflow } } : {}),
+      ...(item.kind === 'stalled'
+        ? { stall: { run: item.run, quietSince: item.quietSince, calls: item.calls } }
+        : {}),
       lines: text,
     };
   });

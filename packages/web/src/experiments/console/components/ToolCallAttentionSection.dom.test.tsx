@@ -1,4 +1,4 @@
-import { expect, jest, setSystemTime, test } from 'bun:test';
+import { expect, test } from 'bun:test';
 import { act, useState, type ReactElement } from 'react';
 import { MemoryRouter } from 'react-router';
 import { installDom } from '../factory/test-dom.test-helpers';
@@ -53,87 +53,43 @@ function button(container: HTMLElement, text: string): HTMLButtonElement {
   return found;
 }
 
-test('recent run activity downgrades the notice without calling the run hung', async () => {
+test('a stall reads as one on the run card and the run page, however recently the run was active', async () => {
+  set(K.health, { is_docker: true } as HealthResponse);
+  const run = stalledRun(now.toISOString());
+  const views: ReactElement[] = [
+    <ActiveRunCard key="card" run={run} />,
+    <RunDetailHeader key="page" run={run} projectName="Archon" projectId={undefined} />,
+  ];
+  for (const view of views) {
+    const mounted = await mount(<MemoryRouter>{view}</MemoryRouter>);
+    try {
+      const label = [...mounted.container.querySelectorAll('span')].find(
+        each => each.textContent === 'Running · stalled'
+      );
+      expect(label?.className).toContain('text-warning');
+      expect(statusText(mounted.container)).toContain('Stalled');
+    } finally {
+      await mounted.unmount();
+    }
+  }
+  invalidate(K.health);
+});
+
+test('a run whose owner is gone shows no stall and offers no turn to end', async () => {
   const mounted = await mount(
     <ToolCallAttentionSection
-      run={stalledRun(new Date(now.getTime() - 60_000).toISOString())}
-      now={now.getTime()}
+      run={{ ...stalledRun(null), ownerObservation: 'unreachable' }}
       allowEndTurn
     />
   );
   try {
-    expect(mounted.container.firstElementChild?.className).toContain('text-text-secondary');
-    expect(mounted.container.firstElementChild?.className).not.toContain('text-warning');
-    expect(button(mounted.container, 'End stalled turn…').disabled).toBe(false);
+    expect(mounted.container.textContent).toBe('');
   } finally {
     await mounted.unmount();
   }
 });
 
-/**
- * A stalled run whose last activity is 29 minutes old at `start`: one minute inside the
- * 30-minute stall threshold, so the silence is informational until the clock moves on.
- */
-function runNearThreshold(start: Date, ownerObservation?: 'unreachable' | 'unknown') {
-  const activityAt = new Date(start.getTime() - 29 * 60_000).toISOString();
-  const progressAt = new Date(start.getTime() - 60 * 60_000).toISOString();
-  return {
-    ...stalledRun(activityAt),
-    ownerObservation,
-    toolCallAttention: [
-      { ...stalledCall, startedAt: progressAt, lastProgressAt: progressAt, raisedAt: activityAt },
-    ],
-  };
-}
-
-/**
- * Mounts a view, then moves the clock past the threshold with no new run data. The status
- * label and the notice must switch on the same tick.
- */
-async function expectLabelAndNoticeCrossTogether(
-  view: (start: Date) => ReactElement
-): Promise<void> {
-  jest.useFakeTimers();
-  const start = new Date('2026-12-04T12:00:00.000Z');
-  setSystemTime(start);
-  set(K.health, { is_docker: true } as HealthResponse);
-  const mounted = await mount(<MemoryRouter>{view(start)}</MemoryRouter>);
-  const text = (): string => mounted.container.textContent ?? '';
-  try {
-    expect(text()).toContain('Running · tool calls silent');
-    expect(text()).toContain('recorded activity more recently');
-    setSystemTime(new Date(start.getTime() + 2 * 60_000));
-    await act(async () => jest.advanceTimersByTime(1000));
-    expect(text()).toContain('Running · tool call needs attention');
-    expect(text()).not.toContain('tool calls silent');
-    expect(text()).toContain('Tool calls have not reported progress');
-  } finally {
-    await mounted.unmount();
-    invalidate(K.health);
-    jest.useRealTimers();
-    setSystemTime();
-  }
-}
-
-test('the running card label and notice cross the recency threshold together', async () => {
-  await expectLabelAndNoticeCrossTogether(start => <ActiveRunCard run={runNearThreshold(start)} />);
-});
-
-// An unreachable or unknown owner stops the header's live elapsed time, but stall rows still
-// turn on recency, so the header label must keep ticking with the notice.
-for (const owner of ['unreachable', 'unknown'] as const) {
-  test(`the detail header label and notice cross the threshold together with an ${owner} owner`, async () => {
-    await expectLabelAndNoticeCrossTogether(start => (
-      <RunDetailHeader
-        run={runNearThreshold(start, owner)}
-        projectName="Archon"
-        projectId={undefined}
-      />
-    ));
-  });
-}
-
-test('a silent stall stays a warning, and the run activity is stated once', async () => {
+test('every open call is listed, and the run activity is stated once', async () => {
   const secondCall = {
     ...stalledCall,
     toolCallId: 'tool-2',
@@ -142,7 +98,6 @@ test('a silent stall stays a warning, and the run activity is stated once', asyn
   const mounted = await mount(
     <ToolCallAttentionSection
       run={stalledRun(null, [stalledCall, secondCall])}
-      now={now.getTime()}
       allowEndTurn={false}
     />
   );
@@ -168,21 +123,17 @@ test('a stale confirmation closes the prompt and keeps the server refusal visibl
     { preconnect: originalFetch.preconnect }
   );
   const mounted = await mount(
-    <ToolCallAttentionSection
-      run={stalledRun(now.toISOString())}
-      now={now.getTime()}
-      allowEndTurn
-    />
+    <ToolCallAttentionSection run={stalledRun(now.toISOString())} allowEndTurn />
   );
   try {
-    await act(async () => button(mounted.container, 'End stalled turn…').click());
+    await act(async () => button(mounted.container, "End the run's stalled turns…").click());
     await act(async () => button(mounted.container, 'Record end-turn request').click());
     await settle();
     expect(statusText(mounted.container)).toContain(
       'The stalled tool calls changed since this request was prepared.'
     );
     expect(() => button(mounted.container, 'Record end-turn request')).toThrow();
-    expect(button(mounted.container, 'End stalled turn…')).toBeDefined();
+    expect(button(mounted.container, "End the run's stalled turns…")).toBeDefined();
   } finally {
     globalThis.fetch = originalFetch;
     await mounted.unmount();
@@ -200,21 +151,17 @@ test('a cleared-stall refusal also closes the confirmation', async () => {
     { preconnect: originalFetch.preconnect }
   );
   const mounted = await mount(
-    <ToolCallAttentionSection
-      run={stalledRun(now.toISOString())}
-      now={now.getTime()}
-      allowEndTurn
-    />
+    <ToolCallAttentionSection run={stalledRun(now.toISOString())} allowEndTurn />
   );
   try {
-    await act(async () => button(mounted.container, 'End stalled turn…').click());
+    await act(async () => button(mounted.container, "End the run's stalled turns…").click());
     await act(async () => button(mounted.container, 'Record end-turn request').click());
     await settle();
     expect(statusText(mounted.container)).toContain(
       'Run has no stalled tools or background work to end'
     );
     expect(() => button(mounted.container, 'Record end-turn request')).toThrow();
-    expect(button(mounted.container, 'End stalled turn…')).toBeDefined();
+    expect(button(mounted.container, "End the run's stalled turns…")).toBeDefined();
   } finally {
     globalThis.fetch = originalFetch;
     await mounted.unmount();
@@ -237,19 +184,15 @@ test('keep waiting records nothing, and the confirmed action sends one request',
     { preconnect: originalFetch.preconnect }
   );
   const mounted = await mount(
-    <ToolCallAttentionSection
-      run={stalledRun(now.toISOString())}
-      now={now.getTime()}
-      allowEndTurn
-    />
+    <ToolCallAttentionSection run={stalledRun(now.toISOString())} allowEndTurn />
   );
   try {
-    await act(async () => button(mounted.container, 'End stalled turn…').click());
+    await act(async () => button(mounted.container, "End the run's stalled turns…").click());
     await act(async () => button(mounted.container, 'Keep waiting').click());
     expect(requests).toEqual([]);
-    expect(mounted.container.textContent).toContain('End stalled turn');
+    expect(mounted.container.textContent).toContain('stalled turns…');
 
-    await act(async () => button(mounted.container, 'End stalled turn…').click());
+    await act(async () => button(mounted.container, "End the run's stalled turns…").click());
     await act(async () => button(mounted.container, 'Record end-turn request').click());
     await settle();
     expect(requests).toEqual([
@@ -286,7 +229,7 @@ test('a confirmation sends the stalls it opened on, not the ones a refetch bring
           metadata: { tool_call_attention: [{ ...stalledCall, toolCallId: 'tool-2' }] },
         })
       );
-    return <ToolCallAttentionSection run={run} now={now.getTime()} allowEndTurn />;
+    return <ToolCallAttentionSection run={run} allowEndTurn />;
   }
   const bodies: unknown[] = [];
   const originalFetch = globalThis.fetch;
@@ -302,7 +245,7 @@ test('a confirmation sends the stalls it opened on, not the ones a refetch bring
   );
   const mounted = await mount(<Harness />);
   try {
-    await act(async () => button(mounted.container, 'End stalled turn…').click());
+    await act(async () => button(mounted.container, "End the run's stalled turns…").click());
     // The refetch replaces the stall while the confirmation is open.
     await act(async () => swap());
     await act(async () => button(mounted.container, 'Record end-turn request').click());
@@ -334,7 +277,7 @@ test('the recorded notice survives the refetch that clears the stall list', asyn
           metadata: { tool_call_attention: [] },
         })
       );
-    return <ToolCallAttentionSection run={run} now={now.getTime()} allowEndTurn />;
+    return <ToolCallAttentionSection run={run} allowEndTurn />;
   }
   const originalFetch = globalThis.fetch;
   globalThis.fetch = Object.assign(
@@ -344,7 +287,7 @@ test('the recorded notice survives the refetch that clears the stall list', asyn
   );
   const mounted = await mount(<Harness />);
   try {
-    await act(async () => button(mounted.container, 'End stalled turn…').click());
+    await act(async () => button(mounted.container, "End the run's stalled turns…").click());
     await act(async () => button(mounted.container, 'Record end-turn request').click());
     await settle();
     await act(async () => showEmpty());

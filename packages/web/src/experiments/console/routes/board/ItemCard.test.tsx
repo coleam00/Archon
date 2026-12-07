@@ -266,6 +266,28 @@ test('a card whose run lost its owner says so and offers no answer', async () =>
   }
 });
 
+test('a card whose run is stalled stays Running, links to the stalled run and offers no answer', async () => {
+  const base = READS[0]!;
+  const read: ItemRead = {
+    ...base,
+    item: { ...base.item, id: 'id-issue-11', key: 'issue-11' },
+    standing: { runId: 'run-2', state: 'running', pack: base.standing.pack },
+    questions: [{ kind: 'stalled', ref: 'sub-run:stream', run: { id: 'sub-run' } }],
+  } as unknown as ItemRead;
+  const view = await mount([read]);
+  try {
+    const card = view.container.querySelector('[data-item="issue-11"]');
+    expect(card?.querySelector('[data-chip]')?.textContent).toBe('Running');
+    const link = card?.querySelector('[data-card-actions] [data-stalled-link]');
+    expect(link?.textContent).toContain('Stalled');
+    // The run the stall is in, which can be a sub-run of the one the item stands at.
+    expect(link?.getAttribute('href')).toBe('/console/p/web/r/sub-run');
+    expect(card?.textContent).not.toContain('waits for an answer');
+  } finally {
+    await view.unmount();
+  }
+});
+
 test('a failed card keeps its label top right and its PR as a button at its bottom', async () => {
   const base = READS[0]!;
   const failed: ItemRead = {

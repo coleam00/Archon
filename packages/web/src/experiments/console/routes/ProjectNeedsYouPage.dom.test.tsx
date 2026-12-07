@@ -12,7 +12,7 @@ import type { AttentionEntry, ItemAsk } from '../primitives/run';
 import { invalidate, set } from '../store/cache';
 import { K } from '../store/keys';
 
-const { mount: mountTree } = await installDom();
+const { mount: mountTree, settle } = await installDom();
 // Loaded after the window exists: react-dom reads it when it loads.
 const { ProjectNeedsYouPage } = await import('./ProjectNeedsYouPage');
 
@@ -364,4 +364,102 @@ test('a project with only a stopped item is not empty', async () => {
   const root = await mount('/console/p/web/needs-you', [], [unfollowed]);
   expect(root.textContent).not.toContain('Nothing needs you');
   expect(entryLines(root, 'stopped:run-3')).toEqual(unfollowed.lines);
+});
+
+test("each stalled stream is a card with its open calls, and its action ends all of the run's stalled turns", async () => {
+  const minutesAgo = (minutes: number): string =>
+    new Date(Date.now() - minutes * 60_000).toISOString();
+  const call = (stream: string, title: string) => ({
+    streamId: stream,
+    nodeId: stream,
+    provider: 'codex',
+    toolCallId: `call-${stream}`,
+    name: 'shell',
+    title,
+    startedAt: minutesAgo(50),
+    lastProgressAt: minutesAgo(45),
+    raisedAt: minutesAgo(15),
+    thresholdMs: 1_800_000,
+  });
+  const calls = [call('inspect', 'bun test'), call('security', 'bun audit')];
+  const entries = calls.map(
+    (open): AttentionEntry => ({
+      ref: `run-9:${open.streamId}`,
+      kind: 'stalled',
+      project: { key: 'acme/web', codebaseId: 'web', name: 'web' },
+      item: undefined,
+      pausedAt: open.raisedAt,
+      stall: {
+        run: {
+          id: 'run-9',
+          workflow: 'review',
+          parentRunId: null,
+          fanOut: null,
+          context: { artifactsDir: null, transcript: null, workingPath: null, branch: null },
+          node: open.nodeId,
+        },
+        quietSince: open.lastProgressAt,
+        calls: [open],
+      },
+      lines: ['archon workflow end-turn run-9'],
+    })
+  );
+  const bodies: string[] = [];
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = Object.assign(
+    async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = input instanceof Request ? input.url : String(input);
+      if (url.endsWith('/end-turn')) {
+        bodies.push(String(init?.body));
+        return Response.json({ success: true, message: 'Recorded for inspect, security.' });
+      }
+      return Response.json({
+        run: {
+          id: 'run-9',
+          workflow_name: 'review',
+          codebase_id: 'web',
+          status: 'running',
+          started_at: minutesAgo(60),
+          metadata: { tool_call_attention: calls },
+          nodes: [],
+          known_paths: [],
+        },
+        events: [],
+      });
+    },
+    { preconnect: originalFetch.preconnect }
+  );
+  try {
+    const root = await mount('/console/p/web/needs-you', [], entries);
+    const cards = [...root.querySelectorAll('[data-attention-entry]')];
+    expect(cards.length).toBe(2);
+    const [inspect] = cards;
+    for (const fact of ['inspect', '45 min', 'shell: bun test', 'running 50 min'])
+      expect(inspect?.textContent).toContain(fact);
+    expect(root.textContent).not.toContain('archon workflow');
+    expect(root.textContent).not.toMatch(/\d{4}-\d{2}-\d{2}T/);
+
+    const pressIn = async (text: string): Promise<void> => {
+      await press(
+        [...(inspect?.querySelectorAll('button') ?? [])].find(b => b.textContent === text)
+      );
+      await settle();
+    };
+    await pressIn("End the run's stalled turns…");
+    // The confirmation names the other card's node too, because it ends that turn as well.
+    expect(inspect?.textContent).toContain('inspect, security');
+    expect(bodies).toEqual([]);
+    await pressIn('Record end-turn request');
+    expect(bodies.map(body => JSON.parse(body))).toEqual([
+      {
+        stalls: calls.map(({ streamId, toolCallId, raisedAt }) => ({
+          streamId,
+          toolCallId,
+          raisedAt,
+        })),
+      },
+    ]);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
 });

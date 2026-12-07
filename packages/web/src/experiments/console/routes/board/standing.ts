@@ -38,6 +38,13 @@ export function standingRun(read: ItemRead): ItemRead['runs'][number] | undefine
   return read.runs.find(run => run.id === read.standing.runId);
 }
 
+/** The run of the item that is stalled, or the first of several: the item still reads running. */
+export function stalledRunId(read: ItemRead): string | undefined {
+  return read.questions.flatMap(question =>
+    question.kind === 'stalled' ? [question.run.id] : []
+  )[0];
+}
+
 /**
  * A workflow the pack no longer has whose runs still count, and the stage (by workflow name)
  * an item standing on one of its runs is placed at; null places it nowhere. The graph words'
