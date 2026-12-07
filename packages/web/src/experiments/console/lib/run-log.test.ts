@@ -395,6 +395,21 @@ describe('nodeTurns', () => {
 });
 
 describe('buildRunLog', () => {
+  test('a provider slot wait reads as a line in the log', () => {
+    const wait = toRunEvent({
+      id: 'w1',
+      workflow_run_id: 'r1',
+      event_type: 'provider_slot_wait',
+      step_index: null,
+      step_name: 'review',
+      data: { state: 'waiting', nodeId: 'review', provider: 'codex', attemptId: 'a', capacity: 1 },
+      created_at: at(2),
+    });
+    const log = build([node('review', 1, 'running')], { events: [wait] });
+    const lines = log.entries.flatMap(e => (e.kind === 'text' ? [e.event.content] : []));
+    expect(lines).toEqual(['Waiting for a codex slot (cap 1)']);
+  });
+
   const marked = (step: string): Record<string, unknown> => ({ nodeText: { stepName: step } });
 
   test('renders no empty message, not even behind System', () => {
