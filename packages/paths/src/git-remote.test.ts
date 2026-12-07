@@ -39,7 +39,6 @@ describe('parseGitRemote', () => {
     ['https://user:token@github.com/acme/app', { sshUser: undefined, path: 'acme/app' }],
     ['ssh://git@github.com:22/acme/app', { endpoint: 'github.com' }],
     ['https://me@corp.example:token@github.com/acme/app', { host: 'github.com', path: 'acme/app' }],
-    ['me@corp.example@github.com:acme/app', { sshUser: 'me@corp.example', host: 'github.com' }],
     ['git@h:/srv/git/app.git', { host: 'h', repository: '/srv/git/app' }],
     ['git@[::1]:acme/app', { host: '[::1]', segments: ['acme', 'app'] }],
     ['git@host:acme/my app.git', { path: 'acme/my app.git', segments: ['acme', 'my app'] }],

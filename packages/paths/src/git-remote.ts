@@ -63,14 +63,14 @@ const DEFAULT_PORTS: Partial<Record<GitRemoteForm, number>> = {
   ftp: 21,
 };
 
-// The userinfo runs to the last `@`: an email address is a valid login. A host
+// A URL's userinfo runs to the last `@`: an email address is a valid login. A host
 // with `%` or `\` is refused, because an HTTP client may read another host from it.
 const URL_REMOTE =
   /^([a-z][a-z\d+.-]*):\/\/(?:([^/?#]*)@)?(\[[^\]/?#]+\]|[^:/?#@[\]\s%\\]*)(?::(\d*))?(?:\/([^?#]*(?:[?#].*)?)|[?#].*)?$/i;
 
 // Git reads `host:path` as scp-like only when no slash comes before the colon.
 // The path may hold spaces; the trimmed value cannot end in one.
-const SCP_REMOTE = /^(?:([^/:\s]+)@)?(\[[^\]/]+\]|[^@/:[\]\s]+):(.*)$/;
+const SCP_REMOTE = /^(?:([^@/:\s]+)@)?(\[[^\]/]+\]|[^@/:[\]\s]+):(.*)$/;
 
 export function parseGitRemote(remote: string): ParsedGitRemote {
   const value = remote.trim();
