@@ -63,6 +63,11 @@ export interface WorkflowEngineSubmitInput extends WorkflowEngineCallBase {
   options?: WorkflowSubmitOptions;
 }
 
+/**
+ * `cwd` is the checkout the run recorded; any other directory is refused. A run that recorded
+ * none, because it failed before it started, takes `cwd` as its checkout: the resume records
+ * it, or throws `ResumeCheckoutHeldError` and leaves the run as it was while another run holds it.
+ */
 export interface WorkflowResumeInput extends WorkflowEngineCallBase {
   run: WorkflowRun;
   /** Used only for runs created before frozen workflow-source captures existed. */
@@ -77,7 +82,7 @@ export interface WorkflowResumeInput extends WorkflowEngineCallBase {
   /**
    * Runs after committed admission; rejection fails the admitted run.
    * Returns the full execution context, replacing the caller's options. Its cwd must be the
-   * checkout the run recorded: admission decided that one, and a resume never moves a run.
+   * admitted run's `working_path`: admission decided that one, and a resume never moves a run.
    * The returned options and isolation context are validated before execution.
    */
   prepareExecution?: (run: WorkflowRun) => Promise<{

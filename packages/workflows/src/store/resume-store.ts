@@ -24,6 +24,7 @@ export interface IRunResumeStore {
    * item; otherwise it stays failed and `WorkflowItemHeldError` is thrown. It resumes only
    * while no other run holds its checkout (`decideCheckout`); otherwise it stays failed and
    * `ResumeCheckoutHeldError` is thrown. A paused or running run never gave its checkout up.
+   * A run that recorded no checkout is placed in `use.workingPath` under the same rule.
    */
   resumeWorkflowRun(
     id: string,

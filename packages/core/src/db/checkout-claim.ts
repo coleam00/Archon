@@ -21,8 +21,9 @@ export type CheckoutClaim =
 
 /**
  * Decide the checkout of run `id`, which this transaction moves to `running` from `from`. A
- * run that does not mutate its checkout, or records none, is not judged. Takes
- * `lockAdmission`, so the caller must not hold it shared.
+ * run that recorded none is decided at `use.workingPath`, which it does not hold yet. One that
+ * does not mutate its checkout, or has neither path, is not judged. Takes `lockAdmission`, so
+ * the caller must not hold it shared.
  */
 export async function claimCheckout(
   query: TransactionQuery,
@@ -41,15 +42,20 @@ export async function claimCheckout(
       [id]
     )
   ).rows[0];
-  const path = run?.working_path;
-  if (!path) return {};
+  const path = run?.working_path ?? use.workingPath;
+  if (!run || !path) return {};
   const holders = await readStartHolders(query, path);
+  const runs = await withAncestors(query, [id, ...holders]);
+  const own = runs.get(id);
+  if (own) runs.set(id, { ...own, working_path: path });
   const decision = decideCheckout({
     id,
     path,
     holders,
-    runs: await withAncestors(query, [id, ...holders]),
-    alreadyHolds: holdsCheckout({ status: from, admitted: run.request_id !== null }),
+    runs,
+    alreadyHolds:
+      run.working_path !== null &&
+      holdsCheckout({ status: from, admitted: run.request_id !== null }),
   });
   return decision.heldBy === undefined
     ? { checkoutShared: decision.shared }

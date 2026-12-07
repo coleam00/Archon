@@ -103,16 +103,18 @@ export async function lockRunCheckout(
  */
 export async function runCheckoutReleased(
   query: TransactionQuery,
-  id: string
+  id: string,
+  fallbackPath: string | null = null
 ): Promise<ResumeCheckoutReleasedError | undefined> {
-  await lockRunCheckout(query, id);
-  return checkoutRefusal(query, id);
+  await lockRunCheckout(query, id, fallbackPath);
+  return checkoutRefusal(query, id, fallbackPath);
 }
 
 /** `runCheckoutReleased` without the locks, for a caller that moves nothing on the answer. */
 export async function checkoutRefusal(
   query: TransactionQuery,
-  id: string
+  id: string,
+  fallbackPath: string | null = null
 ): Promise<ResumeCheckoutReleasedError | undefined> {
   const { rows } = await query<{
     status: string;
@@ -121,7 +123,7 @@ export async function checkoutRefusal(
   }>(
     `SELECT status, parent_run_id, ${checkoutRelease()} AS released
        FROM remote_agent_workflow_runs WHERE id = $1`,
-    [id, null]
+    [id, fallbackPath]
   );
   const row = rows[0];
   if (!row?.released) return undefined;

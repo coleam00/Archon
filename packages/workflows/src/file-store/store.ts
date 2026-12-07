@@ -21,7 +21,12 @@ import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
 import { createLogger } from '@archon/paths';
-import type { CheckoutClaimedRun, CheckoutUse, IWorkflowStore } from '../store';
+import type { IWorkflowStore } from '../store';
+import {
+  movedCheckoutRefusal,
+  type CheckoutClaimedRun,
+  type CheckoutUse,
+} from '../store/checkout-claim';
 import { isTerminalRunStatus, type WorkflowRun } from '../schemas/workflow-run';
 import {
   CheckoutHeldError,
@@ -83,14 +88,15 @@ export async function createFileWorkflowStore(
     options.getCodebaseEnvVars ?? (async (): Promise<Record<string, string>> => ({}));
   // The file host's records hold no removal claim, so a released checkout is gone.
   const checkoutRefusal = async (
-    run: WorkflowRun
+    run: WorkflowRun,
+    path?: string
   ): Promise<ResumeCheckoutReleasedError | undefined> =>
-    (await options.isCheckoutReleased?.(run))
+    (await options.isCheckoutReleased?.(run, path))
       ? new ResumeCheckoutReleasedError(run.id, run.status, true, run.parent_run_id)
       : undefined;
   const checkoutOf = (
     admission: AdmissionTransaction,
-    ...run: [run: WorkflowRun, use?: CheckoutUse, fallbackPath?: string]
+    ...run: [run: WorkflowRun, use?: CheckoutUse]
   ): Promise<CheckoutClaim> =>
     claimCheckout(root, admission, options.listReusableCheckouts ?? (async () => []), ...run);
   async function resumeCheckout(
@@ -273,7 +279,7 @@ export async function createFileWorkflowStore(
             throw new PendingClaimRefusedError(id, 'checkout_released');
           if (!(await admission.canClaim(id)))
             throw new PendingClaimRefusedError(id, 'admission_revoked');
-          const checkout = await checkoutOf(admission, run, use, path);
+          const checkout = await checkoutOf(admission, run, { ...use, workingPath: path });
           if (checkout.heldBy)
             throw new CheckoutHeldError(id, checkout.heldBy.runId, checkout.heldBy.path);
           ({ checkoutShared } = checkout);
@@ -294,11 +300,16 @@ export async function createFileWorkflowStore(
       const outcome = await write([id], async (view, admission) => {
         const run = view.resumableRun(id, cursor);
         // As in the database store, every start onto a checkout reads whether it is released.
-        const released = await checkoutRefusal(run);
-        if (released) throw released;
+        const working_path = use?.workingPath;
+        const refusal =
+          movedCheckoutRefusal(run, working_path) ?? (await checkoutRefusal(run, working_path));
+        if (refusal) throw refusal;
         const { checkoutShared } = await resumeCheckout(admission, run, use);
         const blocker = await admission.resume(run);
-        if (!blocker) return { ...(await view.resumeWorkflowRun(id, cursor)), checkoutShared };
+        if (!blocker) {
+          if (working_path !== undefined) await view.updateWorkflowRun(id, { working_path });
+          return { ...(await view.resumeWorkflowRun(id, cursor)), checkoutShared };
+        }
         const busy = new WorkflowResourceBusyError(id, blocker, resumeRefusal(run, cursor));
         if (busy.refusal !== 'waiting') throw busy;
         view.recordCapacityWait(id);

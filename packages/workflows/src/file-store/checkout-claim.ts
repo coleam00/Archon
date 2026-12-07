@@ -18,17 +18,18 @@ export type CheckoutClaim =
 
 /**
  * Decide the checkout of `run`, about to become `running` in this transaction
- * (`decideCheckout`). It reads every run's snapshot, as resource admission does.
+ * (`decideCheckout`). One that recorded none is decided at `use.workingPath`, which it does not
+ * hold yet unless admission gave it that place. It reads every run's snapshot, as resource
+ * admission does.
  */
 export async function claimCheckout(
   root: string,
   admission: Pick<AdmissionTransaction, 'request'>,
   listReusableCheckouts: () => Promise<readonly ReusableCheckout[]>,
   run: WorkflowRun,
-  use: CheckoutUse = {},
-  fallbackPath?: string
+  use: CheckoutUse = {}
 ): Promise<CheckoutClaim> {
-  const path = run.working_path ?? fallbackPath;
+  const path = run.working_path ?? use.workingPath;
   if (use.mutatesCheckout === false || path === undefined) return {};
   const snapshots = await listRunSnapshots(root);
   snapshots.sort((a, b) => a.started_at.getTime() - b.started_at.getTime());
@@ -45,10 +46,12 @@ export async function claimCheckout(
     path,
     holders: checkoutHolderIds(path, candidates, await listReusableCheckouts()),
     runs: new Map([...snapshots, { ...run, working_path: path }].map(row => [row.id, row])),
-    alreadyHolds: holdsCheckout({
-      status: run.status,
-      admitted: (await admittedLaunch(admission, run)).admitted,
-    }),
+    alreadyHolds:
+      (run.working_path !== null || run.status === 'pending') &&
+      holdsCheckout({
+        status: run.status,
+        admitted: (await admittedLaunch(admission, run)).admitted,
+      }),
   });
   return decision.heldBy === undefined
     ? { checkoutShared: decision.shared }

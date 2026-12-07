@@ -99,6 +99,54 @@ export function describeCheckoutConformance(getHarness: () => WorkflowStoreHarne
     });
   });
 
+  test('a resumed run that recorded no checkout is placed by the same rule, and is never moved', async () => {
+    const { store } = getHarness();
+    const unplaced = async (mode: 'failed' | 'paused' = 'failed') => {
+      const run = await store.createWorkflowRun({ workflow_name: 'checkout', user_message: '' });
+      if (mode === 'failed') await store.failWorkflowRun(run.id, 'setup failed');
+      else {
+        await store.claimPendingWorkflowRun(run.id);
+        await store.pauseWorkflowRun(run.id, approval);
+      }
+      return run;
+    };
+    const workingPath = '/checkout/placed';
+    const [first, second, paused, reader] = [
+      await unplaced(),
+      await unplaced(),
+      await unplaced('paused'),
+      await unplaced(),
+    ];
+    expect(await store.resumeWorkflowRun(first.id, undefined, { workingPath })).toMatchObject({
+      status: 'running',
+      working_path: workingPath,
+      checkoutShared: false,
+    });
+    expect((await store.getWorkflowRun(first.id))?.working_path).toBe(workingPath);
+    for (const run of [second, paused]) {
+      const before = await store.getWorkflowRun(run.id);
+      await expect(
+        store.resumeWorkflowRun(run.id, undefined, { workingPath })
+      ).rejects.toMatchObject({ name: 'ResumeCheckoutHeldError', holderRunId: first.id });
+      expect(await store.getWorkflowRun(run.id)).toEqual(before);
+    }
+    // The placed run now keeps a start out, and one that only reads still joins and is recorded.
+    const start = await create(workingPath);
+    await expect(store.claimPendingWorkflowRun(start.id)).rejects.toMatchObject({
+      holderRunId: first.id,
+    });
+    expect(
+      await store.resumeWorkflowRun(reader.id, undefined, { ...readOnly, workingPath })
+    ).toMatchObject({ status: 'running', working_path: workingPath });
+
+    await store.failWorkflowRun(first.id, 'failed');
+    const before = await store.getWorkflowRun(first.id);
+    await expect(
+      store.resumeWorkflowRun(first.id, undefined, { workingPath: '/checkout/elsewhere' })
+    ).rejects.toThrow('only in the checkout it recorded');
+    expect(await store.getWorkflowRun(first.id)).toEqual(before);
+  });
+
   test('a paused run keeps its checkout, so a run that joined it does not stop its resume', async () => {
     const { store } = getHarness();
     const paused = await running('/checkout/paused');

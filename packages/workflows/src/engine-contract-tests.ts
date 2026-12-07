@@ -286,27 +286,6 @@ export function runWorkflowEngineContractTests(
       expect(executionCodebase).toBe('prepared-codebase');
     });
 
-    it.each([
-      { case: 'the caller names another directory', cwd: '/elsewhere', path: '/tmp/ops' },
-      { case: 'it recorded no checkout', cwd: '/tmp/ops', path: null },
-    ])('claims no run when $case', async ({ cwd, path }) => {
-      let claimed = false;
-      const store = resumableStore({
-        resumeWorkflowRun: async () => {
-          claimed = true;
-          return makeRun();
-        },
-      });
-      await expect(
-        makeEngine(makeDeps(providers, store)).resume({
-          ...resumeCallInput(),
-          cwd,
-          run: makeRun({ status: 'failed', working_path: path }),
-        })
-      ).rejects.toThrow('checkout');
-      expect(claimed).toBe(false);
-    });
-
     it('fails the admitted run, and executes nothing, when preparation moves it to another checkout', async () => {
       let failed: string | undefined;
       let loaded = false;
