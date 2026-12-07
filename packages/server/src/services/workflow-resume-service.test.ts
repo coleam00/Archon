@@ -86,6 +86,7 @@ const mockWorkflowDeps = {
     readCheckoutRefusal: async () => undefined,
     failWorkflowRun: mockStoreFailWorkflowRun,
     getWorkflowRunStatus: mockGetWorkflowRunStatus,
+    listCheckoutPaths: async () => [],
   },
 } as unknown as WorkflowDeps;
 mock.module('@archon/core/workflows/resolve-run-workflow', () => ({
@@ -537,6 +538,7 @@ describe('workflow continuation scanner', () => {
     expect(mockHydrateResumableRun).toHaveBeenCalledWith(expect.anything(), paused, cursor, {
       mutatesCheckout: true,
       workingPath: TEST_WORKTREE,
+      spellings: [TEST_WORKTREE],
     });
     expect(mockExecuteWorkflow).toHaveBeenCalledTimes(1);
     expect(mockExecuteWorkflow.mock.calls[0]?.[1]).toBe(platform);
@@ -580,6 +582,7 @@ describe('workflow continuation scanner', () => {
     expect(mockHydrateResumableRun).toHaveBeenCalledWith(expect.anything(), refreshed, undefined, {
       mutatesCheckout: true,
       workingPath: REFRESHED_WORKTREE,
+      spellings: [REFRESHED_WORKTREE],
     });
     expect(mockExecuteWorkflow.mock.calls[0]?.[2]).toBe('refreshed-conversation');
     expect(mockExecuteWorkflow.mock.calls[0]?.[3]).toBe(REFRESHED_WORKTREE);
