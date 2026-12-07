@@ -71,8 +71,8 @@ export function ToolCallAttentionSection({
       {/* The static notice is live; the ticking rows are not, so they never re-announce. */}
       <p role="status">
         {activityAfterProgress
-          ? 'Tool calls are silent, but the run recorded activity more recently. This notice is informational and is not in Needs you.'
-          : 'Tool calls have not reported progress. This is not proof the run is hung; it is informational and is not in Needs you.'}
+          ? 'Tool calls are silent, but the run recorded activity more recently.'
+          : 'Tool calls have not reported progress. This is not proof the run is hung.'}
       </p>
       <p className="text-text-secondary">
         {run.lastActivityAt == null

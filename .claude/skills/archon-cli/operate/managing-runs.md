@@ -256,9 +256,11 @@ An agent or loop node can sit open on a provider tool call or reported backgroun
 command that never finishes, such as a `while true; do ...; sleep 30; done` poll. The
 idle watchdog does not fire while that work is open. After
 `workflows.toolCallAttentionMs` without progress (30 minutes by default), the run raises
-`stalled_tool_calls` attention. The run stays `running`, so it is not an attention-queue
-item and the `--watch` stream does not report it. `workflow wait <run-id>`
-returns it as `attention.kind: "stalled_tool_calls"`, and `workflow status` prints it
+`stalled_tool_calls` attention. The run stays `running`. `workflow attention` and its
+`--watch` stream list it as a `stalled` item, one per stalled stream, naming the node
+(`run.node`), since when it is quiet (`quietSince`) and each open call (`calls`, with the
+shell command in `title` when the provider gives it). It takes no answer and closes when
+the calls progress or the run stops running. `workflow wait <run-id>` returns it as `attention.kind: "stalled_tool_calls"`, and `workflow status` prints it
 under the run.
 
 The engine first asks the agent: it writes a short factual message into the same
@@ -271,6 +273,9 @@ declare `turnMessages` takes it (Claude and Codex today, and a plugin that decla
 one that does not records that it cannot. `stallMessageLimit: 0` sends and records
 nothing. Set the limit in global or repository config; a run config file refuses it.
 
+- **Stop the one process** an open call names, when only that command hangs. The node
+  continues with its work intact, so prefer this over `end-turn`, which discards the
+  turn's unfinished work.
 - **`archon workflow end-turn <run-id>`** when the stalled work is done or useless and
   the rest of the run is worth keeping. It records a request; the live owner checks
   about every ten seconds and ends that turn if the same stall is still there. The

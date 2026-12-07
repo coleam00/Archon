@@ -1478,10 +1478,13 @@ inspect the run normally with `workflow get <run-id>`.
 ### `workflow attention`
 
 List, count, stream or read the [attention queue](/getting-started/operate/): readable paused
-runs that need an answer or inspection, plus observable provider usage- and rate-limit waits.
+runs that need an answer or inspection, stalled running runs, and observable provider usage- and rate-limit waits.
 Batch reads report unreadable stored rows and affected paused parents through `degraded` warnings, described below.
 Branch on `kind`: `attention` and `awaiting_response` accept answers, `usage_limit`
-continues automatically after reset, and `unreadable` needs inspection. `stopped` is an
+continues automatically after reset, and `unreadable` needs inspection. `stalled` is a node of
+a running run whose open `calls` made no progress since `quietSince`; it takes no answer, and
+[`workflow end-turn`](#workflow-end-turn) ends the turn and discards its unfinished work.
+`stopped` is an
 item whose last step ended in an outcome no step followed and left no ask; it takes no
 answer, and a new step on the item (not a run of a workflow that observes it),
 [ending the item](#workflow-end) or
@@ -2167,7 +2170,7 @@ instead of `settled`. A refusal exits 1 and prints `{ ok: false, error, message 
 `error` is `unknown` (nothing the caller may answer has the ref), `closed`, `moved`,
 `takes_no_answer` (an overdue wait is withdrawn, not answered), `already_answered`,
 `already_replaced`, `already_met` (waits an event already met), `not_an_ask` (a
-`--withdraw` of an item a paused run holds) or `error`. Withdrawing an ask or waits that are
+`--withdraw` of any other item, which cannot be withdrawn) or `error`. Withdrawing an ask or waits that are
 already withdrawn is not a refusal: it exits 0 with `{ ok: true, action: "withdraw",
 unchanged: true }`. The HTTP equivalents are
 `POST /api/attention/answer` and `POST /api/attention/withdraw`.
@@ -2556,8 +2559,8 @@ archon workflow wait <run-id> --json
 ```
 
 Before a result, open tools and reported background work remain running when silent. After
-`workflows.toolCallAttentionMs` without progress (30 minutes by default), attention
-shows their node, provider, sanitized description and idle duration. A silent turn
+`workflows.toolCallAttentionMs` without progress (30 minutes by default), a `stalled` item in
+[`workflow attention`](#workflow-attention) shows their node, provider, sanitized description and idle duration. A silent turn
 with no open tool or reported background work still fails after its node's
 `idle_timeout` and follows its existing retry policy. After a result, silence also
 counts toward `idle_timeout` while waiting for settlement, even with live work;
