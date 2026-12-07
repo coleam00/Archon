@@ -1357,7 +1357,6 @@
     "child_process": [
       "ChildProcess",
       "exec",
-      "execFile",
       "execFileSync",
       "execSync",
       "fork",
@@ -2130,11 +2129,6 @@
       "takeCachedUpdateNotice",
       "toSafeNameSegment",
       "validateAppDefaultsPaths"
-    ],
-    "packages/paths/src/plugin-process.ts": [
-      "confirmProcessGroupsGone",
-      "inspectProcessGroups",
-      "terminateWindowsTree"
     ],
     "packages/providers/src/index.ts": [
       "CODEX_CREDENTIAL_ENV",
