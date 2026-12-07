@@ -25,7 +25,10 @@ const stopPropagation = (event: { stopPropagation: () => void }): void => {
   event.stopPropagation();
 };
 
-/** The run's one status dot: live blue, still blue once not live, amber when quiet or paused. */
+/**
+ * The run's one status dot: live blue, still blue once not live, amber when quiet, paused or
+ * waiting to start.
+ */
 export function RunStatusDot({
   run,
   isLive,
@@ -35,7 +38,8 @@ export function RunStatusDot({
   isLive: boolean;
   quiet: boolean;
 }): ReactElement {
-  if (run.status === 'running' && !quiet) return <RunningDot live={isLive} />;
+  if (run.status === 'running' && !quiet && run.waitingToStart !== true)
+    return <RunningDot live={isLive} />;
   return (
     <span
       aria-hidden

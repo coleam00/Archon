@@ -72,6 +72,9 @@ function pausedStatusLabel(run: Run): string {
   return run.wait.kind === 'event' ? 'Waiting for event' : 'Waiting until scheduled time';
 }
 
+/** What every surface calls a run that no process has claimed yet (`Run.waitingToStart`). */
+export const WAITING_TO_START_LABEL = 'Waiting to start';
+
 /** What every surface calls a stall. */
 export const STALLED_LABEL = 'Stalled';
 
@@ -93,14 +96,15 @@ export function isStalled(
 
 /** The status whose colours a run is drawn in: a stalled run takes the amber of a waiting one. */
 export function runTone(
-  run: Pick<Run, 'status' | 'toolCallAttention' | 'ownerObservation'>
+  run: Pick<Run, 'status' | 'toolCallAttention' | 'ownerObservation' | 'waitingToStart'>
 ): RunStatus {
-  return isStalled(run) ? 'paused' : run.status;
+  return isStalled(run) || run.waitingToStart === true ? 'paused' : run.status;
 }
 
 // A stall outranks an unknown owner and a requested pause: it is the one to act on. So does an
 // owner that is gone, because no process is left to carry the pause out.
 function runningStatusLabel(run: Run): string {
+  if (run.waitingToStart === true) return WAITING_TO_START_LABEL;
   if (isStalled(run)) return `Running · ${STALLED_LABEL.toLowerCase()}`;
   if (run.ownerObservation === 'unreachable') return 'Running · owner not answering';
   if (run.operatorPause?.state === 'requested') return 'Running · pause requested';
@@ -113,9 +117,12 @@ function runningStatusLabel(run: Run): string {
  * server reports its owner `unreachable` or `unknown`; its status stays `running` because
  * only the engine or the operator changes it. Quiet output never makes a run not live.
  */
-export function isRunLive(run: Pick<Run, 'status' | 'ownerObservation'>): boolean {
+export function isRunLive(
+  run: Pick<Run, 'status' | 'ownerObservation' | 'waitingToStart'>
+): boolean {
   return (
     run.status === 'running' &&
+    run.waitingToStart !== true &&
     run.ownerObservation !== 'unreachable' &&
     run.ownerObservation !== 'unknown'
   );
@@ -123,7 +130,7 @@ export function isRunLive(run: Pick<Run, 'status' | 'ownerObservation'>): boolea
 
 /** A running run that is not live counts its time from launch, not as live progress. */
 export function runElapsedLabel(
-  run: Pick<Run, 'status' | 'ownerObservation'>,
+  run: Pick<Run, 'status' | 'ownerObservation' | 'waitingToStart'>,
   elapsed: string
 ): string {
   return run.status === 'running' && !isRunLive(run) ? `since launch ${elapsed}` : elapsed;
