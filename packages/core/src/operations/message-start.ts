@@ -17,9 +17,15 @@ const COMMANDS: ReadonlySet<string> = new Set([
   'worktree',
 ]);
 
-/** The command `message` holds; undefined when the message is an AI turn. */
-export function commandOf(message: string): ReturnType<typeof parseSlashCommand> | undefined {
-  if (!message.trim().startsWith('/')) return undefined;
+/**
+ * The command `message` holds; undefined when the message is an AI turn, or the arguments of
+ * `workflowName`, the workflow the request names, which are never parsed.
+ */
+export function commandOf(
+  message: string,
+  workflowName?: string
+): ReturnType<typeof parseSlashCommand> | undefined {
+  if (workflowName !== undefined || !message.trim().startsWith('/')) return undefined;
   const parsed = parseSlashCommand(message);
   return COMMANDS.has(parsed.command) ? parsed : undefined;
 }
@@ -29,8 +35,12 @@ export function commandOf(message: string): ReturnType<typeof parseSlashCommand>
  * Called before anything is created or prepared for the message. The other commands start
  * nothing new, and the run actions among them authorize their actor themselves.
  */
-export function assertMessageMayStart(message: string, actor: RunActor): void {
-  const command = commandOf(message);
+export function assertMessageMayStart(
+  message: string,
+  actor: RunActor,
+  workflowName?: string
+): void {
+  const command = commandOf(message, workflowName);
   if (!command || (command.command === 'workflow' && command.args[0] === 'run')) {
     requireStartActor(actor);
   }

@@ -108,10 +108,9 @@ export async function handleMessage(
     getLog().debug({ conversationId, userId }, 'orchestrator_message_received');
 
     // First, so a refused message leaves no conversation without an owner.
-    if (workflowName === undefined) assertMessageMayStart(message, actor);
-    else requireStartActor(actor);
+    assertMessageMayStart(message, actor, workflowName);
 
-    const parsed = workflowName === undefined ? commandOf(message) : undefined;
+    const parsed = commandOf(message, workflowName);
     if (parsed?.command === 'detach-project') {
       const reply = await handleDetachProject(
         platform,
