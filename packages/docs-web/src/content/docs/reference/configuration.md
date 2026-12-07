@@ -50,7 +50,7 @@ Settings are loaded in this order (later overrides earlier):
 2. **Global Config** - `~/.archon/config.yaml`
 3. **Repo Config** - `.archon/config.yaml` in repository
 4. **Environment Variables** - Process-level overrides
-5. **Per-user AI preferences** - Personal tiers and aliases for the acting user, and a personal default assistant for chat and, when it is `claude` or `codex`, the tiers nobody has set. A workflow node that names no provider, tier or alias uses the default from the config layers above
+5. **Per-user AI preferences** - Personal tiers and aliases for the acting user, and a personal default assistant for chat and, when it is `claude` or `codex`, the tiers nobody has set. A workflow node never takes its provider from the personal default directly: when it, its workflow and the run config give none, it uses the default from layers 1 to 4
 6. **Run config** - Sparse content selected for one fresh run
 7. **Explicit run model bindings** - Repeatable `--model` or HTTP `tiers`/`aliases`, per named binding
 

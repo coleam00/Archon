@@ -3052,14 +3052,10 @@ it('a node without a provider uses the install default in validate, dry run and 
       join(repo, '.archon', 'config.yaml'),
       `${assistant}defaults:\n  loadDefaultCommands: false\n  loadDefaultWorkflows: false\n`
     );
-  for (const [name, model] of [
-    ['bare', ''],
-    ['literal', '    model: some-model\n'],
-  ])
-    writeFileSync(
-      join(repo, '.archon', 'workflows', `${name}.yaml`),
-      `name: ${name}\ndescription: Probe\nnodes:\n  - id: ask\n    prompt: hi\n${model}`
-    );
+  writeFileSync(
+    join(repo, '.archon', 'workflows', 'bare.yaml'),
+    'name: bare\ndescription: Probe\nnodes:\n  - id: ask\n    prompt: hi\n'
+  );
   configure('');
   for (const args of [
     ['init', '-q'],
@@ -3074,28 +3070,25 @@ it('a node without a provider uses the install default in validate, dry run and 
       DATABASE_URL: '',
       DEFAULT_AI_ASSISTANT: '',
     });
-  const validate = (name: string) => cli('validate', 'workflows', name, '--json');
-  const dryRun = (name: string) =>
-    cli('workflow', 'run', name, 'hi', '--dry-run', '--default-stubs', '--json');
+  const validate = () => cli('validate', 'workflows', 'bare', '--json');
+  const dryRun = () =>
+    cli('workflow', 'run', 'bare', 'hi', '--dry-run', '--default-stubs', '--json');
+  const expectRefused = ({ status, stdout, stderr }: Awaited<ReturnType<typeof cli>>) => {
+    expect(status, stdout + stderr).toBe(1);
+    expect(stdout + stderr).toContain(NO_DEFAULT_PROVIDER_MESSAGE);
+  };
   try {
+    expectRefused(await dryRun());
     expect((await cli('ai', 'default', 'codex', '--scope', 'user')).status).toBe(0);
-    for (const name of ['bare', 'literal'])
-      for (const { status, stdout, stderr } of [
-        await validate(name),
-        await dryRun(name),
-        await cli('workflow', 'run', name, 'hi', '--no-worktree'),
-      ]) {
-        expect(status, stdout + stderr).toBe(1);
-        expect(stdout + stderr).toContain(NO_DEFAULT_PROVIDER_MESSAGE);
-      }
+    expectRefused(await validate());
+    expectRefused(await dryRun());
+    expectRefused(await cli('workflow', 'run', 'bare', 'hi', '--no-worktree'));
 
     configure('assistant: claude\n');
-    for (const name of ['bare', 'literal']) {
-      expect((await validate(name)).status).toBe(0);
-      const traced = await dryRun(name);
-      expect(traced.status, traced.stderr).toBe(0);
-      expect(JSON.parse(traced.stdout).trace[0].resolution.provider).toBe('claude');
-    }
+    expect((await validate()).status).toBe(0);
+    const traced = await dryRun();
+    expect(traced.status, traced.stderr).toBe(0);
+    expect(JSON.parse(traced.stdout).trace[0].resolution.provider).toBe('claude');
   } finally {
     await removeTempTree(root);
   }

@@ -636,7 +636,7 @@ Commands:
   ai capacity release <id>   Release a held attempt whose owner process you verified is gone
   ai default <p> [<model>]   Set the default assistant (+ chat model) [--scope user|install]
                              A --scope user default covers chat and, for claude and codex, the tiers nobody has set.
-                             A workflow node that names no provider, tier or alias uses the install or repo default.
+                             A workflow node uses the install or repo default when it, its workflow and --config give no provider.
   telemetry status           Show anonymous telemetry state (enabled, reason, ID, host)
   telemetry reset            Rotate the anonymous install UUID
   telemetry no-match         Record an agent decision that no workflow fits
