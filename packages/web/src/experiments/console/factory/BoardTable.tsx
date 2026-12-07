@@ -4,13 +4,13 @@
  * same `useCardList` read the cards use. Merges before the Merged column's window are listed
  * only on request, so the first read stays the size of the board. The State cell holds the
  * card's state label and, for an item with open asks, the card's Needs you button after it
- * (`NeedsYouLink.tsx`).
+ * (`NeedsYouLink.tsx`), and for a stalled run the card's link to it (`StalledLink.tsx`).
  */
 import { useState, type ReactElement, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { displayItemKey } from '../lib/item-key';
 import { StateLabel } from '../routes/board/ItemCard';
-import { runPath, runToOpen } from '../routes/board/standing';
+import { runPath, runToOpen, stalledRunId } from '../routes/board/standing';
 import { useCardList } from './FactoryCards';
 import { timeToMerged } from './lib/board-numbers';
 import {
@@ -24,6 +24,7 @@ import {
 import { durationWords } from './lib/duration';
 import type { CardProgress } from './lib/item-card';
 import { NeedsYouLink } from './NeedsYouLink';
+import { StalledLink } from './StalledLink';
 import { orderOf } from './lib/work-orders';
 
 export function BoardTable({
@@ -140,6 +141,7 @@ function BoardRow({
   const run = runToOpen(read);
   const order = orderOf(read);
   const toMerge = timeToMerged(read);
+  const stalledRun = stalledRunId(read);
   return (
     <tr data-row={read.item.key} className="border-b border-border">
       <Cell>
@@ -168,6 +170,9 @@ function BoardRow({
           <StateLabel read={read} />
           {progress.needsYou === null ? null : (
             <NeedsYouLink projectId={projectId} itemKey={read.item.key} count={progress.needsYou} />
+          )}
+          {stalledRun === undefined ? null : (
+            <StalledLink projectId={projectId} runId={stalledRun} />
           )}
         </span>
       </Cell>
