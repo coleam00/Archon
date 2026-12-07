@@ -83,8 +83,13 @@ const mockLoadConfig = mock(async () => loadConfigResult);
 // Per-user prefs store (Phase 3 --scope user surface)
 let userPrefsResult: Record<string, unknown> = {};
 const mockGetUserAiPrefs = mock(async (_userId: string) => userPrefsResult);
-const mockSetUserTiers = mock(async (_userId: string, _patch: unknown) => {});
-const mockSetUserAliases = mock(async (_userId: string, _patch: unknown) => {});
+type Dropped = { kind: 'entries'; names: string[] } | undefined;
+const mockSetUserTiers = mock(
+  async (_userId: string, _patch: unknown): Promise<Dropped> => undefined
+);
+const mockSetUserAliases = mock(
+  async (_userId: string, _patch: unknown): Promise<Dropped> => undefined
+);
 const mockSetUserDefault = mock(
   async (_userId: string, _provider: string | null, _model: string | null) => {}
 );
@@ -487,6 +492,15 @@ describe('--scope user (per-user prefs, Phase 3)', () => {
     expect(await aiTierUnsetCommand('medium', 'user')).toBe(0);
     expect(mockSetUserTiers).toHaveBeenCalledWith('u1', { medium: null });
     expect(mockUpdateGlobalConfig).not.toHaveBeenCalled();
+  });
+
+  it('a tier or alias set names the invalid stored entries it removed', async () => {
+    mockSetUserTiers.mockResolvedValueOnce({ kind: 'entries', names: ['medium'] });
+    expect(await aiTierSetCommand('small', 'claude', 'opus', undefined, 'user')).toBe(0);
+    expect(out()).toContain('medium');
+    mockSetUserAliases.mockResolvedValueOnce({ kind: 'entries', names: ['@broken'] });
+    expect(await aiAliasSetCommand('@other', 'claude', 'opus', undefined, 'user')).toBe(0);
+    expect(out()).toContain('@broken');
   });
 
   it('default --scope user → per-user default provider (model pin cleared)', async () => {
