@@ -152,18 +152,22 @@ async function collectPackMatches(
  * answers to the name wins, because discovery lists it; only when none does, a malformed
  * workflow folder that answers to the name throws its discovery load error rather than
  * reading as not found. An unreadable root, pack or workflow folder fails the lookup.
- * An invalid pack directory is skipped: no workflow name attributes to it.
+ * An invalid pack directory is skipped: no workflow name attributes to it. So is
+ * `skipPack`, a pack that discovery drops.
  */
 export async function findPackagedWorkflowAt(
   workflowsRoot: string,
-  name: string
+  name: string,
+  skipPack?: string
 ): Promise<RawWorkflowFile | null> {
   const { packs, errors } = await readScopePacks(workflowsRoot);
   const unreadable = errors.find(error => error.errorType === 'read_error');
   if (unreadable !== undefined) throw loadErrorToError(unreadable);
 
   const matches: PackagedMatches = { files: [], folderErrors: [] };
-  for (const pack of packs) await collectPackMatches(pack.name, pack.path, name, matches);
+  for (const pack of packs) {
+    if (pack.name !== skipPack) await collectPackMatches(pack.name, pack.path, name, matches);
+  }
   return singleMatch(matches, name);
 }
 
@@ -181,16 +185,41 @@ function singleMatch(matches: PackagedMatches, name: string): RawWorkflowFile | 
 /**
  * The project root as a pack folder. A root manifest that does not read as a pack is no
  * pack here: discovery reports it as that pack's load error, and the project's other
- * workflows still resolve. Two copies of the pack still fail every lookup, because
- * discovery loads neither and a save or delete must not pick one.
+ * workflows still resolve. With two copies of the pack it returns that error, which
+ * `findBesideTwoCopies` handles.
  */
-async function projectPackFolder(projectRoot: string): Promise<SourcePackFolder | null> {
+async function projectPackFolder(
+  projectRoot: string
+): Promise<SourcePackFolder | AmbiguousSourcePackError | null> {
   try {
     return await sourcePackFolder(projectRoot);
   } catch (error) {
-    if (error instanceof AmbiguousSourcePackError) throw error;
-    return null;
+    return error instanceof AmbiguousSourcePackError ? error : null;
   }
+}
+
+/**
+ * A project workflow by name when the project holds two copies of its root pack. Discovery
+ * loads neither copy and lists the project's other workflows, so the lookup skips the
+ * nested copy as discovery does. A name that nothing else answers to and a copy declares
+ * is refused: a save or delete must not pick a copy.
+ */
+async function findBesideTwoCopies(
+  projectRoot: string,
+  workflowsRoot: string,
+  name: string,
+  twoCopies: AmbiguousSourcePackError
+): Promise<RawWorkflowFile | null> {
+  const pack = twoCopies.packName;
+  const found =
+    (await findFlatWorkflowAt(workflowsRoot, name)) ??
+    (await findPackagedWorkflowAt(workflowsRoot, name, pack));
+  if (found !== null) return found;
+  const matches: PackagedMatches = { files: [], folderErrors: [] };
+  await collectPackMatches(pack, projectRoot, name, matches);
+  await collectPackMatches(pack, join(workflowsRoot, pack), name, matches);
+  if (matches.files.length > 0) throw twoCopies;
+  return null;
 }
 
 /**
@@ -203,8 +232,12 @@ export async function findProjectWorkflowAt(
   projectRoot: string,
   name: string
 ): Promise<RawWorkflowFile | null> {
-  const found = await findWorkflowAt(join(projectRoot, getWorkflowFolderSearchPaths()[0]), name);
+  const workflowsRoot = join(projectRoot, getWorkflowFolderSearchPaths()[0]);
   const pack = await projectPackFolder(projectRoot);
+  if (pack instanceof AmbiguousSourcePackError) {
+    return findBesideTwoCopies(projectRoot, workflowsRoot, name, pack);
+  }
+  const found = await findWorkflowAt(workflowsRoot, name);
   if (pack === null) return found;
   const matches: PackagedMatches = { files: [], folderErrors: [] };
   await collectPackMatches(pack.name, pack.dir, name, matches);
