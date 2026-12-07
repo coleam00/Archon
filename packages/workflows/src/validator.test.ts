@@ -2735,6 +2735,23 @@ describe('validateWorkflowResources — provider resolution', () => {
     ]);
   });
 
+  // A run and a dry run refuse it; validate only warns, so a workflow can be saved before
+  // its provider is installed.
+  test('a provider that is not installed is a warning naming the fix', async () => {
+    const workflow = makeWorkflow('test', [prompt('draft', { provider: 'retired' })]);
+    const issues = await validateWorkflowResources(workflow, tmpDir, providerRegistry);
+
+    expect(issues.filter(issue => issue.level === 'error')).toEqual([]);
+    expect(issues.filter(issue => issue.field === 'provider')).toEqual([
+      expect.objectContaining({
+        level: 'warning',
+        nodeId: 'draft',
+        message: expect.stringContaining("Unknown provider: 'retired'"),
+        hint: expect.stringContaining('Install the provider'),
+      }),
+    ]);
+  });
+
   test('an explicit provider needs no default', async () => {
     const workflow = makeWorkflow('test', [prompt('draft', { provider: 'claude' })]);
     const draft = workflow.nodes[0];

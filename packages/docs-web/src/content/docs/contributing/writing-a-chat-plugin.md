@@ -406,6 +406,7 @@ Each optional feature is a capability in the descriptor plus a method on the plu
 | --- | --- | --- |
 | `runEvents` | `onRunEvent` | Workflow progress, approval requests and results for runs started in one of your conversations |
 | `attentionNotices` | `attentionNotice` | A message to a place the operator chose when any run needs attention |
+| `stallNotices` | `attentionNotice` | Also a `stalled` notice when a running run's tool calls report no progress; needs `attentionNotices` |
 | `resultFooter` | `resultFooter` | Cost and token use after a reply |
 
 To render an approval request, offer each of its decisions as a control and send the click with `ctx.runAction`. Include the `nodeId` and `pauseId` you were given, so a click on an old message cannot answer a newer question. Show the `message` of a `forbidden` or `refused` answer only to the person who clicked.
@@ -413,6 +414,33 @@ To render an approval request, offer each of its decisions as a control and send
 An attention notice goes to a [route the operator configures](/guides/workflow-triggers/#get-notified-in-chat). You receive the route's `destination` unchanged and decide what it means. Return a `conversationId` if you can post the follow-up in the same thread. Slack's [`attention.ts`](https://github.com/coleam00/Archon/blob/dev/packages/chat-slack/src/attention.ts) shows every form.
 
 When you declare `runEvents`, implement `failNextRunEvent` in the test. The suite uses it to check that a failed rendering does not end the connection. The [contract README](https://github.com/coleam00/Archon/blob/dev/packages/chat-contract/README.md) describes every message and the other descriptor fields.
+
+## Load it into Archon
+
+Add the plugin to the global config, `~/.archon/config.yaml`, with absolute paths. `which bun` prints the path for `command`:
+
+```yaml
+chat:
+  plugins:
+    - plugin: example
+      command: /absolute/path/to/bun
+      args: [--no-env-file, /absolute/path/to/archon-chat-example/src/main.ts]
+```
+
+`plugin` is the `id` in your descriptor. `archon doctor` checks the entry without starting it. [Run a chat plugin from a command](/reference/configuration/#run-a-chat-plugin-from-a-command) has the rules.
+
+Stop a running server, set the plugin's variables and start it again, with your platform's own values:
+
+```sh
+export EXAMPLE_CHAT_URL='wss://chat.example.com/socket'
+export EXAMPLE_CHAT_TOKEN='your-token'
+export EXAMPLE_CHAT_ALLOWED_USER_IDS='your-user-id'
+archon serve
+```
+
+The server logs `chat.plugin.started`, and `activePlatforms` in `GET /api/health` lists `Chat: example`. A plugin that is not connected shows its state there. `Chat: example (failed)` means a setting is missing or the plugin cannot start. `Chat: example (starting)` that does not change means the platform cannot be reached. If it is not listed at all, the server log has `Chat plugin not loaded` with the entry and the reason.
+
+Restart the server after you change the plugin's code. Remove the entry to unload the plugin at the next start.
 
 ## Publish it
 
@@ -434,24 +462,10 @@ Then [build and release the executable](/guides/publishing-plugins/#build-and-re
 PLUGIN_BINARY="$PWD/dist/archon-chat-example-linux-x64" bun test ./conformance.test.ts
 ```
 
-## Load it into Archon
-
-The server loads only chat plugins that `archon plugin add` installed, and that command installs only from a GitHub release. There is no way to point the server at a local directory. To try a build before you announce it, publish it under a tag such as `v0.1.0-rc.1`, mark the release as a prerelease and install that tag:
+Remove the `chat.plugins` entry before you run the release. While both are there, the server uses the installed plugin and refuses the entry.
 
 ```sh
-archon plugin add owner/repo@v0.1.0-rc.1
-archon plugin list
+archon plugin add owner/repo@v0.1.0
 ```
 
-Installation starts the plugin, reads its descriptor and stops it. Stop a running server, set the plugin's variables and start it again, with your platform's own values:
-
-```sh
-export EXAMPLE_CHAT_URL='wss://chat.example.com/socket'
-export EXAMPLE_CHAT_TOKEN='your-token'
-export EXAMPLE_CHAT_ALLOWED_USER_IDS='your-user-id'
-archon serve
-```
-
-The server logs `chat.plugin.started`, and `activePlatforms` in `GET /api/health` lists `Chat: example`. A plugin that is not connected shows its state there. `Chat: example (failed)` means a setting is missing or the plugin cannot start. `Chat: example (starting)` that does not change means the platform cannot be reached.
-
-[Publish a plugin](/guides/publishing-plugins/#chat-plugins) has the rules for installs, restarts and the plugin index.
+Installation starts the plugin, reads its descriptor and stops it. Restart the server to load it. [Publish a plugin](/guides/publishing-plugins/#chat-plugins) has the rules for installs, restarts and the plugin index.

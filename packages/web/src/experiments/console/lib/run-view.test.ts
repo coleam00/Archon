@@ -28,6 +28,15 @@ describe('runPosition', () => {
     ).toEqual({ kind: 'starting' });
   });
 
+  test('a paused run, one waiting to start or one whose owner is gone is not said to be starting', () => {
+    expect(runPosition({ ...startingRun, status: 'paused' })).toBeNull();
+    expect(runPosition({ ...startingRun, waitingToStart: true })).toBeNull();
+    expect(runPosition({ ...startingRun, ownerObservation: 'unreachable' })).toBeNull();
+    expect(
+      runActivity({ ...startingRun, ownerObservation: 'unreachable' }, Date.now())?.kind
+    ).not.toBe('starting');
+  });
+
   test('a run between steps says how many are done', () => {
     expect(
       runPosition({

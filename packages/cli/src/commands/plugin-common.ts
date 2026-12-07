@@ -16,6 +16,12 @@ export interface PluginEnvironment {
   rawUrl?: string;
 }
 
+/** What `archon plugin` needs beyond an install. */
+export interface PluginCommandEnvironment extends PluginEnvironment {
+  /** The install's own config file, where `list` finds the plugins run from a command. */
+  configPath: string;
+}
+
 /**
  * A name forge discovery never treats as a plugin: it does not start with
  * `archon-forge-`, so a half-written binary is never executed by a concurrent scan.

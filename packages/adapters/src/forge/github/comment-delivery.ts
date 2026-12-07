@@ -77,11 +77,13 @@ export class CommentDelivery {
 
   constructor(private readonly options: CommentDeliveryOptions) {}
 
-  /** Remember the triggering user so the reply on this thread is authored under their identity. */
+  /**
+   * Remember the triggering user so the reply on this thread is authored under their
+   * identity. Without one the thread's earlier user is forgotten and the bot replies.
+   */
   rememberActor(conversationId: string, userId: string | undefined): void {
-    if (this.options.appMode && this.options.getUserToken && userId) {
-      this.actorByConversation.set(conversationId, userId);
-    }
+    if (userId) this.actorByConversation.set(conversationId, userId);
+    else this.actorByConversation.delete(conversationId);
   }
 
   /**

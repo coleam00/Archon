@@ -51,6 +51,7 @@ import type {
 } from './store/event-types';
 import type { IRunResumeStore } from './store/resume-store';
 import type { DagResumeSnapshot } from './store/resume-snapshot';
+import type { StoppedItemRunsScope } from './store/stopped-items';
 import type { WorkflowRunFailureOptions } from './workflow-run-failure';
 import type {
   DeletedWorkflowRun,
@@ -75,6 +76,7 @@ export * from './store/event-feed';
 export * from './store/event-types';
 export * from './store/resume-snapshot';
 export * from './store/run-writes';
+export * from './store/stopped-items';
 export type { WorkflowRunFailureOptions } from './workflow-run-failure';
 
 /** Composite primary key identifying a single persisted node session row. */
@@ -142,17 +144,6 @@ export interface MetricRecordRow {
   metrics: unknown;
   /** The raw `structured_output.metric_dimensions` value, when the output has one. */
   metricDimensions?: unknown;
-}
-
-/**
- * What a stopped-item read covers (`IWorkflowStore.listStoppedItemRuns`): the stops among
- * `runs`, and the stop of each item in `items` whose last step (not an `observes: true` run)
- * stopped it. A reader names the items whose stops a change may show or hide
- * (`itemsAffectedBy`).
- */
-export interface StoppedItemRunsScope {
-  runs: readonly string[];
-  items: readonly string[];
 }
 
 /**
@@ -431,6 +422,14 @@ export interface IWorkflowStore
    * order; a scope that covers nothing returns none without reading.
    */
   listStoppedItemRuns(scope?: StoppedItemRunsScope): Promise<AttentionRead<WorkflowRun>[]>;
+  /**
+   * The failed top-level runs that observe their item and recorded so when they failed
+   * (`observerFailedMetadata`), oldest first, while no later run of the same workflow exists on
+   * the item and no resume is scheduled. A run whose outcome is unknown is a stop
+   * (`listStoppedItemRuns`) and not listed here. With `runIds`, only those among them. A store
+   * without items has none.
+   */
+  listFailedObserverRuns(runIds?: readonly string[]): Promise<AttentionRead<WorkflowRun>[]>;
   /** `pending`, `running` or `paused` runs, sub-runs included, oldest first; see `OwnerObserver`. */
   listUnfinishedRuns(): Promise<AttentionRead<WorkflowRun>[]>;
   deleteOldWorkflowRuns(olderThanDays: number): Promise<{ runs: DeletedWorkflowRun[] }>;

@@ -42,7 +42,6 @@ export interface ResultSpendState {
 export interface ResultUsage {
   spend: QuerySpend;
   tokens: TokenUsage | undefined;
-  resolvedModelId: string | undefined;
 }
 
 /** How a result ended the turn, read from its structured fields only. */
@@ -58,7 +57,7 @@ export interface ResultVerdict {
 export function resultUsage(state: ResultSpendState, resultMsg: SDKResultMessage): ResultUsage {
   // The SDK's cost and per-model totals are cumulative for the session; report
   // this result's share, advancing the baseline for any later result in this query.
-  // Typed as required, but it crosses an IPC boundary (see selectResolvedModelId).
+  // Typed as required, but it crosses an IPC boundary.
   const modelUsage = (resultMsg.modelUsage as Record<string, ModelUsage> | undefined) ?? {};
   const baselineKind = state.spendBaseline.kind;
   const spend = spendSince(state.spendBaseline, { costUsd: resultMsg.total_cost_usd, modelUsage });
@@ -75,7 +74,6 @@ export function resultUsage(state: ResultSpendState, resultMsg: SDKResultMessage
     }
     state.spendBaseline = { kind: 'known', spend: cumulative };
   }
-  const resolvedModelId = selectResolvedModelId(spend.modelUsage);
   // Results without per-model totals retain the SDK's query-scoped main-agent usage.
   // With cumulative totals but no usable baseline, omit tokens rather than count earlier turns.
   const resultTokens =
@@ -91,7 +89,6 @@ export function resultUsage(state: ResultSpendState, resultMsg: SDKResultMessage
   return {
     spend,
     tokens: state.queryTokensUnknown ? undefined : resultTokens,
-    resolvedModelId,
   };
 }
 
@@ -200,7 +197,8 @@ export function resultChunk(
   resultMsg: SDKResultMessage,
   usage: ResultUsage,
   verdict: ResultVerdict,
-  tokensUnknown: boolean
+  tokensUnknown: boolean,
+  answeringModel: string | undefined
 ): ResultChunk {
   const { failure } = verdict;
   // Built by assignment on a typed value so a misspelled key fails to compile.
@@ -216,7 +214,7 @@ export function resultChunk(
   const stopReason = claudeStopReason(resultMsg);
   if (stopReason !== undefined) result.stopReason = stopReason;
   if (resultMsg.num_turns !== undefined) result.numTurns = resultMsg.num_turns;
-  if (usage.resolvedModelId) result.resolvedModel = { id: usage.resolvedModelId };
+  if (answeringModel !== undefined) result.resolvedModel = { id: answeringModel };
   return result;
 }
 
@@ -260,44 +258,6 @@ function normalizeClaudeUsage(usage?: {
     ...(typeof cacheWrite === 'number' ? { cacheWrite } : {}),
     ...(typeof total === 'number' ? { total } : {}),
   };
-}
-
-/**
- * Pick the concrete model that did the bulk of a turn's work from the SDK's
- * per-model usage record.
- *
- * More than one entry is reachable for a single turn: a subagent pinned to
- * another model via `agents:`, or a `fallbackModel` takeover. Key insertion
- * order happens to put the main model first today, but nothing in the SDK
- * guarantees it — so select by greatest output-token count (the main model
- * produces the bulk of the output) and WARN whenever the record is ambiguous,
- * so a multi-model turn is visible instead of silently collapsed.
- *
- * `modelUsage` is non-optional in the SDK types but arrives over an IPC
- * boundary, so the absent/empty cases stay guarded — absence yields undefined
- * and the caller omits `resolvedModel` entirely rather than inventing a value.
- * On a tie (or output counts the SDK didn't send) the first key wins, which is
- * exactly the pre-#2314 behavior — safe, and the warning still fires.
- */
-function selectResolvedModelId(
-  modelUsage: Record<string, ModelUsage> | undefined
-): string | undefined {
-  if (!modelUsage) return undefined;
-  const entries = Object.entries(modelUsage);
-  if (entries.length === 0) return undefined;
-  if (entries.length === 1) return entries[0][0];
-
-  const outputTokensOf = (usage: ModelUsage): number =>
-    Number.isFinite(usage.outputTokens) ? usage.outputTokens : 0;
-  let selected = entries[0];
-  for (const entry of entries.slice(1)) {
-    if (outputTokensOf(entry[1]) > outputTokensOf(selected[1])) selected = entry;
-  }
-  getLog().warn(
-    { models: entries.map(([id]) => id), selected: selected[0] },
-    'claude.resolved_model_ambiguous'
-  );
-  return selected[0];
 }
 
 /** The result's stop reason in ACP's names; `undefined` for a native reason ACP has no name for. */

@@ -34,11 +34,15 @@ import type { TransactionQuery } from './resource-slots';
  * states it seeks an item's steps by that index.
  */
 export function stepRun(alias: string): string {
-  const column = `${alias}.metadata`;
-  const observes = getDialect().jsonText(column, OBSERVES_ITEM_METADATA_KEY);
+  return `${recordedText(`${alias}.metadata`, OBSERVES_ITEM_METADATA_KEY)} IS NULL`;
+}
+
+/** SQL for a metadata key's value as text, or NULL when the metadata does not parse (SQLite). */
+export function recordedText(column: string, key: string): string {
+  const value = getDialect().jsonText(column, key);
   return getDatabaseType() === 'sqlite'
-    ? `CASE WHEN json_valid(${column}) THEN ${observes} END IS NULL`
-    : `${observes} IS NULL`;
+    ? `CASE WHEN json_valid(${column}) THEN ${value} END`
+    : value;
 }
 
 /**

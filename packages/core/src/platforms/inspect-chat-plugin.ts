@@ -4,12 +4,15 @@ import { inspectChat, type ChatPluginDescriptor } from '@archon/chat-contract';
 import { terminateTree, validateCommand } from '@archon/paths/plugin-process';
 import { PluginProtocolMismatchError } from '@archon/provider-contract/plugin';
 
-export async function inspectChatPlugin(executable: string): Promise<ChatPluginDescriptor> {
+export async function inspectChatPlugin(
+  executable: string,
+  ...args: string[]
+): Promise<ChatPluginDescriptor> {
   const failure = (): Error => new Error(`Chat plugin ${executable} failed initialize`);
   if (validateCommand(executable)) throw failure();
   let child;
   try {
-    child = spawn(executable, [], {
+    child = spawn(executable, args, {
       detached: process.platform !== 'win32',
       windowsHide: true,
       stdio: ['pipe', 'pipe', 'ignore'],

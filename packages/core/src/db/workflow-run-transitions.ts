@@ -53,6 +53,7 @@ import { placeClaimedRun } from './checkout-claim';
 import { continuedItem, ensureItem } from './items';
 import { insertWorkflowEvent } from './workflow-events';
 import { assertPublicConversation, ensureWorkflowOriginAnchor } from './workflow-origin-anchor';
+import { observerFailedMetadata } from '@archon/workflows/schemas/item-role';
 import { normalizeWorkflowRun, type WorkflowRunRow } from './workflow-run-normalization';
 import { getWorkflowRunStatus } from './workflow-run-reads';
 import {
@@ -531,6 +532,7 @@ export async function failWorkflowRun(
   try {
     const artifacts = await observeRunTerminalArtifacts(id);
     result = await getDatabase().withTransaction(async query => {
+      const locked = await lockedRunRow(query, id);
       const update = await query(
         `UPDATE remote_agent_workflow_runs
          SET status = 'failed', completed_at = ${dialect.now()}, metadata = ${dialect.jsonMerge(metadataWithoutPriorFailure, 2)}
@@ -543,6 +545,7 @@ export async function failWorkflowRun(
           id,
           JSON.stringify({
             error,
+            ...observerFailedMetadata(normalizeMetadata(locked?.metadata, { workflowRunId: id })),
             ...(changeSize !== undefined ? { [CHANGE_SIZE_METADATA_KEY]: changeSize } : {}),
             ...(exitReason !== undefined
               ? {

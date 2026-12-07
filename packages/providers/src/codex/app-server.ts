@@ -25,6 +25,7 @@ import type { ServerRequest } from './protocol/ServerRequest';
 import type { CodexBinary } from './binary-resolver';
 import { terminateTree } from '@archon/paths/plugin-process';
 import { envPathKey } from '@archon/paths/env-path';
+import { refuseIfNetworkBlocked } from '@archon/paths/network-guard';
 
 const TOOL_CALL_METHOD = 'item/tool/call';
 
@@ -35,6 +36,15 @@ function getLog(): ReturnType<typeof createLogger> {
 }
 
 export type ProcessGroupOwner = 'connection' | 'host';
+
+/**
+ * Starts the real binary. It is native, so the test network guard cannot reach it once it
+ * runs: in a test run it refuses to start it instead. Tests inject a fake spawner.
+ */
+const spawnCodex: Spawner = (command, args, options) => {
+  refuseIfNetworkBlocked(`starting the Codex binary (${command})`);
+  return spawn(command, args, options) as ChildProcessWithoutNullStreams;
+};
 
 /** Process spawner, injectable so tests drive a fake child instead of a real process. */
 export type Spawner = (
@@ -269,7 +279,7 @@ export class AppServerConnection {
     binary: CodexBinary,
     args: string[],
     env: Record<string, string>,
-    spawner: Spawner = spawn as unknown as Spawner,
+    spawner: Spawner = spawnCodex,
     {
       protectedEnvKeys,
       runId,

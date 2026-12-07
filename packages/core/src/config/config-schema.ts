@@ -87,6 +87,8 @@ export const globalConfigFileSchema = z
         runs: positiveInt,
       })
       .partial(),
+    /** Chat plugins run from a command. Each entry is checked when it is loaded, so a bad one stops only itself. */
+    chat: z.object({ plugins: z.array(z.unknown()) }).partial(),
     /** Owned by `@archon/forge` (`forgePluginConfigSchema`), validated by its host callers. */
     forge: z.unknown(),
   })

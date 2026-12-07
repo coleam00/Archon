@@ -36,8 +36,6 @@ export interface RunsFeedProps {
   showProject: boolean;
   draftProject: { id: string; path: string } | null;
   selectedRunId: string | null;
-  /** Run ids whose actions are currently shown in the pending-input banner. */
-  promotedRunIds: ReadonlySet<string>;
   /** Heading of the finished runs: on the Running tab they are the ones that just ended. */
   recentLabel: string;
   /** How the active runs are laid out: a card each, or a row each in one table. */
@@ -66,7 +64,6 @@ export function RunsFeed({
   showProject,
   draftProject,
   selectedRunId,
-  promotedRunIds,
   recentLabel,
   view,
   expanded,
@@ -93,7 +90,6 @@ export function RunsFeed({
                 runs={active}
                 showProject={showProject}
                 selectedRunId={selectedRunId}
-                promotedRunIds={promotedRunIds}
                 expanded={expanded}
               />
             ) : (
@@ -103,7 +99,6 @@ export function RunsFeed({
                   run={run}
                   showProject={showProject}
                   selected={run.id === selectedRunId}
-                  inputPromoted={promotedRunIds.has(run.id)}
                   expanded={expanded}
                 />
               ))

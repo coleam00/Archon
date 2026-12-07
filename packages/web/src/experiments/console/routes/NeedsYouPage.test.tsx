@@ -78,26 +78,22 @@ const web: RunsAttention = {
       nodeId: 'review',
       resumeAt: '2026-12-02T00:00:00.000Z',
     }),
-    paused('unreadable', 'issue-5', {
-      kind: 'unreadable',
-      runId: 'unreadable',
-      reason: 'malformed_gate',
-      detail: 'no gate recorded',
-    }),
   ],
-  ownerLost: [
+  stuck: [
     {
       runId: 'lost',
       workflow: 'build',
       projectId: 'web',
       projectName: 'web',
       itemKey: 'issue-6',
-      observedStatus: 'running',
-      start: null,
+      label: 'Owner gone',
+      reason: 'The process that ran it is gone.',
+      command: null,
+      resumable: true,
     },
   ],
   asks: [ask('ask:a1', 'web')],
-  entries: [entry('stopped', 'issue-7'), entry('refused_start', 'issue-8')],
+  entries: [entry('preparation_lost', 'issue-7'), entry('refused_start', 'issue-8')],
   answerRefusals: {},
   itemIds: new Set<string>(),
   refs: new Set<string>(),
@@ -105,7 +101,7 @@ const web: RunsAttention = {
 };
 
 const CARDS =
-  '[data-attention-entry], [data-owner-lost-run-id], [data-pending-run-id], [data-needs-row]';
+  '[data-attention-entry], [data-stuck-run-id], [data-pending-run-id], [data-needs-row]';
 
 /** The page at `path`: each card it draws with its buttons, its status and its tab's badge. */
 function page(path: string): {
@@ -126,7 +122,7 @@ function page(path: string): {
   );
   const doc = dom.document as unknown as Document;
   const idOf = (card: Element): string =>
-    ['data-attention-entry', 'data-owner-lost-run-id', 'data-pending-run-id', 'data-needs-row']
+    ['data-attention-entry', 'data-stuck-run-id', 'data-pending-run-id', 'data-needs-row']
       .map(name => card.getAttribute(name))
       .find(id => id !== null) ?? '';
   return {
@@ -154,20 +150,19 @@ test("a project's tab shows every kind the install's page shows, with the same a
   // The ask's row names its project on the install's page only.
   expect(project.cards).toEqual(install.cards.map(card => card.replace('· web', '')));
   expect(project.cards.map(card => card.split(' | ')[0])).toEqual([
-    'stopped:issue-7',
+    'preparation_lost:issue-7',
     'refused_start:issue-8',
     'lost',
     'question',
     'gate',
     'limit',
-    'unreadable',
     'item-ask:a1',
   ]);
   // A dismissed item would still need an answer, and the count would not be true.
   for (const card of [...project.cards, ...install.cards]) expect(card).not.toContain('Dismiss');
-  expect(project.badge).toBe('8');
-  expect(project.status).toMatch(/^8\b/);
-  expect(install.status).toMatch(/^8\b/);
+  expect(project.badge).toBe('7');
+  expect(project.status).toMatch(/^7\b/);
+  expect(install.status).toMatch(/^7\b/);
 });
 
 test("the install's page adds the other projects' items", () => {
@@ -175,7 +170,7 @@ test("the install's page adds the other projects' items", () => {
   expect(page('/console/needs-you').cards.map(card => card.split(' | ')[0])).toContain(
     'item-ask:b1'
   );
-  expect(page('/console/needs-you').status).toMatch(/^9\b/);
+  expect(page('/console/needs-you').status).toMatch(/^8\b/);
 });
 
 test("the tab's item filter takes in paused and owner-gone runs", () => {
@@ -191,4 +186,27 @@ test("before the list is read, the install's page does not say nothing needs you
   expect(reading.status).not.toMatch(/\d/);
   expect(reading.loading).toBe(true);
   expect(reading.text).not.toContain('Nothing needs you');
+});
+
+test('a list the server could not read in full is never shown as nothing to do', () => {
+  const none = { ...web, runs: [], stuck: [], asks: [], entries: [] };
+  seed(none, none);
+  expect(page('/console/needs-you').text).toContain('Nothing needs you.');
+  const partial = {
+    ...none,
+    degraded: [
+      { type: 'degraded' as const, reason: 'run_unreadable' as const, runId: 'broken-run' },
+    ],
+  };
+  seed(partial, partial);
+  for (const path of ['/console/needs-you', '/console/p/web/needs-you']) {
+    const { text } = page(path);
+    expect(text).not.toContain('Nothing needs you');
+    expect(text).toContain('broken-run');
+    expect(text).toContain('Try again');
+  }
+  // What could be read is still shown beside it.
+  seed({ ...web, degraded: partial.degraded }, web);
+  expect(page('/console/needs-you').cards).toHaveLength(7);
+  expect(page('/console/needs-you').text).toContain('Try again');
 });

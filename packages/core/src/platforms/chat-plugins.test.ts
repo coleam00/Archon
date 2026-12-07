@@ -6,7 +6,7 @@ import { dirname, join } from 'node:path';
 import * as paths from '@archon/paths';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import { receiptPath } from '@archon/plugin-manifest/store';
-import { chatPluginPolicies, loadPlatformPolicies, loadChatPlugins } from './chat-plugins';
+import { loadChatPlugins, platformPolicies } from './chat-plugins';
 import type { PlatformPolicy } from './types';
 
 const trackRoot = trackTempRoots();
@@ -40,11 +40,11 @@ const receipt = {
 
 test('loads descriptor policies without requiring or executing the binary', async () => {
   const dir = trackRoot(await mkdtemp(join(tmpdir(), 'chat-policies-')));
-  expect(await chatPluginPolicies(dir)).toEqual([]);
+  expect(platformPolicies([], await loadChatPlugins(dir))).toEqual([]);
   const file = receiptPath(dir, receipt.id);
   await mkdir(dirname(file), { recursive: true });
   await writeFile(file, JSON.stringify(receipt));
-  expect(await chatPluginPolicies(dir)).toEqual([
+  expect(platformPolicies([], await loadChatPlugins(dir))).toEqual([
     { id: 'matrix-chat', ...receipt.descriptor.policy },
   ]);
   await writeFile(
@@ -55,7 +55,7 @@ test('loads descriptor policies without requiring or executing the binary', asyn
       descriptor: undefined,
     })
   );
-  expect(await chatPluginPolicies(dir)).toEqual([]);
+  expect(platformPolicies([], await loadChatPlugins(dir))).toEqual([]);
 });
 
 test('invalid receipts do not block valid chat policies or runtime loading', async () => {
@@ -79,11 +79,11 @@ test('invalid receipts do not block valid chat policies or runtime loading', asy
     ]) {
       await writeFile(file, contents);
       warning.mockClear();
-      expect(await chatPluginPolicies(dir)).toEqual([
+      expect(platformPolicies([], await loadChatPlugins(dir))).toEqual([
         { id: 'matrix-chat', ...receipt.descriptor.policy },
       ]);
       expect(await loadChatPlugins(dir)).toEqual([
-        { descriptor: receipt.descriptor, argv: [join(dir, executable)] },
+        { receiptId: receipt.id, descriptor: receipt.descriptor, argv: [join(dir, executable)] },
       ]);
       expect(warning.mock.calls).toContainEqual([
         { receipt: file, reason: expect.any(String) },
@@ -104,11 +104,11 @@ test('receipt policies replace defaults and follow the remaining defaults in ord
     { id: 'matrix-chat', workspaceRetention: 'age-based' },
     { id: 'web', workspaceRetention: 'age-based' },
   ];
-  expect(await loadPlatformPolicies(dir, defaults)).toEqual([...defaults]);
+  expect(platformPolicies(defaults, await loadChatPlugins(dir))).toEqual([...defaults]);
   const file = receiptPath(dir, receipt.id);
   await mkdir(dirname(file), { recursive: true });
   await writeFile(file, JSON.stringify(receipt));
-  expect(await loadPlatformPolicies(dir, defaults)).toEqual([
+  expect(platformPolicies(defaults, await loadChatPlugins(dir))).toEqual([
     defaults[0],
     defaults[2],
     { id: 'matrix-chat', ...receipt.descriptor.policy },
@@ -123,7 +123,7 @@ test('unowned executables own neither a process nor a policy while duplicate pla
   await mkdir(dirname(file), { recursive: true });
   await writeFile(file, JSON.stringify(receipt));
   expect(await loadChatPlugins(dir)).toEqual([
-    { descriptor: receipt.descriptor, argv: [join(dir, executable)] },
+    { receiptId: receipt.id, descriptor: receipt.descriptor, argv: [join(dir, executable)] },
   ]);
   await writeFile(
     file,
@@ -142,14 +142,14 @@ test('unowned executables own neither a process nor a policy while duplicate pla
   const warning = spyOn(logger, 'warn').mockImplementation(() => undefined);
   const loggerFactory = spyOn(paths, 'createLogger').mockReturnValue(logger);
   try {
-    expect(await loadPlatformPolicies(dir, defaults)).toEqual([...defaults]);
+    expect(platformPolicies(defaults, await loadChatPlugins(dir))).toEqual([...defaults]);
     await mkdir(dirname(peer), { recursive: true });
     await writeFile(peer, JSON.stringify(healthy));
-    expect(await loadPlatformPolicies(dir, defaults)).toEqual([
+    expect(platformPolicies(defaults, await loadChatPlugins(dir))).toEqual([
       { id: healthy.descriptor.id, ...healthy.descriptor.policy },
     ]);
     expect(await loadChatPlugins(dir)).toEqual([
-      { descriptor: healthy.descriptor, argv: [join(dir, executable)] },
+      { receiptId: healthy.id, descriptor: healthy.descriptor, argv: [join(dir, executable)] },
     ]);
     expect(warning.mock.calls).toContainEqual([
       { receipt: file, reason: 'receipt does not own its executable' },

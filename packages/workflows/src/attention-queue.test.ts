@@ -6,6 +6,7 @@ import {
   type AttentionQueueSource,
   attentionQueueItemsForRun,
   listAttentionQueue,
+  readAttentionQueueItem,
 } from './attention-queue';
 import {
   parseAttentionLabelPairs,
@@ -355,5 +356,41 @@ describe('a continuation a host gave up on', () => {
     const child = await goneDetail('parent-run');
     expect(child).toContain('archon workflow abandon parent-run');
     expect(child).not.toContain('--supersedes parked');
+  });
+
+  test('a run with nothing left to wait for reads the same in the list and on its own', async () => {
+    // The gate is answered; only the give-up record keeps the run in attention.
+    const run = paused({
+      wait: {
+        owner: 'node',
+        kind: 'attention',
+        nodeId: 'ask',
+        waitingSince: '2026-11-25T08:00:00.000Z',
+        message: 'Go on?',
+        pauseId: 'pause-1',
+        form: 'approval',
+        answer: { decision: 'approve', text: '' },
+        answeredVia: 'api',
+        answeredAt: '2026-11-25T08:01:00.000Z',
+      },
+      pause_cause: 'wait',
+      continuation_given_up: {
+        ...givenUp(wait.resumeAt),
+        reason: 'checkout_gone',
+        cursor: { kind: 'answered', nodeId: 'ask', pauseId: 'pause-1' },
+      },
+    });
+    const holding = {
+      ...source,
+      store: {
+        ...source.store,
+        listAttentionQueueRows: async () => [run],
+        getWorkflowRun: async (id: string) => (id === run.id ? run : null),
+      },
+    };
+    const [listed, ...rest] = await listAttentionQueue(holding);
+    expect(rest).toEqual([]);
+    expect(listed).toMatchObject({ kind: 'unreadable', reason: 'continuation_given_up' });
+    expect<unknown>(await readAttentionQueueItem(holding, run.id)).toEqual(listed);
   });
 });
