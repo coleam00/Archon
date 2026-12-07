@@ -1940,7 +1940,6 @@
       "cloneRepository",
       "countCommitsAhead",
       "countCommitsNotReachedBy",
-      "discardUntouchedCopies",
       "execFileAsync",
       "fetchWithRetry",
       "findRepoRoot",
@@ -1990,6 +1989,7 @@
       "validateBranchName",
       "validateCloneUrl",
       "verifyWorktreeOwnership",
+      "withUntouchedCopiesAside",
       "worktreeExists"
     ],
     "packages/isolation/src/index.ts": [

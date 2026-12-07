@@ -15,9 +15,9 @@
  */
 
 import { createHash } from 'crypto';
-import { createReadStream } from 'fs';
-import { lstat, readFile, unlink, writeFile } from 'fs/promises';
-import { join } from 'path';
+import { constants, createReadStream } from 'fs';
+import { copyFile, lstat, mkdir, readFile, rm, stat, unlink, writeFile } from 'fs/promises';
+import { dirname, join } from 'path';
 
 import { readRemovalStatus } from './branch';
 import { execFileAsync } from './exec';
@@ -25,6 +25,8 @@ import type { RepoPath, WorktreePath } from './types';
 import { getGitCheckoutIdentity } from './worktree';
 
 const COPY_RECORD = 'archon-copied-files.json';
+/** Where removal holds the copies while Git decides, inside the same git dir. */
+const COPIES_ASIDE = 'archon-copies-aside';
 
 /** A path as `git status` prints it: relative to the checkout root, `/`-separated. */
 interface CopiedFile {
@@ -40,7 +42,7 @@ export type UncommittedWork = 'none' | 'untouched-copies' | 'work';
 
 /**
  * Record the just-copied `destinations` that Git reports as untracked. A path is recorded
- * only when it is a regular file whose bytes equal the source it was copied from, so a
+ * only when it is a regular file whose bytes equal what its source reads as, so a
  * file something else wrote under a copied directory (a post-checkout hook, say) stays
  * work. Ignored copies never appear in status and are never hashed. A symlink is not
  * recorded. Writes nothing when no copy qualifies; refuses to overwrite a record.
@@ -68,7 +70,9 @@ export async function recordUntrackedCopies(
     const path = entry.slice(3);
     const copy = join(worktreePath, path);
     const source = join(sourceRoot, path);
-    if (!(await isRegularFile(copy)) || !(await isRegularFile(source))) continue;
+    // The copy follows a symlinked source (copyFile reads through it), so only the
+    // destination must be a regular file; its bytes must equal what the source reads as.
+    if (!(await isRegularFile(copy)) || !(await readsAsFile(source))) continue;
     const sha256 = await sha256Of(copy);
     if (sha256 === (await sha256Of(source))) files.push({ path, sha256 });
   }
@@ -87,15 +91,56 @@ export async function readUncommittedWork(
 }
 
 /**
- * Delete the untracked files when every one is an untouched recorded copy, so Git's own
- * removal sees a clean checkout and stays the final word on everything else (submodules
- * included). Leaves the checkout alone when it holds anything else.
+ * Run `remove` with the checkout's untouched recorded copies moved into its private git
+ * dir, so Git's own removal sees no untracked file and stays the final word on everything
+ * else (a lock, an initialized submodule). When the checkout holds anything else nothing
+ * moves, and `remove` meets the checkout as it is. Whatever `remove` does, copies still
+ * set aside afterwards go back: a removal Git refused leaves the checkout as it was. A
+ * removal that succeeded took the git dir, and the copies with it.
  */
-export async function discardUntouchedCopies(workingPath: RepoPath | WorktreePath): Promise<void> {
+export async function withUntouchedCopiesAside<T>(
+  workingPath: RepoPath | WorktreePath,
+  remove: () => Promise<T>
+): Promise<T> {
   const status = await readRemovalStatus(workingPath);
-  if (status.length === 0) return;
-  for (const path of (await untouchedCopies(workingPath, status)) ?? []) {
-    await unlink(join(workingPath, path));
+  const copies = status.length > 0 ? await untouchedCopies(workingPath, status) : null;
+  if (!copies) return remove();
+  const aside = join((await getGitCheckoutIdentity(workingPath)).gitDir, COPIES_ASIDE);
+  // A leftover from a restore that failed holds the only copy of those files.
+  if (await exists(aside)) throw new Error(`Copies from an earlier removal remain at ${aside}`);
+  try {
+    for (const path of copies) await moveFile(join(workingPath, path), join(aside, path));
+    return await remove();
+  } finally {
+    // Only what is still aside goes back: a move that failed partway left the rest in place.
+    if (await exists(aside)) {
+      for (const path of copies) {
+        if (await exists(join(aside, path))) {
+          await moveFile(join(aside, path), join(workingPath, path));
+        }
+      }
+      await rm(aside, { recursive: true });
+    }
+  }
+}
+
+/**
+ * Copy then unlink, so a move works across filesystems (the git dir may live on another)
+ * and never overwrites a file at the destination.
+ */
+async function moveFile(from: string, to: string): Promise<void> {
+  await mkdir(dirname(to), { recursive: true });
+  await copyFile(from, to, constants.COPYFILE_EXCL);
+  await unlink(from);
+}
+
+async function exists(path: string): Promise<boolean> {
+  try {
+    await lstat(path);
+    return true;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
+    throw error;
   }
 }
 
@@ -169,6 +214,16 @@ function statusEntries(statusZ: string): string[] {
 async function isRegularFile(path: string): Promise<boolean> {
   try {
     return (await lstat(path)).isFile();
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
+    throw error;
+  }
+}
+
+/** Whether `path` reads as a regular file, following symlinks; false when it is absent. */
+async function readsAsFile(path: string): Promise<boolean> {
+  try {
+    return (await stat(path)).isFile();
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
     throw error;

@@ -6,12 +6,12 @@ import {
 import { claimedOrThrow } from '@archon/isolation/types';
 import type { FailedRunRelease, IsolationEnvironmentRow } from '@archon/isolation';
 import {
-  discardUntouchedCopies,
   hasUncommittedChangesStrict,
   readUncommittedWork,
   toBranchName,
   toRepoPath,
   toWorktreePath,
+  withUntouchedCopiesAside,
   worktreeExists,
 } from '@archon/git';
 import type { RepoPath } from '@archon/git';
@@ -31,10 +31,10 @@ export interface RemoveEnvironmentOptions {
   release?: FailedRunRelease;
   /**
    * Untouched `worktree.copyFiles` copies are not work (checkRemoval's
-   * `discardUntouchedCopies`, set only once a merge verdict ruled out an open PR). They
-   * are deleted under the removal claim, and Git's plain removal judges the rest.
+   * `untouchedCopiesAside`, set only once a merge verdict ruled out an open PR). Git's
+   * plain removal runs with them set aside; they go only when it succeeds.
    */
-  discardUntouchedCopies?: boolean;
+  untouchedCopiesAside?: boolean;
 }
 
 const NON_WORKTREE_CLEANUP_REASON =
@@ -129,7 +129,7 @@ async function hasUncommittedWork(
   options: RemoveEnvironmentOptions | undefined
 ): Promise<boolean> {
   const path = toWorktreePath(env.working_path);
-  const hasChanges = options?.discardUntouchedCopies
+  const hasChanges = options?.untouchedCopiesAside
     ? (await readUncommittedWork(path)) === 'work'
     : await hasUncommittedChangesStrict(path);
   if (hasChanges) {
@@ -148,26 +148,25 @@ async function destroyRegisteredWorktree(
   const lease = options?.overrideHolders ? { force: true as const } : { release: options?.release };
   return claimedOrThrow(
     await isolationEnvDb.withCheckoutRemoval(env, lease, async markDestroyed => {
-      // Only the copies go here; anything that appeared since the check stays, and the
-      // provider's own uncommitted check then refuses it. A removal Git then refuses (an
-      // initialized submodule, say) keeps the checkout without its untouched copies.
-      if (
-        options?.discardUntouchedCopies &&
-        (await worktreeExists(toWorktreePath(env.working_path)))
-      )
-        await discardUntouchedCopies(toWorktreePath(env.working_path));
       const provider = getIsolationProvider();
       // A branch this environment did not create (an existing branch it checked out)
       // may hold the only copy of someone's commits, so local deletion requires a
       // request for remote cleanup. Callers authorize that through the cleanup
       // policy or an operator's explicit `archon complete`.
       const deleteBranch = readWorktreeBranchCreated(env.metadata) || options?.deleteRemoteBranch;
-      const destroyResult = await provider.destroy(env.working_path, {
-        force: options?.discardUncommittedWork ?? false,
-        creationId: readWorktreeCreationId(env.metadata) ?? undefined,
-        ...(deleteBranch ? { branchName: toBranchName(env.branch_name) } : {}),
-        canonicalRepoPath,
-      });
+      const destroy = () =>
+        provider.destroy(env.working_path, {
+          force: options?.discardUncommittedWork ?? false,
+          creationId: readWorktreeCreationId(env.metadata) ?? undefined,
+          ...(deleteBranch ? { branchName: toBranchName(env.branch_name) } : {}),
+          canonicalRepoPath,
+        });
+      // The copies are set aside only while the provider's removal runs, and come back
+      // if Git refuses it (a lock, a submodule) or work appeared since the check.
+      const destroyResult =
+        options?.untouchedCopiesAside && (await worktreeExists(toWorktreePath(env.working_path)))
+          ? await withUntouchedCopiesAside(toWorktreePath(env.working_path), destroy)
+          : await destroy();
 
       if (destroyResult.worktreeRemoved && destroyResult.directoryClean) await markDestroyed();
       return destroyResult;

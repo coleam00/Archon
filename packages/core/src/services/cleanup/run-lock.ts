@@ -234,8 +234,8 @@ export type RemovalCheck =
       released: ReleasedFailedRun | null;
       /** The settlement's release of a failed run; the removal claim applies it too. */
       release: FailedRunRelease | undefined;
-      /** Untouched `copyFiles` copies did not count as work; the removal discards them. */
-      discardUntouchedCopies: boolean;
+      /** Untouched `copyFiles` copies did not count as work; removal sets them aside. */
+      untouchedCopiesAside: boolean;
     };
 
 /**
@@ -251,10 +251,10 @@ export async function checkRemoval(
   const workingPath = toWorktreePath(env.working_path);
   // A merged or closed verdict has ruled out an open PR, so only it may set untouched
   // copyFiles copies aside; every other settlement keeps the strict read.
-  const discardUntouchedCopies = settlement.kind === 'merged' || settlement.kind === 'pr-closed';
+  const untouchedCopiesAside = settlement.kind === 'merged' || settlement.kind === 'pr-closed';
   if (
     (await worktreeExists(workingPath)) &&
-    (discardUntouchedCopies
+    (untouchedCopiesAside
       ? (await readUncommittedWork(workingPath)) === 'work'
       : await hasUncommittedChangesStrict(workingPath))
   ) {
@@ -263,13 +263,13 @@ export async function checkRemoval(
   const lock = await getCleanupRunLock(env, repoPath, settlement);
   switch (lock.kind) {
     case 'free':
-      return { blocker: null, released: null, release: lock.release, discardUntouchedCopies };
+      return { blocker: null, released: null, release: lock.release, untouchedCopiesAside };
     case 'released':
       return {
         blocker: null,
         released: { runId: lock.runId, reason: lock.reason },
         release: lock.release,
-        discardUntouchedCopies,
+        untouchedCopiesAside,
       };
     case 'locked':
       return { blocker: lock.blocker };

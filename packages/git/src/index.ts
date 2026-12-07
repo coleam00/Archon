@@ -61,7 +61,11 @@ export {
   isRevCoveredBy,
   getLastCommitDate,
 } from './branch';
-export { discardUntouchedCopies, readUncommittedWork, recordUntrackedCopies } from './copy-record';
+export {
+  readUncommittedWork,
+  recordUntrackedCopies,
+  withUntouchedCopiesAside,
+} from './copy-record';
 export type { UncommittedWork } from './copy-record';
 
 export { GITHUB_COM_HOST, parseGitHubHost, readGitHubHost, resolveGitHubHost } from './github-host';

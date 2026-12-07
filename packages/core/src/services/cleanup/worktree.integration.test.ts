@@ -2774,7 +2774,7 @@ describe('merged cleanup of a worktree whose only change is an untracked copyFil
     expectKept(await sweepMerged(codebaseId, repo), 'has uncommitted changes');
   });
 
-  test('a submodule keeps the worktree and its contents: Git still judges the removal', async () => {
+  test('a submodule keeps the worktree, its contents and its copy: Git still judges the removal', async () => {
     const lib = join(root, 'lib');
     await initRepo(lib);
     await writeFile(join(lib, '.gitignore'), 'notes\n');
@@ -2803,6 +2803,8 @@ describe('merged cleanup of a worktree whose only change is an untracked copyFil
       { branchName: env.branch_name, error: expect.stringContaining('submodules') },
     ]);
     expect(await readFile(join(env.working_path, 'lib', 'notes'), 'utf8')).toBe('local notes');
+    // The refused removal leaves the copy too: it was only set aside while Git decided.
+    expect(await readFile(join(env.working_path, 'settings.json'), 'utf8')).toBe('{"a":1}\n');
     expect(await status()).toBe('active');
   });
 

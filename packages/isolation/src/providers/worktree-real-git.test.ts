@@ -23,7 +23,17 @@ import {
   spyOn,
 } from 'bun:test';
 import { existsSync } from 'node:fs';
-import { cp, mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises';
+import {
+  cp,
+  mkdir,
+  mkdtemp,
+  readFile,
+  readdir,
+  realpath,
+  rm,
+  symlink,
+  writeFile,
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
@@ -477,6 +487,21 @@ describe('WorktreeProvider against real git', () => {
       expect(await readUncommittedWork(toWorktreePath(created.workingPath))).toBe(
         'untouched-copies'
       );
+    });
+
+    test('a copy made through a symlinked source is recorded', async () => {
+      await writeFile(join(repoPath, 'settings.real.json'), '{"real":1}\n');
+      await symlink(join(repoPath, 'settings.real.json'), join(repoPath, 'linked.json'));
+      provider = new WorktreeProvider(async () => ({ copyFiles: ['linked.json'] }));
+      const created = await provider.create(ownedRequest('linked'));
+      const copy = join(created.workingPath, 'linked.json');
+
+      expect(await readFile(copy, 'utf8')).toBe('{"real":1}\n');
+      expect(await readUncommittedWork(toWorktreePath(created.workingPath))).toBe(
+        'untouched-copies'
+      );
+      await writeFile(copy, '{"real":2}\n');
+      expect(await readUncommittedWork(toWorktreePath(created.workingPath))).toBe('work');
     });
 
     test('a record that cannot be written fails the creation', async () => {
