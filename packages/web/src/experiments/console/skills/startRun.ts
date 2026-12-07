@@ -13,7 +13,8 @@ type WorkflowRunBody = Pick<
 >;
 
 /**
- * Start a run: hides the legacy conversation coupling from the console UI.
+ * Start a run: hides the legacy conversation coupling from the console UI. Returns the id of
+ * the run it started, or undefined for a start queued behind other work.
  *
  *   1. POST /api/conversations           → { conversationId, id }
  *      `conversationId` is the platform id (`web-<ts>-<rand>`); the dispatch
@@ -40,7 +41,7 @@ export async function startRun({
   tiers,
   aliases,
   adoptRunId,
-}: StartRunArgs): Promise<{ runId?: string }> {
+}: StartRunArgs): Promise<string | undefined> {
   const conv = await requestJson('/api/conversations', 'post', { body: { codebaseId: projectId } });
 
   const hasInputs = inputs !== undefined && Object.keys(inputs).length > 0;
@@ -61,17 +62,18 @@ export async function startRun({
       params: { name: workflow },
       body: files !== undefined && files.length > 0 ? buildRunForm(body, files) : body,
     });
-    return runId === undefined ? {} : { runId };
+    return runId;
   } catch (err) {
-    if (err instanceof HttpError && (err.status < 500 || startRefused(err))) {
+    if (err instanceof HttpError && startedNoRun(err)) {
       await discardConversation(conv.conversationId);
     }
     throw err;
   }
 }
 
-/** The dispatch refused the start before any run existed: the body names the refusal. */
-function startRefused(err: HttpError): boolean {
+/** A 4xx, or an answer that names the dispatch's refusal: no run exists. */
+function startedNoRun(err: HttpError): boolean {
+  if (err.status < 500) return true;
   const body = err.serverBody;
   return typeof body === 'object' && body !== null && 'refusal' in body;
 }

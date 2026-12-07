@@ -285,7 +285,7 @@ export function DraftRunCard({ projectId, projectCwd }: DraftRunCardProps): Reac
     }
     try {
       writeLastWorkflow(workflowName);
-      const { runId } = await skill.startRun({
+      const runId = await skill.startRun({
         projectId,
         workflow: workflowName,
         message: context,

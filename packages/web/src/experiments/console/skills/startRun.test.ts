@@ -227,9 +227,9 @@ describe('startRun — a refused start discards its conversation (#5641)', () =>
   test('a started run keeps its conversation and returns its id', async () => {
     stubFetch(200, { accepted: true, status: 'started', runId: 'run-1' });
 
-    expect(await startRun({ projectId: 'p1', workflow: 'review-block', message: 'go' })).toEqual({
-      runId: 'run-1',
-    });
+    expect(await startRun({ projectId: 'p1', workflow: 'review-block', message: 'go' })).toBe(
+      'run-1'
+    );
     expect(deleteCalls()).toEqual([]);
   });
 
