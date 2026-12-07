@@ -22,24 +22,6 @@ export interface CopyFileEntry {
 }
 
 /**
- * Parse a copy file entry from config.
- * Each entry is a path to a git-ignored file or directory to copy into worktrees.
- *
- * @param entry - Config entry like ".env" or "data/fixtures/"
- * @returns Parsed source and destination (always identical)
- * @throws Error if entry is empty
- */
-export function parseCopyFileEntry(entry: string): CopyFileEntry {
-  const trimmed = entry.trim();
-
-  if (!trimmed) {
-    throw new Error('Copy entry cannot be empty');
-  }
-
-  return { source: trimmed, destination: trimmed };
-}
-
-/**
  * Check if a path escapes its root directory (path traversal attack)
  * Works on both Unix and Windows paths
  *
@@ -161,18 +143,9 @@ export async function copyWorktreeFiles(
 ): Promise<CopyFileEntry[]> {
   const copied: CopyFileEntry[] = [];
 
-  for (const fileConfig of copyFiles) {
-    try {
-      const entry = parseCopyFileEntry(fileConfig);
-      const success = await copyWorktreeFile(canonicalRepoPath, worktreePath, entry);
-      if (success) {
-        copied.push(entry);
-      }
-    } catch (parseError) {
-      // Invalid config entry - log and continue with other entries
-      const err = parseError as Error;
-      getLog().error({ entry: fileConfig, err }, 'invalid_config_entry');
-    }
+  for (const path of copyFiles) {
+    const entry = { source: path, destination: path };
+    if (await copyWorktreeFile(canonicalRepoPath, worktreePath, entry)) copied.push(entry);
   }
 
   return copied;

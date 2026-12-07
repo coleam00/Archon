@@ -1,6 +1,39 @@
 # `@archon/forge`
 
-This optional leaf package owns Archon's forge-qualified identities and normalized inbound event contract. Forge adapters authenticate vendor deliveries, validate their payloads, and translate supported events into these schemas. Generic workflow admission does not import this package.
+This package owns the contract between Archon and a forge: repository, issue and pull request identities, the operations a forge plugin serves, and the normalized events a webhook source reports.
+
+To build a forge plugin with it, follow [Write a forge plugin](../docs-web/src/content/docs/contributing/writing-a-forge-plugin.md).
+
+## Exports
+
+A plugin imports these:
+
+| Import | Holds |
+| --- | --- |
+| `@archon/forge` | Identities, operation requests and results, plugin metadata, events and `parseRemoteUrl` |
+| `@archon/forge/operations` | The operation part of the above on its own |
+| `@archon/forge/conformance` | The suites that check a plugin's reads, writes and normalized events |
+
+A process that runs plugins imports these:
+
+| Import | Holds |
+| --- | --- |
+| `@archon/forge/host-plugins` | Where an Archon host finds its plugins and their configuration |
+| `@archon/forge/plugin-config` | The schema of the `forge:` block in Archon's config |
+| `@archon/forge/discovery` | Finding plugins, reading their metadata and matching hosts to them |
+| `@archon/forge/dispatch` | Running an operation: credential choice, read retries, response checks and the audit record |
+
+`@archon/forge/test-fixtures` serves tests in this repository only.
+
+## Hosts, remotes and credentials
+
+A plugin claims exact `host[:port]` values in its metadata, and an operator can map more under `forge.hosts`. A claim has no path, so a forge served under a sub-path is not supported. Dispatch selects the plugin by the remote's host, then the plugin's `resolve` turns the remote into `{host, path}`. `parseRemoteUrl` reads a URL remote and keeps an explicit default port. It does not read the `git@host:path` form.
+
+Dispatch reads the credential from the variables the plugin or the operator names and passes it as `ARCHON_FORGE_TOKEN`. It repeats a read only when the plugin reports `unavailable` or `rate_limited`, and never repeats a write. A plugin chooses those kinds from a status, a header or an error code, never from message text.
+
+## Inbound events
+
+Forge adapters authenticate vendor deliveries, validate their payloads, and translate supported events into these schemas. Generic workflow admission does not import this package.
 
 The maintained GitHub plugin owns the first source implementation, `normalizeGitHubWebhook`, its raw payload schemas, and its capability fixtures. Its inbound module entrypoint lives under `packages/adapters/src/forge/github/source-plugin.ts`; it exports its source capabilities and returns resolved receipts to the generic host and imports no core database or server implementation. It performs no network lookup. `@archon/forge/conformance` accepts source-owned fixtures and normalization callbacks to verify their normalized contract.
 

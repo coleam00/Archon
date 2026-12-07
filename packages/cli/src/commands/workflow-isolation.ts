@@ -641,9 +641,9 @@ export async function warnOnReusedWorktree(
   // Validate base branch before reuse (warning-only — non-blocking)
   try {
     const repoConfig = await loadRepoConfig(codebase.default_cwd);
-    const rawBase = repoConfig?.worktree?.baseBranch?.trim();
+    const rawBase = repoConfig?.worktree?.baseBranch;
     const repoPath = git.toRepoPath(codebase.default_cwd);
-    const remote = repoConfig?.worktree?.remote?.trim() || (await git.getDefaultRemote(repoPath));
+    const remote = repoConfig?.worktree?.remote ?? (await git.getDefaultRemote(repoPath));
     if (!remote) throw new Error('Set worktree.remote to select a git remote.');
     // Four-level fallback: base override (--base or the item's landing branch) → repo config → codebase default →
     // git auto-detect. Mirrors WorktreeProvider and executeWorkflow, so the

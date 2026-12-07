@@ -1,14 +1,15 @@
 import { afterEach, expect, test } from 'bun:test';
+import { Window } from 'happy-dom';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { MemoryRouter } from 'react-router';
+import { MemoryRouter, Route, Routes } from 'react-router';
 import { NeedsYouPage } from './NeedsYouPage';
-import { waitingCount } from '../lib/pending-input';
-import type { AttentionEntry, ItemAsk } from '../primitives/run';
+import { ProjectNeedsYouPage } from './ProjectNeedsYouPage';
+import { toRun, type TextEntry, type ItemAsk, type RunsAttention } from '../primitives/run';
 import { invalidate, set } from '../store/cache';
 import { K } from '../store/keys';
 
 afterEach(() => {
-  invalidate('runs');
+  for (const prefix of ['projects', 'board', 'runs']) invalidate(prefix);
 });
 
 const ask = (ref: string, project: string): ItemAsk => ({
@@ -25,66 +26,169 @@ const ask = (ref: string, project: string): ItemAsk => ({
   options: [{ id: 'go', does: 'Goes on.', cost: 'Nothing.' }],
 });
 
-test('asks from every project are on the one page, each answerable by its ref', () => {
-  set(K.runsAttention, {
-    runs: [],
-    ownerLost: [],
-    asks: [ask('ask:a1', 'web'), ask('ask:b1', 'docs')],
-    entries: [],
-    answerRefusals: {},
-    itemIds: new Set<string>(),
-    refs: new Set<string>(),
-    degraded: [],
-  });
-  const html = renderToStaticMarkup(
-    <MemoryRouter>
-      <NeedsYouPage />
-    </MemoryRouter>
-  );
-  expect(html).toContain('data-ask-ref="ask:a1"');
-  expect(html).toContain('data-ask-ref="ask:b1"');
+const entry = (kind: TextEntry['kind'], key: string): TextEntry => ({
+  ref: `${kind}:${key}`,
+  kind,
+  project: { key: 'acme/web', codebaseId: 'web', name: 'web' },
+  item: { id: `item-${key}`, projectKey: 'acme/web', key },
+  pausedAt: null,
+  lines: [`what moves ${key} on`],
 });
 
-test("a stopped item shows with its project and the CLI's lines, and counts as waiting", () => {
-  const entry: AttentionEntry = {
-    ref: 'stopped:run-1',
-    kind: 'stopped',
-    project: { key: 'acme/web', codebaseId: 'web', name: 'web' },
-    item: { id: 'item-1', projectKey: 'acme/web', key: 'issue-198' },
-    pausedAt: null,
-    lines: [
-      'start it again from its record, which closes this: archon workflow run --supersedes run-1',
-    ],
-  };
-  set(K.runsAttention, {
-    runs: [],
-    ownerLost: [],
-    asks: [ask('ask:a1', 'docs')],
-    entries: [entry],
-    answerRefusals: {},
-    itemIds: new Set<string>(),
-    refs: new Set<string>(),
-    degraded: [],
+const paused = (
+  id: string,
+  itemKey: string,
+  attention: NonNullable<Parameters<typeof toRun>[0]['attention']>
+): RunsAttention['runs'][number] =>
+  toRun({
+    id,
+    workflow_name: id,
+    codebase_id: 'web',
+    item_key: itemKey,
+    status: 'paused',
+    started_at: '2026-12-01T00:00:00.000Z',
+    attention,
+    ...(attention.kind === 'awaiting_response'
+      ? { metadata: { approval: { nodeId: 'gate', message: 'Ship it?', pauseId: 'p2' } } }
+      : {}),
   });
-  const html = renderToStaticMarkup(
-    <MemoryRouter>
-      <NeedsYouPage />
+
+/** One of every kind of thing that waits, all in the project `web`. */
+const web: RunsAttention = {
+  runs: [
+    paused('question', 'issue-2', {
+      kind: 'attention',
+      runId: 'question',
+      nodeId: 'ask',
+      message: 'Merge it?',
+      occurrence: 'p1',
+      form: 'select',
+      options: [{ id: 'merge', does: 'Merges it.' }],
+    }),
+    paused('gate', 'issue-3', {
+      kind: 'awaiting_response',
+      runId: 'gate',
+      respondTo: { runId: 'gate', nodeId: 'gate' },
+      message: 'Ship it?',
+      occurrence: 'p2',
+    }),
+    paused('limit', 'issue-4', {
+      kind: 'usage_limit',
+      runId: 'limit',
+      nodeId: 'review',
+      resumeAt: '2026-12-02T00:00:00.000Z',
+    }),
+    paused('unreadable', 'issue-5', {
+      kind: 'unreadable',
+      runId: 'unreadable',
+      reason: 'malformed_gate',
+      detail: 'no gate recorded',
+    }),
+  ],
+  ownerLost: [
+    {
+      runId: 'lost',
+      workflow: 'build',
+      projectId: 'web',
+      projectName: 'web',
+      itemKey: 'issue-6',
+      observedStatus: 'running',
+      start: null,
+    },
+  ],
+  asks: [ask('ask:a1', 'web')],
+  entries: [entry('stopped', 'issue-7'), entry('refused_start', 'issue-8')],
+  answerRefusals: {},
+  itemIds: new Set<string>(),
+  refs: new Set<string>(),
+  degraded: [],
+};
+
+const CARDS =
+  '[data-attention-entry], [data-owner-lost-run-id], [data-pending-run-id], [data-needs-row]';
+
+/** The page at `path`: each card it draws with its buttons, its status and its tab's badge. */
+function page(path: string): {
+  cards: string[];
+  status: string;
+  badge: string | undefined;
+  loading: boolean;
+  text: string;
+} {
+  const dom = new Window();
+  dom.document.body.innerHTML = renderToStaticMarkup(
+    <MemoryRouter initialEntries={[path]}>
+      <Routes>
+        <Route path="/console/needs-you" element={<NeedsYouPage />} />
+        <Route path="/console/p/:projectId/needs-you" element={<ProjectNeedsYouPage />} />
+      </Routes>
     </MemoryRouter>
   );
-  expect(html).toContain('data-attention-entry="stopped:run-1"');
-  expect(html).toContain('· web');
-  expect(html).toContain('archon workflow run --supersedes run-1');
-  expect(html).toContain('2 waiting, across every project');
+  const doc = dom.document as unknown as Document;
+  const idOf = (card: Element): string =>
+    ['data-attention-entry', 'data-owner-lost-run-id', 'data-pending-run-id', 'data-needs-row']
+      .map(name => card.getAttribute(name))
+      .find(id => id !== null) ?? '';
+  return {
+    cards: [...doc.querySelectorAll(CARDS)].map(card =>
+      [idOf(card), ...[...card.querySelectorAll('button')].map(b => b.textContent)].join(' | ')
+    ),
+    status: doc.querySelector('[role="status"]')?.textContent ?? '',
+    badge: doc.querySelector('[data-needs-count]')?.textContent ?? undefined,
+    loading: doc.querySelector('[data-needs-loading]') !== null,
+    text: doc.body.textContent ?? '',
+  };
+}
+
+function seed(install: RunsAttention, project: RunsAttention): void {
+  set(K.runsAttention, install);
+  set(K.projectAttention('web'), project);
+  set(K.projects, []);
+  set(K.boardOrders('web'), []);
+}
+
+test("a project's tab shows every kind the install's page shows, with the same actions and count", () => {
+  seed(web, web);
+  const install = page('/console/needs-you');
+  const project = page('/console/p/web/needs-you');
+  // The ask's row names its project on the install's page only.
+  expect(project.cards).toEqual(install.cards.map(card => card.replace('· web', '')));
+  expect(project.cards.map(card => card.split(' | ')[0])).toEqual([
+    'stopped:issue-7',
+    'refused_start:issue-8',
+    'lost',
+    'question',
+    'gate',
+    'limit',
+    'unreadable',
+    'item-ask:a1',
+  ]);
+  // A dismissed item would still need an answer, and the count would not be true.
+  for (const card of [...project.cards, ...install.cards]) expect(card).not.toContain('Dismiss');
+  expect(project.badge).toBe('8');
+  expect(project.status).toMatch(/^8\b/);
+  expect(install.status).toMatch(/^8\b/);
 });
 
-test("the rail's badge counts a stopped item that waits alone, as the page does", () => {
-  const stopped: AttentionEntry = {
-    ref: 'stopped:run-1',
-    kind: 'stopped',
-    project: null,
-    pausedAt: null,
-    item: undefined,
-    lines: ['build failed'],
-  };
-  expect(waitingCount({ runs: [], ownerLost: [], asks: [], entries: [stopped] })).toBe(1);
+test("the install's page adds the other projects' items", () => {
+  seed({ ...web, asks: [...web.asks, ask('ask:b1', 'docs')] }, web);
+  expect(page('/console/needs-you').cards.map(card => card.split(' | ')[0])).toContain(
+    'item-ask:b1'
+  );
+  expect(page('/console/needs-you').status).toMatch(/^9\b/);
+});
+
+test("the tab's item filter takes in paused and owner-gone runs", () => {
+  seed(web, web);
+  const filtered = page('/console/p/web/needs-you?item=2,6');
+  expect(filtered.cards.map(card => card.split(' | ')[0])).toEqual(['lost', 'question']);
+  expect(filtered.status).toMatch(/^2\b/);
+});
+
+test("before the list is read, the install's page does not say nothing needs you", () => {
+  const reading = page('/console/needs-you');
+  expect(reading.status).not.toBe('');
+  expect(reading.status).not.toMatch(/\d/);
+  expect(reading.loading).toBe(true);
+  expect(reading.text).not.toContain('Nothing needs you');
 });

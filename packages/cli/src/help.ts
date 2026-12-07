@@ -162,7 +162,7 @@ export function renderHelp(command?: string, subcommand?: string): string {
     }
   }
   const examples = command === undefined ? orderedExamples : selectExamplesFor(entries);
-  const exampleLines = [...(request ? [request.example] : []), ...examples.map(ex => ex.text)];
+  const exampleLines = [...(request?.examples ?? []), ...examples.map(ex => ex.text)];
   if (exampleLines.length > 0) {
     sections.push('');
     sections.push('Examples:');

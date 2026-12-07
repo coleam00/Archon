@@ -89,8 +89,7 @@ export function updateTiers(body: UpdateTiersBody): Promise<ConfigResponse> {
 /**
  * Pure form → PATCH body. A row whose provider OR model is blank is sent as
  * `null` (unset → built-in default); a fully-set row carries `effort` when
- * present. The editor always sends all three tiers, so the per-key-merge route
- * cleanly applies sets and unsets in one call.
+ * present.
  */
 export function buildTiersUpdate(form: TiersForm): UpdateTiersBody {
   const tiers: UpdateTiersBody['tiers'] = {};
@@ -109,7 +108,6 @@ export function buildTiersUpdate(form: TiersForm): UpdateTiersBody {
   return { tiers };
 }
 
-export type SafeConfigAliases = SafeConfig;
 export type UpdateAliasesBody = components['schemas']['UpdateAliasesBody'];
 export type UpdateUserTiersBody = components['schemas']['UpdateUserTiersBody'];
 export type UpdateUserAliasesBody = components['schemas']['UpdateUserAliasesBody'];
@@ -124,17 +122,21 @@ export function updateAliases(body: UpdateAliasesBody): Promise<ConfigResponse> 
  * with config). Reads 401 when no web identity resolves — panels use that to
  * hide the "Just me" scope.
  */
-export type UserAiPrefs = components['schemas']['UserAiPrefs'];
+export type UserAiPrefs = components['schemas']['UserAiPrefsWithProblems'];
+/** A stored preference that cannot be used. */
+export type UserAiPrefProblem = components['schemas']['UserAiPrefProblem'];
+/** What a tiers or aliases write returns: the prefs, and the stored entries it removed. */
+export type UpdatedUserAiPrefs = components['schemas']['UpdatedUserAiPrefs'];
 
 export function getUserAiPrefs(): Promise<UserAiPrefs> {
   return requestJson('/api/auth/me/ai-prefs', 'get');
 }
 
-export function updateUserTiers(body: UpdateUserTiersBody): Promise<UserAiPrefs> {
+export function updateUserTiers(body: UpdateUserTiersBody): Promise<UpdatedUserAiPrefs> {
   return requestJson('/api/auth/me/ai-prefs/tiers', 'patch', { body });
 }
 
-export function updateUserAliases(body: UpdateUserAliasesBody): Promise<UserAiPrefs> {
+export function updateUserAliases(body: UpdateUserAliasesBody): Promise<UpdatedUserAiPrefs> {
   return requestJson('/api/auth/me/ai-prefs/aliases', 'patch', { body });
 }
 
@@ -146,7 +148,7 @@ export function updateUserAliases(body: UpdateUserAliasesBody): Promise<UserAiPr
 export function updateUserDefault(
   provider: string | null,
   model: string | null
-): Promise<UserAiPrefs> {
+): Promise<components['schemas']['UserAiPrefs']> {
   return requestJson('/api/auth/me/ai-prefs/default', 'patch', { body: { provider, model } });
 }
 

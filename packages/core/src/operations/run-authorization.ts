@@ -10,11 +10,32 @@ import type { UserRole } from '../schemas/user';
  * (`--as`): a claim recorded with an answer, which nothing checks and authorization
  * never reads. `fromRun` is the run and node the operator-side call was made from, which
  * the surface reads from the identity the engine put in the node's environment, never
- * from the caller's request.
+ * from the caller's request. `unresolved` names a user whose record could not be read: it
+ * may act on nothing, like `unidentified`, but its user's settings are unknown, not absent.
  */
 export type RunActor =
   | { kind: 'operator'; declared?: string; fromRun?: AttentionAnsweringRun }
-  | ChatActor;
+  | ChatActor
+  | { kind: 'unresolved'; error: Error };
+
+/** The user a start or chat turn by an actor executes as, as run preparation takes it. */
+export interface ExecutionUser {
+  userId?: string;
+  /** Why the user's record could not be read; their AI preferences are then unknown. */
+  userLookupError?: Error;
+}
+
+export function executionUserOf(actor: RunActor): ExecutionUser {
+  switch (actor.kind) {
+    case 'user':
+      return { userId: actor.userId };
+    case 'unresolved':
+      return { userLookupError: actor.error };
+    case 'operator':
+    case 'unidentified':
+      return {};
+  }
+}
 
 /** Who an answer by `actor` is recorded as coming from, when the actor says. */
 export function answererOf(actor: RunActor): AttentionAnswerer | undefined {
@@ -24,6 +45,7 @@ export function answererOf(actor: RunActor): AttentionAnswerer | undefined {
     case 'user':
       return { userId: actor.userId };
     case 'unidentified':
+    case 'unresolved':
       return undefined;
   }
 }

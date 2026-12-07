@@ -35,7 +35,7 @@ import {
   mockGetOrCreateConversation,
   mockGetPausedWorkflowRun,
   mockGetRecentWorkflowResultMessages,
-  mockGetUserAiPrefsDb,
+  mockRequireUserAiPrefs,
   mockGetWorkflowRunDb,
   mockListCodebases,
   mockListDashboardRuns,
@@ -704,7 +704,9 @@ mock.module('../db/user-provider-key-store', () => ({
   ),
 }));
 mock.module('../db/user-ai-prefs-store', () => ({
-  getUserAiPrefs: mockGetUserAiPrefsDb,
+  getUserAiPrefs: mock(() => Promise.resolve({})),
+  getUserAiPrefsWithProblems: mock(() => Promise.resolve({})),
+  requireUserAiPrefs: mockRequireUserAiPrefs,
   setUserTiers: mock(() => Promise.resolve()),
   setUserAliases: mock(() => Promise.resolve()),
   setUserDefault: mock(() => Promise.resolve()),

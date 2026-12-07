@@ -263,7 +263,6 @@ async function continueLane(
     adoptedRunId: handoff.runId,
     deps: {
       getRun: id => host.deps.store.getWorkflowRun(id),
-      getActiveRunByPath: (...args) => host.deps.store.getActiveWorkflowRunByPath(...args),
       findEnvironmentByPath: (...args) =>
         host.records.isolation.findLatestByCodebaseAndWorkingPath(...args),
     },

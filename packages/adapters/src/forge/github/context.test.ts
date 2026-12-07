@@ -299,11 +299,12 @@ describe('GitHubAdapter non-slash command context passing', () => {
     }
   });
 
-  test('an unresolved forge commenter remains unidentified', async () => {
-    mockFindOrCreateUserByPlatformIdentity.mockRejectedValueOnce(new Error('lookup unavailable'));
+  test('a commenter whose record cannot be read is unresolved, not absent', async () => {
+    const error = new Error('lookup unavailable');
+    mockFindOrCreateUserByPlatformIdentity.mockRejectedValueOnce(error);
     const payload = createIssueCommentPayload('@archon /workflow approve run-auth');
     await adapter.handleWebhook(payload, signPayload(payload));
-    expect(mockHandleMessage.mock.calls[0][3]?.actor).toEqual({ kind: 'unidentified' });
+    expect(mockHandleMessage.mock.calls[0][3]?.actor).toEqual({ kind: 'unresolved', error });
   });
 
   test('should set contextToAppend for issue_comment events on issues', async () => {

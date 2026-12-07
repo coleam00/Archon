@@ -128,7 +128,7 @@ describe('a binding start fired from a scrubbed node', () => {
         repository_url: null,
       } as Codebase,
       onItem
-    );
+    ).then(captured => captured.source);
 
   const scrubCaller = (): void => {
     // The node's own run is scrubbed: no token, every git credential helper reset.

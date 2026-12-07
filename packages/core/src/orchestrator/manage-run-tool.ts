@@ -2,6 +2,7 @@ import { findProjectRunsByReference } from '../workflows/run-id';
 import type { RunActor } from '../operations/run-authorization';
 import { defineNativeToolInputSchema, type NativeTool } from '@archon/providers/types';
 import { createLogger } from '@archon/paths';
+import { stallActionsLine } from '@archon/workflows/attention-text';
 import {
   attentionChoiceSummary,
   attentionLabels,
@@ -359,7 +360,7 @@ function formatRunAttention(run: WorkflowRun): string[] {
       parts.push(
         `${call.nodeId} · ${call.provider} · ${call.name}: ${call.title || call.name} (running ${Math.floor(call.elapsedMs / 1000)}s; no progress ${Math.floor(call.stalledForMs / 1000)}s)`
       );
-    parts.push(`inspect with archon workflow logs ${run.id}, or explicitly cancel`);
+    parts.push(`inspect with archon workflow logs ${run.id}`, stallActionsLine(run.id));
   }
   if (attention?.kind === 'attention') {
     parts.push(`needs attention: ${attention.message.slice(0, 300)}`);

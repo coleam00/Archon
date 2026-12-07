@@ -302,6 +302,7 @@ export {
   type UserTiersPatch,
   type UserAliasesPatch,
 } from './db/user-ai-prefs-store';
+export type { DroppedUserAiPrefs } from './schemas/dropped-user-ai-prefs';
 
 // Port allocation
 export { getPort } from './utils/port-allocation';
@@ -309,7 +310,7 @@ export { getPort } from './utils/port-allocation';
 // Worktree sync
 export { resolveWorkflowSourceRoot } from './utils/workflow-source-root';
 
-export type { RunActor } from './operations/run-authorization';
+export type { ExecutionUser, RunActor } from './operations/run-authorization';
 
 export { authorizeRunAction, RunActionForbiddenError } from './operations/run-authorization';
 

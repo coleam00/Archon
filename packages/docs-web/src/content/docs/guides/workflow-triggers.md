@@ -22,19 +22,19 @@ Both hosts use the same admission records, so a server and a scheduled CLI comma
 
 ## Find runs needing your input
 
-The console's **Needs your input** banner lists readable runs that need attention, including triggered runs and runs older than the first page of the feed. Approval gates keep their decision and response controls. A `wait: attention` run shows its question with answer controls for its form and an **Abandon** action; a wait paused before attention waits took answers shows **Resume** instead. A run that holds its item while its owner is gone, so later starts of its workflow on that item wait behind it, is listed as **Owner gone** with the item and **Resume** and **Abandon** actions; the engine never ends it by itself. The run's own page shows the same answer controls under its log.
+The console's **Needs you** page lists everything that waits on you across the install, and a project's **Needs you** tab lists the same for that project, with the same actions. The **Needs your input** banner above the all-projects runs list repeats the runs and asks among them. All three include triggered runs and runs older than the first page of the feed. Approval gates keep their decision and response controls. A `wait: attention` run shows its question with answer controls for its form and an **Abandon** action; a wait paused before attention waits took answers shows **Resume** instead. A run that holds its item while its owner is gone, so later starts of its workflow on that item wait behind it, is listed as **Owner gone** with the item and **Resume** and **Abandon** actions; the engine never ends it by itself. The run's own page shows the same answer controls under its log.
 
 If stored run data cannot be read, the console shows a separate repair advisory without answer or abandon controls. These runs receive no browser or chat attention notice. Operator logs identify the unreadable runs without exposing stored origin contents; repair the data and read again. See [incomplete attention reads](/getting-started/operate/#the-queue-contract).
 
-Keep the console open to receive live updates from runs started by another process. **Dismiss** hides an occurrence for this browser session; reloading or a new pause brings it back. Resuming still requires the server to have access to the run's working path.
+Keep the console open to receive live updates from runs started by another process. **Dismiss** on a paused run, in the banner only, hides that occurrence for this browser session; reloading or a new pause brings it back. Resuming still requires the server to have access to the run's working path.
 
 ## Get notified with the console closed
 
 In **Settings → Alerts**, enable **Also notify this browser when the console is closed** and allow notifications. Subscription requires a signed-in web user or an identity supplied by your trusted authentication proxy. Push works over HTTPS or localhost in a browser supporting Web Push. On iOS, first install Archon as a home-screen web app.
 
-Every opted-in browser on this install receives notices for readable approval gates and `wait: attention` pauses, including runs started by the CLI or triggers. Runs already rendered inline by a chat plugin are excluded. A notified run also gets a completion notice. Notifications name the workflow and the kind of attention; messages, outputs and identities stay in Archon. Click the notification to open the run page and act there.
+Every opted-in browser on this install receives notices for readable approval gates and `wait: attention` pauses, including runs started by the CLI or triggers. Pauses already shown inline by a chat plugin are excluded. A run notified for a pause also gets a completion notice. A running run whose open tool calls stop reporting progress sends one notice per stall, which names the node and the tools; nothing is sent when the stall clears. Notifications otherwise name the workflow and the kind of attention; messages, tool titles, command lines, outputs and identities stay in Archon. Click the notification to open the run page and act there.
 
-The first browser subscription quietly records existing pauses as a baseline. New pause occurrences are delivered once across scans and server restarts. Archon sends before recording delivery, so a crash can cause a duplicate. If only some browsers receive a push, the next scan retries every browser. These duplicates replace the same browser notification because its tag is the run ID. There is no per-browser delivery ledger.
+The first browser subscription quietly records existing pauses and stalls as a baseline. New occurrences are delivered once across scans and server restarts. Archon sends before recording delivery, so a crash can cause a duplicate. If only some browsers receive a push, the next scan retries every browser. These duplicates replace the same browser notification because its tag is the run ID. There is no per-browser delivery ledger.
 
 Disable the toggle to unsubscribe this browser. Expired subscriptions are removed when the push service returns 404 or 410. With no subscriptions, no pushes or delivery rows are written. In-tab alerts remain an independent setting.
 
@@ -60,14 +60,22 @@ installed plugin, or whose plugin lacks the capability, is logged at startup and
 Each route receives one message per readable approval gate or `wait: attention` pause occurrence,
 across scans and server restarts, including runs started by the CLI or triggers. The message
 carries the gate's decisions or the wait's form and options, so the plugin can offer them as
-actions. A re-ask of the same gate is a new occurrence and gets a new message. A notified run
-gets one follow-up when it finishes, in the conversation the plugin returned for its notice.
-Runs started from a chat thread whose plugin renders run events are excluded: they already
-show in that thread. Archon sends before recording delivery, so a crash can cause a duplicate.
+actions. A re-ask of the same gate is a new occurrence and gets a new message. A run notified
+for a pause gets one follow-up when it finishes, in the conversation the plugin returned for its notice.
+Pauses of runs started from a chat thread whose plugin renders run events are excluded: they
+already show in that thread. Archon sends before recording delivery, so a crash can cause a duplicate.
 
-A route records pauses that are already open as a baseline instead of sending them. Until the
+A plugin that also declares `stallNotices`, as the Slack plugin does, gets one message per
+stall: a running run whose open tool calls stop reporting progress. It names the node, the
+time of the last progress and the tools, not their command lines. Nothing follows when the
+stall clears, and a stall alone sends no follow-up when the run finishes. A stream that makes
+progress and stalls again is a new stall. A stall whose process is gone is not sent.
+
+A new route records pauses and stalls that are already open as a baseline instead of sending them. Until the
 route has delivered or baselined anything, it baselines again at each startup, so a pause
-that opens while the server is down is not sent for a route that has never had a pause.
+that opens while the server is down is not sent for a route that has never had a pause. After
+that it no longer baselines: a route that is removed and added again is sent the pauses and
+stalls that opened in between and are still open.
 
 Actions from chat go through the plugin's allowlist, its identity resolution and the same
 authorization as every surface: the run's starter or an admin may act. A chat member acts as
@@ -358,7 +366,19 @@ A start takes its base in this order, highest first:
 4. The binding's `launch.isolation.baseOverride`. A trigger file's value is the same for every item the file starts, so the item's branch outranks it.
 5. `worktree.baseBranch`, the project's stored default branch, then the remote's HEAD, as in [base branch precedence](/reference/cli/#base-branch-precedence).
 
-The branch is read when the start runs, not when it is prepared, so a start that waited in the queue takes the branch the item records then. A run already started keeps the base it recorded. A stage that takes another run's checkout (`checkout: "ended-run"` or `"asking-run"`) keeps that checkout and reports the branch as `$BASE_BRANCH`. A stage whose binding sets `launch.isolation` to `in-place` cannot be cut from the branch, so on an item with a landing branch it fails as `launch_failed` before its first node; use `default` or `worktree` isolation. A branch the project's remote does not have fails the start as `launch_failed` before its first node, with a message naming the branch, the remote, the item it came from and the `archon workflow landing --from` command that creates it; run that, or record another branch. Nothing falls back to the base branch. `archon workflow runs --item <key>` shows the branch and where it came from. Recording again replaces the branch.
+Preparation reads the branch from the remote and records it on the start. When the start runs and the item still records that branch, the start takes it without reading the remote again. When the item records another branch by then, the branch is read again as the binding's run-as user, so a start that waited in the queue takes the branch the item records then, and one whose definitions were read from the old branch is refused.
+
+A recorded branch the item still names is not looked up on the remote again. The commit the start runs at, and whether the start survives the branch being deleted from the remote, depend on what it checks out:
+
+- **A new task branch** is cut from the commit the definitions were read at.
+- **A new task branch with `launch.isolation.fromBranch`** is cut from `fromBranch`.
+- **A task branch that already exists**, named by `launch.isolation.branch`, runs at its own commit, not the one the definitions were read at. A worktree the branch already has is used as it is. A new worktree checks the branch out, first moved forward to the remote's copy when that is ahead. If `fromBranch` is set too, a start that needs a new worktree fails.
+- **A pull request's head** (`checkout: "pr-head"`) runs at the head commit preparation read.
+- **Another run's checkout** (`checkout: "ended-run"`, `"asking-run"` or `"waiting-run"`) runs at the commit that run ended on.
+
+In the first three cases, creating a worktree needs the commit the definitions were read at. The landing branch is fetched only when the project's clone does not have that commit, so a deleted branch fails the start only then. Three kinds of start always fetch the landing branch when they create a worktree, and fail if it was deleted: one on a pull request's head, one of a workflow with `mutates_checkout: false` on another run's checkout, and one whose binding sets `launch.discoveryCwd`. With `discoveryCwd` the definitions come from that directory, so a new task branch without `fromBranch` is cut from the landing branch as fetched then.
+
+A run already started keeps the base it recorded. A stage that takes another run's checkout (`checkout: "ended-run"` or `"asking-run"`) keeps that checkout and reports the branch as `$BASE_BRANCH`. A stage whose binding sets `launch.isolation` to `in-place` cannot be cut from the branch, so on an item with a landing branch it fails as `launch_failed` before its first node; use `default` or `worktree` isolation. A branch the project's remote does not have when it is read fails the start as `launch_failed` before its first node, with a message naming the branch, the remote, the item it came from and the `archon workflow landing --from` command that creates it; run that, or record another branch. Nothing falls back to the base branch. `archon workflow runs --item <key>` shows the branch and where it came from. Recording again replaces the branch.
 
 ## Start a stage when a run on an item ends
 
@@ -937,11 +957,11 @@ Every run of that workflow then takes a slot on the resource, however it starts:
 
 To set the capacity that starts of the workflow declare, write `resource: { name: build, capacity: 3 }`. Hand starts and sub-runs declare it, and so does a binding start whose binding sets no `capacity`; a binding's own `capacity` wins over it. Without either, a start declares 1. The number applies to that start only; a drain uses the number the last binding start declared.
 
-A hand start of a full resource waits as a `pending` run and prints `Waiting for resource 'build'`, then starts when a slot frees. It waits only while no slot is free: a queued trigger request holds no slot, so a hand start takes a free slot before it, and on a busy resource can delay queued work. A hand start holds no queue position itself, so a waiting process that dies strands nothing. A queued request moves when its own host drains; a hand start does not drain another host's queue. `archon workflow run --no-wait` refuses instead and names the resource and the run holding it. Interrupting the wait (Ctrl-C or SIGTERM) fails the pending run, so it leaves no pending run and no request. On Windows a signal ends the process at once, so an interrupted wait there leaves a `pending` run to end with `archon workflow abandon`. If admission fails while the start waits, for example because the install config became invalid, the run is cancelled with the reason; a run an operator cancels while it waits ends without a slot.
+A hand start of a full resource waits as a `pending` run and prints `Waiting for resource 'build'`, then starts when a slot frees. A queued trigger request holds no slot, so a hand start takes a free slot before it, and on a busy resource can delay queued work. A hand start holds no queue position itself, so a waiting process that dies strands nothing. A queued request moves when its own host drains; a hand start does not drain another host's queue. `archon workflow run --no-wait` refuses instead and names the resource and the run holding it. Interrupting the wait (Ctrl-C or SIGTERM) fails the pending run, so it leaves no pending run and no request. On Windows a signal ends the process at once, so an interrupted wait there leaves a `pending` run to end with `archon workflow abandon`. If admission fails while the start waits, for example because the install config became invalid, the run is cancelled with the reason; a run an operator cancels while it waits ends without a slot.
 
 An included workflow runs inside its parent's run and takes no slot of its own. A `workflow:` sub-run takes none when one of its ancestor runs already holds the same resource, so a workflow that runs another declaring its resource holds one slot. A sub-run whose ancestors hold no slot on its resource waits for one like a hand start. A workflow without `resource:` that no binding starts takes no slot; a start of it on an item still waits for another run of it on that item ([one run of a workflow per item](#one-run-of-a-workflow-per-item)).
 
-A hand start of a workflow that declares a resource waits for its item the same way. While another run of the workflow holds the item, the slot is not given to it even when one is free, and it prints `Waiting for item '<key>'` instead of the resource.
+A hand start of a workflow that declares a resource waits for its item the same way. While another run of the workflow holds the item, the slot is not given to it even when one is free, and it prints `Waiting for item '<key>'` instead of the resource. It also waits, with a slot free, while another run holds its checkout, and the message names that run.
 
 ## Hold all new starts on an install
 

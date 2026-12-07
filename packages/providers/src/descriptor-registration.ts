@@ -12,7 +12,7 @@ import {
   type ProviderPluginDescriptor,
 } from '@archon/provider-contract/plugin';
 import { normalizeCredentialVendor } from './credential-catalog';
-import { modelConfigSchema, scopedConfigSchema } from './scoped-config';
+import { configErrorMessageAt, modelConfigSchema, scopedConfigSchema } from './scoped-config';
 
 /**
  * A provider's registration from its plugin descriptor: the one place a provider's config
@@ -32,17 +32,23 @@ export function descriptorRegistration(
   }
   checkDescriptor?.(descriptor);
   const config = descriptor.config;
-  const legacySchema = z.fromJSONSchema(descriptor.configSchema);
+  const legacy = {
+    json: descriptor.configSchema,
+    validator: z.fromJSONSchema(descriptor.configSchema),
+  };
+  const scoped = (json: z.core.JSONSchema.BaseSchema, snapshot: boolean) => ({
+    json,
+    validator: scopedConfigSchema(json, config?.stripUnknownKeys === true, snapshot),
+  });
   const schemas = config
     ? {
-        install: scopedConfigSchema(config.install, config.stripUnknownKeys === true, false),
-        run: scopedConfigSchema(config.run, config.stripUnknownKeys === true, false),
-        snapshot: scopedConfigSchema(config.snapshot, config.stripUnknownKeys === true, true),
+        install: scoped(config.install, false),
+        run: scoped(config.run, false),
+        snapshot: scoped(config.snapshot, true),
       }
-    : { install: legacySchema, run: legacySchema, snapshot: legacySchema };
+    : { install: legacy, run: legacy, snapshot: legacy };
   const specs = descriptor.credentials.specs;
-  const runSchema: z.core.JSONSchema.BaseSchema = config?.run ?? descriptor.configSchema;
-  const runModel = modelConfigSchema(runSchema);
+  const runModel = modelConfigSchema(schemas.run.json);
   return {
     id: descriptor.id,
     displayName: descriptor.displayName,
@@ -64,16 +70,18 @@ export function descriptorRegistration(
       },
     },
     parseConfig(raw, scope): ProviderDefaults {
-      // A key refused in a scope (`never`) explains itself through its schema description.
-      const parsed = schemas[scope].safeParse(raw, {
-        error: issue => (issue.inst instanceof z.ZodNever ? issue.inst.description : undefined),
-      });
+      const { json, validator } = schemas[scope];
+      const parsed = validator.safeParse(raw);
       if (!parsed.success) {
         const issue = parsed.error.issues[0];
-        throw new InvalidProviderRunConfigError(
-          [...issue.path, ...(issue.code === 'unrecognized_keys' ? [issue.keys[0]] : [])].join('.'),
-          issue.message
-        );
+        const path = [
+          ...issue.path,
+          ...(issue.code === 'unrecognized_keys' ? [issue.keys[0]] : []),
+        ];
+        // A refused record key has the path of its value, whose message would be the wrong one.
+        const declared =
+          issue.code === 'invalid_key' ? undefined : configErrorMessageAt(json, path);
+        throw new InvalidProviderRunConfigError(path.join('.'), declared ?? issue.message);
       }
       return z.record(z.string(), z.unknown()).parse(parsed.data);
     },

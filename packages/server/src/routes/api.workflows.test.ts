@@ -1,7 +1,7 @@
 import { providerRegistry } from '@archon/providers';
 import { describe, test, expect, mock, spyOn } from 'bun:test';
 import { OpenAPIHono } from '@hono/zod-openapi';
-import type { ConversationLockManager } from '@archon/core';
+import type { ConversationLockManager, User } from '@archon/core';
 import type { WebAdapter } from '../adapters/web';
 import { access, mkdir, readFile, rm, writeFile, symlink as fsSymlink } from 'fs/promises';
 import { dirname, join } from 'path';
@@ -12,6 +12,8 @@ import { removeTempTree } from '@archon/paths/test-utils';
 import { validationErrorHook } from './openapi-defaults';
 import { makeTestWorkflow, makeTestWorkflowWithSource } from '@archon/workflows/test-utils';
 import { parseYaml } from '@archon/workflows/loader';
+import * as userAiPrefsStore from '@archon/core/db/user-ai-prefs-store';
+import * as userDb from '@archon/core/db/users';
 import { workflowLoadErrorSchema } from './schemas/workflow.schemas';
 
 /** Test app factory: includes defaultHook to format validation errors as { error: string }. */
@@ -423,6 +425,79 @@ describe('POST /api/workflows/validate', () => {
         expect.objectContaining({ level: 'warning', field: 'parse_warning' })
       );
     } finally {
+      await removeTempTree(testDir);
+    }
+  });
+
+  test("with a project, resolves model refs with the request user's AI preferences", async () => {
+    const testDir = join(tmpdir(), `wf-validate-prefs-test-${Date.now()}`);
+    await mkdir(testDir, { recursive: true });
+    const findUser = spyOn(userDb, 'findOrCreateUserByPlatformIdentity').mockImplementation(
+      async (_platform, id) => ({ id: `user-${id}`, role: 'member' }) as User
+    );
+    const app = createTestApp();
+    registerApiRoutes(app, {} as WebAdapter, {} as ConversationLockManager);
+    const validate = async (user?: string) => {
+      mockListCodebases.mockImplementationOnce(async () => [{ default_cwd: testDir }]);
+      mockParseWorkflow.mockReturnValueOnce({
+        workflow: makeTestWorkflow({
+          name: 'w',
+          description: 'd',
+          nodes: [{ id: 'ask', prompt: 'hi', model: '@reviewer' }],
+        }),
+        error: null,
+        warnings: [],
+      });
+      const response = await app.request(`/api/workflows/validate?cwd=${testDir}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...(user ? { 'X-Archon-User': user } : {}) },
+        body: JSON.stringify({ definition: { name: 'w', description: 'd', nodes: [] } }),
+      });
+      expect(response.status).toBe(200);
+      const body = (await response.json()) as {
+        valid: boolean;
+        issues: { level: string; field: string; message: string; hint?: string }[];
+      };
+      return { valid: body.valid, issues: body.issues.filter(issue => issue.field === 'model') };
+    };
+    const requirePrefs = spyOn(userAiPrefsStore, 'requireUserAiPrefs');
+    try {
+      requirePrefs.mockImplementation(async userId =>
+        userId === 'user-ada'
+          ? { aliases: { '@reviewer': { provider: 'claude', model: 'opus' } } }
+          : {}
+      );
+      expect(await validate('ada')).toEqual({ valid: true, issues: [] });
+      expect((await validate('bob')).issues).toHaveLength(1);
+      const anonymous = await validate();
+      expect(anonymous.issues).toHaveLength(1);
+      expect(anonymous.issues[0]?.hint).not.toContain('archon doctor');
+
+      requirePrefs.mockImplementation(async () => {
+        throw new Error('db down');
+      });
+      const expectRefused = async () => {
+        const { valid, issues } = await validate('ada');
+        expect(valid).toBe(false);
+        expect(issues).toEqual([
+          expect.objectContaining({
+            level: 'error',
+            hint: expect.stringContaining('archon doctor'),
+          }),
+        ]);
+        expect(JSON.stringify(issues)).not.toContain('db down');
+      };
+      await expectRefused();
+
+      // A named user whose record cannot be read has unknown preferences, not none.
+      requirePrefs.mockImplementation(async () => ({}));
+      findUser.mockImplementation(async () => {
+        throw new Error('db down');
+      });
+      await expectRefused();
+    } finally {
+      requirePrefs.mockRestore();
+      findUser.mockRestore();
       await removeTempTree(testDir);
     }
   });

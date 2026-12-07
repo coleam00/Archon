@@ -414,7 +414,8 @@ function statusFallbackText(
   }${approvalRecovery ? ` · ${approvalRecovery}` : ''}`;
 }
 
-type OpenNotice = Exclude<ChatAttentionNotice, { type: 'terminal' }>;
+type OpenNotice = Exclude<ChatAttentionNotice, { type: 'terminal' | 'stalled' }>;
+type StalledNotice = Extract<ChatAttentionNotice, { type: 'stalled' }>;
 type TerminalNotice = Extract<ChatAttentionNotice, { type: 'terminal' }>;
 type WithoutSender<T> = T extends unknown ? Omit<T, 'sender'> : never;
 /** The run action a notice control carries; the clicking member becomes its sender. */
@@ -574,7 +575,7 @@ function noticeIntro(notice: OpenNotice, header: string): KnownBlock {
   };
 }
 
-function noticeHeader(notice: OpenNotice | TerminalNotice): string {
+function noticeHeader(notice: ChatAttentionNotice): string {
   return `*${notice.workflowName}* · run \`${shortRunId(notice.runId)}\``;
 }
 
@@ -597,6 +598,42 @@ export function buildAttentionNoticeBlocks(notice: OpenNotice): {
     ],
     fallbackText: truncate(
       `${notice.workflowName} needs attention (run ${shortRunId(notice.runId)}): ${notice.message}`,
+      300
+    ),
+  };
+}
+
+/** A stall takes no answer, so it has no controls: it says what is open and how to end it. */
+export function buildStallNoticeBlocks(notice: StalledNotice): {
+  blocks: KnownBlock[];
+  fallbackText: string;
+} {
+  const tools = notice.tools.map(tool => `\`${tool}\``).join(', ');
+  const since = `<!date^${String(Math.floor(Date.parse(notice.quietSince) / 1000))}^{date_short_pretty} {time}|${notice.quietSince}>`;
+  return {
+    blocks: [
+      {
+        type: 'section',
+        text: {
+          type: 'mrkdwn',
+          text: truncate(
+            `:hourglass: No progress — ${noticeHeader(notice)}\n\nNode \`${notice.nodeId}\` has had no progress since ${since}. Still open: ${tools}`,
+            SECTION_TEXT_MAX
+          ),
+        },
+      },
+      {
+        type: 'context',
+        elements: [
+          {
+            type: 'mrkdwn',
+            text: `The run is still running. To end the stalled turn and discard its unfinished work: \`archon workflow end-turn ${notice.runId}\``,
+          },
+        ],
+      },
+    ],
+    fallbackText: truncate(
+      `${notice.workflowName} has made no progress at ${notice.nodeId} (run ${shortRunId(notice.runId)}): ${notice.tools.join(', ')} still open`,
       300
     ),
   };

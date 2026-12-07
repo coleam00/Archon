@@ -2887,6 +2887,50 @@ declare module 'archon:script' {
       readonly resetAt: string;
       readonly provider?: string;
     } | {
+      readonly kind: 'stalled';
+      readonly ref: string;
+      readonly project: {
+        readonly key: string;
+        readonly codebaseId: string | null;
+        readonly name: string;
+      } | null;
+      readonly item?: {
+        readonly id: string;
+        readonly projectKey: string;
+        readonly key: string;
+        readonly title?: string | null;
+      };
+      readonly priority: boolean;
+      readonly revision: number;
+      readonly labels: Readonly<Record<string, string>>;
+      readonly pausedAt: string | null;
+      readonly run: {
+        readonly id: string;
+        readonly workflow: string;
+        readonly parentRunId: string | null;
+        readonly fanOut: {
+          readonly parentRunId: string;
+          readonly nodeId: string;
+          readonly index: number;
+        } | null;
+        readonly context: {
+          readonly artifactsDir: string | null;
+          readonly transcript: string | null;
+          readonly workingPath: string | null;
+          readonly branch: string | null;
+        };
+        readonly node: string;
+      };
+      readonly provider?: string;
+      readonly quietSince: string;
+      readonly calls: ReadonlyArray<{
+        readonly toolCallId: string;
+        readonly name: string;
+        readonly title?: string;
+        readonly startedAt: string;
+        readonly lastProgressAt: string;
+      }>;
+    } | {
       readonly kind: 'unreadable';
       readonly ref: string;
       readonly project: {
@@ -3831,6 +3875,50 @@ declare module 'archon:script' {
         };
         readonly resetAt: string;
         readonly provider?: string;
+      } | {
+        readonly kind: 'stalled';
+        readonly ref: string;
+        readonly project: {
+          readonly key: string;
+          readonly codebaseId: string | null;
+          readonly name: string;
+        } | null;
+        readonly item?: {
+          readonly id: string;
+          readonly projectKey: string;
+          readonly key: string;
+          readonly title?: string | null;
+        };
+        readonly priority: boolean;
+        readonly revision: number;
+        readonly labels: Readonly<Record<string, string>>;
+        readonly pausedAt: string | null;
+        readonly run: {
+          readonly id: string;
+          readonly workflow: string;
+          readonly parentRunId: string | null;
+          readonly fanOut: {
+            readonly parentRunId: string;
+            readonly nodeId: string;
+            readonly index: number;
+          } | null;
+          readonly context: {
+            readonly artifactsDir: string | null;
+            readonly transcript: string | null;
+            readonly workingPath: string | null;
+            readonly branch: string | null;
+          };
+          readonly node: string;
+        };
+        readonly provider?: string;
+        readonly quietSince: string;
+        readonly calls: ReadonlyArray<{
+          readonly toolCallId: string;
+          readonly name: string;
+          readonly title?: string;
+          readonly startedAt: string;
+          readonly lastProgressAt: string;
+        }>;
       } | {
         readonly kind: 'unreadable';
         readonly ref: string;

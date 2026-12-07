@@ -59,7 +59,7 @@ export const attentionStreamLineSchema = z.discriminatedUnion('type', [
     z.object({
       type: z.literal('resolved'),
       ...itemLineBase,
-      /** Null for an item with no occurrence: `usage_limit`, `unreadable`, or one no run holds. */
+      /** Null for an item with no occurrence: `usage_limit`, `stalled`, `unreadable`, or one no run holds. */
       occurrence: z.string().nullable(),
       reason: z.literal('answered'),
       answeredVia: recordSurfaceSchema.nullable(),
@@ -74,7 +74,7 @@ export const attentionStreamLineSchema = z.discriminatedUnion('type', [
       type: z.literal('resolved'),
       ...itemLineBase,
       occurrence: z.string().nullable(),
-      /** The item closed without an answer: resumed, ended, deleted or replaced. */
+      /** The item closed without an answer: resumed, ended, deleted, replaced, or no longer stalled. */
       reason: z.literal('withdrawn'),
     }),
     z.object({

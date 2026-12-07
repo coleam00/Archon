@@ -13,7 +13,7 @@ import { dirname, join } from 'path';
 import { execFileAsync } from '@archon/git';
 import { createLogger } from '@archon/paths';
 
-import { isPathWithinRoot, parseCopyFileEntry } from './worktree-copy';
+import { isPathWithinRoot } from './worktree-copy';
 
 /** Lazy-initialized logger (deferred so test mocks can intercept createLogger) */
 let cachedLog: ReturnType<typeof createLogger> | undefined;
@@ -58,14 +58,8 @@ export async function linkWorktreeFiles(
 ): Promise<string[]> {
   const linked: string[] = [];
   for (const raw of entries) {
-    let entry: string;
-    try {
-      // `cache/` names the same path as `cache`, and a symlink path cannot end in a separator.
-      entry = parseCopyFileEntry(raw).source.replace(/[\\/]+$/, '');
-    } catch (error) {
-      getLog().error({ entry: raw, err: error }, 'invalid_config_entry');
-      continue;
-    }
+    // `cache/` names the same path as `cache`, and a symlink path cannot end in a separator.
+    const entry = raw.replace(/[\\/]+$/, '');
     if (await linkWorktreeFile(canonicalRepoPath, worktreePath, entry)) linked.push(entry);
   }
   return linked;

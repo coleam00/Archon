@@ -406,7 +406,7 @@ async function resolveBaseBranch(
   if (await isFolderCodebase(deps, opts.codebaseId)) return '';
   try {
     const repoPath = toRepoPath(cwd);
-    const remote = config.remote?.trim() || (await getDefaultRemote(repoPath));
+    const remote = config.remote ?? (await getDefaultRemote(repoPath));
     // No remote to detect from is the normal state of a local repository. A CLI or trigger
     // worktree run already has its base from creation (`resolvedBaseBranch` above);
     // otherwise, like a folder project, $BASE_BRANCH stays unresolved.

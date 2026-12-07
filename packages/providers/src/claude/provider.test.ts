@@ -2277,11 +2277,16 @@ describe('SDK options', () => {
       network: { allowedDomains: [], deniedDomains: ['evil.example'], strictAllowlist: true },
       filesystem: { allowRead: ['/x'], denyRead: ['/y'] },
     };
+    const outputFormat = {
+      type: 'json_schema' as const,
+      schema: { type: 'object', properties: { ok: { type: 'boolean' } } },
+    };
     const options = await optionsFor(
       {
         model: 'sonnet',
         maxBudgetUsd: 5.0,
         fallbackModel: 'claude-haiku-4-5',
+        outputFormat,
         nodeConfig: { betas: ['context-1m-2025-08-07'], sandbox },
       },
       undefined,
@@ -2297,6 +2302,7 @@ describe('SDK options', () => {
       fallbackModel: 'claude-haiku-4-5',
       betas: ['context-1m-2025-08-07'],
     });
+    expect(options.outputFormat).toEqual(outputFormat);
     expect(options.sandbox).toEqual(sandbox);
   });
 

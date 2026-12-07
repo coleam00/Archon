@@ -921,9 +921,10 @@ async function runSplitCall(
   return resultOf(
     await runRequest({
       assistantConfig: { model: 'stub-model', toolFreeStructuredOutputModels: ['stub-model'] },
-      nodeConfig: {
-        nodeId: 'review',
-        output_format: {
+      nodeConfig: { nodeId: 'review' },
+      outputFormat: {
+        type: 'json_schema',
+        schema: {
           type: 'object',
           properties: { summary: { type: 'string' } },
           required: ['summary'],

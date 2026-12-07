@@ -76,7 +76,8 @@ async function paused(
   const run = await store.createWorkflowRun({
     workflow_name: 'ask',
     user_message: '',
-    working_path: '/workspace/ask',
+    // Each paused run holds its checkout, so each works in its own.
+    working_path: `/workspace/ask/${crypto.randomUUID()}`,
   });
   await store.claimPendingWorkflowRun(run.id);
   await store.pauseWorkflowRunForWait(

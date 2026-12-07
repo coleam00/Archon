@@ -105,7 +105,7 @@ export function RunsPage(): ReactElement {
     [allRuns, query, watchingSince]
   );
 
-  const pending = usePendingInput(scope);
+  const pending = usePendingInput();
   const selectedRunId = useRunsKeymap(runs, setFilter, searchRef);
 
   const scopedProject = scope !== 'all' && project !== undefined ? project : null;
@@ -147,11 +147,12 @@ export function RunsPage(): ReactElement {
       {pending.degraded.map((report, index) => (
         <p key={report.runId ?? index} role="alert" className="px-6 py-3 text-error">
           Attention coverage incomplete:{' '}
-          {report.runId === undefined ? 'a paused run' : `run ${report.runId}`} could not be read.
-          Check operator logs, repair the stored run, then reload.
+          {scope !== 'all' || report.runId === undefined ? 'a paused run' : `run ${report.runId}`}{' '}
+          could not be read. Check operator logs, repair the stored run, then reload.
         </p>
       ))}
-      {/* A project's waiting asks live on its Needs you tab; only the install-wide view lists them here. */}
+      {/* What waits in a project is on its Needs you tab, and its paused runs are answered on their
+          own cards; only the all-projects view pins a banner. */}
       {scope === 'all' ? (
         <PendingInputBanner
           runs={pending.visible}
@@ -180,7 +181,7 @@ export function RunsPage(): ReactElement {
           runs={runs}
           draftProject={draftProject}
           selectedRunId={selectedRunId}
-          promotedRunIds={pending.promotedRunIds}
+          promotedRunIds={scope === 'all' ? pending.promotedRunIds : NO_PROMOTED_RUNS}
           view={view}
           expanded={details === 'on'}
         />
@@ -188,6 +189,9 @@ export function RunsPage(): ReactElement {
     </section>
   );
 }
+
+/** No banner is drawn in a project's view, so no card leaves its actions to one. */
+const NO_PROMOTED_RUNS: ReadonlySet<string> = new Set();
 
 const RUNS_REFRESH_MS = 30_000;
 

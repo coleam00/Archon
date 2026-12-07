@@ -8,6 +8,7 @@ import { BUNDLED_VERSION, getPluginsPath } from '@archon/paths';
 import { attachmentUsage, isAttachmentVerb, publicAttachmentEntries } from '../attachment-commands';
 import { type CliRouteContext, fail, isPathDirectory, printUsageFor } from './context';
 import { loadRoute, markDatabaseRouteLoaded, usesDatabaseStore } from './route-loader';
+import { readInstallUserAiPrefs } from '../utils/install-user-ai-prefs';
 
 export async function runScript({
   subcommand,
@@ -499,7 +500,8 @@ export async function runValidate({
         json,
         forgeTrustedEnv,
         cwd,
-        source
+        source,
+        await readInstallUserAiPrefs()
       );
     }
 

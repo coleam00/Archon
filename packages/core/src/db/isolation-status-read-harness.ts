@@ -8,10 +8,9 @@ export function isolationStatusReadTests(
   getDb: () => IDatabase,
   createEnv: (name: string) => Promise<IsolationEnvironmentRow>
 ): void {
-  async function seedRun(envId: string, status: string): Promise<string> {
+  async function seedRun(envId: string, status: string, id = randomUUID()): Promise<string> {
     const db = getDb();
     const conversationId = randomUUID();
-    const id = randomUUID();
     await db.query(
       `INSERT INTO remote_agent_conversations (id, platform_type, platform_conversation_id)
        VALUES ($1, 'cli', $2)`,
@@ -64,6 +63,40 @@ export function isolationStatusReadTests(
     }
     expect((await getRunByIsolationEnvId(env.id))?.id).toBe(completed);
     expect(await getRunIdsByIsolationEnvId(env.id)).toEqual([failed, completed].sort());
+  });
+
+  test('a run that created the checkout holds it by its creation proof alone', async () => {
+    const { readCheckoutHolders } = await import('./isolation-env-users');
+    const env = await createEnv(randomUUID());
+    const id = await seedRun(randomUUID(), 'paused');
+    expect((await readCheckoutHolders(env.id)).holder).toBeNull();
+    await getDb().query('UPDATE remote_agent_workflow_runs SET metadata = $1 WHERE id = $2', [
+      JSON.stringify({ owned_worktree: { envId: env.id } }),
+      id,
+    ]);
+    expect((await readCheckoutHolders(env.id)).holder).toMatchObject({
+      reason: 'live_run',
+      runId: id,
+    });
+  });
+
+  test('of holders started at the same time, the lower run id is reported', async () => {
+    const { readCheckoutHolders } = await import('./isolation-env-users');
+    const env = await createEnv(randomUUID());
+    // Inserted highest id first, so insertion order does not pass for the id order.
+    const ids = [randomUUID(), randomUUID(), randomUUID()].sort();
+    for (const id of [...ids].reverse()) await seedRun(env.id, 'failed', id);
+    await getDb().query(
+      'UPDATE remote_agent_workflow_runs SET started_at = $1 WHERE id IN ($2, $3, $4)',
+      ['2026-01-01 00:00:00', ...ids]
+    );
+    const [first, second] = ids;
+    expect((await readCheckoutHolders(env.id)).holder).toMatchObject({ runId: first });
+    expect((await readCheckoutHolders(env.id, { excludeRunId: first })).holder).toMatchObject({
+      runId: second,
+    });
+    const settled = await readCheckoutHolders(env.id, { release: { kind: 'settled' } });
+    expect(settled).toMatchObject({ holder: null, releasedRun: { id: first } });
   });
 
   /** A completed run owning `envId` whose end handed its checkout to a start, still pending. */
@@ -337,6 +370,18 @@ export function isolationStatusReadTests(
       `archon workflow runs --item ${asking.itemKey}`
     );
     // Only the recorded worktree is held, not every environment of the codebase.
+    expect(await holderOf(other.id)).toBeNull();
+    // Nor one another project registered at the same path.
+    const codebaseId = randomUUID();
+    await getDb().query(
+      `INSERT INTO remote_agent_codebases (id, name, default_cwd, kind)
+       VALUES ($1, $2, '/tmp/other-project', 'folder')`,
+      [codebaseId, `other-${codebaseId}`]
+    );
+    await getDb().query(
+      'UPDATE remote_agent_isolation_environments SET codebase_id = $1, working_path = $2 WHERE id = $3',
+      [codebaseId, env.working_path, other.id]
+    );
     expect(await holderOf(other.id)).toBeNull();
 
     await asking.wait();

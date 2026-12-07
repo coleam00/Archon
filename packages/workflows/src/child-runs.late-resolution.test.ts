@@ -1,7 +1,7 @@
 // @archon-test-isolated
 // @archon-test-windows
 import { makeDeps, makePlatform } from './child-runs/test-utils';
-import { holdsPathLock, InMemoryStore } from './child-runs/test-store';
+import { InMemoryStore } from './child-runs/test-store';
 import { providerRegistry } from '@archon/providers';
 import { describe, it, expect, beforeEach, afterEach } from 'bun:test';
 import { mkdir, writeFile } from 'fs/promises';
@@ -12,7 +12,6 @@ import { executeWorkflow } from './executor';
 import { discoverWorkflows, discoverWorkflowsWithConfig } from './workflow-discovery';
 import { prepareWorkflowSource } from './run-source';
 import { validateWorkflowResources } from './validator';
-import type { IWorkflowStore } from './store';
 import type { ResolvedWorkflow } from './schemas/workflow';
 
 // ===========================================================================
@@ -405,10 +404,6 @@ nodes:
 
   // --- Group 4: known gaps, characterized so a fix fails loudly ------------
 
-  // The rendezvous wait runs inside executeWorkflow's lock guard, so it counts
-  // fully against this test's clock: the timeout must exceed the rendezvous
-  // deadline (5s) or a loaded CI run dies as a bun-test timeout instead of the
-  // diagnostic rendezvous error.
   it(
     'children of different workflow nodes still compete for the shared checkout',
     async () => {
@@ -443,41 +438,22 @@ nodes:
           .sort();
       };
 
-      // Default posture: the sibling is cancelled and the parent run fails.
-      // Whether the collision fires depends on both child rows coexisting in
-      // non-terminal state when either lock query runs; under CI load the children
-      // can serialize end-to-end and both succeed. This store holds each child's
-      // lock query until BOTH child rows exist and are live, so the overlap the test
-      // characterizes is a precondition instead of a chance interleaving.
+      // Default posture: the sibling is cancelled and the parent run fails. The first child
+      // to claim is held there until the second has tried, so they always overlap.
       class RendezvousStore extends InMemoryStore {
-        private overlapSeen = false;
-        getActiveWorkflowRunByPath: IWorkflowStore['getActiveWorkflowRunByPath'] = async (
-          path,
-          self
-        ) => {
-          const selfRow = self ? this.runs.get(self.id) : undefined;
-          if (!selfRow?.parent_run_id || this.overlapSeen) {
-            return super.getActiveWorkflowRunByPath(path, self);
+        private tries = 0;
+        private readonly bothTried = Promise.withResolvers<void>();
+        async claimPendingWorkflowRun(
+          ...args: Parameters<InMemoryStore['claimPendingWorkflowRun']>
+        ): ReturnType<InMemoryStore['claimPendingWorkflowRun']> {
+          if (!this.runs.get(args[0])?.parent_run_id) return super.claimPendingWorkflowRun(...args);
+          try {
+            return await super.claimPendingWorkflowRun(...args);
+          } finally {
+            if (++this.tries === 2) this.bothTried.resolve();
+            await this.bothTried.promise;
           }
-          const parent = this.runs.get(selfRow.parent_run_id);
-          if (!parent) return super.getActiveWorkflowRunByPath(path, self);
-          const deadline = Date.now() + 5000;
-          for (;;) {
-            const children = await this.findChildRuns(parent.id);
-            const live = children.filter(c => holdsPathLock(c.status));
-            if (live.length >= 2) {
-              this.overlapSeen = true;
-            }
-            if (this.overlapSeen) break;
-            if (Date.now() > deadline) {
-              throw new Error(
-                `rendezvous failed: ${children.length} child rows, ${live.length} live`
-              );
-            }
-            await new Promise(resolve => setTimeout(resolve, 1));
-          }
-          return super.getActiveWorkflowRunByPath(path, self);
-        };
+        }
       }
       const racyStore = new RendezvousStore();
       const racyResult = await executeWorkflow(
@@ -509,8 +485,8 @@ nodes:
     testTimeout(20000)
   );
 
-  it('GAP (#2180 Defect A): a GATING child loses the path lock before it ever reaches its gate', async () => {
-    // Fan-out where both children would gate. What actually happens is the PATH LOCK
+  it('GAP (#2180 Defect A): a GATING child is refused the checkout before it ever reaches its gate', async () => {
+    // Fan-out where both children would gate. What actually happens is the CHECKOUT RULE
     // (Defect A), not the gate-slot collision: the losing child is cancelled before it
     // ever reaches its `approval:` node, so `pauseParentOnChild` never runs for it.
     //
@@ -549,7 +525,7 @@ nodes:
     const parentRun = [...store.runs.values()].find(r => r.workflow_name === 'parent-fanout-gates');
     const children = [...store.runs.values()].filter(r => r.parent_run_id === parentRun?.id);
     // Both children are created, but only ONE survives. The issue body described the
-    // loser as "real but unmentioned"; in fact it loses the PATH LOCK and is CANCELLED
+    // loser as "real but unmentioned"; in fact it is refused the CHECKOUT and is CANCELLED
     // before reaching its gate — and because the cancellation surfaces through
     // `pauseParentOnChild`'s node, a node_failed IS emitted. That event is Defect A's
     // ("was cancelled"), NOT evidence about the gate slot.
