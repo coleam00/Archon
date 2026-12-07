@@ -183,10 +183,19 @@ describe('maskRemoteCredentialsInText', () => {
     ["fatal: unable to access 'https://secret@git.example/a/b/': 403"],
     ['user:secret@git.example: Permission denied (publickey,password).'],
     ['Cloning...\nsecret@git.example: Permission denied (publickey).'],
+    ["error: failed to push some refs to 'git.example:a/b?secret'"],
   ])('masks the address in %s', text => {
     const masked = maskRemoteCredentialsInText(text);
     expect(masked).not.toContain('secret');
     expect(masked).toContain('git.example');
+  });
+
+  test('masks the parts of a known address wherever they appear', () => {
+    const address = 'ssh://user:top%2Fsecret@git.example/a/b?query-secret';
+    const text = "user 'top/secret' refused, query-secret unknown, password top%2Fsecret";
+    expect(maskRemoteCredentialsInText(text, [address])).toBe(
+      "user '***' refused, *** unknown, password ***"
+    );
   });
 
   test('masks a known address whose credential holds spaces and quotes', () => {

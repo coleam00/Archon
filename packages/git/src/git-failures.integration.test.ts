@@ -23,10 +23,14 @@ describe('git utilities', () => {
     });
 
     test.each([
-      ['an address argument', 'https://user:synthetic-secret@127.0.0.1:1/o/r', '127.0.0.1:1/o/r'],
-      ['a configured remote', 'up', '@git.invalid'],
-      ['a configured login', 'login', '@git.invalid'],
-    ])('a failure carries no credential from %s', async (_source, remote, shown) => {
+      ['ls-remote', 'https://user:synthetic-secret@127.0.0.1:1/o/r', '127.0.0.1:1/o/r'],
+      ['ls-remote', 'up', '@git.invalid'],
+      ['fetch', 'login', '@git.invalid'],
+      ['push', 'up', '@git.invalid'],
+    ])('a failed %s from %s carries no credential', async (command, remote, shown) => {
+      const root = trackTempRoot(await mkdtemp(join(tmpdir(), 'archon-git-credential-')));
+      await git.execFileAsync('git', ['init', '-q', root]);
+
       const env = {
         ...process.env,
         GIT_TERMINAL_PROMPT: '0',
@@ -41,7 +45,11 @@ describe('git utilities', () => {
           'refuse() { for arg; do case $arg in *@*) echo "$arg: Permission denied" >&2;; esac; done; exit 255; }; refuse',
       };
       const failure = await git
-        .execFileAsync('git', ['ls-remote', remote], { env })
+        .execFileAsync(
+          'git',
+          ['-C', root, command, remote, ...(command === 'push' ? [':refs/heads/x'] : [])],
+          { env }
+        )
         .catch((error: unknown) => error);
       if (!(failure instanceof git.GitFailure)) throw new Error('expected GitFailure');
       expect(Bun.inspect(failure, { depth: 10 })).not.toContain('synthetic-secret');

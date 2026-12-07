@@ -172,8 +172,8 @@ async function classifyGitFailure(
 function maskGitFailure(cause: unknown, args: readonly string[]): void {
   if (!(cause instanceof Error)) return;
   const addresses = args.filter(arg => maskRemoteCredentials(arg) !== arg);
-  const fields: Error & { stderr?: unknown; cmd?: unknown } = cause;
-  for (const key of ['message', 'stack', 'stderr', 'cmd'] as const) {
+  const fields: Error & { stderr?: unknown; stdout?: unknown; cmd?: unknown } = cause;
+  for (const key of ['message', 'stack', 'stderr', 'stdout', 'cmd'] as const) {
     const value = fields[key];
     if (typeof value === 'string') fields[key] = maskRemoteCredentialsInText(value, addresses);
   }
