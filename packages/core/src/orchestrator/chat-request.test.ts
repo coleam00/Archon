@@ -465,6 +465,22 @@ describe('per-user AI prefs in chat + tier-fallback nudge', () => {
     }
   );
 
+  test('a new chat replies on its own tier without a title when the title needs a broken default', async () => {
+    mockGetOrCreateConversation.mockReturnValueOnce(
+      Promise.resolve(makeConversation({ user_id: 'user-9', title: null }))
+    );
+    mockRequireUserAiPrefs.mockResolvedValueOnce({
+      tiers: { large: { provider: 'claude', model: 'opus' } },
+      unusableDefault: new UserAiPrefsError('default provider or model', new Error('x')),
+    });
+    mockGenerateAndSetTitle.mockClear();
+
+    await handleMessage(makePlatform(), 'conv-1', 'Hello', { actor: operator });
+
+    expect(mockSendQuery).toHaveBeenCalledTimes(1);
+    expect(mockGenerateAndSetTitle).not.toHaveBeenCalled();
+  });
+
   // The creator fallback is for a turn with no sender, not for one that could not be read.
   test('a sender whose record could not be read refuses the turn', async () => {
     mockRequireUserAiPrefs.mockClear();

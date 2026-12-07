@@ -698,11 +698,14 @@ describe('user AI preferences that cannot be used', () => {
     const startWith = (
       workflow: ReturnType<typeof makeTestResolvedWorkflow>,
       options: Parameters<typeof prepareRunAiConfiguration>[3] = {},
-      tiers: Partial<Record<'small' | 'medium', typeof opus>> = {}
-    ) =>
-      prepareRunAiConfiguration(
+      tiers: Partial<Record<'small' | 'medium', typeof opus>> = {},
+      installTiers: typeof tiers = {}
+    ) => {
+      const { deps } = fixture();
+      return prepareRunAiConfiguration(
         {
-          ...fixture().deps,
+          ...deps,
+          loadConfig: async () => ({ ...(await deps.loadConfig()), tiers: installTiers }),
           getUserAiPrefs: async () => ({ ...prefs, tiers: { ...prefs.tiers, ...tiers } }),
           sealRunConfig,
         },
@@ -710,6 +713,7 @@ describe('user AI preferences that cannot be used', () => {
         '/p',
         { userId: 'u', ...options }
       );
+    };
     const parent = makeTestResolvedWorkflow({
       name: 'p',
       nodes: [
@@ -733,15 +737,19 @@ describe('user AI preferences that cannot be used', () => {
     });
 
     test.each([
-      ['an alias', agent('@fine'), {}, {}],
-      ['a tier the user binds', agent('large'), {}, {}],
-      ['a tier an override binds', agent('small'), override({ small: 'claude/haiku' }), {}],
-      ['a tier of the assistant the run config names', agent('small'), runAssistant, {}],
-      ['a child run, with every tier bound', parent, {}, { small: opus, medium: opus }],
-    ])('does not refuse a start that needs %s', async (_case, workflow, options, tiers) => {
-      const prepared = await startWith(workflow, options, tiers);
-      expect(prepared.requirements.map(r => r.provider)).toEqual(['claude']);
-    });
+      ['an alias', agent('@fine'), {}, {}, {}],
+      ['a tier the user binds', agent('large'), {}, {}, {}],
+      ['a tier the install config binds', agent('small'), {}, {}, { small: opus }],
+      ['a tier an override binds', agent('small'), override({ small: 'claude/haiku' }), {}, {}],
+      ['a tier of the assistant the run config names', agent('small'), runAssistant, {}, {}],
+      ['a child run, with every tier bound', parent, {}, { small: opus, medium: opus }, {}],
+    ])(
+      'does not refuse a start that needs %s',
+      async (_case, workflow, options, tiers, installTiers) => {
+        const prepared = await startWith(workflow, options, tiers, installTiers);
+        expect(prepared.requirements.map(r => r.provider)).toEqual(['claude']);
+      }
+    );
   });
 
   test('a user whose record could not be read is refused like a failed preference read', async () => {

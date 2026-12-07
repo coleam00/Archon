@@ -69,7 +69,10 @@ export class UserAiPrefsError extends Error {
   readonly problem: string;
   readonly fix: string;
 
-  constructor(kind: UserAiPrefsProblem, cause: unknown) {
+  constructor(
+    readonly kind: UserAiPrefsProblem,
+    cause: unknown
+  ) {
     const { problem, fix } = describeProblem(kind);
     super(`${problem} ${fix}`, { cause });
     this.name = 'UserAiPrefsError';
@@ -83,7 +86,7 @@ export class UserAiPrefsError extends Error {
  * resolves through them still runs; {@link buildBaseAiProfile} carries it to the lookup.
  */
 export async function readUserAiPrefs<Prefs extends UserAiPrefsLayer>(
-  read: () => Promise<Prefs>
+  read: () => Promise<Prefs | UserAiPrefsError>
 ): Promise<Prefs | UserAiPrefsError> {
   try {
     return await read();

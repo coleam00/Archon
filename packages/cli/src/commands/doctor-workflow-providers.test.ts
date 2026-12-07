@@ -3,6 +3,9 @@ import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { loadConfig, clearConfigCache } from '@archon/core';
+import { closeDatabase } from '@archon/core/db/connection';
+import { setUserAliases } from '@archon/core/db/user-ai-prefs-store';
+import { findOrCreateUserByPlatformIdentity } from '@archon/core/db/users';
 import { setPlatformPolicies } from '@archon/core/platforms/registry';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { clearRegistry, providerRegistry, registerProvider } from '@archon/providers';
@@ -39,6 +42,7 @@ mock.module('./doctor-providers', () => ({
   ...providerChecks,
   checkProviderDiagnostics: async () => [],
 }));
+const { readInstallUserAiPrefs } = await import('../utils/install-user-ai-prefs');
 let readPrefs: () => Promise<UserAiPrefsLayer | UserAiPrefsError>;
 mock.module('../utils/install-user-ai-prefs', () => ({
   readInstallUserAiPrefs: () => readPrefs(),
@@ -87,6 +91,26 @@ async function workflow(body: string, prefix = '', global = false) {
     join(folder, 'probe.yaml'),
     `name: probe\ndescription: Doctor fixture\n${prefix}nodes:\n${body}`
   );
+}
+
+/** An install default whose login check runs nothing on this machine. */
+function registerFixtureProvider() {
+  registerProvider({
+    id: 'fixture',
+    displayName: 'Fixture',
+    builtIn: false,
+    capabilities: descriptor.capabilities,
+    credentials: { kind: 'static', specs: [], vendorFor: () => undefined },
+    parseConfig: raw => raw,
+    factory: () => ({
+      checkCredential: async () => ({ state: 'not_checked', source: 'native' }),
+      getType: () => 'fixture',
+      getCapabilities: () => descriptor.capabilities,
+      async *sendQuery() {
+        throw new Error('unused');
+      },
+    }),
+  });
 }
 
 async function focusedDoctor() {
@@ -183,22 +207,7 @@ test('a workflow file that does not load fails Workflow files with or without a 
   expectBrokenFile(withoutDefault);
   expect(withoutDefault.providers.status).toBe('skip');
 
-  registerProvider({
-    id: 'fixture',
-    displayName: 'Fixture',
-    builtIn: false,
-    capabilities: descriptor.capabilities,
-    credentials: { kind: 'static', specs: [], vendorFor: () => undefined },
-    parseConfig: raw => raw,
-    factory: () => ({
-      checkCredential: async () => ({ state: 'not_checked', source: 'native' }),
-      getType: () => 'fixture',
-      getCapabilities: () => descriptor.capabilities,
-      async *sendQuery() {
-        throw new Error('unused');
-      },
-    }),
-  });
+  registerFixtureProvider();
   for (const extra of ['defaultAssistant: fixture\n', '']) {
     await writeFile(join(project, '.archon/config.yaml'), configText + extra);
     expect((await loadConfig(project)).assistant).toBe('fixture');
@@ -229,50 +238,77 @@ test('a workflow resolves through the user-scope aliases and default provider', 
   expect((await focusedDoctor()).providers.status).toBe('pass');
 });
 
+test("the CLI user's stored alias is read from the database", async () => {
+  process.env.DATABASE_URL = '';
+  process.env.ARCHON_USER_ID = 'doctor-user';
+  await workflow(aliased);
+  await closeDatabase();
+  try {
+    const user = await findOrCreateUserByPlatformIdentity('cli', 'doctor-user', 'doctor-user');
+    await setUserAliases(user.id, { '@reviewer': { provider: 'codex', model: 'gpt-5.5' } });
+    readPrefs = readInstallUserAiPrefs;
+    expect((await checkWorkflows()).providers.status).toBe('pass');
+  } finally {
+    await closeDatabase();
+  }
+});
+
 test('preferences that cannot be used fail the row and the other rows still print', async () => {
   await workflow('  - id: shell\n    bash: "true"\n');
-  for (const [read, message] of [
+  for (const [read, repair] of [
     [
       async () => new UserAiPrefsError('aliases', new Error('stored detail')),
       'archon ai alias set',
     ],
-    [() => Promise.reject(new Error('stored detail')), 'could not be read'],
+    [async () => new UserAiPrefsError('unreadable', new Error('stored detail')), 'Database'],
+    [() => Promise.reject(new Error('stored detail')), 'Database'],
   ] as const) {
     readPrefs = read;
-    const { exit, printed } = await focusedDoctor();
+    const { exit, files, providers, printed } = await focusedDoctor();
     expect(exit).toBe(1);
-    expect(printed).toContain('✗ Workflow providers: Your stored AI preferences');
-    expect(printed).toContain(message);
-    expect(printed).toContain('✓ Workflow files');
+    expect(files.status).toBe('pass');
+    expect(providers.status).toBe('fail');
+    expect(providers.message).toContain(repair);
+    expect(providers.message).not.toContain('archon doctor');
+    expect(printed).toContain(providers.message);
+    expect(printed).toContain('Workflow files');
     expect(printed).toContain('Host check');
     expect(printed).not.toContain('stored detail');
   }
 });
 
-test('with a default provider, unusable preferences are still reported', async () => {
-  await writeFile(join(project, '.archon/config.yaml'), `${configText}assistant: claude\n`);
-  const literal = '  - id: ai\n    model: sonnet\n    prompt: hello\n';
-  await workflow(literal);
-  expect((await checkWorkflows()).providers.status).toBe('skip');
+const node = (model: string) => `  - id: ask\n    model: '${model}'\n    prompt: hello\n`;
+const retiredAlias = {
+  aliases: { '@reviewer': { provider: 'secret-provider', model: 'm' } },
+  unusable: {
+    '@reviewer': new UserAiPrefsError({ uninstalled: '@reviewer' }, new Error('not installed')),
+  },
+};
+const brokenDefault = {
+  unusableDefault: new UserAiPrefsError('default provider or model', new Error('not installed')),
+};
 
-  readPrefs = async () => new UserAiPrefsError('tiers', new Error('not valid'));
-  expect((await checkWorkflows()).providers.status).toBe('fail');
-
-  // One whose provider is not installed fails only when a workflow needs it.
-  readPrefs = async () => ({
-    aliases: { '@reviewer': { provider: 'secret-provider', model: 'm' } },
-    unusable: {
-      '@reviewer': new UserAiPrefsError({ uninstalled: '@reviewer' }, new Error('not installed')),
-    },
-  });
-  for (const [body, status] of [
-    [literal, 'warn'],
-    [aliased, 'fail'],
-  ] as const) {
+test.each([
+  ['nothing is wrong with them', node('@not-the-users'), {}, 'skip', ''],
+  ['no workflow needs the alias', node('m'), retiredAlias, 'warn', 'archon ai alias set @reviewer'],
+  ['a workflow needs the alias', node('@reviewer'), retiredAlias, 'fail', 'archon ai alias set'],
+  ['no workflow needs the default', node('m'), brokenDefault, 'warn', 'archon ai default'],
+  ['a workflow needs the default', node('large'), brokenDefault, 'fail', 'archon ai default'],
+] as const)(
+  'with an install default, the preferences decide the row when %s',
+  async (_case, body, prefs, status, repair) => {
+    clearRegistry();
+    registerFixtureProvider();
     await workflow(body);
-    const { providers } = await checkWorkflows();
+    readPrefs = async () => prefs;
+    const { providers, exit } = await focusedDoctor();
     expect(providers.status).toBe(status);
-    expect(providers.message).toContain('archon ai alias set @reviewer');
+    expect(exit).toBe(status === 'fail' ? 1 : 0);
+    expect(providers.message).toContain(repair);
     expect(providers.message).not.toContain('secret-provider');
+    if (status === 'fail') {
+      expect(providers.message).toContain('probe');
+      expect(providers.message).toContain("'ask'");
+    }
   }
-});
+);
