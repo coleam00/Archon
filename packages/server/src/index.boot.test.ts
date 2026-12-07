@@ -197,9 +197,6 @@ const mockInstallationToken = mock(async (_owner: string, _repo: string) => 'inh
 const installationTokenProvider = {
   slug: 'test-app',
   getInstallationToken: mockInstallationToken,
-  getInstallationTokenById: async () => {
-    throw new Error('Unexpected token by id');
-  },
   getOctokitForInstallation: async () => {
     throw new Error('Unexpected Octokit');
   },

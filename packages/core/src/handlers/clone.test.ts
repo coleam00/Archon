@@ -553,13 +553,16 @@ describe('cloneRepository', () => {
 
     test('fixed installation preserves missing-installation guidance for clone and inspection', async () => {
       appRequest.mockClear();
-      const provider = createGitHubAppAuthProvider({
-        appId: '123',
-        privateKey: 'synthetic-key',
-        slug: 'archon',
-        defaultInstallationId: 555,
-        apiBaseUrl: 'https://api.github.com',
-      });
+      const provider = createGitHubAppAuthProvider(
+        {
+          appId: '123',
+          privateKey: 'synthetic-key',
+          slug: 'archon',
+          defaultInstallationId: 555,
+          apiBaseUrl: 'https://api.github.com',
+        },
+        async () => []
+      );
       const fixedOptions = { githubAppAuth: provider };
       const url = 'https://github.com/missing/repo';
       await expect(cloneRepository(url, fixedOptions)).rejects.toThrow('not installed');

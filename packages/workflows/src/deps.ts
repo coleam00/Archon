@@ -390,9 +390,10 @@ export interface WorkflowDeps {
    */
   githubApp?: {
     /**
-     * Resolve an installation token for (owner, repo), refreshed transparently
-     * from the cache. Injected as GH_TOKEN/GITHUB_TOKEN so `gh` and `git push`
-     * inside worktrees authenticate. Must throw on resolution failure so
+     * Resolve an installation token for (owner, repo), limited to the repositories the
+     * install config lets that project reach, refreshed transparently from the cache.
+     * Injected as GH_TOKEN/GITHUB_TOKEN so `gh` and `git push` inside worktrees
+     * authenticate. Must throw on resolution failure so
      * execution fails before a node can use another credential.
      */
     resolveInstallationToken: (owner: string, repo: string) => Promise<string>;
