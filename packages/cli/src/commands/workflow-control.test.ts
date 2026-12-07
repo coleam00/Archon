@@ -30,6 +30,8 @@ import {
   workflowRejectCommand,
   workflowRespondCommand,
 } from './workflow-control';
+import { jsonWriteError } from './workflow-shared';
+import { ResumeCheckoutReleasedError } from '@archon/workflows/store';
 
 /** Each discovery call's path, and whether it judged an already admitted run. */
 function discoveries(spy: ReturnType<typeof mock>): { cwd: unknown; admitted: boolean }[] {
@@ -357,6 +359,26 @@ describe('workflowResumeCommand', () => {
       stdoutSpy.mockRestore();
     }
   });
+
+  it.each([
+    ['a top-level run', null, 'run-top'],
+    ['a sub-run', 'run-parent', 'run-parent'],
+  ] as const)(
+    'a refusal for a released checkout of %s carries the restart its text names',
+    (_, parent, restarted) => {
+      const runId = parent === null ? 'run-top' : 'run-child';
+      const json = jsonWriteError(
+        runId,
+        'resume',
+        new ResumeCheckoutReleasedError(runId, 'failed', true, parent)
+      );
+      const command = `archon workflow run --supersedes ${restarted}`;
+      expect(json.restartCommand).toBe(command);
+      expect(json.error).toContain(command);
+      // A sub-run restarted alone runs outside its parent: it is never offered its own.
+      if (parent !== null) expect(json.error).not.toContain('--supersedes run-child');
+    }
+  );
 
   it('forwards the codebase recorded on the run to the resumed run', async () => {
     const workflowDb = await import('@archon/core/db/workflows');
