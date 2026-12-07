@@ -358,7 +358,10 @@ export function printJsonWriteError(runId: string, action: string, error: unknow
  */
 export function jsonWriteError(runId: string, action: string, error: unknown) {
   const refusal = resumeRefusalOf(error);
-  const restartCommand = refusal?.kind === 'not_resumable' ? refusal.restartCommand : undefined;
+  const restartCommand =
+    refusal?.kind === 'not_resumable' || refusal?.kind === 'checkout_released'
+      ? refusal.restartCommand
+      : undefined;
   return {
     ok: false,
     runId,
