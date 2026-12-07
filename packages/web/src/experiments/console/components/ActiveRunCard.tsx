@@ -38,11 +38,6 @@ interface ActiveRunCardProps {
   run: Run;
   showProject?: boolean;
   selected?: boolean;
-  /**
-   * The banner above the feed holds this run's actions, so the card does not repeat them.
-   * Dismissing the banner restores the inline controls.
-   */
-  inputPromoted?: boolean;
   /** Adds the details below the compact card; the runs page sets it for every card at once. */
   expanded?: boolean;
 }
@@ -298,7 +293,6 @@ export function ActiveRunCard({
   run,
   showProject = false,
   selected = false,
-  inputPromoted = false,
   expanded = false,
 }: ActiveRunCardProps): ReactElement {
   const navigate = useNavigate();
@@ -362,7 +356,7 @@ export function ActiveRunCard({
               className="mt-2.75"
             />
           ) : null}
-          <RunAttention run={run} inputPromoted={inputPromoted} />
+          <RunAttention run={run} />
           {expanded ? <RunCardDetails run={run} quietMinutes={quietMinutes} /> : null}
         </div>
       </div>

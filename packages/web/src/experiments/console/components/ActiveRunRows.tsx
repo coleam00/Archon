@@ -151,13 +151,11 @@ function ActiveRunRow({
   run,
   showProject,
   selected,
-  inputPromoted,
   expanded,
 }: {
   run: Run;
   showProject: boolean;
   selected: boolean;
-  inputPromoted: boolean;
   expanded: boolean;
 }): ReactElement {
   const navigate = useNavigate();
@@ -240,7 +238,7 @@ function ActiveRunRow({
         </span>
       </div>
       <div className="px-3.5 pb-2.5 empty:hidden sm:pl-10.5">
-        <RunAttention run={run} inputPromoted={inputPromoted} />
+        <RunAttention run={run} />
       </div>
       {expanded ? <RunRowDetails run={run} isLive={isLive} quietMinutes={quietMinutes} /> : null}
     </div>
@@ -257,13 +255,11 @@ export function ActiveRunRows({
   runs,
   showProject,
   selectedRunId,
-  promotedRunIds,
   expanded,
 }: {
   runs: readonly Run[];
   showProject: boolean;
   selectedRunId: string | null;
-  promotedRunIds: ReadonlySet<string>;
   expanded: boolean;
 }): ReactElement | null {
   if (runs.length === 0) return null;
@@ -279,7 +275,6 @@ export function ActiveRunRows({
           run={run}
           showProject={showProject}
           selected={run.id === selectedRunId}
-          inputPromoted={promotedRunIds.has(run.id)}
           expanded={expanded}
         />
       ))}

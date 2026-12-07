@@ -139,25 +139,17 @@ function GateResolvedHint({
 }
 
 /** Paused-run surfaces: the wait cursor, the approval gate, or the resolved-gate hint. */
-function PausedRunSection({
-  run,
-  inputPromoted,
-  actions,
-}: {
-  run: Run;
-  inputPromoted: boolean;
-  actions: RunActions;
-}): ReactElement {
+function PausedRunSection({ run, actions }: { run: Run; actions: RunActions }): ReactElement {
   const paused = run.status === 'paused';
   return (
     <>
-      {paused && !inputPromoted && run.wait != null ? (
+      {paused && run.wait != null ? (
         <WaitPanel run={run} wait={run.wait} actions={actions} />
       ) : null}
       {/* The context block shows the actual question the agent asked (pulled from the
           last text event), because the approval node's own `message` is usually just a
           pointer ("answer the questions above"). */}
-      {!inputPromoted && run.attention?.kind === 'awaiting_response' ? (
+      {run.attention?.kind === 'awaiting_response' ? (
         <>
           <ApprovalContext run={run} />
           <ApprovalPanel run={run} />
@@ -175,24 +167,14 @@ function PausedRunSection({
  * details" says: why it is not live, an operator pause, an overdue tool call, and a paused
  * run's wait or gate. Each part renders nothing when it does not apply.
  */
-export function RunAttention({
-  run,
-  inputPromoted,
-}: {
-  run: Run;
-  /**
-   * The banner above the feed holds this run's actions, so the card does not repeat them.
-   * Dismissing the banner restores the inline controls.
-   */
-  inputPromoted: boolean;
-}): ReactElement {
+export function RunAttention({ run }: { run: Run }): ReactElement {
   const attentionActions = useRunActions(run);
   return (
     <>
       <OwnerObservationHint run={run} className="mt-1" />
       <OperatorPauseHint run={run} className="mt-1" />
       <ToolCallAttentionSection run={run} />
-      <PausedRunSection run={run} inputPromoted={inputPromoted} actions={attentionActions} />
+      <PausedRunSection run={run} actions={attentionActions} />
     </>
   );
 }

@@ -9,7 +9,7 @@ import { MemoryRouter, Route, Routes } from 'react-router';
 import { installDom } from '../factory/test-dom.test-helpers';
 import { activeRuns } from '../components/run-views.test-fixtures';
 import { toRun } from '../primitives/run';
-import { invalidate, set } from '../store/cache';
+import { invalidate, reload, set } from '../store/cache';
 import { K } from '../store/keys';
 
 const { titledRun } = activeRuns();
@@ -43,7 +43,7 @@ async function mount(url = '/'): Promise<HTMLElement> {
     total: 1,
     counts: { all: 1, running: 1, paused: 0, failed: 0, cancelled: 0, completed: 0, pending: 0 },
   });
-  set(K.runsAttention, { runs: [], stuck: [], degraded: [] });
+  set(K.railAttention, { runs: [], stuck: [], entries: [], asks: [], degraded: [] });
   const mounted = await mountTree(
     <MemoryRouter initialEntries={[url]}>
       <RunsPage />
@@ -134,7 +134,7 @@ function serveRunsFeed(respond: () => Promise<Response>): () => void {
 
 /** Mounts the page with only the attention read cached, so the runs feed goes through fetch. */
 async function mountBeforeFeed(): Promise<HTMLElement> {
-  set(K.runsAttention, { runs: [], stuck: [], degraded: [] });
+  set(K.railAttention, { runs: [], stuck: [], entries: [], asks: [], degraded: [] });
   const mounted = await mountTree(
     <MemoryRouter>
       <RunsPage />
@@ -205,79 +205,126 @@ test('the filter tabs show no count when the first runs read fails', async () =>
   }
 });
 
-test("a project's paused question and gate are answered on their own cards, where no banner is drawn", async () => {
-  const run = toRun({
-    id: 'question',
-    workflow_name: 'rotate-key',
-    codebase_id: 'web',
-    status: 'paused',
-    started_at: '2026-12-01T00:00:00.000Z',
-    metadata: {
-      wait: {
-        owner: 'node',
-        nodeId: 'hold',
-        kind: 'attention',
-        waitingSince: '2026-12-01T00:00:00.000Z',
-        message: 'Rotate the key?',
-        pauseId: 'p1',
-        form: 'approval',
-      },
-    },
-    attention: {
-      kind: 'attention',
-      runId: 'question',
-      nodeId: 'hold',
-      message: 'Rotate the key?',
-      occurrence: 'p1',
-      form: 'select',
-      options: [{ id: 'rotate', does: 'Rotates it.' }],
-    },
+test('an incomplete attention read with nothing in it does not read as nothing needing you', async () => {
+  set(K.railAttention, {
+    runs: [],
+    stuck: [],
+    entries: [],
+    asks: [],
+    degraded: [{ type: 'degraded', reason: 'run_unreadable', runId: 'bad' }],
   });
-  const gate = toRun({
-    id: 'gate',
-    workflow_name: 'release',
-    codebase_id: 'web',
-    status: 'paused',
-    started_at: '2026-12-01T00:00:00.000Z',
-    metadata: { approval: { nodeId: 'approve', message: 'Ship it?', pauseId: 'g1' } },
-    attention: {
-      kind: 'awaiting_response',
-      runId: 'gate',
-      respondTo: { runId: 'gate', nodeId: 'approve' },
-      message: 'Ship it?',
-      occurrence: 'g1',
-    },
+  set(K.runs('all'), {
+    runs: [],
+    total: 0,
+    counts: { all: 0, running: 0, paused: 0, failed: 0, cancelled: 0, completed: 0, pending: 0 },
   });
-  const feed = {
-    runs: [run, gate],
-    total: 2,
-    counts: { all: 2, running: 0, paused: 2, failed: 0, cancelled: 0, completed: 0, pending: 0 },
-  };
-  set(K.runs('web'), feed);
-  const attention = { runs: [run, gate], stuck: [], asks: [], entries: [], degraded: [] };
-  set(K.runsAttention, attention);
-  set(K.projectAttention('web'), attention);
-  set(K.projects, []);
   const mounted = await mountTree(
-    <MemoryRouter initialEntries={['/console/p/web']}>
-      <Routes>
-        <Route path="/console/p/:projectId" element={<RunsPage />} />
-      </Routes>
+    <MemoryRouter>
+      <RunsPage />
     </MemoryRouter>
   );
   unmount = mounted.unmount;
-  const project = mounted.container;
-  await press(
-    [...project.querySelectorAll('button')].find(button => button.textContent?.startsWith('Paused'))
-  );
-  const answers = (root: ParentNode | null): number =>
-    [...(root?.querySelectorAll('button') ?? [])].filter(b => b.textContent?.startsWith('rotate'))
-      .length;
-
-  expect(project.querySelector('[data-pending-run-id]')).toBeNull();
-  expect(answers(project.querySelector('[data-run-id="question"]'))).toBe(1);
-  const gateCard = project.querySelector('[data-run-id="gate"]');
-  expect([...(gateCard?.querySelectorAll('button') ?? [])].map(b => b.textContent)).toContainEqual(
-    expect.stringContaining('Continue')
-  );
+  expect(mounted.container.querySelector('[data-waiting-link]')?.textContent).toBe('Needs you');
 });
+
+test('an empty list kept after a failed refresh does not read as nothing needing you', async () => {
+  const mounted = await mount();
+  expect(mounted.querySelector('[data-waiting-link]')?.textContent).toBe('Nothing needs you');
+  await act(() => reload(K.railAttention, () => Promise.reject(new Error('offline'))));
+  expect(mounted.querySelector('[data-waiting-link]')?.textContent).toBe('Needs you');
+});
+
+test.each(['all', 'web'])(
+  'in the %s runs view, a paused question and gate are answered on their own cards, and no banner is drawn',
+  async scope => {
+    const run = toRun({
+      id: 'question',
+      workflow_name: 'rotate-key',
+      codebase_id: 'web',
+      status: 'paused',
+      started_at: '2026-12-01T00:00:00.000Z',
+      metadata: {
+        wait: {
+          owner: 'node',
+          nodeId: 'hold',
+          kind: 'attention',
+          waitingSince: '2026-12-01T00:00:00.000Z',
+          message: 'Rotate the key?',
+          pauseId: 'p1',
+          form: 'approval',
+        },
+      },
+      attention: {
+        kind: 'attention',
+        runId: 'question',
+        nodeId: 'hold',
+        message: 'Rotate the key?',
+        occurrence: 'p1',
+        form: 'select',
+        options: [{ id: 'rotate', does: 'Rotates it.' }],
+      },
+    });
+    const gate = toRun({
+      id: 'gate',
+      workflow_name: 'release',
+      codebase_id: 'web',
+      status: 'paused',
+      started_at: '2026-12-01T00:00:00.000Z',
+      metadata: { approval: { nodeId: 'approve', message: 'Ship it?', pauseId: 'g1' } },
+      attention: {
+        kind: 'awaiting_response',
+        runId: 'gate',
+        respondTo: { runId: 'gate', nodeId: 'approve' },
+        message: 'Ship it?',
+        occurrence: 'g1',
+      },
+    });
+    const feed = {
+      runs: [run, gate],
+      total: 2,
+      counts: { all: 2, running: 0, paused: 2, failed: 0, cancelled: 0, completed: 0, pending: 0 },
+    };
+    set(K.runs(scope), feed);
+    // A stuck run besides the two: the count says what Needs you lists, not only the paused runs.
+    const attention = {
+      runs: [run, gate],
+      stuck: [{ runId: 'lost' }],
+      asks: [],
+      entries: [],
+      degraded: [],
+    };
+    set(K.railAttention, attention);
+    set(K.projectAttention('web'), attention);
+    set(K.projects, []);
+    const mounted = await mountTree(
+      <MemoryRouter initialEntries={[scope === 'all' ? '/console' : '/console/p/web']}>
+        <Routes>
+          <Route path="/console" element={<RunsPage />} />
+          <Route path="/console/p/:projectId" element={<RunsPage />} />
+        </Routes>
+      </MemoryRouter>
+    );
+    unmount = mounted.unmount;
+    const project = mounted.container;
+    await press(
+      [...project.querySelectorAll('button')].find(button =>
+        button.textContent?.startsWith('Paused')
+      )
+    );
+    const answers = (root: ParentNode | null): number =>
+      [...(root?.querySelectorAll('button') ?? [])].filter(b => b.textContent?.startsWith('rotate'))
+        .length;
+
+    expect(project.querySelector('[data-pending-run-id]')).toBeNull();
+    expect(project.textContent).not.toContain('Dismiss');
+    // The all-projects view links to Needs you with the rail's count; a project has its tab.
+    const link = project.querySelector('[data-waiting-link]');
+    expect(link?.textContent ?? null).toBe(scope === 'all' ? '3 waiting · Needs you' : null);
+    expect(link?.getAttribute('href') ?? null).toBe(scope === 'all' ? '/console/needs-you' : null);
+    expect(answers(project.querySelector('[data-run-id="question"]'))).toBe(1);
+    const gateCard = project.querySelector('[data-run-id="gate"]');
+    expect(
+      [...(gateCard?.querySelectorAll('button') ?? [])].map(b => b.textContent)
+    ).toContainEqual(expect.stringContaining('Continue'));
+  }
+);
