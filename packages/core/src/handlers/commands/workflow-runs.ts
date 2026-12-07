@@ -1,3 +1,4 @@
+import { activeNodeLabels } from '@archon/workflows/schemas/workflow-run-listing';
 import { findProjectRunsByReference } from '../../workflows/run-id';
 import {
   displayedRunOutcome,
@@ -201,7 +202,7 @@ export async function listActiveWorkflowRuns(input: WorkflowCommand): Promise<Co
       msg += `  ID: ${run.id}\n`;
       msg += `  Path: ${run.working_path ?? '(unknown)'}\n`;
       if (run.active_nodes.length > 0) {
-        msg += `  Active node${run.active_nodes.length === 1 ? '' : 's'}: ${run.active_nodes.join(', ')}\n`;
+        msg += `  Active node${run.active_nodes.length === 1 ? '' : 's'}: ${activeNodeLabels(run).join(', ')}\n`;
       }
       msg += `  Started: ${new Date(run.started_at).toISOString()}\n`;
       msg += runAttentionLines(run, surface);

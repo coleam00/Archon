@@ -6,6 +6,7 @@ import {
   type StructuredOutputPass,
   type TurnCutOff,
   NodeFailure,
+  slotWaitRecorder,
 } from '../../ai-turn';
 import type { ProviderFailure } from '@archon/provider-contract';
 import { createStallMessenger } from '../../../stall-message';
@@ -273,6 +274,13 @@ function iterationTurn(run: LoopRun, i: number, iterationStart: number): AgentPa
         run.msgContext
       );
     },
+    recordSlotWait: slotWaitRecorder({
+      store: ctx.deps.store,
+      runId: ctx.workflowRun.id,
+      stepName: run.stepName,
+      nodeId: node.id,
+      iteration: i,
+    }),
     stallMessenger: createStallMessenger({
       store: ctx.deps.store,
       logDir: ctx.logDir,

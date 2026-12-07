@@ -5,9 +5,10 @@ import { printItemLine } from './workflow-run-items';
 import { existsSync, readdirSync, type Dirent } from 'node:fs';
 import * as archonPaths from '@archon/paths';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
-import type {
-  DashboardWorkflowRun,
-  RunOwnerObservation,
+import {
+  activeNodeLabels,
+  type DashboardWorkflowRun,
+  type RunOwnerObservation,
 } from '@archon/workflows/schemas/workflow-run-listing';
 import type { WorkflowEventRow } from '@archon/workflows/schemas/workflow-event';
 import { join } from 'node:path';
@@ -112,7 +113,7 @@ export async function printStatusRun(
   }
   if (run.active_nodes.length > 0) {
     console.log(
-      `  Active node${run.active_nodes.length === 1 ? '' : 's'}: ${run.active_nodes.join(', ')}`
+      `  Active node${run.active_nodes.length === 1 ? '' : 's'}: ${activeNodeLabels(run).join(', ')}`
     );
   }
 

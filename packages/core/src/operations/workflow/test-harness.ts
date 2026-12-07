@@ -257,6 +257,7 @@ export function makeDashboardRun(
     worker_platform_id: null,
     parent_platform_id: null,
     active_nodes: [],
+    queued_nodes: [],
     current_step_name: null,
     total_steps: null,
     current_step_status: null,

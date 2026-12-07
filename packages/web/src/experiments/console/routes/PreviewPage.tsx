@@ -32,6 +32,7 @@ const baseRun: Omit<Run, 'id' | 'workflow' | 'status'> = {
   workingPath: null,
   userMessage: '',
   activeNodes: [],
+  queuedNodes: [],
 };
 
 const SAMPLE_RUNS: Run[] = [

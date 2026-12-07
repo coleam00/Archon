@@ -92,6 +92,8 @@ export interface Run {
   /** The inputs the run was invoked with, by name; a re-run restores these. */
   suppliedInputs?: Readonly<WorkflowRun['supplied_inputs']>;
   activeNodes: NonNullable<components['schemas']['DashboardWorkflowRun']['active_nodes']>;
+  /** The active nodes waiting for a provider slot, and whose (`provider_slot_wait`). */
+  queuedNodes: NonNullable<components['schemas']['DashboardWorkflowRun']['queued_nodes']>;
   toolCallAttention?: NonNullable<WorkflowRunMetadata['tool_call_attention']>;
   /**
    * Pending human gate. Null once the gate is resolved (see gateResolved).
@@ -198,6 +200,7 @@ type RawWorkflowRun = Pick<
       | 'item_title'
       | 'platform_type'
       | 'active_nodes'
+      | 'queued_nodes'
       | 'worker_platform_id'
       | 'owner_observation'
       | 'progress'
@@ -329,6 +332,11 @@ function readCurrentPause(raw: RawWorkflowRun): Pick<Run, 'approval' | 'wait' | 
   };
 }
 
+/** The run's queued nodes; a run from a server that predates them has none. */
+function readQueuedNodes(raw: RawWorkflowRun): Run['queuedNodes'] {
+  return raw.queued_nodes ?? [];
+}
+
 export function toRun(raw: RawWorkflowRun): Run {
   const activeNodes = Array.isArray(raw.active_nodes)
     ? raw.active_nodes.filter(nodeId => typeof nodeId === 'string' && nodeId.length > 0)
@@ -358,6 +366,7 @@ export function toRun(raw: RawWorkflowRun): Run {
     userMessage: raw.user_message ?? '',
     suppliedInputs: raw.supplied_inputs ?? {},
     activeNodes,
+    queuedNodes: readQueuedNodes(raw),
     toolCallAttention: raw.status === 'running' ? (raw.metadata?.tool_call_attention ?? []) : [],
     ...readCurrentPause(raw),
     stopReason: raw.metadata?.stop_reason ?? null,

@@ -879,7 +879,7 @@ The normal human and JSON views include every active node without fetching each 
 history. In JSON, `active_nodes` is the ordered list of unresolved node starts: `node_started` adds
 an identifier and `node_suspended` keeps it active, while `node_completed`, `node_failed`, `node_skipped`, and
 `node_skipped_prior_success` remove it. Retries re-add the node in their new start position. This
-is node lifecycle state, not evidence that a process owner is alive.
+is node lifecycle state, not evidence that a process owner is alive. A node waiting for a provider slot under a [provider cap](/reference/configuration/) is also listed in `queued_nodes` (`{ node_id, provider }`), and the text view names it `<node> (waiting for a <provider> slot)`.
 
 Each `running` run also carries what this process observes about its owner, by the rule
 `workflow wait` and `workflow resume` use: an `Owner:` line in text and `owner` in JSON,

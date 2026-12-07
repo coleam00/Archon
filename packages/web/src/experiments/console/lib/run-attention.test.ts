@@ -22,6 +22,7 @@ function run(id: string, over: Partial<Run> = {}): Run {
     workingPath: null,
     userMessage: '',
     activeNodes: [],
+    queuedNodes: [],
     ...over,
   };
 }

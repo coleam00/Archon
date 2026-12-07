@@ -6088,6 +6088,7 @@ export interface components {
       | 'node_deferred_usage'
       | 'run_budget_work_unit'
       | 'node_retry_scheduled'
+      | 'provider_slot_wait'
       | 'script_tool_call'
       | 'loop_iteration_started'
       | 'loop_iteration_completed'
@@ -7382,6 +7383,10 @@ export interface components {
       worker_platform_id: string | null;
       parent_platform_id: string | null;
       active_nodes: string[];
+      queued_nodes: {
+        node_id: string;
+        provider: string;
+      }[];
       current_step_name: string | null;
       total_steps: number | null;
       /** @enum {string|null} */
