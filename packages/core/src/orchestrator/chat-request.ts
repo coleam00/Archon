@@ -6,7 +6,11 @@ import {
   providerRegistry,
 } from '@archon/providers';
 import type { ResolvedWorkflow } from '@archon/workflows/schemas/workflow';
-import { buildBaseAiProfile, UserAiPrefsError } from '@archon/workflows/base-ai-profile';
+import {
+  buildBaseAiProfile,
+  UserAiPrefsError,
+  type UserAiPrefsLayer,
+} from '@archon/workflows/base-ai-profile';
 import {
   isLiteralSpec,
   isTierName,
@@ -91,6 +95,8 @@ export function resolveModelRequest(
   return { provider: spec.provider, model: spec.model, preset: spec };
 }
 
+type ChatAiPrefs = UserAiPrefs & Pick<UserAiPrefsLayer, 'unusableDefault'>;
+
 /**
  * Resolve the model request for the MAIN chat turn (#1998).
  *
@@ -99,7 +105,8 @@ export function resolveModelRequest(
  *      `default_provider` matches the effective provider (a stale pin must
  *      never ride a different provider). Routed through resolveModelRequest so
  *      `@alias` and tier refs keep working; an unresolvable ref (e.g. deleted
- *      alias) throws `UserAiPrefsError`, since another model is not the one pinned.
+ *      alias) throws `UserAiPrefsError`, since another model is not the one pinned,
+ *      and so does a pin whose stored default cannot be used.
  *   2. tier `large` from CONFIGURED tiers (user > repo > global).
  *   3. install `assistants.<p>.model` — outranks the BUILT-IN tier default
  *      only, never a configured tier ('inherit' means "SDK default", skip).
@@ -112,9 +119,12 @@ export function resolveModelRequest(
 export function resolveChatModelRequest(
   aiProfile: ResolvedAiProfile,
   configuredProviderKey: string,
-  userAiPrefs: UserAiPrefs,
+  userAiPrefs: ChatAiPrefs,
   config: Pick<MergedConfig, 'assistants' | 'tiers'>
 ): ResolvedModelRequest {
+  if (userAiPrefs.defaultModel !== undefined && userAiPrefs.unusableDefault) {
+    throw userAiPrefs.unusableDefault;
+  }
   if (
     userAiPrefs.defaultModel !== undefined &&
     userAiPrefs.defaultProvider === configuredProviderKey
@@ -197,6 +207,21 @@ export function titleRequestOptions(
     applyPresetToRequestOptions(titleRequest.provider, titleRequest.preset, options);
   }
   return { provider: titleRequest.provider, options };
+}
+
+/**
+ * A chat turn's title request; undefined when the `small` tier needs preferences that cannot
+ * be used. The turn's own model already resolved, so the title is skipped, not the reply.
+ */
+function usableTitleRequest(
+  ...args: Parameters<typeof titleRequestOptions>
+): TitleRequest | undefined {
+  try {
+    return titleRequestOptions(...args);
+  } catch (err) {
+    if (err instanceof UserAiPrefsError) return undefined;
+    throw err;
+  }
 }
 
 /**
@@ -397,14 +422,18 @@ export async function prepareChatTurnRequest(
     applyPresetToRequestOptions(providerKey, chatRequest.preset, requestOptions);
   }
 
-  if (!conversation.title && !trimmedMessage.startsWith('/')) {
+  const titleRequest =
+    !conversation.title && !trimmedMessage.startsWith('/')
+      ? usableTitleRequest(aiProfile, configuredProviderKey, config, {
+          ...(config.envVars ?? {}),
+          ...dbEnvVars,
+        })
+      : undefined;
+  if (titleRequest) {
     void generateTitleForUser(
       conversation.id,
       message,
-      titleRequestOptions(aiProfile, configuredProviderKey, config, {
-        ...(config.envVars ?? {}),
-        ...dbEnvVars,
-      }),
+      titleRequest,
       cwd,
       executionUserId,
       undefined,
@@ -448,7 +477,7 @@ async function resolveChatProfile(
   fallbackProvider: string,
   config: MergedConfig
 ): Promise<{
-  userAiPrefs: UserAiPrefs;
+  userAiPrefs: ChatAiPrefs;
   configuredProviderKey: string;
   aiProfile: ResolvedAiProfile;
 }> {

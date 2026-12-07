@@ -592,7 +592,7 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['UserAiPrefs'];
+            'application/json': components['schemas']['UpdatedUserAiPrefs'];
           };
         };
         /** @description Unknown provider or invalid effort */
@@ -659,7 +659,7 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['UserAiPrefs'];
+            'application/json': components['schemas']['UpdatedUserAiPrefs'];
           };
         };
         /** @description Invalid alias name, unknown provider, or invalid effort */
@@ -2139,7 +2139,7 @@ export interface paths {
             'application/json': components['schemas']['AttentionItemActionResponse'];
           };
         };
-        /** @description The ref names an item a paused run holds, which is answered, not withdrawn */
+        /** @description The ref names an item that cannot be withdrawn: only an ask, or the open waits, a completed run left can be */
         400: {
           headers: {
             [name: string]: unknown;
@@ -6360,6 +6360,24 @@ export interface components {
       /** @enum {string} */
       effort?: 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max' | 'ultra' | 'persistent';
     };
+    UpdatedUserAiPrefs: {
+      tiers?: components['schemas']['UserTiersConfig'];
+      aliases?: {
+        [key: string]: components['schemas']['TierEntry'];
+      };
+      defaultProvider?: string;
+      defaultModel?: string;
+      dropped?:
+        | {
+            /** @enum {string} */
+            kind: 'entries';
+            names: string[];
+          }
+        | {
+            /** @enum {string} */
+            kind: 'all';
+          };
+    };
     UpdateUserTiersBody: {
       tiers: {
         small?: {
@@ -8448,6 +8466,58 @@ export interface components {
         }
       | {
           /** @enum {string} */
+          kind: 'stalled';
+          ref: string;
+          project: {
+            key: string;
+            codebaseId: string | null;
+            name: string;
+          } | null;
+          item?: {
+            id: string;
+            projectKey: string;
+            key: string;
+            title?: string | null;
+          };
+          priority: boolean;
+          revision: number;
+          labels: {
+            [key: string]: string;
+          };
+          /** Format: date-time */
+          pausedAt: string | null;
+          run: {
+            id: string;
+            workflow: string;
+            parentRunId: string | null;
+            fanOut: {
+              parentRunId: string;
+              nodeId: string;
+              index: number;
+            } | null;
+            context: {
+              artifactsDir: string | null;
+              transcript: string | null;
+              workingPath: string | null;
+              branch: string | null;
+            };
+            node: string;
+          };
+          provider?: string;
+          /** Format: date-time */
+          quietSince: string;
+          calls: {
+            toolCallId: string;
+            name: string;
+            title?: string;
+            /** Format: date-time */
+            startedAt: string;
+            /** Format: date-time */
+            lastProgressAt: string;
+          }[];
+        }
+      | {
+          /** @enum {string} */
           kind: 'unreadable';
           ref: string;
           project: {
@@ -9006,6 +9076,58 @@ export interface components {
             /** Format: date-time */
             resetAt: string;
             provider?: string;
+          }
+        | {
+            /** @enum {string} */
+            kind: 'stalled';
+            ref: string;
+            project: {
+              key: string;
+              codebaseId: string | null;
+              name: string;
+            } | null;
+            item?: {
+              id: string;
+              projectKey: string;
+              key: string;
+              title?: string | null;
+            };
+            priority: boolean;
+            revision: number;
+            labels: {
+              [key: string]: string;
+            };
+            /** Format: date-time */
+            pausedAt: string | null;
+            run: {
+              id: string;
+              workflow: string;
+              parentRunId: string | null;
+              fanOut: {
+                parentRunId: string;
+                nodeId: string;
+                index: number;
+              } | null;
+              context: {
+                artifactsDir: string | null;
+                transcript: string | null;
+                workingPath: string | null;
+                branch: string | null;
+              };
+              node: string;
+            };
+            provider?: string;
+            /** Format: date-time */
+            quietSince: string;
+            calls: {
+              toolCallId: string;
+              name: string;
+              title?: string;
+              /** Format: date-time */
+              startedAt: string;
+              /** Format: date-time */
+              lastProgressAt: string;
+            }[];
           }
         | {
             /** @enum {string} */
@@ -9750,6 +9872,58 @@ export interface components {
             /** Format: date-time */
             resetAt: string;
             provider?: string;
+          }
+        | {
+            /** @enum {string} */
+            kind: 'stalled';
+            ref: string;
+            project: {
+              key: string;
+              codebaseId: string | null;
+              name: string;
+            } | null;
+            item?: {
+              id: string;
+              projectKey: string;
+              key: string;
+              title?: string | null;
+            };
+            priority: boolean;
+            revision: number;
+            labels: {
+              [key: string]: string;
+            };
+            /** Format: date-time */
+            pausedAt: string | null;
+            run: {
+              id: string;
+              workflow: string;
+              parentRunId: string | null;
+              fanOut: {
+                parentRunId: string;
+                nodeId: string;
+                index: number;
+              } | null;
+              context: {
+                artifactsDir: string | null;
+                transcript: string | null;
+                workingPath: string | null;
+                branch: string | null;
+              };
+              node: string;
+            };
+            provider?: string;
+            /** Format: date-time */
+            quietSince: string;
+            calls: {
+              toolCallId: string;
+              name: string;
+              title?: string;
+              /** Format: date-time */
+              startedAt: string;
+              /** Format: date-time */
+              lastProgressAt: string;
+            }[];
           }
         | {
             /** @enum {string} */
@@ -10843,6 +11017,58 @@ export interface components {
             }
           | {
               /** @enum {string} */
+              kind: 'stalled';
+              ref: string;
+              project: {
+                key: string;
+                codebaseId: string | null;
+                name: string;
+              } | null;
+              item?: {
+                id: string;
+                projectKey: string;
+                key: string;
+                title?: string | null;
+              };
+              priority: boolean;
+              revision: number;
+              labels: {
+                [key: string]: string;
+              };
+              /** Format: date-time */
+              pausedAt: string | null;
+              run: {
+                id: string;
+                workflow: string;
+                parentRunId: string | null;
+                fanOut: {
+                  parentRunId: string;
+                  nodeId: string;
+                  index: number;
+                } | null;
+                context: {
+                  artifactsDir: string | null;
+                  transcript: string | null;
+                  workingPath: string | null;
+                  branch: string | null;
+                };
+                node: string;
+              };
+              provider?: string;
+              /** Format: date-time */
+              quietSince: string;
+              calls: {
+                toolCallId: string;
+                name: string;
+                title?: string;
+                /** Format: date-time */
+                startedAt: string;
+                /** Format: date-time */
+                lastProgressAt: string;
+              }[];
+            }
+          | {
+              /** @enum {string} */
               kind: 'unreadable';
               ref: string;
               project: {
@@ -11823,6 +12049,58 @@ export interface components {
                 /** Format: date-time */
                 resetAt: string;
                 provider?: string;
+              }
+            | {
+                /** @enum {string} */
+                kind: 'stalled';
+                ref: string;
+                project: {
+                  key: string;
+                  codebaseId: string | null;
+                  name: string;
+                } | null;
+                item?: {
+                  id: string;
+                  projectKey: string;
+                  key: string;
+                  title?: string | null;
+                };
+                priority: boolean;
+                revision: number;
+                labels: {
+                  [key: string]: string;
+                };
+                /** Format: date-time */
+                pausedAt: string | null;
+                run: {
+                  id: string;
+                  workflow: string;
+                  parentRunId: string | null;
+                  fanOut: {
+                    parentRunId: string;
+                    nodeId: string;
+                    index: number;
+                  } | null;
+                  context: {
+                    artifactsDir: string | null;
+                    transcript: string | null;
+                    workingPath: string | null;
+                    branch: string | null;
+                  };
+                  node: string;
+                };
+                provider?: string;
+                /** Format: date-time */
+                quietSince: string;
+                calls: {
+                  toolCallId: string;
+                  name: string;
+                  title?: string;
+                  /** Format: date-time */
+                  startedAt: string;
+                  /** Format: date-time */
+                  lastProgressAt: string;
+                }[];
               }
             | {
                 /** @enum {string} */

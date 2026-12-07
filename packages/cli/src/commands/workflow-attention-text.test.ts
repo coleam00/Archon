@@ -1,4 +1,4 @@
-import { expect, test } from 'bun:test';
+import { expect, setSystemTime, test } from 'bun:test';
 import type { AttentionQueueItem } from '@archon/workflows/attention-queue';
 import type { AttentionQueueScope } from '@archon/workflows/attention-query';
 import { refusedStartLines } from '@archon/workflows/attention-text';
@@ -524,4 +524,41 @@ test('a missing file setting points the fix at whoever owns the value', () => {
   // A supplied value beats the project file, so editing that file would not clear it.
   expect(refused('supplied')).not.toContain('.archon/packs');
   expect(refused('project')).toContain('.archon/packs');
+});
+
+test('a stall names its node, how long it was quiet, each open call and how to end it', () => {
+  setSystemTime(new Date('2026-12-07T06:00:00.000Z'));
+  const call = {
+    startedAt: '2026-12-07T02:30:00.000Z',
+    lastProgressAt: '2026-12-07T02:40:00.000Z',
+  };
+  const stall: AttentionQueueItem = {
+    ...base,
+    labels: {},
+    kind: 'stalled',
+    ref: 'run-1:stream',
+    pausedAt: '2026-12-07T05:55:00.000Z',
+    run: { ...held, node: 'inspect' },
+    provider: 'codex',
+    quietSince: '2026-12-07T02:40:00.000Z',
+    calls: [
+      { ...call, toolCallId: 'call-1', name: 'shell', title: 'find /\n-name zod' },
+      { ...call, toolCallId: 'call-2', name: 'web_search', startedAt: '2026-12-07T05:00:00.000Z' },
+    ],
+  };
+  try {
+    const listed = attentionListBlocks([stall]).map(block => block.join('\n'));
+    expect(listed).toHaveLength(1);
+    for (const block of [opened(stall), ...listed])
+      for (const fact of [
+        'inspect',
+        '3h 20m',
+        'shell: find / -name zod (running 3h 30m)',
+        'web_search (running 1h 0m)',
+        'archon workflow end-turn run-1',
+      ])
+        expect(block).toContain(fact);
+  } finally {
+    setSystemTime();
+  }
 });

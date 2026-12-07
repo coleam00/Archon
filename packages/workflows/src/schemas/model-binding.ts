@@ -99,8 +99,9 @@ export type ResolvedAiProfile = z.infer<typeof resolvedAiProfileSchema> & {
    */
   readonly userPrefsError?: UserAiPrefsError;
   /**
-   * The user's bindings in `aliases` that cannot be used, by name; looking one up throws its
-   * error. In memory only, as above, so a recorded profile keeps the binding itself.
+   * The names the user's preferences bind to something that cannot be used; looking one up
+   * throws its error. In memory only, as above, so a recorded profile keeps a tier or alias
+   * binding itself. A tier left to an unusable default has no binding in `aliases`.
    */
   readonly unusableUserBindings?: Readonly<Record<string, UserAiPrefsError>>;
 };

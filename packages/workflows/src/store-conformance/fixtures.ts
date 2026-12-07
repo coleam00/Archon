@@ -5,7 +5,12 @@ import type {
   IWorkflowStore,
   RunOwnerLease,
 } from '../store';
-import type { ApprovalContext, WorkflowWaitContext, WorkflowRun } from '../schemas/workflow-run';
+import type {
+  ApprovalContext,
+  ToolCallAttention,
+  WorkflowWaitContext,
+  WorkflowRun,
+} from '../schemas/workflow-run';
 
 /**
  * A live-owner lease for tests that drive a store directly. The one test-side cast: only
@@ -41,6 +46,23 @@ export const attentionWait: Extract<WorkflowWaitContext, { kind: 'attention' }> 
   form: 'select',
   options: [{ id: 'use-main' }, { id: 'use-dev' }],
 };
+/** A call the engine raised as stalled on `streamId`. */
+export const stalledCall = (
+  streamId: string,
+  call: Partial<ToolCallAttention> = {}
+): ToolCallAttention => ({
+  streamId,
+  nodeId: 'inspect',
+  provider: 'codex',
+  toolCallId: 'call-1',
+  name: 'shell',
+  title: 'find / -name zod',
+  startedAt: '2026-12-07T02:30:00.000Z',
+  lastProgressAt: '2026-12-07T02:36:00.000Z',
+  raisedAt: '2026-12-07T03:06:00.000Z',
+  thresholdMs: 1_800_000,
+  ...call,
+});
 export const answeredAttention = (
   answer: string,
   pause: Extract<WorkflowWaitContext, { kind: 'attention' }> = attentionWait

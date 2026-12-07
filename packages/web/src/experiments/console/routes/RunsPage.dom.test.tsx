@@ -5,9 +5,10 @@
  */
 import { afterAll, afterEach, expect, test } from 'bun:test';
 import { act } from 'react';
-import { MemoryRouter } from 'react-router';
+import { MemoryRouter, Route, Routes } from 'react-router';
 import { installDom } from '../factory/test-dom.test-helpers';
 import { activeRuns } from '../components/run-views.test-fixtures';
+import { toRun } from '../primitives/run';
 import { invalidate, set } from '../store/cache';
 import { K } from '../store/keys';
 
@@ -202,4 +203,81 @@ test('the filter tabs show no count when the first runs read fails', async () =>
   } finally {
     restore();
   }
+});
+
+test("a project's paused question and gate are answered on their own cards, where no banner is drawn", async () => {
+  const run = toRun({
+    id: 'question',
+    workflow_name: 'rotate-key',
+    codebase_id: 'web',
+    status: 'paused',
+    started_at: '2026-12-01T00:00:00.000Z',
+    metadata: {
+      wait: {
+        owner: 'node',
+        nodeId: 'hold',
+        kind: 'attention',
+        waitingSince: '2026-12-01T00:00:00.000Z',
+        message: 'Rotate the key?',
+        pauseId: 'p1',
+        form: 'approval',
+      },
+    },
+    attention: {
+      kind: 'attention',
+      runId: 'question',
+      nodeId: 'hold',
+      message: 'Rotate the key?',
+      occurrence: 'p1',
+      form: 'select',
+      options: [{ id: 'rotate', does: 'Rotates it.' }],
+    },
+  });
+  const gate = toRun({
+    id: 'gate',
+    workflow_name: 'release',
+    codebase_id: 'web',
+    status: 'paused',
+    started_at: '2026-12-01T00:00:00.000Z',
+    metadata: { approval: { nodeId: 'approve', message: 'Ship it?', pauseId: 'g1' } },
+    attention: {
+      kind: 'awaiting_response',
+      runId: 'gate',
+      respondTo: { runId: 'gate', nodeId: 'approve' },
+      message: 'Ship it?',
+      occurrence: 'g1',
+    },
+  });
+  const feed = {
+    runs: [run, gate],
+    total: 2,
+    counts: { all: 2, running: 0, paused: 2, failed: 0, cancelled: 0, completed: 0, pending: 0 },
+  };
+  set(K.runs('web'), feed);
+  const attention = { runs: [run, gate], ownerLost: [], asks: [], entries: [], degraded: [] };
+  set(K.runsAttention, attention);
+  set(K.projectAttention('web'), attention);
+  set(K.projects, []);
+  const mounted = await mountTree(
+    <MemoryRouter initialEntries={['/console/p/web']}>
+      <Routes>
+        <Route path="/console/p/:projectId" element={<RunsPage />} />
+      </Routes>
+    </MemoryRouter>
+  );
+  unmount = mounted.unmount;
+  const project = mounted.container;
+  await press(
+    [...project.querySelectorAll('button')].find(button => button.textContent?.startsWith('Paused'))
+  );
+  const answers = (root: ParentNode | null): number =>
+    [...(root?.querySelectorAll('button') ?? [])].filter(b => b.textContent?.startsWith('rotate'))
+      .length;
+
+  expect(project.querySelector('[data-pending-run-id]')).toBeNull();
+  expect(answers(project.querySelector('[data-run-id="question"]'))).toBe(1);
+  const gateCard = project.querySelector('[data-run-id="gate"]');
+  expect([...(gateCard?.querySelectorAll('button') ?? [])].map(b => b.textContent)).toContainEqual(
+    expect.stringContaining('Continue')
+  );
 });
