@@ -9,6 +9,8 @@ export const attentionNoticeDataSchema = z.object({
    * turned on, which was not sent, and on every row of a stall, sent or not.
    */
   baseline: z.literal(true).optional(),
+  /** On one row of a stall whose notice was sent, so the run log can say so despite `baseline`. */
+  delivered: z.literal(true).optional(),
 });
 export type AttentionNoticeData = z.infer<typeof attentionNoticeDataSchema>;
 

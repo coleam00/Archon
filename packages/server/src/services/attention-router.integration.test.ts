@@ -613,6 +613,10 @@ test('a stall stays one when the first of its overdue calls finishes between two
   await destination.subscribe(userId, subscription('one'));
   const runId = await stall([openCall(), laterCall]);
   await new AttentionRouter([destination], new Set()).scan();
+  // One notice went out, so one of the two calls' rows says so.
+  expect(
+    (await listAttentionNotices([runId])).map(row => row.data.delivered).filter(Boolean)
+  ).toEqual([true]);
   await setCalls(runId, [laterCall]);
   await new AttentionRouter([destination], new Set()).scan();
   expect(payloads(sender)).toMatchObject([{ runId, tools: ['shell', 'web_fetch'] }]);

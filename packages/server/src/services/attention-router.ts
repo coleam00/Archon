@@ -102,7 +102,10 @@ async function recordDelivery(
     });
     return;
   }
-  await getDatabase().withTransaction(query => insertRows(query, stallRows(notice)));
+  const rows = stallRows(notice).map((row, index) =>
+    index === 0 ? { ...row, data: { ...row.data, delivered: true as const } } : row
+  );
+  await getDatabase().withTransaction(query => insertRows(query, rows));
 }
 
 async function insertRows(
