@@ -24,7 +24,13 @@ import type { WorkflowDeps } from './deps';
 import type { WorkflowExecutionResult } from './schemas';
 import { requireTerminalStatusWrite } from './terminal-status-write';
 import { resolveRunExecutionMode } from './container-context';
-import { checkoutUse, executionClaim, movedCheckoutRefusal, recordedSpelling } from './store';
+import {
+  assertResumeCheckoutExists,
+  checkoutUse,
+  executionClaim,
+  movedCheckoutRefusal,
+  recordedSpelling,
+} from './store';
 
 function rejectOptions(
   options: ExecuteWorkflowOptions | undefined,
@@ -65,6 +71,9 @@ export class InProcessWorkflowEngine implements IWorkflowEngine {
 
   async resume(input: WorkflowResumeInput): Promise<WorkflowResumeAdmission> {
     rejectOptions(input.options, RESUME_FORBIDDEN_OPTIONS, 'resume');
+    // Every surface resumes through here, so a run whose checkout is gone is refused once,
+    // before anything claims it.
+    assertResumeCheckoutExists(input.run);
     const continuation = await resolveContinuationWorkflow(this.deps, input.run, input.cwd);
     let workflow = continuation?.workflow;
     if (!workflow) {

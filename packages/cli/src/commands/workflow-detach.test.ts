@@ -1910,7 +1910,7 @@ describe('workflowApproveCommand / workflowRejectCommand / workflowResumeCommand
     try {
       await expect(
         workflowResumeCommand(createTestWorkflowHost(), 'run-123', undefined, undefined, true)
-      ).rejects.toThrow('the working path from the run no longer exists');
+      ).rejects.toThrow('its working path no longer exists');
       expect(spawnSpy.mock.calls.length).toBe(0);
     } finally {
       spawnSpy.mockRestore();

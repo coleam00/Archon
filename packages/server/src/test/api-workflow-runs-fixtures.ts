@@ -6,6 +6,12 @@ import type { DashboardWorkflowRun } from '@archon/core/db/workflows';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { MockWorkflowEvent, MockWorkflowRun } from './api-workflow-runs-harness';
 
+/**
+ * A directory that exists, for a run's worktree: a resume refuses a run whose working path is
+ * gone. Execution is mocked in these suites, so nothing writes to it.
+ */
+export const TEST_WORKTREE = import.meta.dir;
+
 export const NOW = new Date().toISOString();
 export const NOW_DATE = new Date(NOW);
 
@@ -24,7 +30,7 @@ export const MOCK_RUNNING_RUN = {
   started_at: NOW_DATE,
   completed_at: null,
   metadata: {},
-  working_path: '/tmp/worktrees/feature',
+  working_path: TEST_WORKTREE,
   last_activity_at: NOW_DATE,
   user_id: null,
   parent_run_id: null,

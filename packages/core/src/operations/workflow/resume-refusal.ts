@@ -1,7 +1,9 @@
 import { RunFilesRetiredError } from '@archon/workflows/schemas/workflow-run';
 import {
   ResumeCheckoutHeldError,
+  ResumeCheckoutMissingError,
   ResumeCheckoutReleasedError,
+  ResumeOutcomeUnknownError,
   RunLimitError,
   WorkflowItemHeldError,
   WorkflowNotResumableError,
@@ -31,6 +33,10 @@ import { RunLiveOwnerAlreadyOwnedError } from '../../services/run-live-owner';
  * `checkout_released`: the run's worktree was removed (`gone`), or is being removed, which
  *   may still clear; once it is gone the run can only be restarted from its record.
  *   `restartCommand` is the restart its message names: for a sub-run, its parent's.
+ * `checkout_missing`: the run's working path does not exist on this host, though no record
+ *   says it was removed. `restartCommand` as for `checkout_released`.
+ * `outcome_unknown`: an automatic claim found a failure whose outcome is unknown (`nodes`);
+ *   only a resume by hand continues the run.
  */
 export type ResumeRefusal =
   | {
@@ -54,7 +60,9 @@ export type ResumeRefusal =
   | { kind: 'checkout_held'; message: string; holderRunId: string }
   | { kind: 'run_limit_full'; message: string }
   | { kind: 'run_files_retired'; message: string }
-  | { kind: 'checkout_released'; gone: boolean; message: string; restartCommand: string };
+  | { kind: 'checkout_released'; gone: boolean; message: string; restartCommand: string }
+  | { kind: 'checkout_missing'; path: string; message: string; restartCommand: string }
+  | { kind: 'outcome_unknown'; nodes: readonly string[]; message: string };
 
 /** The refusals `resumeWorkflow` decides from the run's record before anything is claimed. */
 export type PrecheckRefusal = Extract<
@@ -110,6 +118,15 @@ export function resumeRefusalOf(error: unknown): ResumeRefusal | undefined {
       message: error.message,
       restartCommand: error.restartCommand,
     };
+  if (error instanceof ResumeCheckoutMissingError)
+    return {
+      kind: 'checkout_missing',
+      path: error.path,
+      message: error.message,
+      restartCommand: error.restartCommand,
+    };
+  if (error instanceof ResumeOutcomeUnknownError)
+    return { kind: 'outcome_unknown', nodes: error.nodes, message: error.message };
   return undefined;
 }
 

@@ -1,7 +1,8 @@
 import type { ResourceBlocker } from '../resource-start-store';
 import { describeInstallHold, type InstallHold } from '../schemas/resource-start';
 import { describeRunLimit, type RunLimit } from '../schemas/run-limit';
-import type { WorkflowRunStatus } from '../schemas/workflow-run';
+import { existsSync, statSync } from 'node:fs';
+import type { WorkflowRun, WorkflowRunStatus } from '../schemas/workflow-run';
 
 /** Only a zero-row pause CAS produces this error; storage failures must propagate. */
 export class WorkflowRunPauseConflictError extends Error {
@@ -289,5 +290,69 @@ export class ResumeCheckoutReleasedError extends Error {
     );
     this.name = 'ResumeCheckoutReleasedError';
     this.restartCommand = supersedesCommand(parentRunId ?? runId);
+  }
+}
+
+/**
+ * An automatic claim refused a run that holds a failure whose outcome is unknown (`nodes`, from
+ * `liveUnknownOutcomes`): nothing continues such a run by itself. Nothing was written; an
+ * operator's resume by hand still claims it.
+ */
+export class ResumeOutcomeUnknownError extends Error {
+  constructor(
+    public readonly runId: string,
+    public readonly status: WorkflowRunStatus,
+    public readonly nodes: readonly string[]
+  ) {
+    const named = nodes.map(node => `'${node}'`).join(', ');
+    super(
+      `Run ${runId} is not continued by itself: the outcome of node${nodes.length === 1 ? '' : 's'} ${named} is unknown. ` +
+        `It stays ${status}. Check what ${nodes.length === 1 ? 'it' : 'they'} did, then resume it by hand with ` +
+        `archon workflow resume ${runId}, or abandon it with archon workflow abandon ${runId}.`
+    );
+    this.name = 'ResumeOutcomeUnknownError';
+  }
+}
+
+/**
+ * A resume refused a run whose working path does not exist on this host. Unlike
+ * `ResumeCheckoutReleasedError`, no record says it was removed: the directory is simply gone.
+ * Nothing was written and the run keeps `status`.
+ */
+export class ResumeCheckoutMissingError extends Error {
+  /** The restart the message names, as `ResumeCheckoutReleasedError.restartCommand`. */
+  public readonly restartCommand: string;
+
+  constructor(
+    public readonly runId: string,
+    public readonly path: string,
+    status: WorkflowRunStatus,
+    parentRunId: string | null
+  ) {
+    super(
+      `Run ${runId} cannot resume: its working path no longer exists: ${path}. It stays ${status}. ` +
+        checkoutGoneAdvice(runId, status, parentRunId)
+    );
+    this.name = 'ResumeCheckoutMissingError';
+    this.restartCommand = supersedesCommand(parentRunId ?? runId);
+  }
+}
+
+/**
+ * Refuse to resume `run` when its recorded working path is gone, before anything claims it.
+ * Only absence refuses; any other stat failure (a permission error, a symlink loop) is the
+ * operator's to fix and is thrown as it is.
+ */
+export function assertResumeCheckoutExists(
+  run: Pick<WorkflowRun, 'id' | 'status' | 'working_path' | 'parent_run_id'>
+): void {
+  if (!run.working_path || existsSync(run.working_path)) return;
+  // `existsSync` is false for any failure; only a stat tells absence from a denied read.
+  try {
+    statSync(run.working_path);
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code !== 'ENOENT' && code !== 'ENOTDIR') throw error;
+    throw new ResumeCheckoutMissingError(run.id, run.working_path, run.status, run.parent_run_id);
   }
 }

@@ -29,6 +29,7 @@ import { replaceStreamToolCallAttention } from '../schemas/run-attention';
 import { randomUUID } from 'node:crypto';
 import {
   WorkflowNotResumableError,
+  ResumeOutcomeUnknownError,
   WorkflowRunPauseConflictError,
   type IWorkflowStore,
   type WorkflowEventInput,
@@ -246,8 +247,8 @@ export function createTransactionView(
       throw new WorkflowNotResumableError(id, run.status);
     // An automatic claim never continues a run holding a live unknown outcome.
     const runEvents = events.filter(event => event.workflow_run_id === id);
-    if (isAutomaticClaim(cursor) && liveUnknownOutcomes(run, runEvents).length > 0)
-      throw new WorkflowNotResumableError(id, run.status);
+    const unknown = isAutomaticClaim(cursor) ? liveUnknownOutcomes(run, runEvents) : [];
+    if (unknown.length > 0) throw new ResumeOutcomeUnknownError(id, run.status, unknown);
     return run;
   };
   const gateOpen = (

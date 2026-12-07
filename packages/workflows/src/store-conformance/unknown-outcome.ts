@@ -4,7 +4,7 @@ import { serializeNodeStateRecord } from '../node-record-serialization';
 import { readSourceRelease } from '../schemas';
 import type { FanOutFrame } from '../schemas/node-execution';
 import {
-  WorkflowNotResumableError,
+  ResumeOutcomeUnknownError,
   deadlineWaitCursor,
   executionClaim,
   type IWorkflowStore,
@@ -93,9 +93,10 @@ export function describeUnknownOutcomeConformance(getHarness: () => WorkflowStor
       test(`refuses the automatic ${kind} claim and admits a resume by hand`, async () => {
         const held = await heldFor(store, kind, 'outcome_unknown');
         const before = await store.getWorkflowRun(held.id);
-        expect(await rejection(store.resumeWorkflowRun(held.id, held.cursor))).toBeInstanceOf(
-          WorkflowNotResumableError
-        );
+        // Typed, so a waker can end the wait instead of deferring it forever.
+        const refused = await rejection(store.resumeWorkflowRun(held.id, held.cursor));
+        expect(refused).toBeInstanceOf(ResumeOutcomeUnknownError);
+        expect((refused as ResumeOutcomeUnknownError).nodes.length).toBeGreaterThan(0);
         expect(await store.getWorkflowRun(held.id)).toEqual(before);
         expect((await store.resumeWorkflowRun(held.id)).status).toBe('running');
 
@@ -179,7 +180,7 @@ export function describeUnknownOutcomeConformance(getHarness: () => WorkflowStor
       for (const run of [live, beside])
         expect(
           await rejection(store.resumeWorkflowRun(run.id, deadlineWaitCursor(wait)))
-        ).toBeInstanceOf(WorkflowNotResumableError);
+        ).toBeInstanceOf(ResumeOutcomeUnknownError);
     });
 
     test('a failure under the pass own claim also fails the row it paused, and no other', async () => {

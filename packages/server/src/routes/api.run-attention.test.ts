@@ -26,6 +26,7 @@ import {
   MOCK_RUNNING_RUN,
   makeDashboardWorkflowRun,
   makeApp,
+  TEST_WORKTREE,
 } from '../test/api-workflow-runs-harness';
 import { describe, test, expect, mock, spyOn } from 'bun:test';
 import * as unfinishedRuns from '@archon/core/db/unfinished-runs';
@@ -226,7 +227,7 @@ describe('the attention queue over HTTP', () => {
           id: 'run-other',
           occurrence: 'pause-run-other',
           fanOut: null,
-          context: { workingPath: '/tmp/worktrees/feature', branch: 'fix/ci' },
+          context: { workingPath: TEST_WORKTREE, branch: 'fix/ci' },
         },
       });
 

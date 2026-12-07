@@ -486,7 +486,7 @@ function resumedChildPlacement(
   // An isolated child's worktree can be pruned by `isolation cleanup`/`complete`
   // between its failure and this resume. Reusing a vanished path would surface as a
   // deep ENOENT mid-run; fail fast with the same guidance the top-level CLI resume
-  // gives (`assertResumeWorkingPathExists` in the CLI's workflow-isolation.ts).
+  // gives (`assertResumeCheckoutExists` in the store).
   if (priorPath && !existsSync(priorPath)) {
     return refuse(
       `Cannot resume sub-run '${childWorkflowName}': its working path no longer exists ` +

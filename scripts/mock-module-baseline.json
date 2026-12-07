@@ -95,7 +95,6 @@
       "@archon/workflows/fixture-runner",
       "@archon/workflows/run-paths",
       "@archon/workflows/run-resume",
-      "@archon/workflows/run-source",
       "@archon/workflows/workflow-discovery"
     ],
     "packages/core/src/config/test-harness.ts": ["@archon/paths", "fs/promises"],
