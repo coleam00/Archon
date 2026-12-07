@@ -10,23 +10,22 @@
  * checkout later, so a later change there decides nothing. A checkout without a record
  * (one created before the record existed, the main checkout) keeps the strict rule.
  *
- * Only the merged sweep sets untouched copies aside, after its verdict has ruled out an
- * open PR; every other remover keeps `hasUncommittedChangesStrict`.
+ * Only merged cleanup lets untouched copies go, after its verdict has ruled out an open
+ * PR; every other remover keeps `hasUncommittedChangesStrict`. Nothing here touches the
+ * checkout: the provider's removal passes Git one `--force` and Git does the rest.
  */
 
 import { createHash } from 'crypto';
-import { constants, createReadStream } from 'fs';
-import { copyFile, lstat, mkdir, readFile, rm, stat, unlink, writeFile } from 'fs/promises';
-import { dirname, join } from 'path';
+import { createReadStream } from 'fs';
+import { lstat, readFile, stat, writeFile } from 'fs/promises';
+import { join } from 'path';
 
-import { readRemovalStatus } from './branch';
+import { hasIndexHidingChanges, readRemovalStatus } from './branch';
 import { execFileAsync } from './exec';
 import type { RepoPath, WorktreePath } from './types';
 import { getGitCheckoutIdentity } from './worktree';
 
 const COPY_RECORD = 'archon-copied-files.json';
-/** Where removal holds the copies while Git decides, inside the same git dir. */
-const COPIES_ASIDE = 'archon-copies-aside';
 
 /** A path as `git status` prints it: relative to the checkout root, `/`-separated. */
 interface CopiedFile {
@@ -81,67 +80,19 @@ export async function recordUntrackedCopies(
   await writeFile(join(gitDir, COPY_RECORD), JSON.stringify({ files }), { flag: 'wx' });
 }
 
-/** `hasUncommittedChangesStrict`'s read, with untouched recorded copies set apart. */
+/**
+ * `hasUncommittedChangesStrict`'s read, with untouched recorded copies set apart. They
+ * are set apart only when the index hides nothing either: removing them takes one
+ * `--force`, which would also pass Git's refusal of a checkout with a submodule, so a
+ * checkout with one keeps counting its copies as work.
+ */
 export async function readUncommittedWork(
   workingPath: RepoPath | WorktreePath
 ): Promise<UncommittedWork> {
   const status = await readRemovalStatus(workingPath);
   if (status.length === 0) return 'none';
-  return (await untouchedCopies(workingPath, status)) ? 'untouched-copies' : 'work';
-}
-
-/**
- * Run `remove` with the checkout's untouched recorded copies moved into its private git
- * dir, so Git's own removal sees no untracked file and stays the final word on everything
- * else (a lock, an initialized submodule). When the checkout holds anything else nothing
- * moves, and `remove` meets the checkout as it is. Whatever `remove` does, copies still
- * set aside afterwards go back: a removal Git refused leaves the checkout as it was. A
- * removal that succeeded took the git dir, and the copies with it.
- */
-export async function withUntouchedCopiesAside<T>(
-  workingPath: RepoPath | WorktreePath,
-  remove: () => Promise<T>
-): Promise<T> {
-  const status = await readRemovalStatus(workingPath);
-  const copies = status.length > 0 ? await untouchedCopies(workingPath, status) : null;
-  if (!copies) return remove();
-  const aside = join((await getGitCheckoutIdentity(workingPath)).gitDir, COPIES_ASIDE);
-  // A leftover from a restore that failed holds the only copy of those files.
-  if (await exists(aside)) throw new Error(`Copies from an earlier removal remain at ${aside}`);
-  try {
-    for (const path of copies) await moveFile(join(workingPath, path), join(aside, path));
-    return await remove();
-  } finally {
-    // Only what is still aside goes back: a move that failed partway left the rest in place.
-    if (await exists(aside)) {
-      for (const path of copies) {
-        if (await exists(join(aside, path))) {
-          await moveFile(join(aside, path), join(workingPath, path));
-        }
-      }
-      await rm(aside, { recursive: true });
-    }
-  }
-}
-
-/**
- * Copy then unlink, so a move works across filesystems (the git dir may live on another)
- * and never overwrites a file at the destination.
- */
-async function moveFile(from: string, to: string): Promise<void> {
-  await mkdir(dirname(to), { recursive: true });
-  await copyFile(from, to, constants.COPYFILE_EXCL);
-  await unlink(from);
-}
-
-async function exists(path: string): Promise<boolean> {
-  try {
-    await lstat(path);
-    return true;
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
-    throw error;
-  }
+  if (!(await untouchedCopies(workingPath, status))) return 'work';
+  return (await hasIndexHidingChanges(workingPath)) ? 'work' : 'untouched-copies';
 }
 
 /**

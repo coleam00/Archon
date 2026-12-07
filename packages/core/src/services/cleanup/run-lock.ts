@@ -234,8 +234,8 @@ export type RemovalCheck =
       released: ReleasedFailedRun | null;
       /** The settlement's release of a failed run; the removal claim applies it too. */
       release: FailedRunRelease | undefined;
-      /** Untouched `copyFiles` copies did not count as work; removal sets them aside. */
-      untouchedCopiesAside: boolean;
+      /** Untouched `copyFiles` copies did not count as work; the removal may take them. */
+      removeUntouchedCopies: boolean;
     };
 
 /**
@@ -249,12 +249,12 @@ export async function checkRemoval(
   settlement: CleanupSettlement
 ): Promise<RemovalCheck> {
   const workingPath = toWorktreePath(env.working_path);
-  // A merged or closed verdict has ruled out an open PR, so only it may set untouched
-  // copyFiles copies aside; every other settlement keeps the strict read.
-  const untouchedCopiesAside = settlement.kind === 'merged' || settlement.kind === 'pr-closed';
+  // A merged or closed verdict has ruled out an open PR, so only it may let untouched
+  // copyFiles copies go; every other settlement keeps the strict read.
+  const removeUntouchedCopies = settlement.kind === 'merged' || settlement.kind === 'pr-closed';
   if (
     (await worktreeExists(workingPath)) &&
-    (untouchedCopiesAside
+    (removeUntouchedCopies
       ? (await readUncommittedWork(workingPath)) === 'work'
       : await hasUncommittedChangesStrict(workingPath))
   ) {
@@ -263,13 +263,13 @@ export async function checkRemoval(
   const lock = await getCleanupRunLock(env, repoPath, settlement);
   switch (lock.kind) {
     case 'free':
-      return { blocker: null, released: null, release: lock.release, untouchedCopiesAside };
+      return { blocker: null, released: null, release: lock.release, removeUntouchedCopies };
     case 'released':
       return {
         blocker: null,
         released: { runId: lock.runId, reason: lock.reason },
         release: lock.release,
-        untouchedCopiesAside,
+        removeUntouchedCopies,
       };
     case 'locked':
       return { blocker: lock.blocker };

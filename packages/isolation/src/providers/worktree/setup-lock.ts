@@ -10,6 +10,7 @@ import {
   GitFailure,
   addSafeDirectory,
   getGitCheckoutIdentity,
+  hasIndexHidingChanges,
   readWorktreeLock,
   readWorktreeRegistration,
   toRepoPath,
@@ -372,7 +373,7 @@ async function removeLockedCheckout(
   });
 }
 
-/** Enough for a checkout's full `status` and `ls-files` output: tens of MB at worst. */
+/** Enough for a checkout's full `status` output: tens of MB at worst. */
 const SCAN_MAX_BUFFER = 64 * 1024 * 1024;
 
 /**
@@ -404,12 +405,9 @@ export async function findUnsafeContent(
   if (stdout.split('\0').some(isUnsafeStatusEntry)) return CHANGES_REASON;
   // Parent status omits ignored/uninitialized submodule contents and index-hidden edits.
   // Preserve these checkouts rather than double-force past Git's remaining safeguards.
-  const { stdout: index } = await execFileAsync(
-    'git',
-    ['-C', worktreePath, 'ls-files', '-v', '--stage', '-z'],
-    { timeout: GIT_OPERATION_TIMEOUT_MS, maxBuffer: SCAN_MAX_BUFFER }
-  );
-  return index.split('\0').some(isUnsafeIndexEntry) ? INDEX_HIDDEN_CHANGES_REASON : null;
+  return (await hasIndexHidingChanges(toWorktreePath(worktreePath)))
+    ? INDEX_HIDDEN_CHANGES_REASON
+    : null;
 }
 
 const CHANGES_REASON =
@@ -429,15 +427,6 @@ async function hasCheckoutIndex(worktreePath: string): Promise<boolean> {
  */
 export function isUnsafeStatusEntry(entry: string): boolean {
   return entry.length > 0 && !entry.startsWith(' D ');
-}
-
-/**
- * Whether one `ls-files -v --stage -z` record can hide changes from a plain
- * status: a submodule (mode `160000`), skip-worktree (`S`), or an assume-unchanged
- * flag (a lowercase flag letter). The mode begins after the flag and a space.
- */
-export function isUnsafeIndexEntry(entry: string): boolean {
-  return entry.startsWith('160000 ', 2) || entry.startsWith('S ') || /^[a-z] /.test(entry);
 }
 
 async function forceRemoveWorktree(repoPath: RepoPath, worktreePath: string): Promise<void> {

@@ -55,6 +55,7 @@ export {
   countCommitsNotReachedBy,
   hasUncommittedChanges,
   hasUncommittedChangesStrict,
+  hasIndexHidingChanges,
   isBranchMerged,
   isPatchEquivalent,
   isAncestorOf,
@@ -64,7 +65,6 @@ export {
 export {
   readUncommittedWork,
   recordUntrackedCopies,
-  withUntouchedCopiesAside,
 } from './copy-record';
 export type { UncommittedWork } from './copy-record';
 

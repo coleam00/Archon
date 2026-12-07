@@ -228,6 +228,8 @@ describe('runScheduledCleanup', () => {
         force: false,
         branchName: 'pr-99',
         canonicalRepoPath: '/workspace/repo',
+        // A merged verdict ruled out an open PR, so untouched copyFiles copies may go.
+        removeUntouchedCopies: true,
       });
       expect(mockDestroy).not.toHaveBeenCalledWith(
         expect.any(String),

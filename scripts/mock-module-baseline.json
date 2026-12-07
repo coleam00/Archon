@@ -1954,6 +1954,7 @@
       "getUniqueCommitCount",
       "getWorktreeBase",
       "githubTokenCredentials",
+      "hasIndexHidingChanges",
       "hasUncommittedChanges",
       "hasUncommittedChangesStrict",
       "inspectRemoteBranches",
@@ -1989,7 +1990,6 @@
       "validateBranchName",
       "validateCloneUrl",
       "verifyWorktreeOwnership",
-      "withUntouchedCopiesAside",
       "worktreeExists"
     ],
     "packages/isolation/src/index.ts": [

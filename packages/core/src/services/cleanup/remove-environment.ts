@@ -11,7 +11,6 @@ import {
   toBranchName,
   toRepoPath,
   toWorktreePath,
-  withUntouchedCopiesAside,
   worktreeExists,
 } from '@archon/git';
 import type { RepoPath } from '@archon/git';
@@ -31,10 +30,10 @@ export interface RemoveEnvironmentOptions {
   release?: FailedRunRelease;
   /**
    * Untouched `worktree.copyFiles` copies are not work (checkRemoval's
-   * `untouchedCopiesAside`, set only once a merge verdict ruled out an open PR). Git's
-   * plain removal runs with them set aside; they go only when it succeeds.
+   * `removeUntouchedCopies`, set only once a merge verdict ruled out an open PR). The
+   * provider reads the checkout again and lets Git remove them with the checkout.
    */
-  untouchedCopiesAside?: boolean;
+  removeUntouchedCopies?: boolean;
 }
 
 const NON_WORKTREE_CLEANUP_REASON =
@@ -129,7 +128,7 @@ async function hasUncommittedWork(
   options: RemoveEnvironmentOptions | undefined
 ): Promise<boolean> {
   const path = toWorktreePath(env.working_path);
-  const hasChanges = options?.untouchedCopiesAside
+  const hasChanges = options?.removeUntouchedCopies
     ? (await readUncommittedWork(path)) === 'work'
     : await hasUncommittedChangesStrict(path);
   if (hasChanges) {
@@ -154,19 +153,13 @@ async function destroyRegisteredWorktree(
       // request for remote cleanup. Callers authorize that through the cleanup
       // policy or an operator's explicit `archon complete`.
       const deleteBranch = readWorktreeBranchCreated(env.metadata) || options?.deleteRemoteBranch;
-      const destroy = () =>
-        provider.destroy(env.working_path, {
-          force: options?.discardUncommittedWork ?? false,
-          creationId: readWorktreeCreationId(env.metadata) ?? undefined,
-          ...(deleteBranch ? { branchName: toBranchName(env.branch_name) } : {}),
-          canonicalRepoPath,
-        });
-      // The copies are set aside only while the provider's removal runs, and come back
-      // if Git refuses it (a lock, a submodule) or work appeared since the check.
-      const destroyResult =
-        options?.untouchedCopiesAside && (await worktreeExists(toWorktreePath(env.working_path)))
-          ? await withUntouchedCopiesAside(toWorktreePath(env.working_path), destroy)
-          : await destroy();
+      const destroyResult = await provider.destroy(env.working_path, {
+        force: options?.discardUncommittedWork ?? false,
+        creationId: readWorktreeCreationId(env.metadata) ?? undefined,
+        ...(deleteBranch ? { branchName: toBranchName(env.branch_name) } : {}),
+        ...(options?.removeUntouchedCopies ? { removeUntouchedCopies: true } : {}),
+        canonicalRepoPath,
+      });
 
       if (destroyResult.worktreeRemoved && destroyResult.directoryClean) await markDestroyed();
       return destroyResult;

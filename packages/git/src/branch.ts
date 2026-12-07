@@ -84,8 +84,8 @@ export async function getUniqueCommitCount(
 /**
  * Removal must see untracked and submodule changes regardless of user status settings.
  * Unlike the legacy helper, command failures propagate instead of becoming dirty evidence.
- * Strict: every untracked file is work, `worktree.copyFiles` copies included. Only the
- * merged sweep, which has ruled out an open PR, may set untouched copies aside
+ * Strict: every untracked file is work, `worktree.copyFiles` copies included. Only merged
+ * cleanup, which has ruled out an open PR, may let untouched copies go
  * (`readUncommittedWork` in `copy-record.ts`).
  */
 export async function hasUncommittedChangesStrict(
@@ -110,6 +110,31 @@ export async function readRemovalStatus(workingPath: RepoPath | WorktreePath): P
     { timeout: 5 * 60 * 1000 }
   );
   return stdout;
+}
+
+/**
+ * Whether the checkout's index holds what a plain status cannot see: a submodule, or a
+ * skip-worktree or assume-unchanged flag that can hide edits.
+ */
+export async function hasIndexHidingChanges(
+  workingPath: RepoPath | WorktreePath
+): Promise<boolean> {
+  const { stdout } = await execFileAsync(
+    'git',
+    ['-C', workingPath, 'ls-files', '-v', '--stage', '-z'],
+    // Enough for a large checkout's full index listing: tens of MB at worst.
+    { timeout: 5 * 60 * 1000, maxBuffer: 64 * 1024 * 1024 }
+  );
+  return stdout.split('\0').some(isUnsafeIndexEntry);
+}
+
+/**
+ * Whether one `ls-files -v --stage -z` record can hide changes from a plain
+ * status: a submodule (mode `160000`), skip-worktree (`S`), or an assume-unchanged
+ * flag (a lowercase flag letter). The mode begins after the flag and a space.
+ */
+function isUnsafeIndexEntry(entry: string): boolean {
+  return entry.startsWith('160000 ', 2) || entry.startsWith('S ') || /^[a-z] /.test(entry);
 }
 
 /**

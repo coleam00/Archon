@@ -199,7 +199,6 @@ mock.module('@archon/git', () => ({
   // The copy-aware read answers as the strict mock does; real git proves the copy rule.
   readUncommittedWork: async (path: Git.WorktreePath) =>
     (await mockHasUncommittedChanges(path)) ? 'work' : 'none',
-  withUntouchedCopiesAside: async <T>(_path: string, remove: () => Promise<T>) => remove(),
   worktreeExists: mockWorktreeExists,
   getDefaultBranch: mockGetDefaultBranch,
   getDefaultRemote: mockGetDefaultRemote,

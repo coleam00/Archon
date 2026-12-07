@@ -1,4 +1,4 @@
-/** The copy record against real git: which untracked copies merged cleanup may set aside. */
+/** The copy record against real git: which untracked copies merged cleanup may let go. */
 import { describe, expect, test } from 'bun:test';
 import {
   copyFileSync,
@@ -6,7 +6,6 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
-  readFileSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -15,11 +14,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import { hasUncommittedChangesStrict } from './branch';
-import {
-  readUncommittedWork,
-  recordUntrackedCopies,
-  withUntouchedCopiesAside,
-} from './copy-record';
+import { readUncommittedWork, recordUntrackedCopies } from './copy-record';
 import { toWorktreePath } from './types';
 
 const trackTempRoot = trackTempRoots();
@@ -79,7 +74,7 @@ async function record(fixture: Fixture): Promise<Fixture> {
 const read = (fixture: Fixture) => readUncommittedWork(toWorktreePath(fixture.worktree));
 
 describe('the copy record', () => {
-  test('untouched copies are set aside, whatever the main checkout does later', async () => {
+  test('untouched copies are not work, whatever the main checkout does later', async () => {
     const fixture = await record(copiedWorktree());
     writeFileSync(join(fixture.repo, 'settings.json'), '{"a":2}\n');
     rmSync(join(fixture.repo, 'conf'), { recursive: true });
@@ -160,6 +155,14 @@ describe('the copy record', () => {
     );
   });
 
+  test('a flag in the index that can hide changes keeps the copies counted as work', async () => {
+    const fixture = await record(copiedWorktree());
+    // Removing the copies takes one --force, which would also pass what the index hides.
+    git(fixture.worktree, 'update-index', '--skip-worktree', 'README.md');
+
+    expect(await read(fixture)).toBe('work');
+  });
+
   test('a copy of a symlinked source is recorded: the copy reads through the link', async () => {
     const fixture = copiedWorktree();
     writeFileSync(join(fixture.repo, 'settings.real.json'), '{"real":1}\n');
@@ -171,45 +174,5 @@ describe('the copy record', () => {
     await record(fixture);
 
     expect(await read(fixture)).toBe('untouched-copies');
-  });
-});
-
-describe('removal with the copies set aside', () => {
-  const remove = (fixture: Fixture) => async () => {
-    git(fixture.repo, 'worktree', 'remove', fixture.worktree);
-  };
-
-  test('Git removes a checkout whose only changes are untouched copies', async () => {
-    const fixture = await record(copiedWorktree());
-
-    await withUntouchedCopiesAside(toWorktreePath(fixture.worktree), remove(fixture));
-
-    expect(existsSync(fixture.worktree)).toBe(false);
-  });
-
-  test('a removal Git refuses leaves every copy where it was', async () => {
-    const fixture = await record(copiedWorktree());
-    git(fixture.repo, 'worktree', 'lock', fixture.worktree);
-
-    await expect(
-      withUntouchedCopiesAside(toWorktreePath(fixture.worktree), remove(fixture))
-    ).rejects.toThrow('locked');
-
-    expect(readFileSync(join(fixture.worktree, 'settings.json'), 'utf8')).toBe('{"a":1}\n');
-    expect(readFileSync(join(fixture.worktree, 'conf', 'one.yaml'), 'utf8')).toBe('one: 1\n');
-    expect(await read(fixture)).toBe('untouched-copies');
-  });
-
-  test('with other work there, nothing is moved and Git refuses as before', async () => {
-    const fixture = await record(copiedWorktree());
-    writeFileSync(join(fixture.worktree, 'conf', 'two.yaml'), 'two');
-
-    await expect(
-      withUntouchedCopiesAside(toWorktreePath(fixture.worktree), async () => {
-        expect(existsSync(join(fixture.worktree, 'settings.json'))).toBe(true);
-        await remove(fixture)();
-      })
-    ).rejects.toThrow('untracked');
-    expect(await read(fixture)).toBe('work');
   });
 });

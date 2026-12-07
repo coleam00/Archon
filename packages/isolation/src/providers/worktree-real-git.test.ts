@@ -476,7 +476,13 @@ describe('WorktreeProvider against real git', () => {
       provider = new WorktreeProvider(async () => ({ copyFiles: ['settings.json'] }));
       const created = await provider.create(ownedRequest('owned'));
       if (created.metadata.provenance !== 'created') throw new Error('Expected fresh creation');
-      return { created };
+      const options = {
+        canonicalRepoPath: request.canonicalRepoPath,
+        creationId: created.metadata.creationId,
+        branchName: created.branchName,
+        removeUntouchedCopies: true,
+      };
+      return { created, options };
     };
 
     test('records the copy beside the creation marker', async () => {
@@ -487,6 +493,38 @@ describe('WorktreeProvider against real git', () => {
       expect(await readUncommittedWork(toWorktreePath(created.workingPath))).toBe(
         'untouched-copies'
       );
+    });
+
+    test('removal takes untouched copies only when the caller allows them', async () => {
+      const { created, options } = await createWithCopy();
+
+      await expect(
+        provider.destroy(created.workingPath, { ...options, removeUntouchedCopies: false })
+      ).rejects.toBeInstanceOf(WorktreeUncommittedChangesError);
+      const result = await provider.destroy(created.workingPath, options);
+
+      expect(result.worktreeRemoved).toBe(true);
+      expect(existsSync(created.workingPath)).toBe(false);
+    });
+
+    test('an edited copy is work, even when untouched copies may go', async () => {
+      const { created, options } = await createWithCopy();
+      await writeFile(join(created.workingPath, 'settings.json'), '{"a":2}\n');
+
+      await expect(provider.destroy(created.workingPath, options)).rejects.toBeInstanceOf(
+        WorktreeUncommittedChangesError
+      );
+      expect(await readFile(join(created.workingPath, 'settings.json'), 'utf8')).toBe('{"a":2}\n');
+    });
+
+    test('Git refuses a locked worktree and the copy stays', async () => {
+      const { created, options } = await createWithCopy();
+      await git(repoPath, 'worktree', 'lock', created.workingPath);
+
+      await expect(provider.destroy(created.workingPath, options)).rejects.toThrow('locked');
+
+      expect(await readFile(join(created.workingPath, 'settings.json'), 'utf8')).toBe('{"a":1}\n');
+      expect(await registeredWorktrees()).toContain(resolve(created.workingPath));
     });
 
     test('a copy made through a symlinked source is recorded', async () => {

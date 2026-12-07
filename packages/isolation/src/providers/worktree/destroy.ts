@@ -9,8 +9,8 @@ import { join } from 'path';
 import {
   execFileAsync,
   getGitCheckoutIdentity,
-  hasUncommittedChangesStrict,
   isWorktreeRegistered,
+  readUncommittedWork,
   toRepoPath,
   toWorktreePath,
   unlockWorktree,
@@ -205,13 +205,6 @@ async function removeCheckout(
   options: WorktreeDestroyOptions,
   result: DestroyResult
 ): Promise<void> {
-  if (
-    !options.force &&
-    !options.removeLocked &&
-    (await hasUncommittedChangesStrict(toWorktreePath(worktreePath)))
-  ) {
-    throw new WorktreeUncommittedChangesError(worktreePath);
-  }
   const gitArgs = ['-C', repoPath, 'worktree', 'remove'];
   // Git refuses a locked worktree even with one `--force`; the second one is
   // its own opt-in for that, so a lock still protects every other caller.
@@ -219,6 +212,15 @@ async function removeCheckout(
     gitArgs.push('--force', '--force');
   } else if (options.force) {
     gitArgs.push('--force');
+  } else {
+    const work = await readUncommittedWork(toWorktreePath(worktreePath));
+    if (work === 'work' || (work === 'untouched-copies' && !options.removeUntouchedCopies)) {
+      throw new WorktreeUncommittedChangesError(worktreePath);
+    }
+    // Git counts every untracked file as a change; this read has just proven they are
+    // untouched copies and that the index hides nothing. One `--force` still leaves a
+    // lock to refuse the removal, and nothing in the checkout moves before Git decides.
+    if (work === 'untouched-copies') gitArgs.push('--force');
   }
   gitArgs.push(worktreePath);
 

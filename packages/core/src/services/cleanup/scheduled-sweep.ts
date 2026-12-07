@@ -221,7 +221,7 @@ async function sweepMerged(
   const mergedResult = await removeEnvironment(env, {
     deleteRemoteBranch: true,
     release: check.release,
-    untouchedCopiesAside: check.untouchedCopiesAside,
+    removeUntouchedCopies: check.removeUntouchedCopies,
   });
   recordRemoval(sweep.report, env.id, mergedResult, 'merged', check.released);
 }
