@@ -15,6 +15,7 @@ import type {
 } from '../schemas';
 import { dagNodeSchema } from '../schemas';
 import { makeTestResolvedWorkflow } from '../test-utils';
+import { parseWorkflow } from '../loader';
 import { buildAiProfile } from '../model-validation';
 import { settlingProvider } from '../test-settling-provider';
 import { executeDagWorkflow } from '../dag-executor';
@@ -32,6 +33,7 @@ import {
   dagOptions,
   mockSendQueryDag,
   minimalConfig,
+  ready,
 } from './test-utils';
 
 describe('collectContainerIncompatibleProviders', () => {
@@ -672,6 +674,72 @@ describe('assertRunCapabilities', () => {
     expect(() =>
       assertRunCapabilities(providerRegistry, workflow, 'claude', undefined, host)
     ).not.toThrow();
+  });
+});
+
+describe('a node kind that ignores the field it declares', () => {
+  it('warns at load and refuses nothing for a Codex loop_group tool restriction', () => {
+    const parsed = parseWorkflow(
+      `
+name: group-restriction
+description: a group whose own AI fields are inert
+nodes:
+  - id: group
+    provider: codex
+    allowed_tools: [Read]
+    agents:
+      helper:
+        description: d
+        prompt: p
+    loop_group:
+      max_iterations: 1
+      until: DONE
+      nodes:
+        - id: body
+          provider: claude
+          prompt: work
+`,
+      'group-restriction.yaml',
+      providerRegistry
+    );
+    expect(parsed.error).toBeNull();
+    if (parsed.workflow === null) throw new Error(parsed.error.error);
+    expect(parsed.warnings).toContain(
+      "Node 'group': 'allowed_tools', 'agents' are not supported on this node type (loop_group) — they are ignored at run time."
+    );
+    expect(() =>
+      assertRunCapabilities(providerRegistry, ready(parsed.workflow), 'codex', undefined, {
+        kind: 'host',
+      })
+    ).not.toThrow();
+  });
+
+  it('still refuses the same field on a body node that inherits the group provider', () => {
+    const parsed = parseWorkflow(
+      `
+name: group-body-restriction
+description: a body node that does apply the restriction
+nodes:
+  - id: group
+    provider: codex
+    loop_group:
+      max_iterations: 1
+      until: DONE
+      nodes:
+        - id: body
+          prompt: work
+          allowed_tools: [Read]
+`,
+      'group-body-restriction.yaml',
+      providerRegistry
+    );
+    expect(parsed.error).toBeNull();
+    if (parsed.workflow === null) throw new Error(parsed.error.error);
+    expect(() =>
+      assertRunCapabilities(providerRegistry, ready(parsed.workflow), 'codex', undefined, {
+        kind: 'host',
+      })
+    ).toThrow("Node 'body' (provider 'codex') names allowed_tools/denied_tools");
   });
 });
 

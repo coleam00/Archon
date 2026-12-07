@@ -20,6 +20,7 @@ import {
   type EffortLevel,
   type NodeMcp,
   type NodeSkill,
+  ignoredFieldsForNode,
   mcpDeclaration,
   skillDeclaration,
 } from '../schemas';
@@ -652,17 +653,32 @@ export const SCOPED_CAPABILITIES = [
 
 export type ScopedCapability = (typeof SCOPED_CAPABILITIES)[number];
 
-/** The node field each scoped capability is named by, as an author writes it. */
-export const SCOPED_CAPABILITY_FIELD: Record<ScopedCapability, string> = {
-  mcp: 'mcp',
-  skills: 'skills',
-  plugins: 'plugins',
-  nativeTools: 'tools',
-  toolRestrictions: 'allowed_tools/denied_tools',
-  agents: 'agents',
+/**
+ * The YAML fields that name each scoped capability, as an author writes them and as
+ * `ignoredFieldsForNode` lists them. A kind that ignores a field reads nothing from it, so
+ * {@link namesScopedCapability} consults this list against the kind's ignored fields
+ * instead of restating which kinds read what.
+ */
+const SCOPED_CAPABILITY_FIELDS: Record<ScopedCapability, readonly string[]> = {
+  mcp: ['mcp'],
+  skills: ['skills'],
+  plugins: ['plugins'],
+  nativeTools: ['tools'],
+  toolRestrictions: ['allowed_tools', 'denied_tools'],
+  agents: ['agents'],
 };
 
+/** The node field each scoped capability is named by, as one author-facing label. */
+export function scopedCapabilityField(capability: ScopedCapability): string {
+  return SCOPED_CAPABILITY_FIELDS[capability].join('/');
+}
+
 export function namesScopedCapability(node: DagNode, capability: ScopedCapability): boolean {
+  // A kind that ignores the field never applies it, and the loader already warned, so
+  // refusing here would refuse a field no node in the run reads.
+  const ignored = ignoredFieldsForNode(node)?.fields;
+  if (ignored !== undefined && SCOPED_CAPABILITY_FIELDS[capability].some(f => ignored.includes(f)))
+    return false;
   switch (capability) {
     case 'mcp':
       return 'mcp' in node && mcpDeclaration(node.mcp)?.optional === false;
@@ -675,7 +691,7 @@ export function namesScopedCapability(node: DagNode, capability: ScopedCapabilit
     case 'plugins':
       return 'plugins' in node && (node.plugins?.length ?? 0) > 0;
     case 'nativeTools':
-      return node.kind === 'agent' && node.tools !== undefined;
+      return 'tools' in node && node.tools !== undefined;
     case 'toolRestrictions':
       return node.allowed_tools !== undefined || node.denied_tools !== undefined;
     case 'agents':
@@ -697,7 +713,7 @@ export function scopedCapabilityMismatchMessage(
     .map(
       m =>
         `Node '${m.nodeId}' (provider '${m.provider}') names ${m.capabilities
-          .map(capability => SCOPED_CAPABILITY_FIELD[capability])
+          .map(capability => scopedCapabilityField(capability))
           .join(', ')}`
     )
     .join('; ');

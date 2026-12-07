@@ -2,9 +2,9 @@ import type { DagNode } from '../schemas';
 import {
   type IgnoredField,
   type ScopedCapability,
-  SCOPED_CAPABILITY_FIELD,
   ignoredFieldsMessage,
   ignoredNodeFields,
+  scopedCapabilityField,
   scopedCapabilityMismatchMessage,
   unsupportedScopedCapabilities,
 } from '../dag/provider-resolution';
@@ -60,7 +60,7 @@ export function validateProviderCapabilities(
     issues.push({
       level: 'error',
       nodeId,
-      field: SCOPED_CAPABILITY_FIELD[capability],
+      field: scopedCapabilityField(capability),
       hint: SCOPED_CAPABILITY_HINT[capability](invocation.provider),
       message: scopedCapabilityMismatchMessage([
         { nodeId, provider: invocation.provider, capabilities: [capability] },

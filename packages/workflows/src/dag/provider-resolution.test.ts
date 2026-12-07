@@ -52,13 +52,28 @@ describe('executor capability ownership', () => {
   });
 
   for (const kind of ['agent', 'loop'] as const) {
+    // A `loop:` node drops `skills:` at load, so the capability it must still be refused
+    // for is the tool restriction it does apply.
+    const unsupported = {
+      agent: {
+        capability: 'skills',
+        fields: { skills: ['required-skill'] },
+        names: 'skills',
+      },
+      loop: {
+        capability: 'toolRestrictions',
+        fields: { allowed_tools: ['Read'] },
+        names: 'allowed_tools/denied_tools',
+      },
+    }[kind];
+
     it(`rejects unsupported descriptor capabilities before creating a ${kind} provider`, async () => {
       const store = createMockStore();
       const deps = createMockDeps(
         store,
         withProviderCapabilities(mockProviderRegistry, 'claude', {
           ...mockClaudeCapabilities(),
-          skills: false,
+          [unsupported.capability]: false,
         })
       );
       const factory = mock<WorkflowDeps['getAgentProvider']>(() => {
@@ -71,12 +86,12 @@ describe('executor capability ownership', () => {
               id: 'work',
               kind,
               source: { kind: 'inline', prompt: 'work' },
-              skills: ['required-skill'],
+              ...unsupported.fields,
             }
           : {
               id: 'work',
               kind,
-              skills: ['required-skill'],
+              ...unsupported.fields,
               loop: {
                 prompt: 'work',
                 fresh_context: false,
@@ -94,7 +109,7 @@ describe('executor capability ownership', () => {
           })
         )
       ).rejects.toThrow(
-        "Node 'work' (provider 'claude') names skills, but that provider cannot honour what the node names."
+        `Node 'work' (provider 'claude') names ${unsupported.names}, but that provider cannot honour what the node names.`
       );
       expect(factory).not.toHaveBeenCalled();
     });
