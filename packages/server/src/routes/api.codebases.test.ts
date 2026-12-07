@@ -34,7 +34,7 @@ import {
 } from '@archon/core/db/codebases';
 import { ProjectRegistrationError } from '@archon/core/handlers/clone';
 import type { ProjectBaseBranchInspection } from '@archon/core';
-import { describe, test, expect, mock, beforeEach, spyOn } from 'bun:test';
+import { describe, test, expect, mock, beforeEach, afterEach, spyOn } from 'bun:test';
 import { OpenAPIHono } from '@hono/zod-openapi';
 import type { ConversationLockManager } from '@archon/core';
 import type { WebAdapter } from '../adapters/web';
@@ -1254,6 +1254,10 @@ describe('DELETE /api/codebases/:id', () => {
     mockStat.mockImplementation(realStat);
     mockRm.mockReset();
     mockRm.mockImplementation(removeRealDirectory);
+  });
+  // The other tests keep the identity form their fake paths are written in.
+  afterEach(() => {
+    mockCanonicalize.mockImplementation(async path => path);
   });
 
   test('deletes codebase with no isolation environments and returns success', async () => {
