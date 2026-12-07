@@ -1,11 +1,15 @@
 import type { Context } from 'hono';
-import type { Conversation, RunActor, User } from '@archon/core';
+import type { Conversation, RunActor, StartActor, User } from '@archon/core';
 import * as conversationDb from '@archon/core/db/conversations';
 import {
   isConversationVisible,
   type ConversationVisibility,
 } from '@archon/core/db/conversation-visibility';
 import * as userDb from '@archon/core/db/users';
+import {
+  requireStartActor,
+  UserLookupFailedError,
+} from '@archon/core/operations/run-authorization';
 import * as workflowDb from '@archon/core/db/workflows';
 import { getAuth, isWebAuthEnabled, isConversationOwnershipEnforced } from '../auth';
 // Imported from the pure config module rather than the barrel: route tests mock
@@ -85,6 +89,33 @@ export async function resolveRunActor(c: Context): Promise<RunActor> {
   return { kind: isWebAuthEnabled() ? 'unidentified' : 'operator' };
 }
 
+/** The 503 of a route that needs the caller and could not look them up. */
+function identityUnavailable(c: Context, what: 'web identity' | 'session'): Response {
+  return apiError(
+    c,
+    503,
+    `Could not verify ${what} — backend unavailable. Check the database with \`archon doctor\`, then try again.`
+  );
+}
+
+/**
+ * Who a route that can start work acts for. A failed lookup is the request's 503, so the
+ * route calls this before it writes anything. Under enforcement the caller was already
+ * resolved on the strict path.
+ */
+export async function resolveStartActor(
+  c: Context,
+  visibility: ConversationVisibility
+): Promise<{ actor: StartActor } | { error: Response }> {
+  if (visibility.kind === 'owner') return { actor: { kind: 'user', userId: visibility.userId } };
+  try {
+    return { actor: requireStartActor(await resolveRunActor(c)) };
+  } catch (error) {
+    if (error instanceof UserLookupFailedError) return { error: apiError(c, 503, error.message) };
+    throw error;
+  }
+}
+
 /** The caller's user id, undefined for an anonymous request. Throws when the lookup failed. */
 export async function resolveWebUserId(c: Context): Promise<string | undefined> {
   const lookup = await lookUpWebUser(c);
@@ -98,7 +129,7 @@ export async function identifyOptionalWebUser(
 ): Promise<{ userId?: string } | { error: Response }> {
   const lookup = await lookUpWebUser(c);
   if (lookup.kind === 'failed') {
-    return { error: apiError(c, 503, 'Could not verify web identity — backend unavailable') };
+    return { error: identityUnavailable(c, 'web identity') };
   }
   return lookup.kind === 'user' ? { userId: lookup.user.userId } : {};
 }
@@ -119,7 +150,7 @@ export async function requireWebUser(
       session = await auth.api.getSession({ headers: c.req.raw.headers });
     } catch (err) {
       getLog().error({ err: err as Error }, 'web.session_resolve_failed');
-      return { error: apiError(c, 503, 'Could not verify session — backend unavailable') };
+      return { error: identityUnavailable(c, 'session') };
     }
     if (session?.user) {
       try {
@@ -131,7 +162,7 @@ export async function requireWebUser(
         return { userId: user.id, role: user.role };
       } catch (err) {
         getLog().error({ err: err as Error }, 'web.user_resolve_failed');
-        return { error: apiError(c, 503, 'Could not verify web identity — backend unavailable') };
+        return { error: identityUnavailable(c, 'web identity') };
       }
     }
   }
@@ -144,7 +175,7 @@ export async function requireWebUser(
     return { userId: user.id, role: user.role };
   } catch (err) {
     getLog().error({ err: err as Error, headerPresent: true }, 'web.user_resolve_failed');
-    return { error: apiError(c, 503, 'Could not verify web identity — backend unavailable') };
+    return { error: identityUnavailable(c, 'web identity') };
   }
 }
 
@@ -199,17 +230,16 @@ async function loadConversation(key: ConversationKey): Promise<Conversation | nu
 export async function authorizeConversation(
   c: Context,
   key: ConversationKey,
-  access: 'read' | 'write'
-): Promise<
-  { conversation: Conversation; visibility: ConversationVisibility } | { error: Response }
-> {
-  const visibility = await requireConversationVisibility(c);
+  access: 'read' | 'write',
+  resolved?: ConversationVisibility
+): Promise<{ conversation: Conversation } | { error: Response }> {
+  const visibility = resolved ?? (await requireConversationVisibility(c));
   if ('error' in visibility) return visibility;
   const conversation = await loadConversation(key);
   if (!conversation) return { error: apiError(c, 404, 'Conversation not found') };
-  if (isConversationVisible(conversation, visibility)) return { conversation, visibility };
+  if (isConversationVisible(conversation, visibility)) return { conversation };
   if (access === 'read' && (await workflowDb.isRunTranscriptConversation(conversation.id))) {
-    return { conversation, visibility };
+    return { conversation };
   }
   getLog().warn(
     {
@@ -224,28 +254,38 @@ export async function authorizeConversation(
 }
 
 /**
- * Dispatch uses the web adapter's identity and the same caller that authorized
- * the row. Solo installs may dispatch to an absent row, but never through a
- * failed lookup.
+ * The web row a dispatch or stop names. Solo installs may name an absent row, but never
+ * through a failed row lookup.
  */
-export async function authorizeDispatchConversation(
+export async function authorizeWebConversation(
   c: Context,
-  platformId: string
-): Promise<{ conversation: Conversation | null; actor: RunActor } | { error: Response }> {
+  platformId: string,
+  resolved?: ConversationVisibility
+): Promise<{ conversation: Conversation | null } | { error: Response }> {
+  const visibility = resolved ?? (await requireConversationVisibility(c));
+  if ('error' in visibility) return visibility;
+  const key = { webPlatformId: platformId };
   try {
-    if (isConversationOwnershipEnforced()) {
-      const access = await authorizeConversation(c, { webPlatformId: platformId }, 'write');
-      if ('error' in access) return access;
-      const actor: RunActor =
-        access.visibility.kind === 'owner'
-          ? { kind: 'user', userId: access.visibility.userId }
-          : await resolveRunActor(c);
-      return { conversation: access.conversation, actor };
-    }
-    const conversation = await conversationDb.getConversationByPlatformId('web', platformId);
-    return { conversation, actor: await resolveRunActor(c) };
+    if (visibility.kind === 'all') return { conversation: await loadConversation(key) };
+    return await authorizeConversation(c, key, 'write', visibility);
   } catch (err: unknown) {
     getLog().error({ err, conversationId: platformId }, 'conversation_lookup_failed');
     return { error: apiError(c, 500, 'Failed to load conversation') };
   }
+}
+
+/**
+ * The web row a dispatch names and who it acts for. The caller is resolved first: a failed
+ * user lookup is the 503 even when the conversation cannot be read either.
+ */
+export async function authorizeDispatchConversation(
+  c: Context,
+  platformId: string
+): Promise<{ conversation: Conversation | null; actor: StartActor } | { error: Response }> {
+  const visibility = await requireConversationVisibility(c);
+  if ('error' in visibility) return visibility;
+  const starter = await resolveStartActor(c, visibility);
+  if ('error' in starter) return starter;
+  const access = await authorizeWebConversation(c, platformId, visibility);
+  return 'error' in access ? access : { ...access, ...starter };
 }

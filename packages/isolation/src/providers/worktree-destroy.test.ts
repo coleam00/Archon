@@ -56,7 +56,7 @@ const failGit = (
 
 describe('ownership and removal', () => {
   test('dirty status refuses removal and branch cleanup', async () => {
-    execSpy.mockResolvedValueOnce({ stdout: '?? new-file\0', stderr: '' });
+    execSpy.mockResolvedValueOnce({ stdout: ' M tracked\0', stderr: '' });
     await expect(
       provider.destroy('/workspace/wt', { ...ownedDestroyOptions, branchName: BRANCH })
     ).rejects.toBeInstanceOf(WorktreeUncommittedChangesError);

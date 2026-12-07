@@ -535,7 +535,7 @@ jobs:
           bun run --cwd packages/paths test src/plugin-process.test.ts
           bun run --cwd packages/core test src/providers/inspect-provider-plugin.test.ts
           bun run --cwd packages/core test src/providers/process-provider.test.ts
-          bun run --cwd packages/cli test src/commands/inspect-chat-plugin.integration.test.ts
+          bun run --cwd packages/core test src/platforms/inspect-chat-plugin.integration.test.ts
           bun run --cwd packages/providers test src/codex/app-server.test.ts
       # The compiled probe never skips under GitHub Actions, so it runs, and must pass, here.
       - name: Prove file store lifecycle and primitives, including a compiled binary
@@ -813,7 +813,7 @@ jobs:
       - name: Initialize arm64 Slack bundle offline
         run: |
           docker run --rm --platform linux/arm64 --network none --entrypoint bun archon-ci:slack-arm64 \
-            -e 'import { inspectChatPlugin } from "./packages/cli/src/commands/inspect-chat-plugin"; const descriptor = await inspectChatPlugin("/opt/archon/image-plugins/archon-chat-slack"); if (descriptor.id !== "slack") process.exit(1);'
+            -e 'import { inspectChatPlugin } from "./packages/core/src/platforms/inspect-chat-plugin"; const descriptor = await inspectChatPlugin("/opt/archon/image-plugins/archon-chat-slack"); if (descriptor.id !== "slack") process.exit(1);'
 
       # The CLI imports the archon-cli skill files from outside packages/ (bundled-skill.ts);
       # the import throws when the image lacks them, as it did while .dockerignore excluded .claude/.

@@ -325,6 +325,22 @@ describe('an entry no run holds that is not an ask', () => {
     ]);
   });
 
+  test('a failed observing run keeps the run its card links to', async () => {
+    const { kind: _kind, ref: _ref, stoppedIn: _in, summary: _summary, ...shared } = stopped;
+    const ref = 'observer-failed:run-9';
+    const failedIn = { runId: 'run-9', workflow: 'inspect' };
+    respond({
+      runs: [],
+      items: [{ ...shared, kind: 'observer_failed', ref, failedIn, failed: { error: 'refused' } }],
+      answerRefusals: {},
+      // The card draws from the facts, so the server's text is not needed.
+      lines: {},
+    });
+    expect((await listRunsNeedingAttention()).entries).toMatchObject([
+      { ref, kind: 'observer_failed', observer: { failedIn, failed: { error: 'refused' } } },
+    ]);
+  });
+
   test('a stalled run is an entry that names its run and its open calls', async () => {
     const held = { artifactsDir: null, transcript: null, workingPath: null, branch: null };
     const ref = 'run-3:stream';

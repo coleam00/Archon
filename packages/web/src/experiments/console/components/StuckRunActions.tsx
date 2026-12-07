@@ -4,16 +4,22 @@ import { useRunActions } from '../lib/use-run-actions';
 import type { StuckRun } from '../primitives/run';
 import { AbandonButton, ActionFeedback, ResumeButton } from './RunActionButtons';
 
-export function StuckRunActions({ stuck }: { stuck: StuckRun }): ReactElement {
-  const { busy, error, notice, call } = useRunActions({
+export function StuckRunActions({
+  stuck,
+}: {
+  stuck: Pick<StuckRun, 'runId' | 'workflow' | 'resumable'>;
+}): ReactElement {
+  const { busy, error, notice, resumeRefused, call } = useRunActions({
     id: stuck.runId,
     workflow: stuck.workflow,
   });
   return (
     <div className="flex flex-wrap items-center gap-2.75">
-      {stuck.resumable ? <ResumeButton busy={busy} onClick={() => void call('resume')} /> : null}
+      {stuck.resumable && resumeRefused?.closed !== true ? (
+        <ResumeButton busy={busy} onClick={() => void call('resume')} />
+      ) : null}
       <AbandonButton busy={busy} onClick={() => void call('abandon')} />
-      <ActionFeedback notice={notice} error={error} />
+      <ActionFeedback notice={notice} error={error} resumeRefused={resumeRefused} />
     </div>
   );
 }

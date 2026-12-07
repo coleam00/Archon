@@ -39,10 +39,6 @@
       "@archon/core",
       "@archon/core/db/codebases"
     ],
-    "packages/cli/src/commands/inspect-chat-plugin.test.ts": [
-      "@archon/paths/plugin-process",
-      "node:child_process"
-    ],
     "packages/cli/src/commands/isolation-completion-registration.test.ts": [
       "@archon/core",
       "@archon/core/config/config-loader",
@@ -1338,7 +1334,6 @@
     "child_process": [
       "ChildProcess",
       "exec",
-      "execFile",
       "execFileSync",
       "execSync",
       "fork",
@@ -1916,6 +1911,7 @@
       "getUniqueCommitCount",
       "getWorktreeBase",
       "githubTokenCredentials",
+      "hasIndexHidingChanges",
       "hasUncommittedChanges",
       "hasUncommittedChangesStrict",
       "inspectRemoteBranches",
@@ -1932,8 +1928,10 @@
       "mkdirAsync",
       "parseGitHubHost",
       "readGitHubHost",
+      "readUncommittedWork",
       "readWorktreeLock",
       "readWorktreeRegistration",
+      "recordUntrackedCopies",
       "refreshWorktreeIndex",
       "removeWorktree",
       "resolveBashPath",
@@ -2095,11 +2093,6 @@
       "takeCachedUpdateNotice",
       "toSafeNameSegment",
       "validateAppDefaultsPaths"
-    ],
-    "packages/paths/src/plugin-process.ts": [
-      "confirmProcessGroupsGone",
-      "inspectProcessGroups",
-      "terminateWindowsTree"
     ],
     "packages/providers/src/index.ts": [
       "CODEX_CREDENTIAL_ENV",

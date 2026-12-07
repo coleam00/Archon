@@ -7,8 +7,8 @@ import {
 import { unlink } from 'fs/promises';
 import { type OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
 import type { Context } from 'hono';
-import type { AttachedFile, Conversation, HandleMessageContext, RunActor } from '@archon/core';
-import { executionUserOf } from '@archon/core/operations/run-authorization';
+import type { AttachedFile, Conversation, HandleMessageContext, StartActor } from '@archon/core';
+import { executionUserIdOf } from '@archon/core/operations/run-authorization';
 import { generateTitleForUser, resolveTitleRequest, createWorkflowDeps } from '@archon/core';
 import { workflowStartRefusal } from '@archon/core/operations/workflow-start-admission';
 import { parseWorkflowRunConfig } from '@archon/core/config';
@@ -372,7 +372,7 @@ async function parseJsonRunRequest(c: Context): Promise<Parsed<RunLaunchRequest>
 interface RunLaunch {
   workflowName: string;
   request: RunLaunchRequest;
-  actor: RunActor;
+  actor: StartActor;
   savedFiles: AttachedFile[];
 }
 
@@ -411,9 +411,8 @@ async function removeLaunchFiles(launch: RunLaunch): Promise<void> {
  * empty bubble, and no title request, which would have nothing to summarize.
  */
 async function recordLaunchMessage(conv: Conversation, launch: RunLaunch): Promise<boolean> {
-  const { workflowName, request, savedFiles } = launch;
-  const user = executionUserOf(launch.actor);
-  const { userId } = user;
+  const { workflowName, request, savedFiles, actor } = launch;
+  const userId = executionUserIdOf(actor);
   const meta =
     savedFiles.length > 0
       ? { files: savedFiles.map(f => ({ name: f.name, mimeType: f.mimeType, size: f.size })) }
@@ -429,7 +428,7 @@ async function recordLaunchMessage(conv: Conversation, launch: RunLaunch): Promi
   if (!conv.title) {
     // Resolve the `small` tier (config tiers + per-user prefs) instead of the raw
     // assistant default (#1855). Both calls never throw.
-    void resolveTitleRequest(conv.ai_assistant_type, user).then(titleRequest =>
+    void resolveTitleRequest(conv.ai_assistant_type, userId).then(titleRequest =>
       titleRequest
         ? generateTitleForUser(
             conv.id,

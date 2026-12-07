@@ -1,3 +1,4 @@
+import { useStuckRun } from '../lib/use-stuck-run';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 import { useNavigate, useParams } from 'react-router';
 import { useKeymap, type Binding } from '../lib/keymap';
@@ -236,17 +237,7 @@ function useRunDetailData(runId: string | undefined) {
       runId !== undefined ? skill.listRunArtifacts(runId) : Promise.resolve([] as ArtifactFile[])
   );
 
-  // What Needs you says about this run when nothing moves it. The rail keeps this list on every
-  // page. While its last read failed, the page says what the run's own row says: the list kept
-  // from before can name a run that has since moved on, and would hide the question it now asks.
-  const { data: attention, error: attentionError } = useEntity<skill.RunsAttention>(
-    K.railAttention,
-    () => skill.listRunsNeedingAttention()
-  );
-  const stuck =
-    attentionError === undefined && (status === 'running' || status === 'paused')
-      ? attention?.stuck.find(candidate => candidate.runId === runId)
-      : undefined;
+  const stuck = useStuckRun(detail?.run);
 
   return { detail, detailError, projectId, project, projectError, messages, artifactFiles, stuck };
 }

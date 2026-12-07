@@ -13,6 +13,7 @@ import {
   getDefaultRemote,
   getGitCheckoutIdentity,
   mkdirAsync,
+  recordUntrackedCopies,
   refreshWorktreeIndex,
   syncWorkspace,
   toBranchName,
@@ -362,7 +363,9 @@ async function finishWorktreeSetup(
     await initSubmodules(worktreePath);
   }
 
-  await copyConfiguredFiles(repoPath, worktreePath, worktreeConfig?.copyFiles ?? []);
+  const copied = await copyConfiguredFiles(repoPath, worktreePath, worktreeConfig?.copyFiles ?? []);
+  // Before postCreate, so a setup command that edits a copy leaves it counted as work.
+  await recordUntrackedCopies(toWorktreePath(worktreePath), repoPath, copied);
   // Before postCreate, so a setup command (a cache warm-up) writes into the shared path.
   await linkConfiguredFiles(repoPath, worktreePath, worktreeConfig?.linkFiles ?? []);
 
@@ -632,7 +635,10 @@ async function syncWorkspaceBeforeCreate(
 }
 
 /**
- * Copy the git-ignored files the operator listed under `worktree.copyFiles`.
+ * Copy the files the operator listed under `worktree.copyFiles`, returning the
+ * destinations copied. A copy of a file the repository does not ignore shows as
+ * untracked; the caller records it so merged cleanup does not count it as work while
+ * it stays unchanged (`recordUntrackedCopies` in `@archon/git`).
  *
  * `.archon` used to be copied unconditionally, because it was the only way a
  * workflow's own commands and scripts could be seen from inside the worktree it
@@ -650,10 +656,10 @@ async function copyConfiguredFiles(
   canonicalRepoPath: string,
   worktreePath: string,
   configuredFiles: string[]
-): Promise<void> {
+): Promise<string[]> {
   // Only what the operator explicitly configured. Set deduplicates a repeated entry.
   const copyFiles = [...new Set(configuredFiles)];
-  if (copyFiles.length === 0) return;
+  if (copyFiles.length === 0) return [];
 
   // Copy files - errors are handled inside copyWorktreeFiles, but wrap in
   // try/catch for defense against unexpected errors
@@ -669,10 +675,12 @@ async function copyConfiguredFiles(
     if (copiedCount < attemptedCount) {
       getLog().warn({ worktreePath, copiedCount, attemptedCount }, 'worktree_file_copy_partial');
     }
+    return copied.map(entry => entry.destination);
   } catch (error) {
     // Should not happen as copyWorktreeFiles handles errors internally,
     // but guard against unexpected errors
     getLog().error({ err: error, worktreePath }, 'worktree_file_copy_failed');
+    return [];
   }
 }
 

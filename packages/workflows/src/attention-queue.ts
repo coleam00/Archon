@@ -108,6 +108,14 @@ const itemBase = {
   pausedAt: z.string().datetime().nullable(),
 };
 
+/** Why a run failed: its error or null; `outcomeUnknown` names nodes whose outcome is uncertain. */
+const failedRunSchema = z.object({
+  error: z.string().nullable(),
+  outcomeUnknown: z.array(z.string()).optional(),
+});
+/** The project's checkout a start on the item runs from (`--cwd`), or null with no project. */
+const startCheckoutSchema = z.string().nullable();
+
 /**
  * One queue item. `kind` says what it asks: `attention` is a question, answered with
  * `answer`; `awaiting_response` is a gate, answered with `approve`, `reject` or `respond`;
@@ -130,6 +138,9 @@ const itemBase = {
  * step (not an `observes: true` run) failed, or completed starting no step, asking nothing and
  * ending nothing, until a newer step, its end or its merge; or a failed run whose outcome is
  * unknown, until it is resumed or abandoned;
+ * `observer_failed`, which takes no answer, is a failed run that observes its item
+ * (`observes: true`), so the item did not stop, until a later run of its workflow on the item,
+ * its resume or abandon, or the item's end or merge;
  * `refused_start` is a start no run caused that was refused and is its item's newest step;
  * `preparation_lost` is a binding start whose preparer this process can prove gone, which
  * `archon trigger recover-preparation` returns to pending; `no_waker` is the install's due
@@ -234,12 +245,17 @@ export const attentionQueueItemSchema = z.discriminatedUnion('kind', [
     /** Set when the start the run caused was refused: at its limit, or before launch. */
     limit: stoppedLimitSchema.optional(),
     refused: z.array(stoppedRefusalSchema).optional(),
-    /** Set when the run failed: its error or null; `outcomeUnknown` names uncertain nodes. */
-    failed: z
-      .object({ error: z.string().nullable(), outcomeUnknown: z.array(z.string()).optional() })
-      .optional(),
-    /** The project's checkout a start on the item runs from (`--cwd`), or null with no project. */
-    checkout: z.string().nullable(),
+    /** Set when the run failed. */
+    failed: failedRunSchema.optional(),
+    checkout: startCheckoutSchema,
+  }),
+  z.object({
+    kind: z.literal('observer_failed'),
+    ...itemBase,
+    /** The failed run; `pausedAt` is when it ended. */
+    failedIn: z.object({ runId: z.string(), workflow: z.string() }),
+    failed: failedRunSchema,
+    checkout: startCheckoutSchema,
   }),
   z.object({
     kind: z.literal('refused_start'),
@@ -330,20 +346,21 @@ export function itemOccurrence(item: AttentionQueueItem): string | null {
   const run = heldRunOf(item);
   return run !== undefined && 'occurrence' in run ? run.occurrence : null;
 }
-/** The completed run that left an item no run holds (an ask, overdue waits, a stop), else undefined. */
+/** The ended run that left an item no run holds (an ask, overdue waits, a stop, its failure), else undefined. */
 export function leftByRun(
   item: AttentionQueueItem
 ): { runId: string; workflow: string } | undefined {
   if (item.kind === 'attention') return item.askedIn;
   if (item.kind === 'stopped')
     return { runId: item.stoppedIn.runId, workflow: item.stoppedIn.workflow };
+  if (item.kind === 'observer_failed') return item.failedIn;
   return item.kind === 'overdue_wait' ? item.waitingIn : undefined;
 }
 /** An ask a completed run left: a question no run holds. */
 export type AskQueueItem = Extract<AttentionQueueItem, { kind: 'attention' }> & {
   run?: undefined;
 };
-/** An item no run holds: an ask, an overdue wait, or a stopped item. */
+/** An item no run holds. */
 export type AttentionQueueItemWithoutRun =
   | AskQueueItem
   | Extract<
@@ -352,6 +369,7 @@ export type AttentionQueueItemWithoutRun =
         kind:
           | 'overdue_wait'
           | 'stopped'
+          | 'observer_failed'
           | 'refused_start'
           | 'preparation_lost'
           | 'unreadable_start'
@@ -362,6 +380,8 @@ export type AttentionQueueItemWithoutRun =
 export type OverdueWaitQueueItem = Extract<AttentionQueueItem, { kind: 'overdue_wait' }>;
 /** A stopped item's queue item. */
 export type StoppedQueueItem = Extract<AttentionQueueItem, { kind: 'stopped' }>;
+/** The queue item of a failed run that observes its item. */
+export type ObserverFailedQueueItem = Extract<AttentionQueueItem, { kind: 'observer_failed' }>;
 /** A refused start's queue item. */
 export type RefusedStartQueueItem = Extract<AttentionQueueItem, { kind: 'refused_start' }>;
 /** A lost binding preparation's queue item. */
@@ -384,11 +404,11 @@ export interface AttentionQueueSource {
   /** The branch of a run's checkout; null when the host has no record of one. */
   branchOf(run: WorkflowRun): Promise<string | null>;
   /**
-   * The open items no run holds: the asks completed runs left, their overdue waits and the
-   * items they stopped (`openAskItems`, `overdueWaitItems`, `stoppedItems` in
-   * `queue-items-without-run.ts`), which a host sets here. It is where a source of such items joins the one reader. An entry
-   * that does not read is reported in its place. With `scope`, stopped items only for the
-   * stops it covers (`AttentionScope`); a stopped item outside it is absent, open or not.
+   * The open items no run holds, such as the asks completed runs left, their overdue waits and
+   * the items they stopped (the readers in `queue-items-without-run.ts`), which a host sets here. It is where a source of such items joins the one reader. An entry
+   * that does not read is reported in its place. With `scope`, stopped items and failed
+   * observing runs only where it covers them (`AttentionScope`); one outside it is absent, open
+   * or not.
    * With `reads`, the host uses the reads a caller already made instead of reading again, so
    * an item read and its questions see one snapshot (`readInstallFacts`).
    */
@@ -671,11 +691,10 @@ async function runQueueItems(
 ): Promise<RunAttentionQueueItem[]> {
   const lost = (await lostOwnersOf(source, [run])).get(run.id);
   if (lost !== undefined) return [await ownerLostItem(source, run, lost, new Map())];
+  const own = await ownQueuedAttention(source, run);
+  if (own !== undefined) return itemsFor(source, run, own, new Map(), () => false);
   const resolution = await resolveRunAttention(source.store, run);
-  if (resolution.kind === 'attention' && resolution.attention.runId === run.id) {
-    const attention = queuedRunAttention(run, resolution.attention);
-    return attention === undefined ? [] : itemsFor(source, run, attention, new Map(), () => false);
-  }
+  if (resolution.kind === 'attention' && resolution.attention.runId === run.id) return [];
   const standIns =
     resolution.kind === 'attention' ? [resolution.attention.runId] : blockingRunIds(run);
   for (const id of standIns) {

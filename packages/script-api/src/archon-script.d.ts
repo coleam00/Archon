@@ -3012,6 +3012,33 @@ declare module 'archon:script' {
       };
       readonly checkout: string | null;
     } | {
+      readonly kind: 'observer_failed';
+      readonly ref: string;
+      readonly project: {
+        readonly key: string;
+        readonly codebaseId: string | null;
+        readonly name: string;
+      } | null;
+      readonly item?: {
+        readonly id: string;
+        readonly projectKey: string;
+        readonly key: string;
+        readonly title?: string | null;
+      };
+      readonly priority: boolean;
+      readonly revision: number;
+      readonly labels: Readonly<Record<string, string>>;
+      readonly pausedAt: string | null;
+      readonly failedIn: {
+        readonly runId: string;
+        readonly workflow: string;
+      };
+      readonly failed: {
+        readonly error: string | null;
+        readonly outcomeUnknown?: ReadonlyArray<string>;
+      };
+      readonly checkout: string | null;
+    } | {
       readonly kind: 'refused_start';
       readonly ref: string;
       readonly project: {
@@ -3932,6 +3959,33 @@ declare module 'archon:script' {
           };
         }>;
         readonly failed?: {
+          readonly error: string | null;
+          readonly outcomeUnknown?: ReadonlyArray<string>;
+        };
+        readonly checkout: string | null;
+      } | {
+        readonly kind: 'observer_failed';
+        readonly ref: string;
+        readonly project: {
+          readonly key: string;
+          readonly codebaseId: string | null;
+          readonly name: string;
+        } | null;
+        readonly item?: {
+          readonly id: string;
+          readonly projectKey: string;
+          readonly key: string;
+          readonly title?: string | null;
+        };
+        readonly priority: boolean;
+        readonly revision: number;
+        readonly labels: Readonly<Record<string, string>>;
+        readonly pausedAt: string | null;
+        readonly failedIn: {
+          readonly runId: string;
+          readonly workflow: string;
+        };
+        readonly failed: {
           readonly error: string | null;
           readonly outcomeUnknown?: ReadonlyArray<string>;
         };

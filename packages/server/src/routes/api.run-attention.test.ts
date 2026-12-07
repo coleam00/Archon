@@ -742,9 +742,13 @@ const realItemStops = { ...(await import('@archon/core/db/item-stops')) };
 const mockListStoppedItemRuns = mock<
   typeof import('@archon/core/db/item-stops')['listStoppedItemRuns']
 >(async () => []);
+const mockListFailedObserverRuns = mock<
+  typeof import('@archon/core/db/item-stops')['listFailedObserverRuns']
+>(async () => []);
 mock.module('@archon/core/db/item-stops', () => ({
   ...realItemStops,
   listStoppedItemRuns: mockListStoppedItemRuns,
+  listFailedObserverRuns: mockListFailedObserverRuns,
 }));
 
 describe('stopped items over HTTP', () => {
@@ -785,6 +789,30 @@ describe('stopped items over HTTP', () => {
     status: 'completed',
     completed_outcome: 'waiting',
     metadata: { item_stopped: { summary: null } },
+  });
+
+  test('lists a failed observing run with the lines the console draws it from', async () => {
+    const observing = onItem('run-observing', 'inspect', {
+      status: 'failed',
+      metadata: { error: 'refused', observes_item: true, observer_failed: true },
+    });
+    mockListFailedObserverRuns.mockImplementation(async () => [observing]);
+    mockListAttentionQueueRows.mockImplementation(async () => []);
+    try {
+      const response = await makeApp().app.request('/api/runs/attention');
+      const { items, lines } = runsNeedingAttentionResponseSchema.parse(await response.json());
+      expect(items).toMatchObject([
+        {
+          kind: 'observer_failed',
+          failedIn: { runId: 'run-observing' },
+          failed: { error: 'refused' },
+        },
+      ]);
+      expect(lines['observer-failed:run-observing']).toContain('inspect failed: refused');
+    } finally {
+      mockListFailedObserverRuns.mockImplementation(async () => []);
+      mockListAttentionQueueRows.mockReset();
+    }
   });
 
   test('lists each stop with the lines the CLI prints for it, its next step included', async () => {

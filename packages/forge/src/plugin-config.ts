@@ -1,31 +1,18 @@
 import { maskRemoteCredentials } from '@archon/paths/git-remote';
-import { validateCommand } from '@archon/paths/plugin-process';
+import { pluginCommandPathSchema, pluginCommandSchema } from '@archon/paths/plugin-command';
 import { z } from 'zod';
 import { forgePluginNameSchema } from './operations';
 
-// The same command-path rule, and message, the spawn path applies. It does not check that the file exists.
-const commandSchema = z.string().superRefine((command, ctx) => {
-  const invalid = validateCommand(command);
-  if (invalid) ctx.addIssue({ code: 'custom', message: invalid });
-});
-
-export const forgePluginCommandSchema = z.object({
+export const forgePluginCommandSchema = pluginCommandSchema.extend({
   plugin: forgePluginNameSchema,
-  command: commandSchema,
-  args: z.array(z.string()).default([]),
   token_env: z.string().min(1).optional(),
 });
 export type ForgePluginCommand = z.infer<typeof forgePluginCommandSchema>;
 
 export const forgeHostPluginSchema = z.union([
   forgePluginNameSchema,
-  z
-    .object({
-      plugin: forgePluginNameSchema,
-      command: commandSchema.optional(),
-      args: z.array(z.string()).default([]),
-      token_env: z.string().min(1).optional(),
-    })
+  forgePluginCommandSchema
+    .extend({ command: pluginCommandPathSchema.optional() })
     .refine(value => value.command !== undefined || value.args.length === 0, {
       message: 'host plugin args require an explicit command',
       path: ['args'],
@@ -71,7 +58,7 @@ export class ForgeConfigError extends Error {
  * A clone URL pasted as a host key can carry a token, which no message may repeat. A key
  * is never a local path, so one without a scheme is masked as the address it stands for.
  */
-function shownKey(key: PropertyKey): string {
+export function shownKey(key: PropertyKey): string {
   const text = String(key).trim();
   const scheme = text.includes('://') ? '' : 'https://';
   return maskRemoteCredentials(scheme + text).slice(scheme.length);

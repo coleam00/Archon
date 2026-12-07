@@ -24,6 +24,7 @@
     "./test-utils": "./src/test-utils.ts",
     "./telemetry-events": "./src/telemetry-events.ts",
     "./plugin-process": "./src/plugin-process.ts",
+    "./plugin-command": "./src/plugin-command.ts",
     "./skills": "./src/skills.ts",
     "./process-owner": "./src/process-owner.ts",
     "./server-discovery": "./src/server-discovery.ts",
@@ -43,7 +44,8 @@
     "dotenv": "^17",
     "pino": "^9",
     "pino-pretty": "^13",
-    "posthog-node": "^5.29.2"
+    "posthog-node": "^5.29.2",
+    "zod": "^4.4.3"
   },
   "peerDependencies": {
     "typescript": "^5.0.0"

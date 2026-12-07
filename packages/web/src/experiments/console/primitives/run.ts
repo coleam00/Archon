@@ -413,11 +413,16 @@ type StuckItem = Extract<AttentionQueueItem, { kind: 'owner_lost' | 'unreadable'
 /** What the console calls a paused run it cannot describe. */
 export const REPAIR_LABEL = 'Repair needed';
 
-/** What every surface calls a run nothing moves. */
+/**
+ * What every surface calls a run nothing moves. An admitted start no process runs never began,
+ * so it has no owner to lose: the queue says so with its `start` (`awaitingExecution`).
+ */
 export function stuckLabel(
-  entry: { kind: 'owner_lost' } | { kind: 'unreadable'; reason: string }
+  entry:
+    | { kind: 'owner_lost'; start?: { requestId: string } }
+    | { kind: 'unreadable'; reason: string }
 ): string {
-  if (entry.kind === 'owner_lost') return 'Owner gone';
+  if (entry.kind === 'owner_lost') return entry.start === undefined ? 'Owner gone' : 'Not started';
   return entry.reason === 'continuation_given_up' ? 'Cannot continue' : REPAIR_LABEL;
 }
 
@@ -466,10 +471,11 @@ export function toStuckRuns(items: AttentionQueueItem[]): StuckRun[] {
 
 type StalledItem = Extract<AttentionQueueItem, { kind: 'stalled' }>;
 type StoppedItem = Extract<AttentionQueueItem, { kind: 'stopped' }>;
+type ObserverFailedItem = Extract<AttentionQueueItem, { kind: 'observer_failed' }>;
 
 /**
- * A stalled run, or an item no run holds that is not an ask: a stopped item, a refused or lost
- * start, an overdue wait, an unreadable queued start, or due continuations no waker resumes. No
+ * A stalled run, or an item no run holds that is not an ask: a stopped item, a failed run that
+ * only observes its item, a refused or lost start, an overdue wait, an unreadable queued start, or due continuations no waker resumes. No
  * answer form fits it.
  */
 type EntryItem =
@@ -495,7 +501,7 @@ export interface StalledEntry extends EntryFacts {
 
 /** Any other entry: its card draws what `archon workflow attention` prints under the heading. */
 export interface TextEntry extends EntryFacts {
-  kind: Exclude<EntryItem['kind'], 'stalled' | 'stopped'>;
+  kind: Exclude<EntryItem['kind'], 'stalled' | 'stopped' | 'observer_failed'>;
   /** The server's own text, next step included. */
   lines: string[];
 }
@@ -506,7 +512,13 @@ export interface StoppedEntry extends EntryFacts {
   stop: Pick<StoppedItem, 'stoppedIn' | 'summary' | 'checkout' | 'limit' | 'refused' | 'failed'>;
 }
 
-export type AttentionEntry = StalledEntry | StoppedEntry | TextEntry;
+/** A failed run that only observes its item: its card says why and offers resume and abandon. */
+export interface ObserverFailedEntry extends EntryFacts {
+  kind: 'observer_failed';
+  observer: Pick<ObserverFailedItem, 'failedIn' | 'failed'>;
+}
+
+export type AttentionEntry = StalledEntry | StoppedEntry | ObserverFailedEntry | TextEntry;
 
 export interface RunsAttention {
   runs: Run[];
@@ -546,6 +558,10 @@ export function toAttentionEntries(
         kind: item.kind,
         stop: { stoppedIn, summary, checkout, limit, refused, failed },
       };
+    }
+    if (item.kind === 'observer_failed') {
+      const { failedIn, failed } = item;
+      return { ...entry, kind: item.kind, observer: { failedIn, failed } };
     }
     const text = lines[ref];
     if (text === undefined) throw new Error(`Attention endpoint listed ${ref} without its text`);

@@ -732,6 +732,27 @@ test("the decision strip shows the every-item read's failed and stopped items in
   }
 });
 
+test('the board fills the window only while a column holds a card, so stopped items are not pushed down', async () => {
+  for (const [reads, area] of [
+    [[item('issue-1', 'check', 'stopped'), item('issue-2', 'check', 'failed')], 'fits'],
+    [[item('issue-1', 'check', 'stopped'), item('issue-3', 'plan', 'running')], 'fills'],
+  ] as const) {
+    seedBoard([...reads]);
+    set(K.packGraph('web', 'flow'), graph);
+    const board = await mountBoard(nothingFetched);
+    try {
+      expect(
+        board.container.querySelector('[data-board-area]')?.getAttribute('data-board-area')
+      ).toBe(area);
+      expect(board.container.querySelector('[data-decide-total]')?.textContent).toBe(
+        area === 'fits' ? '2' : '1'
+      );
+    } finally {
+      await board.unmount();
+    }
+  }
+});
+
 /** An item standing on its only run, of the retired `deliver`, which recorded no pack workflow. */
 function delivered(key: string): ItemRead {
   const read = item(key, null, 'waiting');
