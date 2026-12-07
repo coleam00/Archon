@@ -23,6 +23,7 @@ export const RESUME_REFUSAL_STATUS = {
   item_held: 409,
   checkout_held: 409,
   run_limit_full: 409,
+  install_held: 409,
   checkout_released: 409,
   checkout_missing: 409,
 } as const satisfies Record<ResumeRefusal['kind'], 400 | 409>;

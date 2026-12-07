@@ -619,6 +619,14 @@ describe('POST /api/workflows/runs/:runId/resume', () => {
         return new RunLimitError({ limit: 1, live: 1 });
       },
     ],
+    [
+      'the install hold',
+      409,
+      async () => {
+        const { InstallHeldError } = await import('@archon/workflows/store');
+        return new InstallHeldError({ setBy: 'operator', setAt: '2026-12-08T09:00:00.000Z' });
+      },
+    ],
   ] as const)(
     'a resume refused for %s after the precheck answers %i with the reason',
     async (_name, status, makeError) => {

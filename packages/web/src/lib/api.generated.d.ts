@@ -13139,6 +13139,7 @@ export interface components {
         | 'item_held'
         | 'checkout_held'
         | 'run_limit_full'
+        | 'install_held'
         | 'checkout_released'
         | 'checkout_missing';
       holderRunId?: string;
