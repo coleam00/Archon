@@ -373,47 +373,38 @@ export function resolveWorkflowModelScope(
   aiProfile?: ResolvedAiProfile
 ): WorkflowModelScope {
   const workflowModel = selectModelRef(workflow.model, aiProfile);
-  let provider = workflow.provider ?? defaultAssistant;
-  let providerOrigin: ResolutionOrigin = workflow.provider
-    ? 'workflow'
-    : defaultAssistant === undefined
-      ? 'unset'
-      : 'default assistant';
-  let model: string | undefined;
-  let preset: ModelAliasPreset | undefined;
-  if (workflowModel && aiProfile) {
-    const spec = resolveModelSpec(aiProfile, workflowModel);
-    if (isLiteralSpec(spec)) {
-      model = spec.literal;
-    } else {
-      preset = spec;
-      provider = spec.provider;
-      providerOrigin = 'model ref';
-      model = spec.model;
-    }
-  } else if (workflowModel) {
-    model = workflowModel;
-  }
-  let tier = workflowModel && isTierName(workflowModel) ? workflowModel : undefined;
-  if (model === undefined && preset === undefined) {
-    const install = installModelChoice(provider, assistantModels, aiProfile);
-    model = install?.model;
-    if (install?.preset) {
-      ({ provider, preset } = install);
-      providerOrigin = 'assistant config';
-      tier = install.tier;
-    }
-  }
+  const declared: ProviderChoice = {
+    provider: workflow.provider ?? defaultAssistant,
+    providerOrigin: workflow.provider
+      ? 'workflow'
+      : defaultAssistant === undefined
+        ? 'unset'
+        : 'default assistant',
+  };
+  const choice = workflowModel
+    ? workflowModelChoice(workflowModel, declared, aiProfile)
+    : { ...declared, ...installModelChoice(declared.provider, assistantModels, aiProfile) };
   const conflict = workflowProviderConflict(workflow, aiProfile);
   return {
-    provider,
-    model,
-    preset,
-    tier,
+    provider: choice.provider,
+    model: choice.model,
+    preset: choice.preset,
+    tier: workflowModel && isTierName(workflowModel) ? workflowModel : choice.tier,
     effort: workflow.effort,
-    providerOrigin,
+    providerOrigin: choice.providerOrigin,
     ...(conflict ? { providerConflict: conflict } : {}),
   };
+}
+
+/** The workflow's own `model:`: a literal on the declared provider, or a ref's preset. */
+function workflowModelChoice(
+  workflowModel: string,
+  declared: ProviderChoice,
+  aiProfile: ResolvedAiProfile | undefined
+): ProviderChoice & Partial<ModelChoice> {
+  const spec = aiProfile ? resolveModelSpec(aiProfile, workflowModel) : { literal: workflowModel };
+  if (isLiteralSpec(spec)) return { ...declared, model: spec.literal };
+  return { provider: spec.provider, providerOrigin: 'model ref', model: spec.model, preset: spec };
 }
 
 /**
