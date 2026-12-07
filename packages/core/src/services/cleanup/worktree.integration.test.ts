@@ -2690,3 +2690,85 @@ describe('a checkout someone holds is never removed', () => {
     expect(await codebaseDb.getCodebase(codebaseId)).not.toBeNull();
   });
 });
+
+describe('merged cleanup of a worktree whose only change is an untracked copyFiles copy', () => {
+  let prLookups: { mockRestore(): void }[] = [];
+
+  beforeEach(async () => {
+    // The main checkout's `settings.json` is not ignored, so its copy shows as untracked.
+    await writeFile(join(repo, 'settings.json'), '{"a":1}\n');
+    const config = async () => ({ ...(await worktreeConfig()), copyFiles: ['settings.json'] });
+    configureIsolation(config);
+    const copied = await new WorktreeProvider(config).create({
+      ...request(),
+      identifier: 'copied',
+    });
+    if (copied.metadata.provenance !== 'created') throw new Error('Expected fresh creation');
+    await db.query('DELETE FROM remote_agent_isolation_environments WHERE id = $1', [env.id]);
+    env = await isolationDb.create({
+      codebase_id: codebaseId,
+      workflow_type: 'task',
+      workflow_id: 'copied',
+      working_path: copied.workingPath,
+      branch_name: copied.branchName,
+      metadata: { ...worktreeRegistrationMetadata(copied.metadata) },
+    });
+    // The branch never left main, so Git proves it merged.
+    await git(repo, 'remote', 'rename', 'upstream', 'origin');
+    await git(join(root, 'remote.git'), 'symbolic-ref', 'HEAD', 'refs/heads/main');
+    prLookups = [
+      spyOn(isolationModule, 'getPrState').mockResolvedValue({ state: 'NONE' }),
+      spyOn(isolationModule, 'getPrsForCommit').mockResolvedValue({ state: 'NONE' }),
+    ];
+  });
+
+  afterEach(() => {
+    for (const lookup of prLookups) lookup.mockRestore();
+  });
+
+  const expectKept = (result: Awaited<ReturnType<typeof sweepMerged>>, reason: string) => {
+    expect(result).toMatchObject({
+      errors: [],
+      removed: [],
+      skipped: [{ branchName: env.branch_name, reason }],
+    });
+    expect(existsSync(env.working_path)).toBe(true);
+  };
+
+  // What counts is the copy as it was made; the main checkout's file later does not.
+  test.each([false, true])(
+    'an untouched copy is removed, an edited one kept (main source rewritten: %p)',
+    async mainRewritten => {
+      if (mainRewritten) await writeFile(join(repo, 'settings.json'), '{"a":2}\n');
+
+      const result = await sweepMerged(codebaseId, repo);
+      expect(result).toMatchObject({ errors: [], skipped: [], removed: [env.branch_name] });
+      expect(existsSync(env.working_path)).toBe(false);
+      expect(await status()).toBe('destroyed');
+    }
+  );
+
+  test.each([false, true])(
+    'an edited copy is work that keeps the worktree (main source rewritten: %p)',
+    async mainRewritten => {
+      await writeFile(join(env.working_path, 'settings.json'), '{"a":"edited"}\n');
+      if (mainRewritten) await writeFile(join(repo, 'settings.json'), '{"a":"edited"}\n');
+
+      expectKept(await sweepMerged(codebaseId, repo), 'has uncommitted changes');
+    }
+  );
+
+  test('an open pull request keeps it, though Git proves the branch merged', async () => {
+    const head = await git(env.working_path, 'rev-parse', 'HEAD');
+    spyOn(isolationModule, 'getPrState').mockResolvedValue({ state: 'OPEN', headSha: head });
+
+    expectKept(await sweepMerged(codebaseId, repo), 'PR is open (active review)');
+  });
+
+  test('without a copy record, as before it existed, the copy keeps the worktree', async () => {
+    const { gitDir } = await getGitCheckoutIdentity(env.working_path);
+    await rm(join(gitDir, 'archon-copied-files.json'));
+
+    expectKept(await sweepMerged(codebaseId, repo), 'has uncommitted changes');
+  });
+});

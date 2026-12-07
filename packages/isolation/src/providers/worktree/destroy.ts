@@ -9,8 +9,8 @@ import { join } from 'path';
 import {
   execFileAsync,
   getGitCheckoutIdentity,
-  hasUncommittedChangesStrict,
   isWorktreeRegistered,
+  readUncommittedWork,
   toRepoPath,
   toWorktreePath,
   unlockWorktree,
@@ -205,13 +205,6 @@ async function removeCheckout(
   options: WorktreeDestroyOptions,
   result: DestroyResult
 ): Promise<void> {
-  if (
-    !options.force &&
-    !options.removeLocked &&
-    (await hasUncommittedChangesStrict(toWorktreePath(worktreePath)))
-  ) {
-    throw new WorktreeUncommittedChangesError(worktreePath);
-  }
   const gitArgs = ['-C', repoPath, 'worktree', 'remove'];
   // Git refuses a locked worktree even with one `--force`; the second one is
   // its own opt-in for that, so a lock still protects every other caller.
@@ -219,6 +212,12 @@ async function removeCheckout(
     gitArgs.push('--force', '--force');
   } else if (options.force) {
     gitArgs.push('--force');
+  } else {
+    const work = await readUncommittedWork(toWorktreePath(worktreePath));
+    if (work === 'work') throw new WorktreeUncommittedChangesError(worktreePath);
+    // Git's own check counts every untracked file. The read above has just proven
+    // these are untouched copies Archon recorded at creation, so they are not work.
+    if (work === 'untouched-copies') gitArgs.push('--force');
   }
   gitArgs.push(worktreePath);
 

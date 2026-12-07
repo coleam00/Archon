@@ -1,3 +1,4 @@
+import { onlyUntouchedCopies } from './copy-record';
 import { GitFailure } from './errors';
 import { inspectRemoteBranches } from './remote-branches';
 import { createLogger } from '@archon/paths';
@@ -82,12 +83,20 @@ export async function getUniqueCommitCount(
 }
 
 /**
+ * What a checkout holds that removal would discard: nothing, only untouched
+ * `worktree.copyFiles` copies recorded at creation (see `copy-record.ts`), or work.
+ */
+export type UncommittedWork = 'none' | 'untouched-copies' | 'work';
+
+/**
  * Removal must see untracked and submodule changes regardless of user status settings.
  * Unlike the legacy helper, command failures propagate instead of becoming dirty evidence.
+ * Untracked copies that still match the record written at creation are not work; a
+ * checkout without a record treats every untracked file as work.
  */
-export async function hasUncommittedChangesStrict(
+export async function readUncommittedWork(
   workingPath: RepoPath | WorktreePath
-): Promise<boolean> {
+): Promise<UncommittedWork> {
   const { stdout } = await execFileAsync(
     'git',
     [
@@ -101,7 +110,15 @@ export async function hasUncommittedChangesStrict(
     ],
     { timeout: 5 * 60 * 1000 }
   );
-  return stdout.length > 0;
+  if (stdout.length === 0) return 'none';
+  return (await onlyUntouchedCopies(workingPath, stdout)) ? 'untouched-copies' : 'work';
+}
+
+/** Whether removal would discard work, as `readUncommittedWork` judges it. */
+export async function hasUncommittedChangesStrict(
+  workingPath: RepoPath | WorktreePath
+): Promise<boolean> {
+  return (await readUncommittedWork(workingPath)) === 'work';
 }
 
 /**

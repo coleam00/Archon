@@ -375,7 +375,11 @@ async function removeLockedCheckout(
 /** Enough for a checkout's full `status` and `ls-files` output: tens of MB at worst. */
 const SCAN_MAX_BUFFER = 64 * 1024 * 1024;
 
-/** Why the checkout may hold work that a forced removal would discard, or null. */
+/**
+ * Why the checkout may hold work that a forced removal would discard, or null.
+ * Stays strict about `worktree.copyFiles` copies, unlike `readUncommittedWork`: the
+ * setup being rolled back may have failed before it recorded them.
+ */
 export async function findUnsafeContent(
   worktreePath: string,
   allowMissingIndex = false
