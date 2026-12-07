@@ -6,17 +6,19 @@
  * walk, and its exit code says neither: it is non-zero when a member exited during the walk
  * (or the root was already gone), and zero even when a member survived. Signal 0 is no proof
  * either: it can fail to report a process gone that no listing shows any more. The proof
- * here is the process table, read through `Get-CimInstance Win32_Process`: the stop returns
- * only once no member of the tree is listed.
+ * here is the process table, read through kernel32 (a Toolhelp snapshot, then each process's
+ * creation time), which takes milliseconds: the stop returns only once no member of the tree
+ * is listed.
  */
+import { dlopen, FFIType, ptr } from 'bun:ffi';
 import { execFile } from 'node:child_process';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 
 const execFileAsync = promisify(execFile);
 
-/** Upper bound on one `taskkill` or process listing. The first CIM query on a machine can take seconds. */
-const COMMAND_TIMEOUT_MS = 30_000;
+/** Upper bound on one `taskkill`. */
+const TASKKILL_TIMEOUT_MS = 30_000;
 
 /**
  * How many listings the stop takes after `taskkill`, killing what each one still shows,
@@ -28,19 +30,22 @@ const MAX_CONFIRM_ROUNDS = 5;
 export interface WindowsProcessRow {
   readonly pid: number;
   readonly parentPid: number;
-  /** Creation time in UTC .NET ticks. Pins the process's identity across PID reuse. */
-  readonly created: bigint;
+  /**
+   * Creation time as a FILETIME (100 ns units). Pins the process's identity across PID
+   * reuse. Null when the process could not be opened to read it.
+   */
+  readonly created: bigint | null;
 }
 
 export interface WindowsProcessListing {
-  /** UTC .NET ticks, read after the table was enumerated. */
+  /** FILETIME read after the table was enumerated. */
   readonly takenAt: bigint;
   readonly rows: readonly WindowsProcessRow[];
 }
 
 interface TreeMember {
   readonly pid: number;
-  readonly created: bigint;
+  readonly created: bigint | null;
   /** Time of the first listing that no longer showed this process. */
   goneBy: bigint | undefined;
 }
@@ -54,9 +59,14 @@ interface TreeMember {
  * after the parent exits, so this still finds a child whose parent ended before it did,
  * which is what `taskkill /T` misses.
  *
+ * A process whose creation time could not be read is pinned by its PID alone, and so is a
+ * child of a member that has one: it is kept as a member while that PID is listed, so the
+ * stop never reports a tree ended on an identity it could not read.
+ *
  * Known limit: a member that exits, has its PID reused, and whose reuser spawns a child
  * before the next listing makes that child indistinguishable from a real descendant.
- * Windows records no parent identity beyond the PID. The window is one listing interval.
+ * Windows records no parent identity beyond the PID. The window is one listing interval,
+ * a few milliseconds.
  */
 export class WindowsProcessTree {
   private readonly members: TreeMember[];
@@ -96,75 +106,103 @@ export class WindowsProcessTree {
 }
 
 function isMember(row: WindowsProcessRow, member: TreeMember): boolean {
-  return row.pid === member.pid && row.created === member.created;
+  return row.pid === member.pid && (member.created === null || row.created === member.created);
 }
 
 function isChildOf(row: WindowsProcessRow, parent: TreeMember): boolean {
+  if (row.parentPid !== parent.pid) return false;
+  if (row.created === null || parent.created === null) return true;
   return (
-    row.parentPid === parent.pid &&
-    row.created >= parent.created &&
-    (parent.goneBy === undefined || row.created < parent.goneBy)
+    row.created >= parent.created && (parent.goneBy === undefined || row.created < parent.goneBy)
   );
 }
 
-// Encoded rather than passed through `-Command`, so Windows argument quoting cannot alter
-// it. Rows without a `CreationDate` are the kernel's own (Idle, System).
-const LIST_PROCESSES_SCRIPT = [
-  "$ErrorActionPreference = 'Stop'",
-  '$rows = @(Get-CimInstance -ClassName Win32_Process | Where-Object { $null -ne $_.CreationDate } | ForEach-Object {',
-  '  [pscustomobject]@{ pid = [int]$_.ProcessId; parentPid = [int]$_.ParentProcessId; created = $_.CreationDate.ToUniversalTime().Ticks.ToString() }',
-  '})',
-  '[pscustomobject]@{ takenAt = [DateTime]::UtcNow.Ticks.ToString(); rows = $rows } | ConvertTo-Json -Compress -Depth 3',
-].join('\n');
+const TH32CS_SNAPPROCESS = 0x2;
+const INVALID_HANDLE = 0xffff_ffff_ffff_ffffn;
+const PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
+/**
+ * `sizeof(PROCESSENTRY32W)` on 64-bit Windows: `th32ProcessID` is the `DWORD` at 8 and
+ * `th32ParentProcessID` the `DWORD` at 32, after the pointer-sized heap id at 16.
+ */
+const PROCESS_ENTRY_BYTES = 568;
+const PROCESS_ID_OFFSET = 8;
+const PARENT_PROCESS_ID_OFFSET = 32;
 
-const TICKS = /^\d+$/;
-
-/** Parse the listing script's JSON; throws on any other shape. */
-export function parseWindowsProcessListing(json: string): WindowsProcessListing {
-  const invalid = (): Error => new Error('Windows process listing had an unexpected shape');
-  const parsed: unknown = JSON.parse(json);
-  if (typeof parsed !== 'object' || parsed === null) throw invalid();
-  const { takenAt, rows } = parsed as { takenAt?: unknown; rows?: unknown };
-  if (typeof takenAt !== 'string' || !TICKS.test(takenAt) || !Array.isArray(rows)) throw invalid();
-  return {
-    takenAt: BigInt(takenAt),
-    rows: rows.map((row: unknown): WindowsProcessRow => {
-      if (typeof row !== 'object' || row === null) throw invalid();
-      const { pid, parentPid, created } = row as Record<string, unknown>;
-      if (
-        !Number.isInteger(pid) ||
-        !Number.isInteger(parentPid) ||
-        typeof created !== 'string' ||
-        !TICKS.test(created)
-      )
-        throw invalid();
-      return { pid: pid as number, parentPid: parentPid as number, created: BigInt(created) };
-    }),
-  };
+function openKernel32() {
+  return dlopen('kernel32.dll', {
+    CreateToolhelp32Snapshot: { args: [FFIType.u32, FFIType.u32], returns: FFIType.u64 },
+    Process32FirstW: { args: [FFIType.u64, FFIType.ptr], returns: FFIType.i32 },
+    Process32NextW: { args: [FFIType.u64, FFIType.ptr], returns: FFIType.i32 },
+    OpenProcess: { args: [FFIType.u32, FFIType.i32, FFIType.u32], returns: FFIType.u64 },
+    GetProcessTimes: {
+      args: [FFIType.u64, FFIType.ptr, FFIType.ptr, FFIType.ptr, FFIType.ptr],
+      returns: FFIType.i32,
+    },
+    GetSystemTimeAsFileTime: { args: [FFIType.ptr], returns: FFIType.void },
+    CloseHandle: { args: [FFIType.u64], returns: FFIType.i32 },
+  }).symbols;
 }
 
-const systemExe = (...parts: string[]): string =>
-  join(process.env.SystemRoot ?? process.env.SYSTEMROOT ?? 'C:\\Windows', 'System32', ...parts);
+let kernel32: ReturnType<typeof openKernel32> | undefined;
 
-async function listWindowsProcesses(): Promise<WindowsProcessListing> {
-  const { stdout } = await execFileAsync(
-    systemExe('WindowsPowerShell', 'v1.0', 'powershell.exe'),
-    [
-      '-NoProfile',
-      '-NonInteractive',
-      '-EncodedCommand',
-      Buffer.from(LIST_PROCESSES_SCRIPT, 'utf16le').toString('base64'),
-    ],
-    { timeout: COMMAND_TIMEOUT_MS, windowsHide: true, maxBuffer: 64 * 1024 * 1024 }
-  );
-  return parseWindowsProcessListing(stdout);
+/** A process's creation time, or null when it cannot be opened to read it. */
+function creationTime(k: ReturnType<typeof openKernel32>, pid: number): bigint | null {
+  const handle = k.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+  if (handle === 0n) return null;
+  try {
+    const times = Buffer.alloc(32);
+    const ok = k.GetProcessTimes(
+      handle,
+      ptr(times),
+      ptr(times.subarray(8)),
+      ptr(times.subarray(16)),
+      ptr(times.subarray(24))
+    );
+    return ok === 0 ? null : times.readBigUInt64LE(0);
+  } finally {
+    k.CloseHandle(handle);
+  }
+}
+
+/** One read of the process table: every process with its parent and creation time. */
+export function readWindowsProcesses(): WindowsProcessListing {
+  if (process.platform !== 'win32')
+    throw new Error('The Windows process table exists only on Windows');
+  kernel32 ??= openKernel32();
+  const k = kernel32;
+  const snapshot = k.CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+  if (snapshot === INVALID_HANDLE) throw new Error('Could not read the Windows process table');
+  const entries: { pid: number; parentPid: number }[] = [];
+  try {
+    const entry = Buffer.alloc(PROCESS_ENTRY_BYTES);
+    entry.writeUInt32LE(PROCESS_ENTRY_BYTES, 0);
+    for (let more = k.Process32FirstW(snapshot, ptr(entry)); more !== 0; ) {
+      entries.push({
+        pid: entry.readUInt32LE(PROCESS_ID_OFFSET),
+        parentPid: entry.readUInt32LE(PARENT_PROCESS_ID_OFFSET),
+      });
+      more = k.Process32NextW(snapshot, ptr(entry));
+    }
+  } finally {
+    k.CloseHandle(snapshot);
+  }
+  const rows = entries.map(({ pid, parentPid }) => ({
+    pid,
+    parentPid,
+    created: creationTime(k, pid),
+  }));
+  const now = Buffer.alloc(8);
+  k.GetSystemTimeAsFileTime(ptr(now));
+  return { takenAt: now.readBigUInt64LE(0), rows };
 }
 
 async function runTaskkill(pid: number): Promise<unknown> {
-  return execFileAsync(systemExe('taskkill.exe'), ['/PID', String(pid), '/T', '/F'], {
-    timeout: COMMAND_TIMEOUT_MS,
-    windowsHide: true,
-  });
+  const systemRoot = process.env.SystemRoot ?? process.env.SYSTEMROOT ?? 'C:\\Windows';
+  return execFileAsync(
+    join(systemRoot, 'System32', 'taskkill.exe'),
+    ['/PID', String(pid), '/T', '/F'],
+    { timeout: TASKKILL_TIMEOUT_MS, windowsHide: true }
+  );
 }
 
 export interface WindowsTreeStopDeps {
@@ -175,7 +213,7 @@ export interface WindowsTreeStopDeps {
 }
 
 const defaultDeps: WindowsTreeStopDeps = {
-  list: listWindowsProcesses,
+  list: async () => readWindowsProcesses(),
   taskkill: runTaskkill,
   kill: pid => process.kill(pid),
 };

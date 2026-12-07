@@ -4,17 +4,17 @@ import { once } from 'node:events';
 import { join } from 'node:path';
 import { DEFAULT_TEST_TIMEOUT_MS } from './test-utils';
 import {
-  parseWindowsProcessListing,
+  readWindowsProcesses,
   terminateWindowsTree,
   type WindowsProcessListing,
   type WindowsProcessRow,
   type WindowsTreeStopDeps,
 } from './windows-process-tree';
 
-const row = (pid: number, parentPid: number, created: number): WindowsProcessRow => ({
+const row = (pid: number, parentPid: number, created: number | null): WindowsProcessRow => ({
   pid,
   parentPid,
-  created: BigInt(created),
+  created: created === null ? null : BigInt(created),
 });
 const listing = (takenAt: number, rows: WindowsProcessRow[]): WindowsProcessListing => ({
   takenAt: BigInt(takenAt),
@@ -87,6 +87,17 @@ describe('terminateWindowsTree', () => {
     expect(stop.killed).toEqual([]);
   });
 
+  test('keeps a child whose creation time cannot be read until its PID is gone', async () => {
+    const root = row(10, 1, 100);
+    const unreadable = row(11, 10, null);
+    const stop = scripted(
+      [listing(200, [root, unreadable]), listing(300, [unreadable]), listing(400, [])],
+      taskkillFails
+    );
+    await terminateWindowsTree(10, stop.deps);
+    expect(stop.killed).toEqual([11]);
+  });
+
   test('resolves for a root already gone with nothing naming it as parent', async () => {
     const stop = scripted([listing(200, [row(99, 1, 100)])], taskkillFails);
     await terminateWindowsTree(10, stop.deps);
@@ -103,15 +114,27 @@ describe('terminateWindowsTree', () => {
   });
 });
 
-describe('parseWindowsProcessListing', () => {
-  test('reads the listing script output and refuses any other shape', () => {
-    expect(
-      parseWindowsProcessListing(
-        '{"takenAt":"300","rows":[{"pid":10,"parentPid":1,"created":"100"}]}'
-      )
-    ).toEqual(listing(300, [row(10, 1, 100)]));
-    for (const json of ['null', '{"takenAt":3,"rows":[]}', '{"takenAt":"3","rows":[{"pid":"10"}]}'])
-      expect(() => parseWindowsProcessListing(json)).toThrow('unexpected shape');
+describe.skipIf(process.platform !== 'win32')('readWindowsProcesses', () => {
+  test('lists a child with this process as its parent and a creation time', async () => {
+    const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], {
+      stdio: 'ignore',
+      windowsHide: true,
+    });
+    if (child.pid === undefined) throw new Error('Fixture failed to spawn');
+    const exited = once(child, 'exit');
+    try {
+      const { rows, takenAt } = readWindowsProcesses();
+      const self = rows.find(entry => entry.pid === process.pid);
+      const listed = rows.find(entry => entry.pid === child.pid);
+      expect(listed?.parentPid).toBe(process.pid);
+      expect(typeof self?.created).toBe('bigint');
+      expect(typeof listed?.created).toBe('bigint');
+      expect((listed?.created ?? 0n) >= (self?.created ?? 0n)).toBe(true);
+      expect(takenAt >= (listed?.created ?? 0n)).toBe(true);
+    } finally {
+      child.kill();
+      await exited;
+    }
   });
 });
 
