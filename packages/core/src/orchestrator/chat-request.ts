@@ -15,6 +15,7 @@ import { loadUserAiPrefs } from '@archon/workflows/run-preflight';
 import {
   isLiteralSpec,
   isTierName,
+  resolveInstallModel,
   resolveModelSpec,
   resolveTierWithFallback,
   resolvePresetEffort,
@@ -108,7 +109,8 @@ type ChatAiPrefs = UserAiPrefs & Pick<UserAiPrefsLayer, 'unusableDefault'>;
  *      and so does a pin whose stored default cannot be used.
  *   2. tier `large` from CONFIGURED tiers (user > repo > global).
  *   3. install `assistants.<p>.model` — outranks the BUILT-IN tier default
- *      only, never a configured tier ('inherit' means "SDK default", skip).
+ *      only, never a configured tier ('inherit' means "SDK default", skip). A tier or
+ *      `@alias` there resolves as it does for a workflow node (`resolveInstallModel`).
  *   4. built-in tier default.
  *
  * Title generation is NOT routed through this — it keeps the `small` tier.
@@ -148,7 +150,8 @@ export function resolveChatModelRequest(
 
   const installModel = config.assistants[request.provider]?.model;
   if (typeof installModel === 'string' && installModel !== '' && installModel !== 'inherit') {
-    return { ...request, model: installModel };
+    const install = resolveInstallModel(aiProfile, request.provider, installModel);
+    return install.preset ? install : { ...request, model: install.model };
   }
   return request;
 }

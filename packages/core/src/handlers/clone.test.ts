@@ -106,13 +106,12 @@ mock.module('../db/codebases', () => ({
 const mockLogger = createMockLogger();
 let managedSourceOverride: string | undefined;
 
-mock.module('@archon/paths', () => ({
-  createLogger: mock(() => mockLogger),
-  expandTilde: mock((p: string) => p.replace(/^~/, '/home/test')),
-  // Mirrors the real canonicalizer's contract (resolve, then realpath, falling
-  // back to the resolved path) and reads `fsPromises.realpath` at call time so
-  // the symlink test's spy still drives it.
-  canonicalizeProjectPath: mock(async (p: string) => {
+const realCanonicalPath = await import('@archon/paths/canonical-path');
+mock.module('@archon/paths/canonical-path', () => ({
+  ...realCanonicalPath,
+  // Resolves, then reads `fsPromises.realpath` at call time so the symlink test's spy still
+  // drives it; the fixture's paths are fake, so a path that does not resolve keeps its form.
+  canonicalPath: mock(async (p: string) => {
     const absolute = resolve(p.replace(/^~/, '/home/test'));
     try {
       return await fsPromises.realpath(absolute);
@@ -120,6 +119,10 @@ mock.module('@archon/paths', () => ({
       return absolute;
     }
   }),
+}));
+mock.module('@archon/paths', () => ({
+  createLogger: mock(() => mockLogger),
+  expandTilde: mock((p: string) => p.replace(/^~/, '/home/test')),
   getCommandFolderSearchPaths: mock(() => ['.archon/commands']),
   ensureProjectStructure: mockEnsureProjectStructure,
   getProjectSourcePath: mock(
@@ -553,13 +556,16 @@ describe('cloneRepository', () => {
 
     test('fixed installation preserves missing-installation guidance for clone and inspection', async () => {
       appRequest.mockClear();
-      const provider = createGitHubAppAuthProvider({
-        appId: '123',
-        privateKey: 'synthetic-key',
-        slug: 'archon',
-        defaultInstallationId: 555,
-        apiBaseUrl: 'https://api.github.com',
-      });
+      const provider = createGitHubAppAuthProvider(
+        {
+          appId: '123',
+          privateKey: 'synthetic-key',
+          slug: 'archon',
+          defaultInstallationId: 555,
+          apiBaseUrl: 'https://api.github.com',
+        },
+        async () => []
+      );
       const fixedOptions = { githubAppAuth: provider };
       const url = 'https://github.com/missing/repo';
       await expect(cloneRepository(url, fixedOptions)).rejects.toThrow('not installed');

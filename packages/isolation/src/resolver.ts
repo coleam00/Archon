@@ -8,6 +8,7 @@ import type { WorktreeSetupExecutor } from './types';
  */
 
 import { createLogger } from '@archon/paths';
+import { canonicalPath } from '@archon/paths/canonical-path';
 import {
   worktreeExists,
   toWorktreePath,
@@ -502,7 +503,9 @@ export class IsolationResolver {
     const prBranch = hints.prBranch;
     if (!prBranch) return null;
 
-    const adoptedPath = await findWorktreeByBranch(canonicalRepoPath, prBranch);
+    const listedPath = await findWorktreeByBranch(canonicalRepoPath, prBranch);
+    // The form the record stores (`canonicalPath`), whatever spelling Git printed it in.
+    const adoptedPath = listedPath && toWorktreePath(await canonicalPath(listedPath));
     if (adoptedPath && (await worktreeExists(adoptedPath))) {
       await this.assertWorktreeOwnership(
         adoptedPath,

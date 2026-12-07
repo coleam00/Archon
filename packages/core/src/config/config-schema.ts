@@ -17,6 +17,7 @@ import {
 import {
   attentionNoticeRoutesSchema,
   type AssistantDefaultsConfig,
+  githubAppConfigSchema,
   itemTrackerConfigSchema,
   platformStreamingSchema,
   retentionConfigSchema,
@@ -73,6 +74,8 @@ export const globalConfigFileSchema = z
     /** Chat routes told when a run needs attention. */
     attentionNotices: attentionNoticeRoutesSchema,
     itemTracker: itemTrackerConfigSchema,
+    /** GitHub App token scope per project. */
+    githubApp: githubAppConfigSchema,
     retention: retentionConfigSchema,
     /** Install-wide worktree defaults: only `linkFiles` is read here. */
     worktree: worktreeConfigSchema.pick({ linkFiles: true }),

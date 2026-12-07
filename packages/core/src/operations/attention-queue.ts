@@ -2,7 +2,8 @@
  * Host wiring for the attention queue (`@archon/workflows/attention-queue`): the branch
  * lookup it reads from isolation records, and the project a query is scoped to.
  */
-import { canonicalizeProjectPath, createLogger } from '@archon/paths';
+import { createLogger } from '@archon/paths';
+import { canonicalPath } from '@archon/paths/canonical-path';
 import { projectKeyForCodebase } from '@archon/paths/archon-paths';
 import type { LimitBindingsReader } from '@archon/workflows/start-limit';
 import { type AttentionQueueSource } from '@archon/workflows/attention-queue';
@@ -212,8 +213,5 @@ export async function attentionProjectForCwd(
 ): Promise<ProjectRef> {
   const { codebase, repoRoot } = await resolveCodebaseForPath(cwd, codebases);
   if (codebase) return projectRefForCodebase(codebase);
-  return projectRef(
-    projectKeyForCodebase(null, repoRoot ?? (await canonicalizeProjectPath(cwd))),
-    null
-  );
+  return projectRef(projectKeyForCodebase(null, repoRoot ?? (await canonicalPath(cwd))), null);
 }

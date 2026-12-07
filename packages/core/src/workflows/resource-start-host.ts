@@ -31,7 +31,8 @@ import {
  * fence, and recovery stay behind the supplied store; nothing here declares an owner dead.
  */
 import { randomUUID } from 'node:crypto';
-import { createLogger, canonicalizeProjectPath } from '@archon/paths';
+import { createLogger } from '@archon/paths';
+import { canonicalPath } from '@archon/paths/canonical-path';
 import type { WorkflowEngineSubmitInput } from '@archon/workflows/engine-port';
 import type { IWorkflowPlatform } from '@archon/workflows/deps';
 import {
@@ -244,8 +245,7 @@ async function prepareBinding(
   runConfig: WorkflowRunConfigInput | undefined,
   models: RunModelOverrides | undefined
 ): Promise<PreparationResult> {
-  const cwd = await canonicalizeProjectPath(intent.launch.cwd);
-
+  const cwd = await canonicalPath(intent.launch.cwd);
   return await withCapturedSource(async owner => {
     const codebase = await findOrRegisterCodebase(host, cwd);
     const captured = await captureBindingDefinitions(host, intent, cwd, codebase, item);
