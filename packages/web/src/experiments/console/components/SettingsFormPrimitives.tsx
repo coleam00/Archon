@@ -1,4 +1,5 @@
 import type { ReactElement, ReactNode } from 'react';
+import type { ProviderInfo } from '../skills';
 
 /**
  * Shared form primitives for the console settings panels (ModelTiersPanel,
@@ -55,4 +56,19 @@ export function SelectShell({
       </span>
     </span>
   );
+}
+
+/**
+ * The selected provider when it is not installed. Without its own option the select would show
+ * the first one as chosen, and choosing that one would change nothing.
+ */
+export function UninstalledProviderOption({
+  provider,
+  providers,
+}: {
+  provider: string;
+  providers: readonly ProviderInfo[];
+}): ReactElement | null {
+  if (provider === '' || providers.some(p => p.id === provider)) return null;
+  return <option value={provider}>{provider} (not installed)</option>;
 }

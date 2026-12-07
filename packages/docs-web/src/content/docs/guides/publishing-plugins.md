@@ -64,7 +64,7 @@ Git tags are versions. For workflow packs, an untagged install resolves the defa
 archon plugin add acme/tools/packs/review-kit@v1.0.0
 ```
 
-A forge plugin declares an executable instead of workflow entrypoints. The worked example is the GitHub forge plugin: its manifest is [`plugins/forge-github`](https://github.com/coleam00/Archon/tree/dev/plugins/forge-github) and its executable is built from [`packages/adapters/src/forge/github/plugin.ts`](https://github.com/coleam00/Archon/blob/dev/packages/adapters/src/forge/github/plugin.ts).
+To build a forge plugin, start with [Write a forge plugin](/contributing/writing-a-forge-plugin/). A forge plugin declares an executable instead of workflow entrypoints. The worked example is the GitHub forge plugin: its manifest is [`plugins/forge-github`](https://github.com/coleam00/Archon/tree/dev/plugins/forge-github) and its executable is built from [`packages/adapters/src/forge/github/plugin.ts`](https://github.com/coleam00/Archon/blob/dev/packages/adapters/src/forge/github/plugin.ts).
 
 ```json
 {
@@ -77,6 +77,30 @@ A forge plugin declares an executable instead of workflow entrypoints. The worke
 ```
 
 Publish a GitHub release with `<executable>-<os>-<arch>` assets (`.exe` on Windows), and `checksums.txt` in `sha256sum` format covering the asset names. Supported platform names are `linux`, `darwin`, and `windows`; architectures are `x64` and `arm64`. Build assets for the platforms you support. An untagged forge install uses the latest GitHub release. A tag without the required platform asset cannot install on that platform. Checksums detect damaged downloads; they do not establish publisher trust.
+
+### Build and release an executable
+
+These steps are the same for forge, chat and provider plugins written for Bun. Replace `archon-forge-example` with the `executable` in your manifest.
+
+Commit and push the source, any `vendor/` packages and the manifest, but not `node_modules/` or `dist/`. `archon plugin add` reads `archon-plugin.json` from the tagged commit, so build and release that same commit.
+
+Compile one executable for each platform you support, in CI. Build the macOS ones on a macOS runner and the others on Linux. This builds the Linux x64 one:
+
+```sh
+bun build --compile --no-compile-autoload-dotenv --no-compile-autoload-bunfig \
+  --target=bun-linux-x64 src/main.ts --outfile dist/archon-forge-example-linux-x64
+```
+
+For another platform, change both the `--target` and the end of the file name: `bun-darwin-arm64` builds `archon-forge-example-darwin-arm64`, and `bun-windows-x64` builds `archon-forge-example-windows-x64.exe`.
+
+The two `--no-compile-autoload` flags stop the executable from reading `.env` and `bunfig.toml` in whatever directory it starts in.
+
+Collect the executables in `dist/`, write the checksums and create the release from the commit you built:
+
+```sh
+(cd dist && sha256sum archon-* > checksums.txt)
+gh release create v0.1.0 --target "$(git rev-parse HEAD)" dist/*
+```
 
 ## Provider plugins
 
@@ -150,6 +174,8 @@ Provider receipts are additive, but older Archon binaries reject their unknown k
 Remove provider plugins before downgrading to a release without provider-plugin support.
 
 ## Chat plugins
+
+To build a chat plugin, start with [Write a chat plugin](/contributing/writing-a-chat-plugin/).
 
 Slack is the worked example: its manifest is
 [`plugins/chat-slack`](https://github.com/coleam00/Archon/tree/dev/plugins/chat-slack) and its source is
