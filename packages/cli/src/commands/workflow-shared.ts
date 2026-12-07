@@ -325,6 +325,7 @@ export function cliResumeRefusalError(
     case 'item_held':
     case 'checkout_held':
     case 'run_limit_full':
+    case 'install_held':
       text = subject(' now');
       break;
     case 'live_owner':

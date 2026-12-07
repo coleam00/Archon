@@ -981,7 +981,7 @@ The hold is a fact of the install's database: every process that uses it sees it
 - **Queued requests.** Requests already waiting for capacity, their item or their checkout keep their places and are not admitted.
 - **Hand starts** (`archon workflow run`, chat, Web or API). The start creates its `pending` run and waits in its own process, printing `Waiting for the install hold`, then starts after the lift. `--no-wait` refuses it instead. A waiting start dies with its process, as one waiting for a full resource does.
 
-Runs already running or paused are not touched: they finish, pause at their gates and waits, resume and take answers as usual. A run admitted before the hold, and a `workflow:` child of a running run, still start.
+Runs already running or paused are not touched: they finish, pause at their gates and waits, resume and take answers as usual. A run admitted before the hold, and a `workflow:` child of a running run, still start and take their resource slot. A failed top-level run is not resumed while the hold is set, by hand or by a scheduled retry: it stays `failed`, and resumes after the lift.
 
 To update Archon, you do not need to wait for running runs to end: a run that ends after the update leaves its next start to the installed version ([after an update](#start-a-stage-when-a-run-on-an-item-ends)). A waiting start a run's end or settled asks caused also follows its trigger file when you register it again ([check bindings after an update](#check-bindings-after-an-update)).
 

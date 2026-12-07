@@ -235,13 +235,13 @@ export async function admitPendingRun(input: {
     const status = run.rows[0]?.status;
     // Checked before the hold, so a start cancelled while it waits for the lift stops waiting.
     if (status !== 'pending') throw new Error(`Run '${id}' is ${status ?? 'missing'}, not pending`);
-    const hold = await readInstallHold(query);
+    const topLevel = run.rows[0]?.parent_run_id == null;
+    // A child belongs to a parent that already runs: the hold keeps it out of no slot, as the
+    // claim lets it through (`claimAdmissionRefusal`).
+    const hold = topLevel ? await readInstallHold(query) : null;
     if (hold) throw new InstallHeldError(hold);
     const itemId = run.rows[0]?.item_id;
-    const sharers =
-      run.rows[0]?.parent_run_id == null
-        ? undefined
-        : await checkoutSharers(query, id, launch.execution.cwd);
+    const sharers = topLevel ? undefined : await checkoutSharers(query, id, launch.execution.cwd);
     const blocker = startBlocker(
       await resourceStartOccupancy(query, input.resource, capacity, { sharers }),
       launch,
