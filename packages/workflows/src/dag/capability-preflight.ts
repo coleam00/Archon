@@ -7,12 +7,16 @@ import {
 } from '@archon/provider-contract';
 import {
   type AgentNode,
+  type ComposeFanOutNode,
   type DagNode,
   type GateNode,
   type IncludeDirective,
   type LoopGroupNode,
   type LoopNode,
   type ResolvedWorkflow,
+  isComposeFanOutNode,
+  isIncludeDirective,
+  isLoopGroupNode,
   isOutputFormatEnforced,
 } from '../schemas';
 import type { ResolvedAiProfile } from '../model-validation';
@@ -202,6 +206,61 @@ export function collectScopedCapabilityMismatches(
     if (capabilities.length > 0) mismatches.push({ nodeId: node.id, provider, capabilities });
   });
   return mismatches;
+}
+
+/** Every composed fan-out node in a node list, loop_group bodies included. */
+export function collectComposeFanOutNodes(
+  nodes: readonly (DagNode | IncludeDirective)[]
+): ComposeFanOutNode[] {
+  const found: ComposeFanOutNode[] = [];
+  for (const node of nodes) {
+    if (isComposeFanOutNode(node)) {
+      found.push(node);
+    } else if (!isIncludeDirective(node) && isLoopGroupNode(node)) {
+      found.push(...collectComposeFanOutNodes(node.loop_group.nodes));
+    }
+  }
+  return found;
+}
+
+/**
+ * Refuse a composed fan-out body before the run spends on the nodes ahead of it.
+ *
+ * A composed body (`include:` + `fan_out:`) is resolved from source at its own dispatch, so
+ * the loaded graph never carries it and {@link assertRunCapabilities} cannot see it — an
+ * upstream node would already have paid for a run that a later composed node refuses.
+ * `resolveBody` reads that body; `undefined` means it does not resolve here, which the
+ * composed node's own preflight reports with its own error, so nothing is refused for it.
+ *
+ * A mismatch is reported as `<composed node id> → <body node id>`: the body node lives in
+ * the included workflow, not in the run the operator is looking at.
+ */
+export async function assertComposedFanOutCapabilities(
+  providers: ProviderRegistry,
+  nodes: readonly (DagNode | IncludeDirective)[],
+  workflowProvider: string | undefined,
+  aiProfile: ResolvedAiProfile | undefined,
+  resolveBody: (include: string) => Promise<readonly DagNode[] | undefined>
+): Promise<void> {
+  const mismatches: ScopedCapabilityMismatch[] = [];
+  const resolved = new Set<string>();
+  const queue = collectComposeFanOutNodes(nodes);
+  for (let index = 0; index < queue.length; index += 1) {
+    const node = queue[index];
+    // One resolution per include target: two nodes composing the same block resolve it
+    // identically, and a block that composes itself must not resolve forever.
+    if (resolved.has(node.include)) continue;
+    resolved.add(node.include);
+    const body = await resolveBody(node.include);
+    if (body === undefined) continue;
+    mismatches.push(
+      ...collectScopedCapabilityMismatches(providers, body, workflowProvider, aiProfile).map(
+        mismatch => ({ ...mismatch, nodeId: `${node.id} → ${mismatch.nodeId}` })
+      )
+    );
+    queue.push(...collectComposeFanOutNodes(body));
+  }
+  if (mismatches.length > 0) throw new Error(scopedCapabilityMismatchMessage(mismatches));
 }
 
 /**

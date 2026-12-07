@@ -2,7 +2,7 @@
 import { describe, it, expect } from 'bun:test';
 import { join } from 'path';
 import { tmpdir } from 'os';
-import { mkdir, mkdtemp } from 'fs/promises';
+import { mkdir, mkdtemp, writeFile } from 'fs/promises';
 import { providerRegistry, getProviderCapabilities } from '@archon/providers';
 import { removeTempTree } from '@archon/paths/test-utils';
 import type {
@@ -16,10 +16,12 @@ import type {
 import { dagNodeSchema } from '../schemas';
 import { makeTestResolvedWorkflow } from '../test-utils';
 import { parseWorkflow } from '../loader';
+import { discoverWorkflows } from '../workflow-discovery';
 import { buildAiProfile } from '../model-validation';
 import { settlingProvider } from '../test-settling-provider';
 import { executeDagWorkflow } from '../dag-executor';
 import {
+  assertComposedFanOutCapabilities,
   assertRunCapabilities,
   collectContainerIncompatibleProviders,
   visitProviderInvokingNodes,
@@ -740,6 +742,141 @@ nodes:
         kind: 'host',
       })
     ).toThrow("Node 'body' (provider 'codex') names allowed_tools/denied_tools");
+  });
+});
+
+describe('assertComposedFanOutCapabilities', () => {
+  const bodyAgent = (id: string, extra: Record<string, unknown> = {}): DagNode =>
+    ({
+      id,
+      kind: 'agent',
+      source: { kind: 'inline', prompt: `do ${id}` },
+      provider: 'codex',
+      ...extra,
+    }) as unknown as DagNode;
+
+  const fanOut = (id: string, include: string): DagNode =>
+    ({
+      id,
+      kind: 'compose_fan_out',
+      include,
+      fan_out: { items: "['a']", as: 'item', max_parallel: 1 },
+    }) as unknown as DagNode;
+
+  it('refuses a composed body node, naming the composed node that reaches it', async () => {
+    await expect(
+      assertComposedFanOutCapabilities(
+        providerRegistry,
+        [fanOut('work', 'block')],
+        'codex',
+        undefined,
+        async () => [bodyAgent('review', { allowed_tools: ['Read'] })]
+      )
+    ).rejects.toThrow("Node 'work → review' (provider 'codex') names allowed_tools/denied_tools");
+  });
+
+  it('admits a composed body whose node honours the field', async () => {
+    await expect(
+      assertComposedFanOutCapabilities(
+        providerRegistry,
+        [fanOut('work', 'block')],
+        'codex',
+        undefined,
+        async () => [bodyAgent('review', { provider: 'claude', allowed_tools: ['Read'] })]
+      )
+    ).resolves.toBeUndefined();
+  });
+
+  it('leaves an unresolvable body to the composed node that reports it', async () => {
+    await expect(
+      assertComposedFanOutCapabilities(
+        providerRegistry,
+        [fanOut('work', 'block')],
+        'codex',
+        undefined,
+        async () => undefined
+      )
+    ).resolves.toBeUndefined();
+  });
+
+  it('resolves each include target once, through a body that composes again', async () => {
+    const resolved: string[] = [];
+    await expect(
+      assertComposedFanOutCapabilities(
+        providerRegistry,
+        [fanOut('work', 'block'), fanOut('again', 'block')],
+        'codex',
+        undefined,
+        async include => {
+          resolved.push(include);
+          return include === 'block'
+            ? [fanOut('inner', 'inner-block')]
+            : [bodyAgent('review', { allowed_tools: ['Read'] })];
+        }
+      )
+    ).rejects.toThrow("Node 'inner → review' (provider 'codex') names allowed_tools/denied_tools");
+    expect(resolved).toEqual(['block', 'inner-block']);
+  });
+});
+
+describe('composed fan-out bodies reach the run preflight', () => {
+  it('refuses a composed body before the upstream node spends', async () => {
+    const testDir = await mkdtemp(join(tmpdir(), 'dag-composed-capability-'));
+    try {
+      const workflowsDir = join(testDir, '.archon', 'workflows');
+      await mkdir(workflowsDir, { recursive: true });
+      await writeFile(
+        join(workflowsDir, 'restricted-block.yaml'),
+        `
+name: restricted-block
+description: a composed body that restricts the tools its node may use
+nodes:
+  - id: review
+    provider: codex
+    prompt: review it
+    allowed_tools: [Read]
+`
+      );
+      await writeFile(
+        join(workflowsDir, 'composed-parent.yaml'),
+        `
+name: composed-parent
+description: an upstream agent, then a composed fan-out over the restricted block
+nodes:
+  - id: scout
+    prompt: look around
+  - id: work
+    depends_on: [scout]
+    include: restricted-block
+    fan_out:
+      items: "['a', 'b']"
+      as: item
+      max_parallel: 1
+`
+      );
+      const discovered = await discoverWorkflows(testDir, {
+        providers: providerRegistry,
+        loadDefaults: false,
+      });
+      expect(discovered.errors).toEqual([]);
+      const parent = discovered.workflows.find(w => w.workflow.name === 'composed-parent');
+      if (!parent) throw new Error('composed-parent was not discovered');
+
+      mockSendQueryDag.mockClear();
+      await expect(
+        executeDagWorkflow(
+          dagOptions({
+            deps: createMockDeps(),
+            cwd: testDir,
+            workflow: parent.workflow,
+            workflowRun: makeWorkflowRun('composed-capability'),
+          })
+        )
+      ).rejects.toThrow("Node 'work → review' (provider 'codex') names allowed_tools/denied_tools");
+      expect(mockSendQueryDag).not.toHaveBeenCalled();
+    } finally {
+      await removeTempTree(testDir);
+    }
   });
 });
 
