@@ -512,6 +512,28 @@ describe('dry-run stub scaffolding and sparse defaults (#2624)', () => {
     expect(createDryRunStubScaffold(workflow)).toEqual({ read: { approved: expected } });
   });
 
+  test('keeps the previous union stub when the enclosing schema rejects the preferred member', () => {
+    // The property's own schema accepts {}, but the parent's if/then then requires
+    // `verdict`, which only the full output_format check can see.
+    const workflow = makeTestWorkflow({
+      name: 'conditional-union',
+      nodes: [
+        {
+          id: 'read',
+          bash: 'echo unused',
+          output_format: {
+            type: 'object',
+            properties: { approved: { type: ['object', 'string', 'null'] } },
+            required: ['approved'],
+            if: { properties: { approved: { type: 'object' } } },
+            then: { properties: { approved: { required: ['verdict'] } } },
+          },
+        },
+      ],
+    });
+    expect(createDryRunStubScaffold(workflow)).toEqual({ read: { approved: 'TODO' } });
+  });
+
   test('rejects a type union when no member placeholder satisfies the schema', () => {
     const workflow = makeTestWorkflow({
       name: 'impossible-union',
