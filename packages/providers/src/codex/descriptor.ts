@@ -5,6 +5,7 @@ import { providerPluginDescriptorSchema } from '@archon/provider-contract/plugin
 import { CODEX_CAPABILITIES } from './capabilities';
 import { configSchemas } from './config';
 import { singleVendorCatalog } from '../credential-catalog';
+import { CODEX_CREDENTIAL_ENV } from './credential-env';
 
 export const descriptor = providerPluginDescriptorSchema.parse({
   protocol: PROVIDER_PLUGIN_PROTOCOL,
@@ -18,6 +19,9 @@ export const descriptor = providerPluginDescriptorSchema.parse({
       vendor: 'openai',
       displayName: 'OpenAI',
       kinds: ['api_key', 'subscription'],
+      // Codex ignores OPENAI_API_KEY. The ChatGPT token pair is Archon's own delivery
+      // of a connected subscription, not an install credential.
+      envVars: [CODEX_CREDENTIAL_ENV.apiKey],
     }).specs,
   },
   configSchema: z.toJSONSchema(configSchemas.install, { io: 'input' }),

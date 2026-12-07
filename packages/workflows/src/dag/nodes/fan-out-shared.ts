@@ -84,6 +84,21 @@ export function resolveFanOutStaticInputs(
 }
 
 /**
+ * A completed instance's element in a fan-out aggregate, for both the `workflow:` and the
+ * composed join: its declared structured output when it has one, otherwise its text,
+ * unparsed. Text that looks like JSON stays text, because structured output is the only
+ * channel for a structured value.
+ */
+export function fanOutJoinElement(result: {
+  output?: string;
+  structuredOutput?: unknown;
+}): JsonValue {
+  return (
+    result.structuredOutput !== undefined ? result.structuredOutput : (result.output ?? '')
+  ) as JsonValue;
+}
+
+/**
  * Collectors check the reserved discriminator, not error/status fields a successful
  * payload may also contain. Child schemas must avoid this key; it is not unforgeable.
  */

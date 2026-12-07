@@ -1,12 +1,8 @@
 import { defineNativeToolInputSchema, type NativeTool } from '@archon/providers/types';
 import { createLogger } from '@archon/paths';
-import {
-  listAttentionQueue,
-  selectAttentionQueue,
-  type AttentionQueueItem,
-  type AttentionQueueScope,
-  type ProjectRef,
-} from '@archon/workflows/attention-queue';
+import { listAttentionQueue, type AttentionQueueItem } from '@archon/workflows/attention-queue';
+import { selectAttentionQueue, type AttentionQueueScope } from '@archon/workflows/attention-query';
+import { type ProjectRef } from '@archon/workflows/project-ref';
 import { splitAttentionRead } from '@archon/workflows/schemas/attention-degraded';
 import { z } from 'zod';
 import {

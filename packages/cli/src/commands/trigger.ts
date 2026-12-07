@@ -110,7 +110,8 @@ async function triggerWhoami(host: WorkflowHost): Promise<void> {
  * started nothing, or the process it was handed to is gone from this host;
  * `archon trigger execute <requestId> --host <hostId>` runs it once.
  * And `refusedBindings`: its bindings whose preparation failed or was refused, each with
- * the failed boundary and, for a refusal of the pack's forge needs, the reasons and remedies.
+ * the failed boundary, the typed `refusal` its row recorded (null when none reads), and, for
+ * a refusal of the pack's forge needs, the reasons and remedies.
  * `hold` is the install hold when the receipt has a start it keeps (a binding not yet
  * prepared, or a queued request), else null. `runLimit` is the run limit while one of the
  * receipt's queued starts waits only for it (`RunLimitState.waiting`), else null.
@@ -130,11 +131,12 @@ async function triggerList(host: WorkflowHost, options: TriggerOptions): Promise
           awaitingExecution: await receiptAwaitingExecution(host, bindings),
           refusedBindings: bindings
             .filter(binding => binding.status === 'rejected' || binding.status === 'failed')
-            .map(({ bindingId, status, error, forgeRefusal }) => ({
+            .map(({ bindingId, status, error, forgeRefusal, refusal }) => ({
               bindingId,
               status,
               error,
               forgeRefusal,
+              refusal: refusal ?? null,
             })),
           hold: hold && bindings.some(heldBinding) ? hold : null,
           // The limit is read before the receipt, so a start a drain admitted in between is
@@ -584,7 +586,9 @@ async function triggerInspect(host: WorkflowHost, args: string[]): Promise<void>
       bindings: await Promise.all(
         value.bindings.map(async binding => ({
           ...binding,
-          ...(binding.atLimit ? { atLimit: await atLimitStanding(host, binding.atLimit) } : {}),
+          ...(binding.refusal?.atLimit
+            ? { atLimit: await atLimitStanding(host, binding.refusal.atLimit) }
+            : {}),
           run:
             binding.disposition?.status === 'admitted'
               ? await inspectedRun(host, binding.disposition.runId)

@@ -1,5 +1,9 @@
 // @archon-test-isolated
 import { describe, test, expect, beforeAll, afterEach } from 'bun:test';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { trackTempRoots } from '@archon/paths/test-utils';
 import { registerBuiltinProviders, registerCommunityProviders } from '@archon/providers/in-process';
 import {
   getRegisteredProviders,
@@ -20,6 +24,8 @@ import {
   OPENAI_SUBSCRIPTION_VENDOR,
   subscriptionOAuthProviderFor,
 } from './oauth-providers';
+
+const trackTempRoot = trackTempRoots();
 
 beforeAll(() => {
   // The catalog derives from the provider registry — bootstrap like entrypoints do.
@@ -165,6 +171,8 @@ describe('credentials/catalog', () => {
         'CLAUDE_API_KEY',
         'CLAUDE_CODE_OAUTH_TOKEN',
         'ANTHROPIC_OAUTH_TOKEN',
+        'ANTHROPIC_AUTH_TOKEN',
+        'CODEX_API_KEY',
         'AWS_PROFILE',
         'AWS_ACCESS_KEY_ID',
         'AWS_BEARER_TOKEN_BEDROCK',
@@ -173,6 +181,8 @@ describe('credentials/catalog', () => {
         'AWS_WEB_IDENTITY_TOKEN_FILE',
         'GOOGLE_CLOUD_PROJECT',
         'GCLOUD_PROJECT',
+        'GOOGLE_CLOUD_LOCATION',
+        'GOOGLE_APPLICATION_CREDENTIALS',
       ];
       const saved = keys.map(key => [key, process.env[key]] as const);
       for (const key of keys) delete process.env[key];
@@ -223,6 +233,29 @@ describe('credentials/catalog', () => {
         const pi = anthropicRow(buildAgentCredentialMatrix([]), 'pi');
         expect(pi.row.installEnv).toBe(false);
         expect(pi.ready).toBe(false);
+      });
+    });
+
+    test('Codex reads CODEX_API_KEY as install env, and OPENAI_API_KEY only for Pi', () => {
+      function openaiRow(agentId: string): AgentCredentialStatus {
+        const agent = buildAgentCredentialMatrix([]).find(a => a.id === agentId)!;
+        return agent.credentials.find(s => s.vendor === 'openai')!;
+      }
+      withCredentialEnv({ CODEX_API_KEY: 'sk-codex' }, () => {
+        expect(openaiRow('codex')).toMatchObject({ installEnv: true, usable: true });
+        expect(openaiRow('pi').installEnv).toBe(false);
+      });
+      withCredentialEnv({ OPENAI_API_KEY: 'sk-openai' }, () => {
+        expect(openaiRow('codex')).toMatchObject({ installEnv: false, usable: false });
+        expect(openaiRow('pi').installEnv).toBe(true);
+      });
+    });
+
+    test('Claude reads ANTHROPIC_AUTH_TOKEN as install env, as Claude Code does', () => {
+      withCredentialEnv({ ANTHROPIC_AUTH_TOKEN: 'test-token' }, () => {
+        const matrix = buildAgentCredentialMatrix([]);
+        expect(anthropicRow(matrix, 'claude').row.installEnv).toBe(true);
+        expect(anthropicRow(matrix, 'pi').row.installEnv).toBe(false);
       });
     });
 
@@ -280,6 +313,34 @@ describe('credentials/catalog', () => {
         .find(a => a.id === 'pi')!
         .credentials.find(s => s.vendor === 'amazon-bedrock')!;
       expect(bedrock.ambientConfigured).toBe(true);
+    });
+
+    test('vertex ambient readiness follows the ADC file on every call, beside an API key', () => {
+      // An explicit ADC path: the runtime reads the home directory once, so the default path
+      // is covered by scripts/pi-ambient-conformance.test.ts in a child with a scratch home.
+      const dir = trackTempRoot(mkdtempSync(join(tmpdir(), 'catalog-adc-')));
+      const adc = join(dir, 'adc.json');
+      writeFileSync(adc, '{}');
+      const vertex = (): AgentCredentialStatus =>
+        buildAgentCredentialMatrix([])
+          .find(a => a.id === 'pi')!
+          .credentials.find(s => s.vendor === 'google-vertex')!;
+      const env = {
+        GOOGLE_APPLICATION_CREDENTIALS: adc,
+        GOOGLE_CLOUD_PROJECT: 'p',
+        GOOGLE_CLOUD_LOCATION: 'l',
+      };
+      withCredentialEnv(env, () => {
+        expect(vertex().ambientConfigured).toBe(true);
+      });
+      // Pi uses a key before the chain; the matrix still reports both.
+      withCredentialEnv({ ...env, GOOGLE_CLOUD_API_KEY: 'key' }, () => {
+        expect(vertex()).toMatchObject({ installEnv: true, ambientConfigured: true });
+      });
+      withCredentialEnv(env, () => {
+        rmSync(adc);
+        expect(vertex().ambientConfigured).toBe(false);
+      });
     });
 
     test('a dynamic agent has empty credentials and is never ready from the matrix', () => {

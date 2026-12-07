@@ -1,11 +1,5 @@
 // @archon-test-isolated
-import {
-  discoverFiles,
-  parseError,
-  parseWorkflow,
-  parseWorkflowYaml,
-  useTempWorkflowRoot,
-} from './test-utils';
+import { discoverFiles, parseError, parseWorkflow, useTempWorkflowRoot } from './test-utils';
 import { clearRegistry, registerProvider } from '@archon/providers';
 import { registerBuiltinProviders } from '@archon/providers/in-process';
 import type { ProviderCapabilities, ProviderDefaults } from '@archon/provider-contract';
@@ -362,51 +356,17 @@ nodes:
 });
 
 describe('persist_session capability gating', () => {
-  it('does NOT capability-check non-AI nodes when persist_sessions is workflow-level', () => {
-    // Regression for CodeRabbit #7: workflow-level persist_sessions: true with a bash
-    // node would falsely trigger the capability check on a provider that can't even
-    // be invoked from a bash node. Bash/script/approval/cancel/loop and context:'fresh'
-    // nodes must skip the capability gate.
-    withRegistry(
-      () => registerNoResumeProvider('no-resume-skip-test'),
-      () => {
-        // Workflow opts in at root; the only node is bash. Should LOAD CLEAN because
-        // bash never invokes a provider session.
-        parseWorkflowYaml(
-          `name: t\ndescription: t\nprovider: no-resume-skip-test\npersist_sessions: true\nnodes:\n  - id: build\n    bash: 'echo hello'\n`
-        );
-      }
-    );
-  });
-
-  it('warns, and still loads, when the provider cannot fork the persisted session', () => {
-    withRegistry(registerResumeNoForkProvider, () => {
-      const noFork = parseWorkflow(
-        `name: t\ndescription: t\nprovider: resume-no-fork\npersist_sessions: true\nnodes:\n  - id: planner\n    prompt: p\n`,
-        't.yaml'
-      );
-      expect(noFork.error).toBeNull();
-      expect(noFork.warnings?.filter(w => w.includes('cannot fork a session'))).toEqual([
-        expect.stringContaining("Node 'planner'"),
-      ]);
-    });
-
-    const claude = parseWorkflow(
-      `name: t\ndescription: t\nprovider: claude\npersist_sessions: true\nnodes:\n  - id: planner\n    prompt: p\n`,
-      't.yaml'
-    );
-    expect(claude.warnings?.some(w => w.includes('cannot fork a session'))).toBe(false);
-  });
-
-  it('rejects persist_session: true on a provider without sessionResume', () => {
+  it('loads on a provider without sessionResume; the run and validate judge the resolved provider', () => {
     withRegistry(
       () => registerNoResumeProvider('no-resume-test'),
       () => {
-        const error = parseError(
-          `name: t\ndescription: t\nprovider: no-resume-test\nnodes:\n  - id: planner\n    prompt: p\n    persist_session: true\n`
-        );
-        expect(error).toContain('persist_session');
-        expect(error).toContain('sessionResume');
+        for (const session of ['persist_session: true', 'context: same']) {
+          const result = parseWorkflow(
+            `name: t\ndescription: t\nprovider: no-resume-test\nnodes:\n  - id: planner\n    prompt: p\n    ${session}\n`,
+            't.yaml'
+          );
+          expect(result.error).toBeNull();
+        }
       }
     );
   });
@@ -589,8 +549,8 @@ ${build}
 });
 
 describe('context: same', () => {
-  const loopWith = (body: string, provider = 'claude'): string =>
-    `name: t\ndescription: t\nprovider: ${provider}\nnodes:\n  - id: group\n    loop_group:\n      until: DONE\n      max_iterations: 2\n      nodes:\n${body}`;
+  const loopWith = (body: string): string =>
+    `name: t\ndescription: t\nprovider: claude\nnodes:\n  - id: group\n    loop_group:\n      until: DONE\n      max_iterations: 2\n      nodes:\n${body}`;
 
   it('loads on a prompt node inside a loop_group body and at top level', () => {
     const looped = parseWorkflow(
@@ -629,37 +589,5 @@ describe('context: same', () => {
     const byId = new Map((result.workflows[0].workflow.nodes as DagNode[]).map(n => [n.id, n]));
     expect(byId.get('build')?.persist_session).toBeUndefined();
     expect(byId.get('other')?.persist_session).toBe(true);
-  });
-
-  it('rejects a known provider without sessionResume, inside a loop_group body too', () => {
-    withRegistry(
-      () => registerNoResumeProvider('no-resume-same'),
-      () => {
-        const error = parseError(
-          loopWith(
-            '        - id: build\n          prompt: p\n          context: same\n',
-            'no-resume-same'
-          )
-        );
-        expect(error).toContain("Node 'build' has context: same");
-        expect(error).toContain('sessionResume');
-      }
-    );
-  });
-
-  it('warns, and still loads, when the provider cannot fork', () => {
-    withRegistry(registerResumeNoForkProvider, () => {
-      const noFork = parseWorkflow(
-        loopWith(
-          '        - id: build\n          prompt: p\n          context: same\n',
-          RESUME_NO_FORK
-        ),
-        't.yaml'
-      );
-      expect(noFork.error).toBeNull();
-      expect(noFork.warnings?.filter(w => w.includes('cannot fork a session'))).toEqual([
-        expect.stringContaining("Node 'build'"),
-      ]);
-    });
   });
 });

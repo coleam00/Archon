@@ -11,6 +11,7 @@ import {
   isNodeContextSame,
   nodeUsesPersistedScope,
   persistedSessionHandling,
+  sessionCapabilityProblem,
 } from '../../../schemas';
 import { spellWorkflowCommand } from '../../../deps';
 import { readNodeArtifacts } from '../../../artifacts-index';
@@ -221,17 +222,15 @@ async function chooseSession(
   isParallelLayer: boolean,
   usesPersistedScope: boolean
 ): Promise<SessionSelection> {
-  if (isNodeContextSame(node.context)) return selectOwnSession(ctx, node, provider, model);
+  const caps = requireProvider(ctx.deps.providers, provider).capabilities;
+  const problem = sessionCapabilityProblem(node, ctx.workflowPersistSessions, provider, caps);
+  if (problem?.level === 'error') throw new Error(problem.message);
+  const handling = persistedSessionHandling(caps);
+  if (isNodeContextSame(node.context)) {
+    return selectOwnSession(ctx, node, provider, model, handling);
+  }
   const session = selectSession(ctx, node, provider, isParallelLayer);
   if (!usesPersistedScope) return session;
-  const handling = persistedSessionHandling(
-    requireProvider(ctx.deps.providers, provider).capabilities
-  );
-  if (handling === 'unsupported') {
-    throw new Error(
-      `Node '${node.id}' has persist_session: true but resolved provider '${provider}' does not support sessionResume. Remove persist_session, or use a provider with sessionResume capability.`
-    );
-  }
   const persistScope = ctx.persistScope;
   if (!persistScope || session.named) return session;
   const persisted = await persistedSessionToContinue(
@@ -274,17 +273,9 @@ async function selectOwnSession(
   ctx: RunLayersContext,
   node: AgentNode,
   provider: string,
-  model: string | undefined
+  model: string | undefined,
+  handling: ReturnType<typeof persistedSessionHandling>
 ): Promise<SessionSelection> {
-  const handling = persistedSessionHandling(
-    requireProvider(ctx.deps.providers, provider).capabilities
-  );
-  if (handling === 'unsupported') {
-    throw new Error(
-      `Node '${node.id}' has context: same but resolved provider '${provider}' does not support sessionResume. Use another context, or a provider with sessionResume capability.`
-    );
-  }
-
   const cursor = ctx.bodySessionCursors?.get(node.id);
   if (cursor !== undefined) {
     const change = sessionPairChange(cursor, provider, model);

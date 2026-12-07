@@ -379,7 +379,7 @@ export async function answerAttentionWait(
       const answered =
         row &&
         answeredAttentionWait(
-          { status: row.status, metadata: normalizeMetadata(row.metadata) },
+          { status: row.status, metadata: normalizeMetadata(row.metadata, { workflowRunId: id }) },
           write
         );
       if (!answered) return { answered: false };
@@ -406,7 +406,7 @@ export async function labelAttentionWait(
       const labeled =
         row &&
         labeledAttentionWait(
-          { status: row.status, metadata: normalizeMetadata(row.metadata) },
+          { status: row.status, metadata: normalizeMetadata(row.metadata, { workflowRunId: id }) },
           write
         );
       if (!labeled) return { labeled: false } as const;

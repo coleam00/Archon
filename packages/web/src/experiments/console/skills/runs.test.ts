@@ -2,11 +2,14 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import type { components } from '@/lib/api.generated';
 import { detailFixture, terminalRecord } from '../primitives/run.test-fixtures';
 import { toRun } from '../primitives/run';
+import { HttpError } from '../lib/http';
 import { getRun, listRuns, respondRun, fetchArtifact, listRunsNeedingAttention } from './runs';
 
 const originalFetch = globalThis.fetch;
+const originalWindow = globalThis.window;
 afterEach(() => {
   globalThis.fetch = originalFetch;
+  globalThis.window = originalWindow;
 });
 
 function respond(payload: unknown): void {
@@ -157,18 +160,20 @@ test('artifact bytes use a generated route with the complete encoded filename', 
   expect(await fetchArtifact('run/1', 'nested/a b%.md')).toBe('# artifact\n');
 });
 
-for (const [body, expected] of [
-  [JSON.stringify({ error: 'missing artifact' }), 'missing artifact'],
-  [JSON.stringify({ error: 42 }), 'Failed to fetch artifact: 404'],
-  ['<html>proxy</html>', 'Failed to fetch artifact: 404'],
-]) {
-  test(`artifact error handling: ${body}`, async () => {
-    globalThis.fetch = Object.assign(() => Promise.resolve(new Response(body, { status: 404 })), {
-      preconnect: originalFetch.preconnect,
-    });
-    await expect(fetchArtifact('run-1', 'a.md')).rejects.toThrow(expected);
-  });
-}
+test('a failed artifact read keeps its status and the server message with its whole detail', async () => {
+  globalThis.window = { location: { origin: 'http://localhost' } } as Window & typeof globalThis;
+  const detail = `${'x'.repeat(300)} DETAIL-TAIL`;
+  globalThis.fetch = Object.assign(
+    () => Promise.resolve(Response.json({ error: 'Artifact not found', detail }, { status: 404 })),
+    { preconnect: originalFetch.preconnect }
+  );
+  const failure = await fetchArtifact('run-1', 'a.md').catch((e: unknown) => e);
+  expect(failure).toBeInstanceOf(HttpError);
+  if (!(failure instanceof HttpError)) throw new Error('unreachable');
+  expect(failure.status).toBe(404);
+  expect(failure.message).toContain('Artifact not found');
+  expect(failure.message).toContain('DETAIL-TAIL');
+});
 
 test('attention list refuses a count response instead of claiming an empty queue', async () => {
   respond({ counts: { by: 'project', counts: [] } });

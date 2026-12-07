@@ -47,6 +47,7 @@ function read(key: string, runs: ItemRun[], mergedAt: string | null): ItemRead {
     startLimits: [],
     waits: [],
     held: [],
+    preparing: [],
     questions: [],
     answers: [],
     links: [],

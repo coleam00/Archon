@@ -4,6 +4,7 @@ import {
   getIsolationProvider,
   readWorktreeCreationId,
   WorktreeUncommittedChangesError,
+  type CheckoutHolder,
 } from '@archon/isolation';
 import { getArchonWorkspacesPath } from '@archon/paths';
 import { type Conversation, type CommandResult, ConversationNotFoundError } from '../../types';
@@ -17,7 +18,7 @@ import {
   type CleanupOperationResult,
   type MergedCleanupOutcome,
 } from '../../services/cleanup/merged-sweep';
-import { getUseBlocker } from '../../services/cleanup/run-lock';
+import { readCheckoutHolders } from '../../db/isolation-env-users';
 import { ensureIsolationConfigured } from '../../orchestrator/dispatch/isolation-resolver';
 import { createRegisteredWorktree } from '../../workflows/registered-worktree';
 import { safeDeactivateSession } from '../../state/session-transitions';
@@ -247,32 +248,32 @@ async function removeWorktree(
   }
 
   try {
-    const inUse = await getUseBlocker(isolationEnvId);
-    if (inUse) {
-      const action =
-        inUse.reason === 'live_run'
-          ? 'Resume or abandon the run before removing the worktree.'
-          : 'It is released once that start has run, or has been withdrawn or refused.';
-      return { success: false, message: `Worktree kept: ${inUse.display}. ${action}` };
-    }
+    const { holder } = await readCheckoutHolders(isolationEnvId);
+    if (holder) return keptFor(holder);
 
     // Use isolation provider for removal (pass the working path, not UUID)
     const provider = getIsolationProvider();
-    if (isolationEnv.status === 'active')
-      await isolationEnvDb.withWorktreeRegistration(isolationEnv, async markDestroyed => {
-        const result = await provider.destroy(isolationEnv.working_path, {
-          force: forceFlag,
-          canonicalRepoPath: toRepoPath(mainPath),
-          creationId: readWorktreeCreationId(isolationEnv.metadata) ?? undefined,
-        });
-        if (!result.worktreeRemoved || !result.directoryClean) {
-          throw new Error(
-            `Worktree removal incomplete; environment retained. ${result.warnings.join('; ')}`
-          );
-        }
+    if (isolationEnv.status === 'active') {
+      const removal = await isolationEnvDb.withCheckoutRemoval(
+        isolationEnv,
+        {},
+        async markDestroyed => {
+          const result = await provider.destroy(isolationEnv.working_path, {
+            force: forceFlag,
+            canonicalRepoPath: toRepoPath(mainPath),
+            creationId: readWorktreeCreationId(isolationEnv.metadata) ?? undefined,
+          });
+          if (!result.worktreeRemoved || !result.directoryClean) {
+            throw new Error(
+              `Worktree removal incomplete; environment retained. ${result.warnings.join('; ')}`
+            );
+          }
 
-        await markDestroyed();
-      });
+          await markDestroyed();
+        }
+      );
+      if (removal.kind === 'held') return keptFor(removal.holder);
+    }
 
     // Clear isolation reference, set cwd to main repo
     await db.updateConversation(conversation.id, {
@@ -316,6 +317,13 @@ async function removeWorktree(
     }
     return { success: false, message: `Failed to remove worktree: ${err.message}` };
   }
+}
+
+/** The holder's own text says how to release a hand-off; a run gets the action here. */
+function keptFor(holder: CheckoutHolder): CommandResult {
+  const action =
+    holder.reason === 'live_run' ? ' Resume or abandon the run before removing the worktree.' : '';
+  return { success: false, message: `Worktree kept: ${holder.display}.${action}` };
 }
 
 async function listGitWorktrees(

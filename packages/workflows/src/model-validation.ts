@@ -17,7 +17,6 @@ import {
   type ProviderRegistry,
   parseProviderRunModel,
   missingProviderMessage,
-  NoDefaultProviderError,
   isMaintainedProvider,
 } from '@archon/provider-contract';
 
@@ -39,6 +38,17 @@ import {
   type TierName,
 } from './schemas/model-binding';
 
+import { findTierPreset, isTierName, resolveTierWithFallback } from './model-tiers';
+
+export {
+  isTierName,
+  resolveTierWithFallback,
+  TierResolutionError,
+  tierResolutionMessage,
+  tierSetupInstructions,
+  TIER_DOCS_URL,
+  TIER_SETTINGS_PATH,
+} from './model-tiers';
 export { TIER_NAMES };
 export type {
   ModelAliasPreset,
@@ -60,27 +70,10 @@ export const RUN_MODEL_BINDINGS_METADATA_KEY = 'model_bindings';
 /** What resolveModelSpec returns */
 export type ResolvedModelSpec = ModelAliasPreset | { literal: string };
 
-/**
- * Per-tier fallback order. When a workflow asks for `large` but the install
- * has only `small` configured, we walk this chain and pick the first match.
- * Order rationale: prefer a "near miss" in capability over an unrelated tier,
- * but never throw when ANY tier alias exists.
- */
-const TIER_FALLBACK: Record<TierName, readonly TierName[]> = {
-  large: ['large', 'medium', 'small'],
-  medium: ['medium', 'large', 'small'], // prefer over-capable (large) when both sides missing
-  small: ['small', 'medium', 'large'],
-};
-
 const TIER_DEFAULTS = tierDefaults as Record<
   string,
   Record<TierName, { model: string; effort?: EffortLevel }>
 >;
-
-/** True when `value` is one of the reserved tier keywords (small/medium/large). */
-export function isTierName(value: string): value is TierName {
-  return (TIER_NAMES as readonly string[]).includes(value);
-}
 
 function assertNotReserved(name: string): void {
   if (isTierName(name)) {
@@ -604,67 +597,15 @@ export function readRunModelBindingsMetadata(
 }
 
 /**
- * Resolve a tier ref against the profile, reporting WHICH tier in the
- * fallback chain actually matched — `matchedTier !== requested` means the
- * requested tier is unset and a sibling preset was used. Callers that want
- * to surface a non-blocking "tier fell back" nudge use this; everything
- * else keeps the simpler {@link resolveModelSpec}.
+ * The preset a tier or `@alias` ref names in this profile. A literal model, or a ref the
+ * profile does not define, names none; unlike `resolveModelSpec` this never throws.
  */
-/**
- * A tier resolved to nothing — no configured preset, no built-in default. This
- * is authored configuration guidance, not a runtime fault: consumers that
- * format errors for users (core's classifyAndFormatError) deliver instances
- * verbatim so the CLI command, console panel, and docs pointers survive.
- */
-export class TierResolutionError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = 'TierResolutionError';
-  }
-}
-
-/** The console page whose Model Tiers section sets tiers. */
-export const TIER_SETTINGS_PATH = '/console/settings';
-export const TIER_DOCS_URL =
-  'https://archon.diy/getting-started/ai-assistants/#per-user-credentials-and-ai-settings';
-
-/**
- * Where an operator sets a tier: the console Settings page, the CLI, or
- * config.yaml. One wording, shared by the tier error and `archon setup`.
- */
-export function tierSetupInstructions(tier: TierName | '<tier>', provider: string): string {
-  return (
-    `Set ${tier === '<tier>' ? 'tiers' : `the '${tier}' tier`} in the console Settings page (${TIER_SETTINGS_PATH} -> Model Tiers), ` +
-    `with 'archon ai tier set ${tier} ${provider} <model>', ` +
-    `or as 'tiers.${tier === '<tier>' ? 'small/medium/large' : tier}' in .archon/config.yaml. Docs: ${TIER_DOCS_URL}`
-  );
-}
-
-/**
- * The tier error's message. `purpose` names what needed the tier ("chat",
- * "conversation titles"), so the operator learns which tier to set and why.
- */
-export function tierResolutionMessage(tier: TierName, provider: string, purpose?: string): string {
-  const need =
-    purpose === undefined
-      ? `Tier '${tier}' has no configured preset and no built-in default for provider '${provider}'.`
-      : `The '${tier}' model tier (used for ${purpose}) is not set for provider '${provider}'.`;
-  return (
-    `${need} Built-in tier defaults exist only for claude and codex; every other provider must configure its own. ` +
-    tierSetupInstructions(tier, provider)
-  );
-}
-
-export function resolveTierWithFallback(
+export function findModelRefPreset(
   profile: ResolvedAiProfile,
-  tier: TierName
-): { preset: ModelAliasPreset; matchedTier: TierName } {
-  for (const candidate of TIER_FALLBACK[tier]) {
-    const preset = profile.aliases[candidate];
-    if (preset) return { preset, matchedTier: candidate };
-  }
-  if (profile.defaultProvider === undefined) throw new NoDefaultProviderError();
-  throw new TierResolutionError(tierResolutionMessage(tier, profile.defaultProvider));
+  ref: string
+): ModelAliasPreset | undefined {
+  if (isTierName(ref)) return findTierPreset(profile, ref)?.preset;
+  return ref.startsWith('@') ? profile.aliases[ref] : undefined;
 }
 
 /**

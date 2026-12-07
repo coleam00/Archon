@@ -25,19 +25,22 @@ import { getTerminalRecord } from '@archon/workflows/terminal-record';
 import type { TokenUsage } from '@archon/providers/types';
 import { isWorkflowWaitContext, readRunStopReason } from '@archon/workflows/schemas/workflow-run';
 import type { GateResolutionEvent } from './workflows';
+import { loggedText } from '../test/mocks/logger';
 
 const workflowWarnings = mock((_context: unknown, _message: string) => {});
+// Every other level, so a test can check that nothing logged carries metadata contents.
+const otherDiagnostics = mock((..._args: unknown[]) => {});
 
 const actualPaths = await import('@archon/paths');
 mock.module('@archon/paths', () => ({
   ...actualPaths,
   createLogger: () => ({
-    info() {},
+    info: otherDiagnostics,
     warn: workflowWarnings,
-    error() {},
-    debug() {},
-    trace() {},
-    fatal() {},
+    error: otherDiagnostics,
+    debug: otherDiagnostics,
+    trace: otherDiagnostics,
+    fatal: otherDiagnostics,
   }),
   // Consumed by workflow-operations (gate-staging tests below).
   captureApprovalResolved: () => undefined,
@@ -88,6 +91,9 @@ const { signalWorkflowWait, deferWorkflowContinuation, listDueWorkflowContinuati
   createWorkflowStore();
 const workflowDb = await import('./workflows');
 const { createWorkflowOperations } = await import('../operations/workflow-operations');
+const { assertAnswerAdmissible, StaleGateAnswerError } = await import(
+  '../operations/workflow/answer-admission'
+);
 const { createIsolationStore } = await import('./isolation-environments');
 const { requestDetachedRunStop } = await import('../services/run-owner-stop');
 const { isRunOwnedByThisProcess, isRunOwnerAnswering } = await import('../services/run-live-owner');
@@ -596,7 +602,8 @@ describe('terminal workflow transitions — real SQLite', () => {
     'malformed metadata does not prevent %s without a metadata merge',
     async status => {
       const runId = `terminal-malformed-${status}`;
-      const rawMetadata = '{"private":"must-not-be-logged"';
+      // Bun's parse error quotes the unexpected token, so a logged SyntaxError would carry it.
+      const rawMetadata = '{"private": leakmarker}';
       await seed(runId, 'running', "datetime('now')");
       await db.query('UPDATE remote_agent_workflow_runs SET metadata = $1 WHERE id = $2', [
         rawMetadata,
@@ -619,10 +626,10 @@ describe('terminal workflow transitions — real SQLite', () => {
       );
       expect(stored.rows[0]?.metadata).toBe(rawMetadata);
       expect(workflowWarnings).toHaveBeenCalledWith(
-        { workflowRunId: runId, errorType: 'SyntaxError' },
-        'db.workflow_run_metadata_parse_failed'
+        { workflowRunId: runId },
+        'db.metadata_not_object'
       );
-      expect(JSON.stringify(workflowWarnings.mock.calls)).not.toContain('must-not-be-logged');
+      expect(loggedText(workflowWarnings, otherDiagnostics)).not.toContain('leakmarker');
     }
   );
 
@@ -636,12 +643,12 @@ describe('terminal workflow transitions — real SQLite', () => {
     'preserves $label metadata when reading and terminating',
     async ({ label, raw, expected, warned }) => {
       const runId = `terminal-valid-${label}`;
-      workflowWarnings.mockClear();
       await seed(runId, 'running', "datetime('now')");
       await db.query('UPDATE remote_agent_workflow_runs SET metadata = $1 WHERE id = $2', [
         raw,
         runId,
       ]);
+      workflowWarnings.mockClear();
       const metadataBefore: unknown = (await getWorkflowRun(runId))?.metadata;
       expect(metadataBefore).toEqual(expected);
       await cancelWorkflowRun(runId);
@@ -653,12 +660,15 @@ describe('terminal workflow transitions — real SQLite', () => {
         [runId]
       );
       expect(stored.rows[0]?.metadata).toBe(raw);
-      const notObjectWarning = [
-        { workflowRunId: runId, valueType: 'object' },
-        'db.workflow_run_metadata_not_object',
-      ];
-      if (warned) expect(workflowWarnings).toHaveBeenCalledWith(...notObjectWarning);
-      else expect(workflowWarnings.mock.calls).not.toContainEqual(notObjectWarning);
+      const metadataWarnings = workflowWarnings.mock.calls.filter(
+        ([, message]) => message === 'db.metadata_not_object'
+      );
+      if (warned)
+        expect(metadataWarnings).toContainEqual([
+          { workflowRunId: runId },
+          'db.metadata_not_object',
+        ]);
+      else expect(metadataWarnings).toEqual([]);
     }
   );
 
@@ -1131,6 +1141,80 @@ describe('durable wait continuation races — real SQLite', () => {
 });
 
 describe('stale gate actions — real SQLite', () => {
+  /**
+   * The gate is judged twice: `assertAnswerAdmissible` refuses a stale answer before any
+   * write (the CLI runs it as a read-only pre-flight), and the gate compare-and-swap decides
+   * the race. Both must call the same gates open, or an answer passes the pre-flight and is
+   * lost at the write, or is refused for a gate the write would have taken.
+   */
+  const pinGate = { nodeId: 'review', message: 'Choose', type: 'approval' };
+  const pinRows = [
+    { name: 'open', status: 'paused', approval: { ...pinGate, pauseId: 'p1' } },
+    {
+      name: 'open, resolved stored as null',
+      status: 'paused',
+      approval: { ...pinGate, pauseId: 'p1', resolved: null },
+    },
+    { name: 'open, legacy', status: 'paused', approval: pinGate },
+    {
+      name: 'resolved',
+      status: 'paused',
+      approval: { ...pinGate, pauseId: 'p1', resolved: 'approved' },
+    },
+    { name: 'not paused', status: 'running', approval: { ...pinGate, pauseId: 'p1' } },
+  ];
+  const pinExpectedGates = [
+    'review',
+    'other',
+    { nodeId: 'review', pauseId: 'p1' },
+    { nodeId: 'review', pauseId: 'p2' },
+    { nodeId: 'other', pauseId: 'p1' },
+  ];
+  type PinRun = Parameters<typeof assertAnswerAdmissible>[0];
+  type PinExpected = (typeof pinExpectedGates)[number];
+  const preflightAdmits = (run: PinRun, expectedGate: PinExpected): boolean => {
+    try {
+      assertAnswerAdmissible(run, { via: 'cli', expectedGate });
+      return true;
+    } catch (error) {
+      if (error instanceof StaleGateAnswerError) return false;
+      throw error;
+    }
+  };
+  test.each(
+    pinRows.flatMap((row, r) =>
+      pinExpectedGates.map((expectedGate, e) => ({
+        row,
+        expectedGate,
+        runId: `pin-${String(r)}-${String(e)}`,
+      }))
+    )
+  )(
+    'the answer pre-flight admits a gate exactly when the compare-and-swap resolves it (%#)',
+    async ({ row, expectedGate, runId }) => {
+      await seedPausedRun(runId, 'wf-pin', row.approval);
+      if (row.status !== 'paused')
+        await db.query('UPDATE remote_agent_workflow_runs SET status = $2 WHERE id = $1', [
+          runId,
+          row.status,
+        ]);
+      const run = await getWorkflowRun(runId);
+      if (!run) throw new Error(`run ${runId} was not seeded`);
+      const admitted = preflightAdmits(run, expectedGate);
+      const { resolved } = await resolveApprovalGate(
+        runId,
+        { approval: { ...row.approval, resolved: 'approved' } },
+        [],
+        expectedGate
+      );
+      expect({ row: row.name, expectedGate, admitted }).toEqual({
+        row: row.name,
+        expectedGate,
+        admitted: resolved,
+      });
+    }
+  );
+
   test.each(['resolve', 'cancel'] as const)(
     '%s requires the current pause occurrence',
     async mode => {

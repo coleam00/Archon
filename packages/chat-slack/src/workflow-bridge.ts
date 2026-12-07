@@ -42,9 +42,9 @@ interface RunState {
 
 const STATUS_UPDATE_DEBOUNCE_MS = 500;
 const RESUME_NOT_ACCEPTED_NOTE =
-  'recorded — resume was not accepted; check the run status and resume it manually if still paused';
+  'resume was not accepted; check the run status and resume it manually if still paused';
 const CAPACITY_WAIT_NOTE =
-  'recorded — waiting for capacity; the run stays paused in its place and Archon continues it when its resource frees';
+  'waiting for capacity; the run stays paused in its place and Archon continues it when its resource frees';
 
 export class SlackWorkflowBridge {
   private readonly runs = new Map<string, RunState>();
@@ -526,8 +526,20 @@ function parseApprovalAction(action: ButtonAction): SlackApprovalAction | undefi
   return nodeId ? { runId, nodeId, decision } : undefined;
 }
 
-function notResumedNote(result: { waitingForCapacity?: true }): string {
-  return result.waitingForCapacity ? CAPACITY_WAIT_NOTE : RESUME_NOT_ACCEPTED_NOTE;
+/**
+ * Why the run did not continue. `recorded` is true when the action recorded an answer or a
+ * decision first; a plain resume records nothing.
+ */
+function notResumedNote(
+  result: Pick<Extract<RunActionResult, { resumed: boolean }>, 'waitingForCapacity' | 'refusal'>,
+  recorded: boolean
+): string {
+  const note = result.waitingForCapacity
+    ? CAPACITY_WAIT_NOTE
+    : result.refusal
+      ? `not resumed: ${result.refusal.message}`
+      : RESUME_NOT_ACCEPTED_NOTE;
+  return recorded ? `recorded — ${note}` : note;
 }
 
 function rejectionNote(result: Extract<RunActionResult, { kind: 'rejected' }>): string {
@@ -536,7 +548,7 @@ function rejectionNote(result: Extract<RunActionResult, { kind: 'rejected' }>): 
       result.maxAttemptsReached ? 'cancelled — max reject attempts reached' : 'cancelled',
       ...(result.cleanupWarnings ?? []).map(warning => `warning: ${warning}`),
     ].join(' — ');
-  if (!result.resumed) return notResumedNote(result);
+  if (!result.resumed) return notResumedNote(result, true);
   if (result.writeBack) return 'recorded — workflow resumed to discard the container changes';
   return result.newMode
     ? 'recorded — workflow resumed'
@@ -547,15 +559,16 @@ export function resolutionNote(result: RunActionResult): string | undefined {
   switch (result.kind) {
     case 'approved':
       return !result.resumed
-        ? notResumedNote(result)
+        ? notResumedNote(result, true)
         : result.type === 'interactive_loop'
           ? 'workflow resumed — finalizes if the gate paused after a completion condition was met, otherwise the loop runs another iteration'
           : 'workflow resumed';
     case 'rejected':
       return rejectionNote(result);
     case 'answered':
+      return result.resumed ? 'workflow resumed' : notResumedNote(result, true);
     case 'resumed':
-      return result.resumed ? 'workflow resumed' : notResumedNote(result);
+      return result.resumed ? 'workflow resumed' : notResumedNote(result, false);
     case 'pending':
     case 'cooperative':
     case 'stopped':

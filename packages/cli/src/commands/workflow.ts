@@ -5,11 +5,7 @@
 
 import { checkoutSharedEventDataSchema } from '@archon/workflows/schemas/workflow-event';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
-import {
-  WORKFLOW_EVENT_TYPES,
-  isDurableWorkflowEventType,
-  type WorkflowEventType,
-} from '@archon/workflows/store';
+import { isDurableWorkflowEventType, type WorkflowEventType } from '@archon/workflows/store';
 import { writeStdout } from '../utils/stdout';
 import { getLog, resolveRunIdArg } from './workflow-shared';
 
@@ -269,9 +265,7 @@ export async function workflowResetSessionsCommand(
   }
 }
 
-export function isValidEventType(value: string): value is WorkflowEventType {
-  return (WORKFLOW_EVENT_TYPES as readonly string[]).includes(value);
-}
+export { isWorkflowEventType } from '@archon/workflows/store';
 
 /**
  * Emit a workflow event directly to the database.

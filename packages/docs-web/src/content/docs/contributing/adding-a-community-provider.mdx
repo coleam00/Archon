@@ -44,9 +44,13 @@ case as an error. With the `settingSources` capability, the `project` and `user`
 sources gate those roots. A provider without `skillDiscovery` is validated against
 Archon's shared skill roots, and a missing skill is only a warning.
 
-A request's `systemPrompt` uses the provider's native system-instruction behavior. Its
-`appendSystemPrompt` adds instructions to that prompt; a provider that cannot extend
-its prompt uses them as its system prompt, and a `systemPrompt` takes precedence.
+A request's `systemPrompt` uses the provider's native system-instruction behavior. It is
+a string or an array of strings; read its text with `systemPromptText` from
+`@archon/provider-contract`, which joins an array's parts with a blank line, so every
+provider sends the same instructions. The request carries the system prompt once:
+`nodeConfig` has no copy of it. Its `appendSystemPrompt` adds instructions to that
+prompt; a provider that cannot extend its prompt uses them as its system prompt, and a
+`systemPrompt` takes precedence.
 
 ## Streaming event mapping
 
@@ -95,6 +99,13 @@ const descriptor: ProviderPluginDescriptor = {
 
 await serveProvider({ descriptor, create: () => new ExampleProvider() });
 ```
+
+`credentials.specs` lists each vendor credential the provider consumes, as
+`{ vendor, displayName, kinds, envVars? }`. `envVars` names the environment variables
+the provider reads for that vendor. The Settings page and `GET /api/auth/providers`
+count a provider as authenticated from the server environment only when one of those
+names is set, so a
+spec without `envVars` is never ready from install env alone.
 
 `capabilities` must provide the full `ProviderCapabilities` shape. The descriptor's
 `configSchema` is the fallback for all configuration scopes within protocol 2. Protocol-1

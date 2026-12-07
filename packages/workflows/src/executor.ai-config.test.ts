@@ -17,6 +17,7 @@ import {
 } from './executor/test-utils';
 import { beforeEach, describe, expect, it, mock } from 'bun:test';
 import { join } from 'path';
+import { expandWorkflowIncludes } from './include-expander';
 import type { WorkflowDeps } from './deps';
 import type { ExecuteWorkflowOptions } from './executor';
 import { prepareRunAiConfiguration } from './run-preflight';
@@ -524,6 +525,38 @@ describe('run-scoped model bindings (#2481)', () => {
     });
     const warning = sentMessages(platform).find(message => message.includes('sets provider'));
     expect(warning).toContain("model '@cx' resolves to provider 'codex'");
+  });
+
+  it('warns at workflow level for a conflict declared there, after composition moved it onto nodes', async () => {
+    const { workflows } = expandWorkflowIncludes(
+      new Map([
+        [
+          'test-workflow',
+          {
+            name: 'test-workflow',
+            description: 'Test',
+            provider: 'claude',
+            model: '@cx',
+            nodes: [{ id: 'node1', kind: 'agent', source: { kind: 'inline', prompt: 'Do' } }],
+          },
+        ],
+      ])
+    );
+    const workflow = workflows.get('test-workflow');
+    if (!workflow) throw new Error('expected the expanded workflow');
+    expect(workflow.provider).toBeUndefined();
+    const platform = makePlatform();
+
+    await startWorkflow({
+      platform,
+      workflow,
+      options: {
+        modelOverrideLayer: { kind: 'raw', overrides: { aliases: { '@cx': 'codex/gpt-5.6-sol' } } },
+      },
+    });
+
+    const warning = sentMessages(platform).find(message => message.includes('sets provider'));
+    expect(warning).toContain("Workflow 'test-workflow' sets provider 'claude'");
   });
 
   it('keeps concurrent profiles isolated and leaves no residue', async () => {

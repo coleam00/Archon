@@ -1,10 +1,6 @@
-import {
-  snapshotConfigSchema,
-  type PiExtensionPosture,
-  type ProviderConfigScope,
-} from '@archon/provider-contract';
+import { snapshotConfigSchema, type PiExtensionPosture } from '@archon/provider-contract';
 import { z } from 'zod';
-import { parseConfigLenient, parseConfigSchema } from '../../shared/run-config';
+import { parseConfigLenient } from '../../shared/run-config';
 import { piModelRefSchema } from './model-ref';
 
 /**
@@ -107,13 +103,16 @@ export const configSchemas = {
   run: z.strictObject({
     ...portableFields,
     env: z
-      .never({ error: 'Pi extension environment mutates process.env and is process-scoped' })
+      .never()
+      .describe(
+        'Pi extension environment mutates process.env and is process-scoped; set assistants.pi.env in ~/.archon/config.yaml'
+      )
       .optional(),
     maxConcurrent: z
-      .never({
-        error:
-          'Pi concurrency is an install-wide cap that provider admission enforces across processes',
-      })
+      .never()
+      .describe(
+        'Pi concurrency is an install-wide cap that provider admission enforces across processes; set assistants.pi.maxConcurrent in ~/.archon/config.yaml'
+      )
       .optional(),
   }),
   snapshot: snapshotConfigSchema(portableFields, processFields),
@@ -125,11 +124,4 @@ export type PiProviderDefaults = z.output<typeof configSchemas.install>;
 /** Parse raw assistantConfig into typed Pi defaults, dropping invalid values. */
 export function parsePiConfig(raw: Record<string, unknown>): PiProviderDefaults {
   return parseConfigLenient(configSchemas.install, raw, 'pi');
-}
-
-export function parsePiConfigStrict(
-  raw: Record<string, unknown>,
-  scope: ProviderConfigScope
-): PiProviderDefaults {
-  return parseConfigSchema(configSchemas[scope], raw);
 }
