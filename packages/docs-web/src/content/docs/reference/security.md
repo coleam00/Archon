@@ -118,7 +118,7 @@ Only categorical data is sent: bundled workflow name (user-authored workflows re
 
 ## Adapter Authorization
 
-Each platform adapter supports an optional user whitelist via environment variables. When a whitelist is configured, only listed users can interact with the bot. When the whitelist is empty or unset, the adapter operates in open access mode.
+Each platform adapter supports an optional user whitelist via environment variables. When a whitelist is configured, only listed users can interact with the bot. When the whitelist is empty or unset, the adapter operates in open access mode. A whitelist that is set but names no user (for example `" , "`) refuses everyone, and the server logs `chat.allowlist_no_valid_entry` (Slack) or `github.allowlist_no_valid_entry` (GitHub) at startup.
 
 | Platform | Whitelist Variable | Format |
 | --- | --- | --- |
