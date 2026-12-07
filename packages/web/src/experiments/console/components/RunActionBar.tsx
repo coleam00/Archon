@@ -32,18 +32,18 @@ function offersRunningAbandon(run: Run, cancelRefused: boolean): boolean {
  *   cancelled → Re-run
  */
 export function RunActionBar({ run }: RunActionBarProps): ReactElement | null {
-  const { busy, error, notice, cancelRefused, call } = useRunActions(run);
+  const { busy, error, notice, cancelRefused, resumeRefused, call } = useRunActions(run);
 
   const abandonableWait =
     run.attention?.kind === 'attention' || run.attention?.kind === 'usage_limit';
   if (run.status === 'paused' && !abandonableWait) return null;
   // An attention wait is answered in its own panel; only one paused before answers
   // existed still continues with a bare resume.
-  const canResume = offersResume(run);
+  const canResume = offersResume(run) && resumeRefused?.closed !== true;
 
   return (
     <div className="sticky bottom-0 border-t border-border bg-surface px-7.5 py-3.5">
-      <div className="flex items-center gap-2.75">
+      <div className="flex flex-wrap items-center gap-2.75">
         {run.status === 'running' ? (
           <button
             type="button"
@@ -68,7 +68,7 @@ export function RunActionBar({ run }: RunActionBarProps): ReactElement | null {
 
         <RerunAction run={run} />
 
-        <ActionFeedback notice={notice} error={error} />
+        <ActionFeedback notice={notice} error={error} resumeRefused={resumeRefused} />
       </div>
     </div>
   );
