@@ -1,8 +1,11 @@
 import { stoppedQueueItem } from './queue-items-without-run';
 import { describe, expect, test } from 'bun:test';
-import { readItem, readItemOfRun, type ItemReadSource } from './item-read';
+import { readItem, readItemOfRun, readWindowItemOfRun, type ItemReadSource } from './item-read';
 import { readRunItemId } from './item-of-run';
 import { heldRunOf } from './attention-queue';
+import { finishNodeExecution, newNodeInvocation, startNodeExecution } from './node-execution';
+import { serializeNodeStateRecord } from './node-record-serialization';
+import { aggregateUsageReports, unknownRunUsageReport } from './run-usage-report';
 import type { ResourceStartRequestInspection } from './resource-start-store';
 import type { ItemMerge } from './schemas/item-merge';
 import type { ItemEnd } from './schemas/item-end';
@@ -206,6 +209,7 @@ const source: ItemReadSource = {
     listAttentionQueueRows: async () => [unrelated, child, sibling],
     getWorkflowRun: async id => runs.get(id) ?? null,
     getWorkflowRunForAttention: async id => runs.get(id) ?? null,
+    getWorkflowRunsByIds: async ids => ids.flatMap(id => runs.get(id) ?? []),
     getCodebase: async () => null,
     getItem: async id => (id === item.id ? item : null),
     listItemAsks: async () => [],
@@ -246,6 +250,73 @@ const source: ItemReadSource = {
 };
 
 describe('reading an item', () => {
+  test('sums only own-run amounts and does not count a child run twice', async () => {
+    const own = run('root', {
+      status: 'completed',
+      metadata: { total_cost_usd: 0.25, total_tokens_in: 4, total_tokens_out: 2 },
+    });
+    const child = run('nested', { parent_run_id: own.id, item_id: null, metadata: own.metadata });
+    const started = startNodeExecution({
+      runId: child.id,
+      path: 'build',
+      node: { id: 'build', kind: 'agent', source: { kind: 'inline', prompt: 'p' } },
+      invocation: newNodeInvocation(),
+      provider: 'claude',
+    });
+    const record = serializeNodeStateRecord(
+      finishNodeExecution(
+        started,
+        { status: 'completed' },
+        { costUsd: 0.25, tokens: { input: 4, output: 2 } }
+      )
+    );
+    const rows: WorkflowEventRow[] = [
+      { ...record, id: 'child-event', step_index: null, created_at: '2026-11-25T00:00:00Z' },
+      {
+        id: 'parent-event',
+        workflow_run_id: own.id,
+        event_type: 'node_completed',
+        step_name: 'children',
+        step_index: null,
+        created_at: '2026-11-25T00:00:00Z',
+        data: {
+          type: 'workflow',
+          cost_usd: 0.25,
+          tokens: { input: 4, output: 2 },
+          child_usage: [{ childRunId: child.id, costUsd: 0.25, tokens: { input: 4, output: 2 } }],
+        },
+      },
+    ];
+    const scoped: ItemReadSource = {
+      ...source,
+      store: {
+        ...source.store,
+        getItemRuns: async () => ({ item, runs: [own], descendantIds: [child.id] }),
+        getWorkflowRunsByIds: async () => [child],
+        listEventsForRuns: async (ids, types) =>
+          new Map(
+            ids.map(id => [
+              id,
+              rows.filter(
+                row => row.workflow_run_id === id && types.some(type => type === row.event_type)
+              ),
+            ])
+          ),
+      },
+    };
+    const read = await readItem(scoped, item.projectKey, item.key);
+    expect(read?.runs.map(row => row.id)).toEqual(['root']);
+    expect(read?.spend).toMatchObject({ usd: 0.25, inputTokens: 4, outputTokens: 2 });
+    expect(read?.runs[0].spend).toMatchObject({ usd: 0.25, inputTokens: 4, outputTokens: 2 });
+    for (const spend of [read?.spend, read?.runs[0].spend])
+      expect(spend?.coverage.usd).toEqual({
+        state: 'complete',
+        recordedNodes: 1,
+        expectedNodes: 1,
+        gaps: [],
+      });
+  });
+
   test('a set with an unreadable ask row does not read as settled; a readable set does, with its run gone', async () => {
     const act = { via: 'cli', by: null, fromRun: null } as const;
     const stored = (
@@ -356,7 +427,12 @@ describe('reading an item', () => {
         cause: null,
         awaitingExecution: null,
         startLimit: null,
-        spend: { usd: 0.42, inputTokens: 1200, outputTokens: 300 },
+        spend: {
+          usd: 0.42,
+          inputTokens: 1200,
+          outputTokens: 300,
+          coverage: unknownRunUsageReport(first, 'history_absent').coverage,
+        },
         heldBehind: null,
         operatorPause: null,
         hasResult: false,
@@ -377,7 +453,12 @@ describe('reading an item', () => {
         cause: { kind: 'run_ended', runId: 'first', sourceInstanceId: 'review-after-deliver' },
         awaitingExecution: null,
         startLimit: null,
-        spend: { usd: null, inputTokens: null, outputTokens: null },
+        spend: {
+          usd: null,
+          inputTokens: null,
+          outputTokens: null,
+          coverage: unknownRunUsageReport(second, 'history_absent').coverage,
+        },
         heldBehind: null,
         operatorPause: null,
         hasResult: false,
@@ -638,6 +719,7 @@ describe('reading an item', () => {
     };
     expect(await readItem(empty, item.projectKey, item.key)).toEqual({
       item,
+      spend: { ...aggregateUsageReports([]).totals, coverage: aggregateUsageReports([]).coverage },
       standing: { runId: null, state: 'done', pack: null },
       runs: [],
       queued: [],
@@ -872,6 +954,27 @@ describe('reading an item', () => {
     ]);
   });
 
+  test("a run's item read for a page without spend is the listed item and reads no node events", async () => {
+    const asked = new Set<string>();
+    const watched: ItemReadSource = {
+      ...source,
+      store: {
+        ...source.store,
+        listEventsForRuns: async (ids, types) => {
+          for (const type of types) asked.add(type);
+          return source.store.listEventsForRuns(ids, types);
+        },
+      },
+    };
+    const listed = await readWindowItemOfRun(watched, 'child');
+    const whole = await readItem(source, item.projectKey, item.key);
+    if (listed === null || whole === null) throw new Error('Expected the item');
+    expect([...asked].filter(type => type.startsWith('node_'))).toEqual([]);
+    expect(listed).not.toHaveProperty('spend');
+    expect(listed.questions).toEqual(whole.questions);
+    expect(await readWindowItemOfRun(source, 'unrelated')).toBeNull();
+  });
+
   test('a run reads the item of its root, and a run with no item reads null', async () => {
     expect((await readItemOfRun(source, 'child'))?.item).toEqual(item);
     // Two levels down: the walk must reach the root, not stop at the first parent.
@@ -973,6 +1076,12 @@ describe('reading an item', () => {
     };
     const read = await readItem(broken, item.projectKey, item.key);
     expect(read?.runs.map(row => row.id)).toEqual(['first', 'second']);
+    // The sum names only the own run that could not be read: the readable runs hold their own
+    // gaps, and the unreadable child is no run of the item.
+    expect(read?.runs[0].spend.coverage.usd.gaps).not.toEqual([]);
+    expect(read?.spend.coverage.usd.gaps).toEqual([
+      { runId: 'lost-root', reason: 'history_unavailable' },
+    ]);
     expect(read?.questions.map(question => heldRunOf(question)?.id)).toEqual(['child']);
     expect(read?.answers.map(answer => answer.kind !== 'ruling' && answer.runId)).toEqual([
       'first',

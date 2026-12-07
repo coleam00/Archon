@@ -2101,7 +2101,8 @@ Each entry is one completed run:
 ## Reading a project's items over a window
 
 `items()` reads the items of the run's project that had a run started in a window, each as
-`item()` reads one, with all of its runs. It is [`archon workflow items`](/reference/cli/#workflow-items),
+`item()` reads one, with all of its runs, but for the item's `spend` and each run's `spend.coverage`,
+which only a read of one item has. It is [`archon workflow items`](/reference/cli/#workflow-items),
 and returns `{ window, items, next }`. A page holds at most 100 items, but each item is read
 whole, so a page has no byte bound: emit what the node computes from the pages, not the pages
 themselves. Pass `next` back as `after` to read the following page:
