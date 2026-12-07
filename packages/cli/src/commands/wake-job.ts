@@ -8,11 +8,15 @@
 import { statSync } from 'node:fs';
 import { nativeScheduleDefinition } from '../triggers/native-schedule';
 import {
+  readWakeLastPass,
+  recordWakeLastExit,
   wakeLastPassPath,
   writeWakeLastPass,
   type WakeLastPass,
   type WakeRetentionResult,
 } from '@archon/core/workflows/wake-last-pass';
+import { currentProcessOwner } from '@archon/paths/process-owner';
+import { drainFailureReasons } from '../utils/install-hosts';
 import { workflowWakeScheduleTarget } from './wake-schedule';
 
 /**
@@ -88,12 +92,20 @@ export function lastPassRecorder(
 ) => Promise<void> {
   const parts: WakeLastPass['parts'] = {};
   let lastFailure: WakeLastPass['lastFailure'];
+  // The exit of an earlier watcher, kept: this watcher's records replace the file whole.
+  const lastExit =
+    job === undefined
+      ? undefined
+      : readWakeLastPass(job.lastPass).then(read =>
+          read.kind === 'read' ? read.pass.lastExit : undefined
+        );
   // The watch's loops record concurrently, and every write goes through one temporary
   // path, so writes take turns.
   let writing: Promise<void> = Promise.resolve();
   return async (part, ok, errors, result) => {
     if (job === undefined || fileIdentity(job.path) !== job.identity) return;
     const at = new Date().toISOString();
+    const exited = await lastExit;
     parts[part] = { at, ok, errors: [...errors], ...result };
     if (!ok) lastFailure = { at, errors: [...errors] };
     const pass: WakeLastPass = {
@@ -105,6 +117,7 @@ export function lastPassRecorder(
       // part's whole entry and never edits one, so a shallow copy is enough.
       parts: { ...parts },
       ...(lastFailure ? { lastFailure } : {}),
+      ...(exited ? { lastExit: exited } : {}),
       ...(job.sources ? { sources: job.sources.path } : {}),
     };
     writing = writing.then(() => write(job.lastPass, pass).catch(() => undefined));
@@ -119,4 +132,46 @@ export function lastPassRecorder(
  */
 export async function recordWakeStartFailure(error: string): Promise<void> {
   await lastPassRecorder(followedWakeJob(true))('observe', false, [error]);
+}
+
+/**
+ * Records in the job's last-pass record why this watch exits with a failure, as it exits,
+ * whatever ends it: an error the command reports (`failed`), an uncaught exception, or an
+ * unhandled rejection. The engine-changed exit (75) is a restart, not a failure. A watch
+ * that follows no job records nothing, as for its passes.
+ *
+ * Bun ends the process on an unhandled rejection without the uncaught-exception monitor and
+ * reports exit code 0 to `exit` listeners, so a rejection is caught here. When another
+ * handler is installed, as the compiled binary installs one, that handler decides whether
+ * the process exits; otherwise this one exits 1, as Bun would have.
+ */
+export function recordFatalWakeExit(
+  job: FollowedWakeJob | undefined,
+  engineChangedExit: number
+): { failed: (reason: string) => void } {
+  let reason = 'the watch exited with a failure without reporting an error';
+  if (job === undefined) return { failed: () => undefined };
+  const fatal = (error: unknown, origin: string): void => {
+    reason = `${origin}: ${drainFailureReasons([error])}`;
+  };
+  process.on('uncaughtExceptionMonitor', error => fatal(error, 'uncaught exception'));
+  process.on('unhandledRejection', error => {
+    fatal(error, 'unhandled rejection');
+    if (process.listenerCount('unhandledRejection') === 1) process.exit(1);
+  });
+  process.on('exit', code => {
+    if (code === 0 || code === engineChangedExit) return;
+    try {
+      recordWakeLastExit(job.lastPass, {
+        at: new Date().toISOString(),
+        pid: process.pid,
+        host: currentProcessOwner.host,
+        code,
+        reason,
+      });
+    } catch {
+      // Nothing is left to report it to: the process is exiting and its output is discarded.
+    }
+  });
+  return { failed: text => void (reason = drainFailureReasons([text])) };
 }
