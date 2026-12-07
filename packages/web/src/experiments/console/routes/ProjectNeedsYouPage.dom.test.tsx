@@ -8,7 +8,7 @@ import { afterEach, expect, test } from 'bun:test';
 import { act } from 'react';
 import { Link, MemoryRouter, Route, Routes } from 'react-router';
 import { installDom } from '../factory/test-dom.test-helpers';
-import type { AttentionEntry, ItemAsk, TextEntry } from '../primitives/run';
+import type { AttentionEntry, ItemAsk, StoppedEntry } from '../primitives/run';
 import { invalidate, set } from '../store/cache';
 import { K } from '../store/keys';
 
@@ -49,7 +49,7 @@ async function mount(
   // The project's list, as the server selects it for `?project=web`.
   const listed = {
     runs: [],
-    ownerLost: [],
+    stuck: [],
     asks,
     entries,
     answerRefusals: {},
@@ -252,7 +252,7 @@ test("moving to another project's tab leaves the asks answered here behind", asy
     // The server lists nothing for docs.
     set(K.projectAttention('docs'), {
       runs: [],
-      ownerLost: [],
+      stuck: [],
       asks: [],
       entries: [],
       answerRefusals: {},
@@ -269,44 +269,64 @@ test("moving to another project's tab leaves the asks answered here behind", asy
   }
 });
 
-/** A stopped item on `key`, with the lines the server wrote for it. */
-function stopped(ref: string, key: string, lines: string[]): TextEntry {
+/** A stopped item on `key`: what its stop recorded, and the server's commands for it. */
+function stopped(
+  runId: string,
+  key: string,
+  stop: Partial<StoppedEntry['stop']> & { workflow: string; outcome?: string }
+): StoppedEntry {
+  const { workflow, outcome = null, ...facts } = stop;
   return {
-    ref,
+    ref: `stopped:${runId}`,
     kind: 'stopped',
     project: { key: 'acme/web', codebaseId: 'web', name: 'web' },
     item: { id: `id-${key}`, projectKey: 'acme/web', key },
     pausedAt: null,
-    lines,
+    stop: { stoppedIn: { runId, workflow, outcome }, summary: null, ...facts },
+    lines: [`a command for ${runId}`],
   };
 }
 
-// The three stops the CLI lists as `stopped:<run-id>` in #6666, with the lines it prints for them.
-const failed = stopped('stopped:run-1', 'issue-198', [
-  'stage-build failed: Provider plugin claude protocol failed: provider stream ended before settled',
-  'start it again from its record, which closes this: archon workflow run --supersedes run-1',
-]);
-const refused = stopped('stopped:run-2', 'issue-300', [
-  "link ended as 'waiting'; a start it caused was refused",
-  'the start of attend (binding b-1) was refused before launch at 2026-12-01T10:00:00.000Z: preparing its launch failed',
-  'see the refusal: archon trigger inspect receipt-1',
-]);
-const unfollowed = stopped('stopped:run-3', 'issue-301', [
-  "split ended as 'waiting'; no step followed it and it left no ask (a stage that observes the item moves it on not at all)",
-]);
+const failed = stopped('run-1', 'issue-198', {
+  workflow: 'stage-build',
+  failed: { error: 'provider stream ended before settled' },
+});
+const refused = stopped('run-2', 'issue-300', {
+  workflow: 'link',
+  outcome: 'waiting',
+  refused: [
+    {
+      receiptId: 'receipt-1',
+      bindingId: 'b-1',
+      workflow: 'attend',
+      reason: 'launch_preparation_failed',
+      refusedAt: '2026-12-01T10:00:00.000Z',
+    },
+  ],
+});
+const unfollowed = stopped('run-3', 'issue-301', { workflow: 'split', outcome: 'waiting' });
 
 const entryLines = (root: HTMLElement, ref: string): string[] =>
   [...root.querySelectorAll(`[data-attention-entry="${ref}"] p`)].map(
     line => line.textContent ?? ''
   );
 
-test('stopped items show with the lines the CLI prints, and count in the badge and the status', async () => {
+test('a stopped item says why, links its run and folds its commands away, and counts', async () => {
   const root = await mount('/console/p/web/needs-you', undefined, [failed, refused, unfollowed]);
-  for (const entry of [failed, refused, unfollowed])
-    expect(entryLines(root, entry.ref)).toEqual(entry.lines);
-  expect(root.querySelector('[data-attention-entry="stopped:run-1"]')?.textContent).toContain(
-    '#198'
-  );
+  const card = (entry: StoppedEntry) => root.querySelector(`[data-attention-entry="${entry.ref}"]`);
+  for (const [entry, why] of [
+    [failed, 'provider stream ended before settled'],
+    [refused, 'the start of attend was refused (launch preparation failed)'],
+    [unfollowed, 'nothing followed'],
+  ] as const) {
+    const { runId } = entry.stop.stoppedIn;
+    expect(card(entry)?.textContent).toContain(why);
+    expect(card(entry)?.querySelector('a')?.getAttribute('href')).toBe(`/console/p/web/r/${runId}`);
+    const commands = card(entry)?.querySelector('details');
+    expect(commands?.hasAttribute('open')).toBe(false);
+    expect(commands?.textContent).toContain(`a command for ${runId}`);
+  }
+  expect(card(failed)?.textContent).toContain('#198');
   // The badge counts what the tab draws: two asks and three stops.
   expect(root.querySelector('[data-needs-count]')?.textContent).toBe('5');
   expect(root.querySelector('[role="status"]')?.textContent).toMatch(/^5\b/);
@@ -372,7 +392,7 @@ test('the tab and its badge show what the server lists for the project, a key-on
 test('a project with only a stopped item is not empty', async () => {
   const root = await mount('/console/p/web/needs-you', [], [unfollowed]);
   expect(root.textContent).not.toContain('Nothing needs you');
-  expect(entryLines(root, 'stopped:run-3')).toEqual(unfollowed.lines);
+  expect(root.querySelector('[data-attention-entry="stopped:run-3"]')).not.toBeNull();
 });
 
 const minutesAgo = (minutes: number): string =>

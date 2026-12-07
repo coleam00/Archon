@@ -142,7 +142,7 @@ test('a failed re-read of the asks keeps the asks read before on the Overview, w
   };
   const listed = {
     runs: [],
-    ownerLost: [],
+    stuck: [],
     asks: [ask],
     entries: [],
     answerRefusals: {},
@@ -162,11 +162,11 @@ test('a failed re-read of the asks keeps the asks read before on the Overview, w
   expect(page.querySelector('[data-needs-you]')).not.toBeNull();
 });
 
-/** Seeds the project's attention list with nothing but `ownerLost`. */
-function seedWaiting(ownerLost: RunsAttention['ownerLost'] = []): void {
+/** Seeds the project's attention list with nothing but `stuck`. */
+function seedWaiting(stuck: RunsAttention['stuck'] = []): void {
   set(K.projectAttention('p1'), {
     runs: [],
-    ownerLost,
+    stuck,
     asks: [],
     entries: [],
     answerRefusals: {},
@@ -193,8 +193,10 @@ test('a project with no pack says it has no map, and still shows what waits in i
         projectId: 'p1',
         projectName: 'p',
         itemKey: null,
-        observedStatus: 'running',
-        start: null,
+        label: 'Owner gone',
+        reason: 'The process that ran it is gone.',
+        command: null,
+        resumable: true,
       },
     ]);
   });

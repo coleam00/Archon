@@ -6,7 +6,7 @@
  * Status classes are kept separate from accent/primary classes: a primary CTA
  * must never collide with the "running" signal.
  */
-import type { Run } from '../primitives/run';
+import { REPAIR_LABEL, type Run } from '../primitives/run';
 import { formatDateTime } from './format';
 import type { components } from '@/lib/api.generated';
 
@@ -61,6 +61,7 @@ export function runStatusLabel(run: Run): string {
   }
   if (workflowEnding(run) !== null) return ENDED_BY_WORKFLOW_LABEL;
   if (run.status === 'paused' && run.operatorPause?.state === 'paused') return 'Paused by operator';
+  if (run.status === 'paused' && run.attention?.kind === 'unreadable') return REPAIR_LABEL;
   if (run.status !== 'paused' || run.wait == null) return statusLabel[run.status];
   if (run.wait.kind === 'attention') return 'Waiting for action';
   if (run.wait.kind === 'quota') return 'Waiting for provider limit';

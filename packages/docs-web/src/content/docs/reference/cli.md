@@ -1417,7 +1417,7 @@ endpoint is gone. When the owner ran on another host or as another user, as with
 PostgreSQL database shared by several machines, or the run records no owner, the wait
 cannot tell whether the owner is alive. It says so on its `waiting` line and keeps
 watching the run's stored state until it changes or `--timeout` passes. `abandon` prints
-the host the run recorded and says when it is not this one. The console applies the same rule from the server's host and user, showing "Running · owner not answering" or "Running · owner unknown" instead of live progress.
+the host the run recorded and says when it is not this one. The console applies the same rule from the server's host and user, showing "Running · owner not answering" or "Running · owner unknown" instead of live progress. The page of a run that attention lists as `owner_lost` says "Owner gone".
 
 `--json` emits one document. On a wake it carries the attention value:
 

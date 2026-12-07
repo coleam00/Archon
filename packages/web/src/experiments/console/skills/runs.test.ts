@@ -206,7 +206,7 @@ test('attention list keeps asks no run holds apart from run items, with refusals
   expect<unknown>(await listRunsNeedingAttention()).toEqual({
     // The row names no item, as a sub-run's does not; the queue item does.
     runs: [{ ...toRun(detailFixture.run), itemKey: 'issues/8' }],
-    ownerLost: [],
+    stuck: [],
     asks: [ask],
     entries: [],
     answerRefusals: { 'ask:a1': 'No.' },
@@ -238,21 +238,26 @@ test('attention list keeps a lost-owner item holder, which has no paused run row
     },
   ];
   respond({ runs: [], items, answerRefusals: {}, lines: {} });
-  expect((await listRunsNeedingAttention()).ownerLost).toEqual([
+  expect((await listRunsNeedingAttention()).stuck).toEqual([
     {
       runId: 'holder-1',
       workflow: 'build',
       projectId: 'cb-1',
       projectName: 'demo',
       itemKey: 'issue-1',
-      observedStatus: 'running',
-      start: null,
+      label: 'Owner gone',
+      reason: expect.any(String),
+      command: null,
+      resumable: true,
     },
   ]);
 });
 
 describe('an entry no run holds that is not an ask', () => {
-  const stopped: components['schemas']['RunsNeedingAttentionResponse']['items'][number] = {
+  const stopped: Extract<
+    components['schemas']['RunsNeedingAttentionResponse']['items'][number],
+    { kind: 'stopped' }
+  > = {
     kind: 'stopped',
     ref: 'stopped:run-9',
     project: { key: 'p', codebaseId: 'cb-1', name: 'demo' },
@@ -304,6 +309,13 @@ describe('an entry no run holds that is not an ask', () => {
         project: { key: 'p', codebaseId: 'cb-1', name: 'demo' },
         item: { id: 'i-9', projectKey: 'p', key: 'issue-9' },
         pausedAt: '2026-12-01T10:00:00.000Z',
+        stop: {
+          stoppedIn: stopped.stoppedIn,
+          summary: null,
+          limit: undefined,
+          refused: undefined,
+          failed: stopped.failed,
+        },
         lines,
       },
       {

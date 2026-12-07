@@ -293,6 +293,9 @@ export function readOutcome(
 function readCurrentPause(raw: RawWorkflowRun): Pick<Run, 'approval' | 'wait' | 'gateResolved'> {
   if (raw.operator_pause?.state === 'paused')
     return { approval: null, wait: null, gateResolved: null };
+  // The server could not read this pause, so there is no gate or wait here to draw from it.
+  if (raw.attention?.kind === 'unreadable')
+    return { approval: null, wait: null, gateResolved: null };
   const wait = raw.metadata?.wait;
   const parsedWait: NormalizedWorkflowWait | null =
     wait === undefined ? null : normalizeWorkflowWait(wait);
@@ -360,24 +363,76 @@ export function isItemAsk(item: AttentionQueueItem): item is ItemAsk {
 }
 
 /**
- * A run whose owner is gone (the queue's `owner_lost` item). It keeps what it holds, its
- * item and its resource slot among them, until the operator resumes or abandons it, or, for
- * a pending start no process runs, starts it with `archon trigger execute`.
+ * A run nothing moves until an operator acts, from the queue's entry for it: its owner is gone
+ * (`owner_lost`), or it is paused and nothing can read or continue it (`unreadable`). It keeps
+ * what it holds, its item and its resource slot among them. It can be a sub-run, and one item
+ * can have several. Needs you and the run page draw it from these words and offer these steps.
  */
-export interface OwnerLostHolder {
+export interface StuckRun {
   runId: string;
   workflow: string;
   projectId: string | null;
   projectName: string | null;
   /** The item's key; null when the run is on no item or its item could not be read. */
   itemKey: string | null;
-  /** Set for a pending admitted start no process runs: what starts it once. */
-  start: { requestId: string; hostId: string } | null;
-  /** The run's stored status, unchanged: the engine never ends it by itself. */
-  observedStatus: Extract<AttentionQueueItem, { kind: 'owner_lost' }>['observedStatus'];
+  label: string;
+  reason: string;
+  /** A step only a terminal can take. */
+  command: string | null;
+  /** Whether `resume` can move it; `abandon` always can. */
+  resumable: boolean;
+}
+
+type StuckItem = Extract<AttentionQueueItem, { kind: 'owner_lost' | 'unreadable' }>;
+
+/** What the console calls a paused run it cannot describe. */
+export const REPAIR_LABEL = 'Repair needed';
+
+function stuckWords(item: StuckItem): Pick<StuckRun, 'label' | 'reason' | 'command' | 'resumable'> {
+  if (item.kind === 'unreadable')
+    return {
+      label: item.reason === 'continuation_given_up' ? 'Cannot continue' : REPAIR_LABEL,
+      reason: item.detail,
+      command: null,
+      // The detail names the resume that can still work, if one can.
+      resumable: false,
+    };
+  const label = 'Owner gone';
+  if (item.start !== undefined)
+    return {
+      label,
+      reason: 'Admitted but not started, and no process runs it.',
+      command: `archon trigger execute ${item.start.requestId} --host ${item.start.hostId}`,
+      resumable: false,
+    };
+  // A run that never began has nothing to resume.
+  const began = item.observedStatus !== 'pending';
+  return {
+    label,
+    reason: began
+      ? `Recorded as ${item.observedStatus}, but the process that ran it is gone.`
+      : 'Not started, and the process that would start it is gone.',
+    command: null,
+    resumable: began,
+  };
+}
+
+const isStuckItem = (item: AttentionQueueItem): item is StuckItem =>
+  item.kind === 'owner_lost' || item.kind === 'unreadable';
+
+export function toStuckRuns(items: AttentionQueueItem[]): StuckRun[] {
+  return items.filter(isStuckItem).map(item => ({
+    runId: item.run.id,
+    workflow: item.run.workflow,
+    projectId: item.project?.codebaseId ?? null,
+    projectName: item.project?.name ?? null,
+    itemKey: item.item?.key ?? null,
+    ...stuckWords(item),
+  }));
 }
 
 type StalledItem = Extract<AttentionQueueItem, { kind: 'stalled' }>;
+type StoppedItem = Extract<AttentionQueueItem, { kind: 'stopped' }>;
 
 /**
  * A stalled run, or an item no run holds that is not an ask: a stopped item, a refused or lost
@@ -407,16 +462,23 @@ export interface StalledEntry extends EntryFacts {
 
 /** Any other entry: its card draws what `archon workflow attention` prints under the heading. */
 export interface TextEntry extends EntryFacts {
-  kind: Exclude<EntryItem['kind'], 'stalled'>;
+  kind: Exclude<EntryItem['kind'], 'stalled' | 'stopped'>;
   /** The server's own text, next step included. */
   lines: string[];
 }
 
-export type AttentionEntry = StalledEntry | TextEntry;
+/** A stopped item: its card says why and links the run; the server's text holds the commands. */
+export interface StoppedEntry extends EntryFacts {
+  kind: 'stopped';
+  stop: Pick<StoppedItem, 'stoppedIn' | 'summary' | 'limit' | 'refused' | 'failed'>;
+  lines: string[];
+}
+
+export type AttentionEntry = StalledEntry | StoppedEntry | TextEntry;
 
 export interface RunsAttention {
   runs: Run[];
-  ownerLost: OwnerLostHolder[];
+  stuck: StuckRun[];
   asks: ItemAsk[];
   /** Stalled runs, and everything no run holds that is not an ask. */
   entries: AttentionEntry[];
@@ -427,24 +489,6 @@ export interface RunsAttention {
   /** The ref of every item the list holds, as the attention stream names it. */
   refs: ReadonlySet<string>;
   degraded: NonNullable<AttentionResponse['degraded']>;
-}
-
-export function toOwnerLostHolders(items: AttentionQueueItem[]): OwnerLostHolder[] {
-  return items.flatMap(item =>
-    item.kind === 'owner_lost'
-      ? [
-          {
-            runId: item.run.id,
-            workflow: item.run.workflow,
-            projectId: item.project?.codebaseId ?? null,
-            projectName: item.project?.name ?? null,
-            itemKey: item.item?.key ?? null,
-            observedStatus: item.observedStatus,
-            start: item.start ?? null,
-          },
-        ]
-      : []
-  );
 }
 
 /**
@@ -465,6 +509,11 @@ export function toAttentionEntries(
     }
     const text = lines[ref];
     if (text === undefined) throw new Error(`Attention endpoint listed ${ref} without its text`);
+    if (item.kind === 'stopped') {
+      const { stoppedIn, summary, limit, refused, failed } = item;
+      const stop = { stoppedIn, summary, limit, refused, failed };
+      return { ...entry, kind: item.kind, stop, lines: text };
+    }
     return { ...entry, kind: item.kind, lines: text };
   });
 }

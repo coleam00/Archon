@@ -273,7 +273,7 @@ function DecisionStrip({
         </span>
       </h2>
       <p className="mt-1 text-console-12 text-text-tertiary">
-        Nothing moves these until a new run starts on them or their change merges.
+        Nothing moves these by itself. Each card says why, and opens its run.
       </p>
       <CardList
         reads={list.shown}

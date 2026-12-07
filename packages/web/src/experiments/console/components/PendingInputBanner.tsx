@@ -1,4 +1,4 @@
-import { useState, type ReactElement } from 'react';
+import type { ReactElement } from 'react';
 import { Link } from 'react-router';
 import { StatusStrip } from './StatusStrip';
 import { OriginBadge } from './OriginBadge';
@@ -8,16 +8,15 @@ import { AttentionAnswerPanel } from './AttentionAnswerPanel';
 import { ApprovalPanel } from './ApprovalPanel';
 import { AttentionEntryList } from './AttentionEntryList';
 import { AskRows, type AskName } from './AskRows';
+import { StuckRunActions, StuckRunReason } from './StuckRunActions';
 import type { ItemAsks } from './ItemAsksSection';
-import * as skill from '../skills';
-import { errorDetail } from '../lib/http';
-import { invalidate } from '../store/cache';
+import { displayItemKey } from '../lib/item-key';
 import {
   runDetailPath,
   type ItemAsk,
-  type OwnerLostHolder,
   type Run,
   type RunsAttention,
+  type StuckRun,
 } from '../primitives/run';
 import { shortRunId, formatElapsed, elapsedSince } from '../lib/format';
 import { runStatusLabel } from '../lib/run-status';
@@ -25,8 +24,8 @@ import { runStatusLabel } from '../lib/run-status';
 interface PendingInputBannerProps {
   /** Paused runs awaiting user input, already filtered to non-dismissed. */
   runs: Run[];
-  /** Runs holding their item while their owner is gone; only resume or abandon moves them. */
-  ownerLost?: OwnerLostHolder[];
+  /** Runs nothing moves until someone resumes, starts or abandons them. */
+  stuck?: StuckRun[];
   /** Show the project name on each card (true on the All-projects view). */
   showProject: boolean;
   onDismiss: (runId: string) => void;
@@ -36,7 +35,7 @@ interface PendingInputBannerProps {
 
 export interface PendingInputListProps {
   /** What waits, of every kind but the asks, which `itemAsks` holds. */
-  waiting: Pick<RunsAttention, 'runs' | 'ownerLost' | 'entries'>;
+  waiting: Pick<RunsAttention, 'runs' | 'stuck' | 'entries'>;
   showProject: boolean;
   /**
    * Hides a paused run's card for this session. Only the banner offers it: a Needs you page
@@ -58,14 +57,14 @@ export interface PendingInputListProps {
  */
 export function PendingInputBanner({
   runs,
-  ownerLost = [],
+  stuck = [],
   showProject,
   onDismiss,
   itemAsks,
 }: PendingInputBannerProps): ReactElement | null {
   if (
     runs.length === 0 &&
-    ownerLost.length === 0 &&
+    stuck.length === 0 &&
     itemAsks.asks.length === 0 &&
     itemAsks.answered.length === 0
   )
@@ -81,12 +80,12 @@ export function PendingInputBanner({
           Needs your input
         </span>
         <span className="font-mono text-console-11 tabular-nums text-warning/70">
-          {runs.length + ownerLost.length + itemAsks.asks.length}
+          {runs.length + stuck.length + itemAsks.asks.length}
         </span>
       </div>
       <div className="flex min-h-0 flex-col gap-2 overflow-y-auto px-6">
         <PendingInputList
-          waiting={{ runs, ownerLost, entries: [] }}
+          waiting={{ runs, stuck, entries: [] }}
           showProject={showProject}
           onDismiss={onDismiss}
           itemAsks={itemAsks}
@@ -98,7 +97,7 @@ export function PendingInputBanner({
 
 /** What waits on the operator, one card each: the banner's list and both Needs you pages'. */
 export function PendingInputList({
-  waiting: { runs, ownerLost, entries },
+  waiting: { runs, stuck, entries },
   showProject,
   onDismiss,
   itemAsks,
@@ -108,8 +107,8 @@ export function PendingInputList({
   return (
     <>
       <AttentionEntryList entries={entries} showProject={showProject} />
-      {ownerLost.map(holder => (
-        <OwnerLostCard key={holder.runId} holder={holder} showProject={showProject} />
+      {stuck.map(run => (
+        <StuckRunCard key={run.runId} stuck={run} showProject={showProject} />
       ))}
       {runs.map(run => (
         <PendingInputCard key={run.id} run={run} showProject={showProject} onDismiss={onDismiss} />
@@ -203,13 +202,6 @@ function PendingInputCard({ run, showProject, onDismiss }: PendingInputCardProps
             </p>
             <RunActionBar run={run} />
           </>
-        ) : run.attention?.kind === 'unreadable' ? (
-          <div className="mt-3 text-sm text-error">
-            <p>Repair needed: {run.attention.detail}</p>
-            <Link className="underline" to={`/console/r/${run.id}`}>
-              Inspect run
-            </Link>
-          </div>
         ) : (
           <>
             <ApprovalContext run={run} />
@@ -221,106 +213,49 @@ function PendingInputCard({ run, showProject, onDismiss }: PendingInputCardProps
   );
 }
 
-/**
- * A run whose owner is gone. The engine never ends it by itself: the operator resumes it,
- * or abandons it so what it holds is free. A pending start no process runs is started once
- * with `archon trigger execute`, which this card names rather than runs.
- */
-function OwnerLostCard({
-  holder,
+/** A run nothing moves until someone acts: why, what it holds, and what moves it. */
+function StuckRunCard({
+  stuck,
   showProject,
 }: {
-  holder: OwnerLostHolder;
+  stuck: StuckRun;
   showProject: boolean;
 }): ReactElement {
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const act = async (action: 'resume' | 'abandon'): Promise<void> => {
-    if (
-      action === 'abandon' &&
-      !globalThis.confirm(
-        `Abandon the ${holder.workflow} run? It is cancelled and cannot be resumed.`
-      )
-    )
-      return;
-    setBusy(true);
-    setError(null);
-    try {
-      if (action === 'resume') await skill.resumeRun(holder.runId);
-      else await skill.abandonRun(holder.runId);
-      invalidate('runs');
-    } catch (e: unknown) {
-      setError(errorDetail(e));
-    } finally {
-      setBusy(false);
-    }
-  };
   return (
     <article
-      data-owner-lost-run-id={holder.runId}
+      data-stuck-run-id={stuck.runId}
       className="relative shrink-0 overflow-hidden rounded border border-error/40 bg-surface"
     >
       <StatusStrip status="failed" />
-      <div className="py-3 pl-4 pr-3">
+      <div className="flex flex-col gap-3 py-3 pl-4 pr-3">
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
           <span className="shrink-0 text-console-10 font-semibold uppercase tracking-console-label text-error">
-            Owner gone
+            {stuck.label}
           </span>
           <span className="mx-1 h-3 w-px shrink-0 bg-border" aria-hidden />
-          <span className="text-sm font-medium text-text-primary">{holder.workflow}</span>
+          <span className="text-sm font-medium text-text-primary">{stuck.workflow}</span>
           <Link
             className="font-mono text-console-11 text-text-tertiary underline"
-            to={runDetailPath({ id: holder.runId, projectId: holder.projectId })}
+            to={runDetailPath({ id: stuck.runId, projectId: stuck.projectId })}
           >
-            {shortRunId(holder.runId)}
+            {shortRunId(stuck.runId)}
           </Link>
-          {showProject && holder.projectName !== null ? (
-            <span className="truncate text-console-11 text-text-secondary">
-              · {holder.projectName}
-            </span>
-          ) : null}
-        </div>
-        <p className="mt-3 text-sm text-text-primary">
-          {holder.start === null
-            ? `${holder.observedStatus} but its owner is gone`
-            : 'admitted but not started, and no process runs it'}
-          {holder.itemKey === null ? '' : ', holding item '}
-          {holder.itemKey === null ? null : <span className="font-mono">{holder.itemKey}</span>}
-          {holder.start === null ? null : (
+          {stuck.itemKey === null ? null : (
             <>
-              . Start it with{' '}
-              <span className="font-mono">
-                archon trigger execute {holder.start.requestId} --host {holder.start.hostId}
+              <span className="mx-1 h-3 w-px shrink-0 bg-border" aria-hidden />
+              <span className="font-mono text-sm text-text-primary">
+                {displayItemKey(stuck.itemKey)}
               </span>
             </>
           )}
-          .
-        </p>
-        <div className="mt-3 flex items-center gap-2">
-          {holder.start === null ? (
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => void act('resume')}
-              className="rounded border border-border px-3 py-1 text-console-12 text-text-primary hover:bg-surface-hover disabled:opacity-50"
-            >
-              Resume
-            </button>
-          ) : null}
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() => void act('abandon')}
-            className="rounded border border-error/40 px-3 py-1 text-console-12 text-error hover:bg-error/10 disabled:opacity-50"
-          >
-            Abandon
-          </button>
-          {error !== null ? (
-            <span role="alert" className="ml-2 font-mono text-console-11 text-error">
-              {error}
+          {showProject && stuck.projectName !== null ? (
+            <span className="truncate text-console-11 text-text-secondary">
+              · {stuck.projectName}
             </span>
           ) : null}
         </div>
+        <StuckRunReason stuck={stuck} />
+        <StuckRunActions stuck={stuck} />
       </div>
     </article>
   );
