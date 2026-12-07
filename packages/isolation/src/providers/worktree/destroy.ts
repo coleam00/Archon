@@ -9,6 +9,7 @@ import { join } from 'path';
 import {
   execFileAsync,
   getGitCheckoutIdentity,
+  hasUncommittedChangesStrict,
   isWorktreeRegistered,
   readUncommittedWork,
   toRepoPath,
@@ -212,15 +213,16 @@ async function removeCheckout(
     gitArgs.push('--force', '--force');
   } else if (options.force) {
     gitArgs.push('--force');
-  } else {
+  } else if (options.removeUntouchedCopies) {
     const work = await readUncommittedWork(toWorktreePath(worktreePath));
-    if (work === 'work' || (work === 'untouched-copies' && !options.removeUntouchedCopies)) {
-      throw new WorktreeUncommittedChangesError(worktreePath);
-    }
+    if (work === 'work') throw new WorktreeUncommittedChangesError(worktreePath);
     // Git counts every untracked file as a change; this read has just proven they are
     // untouched copies and that the index hides nothing. One `--force` still leaves a
     // lock to refuse the removal, and nothing in the checkout moves before Git decides.
     if (work === 'untouched-copies') gitArgs.push('--force');
+  } else if (await hasUncommittedChangesStrict(toWorktreePath(worktreePath))) {
+    // A caller that did not opt in never opens a copy: any untracked file is work.
+    throw new WorktreeUncommittedChangesError(worktreePath);
   }
   gitArgs.push(worktreePath);
 

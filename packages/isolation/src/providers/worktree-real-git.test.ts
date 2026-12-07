@@ -24,6 +24,7 @@ import {
 } from 'bun:test';
 import { existsSync } from 'node:fs';
 import {
+  chmod,
   cp,
   mkdir,
   mkdtemp,
@@ -506,6 +507,19 @@ describe('WorktreeProvider against real git', () => {
       expect(result.worktreeRemoved).toBe(true);
       expect(existsSync(created.workingPath)).toBe(false);
     });
+
+    // POSIX permissions: Windows has no mode that makes a file unreadable this way.
+    test.skipIf(process.platform === 'win32')(
+      'without the opt-in, removal never opens a copy: an unreadable one is still just work',
+      async () => {
+        const { created, options } = await createWithCopy();
+        await chmod(join(created.workingPath, 'settings.json'), 0o000);
+
+        await expect(
+          provider.destroy(created.workingPath, { ...options, removeUntouchedCopies: false })
+        ).rejects.toBeInstanceOf(WorktreeUncommittedChangesError);
+      }
+    );
 
     test('an edited copy is work, even when untouched copies may go', async () => {
       const { created, options } = await createWithCopy();
