@@ -314,12 +314,15 @@ export class InMemoryStore {
       r.status !== 'cancelled' &&
       (!options?.pendingOnly || r.status === 'pending')
     ) {
-      if (r.status !== 'failed') r.metadata = { ...r.metadata, ...cancelledByNodeMetadata(event) };
+      const byNode = r.status !== 'failed' ? cancelledByNodeMetadata(event) : undefined;
+      r.metadata = { ...r.metadata, ...byNode };
       r.status = 'cancelled';
       r.completed_at = new Date();
+      const nodeEvent = byNode ? options?.nodeEvent : undefined;
+      if (nodeEvent) this.events.push(nodeEvent);
       const { step_name, ...data } = event ?? {};
       this.events.push({ workflow_run_id: id, event_type: 'workflow_cancelled', step_name, data });
-      return Promise.resolve({ cancelled: true });
+      return Promise.resolve({ cancelled: true, ...(nodeEvent ? { nodeEvent } : {}) });
     }
     return Promise.resolve({ cancelled: false });
   };

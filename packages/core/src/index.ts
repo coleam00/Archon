@@ -298,11 +298,11 @@ export {
   setUserAliases,
   setUserDefault,
   clearUserAiPrefs,
-  type DroppedUserAiPrefs,
   type UserAiPrefs,
   type UserTiersPatch,
   type UserAliasesPatch,
 } from './db/user-ai-prefs-store';
+export type { DroppedUserAiPrefs } from './schemas/dropped-user-ai-prefs';
 
 // Port allocation
 export { getPort } from './utils/port-allocation';

@@ -342,13 +342,12 @@ test('a running card displays overdue tools without offering resume', () => {
   expect(html).not.toContain('End stalled turn');
 });
 
-test('promoting an attention wait replaces its inline actions with the banner pointer', () => {
+test('a run the banner holds leaves its actions to it, and any other keeps them on its card', () => {
   const promoted = renderToStaticMarkup(
     <MemoryRouter>
       <ActiveRunCard run={attentionRun} inputPromoted />
     </MemoryRouter>
   );
-  expect(promoted).toContain('see the banner at the top');
   expect(promoted).not.toContain('Resume');
   const inline = render(attentionRun);
   expect(inline).toContain('Rotate the key');

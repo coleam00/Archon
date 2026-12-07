@@ -166,12 +166,8 @@ function BoardRow({
       <Cell name="state">
         <span className="flex flex-wrap items-center gap-2">
           <StateLabel read={read} />
-          {progress.asks === null ? null : (
-            <NeedsYouLink
-              projectId={projectId}
-              itemKey={read.item.key}
-              count={progress.asks.count}
-            />
+          {progress.needsYou === null ? null : (
+            <NeedsYouLink projectId={projectId} itemKey={read.item.key} count={progress.needsYou} />
           )}
         </span>
       </Cell>
