@@ -13,7 +13,11 @@ import { DEFAULT_TEST_TIMEOUT_MS } from '@archon/paths/test-utils';
 const rows = new Map<string, WorkflowRun>();
 const mockGetWorkflowRun = mock((id: string) => Promise.resolve(rows.get(id) ?? null));
 
-const store = { getWorkflowRun: mockGetWorkflowRun };
+const store = {
+  getWorkflowRun: mockGetWorkflowRun,
+  findChildRuns: (id: string) =>
+    Promise.resolve([...rows.values()].filter(run => run.parent_run_id === id)),
+};
 let doorbell: RunDoorbell | undefined;
 
 const mockLogger = {

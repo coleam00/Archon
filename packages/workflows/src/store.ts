@@ -430,7 +430,7 @@ export interface IWorkflowStore
    * order; a scope that covers nothing returns none without reading.
    */
   listStoppedItemRuns(scope?: StoppedItemRunsScope): Promise<AttentionRead<WorkflowRun>[]>;
-  /** Top-level `pending`, `running` or `paused` runs, oldest first; see `OwnerObserver`. */
+  /** `pending`, `running` or `paused` runs, sub-runs included, oldest first; see `OwnerObserver`. */
   listUnfinishedRuns(): Promise<AttentionRead<WorkflowRun>[]>;
   deleteOldWorkflowRuns(olderThanDays: number): Promise<{ runs: DeletedWorkflowRun[] }>;
   /**

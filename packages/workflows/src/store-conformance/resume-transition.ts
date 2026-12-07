@@ -52,6 +52,11 @@ export function describeResumeTransitionConformance(getHarness: () => WorkflowSt
       currentExecutionOwner()
     );
     expect(await owner()).toEqual(currentExecutionOwner());
+
+    await store.updateWorkflowRun(run.id, { metadata: gone });
+    await store.cancelFanOutRun(run.id, 'fan_out_orphan');
+    await store.recoverCancelledFanOutRun(run.id);
+    expect(await owner()).toEqual(currentExecutionOwner());
   });
 
   test('a resumed old run yields to the current checkout holder and keeps creation listing order', async () => {

@@ -123,6 +123,12 @@ function itemBody(item: RunAttentionQueueItem, detail: AttentionItemDetail): str
           `admitted but not started, and no process runs it${holding}`,
           `start it: archon trigger execute ${item.start.requestId} --host ${item.start.hostId}, or end it: ${command(`abandon ${run.id}`)}`,
         ];
+      // A pending sub-run never started, so there is nothing to resume.
+      if (item.observedStatus === 'pending')
+        return [
+          `never started, and the process that made it is gone${holding}`,
+          `end it: ${command(`abandon ${run.id}`)}`,
+        ];
       return [
         `${item.observedStatus} but its owner is gone${holding}`,
         `continue it: ${command(`resume ${run.id}`)}, or end it: ${command(`abandon ${run.id}`)}`,

@@ -10,6 +10,7 @@ import {
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { DashboardWorkflowRun } from '@archon/workflows/schemas/workflow-run-listing';
 import type { IWorkflowStore } from '@archon/workflows/store';
+import { runExecutor } from '@archon/workflows/run-attention-resolution';
 import {
   signalWorkflowWaitRequestSchema,
   type SignalWorkflowWaitRequest,
@@ -206,11 +207,10 @@ function assertHasCheckout(run: WorkflowRun): void {
 }
 
 /**
- * Refuse to resume a `running` run unless this process can tell its owner is gone, the
- * same way cancel tells a live owner from a gone one. A sub-run executes inside the
- * process of whichever ancestor is being driven, and publishes no endpoint of its own, so
- * every ancestor's owner is asked too: the root, or an intermediate sub-run that was itself
- * resumed after the root's process died. A recorded owner on another host or user cannot
+ * Refuse to resume a `running` run unless this process can tell its owner is gone, by
+ * the rule attention lists a lost owner with (`runExecutor`). The process that executes a run
+ * may have published its endpoint for another run of the tree, an ancestor or a sub-run, so
+ * each one that records the same process is asked too. A recorded owner on another host or user cannot
  * be asked from here, so it is refused rather than assumed dead. A run with no recorded
  * owner (from before owner recording) and nothing answering resumes.
  */
@@ -220,19 +220,14 @@ async function assertNoLiveOwner(ctx: OperationContext, run: WorkflowRun): Promi
     ? `host ${recorded.host}, pid ${String(recorded.pid)}`
     : 'no recorded owner';
   const notChanged = `Resuming it would start a second executor, so run ${run.id} was not changed.`;
-  if (ctx.isRunOwnedByThisProcess(run.id) || (await ctx.isRunOwnerAnswering(run.id))) {
+  const executor = await runExecutor(ctx.store, run);
+  for await (const id of executor.endpointRunIds()) {
+    if (!(await ctx.isRunOwnerAnswering(id))) continue;
+    const at = id === run.id ? '' : ` at run ${id}`;
     throw new ResumeRefusedError({
       kind: 'live_owner',
-      message: `Run ${run.id} is still running: its owner (${ownerName}) answers on this host. ${notChanged}`,
+      message: `Run ${run.id} is still running: its owner (${ownerName}) answers on this host${at}. ${notChanged}`,
     });
-  }
-  const ancestors = run.parent_run_id ? await ctx.store.getRunAncestry(run.id) : [];
-  for (const ancestor of ancestors) {
-    if (ctx.isRunOwnedByThisProcess(ancestor.id) || (await ctx.isRunOwnerAnswering(ancestor.id)))
-      throw new ResumeRefusedError({
-        kind: 'live_owner',
-        message: `Run ${run.id} is a sub-run of ${ancestor.id}, whose owner still answers on this host. ${notChanged}`,
-      });
   }
   const where = unreachableOwner(recorded);
   if (where !== undefined) {

@@ -10,7 +10,7 @@ import {
   mockDeleteWorkflowNodeSessions,
   makePausedRun,
   makeDashboardRun,
-  mockGetRunAncestry,
+  mockFindChildRuns,
   ResumeRefusedError,
   getWorkflowStatus,
   resumeWorkflow,
@@ -213,8 +213,6 @@ describe('resumeWorkflow', () => {
 describe('resumeWorkflow on a running run', () => {
   beforeEach(() => {
     mockGetWorkflowRun.mockClear();
-    mockGetRunAncestry.mockReset();
-    mockGetRunAncestry.mockImplementation(() => Promise.resolve([]));
   });
 
   const thisOwner = { host: hostname(), pid: 4242, uid: process.getuid?.() };
@@ -254,7 +252,7 @@ describe('resumeWorkflow on a running run', () => {
     }
   });
 
-  // A sub-run runs in the process driving any of its ancestors: the root, or an
+  // A sub-run can run in the process driving any of its ancestors: the root, or an
   // intermediate sub-run resumed on its own after the root's process died.
   for (const live of ['parent', 'root'] as const) {
     test(`refuses a sub-run whose ${live} run's owner answers`, async () => {
@@ -264,11 +262,10 @@ describe('resumeWorkflow on a running run', () => {
       const liveOwner = await startRunLiveOwner(liveRunId);
       try {
         const run = runningRun({ parent_run_id: parentRunId });
-        mockGetRunAncestry.mockResolvedValueOnce([
-          makePausedRun({ id: parentRunId, status: 'running', parent_run_id: rootRunId }),
-          makePausedRun({ id: rootRunId, status: 'running' }),
-        ]);
-        mockGetWorkflowRun.mockResolvedValueOnce(run);
+        mockGetWorkflowRun
+          .mockResolvedValueOnce(run)
+          .mockResolvedValueOnce(runningRun({ id: parentRunId, parent_run_id: rootRunId }))
+          .mockResolvedValueOnce(runningRun({ id: rootRunId }));
         const error = await refusal(run.id);
         expect(error.refusal.kind).toBe('live_owner');
         expect(error.message).toContain(liveRunId);
@@ -277,6 +274,35 @@ describe('resumeWorkflow on a running run', () => {
       }
     });
   }
+
+  test("returns a sub-run whose own process is gone while its parent's answers", async () => {
+    const parent = runningRun({ metadata: { execution_owner: { ...thisOwner, pid: 4343 } } });
+    const run = runningRun({ parent_run_id: parent.id });
+    const owner = await startRunLiveOwner(parent.id);
+    try {
+      mockGetWorkflowRun.mockResolvedValueOnce(run).mockResolvedValueOnce(parent);
+      expect(await resumeWorkflow(run.id, operator)).toBe(run);
+    } finally {
+      await owner.close();
+    }
+  });
+
+  // The process answered a sub-run, finished it and went on with the parent, so its one
+  // endpoint is the finished sub-run's. Resuming the parent would execute it twice.
+  test('refuses a parent its finished sub-run continued', async () => {
+    const run = runningRun();
+    const child = runningRun({ parent_run_id: run.id, status: 'completed' });
+    const owner = await startRunLiveOwner(child.id);
+    try {
+      mockGetWorkflowRun.mockResolvedValueOnce(run);
+      mockFindChildRuns.mockResolvedValueOnce([child]);
+      const error = await refusal(run.id);
+      expect(error.refusal.kind).toBe('live_owner');
+      expect(error.message).toContain(child.id);
+    } finally {
+      await owner.close();
+    }
+  });
 
   test('refuses a running run whose recorded owner is on another host', async () => {
     const run = runningRun({ metadata: { execution_owner: { host: 'build-box', pid: 7 } } });

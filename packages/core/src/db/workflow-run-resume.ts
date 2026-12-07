@@ -21,6 +21,7 @@ import {
 import { resourceResumeBlocker, resumeRefusal } from '@archon/workflows/resource-start-store';
 import {
   EXECUTION_CLAIM_METADATA_KEY,
+  currentExecutionOwner,
   FAN_OUT_CANCEL_REASONS,
   WorkflowNotResumableError,
   WorkflowItemHeldError,
@@ -33,6 +34,7 @@ import {
   type PauseCursor,
   type ResumeClaimCursor,
 } from '@archon/workflows/store';
+import { EXECUTION_OWNER_METADATA_KEY } from '@archon/workflows/schemas/run-metadata';
 import { getDatabase, getDialect, pool } from './connection';
 import {
   addResourceSlotHolder,
@@ -402,6 +404,7 @@ export async function recoverCancelledFanOutRun(id: string): Promise<WorkflowRun
           JSON.stringify({
             [TOOL_CALL_ATTENTION_METADATA_KEY]: null,
             [EXECUTION_CLAIM_METADATA_KEY]: crypto.randomUUID(),
+            [EXECUTION_OWNER_METADATA_KEY]: currentExecutionOwner(),
           }),
           ...FAN_OUT_CANCEL_REASONS,
         ]
