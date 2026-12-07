@@ -18,9 +18,8 @@ export type CheckoutClaim =
 
 /**
  * Decide the checkout of `run`, about to become `running` in this transaction
- * (`decideCheckout`). One that recorded none is decided at `use.workingPath`, which it does not
- * hold yet unless admission gave it that place. It reads every run's snapshot, as resource
- * admission does.
+ * (`decideCheckout`). One that recorded none is placed at `use.workingPath` (`CheckoutUse`). It
+ * reads every run's snapshot, as resource admission does.
  */
 export async function claimCheckout(
   root: string,
@@ -47,7 +46,7 @@ export async function claimCheckout(
     holders: checkoutHolderIds(path, candidates, await listReusableCheckouts()),
     runs: new Map([...snapshots, { ...run, working_path: path }].map(row => [row.id, row])),
     alreadyHolds:
-      (run.working_path !== null || run.status === 'pending') &&
+      run.working_path !== null &&
       holdsCheckout({
         status: run.status,
         admitted: (await admittedLaunch(admission, run)).admitted,

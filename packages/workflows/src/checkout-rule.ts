@@ -58,7 +58,7 @@ export type CheckoutDecision =
 /**
  * Whether run `id` may work at `path` beside `holders` (`checkoutHolderIds`). `runs` has the
  * run, the holders and all their ancestors. A run that `alreadyHolds` its checkout (it is
- * paused, or admission decided it) is not decided again: a run that joined it there declared
+ * paused, or was admitted with it recorded) is not decided again: a run that joined it there declared
  * `mutates_checkout: false`.
  */
 export function decideCheckout(input: {

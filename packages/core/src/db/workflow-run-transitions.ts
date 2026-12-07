@@ -274,7 +274,6 @@ export async function claimPendingWorkflowRun(
     const claimed = await query(
       `UPDATE remote_agent_workflow_runs
           SET status = 'running', last_activity_at = ${getDialect().now()},
-              working_path = COALESCE(working_path, CAST($2 AS TEXT)),
               metadata = ${getDialect().jsonMerge('metadata', 3)}
         WHERE id = $1 AND status = 'pending'
           AND NOT ${checkoutReleased}
@@ -311,9 +310,17 @@ export async function claimPendingWorkflowRun(
     // freed by the run the start was waiting for. A throw rolls the claim back.
     const moved = movedCheckoutRefusal(run, workingPath);
     if (moved) throw moved;
-    const { heldBy, ...checkout } = await claimCheckout(query, id, 'pending', use);
+    const { heldBy, ...checkout } = await claimCheckout(query, id, 'pending', {
+      ...use,
+      workingPath,
+    });
     if (heldBy) throw new CheckoutHeldError(id, heldBy.runId, heldBy.path);
-    return { ...run, ...checkout };
+    if (run.working_path !== null || workingPath === undefined) return { ...run, ...checkout };
+    await query('UPDATE remote_agent_workflow_runs SET working_path = $2 WHERE id = $1', [
+      id,
+      workingPath,
+    ]);
+    return { ...run, working_path: workingPath, ...checkout };
   });
 }
 

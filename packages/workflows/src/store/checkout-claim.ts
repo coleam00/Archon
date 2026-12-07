@@ -2,7 +2,15 @@ import { resolve } from 'node:path';
 import type { WorkflowRun } from '../schemas/workflow-run';
 import { CheckoutMovedError } from './errors';
 
-/** How a claimed run uses its checkout. */
+/**
+ * How a claimed or resumed run uses its checkout.
+ *
+ * One rule places a run, at its claim and at its resume. A run holds only a checkout it
+ * recorded, so one that recorded none does not hold its directory yet, even if its start was
+ * admitted: admission knew a branch, not a path. The claim or resume decides that directory
+ * under the admission lock and records it. A run that recorded a checkout works only there
+ * (`movedCheckoutRefusal`).
+ */
 export interface CheckoutUse {
   /**
    * The workflow's `mutates_checkout`. False takes the run past the checkout rule: it may join
@@ -10,9 +18,7 @@ export interface CheckoutUse {
    */
   mutatesCheckout?: boolean;
   /**
-   * The directory a resumed run continues in. A run that recorded no checkout (it failed before
-   * its claim) is placed here: the resume decides this path and records it, as a claim does.
-   * One that recorded another is refused (`movedCheckoutRefusal`). A claim takes its own path.
+   * The directory a resumed run continues in. A claim takes it as its own argument.
    */
   workingPath?: string;
 }

@@ -99,6 +99,37 @@ export function describeCheckoutConformance(getHarness: () => WorkflowStoreHarne
     });
   });
 
+  test('an admitted start that recorded no checkout is placed by its claim', async () => {
+    const { store } = getHarness();
+    const admitted = async (branch: string) => {
+      const { launch, ...intent } = start('queue', 'host', 3, {
+        isolation: { kind: 'worktree', branch },
+      });
+      expect(await store.admitResourceStart({ ...intent, launch })).toMatchObject({
+        status: 'admitted',
+      });
+      return launch.run.id;
+    };
+    const path = '/checkout/after-admission';
+    const [first, second] = [await admitted('first'), await admitted('second')];
+    const holder = await running(path);
+    const before = await store.getWorkflowRun(first);
+    await expect(store.claimPendingWorkflowRun(first, path)).rejects.toMatchObject({
+      name: 'CheckoutHeldError',
+      holderRunId: holder.id,
+    });
+    expect(await store.getWorkflowRun(first)).toEqual(before);
+    await store.cancelWorkflowRun(holder.id);
+    expect(await store.claimPendingWorkflowRun(first, path)).toMatchObject({
+      status: 'running',
+      working_path: path,
+      checkoutShared: false,
+    });
+    await expect(store.claimPendingWorkflowRun(second, path)).rejects.toMatchObject({
+      holderRunId: first,
+    });
+  });
+
   test('a pending run is claimed only in the checkout it recorded', async () => {
     const { store } = getHarness();
     const run = await create('/checkout/recorded');

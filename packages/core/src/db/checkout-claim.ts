@@ -21,8 +21,8 @@ export type CheckoutClaim =
 
 /**
  * Decide the checkout of run `id`, which this transaction moves to `running` from `from`. A
- * run that recorded none is decided at `use.workingPath`, which it does not hold yet. One that
- * does not mutate its checkout, or has neither path, is not judged. Takes `lockAdmission`, so
+ * run that recorded none is placed at `use.workingPath` (`CheckoutUse`). One that does not
+ * mutate its checkout, or has neither path, is not judged. Takes `lockAdmission`, so
  * the caller must not hold it shared.
  */
 export async function claimCheckout(

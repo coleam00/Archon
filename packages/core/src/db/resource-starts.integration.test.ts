@@ -1603,7 +1603,9 @@ for (const corruptLaunch of ['{', '{}']) {
     expect(await admitResourceStart(input(readOnly, 'read-only'))).toMatchObject({
       status: 'admitted',
     });
-    await store.claimPendingWorkflowRun(readOnly.run.id, readOnly.execution.cwd);
+    await store.claimPendingWorkflowRun(readOnly.run.id, readOnly.execution.cwd, {
+      mutatesCheckout: false,
+    });
     await store.completeWorkflowRun(readOnly.run.id, { duration_ms: 1 });
     await store.completeWorkflowRun(local.run.id, { duration_ms: 1 });
     expect(await drainResourceStarts({ resource: 'local', hostId: 'host' })).toMatchObject([
