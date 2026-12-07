@@ -425,7 +425,11 @@ function normalizeCloneSource(url: string): string {
   // A `git@` remote is cloned over HTTPS, where forge credentials apply. Any other
   // SSH user is a deliberate login, so that remote stays SSH.
   const parsed = parseGitRemote(url);
-  if (parsed.ok && parsed.remote.form === 'scp' && parsed.remote.sshUser !== undefined) {
+  if (
+    parsed.kind === 'git' &&
+    parsed.remote.form === 'scp' &&
+    parsed.remote.sshUser !== undefined
+  ) {
     const { sshUser, host, path } = parsed.remote;
     return sshUser === 'git' ? `https://${host}/${path}` : url;
   }
