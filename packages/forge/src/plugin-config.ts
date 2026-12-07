@@ -1,3 +1,4 @@
+import { maskRemoteCredentials } from '@archon/paths/git-remote';
 import { validateCommand } from '@archon/paths/plugin-process';
 import { z } from 'zod';
 import { forgePluginNameSchema } from './operations';
@@ -67,15 +68,13 @@ export class ForgeConfigError extends Error {
 }
 
 /**
- * A clone URL pasted as a host key can carry a token, which no message may repeat. A raw
- * password can hold any character, so everything before the last `@` goes, and any query,
- * or the rest of one when that `@` was inside it.
+ * A clone URL pasted as a host key can carry a token, which no message may repeat. A key
+ * is never a local path, so one without a scheme is masked as the address it stands for.
  */
 function shownKey(key: PropertyKey): string {
-  return String(key)
-    .trim()
-    .replace(/^([a-z][a-z\d+.-]*:\/\/)?.*@/is, '$1')
-    .replace(/[?#&].*$/s, '');
+  const text = String(key).trim();
+  const scheme = text.includes('://') ? '' : 'https://';
+  return maskRemoteCredentials(scheme + text).slice(scheme.length);
 }
 
 /**

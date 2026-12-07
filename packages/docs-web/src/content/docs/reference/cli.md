@@ -3317,7 +3317,7 @@ archon project list          # ID, KIND, NAME, KEY and PATH per project
 archon project list --json   # { "projects": [ { ...project row, "key" } ] }
 ```
 
-`key` is the value `workflow attention --project` and `archon state --project` accept. The list is read-only; register a project with [`project add`](#project-add), and remove one through the Web UI or chat.
+`key` is the value `workflow attention --project` and `archon state --project` accept. A credential in `repository_url` is shown as `***`. The list is read-only; register a project with [`project add`](#project-add), and remove one through the Web UI or chat.
 
 ### `project add`
 
