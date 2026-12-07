@@ -50,7 +50,7 @@ Settings are loaded in this order (later overrides earlier):
 2. **Global Config** - `~/.archon/config.yaml`
 3. **Repo Config** - `.archon/config.yaml` in repository
 4. **Environment Variables** - Process-level overrides
-5. **Per-user AI preferences** - Personal tiers and aliases for the acting user, and a personal default assistant for chat and, when it is `claude` or `codex`, the tiers nobody has set. A workflow node never takes its provider from the personal default directly: when it, its workflow and the run config give none, it uses the default from layers 1 to 4
+5. **Per-user AI preferences** - Personal tiers and aliases for the acting user, and a personal default assistant for chat and, when it is `claude` or `codex`, the tiers nobody has set, unless the run's `--config` sets an assistant. A workflow node never takes its provider from the personal default directly: when it, its workflow and the run config give none, it uses the default from layers 1 to 4
 6. **Run config** - Sparse content selected for one fresh run
 7. **Explicit run model bindings** - Repeatable `--model` or HTTP `tiers`/`aliases`, per named binding
 
@@ -126,6 +126,14 @@ streaming:
 #       repo: { host: github.com, path: acme/widgets }
 #       keys:
 #         - { prefix: 'issue-', kind: issue }
+
+# GitHub App mode (global config only): a token covers its own repository only. List
+# other repositories a project's runs may reach; owner/* is every repository the App can
+# reach on that owner. See "What a run's token can reach" in the GitHub App guide.
+# githubApp:
+#   tokenRepositories:
+#     acme/factory: [acme/widgets, acme/docs]
+#     acme/tools: [acme/*, partner/api]
 
 # Server-wide conversation admission
 # Precedence: default (10) < global YAML < MAX_CONCURRENT_CONVERSATIONS.
@@ -217,7 +225,7 @@ Archon logs each warning once per process, as the `config.keys_ignored` event wi
 | Key | `~/.archon/config.yaml` | `.archon/config.yaml` |
 | --- | --- | --- |
 | `assistants`, `aliases`, `tiers`, `workflows`, `container` | yes | yes |
-| `store`, `botName`, `defaultAssistant`, `streaming`, `attentionNotices`, `itemTracker`, `retention`, `concurrency`, `chat`, `forge` | yes | no (warning) |
+| `store`, `botName`, `defaultAssistant`, `streaming`, `attentionNotices`, `itemTracker`, `githubApp`, `retention`, `concurrency`, `chat`, `forge` | yes | no (warning) |
 | `worktree` | `linkFiles` only (other keys warn) | yes |
 | `assistant`, `commands`, `docs`, `env`, `recommendedWorkflows`, `defaults` | no (warning) | yes |
 
@@ -542,7 +550,7 @@ A start is refused, naming the files or the ref, when:
 
 These runs read their definitions as they are instead:
 
-- **An in-place run** (`--no-worktree`, a workflow with `worktree.enabled: false`, a binding with `isolation: in-place`, a folder project) reads its checkout, which is also its one commit. When the base branch's copy of a workflow and the checkout's copy disagree on whether it runs in place, the start is refused rather than run in a lane the other copy chose.
+- **An in-place run** (`--no-worktree`, a workflow with `worktree.enabled: false`, a binding with `isolation: in-place`, a folder project) reads its checkout, which is also its one commit. When the base branch's copy of a workflow and the checkout's copy disagree on whether it runs in place, the start is refused rather than run in a lane the other copy chose. A binding's checks (`archon trigger check`, `archon pack bindings`, and the check a run gets before it starts) read the same copy its start does.
 - **An explicit source** (`--workflow-source`, a binding's `launch.discoveryCwd`) reads its workflows, commands and scripts from that directory, and `.archon/config.yaml` from the launch checkout. Name the checkout itself this way to run its committed branch changes.
 - **Adopting a run's worktree or branch** reads that worktree or branch.
 
@@ -560,7 +568,7 @@ A path given as an input, such as a policy file, is not a definition: an agent r
 
 Some repo settings are read at launch from fixed places rather than the launch checkout:
 
-- **`worktree.*`** (`baseBranch`, `remote`, `path`, `copyFiles`, `linkFiles`, `initSubmodules`, `postCreate`, `postCreateTimeout`) is read from the project's registered checkout as it is, when Archon finds the base branch and when it creates the worktree. Registration also reads `worktree.remote` from the checkout being registered to select its remote, even for runs using `--no-worktree`.
+- **`worktree.*`** (`baseBranch`, `remote`, `path`, `copyFiles`, `linkFiles`, `initSubmodules`, `postCreate`, `postCreateTimeout`) is read from the project's registered checkout as it is when Archon finds the base branch. A run whose definitions came from the base branch creates its worktree with the `worktree` settings of those definitions, the config the run records, so a setup command changed on the base applies without pulling the checkout. Other runs create it with the registered checkout's. Registration also reads `worktree.remote` from the checkout being registered to select its remote, even for runs using `--no-worktree`.
 - **Workflow-source settings** (`defaults.loadDefaultWorkflows`, `defaults.loadDefaultCommands`, `commands.folder`) are read from the run's definitions when it captures its source (the base branch with local changes, the checkout, or `--workflow-source`), and are recorded with that capture.
 
 To change the configuration a run uses:

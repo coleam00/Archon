@@ -76,18 +76,17 @@ type RefusedStart = Extract<ItemRead['questions'][number], { kind: 'refused_star
 
 /**
  * Why a start was refused, from what the refusal names: the limit, the file setting, or the
- * run that held its checkout and how to release it. Null when it names none of them: the
- * caller shows the bare code, because the item read serves no words for one and a copy of the
- * engine's wording here would drift from it.
+ * run that held its checkout and how to release it; else the engine's words for its code
+ * (`reasonText`).
  */
-export function refusedStartWords(start: RefusedStart): StartWait | null {
+export function refusedStartWords(start: RefusedStart): StartWait {
   const { limit, fileSetting, checkoutHeld } = start;
   if (limit !== undefined)
     return {
       text: `it reached start limit '${limit.name}' (${limit.used} of ${limit.starts + limit.granted} starts used)`,
     };
   if (fileSetting !== undefined) return { text: refusalCause(start) };
-  return checkoutHeld === undefined ? null : checkoutHeldWords(checkoutHeld);
+  return checkoutHeld === undefined ? { text: start.reasonText } : checkoutHeldWords(checkoutHeld);
 }
 
 function checkoutHeldWords(held: NonNullable<RefusedStart['checkoutHeld']>): StartWait {

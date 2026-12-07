@@ -78,7 +78,7 @@ The same tree works under `~/.archon/workflows/` for home-scoped workflows. Exis
 | `persist_sessions` | Default for every AI node's `persist_session`. See [Persistent sessions](#persistent-sessions-across-re-runs). |
 | `requires` | `[github]` refuses the run before any work unless the triggering user has connected a GitHub identity. Enforced only when per-user GitHub is enabled (GitHub App mode with `TOKEN_ENCRYPTION_KEY`). `github` is the only value. |
 | `inputs`, `returns` | The workflow's signature, including the outcome a run completes with (`returns: { node, outcome }`), the outcomes that finish the run's item (`returns.ends`) inputs filled from an earlier run's result (`result_of`) and from the item's earlier runs (`history_of`). See [Workflow signature](#workflow-signature-inputs-returns-and-inputs). |
-| `observes` | `true` declares that the workflow's runs act on an item without being steps of it: an advice stage, a shadow judgment, a drain, a check after a merge. An observing run never stops, ends or moves its item. The stop and end rules read past it to the item's last step, so a stopped item stays listed while it runs and after it completes or fails, an ended item stays ended, and an observing run that fails is not listed itself. It can still leave asks and waits on the item. It cannot be combined with `returns.ends`. Default `false`. See [`returns.ends`](#workflow-signature-inputs-returns-and-inputs). |
+| `observes` | `true` declares that the workflow's runs act on an item without being steps of it: an advice stage, a shadow judgment, a drain, a check after a merge. An observing run never stops, ends or moves its item. The stop and end rules read past it to the item's last step, so a stopped item stays listed while it runs and after it completes or fails, and an ended item stays ended. An observing run that fails is listed in attention as [`observer_failed`](/getting-started/operate/), apart from the item. It can still leave asks and waits on the item. It cannot be combined with `returns.ends`. Default `false`. See [`returns.ends`](#workflow-signature-inputs-returns-and-inputs). |
 | `tags` | Free-form labels carried on the parsed workflow. The engine gives them no meaning. |
 | `deprecated` | `{ message }` announces removal at every run start. See [Deprecating a workflow](#deprecating-a-workflow). |
 | `display` | What a person reads about the workflow, served by the pack graph (`GET /api/packs/{pack}/graph`, `archon pack graph`) and never read by the executor. `label` (required, up to 80 characters), `short` (up to 24), `blurb` (up to 300) and `story` (one sentence of up to 160, or `{ withChange, withoutChange }`, for a run whose outcome tells none). `outcomes` gives each value of the declared outcome (`returns.outcome`) an optional `label` and `story`. An ask option's words are its `label` in `returns.options`, not here. `phases` tells the workflow as numbered phases of cards (`{ title, text, icon, kind, covers }`, `covers` naming the steps by the ids their runs record). `marks` (`{ node, outcome, means }`), `results` (a name to a JSON pointer into the workflow's result) and `replaces` (a retired workflow whose runs a reader counts as this one's, with its own `loops`, `marks` and `results`) tell a reader how to read the workflow's runs. `icon`, `kind` and the names are slugs a reader gives its own meaning; `means` is `returns` (the run sent its item back) or `approves` (it passed it on). Words never stop a run: an unknown key is ignored, a malformed field is dropped, a missing or malformed `label` drops the whole block, and a field naming an outcome the workflow cannot end with or a step it does not have is dropped, each with a load warning; the workflow still loads and runs. `archon validate` warns on an in-flow stage of a pack, one of its steps, outcome values or asks-settled options with no words, and refuses a mark whose `means` is neither `returns` nor `approves` (in `marks` or a `replaces` entry's), a `results` pointer that does not reach a property the returns node's `output_format` declares, a `replaces` naming a workflow the pack still has, and a retired workflow that one stage or two name twice. |
@@ -846,7 +846,7 @@ A tool name starts with a letter and holds up to 64 letters, digits, `_` or `-`.
 - A script that exits non-zero, runs past its `timeout` or prints output that does not satisfy `output_schema` is also an error returned to the agent. It does not fail the node.
 - A tool whose script cannot be found, or whose schemas cannot be compiled, fails before the model is called.
 
-**A tool must be safe to rerun.** A retried attempt starts the node over and the agent makes its calls again; nothing is replayed from the earlier attempt, and a call that was running when the attempt stopped may have finished or not. Use tools to read: look something up, compute, check. Tools that write are not supported yet, because the engine cannot yet stop a run from continuing automatically after a write whose outcome is unknown ([issue 6182](https://github.com/coleam00/Archon/issues/6182)). Nothing stops a script from writing; a write in a tool is yours to make safe to repeat.
+**A tool must be safe to rerun.** A retried attempt starts the node over and the agent makes its calls again; nothing is replayed from the earlier attempt, and a call that was running when the attempt stopped may have finished or not. Use tools to read: look something up, compute, check. Tools that write are not supported yet. The engine can stop a run from continuing automatically after a write whose outcome is unknown (see [a failure whose outcome is unknown](#a-failure-whose-outcome-is-unknown)), but a tool cannot yet be declared as one that writes, so a call cut off by a stop is not marked that way and a retried attempt may run it again ([issue 5230](https://github.com/coleam00/Archon/issues/5230)). Nothing stops a script from writing; a write in a tool is yours to make safe to repeat.
 
 Each call writes one `script_tool_call` event on the run, with the tool name, the provider's call id, the status (`completed` or `failed`), the input, and the output or the error. Credential values the script could see are removed from the event. The node's own output is whatever the agent answers; a tool result is not added to it.
 
@@ -2101,7 +2101,8 @@ Each entry is one completed run:
 ## Reading a project's items over a window
 
 `items()` reads the items of the run's project that had a run started in a window, each as
-`item()` reads one, with all of its runs. It is [`archon workflow items`](/reference/cli/#workflow-items),
+`item()` reads one, with all of its runs, but for the item's `spend` and each run's `spend.coverage`,
+which only a read of one item has. It is [`archon workflow items`](/reference/cli/#workflow-items),
 and returns `{ window, items, next }`. A page holds at most 100 items, but each item is read
 whole, so a page has no byte bound: emit what the node computes from the pages, not the pages
 themselves. Pass `next` back as `after` to read the following page:
@@ -3358,7 +3359,7 @@ bindings:
     workflow: review-fix
     resource: fix
     overlap: queue
-    limit: { starts: 3, reset_on: plan, at_limit: escalate }  # optional, on any binding: starts per item
+    limit: { starts: 3, reset_on: plan }  # optional, on any binding: starts per item
     grants: fix-again                 # optional, asks-settled only: one more start of a limited binding
     asks_settled:                     # starts when the asks a run of this pack's workflow left settle
       workflow: review-fix
@@ -3426,20 +3427,7 @@ its workflow on one item, as
 [`binding.limit`](/guides/workflow-triggers/#limit-how-often-a-stage-starts-on-an-item) does:
 admission refuses the start past the limit with a reason, and a completed run of `reset_on`, a
 workflow of this pack, on the item starts the count again. Every file the binding is written as
-counts under one name. `limit.at_limit: <workflow>`, a workflow of this pack, says what starts
-when the limit refuses a start on an item: the same admission requests that workflow on the
-item in its place, with the inputs, event inputs and checkout the refused start had. It takes a
-slot of the binding's `resource` unless the workflow declares a `resource:` of its own, which
-wins, as it does for any binding start. That start is not counted under the limit and raises
-none, and the run's `cause` names the limit and the refused start's receipt. The refused start
-stops its item as any start refused at its limit does, and the at-limit start moves the item on;
-if that start is refused in turn, its refusal is shown with the limit on the same item: on the
-stop, or, for a linked start, beside the limited start's own refusal on the item it was for.
-`at_limit` may not name the binding's own workflow. On a run-ended, asks-settled or event
-binding, `archon pack bindings` refuses one that does not take the binding's inputs, as it
-refuses the started workflow; on a timer or fire-only binding, `archon trigger check` reports
-it, with the started workflow, once the file is registered. The pack graph shows it on the
-binding's arrow, and counts it in flow for an entry binding too. Without `at_limit` the refused start starts nothing. `grants: <binding id>`, on an asks-settled binding only, allows that
+counts under one name. The refused start starts nothing in its place. `grants: <binding id>`, on an asks-settled binding only, allows that
 binding one more start on the item each time this one starts; it must name a declared binding
 with a `limit`. A binding without `limit` starts as often as it matches.
 
@@ -3926,7 +3914,10 @@ Consequences worth planning for:
 
 Failure markers have `archon_failed: true`, a string `error`, and `status: "failed" | "cancelled"`.
 Collectors check `archon_failed === true`; `error` and `status` alone may also appear in a
-successful payload. The discriminator is reserved, so child payloads must avoid it.
+successful payload. The discriminator is reserved for failure markers: a completed child whose
+structured output has `archon_failed: true` at its top level fails the fan-out node under
+either join, naming the child, and the child keeps its own terminal state. A text child's
+output is never checked, because it stays a string.
 Paused children stay held until they finish and do not become aggregate slots.
 
 **Every child runs to its own terminal state before the join reduces, under both joins.** A
@@ -4562,7 +4553,7 @@ Workflow-level `modelReasoningEffort:` is deprecated. The loader applies it as `
 
 ### Web Execution Mode
 
-A workflow started from the Web UI runs in the background in a worker conversation, and its output appears in the run view. A run that pauses at a `wait: attention` node, or at a deprecated approval or interactive loop gate, pauses durably however it was started. The console's [Needs your input](/guides/workflow-triggers/#find-runs-needing-your-input) banner lists readable runs, and the CLI answers them by run id. If stored run data is unreadable, the console shows a repair advisory instead of answer controls; browser and chat notices are not sent. Operator logs provide safe run IDs for repair, as described in the linked guide. The same holds for a `--detach` launch and a trigger start.
+A workflow started from the Web UI runs in the background in a worker conversation, and its output appears in the run view. A run that pauses at a `wait: attention` node, or at a deprecated approval or interactive loop gate, pauses durably however it was started. The console's [Needs you](/guides/workflow-triggers/#find-runs-needing-your-input) page lists readable runs, and the CLI answers them by run id. If stored run data is unreadable, the console shows a repair advisory instead of answer controls; browser and chat notices are not sent. Operator logs provide safe run IDs for repair, as described in the linked guide. The same holds for a `--detach` launch and a trigger start.
 
 ### Provider Validation
 

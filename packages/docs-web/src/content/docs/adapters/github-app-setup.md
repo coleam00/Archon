@@ -109,6 +109,21 @@ Incomplete App settings, malformed App or installation IDs, an unusable RSA priv
 
 Each workflow execution, including a resumed segment, resolves the codebase repository's installation token. The provider caches fresh tokens in memory and refreshes them near expiry; tokens are not cached on disk. A node's environment stays fixed during one execution, so this does not rotate tokens inside a workflow that runs longer than the token lifetime.
 
+### What a run's token can reach
+
+A token Archon mints for a repository covers that repository only, not every repository the installation can reach. This applies to a run's `GH_TOKEN` and `GITHUB_TOKEN`, the `gh` shim, the git credential helper and the clone. A run that pushes to or reads from a second repository needs that repository listed for its project in `~/.archon/config.yaml`:
+
+```yaml
+githubApp:
+  tokenRepositories:
+    acme/factory: [acme/widgets, acme/docs]  # runs of acme/factory may also reach these
+    acme/tools: [acme/*, partner/api]        # every acme repository the App can reach, and partner/api
+```
+
+Each key is a repository project's `owner/repo`, as `archon project list` shows it. Its value lists other repositories as `owner/repo`, or `owner/*` for every repository the App's installation on that owner can reach. `acme/*` in the entry of an `acme` project gives its tokens the whole installation, as before this setting existed. Names are matched without regard to case. The setting is read only from `~/.archon/config.yaml`: a repository's own `.archon/config.yaml` cannot widen its credential, and a `githubApp` block there is ignored with a warning. A key that is not `owner/repo`, or an entry that is not `owner/repo` or `owner/*`, stops the config load. Folder projects cannot be listed yet.
+
+A listed repository may belong to another owner, and so to another installation. The run's `GH_TOKEN` covers the listed repositories of the project's own owner. Git reaches the others through the credential helper, which asks for each repository by its path and gets a token for that repository's installation. `gh` has no such route: a `gh` call against another owner's repository fails until it is given a token. If the App is not installed on a listed repository of the project's own owner, the project's token fails and the run stops before any node executes.
+
 ### Inline private key (alternative)
 
 If you can't write a file (e.g. a managed PaaS), set the PEM contents inline:
@@ -166,7 +181,7 @@ This is fully backward compatible: leave the two vars unset and the App keeps wo
 
 ### Token rotation is invisible
 
-Installation tokens are valid for 1h. Archon caches each `installation_id → token` pair and refreshes ~5 minutes before expiry on the next access. No background timer; no leaked handles.
+Installation tokens are valid for 1h. Archon caches a token for each installation and set of repositories and refreshes ~5 minutes before expiry on the next access. No background timer; no leaked handles.
 
 ### `event.installation.id` short-circuits the lookup
 

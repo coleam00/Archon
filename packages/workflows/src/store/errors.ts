@@ -231,6 +231,15 @@ export function liveDescendantsRefusal(
 }
 
 /**
+ * The command that starts run `runId` again from its record: with no workflow name,
+ * `workflow run --supersedes` takes the workflow, message, inputs and item from the record.
+ * The line holds only the run id, so it pastes unchanged into any shell. Every refusal and
+ * advice that names a restart builds it here.
+ */
+export const supersedesCommand = (runId: string): string =>
+  `archon workflow run --supersedes ${runId}`;
+
+/**
  * What to do with run `runId` in `status` once its checkout is gone. A `workflow:` sub-run
  * restarted alone would run outside its parent, and a resumed parent does not move it: it
  * waits on a paused child again, and a failed child meets the same refusal. So the parent is
@@ -242,8 +251,8 @@ export function checkoutGoneAdvice(
   parentRunId: string | null
 ): string {
   if (parentRunId !== null)
-    return `It is a workflow: sub-run, and resuming its parent does not continue it. If the checkout is gone, end the parent with archon workflow abandon ${parentRunId}, then start it again from its record with: archon workflow run --supersedes ${parentRunId} (if the parent is a sub-run too, do this with the top run)`;
-  const restart = `archon workflow run --supersedes ${runId}`;
+    return `It is a workflow: sub-run, and resuming its parent does not continue it. If the checkout is gone, end the parent with archon workflow abandon ${parentRunId}, then start it again from its record with: ${supersedesCommand(parentRunId)} (if the parent is a sub-run too, do this with the top run)`;
+  const restart = supersedesCommand(runId);
   return status === 'failed'
     ? `If the checkout is gone, start the run again from its record with: ${restart}`
     : `If the checkout is gone, end it with archon workflow abandon ${runId}, then start it again from its record with: ${restart}`;
@@ -261,6 +270,12 @@ export function checkoutGoneAdvice(
  * parent.
  */
 export class ResumeCheckoutReleasedError extends Error {
+  /**
+   * The restart the message names: the run's own, or for a sub-run its parent's, which is
+   * ended first (the message says so). Never the sub-run's own: alone it runs outside its parent.
+   */
+  public readonly restartCommand: string;
+
   constructor(
     public readonly runId: string,
     public readonly status: WorkflowRunStatus,
@@ -275,5 +290,6 @@ export class ResumeCheckoutReleasedError extends Error {
         checkoutGoneAdvice(runId, status, parentRunId)
     );
     this.name = 'ResumeCheckoutReleasedError';
+    this.restartCommand = supersedesCommand(parentRunId ?? runId);
   }
 }

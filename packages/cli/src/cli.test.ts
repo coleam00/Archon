@@ -21,11 +21,11 @@ import ts from 'typescript';
 import { cliArgOptions } from './args';
 import { generateConversationId } from './utils/conversation-id';
 import {
-  canonicalizeProjectPath,
   getRunArtifactsDirForRoot,
   getRunLogPathForRoot,
   projectKeyForCodebase,
 } from '@archon/paths';
+import { canonicalPath } from '@archon/paths/canonical-path';
 import { removeTempTree, testTimeout } from '@archon/paths/test-utils';
 import { spawnSync } from 'node:child_process';
 import {
@@ -1080,12 +1080,12 @@ describe('workflow status project scope', () => {
         insertCodebase.run(
           'codebase-a',
           'fixture/a',
-          await canonicalizeProjectPath(projectARoot.stdout.trim())
+          await canonicalPath(projectARoot.stdout.trim())
         );
         insertCodebase.run(
           'codebase-b',
           'fixture/b',
-          await canonicalizeProjectPath(projectBRoot.stdout.trim())
+          await canonicalPath(projectBRoot.stdout.trim())
         );
 
         const insertConversation = database.query(
@@ -1268,7 +1268,7 @@ describe('CLI workflow event dispatch', () => {
       try {
         database.run(
           'INSERT INTO remote_agent_codebases (id, name, default_cwd) VALUES (?, ?, ?)',
-          ['codebase-1', 'fixture', await canonicalizeProjectPath(repoRoot.stdout.trim())]
+          ['codebase-1', 'fixture', await canonicalPath(repoRoot.stdout.trim())]
         );
         database.run(
           'INSERT INTO remote_agent_conversations (id, platform_type, platform_conversation_id, codebase_id) VALUES (?, ?, ?, ?)',
@@ -1792,7 +1792,7 @@ mock.module(bundledPath, () => ({ ...bundled, BUNDLED_IS_BINARY: true }));
   it('lets workflow attention past the git gate in every scope', async () => {
     const outside = mkdtempSync(join(tmpdir(), 'archon-attention-outside-'));
     try {
-      const project = projectKeyForCodebase(null, await canonicalizeProjectPath(outside));
+      const project = projectKeyForCodebase(null, await canonicalPath(outside));
       for (const scope of [['--all'], ['--project', project], []]) {
         const { status, envelope } = await jsonError([
           'workflow',
@@ -1901,15 +1901,15 @@ mock.module(bundledPath, () => ({ ...bundled, BUNDLED_IS_BINARY: true }));
         // The run belongs to the registered folder project; the other directories are outside it.
         db.run(
           'INSERT INTO remote_agent_codebases (id, name, default_cwd, kind) VALUES (?, ?, ?, ?)',
-          ['codebase', 'fixture/by-id', await canonicalizeProjectPath(dirs.project), 'folder']
+          ['codebase', 'fixture/by-id', await canonicalPath(dirs.project), 'folder']
         );
         db.run(
           'INSERT INTO remote_agent_codebases (id, name, default_cwd, kind) VALUES (?, ?, ?, ?)',
-          ['retired', 'fixture/retired', await canonicalizeProjectPath(dirs.retired), 'repo']
+          ['retired', 'fixture/retired', await canonicalPath(dirs.retired), 'repo']
         );
         db.run(
           'INSERT INTO remote_agent_codebases (id, name, default_cwd, kind) VALUES (?, ?, ?, ?)',
-          ['repo', 'fixture/repo', await canonicalizeProjectPath(dirs.repo), 'repo']
+          ['repo', 'fixture/repo', await canonicalPath(dirs.repo), 'repo']
         );
         db.run(
           'INSERT INTO remote_agent_conversations (id, platform_type, platform_conversation_id, codebase_id) VALUES (?, ?, ?, ?)',
@@ -1925,7 +1925,7 @@ mock.module(bundledPath, () => ({ ...bundled, BUNDLED_IS_BINARY: true }));
         ] as const) {
           db.run(
             'INSERT INTO remote_agent_codebases (id, name, default_cwd, kind) VALUES (?, ?, ?, ?)',
-            [id, `fixture/${id}`, await canonicalizeProjectPath(dir), 'repo']
+            [id, `fixture/${id}`, await canonicalPath(dir), 'repo']
           );
           db.run(
             'INSERT INTO remote_agent_conversations (id, platform_type, platform_conversation_id, codebase_id) VALUES (?, ?, ?, ?)',
@@ -2396,7 +2396,7 @@ it('CLI complete ignores an unrelated legacy codebase path', async () => {
     const db = new SqliteAdapter(join(root, 'archon.db'));
     try {
       for (const [id, cwd] of [
-        ['target', await canonicalizeProjectPath(repo)],
+        ['target', await canonicalPath(repo)],
         ['legacy', './old-repo'],
       ]) {
         await db.query(
@@ -3040,8 +3040,9 @@ it('validate workflows --workflow-source reports the source and only its workflo
 });
 
 // A personal default does not reach a node that names no provider: the install's default
-// decides, and without one every surface refuses what the run refuses.
-it('a node without a provider uses the install default in validate, dry run and run', async () => {
+// decides. A dry run refuses the model bindings the run refuses; validate warns about a
+// provider that is not installed. The combinations are tested at the rule (run-preflight).
+it('validate and dry run resolve providers as the run does, and refuse what it refuses', async () => {
   const root = mkdtempSync(join(tmpdir(), 'archon-install-default-'));
   const repo = join(root, 'repo');
   const home = join(root, 'home');
@@ -3050,12 +3051,16 @@ it('a node without a provider uses the install default in validate, dry run and 
   const configure = (assistant: string) =>
     writeFileSync(
       join(repo, '.archon', 'config.yaml'),
-      `${assistant}defaults:\n  loadDefaultCommands: false\n  loadDefaultWorkflows: false\n`
+      `${assistant}aliases:\n  '@gone': { provider: retired, model: m }\ndefaults:\n  loadDefaultCommands: false\n  loadDefaultWorkflows: false\n`
     );
-  writeFileSync(
-    join(repo, '.archon', 'workflows', 'bare.yaml'),
-    'name: bare\ndescription: Probe\nnodes:\n  - id: ask\n    prompt: hi\n'
-  );
+  for (const [name, model] of [
+    ['bare', ''],
+    ['uninstalled', "    model: '@gone'\n"],
+  ])
+    writeFileSync(
+      join(repo, '.archon', 'workflows', `${name}.yaml`),
+      `name: ${name}\ndescription: Probe\nnodes:\n  - id: ask\n    prompt: hi\n${model}`
+    );
   configure('');
   for (const args of [
     ['init', '-q'],
@@ -3070,9 +3075,9 @@ it('a node without a provider uses the install default in validate, dry run and 
       DATABASE_URL: '',
       DEFAULT_AI_ASSISTANT: '',
     });
-  const validate = () => cli('validate', 'workflows', 'bare', '--json');
-  const dryRun = () =>
-    cli('workflow', 'run', 'bare', 'hi', '--dry-run', '--default-stubs', '--json');
+  const validate = (name = 'bare') => cli('validate', 'workflows', name, '--json');
+  const dryRun = (name = 'bare') =>
+    cli('workflow', 'run', name, 'hi', '--dry-run', '--default-stubs', '--json');
   const expectRefused = ({ status, stdout, stderr }: Awaited<ReturnType<typeof cli>>) => {
     expect(status, stdout + stderr).toBe(1);
     expect(stdout + stderr).toContain(NO_DEFAULT_PROVIDER_MESSAGE);
@@ -3089,6 +3094,14 @@ it('a node without a provider uses the install default in validate, dry run and 
     const traced = await dryRun();
     expect(traced.status, traced.stderr).toBe(0);
     expect(JSON.parse(traced.stdout).trace[0].resolution.provider).toBe('claude');
+
+    // A provider that is not installed: validate warns, the dry run refuses as the run does.
+    const warned = await validate('uninstalled');
+    expect(warned.status, warned.stdout + warned.stderr).toBe(0);
+    expect(warned.stdout).toContain("Unknown provider: 'retired'");
+    const refused = await dryRun('uninstalled');
+    expect(refused.status).toBe(1);
+    expect(refused.stdout + refused.stderr).toContain("Unknown provider: 'retired'");
   } finally {
     await removeTempTree(root);
   }

@@ -352,7 +352,7 @@ Only user-defined workflows can be deleted. Bundled defaults cannot be removed.
 
 | Method | Path | Description |
 |--------|------|-------------|
-| POST | `/api/workflows/{name}/run` | Run a workflow (JSON or multipart). Returns **503** and starts nothing when the caller's user [cannot be looked up](#failed-user-lookup). A start the engine refuses (a workflow that does not resolve, a missing required input, an undeclared input, an unmet `requires:`) returns **400** with the engine's reason, and nothing is written or queued; for the input refusals it is the text `archon workflow run` prints. A start that names `adopt_run_id` is also refused with **400** when admission refuses the adoption: the run cannot be adopted, or the workflow it resolves disables worktrees. A start whose conversation sits in a worktree, or that continues a paused run of the same workflow in the conversation, is judged on the definition it will run and is answered on the conversation after a **200** |
+| POST | `/api/workflows/{name}/run` | Run a workflow (JSON or multipart). Returns **503** and starts nothing when the caller's user [cannot be looked up](#failed-user-lookup). A start the engine refuses (a workflow that does not resolve, a missing required input, an undeclared input, an unmet `requires:`) returns **400** with the engine's reason, and nothing is written or queued; for the input refusals it is the text `archon workflow run` prints. A start that names `adopt_run_id` is also refused with **400** when admission refuses the adoption: the run cannot be adopted, or the workflow it resolves disables worktrees. A start whose conversation sits in a worktree, or that continues a paused run of the same workflow in the conversation, is judged on the definition it will run. The response waits until the run exists or the start is [refused](#launch-outcome) |
 | GET | `/api/workflows/runs` | List workflow runs |
 | GET | `/api/workflows/runs/{runId}` | Get run details with events (provider events are served by the route below). `run.nodes[]` is the engine's per-node state; a `workflow:` fan-out node also carries `fan_out_outcome`, its [per-slot record and tally](/reference/workflow-language/#a-completed-fan-out-node-is-not-completed-child-work). A loop body node in `nodes[]` holds its latest round; `run.loop_rounds[]` lists every round of each `loop_group` the run entered, with its body nodes' state, timing and output, and is absent for a run with no loop. `run.known_paths[]` names the directories the run's record holds (`worktree`, `run_artifacts`, `artifact_runs`, `workflow_source`), derived per request for display only; a kind is absent when the run does not record that directory. See [node execution records](/reference/node-execution/) for event fields, reporting availability, and cost scope |
 | GET | `/api/workflows/runs/records` | The records of up to 100 runs without their events: `?runId=` repeated once per run. Each record has the run's `status`, `completed_at`, its terminal record's `returns` (absent without one), `node_outcomes` (every node invocation with a completed node's structured output, as `$NODE_OUTCOMES_FILE` lists them), `loop_iterations` (each loop iteration started, its `group`, bound and whether it completed) and `running` (the steps running now, in start order). `?outputKey=` and `?resultKey=`, each repeatable, keep only those top-level fields of each output and of the result. An unknown id is listed under `missing`, a run whose events do not fold under `unreadable`. More than 100 ids returns **400** |
@@ -425,8 +425,8 @@ list candidate IDs. An adoption admission refuses also returns HTTP 400 before u
 writes or queuing: one whose worktree and branch are both gone (unless the prior run recorded
 releasing a clean worktree, which continues on a fresh worktree), one whose reused worktree is not
 this repository's, or one whose workflow disables worktrees (only a folder project adopts in
-place). Execution then judges an adoption again on the definition its lane executes, so a refusal
-can still arrive after a 200. Targets are checked again when execution begins, since their status can change while queued.
+place). Execution then judges an adoption again on the definition its lane executes, and answers
+a refusal there as a [launch outcome](#launch-outcome). Targets are checked again when execution begins, since their status can change while queued.
 If the conversation holds a run of the same workflow it would continue, or several it would
 list, either declaration returns HTTP 400 before uploads, history writes or queuing, and is
 refused again at execution before any of those runs is resumed. The refusal names the existing
@@ -437,9 +437,35 @@ as it is. A failed run can itself be the target, since it is terminal; a paused 
 a different terminal run. An accepted fresh supersede records the replaced run ID in
 `adopted_from_run_id` and `metadata.continuation.mode: "supersede"` on the new run.
 
-For an execution-time continuation refusal, the launch response still returns HTTP 200 with `accepted: true`.
-The refusal arrives as a `text` event on the conversation's SSE stream. Callers must read
-the stream to determine whether the workflow started; the JSON response alone does not confirm it.
+#### Launch outcome
+
+The launch answers once the dispatch has created or continued the run, or has refused the start
+before any run exists. A started or continued run answers **200** with its id:
+
+```json
+{ "accepted": true, "status": "started", "turnId": "<turn-id>", "runId": "<run-id>" }
+```
+
+A refused start answers with the refusal, which the conversation also shows:
+
+```json
+{
+  "error": "Workflow review-block requires input 'diff'.",
+  "refusal": { "kind": "gate_refused" }
+}
+```
+
+`refusal.kind` names the reason and decides the status. **400**: `no_project`,
+`workflow_unavailable`, `gate_refused` (inputs or `requires:`), `access_refused` (provider
+credentials or forge access). **409**: `continuation_refused` (the run it would continue, adopt
+or supersede cannot be taken) and `resume_offered` (a failed run of the workflow in the
+conversation is offered for resume, abandon or a fresh start). **500**: `source_unavailable`
+and `start_failed`. An error without `refusal` is not a dispatch refusal.
+
+A run that fails after it was created is still answered with its id; read the run for its
+outcome. A start queued behind another turn of the same conversation answers **200** with
+`status: "queued-conversation"` (or `"queued-capacity"`) and no `runId`; its outcome arrives on
+the conversation's SSE stream when it runs.
 
 **Supplying declared inputs.** A workflow that declares [`inputs:`](/reference/workflow-language/#running-a-workflow-that-declares-inputs) takes their values through an optional `inputs` map — a flat object of string values. Omit a name to take its declared `default:`.
 
@@ -591,7 +617,8 @@ when a provider usage limit resets or a rate limit's wait ends (its reported res
 progress, and `unreadable` pauses needing inspection. Branch on `kind` before acting:
 only `attention` and `awaiting_response` accept answers. A `stalled` item names the node
 (`run.node`), `quietSince` and the open `calls`; its run is running, so it is not in `runs`,
-and its text is in `lines`. Outside answerers can submit an
+and its text is in `lines`. An `observer_failed` item is a failed run that only observes its
+item (`failedIn`, `failed`, `checkout`); its text is in `lines` too. Outside answerers can submit an
 answer through `/api/workflows/runs/{runId}/answer`. Answers and label writes that name a stale occurrence return `409`.
 
 ---
@@ -807,7 +834,7 @@ curl -X PATCH http://localhost:3090/api/config/aliases \
 
 ## Per-User AI Preferences
 
-Each user can store **personal** tiers, `@custom` aliases and a default assistant, applied to runs and chats *they* start. Personal tiers and aliases override the install config. The personal default covers chat and, for `claude` and `codex`, the tiers nobody has set; a workflow node uses the install or repo default when it, its workflow and the run's config give no provider. These routes require a resolved web identity (`X-Archon-User` header or a Better Auth session) but **no** `TOKEN_ENCRYPTION_KEY` — model names aren't secrets. Without an identity they return `401`, and model resolution stays config-only (solo installs are unchanged). A run or chat that needs preferences that cannot be read or are not valid is refused, not run on the install config; see [`ai`](/reference/cli/#ai).
+Each user can store **personal** tiers, `@custom` aliases and a default assistant, applied to runs and chats *they* start. Personal tiers and aliases override the install config. The personal default covers chat and, for `claude` and `codex`, the tiers nobody has set, unless the run's `--config` sets an assistant; a workflow node uses the install or repo default when it, its workflow and the run's config give no provider. These routes require a resolved web identity (`X-Archon-User` header or a Better Auth session) but **no** `TOKEN_ENCRYPTION_KEY` — model names aren't secrets. Without an identity they return `401`, and model resolution stays config-only (solo installs are unchanged). A run or chat that needs preferences that cannot be read or are not valid is refused, not run on the install config; see [`ai`](/reference/cli/#ai).
 
 | Method | Path | Description |
 |--------|------|-------------|
@@ -983,7 +1010,7 @@ CONV_ID=$(curl -s -X POST http://localhost:3090/api/conversations \
   -H "Content-Type: application/json" \
   -d '{"codebaseId": "your-codebase-id"}' | jq -r '.conversationId')
 
-# 2. Start the workflow
+# 2. Start the workflow; the response carries the run's id, or why it did not start
 curl -X POST http://localhost:3090/api/workflows/archon-investigate/run \
   -H "Content-Type: application/json" \
   -d "{\"message\": \"Why does login fail after a password reset?\", \"conversationId\": \"$CONV_ID\"}"

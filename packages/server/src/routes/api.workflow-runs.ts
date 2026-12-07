@@ -10,7 +10,7 @@ import { readOpenWorkRuns } from '@archon/core/operations/open-work';
 import { observeRunOwner } from '@archon/core/services/run-attention-watch';
 import { createWorkflowHostStore } from '@archon/core/workflows/sql-host';
 import { createWorkflowStore } from '@archon/core/workflows/store-adapter';
-import { readItemOfRun } from '@archon/workflows/item-read';
+import { readWindowItemOfRun } from '@archon/workflows/item-read';
 import { CONTINUATION_MODES, readContinuationMode } from '@archon/workflows/schemas/run-metadata';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import { readRunUsageReport } from '@archon/workflows/run-usage-read';
@@ -327,7 +327,8 @@ export function registerWorkflowRunReadRoutes(app: OpenAPIHono): void {
       const loopRounds = buildLoopRounds(run, events);
       const store = createWorkflowStore();
       const adoptingRuns = await workflowDb.findAdoptingRuns(runId);
-      const currentItem = await readItemOfRun(
+      // The page shows the item's questions and waits, not its spend.
+      const currentItem = await readWindowItemOfRun(
         attentionQueueSource(createWorkflowStore(), createWorkflowHostStore().isolation),
         run.id
       );

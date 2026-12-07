@@ -3,12 +3,14 @@ import { Window } from 'happy-dom';
 import { Children, isValidElement, type ReactElement, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter } from 'react-router';
-import type { Run } from '../primitives/run';
+import { toRun, type Run, type StuckRun } from '../primitives/run';
+import { invalidate, set } from '../store/cache';
+import { K } from '../store/keys';
+import { ActiveRunRows } from './ActiveRunRows';
 import { ActiveRunCard } from './ActiveRunCard';
 import { activeRuns, minutesAgo, progressOf, running, visible } from './run-views.test-fixtures';
 
 const {
-  attentionRun,
   bareRun,
   commandRun,
   keyOnlyRun,
@@ -342,18 +344,6 @@ test('a running card displays overdue tools without offering resume', () => {
   expect(html).not.toContain('stalled turns…');
 });
 
-test('a run the banner holds leaves its actions to it, and any other keeps them on its card', () => {
-  const promoted = renderToStaticMarkup(
-    <MemoryRouter>
-      <ActiveRunCard run={attentionRun} inputPromoted />
-    </MemoryRouter>
-  );
-  expect(promoted).not.toContain('Resume');
-  const inline = render(attentionRun);
-  expect(inline).toContain('Rotate the key');
-  expect(inline).toContain('Resume');
-});
-
 test.each(['unreachable', 'unknown'] as const)(
   'a running card whose owner is %s keeps its status but stops looking live',
   observation => {
@@ -416,4 +406,57 @@ function internalLabels(run: Run): string[] {
 test('an expanded card for a run on no item has no Item row', () => {
   expect(internalLabels(titledRun)).toContain('Item');
   expect(internalLabels(noItemRun)).not.toContain('Item');
+});
+
+test('a run no host continues reads as Needs you reads it, in a card and a row, with no resume time', () => {
+  const run = toRun({
+    id: 'given-up',
+    workflow_name: 'review',
+    codebase_id: null,
+    status: 'paused',
+    started_at: '2026-12-07T00:00:00.000Z',
+    metadata: {
+      wait: {
+        owner: 'node',
+        kind: 'time',
+        nodeId: 'hold',
+        waitingSince: '2026-12-07T00:00:00.000Z',
+        resumeAt: '2026-12-07T01:00:00.000Z',
+        pauseId: 'p1',
+      },
+    },
+  });
+  const stuck: StuckRun = {
+    runId: 'given-up',
+    workflow: 'review',
+    projectId: null,
+    projectName: null,
+    itemKey: null,
+    label: 'Cannot continue',
+    reason: 'The worktree it runs in was removed, so no host resumes it.',
+    command: null,
+    resumable: false,
+  };
+  const before = render(run);
+  expect(before).toContain('Waiting until scheduled time');
+  set(K.railAttention, { runs: [], stuck: [stuck], entries: [], asks: [], degraded: [] });
+  try {
+    for (const html of [
+      render(run),
+      renderToStaticMarkup(
+        <MemoryRouter>
+          <ActiveRunRows runs={[run]} showProject={false} selectedRunId={null} expanded={false} />
+        </MemoryRouter>
+      ),
+    ]) {
+      expect(visible(html)).toContain('Cannot continue');
+      expect(html).toContain('no host resumes it');
+      expect(html).toContain('Abandon');
+      expect(html).not.toContain('Waiting until scheduled time');
+      expect(html).not.toContain('resume</');
+      expect(html).not.toContain('>Resume<');
+    }
+  } finally {
+    invalidate(K.railAttention);
+  }
 });

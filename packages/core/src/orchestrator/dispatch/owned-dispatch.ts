@@ -10,6 +10,7 @@ import { dispatchBackgroundWorkflow } from './background';
 import { dispatchForeground } from './foreground';
 import { prepareDispatchLanding } from './landing';
 import { runSignatureGates, sendRunStartNotices } from './gates';
+import { refuseStart } from '../../operations/workflow/launch-outcome';
 import {
   continuesImplicitly,
   detectContinuation,
@@ -108,6 +109,7 @@ export async function dispatchOrchestratorWorkflowOwned(target: DispatchTarget):
         availableWorkflows: [workflow],
         isolationHints: scope.isolationHints,
         userId: scope.userId,
+        reportLaunch: options?.reportLaunch,
         source: scope.source,
         parseWarnings: scope.parseWarnings,
         inputs: resolvedInputs,
@@ -192,7 +194,7 @@ async function checkForegroundForge(
  * implicitly: show the resume / abandon / force choice instead. True when shown.
  */
 async function offerResumeChoice(
-  { platform, conversationId, userMessage }: DispatchScope,
+  scope: DispatchScope,
   workflow: ResolvedWorkflow,
   { resumableRun, explicitResumeRequested }: Continuation
 ): Promise<boolean> {
@@ -202,13 +204,14 @@ async function offerResumeChoice(
     {
       workflowName: workflow.name,
       resumableRunId: resumableRun.id,
-      platformType: platform.getPlatformType(),
+      platformType: scope.platform.getPlatformType(),
     },
     'orchestrator.failed_resume_user_prompted'
   );
-  await platform.sendMessage(
-    conversationId,
-    buildFailedRunResumePrompt(platform, workflow.name, resumableRun, userMessage)
+  await refuseStart(
+    scope,
+    'resume_offered',
+    buildFailedRunResumePrompt(scope.platform, workflow.name, resumableRun, scope.userMessage)
   );
   return true;
 }

@@ -4,6 +4,7 @@
  * public entry and calls in here; the dispatch phases live under `./dispatch/`.
  */
 import { withCapturedSource } from '@archon/workflows/run-source';
+import { refuseStart } from '../operations/workflow/launch-outcome';
 import { TerminalStatusWriteError } from '@archon/workflows/terminal-status-write';
 import type { WorkflowSource } from '@archon/workflows/schemas/workflow';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
@@ -188,7 +189,7 @@ export async function handleWorkflowRunCommand(
   if (conversation.codebase_id) {
     const codebase = await codebaseDb.getCodebase(conversation.codebase_id);
     if (!codebase) {
-      await platform.sendMessage(conversationId, 'Codebase not found.');
+      await refuseStart({ platform, conversationId, options }, 'no_project', 'Codebase not found.');
       return;
     }
 
@@ -212,8 +213,9 @@ export async function handleWorkflowRunCommand(
   const codebases = await codebaseDb.listCodebases();
 
   if (codebases.length === 0) {
-    await platform.sendMessage(
-      conversationId,
+    await refuseStart(
+      { platform, conversationId, options },
+      'no_project',
       'No projects registered. Ask me to set up a project first.'
     );
     return;
@@ -221,8 +223,9 @@ export async function handleWorkflowRunCommand(
 
   // Never pick a project for the user, even when only one is registered.
   const projectList = codebases.map(c => `- ${c.name}`).join('\n');
-  await platform.sendMessage(
-    conversationId,
+  await refuseStart(
+    { platform, conversationId, options },
+    'no_project',
     request.kind === 'resume'
       ? `Choose a project for this conversation with \`/setproject <name>\`, then retry \`${spellWorkflowCommand(platform, `resume ${request.run.id}`)}\`.\n\n${projectList}`
       : `Which project should this workflow run on?\n\n${projectList}\n\nReply with the project name, or choose one with \`/setproject <name>\` and then use: ${spellWorkflowCommand(platform, `run ${request.definition.name} "${request.args}"`)}`

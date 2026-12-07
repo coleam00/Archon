@@ -21,6 +21,7 @@ import {
 } from '@archon/git';
 import type { BranchName, RepoPath } from '@archon/git';
 import { isInsideArchonWorkspaces } from '@archon/paths';
+import { canonicalPath } from '@archon/paths/canonical-path';
 import { validateWorktreeConfig } from '../../worktree-config';
 import { IsolationFailure, MissingProjectDirectoryError } from '../../errors';
 import { copyWorktreeFiles } from '../../worktree-copy';
@@ -84,7 +85,10 @@ export async function createWorktreeEnvironment(
     );
   }
 
-  const repoConfig = await loadRepoConfig(request.canonicalRepoPath, loadConfig);
+  const repoConfig = await loadRepoConfig(
+    request.configRoot ?? request.canonicalRepoPath,
+    loadConfig
+  );
   validateWorktreeConfig(repoConfig);
   // Here, not in validateWorktreeConfig: core's global config load calls that,
   // and a Windows refusal there would stop every config load.
@@ -95,7 +99,9 @@ export async function createWorktreeEnvironment(
   const branchName = toBranchName(generateBranchName(request));
   // envId is, by contract, the worktree filesystem path (see `destroy()` docstring),
   // so the environment's id is this resolved path and never a separately computed one.
-  const worktreePath = worktreePathFor(request, branchName, repoConfig);
+  // Canonical (`canonicalPath`), as Git records it: a base reached through a link must not
+  // give the record and the runs in it a second spelling of the directory.
+  const worktreePath = await canonicalPath(worktreePathFor(request, branchName, repoConfig));
 
   const existing = await findExisting(request, branchName, worktreePath);
   if (existing) {
@@ -140,7 +146,7 @@ export async function createWorktreeEnvironment(
 }
 
 async function loadRepoConfig(
-  repoPath: RepoPath,
+  repoPath: string,
   loadConfig: RepoConfigLoader
 ): Promise<WorktreeCreateConfig | null> {
   try {

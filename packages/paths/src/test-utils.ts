@@ -4,10 +4,11 @@
  * This module is test-only. Nothing in `src/` imports it; it lives here because
  * `@archon/paths` is the one package every consumer of these helpers already depends on.
  */
-import { afterEach, beforeEach, spyOn } from 'bun:test';
+import { afterAll, afterEach, beforeAll, beforeEach, spyOn } from 'bun:test';
 import { rm } from 'node:fs/promises';
 import pino from 'pino';
 import { rootLogger, setLogSink } from './logger';
+import { NETWORK_GUARD_ENV } from './network-guard';
 
 /**
  * The default per-test budget on every platform: `bun test` runs there with `--timeout` set to this
@@ -234,5 +235,22 @@ export function usePathEnvSnapshot(): void {
         process.env[key] = snapshot[key];
       }
     }
+  });
+}
+
+/**
+ * Lets this test file reach the network, and its children too, which inherit the setting:
+ * the test network guard (`network-guard.ts`) stays off from its `beforeAll` to its
+ * `afterAll`. Call it at the top of a file whose tests need a real remote host, so the
+ * permission is visible there.
+ */
+export function allowNetwork(): void {
+  let previous: string | undefined;
+  beforeAll(() => {
+    previous = process.env[NETWORK_GUARD_ENV];
+    process.env[NETWORK_GUARD_ENV] = 'allowed';
+  });
+  afterAll(() => {
+    process.env[NETWORK_GUARD_ENV] = previous;
   });
 }

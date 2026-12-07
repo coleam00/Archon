@@ -12,7 +12,11 @@ import type {
 } from './attention-queue';
 import { CLI_WORKFLOW_SURFACE, spellWorkflowCommand } from './deps';
 import { PACK_SETTING_ORIGIN_TEXT } from './pack-settings';
-import { checkoutRelease, type CheckoutHeld } from './schemas/binding-refusal';
+import {
+  checkoutRelease,
+  type BindingRefusalReason,
+  type CheckoutHeld,
+} from './schemas/binding-refusal';
 import type { FileSettingRefusal } from './schemas/pack-settings';
 import type { StoppedRefusal } from './schemas/run-metadata';
 import { describeAttentionRecommendation } from './schemas/workflow-run';
@@ -85,8 +89,8 @@ function overdueWaitLines(item: Extract<AttentionQueueItem, { kind: 'overdue_wai
   ];
 }
 
-/** Why a start was refused before launch, by the code its stop recorded. */
-const REFUSAL_REASONS: Record<StoppedRefusal['reason'], string> = {
+/** Why a start was refused, by the code its refusal recorded. */
+const REFUSAL_REASONS: Record<BindingRefusalReason, string> = {
   checkout_refused: 'the checkout could not be handed on',
   inputs_unmapped: 'an input the binding maps named nothing',
   link_refused: 'the items it links to could not be read or hold no such link',
@@ -95,6 +99,8 @@ const REFUSAL_REASONS: Record<StoppedRefusal['reason'], string> = {
   run_as_user_failed: "the binding's run-as user could not be found or read",
   run_configuration_failed: "the item's or the binding's run configuration could not be read",
   launch_preparation_failed: 'preparing its launch failed',
+  start_limit: 'it reached its start limit',
+  rejected_by_source: 'its source rejected the event',
 };
 
 /**
@@ -234,6 +240,24 @@ function failedLines(
   ];
 }
 
+/**
+ * A failed run that observes its item: its error, that the item itself did not stop, and the
+ * three ways to clear the entry. No step on the item clears it.
+ */
+export function observerFailedLines({
+  failedIn: { runId, workflow },
+  failed: { error },
+}: Extract<AttentionQueueItem, { kind: 'observer_failed' }>): string[] {
+  return [
+    `${workflow} failed${error === null ? '' : `: ${oneLine(error)}`}`,
+    'it only observes the item, so the item did not stop',
+    `to clear this, start it again from its record: ${command(`run --supersedes ${runId}`)}`,
+    `or resume it: ${command(`resume ${runId}`)}, or abandon it: ${command(`abandon ${runId}`)}`,
+    `show the run: ${command(`get ${runId}`)}`,
+    `read the item: ${command(`runs --item-of ${runId}`)}`,
+  ];
+}
+
 /** The two actions a stall leaves: nothing ends the turn by itself. */
 export const stallActionsLine = (runId: string): string =>
   `end the run's stalled turns, which discards their unfinished work: ${command(`end-turn ${runId}`)}; or keep waiting: the run is still running`;
@@ -264,6 +288,8 @@ export function attentionItemWithoutRunLines(item: ItemWithoutRun): string[] {
       return overdueWaitLines(item);
     case 'stopped':
       return stoppedItemLines(item);
+    case 'observer_failed':
+      return observerFailedLines(item);
     case 'refused_start':
       return refusedStartItemLines(item);
     case 'preparation_lost':
@@ -321,11 +347,13 @@ function startRefusalText({
   return checkoutHeld === undefined ? refusalText(reason) : checkoutHeldText(checkoutHeld);
 }
 
-/** A stored refusal code as text; a code a newer binary wrote is shown as it is. */
-function refusalText(reason: string): string {
-  if (reason === 'rejected_by_source') return 'its source rejected the event';
+/**
+ * A stored refusal code as text, for every surface that shows one (`reasonText` on a refused
+ * start). A code a newer binary wrote is shown as it is.
+ */
+export function refusalText(reason: string): string {
   return Object.hasOwn(REFUSAL_REASONS, reason)
-    ? REFUSAL_REASONS[reason as StoppedRefusal['reason']]
+    ? REFUSAL_REASONS[reason as BindingRefusalReason]
     : reason;
 }
 

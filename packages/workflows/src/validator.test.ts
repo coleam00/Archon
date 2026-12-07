@@ -15,7 +15,7 @@ clearRegistry();
 registerBuiltinProviders();
 registerPiProvider();
 
-import { buildAiProfile } from './model-validation';
+import { buildAiProfile, resolveInstallModel } from './model-validation';
 import {
   assistantModelDefaults,
   resolveNodeModel,
@@ -2712,6 +2712,44 @@ describe('validateWorkflowResources — provider resolution', () => {
       await validateWorkflowResources(workflow, tmpDir, none)
     );
     expect(withoutProviders?.message).toBe(new NoDefaultProviderError(none).message);
+  });
+
+  test('an install model that does not resolve is refused with the message chat gives', async () => {
+    const workflow = makeWorkflow('test', [prompt('draft', { provider: 'claude' })]);
+    const issues = await validateWorkflowResources(
+      workflow,
+      tmpDir,
+      providerRegistry,
+      { assistants: { claude: { model: '@missing' } } },
+      'claude'
+    );
+    let refusal = '';
+    try {
+      resolveInstallModel(buildAiProfile('claude'), 'claude', '@missing');
+    } catch (error) {
+      refusal = (error as Error).message;
+    }
+    expect(refusal).toContain('@missing');
+    expect(issues.filter(issue => issue.level === 'error').map(issue => issue.message)).toEqual([
+      refusal,
+    ]);
+  });
+
+  // A run and a dry run refuse it; validate only warns, so a workflow can be saved before
+  // its provider is installed.
+  test('a provider that is not installed is a warning naming the fix', async () => {
+    const workflow = makeWorkflow('test', [prompt('draft', { provider: 'retired' })]);
+    const issues = await validateWorkflowResources(workflow, tmpDir, providerRegistry);
+
+    expect(issues.filter(issue => issue.level === 'error')).toEqual([]);
+    expect(issues.filter(issue => issue.field === 'provider')).toEqual([
+      expect.objectContaining({
+        level: 'warning',
+        nodeId: 'draft',
+        message: expect.stringContaining("Unknown provider: 'retired'"),
+        hint: expect.stringContaining('Install the provider'),
+      }),
+    ]);
   });
 
   test('an explicit provider needs no default', async () => {

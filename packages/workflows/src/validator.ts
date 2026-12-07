@@ -9,11 +9,15 @@
  * REST API can use it. This module is the public entry; each resource kind has its own
  * validator in `validator/`.
  */
-import { NoDefaultProviderError, type ProviderRegistry } from '@archon/provider-contract';
+import {
+  NoDefaultProviderError,
+  type ProviderRegistry,
+  UnknownProviderError,
+} from '@archon/provider-contract';
 import { UserAiPrefsError } from './base-ai-profile';
 import { walkProviderInvokingNodes } from './dag/capability-preflight';
 import { readComposedFanOutBody } from './compiled-command';
-import { TierResolutionError } from './model-validation';
+import { InstallModelError, TierResolutionError, UnknownAliasError } from './model-validation';
 import {
   assistantModelDefaults,
   providerConflictKey,
@@ -145,6 +149,8 @@ function allNodes(nodes: readonly (DagNode | IncludeDirective)[]): (DagNode | In
 
 const PROVIDER_HINT =
   'Run `archon ai default <provider>`, or set `provider:`, a tier, or `@alias`.';
+const UNINSTALLED_PROVIDER_HINT =
+  'Install the provider, or point the tier, `@alias` or `provider:` the node uses at an installed one.';
 
 function unsetModelScope(effort: WorkflowModelScope['effort']): WorkflowModelScope {
   return {
@@ -161,7 +167,7 @@ function recordedModelRefError(error: unknown): boolean {
   return (
     error instanceof TierResolutionError ||
     error instanceof UserAiPrefsError ||
-    (error instanceof Error && error.message.startsWith('Unknown alias '))
+    error instanceof UnknownAliasError
   );
 }
 
@@ -176,6 +182,10 @@ function workflowModelScope(
     return resolveWorkflowModelScope(workflow, assistant, models, validation.aiProfile);
   } catch (error) {
     if (error instanceof NoDefaultProviderError) return unsetModelScope(workflow.effort);
+    if (error instanceof InstallModelError) {
+      pushInstallModelIssue(validation, error);
+      return workflowModelScope(validation, workflow, { ...models, [error.provider]: undefined });
+    }
     if (!recordedModelRefError(error)) throw error;
     return resolveWorkflowModelScope(
       { provider: workflow.provider, effort: workflow.effort },
@@ -208,13 +218,22 @@ function resolveInvocations(
       scope,
       assistantModels: models,
       aiProfile: validation.aiProfile,
+      providers: validation.providers,
       persistSessions: workflow.persist_sessions === true,
     },
     ({ node, invoked, resolved, persistSessionsDefault }) => {
       if (!resolved.ok) {
         if (resolved.error instanceof NoDefaultProviderError) {
           const error = new NoDefaultProviderError(validation.providers);
-          validation.issues.push(missingProviderIssue(invoked.id, error));
+          validation.issues.push(missingProviderIssue(invoked.id, error, 'error', PROVIDER_HINT));
+        } else if (resolved.error instanceof UnknownProviderError) {
+          // A warning, not an error: a workflow may be written before its provider is
+          // installed, and the builder must still save it. A run and a dry run refuse it.
+          validation.issues.push(
+            missingProviderIssue(invoked.id, resolved.error, 'warning', UNINSTALLED_PROVIDER_HINT)
+          );
+        } else if (resolved.error instanceof InstallModelError) {
+          pushInstallModelIssue(validation, resolved.error);
         } else if (!recordedModelRefError(resolved.error)) {
           throw resolved.error;
         }
@@ -258,13 +277,29 @@ function providerConflictIssue(
   };
 }
 
-function missingProviderIssue(nodeId: string, error: NoDefaultProviderError): ValidationIssue {
-  return {
+/** The install model is a config fault, not a node's: it is reported once per workflow. */
+function pushInstallModelIssue(validation: ResourceValidation, error: InstallModelError): void {
+  if (validation.issues.some(issue => issue.message === error.message)) return;
+  validation.issues.push({
     level: 'error',
+    field: 'model',
+    message: error.message,
+    hint: `Define it with \`archon ai alias set\` or \`archon ai tier set\`, or set assistants.${error.provider}.model to a model name.`,
+  });
+}
+
+function missingProviderIssue(
+  nodeId: string,
+  error: Error,
+  level: ValidationIssue['level'],
+  hint: string
+): ValidationIssue {
+  return {
+    level,
     field: 'provider',
     nodeId,
     message: error.message,
-    hint: PROVIDER_HINT,
+    hint,
   };
 }
 

@@ -1,4 +1,5 @@
 import type { ResolvedRunContinuation } from '../../operations/workflow-continuation';
+import type { LaunchReporter } from '../../operations/workflow/launch-outcome';
 import * as sqlIsolation from '@archon/core/db/isolation-environments';
 import type { RunModelOverrides } from '@archon/workflows/model-validation';
 import type { prepareRunAiConfiguration } from '@archon/workflows/run-preflight';
@@ -34,6 +35,8 @@ export interface WorkflowDispatchOptions {
   /** Between-run continuation (#2747): adopt/supersede target, if declared. */
   adoptRunId?: string;
   supersedesRunId?: string;
+  /** The run route's `HandleMessageContext.onLaunchOutcome`. */
+  reportLaunch?: LaunchReporter;
 }
 
 /** The values one dispatch reads everywhere and nothing reassigns. */

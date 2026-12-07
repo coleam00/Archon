@@ -31,7 +31,8 @@ import {
  * fence, and recovery stay behind the supplied store; nothing here declares an owner dead.
  */
 import { randomUUID } from 'node:crypto';
-import { createLogger, canonicalizeProjectPath } from '@archon/paths';
+import { createLogger } from '@archon/paths';
+import { canonicalPath } from '@archon/paths/canonical-path';
 import type { WorkflowEngineSubmitInput } from '@archon/workflows/engine-port';
 import type { IWorkflowPlatform } from '@archon/workflows/deps';
 import {
@@ -60,7 +61,11 @@ import {
   type ResourceStartDisposition,
   type ResourceStartRunMetadata,
 } from '@archon/workflows/schemas/resource-start';
-import type { ResolvedWorkflow, WorkflowExecutionResult } from '@archon/workflows/schemas/workflow';
+import type {
+  ResolvedWorkflow,
+  WorkflowExecutionResult,
+  WorkflowLoadResult,
+} from '@archon/workflows/schemas/workflow';
 import type { WorkflowItem } from '@archon/workflows/schemas/workflow-run';
 import {
   SUBRUN_METADATA_KEYS,
@@ -69,7 +74,6 @@ import {
 import { assertWorkflowRequirementsMet } from '@archon/workflows/utils/workflow-requirements';
 import type { RunModelOverrides } from '@archon/workflows/schemas/model-binding';
 import { startConfiguration } from './start-configuration';
-import type { WorkflowSourceRoots } from '@archon/workflows/workflow-source';
 import type { WorkflowRunConfigInput } from '@archon/workflows/schemas/run-config';
 import { unsealWorkflowRunConfig } from '../config/run-config';
 import type { Codebase } from '../schemas/codebase';
@@ -106,8 +110,6 @@ import {
   bindingItem,
   captureBindingDefinitions,
   definitionsStartCommit,
-  recaptureInPlace,
-  refuseWorktreeAfterInPlace,
 } from './binding-definitions';
 
 import {
@@ -139,19 +141,10 @@ export async function findOrRegisterCodebase(host: WorkflowHost, cwd: string): P
   return registered;
 }
 
-async function selectBindingWorkflow(
-  host: WorkflowHost,
+function selectBindingWorkflow(
   launch: ResourceStartBindingIntent['launch'],
-  cwd: string,
-  roots: WorkflowSourceRoots | undefined
-): Promise<ResolvedWorkflow> {
-  const { discoverWorkflowsWithConfig } = await import('@archon/workflows/workflow-discovery');
-  const discovered = await discoverWorkflowsWithConfig(
-    cwd,
-    host.deps.loadConfig,
-    host.deps.providers,
-    roots
-  );
+  discovered: WorkflowLoadResult
+): ResolvedWorkflow {
   const started = selectStartedWorkflow(launch, discovered);
   if ('workflow' in started) return started.workflow;
   throw new Error(`The binding starts nothing: ${started.refused}.`);
@@ -252,21 +245,13 @@ async function prepareBinding(
   runConfig: WorkflowRunConfigInput | undefined,
   models: RunModelOverrides | undefined
 ): Promise<PreparationResult> {
-  const cwd = await canonicalizeProjectPath(intent.launch.cwd);
-
+  const cwd = await canonicalPath(intent.launch.cwd);
   return await withCapturedSource(async owner => {
     const codebase = await findOrRegisterCodebase(host, cwd);
     const captured = await captureBindingDefinitions(host, intent, cwd, codebase, item);
-    let source = captured.source;
+    let { source } = captured;
     owner.hold(source);
-    let workflow = await selectBindingWorkflow(host, intent.launch, cwd, source.roots);
-    if (source.definitions?.from === 'base' && workflow.worktree?.enabled === false) {
-      source = await recaptureInPlace(host, source, cwd);
-      owner.hold(source);
-      workflow = refuseWorktreeAfterInPlace(
-        await selectBindingWorkflow(host, intent.launch, cwd, source.roots)
-      );
-    }
+    const workflow = selectBindingWorkflow(intent.launch, captured.discovered);
     await assertBindingRequirements(host, intent, workflow);
     const bindingInputs = resolveBindingInputs(intent, workflow);
     // Before it takes a slot, so the refusal lands on the item's stop. A start on another
@@ -518,9 +503,6 @@ async function preparePendingBinding(
   }
   if (disposition.status === 'admitted')
     await startAdmittedRequest(host, failures, disposition.requestId, receiptId);
-  // Now, not at the next drain, which a crash before this leaves it to.
-  if (disposition.status === 'refused' && disposition.atLimitReceiptId !== undefined)
-    await preparePendingBindings(host, failures, pass, [disposition.atLimitReceiptId]);
 }
 
 /** One drain pass's trigger directory, read at most once, and how a rebuild reads a cause. */

@@ -18,7 +18,7 @@ import {
   resetDispatchMocks,
   MockCodebaseNotFoundError,
   MockSessionNotFoundError,
-  canonicalizeProjectPath,
+  canonicalPath,
   makeConversation,
   makeNamedCodebase,
   makePlatform,
@@ -407,7 +407,7 @@ describe('handleMessage — /update-project dispatch', () => {
     expect(mockUpdateCodebase).toHaveBeenCalledWith(
       expect.objectContaining({ id: 'id-my-app', name: 'my-app' }),
       {
-        default_cwd: await canonicalizeProjectPath('/'),
+        default_cwd: await canonicalPath('/'),
       }
     );
     const msg = (platform.sendMessage as ReturnType<typeof mock>).mock.calls[0]?.[1] as string;
@@ -621,7 +621,7 @@ describe('handleMessage — legacy registration recovery', () => {
       { actor: operator }
     );
     expect(mockRepairCodebaseRegistration).toHaveBeenCalledWith('id-my-app', {
-      default_cwd: await canonicalizeProjectPath(replacement),
+      default_cwd: await canonicalPath(replacement),
       kind: 'repo',
     });
     expect(mockCreateCodebase).not.toHaveBeenCalled();
@@ -656,7 +656,7 @@ describe('handleMessage — legacy registration recovery', () => {
     expect(mockUpdateCodebase).toHaveBeenCalledWith(
       expect.objectContaining({ id: 'id-my-app', name: 'my-app' }),
       {
-        default_cwd: await canonicalizeProjectPath('/'),
+        default_cwd: await canonicalPath('/'),
       }
     );
     mockDeleteCodebase.mockClear();
@@ -671,7 +671,7 @@ describe('handleMessage — legacy registration recovery', () => {
     await handleMessage(platform, 'conv-1', '/register-project My-App /', { actor: operator });
     expect(mockUpdateCodebase).not.toHaveBeenCalled();
     expect(mockCreateCodebase).not.toHaveBeenCalled();
-    expect(mockRegisterRepository).toHaveBeenCalledWith(await canonicalizeProjectPath('/'), {
+    expect(mockRegisterRepository).toHaveBeenCalledWith(await canonicalPath('/'), {
       name: 'My-App',
     });
   });
@@ -688,7 +688,7 @@ describe('explicit registration syntax', () => {
     ["/register-project --folder demo /tmp/O'Brien", "/tmp/O'Brien"],
   ])('%s reaches folder registration intact', async (command, path) => {
     expect(await handleRegisterProject(command)).toContain('registered');
-    expect(mockRegisterFolder).toHaveBeenCalledWith(await canonicalizeProjectPath(path), 'demo');
+    expect(mockRegisterFolder).toHaveBeenCalledWith(await canonicalPath(path), 'demo');
   });
 
   test.each([

@@ -94,6 +94,40 @@ export const itemTrackerConfigSchema = z.object({
 });
 export type ItemTrackerConfig = z.infer<typeof itemTrackerConfigSchema>;
 
+/** A GitHub repository as `owner/repo`, in the characters GitHub allows in each part. */
+const githubRepositorySchema = z
+  .string()
+  .regex(/^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/, { error: 'must be owner/repo' });
+
+/** A listed repository, or `owner/*` for every repository the owner's installation reaches. */
+const githubReachEntrySchema = z
+  .string()
+  .regex(/^[A-Za-z0-9-]+\/([A-Za-z0-9._-]+|\*)$/, { error: 'must be owner/repo or owner/*' });
+
+/**
+ * GitHub App settings. `tokenRepositories` maps a repository project, by its `owner/repo`,
+ * to the other repositories its installation tokens may reach; `owner/*` names every
+ * repository that owner's installation can reach. A project without an entry gets tokens
+ * for its own repository only. Global-only, so a repository cannot widen its own credential.
+ */
+export const githubAppConfigSchema = z
+  .object({
+    tokenRepositories: z
+      .record(githubRepositorySchema, z.array(githubReachEntrySchema))
+      .superRefine((entries, ctx) => {
+        // GitHub names are case-insensitive, so two spellings would be one project.
+        const seen = new Set<string>();
+        for (const key of Object.keys(entries)) {
+          const folded = key.toLowerCase();
+          if (seen.has(folded))
+            ctx.addIssue({ code: 'custom', path: [key], message: 'duplicates an earlier project' });
+          seen.add(folded);
+        }
+      }),
+  })
+  .partial();
+export type GitHubAppSettings = z.infer<typeof githubAppConfigSchema>;
+
 /**
  * Run-file retention: how many days an ended run keeps its frozen workflow source,
  * artifacts and log before `archon serve` and `archon workflow wake --watch` remove them.

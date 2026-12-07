@@ -8,6 +8,8 @@ import { ToolCallAttentionSection } from './ToolCallAttentionSection';
 import type { Run } from '../primitives/run';
 import { useRunActions, type RunActions } from '../lib/use-run-actions';
 import { ActionFeedback } from './RunActionButtons';
+import { StuckRunActions, StuckRunReason } from './StuckRunActions';
+import { useStuckRun } from '../lib/use-stuck-run';
 
 type RunWait = NonNullable<Run['wait']>;
 type AttentionWait = Extract<NonNullable<Run['attention']>, { kind: 'attention' }>;
@@ -139,25 +141,17 @@ function GateResolvedHint({
 }
 
 /** Paused-run surfaces: the wait cursor, the approval gate, or the resolved-gate hint. */
-function PausedRunSection({
-  run,
-  inputPromoted,
-  actions,
-}: {
-  run: Run;
-  inputPromoted: boolean;
-  actions: RunActions;
-}): ReactElement {
+function PausedRunSection({ run, actions }: { run: Run; actions: RunActions }): ReactElement {
   const paused = run.status === 'paused';
   return (
     <>
-      {paused && !inputPromoted && run.wait != null ? (
+      {paused && run.wait != null ? (
         <WaitPanel run={run} wait={run.wait} actions={actions} />
       ) : null}
       {/* The context block shows the actual question the agent asked (pulled from the
           last text event), because the approval node's own `message` is usually just a
           pointer ("answer the questions above"). */}
-      {!inputPromoted && run.attention?.kind === 'awaiting_response' ? (
+      {run.attention?.kind === 'awaiting_response' ? (
         <>
           <ApprovalContext run={run} />
           <ApprovalPanel run={run} />
@@ -175,24 +169,24 @@ function PausedRunSection({
  * details" says: why it is not live, an operator pause, an overdue tool call, and a paused
  * run's wait or gate. Each part renders nothing when it does not apply.
  */
-export function RunAttention({
-  run,
-  inputPromoted,
-}: {
-  run: Run;
-  /**
-   * The banner above the feed holds this run's actions, so the card does not repeat them.
-   * Dismissing the banner restores the inline controls.
-   */
-  inputPromoted: boolean;
-}): ReactElement {
+export function RunAttention({ run }: { run: Run }): ReactElement {
   const attentionActions = useRunActions(run);
+  // A run nothing moves says why and offers what does, as on Needs you; its stored wait would
+  // promise a resume that will not come.
+  const stuck = useStuckRun(run);
+  if (stuck !== undefined)
+    return (
+      <div className="mt-2 flex flex-col gap-2">
+        <StuckRunReason stuck={stuck} />
+        <StuckRunActions stuck={stuck} />
+      </div>
+    );
   return (
     <>
       <OwnerObservationHint run={run} className="mt-1" />
       <OperatorPauseHint run={run} className="mt-1" />
       <ToolCallAttentionSection run={run} />
-      <PausedRunSection run={run} inputPromoted={inputPromoted} actions={attentionActions} />
+      <PausedRunSection run={run} actions={attentionActions} />
     </>
   );
 }

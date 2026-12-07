@@ -12,7 +12,7 @@
  * the board names none itself. Which items go in which group, and the numbers the Overview
  * shows, are `packBoard`'s (`factory/lib/board-numbers.ts`).
  */
-import { useEffect, useRef, useState, type ReactElement } from 'react';
+import { useEffect, useRef, useState, type ReactElement, type ReactNode } from 'react';
 import { useParams, useSearchParams } from 'react-router';
 import { useItemAsks } from '../components/ItemAsksSection';
 import { ProjectViewTabs } from '../components/ProjectViewTabs';
@@ -56,6 +56,30 @@ import { isMoving, stageAt } from './board/standing';
 
 // console-token-exception md:min-h-[34rem] -- the board area's floor in a short window: the toolbar, the work orders and room for a card or two.
 const BOARD_AREA = 'flex flex-col md:h-full md:min-h-[34rem] md:shrink-0';
+
+/**
+ * Whether a pack's columns hold a card: an item on a stage, or one merged lately. Its
+ * failed and stopped items are in the decision strip below, not in a column.
+ */
+const columnsHoldACard = (board: PackBoardGroups): boolean =>
+  board.moving.length > 0 || board.merged.recent.length > 0;
+
+/**
+ * Whether the board area fills the window, so each column scrolls on its own: only while a
+ * column holds a card, or while the items are still read. Otherwise it takes what it holds,
+ * and the decisions below are not pushed under a window of empty columns.
+ */
+function useBoardFills(
+  packs: readonly string[],
+  items: readonly ItemRead[],
+  counted: boolean
+): boolean {
+  const places = usePlaces(packs);
+  const now = new Date();
+  return (
+    !counted || packs.some(pack => columnsHoldACard(packBoard(items, pack, now, places.get(pack))))
+  );
+}
 
 /**
  * A column: a group, or one stage, with its stages by their names in the pack, and the kind the
@@ -330,10 +354,13 @@ export function PackBoard({
   earlier = false,
   lit = null,
   itemsError,
+  fills = true,
 }: {
   projectId: string;
   pack: string;
   board: PackBoardGroups;
+  /** The board area fills the window (`useBoardFills`), so the pack's columns grow into it. */
+  fills?: boolean;
   /** The stage each item is at (`placeFor`); absent until the pack's graph and view are read. */
   place?: Place;
   /** Every item is read, so Merged and the Table are whole. */
@@ -367,7 +394,10 @@ export function PackBoard({
     columnOf
   );
   return (
-    <section data-pack={pack} className="mb-4 flex flex-col md:min-h-80 md:flex-1">
+    <section
+      data-pack={pack}
+      className={`mb-4 flex flex-col ${fills ? 'md:min-h-80 md:flex-1' : ''}`}
+    >
       <h2 className="text-sm font-medium text-text-primary">{pack}</h2>
       {error !== undefined ? (
         // With no stages there are no columns: the open items stay in sight under the reason.
@@ -440,6 +470,29 @@ function usePlaces(packs: readonly string[]): ReadonlyMap<string, Place> {
   return places;
 }
 
+/** The board area: see `useBoardFills`. */
+function BoardArea({
+  packs,
+  items,
+  counted,
+  children,
+}: {
+  packs: readonly string[];
+  items: readonly ItemRead[];
+  counted: boolean;
+  children: ReactNode;
+}): ReactElement {
+  const fills = useBoardFills(packs, items, counted);
+  return (
+    <div
+      data-board-area={fills ? 'fills' : 'fits'}
+      className={fills ? BOARD_AREA : 'flex flex-col'}
+    >
+      {children}
+    </div>
+  );
+}
+
 /** "N on a stage": the open items a pack's stage holds, once the packs are read. */
 function OnStageStatus({
   open,
@@ -489,10 +542,12 @@ function PackBoards({
 }): ReactElement {
   const places = usePlaces(packs);
   const now = new Date();
+  const fills = useBoardFills(packs, items, counted);
   return (
     <>
       {packs.map(pack => (
         <PackBoard
+          fills={fills}
           key={pack}
           projectId={projectId}
           pack={pack}
@@ -612,9 +667,8 @@ export function BoardPage(): ReactElement {
           <ProjectViewTabs projectId={projectId} active="board" />
         </header>
         <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-4 pb-4 pt-4 md:px-6">
-          {/* The board area fills the window's height, so each column scrolls on its own; what
-              follows it runs on below, in the page's scroll. */}
-          <div className={BOARD_AREA}>
+          {/* What follows the board area runs on below it, in the page's scroll. */}
+          <BoardArea packs={packs} items={items} counted={every.data !== undefined}>
             {/* No card and no header counts needs-you while the asks are unread; said once here,
                 above every pack's columns and either view, rather than per card (#258). */}
             {itemAsks === 'failed' && attentionError !== undefined ? (
@@ -640,7 +694,7 @@ export function BoardPage(): ReactElement {
               earlier={earlier}
               lit={litIds}
             />
-          </div>
+          </BoardArea>
           <DecisionStrip projectId={projectId} every={every} />
           <BoardSetAside projectId={projectId} packs={packs} every={every.data} matches={matches} />
         </div>

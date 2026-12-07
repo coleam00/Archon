@@ -367,6 +367,39 @@ test('a stopped item says why, links its run and gives what moves it on, and cou
   expect(root.querySelector('[role="status"]')?.textContent).toMatch(/^7\b/);
 });
 
+test('a failed observing run says why, offers resume and abandon, and links the run', async () => {
+  const {
+    stop: _stop,
+    kind: _kind,
+    ...facts
+  } = stopped('run-4', 'issue-302', { workflow: 'inspect' });
+  const root = await mount('/console/p/web/needs-you', undefined, [
+    {
+      ...facts,
+      ref: 'observer-failed:run-4',
+      kind: 'observer_failed',
+      observer: {
+        failedIn: { runId: 'run-4', workflow: 'inspect' },
+        failed: { error: "Bash node 'review' failed: the provider refused the request" },
+      },
+    },
+  ]);
+  const card = root.querySelector('[data-attention-entry="observer-failed:run-4"]');
+  expect(card?.textContent).toContain('Observing run failed');
+  expect(card?.textContent).toContain(
+    "inspect failed: Bash node 'review' failed: the provider refused the request"
+  );
+  expect(card?.textContent).toContain('the item did not stop');
+  expect([...(card?.querySelectorAll('button') ?? [])].map(button => button.textContent)).toEqual([
+    'Resume',
+    'Abandon',
+  ]);
+  expect([...(card?.querySelectorAll('code') ?? [])].map(code => code.textContent)).toEqual([
+    'archon workflow run --supersedes run-4',
+  ]);
+  expect(card?.querySelector('a')?.getAttribute('href')).toContain('run-4');
+});
+
 test('the item filter applies to stopped items, and a stop alone is not nothing open', async () => {
   const root = await mount('/console/p/web/needs-you?item=300', undefined, [failed, refused]);
   expect(

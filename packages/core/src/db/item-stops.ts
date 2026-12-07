@@ -8,7 +8,6 @@ import type { StoppedItemRunsScope } from '@archon/workflows/store';
 import {
   ASKS_SETTLED_SOURCE_ACTOR,
   RUN_ENDED_SOURCE_ACTOR,
-  START_LIMIT_SOURCE_ACTOR,
   sourceReceiptInputSchema,
 } from '@archon/workflows/schemas/resource-start';
 import {
@@ -19,11 +18,15 @@ import {
   type StoppedLimit,
   type StoppedRefusal,
 } from '@archon/workflows/schemas/run-metadata';
+import {
+  OBSERVER_FAILED_METADATA_KEY,
+  observerFailedRecorded,
+} from '@archon/workflows/schemas/item-role';
 import type { RefusalCause } from '@archon/workflows/schemas/binding-refusal';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { SourceReceiptAcceptance } from '@archon/workflows/schemas/resource-start';
 import { getDialect, pool } from './connection';
-import { stepRun } from './item-step';
+import { recordedText, stepRun } from './item-step';
 import type { TransactionQuery as Query } from './resource-slots';
 import {
   normalizeMetadata,
@@ -64,8 +67,13 @@ export async function listStoppedItemRuns(
     ),
     scope === undefined ? undefined : [...scope.runs, ...scope.items]
   );
+  return readableRuns(result.rows);
+}
+
+/** The rows as runs, each one that does not read reported in its place. */
+function readableRuns(rows: readonly WorkflowRunRow[]): AttentionRead<WorkflowRun>[] {
   const runs: AttentionRead<WorkflowRun>[] = [];
-  for (const row of result.rows) {
+  for (const row of rows) {
     try {
       runs.push(normalizeWorkflowRun(row));
     } catch {
@@ -154,6 +162,74 @@ export function stoppedItemRunsSql(scope?: { runs: number; items: number }): str
 }
 
 /**
+ * The failed observing runs attention still tells of (`IWorkflowStore.listFailedObserverRuns`).
+ * Kept apart from the stops above: none of these stops its item, and no step on the item closes
+ * one, only a later run of its own workflow.
+ */
+export async function listFailedObserverRuns(
+  runIds?: readonly string[]
+): Promise<AttentionRead<WorkflowRun>[]> {
+  if (runIds?.length === 0) return [];
+  const tie = getDialect().rowOrderTieBreaker;
+  const named =
+    runIds === undefined
+      ? ''
+      : `r.id IN (${runIds.map((_, index) => `$${String(index + 1)}`).join(', ')}) AND `;
+  const text = (path: string): string => getDialect().jsonText('r.metadata', path);
+  const result = await pool.query<WorkflowRunRow>(
+    `SELECT r.*, CAST(r.origin AS TEXT) AS origin
+       FROM remote_agent_workflow_runs r
+      WHERE ${named}r.status = 'failed' AND r.item_id IS NOT NULL AND r.parent_run_id IS NULL
+        AND ${text(OBSERVER_FAILED_METADATA_KEY)} IS NOT NULL
+        -- A failed run with a scheduled resume is due to move on by itself.
+        AND ${text('scheduled_resume.resumeAt')} IS NULL
+        AND COALESCE(${text(`${RUN_STOP_REASON_METADATA_KEY}.reason`)}, '') <> 'outcome_unknown'
+        AND NOT EXISTS (
+          SELECT 1 FROM remote_agent_workflow_runs n
+           WHERE n.item_id = r.item_id AND n.workflow_name = r.workflow_name
+             AND ${startedAfter('n', 'r', tie)})
+      ORDER BY r.started_at, r.${tie}`,
+    runIds === undefined ? undefined : [...runIds]
+  );
+  return readableRuns(result.rows).filter(
+    run => 'type' in run || observerFailedRecorded(run.metadata)
+  );
+}
+
+/** SQL true when run `later` started after run `earlier`, in the order the stops use. */
+function startedAfter(later: string, earlier: string, tie: string): string {
+  return `${later}.started_at >= ${earlier}.started_at
+             AND (${later}.started_at > ${earlier}.started_at
+               OR (${later}.started_at = ${earlier}.started_at AND ${later}.${tie} > ${earlier}.${tie}))`;
+}
+
+/**
+ * Before deleting runs, remove the fact a failed observing run is listed by from those an
+ * item's deleted run of the same workflow came after: that run closed the entry, and without
+ * it the old failure would be listed again. A failed run whose metadata does not parse records
+ * nothing, and must not keep another run from being deleted.
+ */
+export async function closeObserverFailuresBefore(
+  query: Query,
+  ids: readonly string[]
+): Promise<void> {
+  if (ids.length === 0) return;
+  const dialect = getDialect();
+  const runs = 'remote_agent_workflow_runs';
+  await query(
+    `UPDATE ${runs} SET metadata = ${dialect.jsonRemove('metadata', OBSERVER_FAILED_METADATA_KEY)}
+      WHERE status = 'failed' AND item_id IS NOT NULL
+        AND ${recordedText('metadata', OBSERVER_FAILED_METADATA_KEY)} IS NOT NULL
+        AND EXISTS (
+          SELECT 1 FROM ${runs} n
+           WHERE n.id IN (${ids.map((_, index) => `$${String(index + 1)}`).join(', ')})
+             AND n.item_id = ${runs}.item_id AND n.workflow_name = ${runs}.workflow_name
+             AND ${startedAfter('n', runs, dialect.rowOrderTieBreaker)})`,
+    [...ids]
+  );
+}
+
+/**
  * The run that caused a start, from the receipt's stored source actor: a run whose end (a
  * run-ended binding) or settled asks (an asks-settled binding) started it. Undefined for a
  * start anything else caused (a fire, a schedule, a webhook), whatever its delivery id.
@@ -176,12 +252,10 @@ function storedActor(stored: unknown) {
 /**
  * The run whose stop shows a refused binding start, or undefined when none does: the run,
  * still recorded, whose end or settled asks caused it (`causingRun`). A start limit counts on
- * one item, so a refusal at a limit (`atLimit: true`) and a refusal of the start its limit
- * requested in its place (an at-limit start, whose actor's `id` is the refused start) belong
- * to that item: they follow to the run that caused the refused start, and only while that
- * run is on the item. A linked start refused at its limit has no such run, and is listed on
- * its own item instead. Any other refusal is shown on the run that caused it, whichever item
- * the start was for. The one reader of where a refusal belongs, for the stop written here
+ * one item, so a refusal at a limit (`atLimit: true`) belongs to that item: it shows on the
+ * run that caused it only while that run is on the item. A linked start refused at its limit
+ * has no such run, and is listed on its own item instead. Any other refusal is shown on the
+ * run that caused it, whichever item the start was for. The one reader of where a refusal belongs, for the stop written here
  * and the refused starts listed without one. With the run come its workflow and the key of
  * the item it is on (null for none).
  */
@@ -199,19 +273,8 @@ export async function causingRunOf(
       [start.receiptId, start.bindingId]
     )
   ).rows[0];
-  let stored = row?.source_actor;
-  let atLimit = start.atLimit;
-  const actor = storedActor(stored);
-  if (actor?.source === START_LIMIT_SOURCE_ACTOR) {
-    atLimit = true;
-    stored = (
-      await query<{ source_actor: unknown }>(
-        'SELECT source_actor FROM remote_agent_start_receipts WHERE id = $1',
-        [actor.id]
-      )
-    ).rows[0]?.source_actor;
-  }
-  const runId = causingRun(stored);
+  const { atLimit } = start;
+  const runId = causingRun(row?.source_actor);
   if (runId === undefined) return undefined;
   // A deleted run has no stop to show the refusal on.
   const found = (

@@ -12,7 +12,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { canonicalizeProjectPath } from '@archon/paths';
+import { canonicalPath } from '@archon/paths/canonical-path';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { probeRunOwner } from '@archon/core/services/run-live-owner';
 import { requestDetachedRunStop } from '@archon/core/services/run-owner-stop';
@@ -230,7 +230,7 @@ nodes:
       // symlink; Windows CI's is an 8.3 short path), because the recorded
       // `working_path` is whatever that function returned — a different realpath
       // variant here disagrees with it on Windows (#2927).
-      const resolvedProjectRoot = await canonicalizeProjectPath(projectRoot);
+      const resolvedProjectRoot = await canonicalPath(projectRoot);
       await waitForDetachedRun(() =>
         readRunById(databasePath, created.id)?.working_path === resolvedProjectRoot
           ? true

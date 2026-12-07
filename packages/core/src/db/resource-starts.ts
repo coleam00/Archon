@@ -489,7 +489,7 @@ export async function completeStartBindingPreparation(
 ): Promise<ResourceStartDisposition | HeldPreparation | RefusedPreparation | null> {
   return getDatabase().withTransaction(async query => {
     const binding = await query<Record<string, unknown> & { item_key: string | null }>(
-      // Every column `readStoredIntent` reads, so the at-limit start copies the whole intent.
+      // Every column `readStoredIntent` reads.
       `SELECT * FROM remote_agent_start_receipt_bindings
         WHERE receipt_id = $1 AND binding_id = $2 AND preparation_status = 'preparing' AND preparation_owner = $3${getDialect().rowLock()}`,
       [input.receiptId, input.bindingId, input.ownerId]
@@ -506,10 +506,9 @@ export async function completeStartBindingPreparation(
     const promised = await promisedBranch(query, input.launch);
     if (promised) throw new PromisedCheckoutError(promised);
     const persisted = readStoredIntent(row);
-    const { item, sourceInstanceId } = await namedItem(query, input, row.item_key);
+    const item = await namedItem(query, input, row.item_key);
     const counted = await countStartLimits(query, item, persisted.limit, persisted.grants, {
       ...input,
-      sourceInstanceId,
       persisted,
     });
     if ('refused' in counted) {
@@ -521,14 +520,10 @@ export async function completeStartBindingPreparation(
           input.bindingId,
           input.ownerId,
           counted.refused,
-          storedBindingRefusal('start_limit', { limit: counted.limit, atLimit: counted.atLimit }),
+          storedBindingRefusal('start_limit', { limit: counted.limit }),
         ]
       );
-      return {
-        status: 'refused',
-        reason: counted.refused,
-        ...(counted.atLimit ? { atLimitReceiptId: counted.atLimit.receiptId } : {}),
-      };
+      return { status: 'refused', reason: counted.refused };
     }
     const disposition = await admitResourceStartWithQuery(
       query,
@@ -547,24 +542,21 @@ export async function completeStartBindingPreparation(
 
 /**
  * The item the binding mapped, else the one its receipt named, in the project preparation
- * resolved, and the receipt's source. The item is written with the start request, so a start
- * that waits for capacity already has its item.
+ * resolved. It is written with the start request, so a start that waits for capacity
+ * already has its item.
  */
 async function namedItem(
   query: Query,
   input: PreparedBindingInput,
   bindingItemKey: string | null
-): Promise<{ item: { id: string; key: string } | null; sourceInstanceId: string }> {
-  const receipt = (
-    await query<{ source_instance_id: string; item_key: string | null }>(
-      'SELECT source_instance_id, item_key FROM remote_agent_start_receipts WHERE id = $1',
-      [input.receiptId]
-    )
-  ).rows[0];
-  if (receipt === undefined) throw new Error(`Start receipt '${input.receiptId}' is missing`);
-  const key = bindingItemKey ?? receipt.item_key;
-  const item = key ? { id: await ensureItem(query, input.launch.run.codebase_id, key), key } : null;
-  return { item, sourceInstanceId: receipt.source_instance_id };
+): Promise<{ id: string; key: string } | null> {
+  const receipt = await query<{ item_key: string | null }>(
+    'SELECT item_key FROM remote_agent_start_receipts WHERE id = $1',
+    [input.receiptId]
+  );
+  const key = bindingItemKey ?? receipt.rows[0]?.item_key;
+  if (!key) return null;
+  return { id: await ensureItem(query, input.launch.run.codebase_id, key), key };
 }
 
 export { failStartBindingPreparation } from './refused-preparation';

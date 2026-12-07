@@ -13,21 +13,21 @@ type WorkflowRunBody = Pick<
 >;
 
 /**
- * Start a run: hides the legacy conversation coupling from the console UI.
+ * Start a run: hides the legacy conversation coupling from the console UI. Returns the id of
+ * the run it started, or undefined for a start queued behind other work.
  *
  *   1. POST /api/conversations           → { conversationId, id }
  *      `conversationId` is the platform id (`web-<ts>-<rand>`); the dispatch
  *      route looks the conversation up by platform id, not DB UUID.
- *   2. POST /api/workflows/:name/run     → { accepted, status }
- *      Fire-and-forget. The orchestrator creates the workflow_run row
- *      asynchronously after the HTTP response returns, so we deliberately do
- *      not wait for it here — callers should invalidate the runs cache and
- *      let the list polling surface the new run as it appears.
+ *   2. POST /api/workflows/:name/run     → { accepted, status, runId? }
+ *      The route answers once the dispatch has created its run (`runId`) or
+ *      refused the start. A start queued behind other work has no `runId` yet;
+ *      the runs feed shows it when it starts.
  *
- *      A 4xx answer means the route refused the start before dispatching, so
- *      no run owns the conversation from step 1: startRun soft-deletes it and
- *      rethrows the refusal. A 5xx or a transport failure keeps it, because a
- *      proxy error can hide a start the server accepted.
+ *      A 4xx answer, or any answer that carries a `refusal`, means no run owns
+ *      the conversation from step 1: startRun soft-deletes it and rethrows the
+ *      refusal. Any other 5xx or a transport failure keeps it, because a proxy
+ *      error can hide a start the server accepted.
  *
  *      With files attached the dispatch route accepts multipart/form-data,
  *      mirroring /api/conversations/:id/message. Without files we use JSON.
@@ -41,7 +41,7 @@ export async function startRun({
   tiers,
   aliases,
   adoptRunId,
-}: StartRunArgs): Promise<void> {
+}: StartRunArgs): Promise<string | undefined> {
   const conv = await requestJson('/api/conversations', 'post', { body: { codebaseId: projectId } });
 
   const hasInputs = inputs !== undefined && Object.keys(inputs).length > 0;
@@ -58,16 +58,24 @@ export async function startRun({
   } satisfies WorkflowRunBody;
 
   try {
-    await requestJson('/api/workflows/{name}/run', 'post', {
+    const { runId } = await requestJson('/api/workflows/{name}/run', 'post', {
       params: { name: workflow },
       body: files !== undefined && files.length > 0 ? buildRunForm(body, files) : body,
     });
+    return runId;
   } catch (err) {
-    if (err instanceof HttpError && err.status >= 400 && err.status < 500) {
+    if (err instanceof HttpError && startedNoRun(err)) {
       await discardConversation(conv.conversationId);
     }
     throw err;
   }
+}
+
+/** A 4xx, or an answer that names the dispatch's refusal: no run exists. */
+function startedNoRun(err: HttpError): boolean {
+  if (err.status < 500) return true;
+  const body = err.serverBody;
+  return typeof body === 'object' && body !== null && 'refusal' in body;
 }
 
 /** The refusal is what the operator needs to see, so a failed cleanup is only logged. */

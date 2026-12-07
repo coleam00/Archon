@@ -88,7 +88,11 @@ test('an item a refused start stopped names that start, not a run that ended', (
     questions: [
       {
         kind: 'refused_start',
-        start: { workflow: 'stage-ai', reason: 'no_default_provider' },
+        start: {
+          workflow: 'stage-ai',
+          reason: 'no_default_provider',
+          reasonText: 'no default AI provider is set',
+        },
       },
     ],
   } as unknown as ItemRead;
@@ -97,7 +101,7 @@ test('an item a refused start stopped names that start, not a run that ended', (
     run => run.workflow,
     (_run, outcome) => outcome
   );
-  expect(reason).toBe('The start of stage-ai was refused (no default provider)');
+  expect(reason).toBe('The start of stage-ai was refused: no default AI provider is set');
 });
 
 /** Why an item stopped at its one run needs a decision, for the question attention lists. */

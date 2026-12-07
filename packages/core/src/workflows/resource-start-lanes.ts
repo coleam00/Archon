@@ -20,7 +20,6 @@ import {
   readPrHead,
   readResourceStartReceiptId,
   startCause,
-  type StartCause,
   type CheckoutHandoff,
   type CheckoutHandoffRunMetadata,
   type PreparedWorkflowLaunch,
@@ -28,6 +27,7 @@ import {
 import type { ExecuteWorkflowOptions } from '@archon/workflows/executor';
 import type { ResolvedWorkflow } from '@archon/workflows/schemas/workflow';
 import type { OwnedWorktree, WorkflowRun } from '@archon/workflows/schemas/workflow-run';
+import { runProjectConfigRoot } from '@archon/workflows/workflow-source';
 import { adoptRegisteredWorktree, resolveWorkflowAdoption } from '../operations/workflow-adoption';
 import { ensureIsolationConfigured } from '../orchestrator/dispatch/isolation-resolver';
 import type { Codebase } from '../schemas/codebase';
@@ -83,7 +83,8 @@ export async function assertLaneStartable(
 ): Promise<void> {
   if (lane.kind !== 'worktree' || lane.branch) return;
   ensureIsolationConfigured();
-  await checkWorktreeStartable(worktreeLaneRequest(lane, codebase, '', {}));
+  // Before admission there is no capture yet; the base is checked under the checkout's config.
+  await checkWorktreeStartable(worktreeLaneRequest(lane, codebase, '', {}, codebase.default_cwd));
 }
 
 /**
@@ -148,7 +149,8 @@ function worktreeLaneRequest(
   lane: WorktreeLaneSpec,
   codebase: Codebase,
   identifier: string,
-  cut: LaneCut
+  cut: LaneCut,
+  configRoot: string
 ): RegisteredWorktreeInput['request'] {
   const fromBranch = lane.fromBranch ? toBranchName(lane.fromBranch) : undefined;
   const defaultBranch = codebase.default_branch?.trim();
@@ -169,6 +171,7 @@ function worktreeLaneRequest(
     codebaseId: codebase.id,
     codebaseName: codebase.name,
     canonicalRepoPath: toRepoPath(codebase.default_cwd),
+    configRoot,
     description: `Resource start: ${identifier}`,
   };
 }
@@ -181,13 +184,14 @@ async function worktreeLane(
   platformType: string,
   userId: string | undefined,
   setupExecutor: WorktreeSetupExecutor,
-  cut: LaneCut
+  cut: LaneCut,
+  configRoot: string
 ): Promise<WorktreeLane> {
   ensureIsolationConfigured();
   const adopted = await adoptBranchWorktree(host, lane, codebase);
   if (adopted) return adopted;
   const created = await createRegisteredWorktree(host.records.isolation, {
-    request: worktreeLaneRequest(lane, codebase, identifier, cut),
+    request: worktreeLaneRequest(lane, codebase, identifier, cut, configRoot),
     setupExecutor,
     createdByPlatform: platformType,
     ...(userId ? { createdByUserId: userId } : {}),
@@ -250,7 +254,8 @@ async function continueLane(
   codebase: Codebase,
   platformType: string,
   userId: string | undefined,
-  setupExecutor: WorktreeSetupExecutor
+  setupExecutor: WorktreeSetupExecutor,
+  configRoot: string
 ): Promise<WorktreeLane> {
   ensureIsolationConfigured();
   const { lane } = await resolveWorkflowAdoption({
@@ -294,6 +299,7 @@ async function continueLane(
       codebaseId: codebase.id,
       codebaseName: codebase.name,
       canonicalRepoPath: toRepoPath(codebase.default_cwd),
+      configRoot,
       description: `Resource start: continue run ${handoff.runId}`,
     },
     setupExecutor,
@@ -310,15 +316,15 @@ async function continueLane(
 /**
  * A start its asks' answers caused takes the asking run's checkout only while the worktree
  * that holds it is still there: settling checked it, and a start that runs later checks it
- * again, so neither lane recreates it from the branch. Other hand-offs may recreate it. A
- * start a limit requested in place of a refused one took that start's hand-off, so the
- * refused start's cause decides.
+ * again, so neither lane recreates it from the branch. Other hand-offs may recreate it.
  */
 async function assertAskingWorktree(
   host: WorkflowHost,
   run: Pick<WorkflowRun, 'metadata'>
 ): Promise<void> {
-  const cause = await handoffCause(host, readResourceStartReceiptId(run.metadata));
+  const receiptId = readResourceStartReceiptId(run.metadata);
+  const receipt = receiptId ? await host.deps.store.getStartReceipt(receiptId) : null;
+  const cause = receipt ? startCause(receipt) : null;
   if (cause?.kind !== 'asks_settled') return;
   const asking = await host.deps.store.getWorkflowRun(cause.runId);
   const recorded = asking ? readAsksCheckout(asking) : undefined;
@@ -330,16 +336,6 @@ async function assertAskingWorktree(
     throw new Error(
       `${gone}; its hand-off is refused. Run '${asking?.workflow_name ?? 'the asking workflow'}' again on the item.`
     );
-}
-
-/** The cause of the start receipt `receiptId`, or of the start an at-limit start replaced. */
-async function handoffCause(
-  host: WorkflowHost,
-  receiptId: string | undefined
-): Promise<StartCause | null> {
-  const receipt = receiptId ? await host.deps.store.getStartReceipt(receiptId) : null;
-  const cause = receipt ? startCause(receipt) : null;
-  return cause?.kind === 'start_limit' ? handoffCause(host, cause.receiptId) : cause;
 }
 
 export interface ExecutionLane {
@@ -386,8 +382,9 @@ export async function executionLane(
   const userId = run.user_id ?? undefined;
   const handoff = readCheckoutHandoff(run);
   if (handoff) await assertAskingWorktree(host, run);
+  const configRoot = runProjectConfigRoot(run.metadata, codebase.default_cwd);
   if (handoff?.lane === 'continue')
-    return continueLane(host, handoff, codebase, platformType, userId, setupExecutor);
+    return continueLane(host, handoff, codebase, platformType, userId, setupExecutor, configRoot);
   if (handoff?.lane === 'copy') await assertBranchAtHandoff(codebase, handoff);
   if (lane.kind === 'in-place') return { cwd: input.cwd };
   // A pull-request head is checked out detached at the commit preparation read and recorded,
@@ -406,6 +403,7 @@ export async function executionLane(
     platformType,
     userId,
     setupExecutor,
-    cut
+    cut,
+    configRoot
   );
 }

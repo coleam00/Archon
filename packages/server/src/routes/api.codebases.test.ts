@@ -8,6 +8,7 @@ import { tmpdir } from 'os';
 import { projectKeyForCodebase } from '@archon/paths/archon-paths';
 import { join } from 'path';
 import { isPathInside } from '@archon/paths';
+import { canonicalPath } from '@archon/paths/canonical-path';
 import { removeTempTree } from '@archon/paths/test-utils';
 import {
   toRepoPath,
@@ -33,7 +34,7 @@ import {
 } from '@archon/core/db/codebases';
 import { ProjectRegistrationError } from '@archon/core/handlers/clone';
 import type { ProjectBaseBranchInspection } from '@archon/core';
-import { describe, test, expect, mock, beforeEach, spyOn } from 'bun:test';
+import { describe, test, expect, mock, beforeEach, afterEach, spyOn } from 'bun:test';
 import { OpenAPIHono } from '@hono/zod-openapi';
 import type { ConversationLockManager } from '@archon/core';
 import type { WebAdapter } from '../adapters/web';
@@ -48,6 +49,7 @@ import { makeListDashboardRunsMock, mockAllWorkflowModules } from '../test/workf
 // Capture before Bun replaces the shared export with the route mock.
 const workspacesRoot = join(tmpdir(), '.archon', 'workspaces');
 const insidePath = isPathInside;
+const canonicalForReal = canonicalPath;
 const detectRealRepoRoot = realFindRepoRoot;
 const removeRealWorktree = realRemoveWorktree;
 const checkRealRegistration = realIsWorktreeRegistered;
@@ -204,9 +206,13 @@ mock.module('@archon/core', () => ({
   }),
 }));
 
+const realCanonicalPath = await import('@archon/paths/canonical-path');
+mock.module('@archon/paths/canonical-path', () => ({
+  ...realCanonicalPath,
+  canonicalPath: (path: string) => mockCanonicalize(path),
+}));
 mock.module('@archon/paths', () => ({
   isInsideArchonWorkspaces: (path: string) => insidePath(workspacesRoot, path),
-  canonicalizeProjectPath: (path: string) => mockCanonicalize(path),
   createLogger: () => ({
     fatal: mock(() => undefined),
     error: mock(() => undefined),
@@ -1224,6 +1230,8 @@ describe('POST /api/codebases', () => {
 
 describe('DELETE /api/codebases/:id', () => {
   beforeEach(() => {
+    // Deletion compares checkouts with Git's own registration, which needs the real form.
+    mockCanonicalize.mockImplementation(canonicalForReal);
     // A managed clone's deletion reads every project for one registered inside it.
     mockListCodebaseClaims.mockResolvedValue([]);
     mockGetCodebase.mockReset();
@@ -1246,6 +1254,10 @@ describe('DELETE /api/codebases/:id', () => {
     mockStat.mockImplementation(realStat);
     mockRm.mockReset();
     mockRm.mockImplementation(removeRealDirectory);
+  });
+  // The other tests keep the identity form their fake paths are written in.
+  afterEach(() => {
+    mockCanonicalize.mockImplementation(async path => path);
   });
 
   test('deletes codebase with no isolation environments and returns success', async () => {

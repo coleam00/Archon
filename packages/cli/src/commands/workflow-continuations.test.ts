@@ -536,7 +536,7 @@ test('a watch following the wake job records its last pass, and status reports a
       withoutSleeps(async () => {
         expect(
           await workflowContinuationCommand(host, 'wake', [], { json: true, watch: true })
-        ).toBe(1);
+        ).toBe(0);
       })
     );
     const files = (await readdir(join(home, 'schedules'))).filter(name =>
@@ -638,22 +638,25 @@ test('the last-pass recorder writes one record at a time, each with the parts it
     const job = await withHome(home, undefined, async () => followedWakeJob(true));
     expect(job).toBeDefined();
     const started: WakeLastPass[] = [];
-    let releaseFirst = (): void => undefined;
-    const firstHeld = new Promise<void>(resolve => {
-      releaseFirst = resolve;
-    });
+    const firstStarted = Promise.withResolvers<void>();
+    const firstHeld = Promise.withResolvers<void>();
     const record = lastPassRecorder(job, async (_path, pass) => {
       started.push(pass);
-      if (started.length === 1) await firstHeld;
+      if (started.length > 1) return;
+      firstStarted.resolve();
+      await firstHeld.promise;
     });
 
     const first = record('wake', false, ['database unavailable']);
     const second = record('retention', true, []);
     const third = record('wake', true, []);
-    // The first write is held; the others wait their turn rather than start beside it.
+    // The first write starts only after the recorder reads the earlier record, a file read
+    // of unknown length, so wait for it rather than for a tick. While it is held, the others
+    // wait their turn rather than start beside it.
+    await firstStarted.promise;
     await new Promise(resolve => setTimeout(resolve, 0));
     expect(started).toHaveLength(1);
-    releaseFirst();
+    firstHeld.resolve();
     await Promise.all([first, second, third]);
 
     expect(started.map(pass => [pass.ok, Object.keys(pass.parts).sort()])).toEqual([
@@ -737,7 +740,7 @@ test('a watch runs run-file retention at its start and again after each interval
         for (let tick = 0; tick < 20; tick++) await new Promise(resolve => setImmediate(resolve));
         expect(retentionPass).toHaveBeenCalledTimes(1);
         release?.();
-        expect(await watching).toBe(1);
+        expect(await watching).toBe(0);
       });
     } finally {
       // Whatever failed above, the watcher is stopped and has shut down before the next test.
@@ -834,7 +837,7 @@ test.each([
   }
 );
 
-test('a watch following the wake job stops when its sources file changes', async () => {
+test('a watch following the wake job stops when its sources file changes, and exits 0 after a failed pass', async () => {
   const home = await mkdtemp(join(tmpdir(), 'archon-wake-sources-change-'));
   try {
     await mkdir(join(home, 'schedules'));
@@ -845,6 +848,8 @@ test('a watch following the wake job stops when its sources file changes', async
     await utimes(definition, new Date(0), new Date(0));
     await utimes(sources, new Date(0), new Date(0));
     wakeJobDefinition = definition;
+    // A failed pass earlier in the watch's life does not make the planned stop a failure.
+    scan.mockRejectedValueOnce(new Error('database unavailable'));
     scan.mockImplementationOnce(async () => {
       await writeFile(sources, '{"version":1,"sources":[]} ');
       return [];
@@ -865,7 +870,7 @@ test('a watch following the wake job stops when its sources file changes', async
         ).toBe(0);
       })
     );
-    expect(scan).toHaveBeenCalledTimes(1);
+    expect(scan).toHaveBeenCalledTimes(2);
     expect(output.at(-1)).toEqual({
       ok: true,
       action: 'wake',
@@ -883,7 +888,7 @@ test('a watch following the wake job stops when its sources file changes', async
   }
 });
 
-test('watch continues after a failed pass and returns failure on shutdown', async () => {
+test('watch continues after a failed pass and exits 0 when stopped: the failure is in its record', async () => {
   const { spyOn } = await import('bun:test');
   const originalTimeout = globalThis.setTimeout;
   const timers: {
@@ -899,7 +904,7 @@ test('watch continues after a failed pass and returns failure on shutdown', asyn
   });
   try {
     expect(await workflowContinuationCommand(host, 'wake', [], { json: true, watch: true })).toBe(
-      1
+      0
     );
     expect(scan).toHaveBeenCalledTimes(2);
     expect(output).toEqual([
@@ -1152,7 +1157,7 @@ test.each([false, true])(
     } finally {
       drained.resolve();
     }
-    expect(await command).toBe(failed ? 1 : 0);
+    expect(await command).toBe(0);
     expect(scan).toHaveBeenCalledTimes(1);
   }
 );
@@ -1319,7 +1324,7 @@ test('a host whose drain failed is drained again on the next pass, with no new o
         { json: true, watch: true },
         async () => observed.value
       )
-    ).toBe(1);
+    ).toBe(0);
     expect(output).toContainEqual({
       ok: false,
       action: 'observe',

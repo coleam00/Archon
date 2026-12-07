@@ -18,6 +18,7 @@ import { resolveRunWorkflow } from '../../workflows/resolve-run-workflow';
 import { createSqlWorkflowOperations } from '../../workflows/sql-host';
 import { createWorkflowDeps } from '../../workflows/store-adapter';
 import { getLog } from '../agent-log';
+import { refuseStart } from '../../operations/workflow/launch-outcome';
 import { buildAmbiguousContinuationPrompt } from './resume-prompt';
 import type { DispatchAdoption, DispatchScope } from './scope';
 
@@ -26,20 +27,22 @@ export async function resolveRequestedWorkflow(
   scope: DispatchScope,
   request: WorkflowRequest
 ): Promise<ResolvedWorkflow | undefined> {
-  const { platform, conversationId, runCwd } = scope;
+  const { platform, runCwd } = scope;
   if (request.kind === 'resume') {
     if (!request.run.working_path) {
       getLog().warn({ runId: request.run.id }, 'orchestrator.resume_missing_working_path');
-      await platform.sendMessage(
-        conversationId,
+      await refuseStart(
+        scope,
+        'continuation_refused',
         `Cannot resume ${request.run.id}: missing working path.`
       );
       return undefined;
     }
     const resolved = await resolveRunWorkflow(createWorkflowDeps(), request.run, runCwd, platform);
     if (!resolved.ok) {
-      await platform.sendMessage(
-        conversationId,
+      await refuseStart(
+        scope,
+        'continuation_refused',
         `Cannot continue run \`${request.run.id}\`: ${resolved.message}` +
           (resolved.resumeHint ? ` ${resolved.resumeHint}` : '')
       );
@@ -92,7 +95,7 @@ export async function detectContinuation(
   request: WorkflowRequest,
   workflow: ResolvedWorkflow
 ): Promise<Continuation | undefined> {
-  const { platform, conversationId, actor, declaredContinuation } = scope;
+  const { platform, actor, declaredContinuation } = scope;
   // Resume detection, hoisted above the signature gate ON PURPOSE (#2554).
   //
   // This function continues an existing run in TWO ways: an explicit
@@ -126,8 +129,9 @@ export async function detectContinuation(
       },
       'orchestrator.continuation_ambiguous'
     );
-    await platform.sendMessage(
-      conversationId,
+    await refuseStart(
+      scope,
+      'continuation_refused',
       buildAmbiguousContinuationPrompt(platform, workflow.name, read.candidates, scope.userMessage)
     );
     return undefined;
@@ -148,7 +152,7 @@ export async function detectContinuation(
       resumableRun = await createSqlWorkflowOperations().resumeWorkflow(resumableRun.id, actor);
     } catch (error) {
       if (!(error instanceof RunActionForbiddenError)) throw error;
-      await platform.sendMessage(conversationId, error.message);
+      await refuseStart(scope, 'continuation_refused', error.message);
       return undefined;
     }
   }
