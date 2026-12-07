@@ -9,6 +9,7 @@ import {
   type ForgeResponse,
   type ForgeSubjectRef,
 } from '@archon/forge';
+import { discoverPlugins } from '@archon/forge/discovery';
 import type { ForgeAccessCheck } from '@archon/forge/dispatch';
 import type { ItemTrackerConfig } from '@archon/core/config/config-types';
 import { closeDatabase, getDatabase, resetDatabase } from '@archon/core/db/connection';
@@ -354,20 +355,27 @@ test('a plugin without the comment operation is reported once and nothing is wri
   expect(tracker.health()).toEqual([{ id: 'tracker:acme/widgets', state: 'misconfigured' }]);
 });
 
-test('a forge check that throws is reported with its reason', async () => {
-  const { forge } = fakeForge();
-  const tracker = await activeTracker({
-    ...forge,
-    check: () => Promise.reject(new Error("Invalid forge config in 'config.yaml'")),
+test('a refused forge config is reported with its reason, and any other failed check without its text', async () => {
+  const report = async (failure: () => Promise<never>): Promise<unknown> => {
+    const tracker = await activeTracker({ ...fakeForge().forge, check: failure });
+    return (await tracker.scan())[0];
+  };
+  const misconfigured = {
+    project: PROJECT,
+    outcome: 'misconfigured',
+    errorKind: 'check_failed',
+  };
+  const refusal = await discoverPlugins({
+    config: { scanPath: false, hosts: { 'forge.example/git': 'x' } },
+  }).catch((error: unknown) => error as Error);
+  if (!(refusal instanceof Error)) throw new Error('the config was accepted');
+  expect(await report(() => Promise.reject(refusal))).toEqual({
+    ...misconfigured,
+    message: refusal.message,
   });
-  expect(await tracker.scan()).toEqual([
-    {
-      project: PROJECT,
-      outcome: 'misconfigured',
-      errorKind: 'check_failed',
-      message: "Invalid forge config in 'config.yaml'",
-    },
-  ]);
+  expect(await report(() => Promise.reject(new Error('vendor said token s3cret')))).toEqual(
+    misconfigured
+  );
 });
 
 test('turning the tracker on writes nothing for work that ended before', async () => {

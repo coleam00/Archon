@@ -27,6 +27,7 @@ test('config refuses a host key no remote can match, and keeps every form one ca
     'forge.example:443',
     '[::1]:3000',
     'work_alias',
+    '*.example.com',
   ])
     expect([key, parse(key).success]).toEqual([key, true]);
 });
