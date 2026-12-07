@@ -129,7 +129,7 @@ test('a tier the last save returned can be unset before the next read lands', as
   await click(container, 'Save changes');
   gate.resolve();
   await settle();
-  expect(patches[1]?.body).toEqual({ tiers: { small: null, large: opus } });
+  expect(patches[1]?.body).toEqual({ tiers: { small: null } });
 });
 
 test('an install tiers save still sends null for every blank row', async () => {
