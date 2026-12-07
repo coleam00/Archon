@@ -2933,7 +2933,7 @@ export interface paths {
     };
     get?: never;
     put?: never;
-    /** Resume a failed workflow run (dispatches resume on the parent web conversation) */
+    /** Resume a workflow run; answers once the run continues or the resume is refused */
     post: {
       parameters: {
         query?: never;
@@ -2954,13 +2954,13 @@ export interface paths {
             'application/json': components['schemas']['WorkflowRunActionResponse'];
           };
         };
-        /** @description Bad request */
+        /** @description The run cannot continue as asked, or not on this server */
         400: {
           headers: {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['Error'];
+            'application/json': components['schemas']['ResumeWorkflowRunError'];
           };
         };
         /** @description Run action forbidden */
@@ -2987,7 +2987,7 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['Error'];
+            'application/json': components['schemas']['ResumeWorkflowRunError'];
           };
         };
         /** @description Server error */
@@ -12761,6 +12761,27 @@ export interface components {
     WorkflowRunActionResponse: {
       success: boolean;
       message: string;
+    };
+    ResumeWorkflowRunError: {
+      error: string;
+      detail?: string;
+      refusal?: components['schemas']['ResumeRefusal'];
+    };
+    ResumeRefusal: {
+      /** @enum {string} */
+      kind:
+        | 'not_resumable'
+        | 'awaiting_answer'
+        | 'live_owner'
+        | 'owner_unreachable'
+        | 'run_files_retired'
+        | 'already_continuing'
+        | 'resource_busy'
+        | 'item_held'
+        | 'checkout_held'
+        | 'run_limit_full'
+        | 'checkout_released';
+      holderRunId?: string;
     };
     GateRefusal: components['schemas']['Error'] & {
       childRunId?: string;

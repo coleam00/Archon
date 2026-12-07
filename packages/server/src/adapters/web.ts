@@ -100,6 +100,15 @@ export class WebAdapter implements IPlatformAdapter {
     }
   }
 
+  /**
+   * Send a message that belongs to no chat turn, so no lock release saves it: save it now, and
+   * keep it apart from the text of a turn that is running.
+   */
+  async sendNotice(conversationId: string, message: string): Promise<void> {
+    await this.sendMessage(conversationId, message, { segment: 'new' });
+    await this.persistence.flush(conversationId);
+  }
+
   async sendStructuredEvent(conversationId: string, chunk: PlatformStructuredEvent): Promise<void> {
     let event: string;
 
