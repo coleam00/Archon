@@ -52,6 +52,10 @@ provider sends the same instructions. The request carries the system prompt once
 prompt; a provider that cannot extend its prompt uses them as its system prompt, and a
 `systemPrompt` takes precedence.
 
+The spend limit, fallback model and output schema likewise travel once, on the request:
+`maxBudgetUsd`, `fallbackModel` and `outputFormat`. `nodeConfig` carries only settings
+that have no request field.
+
 ## Streaming event mapping
 
 Each runtime reports its own event types, and the provider maps them to the contract's chunks. The maintained providers own the full mapping, including interrupted tool calls, subtasks, hooks, MCP status and tool-output limits.
@@ -138,6 +142,31 @@ the first slash in a structured reference. These helpers generate the
 `x-archon-normalize` annotation and the matching in-process transform from one
 owner. Scoped process registration applies normalization after validation. Credential lookup has only a model: alternative run branches must agree on its normalization, or lookup returns no vendor.
 
+`z.toJSONSchema` also drops Zod error messages, so declare a field's message with
+`withConfigError` from `@archon/provider-contract`:
+
+```ts
+withConfigError('expected a or b', error => z.enum(['a', 'b'], { error })).optional()
+```
+
+It gives the string to the in-process schema and writes it to the `x-archon-error`
+annotation in the descriptor. A descriptor written by hand can set `x-archon-error`
+directly. The host reports the message for any failure at that field, so state everything
+the field accepts. A field without the annotation gets a generic message.
+
+The host uses the message only when one schema validates the field. It reports a generic
+message where another rule could have refused the value:
+
+- The annotation is inside an `allOf`, `anyOf` or `oneOf` member. Annotate the node that
+  holds the keyword instead.
+- Several property rules apply to the key: a declared property that also matches
+  `patternProperties`, or several matching patterns. When an object sets `propertyNames`,
+  its `additionalProperties` rule applies to declared properties too.
+
+The host also does not read annotations inside a draft-07 tuple, where `items` is an array.
+Use `prefixItems`, which `z.toJSONSchema` writes by default. An annotation on the tuple
+field itself is reported when the field is refused as a whole, such as a value that is not
+an array, but not when one item is refused.
 
 Keep `configSchema` as the fallback schema for install, run, and snapshot when
 `config` is omitted. This fallback is part of protocol 2; it does not provide

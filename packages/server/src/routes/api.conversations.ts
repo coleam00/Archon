@@ -1,5 +1,6 @@
 import { type OpenAPIHono, createRoute } from '@hono/zod-openapi';
 import type { RunActor } from '@archon/core';
+import { executionUserOf } from '@archon/core/operations/run-authorization';
 import { ConversationNotFoundError, generateTitleForUser, resolveTitleRequest } from '@archon/core';
 import * as codebaseDb from '@archon/core/db/codebases';
 import * as conversationDb from '@archon/core/db/conversations';
@@ -149,8 +150,8 @@ export function registerConversationRoutes(
       const codebaseId = c.req.query('codebaseId') ?? undefined;
       const visibility = await requireConversationVisibility(c);
       if ('error' in visibility) return visibility.error;
-      // `mine=true` narrows every platform to the caller. Off enforcement it is
-      // best-effort: it applies only when an identity happens to resolve.
+      // `mine=true` narrows every platform to the caller. Off enforcement an
+      // anonymous request lists everyone's.
       let userId: string | undefined;
       if (c.req.query('mine') === 'true') {
         userId = visibility.kind === 'owner' ? visibility.userId : await resolveWebUserId(c);
@@ -194,7 +195,7 @@ export function registerConversationRoutes(
         visibility.kind === 'owner'
           ? { kind: 'user', userId: visibility.userId }
           : await resolveRunActor(c);
-      const userId = actor.kind === 'user' ? actor.userId : undefined;
+      const { userId } = executionUserOf(actor);
 
       // Validate codebase exists if provided
       if (codebaseId) {
@@ -234,14 +235,17 @@ export function registerConversationRoutes(
         // assistant default — the config-default Codex model may not be usable on the
         // active account (e.g. ChatGPT-plan accounts, #1855). Both calls never throw.
         if (!message.startsWith('/')) {
-          void resolveTitleRequest(conversation.ai_assistant_type, userId).then(titleRequest =>
-            generateTitleForUser(
-              conversation.id,
-              message,
-              titleRequest,
-              getArchonWorkspacesPath(),
-              userId
-            )
+          void resolveTitleRequest(conversation.ai_assistant_type, executionUserOf(actor)).then(
+            titleRequest =>
+              titleRequest
+                ? generateTitleForUser(
+                    conversation.id,
+                    message,
+                    titleRequest,
+                    getArchonWorkspacesPath(),
+                    userId
+                  )
+                : undefined
           );
         }
 

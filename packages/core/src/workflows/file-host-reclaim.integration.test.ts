@@ -143,7 +143,8 @@ async function createClaimant(
   });
   if (claimant === 'proof') await host.deps.store.failWorkflowRun(row.id, 'failure');
   if (claimant === 'env') await host.deps.store.updateWorkflowRun(row.id, { status: 'paused' });
-  if (claimant === 'completed') await host.deps.store.claimPendingWorkflowRun(row.id);
+  if (claimant === 'completed')
+    await host.deps.store.claimPendingWorkflowRun(row.id, undefined, { mutatesCheckout: false });
   if (claimant === 'completed')
     await host.deps.store.completeWorkflowRun(row.id, { duration_ms: 1 });
   return row.id;

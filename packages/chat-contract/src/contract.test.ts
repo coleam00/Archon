@@ -23,7 +23,7 @@ import { runChatConformance, type ChatConformanceFixture } from './conformance';
 import { descriptor } from './fixtures/descriptor';
 
 async function fixture(startError?: Error): Promise<
-  ChatConformanceFixture & {
+  Required<ChatConformanceFixture> & {
     sent: string[];
     events: ChatRunEvent[];
     footers: number[];
@@ -237,6 +237,17 @@ test('bidirectional requests preserve messages, every action result, send, foote
           status: 'failed',
           authoredOutcome: 'failed',
           totalCostUsd: 0.5,
+        },
+      },
+      {
+        destination: 'ops',
+        notice: {
+          type: 'stalled',
+          runId: 'run',
+          workflowName: 'nightly',
+          nodeId: 'inspect',
+          quietSince: '2026-12-07T02:36:00.000Z',
+          tools: ['shell'],
         },
       },
     ];
@@ -512,6 +523,25 @@ test('conformance refuses fabricated inbound success that never reached the host
     ]);
   } finally {
     log.mockRestore();
+  }
+});
+
+test('a plugin without buttons conforms, and the suite says it skipped run actions', async () => {
+  const log = spyOn(console, 'error').mockImplementation(() => {});
+  const warn = spyOn(console, 'warn').mockImplementation(() => {});
+  try {
+    const textOnly = async (): Promise<ChatConformanceFixture> => {
+      const { runAction: _runAction, ...rest } = await fixture();
+      return rest;
+    };
+    expect(await runChatConformance(textOnly)).toEqual([]);
+    expect(warn.mock.calls.flat().join()).toContain('skipped run actions');
+    warn.mockClear();
+    expect(await runChatConformance(() => fixture())).toEqual([]);
+    expect(warn).not.toHaveBeenCalled();
+  } finally {
+    log.mockRestore();
+    warn.mockRestore();
   }
 });
 

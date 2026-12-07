@@ -1,4 +1,5 @@
 import { createLogger } from '@archon/paths';
+import { maskRemoteCredentials, parseGitRemote } from '@archon/paths/git-remote';
 import { delimiter, join } from 'path';
 import { removeArtifactFile, writeArtifactFile } from './artifact-writes';
 import {
@@ -24,38 +25,29 @@ function getLog(): ReturnType<typeof createLogger> {
 }
 
 /**
- * Parse `owner/repo` from a codebase's stored remote URL, which is the raw
- * `git remote get-url origin` value for locally registered repos. Accepts URL
- * forms (`https://`, `ssh://`, with or without userinfo) and scp-like
- * `[user@]github.com:owner/repo`. Returns null when the host is not github.com
- * so the caller can fall through to env-inheritance.
+ * The `owner/repo` of a codebase's stored remote, which is the raw
+ * `git remote get-url origin` value for locally registered repos. Returns null
+ * when the host is not github.com so the caller can fall through to
+ * env-inheritance.
  *
- * Throws when the host is github.com but the path is not exactly `owner/repo`:
- * falling through there would let nodes run on whatever GitHub credential the
- * host process holds instead of the App installation token.
+ * Throws when the remote is on github.com but is not exactly `owner/repo`, and
+ * when an http(s) remote cannot be read, since an HTTP client may still reach
+ * github.com through it: falling through there would let nodes run on whatever
+ * GitHub credential the host process holds instead of the App installation token.
+ * The remote is never in the error: it can embed credentials in its userinfo.
  */
-function parseGithubRepoUrl(url: string): { owner: string; repo: string } | null {
-  let host: string;
-  let path: string;
-  if (url.includes('://')) {
-    try {
-      ({ hostname: host, pathname: path } = new URL(url));
-    } catch {
-      return null;
-    }
-  } else {
-    const scp = /^(?:[^@/]+@)?([^:/]+):(.*)$/.exec(url);
-    if (!scp) return null;
-    [, host, path] = scp;
+function githubAppRepository(remote: string): { owner: string; repo: string } | null {
+  const parsed = parseGitRemote(remote);
+  if (parsed.kind === 'unrecognized') {
+    if (/^\s*https?:/i.test(remote)) throw new Error('Codebase repository URL cannot be read');
+    return null;
   }
-  host = host.toLowerCase();
+  const { host, segments } = parsed.remote;
   if (host !== 'github.com' && host !== 'www.github.com') return null;
-  const [owner, repo, ...rest] = path
-    .replace(/^\/+|\/+$/g, '')
-    .replace(/\.git$/i, '')
-    .split('/');
+  const [owner, name, ...rest] = segments;
+  // The parser strips only a lowercase suffix; no GitHub repository name ends in `.GIT`.
+  const repo = name?.replace(/\.git$/i, '');
   if (!owner || !repo || rest.length > 0) {
-    // The URL is not logged: a stored remote can embed credentials in its userinfo.
     throw new Error('Codebase repository URL is on github.com but names no owner/repo');
   }
   return { owner, repo };
@@ -110,17 +102,18 @@ export async function resolveWorkflowGithubEnvironment(
 async function resolveAppInstallationForWorkflow(
   deps: WorkflowGithubDeps,
   codebase: WorkflowGithubCodebase | undefined
-): Promise<{ token: string; repo: string; app: GithubApp } | undefined> {
+): Promise<{ token: string; repo: string; remote: string; app: GithubApp } | undefined> {
   const app = deps.githubApp;
   if (!codebase || !app) return undefined;
   const record = typeof codebase === 'string' ? await deps.store.getCodebase(codebase) : codebase;
   if (!record?.repository_url) return undefined;
-  const parsed = parseGithubRepoUrl(record.repository_url);
+  const parsed = githubAppRepository(record.repository_url);
   if (!parsed) return undefined;
   const token = await app.resolveInstallationToken(parsed.owner, parsed.repo);
   if (!token) throw new Error('GitHub App token resolution returned no installation token');
-  getLog().debug({ owner: parsed.owner, repo: parsed.repo }, 'workflow.bot_github_token_injected');
-  return { token, repo: `${parsed.owner}/${parsed.repo}`, app };
+  const remote = maskRemoteCredentials(record.repository_url);
+  getLog().debug({ remote }, 'workflow.bot_github_token_injected');
+  return { token, repo: `${parsed.owner}/${parsed.repo}`, remote, app };
 }
 
 /**
@@ -134,14 +127,14 @@ async function resolveAppInstallationForWorkflow(
  * so a PATH key here would sit beside the inherited `Path`.
  */
 function resolveGithubCliShimEnv(
-  installation: { repo: string; app: GithubApp },
+  installation: { repo: string; remote: string; app: GithubApp },
   runPath: string | undefined
 ): Record<string, string> {
   const port = process.env.ARCHON_PORT;
   if (process.platform === 'win32' || !port) {
     getLog().warn(
       {
-        repo: installation.repo,
+        remote: installation.remote,
         reason: process.platform === 'win32' ? 'windows_unsupported' : 'archon_port_unset',
       },
       'workflow.gh_token_refresh_unavailable'

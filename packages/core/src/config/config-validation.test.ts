@@ -45,7 +45,7 @@ assistants:
 `);
 
       await expect(loadGlobalConfig()).rejects.toThrow(
-        /assistants\.codex\.modelReasoningEffort.*"minimal"\|"low"\|"medium"\|"high"/
+        /assistants\.codex\.modelReasoningEffort.*minimal.*low.*medium.*high/
       );
       await expect(loadGlobalConfig()).rejects.toThrow(join(archonHome, 'config.yaml'));
     });
@@ -71,7 +71,7 @@ assistants:
 `);
 
       await expect(loadRepoConfig('/test/repo')).rejects.toThrow(
-        /assistants\.claude\.settingSources\.0.*"project"\|"user"/
+        /assistants\.claude\.settingSources\.0.*project.*user/
       );
     });
 

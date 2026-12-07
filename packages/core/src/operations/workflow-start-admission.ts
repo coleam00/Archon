@@ -54,7 +54,6 @@ async function adoptionRefusal(
     const adoption = await resolveWorkflowAdoption({
       deps: {
         getRun: id => store.getWorkflowRun(id),
-        getActiveRunByPath: (...args) => store.getActiveWorkflowRunByPath(...args),
         findEnvironmentByPath: (...args) =>
           sqlIsolation.findLatestByCodebaseAndWorkingPath(...args),
       },

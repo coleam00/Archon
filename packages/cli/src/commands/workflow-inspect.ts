@@ -1,3 +1,4 @@
+import { formatAge } from '@archon/paths/duration';
 import type { RunThroughput } from '@archon/workflows/throughput';
 import { printRunThroughput } from './workflow-throughput';
 import { printItemLine } from './workflow-run-items';
@@ -35,7 +36,7 @@ import type {
 } from '@archon/workflows/schemas/workflow-run';
 import { CLI_WORKFLOW_SURFACE, attentionAnswerLines } from '@archon/workflows/deps';
 import { writeJsonLine, writeStderr } from '../utils/stdout';
-import { formatAge, getLog } from './workflow-shared';
+import { getLog } from './workflow-shared';
 import type { LatestWorkflowNotice } from '@archon/workflows/workflow-notice';
 import { formatUsageReport } from '@archon/workflows/run-usage-format';
 import type { RunUsageReport } from '@archon/workflows/schemas/run-usage-report';

@@ -16,8 +16,9 @@ import { heldStartsSql, preparingBindingsSql } from '../install-hold';
 import { refusedStartBindingsSql } from '../refused-starts';
 import { dashboardRunsCountsSql, dashboardRunsListSql } from '../workflow-run-lists';
 import { countedTrees, liveItemRuns, resourceStartOccupancy } from '../resource-slots';
+import { checkoutHoldersQuery } from '../isolation-env-users';
 import { dueWorkflowContinuationsSql } from '../workflow-run-waits';
-import { activeWorkflowRunByPathQuery } from '../workflow-run-reads';
+import { startHoldersSql } from '../isolation-env-users';
 import { stoppedItemRunsSql } from '../item-stops';
 import { listItemLinksSql } from '../item-links';
 import { itemPrioritySql } from '../item-priorities';
@@ -643,10 +644,10 @@ describe('dashboard run list indexes', () => {
   });
 });
 
-describe('run indexes for admission, the path lock and the wake pass', () => {
+describe('run indexes for admission, the checkout rule and the wake pass', () => {
   /**
-   * Admission reads live runs inside its write transaction, the path lock looks up one
-   * checkout, and the wake pass runs every 5 s. Each must read only live runs or wake
+   * Admission reads live runs inside its write transaction, the checkout rule looks up one
+   * checkout there, and the wake pass runs every 5 s. Each must read only live runs or wake
    * candidates, never the terminal history, whether or not the database has statistics.
    */
   test('are created on an existing database and keep each read off run history', async () => {
@@ -735,17 +736,17 @@ describe('run indexes for admission, the path lock and the wake pass', () => {
       countedTrees: await captured(query => countedTrees(query)),
       occupancy: await captured(
         query => resourceStartOccupancy(query, 'res', 1),
-        sql => sql.includes('holds_path')
+        sql => sql.includes('foreign_membership')
       ),
       wake: dueWorkflowContinuationsSql(),
-      pathLock: activeWorkflowRunByPathQuery('/w/7').sql,
+      startHolders: startHoldersSql(),
     };
 
     // Every access to the run table goes through the primary key or an index that holds only
     // live runs or wake candidates. Other tables (q, h) and the recursive CTE are not runs. The
     // status index searched by status is bounded too where the only status term is
     // `liveRunCondition()`, whose equalities name live statuses; the wake query names its index.
-    const runTable = /^(SCAN|SEARCH) (remote_agent_workflow_runs|w|p|r)\b/;
+    const runTable = /^(SCAN|SEARCH) (remote_agent_workflow_runs|w|p|r|l)\b/;
     const bounded =
       /USING (COVERING )?INDEX (idx_workflow_runs_(live|live_path|wake)\b|sqlite_autoindex_remote_agent_workflow_runs_1 \(id=\?\))/;
     const liveStatusSearch = /USING (COVERING )?INDEX idx_workflow_runs_status \(status=\?\)$/;
@@ -783,6 +784,43 @@ describe('run indexes for admission, the path lock and the wake pass', () => {
     expect(entries('idx_workflow_runs_live')).toBe(live.running + live.paused);
     expect(entries('idx_workflow_runs_live_path')).toBe(live.running + live.paused);
     expect(entries('idx_workflow_runs_wake')).toBe(live.paused + live.due);
+  });
+});
+
+describe('checkout holder indexes', () => {
+  /**
+   * Every removal and start reads a checkout's holders, so the read must look each one up and
+   * never walk runs, bindings or asks. SQLite uses an expression index only when the read spells
+   * its expression the same way, so this also holds the two spellings together.
+   */
+  test('serve every lookup of the holder read', async () => {
+    const path = await upgradeFixturePath();
+    await new SqliteAdapter(path).close();
+    const { sql } = checkoutHoldersQuery('env', { release: { kind: 'settled' } });
+    const plan = (raw_query(path, `EXPLAIN QUERY PLAN ${sql}`) as { detail: string }[]).map(
+      row => row.detail
+    );
+    for (const index of [
+      'idx_workflow_runs_env',
+      'idx_workflow_runs_owned_env',
+      'idx_workflow_runs_handoff_from',
+      'idx_start_binding_checkout_from',
+    ]) {
+      expect(plan.join('\n')).toContain(`USING INDEX ${index} (<expr>=?)`);
+    }
+    expect(plan.join('\n')).toContain(
+      'idx_workflow_runs_codebase_path (codebase_id=? AND working_path=?)'
+    );
+    expect(plan.join('\n')).toContain(
+      'idx_workflow_runs_asks_worktree (codebase_id=? AND <expr>=?)'
+    );
+    // What is left to scan are the statement's own small results, not tables.
+    const scanned = plan.filter(detail => detail.startsWith('SCAN')).map(d => d.split(' ')[1]);
+    expect(
+      scanned.filter(
+        name => !['CONSTANT', 'attached', 'claimants', 'base', 'o', 's', 'w', 'k'].includes(name)
+      )
+    ).toEqual([]);
   });
 });
 

@@ -1,4 +1,5 @@
 import {
+  CONFIG_ERROR_MESSAGE_KEY,
   CONFIG_STRING_NORMALIZATION_KEY,
   configStringNormalizationSchema,
   normalizeConfigString,
@@ -281,4 +282,49 @@ export function scopedConfigSchema(
   return z
     .preprocess(value => project(value, schema, true), validator)
     .transform(value => project(value, schema, true, true));
+}
+
+/** The schemas that validate the value under `key` of a value `node` validates. */
+function childNodes(node: z.core.JSONSchema.BaseSchema, key: PropertyKey): JsonSchema[] {
+  if (typeof key === 'number') {
+    const item = node.prefixItems?.[key] ?? node.items;
+    return item === undefined || Array.isArray(item) ? [] : [item];
+  }
+  const name = String(key);
+  const properties = node.properties ?? {};
+  const declared = [
+    ...(Object.hasOwn(properties, name) ? [properties[name]] : []),
+    ...Object.entries(node.patternProperties ?? {})
+      .filter(([pattern]) => new RegExp(pattern).test(name))
+      .map(([, child]) => child),
+  ];
+  // With propertyNames, Zod checks declared properties against additionalProperties too.
+  if (node.additionalProperties === undefined || (declared.length > 0 && !node.propertyNames))
+    return declared;
+  return [...declared, node.additionalProperties];
+}
+
+/**
+ * The message (`CONFIG_ERROR_MESSAGE_KEY`) declared for the field at `path`, when exactly one
+ * schema validates that field. Where several could have refused the value (a composition keyword,
+ * or overlapping property rules) this returns undefined, because a hint from a rule that did not
+ * fail is worse than the generic message.
+ */
+export function configErrorMessageAt(
+  schema: z.core.JSONSchema.BaseSchema,
+  path: readonly PropertyKey[]
+): string | undefined {
+  const visit = (node: JsonSchema, rest: readonly PropertyKey[]): string | undefined => {
+    if (typeof node !== 'object') return undefined;
+    const message = node[CONFIG_ERROR_MESSAGE_KEY];
+    if (rest.length === 0 && typeof message === 'string') return message;
+    const { conjuncts, alternatives } = applicators(node, schema);
+    const applied = conjuncts.length + alternatives.length;
+    if (node.$ref && applied === 1) return visit(conjuncts[0], rest);
+    if (applied > 0 || rest.length === 0) return undefined;
+    const [key, ...tail] = rest;
+    const children = childNodes(node, key);
+    return children.length === 1 ? visit(children[0], tail) : undefined;
+  };
+  return visit(schema, path);
 }

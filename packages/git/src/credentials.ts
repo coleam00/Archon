@@ -1,3 +1,4 @@
+import { maskRemoteCredentialsInText } from '@archon/paths/git-remote';
 import type { CloneCredentials } from './repo';
 
 export function githubTokenCredentials(token: string): CloneCredentials {
@@ -40,5 +41,5 @@ export function sanitizeGitError(error: unknown, credentials?: CloneCredentials)
         .sort((left, right) => right.length - left.length)
     : [];
   for (const value of credentialValues) message = message.replaceAll(value, '***');
-  return message;
+  return maskRemoteCredentialsInText(message);
 }

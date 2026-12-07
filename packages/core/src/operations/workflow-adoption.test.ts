@@ -74,18 +74,13 @@ function envRow(overrides: Partial<IsolationEnvironmentRow> = {}): IsolationEnvi
 }
 
 function makeDeps(
-  overrides: {
-    run?: WorkflowRun | null;
-    activeHolder?: WorkflowRun | null;
-    environment?: IsolationEnvironmentRow | null;
-  } = {}
+  overrides: { run?: WorkflowRun | null; environment?: IsolationEnvironmentRow | null } = {}
 ): NonNullable<ResolveWorkflowAdoptionArgs['deps']> {
   return {
     existsSync: (p: string): boolean => p === '/ws/repo/.worktrees/run-1',
     branchExists: async (_repo: string, branch: string) => branch === 'alive-branch',
     currentBranch: async (): Promise<string | null> => 'impl-branch',
     getRun: async () => overrides.run ?? null,
-    getActiveRunByPath: async () => overrides.activeHolder ?? null,
     findEnvironmentByPath: async () => overrides.environment ?? null,
   };
 }
@@ -210,20 +205,6 @@ describe('resolveWorkflowAdoption', () => {
         },
       })
     ).rejects.toThrow(/git probe timed out/);
-  });
-
-  test('refuses reuse when another LIVE run holds the same path', async () => {
-    const err = await resolveWorkflowAdoption({
-      ...baseArgs,
-      adoptedRunId: 'run-1',
-      deps: makeDeps({
-        run: runRow(),
-        environment: envRow(),
-        activeHolder: runRow({ id: 'other-run', status: 'running' }),
-      }),
-    }).catch((e: unknown) => e);
-    expect(err).toBeInstanceOf(WorkflowAdoptionError);
-    expect((err as Error).message).toMatch(/held by live run 'other-run'/);
   });
 
   test('checks out the adopted branch when the worktree is gone', async () => {

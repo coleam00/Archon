@@ -167,7 +167,7 @@ type GithubRemote =
  */
 function githubRemote(remoteUrl: string): GithubRemote {
   const parsed = parseGitRemote(remoteUrl);
-  if (!parsed.ok) return { kind: 'none' };
+  if (parsed.kind !== 'git') return { kind: 'none' };
   const remote = parsed.remote;
   const web = [GITHUB_COM_HOST, readGitHubHost()]
     .map(github => (github ? new URL(github.webUrl) : null))
@@ -177,8 +177,7 @@ function githubRemote(remoteUrl: string): GithubRemote {
   if (web.protocol !== 'https:' || web.port !== '') return { kind: 'unaskable' };
   if (
     (remote.form === 'http' || remote.form === 'https') &&
-    (`${remote.form}:` !== web.protocol ||
-      (remote.port !== undefined && remote.port !== (remote.form === 'https' ? 443 : 80)))
+    (`${remote.form}:` !== web.protocol || remote.endpoint !== web.host)
   ) {
     return { kind: 'unaskable' };
   }

@@ -1,3 +1,4 @@
+import { executionUserOf } from '../../operations/run-authorization';
 import { resolveRunContinuation } from '../../operations/workflow-continuation';
 import { assertRunCredentials } from '@archon/workflows/run-preflight';
 import { assertRunForgeAccess } from '@archon/workflows/run-forge-access';
@@ -107,7 +108,7 @@ export async function dispatchOrchestratorWorkflowOwned(target: DispatchTarget):
         codebaseId: codebase.id,
         availableWorkflows: [workflow],
         isolationHints: scope.isolationHints,
-        userId: scope.userId,
+        ...executionUserOf(scope.actor),
         source: scope.source,
         parseWarnings: scope.parseWarnings,
         inputs: resolvedInputs,

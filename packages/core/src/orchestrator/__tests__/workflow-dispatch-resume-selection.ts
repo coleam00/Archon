@@ -395,7 +395,8 @@ export function registerResumeSelectionTests(fixture: ReturnType<typeof setupRou
     expect(mockHydrateResumableRun).toHaveBeenCalledWith(
       expect.anything(),
       expect.objectContaining({ id: 'old-run' }),
-      undefined
+      undefined,
+      { mutatesCheckout: true, workingPath: '/repos/test-repo/worktrees/old' }
     );
     expect(mockExecuteWorkflow).toHaveBeenCalled();
     const callArgs = mockExecuteWorkflow.mock.calls[0] as unknown[];
@@ -404,6 +405,24 @@ export function registerResumeSelectionTests(fixture: ReturnType<typeof setupRou
       'conv-1',
       expect.stringContaining('Found a prior failed run')
     );
+  });
+
+  test('resume request for a run whose checkout another run holds names that run and starts nothing', async () => {
+    const { ResumeCheckoutHeldError } = await import('@archon/workflows/store');
+    const failed = makeResumableRun({ id: 'failed-run', status: 'failed' });
+    mockGetOrCreateConversation.mockResolvedValueOnce(makeDispatchConversation());
+    mockGetCodebase.mockResolvedValueOnce(makeCodebase());
+    mockHandleCommand.mockResolvedValueOnce(fixture.makeWorkflowResult({ resumeRun: failed }));
+    mockHydrateResumableRun.mockRejectedValueOnce(
+      new ResumeCheckoutHeldError(failed.id, 'failed', 'holder-run')
+    );
+    const platform = makeForegroundPlatform();
+    await handleMessage(platform, 'conv-1', '/workflow resume failed-run', { actor: operator });
+    const sent = platform.sendMessage.mock.calls.map(call => String(call[1])).join('\n');
+    expect(sent).toContain('**test-workflow** cannot resume yet.');
+    expect(sent).toContain('holder-run');
+    expect(mockExecuteWorkflow).not.toHaveBeenCalled();
+    expect(mockDispatchBackgroundWorkflow).not.toHaveBeenCalled();
   });
 
   test('resume request reports requested run with missing working path', async () => {
@@ -717,7 +736,8 @@ export function registerResumeSelectionTests(fixture: ReturnType<typeof setupRou
     expect(mockHydrateResumableRun).toHaveBeenCalledWith(
       expect.anything(),
       expect.objectContaining({ id: requestedRun.id }),
-      undefined
+      undefined,
+      { mutatesCheckout: true, workingPath: '/repos/test-repo/worktrees/feature' }
     );
   });
 }

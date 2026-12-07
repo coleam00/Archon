@@ -355,7 +355,9 @@ const EVENT_MAPPERS = {
   attention_notice_sent: (raw, base): RunEvent =>
     systemEvent(
       base,
-      raw.data.baseline === true ? 'Attention baseline recorded' : 'Attention notice sent',
+      raw.data.baseline === true && raw.data.delivered !== true
+        ? 'Attention baseline recorded'
+        : 'Attention notice sent',
       readString(raw.data, 'destination')
     ),
   pause_notice_undelivered: (raw, base): RunEvent =>

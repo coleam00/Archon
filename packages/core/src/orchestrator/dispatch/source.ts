@@ -1,3 +1,4 @@
+import { executionUserOf } from '../../operations/run-authorization';
 import { recordWorktreeAdoption } from '@archon/isolation';
 import * as sqlIsolation from '@archon/core/db/isolation-environments';
 import { providerRegistry } from '@archon/providers';
@@ -176,14 +177,14 @@ async function captureFromTaskBranch(
 
 /** The AI configuration a fresh run launches with, read from `configCwd`. */
 export function prepareLaunchAiConfiguration(
-  { codebase, userId, options }: DispatchScope,
+  { codebase, actor, options }: DispatchScope,
   adoption: DispatchAdoption | undefined,
   definition: ResolvedWorkflow,
   configCwd: string
 ): Promise<PreparedAiConfiguration> {
   return prepareRunAiConfiguration(createWorkflowDeps(), definition, configCwd, {
     codebaseId: codebase.id,
-    userId,
+    ...executionUserOf(actor),
     aiConfigurationRun: adoption?.adoptedRun,
     runConfig: options?.runConfig,
     ...(options?.modelOverrides

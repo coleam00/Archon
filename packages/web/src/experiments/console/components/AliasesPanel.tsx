@@ -1,24 +1,43 @@
-import { useEffect, useRef, useState, type ReactElement } from 'react';
+import { useState, type ReactElement } from 'react';
 import * as skill from '../skills';
 import type {
   AliasRowForm,
+  ConfigResponse,
   PiModelInfo,
   ProviderInfo,
   ProviderKeyList,
-  SafeConfigAliases,
   SettingsScope,
+  UpdateAliasesBody,
+  UserAiPrefProblem,
   UserAiPrefs,
 } from '../skills';
-import { useEntity, invalidate } from '../store/cache';
+import { useEntity } from '../store/cache';
 import { K } from '../store/keys';
 import { providerOptionHint } from '../lib/agent-status';
 import { effortOptionsForAgent, normalizeEffortForAgent } from '../lib/model-options';
-import { useCancelledRef } from '../lib/use-cancelled-ref';
-import { errorDetail } from '../lib/http';
+import { changedEntries, useSettingsSave } from '../lib/use-settings-save';
+import { useStoredForm } from '../lib/use-stored-form';
+import { DroppedEntriesNotice } from './DroppedEntriesNotice';
+import { UnusablePrefsNotice } from './UnusablePrefsNotice';
 import { SettingsSection } from './SettingsSection';
 import { UserScopeSlot, userScopeStatus } from './ScopeToggle';
-import { INPUT_CLASS, SELECT_CLASS, SelectShell } from './SettingsFormPrimitives';
+import {
+  INPUT_CLASS,
+  SELECT_CLASS,
+  SelectShell,
+  UninstalledProviderOption,
+} from './SettingsFormPrimitives';
 import { ModelPickerField } from './ModelPickerField';
+
+/** The rows for what `scope` stores, undefined until it has loaded. */
+function storedAliases(
+  scope: SettingsScope,
+  config: ConfigResponse | undefined,
+  userPrefs: UserAiPrefs | undefined
+): AliasRowForm[] | undefined {
+  if (scope === 'user') return userPrefs && skill.seedAliasRows(userPrefs.aliases);
+  return config && skill.seedAliasRows(config.config.aliases);
+}
 
 /**
  * Editor for `@custom` model aliases in two scopes: "This install" writes
@@ -54,25 +73,13 @@ export function AliasesPanel(): ReactElement {
   // install values as "Just me".
   const scope: SettingsScope = userScope.kind === 'available' ? selectedScope : 'install';
 
-  const [rows, setRows] = useState<AliasRowForm[] | null>(null);
-  const baselineRef = useRef('');
-  const baselineNamesRef = useRef<string[]>([]);
-  useEffect(() => {
-    if (config === undefined) return;
-    if (scope === 'user' && userPrefs === undefined) return;
-    const map =
-      scope === 'user' ? userPrefs?.aliases : (config.config as SafeConfigAliases).aliases;
-    const seeded = skill.seedAliasRows(map);
-    setRows(seeded);
-    baselineRef.current = JSON.stringify(seeded);
-    baselineNamesRef.current = Object.keys(map ?? {});
-  }, [config, userPrefs, scope]);
-
-  const [saving, setSaving] = useState(false);
-  const [saveError, setSaveError] = useState<string | null>(null);
-
-  // Guard async setState after unmount (mirrors AgentsPanel's cards).
-  const cancelledRef = useCancelledRef();
+  const stored = storedAliases(scope, config, userPrefs);
+  const { form: rows, setForm: setRows, dirty, reset } = useStoredForm(stored, scope);
+  const { saving, saveError, dropped, saveInstall, saveUser } = useSettingsSave(
+    userPrefs,
+    'Failed to save aliases.',
+    reset
+  );
 
   const loadError = configError ?? providersError;
   if (loadError !== undefined) {
@@ -90,42 +97,35 @@ export function AliasesPanel(): ReactElement {
     );
   }
 
-  const dirty = JSON.stringify(rows) !== baselineRef.current;
-
   const setRow = (index: number, partial: Partial<AliasRowForm>): void => {
-    setRows(rs => (rs === null ? rs : rs.map((r, i) => (i === index ? { ...r, ...partial } : r))));
+    setRows(rs => rs.map((r, i) => (i === index ? { ...r, ...partial } : r)));
   };
   const removeRow = (index: number): void => {
-    setRows(rs => (rs === null ? rs : rs.filter((_, i) => i !== index)));
+    setRows(rs => rs.filter((_, i) => i !== index));
   };
   const addRow = (): void => {
-    setRows(rs =>
-      rs === null
-        ? rs
-        : [...rs, { name: '@', provider: providers[0]?.id ?? '', model: '', effort: '' }]
+    setRows(rs => [...rs, { name: '@', provider: providers[0]?.id ?? '', model: '', effort: '' }]);
+  };
+
+  const onSave = (): void => {
+    // Built inside the save, which reports a name the form rejects.
+    const build = (): UpdateAliasesBody =>
+      skill.buildAliasesUpdate(rows, stored?.map(r => r.name) ?? []);
+    if (scope === 'install') {
+      void saveInstall(async () => skill.updateAliases(build()));
+      return;
+    }
+    void saveUser(async () =>
+      skill.updateUserAliases({ aliases: changedEntries(build().aliases, userPrefs?.aliases) })
     );
   };
 
-  const onSave = async (): Promise<void> => {
-    setSaving(true);
-    setSaveError(null);
-    try {
-      const body = skill.buildAliasesUpdate(rows, baselineNamesRef.current);
-      if (scope === 'user') {
-        await skill.updateUserAliases(body);
-        if (cancelledRef.current) return;
-        invalidate(K.userAiPrefs);
-      } else {
-        await skill.updateAliases(body);
-        if (cancelledRef.current) return;
-        invalidate(K.config);
-      }
-    } catch (e: unknown) {
-      if (cancelledRef.current) return;
-      setSaveError(e instanceof Error ? errorDetail(e) : 'Failed to save aliases.');
-    } finally {
-      if (!cancelledRef.current) setSaving(false);
-    }
+  // A write that names no alias still removes the stored ones that are not valid.
+  const onRemove = ({ name }: UserAiPrefProblem): void => {
+    setScope('user');
+    void saveUser(() =>
+      skill.updateUserAliases({ aliases: name === undefined ? {} : { [name]: null } })
+    );
   };
 
   return (
@@ -139,6 +139,19 @@ export function AliasesPanel(): ReactElement {
         </p>
         <UserScopeSlot status={userScope} scope={scope} onChange={setScope} />
       </div>
+
+      <UnusablePrefsNotice
+        part="aliases"
+        status={userScope}
+        prefs={userPrefs}
+        scope={scope}
+        // Both actions load the rows again, which would discard an unsaved edit.
+        disabled={dirty || saving}
+        onEdit={() => {
+          setScope('user');
+        }}
+        onRemove={onRemove}
+      />
 
       {rows.length === 0 ? (
         <p className="mb-3 font-mono text-console-11 text-text-tertiary">
@@ -179,6 +192,7 @@ export function AliasesPanel(): ReactElement {
                     aria-label="Provider"
                     className={SELECT_CLASS}
                   >
+                    <UninstalledProviderOption provider={row.provider} providers={providers} />
                     {providers.map(p => (
                       <option key={p.id} value={p.id}>
                         {p.displayName}
@@ -239,6 +253,8 @@ export function AliasesPanel(): ReactElement {
         </div>
       )}
 
+      {scope === 'user' ? <DroppedEntriesNotice column="aliases" dropped={dropped} /> : null}
+
       <div className="mt-4.5 flex items-center justify-between gap-3">
         <button
           type="button"
@@ -253,7 +269,7 @@ export function AliasesPanel(): ReactElement {
           ) : null}
           <button
             type="button"
-            onClick={() => void onSave()}
+            onClick={onSave}
             disabled={!dirty || saving}
             className="brand-bar rounded-lg px-4.5 py-2.5 text-console-13 font-bold text-white shadow-[0_8px_22px_-10px_color-mix(in_oklch,var(--brand-magenta),transparent_20%)] transition-all hover:-translate-y-px hover:brightness-110 disabled:translate-y-0 disabled:opacity-40 disabled:shadow-none"
           >

@@ -113,11 +113,14 @@ export function itemStanding(facts: {
     steps.some(run => run.status === wanted);
   const live = steps.filter(run => LIVE_WORKFLOW_STATUSES.includes(run.status));
   // A stop, a refused start and work nothing moves take no answer: they need a decision, so they
-  // do not make the item wait. Every other question is one the item waits on.
+  // do not make the item wait. Every other question but a stall is one the item waits on.
   const needsDecision = (question: StandingQuestion): boolean =>
     question.kind === 'stopped' || question.kind === 'refused_start' || nothingMovesIt(question);
   const stops = facts.questions.filter(needsDecision);
-  const asked = facts.questions.some(question => !needsDecision(question));
+  // A stalled run is still running, so a stall says nothing about where the item stands.
+  const asked = facts.questions.some(
+    question => question.kind !== 'stalled' && !needsDecision(question)
+  );
   const at = live.at(-1) ?? steps.at(-1);
   const failedStop = stops.find(stop => stop.kind === 'stopped' && stop.failed !== undefined);
   // A start refused before launch; one refused at its start limit is not: the limit is the

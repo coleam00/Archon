@@ -42,6 +42,7 @@ import type {
   ProviderDefaultsMap,
   ProviderCapabilities,
 } from '@archon/provider-contract';
+import type { UserAiPrefsLayer } from './base-ai-profile';
 import type { RawAliasesConfig, RawTiersConfig } from './model-validation';
 import type {
   WorkflowRunConfigLayer,
@@ -460,12 +461,8 @@ export interface WorkflowDeps {
    * seams (executor + chat orchestrator) — the deep execution path only ever
    * sees the resolved profile.
    *
-   * Must never throw — return `{}` on any failure so model resolution falls
-   * back to install-wide config exactly as before.
+   * Throws when they cannot be read or are not valid. A start that resolves a model
+   * through them is then refused, never run on install-wide config.
    */
-  getUserAiPrefs?: (userId: string) => Promise<{
-    tiers?: RawTiersConfig;
-    aliases?: RawAliasesConfig;
-    defaultProvider?: string;
-  }>;
+  getUserAiPrefs?: (userId: string) => Promise<UserAiPrefsLayer>;
 }

@@ -140,7 +140,7 @@ function alertRun(run: Run): void {
   try {
     // Workflow name and state only: run output and messages stay in the console.
     const notification = new Notification(run.workflow, {
-      body: runStatusLabel(run, Date.now()),
+      body: runStatusLabel(run),
       tag: run.id,
     });
     notification.onclick = (): void => {

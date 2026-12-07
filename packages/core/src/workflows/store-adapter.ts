@@ -140,7 +140,7 @@ async function requiredCredentialRows(
   });
 }
 
-import { getUserAiPrefs, type UserAiPrefs } from '../db/user-ai-prefs-store';
+import { requireUserAiPrefs } from '../db/user-ai-prefs-store';
 import { sealWorkflowRunConfig, unsealWorkflowRunConfig } from '../config/run-config';
 
 // Compile-time assertion: MergedConfig must remain a structural subtype of WorkflowConfig.
@@ -432,7 +432,6 @@ export function createWorkflowStore(): IWorkflowStore {
     getWorkflowRunForAttention: workflowDb.getWorkflowRunForAttention,
     findChildRuns: workflowDb.findChildRuns,
     getRunAncestry: workflowDb.getRunAncestry,
-    getActiveWorkflowRunByPath: workflowDb.getActiveWorkflowRunByPath,
     listDueWorkflowContinuations: (now, limit = 25) =>
       workflowDb.listDueWorkflowContinuations(now, limit),
     deferWorkflowContinuation: workflowDb.deferWorkflowContinuation,
@@ -690,20 +689,7 @@ export function createWorkflowDeps(
             }
             return { env, files, protectedValues: [...protectedValues] };
           },
-          // Per-user AI prefs (Phase 3): personal tiers/aliases/default-provider,
-          // folded into buildAiProfile as the highest-precedence layer. Non-throwing —
-          // a DB failure means the run falls back to install-wide config.
-          getUserAiPrefs: async (userId: string): Promise<UserAiPrefs> => {
-            try {
-              return await getUserAiPrefs(userId);
-            } catch (err) {
-              getLog().warn(
-                { err: err as Error, userId },
-                'workflow_deps.user_ai_prefs_resolve_failed'
-              );
-              return {};
-            }
-          },
+          getUserAiPrefs: requireUserAiPrefs,
         }
       : // Files hold no stored credentials; providers authenticate through native configuration.
         { isPerUserProviderKeysEnabled: () => isPerUserProviderKeysEnabled() }),

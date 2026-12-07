@@ -1,3 +1,4 @@
+import { EndStalledTurns } from './EndStalledTurns';
 import { ToolCallAttentionSection } from './ToolCallAttentionSection';
 import type { ReactElement } from 'react';
 import { Link } from 'react-router';
@@ -15,8 +16,15 @@ import {
   ensureUtc,
 } from '../lib/format';
 import { useIsDocker, useIdeEnv, openInIde } from '../lib/health';
-import { useStallClock } from '../lib/use-now';
-import { isRunLive, runElapsedLabel, runStatusLabel, statusTextClass } from '../lib/run-status';
+import { useNow } from '../lib/use-now';
+import {
+  isRunLive,
+  isStalled,
+  runElapsedLabel,
+  runStatusLabel,
+  runTone,
+  statusTextClass,
+} from '../lib/run-status';
 import { RunOutcomeBadge } from './RunOutcomeBadge';
 
 interface RunDetailHeaderProps {
@@ -31,10 +39,8 @@ export function RunDetailHeader({
   projectId,
 }: RunDetailHeaderProps): ReactElement {
   const isLive = isRunLive(run);
-  // One clock for the elapsed time, the status label and the stall notice. It keeps
-  // ticking while stall rows show even when the owner is unreachable or unknown, because
-  // the label and the notice both turn on how recent the run's activity is.
-  const now = useStallClock(run, isLive ? 1000 : null);
+  // Moves the elapsed time and a stall's times, which a run with an unknown owner can show too.
+  useNow(isLive || isStalled(run) ? 1000 : null);
   const elapsed = formatElapsed(elapsedSince(runPhaseStart(run), run.finishedAt ?? undefined));
   const isDocker = useIsDocker();
   const ideEnv = useIdeEnv();
@@ -86,13 +92,22 @@ export function RunDetailHeader({
       <div className="flex items-center gap-2">
         <RunStatusDot run={run} live={isLive} />
         <span
-          className={`text-console-11 font-semibold uppercase tracking-console-label ${statusTextClass[run.status]}`}
+          className={`text-console-11 font-semibold uppercase tracking-console-label ${statusTextClass[runTone(run)]}`}
         >
-          {runStatusLabel(run, now)}
+          {runStatusLabel(run)}
         </span>
       </div>
 
-      <ToolCallAttentionSection run={run} now={now} allowEndTurn />
+      <ToolCallAttentionSection run={run} />
+      {/* Kept mounted when the stall clears, so the answer to a request stays readable. */}
+      <div className="w-full px-4 text-xs text-warning empty:hidden">
+        <EndStalledTurns
+          key={run.id}
+          runId={run.id}
+          stalled={isStalled(run)}
+          readRun={() => Promise.resolve(run)}
+        />
+      </div>
       <RunOutcomeBadge outcome={run.outcome} terminalRecord={run.terminalRecord} />
 
       {/* Workflow name */}
@@ -205,8 +220,9 @@ function RunAdoptionLineage({ run }: { run: Run }): ReactElement | null {
 }
 
 function RunStatusDot({ run, live }: { run: Run; live: boolean }): ReactElement {
-  const isRunning = run.status === 'running';
-  const isPaused = run.status === 'paused';
+  const tone = runTone(run);
+  const isRunning = tone === 'running';
+  const isPaused = tone === 'paused';
   return isRunning ? (
     <RunningDot live={live} />
   ) : isPaused ? (

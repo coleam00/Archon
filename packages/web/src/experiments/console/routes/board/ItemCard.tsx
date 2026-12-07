@@ -19,6 +19,7 @@ import {
   type CardProgress,
 } from '../../factory/lib/item-card';
 import { NeedsYouLink } from '../../factory/NeedsYouLink';
+import { StalledLink } from '../../factory/StalledLink';
 import { relativeTime } from '../../lib/format';
 import type { ItemRead } from '../../skills/items';
 import {
@@ -28,6 +29,7 @@ import {
   needsDecision,
   runPath,
   runToOpen,
+  stalledRunId,
   standingRun,
 } from './standing';
 
@@ -135,9 +137,10 @@ export function ItemCard({
 
 /**
  * The card's actions, a row of buttons at its bottom: the PR, "Needs you · N" for open asks,
- * and a run that waits for an answer (not one whose owner is gone). Nothing when it has none. Keyed on the asks, not the
- * state: an item can wait with an open ask its standing names no question for. Each button
- * sits above the card-wide link on its own, so the row's gaps still open the run log.
+ * a run that waits for an answer (not one whose owner is gone), and a stalled run. Nothing when
+ * it has none. Keyed on the asks, not the state: an item can wait with an open ask its standing
+ * names no question for. Each button sits above the card-wide link on its own, so the row's gaps
+ * still open the run log.
  */
 function CardActions({
   read,
@@ -148,24 +151,36 @@ function CardActions({
   projectId: string;
   progress: CardProgress;
 }): ReactElement | null {
-  // A run whose owner is gone waits for no answer: resume, abandon or execute moves it.
+  // A run whose owner is gone waits for no answer: resume, abandon or execute moves it. Nor does
+  // a stalled run, which is still running.
   const [heldByRun] = read.questions.flatMap(question =>
-    question.kind !== 'owner_lost' && 'run' in question && question.run !== undefined
+    question.kind !== 'owner_lost' &&
+    question.kind !== 'stalled' &&
+    'run' in question &&
+    question.run !== undefined
       ? [question.run]
       : []
   );
-  if (progress.pr === null && progress.asks === null && heldByRun === undefined) return null;
+  const stalledRun = stalledRunId(read);
+  if (
+    progress.pr === null &&
+    progress.needsYou === null &&
+    heldByRun === undefined &&
+    stalledRun === undefined
+  )
+    return null;
   return (
     <div data-card-actions className="mt-1 flex flex-wrap items-center gap-2">
       <CardPrButton pr={progress.pr} />
-      {progress.asks === null ? null : (
-        <NeedsYouLink projectId={projectId} itemKey={read.item.key} count={progress.asks.count} />
+      {progress.needsYou === null ? null : (
+        <NeedsYouLink projectId={projectId} itemKey={read.item.key} count={progress.needsYou} />
       )}
       {heldByRun === undefined ? null : (
         <Link to={runPath(projectId, heldByRun.id)} className={CARD_BUTTON}>
           Its run waits for an answer
         </Link>
       )}
+      {stalledRun === undefined ? null : <StalledLink projectId={projectId} runId={stalledRun} />}
     </div>
   );
 }

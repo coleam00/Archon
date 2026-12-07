@@ -7,6 +7,8 @@ import { configSchemas } from './config';
 import { singleVendorCatalog } from '../credential-catalog';
 import { CODEX_CREDENTIAL_ENV } from './credential-env';
 
+const installSchema = z.toJSONSchema(configSchemas.install, { io: 'input' });
+
 export const descriptor = providerPluginDescriptorSchema.parse({
   protocol: PROVIDER_PLUGIN_PROTOCOL,
   id: 'codex',
@@ -24,9 +26,9 @@ export const descriptor = providerPluginDescriptorSchema.parse({
       envVars: [CODEX_CREDENTIAL_ENV.apiKey],
     }).specs,
   },
-  configSchema: z.toJSONSchema(configSchemas.install, { io: 'input' }),
+  configSchema: installSchema,
   config: {
-    install: z.toJSONSchema(configSchemas.install, { io: 'input' }),
+    install: installSchema,
     run: z.toJSONSchema(configSchemas.run, { io: 'input' }),
     snapshot: z.toJSONSchema(configSchemas.snapshot, { io: 'input' }),
     stripUnknownKeys: true,

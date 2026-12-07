@@ -150,7 +150,7 @@ export async function getItemRuns(
 
 /**
  * Every run below item `itemId`'s own runs by `parent_run_id`, reading ids only, in one
- * query. Unbounded, unlike `gatherDescendantRunIds`: a fan-out has no limit on its children,
+ * query. Unbounded: a fan-out has no limit on its children,
  * and a cut-off walk would report an item with an open question as having none.
  * `parent_run_id` is written only when a run is created, naming a run that already exists,
  * so the walk cannot cycle.

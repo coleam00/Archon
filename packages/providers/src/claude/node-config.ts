@@ -350,18 +350,6 @@ function applyPassThroughOptions(options: Options, nodeConfig: NodeConfig): void
   if (nodeConfig.betas !== undefined) {
     options.betas = nodeConfig.betas as Options['betas'];
   }
-  if (nodeConfig.output_format) {
-    options.outputFormat = {
-      type: 'json_schema',
-      schema: nodeConfig.output_format,
-    } as Options['outputFormat'];
-  }
-  if (nodeConfig.maxBudgetUsd !== undefined) {
-    options.maxBudgetUsd = nodeConfig.maxBudgetUsd;
-  }
-  if (nodeConfig.fallbackModel !== undefined) {
-    options.fallbackModel = nodeConfig.fallbackModel;
-  }
 
   // Phase 4 of #975 — enable AI-generated progress summaries for subagents
   // spawned by workflow nodes. Without this, `task_progress` events arrive

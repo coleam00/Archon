@@ -1,6 +1,8 @@
 import { expect, test } from 'bun:test';
 import { join } from 'node:path';
 import { getPluginsPath } from '@archon/paths';
+import { discoverPlugins } from './discovery';
+import { checkForgeAccess } from './dispatch';
 import { ForgeConfigError, hostForgeDiscovery } from './host-plugins';
 
 const env = { ARCHON_HOME: join('/trusted', 'home') };
@@ -26,6 +28,11 @@ test.each([
     { hosts: { 'forge.example': { plugin: 'x', command: 'bin/x' } } },
     'forge.hosts.forge.example.command',
   ],
+  [
+    'a host key with a path',
+    { hosts: { 'forge.example/git': 'x' } },
+    'forge.hosts.forge.example/git',
+  ],
   ['an explicit empty block', null, 'forge'],
 ])('refuses %s, naming the file and key path', async (_case, block, key) => {
   const error = await hostForgeDiscovery(env, {
@@ -35,4 +42,46 @@ test.each([
   expect(error).toBeInstanceOf(ForgeConfigError);
   expect((error as Error).message).toContain(join('/trusted', 'home', 'config.yaml'));
   expect((error as Error).message).toContain(`${key}: `);
+});
+
+test.each([
+  ['the key alone', 'https://me:s3cret@forge.example/a/b', 'x'],
+  ['a key after a space', ' https://me:s3cret@forge.example/a/b', 'x'],
+  ['a password with reserved characters', 'https://me:p/?#\\@s3cret@forge.example/a/b', 'x'],
+  ['a token in the query', 'https://forge.example/a/b?token=s3cret', 'x'],
+  ['a query with an @', 'https://x.example/?user=me@forge.example/a/b&token=s3cret', 'x'],
+  [
+    'another mistake in its entry',
+    'https://me:s3cret@forge.example/a/b',
+    { plugin: 'x', args: ['a'] },
+  ],
+])('never repeats the token of a clone URL used as a host key: %s', async (_case, key, entry) => {
+  const error = await hostForgeDiscovery(env, {
+    readConfig: async () => ({ hosts: { [key]: entry } }),
+    sourcePlugins: [],
+  }).catch((caught: unknown) => caught);
+  expect(error).toBeInstanceOf(ForgeConfigError);
+  expect((error as Error).message).toContain('forge.hosts.https://forge.example/a/b');
+  expect((error as Error).message).not.toContain('s3cret');
+});
+
+test('names a host key with a path beside a mistake in another entry', async () => {
+  const error = await hostForgeDiscovery(env, {
+    readConfig: async () => ({ hosts: { 'forge.example/git': 'x', 'other.example': false } }),
+    sourcePlugins: [],
+  }).catch((caught: unknown) => caught);
+  expect((error as Error).message).toContain('forge.hosts.forge.example/git: ');
+  expect((error as Error).message).toContain('forge.hosts.other.example: ');
+});
+
+test('a config passed in directly is refused the same way, in discovery and in the access check', async () => {
+  const config = { scanPath: false, hosts: { 'https://me:s3cret@forge.example/a/b': 'x' } };
+  const error = await discoverPlugins({ config }).catch((caught: unknown) => caught);
+  expect(error).toBeInstanceOf(ForgeConfigError);
+  expect((error as Error).message).toContain('forge.example/a/b');
+  expect((error as Error).message).not.toContain('s3cret');
+  expect(await checkForgeAccess({ host: 'forge.example', operations: [] }, { config })).toEqual({
+    ok: false,
+    error: { kind: 'process_failed', message: (error as Error).message },
+  });
 });

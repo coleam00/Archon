@@ -49,6 +49,8 @@ export function setupRoutingTests() {
       /** Declared `inputs:` on the resolved workflow (#2554). */
       inputs?: Record<string, { required?: boolean; default?: string }>;
       worktreeEnabled?: boolean;
+      /** The model of the workflow's one agent node. */
+      model?: string;
     } = {}
   ) {
     return {
@@ -64,6 +66,9 @@ export function setupRoutingTests() {
               ...(options.worktreeEnabled === undefined
                 ? {}
                 : { worktree: { enabled: options.worktreeEnabled } }),
+              ...(options.model
+                ? { nodes: [{ id: 'ask', prompt: 'hi', model: options.model }] }
+                : {}),
             }),
             args: options.args ?? 'test message',
             force: options.force,

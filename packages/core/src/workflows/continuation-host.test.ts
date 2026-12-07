@@ -301,6 +301,7 @@ describe('a refused continuation keeps the wake report kinds', () => {
   const blocker = { kind: 'run' as const, id: 'holder' };
   test.each([
     [{ kind: 'item_held', message: 'held', holderRunId: 'holder' }, 'not-accepted'],
+    [{ kind: 'checkout_held', message: 'held', holderRunId: 'holder' }, 'not-accepted'],
     [{ kind: 'already_continuing', message: 'continuing' }, 'not-accepted'],
     [{ kind: 'run_limit_full', message: 'full' }, 'run_limit_full'],
     [{ kind: 'checkout_released', gone: false, message: 'being removed' }, 'failed'],

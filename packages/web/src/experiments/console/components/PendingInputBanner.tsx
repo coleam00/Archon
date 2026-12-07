@@ -7,15 +7,17 @@ import { RunActionBar } from './RunActionBar';
 import { AttentionAnswerPanel } from './AttentionAnswerPanel';
 import { ApprovalPanel } from './ApprovalPanel';
 import { AttentionEntryList } from './AttentionEntryList';
-import { ItemAsksSection, type ItemAsks } from './ItemAsksSection';
+import { AskRows, type AskName } from './AskRows';
+import type { ItemAsks } from './ItemAsksSection';
 import * as skill from '../skills';
 import { errorDetail } from '../lib/http';
 import { invalidate } from '../store/cache';
 import {
   runDetailPath,
-  type AttentionEntry,
+  type ItemAsk,
   type OwnerLostHolder,
   type Run,
+  type RunsAttention,
 } from '../primitives/run';
 import { shortRunId, formatElapsed, elapsedSince } from '../lib/format';
 import { runStatusLabel } from '../lib/run-status';
@@ -32,9 +34,18 @@ interface PendingInputBannerProps {
   itemAsks: ItemAsks;
 }
 
-interface PendingInputListProps extends PendingInputBannerProps {
-  /** Entries no run holds that are not asks, such as stopped items; read-only. */
-  entries?: readonly AttentionEntry[];
+export interface PendingInputListProps {
+  /** What waits, of every kind but the asks, which `itemAsks` holds. */
+  waiting: Pick<RunsAttention, 'runs' | 'ownerLost' | 'entries'>;
+  showProject: boolean;
+  /**
+   * Hides a paused run's card for this session. Only the banner offers it: a Needs you page
+   * shows everything its count counts.
+   */
+  onDismiss?: (runId: string) => void;
+  itemAsks: ItemAsks;
+  nameOf?: (ask: ItemAsk) => AskName;
+  openSingleAsk?: boolean;
 }
 
 /**
@@ -75,8 +86,7 @@ export function PendingInputBanner({
       </div>
       <div className="flex min-h-0 flex-col gap-2 overflow-y-auto px-6">
         <PendingInputList
-          runs={runs}
-          ownerLost={ownerLost}
+          waiting={{ runs, ownerLost, entries: [] }}
           showProject={showProject}
           onDismiss={onDismiss}
           itemAsks={itemAsks}
@@ -86,14 +96,14 @@ export function PendingInputBanner({
   );
 }
 
-/** Everything that waits on the operator, one card each: the banner's list and the Needs you page. */
+/** What waits on the operator, one card each: the banner's list and both Needs you pages'. */
 export function PendingInputList({
-  runs,
-  ownerLost = [],
-  entries = [],
+  waiting: { runs, ownerLost, entries },
   showProject,
   onDismiss,
   itemAsks,
+  nameOf,
+  openSingleAsk,
 }: PendingInputListProps): ReactElement {
   return (
     <>
@@ -104,7 +114,12 @@ export function PendingInputList({
       {runs.map(run => (
         <PendingInputCard key={run.id} run={run} showProject={showProject} onDismiss={onDismiss} />
       ))}
-      <ItemAsksSection {...itemAsks} showProject={showProject} />
+      <AskRows
+        itemAsks={itemAsks}
+        showProject={showProject}
+        nameOf={nameOf}
+        openSingleAsk={openSingleAsk}
+      />
     </>
   );
 }
@@ -112,7 +127,7 @@ export function PendingInputList({
 interface PendingInputCardProps {
   run: Run;
   showProject: boolean;
-  onDismiss: (runId: string) => void;
+  onDismiss?: (runId: string) => void;
 }
 
 function PendingInputCard({ run, showProject, onDismiss }: PendingInputCardProps): ReactElement {
@@ -131,7 +146,7 @@ function PendingInputCard({ run, showProject, onDismiss }: PendingInputCardProps
             className="h-2.5 w-2.5 shrink-0 animate-pulse rounded-full bg-warning"
           />
           <span className="shrink-0 text-console-10 font-semibold uppercase tracking-console-label text-warning">
-            {runStatusLabel(run, Date.now())}
+            {runStatusLabel(run)}
           </span>
           <span className="mx-1 h-3 w-px shrink-0 bg-border" aria-hidden />
           <span className="text-sm font-medium text-text-primary">{run.workflow}</span>
@@ -146,16 +161,18 @@ function PendingInputCard({ run, showProject, onDismiss }: PendingInputCardProps
             <span className="font-mono text-console-11 tabular-nums text-text-tertiary">
               {elapsed}
             </span>
-            <button
-              type="button"
-              onClick={() => {
-                onDismiss(run.id);
-              }}
-              title="Hide until next load — the run stays paused"
-              className="rounded border border-border px-2 py-0.5 text-console-11 text-text-tertiary transition-colors hover:border-border-bright hover:bg-surface-hover hover:text-text-primary"
-            >
-              Dismiss
-            </button>
+            {onDismiss === undefined ? null : (
+              <button
+                type="button"
+                onClick={() => {
+                  onDismiss(run.id);
+                }}
+                title="Hide until next load — the run stays paused"
+                className="rounded border border-border px-2 py-0.5 text-console-11 text-text-tertiary transition-colors hover:border-border-bright hover:bg-surface-hover hover:text-text-primary"
+              >
+                Dismiss
+              </button>
+            )}
           </div>
         </div>
 
