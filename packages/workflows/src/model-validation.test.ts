@@ -25,6 +25,8 @@ import {
   validEffortsForProvider,
   type ModelAliasPreset,
   type ResolvedAiProfile,
+  InstallModelError,
+  resolveInstallModel,
 } from './model-validation';
 import builtInTierDefaults from './defaults/tier-defaults.json';
 import { EFFORT_LEVELS, modelRefSchema } from './schemas';
@@ -933,5 +935,45 @@ describe('model preference lists', () => {
     expect(selectModelRef(['@implementer', 'large'], profile)).toBe('large');
     expect(selectModelRef(['@reviewer', 'medium'])).toBe('medium');
     expect(selectModelRef('@reviewer', profile)).toBe('@reviewer');
+  });
+});
+
+describe('resolveInstallModel', () => {
+  const fast = { '@fast': { provider: 'codex', model: 'gpt-5.5', effort: 'low' as const } };
+  const profile = buildAiProfile('claude', { globalAliases: fast });
+
+  test('a literal model stays on its provider', () => {
+    expect(resolveInstallModel(profile, 'claude', 'sonnet')).toEqual({
+      provider: 'claude',
+      model: 'sonnet',
+    });
+  });
+
+  test('an alias names its preset provider and model', () => {
+    expect(resolveInstallModel(profile, 'claude', '@fast')).toEqual({
+      provider: 'codex',
+      model: 'gpt-5.5',
+      preset: fast['@fast'],
+    });
+  });
+
+  test('a tier resolves through the tier chain', () => {
+    const { preset } = resolveInstallModel(profile, 'claude', 'large');
+    expect(preset).toEqual(profile.aliases.large);
+  });
+
+  test.each([
+    ['an unknown alias', profile, '@missing'],
+    ['a tier nothing sets', buildAiProfile('pi'), 'large'],
+  ])('%s is refused, naming the setting', (_case, inProfile, model) => {
+    const refused = (() => {
+      try {
+        return resolveInstallModel(inProfile, 'claude', model);
+      } catch (error) {
+        return error;
+      }
+    })();
+    expect(refused).toBeInstanceOf(InstallModelError);
+    expect((refused as Error).message).toContain(`assistants.claude.model '${model}'`);
   });
 });

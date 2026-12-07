@@ -16,6 +16,7 @@ import { NoDefaultProviderError } from '@archon/provider-contract';
 import {
   findModelRefPreset,
   isLiteralSpec,
+  resolveInstallModel,
   resolveModelSpec,
   isTierName,
   selectModelRef,
@@ -182,9 +183,9 @@ export function resolveNodeModelScope(
   const fromNode = nodeModel
     ? nodeModelChoice(node, nodeModel, declared, aiProfile)
     : { ...declared, model: undefined, modelOrigin: 'unset' as const };
-  const choice =
+  const choice: ModelChoice =
     fromNode.model === undefined
-      ? { ...fromNode, ...inheritedModel(fromNode.provider, scope, assistantModels) }
+      ? { ...fromNode, ...inheritedModel(fromNode.provider, scope, assistantModels, aiProfile) }
       : fromNode;
 
   // A node that names no model of its own and runs on the workflow's provider inherits
@@ -197,7 +198,7 @@ export function resolveNodeModelScope(
     model: choice.model,
     effort,
     declaredEffort,
-    tier: resolveTier(nodeModel, inheritsWorkflowModel, scope),
+    tier: choice.tier ?? resolveTier(nodeModel, inheritsWorkflowModel, scope),
     preset,
     providerOrigin: choice.providerOrigin,
     modelOrigin: choice.modelOrigin,
@@ -216,6 +217,7 @@ interface ModelChoice extends ProviderChoice {
   model: string | undefined;
   modelOrigin: ResolutionOrigin;
   preset?: ModelAliasPreset;
+  tier?: TierName;
   providerConflict?: NodeModelResolution['providerConflict'];
 }
 
@@ -263,13 +265,37 @@ function providerConflict(
 function inheritedModel(
   provider: string | undefined,
   scope: WorkflowModelScope,
-  assistantModels: Readonly<Record<string, string | undefined>>
-): Pick<ModelChoice, 'model' | 'modelOrigin'> {
+  assistantModels: Readonly<Record<string, string | undefined>>,
+  aiProfile: ResolvedAiProfile | undefined
+): Partial<ModelChoice> & Pick<ModelChoice, 'model' | 'modelOrigin'> {
   if (provider === scope.provider) {
     return { model: scope.model, modelOrigin: scope.model !== undefined ? 'workflow' : 'unset' };
   }
+  const install = installModelChoice(provider, assistantModels, aiProfile);
+  return install ?? { model: undefined, modelOrigin: 'unset' };
+}
+
+/**
+ * `assistants.<provider>.model` as the model of a node or workflow that sets none. A tier
+ * or `@alias` there names its preset's provider too, as it does in chat.
+ */
+function installModelChoice(
+  provider: string | undefined,
+  assistantModels: Readonly<Record<string, string | undefined>>,
+  aiProfile: ResolvedAiProfile | undefined
+): (Partial<ModelChoice> & Pick<ModelChoice, 'model' | 'modelOrigin'>) | undefined {
   const model = provider === undefined ? undefined : assistantModels[provider];
-  return { model, modelOrigin: model !== undefined ? 'assistant config' : 'unset' };
+  if (provider === undefined || model === undefined) return undefined;
+  const resolved = aiProfile ? resolveInstallModel(aiProfile, provider, model) : undefined;
+  if (!resolved?.preset) return { model, modelOrigin: 'assistant config' };
+  return {
+    provider: resolved.provider,
+    providerOrigin: 'assistant config',
+    model: resolved.model,
+    modelOrigin: 'assistant config',
+    preset: resolved.preset,
+    ...(isTierName(model) ? { tier: model } : {}),
+  };
 }
 
 /**
@@ -368,13 +394,22 @@ export function resolveWorkflowModelScope(
   } else if (workflowModel) {
     model = workflowModel;
   }
-  if (provider !== undefined) model ??= assistantModels[provider];
+  let tier = workflowModel && isTierName(workflowModel) ? workflowModel : undefined;
+  if (model === undefined && preset === undefined) {
+    const install = installModelChoice(provider, assistantModels, aiProfile);
+    model = install?.model;
+    if (install?.preset) {
+      ({ provider, preset } = install);
+      providerOrigin = 'assistant config';
+      tier = install.tier;
+    }
+  }
   const conflict = workflowProviderConflict(workflow, aiProfile);
   return {
     provider,
     model,
     preset,
-    tier: workflowModel && isTierName(workflowModel) ? workflowModel : undefined,
+    tier,
     effort: workflow.effort,
     providerOrigin,
     ...(conflict ? { providerConflict: conflict } : {}),

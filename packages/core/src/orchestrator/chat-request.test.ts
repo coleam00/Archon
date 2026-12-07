@@ -34,6 +34,7 @@ import {
   buildAiProfile,
   TIER_SETTINGS_PATH,
   TierResolutionError,
+  resolveInstallModel,
 } from '@archon/workflows/model-validation';
 
 // ─── resolveUserProviderEnvForChat — per-user credential injection ────────────
@@ -689,6 +690,31 @@ describe('resolveChatModelRequest', () => {
     );
     expect(req.provider).toBe('claude');
     expect(req.model).toBe('sonnet');
+  });
+
+  test('install assistants.<p>.model as a ref resolves as it does for a workflow node', () => {
+    const profile = buildAiProfile('claude', {
+      globalAliases: { '@fast': { provider: 'codex', model: 'gpt-5.5' } },
+    });
+    const chat = (model: string) =>
+      resolveChatModelRequest(
+        profile,
+        'claude',
+        {},
+        {
+          assistants: { claude: { model }, codex: {} },
+          tiers: undefined,
+        }
+      );
+    expect(chat('@fast')).toMatchObject({ provider: 'codex', model: 'gpt-5.5' });
+    let refusal = '';
+    try {
+      resolveInstallModel(profile, 'claude', '@missing');
+    } catch (error) {
+      refusal = (error as Error).message;
+    }
+    expect(refusal).toContain('@missing');
+    expect(() => chat('@missing')).toThrow(refusal);
   });
 
   test('a CONFIGURED large tier beats install assistants.<p>.model', () => {

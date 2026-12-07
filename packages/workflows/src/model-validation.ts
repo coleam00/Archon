@@ -38,7 +38,13 @@ import {
   type TierName,
 } from './schemas/model-binding';
 
-import { findPreset, findTierPreset, isTierName, resolveTierWithFallback } from './model-tiers';
+import {
+  findPreset,
+  findTierPreset,
+  isTierName,
+  resolveTierWithFallback,
+  TierResolutionError,
+} from './model-tiers';
 
 export {
   isTierName,
@@ -615,6 +621,48 @@ export function findModelRefPreset(
   return ref.startsWith('@') ? findPreset(profile, ref) : undefined;
 }
 
+/** A `@name` model ref the profile does not define. */
+export class UnknownAliasError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'UnknownAliasError';
+  }
+}
+
+/** An install `assistants.<provider>.model` that names an alias or tier the profile cannot resolve. */
+export class InstallModelError extends Error {
+  constructor(
+    readonly provider: string,
+    readonly model: string,
+    cause: TierResolutionError | UnknownAliasError
+  ) {
+    super(`assistants.${provider}.model '${model}' does not resolve: ${cause.message}`, { cause });
+    this.name = 'InstallModelError';
+  }
+}
+
+/**
+ * An install `assistants.<provider>.model`, read the way a `model:` ref is: a literal model
+ * stays on `provider`, a tier or `@alias` gives its preset's provider and model. Chat and
+ * workflow nodes both read the setting through this, so it means the same in both.
+ */
+export function resolveInstallModel(
+  profile: ResolvedAiProfile,
+  provider: string,
+  model: string
+): { provider: string; model: string; preset?: ModelAliasPreset } {
+  let spec: ResolvedModelSpec;
+  try {
+    spec = resolveModelSpec(profile, model);
+  } catch (error) {
+    if (error instanceof TierResolutionError || error instanceof UnknownAliasError)
+      throw new InstallModelError(provider, model, error);
+    throw error;
+  }
+  if (isLiteralSpec(spec)) return { provider, model: spec.literal };
+  return { provider: spec.provider, model: spec.model, preset: spec };
+}
+
 /**
  * Classify a `model:` reference and resolve it against the profile.
  *   - tier ('small' | 'medium' | 'large') → preset via fallback chain
@@ -631,7 +679,7 @@ export function resolveModelSpec(profile: ResolvedAiProfile, ref: string): Resol
     if (preset) return preset;
     const defined = Object.keys(profile.aliases);
     const list = defined.length > 0 ? defined.join(', ') : '(none)';
-    throw new Error(`Unknown alias '${ref}'. Defined aliases: ${list}`);
+    throw new UnknownAliasError(`Unknown alias '${ref}'. Defined aliases: ${list}`);
   }
 
   return { literal: ref };

@@ -13,7 +13,7 @@ import { NoDefaultProviderError, type ProviderRegistry } from '@archon/provider-
 import { UserAiPrefsError } from './base-ai-profile';
 import { walkProviderInvokingNodes } from './dag/capability-preflight';
 import { readComposedFanOutBody } from './compiled-command';
-import { TierResolutionError } from './model-validation';
+import { InstallModelError, TierResolutionError, UnknownAliasError } from './model-validation';
 import {
   assistantModelDefaults,
   providerConflictKey,
@@ -161,7 +161,7 @@ function recordedModelRefError(error: unknown): boolean {
   return (
     error instanceof TierResolutionError ||
     error instanceof UserAiPrefsError ||
-    (error instanceof Error && error.message.startsWith('Unknown alias '))
+    error instanceof UnknownAliasError
   );
 }
 
@@ -176,6 +176,10 @@ function workflowModelScope(
     return resolveWorkflowModelScope(workflow, assistant, models, validation.aiProfile);
   } catch (error) {
     if (error instanceof NoDefaultProviderError) return unsetModelScope(workflow.effort);
+    if (error instanceof InstallModelError) {
+      pushInstallModelIssue(validation, error);
+      return workflowModelScope(validation, workflow, { ...models, [error.provider]: undefined });
+    }
     if (!recordedModelRefError(error)) throw error;
     return resolveWorkflowModelScope(
       { provider: workflow.provider, effort: workflow.effort },
@@ -215,6 +219,8 @@ function resolveInvocations(
         if (resolved.error instanceof NoDefaultProviderError) {
           const error = new NoDefaultProviderError(validation.providers);
           validation.issues.push(missingProviderIssue(invoked.id, error));
+        } else if (resolved.error instanceof InstallModelError) {
+          pushInstallModelIssue(validation, resolved.error);
         } else if (!recordedModelRefError(resolved.error)) {
           throw resolved.error;
         }
@@ -256,6 +262,17 @@ function providerConflictIssue(
     message: providerConflictMessage(subject, conflict),
     hint: `Remove provider: or set it to '${conflict.resolved}', which the model ref already names`,
   };
+}
+
+/** The install model is a config fault, not a node's: it is reported once per workflow. */
+function pushInstallModelIssue(validation: ResourceValidation, error: InstallModelError): void {
+  if (validation.issues.some(issue => issue.message === error.message)) return;
+  validation.issues.push({
+    level: 'error',
+    field: 'model',
+    message: error.message,
+    hint: `Define it with \`archon ai alias set\` or \`archon ai tier set\`, or set assistants.${error.provider}.model to a model name.`,
+  });
 }
 
 function missingProviderIssue(nodeId: string, error: NoDefaultProviderError): ValidationIssue {
