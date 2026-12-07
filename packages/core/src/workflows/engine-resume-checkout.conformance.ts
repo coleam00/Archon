@@ -4,7 +4,7 @@
  */
 import { expect, onTestFinished, test } from 'bun:test';
 import { existsSync } from 'node:fs';
-import { mkdir, mkdtemp } from 'node:fs/promises';
+import { mkdir, mkdtemp, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
@@ -69,6 +69,20 @@ export function describeEngineResumeCheckoutConformance(
     await expect(resume(recorded, held)).rejects.toThrow('only in the checkout it recorded');
     expect(await read(recorded)).toEqual(['failed', free]);
     expect((await resume(recorded, free)).success).toBe(true);
+
+    // The run recorded a link to its checkout, and the host passes the directory itself.
+    const [real, link] = [join(dir, 'real'), join(dir, 'link')];
+    await mkdir(real);
+    await symlink(real, link, 'junction');
+    const linkedRow = await store.createWorkflowRun({
+      workflow_name: 'embedded',
+      user_message: 'go',
+      working_path: link,
+    });
+    await engine.submit({ ...call(real), workflow, options: { preCreatedRun: linkedRow } });
+    expect(await read(linkedRow.id)).toEqual(['failed', link]);
+    expect(existsSync(join(real, 'ran'))).toBe(true);
+    expect((await resume(linkedRow.id, real)).success).toBe(true);
 
     // A row the host created itself, which failed before the engine claimed it.
     const unplaced = await store.createWorkflowRun({

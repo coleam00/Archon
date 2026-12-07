@@ -1,24 +1,27 @@
 // @archon-test-isolated
 /**
- * A trigger start whose checkout is found only after admission: its branch is checked out in a
- * worktree Archon has no record of, so admission knows the branch and not the path. Real git and
- * SQLite; the admitted start runs here as its `trigger execute` owner would.
+ * A trigger start whose checkout is found held only at its claim: a read-only run joined it after
+ * admission, or a run works in a worktree Archon has no record of, so admission knew the branch
+ * and not the path. Real git and SQLite; the admitted start runs here as its `trigger execute`
+ * owner would.
  */
 import { expect, test } from 'bun:test';
 import { existsSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { getDatabase } from '@archon/core/db/connection';
+import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import {
+  drain,
   execute,
   heldTriggerRun,
   inProcess,
-  readRows,
   registerTriggerScratch,
 } from '../test-support/trigger-scratch';
+import { workflowAttentionCommand, workflowResumeCommand, workflowRunsCommand } from './workflow';
 
 registerTriggerScratch();
 
-test('a trigger start does not run in a checkout another run holds when only its branch was known', async () => {
+test('a trigger start whose checkout is held at its claim fails, is seen, and resumes there once it is free', async () => {
   const fixture = await heldTriggerRun('late-path');
   const ran = join(fixture.root, 'ran');
   writeFileSync(
@@ -33,33 +36,81 @@ test('a trigger start does not run in a checkout another run holds when only its
   fixture.editConfig(config => {
     config.binding.launch.isolation = { kind: 'worktree', branch: 'topic' };
   });
-  await inProcess(fixture.archonHome, async host => {
-    const { store } = host.deps;
-    const start = async () => {
-      const [id] = await fixture.fire(host);
-      const { success } = await execute(host, fixture.hostId, String(id));
-      return { success, run: await store.getWorkflowRun(String(id)) };
-    };
-    // The first start makes the branch's worktree. Its record then goes and the worktree stays.
-    const first = await start();
-    expect(first.success).toBe(true);
-    const path = first.run?.working_path;
-    if (!path || !existsSync(path)) throw new Error('Expected the worktree to be kept');
-    await getDatabase().query('DELETE FROM remote_agent_isolation_environments');
+  const { archonHome, projectRoot: cwd, hostId } = fixture;
+  const run = async (id: string) =>
+    (await inProcess(archonHome, host => host.deps.store.getWorkflowRun(id))).value;
+  const admit = async (item?: string) =>
+    String((await inProcess(archonHome, host => fixture.fire(host, { item }))).value[0]);
+  const start = async (id: string) =>
+    (await inProcess(archonHome, host => execute(host, hostId, id))).value.success;
+  const printed = async (command: (host: WorkflowHost) => Promise<unknown>) =>
+    JSON.parse((await inProcess(archonHome, command)).stdout);
+
+  // The first start makes the branch's worktree.
+  const first = await admit();
+  expect(await start(first)).toBe(true);
+  const path = (await run(first))?.working_path;
+  if (!path || !existsSync(path)) throw new Error('Expected the worktree to be kept');
+
+  const refusedThenResumed = async (mutatesCheckout: boolean, item?: string) => {
     writeFileSync(ran, '');
-
-    const holder = await store.createWorkflowRun({ workflow_name: 'hand', user_message: '' });
-    await store.claimPendingWorkflowRun(holder.id, path);
-    const refused = await start();
-    expect(refused).toMatchObject({ success: false, run: { status: 'cancelled' } });
+    const hold = async () =>
+      (
+        await inProcess(archonHome, async ({ deps: { store } }) => {
+          const holder = await store.createWorkflowRun({ workflow_name: 'hand', user_message: '' });
+          await store.claimPendingWorkflowRun(holder.id, path, { mutatesCheckout });
+          return holder.id;
+        })
+      ).value;
+    // A writer is there before the start, in a worktree admission has no record of. A read-only
+    // run joins between admission and claim.
+    if (mutatesCheckout)
+      await inProcess(archonHome, () =>
+        getDatabase().query('DELETE FROM remote_agent_isolation_environments')
+      );
+    const before = mutatesCheckout ? await hold() : undefined;
+    const id = await admit(item);
+    const holder = before ?? (await hold());
+    expect(await start(id)).toBe(false);
     expect(await Bun.file(ran).text()).toBe('');
-    const [cancelled] = readRows<{ data: string }>(
-      fixture.databasePath,
-      "SELECT data FROM remote_agent_workflow_events WHERE event_type = 'workflow_cancelled'"
-    );
-    expect(JSON.parse(cancelled?.data ?? '{}')).toMatchObject({ held_by_run_id: holder.id });
 
-    await store.cancelWorkflowRun(holder.id);
-    expect(await start()).toMatchObject({ success: true, run: { working_path: path } });
-  });
-}, 30_000);
+    const error = expect.stringMatching(new RegExp(`^Run ${holder} holds .* resume ${id}$`));
+    expect(await run(id)).toMatchObject({ status: 'failed', metadata: { error } });
+    const { runs } = await printed(host => workflowRunsCommand(host, cwd, { json: true }));
+    expect(runs).toContainEqual(
+      expect.objectContaining({
+        id,
+        status: 'failed',
+        metadata: expect.objectContaining({ error }),
+      })
+    );
+    const { items } = await printed(host =>
+      workflowAttentionCommand(host, cwd, undefined, { json: true, labels: [] })
+    );
+    expect(items.filter((listed: { failed?: unknown }) => listed.failed)).toEqual(
+      item === undefined
+        ? []
+        : [
+            expect.objectContaining({
+              stoppedIn: expect.objectContaining({ runId: id }),
+              failed: { error },
+            }),
+          ]
+    );
+
+    // Nothing starts it again by itself, and while the checkout is held neither does a resume.
+    const resume = () => inProcess(archonHome, host => workflowResumeCommand(host, id, false, cwd));
+    expect((await inProcess(archonHome, host => drain(host, hostId))).value).toEqual([]);
+    await expect(resume()).rejects.toThrow(holder);
+    await inProcess(archonHome, host => host.deps.store.cancelWorkflowRun(holder));
+    expect((await inProcess(archonHome, host => drain(host, hostId))).value).toEqual([]);
+    expect(await run(id)).toMatchObject({ status: 'failed' });
+    await resume();
+    expect(await run(id)).toMatchObject({ status: 'completed', working_path: path });
+    expect(await Bun.file(ran).text()).toBe('ran\n');
+  };
+  await refusedThenResumed(false);
+  await refusedThenResumed(false, 'issue-1');
+  await refusedThenResumed(true);
+  await refusedThenResumed(true, 'issue-2');
+}, 60_000);

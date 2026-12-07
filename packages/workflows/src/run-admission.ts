@@ -5,10 +5,11 @@ import {
   checkoutUse,
   currentExecutionOwner,
   executionClaim,
+  recordedSpelling,
   type CheckoutClaimedRun,
 } from './store';
 import { captureWorkflowTerminal, createLogger } from '@archon/paths';
-import { checkoutInUseMessage } from './checkout-in-use-message';
+import { checkoutInUseMessage, formatRunCommand } from './checkout-in-use-message';
 import { fanOutOf } from './checkout-rule';
 import { recordCheckoutSample, sampleCheckout, type CheckoutSample } from './checkout-observation';
 import type { IWorkflowPlatform, WorkflowDeps } from './deps';
@@ -28,6 +29,7 @@ import {
   SUBRUN_METADATA_KEYS,
   runInputsMetadata,
 } from './schemas';
+import { readResourceStartOrigin } from './schemas/resource-start';
 import type { CheckoutSharedEventData } from './schemas/workflow-event';
 import { ContinuedItemProjectError, type WorkflowRunOrigin } from './schemas/workflow-run';
 import { requireTerminalStatusWrite } from './terminal-status-write';
@@ -350,6 +352,7 @@ async function claimPendingRun(
   );
   if (refused) return { stopped: true, result: refused };
   const claim: { run?: CheckoutClaimedRun | null; error?: unknown } = {};
+  const claimPath = await recordedSpelling(workflowRun, cwd);
   const itemRefused = await waitForTurn({
     deps,
     platform,
@@ -360,7 +363,7 @@ async function claimPendingRun(
       try {
         claim.run = await deps.store.claimPendingWorkflowRun(
           workflowRun.id,
-          cwd,
+          claimPath,
           checkoutUse(workflow)
         );
       } catch (error) {
@@ -369,7 +372,9 @@ async function claimPendingRun(
         if (error instanceof InstallHeldError) return { held: installHold(error.hold) };
         if (error instanceof RunLimitError) return { held: runLimitHold(error.runLimit) };
         if (error instanceof CheckoutHeldError)
-          return { done: await refuseHeldCheckout(deps, platform, conversationId, error) };
+          return {
+            done: await refuseHeldCheckout(deps, platform, conversationId, workflowRun, error),
+          };
         // The claim refused before writing anything, so the start is refused with the fix.
         if (error instanceof ConcurrencyConfigError || error instanceof CheckoutMovedError)
           return {
@@ -433,13 +438,19 @@ async function claimPendingRun(
   };
 }
 
-/** Refuse a start whose checkout another run holds, saying what can be done about the holder. */
+/**
+ * Refuse a start whose checkout another run holds. One by hand is cancelled, saying what can be
+ * done about the holder; one a trigger made fails (`failHeldTriggerStart`).
+ */
 async function refuseHeldCheckout(
   deps: WorkflowDeps,
   platform: IWorkflowPlatform,
   conversationId: string,
+  workflowRun: WorkflowRun,
   refusal: CheckoutHeldError
 ): Promise<WorkflowExecutionResult> {
+  if (readResourceStartOrigin(workflowRun.metadata) !== undefined)
+    return failHeldTriggerStart(deps, platform, conversationId, refusal);
   const holder = await deps.store.getWorkflowRun(refusal.holderRunId);
   return cancelUnstarted(
     deps,
@@ -454,6 +465,31 @@ async function refuseHeldCheckout(
       : { error: refusal.message, message: `❌ **Workflow not started**: ${refusal.message}` },
     refusal.holderRunId
   );
+}
+
+/**
+ * Fail a trigger's start whose checkout another run holds. Nobody reads its refusal as it
+ * happens, and nobody cancelled it, so it ends like any other launch failure: attention lists it
+ * on its item, and it can be resumed. The directory is recorded for that resume only after the
+ * run failed, because a pending run that recorded one holds it.
+ */
+async function failHeldTriggerStart(
+  deps: WorkflowDeps,
+  platform: IWorkflowPlatform,
+  conversationId: string,
+  { runId, holderRunId, workingPath }: CheckoutHeldError
+): Promise<WorkflowExecutionResult> {
+  // Attention shows only the start of an error, so this one leaves the long path out.
+  const error = `Run ${holderRunId} holds this run's checkout. Once it is done: ${formatRunCommand(platform, 'resume', runId)}`;
+  const { failed } = await requireTerminalStatusWrite(
+    deps.store.failWorkflowRun(runId, error, { pendingOnly: true, exitReason: 'launch_failed' }),
+    { workflowRunId: runId, site: 'workflow.trigger_checkout_held' }
+  );
+  if (failed) {
+    await deps.store.updateWorkflowRun(runId, { working_path: workingPath });
+    await sendCriticalMessage(platform, conversationId, `❌ **Workflow not started**: ${error}`);
+  }
+  return { success: false, workflowRunId: runId, error };
 }
 
 /**

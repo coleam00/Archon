@@ -1,3 +1,4 @@
+import { realpath } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import type { WorkflowRun } from '../schemas/workflow-run';
 import { CheckoutMovedError } from './errors';
@@ -23,7 +24,26 @@ export interface CheckoutUse {
   workingPath?: string;
 }
 
-/** The refusal of a claim or resume in `cwd` of a run that recorded another checkout. */
+/**
+ * `cwd` as the run recorded it, when both paths lead to one directory through a link. The
+ * engine asks before it claims or resumes, so a store compares text and reads no file under
+ * its lock. A path that does not resolve is left as it is.
+ */
+export async function recordedSpelling(
+  { working_path: recorded }: Pick<WorkflowRun, 'working_path'>,
+  cwd: string
+): Promise<string> {
+  if (recorded === null || resolve(recorded) === resolve(cwd)) return cwd;
+  const [from, to] = await Promise.all(
+    [recorded, cwd].map(path => realpath(path).catch(() => undefined))
+  );
+  return from !== undefined && from === to ? recorded : cwd;
+}
+
+/**
+ * The refusal of a claim or resume in `cwd` of a run that recorded another checkout. Compares
+ * text: see `recordedSpelling`.
+ */
 export function movedCheckoutRefusal(
   run: Pick<WorkflowRun, 'id' | 'working_path'>,
   cwd: string | undefined

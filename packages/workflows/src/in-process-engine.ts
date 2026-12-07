@@ -24,7 +24,7 @@ import type { WorkflowDeps } from './deps';
 import type { WorkflowExecutionResult } from './schemas';
 import { requireTerminalStatusWrite } from './terminal-status-write';
 import { resolveRunExecutionMode } from './container-context';
-import { checkoutUse, executionClaim, movedCheckoutRefusal } from './store';
+import { checkoutUse, executionClaim, movedCheckoutRefusal, recordedSpelling } from './store';
 
 function rejectOptions(
   options: ExecuteWorkflowOptions | undefined,
@@ -82,7 +82,7 @@ export class InProcessWorkflowEngine implements IWorkflowEngine {
     }
     const hydrated = await hydrateResumableRun(this.deps, input.run, input.cursor, {
       ...checkoutUse(workflow),
-      workingPath: input.cwd,
+      workingPath: await recordedSpelling(input.run, input.cwd),
     });
 
     let context: Pick<WorkflowResumeInput, 'cwd' | 'options'> = input;
@@ -90,7 +90,11 @@ export class InProcessWorkflowEngine implements IWorkflowEngine {
       try {
         context = await input.prepareExecution(structuredClone(hydrated.preCreatedRun));
         rejectOptions(context.options, RESUME_FORBIDDEN_OPTIONS, 'resume');
-        const moved = movedCheckoutRefusal(hydrated.preCreatedRun, context.cwd);
+        const { preCreatedRun } = hydrated;
+        const moved = movedCheckoutRefusal(
+          preCreatedRun,
+          await recordedSpelling(preCreatedRun, context.cwd)
+        );
         if (moved) throw moved;
         resolveRunExecutionMode(
           context.options?.execContext,

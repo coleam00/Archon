@@ -6,7 +6,11 @@ import { pendingWorkflowWaitDeadline, runAttention } from './schemas';
 import { describeOperatorPause, operatorPause } from './schemas/operator-pause';
 
 /** Spell a workflow action the way the surface rendering the message accepts it. */
-function formatRunCommand(platform: IWorkflowPlatform, action: string, shortId?: string): string {
+export function formatRunCommand(
+  platform: IWorkflowPlatform,
+  action: string,
+  shortId?: string
+): string {
   return spellWorkflowCommand(platform, shortId ? `${action} ${shortId}` : action);
 }
 
