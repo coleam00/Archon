@@ -282,7 +282,6 @@
     "src/services/cleanup/remove-environment.test.ts": 0.5,
     "src/services/cleanup/run-worktree-policy.integration.test.ts": 0.4,
     "src/services/item-attention-watch.test.ts": 0.7,
-    "src/services/project-kind.test.ts": 0.4,
     "src/services/provider-admission.integration.test.ts": 4.9,
     "src/services/run-attention-watch.integration.test.ts": 4.6,
     "src/services/run-attention-watch.test.ts": 1.4,

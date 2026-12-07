@@ -478,6 +478,8 @@ export function describeSqlStartLimitConformance(makeHarness: () => Promise<Harn
         ],
         [identity.receiptId, { reason: 'launch_preparation_failed' }],
       ]);
+      // A limit counts on the item it was for, so no run on another item caused these there.
+      expect(listed.map(entry => entry.causedBy)).toEqual([null, null]);
     } finally {
       await harness.close();
     }

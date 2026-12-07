@@ -242,8 +242,9 @@ export function attentionItemWithoutRunLines(item: ItemWithoutRun): string[] {
 }
 
 /**
- * A start no run caused that was refused and is its item's newest step: what it was for,
- * why, and what moves the item on. A run on the item, or the binding starting on it, closes it.
+ * A start listed on its own item that was refused and is that item's newest step: what it was
+ * for, the run on another item that caused it when one did, why, and what moves the item on.
+ * A run on the item, or the binding starting on it, closes it.
  */
 function refusedStartItemLines(
   item: Extract<AttentionQueueItem, { kind: 'refused_start' }>
@@ -259,7 +260,19 @@ function refusedStartItemLines(
       : [
           `${what}: ${fileSetting === undefined ? refusalText(reason) : fileSettingReason(fileSetting)}`,
         ];
+  const { causedBy } = item.start;
+  if (causedBy !== undefined)
+    lines.push(`caused by run ${causedBy.runId} (${causedBy.workflow}) on another item`);
   lines.push(...refusalFixLines(item.start));
+  // What `listStoredRefusedStarts` clears it on: a step on the item, or this binding
+  // starting one there. The causing run's own stop is that run's, and closing it clears nothing.
+  if (limit === undefined)
+    lines.push(
+      `this clears when a step starts on item ${itemKey}: ${command(`run ${shellWord(workflow ?? '<workflow>')} --item ${shellWord(itemKey)}`)}, with the inputs that workflow requires`,
+      causedBy === undefined
+        ? `or when binding ${bindingId} fires again and starts it`
+        : `or when binding ${bindingId} fires again and starts it; closing run ${causedBy.runId}'s stop does not clear this`
+    );
   lines.push(`see the refusal: archon trigger inspect ${receiptId}`);
   return lines;
 }

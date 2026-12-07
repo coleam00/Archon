@@ -139,7 +139,7 @@ function localCloneSource(url: string): string | null {
   return isAbsolute(url) || url.startsWith('.') ? resolve(url) : null;
 }
 
-function rejectExistingChoice(options: RegistrationOptions): void {
+export function rejectExistingChoice(options: RegistrationOptions): void {
   if (options.baseBranch !== undefined)
     throw new ProjectRegistrationError(
       '--base-branch applies only to initial registration. This project is already registered; use --base for a run override.'
@@ -559,12 +559,7 @@ export async function registerRepository(
     findCodebaseByDefaultCwd: codebases.findCodebaseByDefaultCwd,
     listCodebaseClaims: codebases.listCodebaseClaims,
   });
-  if (existing) {
-    rejectExistingChoice(options);
-    if (existing.repository_url)
-      await assertCheckoutRemote(existing.default_cwd, existing.repository_url);
-    return existingRegistration(existing);
-  }
+  if (existing) return existingRepository(existing, options);
 
   const remoteUrl = await unclaimedRegistrationRemote(codebases, localPath);
   await validateRegistrationChoice(localPath, options);
@@ -585,7 +580,18 @@ export async function registerRepository(
   return loadRepositoryCommands(codebases, codebase, localPath, remoteUrl, false);
 }
 
-function existingRegistration(existing: Codebase): RegisterResult {
+/** The answer for a checkout a project already holds: unchanged, its remote still the saved one. */
+export async function existingRepository(
+  existing: Codebase,
+  options: RegistrationOptions
+): Promise<RegisterResult> {
+  rejectExistingChoice(options);
+  if (existing.repository_url)
+    await assertCheckoutRemote(existing.default_cwd, existing.repository_url);
+  return existingRegistration(existing);
+}
+
+export function existingRegistration(existing: Codebase): RegisterResult {
   return {
     codebaseId: existing.id,
     name: existing.name,

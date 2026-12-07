@@ -2174,7 +2174,7 @@ describe('remote registration identity', () => {
         return Promise.resolve({ stdout: 'https://github.com/owner/repo', stderr: '' });
       return Promise.resolve({ stdout: '', stderr: '' });
     });
-    mockListCodebaseClaims.mockResolvedValueOnce([existingCodebase]);
+    mockListCodebaseClaims.mockResolvedValue([existingCodebase]);
 
     const error = await registerRepository('/home/user/repo').then(
       () => undefined,
@@ -2205,7 +2205,7 @@ describe('remote registration identity', () => {
         return Promise.resolve({ stdout: 'https://github.com/owner/repo', stderr: '' });
       return Promise.resolve({ stdout: '', stderr: '' });
     });
-    mockListCodebaseClaims.mockResolvedValueOnce([existingCodebase]);
+    mockListCodebaseClaims.mockResolvedValue([existingCodebase]);
     const lookalike = '/mnt/backup/.archon/workspaces/owner/repo/source';
 
     const error = await registerRepository(lookalike).then(
@@ -2233,7 +2233,7 @@ describe('remote registration identity', () => {
         return Promise.resolve({ stdout: 'https://github.com/owner/repo', stderr: '' });
       return Promise.resolve({ stdout: '', stderr: '' });
     });
-    mockListCodebaseClaims.mockResolvedValueOnce([existingCodebase]);
+    mockListCodebaseClaims.mockResolvedValue([existingCodebase]);
 
     const error = await registerRepository('/home/user/we"ird').then(
       () => undefined,
@@ -2255,7 +2255,7 @@ describe('remote registration identity', () => {
     });
     spyFsAccess.mockResolvedValue(undefined);
     // A matching remote reuses the registered checkout before cloning.
-    mockListCodebaseClaims.mockResolvedValueOnce([existingCodebase]);
+    mockListCodebaseClaims.mockResolvedValue([existingCodebase]);
     mockCreateCodebase.mockResolvedValueOnce(makeCodebase() as ReturnType<typeof makeCodebase>);
 
     const result = await cloneRepository('https://github.com/owner/repo');
@@ -2437,6 +2437,16 @@ describe('project names and clone targets from remotes', () => {
       'Git.Example.com:2222/app',
     ],
     [
+      'ssh://git@git.example.com:2222/team/app#staging.git',
+      'ssh://git@git.example.com:2222/team/app#staging.git',
+      'team/app#staging',
+    ],
+    [
+      'git://git.example.com/team/app?v2.git',
+      'git://git.example.com/team/app?v2.git',
+      'team/app?v2',
+    ],
+    [
       'ssh://git@git.example.com:02222/app.git',
       'ssh://git@git.example.com:02222/app.git',
       'git.example.com:02222/app',
@@ -2469,6 +2479,9 @@ describe('project names and clone targets from remotes', () => {
   test.each([
     ['git@git.example.com:acme/my app.git', 'acme/my app'],
     ['https://github.com/acme/app?tab=readme', 'acme/app'],
+    ['ssh://git@git.example.com:2222/team/app#staging.git', 'team/app#staging'],
+    ['git+ssh://git@git.example.com/team/app?v2.git', 'team/app?v2'],
+    ['git@git.example.com:team/app#staging.git', 'team/app#staging'],
     ['git+ssh://git@github.com/acme/app.git', 'acme/app'],
     ['ssh+git://git@github.com/acme/app.git', 'acme/app'],
     ['git://github.com/acme/app.git', 'acme/app'],

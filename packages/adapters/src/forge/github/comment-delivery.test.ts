@@ -60,50 +60,73 @@ describe('conversationId format', () => {
   });
 });
 
-describe('message splitting', () => {
-  test('should split long messages into multiple chunks', async () => {
-    const mockCreateComment = makeCreateCommentMock();
+const MARKER = '\n\n<!-- archon-bot-response -->';
 
-    // Create message exceeding MAX_LENGTH (65000)
-    const paragraph1 = 'a'.repeat(40000);
-    const paragraph2 = 'b'.repeat(30000);
-    const message = `${paragraph1}\n\n${paragraph2}`;
+/** The comment bodies posted, with the bot marker removed. */
+function payloads(createComment: Mock<CreateComment>): string[] {
+  return createComment.mock.calls.map(([params]) => {
+    const body = params.body as string;
+    expect(body.endsWith(MARKER)).toBe(true);
+    return body.slice(0, -MARKER.length);
+  });
+}
+
+describe('message splitting', () => {
+  test('splits a long reply at its paragraph break', async () => {
+    const mockCreateComment = makeCreateCommentMock();
+    const first = 'a'.repeat(40000);
+    const second = 'b'.repeat(30000);
+
+    await createDelivery(mockCreateComment).send('owner/repo#123', `${first}\n\n${second}`);
+
+    expect(payloads(mockCreateComment)).toEqual([first, second]);
+  });
+
+  // Opening-newline cases, with the payloads the old comment splitter gave.
+  test.each<[string, string, string[]]>([
+    [
+      'one leading newline before two paragraphs',
+      `\n${'a'.repeat(34000)}\n\n${'b'.repeat(34000)}`,
+      [`\n${'a'.repeat(34000)}`, 'b'.repeat(34000)],
+    ],
+    [
+      'a leading blank paragraph',
+      `\n\n${'a'.repeat(34000)}\n\n${'b'.repeat(34000)}`,
+      ['a'.repeat(34000), 'b'.repeat(34000)],
+    ],
+    [
+      'a leading newline before a line that exactly fits',
+      `\n${'a'.repeat(64500)}\n${'b'.repeat(1000)}`,
+      ['a'.repeat(64500), 'b'.repeat(1000)],
+    ],
+  ])('splits %s', async (_, message, expected) => {
+    const mockCreateComment = makeCreateCommentMock();
 
     await createDelivery(mockCreateComment).send('owner/repo#123', message);
 
-    // Should have sent 2 separate comments
-    expect(mockCreateComment).toHaveBeenCalledTimes(2);
-
-    // First chunk should contain paragraph1
-    expect(mockCreateComment).toHaveBeenNthCalledWith(1, {
-      owner: 'owner',
-      repo: 'repo',
-      issue_number: 123,
-      body: expect.stringContaining('aaa'),
-    });
-
-    // Second chunk should contain paragraph2
-    expect(mockCreateComment).toHaveBeenNthCalledWith(2, {
-      owner: 'owner',
-      repo: 'repo',
-      issue_number: 123,
-      body: expect.stringContaining('bbb'),
-    });
-
-    // Verify chunk sizes are within limits
-    const firstChunkBody = mockCreateComment.mock.calls[0][0].body as string;
-    const secondChunkBody = mockCreateComment.mock.calls[1][0].body as string;
-    expect(firstChunkBody.length).toBeLessThanOrEqual(65000);
-    expect(secondChunkBody.length).toBeLessThanOrEqual(65000);
+    expect(payloads(mockCreateComment)).toEqual(expected);
   });
 
-  test('should not split message at exactly MAX_LENGTH', async () => {
+  test('a single line longer than the comment limit goes out in parts that each fit', async () => {
     const mockCreateComment = makeCreateCommentMock();
+    const line = 'x'.repeat(150000);
 
-    // Message exactly at MAX_LENGTH (65000) should not be split
-    await createDelivery(mockCreateComment).send('owner/repo#123', 'a'.repeat(65000));
+    await createDelivery(mockCreateComment).send('owner/repo#123', line);
 
-    expect(mockCreateComment).toHaveBeenCalledTimes(1);
+    const parts = payloads(mockCreateComment);
+    expect(parts.length).toBeGreaterThan(1);
+    expect(parts.every(part => part.length <= 64500)).toBe(true);
+    expect(parts.join('')).toBe(line);
+  });
+
+  test('posts a reply of 65,000 characters whole and splits one of 65,001', async () => {
+    const whole = makeCreateCommentMock();
+    await createDelivery(whole).send('owner/repo#123', 'a'.repeat(65000));
+    expect(payloads(whole)).toEqual(['a'.repeat(65000)]);
+
+    const split = makeCreateCommentMock();
+    await createDelivery(split).send('owner/repo#123', 'a'.repeat(65001));
+    expect(payloads(split)).toEqual(['a'.repeat(64500), 'a'.repeat(501)]);
   });
 
   test('should throw error when chunk posting fails', async () => {
