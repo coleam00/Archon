@@ -3086,6 +3086,7 @@ declare module 'archon:script' {
           readonly itemKey?: string;
           readonly requestId?: string;
         };
+        readonly reasonText: string;
         readonly causedBy?: {
           readonly runId: string;
           readonly workflow: string;
@@ -4038,6 +4039,7 @@ declare module 'archon:script' {
             readonly itemKey?: string;
             readonly requestId?: string;
           };
+          readonly reasonText: string;
           readonly causedBy?: {
             readonly runId: string;
             readonly workflow: string;

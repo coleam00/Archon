@@ -25,6 +25,7 @@ import {
   unreadableStartRef,
   waitItemRef,
 } from './attention-item-refs';
+import { refusalText } from './attention-text';
 import { isAttentionDegraded, type AttentionRead } from './schemas/attention-degraded';
 import {
   queueItemOf,
@@ -580,6 +581,7 @@ export async function refusedStartItems(
         workflow,
         itemKey,
         reason: refusal.reason,
+        reasonText: refusalText(refusal.reason),
         ...(refusal.limit === undefined ? {} : { limit: refusal.limit }),
         ...(refusal.fileSetting === undefined ? {} : { fileSetting: refusal.fileSetting }),
         ...(refusal.checkoutHeld === undefined ? {} : { checkoutHeld: refusal.checkoutHeld }),

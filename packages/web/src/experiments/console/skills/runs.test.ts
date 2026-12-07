@@ -287,6 +287,7 @@ describe('an entry no run holds that is not an ask', () => {
       workflow: 'attend',
       itemKey: 'issue-10',
       reason: 'launch_preparation_failed',
+      reasonText: 'preparing its launch failed',
     },
   };
   const refusedLines = ['see the refusal: archon trigger inspect receipt-2'];
