@@ -1,3 +1,4 @@
+// @archon-test-isolated
 import { afterEach, expect, mock, spyOn, test } from 'bun:test';
 import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';

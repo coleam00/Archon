@@ -3,6 +3,11 @@ import { cp, mkdir, rm } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { isBinaryReceipt } from '@archon/plugin-manifest';
 import { packTreePath, receiptPath, scanReceipts } from '@archon/plugin-manifest/store';
+import {
+  configuredChatPlugins,
+  configuredForgePlugins,
+  type ConfiguredPlugin,
+} from './configured-plugins';
 import type { PluginRef } from './plugin-source';
 import { brokenReceiptNote, pathExists, type PluginEnvironment } from './plugin-common';
 
@@ -54,9 +59,29 @@ export async function copyPlugin(ref: PluginRef, env: PluginEnvironment): Promis
   );
 }
 
+/** A config that cannot be read becomes one line, so the installed plugins are still listed. */
+async function configuredLines(
+  kind: 'forge' | 'chat',
+  read: Promise<ConfiguredPlugin[]>
+): Promise<string[]> {
+  try {
+    return (await read).map(entry =>
+      'problem' in entry
+        ? `-  ${kind}  unavailable  ${entry.source}: ${entry.problem}`
+        : `${entry.plugin}  ${kind}  from config  ${entry.source}  command ${entry.command}`
+    );
+  } catch (error) {
+    return [`-  ${kind}  unavailable  ${(error as Error).message}`];
+  }
+}
+
 export async function listPlugins(env: PluginEnvironment): Promise<void> {
   const { receipts, broken } = await scanReceipts(env.pluginsDir);
-  if (receipts.length === 0 && broken.length === 0) {
+  const configured = [
+    ...(await configuredLines('forge', configuredForgePlugins(env.configPath))),
+    ...(await configuredLines('chat', configuredChatPlugins(env.configPath, env.pluginsDir))),
+  ];
+  if (receipts.length === 0 && broken.length === 0 && configured.length === 0) {
     console.log('No plugins installed.');
     return;
   }
@@ -74,4 +99,5 @@ export async function listPlugins(env: PluginEnvironment): Promise<void> {
       `${entry.id}  ${entry.unavailableReason ? 'unavailable' : 'unreadable'}  ${brokenReceiptNote(entry)}`
     );
   }
+  for (const line of configured) console.log(line);
 }

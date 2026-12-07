@@ -4,7 +4,13 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import { trackTempRoots } from '@archon/paths/test-utils';
-import { checkConfigFiles, checkCwdEnvIsolation, checkForgeConfig } from './doctor-config';
+import type { CheckResult } from './doctor-check';
+import {
+  checkChatConfig,
+  checkConfigFiles,
+  checkCwdEnvIsolation,
+  checkForgeConfig,
+} from './doctor-config';
 
 describe('checkConfigFiles', () => {
   it('passes and names the resolved default assistant', async () => {
@@ -97,6 +103,27 @@ describe('checkForgeConfig', () => {
   it('passes a plain host key', async () => {
     const dir = home('forge:\n  hosts:\n    forge.example:8443: github\n');
     expect((await checkForgeConfig({ ARCHON_HOME: dir })).status).toBe('pass');
+  });
+});
+
+describe('checkChatConfig', () => {
+  const roots = trackTempRoots();
+  async function check(plugins: unknown[]): Promise<CheckResult> {
+    const dir = roots(mkdtempSync(join(tmpdir(), 'doctor-chat-home-')));
+    writeFileSync(join(dir, 'config.yaml'), JSON.stringify({ chat: { plugins } }));
+    return checkChatConfig({ ARCHON_HOME: dir });
+  }
+
+  it('names an entry as coming from config', async () => {
+    const result = await check([{ plugin: 'matrix', command: process.execPath }]);
+    expect(result.status).toBe('pass');
+    expect(result.message).toContain('matrix (chat.plugins.0 in ');
+  });
+
+  it('fails with the entry the server would refuse', async () => {
+    const result = await check([{ plugin: 'matrix', command: 'bin/matrix' }]);
+    expect(result.status).toBe('fail');
+    expect(result.message).toContain('chat.plugins.0 in ');
   });
 });
 

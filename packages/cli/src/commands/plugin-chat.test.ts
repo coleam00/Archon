@@ -178,6 +178,7 @@ afterAll(async () => {
 async function environment(): Promise<PluginEnvironment> {
   const home = trackRoot(await mkdtemp(join(tmpdir(), 'archon-chat-install-')));
   return {
+    configPath: join(home, 'config.yaml'),
     pluginsDir: join(home, 'plugins'),
     projectDir: home,
     archonVersion: '0.11.1',

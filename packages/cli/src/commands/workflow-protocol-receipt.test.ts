@@ -209,7 +209,12 @@ test('repair prerequisites admit each old provider alongside other old receipts'
         scan.receipts,
         scan.broken,
         undefined,
-        { pluginsDir, projectDir: root, archonVersion: '1.2.3' },
+        {
+          configPath: join(pluginsDir, 'config.yaml'),
+          pluginsDir,
+          projectDir: root,
+          archonVersion: '1.2.3',
+        },
         async () => {
           throw new Error('acquisition reached');
         }
@@ -233,7 +238,12 @@ test('list and doctor distinguish old protocols and retain healthy peer versions
     clearRegistry();
     try {
       registerProvider(processProviderRegistration(peer.descriptor, ['unused']));
-      await listPlugins({ pluginsDir, projectDir: home, archonVersion: '1.2.3' });
+      await listPlugins({
+        configPath: join(pluginsDir, 'config.yaml'),
+        pluginsDir,
+        projectDir: home,
+        archonVersion: '1.2.3',
+      });
       const check = await checkInstalledProviders(providerRegistry);
       expect(check.status).toBe('fail');
       expect(check.message).toContain('peer (1.2.3)');
@@ -289,7 +299,12 @@ test.each([
       expect(check.status).toBe('fail');
       expect(check.message).toContain(`Invalid plugin receipt location ${file}`);
       expect(check.message).not.toContain(`archon plugin update ${id}`);
-      await listPlugins({ pluginsDir, projectDir: root, archonVersion: '1.2.3' });
+      await listPlugins({
+        configPath: join(pluginsDir, 'config.yaml'),
+        pluginsDir,
+        projectDir: root,
+        archonVersion: '1.2.3',
+      });
       await workflowListCommand(root, { json: true });
       const list = JSON.parse(String(stdout.mock.calls[0]?.[0]));
       expect(list.errors[0].error).toContain(`Invalid plugin receipt location ${file}`);
@@ -313,7 +328,12 @@ test.each([
   const advice = removable ? `archon plugin remove ${id}` : 'delete it by hand';
   expect(result.output).toContain(advice);
   expect(brokenReceiptNote(scan.broken[0])).toContain(advice);
-  const env = { pluginsDir, projectDir: root, archonVersion: '1.2.3' };
+  const env = {
+    configPath: join(pluginsDir, 'config.yaml'),
+    pluginsDir,
+    projectDir: root,
+    archonVersion: '1.2.3',
+  };
   await expect(installPlugin(parsePluginRef('acme/new'), 'install', env)).rejects.toThrow(advice);
   if (removable) {
     await expect(copyPlugin(parsePluginRef(id), env)).rejects.toThrow(advice);
@@ -426,6 +446,7 @@ test.each([...MAINTAINED_PROVIDER_IDS])(
       const scan = await scanReceipts(pluginsDir);
       expect(scan.broken[0].message).toContain(`archon plugin remove ${entry.id}`);
       await removePlugin(parsePluginRef(entry.id), {
+        configPath: join(home, 'config.yaml'),
         pluginsDir,
         projectDir: home,
         archonVersion: '1.2.3',

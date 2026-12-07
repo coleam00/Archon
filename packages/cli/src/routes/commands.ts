@@ -5,6 +5,7 @@
  */
 import { resolve } from 'path';
 import { BUNDLED_VERSION, getPluginsPath } from '@archon/paths';
+import { getArchonConfigPath } from '@archon/paths/archon-paths';
 import { attachmentUsage, isAttachmentVerb, publicAttachmentEntries } from '../attachment-commands';
 import { type CliRouteContext, fail, isPathDirectory, printUsageFor } from './context';
 import { loadRoute, markDatabaseRouteLoaded, usesDatabaseStore } from './route-loader';
@@ -66,6 +67,7 @@ export async function runProvider({
     providers: false,
   });
   return await providerCommand(subcommand, positionals.slice(2), {
+    configPath: getArchonConfigPath(),
     pluginsDir: getPluginsPath(),
     archonVersion: BUNDLED_VERSION,
     projectDir: cwd,
@@ -86,6 +88,7 @@ export async function runPlugin({
   return await pluginCommand(subcommand, positionals.slice(2), {
     // The trusted plugins directory forge and workflow-pack discovery read, so repo
     // env cannot redirect where an install lands.
+    configPath: getArchonConfigPath(),
     pluginsDir: getPluginsPath(),
     archonVersion: await getArchonVersion(),
     projectDir: cwd,

@@ -1,6 +1,13 @@
 import { join } from 'path';
 import type { CwdEnvStrip } from '@archon/paths/strip-cwd-env';
+import { getPluginsPath } from '@archon/paths';
+import { getArchonConfigPath, getArchonHome } from '@archon/paths/archon-paths';
 import type { CheckResult } from './doctor-check';
+import {
+  configuredChatPlugins,
+  configuredForgePlugins,
+  type ConfiguredPlugin,
+} from './configured-plugins';
 
 /** The config-file view `archon doctor` reports from. */
 export interface ConfigFilesReport {
@@ -58,19 +65,40 @@ export async function checkConfigFiles(
   return { label, status: 'pass', message: `valid (default assistant: ${report.assistant})` };
 }
 
-/** Report a `forge:` block that every use of the forge would refuse, with the same error. */
-export async function checkForgeConfig(env: NodeJS.ProcessEnv): Promise<CheckResult> {
-  const label = 'Forge config';
-  const [{ hostForgeDiscovery }, { readForgeBlock }] = await Promise.all([
-    import('@archon/forge/host-plugins'),
-    import('@archon/core/config/config-file'),
-  ]);
+async function checkConfiguredPlugins(
+  label: string,
+  read: () => Promise<ConfiguredPlugin[]>
+): Promise<CheckResult> {
+  let entries: ConfiguredPlugin[];
   try {
-    await hostForgeDiscovery(env, { readConfig: readForgeBlock });
+    entries = await read();
   } catch (err) {
     return { label, status: 'fail', message: (err as Error).message };
   }
-  return { label, status: 'pass', message: 'valid' };
+  const problems = entries.flatMap(entry =>
+    'problem' in entry ? [`${entry.source}: ${entry.problem}`] : []
+  );
+  if (problems.length > 0) return { label, status: 'fail', message: problems.join('; ') };
+  const named = entries.flatMap(entry =>
+    'plugin' in entry ? [`${entry.plugin} (${entry.source})`] : []
+  );
+  const listed = named.length > 0 ? `; plugins from config, not started: ${named.join(', ')}` : '';
+  return { label, status: 'pass', message: `valid${listed}` };
+}
+
+/** Report a `forge:` block that every use of the forge would refuse, with the same error. */
+export function checkForgeConfig(env: NodeJS.ProcessEnv): Promise<CheckResult> {
+  return checkConfiguredPlugins('Forge config', () =>
+    configuredForgePlugins(getArchonConfigPath(getArchonHome(env)))
+  );
+}
+
+/** Report each `chat.plugins` entry the server would refuse before starting it. */
+export function checkChatConfig(env: NodeJS.ProcessEnv): Promise<CheckResult> {
+  const home = getArchonHome(env);
+  return checkConfiguredPlugins('Chat config', () =>
+    configuredChatPlugins(getArchonConfigPath(home), getPluginsPath(home))
+  );
 }
 
 /**

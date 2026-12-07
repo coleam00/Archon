@@ -143,6 +143,7 @@ afterAll(async () => {
 async function environment(overrides: Partial<PluginEnvironment> = {}): Promise<PluginEnvironment> {
   const home = tempRoot(await mkdtemp(join(tmpdir(), 'plugin-install-home-')));
   return {
+    configPath: join(home, 'config.yaml'),
     pluginsDir: join(home, 'plugins'),
     archonVersion: '0.11.0',
     projectDir: home,
@@ -370,6 +371,34 @@ describe('archon plugin with an unreadable receipt', () => {
     );
     await writeFile(join(env.pluginsDir, 'archon-forge-other'), 'other');
   }
+
+  test('list shows the forge and chat plugins the config runs, without their args', async () => {
+    const env = await environment();
+    const command = process.execPath;
+    const args = ['--token=s3cret'];
+    const config = {
+      forge: {
+        plugins: [{ plugin: 'gitea', command, args }],
+        hosts: { 'a.example': 'gitea', 'b.example': { plugin: 'other', command, args } },
+      },
+      chat: {
+        plugins: [
+          { plugin: 'matrix', command, args },
+          { plugin: 'bad', command: 'x' },
+        ],
+      },
+    };
+    await writeFile(env.configPath, JSON.stringify(config));
+    const { code, out } = await run(env, 'list');
+    expect(code).toBe(0);
+    expect(out.split('\n').slice(0, 3)).toEqual([
+      `gitea  forge  from config  forge.plugins.0 in '${env.configPath}'  command ${command}`,
+      `other  forge  from config  forge.hosts.b.example in '${env.configPath}'  command ${command}`,
+      `matrix  chat  from config  chat.plugins.0 in '${env.configPath}'  command ${command}`,
+    ]);
+    expect(out).toContain(`-  chat  unavailable  chat.plugins.1 in '${env.configPath}': command: `);
+    expect(out).not.toContain('s3cret');
+  });
 
   test('list reports the broken receipt beside the valid plugins', async () => {
     const env = await environment();

@@ -217,6 +217,7 @@ afterAll(async () => {
 async function environment(): Promise<PluginEnvironment> {
   const home = tempRoot(await mkdtemp(join(tmpdir(), 'plugin-pack-home-')));
   return {
+    configPath: join(home, 'config.yaml'),
     pluginsDir: join(home, 'plugins'),
     archonVersion: '0.11.0',
     projectDir: join(home, 'project'),

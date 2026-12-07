@@ -39,10 +39,6 @@
       "@archon/core",
       "@archon/core/db/codebases"
     ],
-    "packages/cli/src/commands/inspect-chat-plugin.test.ts": [
-      "@archon/paths/plugin-process",
-      "node:child_process"
-    ],
     "packages/cli/src/commands/isolation-completion-registration.test.ts": [
       "@archon/core",
       "@archon/core/config/config-loader",
@@ -279,6 +275,10 @@
     "packages/core/src/orchestrator/post-message-reminder.test.ts": [
       "@archon/git",
       "@archon/paths"
+    ],
+    "packages/core/src/platforms/inspect-chat-plugin.test.ts": [
+      "@archon/paths/plugin-process",
+      "node:child_process"
     ],
     "packages/core/src/services/cleanup/run-worktree-policy.integration.test.ts": [
       "../../db/connection"

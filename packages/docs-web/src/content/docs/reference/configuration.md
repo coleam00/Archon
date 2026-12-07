@@ -110,7 +110,7 @@ streaming:
   github: batch
 
 # Chat routes for attention notices (global config only). The platform must be an
-# installed chat plugin that declares the attentionNotices capability; destination is
+# loaded chat plugin that declares the attentionNotices capability; destination is
 # passed to the plugin unchanged. Route ids (platform:destination) appear in /api/health.
 # attentionNotices:
 #   - platform: slack
@@ -217,9 +217,31 @@ Archon logs each warning once per process, as the `config.keys_ignored` event wi
 | Key | `~/.archon/config.yaml` | `.archon/config.yaml` |
 | --- | --- | --- |
 | `assistants`, `aliases`, `tiers`, `workflows`, `container` | yes | yes |
-| `store`, `botName`, `defaultAssistant`, `streaming`, `attentionNotices`, `itemTracker`, `retention`, `concurrency`, `forge` | yes | no (warning) |
+| `store`, `botName`, `defaultAssistant`, `streaming`, `attentionNotices`, `itemTracker`, `retention`, `concurrency`, `chat`, `forge` | yes | no (warning) |
 | `worktree` | `linkFiles` only (other keys warn) | yes |
 | `assistant`, `commands`, `docs`, `env`, `recommendedWorkflows`, `defaults` | no (warning) | yes |
+
+## Run a chat plugin from a command
+
+`chat.plugins` in `~/.archon/config.yaml` loads a chat plugin without installing it, for example one you are [writing](/contributing/writing-a-chat-plugin/):
+
+```yaml
+chat:
+  plugins:
+    - plugin: example
+      command: /absolute/path/to/bun
+      args: [--no-env-file, /absolute/path/to/plugin/src/main.ts]
+```
+
+- `plugin`: the id in the plugin's descriptor.
+- `command`: the absolute path of an executable. On Windows it must be an `.exe` file.
+- `args`: optional arguments.
+
+An entry runs its command as the user the server runs as, with the server's environment. That is why only the global config can hold one: a repository's `.archon/config.yaml` is never read for it.
+
+When the server starts, it runs each entry once to read the descriptor, then runs the plugin like an installed one. Changes take effect at the next start. An entry is refused when it is not valid, when the plugin does not start or has another id, or when an installed plugin, an earlier entry or Archon itself already uses the id. The server logs the file, the entry and the reason, and its other chat plugins keep running. `archon doctor` reports the problems that show without starting the plugin, and `archon plugin list` shows each entry.
+
+CLI commands do not start chat plugins, so CLI cleanup keeps the workspaces of a platform loaded this way. The server applies the plugin's own retention policy.
 
 ## Provider concurrency caps
 

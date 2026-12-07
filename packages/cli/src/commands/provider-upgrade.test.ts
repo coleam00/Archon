@@ -78,6 +78,7 @@ async function environment(
 ): Promise<PluginEnvironment> {
   const home = trackRoot(await fs.mkdtemp(join(tmpdir(), 'provider-upgrade-')));
   const env = {
+    configPath: join(home, 'config.yaml'),
     pluginsDir: join(home, 'plugins'),
     projectDir: home,
     archonVersion: version,

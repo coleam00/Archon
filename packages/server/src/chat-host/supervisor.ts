@@ -14,11 +14,8 @@ import {
 import { buildProviderSubprocessEnv } from '@archon/provider-contract';
 import { terminateTree, validateCommand } from '@archon/paths/plugin-process';
 import { createLogger } from '@archon/paths';
+import type { LoadedChatPlugin } from '@archon/core/platforms/chat-plugins';
 import { ChatPluginUnavailableError, type ChatConnection } from './platform';
-
-export type InstalledChatPlugin = Awaited<
-  ReturnType<typeof import('@archon/core/platforms/chat-plugins').loadChatPlugins>
->[number];
 
 export interface SupervisorOptions {
   graceMs?: number;
@@ -60,7 +57,7 @@ export class ChatSupervisor implements ChatConnection {
   private readonly log = createLogger('server.chat-host');
 
   constructor(
-    readonly plugin: InstalledChatPlugin,
+    readonly plugin: LoadedChatPlugin,
     private readonly register: (connection: ConnectedChat) => void,
     private readonly onState: (state: ChatPluginState) => void,
     private readonly options: SupervisorOptions = {}

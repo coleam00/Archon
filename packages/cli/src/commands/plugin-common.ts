@@ -4,6 +4,8 @@ import { isPluginId, type PluginManifest } from '@archon/plugin-manifest';
 import type { BrokenReceipt } from '@archon/plugin-manifest/store';
 
 export interface PluginEnvironment {
+  /** The install's own config file, where `list` finds the plugins run from a command. */
+  configPath: string;
   /** `ARCHON_HOME/plugins`, the directory forge discovery scans. */
   pluginsDir: string;
   archonVersion: string;

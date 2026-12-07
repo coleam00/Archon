@@ -25,6 +25,11 @@ async function usableChatReceipts(pluginsDir: string) {
   });
 }
 
+export interface LoadedChatPlugin {
+  descriptor: ChatPluginDescriptor;
+  argv: readonly [string, ...string[]];
+}
+
 export async function chatPluginPolicies(pluginsDir: string): Promise<PlatformPolicy[]> {
   return (await usableChatReceipts(pluginsDir)).map(({ descriptor }) => ({
     id: descriptor.id,
@@ -32,21 +37,25 @@ export async function chatPluginPolicies(pluginsDir: string): Promise<PlatformPo
   }));
 }
 
+/**
+ * `configured` is what `loadConfiguredChatPlugins` returned. Only the server has it: a CLI
+ * command does not start a chat plugin to learn its policy, so there cleanup keeps that
+ * platform's workspaces as it does for any platform it does not know.
+ */
 export async function loadPlatformPolicies(
   pluginsDir: string,
-  defaults: readonly PlatformPolicy[]
+  defaults: readonly PlatformPolicy[],
+  configured: readonly LoadedChatPlugin[] = []
 ): Promise<PlatformPolicy[]> {
-  const chatPolicies = await chatPluginPolicies(pluginsDir);
+  const chatPolicies = [
+    ...(await chatPluginPolicies(pluginsDir)),
+    ...configured.map(({ descriptor }) => ({ id: descriptor.id, ...descriptor.policy })),
+  ];
   const chatIds = new Set(chatPolicies.map(policy => policy.id));
   return [...defaults.filter(policy => !chatIds.has(policy.id)), ...chatPolicies];
 }
 
-export async function loadChatPlugins(pluginsDir: string): Promise<
-  {
-    descriptor: ChatPluginDescriptor;
-    argv: readonly [string, ...string[]];
-  }[]
-> {
+export async function loadChatPlugins(pluginsDir: string): Promise<LoadedChatPlugin[]> {
   const ids = new Set<string>();
   return (await usableChatReceipts(pluginsDir)).map(({ descriptor, executable }) => {
     if (ids.has(descriptor.id))

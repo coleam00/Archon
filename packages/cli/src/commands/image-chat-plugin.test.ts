@@ -71,7 +71,12 @@ setInterval(() => {}, 1000);
   await mkdir(dirname(bundleReceipt), { recursive: true });
   await writeFile(bundleReceipt, JSON.stringify(receipt));
   await writeFile(join(bundleDir, 'archon-chat-slack'), bytes);
-  const env: PluginEnvironment = { pluginsDir, projectDir: root, archonVersion: '0.12.1' };
+  const env: PluginEnvironment = {
+    configPath: join(root, 'config.yaml'),
+    pluginsDir,
+    projectDir: root,
+    archonVersion: '0.12.1',
+  };
   const saveBundle = async () => writeFile(bundleReceipt, JSON.stringify(receipt));
   const install = () => provisionImageSlack(bundleDir, env);
   return { root, bundleDir, pluginsDir, marker, receipt, env, saveBundle, install };
