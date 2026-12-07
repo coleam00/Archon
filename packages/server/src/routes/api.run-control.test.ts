@@ -532,11 +532,10 @@ describe('POST /api/workflows/runs/:runId/resume', () => {
     const { app } = makeApp();
     const response = await app.request('/api/workflows/runs/run-held/resume', { method: 'POST' });
     expect(response.status).toBe(409);
-    expect(await response.json()).toEqual({
-      error:
-        'The checkout of run run-held is held by run holder-run. ' +
-        'The run stays failed; resume it once that run ends.',
-    });
+    const body = (await response.json()) as { error: string };
+    expect(Object.keys(body)).toEqual(['error']);
+    expect(body.error).toContain('holder-run');
+    expect(body.error).not.toContain('/tmp/worktrees');
     expect(mockExecuteWorkflow).not.toHaveBeenCalled();
   });
 

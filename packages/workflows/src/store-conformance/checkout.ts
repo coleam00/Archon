@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test';
 import { resourceStartFixtures } from '../resource-start-conformance';
 import { CheckoutHeldError, ResumeCheckoutHeldError } from '../store/errors';
 import { WorkflowNotResumableError } from '../store';
+import { ADMISSION_CHECKOUT_GUARD_METADATA_KEY } from '../schemas/resource-start';
 import type { WorkflowRun } from '../schemas/workflow-run';
 import type { WorkflowStoreHarness } from '../store-conformance';
 import { approval, CONFORMANCE_CODEBASE_ID, CONFORMANCE_CONVERSATION_ID } from './fixtures';
@@ -184,18 +185,97 @@ export function describeCheckoutConformance(getHarness: () => WorkflowStoreHarne
           ...(index === undefined ? {} : { child_index: index }),
         },
       });
-    const first = await child('fan', 0);
-    const sibling = await child('fan', 1);
-    const grandchild = await child('leaf', undefined, first.id);
-    for (const run of [first, sibling, grandchild]) {
+    const admitted = async (run: WorkflowRun) => {
       expect(await takeSlot(run)).toBeNull();
       expect((await store.claimPendingWorkflowRun(run.id))?.status).toBe('running');
-    }
-    for (const run of [grandchild, sibling]) await store.cancelWorkflowRun(run.id);
+    };
+    const [first, second, third] = [
+      await child('fan', 0),
+      await child('fan', 1),
+      await child('fan', 2),
+    ];
+    for (const run of [first, second, third]) await admitted(run);
+    await store.cancelWorkflowRun(third.id);
+    const grandchild = await child('leaf', undefined, first.id);
+    await admitted(grandchild);
+    for (const run of [grandchild, second]) await store.cancelWorkflowRun(run.id);
     // The parent holds the checkout first, and does not hide the run of another node behind it.
     const other = await child('other');
-    expect(await takeSlot(other)).toEqual({ kind: 'run', id: first.id });
+    await expect(takeSlot(other)).rejects.toMatchObject({
+      name: 'CheckoutHeldError',
+      holderRunId: first.id,
+    });
+    expect(await status(other)).toBe('pending');
     await store.cancelWorkflowRun(first.id);
     expect(await takeSlot(other)).toBeNull();
+  });
+
+  test('runs that started at the same time: the one claimed first keeps the checkout', async () => {
+    const { store, backdate } = getHarness();
+    const [low, high] = [crypto.randomUUID(), crypto.randomUUID()].sort();
+    const started_at = new Date(Date.now() - 60_000);
+    for (const id of [low, high]) {
+      await create('/checkout/tie', { id });
+      await backdate(id, { started_at });
+    }
+    expect((await store.claimPendingWorkflowRun(high))?.status).toBe('running');
+    await expect(store.claimPendingWorkflowRun(low)).rejects.toMatchObject({
+      name: 'CheckoutHeldError',
+      holderRunId: high,
+    });
+    expect((await store.getWorkflowRun(low))?.status).toBe('pending');
+  });
+
+  test('a start waits for a full slot before its checkout is decided', async () => {
+    const { store } = getHarness();
+    const path = '/checkout/full';
+    const takeSlot = (run: WorkflowRun, mutates = true) => {
+      const { launch } = start('queue', 'host', 1, { cwd: path });
+      launch.run = {
+        ...launch.run,
+        id: run.id,
+        working_path: path,
+        metadata: { [ADMISSION_CHECKOUT_GUARD_METADATA_KEY]: mutates },
+      };
+      return store.admitPendingRun({ resource: 'full', capacity: 1, launch });
+    };
+    const holder = await create(path);
+    expect(await takeSlot(holder)).toBeNull();
+    await store.claimPendingWorkflowRun(holder.id);
+    const next = await create(path);
+    expect(await takeSlot(next)).toEqual({ kind: 'run', id: holder.id });
+    await store.completeWorkflowRun(holder.id, { duration_ms: 1 });
+    // Now the slot is free, and a run outside the resource has taken the checkout.
+    const outside = await running(path);
+    await expect(takeSlot(next)).rejects.toMatchObject({
+      name: 'CheckoutHeldError',
+      holderRunId: outside.id,
+    });
+    expect(await takeSlot(await create(path), false)).toBeNull();
+  });
+
+  test('a failed run is refused its held checkout before its full slot', async () => {
+    const { store } = getHarness();
+    const path = '/checkout/resume-order';
+    const slotted = async (cwd: string) => {
+      const intent = start('queue', 'host', 1, { cwd });
+      intent.launch.run.working_path = cwd;
+      expect(await store.admitResourceStart(intent)).toMatchObject({ status: 'admitted' });
+      await store.claimPendingWorkflowRun(intent.launch.run.id);
+      return intent.launch.run.id;
+    };
+    const failed = await slotted(path);
+    await store.failWorkflowRun(failed, 'failed');
+    const slotHolder = await slotted('/checkout/resume-order-elsewhere');
+    const checkoutHolder = await running(path);
+    await expect(store.resumeWorkflowRun(failed)).rejects.toMatchObject({
+      name: 'ResumeCheckoutHeldError',
+      holderRunId: checkoutHolder.id,
+    });
+    await store.cancelWorkflowRun(checkoutHolder.id);
+    await expect(store.resumeWorkflowRun(failed)).rejects.toMatchObject({
+      name: 'WorkflowResourceBusyError',
+      blocker: { kind: 'run', id: slotHolder },
+    });
   });
 }

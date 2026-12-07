@@ -995,6 +995,25 @@ describe('a start waiting for a full resource', () => {
     expect(mockExecuteDagWorkflow).toHaveBeenCalledTimes(1);
   });
 
+  it('refuses a held checkout at once, without waiting, and records the holder', async () => {
+    const { result, sleeps, run, store } = await waitWith(
+      {
+        admitPendingRun: mock(async () => {
+          throw new CheckoutHeldError('run-123', 'holder', '/repo');
+        }),
+      },
+      () => undefined
+    );
+    expect(result.success).toBe(false);
+    expect(sleeps).toEqual([]);
+    expect(store.cancelWorkflowRun).toHaveBeenCalledWith(
+      run.id,
+      { cancel_reason: 'precondition_failed', held_by_run_id: 'holder' },
+      { pendingOnly: true }
+    );
+    expect(mockExecuteDagWorkflow).not.toHaveBeenCalled();
+  });
+
   it('refuses the start when the full-slot read fails, as admission failing does', async () => {
     const invalid = new ConcurrencyConfigError(
       '/home/config.yaml',

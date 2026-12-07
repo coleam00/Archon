@@ -1509,6 +1509,19 @@ for (const branchFirst of [false, true]) {
       holderRunId: queued[0]!.run.id,
     });
     await store.claimPendingWorkflowRun(queued[0]!.run.id, workingPath);
+    // A run that only reads joins a held worktree, unless it adopts it.
+    const reader = (metadata: Record<string, unknown>) =>
+      store.createWorkflowRun({ ...makeLaunch().run, metadata });
+    const readOnly = { mutatesCheckout: false };
+    const adopting = await reader({ continuation: { mode: 'adopt' } });
+    await expect(
+      store.claimPendingWorkflowRun(adopting.id, workingPath, readOnly)
+    ).rejects.toMatchObject({ name: 'CheckoutHeldError', holderRunId: queued[0]!.run.id });
+    const joining = await reader({ continuation: { mode: 'supersede' } });
+    expect((await store.claimPendingWorkflowRun(joining.id, workingPath, readOnly))?.status).toBe(
+      'running'
+    );
+    await store.cancelWorkflowRun(joining.id);
     await store.completeWorkflowRun(queued[0]!.run.id, { duration_ms: 1 });
     expect(await drain()).toEqual([
       { status: 'admitted', requestId: queued[1]!.run.id, runId: queued[1]!.run.id },

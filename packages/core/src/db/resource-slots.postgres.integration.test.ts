@@ -346,7 +346,8 @@ describe.skipIf(!baseUrl)('resource slot holders — real Postgres behavior', ()
   async function admissionWaiter(stop: { done: boolean }): Promise<'waiting' | undefined> {
     while (!stop.done) {
       const waiting = await db.query(
-        `SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND objid = 1797 AND NOT granted`
+        `SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND objid = 1797 AND NOT granted
+            AND database = (SELECT oid FROM pg_database WHERE datname = current_database())`
       );
       if (waiting.rows.length > 0) return 'waiting';
       await Bun.sleep(5);

@@ -76,7 +76,8 @@ export interface WorkflowResumeInput extends WorkflowEngineCallBase {
   options?: WorkflowResumeOptions;
   /**
    * Runs after committed admission; rejection fails the admitted run.
-   * Returns the full execution context, replacing the caller's cwd and options.
+   * Returns the full execution context, replacing the caller's options. Its cwd must be the
+   * checkout the run recorded: admission decided that one, and a resume never moves a run.
    * The returned options and isolation context are validated before execution.
    */
   prepareExecution?: (run: WorkflowRun) => Promise<{

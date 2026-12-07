@@ -26,7 +26,7 @@ import { executeWorkflow } from './executor';
 import { hydrateResumableRun } from './run-resume';
 import { discoverWorkflows } from './workflow-discovery';
 import type { WorkflowDeps } from './deps';
-import type { IWorkflowStore } from './store';
+import { ResumeCheckoutHeldError, type IWorkflowStore } from './store';
 import { type WorkflowRun } from './schemas/workflow-run';
 import type { ResolvedWorkflow } from './schemas/workflow';
 import type { ChildIsolationRequest, ChildIsolationResult } from './child-isolation';
@@ -598,19 +598,29 @@ nodes:
     });
 
     failSharing = false;
-    const parentRun = (await store.getWorkflowRun(first.workflowRunId!))!;
-    const hydrated = await hydrateResumableRun(deps, parentRun);
-    const resumed = await executeWorkflow(
-      deps,
-      makePlatform(),
-      'conv-plat',
-      cwd,
-      parent,
-      'goal',
-      { conversationId: 'conv-db' },
-      hydrated ?? { preCreatedRun: await store.resumeWorkflowRun(parentRun.id) }
+    const resumeParent = async () =>
+      executeWorkflow(
+        deps,
+        makePlatform(),
+        'conv-plat',
+        cwd,
+        parent,
+        'goal',
+        { conversationId: 'conv-db' },
+        await hydrateResumableRun(deps, (await store.getWorkflowRun(first.workflowRunId!))!)
+      );
+    // While another run holds the child's checkout its recovery is refused: the parent fails
+    // naming that run, and the child stays recoverable.
+    const recover = spyOn(store, 'recoverCancelledFanOutRun').mockRejectedValueOnce(
+      new ResumeCheckoutHeldError(blocked!.id, 'cancelled', 'other-run')
     );
-    expect(resumed.success).toBe(true);
+    expect((await resumeParent()).success).toBe(false);
+    expect(recover).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(store.events)).toContain('is held by run other-run');
+    expect((await store.getWorkflowRun(blocked!.id))?.metadata.cancelled_reason).toBe(
+      'fan_out_checkout_check'
+    );
+    expect((await resumeParent()).success).toBe(true);
     expect((await store.getWorkflowRun(blocked!.id))?.status).toBe('completed');
   });
 

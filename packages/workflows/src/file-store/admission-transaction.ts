@@ -15,6 +15,7 @@ import {
   type Binding,
 } from './admission-documents';
 import { holdsCheckout, sharesCheckout } from '../checkout-rule';
+import { pendingRunSlot } from '../pending-run-slot';
 import { readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { z } from 'zod';
@@ -43,6 +44,7 @@ import {
   compareCodeUnits,
 } from '../resource-start-store';
 import { WorkflowNotResumableError } from '../store';
+import { CheckoutHeldError } from '../store/errors';
 import { isRunArchived, listRunSnapshots, readJson, readSnapshot, readRunState } from './commit';
 import { createTransactionView } from './transaction-view';
 
@@ -424,16 +426,16 @@ export function createAdmissionTransaction(
     const run = await readSnapshot(root, id);
     if (run?.status !== 'pending')
       throw new Error(`Run '${id}' is ${run?.status ?? 'missing'}, not pending`);
-    const blocker = resourceStartBlocker(
+    const { waitFor, checkoutHeldBy } = pendingRunSlot(
       {
         ...(await occupancy(resourceName, launch, true)),
         capacity: (await resourceCapacity(resourceName)) ?? declaredCapacity,
       },
       launch,
-      DIRECT_START_HOST_ID,
       null
     );
-    if (blocker) return blocker;
+    if (waitFor) return waitFor;
+    if (checkoutHeldBy) throw new CheckoutHeldError(id, checkoutHeldBy, launch.execution.cwd);
     const head = z.object({ seq: z.number() }).parse(await readJson(join(root, 'head.json')));
     documents[pathFor('requests', id)] = {
       id,

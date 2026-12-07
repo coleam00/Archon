@@ -1,5 +1,6 @@
 import { ZodError } from 'zod';
 import {
+  adoptsCheckout,
   checkoutHolderIds,
   decideCheckout,
   holdsCheckout,
@@ -29,26 +30,39 @@ export async function claimCheckout(
   fallbackPath?: string
 ): Promise<CheckoutClaim> {
   const path = run.working_path ?? fallbackPath;
-  if (use.mutatesCheckout === false || path === undefined) return {};
+  if (path === undefined) return {};
+  const reusable = await listReusableCheckouts();
+  const readOnly = use.mutatesCheckout === false;
+  // One that only reads joins a held checkout, unless it starts by adopting a worktree.
+  const joins = (): boolean =>
+    run.status !== 'pending' ||
+    !adoptsCheckout(run.metadata) ||
+    !reusable.some(env => env.workingPath === path);
+  if (readOnly && joins()) return {};
   const snapshots = await listRunSnapshots(root);
   snapshots.sort((a, b) => a.started_at.getTime() - b.started_at.getTime());
   const candidates: CheckoutCandidate[] = [];
   for (const other of snapshots)
-    if (!isTerminalRunStatus(other.status) && other.id !== run.id)
+    if (
+      !isTerminalRunStatus(other.status) &&
+      other.id !== run.id &&
+      (other.working_path === null || other.working_path === path)
+    )
       candidates.push({ ...other, ...(await admittedLaunch(admission, other)) });
   const decision = decideCheckout({
     id: run.id,
     path,
-    holders: checkoutHolderIds(path, candidates, await listReusableCheckouts()),
+    holders: checkoutHolderIds(path, candidates, reusable),
     runs: new Map([...snapshots, { ...run, working_path: path }].map(row => [row.id, row])),
-    alreadyHolds: holdsCheckout({
-      status: run.status,
-      admitted: (await admittedLaunch(admission, run)).admitted,
-    }),
+    alreadyHolds:
+      !readOnly &&
+      holdsCheckout({
+        status: run.status,
+        admitted: (await admittedLaunch(admission, run)).admitted,
+      }),
   });
-  return decision.heldBy === undefined
-    ? { checkoutShared: decision.shared }
-    : { heldBy: { runId: decision.heldBy, path } };
+  if (decision.heldBy !== undefined) return { heldBy: { runId: decision.heldBy, path } };
+  return readOnly ? {} : { checkoutShared: decision.shared };
 }
 
 /** Whether a pending run was admitted, and the launch that says where an unplaced one will work. */

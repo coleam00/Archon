@@ -1,3 +1,4 @@
+import { resolve } from 'node:path';
 import type { ExecuteWorkflowOptions } from './executor';
 import { hydrateResumableRun } from './run-resume';
 import { resolveContinuationWorkflow } from './run-source';
@@ -21,10 +22,23 @@ import {
   type AttentionWatchHost,
 } from './attention-watch';
 import type { WorkflowDeps } from './deps';
-import type { WorkflowExecutionResult } from './schemas';
+import type { WorkflowExecutionResult, WorkflowRun } from './schemas';
 import { requireTerminalStatusWrite } from './terminal-status-write';
 import { resolveRunExecutionMode } from './container-context';
 import { checkoutUse, executionClaim } from './store';
+
+/**
+ * A resumed run continues in the checkout it recorded, which is the one the store's resume
+ * decides. Anywhere else could be a checkout another run holds.
+ */
+function assertRecordedCheckout(run: WorkflowRun, cwd: string): void {
+  if (run.working_path !== null && resolve(run.working_path) === resolve(cwd)) return;
+  throw new Error(
+    run.working_path === null
+      ? `Run '${run.id}' recorded no checkout, so it cannot resume.`
+      : `Run '${run.id}' resumes only in the checkout it recorded, not in another directory.`
+  );
+}
 
 function rejectOptions(
   options: ExecuteWorkflowOptions | undefined,
@@ -80,6 +94,7 @@ export class InProcessWorkflowEngine implements IWorkflowEngine {
       }
       workflow = input.legacyWorkflow;
     }
+    assertRecordedCheckout(input.run, input.cwd);
     const hydrated = await hydrateResumableRun(
       this.deps,
       input.run,
@@ -92,6 +107,7 @@ export class InProcessWorkflowEngine implements IWorkflowEngine {
       try {
         context = await input.prepareExecution(structuredClone(hydrated.preCreatedRun));
         rejectOptions(context.options, RESUME_FORBIDDEN_OPTIONS, 'resume');
+        assertRecordedCheckout(hydrated.preCreatedRun, context.cwd);
         resolveRunExecutionMode(
           context.options?.execContext,
           context.options?.container,

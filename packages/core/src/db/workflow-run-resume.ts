@@ -317,16 +317,17 @@ export async function resumeWorkflowRun(
           ? await heldItemRefusal(query, id, ['failed'])
           : undefined;
       if (held) return { busy: held };
+      // A resume needs room unless its tree still counts (`runLimitRefusal`): a failed tree's
+      // does. Checked before the slot is taken, so a refusal leaves nothing behind.
+      const full = await runLimitRefusal(query, id);
+      if (full) return { busy: full };
+      // After what clears by itself, as in the claim.
       const status = workflowRunStatusSchema.parse(prior.status);
       const { heldBy, ...checkout } = await claimCheckout(query, id, status, use);
       // Only a failed run gave its checkout up and can take it again; for a run that ended
       // another way the write below matches nothing, and it is reported as not resumable.
       if (heldBy && status === 'failed')
         return { refused: new ResumeCheckoutHeldError(id, status, heldBy.runId) };
-      // A resume needs room unless its tree still counts (`runLimitRefusal`): a failed tree's
-      // does. Checked before the slot is taken, so a refusal leaves nothing behind.
-      const full = await runLimitRefusal(query, id);
-      if (full) return { busy: full };
       const busy = await claimResourceSlot(query, id, prior, cursor);
       if (busy) return { busy };
       const admitted = await casResumeRun(query, id, prior, cursor);

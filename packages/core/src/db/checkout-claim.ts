@@ -3,6 +3,7 @@
  * in the transaction that moves it.
  */
 import {
+  adoptsCheckout,
   decideCheckout,
   holdsCheckout,
   sharesCheckout,
@@ -12,6 +13,7 @@ import type { WorkflowRunStatus } from '@archon/workflows/schemas/workflow-run';
 import type { CheckoutClaimedRun, CheckoutUse } from '@archon/workflows/store';
 import { readStartHolders } from './isolation-env-users';
 import { lockAdmission, type TransactionQuery } from './resource-slots';
+import { readReusableCheckouts } from './reusable-checkouts';
 import { normalizeMetadata } from './workflow-run-normalization';
 
 /** The run that holds the checkout, or what the claimed run records of sharing it. */
@@ -21,8 +23,9 @@ export type CheckoutClaim =
 
 /**
  * Decide the checkout of run `id`, which this transaction moves to `running` from `from`. A
- * run that does not mutate its checkout, or records none, is not judged. Takes
- * `lockAdmission`, so the caller must not hold it shared.
+ * run that records none is not judged, and one that does not mutate it only when it starts by
+ * adopting a worktree (`adoptsCheckout`). Takes `lockAdmission` for a run it judges, so the
+ * caller must not hold it shared (`claimAdmissionRefusal`).
  */
 export async function claimCheckout(
   query: TransactionQuery,
@@ -30,11 +33,12 @@ export async function claimCheckout(
   from: WorkflowRunStatus,
   use: CheckoutUse = {}
 ): Promise<CheckoutClaim> {
-  if (use.mutatesCheckout === false) return {};
-  await lockAdmission(query);
+  const readOnly = use.mutatesCheckout === false;
+  if (readOnly && from !== 'pending') return {};
+  if (!readOnly) await lockAdmission(query);
   const run = (
-    await query<{ working_path: string | null; request_id: string | null }>(
-      `SELECT w.working_path, q.id AS request_id
+    await query<{ working_path: string | null; metadata: unknown; request_id: string | null }>(
+      `SELECT w.working_path, w.metadata, q.id AS request_id
          FROM remote_agent_workflow_runs w
          LEFT JOIN remote_agent_resource_start_requests q ON q.id = w.id AND q.status = 'admitted'
         WHERE w.id = $1`,
@@ -43,17 +47,21 @@ export async function claimCheckout(
   ).rows[0];
   const path = run?.working_path;
   if (!path) return {};
+  if (readOnly) {
+    if (!adoptsCheckout(normalizeMetadata(run.metadata, { workflowRunId: id }))) return {};
+    await lockAdmission(query);
+    if (!(await readReusableCheckouts(query)).some(env => env.workingPath === path)) return {};
+  }
   const holders = await readStartHolders(query, path);
   const decision = decideCheckout({
     id,
     path,
     holders,
     runs: await withAncestors(query, [id, ...holders]),
-    alreadyHolds: holdsCheckout({ status: from, admitted: run.request_id !== null }),
+    alreadyHolds: !readOnly && holdsCheckout({ status: from, admitted: run.request_id !== null }),
   });
-  return decision.heldBy === undefined
-    ? { checkoutShared: decision.shared }
-    : { heldBy: { runId: decision.heldBy, path } };
+  if (decision.heldBy !== undefined) return { heldBy: { runId: decision.heldBy, path } };
+  return readOnly ? {} : { checkoutShared: decision.shared };
 }
 
 /**

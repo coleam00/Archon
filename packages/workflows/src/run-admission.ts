@@ -8,8 +8,8 @@ import {
   type CheckoutClaimedRun,
 } from './store';
 import { captureWorkflowTerminal, createLogger } from '@archon/paths';
+import { fanOutOf } from './checkout-rule';
 import { recordCheckoutSample, sampleCheckout, type CheckoutSample } from './checkout-observation';
-import { checkoutInUseMessage } from './checkout-in-use-message';
 import type { IWorkflowPlatform, WorkflowDeps } from './deps';
 import type { ExecuteWorkflowOptions } from './executor';
 import { safeSendMessage, sendCriticalMessage } from './platform-messages';
@@ -25,7 +25,6 @@ import {
   EXECUTION_OWNER_METADATA_KEY,
   RUN_DISPATCH_METADATA_KEY,
   SUBRUN_METADATA_KEYS,
-  readSubrunMetadata,
   runInputsMetadata,
 } from './schemas';
 import type { CheckoutSharedEventData } from './schemas/workflow-event';
@@ -33,7 +32,7 @@ import { ContinuedItemProjectError, type WorkflowRunOrigin } from './schemas/wor
 import { requireTerminalStatusWrite } from './terminal-status-write';
 import { refusePendingStart } from './start-refusal';
 import {
-  cancelUnstarted,
+  refuseHeldCheckout,
   holdWorkflowResource,
   installHold,
   itemHold,
@@ -432,29 +431,6 @@ async function claimPendingRun(
   };
 }
 
-/** Refuse a start whose checkout another run holds, saying what can be done about the holder. */
-async function refuseHeldCheckout(
-  deps: WorkflowDeps,
-  platform: IWorkflowPlatform,
-  conversationId: string,
-  refusal: CheckoutHeldError
-): Promise<WorkflowExecutionResult> {
-  const holder = await deps.store.getWorkflowRun(refusal.holderRunId);
-  return cancelUnstarted(
-    deps,
-    platform,
-    conversationId,
-    refusal.runId,
-    holder
-      ? {
-          error: `Workflow already active on this path (${holder.status}): ${holder.workflow_name}`,
-          message: checkoutInUseMessage(platform, holder),
-        }
-      : { error: refusal.message, message: `❌ **Workflow not started**: ${refusal.message}` },
-    refusal.holderRunId
-  );
-}
-
 /**
  * Fail a run whose claim was refused for a reason no claimant gets past, while it is still
  * pending, so it ends with that reason instead of staying pending and holding its slot.
@@ -597,20 +573,11 @@ async function recordCheckoutSharing(
   cwd: string,
   workflowRun: WorkflowRun
 ): Promise<WorkflowExecutionResult | undefined> {
-  const { parentNodeId, childIndex } = readSubrunMetadata(workflowRun.metadata);
-  const parentRunId = workflowRun.parent_run_id;
-  if (!parentRunId || parentNodeId === undefined || childIndex === undefined) return undefined;
-  if (workflowRun.working_path !== cwd) return undefined;
+  const fanOut = fanOutOf(workflowRun, cwd);
+  if (!fanOut) return undefined;
   try {
-    for (const peer of await deps.store.findChildRuns(parentRunId)) {
-      const sibling = readSubrunMetadata(peer.metadata);
-      if (
-        peer.id === workflowRun.id ||
-        peer.working_path !== cwd ||
-        sibling.parentNodeId !== parentNodeId ||
-        sibling.childIndex === undefined
-      )
-        continue;
+    for (const peer of await deps.store.findChildRuns(fanOut.parentRunId)) {
+      if (peer.id === workflowRun.id || fanOutOf(peer, cwd)?.nodeId !== fanOut.nodeId) continue;
       for (const [runId, siblingId] of [
         [workflowRun.id, peer.id],
         [peer.id, workflowRun.id],
@@ -619,8 +586,8 @@ async function recordCheckoutSharing(
           workflow_run_id: runId,
           event_type: 'workflow.checkout_shared',
           data: {
-            parent_run_id: parentRunId,
-            parent_node_id: parentNodeId,
+            parent_run_id: fanOut.parentRunId,
+            parent_node_id: fanOut.nodeId,
             working_path: cwd,
             sibling_run_id: siblingId,
           } satisfies CheckoutSharedEventData,

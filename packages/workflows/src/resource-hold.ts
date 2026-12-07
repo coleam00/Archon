@@ -17,7 +17,8 @@ import {
   type PreparedWorkflowLaunch,
 } from './schemas/resource-start';
 import { describeRunLimit, type RunLimit } from './schemas/run-limit';
-import { InstallHeldError, RunLimitError } from './store/errors';
+import { checkoutInUseMessage } from './checkout-in-use-message';
+import { CheckoutHeldError, InstallHeldError, RunLimitError } from './store/errors';
 import { requireTerminalStatusWrite } from './terminal-status-write';
 
 let cachedLog: ReturnType<typeof createLogger> | undefined;
@@ -183,6 +184,29 @@ export async function cancelUnstarted(
   return { success: false, workflowRunId: runId, error };
 }
 
+/** Refuse a start whose checkout another run holds, saying what can be done about the holder. */
+export async function refuseHeldCheckout(
+  deps: WorkflowDeps,
+  platform: IWorkflowPlatform,
+  conversationId: string,
+  refusal: CheckoutHeldError
+): Promise<WorkflowExecutionResult> {
+  const holder = await deps.store.getWorkflowRun(refusal.holderRunId);
+  return cancelUnstarted(
+    deps,
+    platform,
+    conversationId,
+    refusal.runId,
+    holder
+      ? {
+          error: `Workflow already active on this path (${holder.status}): ${holder.workflow_name}`,
+          message: checkoutInUseMessage(platform, holder),
+        }
+      : { error: refusal.message, message: `❌ **Workflow not started**: ${refusal.message}` },
+    refusal.holderRunId
+  );
+}
+
 /**
  * Whether an ancestor of this sub-run holds a slot on `resource`. The sub-run then runs
  * inside that slot: taking a second one would deadlock at capacity 1.
@@ -257,6 +281,8 @@ export async function holdWorkflowResource(
       } catch (error) {
         if (error instanceof InstallHeldError) lastHeld = installHold(error.hold);
         else if (error instanceof RunLimitError) lastHeld = runLimitHold(error.runLimit);
+        else if (error instanceof CheckoutHeldError)
+          return { done: await refuseHeldCheckout(deps, platform, conversationId, error) };
         else return { done: await endResourceWait(deps, workflowRun, resource, error, refuse) };
         return { held: lastHeld };
       }

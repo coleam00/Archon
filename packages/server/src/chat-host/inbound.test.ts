@@ -405,6 +405,7 @@ test('a resume refused for its released checkout is refused with the service mes
 
 test.each([
   { kind: 'item_held', message: "Item 'issue-7' is held by run holder." },
+  { kind: 'checkout_held', message: 'The checkout of run failed is held by run holder.' },
   { kind: 'run_limit_full', message: 'The run limit is full.' },
   { kind: 'already_continuing', message: 'Run is already continuing in another process.' },
 ] as const)(

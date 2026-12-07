@@ -8,7 +8,11 @@
 import { checkoutKeys, pathCheckout, type ReusableCheckout } from './checkout-keys';
 import { holdsItem } from './item-hold';
 import type { PreparedWorkflowLaunch } from './schemas/prepared-launch';
-import { readSubrunMetadata } from './schemas/run-metadata';
+import {
+  CONTINUATION_MODES,
+  readContinuationMode,
+  readSubrunMetadata,
+} from './schemas/run-metadata';
 import type { WorkflowRun } from './schemas/workflow-run';
 
 /**
@@ -117,20 +121,35 @@ function shareByDesign(
 ): boolean {
   const [runA, runB] = [a[0], b[0]];
   if (a.some(run => run.id === runB?.id) || b.some(run => run.id === runA?.id)) return true;
-  const instances = new Set(b.flatMap(run => fanOutOf(run, path) ?? []));
   return a.some(run => {
     const fanOut = fanOutOf(run, path);
-    return fanOut !== undefined && instances.has(fanOut) && !b.some(peer => peer.id === run.id);
+    if (!fanOut || b.some(peer => peer.id === run.id)) return false;
+    return b.some(peer => {
+      const other = fanOutOf(peer, path);
+      return other?.parentRunId === fanOut.parentRunId && other.nodeId === fanOut.nodeId;
+    });
   });
 }
 
-/** The `fan_out` node that started the run at `path`, as a key; undefined for any other run. */
-function fanOutOf(run: CheckoutRun, path: string): string | undefined {
+/** The `fan_out` node that started the run at `path`; undefined for any other run. */
+export function fanOutOf(
+  run: CheckoutRun,
+  path: string
+): { parentRunId: string; nodeId: string } | undefined {
   const { parentNodeId, childIndex } = readSubrunMetadata(run.metadata);
   return run.working_path === path &&
     run.parent_run_id &&
     parentNodeId !== undefined &&
     childIndex !== undefined
-    ? JSON.stringify([run.parent_run_id, parentNodeId])
+    ? { parentRunId: run.parent_run_id, nodeId: parentNodeId }
     : undefined;
+}
+
+/**
+ * Whether a run took over another run's checkout (`--adopt`). Adopting a worktree is refused
+ * while a live run works in it, even for a `mutates_checkout: false` workflow, which may join a
+ * held checkout any other way: it asked for what the adopted run left, not for work in progress.
+ */
+export function adoptsCheckout(metadata: WorkflowRun['metadata']): boolean {
+  return readContinuationMode(metadata) === CONTINUATION_MODES.adopt;
 }
