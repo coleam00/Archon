@@ -16,6 +16,7 @@ import { checkoutRelease, type CheckoutHeld } from './schemas/binding-refusal';
 import type { FileSettingRefusal } from './schemas/pack-settings';
 import type { StoppedRefusal } from './schemas/run-metadata';
 import { describeAttentionRecommendation } from './schemas/workflow-run';
+import { shellWord } from './shell-word';
 
 const command = (text: string): string => spellWorkflowCommand(CLI_WORKFLOW_SURFACE, text);
 
@@ -153,10 +154,6 @@ function fileSettingReason(file: FileSettingRefusal): string {
 /** How a stopped item's run ended: a run that settled asks may have no outcome. */
 const ended = (workflow: string, outcome: string | null): string =>
   outcome === null ? `${workflow} ended` : `${workflow} ended as '${outcome}'`;
-
-/** A path as one shell word: quoted only when it holds a character a shell would split on. */
-const shellWord = (text: string): string =>
-  /^[\w@%+=:,./-]+$/u.test(text) ? text : `'${text.replaceAll("'", `'\\''`)}'`;
 
 /**
  * What a stopped item says: the stage, the outcome it ended in and its summary, and the

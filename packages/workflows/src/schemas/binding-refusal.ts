@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { shellWord } from '../shell-word';
 import { fileSettingRefusalSchema } from './pack-settings';
 import { stoppedLimitSchema, type StartRefusalReason } from './run-metadata';
 
@@ -26,7 +27,7 @@ export type CheckoutHeld = z.infer<typeof checkoutHeldSchema>;
 
 /** How an operator releases a promised checkout; undefined when nothing but time does. */
 export function checkoutRelease(held: CheckoutHeld): string | undefined {
-  const list = `archon workflow runs --item ${held.itemKey ?? '<key>'} lists them`;
+  const list = `archon workflow runs --item ${held.itemKey === undefined ? '<key>' : shellWord(held.itemKey)} lists them`;
   switch (held.waitingFor) {
     case 'capacity':
       return `archon trigger withdraw ${held.requestId ?? '<request-id>'} releases it`;

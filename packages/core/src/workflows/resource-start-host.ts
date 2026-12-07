@@ -720,7 +720,11 @@ export async function drainResourceStartHost(host: ResourceStartHost): Promise<v
     for (const decision of decisions) {
       if (decision.status === 'returned') {
         log.info({ requestId: decision.requestId }, 'resource_start.queued_start_returned');
-        await releaseQueuedLaunchSource(decision.launch);
+        // Reported, not thrown: the drain already admitted the decisions after this one, and
+        // nothing else would start them.
+        await releaseQueuedLaunchSource(decision.launch).catch((error: unknown) => {
+          failures.push({ receiptId: receiptIdOfLaunch(decision.launch), error });
+        });
       }
       if (decision.status === 'admitted') {
         // A queued request names its receipt in the run metadata written at preparation.
