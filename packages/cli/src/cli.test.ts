@@ -3104,9 +3104,7 @@ it('validate and dry run use the CLI user AI preferences and refuse unusable one
       '--scope',
       'user',
     ]);
-    expect(repaired.stdout).toContain(
-      "Also removed stored aliases that were not valid: '@reviewer'."
-    );
+    expect(repaired.stdout).toContain('@reviewer');
 
     const createHost = workflowHost.createCliWorkflowHost;
     const failingRead = spyOn(workflowHost, 'createCliWorkflowHost').mockImplementation(
@@ -3120,6 +3118,36 @@ it('validate and dry run use the CLI user AI preferences and refuse unusable one
       await expectRefused('archon doctor');
     } finally {
       failingRead.mockRestore();
+    }
+
+    // A run whose user record cannot be read stops before its first credential check; one
+    // that does not need the preferences gets that far.
+    const failingLookup = spyOn(workflowHost, 'createCliWorkflowHost').mockImplementation(
+      async (...args) => {
+        const host = await createHost(...args);
+        const users = {
+          ...host.records.users,
+          findOrCreateUserByPlatformIdentity: () => Promise.reject(new Error('lookup failed')),
+        };
+        const getAgentProvider = () => {
+          throw new Error('reached the credential check');
+        };
+        return {
+          ...host,
+          records: { ...host.records, users },
+          deps: { ...host.deps, getAgentProvider },
+        };
+      }
+    );
+    const run = (name: string) => cli(['workflow', 'run', name, 'hi', '--no-worktree']);
+    try {
+      const refused = await run('aliased');
+      expect(refused.status).toBe(1);
+      expect(refused.stderr).toContain('archon doctor');
+      expect(refused.stderr).not.toContain('reached the credential check');
+      expect((await run('literal')).stderr).toContain('reached the credential check');
+    } finally {
+      failingLookup.mockRestore();
     }
   } finally {
     await removeTempTree(root);

@@ -48,6 +48,8 @@ export function setupRoutingTests() {
       args?: string;
       /** Declared `inputs:` on the resolved workflow (#2554). */
       inputs?: Record<string, { required?: boolean; default?: string }>;
+      /** The model of the workflow's one agent node. */
+      model?: string;
     } = {}
   ) {
     return {
@@ -60,6 +62,9 @@ export function setupRoutingTests() {
             definition: makeTestResolvedWorkflow({
               name: 'test-workflow',
               ...(options.inputs ? { inputs: options.inputs } : {}),
+              ...(options.model
+                ? { nodes: [{ id: 'ask', prompt: 'hi', model: options.model }] }
+                : {}),
             }),
             args: options.args ?? 'test message',
             force: options.force,

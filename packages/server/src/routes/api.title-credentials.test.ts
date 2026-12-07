@@ -130,8 +130,9 @@ mock.module('../../../core/src/db/user-provider-key-store', () => ({
   listUserProviderKeys: listCredentials,
   getDecryptedProviderCredential: async () => ({ state: 'not_connected', source: 'archon' }),
 }));
+const findUser = mock(async () => ({ id: 'requesting-user', role: 'member' }));
 mock.module('@archon/core/db/users', () => ({
-  findOrCreateUserByPlatformIdentity: async () => ({ id: 'requesting-user', role: 'member' }),
+  findOrCreateUserByPlatformIdentity: findUser,
 }));
 const send = mock(async function* () {
   yield { type: 'agent_message_chunk', text: 'Title' };
@@ -229,17 +230,25 @@ describe('Web title credential isolation', () => {
   ])('%s gets no title when the AI preferences cannot be used', async (_case, path, body) => {
     listCredentials.mockClear();
     send.mockClear();
+    const post = async () => {
+      mockFindConversationByPlatformId.mockResolvedValueOnce(untitledConversation);
+      const response = await createTitleApp().request(path, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Archon-User': 'requesting-user' },
+        body: JSON.stringify(body),
+      });
+      expect(response.status).toBe(200);
+      await new Promise(resolve => setTimeout(resolve, 10));
+    };
     requireUserAiPrefs.mockClear();
     requireUserAiPrefs.mockRejectedValueOnce(new Error('read failed'));
-    mockFindConversationByPlatformId.mockResolvedValueOnce(untitledConversation);
-    const response = await createTitleApp().request(path, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-Archon-User': 'requesting-user' },
-      body: JSON.stringify(body),
-    });
-    expect(response.status).toBe(200);
-    await new Promise(resolve => setTimeout(resolve, 10));
+    await post();
     expect(requireUserAiPrefs).toHaveBeenCalledWith('requesting-user');
+
+    // Without per-user GitHub, a title for nobody runs on the install's login.
+    delete process.env.GITHUB_APP_ID;
+    findUser.mockRejectedValueOnce(new Error('lookup failed'));
+    await post();
     // Title generation starts by resolving the credential it would run on.
     expect(listCredentials).not.toHaveBeenCalled();
     expect(send).not.toHaveBeenCalled();

@@ -6,11 +6,7 @@ import {
   providerRegistry,
 } from '@archon/providers';
 import type { ResolvedWorkflow } from '@archon/workflows/schemas/workflow';
-import {
-  buildBaseAiProfile,
-  readUserAiPrefs,
-  UserAiPrefsError,
-} from '@archon/workflows/base-ai-profile';
+import { buildBaseAiProfile, UserAiPrefsError } from '@archon/workflows/base-ai-profile';
 import {
   isLiteralSpec,
   isTierName,
@@ -34,7 +30,9 @@ import {
   resolveUserProviderCredentials,
   type UserProviderCredential,
 } from '../credentials/user-provider-resolution';
-import { requireUserAiPrefs, type UserAiPrefs } from '../db/user-ai-prefs-store';
+import type { UserAiPrefs } from '../db/user-ai-prefs-store';
+import { readExecutionUserAiPrefs } from '../operations/execution-user-ai-prefs';
+import type { ExecutionUser } from '../operations/run-authorization';
 import { loadConfig } from '../config/config-loader';
 import type { MergedConfig } from '../config/config-types';
 import { getCodebaseEnvVars } from '../db/env-vars';
@@ -126,7 +124,7 @@ export function resolveChatModelRequest(
     } catch {
       // The resolution error names the pin, and a cause is logged.
       throw new UserAiPrefsError(
-        'default model',
+        'default provider or model',
         new Error('The stored default model does not resolve')
       );
     }
@@ -219,13 +217,13 @@ export function titleRequestOptions(
  */
 export async function resolveTitleRequest(
   fallbackProvider: string,
-  userId?: string,
+  user: ExecutionUser = {},
   repoPath?: string
 ): Promise<TitleRequest | undefined> {
   try {
     const config = await loadConfig(repoPath);
     const { configuredProviderKey, aiProfile } = await resolveChatProfile(
-      userId,
+      user,
       fallbackProvider,
       config
     );
@@ -295,8 +293,8 @@ interface ChatTurnRequestInput {
   conversation: Conversation;
   message: string;
   trimmedMessage: string;
-  /** The message sender, when the adapter resolved one. */
-  userId: string | undefined;
+  /** The message sender, as the adapter resolved them. */
+  sender: ExecutionUser;
   codebases: readonly Codebase[];
   workflows: readonly ResolvedWorkflow[];
   config: MergedConfig;
@@ -329,16 +327,17 @@ export async function prepareChatTurnRequest(
     conversation,
     message,
     trimmedMessage,
-    userId,
+    sender,
     codebases,
     workflows,
     config,
     cwd,
   } = input;
-  const executionUserId = resolveChatExecutionUser(userId, conversation, conversationId);
+  const executionUser = resolveChatExecutionUser(sender, conversation, conversationId);
+  const executionUserId = executionUser.userId;
   // The user's tiers, aliases and default assistant override install config.
   const { userAiPrefs, configuredProviderKey, aiProfile } = await resolveChatProfile(
-    executionUserId,
+    executionUser,
     conversation.ai_assistant_type,
     config
   );
@@ -416,17 +415,18 @@ export async function prepareChatTurnRequest(
 }
 
 function resolveChatExecutionUser(
-  userId: string | undefined,
+  sender: ExecutionUser,
   conversation: Conversation,
   conversationId: string
-): string | undefined {
+): ExecutionUser {
+  // A named sender whose record could not be read is not the creator.
+  if (sender.userId || sender.userLookupError) return sender;
   // Execution identity: the message sender when the adapter resolved one,
   // else the conversation creator (solo installs / legacy rows / surfaces
   // without auth). Sender-first mirrors the workflow executor, which
   // resolves prefs from the run starter — without it, a multi-user thread
   // would execute every turn on the creator's credentials (#1976).
-  const executionUserId = userId ?? conversation.user_id ?? undefined;
-  if (!userId && conversation.user_id && isPerUserProviderKeysEnabled()) {
+  if (conversation.user_id && isPerUserProviderKeysEnabled()) {
     // No sender identity arrived with this turn while per-user credentials
     // are active — the turn executes (and bills) as the conversation
     // CREATOR. Distinguishes a degraded auth resolution from the normal
@@ -436,7 +436,7 @@ function resolveChatExecutionUser(
       'orchestrator.execution_identity_creator_fallback'
     );
   }
-  return executionUserId;
+  return { userId: conversation.user_id ?? undefined };
 }
 
 /**
@@ -444,7 +444,7 @@ function resolveChatExecutionUser(
  * preferences (the default provider and a tier), so preferences that cannot be used throw.
  */
 async function resolveChatProfile(
-  userId: string | undefined,
+  user: ExecutionUser,
   fallbackProvider: string,
   config: MergedConfig
 ): Promise<{
@@ -452,9 +452,7 @@ async function resolveChatProfile(
   configuredProviderKey: string;
   aiProfile: ResolvedAiProfile;
 }> {
-  const userAiPrefs: UserAiPrefs | UserAiPrefsError = userId
-    ? await readUserAiPrefs(() => requireUserAiPrefs(userId))
-    : {};
+  const userAiPrefs = await readExecutionUserAiPrefs(user);
   if (userAiPrefs instanceof UserAiPrefsError) throw userAiPrefs;
   const aiProfile = buildBaseAiProfile(userAiPrefs, {
     assistant: fallbackProvider,

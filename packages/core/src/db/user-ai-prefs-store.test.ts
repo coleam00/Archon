@@ -21,6 +21,7 @@ mock.module('@archon/paths', () => ({
   })),
 }));
 
+import { registerBuiltinProviders } from '@archon/providers/in-process';
 import { UserAiPrefsError } from '@archon/workflows/base-ai-profile';
 import {
   getUserAiPrefs,
@@ -46,6 +47,8 @@ function prefsRow(overrides: Partial<Record<string, unknown>> = {}): Record<stri
     ...overrides,
   };
 }
+
+registerBuiltinProviders();
 
 describe('user-ai-prefs-store', () => {
   beforeEach(() => {
@@ -165,6 +168,24 @@ describe('user-ai-prefs-store', () => {
       }
     );
   });
+
+  test.each([
+    ['an empty provider', { default_provider: '' }],
+    ['a provider that is not installed', { default_provider: 'secret-provider' }],
+    ['an empty model', { default_provider: 'claude', default_model: '' }],
+    ['a model without a provider', { default_model: 'secret-model' }],
+  ])(
+    'a stored default with %s is refused without naming it; settings still open',
+    async (_case, row) => {
+      mockQuery.mockResolvedValueOnce(createQueryResult([prefsRow(row)]));
+      const error = await requireUserAiPrefs(USER).catch((e: unknown) => e);
+      if (!(error instanceof UserAiPrefsError)) throw new Error('expected a refusal');
+      expect(error.fix).toContain('archon ai default');
+      expect(Bun.inspect(error)).not.toContain('secret');
+      mockQuery.mockResolvedValueOnce(createQueryResult([prefsRow(row)]));
+      await expect(getUserAiPrefs(USER)).resolves.toBeDefined();
+    }
+  );
 
   // The refusal names these writes as the fix, so each must leave a column that reads back.
   test('a write to a column removes its invalid entries and keeps the valid ones', async () => {

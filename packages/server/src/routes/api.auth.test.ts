@@ -162,6 +162,7 @@ mock.module('@archon/core/utils/commands', () => ({
 }));
 
 import {
+  identifyOptionalWebUser,
   resolveAuthContext,
   resolveWebUserId,
   resolveRunActor,
@@ -427,6 +428,17 @@ describe('runs ?mine filter — non-enforcing', () => {
     expect(mockListWorkflowRuns.mock.calls[0]?.[0]?.userId).toBeUndefined();
   });
 
+  test.each(['/api/workflows/runs?mine=true', '/api/conversations?mine=true'])(
+    '%s fails when the caller cannot be looked up, instead of listing everyone',
+    async path => {
+      mockFindOrCreateUser.mockRejectedValueOnce(new Error('identity store unavailable'));
+      const res = await makeApp().request(path, { headers: { 'X-Archon-User': 'alice' } });
+      expect(res.status).toBe(500);
+      expect(mockListWorkflowRuns).not.toHaveBeenCalled();
+      expect(mockListConversations).not.toHaveBeenCalled();
+    }
+  );
+
   // Resilience: a Better Auth session lookup that throws (e.g. DB outage) must
   // fall through to the trusted proxy header rather than dropping attribution.
   test('runs: ?mine=true — session lookup throws → falls through to header', async () => {
@@ -606,11 +618,15 @@ describe('per-request auth helpers', () => {
     });
     expect(mockFindOrCreateUser).not.toHaveBeenCalled();
     expect(await resolveAuthContext(await request())).toBeUndefined();
-    expect(await resolveWebUserId(await request())).toBeUndefined();
+    await expect(resolveWebUserId(await request())).rejects.toBe(sessionOutage);
+    expect(await resolveRunActor(await request())).toEqual({
+      kind: 'unresolved',
+      error: sessionOutage,
+    });
   });
 
   for (const source of ['session', 'header']) {
-    test(`${source} identity storage outage is unattributed for soft helpers and 503 for strict`, async () => {
+    test(`${source} identity storage outage is a failed lookup, not an absent user, and 503 for strict`, async () => {
       if (source === 'session')
         authInstance = { api: { getSession: async () => ({ user: { id: 'session-user' } }) } };
       const c = await request(source === 'header' ? { 'X-Archon-User': 'proxy-user' } : undefined);
@@ -620,7 +636,13 @@ describe('per-request auth helpers', () => {
       mockFindOrCreateUser.mockRejectedValueOnce(storageOutage);
       expect(await resolveAuthContext(c)).toBeUndefined();
       mockFindOrCreateUser.mockRejectedValueOnce(storageOutage);
-      expect(await resolveWebUserId(c)).toBeUndefined();
+      await expect(resolveWebUserId(c)).rejects.toBe(storageOutage);
+      mockFindOrCreateUser.mockRejectedValueOnce(storageOutage);
+      expect(await resolveRunActor(c)).toEqual({ kind: 'unresolved', error: storageOutage });
+      mockFindOrCreateUser.mockRejectedValueOnce(storageOutage);
+      const optional = await identifyOptionalWebUser(c);
+      if (!('error' in optional)) throw new Error('Expected backend refusal');
+      expect(optional.error.status).toBe(503);
       mockFindOrCreateUser.mockRejectedValueOnce(storageOutage);
       const result = await requireWebUser(c);
       if (!('error' in result)) throw new Error('Expected backend refusal');

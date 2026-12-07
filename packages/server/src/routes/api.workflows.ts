@@ -4,6 +4,8 @@ import { rm, writeFile, unlink, mkdir } from 'fs/promises';
 import { join, dirname } from 'path';
 import { loadConfig, loadRepoConfig } from '@archon/core';
 import * as codebaseDb from '@archon/core/db/codebases';
+import { readExecutionUserAiPrefs } from '@archon/core/operations/execution-user-ai-prefs';
+import { executionUserOf } from '@archon/core/operations/run-authorization';
 import { findCommandFiles } from '@archon/core/utils/commands';
 import {
   getWorkflowFolderSearchPaths,
@@ -22,7 +24,7 @@ import { isValidWorkflowName } from '@archon/workflows/command-validation';
 import { validateWorkflowResources, type ValidationIssue } from '@archon/workflows/validator';
 import { workflowValidationConfig } from '@archon/workflows/validation-config';
 import { BUNDLED_COMMANDS, isBinaryBuild } from '@archon/workflows/defaults';
-import { readWebUserAiPrefs } from './api-request-auth';
+import { resolveRunActor } from './api-request-auth';
 import {
   apiError,
   getLog,
@@ -590,7 +592,9 @@ export function registerWorkflowDefinitionRoutes(app: OpenAPIHono): void {
           return apiError(c, 400, INVALID_CWD);
         }
         const config = await loadConfig(workingDir.path);
-        const userAiPrefs = await readWebUserAiPrefs(c);
+        const userAiPrefs = await readExecutionUserAiPrefs(
+          executionUserOf(await resolveRunActor(c))
+        );
         issues.push(
           ...(await validateWorkflowResources(
             result.workflow,

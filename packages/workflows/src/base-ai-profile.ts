@@ -18,7 +18,7 @@ export interface UserAiPrefsLayer {
 }
 
 /** `unreadable`: the read failed. Otherwise the stored part that is not valid. */
-export type UserAiPrefsProblem = 'unreadable' | 'tiers' | 'aliases' | 'default model';
+export type UserAiPrefsProblem = 'unreadable' | 'tiers' | 'aliases' | 'default provider or model';
 
 const PROBLEM_FIXES: Record<UserAiPrefsProblem, string> = {
   unreadable: 'Check the database with `archon doctor`, then try again.',
@@ -26,7 +26,8 @@ const PROBLEM_FIXES: Record<UserAiPrefsProblem, string> = {
     'Set one again with `archon ai tier set <small|medium|large> <provider> <model> --scope user`, or remove one with `archon ai tier unset <small|medium|large> --scope user`. Either command also removes every stored tier that is not valid.',
   aliases:
     'Set one again with `archon ai alias set <@name> <provider> <model> --scope user`, or remove one with `archon ai alias unset <@name> --scope user`. Either command also removes every stored alias that is not valid.',
-  'default model': 'Set it again with `archon ai default <provider> [<model>] --scope user`.',
+  'default provider or model':
+    'Set it again with `archon ai default <provider> [<model>] --scope user`.',
 };
 
 /**

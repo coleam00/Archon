@@ -14,6 +14,7 @@
  */
 import { pool, getDialect } from './connection';
 import { createLogger } from '@archon/paths';
+import { isRegisteredProvider } from '@archon/providers';
 import { UserAiPrefsError } from '@archon/workflows/base-ai-profile';
 import {
   modelAliasPresetSchema,
@@ -57,13 +58,21 @@ const userAliasNameSchema = z.string().startsWith('@');
  */
 export type DroppedUserAiPrefs = { kind: 'entries'; names: string[] } | { kind: 'all' };
 
+interface ColumnProblem {
+  /** Why the column is not valid. Names fields, never stored values. */
+  error: Error;
+  /** The stored entries that are left out. */
+  dropped: DroppedUserAiPrefs;
+}
+
+function unparsed(reason: string): StoredEntries {
+  return { valid: {}, problem: { error: new Error(reason), dropped: { kind: 'all' } } };
+}
+
 interface StoredEntries {
   /** The entries that are valid on their own. */
   valid: Record<string, RawAliasEntry>;
-  /** Why the column as a whole is not valid. Names fields, never stored values. */
-  error?: Error;
-  /** What `valid` leaves out. */
-  dropped?: DroppedUserAiPrefs;
+  problem?: ColumnProblem;
 }
 
 function parseEntriesColumn(
@@ -77,19 +86,11 @@ function parseEntriesColumn(
     parsed = JSON.parse(raw);
   } catch {
     // The parser's message quotes the stored text.
-    return {
-      valid: {},
-      error: new Error(`Stored '${column}' is not JSON`),
-      dropped: { kind: 'all' },
-    };
+    return unparsed(`Stored '${column}' is not JSON`);
   }
   const entries = z.record(z.string(), z.unknown()).safeParse(parsed);
   if (!entries.success) {
-    return {
-      valid: {},
-      error: new Error(`Stored '${column}' is not an object`),
-      dropped: { kind: 'all' },
-    };
+    return unparsed(`Stored '${column}' is not an object`);
   }
 
   const valid: Record<string, RawAliasEntry> = {};
@@ -108,8 +109,10 @@ function parseEntriesColumn(
   if (names.length === 0) return { valid };
   return {
     valid,
-    error: new Error(`Stored '${column}' is not valid: ${problems.join('; ')}`),
-    dropped: { kind: 'entries', names },
+    problem: {
+      error: new Error(`Stored '${column}' is not valid: ${problems.join('; ')}`),
+      dropped: { kind: 'entries', names },
+    },
   };
 }
 
@@ -122,10 +125,9 @@ interface UserAiPrefsRow {
 }
 
 interface StoredUserAiPrefs {
-  /** Everything stored that is valid. */
+  /** Everything stored that a settings surface can show. */
   prefs: UserAiPrefs;
-  invalid: { column: 'tiers' | 'aliases'; error: Error }[];
-  dropped: { tiers?: DroppedUserAiPrefs; aliases?: DroppedUserAiPrefs };
+  problems: { tiers?: ColumnProblem; aliases?: ColumnProblem };
 }
 
 async function readStoredUserAiPrefs(userId: string): Promise<StoredUserAiPrefs> {
@@ -140,21 +142,17 @@ async function readStoredUserAiPrefs(userId: string): Promise<StoredUserAiPrefs>
     throw err;
   }
   const row = result.rows[0];
-  if (!row) return { prefs: {}, invalid: [], dropped: {} };
+  if (!row) return { prefs: {}, problems: {} };
   const tiers = parseEntriesColumn('tiers', row.tiers, tierNameSchema);
   const aliases = parseEntriesColumn('aliases', row.aliases, userAliasNameSchema);
   return {
     prefs: {
       ...(Object.keys(tiers.valid).length > 0 ? { tiers: tiers.valid } : {}),
       ...(Object.keys(aliases.valid).length > 0 ? { aliases: aliases.valid } : {}),
-      ...(row.default_provider ? { defaultProvider: row.default_provider } : {}),
-      ...(row.default_model ? { defaultModel: row.default_model } : {}),
+      ...(row.default_provider !== null ? { defaultProvider: row.default_provider } : {}),
+      ...(row.default_model !== null ? { defaultModel: row.default_model } : {}),
     },
-    invalid: [
-      ...(tiers.error ? [{ column: 'tiers' as const, error: tiers.error }] : []),
-      ...(aliases.error ? [{ column: 'aliases' as const, error: aliases.error }] : []),
-    ],
-    dropped: { tiers: tiers.dropped, aliases: aliases.dropped },
+    problems: { tiers: tiers.problem, aliases: aliases.problem },
   };
 }
 
@@ -164,22 +162,39 @@ async function readStoredUserAiPrefs(userId: string): Promise<StoredUserAiPrefs>
  * removes those entries. To resolve a model, use {@link requireUserAiPrefs}.
  */
 export async function getUserAiPrefs(userId: string): Promise<UserAiPrefs> {
-  const { prefs, invalid } = await readStoredUserAiPrefs(userId);
-  for (const { column, error } of invalid) {
-    getLog().error({ err: error, userId, column }, 'db.user_ai_prefs_validation_failed');
+  const { prefs, problems } = await readStoredUserAiPrefs(userId);
+  for (const column of ['tiers', 'aliases'] as const) {
+    const err = problems[column]?.error;
+    if (err) getLog().error({ err, userId, column }, 'db.user_ai_prefs_validation_failed');
   }
   return prefs;
 }
 
 /**
  * The preferences a run or chat resolves models with. Throws {@link UserAiPrefsError} when
- * any stored entry is not valid, since leaving it out would pick another model.
+ * any stored part is not valid, since leaving it out would pick another model.
  */
 export async function requireUserAiPrefs(userId: string): Promise<UserAiPrefs> {
-  const { prefs, invalid } = await readStoredUserAiPrefs(userId);
-  const [first] = invalid;
-  if (first) throw new UserAiPrefsError(first.column, first.error);
+  const { prefs, problems } = await readStoredUserAiPrefs(userId);
+  if (problems.tiers) throw new UserAiPrefsError('tiers', problems.tiers.error);
+  if (problems.aliases) throw new UserAiPrefsError('aliases', problems.aliases.error);
+  assertValidDefault(prefs);
   return prefs;
+}
+
+/** Only SQL NULL is unset, and a model is only ever stored with its provider. */
+function assertValidDefault({ defaultProvider, defaultModel }: UserAiPrefs): void {
+  const reason =
+    defaultProvider === undefined
+      ? defaultModel !== undefined && 'has a model without a provider'
+      : !isRegisteredProvider(defaultProvider)
+        ? 'names a provider that is not installed'
+        : defaultModel === '' && 'has an empty model';
+  if (!reason) return;
+  throw new UserAiPrefsError(
+    'default provider or model',
+    new Error(`The stored default ${reason}`)
+  );
 }
 
 /** Upsert one column on the user's row (creates the row when absent). */
@@ -251,10 +266,10 @@ export async function setUserTiers(
   userId: string,
   patch: UserTiersPatch
 ): Promise<DroppedUserAiPrefs | undefined> {
-  const { prefs, dropped } = await readStoredUserAiPrefs(userId);
+  const { prefs, problems } = await readStoredUserAiPrefs(userId);
   const merged = applyPatch(prefs.tiers ?? {}, patch);
   await upsertPrefsColumn(userId, 'tiers', toJsonOrNull(merged));
-  return droppedBesidesPatch(dropped.tiers, patch);
+  return droppedBesidesPatch(problems.tiers?.dropped, patch);
 }
 
 /**
@@ -266,10 +281,10 @@ export async function setUserAliases(
   userId: string,
   patch: UserAliasesPatch
 ): Promise<DroppedUserAiPrefs | undefined> {
-  const { prefs, dropped } = await readStoredUserAiPrefs(userId);
+  const { prefs, problems } = await readStoredUserAiPrefs(userId);
   const merged = applyPatch(prefs.aliases ?? {}, patch);
   await upsertPrefsColumn(userId, 'aliases', toJsonOrNull(merged));
-  return droppedBesidesPatch(dropped.aliases, patch);
+  return droppedBesidesPatch(problems.aliases?.dropped, patch);
 }
 
 /**

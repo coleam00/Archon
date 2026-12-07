@@ -5,13 +5,7 @@ import {
   isConversationVisible,
   type ConversationVisibility,
 } from '@archon/core/db/conversation-visibility';
-import { requireUserAiPrefs } from '@archon/core/db/user-ai-prefs-store';
 import * as userDb from '@archon/core/db/users';
-import {
-  readUserAiPrefs,
-  type UserAiPrefsError,
-  type UserAiPrefsLayer,
-} from '@archon/workflows/base-ai-profile';
 import * as workflowDb from '@archon/core/db/workflows';
 import { getAuth, isWebAuthEnabled, isConversationOwnershipEnforced } from '../auth';
 // Imported from the pure config module rather than the barrel: route tests mock
@@ -24,11 +18,11 @@ interface WebUserContext {
   role: User['role'];
 }
 
-/** `error`: the request names a user whose record could not be read. */
-interface WebUserLookup {
-  user?: WebUserContext;
-  error?: Error;
-}
+/** `failed`: the request may name a user, and the lookup that would say could not finish. */
+type WebUserLookup =
+  | { kind: 'user'; user: WebUserContext }
+  | { kind: 'absent' }
+  | { kind: 'failed'; error: Error };
 
 /**
  * Trusted proxy headers require a proxy that strips client-supplied values, or
@@ -47,7 +41,7 @@ async function lookUpWebUser(c: Context): Promise<WebUserLookup> {
           session.user.id,
           session.user.name ?? session.user.email ?? undefined
         );
-        return { user: { userId: user.id, role: user.role } };
+        return { kind: 'user', user: { userId: user.id, role: user.role } };
       }
     } catch (err) {
       // Proxy-authenticated installs can keep attributing requests during a
@@ -59,47 +53,54 @@ async function lookUpWebUser(c: Context): Promise<WebUserLookup> {
 
   const headerName = webAuthHeaderName();
   const headerVal = c.req.header(headerName)?.trim();
-  if (!headerVal) return { error: sessionError };
+  if (!headerVal) {
+    return sessionError ? { kind: 'failed', error: sessionError } : { kind: 'absent' };
+  }
   try {
     const user = await userDb.findOrCreateUserByPlatformIdentity('web', headerVal, headerVal);
-    return { user: { userId: user.id, role: user.role } };
+    return { kind: 'user', user: { userId: user.id, role: user.role } };
   } catch (err) {
     // Attribution is best-effort; the strict credential guard reports 503.
     getLog().warn(
       { err: err as Error, headerPresent: true, path: c.req.path },
       'web.user_resolve_failed'
     );
-    return { error: err as Error };
+    return { kind: 'failed', error: err as Error };
   }
 }
 
+/**
+ * Whether the API gate lets a request in. A failed lookup reads as signed out, so a caller
+ * that acts for the user takes `resolveRunActor` or `resolveWebUserId` instead.
+ */
 export async function resolveAuthContext(c: Context): Promise<WebUserContext | undefined> {
-  return (await lookUpWebUser(c)).user;
+  const lookup = await lookUpWebUser(c);
+  return lookup.kind === 'user' ? lookup.user : undefined;
 }
 
 export async function resolveRunActor(c: Context): Promise<RunActor> {
-  const identity = await resolveAuthContext(c);
-  if (identity) return { kind: 'user', userId: identity.userId };
-  const headerName = webAuthHeaderName();
-  const suppliedIdentity = Boolean(c.req.header(headerName)?.trim());
-  return { kind: isWebAuthEnabled() || suppliedIdentity ? 'unidentified' : 'operator' };
+  const lookup = await lookUpWebUser(c);
+  if (lookup.kind === 'user') return { kind: 'user', userId: lookup.user.userId };
+  if (lookup.kind === 'failed') return { kind: 'unresolved', error: lookup.error };
+  return { kind: isWebAuthEnabled() ? 'unidentified' : 'operator' };
 }
 
+/** The caller's user id, undefined for an anonymous request. Throws when the lookup failed. */
 export async function resolveWebUserId(c: Context): Promise<string | undefined> {
-  return (await resolveAuthContext(c))?.userId;
+  const lookup = await lookUpWebUser(c);
+  if (lookup.kind === 'failed') throw lookup.error;
+  return lookup.kind === 'user' ? lookup.user.userId : undefined;
 }
 
-/**
- * The stored AI preferences of the user a request names; none for an anonymous request. A
- * user whose record cannot be read has unknown preferences, not none.
- */
-export async function readWebUserAiPrefs(c: Context): Promise<UserAiPrefsLayer | UserAiPrefsError> {
-  return readUserAiPrefs(async () => {
-    const { user, error } = await lookUpWebUser(c);
-    if (user) return requireUserAiPrefs(user.userId);
-    if (error) throw error;
-    return {};
-  });
+/** {@link resolveWebUserId} for a route that answers a failed lookup itself, with a 503. */
+export async function identifyOptionalWebUser(
+  c: Context
+): Promise<{ userId?: string } | { error: Response }> {
+  const lookup = await lookUpWebUser(c);
+  if (lookup.kind === 'failed') {
+    return { error: apiError(c, 503, 'Could not verify web identity — backend unavailable') };
+  }
+  return lookup.kind === 'user' ? { userId: lookup.user.userId } : {};
 }
 
 /**
