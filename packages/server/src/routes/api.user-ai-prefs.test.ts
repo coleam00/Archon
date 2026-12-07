@@ -1,10 +1,7 @@
 import { describe, test, expect, mock, beforeEach } from 'bun:test';
 import { OpenAPIHono } from '@hono/zod-openapi';
-import type {
-  ConversationLockManager,
-  DroppedUserAiPrefs,
-  StoredAiPrefProblem,
-} from '@archon/core';
+import type { ConversationLockManager, DroppedUserAiPrefs } from '@archon/core';
+import type { StoredAiPrefProblem } from '@archon/core/schemas/stored-ai-pref-problem';
 import type { WebAdapter } from '../adapters/web';
 import { validationErrorHook } from './openapi-defaults';
 import { makeIdleLockStats } from '../test/conversation-lock-fixtures';

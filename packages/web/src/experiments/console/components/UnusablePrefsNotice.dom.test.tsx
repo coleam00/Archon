@@ -72,6 +72,13 @@ async function click(container: HTMLElement, text: string): Promise<void> {
   await settle();
 }
 
+async function choose(select: HTMLSelectElement, value: string): Promise<void> {
+  await act(async () => {
+    select.value = value;
+    select.dispatchEvent(new dom.Event('change', { bubbles: true }) as unknown as Event);
+  });
+}
+
 const notices = (container: HTMLElement): (string | null | undefined)[] =>
   [...container.querySelectorAll('[role="status"] li')].map(
     li => li.querySelector('span:last-of-type')?.textContent
@@ -129,20 +136,71 @@ test.each<[string, ReactElement, UserAiPrefs, string, string, unknown]>([
   expect(notices(container)).toEqual([]);
 });
 
+test('several problems at once show each on its own panel', async () => {
+  prefs = {
+    problems: [
+      { part: 'tiers', problem: 'tiers P' },
+      { part: 'tiers', name: 'large', problem: 'large P' },
+      { part: 'aliases', name: '@old', problem: '@old P' },
+      { part: 'default', problem: 'default P' },
+    ],
+  };
+  const container = await open(
+    <>
+      <div>
+        <ModelTiersPanel />
+      </div>
+      <div>
+        <AliasesPanel />
+      </div>
+      <div>
+        <AssistantConfigPanel />
+      </div>
+    </>
+  );
+  expect([...container.querySelectorAll<HTMLElement>(':scope > div')].map(notices)).toEqual([
+    ['tiers P', 'large P'],
+    ['@old P'],
+    ['default P'],
+  ]);
+});
+
+test('a repair in one panel keeps an unsaved edit in another', async () => {
+  prefs = {
+    aliases: { '@old': gone },
+    defaultProvider: 'claude',
+    problems: [{ part: 'aliases', name: '@old', problem: 'P' }],
+  };
+  repaired = { defaultProvider: 'claude' };
+  const container = await open(
+    <>
+      <AliasesPanel />
+      <AssistantConfigPanel />
+    </>
+  );
+  const draft = container.querySelector<HTMLSelectElement>(
+    'select[aria-label="Your default assistant"]'
+  );
+  if (!draft) throw new Error('No default select');
+  await choose(draft, '');
+  await click(container, 'Remove @old');
+  expect(notices(container)).toEqual([]);
+  expect(draft.value).toBe('');
+});
+
 test('setting one tier again leaves another unusable one out of the save, and its notice stays', async () => {
   const small = { part: 'tiers', name: 'small', problem: 'small P' } as const;
   const large = { part: 'tiers', name: 'large', problem: 'large P' } as const;
-  prefs = { tiers: { small: gone, large: gone }, problems: [small, large] };
-  repaired = { tiers: { small: { ...opus, model: 'old' }, large: gone }, problems: [large] };
+  // The form trims the model it sends; `large` is still untouched.
+  const untouched = { ...gone, model: 'old ' };
+  prefs = { tiers: { small: gone, large: untouched }, problems: [small, large] };
+  repaired = { tiers: { small: { ...opus, model: 'old' }, large: untouched }, problems: [large] };
   const container = await open(<ModelTiersPanel />);
   await click(container, 'Set again');
   const select = container.querySelector('select');
   if (!select) throw new Error('No provider select');
   expect(select.value).toBe('gone');
-  await act(async () => {
-    select.value = 'claude';
-    select.dispatchEvent(new dom.Event('change', { bubbles: true }) as unknown as Event);
-  });
+  await choose(select, 'claude');
   await click(container, 'Save changes');
   // The server refuses an entry whose provider is not installed.
   expect(patches[0]?.body).toEqual({ tiers: { small: { provider: 'claude', model: 'old' } } });

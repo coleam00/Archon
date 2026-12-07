@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import * as skill from '../skills';
 import type { ConfigResponse, TierEntry, UpdatedUserAiPrefs, UserAiPrefs } from '../skills';
 import { invalidate, reload } from '../store/cache';
 import { K } from '../store/keys';
@@ -15,7 +16,11 @@ interface SettingsSave {
 }
 
 /** The saves of a panel that edits the install's tiers or aliases and the user's own. */
-export function useSettingsSave(shown: UserAiPrefs | undefined, failure: string): SettingsSave {
+export function useSettingsSave(
+  shown: UserAiPrefs | undefined,
+  failure: string,
+  resetForm: () => void
+): SettingsSave {
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [dropped, setDropped] = useState<UpdatedUserAiPrefs['dropped']>();
@@ -28,6 +33,7 @@ export function useSettingsSave(shown: UserAiPrefs | undefined, failure: string)
     setDropped(undefined);
     try {
       await write();
+      if (!cancelledRef.current) resetForm();
     } catch (e: unknown) {
       if (cancelledRef.current) return;
       setSaveError(e instanceof Error ? errorDetail(e) : failure);
@@ -43,7 +49,7 @@ export function useSettingsSave(shown: UserAiPrefs | undefined, failure: string)
     saveInstall: write =>
       save(async () => {
         await write();
-        if (!cancelledRef.current) invalidate(K.config); // refetch re-seeds the form and clears `dirty`
+        await reload(K.config, skill.getConfig);
       }),
     saveUser: write =>
       save(async () => {
@@ -58,9 +64,10 @@ export function useSettingsSave(shown: UserAiPrefs | undefined, failure: string)
 }
 
 /**
- * A "Just me" update without the entries that are already stored as they are. The server
+ * A "Just me" update without the entries that are already stored as they are, or already unset:
+ * a blank row may stand for a stored entry that is not valid, which the server reports removing. The server
  * refuses an entry whose provider is not installed, so sending an untouched one would block
- * the repair of another.
+ * the repair of another. The forms trim what they send, so the stored values compare trimmed.
  */
 export function changedEntries(
   update: Record<string, TierEntry | null | undefined>,
@@ -71,8 +78,8 @@ export function changedEntries(
     if (entry === undefined) continue;
     const current = stored?.[name];
     const same =
-      entry?.provider === current?.provider &&
-      entry?.model === current?.model &&
+      entry?.provider === current?.provider.trim() &&
+      entry?.model === current?.model.trim() &&
       entry?.effort === current?.effort;
     if (!same) changed[name] = entry;
   }

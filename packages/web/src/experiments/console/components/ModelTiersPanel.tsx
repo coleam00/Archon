@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState, type ReactElement } from 'react';
+import { useState, type ReactElement } from 'react';
 import * as skill from '../skills';
 import type {
+  ConfigResponse,
   PiModelInfo,
   ProviderInfo,
   ProviderKeyList,
@@ -18,6 +19,7 @@ import { K } from '../store/keys';
 import { providerOptionHint } from '../lib/agent-status';
 import { effortOptionsForAgent, normalizeEffortForAgent } from '../lib/model-options';
 import { changedEntries, useSettingsSave } from '../lib/use-settings-save';
+import { useStoredForm } from '../lib/use-stored-form';
 import { DroppedEntriesNotice } from './DroppedEntriesNotice';
 import { UnusablePrefsNotice } from './UnusablePrefsNotice';
 import { SettingsSection } from './SettingsSection';
@@ -32,6 +34,16 @@ function seedTiers(tiers: SafeConfig['tiers']): TiersForm {
     return { provider: set?.provider ?? '', model: set?.model ?? '', effort: set?.effort ?? '' };
   };
   return { small: row('small'), medium: row('medium'), large: row('large') };
+}
+
+/** The form for what `scope` stores, undefined until it has loaded. */
+function storedTiers(
+  scope: SettingsScope,
+  config: ConfigResponse | undefined,
+  userPrefs: UserAiPrefs | undefined
+): TiersForm | undefined {
+  if (scope === 'user') return userPrefs && seedTiers(userPrefs.tiers);
+  return config && seedTiers(config.config.tiers);
 }
 
 /**
@@ -87,19 +99,14 @@ export function ModelTiersPanel(): ReactElement {
   // install values as "Just me".
   const scope: SettingsScope = userScope.kind === 'available' ? selectedScope : 'install';
 
-  const [form, setForm] = useState<TiersForm | null>(null);
-  const baselineRef = useRef('');
-  useEffect(() => {
-    if (config === undefined) return;
-    if (scope === 'user' && userPrefs === undefined) return;
-    const seeded = scope === 'user' ? seedTiers(userPrefs?.tiers) : seedTiers(config.config.tiers);
-    setForm(seeded);
-    baselineRef.current = JSON.stringify(seeded);
-  }, [config, userPrefs, scope]);
-
+  const { form, setForm, dirty, reset } = useStoredForm(
+    storedTiers(scope, config, userPrefs),
+    scope
+  );
   const { saving, saveError, dropped, saveInstall, saveUser } = useSettingsSave(
     userPrefs,
-    'Failed to save tiers.'
+    'Failed to save tiers.',
+    reset
   );
 
   const loadError = configError ?? providersError;
@@ -119,10 +126,9 @@ export function ModelTiersPanel(): ReactElement {
   }
 
   const cfg = config.config;
-  const dirty = JSON.stringify(form) !== baselineRef.current;
 
   const setRow = (t: TierName, partial: Partial<TierRowForm>): void => {
-    setForm(f => (f === null ? f : { ...f, [t]: { ...f[t], ...partial } }));
+    setForm(f => ({ ...f, [t]: { ...f[t], ...partial } }));
   };
 
   const onSave = (): void => {
@@ -131,8 +137,7 @@ export function ModelTiersPanel(): ReactElement {
       return;
     }
     void saveUser(() => {
-      const loaded = TIER_ORDER.filter(t => userPrefs?.tiers?.[t] !== undefined);
-      const { tiers } = skill.buildTiersUpdate(form, loaded);
+      const { tiers } = skill.buildTiersUpdate(form);
       return skill.updateUserTiers({ tiers: changedEntries(tiers, userPrefs?.tiers) });
     });
   };

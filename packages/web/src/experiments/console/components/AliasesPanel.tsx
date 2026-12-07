@@ -1,11 +1,11 @@
-import { useEffect, useRef, useState, type ReactElement } from 'react';
+import { useState, type ReactElement } from 'react';
 import * as skill from '../skills';
 import type {
   AliasRowForm,
+  ConfigResponse,
   PiModelInfo,
   ProviderInfo,
   ProviderKeyList,
-  SafeConfigAliases,
   SettingsScope,
   UpdateAliasesBody,
   UserAiPrefProblem,
@@ -16,6 +16,7 @@ import { K } from '../store/keys';
 import { providerOptionHint } from '../lib/agent-status';
 import { effortOptionsForAgent, normalizeEffortForAgent } from '../lib/model-options';
 import { changedEntries, useSettingsSave } from '../lib/use-settings-save';
+import { useStoredForm } from '../lib/use-stored-form';
 import { DroppedEntriesNotice } from './DroppedEntriesNotice';
 import { UnusablePrefsNotice } from './UnusablePrefsNotice';
 import { SettingsSection } from './SettingsSection';
@@ -27,6 +28,16 @@ import {
   UninstalledProviderOption,
 } from './SettingsFormPrimitives';
 import { ModelPickerField } from './ModelPickerField';
+
+/** The rows for what `scope` stores, undefined until it has loaded. */
+function storedAliases(
+  scope: SettingsScope,
+  config: ConfigResponse | undefined,
+  userPrefs: UserAiPrefs | undefined
+): AliasRowForm[] | undefined {
+  if (scope === 'user') return userPrefs && skill.seedAliasRows(userPrefs.aliases);
+  return config && skill.seedAliasRows(config.config.aliases);
+}
 
 /**
  * Editor for `@custom` model aliases in two scopes: "This install" writes
@@ -62,23 +73,12 @@ export function AliasesPanel(): ReactElement {
   // install values as "Just me".
   const scope: SettingsScope = userScope.kind === 'available' ? selectedScope : 'install';
 
-  const [rows, setRows] = useState<AliasRowForm[] | null>(null);
-  const baselineRef = useRef('');
-  const baselineNamesRef = useRef<string[]>([]);
-  useEffect(() => {
-    if (config === undefined) return;
-    if (scope === 'user' && userPrefs === undefined) return;
-    const map =
-      scope === 'user' ? userPrefs?.aliases : (config.config as SafeConfigAliases).aliases;
-    const seeded = skill.seedAliasRows(map);
-    setRows(seeded);
-    baselineRef.current = JSON.stringify(seeded);
-    baselineNamesRef.current = Object.keys(map ?? {});
-  }, [config, userPrefs, scope]);
-
+  const stored = storedAliases(scope, config, userPrefs);
+  const { form: rows, setForm: setRows, dirty, reset } = useStoredForm(stored, scope);
   const { saving, saveError, dropped, saveInstall, saveUser } = useSettingsSave(
     userPrefs,
-    'Failed to save aliases.'
+    'Failed to save aliases.',
+    reset
   );
 
   const loadError = configError ?? providersError;
@@ -97,25 +97,20 @@ export function AliasesPanel(): ReactElement {
     );
   }
 
-  const dirty = JSON.stringify(rows) !== baselineRef.current;
-
   const setRow = (index: number, partial: Partial<AliasRowForm>): void => {
-    setRows(rs => (rs === null ? rs : rs.map((r, i) => (i === index ? { ...r, ...partial } : r))));
+    setRows(rs => rs.map((r, i) => (i === index ? { ...r, ...partial } : r)));
   };
   const removeRow = (index: number): void => {
-    setRows(rs => (rs === null ? rs : rs.filter((_, i) => i !== index)));
+    setRows(rs => rs.filter((_, i) => i !== index));
   };
   const addRow = (): void => {
-    setRows(rs =>
-      rs === null
-        ? rs
-        : [...rs, { name: '@', provider: providers[0]?.id ?? '', model: '', effort: '' }]
-    );
+    setRows(rs => [...rs, { name: '@', provider: providers[0]?.id ?? '', model: '', effort: '' }]);
   };
 
   const onSave = (): void => {
     // Built inside the save, which reports a name the form rejects.
-    const build = (): UpdateAliasesBody => skill.buildAliasesUpdate(rows, baselineNamesRef.current);
+    const build = (): UpdateAliasesBody =>
+      skill.buildAliasesUpdate(rows, stored?.map(r => r.name) ?? []);
     if (scope === 'install') {
       void saveInstall(async () => skill.updateAliases(build()));
       return;

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactElement } from 'react';
+import { useState, type ReactElement } from 'react';
 import * as skill from '../skills';
 import type {
   SafeConfig,
@@ -8,11 +8,12 @@ import type {
   AssistantConfigForm,
   UserAiPrefs,
 } from '../skills';
-import { useEntity, invalidate } from '../store/cache';
+import { useEntity, invalidate, reload } from '../store/cache';
 import { K } from '../store/keys';
 import { effortOptionsForAgent } from '../lib/model-options';
 import { useCancelledRef } from '../lib/use-cancelled-ref';
 import { errorDetail } from '../lib/http';
+import { useStoredForm } from '../lib/use-stored-form';
 import { UnusablePrefsNotice } from './UnusablePrefsNotice';
 import { SettingsSection } from './SettingsSection';
 import {
@@ -81,18 +82,16 @@ export function AssistantConfigPanel(): ReactElement {
   // "Just me" chat default: provider + optional model pin (#1998), edited as a
   // draft and saved atomically (the server clears any model pin not sent with
   // the provider, so a stale pin can never ride a provider switch).
-  const [userDraft, setUserDraft] = useState<{ provider: string; model: string } | null>(null);
-  const userBaselineRef = useRef('');
-  useEffect(() => {
-    if (userPrefs === undefined) return;
-    const seeded = {
+  const {
+    form: userDraft,
+    setForm: setUserDraft,
+    dirty: userDirty,
+  } = useStoredForm(
+    userPrefs && {
       provider: userPrefs.defaultProvider ?? '',
       model: userPrefs.defaultModel ?? '',
-    };
-    setUserDraft(seeded);
-    userBaselineRef.current = JSON.stringify(seeded);
-  }, [userPrefs]);
-  const userDirty = userDraft !== null && JSON.stringify(userDraft) !== userBaselineRef.current;
+    }
+  );
 
   const saveUserDefault = async (provider: string, model: string): Promise<void> => {
     setSavingUserDefault(true);
@@ -103,7 +102,7 @@ export function AssistantConfigPanel(): ReactElement {
         provider === '' || model === '' ? null : model
       );
       if (cancelledRef.current) return;
-      invalidate(K.userAiPrefs); // refetch re-seeds the draft and clears dirty
+      invalidate(K.userAiPrefs); // the changed default loads the draft again and clears dirty
     } catch (e: unknown) {
       if (cancelledRef.current) return;
       setUserDefaultError(e instanceof Error ? e.message : 'Failed to save your default.');
@@ -112,14 +111,9 @@ export function AssistantConfigPanel(): ReactElement {
     }
   };
 
-  const [form, setForm] = useState<AssistantConfigForm | null>(null);
-  const baselineRef = useRef('');
-  useEffect(() => {
-    if (config === undefined || providers === undefined) return;
-    const seeded = seedForm(config.config, providers);
-    setForm(seeded);
-    baselineRef.current = JSON.stringify(seeded);
-  }, [config, providers]);
+  const { form, setForm, dirty, reset } = useStoredForm(
+    config && providers && seedForm(config.config, providers)
+  );
 
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
@@ -140,13 +134,11 @@ export function AssistantConfigPanel(): ReactElement {
     );
   }
 
-  const dirty = JSON.stringify(form) !== baselineRef.current;
-
   const setModel = (id: string, value: string): void => {
-    setForm(f => (f === null ? f : { ...f, models: { ...f.models, [id]: value } }));
+    setForm(f => ({ ...f, models: { ...f.models, [id]: value } }));
   };
   const patch = (partial: Partial<AssistantConfigForm>): void => {
-    setForm(f => (f === null ? f : { ...f, ...partial }));
+    setForm(f => ({ ...f, ...partial }));
   };
 
   const onSave = async (): Promise<void> => {
@@ -154,7 +146,8 @@ export function AssistantConfigPanel(): ReactElement {
     setSaveError(null);
     try {
       await skill.updateAssistantConfig(skill.buildAssistantUpdate(form));
-      invalidate(K.config); // refetch re-seeds the form and clears `dirty`
+      await reload(K.config, skill.getConfig);
+      reset();
     } catch (e: unknown) {
       setSaveError(e instanceof Error ? errorDetail(e) : 'Failed to save settings.');
     } finally {
@@ -192,7 +185,7 @@ export function AssistantConfigPanel(): ReactElement {
                 // Model pin belongs to the provider it was set with — clear it
                 // on a switch (mirrors the atomic server write).
                 const provider = e.target.value;
-                setUserDraft({ provider, model: '' });
+                setUserDraft(() => ({ provider, model: '' }));
               }}
               disabled={savingUserDefault}
               aria-label="Your default assistant"
@@ -212,7 +205,7 @@ export function AssistantConfigPanel(): ReactElement {
             agentId={userDraft.provider}
             value={userDraft.model}
             onChange={v => {
-              setUserDraft(d => (d === null ? d : { ...d, model: v }));
+              setUserDraft(d => ({ ...d, model: v }));
             }}
             disabled={savingUserDefault || userDraft.provider === ''}
             placeholder={
