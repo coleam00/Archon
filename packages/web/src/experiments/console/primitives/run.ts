@@ -470,8 +470,7 @@ export interface TextEntry extends EntryFacts {
 /** A stopped item: its card says why and links the run; the server's text holds the commands. */
 export interface StoppedEntry extends EntryFacts {
   kind: 'stopped';
-  stop: Pick<StoppedItem, 'stoppedIn' | 'summary' | 'limit' | 'refused' | 'failed'>;
-  lines: string[];
+  stop: Pick<StoppedItem, 'stoppedIn' | 'summary' | 'checkout' | 'limit' | 'refused' | 'failed'>;
 }
 
 export type AttentionEntry = StalledEntry | StoppedEntry | TextEntry;
@@ -492,7 +491,7 @@ export interface RunsAttention {
 }
 
 /**
- * The listed entries (`AttentionEntry`), with the server's text for each but a stall. An entry
+ * The listed entries (`AttentionEntry`), with the server's text for each but a stall and a stop. An entry
  * drawn from text the server did not send breaks the response's contract, so it throws rather
  * than vanish from the page.
  */
@@ -507,13 +506,16 @@ export function toAttentionEntries(
       const { run, quietSince, calls } = item;
       return { ...entry, kind: item.kind, stall: { run, quietSince, calls } };
     }
+    if (item.kind === 'stopped') {
+      const { stoppedIn, summary, checkout, limit, refused, failed } = item;
+      return {
+        ...entry,
+        kind: item.kind,
+        stop: { stoppedIn, summary, checkout, limit, refused, failed },
+      };
+    }
     const text = lines[ref];
     if (text === undefined) throw new Error(`Attention endpoint listed ${ref} without its text`);
-    if (item.kind === 'stopped') {
-      const { stoppedIn, summary, limit, refused, failed } = item;
-      const stop = { stoppedIn, summary, limit, refused, failed };
-      return { ...entry, kind: item.kind, stop, lines: text };
-    }
     return { ...entry, kind: item.kind, lines: text };
   });
 }

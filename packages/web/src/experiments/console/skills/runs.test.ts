@@ -271,10 +271,6 @@ describe('an entry no run holds that is not an ask', () => {
     checkout: null,
     failed: { error: 'provider stream ended before settled' },
   };
-  const lines = [
-    'stage-build failed: provider stream ended before settled',
-    'start it again from its record, which closes this: archon workflow run --supersedes run-9',
-  ];
   // A start no run caused, refused: an entry that is not a stop.
   const refusedStart: components['schemas']['RunsNeedingAttentionResponse']['items'][number] = {
     kind: 'refused_start',
@@ -295,12 +291,12 @@ describe('an entry no run holds that is not an ask', () => {
   };
   const refusedLines = ['see the refusal: archon trigger inspect receipt-2'];
 
-  test('keeps its ref, item and the text the server wrote for it, whatever its kind', async () => {
+  test('keeps its ref and item, with the facts of a stop or the text the server wrote for another kind', async () => {
     respond({
       runs: [],
       items: [stopped, refusedStart],
       answerRefusals: {},
-      lines: { [stopped.ref]: lines, [refusedStart.ref]: refusedLines },
+      lines: { [refusedStart.ref]: refusedLines },
     });
     expect((await listRunsNeedingAttention()).entries).toEqual([
       {
@@ -312,11 +308,11 @@ describe('an entry no run holds that is not an ask', () => {
         stop: {
           stoppedIn: stopped.stoppedIn,
           summary: null,
+          checkout: null,
           limit: undefined,
           refused: undefined,
           failed: stopped.failed,
         },
-        lines,
       },
       {
         ref: 'refused:receipt-2:b-2',
@@ -381,9 +377,9 @@ describe('an entry no run holds that is not an ask', () => {
   });
 
   test('without its text it fails the read rather than vanish from the page', async () => {
-    respond({ runs: [], items: [stopped], answerRefusals: {}, lines: {} });
+    respond({ runs: [], items: [refusedStart], answerRefusals: {}, lines: {} });
     await expect(listRunsNeedingAttention()).rejects.toThrow(
-      'Attention endpoint listed stopped:run-9 without its text'
+      'Attention endpoint listed refused:receipt-2:b-2 without its text'
     );
   });
 });

@@ -1,4 +1,4 @@
-/** Why an item stopped, from the facts its stop recorded: the board card and Needs you say this. */
+/** Why an item stopped and what moves it on, from the facts its stop recorded. */
 import type { StoppedEntry } from '../primitives/run';
 
 type Stop = StoppedEntry['stop'];
@@ -28,4 +28,45 @@ export function stopReason(
   const what =
     causes.length === 0 ? `${ended} and nothing followed` : `${ended}, but ${causes.join(' and ')}`;
   return summary === null ? what : `${what}: ${summary}`;
+}
+
+/** One shell word, whatever the text holds: an item key or a path is copied into a terminal. */
+const shellWord = (text: string): string => `'${text.replaceAll("'", `'\\''`)}'`;
+
+export interface StopStep {
+  does: string;
+  command: string;
+}
+
+/**
+ * The commands that move a stopped item on. None for a failed run whose outcome is unknown: only
+ * a resume or an abandon closes that, and its page has both.
+ */
+export function stopSteps({ stop, item }: Pick<StoppedEntry, 'stop' | 'item'>): StopStep[] {
+  const { stoppedIn, checkout, limit, refused = [], failed } = stop;
+  if (failed !== undefined) {
+    return failed.outcomeUnknown === undefined
+      ? [
+          {
+            does: 'Start it again from its record',
+            command: `archon workflow run --supersedes ${stoppedIn.runId}`,
+          },
+        ]
+      : [];
+  }
+  const steps = refused.map(start => ({
+    does: `See why the start of ${start.workflow} was refused`,
+    command: `archon trigger inspect ${start.receiptId}`,
+  }));
+  if (item === undefined) return steps;
+  // Not a refused start's workflow: run by hand, it lacks the inputs its binding would pass.
+  const workflow = limit === undefined ? '<workflow>' : shellWord(limit.workflow);
+  const cwd = checkout === null ? '' : ` --cwd ${shellWord(checkout)}`;
+  return [
+    ...steps,
+    {
+      does: `Run the next step on it${checkout === null ? ", from the item's project" : ''}`,
+      command: `archon workflow run ${workflow} --item ${shellWord(item.key)}${cwd}`,
+    },
+  ];
 }

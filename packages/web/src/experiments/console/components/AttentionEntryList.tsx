@@ -2,7 +2,7 @@
  * The attention entries no answer form fits (`AttentionEntry`): a stalled run, a stopped item,
  * a refused or lost start, an overdue wait, an unreadable queued start, due continuations no
  * waker resumes. A stall's card shows its open calls and the run page's action on them; a
- * stopped item's says why it stopped and links the run, with the commands folded away. Every
+ * stopped item's says why it stopped, links the run and gives the command that moves it on. Every
  * other card prints the lines `archon workflow attention` prints for it, next step included, as
  * the server sent them; the commands are selectable text to copy, not buttons.
  */
@@ -10,7 +10,7 @@ import type { ReactElement } from 'react';
 import { Link } from 'react-router';
 import { relativeTime, shortRunId } from '../lib/format';
 import { STALLED_LABEL } from '../lib/run-status';
-import { stopReason } from '../lib/stop-reason';
+import { stopReason, stopSteps } from '../lib/stop-reason';
 import { useNow } from '../lib/use-now';
 import * as skill from '../skills';
 import { EndStalledTurns } from './EndStalledTurns';
@@ -74,7 +74,8 @@ function failedReason(
   return `${what}. The outcome${nodes === '' ? '' : ` of ${nodes}`} is unknown: check what it did, then resume or abandon it on its page.`;
 }
 
-function StopBody({ stop, lines }: Pick<StoppedEntry, 'stop' | 'lines'>): ReactElement {
+function StopBody({ entry }: { entry: StoppedEntry }): ReactElement {
+  const { stop } = entry;
   const { workflow, outcome } = stop.stoppedIn;
   return (
     <div className="mt-3 flex flex-col gap-2 text-sm text-text-primary">
@@ -83,12 +84,11 @@ function StopBody({ stop, lines }: Pick<StoppedEntry, 'stop' | 'lines'>): ReactE
           ? stopReason(stop, `${workflow} ended${outcome === null ? '' : ` (${outcome})`}`)
           : failedReason(workflow, stop.failed)}
       </p>
-      <details>
-        <summary className="cursor-pointer text-console-12 text-text-secondary">
-          Continue it from a terminal
-        </summary>
-        <TextLines lines={lines} />
-      </details>
+      {stopSteps(entry).map(({ does, command }) => (
+        <p key={command} className="text-console-12 text-text-secondary">
+          {does}: <code className="select-text break-words text-text-primary">{command}</code>
+        </p>
+      ))}
     </div>
   );
 }
@@ -177,7 +177,7 @@ function EntryCard({
         {entry.kind === 'stalled' ? (
           <StallBody stall={entry.stall} />
         ) : entry.kind === 'stopped' ? (
-          <StopBody stop={entry.stop} lines={entry.lines} />
+          <StopBody entry={entry} />
         ) : (
           <TextLines lines={entry.lines} />
         )}

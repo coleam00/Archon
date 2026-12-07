@@ -269,7 +269,7 @@ test("moving to another project's tab leaves the asks answered here behind", asy
   }
 });
 
-/** A stopped item on `key`: what its stop recorded, and the server's commands for it. */
+/** A stopped item on `key`, and what its stop recorded. */
 function stopped(
   runId: string,
   key: string,
@@ -282,8 +282,12 @@ function stopped(
     project: { key: 'acme/web', codebaseId: 'web', name: 'web' },
     item: { id: `id-${key}`, projectKey: 'acme/web', key },
     pausedAt: null,
-    stop: { stoppedIn: { runId, workflow, outcome }, summary: null, ...facts },
-    lines: [`a command for ${runId}`],
+    stop: {
+      stoppedIn: { runId, workflow, outcome },
+      summary: null,
+      checkout: '/work/web',
+      ...facts,
+    },
   };
 }
 
@@ -305,31 +309,55 @@ const refused = stopped('run-2', 'issue-300', {
   ],
 });
 const unfollowed = stopped('run-3', 'issue-301', { workflow: 'split', outcome: 'waiting' });
+const limited = stopped('run-4', "it's", {
+  workflow: 'review',
+  outcome: 'findings',
+  limit: { name: 'fixes', starts: 2, granted: 1, used: 3, bindingId: 'b-2', workflow: 'fix' },
+});
+const unknown = stopped('run-5', 'issue-302', {
+  workflow: 'land',
+  failed: { error: 'connection lost', outcomeUnknown: ['merge'] },
+});
 
 const entryLines = (root: HTMLElement, ref: string): string[] =>
   [...root.querySelectorAll(`[data-attention-entry="${ref}"] p`)].map(
     line => line.textContent ?? ''
   );
 
-test('a stopped item says why, links its run and folds its commands away, and counts', async () => {
-  const root = await mount('/console/p/web/needs-you', undefined, [failed, refused, unfollowed]);
+test('a stopped item says why, links its run and gives what moves it on, and counts', async () => {
+  const root = await mount('/console/p/web/needs-you', undefined, [
+    failed,
+    refused,
+    unfollowed,
+    limited,
+    unknown,
+  ]);
   const card = (entry: StoppedEntry) => root.querySelector(`[data-attention-entry="${entry.ref}"]`);
-  for (const [entry, why] of [
-    [failed, 'provider stream ended before settled'],
-    [refused, 'the start of attend was refused (launch preparation failed)'],
-    [unfollowed, 'nothing followed'],
+  const step = (key: string, workflow = '<workflow>') =>
+    `archon workflow run ${workflow} --item '${key}' --cwd '/work/web'`;
+  for (const [entry, why, commands] of [
+    [failed, 'provider stream ended before settled', ['archon workflow run --supersedes run-1']],
+    [
+      refused,
+      'the start of attend was refused (launch preparation failed)',
+      ['archon trigger inspect receipt-1', step('issue-300')],
+    ],
+    [unfollowed, 'nothing followed', [step('issue-301')]],
+    [limited, "refused at start limit 'fixes' (3 of 3 starts used)", [step("it'\\''s", "'fix'")]],
+    // Only a resume or an abandon closes it, on the run's page.
+    [unknown, 'resume or abandon it on its page', []],
   ] as const) {
     const { runId } = entry.stop.stoppedIn;
     expect(card(entry)?.textContent).toContain(why);
     expect(card(entry)?.querySelector('a')?.getAttribute('href')).toBe(`/console/p/web/r/${runId}`);
-    const commands = card(entry)?.querySelector('details');
-    expect(commands?.hasAttribute('open')).toBe(false);
-    expect(commands?.textContent).toContain(`a command for ${runId}`);
+    expect([...(card(entry)?.querySelectorAll('code') ?? [])].map(c => c.textContent)).toEqual([
+      ...commands,
+    ]);
   }
   expect(card(failed)?.textContent).toContain('#198');
-  // The badge counts what the tab draws: two asks and three stops.
-  expect(root.querySelector('[data-needs-count]')?.textContent).toBe('5');
-  expect(root.querySelector('[role="status"]')?.textContent).toMatch(/^5\b/);
+  // The badge counts what the tab draws: two asks and five stops.
+  expect(root.querySelector('[data-needs-count]')?.textContent).toBe('7');
+  expect(root.querySelector('[role="status"]')?.textContent).toMatch(/^7\b/);
 });
 
 test('the item filter applies to stopped items, and a stop alone is not nothing open', async () => {
