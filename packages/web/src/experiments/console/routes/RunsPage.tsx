@@ -394,7 +394,11 @@ function WaitingLink(): ReactElement {
   const { data } = useEntity<skill.RunsAttention>(K.railAttention, () =>
     skill.listRunsNeedingAttention()
   );
-  const count = data === undefined ? null : waitingCount(data);
+  // A read that could not cover every run is never an all-clear; Needs you says what is missing.
+  const count =
+    data === undefined || (data.degraded.length > 0 && waitingCount(data) === 0)
+      ? null
+      : waitingCount(data);
   return (
     <Link
       to="/console/needs-you"

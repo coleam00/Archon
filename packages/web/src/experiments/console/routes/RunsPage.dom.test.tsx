@@ -43,7 +43,7 @@ async function mount(url = '/'): Promise<HTMLElement> {
     total: 1,
     counts: { all: 1, running: 1, paused: 0, failed: 0, cancelled: 0, completed: 0, pending: 0 },
   });
-  set(K.railAttention, { runs: [], stuck: [], entries: [], asks: [] });
+  set(K.railAttention, { runs: [], stuck: [], entries: [], asks: [], degraded: [] });
   const mounted = await mountTree(
     <MemoryRouter initialEntries={[url]}>
       <RunsPage />
@@ -134,7 +134,7 @@ function serveRunsFeed(respond: () => Promise<Response>): () => void {
 
 /** Mounts the page with only the attention read cached, so the runs feed goes through fetch. */
 async function mountBeforeFeed(): Promise<HTMLElement> {
-  set(K.railAttention, { runs: [], stuck: [], entries: [], asks: [] });
+  set(K.railAttention, { runs: [], stuck: [], entries: [], asks: [], degraded: [] });
   const mounted = await mountTree(
     <MemoryRouter>
       <RunsPage />
@@ -203,6 +203,28 @@ test('the filter tabs show no count when the first runs read fails', async () =>
   } finally {
     restore();
   }
+});
+
+test('an incomplete attention read with nothing in it does not read as nothing needing you', async () => {
+  set(K.railAttention, {
+    runs: [],
+    stuck: [],
+    entries: [],
+    asks: [],
+    degraded: [{ type: 'degraded', reason: 'run_unreadable', runId: 'bad' }],
+  });
+  set(K.runs('all'), {
+    runs: [],
+    total: 0,
+    counts: { all: 0, running: 0, paused: 0, failed: 0, cancelled: 0, completed: 0, pending: 0 },
+  });
+  const mounted = await mountTree(
+    <MemoryRouter>
+      <RunsPage />
+    </MemoryRouter>
+  );
+  unmount = mounted.unmount;
+  expect(mounted.container.querySelector('[data-waiting-link]')?.textContent).toBe('Needs you');
 });
 
 test.each(['all', 'web'])(
