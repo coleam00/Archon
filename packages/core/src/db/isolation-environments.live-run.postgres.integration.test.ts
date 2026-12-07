@@ -245,7 +245,7 @@ describe.skipIf(!baseUrl)('isolation environments — real Postgres behavior', (
   // One busy checkout holds the history and the statistics know no other, which is when the
   // planner would scan for a quiet one. Counts the rows read, because a plan can name an index
   // and still walk all of it.
-  test("the holder read visits only the checkout's own runs and starts", async () => {
+  test("the holder read visits only the checkout's own runs, starts and asks", async () => {
     const { checkoutHoldersQuery } = await import('./isolation-env-users');
     const busy = await createEnv('pg-busy');
     const quiet = await createEnv('pg-quiet');
@@ -253,16 +253,21 @@ describe.skipIf(!baseUrl)('isolation environments — real Postgres behavior', (
     await seedConversation(busyConversation, busy.id);
     await seedConversation(quietConversation, quiet.id);
     for (let i = 0; i < 20; i++) await seedConversation(crypto.randomUUID(), quiet.id);
+    const itemId = crypto.randomUUID();
+    await db.query(
+      "INSERT INTO remote_agent_items (id, project_key, key) VALUES ($1, 'acme/web', 'busy')",
+      [itemId]
+    );
     const seedRuns = (env: typeof busy, conversationId: string, path: string, count: number) =>
       db.query(
         `INSERT INTO remote_agent_workflow_runs
-           (conversation_id, workflow_name, user_message, status, codebase_id, working_path, metadata)
-         SELECT $1, 'history', '', 'completed', $2, $3::text, jsonb_build_object(
+           (conversation_id, workflow_name, user_message, status, item_id, codebase_id, working_path, metadata)
+         SELECT $1, 'history', '', 'completed', $6, $2, $3::text, jsonb_build_object(
            'isolation_env_id', $4::text, 'owned_worktree', jsonb_build_object('envId', $4::text),
            'checkout_handoff', jsonb_build_object('runId', gen_random_uuid()),
            'asks_checkout', jsonb_build_object('worktree', $3::text))
          FROM generate_series(1, $5::int)`,
-        [conversationId, busy.codebase_id, path, env.id, count]
+        [conversationId, busy.codebase_id, path, env.id, count, itemId]
       );
     await db.query(
       'UPDATE remote_agent_isolation_environments SET codebase_id = $1, working_path = $2 WHERE id = $3',
@@ -282,6 +287,19 @@ describe.skipIf(!baseUrl)('isolation environments — real Postgres behavior', (
        SELECT $1, id::text, json_build_object('runId', id)::text, 'rejected'
          FROM remote_agent_workflow_runs WHERE conversation_id = $2`,
       [receiptId, busyConversation]
+    );
+    // One in four of the busy runs still has an ask and a wait open; the quiet run has neither.
+    await db.query(
+      `INSERT INTO remote_agent_item_asks (item_id, run_id, workflow_name, position, ask, closed_as)
+       SELECT $1, id, 'history', 0, '{}', CASE WHEN row_number() OVER () % 4 > 0 THEN 'answered' END
+         FROM remote_agent_workflow_runs WHERE conversation_id = $2`,
+      [itemId, busyConversation]
+    );
+    await db.query(
+      `INSERT INTO remote_agent_item_waits (item_id, run_id, workflow_name, position, event, about, deadline_at, closed_as)
+       SELECT $1, id, 'history', 0, 'pr.merged', 'pr', now(), CASE WHEN row_number() OVER () % 4 > 0 THEN 'met' END
+         FROM remote_agent_workflow_runs WHERE conversation_id = $2`,
+      [itemId, busyConversation]
     );
     await db.query('ANALYZE');
     await seedRuns(quiet, quietConversation, '/tmp/quiet', 1);

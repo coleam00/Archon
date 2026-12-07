@@ -371,12 +371,15 @@ test('a run with malformed metadata holds by conversation or path, and breaks no
     "UPDATE remote_agent_workflow_runs SET metadata = '{bad' WHERE id IN ('malformed-a', 'malformed-b')"
   );
 
-  expect(await holdingRun(byConversation.id)).toMatchObject({ id: 'malformed-a' });
-  expect(await holdingRun(byPath.id)).toMatchObject({ id: 'malformed-b' });
-  expect(await holdingRun(unrelated.id)).toBeNull();
-  await db.query(
-    "DELETE FROM remote_agent_workflow_runs WHERE id IN ('malformed-a', 'malformed-b')"
-  );
+  try {
+    expect(await holdingRun(byConversation.id)).toMatchObject({ id: 'malformed-a' });
+    expect(await holdingRun(byPath.id)).toMatchObject({ id: 'malformed-b' });
+    expect(await holdingRun(unrelated.id)).toBeNull();
+  } finally {
+    await db.query(
+      "DELETE FROM remote_agent_workflow_runs WHERE id IN ('malformed-a', 'malformed-b')"
+    );
+  }
 });
 
 isolationStatusReadTests(

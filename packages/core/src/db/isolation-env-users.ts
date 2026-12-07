@@ -230,8 +230,9 @@ function waitingHandoffSql(params: unknown[]): string {
 function openAsksHoldSql(): string {
   const postgres = getDatabaseType() === 'postgresql';
   const runId = postgres ? 'a.id::text' : 'a.id';
+  // OFFSET keeps PostgreSQL probing by run id; without it, it may hash every open row instead.
   const open = (table: string) =>
-    `EXISTS (SELECT 1 FROM ${table} o WHERE o.run_id = ${runId} AND o.closed_as IS NULL)`;
+    `EXISTS (SELECT 1 FROM ${table} o WHERE o.run_id = ${runId} AND o.closed_as IS NULL LIMIT 1 OFFSET 0)`;
   const askedWorktree = indexedJson('a.metadata', 'asks_checkout.worktree');
   const sameCodebase = 'AND a.codebase_id = e.codebase_id';
   const asking = joinRuns('a', askedWorktree, 'e.working_path', sameCodebase);

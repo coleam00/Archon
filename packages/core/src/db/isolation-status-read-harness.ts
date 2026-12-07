@@ -8,10 +8,9 @@ export function isolationStatusReadTests(
   getDb: () => IDatabase,
   createEnv: (name: string) => Promise<IsolationEnvironmentRow>
 ): void {
-  async function seedRun(envId: string, status: string): Promise<string> {
+  async function seedRun(envId: string, status: string, id = randomUUID()): Promise<string> {
     const db = getDb();
     const conversationId = randomUUID();
-    const id = randomUUID();
     await db.query(
       `INSERT INTO remote_agent_conversations (id, platform_type, platform_conversation_id)
        VALUES ($1, 'cli', $2)`,
@@ -84,13 +83,14 @@ export function isolationStatusReadTests(
   test('of holders started at the same time, the lower run id is reported', async () => {
     const { readCheckoutHolders } = await import('./isolation-env-users');
     const env = await createEnv(randomUUID());
-    const ids: string[] = [];
-    for (let i = 0; i < 3; i++) ids.push(await seedRun(env.id, 'failed'));
+    // Inserted highest id first, so insertion order does not pass for the id order.
+    const ids = [randomUUID(), randomUUID(), randomUUID()].sort();
+    for (const id of [...ids].reverse()) await seedRun(env.id, 'failed', id);
     await getDb().query(
       'UPDATE remote_agent_workflow_runs SET started_at = $1 WHERE id IN ($2, $3, $4)',
       ['2026-01-01 00:00:00', ...ids]
     );
-    const [first, second] = ids.sort();
+    const [first, second] = ids;
     expect((await readCheckoutHolders(env.id)).holder).toMatchObject({ runId: first });
     expect((await readCheckoutHolders(env.id, { excludeRunId: first })).holder).toMatchObject({
       runId: second,
