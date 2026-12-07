@@ -370,7 +370,7 @@ function addWorkflowRunColumns(db: Database): void {
     "CREATE INDEX IF NOT EXISTS idx_workflow_runs_handoff_from ON remote_agent_workflow_runs(CASE WHEN json_valid(metadata) THEN json_extract(metadata, '$.checkout_handoff.runId') END) WHERE CASE WHEN json_valid(metadata) THEN json_extract(metadata, '$.checkout_handoff.runId') END IS NOT NULL"
   );
   db.run(
-    "CREATE INDEX IF NOT EXISTS idx_workflow_runs_asks_worktree ON remote_agent_workflow_runs(CASE WHEN json_valid(metadata) THEN json_extract(metadata, '$.asks_checkout.worktree') END) WHERE CASE WHEN json_valid(metadata) THEN json_extract(metadata, '$.asks_checkout.worktree') END IS NOT NULL"
+    "CREATE INDEX IF NOT EXISTS idx_workflow_runs_asks_worktree ON remote_agent_workflow_runs(codebase_id, CASE WHEN json_valid(metadata) THEN json_extract(metadata, '$.asks_checkout.worktree') END) WHERE CASE WHEN json_valid(metadata) THEN json_extract(metadata, '$.asks_checkout.worktree') END IS NOT NULL"
   );
 }
 
@@ -569,7 +569,7 @@ function addReceiptBindingColumns(db: Database): void {
   );
   // The starts handed one run's checkout: the holder read's lookup, as for idx_workflow_runs_env.
   db.run(
-    "CREATE INDEX IF NOT EXISTS idx_start_binding_checkout_from ON remote_agent_start_receipt_bindings(CASE WHEN json_valid(checkout_from) THEN json_extract(checkout_from, '$.runId') END) WHERE checkout_from IS NOT NULL"
+    "CREATE INDEX IF NOT EXISTS idx_start_binding_checkout_from ON remote_agent_start_receipt_bindings(CASE WHEN json_valid(checkout_from) THEN json_extract(checkout_from, '$.runId') END) WHERE CASE WHEN json_valid(checkout_from) THEN json_extract(checkout_from, '$.runId') END IS NOT NULL"
   );
 }
 

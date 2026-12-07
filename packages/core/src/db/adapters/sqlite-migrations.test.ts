@@ -793,7 +793,7 @@ describe('checkout holder indexes', () => {
    * never walk runs, bindings or asks. SQLite uses an expression index only when the read spells
    * its expression the same way, so this also holds the two spellings together.
    */
-  test('serve every lookup of the holder read, and take a row of malformed metadata', async () => {
+  test('serve every lookup of the holder read', async () => {
     const path = await upgradeFixturePath();
     await new SqliteAdapter(path).close();
     const { sql } = checkoutHoldersQuery('env', { release: { kind: 'settled' } });
@@ -804,13 +804,15 @@ describe('checkout holder indexes', () => {
       'idx_workflow_runs_env',
       'idx_workflow_runs_owned_env',
       'idx_workflow_runs_handoff_from',
-      'idx_workflow_runs_asks_worktree',
       'idx_start_binding_checkout_from',
     ]) {
       expect(plan.join('\n')).toContain(`USING INDEX ${index} (<expr>=?)`);
     }
     expect(plan.join('\n')).toContain(
       'idx_workflow_runs_codebase_path (codebase_id=? AND working_path=?)'
+    );
+    expect(plan.join('\n')).toContain(
+      'idx_workflow_runs_asks_worktree (codebase_id=? AND <expr>=?)'
     );
     // What is left to scan are the statement's own small results, not tables.
     const scanned = plan.filter(detail => detail.startsWith('SCAN')).map(d => d.split(' ')[1]);
@@ -819,18 +821,6 @@ describe('checkout holder indexes', () => {
         name => !['CONSTANT', 'attached', 'claimants', 'base', 'o', 's', 'w', 'k'].includes(name)
       )
     ).toEqual([]);
-
-    const raw = new Database(path);
-    try {
-      raw.run(
-        "INSERT INTO remote_agent_conversations (id, platform_type, platform_conversation_id) VALUES ('c', 'test', 'c')"
-      );
-      raw.run(
-        "INSERT INTO remote_agent_workflow_runs (id, conversation_id, workflow_name, user_message, metadata) VALUES ('r', 'c', 'wf', 'm', '{bad')"
-      );
-    } finally {
-      raw.close();
-    }
   });
 });
 

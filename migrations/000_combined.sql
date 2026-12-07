@@ -1236,7 +1236,7 @@ CREATE INDEX IF NOT EXISTS idx_workflow_runs_handoff_from
   ON remote_agent_workflow_runs((metadata->'checkout_handoff'->>'runId'))
   WHERE metadata->'checkout_handoff'->>'runId' IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_workflow_runs_asks_worktree
-  ON remote_agent_workflow_runs((metadata->'asks_checkout'->>'worktree'))
+  ON remote_agent_workflow_runs(codebase_id, (metadata->'asks_checkout'->>'worktree'))
   WHERE metadata->'asks_checkout'->>'worktree' IS NOT NULL;
 
 CREATE INDEX IF NOT EXISTS idx_state_revisions_created_at ON remote_agent_state_revisions(created_at);
@@ -1262,7 +1262,7 @@ CREATE INDEX IF NOT EXISTS idx_start_binding_status_updated
 -- The starts handed one run's checkout (the checkout holder read).
 CREATE INDEX IF NOT EXISTS idx_start_binding_checkout_from
   ON remote_agent_start_receipt_bindings(((checkout_from::jsonb)->>'runId'))
-  WHERE checkout_from IS NOT NULL;
+  WHERE (checkout_from::jsonb)->>'runId' IS NOT NULL;
 
 -- Workflow events
 CREATE INDEX IF NOT EXISTS idx_workflow_events_run_id

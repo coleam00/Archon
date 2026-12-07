@@ -51,6 +51,21 @@ function inRunIds(ids: string): string {
 }
 
 /**
+ * Joins to each row before it the runs, as `run`, whose `column` is that row's `value`, as one
+ * index lookup per row. Left to choose, PostgreSQL scans every run when one conversation or
+ * path holds most of the history, even for a quiet checkout: an equality with an unknown value
+ * gets the column's average, where a range gets a small fixed share, and OFFSET keeps the
+ * subquery from being reordered. SQLite keeps a CROSS JOIN's order.
+ */
+function joinRuns(run: string, column: string, value: string, and = ''): string {
+  const runs = `remote_agent_workflow_runs ${run}`;
+  return getDatabaseType() === 'postgresql'
+    ? `CROSS JOIN LATERAL (SELECT * FROM ${runs}
+         WHERE ${column} BETWEEN ${value} AND ${value} ${and} OFFSET 0) ${run}`
+    : `CROSS JOIN ${runs} ON ${column} = +${value} ${and}`;
+}
+
+/**
  * The `attached` ids as an `indexedJson` value holds them. SQLite's unary plus drops the id
  * column's TEXT affinity; an expression index has none, and a mismatch leaves it unused.
  */
@@ -67,26 +82,25 @@ function envIdParam(): string {
  * CTEs of run ids. `attached` is every run, of any status, attached to environment `$1`
  * through its metadata, its creation proof, its conversation, or a same-codebase checkout
  * path. Each channel is its own indexed lookup (an OR over them reads every run), so the cost
- * follows the checkout's own runs and not the install's history. CROSS JOIN makes SQLite start
- * from the conversation, where one conversation holding most runs would turn it to the runs.
- * `claimants` adds the runs started on a hand-off from one of them.
+ * follows the checkout's own runs and not the install's history. `claimants` adds the runs
+ * started on a hand-off from one of them.
  */
 function checkoutRunsCtes(): string {
+  const byConversation = joinRuns('r', 'r.conversation_id', 'c.id');
+  const sameCodebase = 'AND r.codebase_id = e.codebase_id';
+  const byPath = joinRuns('r', 'r.working_path', 'e.working_path', sameCodebase);
   return `attached AS (
        SELECT r.id FROM remote_agent_workflow_runs r
         WHERE ${indexedJson('r.metadata', ISOLATION_ENV_ID_METADATA_KEY)} = $1
        UNION SELECT r.id FROM remote_agent_workflow_runs r
         WHERE ${indexedJson('r.metadata', 'owned_worktree.envId')} = $1
-       UNION SELECT r.id FROM remote_agent_conversations c
-         CROSS JOIN remote_agent_workflow_runs r
-        WHERE r.conversation_id = c.id AND c.isolation_env_id = ${envIdParam()}
-       UNION SELECT r.id FROM remote_agent_isolation_environments e
-         JOIN remote_agent_workflow_runs r
-           ON r.working_path = e.working_path AND r.codebase_id = e.codebase_id
+       UNION SELECT r.id FROM remote_agent_conversations c ${byConversation}
+        WHERE c.isolation_env_id = ${envIdParam()}
+       UNION SELECT r.id FROM remote_agent_isolation_environments e ${byPath}
         WHERE e.id = ${envIdParam()}),
      claimants AS (
        SELECT id FROM attached
-       UNION SELECT n.id FROM remote_agent_workflow_runs n
+       UNION ALL SELECT n.id FROM remote_agent_workflow_runs n
         WHERE ${indexedJson('n.metadata', 'checkout_handoff.runId')} ${inRunIds(attachedIdTexts())})`;
 }
 
@@ -166,7 +180,7 @@ function liveRunOwnerSql(
        AND r.status NOT IN (${unclaimable})
        ${releaseFilter}
        ${exclusion}
-     ORDER BY r.started_at DESC
+     ORDER BY r.started_at DESC, r.id
      LIMIT 1`;
 }
 
@@ -200,10 +214,9 @@ function waitingHandoffSql(params: unknown[]): string {
      LEFT JOIN remote_agent_resource_start_requests q
        ON b.preparation_status = ${prepared} AND q.receipt_id = b.receipt_id
          AND q.binding_id = b.binding_id AND q.status = ${queued}
-     WHERE b.checkout_from IS NOT NULL
-       AND ${fromRunId} ${inRunIds(attachedIdTexts())}
+     WHERE ${fromRunId} ${inRunIds(attachedIdTexts())}
        AND (b.preparation_status IN (${preparing}) OR q.id IS NOT NULL)
-     ORDER BY b.created_at
+     ORDER BY b.created_at, b.receipt_id, b.binding_id
      LIMIT 1`;
 }
 
@@ -219,16 +232,17 @@ function openAsksHoldSql(): string {
   const runId = postgres ? 'a.id::text' : 'a.id';
   const open = (table: string) =>
     `EXISTS (SELECT 1 FROM ${table} o WHERE o.run_id = ${runId} AND o.closed_as IS NULL)`;
+  const askedWorktree = indexedJson('a.metadata', 'asks_checkout.worktree');
+  const sameCodebase = 'AND a.codebase_id = e.codebase_id';
+  const asking = joinRuns('a', askedWorktree, 'e.working_path', sameCodebase);
   return `SELECT a.id AS asking_run_id, i.key AS asking_item_key,
        CASE WHEN ${open('remote_agent_item_asks')} THEN 'asks' ELSE 'waits' END AS held_by
      FROM remote_agent_isolation_environments e
-     JOIN remote_agent_workflow_runs a${getDialect().indexedBy('idx_workflow_runs_asks_worktree')}
-       ON a.codebase_id = e.codebase_id
-         AND ${indexedJson('a.metadata', 'asks_checkout.worktree')} = ${postgres ? '' : '+'}e.working_path
+     ${asking}
      JOIN remote_agent_items i ON i.id = a.item_id
      WHERE e.id = ${envIdParam()}
        AND (${open('remote_agent_item_asks')} OR ${open('remote_agent_item_waits')})
-     ORDER BY a.started_at DESC
+     ORDER BY a.started_at DESC, a.id
      LIMIT 1`;
 }
 

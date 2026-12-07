@@ -242,29 +242,81 @@ describe.skipIf(!baseUrl)('isolation environments — real Postgres behavior', (
     await expect(holdingRun(env.id)).resolves.toBeNull();
   });
 
-  // Postgres uses an expression index only when the read spells its expression the same way. With
-  // sequential scans off, a lookup falls back to one only when its index cannot serve it.
-  test('the holder read looks every holder up through its index', async () => {
+  // One busy checkout holds the history and the statistics know no other, which is when the
+  // planner would scan for a quiet one. Counts the rows read, because a plan can name an index
+  // and still walk all of it.
+  test("the holder read visits only the checkout's own runs and starts", async () => {
     const { checkoutHoldersQuery } = await import('./isolation-env-users');
-    const { sql, params } = checkoutHoldersQuery(crypto.randomUUID(), {
-      release: { kind: 'settled' },
-    });
-    const plan = await db.withTransaction(async query => {
-      await query('SET LOCAL enable_seqscan = off');
-      const explained = await query<{ 'QUERY PLAN': string }>(`EXPLAIN ${sql}`, params);
-      return explained.rows.map(row => row['QUERY PLAN']).join('\n');
-    });
-    expect(plan).not.toContain('Seq Scan');
-    for (const index of [
-      'idx_workflow_runs_env',
-      'idx_workflow_runs_owned_env',
-      'idx_workflow_runs_codebase_path',
-      'idx_workflow_runs_handoff_from',
-      'idx_workflow_runs_asks_worktree',
-      'idx_start_binding_checkout_from',
-    ]) {
-      expect(plan).toContain(index);
+    const busy = await createEnv('pg-busy');
+    const quiet = await createEnv('pg-quiet');
+    const [busyConversation, quietConversation] = [crypto.randomUUID(), crypto.randomUUID()];
+    await seedConversation(busyConversation, busy.id);
+    await seedConversation(quietConversation, quiet.id);
+    for (let i = 0; i < 20; i++) await seedConversation(crypto.randomUUID(), quiet.id);
+    const seedRuns = (env: typeof busy, conversationId: string, path: string, count: number) =>
+      db.query(
+        `INSERT INTO remote_agent_workflow_runs
+           (conversation_id, workflow_name, user_message, status, codebase_id, working_path, metadata)
+         SELECT $1, 'history', '', 'completed', $2, $3::text, jsonb_build_object(
+           'isolation_env_id', $4::text, 'owned_worktree', jsonb_build_object('envId', $4::text),
+           'checkout_handoff', jsonb_build_object('runId', gen_random_uuid()),
+           'asks_checkout', jsonb_build_object('worktree', $3::text))
+         FROM generate_series(1, $5::int)`,
+        [conversationId, busy.codebase_id, path, env.id, count]
+      );
+    await db.query(
+      'UPDATE remote_agent_isolation_environments SET codebase_id = $1, working_path = $2 WHERE id = $3',
+      [busy.codebase_id, '/tmp/quiet', quiet.id]
+    );
+    // Other tests' runs would give the statistics more than the one conversation and path.
+    await db.query('DELETE FROM remote_agent_workflow_runs');
+    await seedRuns(busy, busyConversation, '/tmp/busy', 5000);
+    const receiptId = crypto.randomUUID();
+    await db.query(
+      `INSERT INTO remote_agent_start_receipts (id, source_instance_id, content_digest, received_at, outcome)
+       VALUES ($1, 'run-ended', 'digest', now(), 'matched')`,
+      [receiptId]
+    );
+    await db.query(
+      `INSERT INTO remote_agent_start_receipt_bindings (receipt_id, binding_id, checkout_from, preparation_status)
+       SELECT $1, id::text, json_build_object('runId', id)::text, 'rejected'
+         FROM remote_agent_workflow_runs WHERE conversation_id = $2`,
+      [receiptId, busyConversation]
+    );
+    await db.query('ANALYZE');
+    await seedRuns(quiet, quietConversation, '/tmp/quiet', 1);
+
+    interface PlanNode {
+      'Relation Name'?: string;
+      'Index Name'?: string;
+      'Actual Rows': number;
+      'Actual Loops': number;
+      'Rows Removed by Filter'?: number;
+      'Rows Removed by Join Filter'?: number;
+      'Rows Removed by Index Recheck'?: number;
+      Plans?: PlanNode[];
     }
+    const nodes = (node: PlanNode): PlanNode[] => [node, ...(node.Plans ?? []).flatMap(nodes)];
+    const { sql, params } = checkoutHoldersQuery(quiet.id, { release: { kind: 'settled' } });
+    const explained = await db.query<{ 'QUERY PLAN': [{ Plan: PlanNode }] }>(
+      `EXPLAIN (ANALYZE, FORMAT JSON) ${sql}`,
+      params
+    );
+    const reads = nodes(explained.rows[0]['QUERY PLAN'][0].Plan).map(node => ({
+      name: node['Index Name'] ?? node['Relation Name'] ?? '',
+      rows:
+        node['Actual Loops'] *
+        (node['Actual Rows'] +
+          (node['Rows Removed by Filter'] ?? 0) +
+          (node['Rows Removed by Join Filter'] ?? 0) +
+          (node['Rows Removed by Index Recheck'] ?? 0)),
+    }));
+    expect(reads.map(read => read.name)).toEqual(
+      expect.arrayContaining(['idx_workflow_runs_codebase_path', 'idx_start_binding_checkout_from'])
+    );
+    // The quiet checkout has one run; no step needs more than a few rows. Small tables that
+    // other tests filled are cheapest to scan, so the bound leaves them room.
+    expect(reads.filter(read => read.rows > 500)).toEqual([]);
   });
 
   // The claimable set is one shared parameter list, but prove it on both dialects
