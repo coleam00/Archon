@@ -43,7 +43,7 @@ The import columns are each package's declared `@archon/*` dependencies, and `ch
 | Seam | Contract | How it attaches |
 |---|---|---|
 | AI provider | `IAgentProvider` ([`provider-contract`](../packages/provider-contract/README.md)) | Provider plugin, or maintained in `providers` |
-| Chat platform | `ChatPlugin` ([`chat-contract`](../packages/chat-contract/README.md)) | Chat plugin, loaded by `loadChatPlugins` |
+| Chat platform | `ChatPlugin` ([`chat-contract`](../packages/chat-contract/README.md)) | Chat plugin, installed (`loadChatPlugins`) or run from the global config (`loadConfiguredChatPlugins`) |
 | Forge | [`@archon/forge`](../packages/forge/src/index.ts) | Forge plugin executable |
 | Workflow pack | Workflow YAML plus scripts and commands | `archon plugin add` |
 | Workspace isolation | `IIsolationProvider` ([`isolation/src/types.ts`](../packages/isolation/src/types.ts)) | Built in: worktrees for repo projects |

@@ -10,7 +10,7 @@ import { dirname, join } from 'node:path';
 import { packTreePath, readReceipts, receiptPath } from '@archon/plugin-manifest/store';
 import { removeTempTree, trackTempRoots } from '@archon/paths/test-utils';
 import { pluginCommand } from './plugin';
-import type { PluginEnvironment } from './plugin-common';
+import type { PluginCommandEnvironment } from './plugin-common';
 
 // One real git repository of workflow packs stands in for GitHub. The installer
 // resolves and fetches it with git over a file URL (`<root>/owner/packs.git`), exactly
@@ -214,9 +214,10 @@ afterAll(async () => {
   await removeTempTree(root);
 });
 
-async function environment(): Promise<PluginEnvironment> {
+async function environment(): Promise<PluginCommandEnvironment> {
   const home = tempRoot(await mkdtemp(join(tmpdir(), 'plugin-pack-home-')));
   return {
+    configPath: join(home, 'config.yaml'),
     pluginsDir: join(home, 'plugins'),
     archonVersion: '0.11.0',
     projectDir: join(home, 'project'),
@@ -227,7 +228,7 @@ async function environment(): Promise<PluginEnvironment> {
 }
 
 async function run(
-  env: PluginEnvironment,
+  env: PluginCommandEnvironment,
   subcommand: string,
   target?: string
 ): Promise<{ code: number; out: string; err: string }> {

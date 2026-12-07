@@ -93,6 +93,10 @@ const keyClassifications = {
     kind: 'unavailable',
     reason: 'recommended workflows are listing-only and have no run consumer',
   },
+  chat: {
+    kind: 'unavailable',
+    reason: 'chat plugins are install-scoped and loaded when the server starts',
+  },
   forge: {
     kind: 'unavailable',
     reason: 'forge plugins are install-scoped and found before a run starts',
