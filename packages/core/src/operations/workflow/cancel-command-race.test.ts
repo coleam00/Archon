@@ -11,7 +11,7 @@ import { createWorkflowOperations } from '../workflow-operations';
 import {
   isolationStore,
   isRunOwnedByThisProcess,
-  isRunOwnerAnswering,
+  probeRunOwner,
   noOwnerAnswers,
 } from './test-harness';
 import { startRunLiveOwner, runLiveOwnerPath } from '../../services/run-live-owner';
@@ -98,7 +98,7 @@ for (const ownerKind of ['local', 'root', 'remote-root'] as const) {
             hostStore: { isolation: isolationStore },
             requestDetachedRunStop: noOwnerAnswers,
             isRunOwnedByThisProcess,
-            isRunOwnerAnswering,
+            probeRunOwner,
             reclaimContainerEnv: async () => {},
             reclaimRunWorktree: async () => ({ warnings: [] }),
           });

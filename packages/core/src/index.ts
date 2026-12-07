@@ -167,7 +167,6 @@ export {
   watchRunLiveOwner,
   requestRunLiveOwnerStop,
   runLiveOwnerPath,
-  canConnectToRunLiveOwner,
   RunLiveOwnerStopUnavailableError,
   RUN_LIVE_OWNER_IPC_TIMEOUT_MS,
 } from './services/run-live-owner';

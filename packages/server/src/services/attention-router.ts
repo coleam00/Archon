@@ -2,6 +2,7 @@ import { splitAttentionRead } from '@archon/workflows/schemas/attention-degraded
 import { createLogger } from '@archon/paths';
 import { getDatabase, type IDatabase } from '@archon/core/db';
 import {
+  findChildRuns,
   getWorkflowRun,
   listAttentionQueueRows,
   listNotifiedTerminalRuns,
@@ -83,7 +84,8 @@ export async function recordActivationBaseline(
  */
 async function noticeToSend(notice: SelectedNotice): Promise<AttentionNotice | undefined> {
   if (notice.kind !== 'stalled') return notice;
-  if ((await observeRunOwner({ getWorkflowRun }, notice.run)) === 'unreachable') return undefined;
+  if ((await observeRunOwner({ findChildRuns, getWorkflowRun }, notice.run)) === 'unreachable')
+    return undefined;
   const run = await getWorkflowRun(notice.run.id);
   return run ? stallNotice(notice, run) : undefined;
 }

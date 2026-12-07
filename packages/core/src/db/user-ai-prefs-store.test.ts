@@ -210,6 +210,12 @@ describe('user-ai-prefs-store', () => {
       '@retired': retired,
       '@new': opus,
     });
+
+    // The fix the refusal names: set the entry again by name.
+    mockQuery.mockResolvedValueOnce(createQueryResult([row]));
+    await setUserAliases(USER, { '@retired': opus });
+    const [, repaired] = mockQuery.mock.lastCall as unknown as [string, unknown[]];
+    expect(JSON.parse(repaired[2] as string)).toEqual({ '@fine': opus, '@retired': opus });
   });
 
   test('settings list every problem at once, in the words a run is refused with', async () => {

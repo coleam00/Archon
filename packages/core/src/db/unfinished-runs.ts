@@ -1,5 +1,5 @@
 /**
- * The top-level runs that need an owner to move, read for the attention queue's `owner_lost`
+ * The runs that may need an owner to move, read for the attention queue's `owner_lost`
  * items (see `IWorkflowStore.listUnfinishedRuns`).
  */
 import type { AttentionRead } from '@archon/workflows/schemas/attention-degraded';
@@ -9,12 +9,12 @@ import { normalizeWorkflowRun, type WorkflowRunRow } from './workflow-run-normal
 import { liveRunCondition } from './workflow-run-reads';
 import { getLog } from './workflow-run-shared';
 
-/** Top-level live runs (`LIVE_WORKFLOW_STATUSES`), on any item or none, oldest first. */
+/** Live runs (`LIVE_WORKFLOW_STATUSES`), sub-runs included, on any item or none, oldest first. */
 export async function listUnfinishedRuns(): Promise<AttentionRead<WorkflowRun>[]> {
   const result = await pool.query<WorkflowRunRow>(
     `SELECT r.*, CAST(r.origin AS TEXT) AS origin
      FROM remote_agent_workflow_runs r
-     WHERE r.parent_run_id IS NULL AND ${liveRunCondition('r')}
+     WHERE ${liveRunCondition('r')}
      ORDER BY r.started_at, r.id`
   );
   const runs: AttentionRead<WorkflowRun>[] = [];

@@ -465,6 +465,42 @@ describe.skipIf(!baseUrl)('resource slot holders — real Postgres behavior', ()
     }
   });
 
+  test('a claim waits for another claim of its checkout that has not committed, and is refused', async () => {
+    const [first, second] = await pendingRuns(2);
+    let reached!: () => void;
+    const atCommit = new Promise<void>(resolve => (reached = resolve));
+    let resume!: () => void;
+    const resumed = new Promise<void>(resolve => (resume = resolve));
+    gate = {
+      after: 'commit',
+      stop: () => {
+        reached();
+        return resumed;
+      },
+    };
+    const stop = { done: false };
+    try {
+      const winner = transitions.claimPendingWorkflowRun(first, '/checkout/uncommitted');
+      await atCommit;
+      gate = undefined;
+      const loser = transitions.claimPendingWorkflowRun(second, '/checkout/uncommitted');
+      loser.catch(() => undefined);
+      expect(await Promise.race([admissionWaiter(stop), loser.then(() => 'claimed')])).toBe(
+        'waiting'
+      );
+      resume();
+      expect((await winner)?.status).toBe('running');
+      await expect(loser).rejects.toMatchObject({ name: 'CheckoutHeldError', holderRunId: first });
+    } finally {
+      stop.done = true;
+      gate = undefined;
+      resume();
+      await db.query("UPDATE remote_agent_workflow_runs SET status = 'cancelled' WHERE id = $1", [
+        first,
+      ]);
+    }
+  });
+
   test('a hold set while a capped claim moves from the shared lock to the exclusive one refuses it', async () => {
     const [id] = await pendingRuns(1);
     await writeRunLimit(1000);

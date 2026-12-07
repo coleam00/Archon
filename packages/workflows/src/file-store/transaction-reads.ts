@@ -243,9 +243,7 @@ export function createTransactionReads(
     listUnfinishedRuns: async () =>
       structuredClone(
         newestFirst(
-          [...runs.values()].filter(
-            run => run.parent_run_id === null && LIVE_WORKFLOW_STATUSES.includes(run.status)
-          )
+          [...runs.values()].filter(run => LIVE_WORKFLOW_STATUSES.includes(run.status))
         ).reverse()
       ),
     // This store holds no items, so the only runs that stop one are those whose outcome is

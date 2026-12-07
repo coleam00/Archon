@@ -14,7 +14,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { canonicalizeProjectPath } from '@archon/paths';
 import { removeTempTree } from '@archon/paths/test-utils';
-import { canConnectToRunLiveOwner, runLiveOwnerPath } from '@archon/core/services/run-live-owner';
+import { probeRunOwner } from '@archon/core/services/run-live-owner';
 import { requestDetachedRunStop } from '@archon/core/services/run-owner-stop';
 
 const cleanupPaths: string[] = [];
@@ -242,7 +242,7 @@ nodes:
       // released its endpoint; re-asserting the same reading on the next line could only
       // turn one such misread into a failure, which is how it failed on Windows.
       await waitForDetachedRun(async () =>
-        (await canConnectToRunLiveOwner(runLiveOwnerPath(created.id))) ? undefined : true
+        (await probeRunOwner(created.id)) === 'answers' ? undefined : true
       );
       activeRunIds.delete(created.id);
 
@@ -410,7 +410,7 @@ async function completeDetachedWorktreeRun(
     return row?.status === 'completed' ? row : undefined;
   });
   await waitForDetachedRun(async () =>
-    (await canConnectToRunLiveOwner(runLiveOwnerPath(run.id))) ? undefined : true
+    (await probeRunOwner(run.id)) === 'answers' ? undefined : true
   );
   activeRunIds.delete(run.id);
   return { ack, run, databasePath };

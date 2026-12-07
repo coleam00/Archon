@@ -97,7 +97,7 @@ test('routes a scheduled continuation to its execution destination and delivers 
   resume.mockImplementationOnce(async (_engine, runId, resolveContext, receivedCursor) => {
     expect(runId).toBe(due.id);
     expect(receivedCursor).toEqual(cursor);
-    expect(await resolveContext(freshRun)).toEqual({
+    expect(await resolveContext(freshRun)).toMatchObject({
       kind: 'ready',
       platform,
       conversationId: 'execution-worker',

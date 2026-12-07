@@ -11,6 +11,7 @@ import { join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import { route } from '../test-support/cli-route';
 import {
+  awaitCompletedRuns,
   completedRuns,
   type Fixture,
   makeFixture,
@@ -65,17 +66,13 @@ describe("an item's later starts", () => {
       ...['--detach', '--json'],
     ]);
     expect(detached.exitCode, detached.stderr).toBe(0);
-    for (let waited = 0; waited < 30_000; waited += 50) {
-      const runs = fixture.rows<RunRow>(RUNS_SQL);
-      if (runs.length === 3 && runs.every(run => run.status === 'completed')) break;
-      await Bun.sleep(50);
-    }
-    const [, , c] = completedRuns(fixture, 3);
+    const [, , c] = await awaitCompletedRuns(fixture, 3);
     // A binding file whose own config is the install's: the item's config wins over it.
     const other = join(fixture.root, 'b.yaml');
     writeFileSync(other, 'env:\n  OTHER_PROOF: b\n');
     await fire(fixture, configuredBinding(fixture, 'again', other));
-    const [, , , d] = completedRuns(fixture, 4);
+    // The detached child drains the host after its run completes, so it can take this start.
+    const [, , , d] = await awaitCompletedRuns(fixture, 4);
     // A rerun that names no item inherits the one of the run it supersedes, and its config,
     // also when it names that run by a short prefix.
     await fixture.cli(route.run, [

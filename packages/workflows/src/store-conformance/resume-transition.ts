@@ -51,6 +51,11 @@ export function describeResumeTransitionConformance(getHarness: () => WorkflowSt
       currentExecutionOwner()
     );
     expect(await owner()).toEqual(currentExecutionOwner());
+
+    await store.updateWorkflowRun(run.id, { metadata: gone });
+    await store.cancelFanOutRun(run.id, 'fan_out_orphan');
+    await store.recoverCancelledFanOutRun(run.id);
+    expect(await owner()).toEqual(currentExecutionOwner());
   });
 
   test('a resume starts a new active phase and keeps the creation time that listings order by', async () => {

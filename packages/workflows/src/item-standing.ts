@@ -39,7 +39,7 @@ import { LIVE_WORKFLOW_STATUSES, type WorkflowRun } from './schemas/workflow-run
  * `state`, the first that holds:
  * - `stopped`, when attention lists work on the item that nothing moves (`nothingMovesIt`):
  *   its owner is provably gone, or the continuation host gave up on it; `runId` names that
- *   run, when the question names one.
+ *   run, when the question names one of the item's own.
  * - `running`: a run of the item is running.
  * - `waiting`: a run is paused, a question is open on the item, or it waits for an event
  *   outside Archon.
@@ -149,8 +149,10 @@ export function itemStanding(facts: {
   })();
   // A failed item stands at the run its stop names, which may be an observing run, or one a
   // later run followed when its outcome is unknown.
-  // An item whose owner is gone stands at the run attention names, when one does.
-  const namedId = state === 'failed' ? failedStop?.stoppedIn?.runId : lost?.run?.id;
+  // An item whose owner is gone stands at the run attention names, when that is one of the
+  // item's own; a sub-run is not, and its item stays where its steps have it.
+  const lostRun = runs.find(run => run.id === lost?.run?.id);
+  const namedId = state === 'failed' ? failedStop?.stoppedIn?.runId : lostRun?.id;
   const standingAt = namedId === undefined ? at : runs.find(run => run.id === namedId);
   const keys = runs.map(runPackKey).filter(key => key !== null);
   const pack = (standingAt === undefined ? null : runPackKey(standingAt)) ?? keys.at(-1) ?? null;

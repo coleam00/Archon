@@ -32,6 +32,8 @@ function fixture(): Fixture {
     home: join(root, 'home'),
   };
   for (const dir of Object.values(fx)) mkdirSync(dir, { recursive: true });
+  // A dry run refuses an AI node without a provider when the install has no default.
+  writeFileSync(join(fx.home, 'config.yaml'), 'defaultAssistant: claude\n');
   return fx;
 }
 
