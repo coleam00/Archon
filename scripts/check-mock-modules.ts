@@ -40,8 +40,8 @@ import { gitOutput } from './check-test-cleanup-drift';
  * - A grandfathered factory that drops a key another grandfathered site of the same module
  *   already omits is not caught.
  * - It says nothing about a client a test never stubbed, or about I/O outside `mock.module`;
- *   the adapters package's preloaded `no-network` and `no-archon-home-writes` guards cover part
- *   of that, with their own limits. It runs in validate and CI, not inside `bun test`.
+ *   the shared test network guard (`packages/paths/src/network-guard.ts`) and the adapters
+ *   package's `no-archon-home-writes` guard cover part of that, with their own limits. It runs in validate and CI, not inside `bun test`.
  */
 
 const REPO_ROOT = resolve(import.meta.dir, '..');
