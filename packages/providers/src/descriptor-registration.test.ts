@@ -130,6 +130,14 @@ describe('a hand-written descriptor', () => {
       },
     ],
     [
+      'the record value rule beside propertyNames refused the value',
+      {
+        propertyNames: { type: 'string' },
+        properties: { model: { type: 'string', 'x-archon-error': declared } },
+        additionalProperties: plain,
+      },
+    ],
+    [
       'the message belongs to undeclared keys',
       { properties: { model: plain }, additionalProperties: annotated },
     ],
