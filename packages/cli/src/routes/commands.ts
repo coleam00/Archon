@@ -67,7 +67,6 @@ export async function runProvider({
     providers: false,
   });
   return await providerCommand(subcommand, positionals.slice(2), {
-    configPath: getArchonConfigPath(),
     pluginsDir: getPluginsPath(),
     archonVersion: BUNDLED_VERSION,
     projectDir: cwd,

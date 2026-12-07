@@ -58,7 +58,7 @@ export class ForgeConfigError extends Error {
  * password can hold any character, so everything before the last `@` goes, and any query,
  * or the rest of one when that `@` was inside it.
  */
-function shownKey(key: PropertyKey): string {
+export function shownKey(key: PropertyKey): string {
   return String(key)
     .trim()
     .replace(/^([a-z][a-z\d+.-]*:\/\/)?.*@/is, '$1')

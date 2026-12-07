@@ -8,7 +8,7 @@ export type ConfiguredPlugin = { source: string } & (
 
 /** `forge.plugins`, and the `forge.hosts` entries with their own command. Throws on an invalid `forge:` block. */
 export async function configuredForgePlugins(configPath: string): Promise<ConfiguredPlugin[]> {
-  const [{ parseForgePluginConfig }, { readForgeBlock }] = await Promise.all([
+  const [{ parseForgePluginConfig, shownKey }, { readForgeBlock }] = await Promise.all([
     import('@archon/forge/plugin-config'),
     import('@archon/core/config/config-file'),
   ]);
@@ -24,7 +24,7 @@ export async function configuredForgePlugins(configPath: string): Promise<Config
         ? []
         : [
             {
-              source: `forge.hosts.${host} in '${configPath}'`,
+              source: `forge.hosts.${shownKey(host)} in '${configPath}'`,
               plugin: entry.plugin,
               command: entry.command,
             },

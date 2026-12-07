@@ -9,7 +9,7 @@ import { chatReceiptSchema, type ChatReceipt } from '@archon/plugin-manifest';
 import { readReceipts, receiptPath } from '@archon/plugin-manifest/store';
 import { IMAGE_SLACK_PLUGIN, provisionImageSlack } from './image-chat-plugin';
 import { pluginCommand } from './plugin';
-import type { PluginEnvironment } from './plugin-common';
+import type { PluginCommandEnvironment } from './plugin-common';
 
 const dockerTest = process.platform === 'win32' ? test.skip : test;
 const trackRoot = trackTempRoots();
@@ -71,7 +71,7 @@ setInterval(() => {}, 1000);
   await mkdir(dirname(bundleReceipt), { recursive: true });
   await writeFile(bundleReceipt, JSON.stringify(receipt));
   await writeFile(join(bundleDir, 'archon-chat-slack'), bytes);
-  const env: PluginEnvironment = {
+  const env: PluginCommandEnvironment = {
     configPath: join(root, 'config.yaml'),
     pluginsDir,
     projectDir: root,

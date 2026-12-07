@@ -16,7 +16,7 @@
  */
 import { attachmentUsage, isAttachmentVerb } from '../attachment-commands';
 import { parsePluginRef } from './plugin-source';
-import type { PluginEnvironment } from './plugin-common';
+import type { PluginCommandEnvironment } from './plugin-common';
 import { installPlugin } from './plugin-install';
 import { copyPlugin, listPlugins, removePlugin } from './plugin-installed';
 import { withPluginMutationLock } from './plugin-mutation-lock';
@@ -26,7 +26,7 @@ const USAGE = attachmentUsage('plugin');
 export async function pluginCommand(
   subcommand: string | undefined,
   args: readonly string[],
-  env: PluginEnvironment
+  env: PluginCommandEnvironment
 ): Promise<number> {
   try {
     if (!isAttachmentVerb('plugin', subcommand)) {

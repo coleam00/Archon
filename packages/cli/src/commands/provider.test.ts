@@ -10,12 +10,7 @@ mock.module('./plugin-install', () => ({
 }));
 mock.module('@archon/paths', () => ({ ...paths, BUNDLED_IS_BINARY: true }));
 const { providerCommand } = await import('./provider');
-const env = {
-  configPath: '/unused',
-  pluginsDir: '/unused',
-  projectDir: '/unused',
-  archonVersion: '0.13.0',
-};
+const env = { pluginsDir: '/unused', projectDir: '/unused', archonVersion: '0.13.0' };
 const error = spyOn(console, 'error').mockImplementation(() => undefined);
 afterEach(() => {
   replacePlugin.mockClear();

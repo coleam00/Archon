@@ -9,7 +9,12 @@ import {
   type ConfiguredPlugin,
 } from './configured-plugins';
 import type { PluginRef } from './plugin-source';
-import { brokenReceiptNote, pathExists, type PluginEnvironment } from './plugin-common';
+import {
+  brokenReceiptNote,
+  pathExists,
+  type PluginCommandEnvironment,
+  type PluginEnvironment,
+} from './plugin-common';
 
 export async function removePlugin(ref: PluginRef, env: PluginEnvironment): Promise<void> {
   const { receipts, broken } = await scanReceipts(env.pluginsDir);
@@ -75,7 +80,9 @@ async function configuredLines(
   }
 }
 
-export async function listPlugins(env: PluginEnvironment): Promise<void> {
+export async function listPlugins(
+  env: Pick<PluginCommandEnvironment, 'configPath' | 'pluginsDir'>
+): Promise<void> {
   const { receipts, broken } = await scanReceipts(env.pluginsDir);
   const configured = [
     ...(await configuredLines('forge', configuredForgePlugins(env.configPath))),

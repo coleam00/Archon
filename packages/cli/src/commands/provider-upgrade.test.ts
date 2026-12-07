@@ -21,7 +21,7 @@ import { MAINTAINED_PROVIDER_IDS } from '@archon/provider-contract';
 import { PROVIDER_PLUGIN_PROTOCOL } from '@archon/provider-contract/plugin/wire';
 import { maintainedDescriptors } from '@archon/providers';
 import { createReleaseRepo, serveFixtureGit } from '../test-support/plugin-fixture';
-import type { PluginEnvironment } from './plugin-common';
+import type { PluginCommandEnvironment } from './plugin-common';
 
 mock.module('@archon/paths', () => ({ ...paths, BUNDLED_IS_BINARY: true }));
 const { receiptPath, scanReceipts } = await import('@archon/plugin-manifest/store');
@@ -68,14 +68,14 @@ function oldReceipt(provider: MaintainedProviderId) {
     files: [{ path: `archon-provider-${provider}${suffix}`, sha256: 'b'.repeat(64) }],
   };
 }
-async function writeReceipt(env: PluginEnvironment, id: string, value: unknown) {
+async function writeReceipt(env: PluginCommandEnvironment, id: string, value: unknown) {
   const file = receiptPath(env.pluginsDir, id);
   await fs.mkdir(dirname(file), { recursive: true });
   await fs.writeFile(file, typeof value === 'string' ? value : JSON.stringify(value));
 }
 async function environment(
   providers: readonly MaintainedProviderId[] = MAINTAINED_PROVIDER_IDS
-): Promise<PluginEnvironment> {
+): Promise<PluginCommandEnvironment> {
   const home = trackRoot(await fs.mkdtemp(join(tmpdir(), 'provider-upgrade-')));
   const env = {
     configPath: join(home, 'config.yaml'),
@@ -96,7 +96,7 @@ async function environment(
   }
   return env;
 }
-async function snapshot(env: PluginEnvironment) {
+async function snapshot(env: PluginCommandEnvironment) {
   const files = (await fs.readdir(env.pluginsDir, { recursive: true })).sort();
   const result: Record<string, string> = {};
   for (const file of files) {
@@ -113,7 +113,7 @@ function artifactFor(provider: MaintainedProviderId): Uint8Array {
   if (!artifact) throw new Error(`Missing fixture artifact for ${provider}`);
   return artifact;
 }
-async function assertUpgraded(env: PluginEnvironment, provider: MaintainedProviderId) {
+async function assertUpgraded(env: PluginCommandEnvironment, provider: MaintainedProviderId) {
   const receipt = providerReceiptSchema.parse(
     JSON.parse(
       await fs.readFile(receiptPath(env.pluginsDir, maintainedProviderPluginId(provider)), 'utf8')
