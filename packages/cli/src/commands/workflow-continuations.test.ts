@@ -638,22 +638,25 @@ test('the last-pass recorder writes one record at a time, each with the parts it
     const job = await withHome(home, undefined, async () => followedWakeJob(true));
     expect(job).toBeDefined();
     const started: WakeLastPass[] = [];
-    let releaseFirst = (): void => undefined;
-    const firstHeld = new Promise<void>(resolve => {
-      releaseFirst = resolve;
-    });
+    const firstStarted = Promise.withResolvers<void>();
+    const firstHeld = Promise.withResolvers<void>();
     const record = lastPassRecorder(job, async (_path, pass) => {
       started.push(pass);
-      if (started.length === 1) await firstHeld;
+      if (started.length > 1) return;
+      firstStarted.resolve();
+      await firstHeld.promise;
     });
 
     const first = record('wake', false, ['database unavailable']);
     const second = record('retention', true, []);
     const third = record('wake', true, []);
-    // The first write is held; the others wait their turn rather than start beside it.
+    // The first write starts only after the recorder reads the earlier record, a file read
+    // of unknown length, so wait for it rather than for a tick. While it is held, the others
+    // wait their turn rather than start beside it.
+    await firstStarted.promise;
     await new Promise(resolve => setTimeout(resolve, 0));
     expect(started).toHaveLength(1);
-    releaseFirst();
+    firstHeld.resolve();
     await Promise.all([first, second, third]);
 
     expect(started.map(pass => [pass.ok, Object.keys(pass.parts).sort()])).toEqual([
