@@ -79,7 +79,8 @@ describe('detached resume acceptance', () => {
     const f = fixture();
     f.child.emit('exit', 0, null);
     f.child.emit('close', 0, null);
-    f.pipe.write(DETACHED_RESUME_RECEIPT);
+    f.pipe.write(DETACHED_RESUME_RECEIPT.slice(0, 5));
+    f.pipe.write(DETACHED_RESUME_RECEIPT.slice(5));
     await f.result;
     expectReleased(f);
   });
@@ -142,7 +143,15 @@ describe('detached resume acceptance', () => {
     jest.useFakeTimers();
     const f = fixture();
     const kill = spyOn(f.child, 'kill');
-    jest.advanceTimersByTime(DETACHED_RESUME_CONFIRMATION_MS);
+    let settled = false;
+    const done = (): void => {
+      settled = true;
+    };
+    void f.result.then(done, done);
+    jest.advanceTimersByTime(59_999);
+    await Promise.resolve();
+    expect(settled).toBe(false);
+    jest.advanceTimersByTime(1);
     await expect(f.result).rejects.toThrow('inspect the run before retrying');
     expect(kill).not.toHaveBeenCalled();
     expectReleased(f);
@@ -151,9 +160,17 @@ describe('detached resume acceptance', () => {
   it('reports the exit when the pipe is still open at the confirmation timeout', async () => {
     jest.useFakeTimers();
     const f = fixture();
+    let settled = false;
+    const done = (): void => {
+      settled = true;
+    };
+    void f.result.then(done, done);
     f.child.emit('exit', 1, null);
     f.child.emit('close', 1, null);
-    jest.advanceTimersByTime(DETACHED_RESUME_CONFIRMATION_MS);
+    jest.advanceTimersByTime(59_999);
+    await Promise.resolve();
+    expect(settled).toBe(false);
+    jest.advanceTimersByTime(1);
     await expect(f.result).rejects.toThrow('exit 1');
     expectReleased(f);
   });
