@@ -1,12 +1,15 @@
 // @archon-test-isolated
 /**
- * A chat message starts a run only when its sender is known or absent, never when the
- * sender could not be looked up. Real core and real SQLite, so the failure is the store's.
+ * A chat message or web request starts work only when its user is known or absent, never
+ * when the user could not be looked up. Real core and real SQLite, so the failure is the
+ * store's and what was written is what the store holds.
  */
 import { afterEach, beforeEach, expect, test } from 'bun:test';
+import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, realpath, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { OpenAPIHono } from '@hono/zod-openapi';
 import { removeTempTree } from '@archon/paths/test-utils';
 import type { ConnectedChat } from '@archon/chat-contract';
 import { createCodebase } from '@archon/core/db/codebases';
@@ -17,9 +20,14 @@ import { setPlatformPolicies } from '@archon/core/platforms/registry';
 import { parseAllowlist } from '@archon/core/utils/allowlist';
 import { ConversationLockManager } from '@archon/core/utils/conversation-lock';
 import { registerBuiltinProviders } from '@archon/providers/in-process';
-import { descriptor } from './fixtures/descriptor';
-import { registerChatInbound } from './inbound';
-import { ChatPluginPlatform } from './platform';
+import { WebAdapter } from './adapters/web';
+import { MessagePersistence } from './adapters/web/persistence';
+import { SSETransport } from './adapters/web/transport';
+import { WorkflowEventBridge } from './adapters/web/workflow-bridge';
+import { registerApiRoutes } from './routes/api';
+import { descriptor } from './chat-host/fixtures/descriptor';
+import { registerChatInbound } from './chat-host/inbound';
+import { ChatPluginPlatform } from './chat-host/platform';
 
 const saved = { home: process.env.ARCHON_HOME, database: process.env.DATABASE_URL };
 let root: string;
@@ -139,4 +147,69 @@ test('a known sender starts a run as themselves, and a message without a sender 
   const runs = await runsAfter('/workflow run proof', '');
   expect(runs).toHaveLength(2);
   expect(runs).toContainEqual({ status: 'completed', user_id: null });
+}, 30_000);
+
+test('the web routes that can start work answer 503 and leave no row and no upload', async () => {
+  const transport = new SSETransport();
+  const app = new OpenAPIHono();
+  registerApiRoutes(
+    app,
+    new WebAdapter(
+      transport,
+      new MessagePersistence((id, event) => transport.emit(id, event)),
+      new WorkflowEventBridge(transport)
+    ),
+    lock
+  );
+  await getOrCreateConversation('web', 'web-1');
+  const post = (path: string, body: object | FormData) =>
+    app.request(path, {
+      method: 'POST',
+      headers: {
+        'X-Archon-User': 'alice',
+        ...(body instanceof FormData ? {} : { 'Content-Type': 'application/json' }),
+      },
+      body: body instanceof FormData ? body : JSON.stringify(body),
+    });
+  const upload = (fields: Record<string, string>) => {
+    const form = new FormData();
+    for (const [name, value] of Object.entries(fields)) form.append(name, value);
+    form.append('files', new File(['text'], 'note.txt', { type: 'text/plain' }));
+    return form;
+  };
+  const stored = async () => {
+    const { rows } = await getDatabase().query<{
+      conversations: number;
+      messages: number;
+      runs: number;
+    }>(
+      `SELECT (SELECT COUNT(*) FROM remote_agent_conversations) AS conversations,
+              (SELECT COUNT(*) FROM remote_agent_messages) AS messages,
+              (SELECT COUNT(*) FROM remote_agent_workflow_runs) AS runs`
+    );
+    const [counts] = rows;
+    if (!counts) throw new Error('the count query returned no row');
+    return { ...counts, uploads: existsSync(join(root, 'home', 'artifacts', 'uploads')) };
+  };
+  const before = await stored();
+  expect(before).toMatchObject({ messages: 0, runs: 0, uploads: false });
+
+  await getDatabase().query('ALTER TABLE remote_agent_user_identities RENAME TO unreadable');
+  for (const [path, body] of [
+    ['/api/conversations', {}],
+    ['/api/conversations', { message: 'hello' }],
+    ['/api/conversations/web-1/message', upload({ message: 'hello' })],
+    ['/api/workflows/proof/run', upload({ conversationId: 'web-1', message: 'hello' })],
+  ] as const) {
+    const response = await post(path, body);
+    expect(response.status, path).toBe(503);
+    expect(await response.json()).toEqual({
+      error: expect.stringContaining('could not identify the user'),
+    });
+    expect(await stored(), path).toEqual(before);
+  }
+
+  await getDatabase().query('ALTER TABLE unreadable RENAME TO remote_agent_user_identities');
+  expect((await post('/api/conversations', {})).status).toBe(200);
+  expect((await stored()).conversations).toBe(before.conversations + 1);
 }, 30_000);

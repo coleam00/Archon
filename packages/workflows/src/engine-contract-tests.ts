@@ -97,6 +97,22 @@ export function runWorkflowEngineContractTests(
       expect(created).toHaveLength(1);
     });
 
+    // An embedding app names its own users; the engine neither looks them up nor needs one.
+    it('submits for a user id it has never seen', async () => {
+      const created: Parameters<IWorkflowStore['createWorkflowRun']>[0][] = [];
+      const store = makeStore({
+        createWorkflowRun: async input => {
+          created.push(input);
+          return makeRun({ user_id: input.origin?.userId ?? null });
+        },
+      });
+      const origin = { userId: 'embedding-app-user' };
+      expect(
+        await makeEngine(makeDeps(providers, store)).submit({ ...callInput(), origin })
+      ).toMatchObject({ success: true });
+      expect(created[0]?.origin).toEqual(origin);
+    });
+
     it('allows a pending pre-created row on fresh submit', async () => {
       const pending = makeRun({ id: 'pending-run', status: 'pending' });
       let created = 0;
