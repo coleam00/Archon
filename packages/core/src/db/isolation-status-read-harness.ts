@@ -177,6 +177,79 @@ export function isolationStatusReadTests(
     );
   }
 
+  test('a queued start whose branch was promised to a waiting start goes back to preparation', async () => {
+    const db = getDb();
+    const { drainResourceStarts } = await import('./resource-starts');
+    const { refusePromisedBranch } = await import('./promised-checkout');
+    const { checkoutHeldBy, PromisedCheckoutError } = await import('@archon/isolation/types');
+    const env = await createEnv(randomUUID());
+    const branch = randomUUID();
+    await db.query(
+      "UPDATE remote_agent_isolation_environments SET workflow_type = 'task', workflow_id = $1 WHERE id = $2",
+      [branch, env.id]
+    );
+    const [requestId, receiptId, resource] = [randomUUID(), randomUUID(), randomUUID()];
+    const launch = {
+      version: 2 as const,
+      run: {
+        id: requestId,
+        workflow_name: 'build',
+        codebase_id: env.codebase_id,
+        user_message: '',
+        metadata: { resource_start: { receiptId, bindingId: 'build' } },
+      },
+      execution: {
+        cwd: '/repo',
+        conversationId: 'conversation',
+        isolation: { kind: 'worktree' as const, branch },
+      },
+    };
+    await db.query(
+      `INSERT INTO remote_agent_start_receipts (id, source_instance_id, content_digest, received_at, outcome)
+       VALUES ($1, 'fire', 'digest', $2, 'matched')`,
+      [receiptId, new Date().toISOString()]
+    );
+    await db.query(
+      `INSERT INTO remote_agent_start_receipt_bindings (receipt_id, binding_id, preparation_status)
+       VALUES ($1, 'build', 'complete')`,
+      [receiptId]
+    );
+    await db.query(
+      'INSERT INTO remote_agent_resource_slots (resource_key, capacity) VALUES ($1, 1)',
+      [resource]
+    );
+    await db.query(
+      `INSERT INTO remote_agent_resource_start_requests (id, resource_key, host_id, overlap_policy, status, launch, receipt_id, binding_id)
+       VALUES ($1, $2, 'host', 'queue', 'queued', $3, $4, 'build')`,
+      [requestId, resource, JSON.stringify(launch), receiptId]
+    );
+    const { from, queue } = await seedHandoff(env.id);
+    const promised = await queue();
+
+    const refusal = await db
+      .withTransaction(query => refusePromisedBranch(query, launch))
+      .catch((error: unknown) => error);
+    if (!(refusal instanceof PromisedCheckoutError)) throw new Error('Expected a refusal');
+    expect(checkoutHeldBy(refusal.holder)).toEqual({
+      runId: from,
+      waitingFor: 'capacity',
+      requestId: promised,
+    });
+    expect(await drainResourceStarts({ resource, hostId: 'host' })).toEqual([
+      { status: 'returned', requestId, launch },
+    ]);
+    const left = await db.query<{ preparation_status: string; status: string; runs: unknown }>(
+      `SELECT b.preparation_status, q.status,
+              (SELECT COUNT(*) FROM remote_agent_workflow_runs w WHERE w.id = q.id) AS runs
+         FROM remote_agent_start_receipt_bindings b, remote_agent_resource_start_requests q
+        WHERE b.receipt_id = $1 AND q.id = $2`,
+      [receiptId, requestId]
+    );
+    expect(left.rows.map(row => ({ ...row, runs: Number(row.runs) }))).toEqual([
+      { preparation_status: 'pending', status: 'withdrawn', runs: 0 },
+    ]);
+  });
+
   test('cleanup keeps a checkout handed to a waiting start, and only while it waits', async () => {
     const db = getDb();
     const env = await createEnv(randomUUID());

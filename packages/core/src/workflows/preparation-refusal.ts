@@ -2,7 +2,7 @@
  * What a rejected binding preparation stores: the stage it failed at, and the typed reason when
  * the error has one. An exception's text is never stored; it can hold secret values.
  */
-import { PromisedCheckoutError } from '@archon/isolation/types';
+import { checkoutHeldBy, PromisedCheckoutError } from '@archon/isolation/types';
 import { NoDefaultProviderError } from '@archon/provider-contract';
 import { FileSettingError } from '@archon/workflows/pack-settings';
 import { PrHeadUnavailableError } from '@archon/workflows/pr-head-start';
@@ -37,10 +37,14 @@ export function forgeRefusalOf(error: unknown, intent: ResourceStartBindingInten
   return {};
 }
 
-/** Why a rejected preparation refused its start, and the setting when a file names none. */
+/**
+ * Why a rejected preparation refused its start, with the setting when a file names none, or who
+ * held the checkout when it was promised to another start.
+ */
 export function preparationRefusal(error: unknown, stage: PreparationStage) {
-  if (error instanceof PrHeadUnavailableError || error instanceof PromisedCheckoutError)
-    return { refusal: 'checkout_refused' } as const;
+  if (error instanceof PromisedCheckoutError)
+    return { refusal: 'checkout_refused', checkoutHeld: checkoutHeldBy(error.holder) } as const;
+  if (error instanceof PrHeadUnavailableError) return { refusal: 'checkout_refused' } as const;
   if (error instanceof FileSettingError)
     return { refusal: 'file_setting_missing', fileSetting: error.fileSetting } as const;
   if (error instanceof NoDefaultProviderError) return { refusal: 'no_default_provider' } as const;

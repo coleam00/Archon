@@ -72,7 +72,10 @@ async function markFailed(query: Query, input: FailedPreparation): Promise<boole
       input.error,
       input.forgeRefusal ? JSON.stringify(input.forgeRefusal) : null,
       !input.retryable && input.refusal !== undefined
-        ? storedBindingRefusal(input.refusal, fileSettingDetail(input))
+        ? storedBindingRefusal(input.refusal, {
+            ...fileSettingDetail(input),
+            ...(input.checkoutHeld === undefined ? {} : { checkoutHeld: input.checkoutHeld }),
+          })
         : null,
     ]
   );

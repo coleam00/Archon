@@ -9,6 +9,7 @@ import {
   ResourceStartDrainError,
   startAdmittedResourceStart,
 } from '@archon/core/workflows/resource-start-host';
+import { checkoutHeldText } from '@archon/workflows/attention-text';
 import { isPreparationStageFailure } from '@archon/core/workflows/preparation-refusal';
 import type { StartedExecutor } from '@archon/core/workflows/start-executor';
 import { getTriggersPath, triggerRevision } from '@archon/core/workflows/run-ended';
@@ -588,6 +589,9 @@ async function triggerInspect(host: WorkflowHost, args: string[]): Promise<void>
           ...binding,
           ...(binding.refusal?.atLimit
             ? { atLimit: await atLimitStanding(host, binding.refusal.atLimit) }
+            : {}),
+          ...(binding.refusal?.checkoutHeld
+            ? { refusedBecause: checkoutHeldText(binding.refusal.checkoutHeld) }
             : {}),
           run:
             binding.disposition?.status === 'admitted'

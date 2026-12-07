@@ -514,6 +514,7 @@ export async function refusedStartItems(
         reason: refusal.reason,
         ...(refusal.limit === undefined ? {} : { limit: refusal.limit }),
         ...(refusal.fileSetting === undefined ? {} : { fileSetting: refusal.fileSetting }),
+        ...(refusal.checkoutHeld === undefined ? {} : { checkoutHeld: refusal.checkoutHeld }),
         ...(start.causedBy === null ? {} : { causedBy: start.causedBy }),
       },
     });

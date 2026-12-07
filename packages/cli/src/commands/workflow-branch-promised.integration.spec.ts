@@ -150,7 +150,7 @@ describe('a --branch start on a promised worktree', () => {
     fixture.bindAsks('carry-on-after-asks', 'ask-build', 'carry-on');
     const freeSlot = fillBuildSlot(fixture);
     await fixture.cli(route.trigger, [
-      ...['trigger', 'fire', '--binding', bindBuildToBranch(fixture)],
+      ...['trigger', 'fire', '--binding', bindBuildToBranch(fixture), '--item', 'issue-2'],
     ]);
     const requests = () =>
       fixture
@@ -174,9 +174,34 @@ describe('a --branch start on a promised worktree', () => {
     const inspected = await fixture.cli(route.trigger, [
       ...['trigger', 'inspect', receipt?.receipt_id ?? ''],
     ]);
+    const checkoutHeld = { runId: asking?.id, waitingFor: 'asks', itemKey: 'issue-1' };
+    const advice = /answer or withdraw them; archon workflow runs --item issue-1/;
     expect(JSON.parse(inspected.stdout)).toMatchObject({
-      bindings: [{ status: 'rejected', run: null, refusal: { reason: 'checkout_refused' } }],
+      bindings: [
+        {
+          status: 'rejected',
+          run: null,
+          refusal: { reason: 'checkout_refused', checkoutHeld },
+          refusedBecause: expect.stringMatching(advice),
+        },
+      ],
     });
-    expect(asking?.status).toBe('completed');
+    const attention = await fixture.cli(route.attention, ['workflow', 'attention', '--json']);
+    expect(JSON.parse(attention.stdout).items).toContainEqual(
+      expect.objectContaining({
+        kind: 'refused_start',
+        start: expect.objectContaining({ itemKey: 'issue-2', checkoutHeld }),
+      })
+    );
+    const listed = await fixture.cli(route.attention, ['workflow', 'attention']);
+    expect(listed.stdout).toMatch(advice);
+
+    // The start the worktree was promised to gets it.
+    await answerTheAsk(fixture);
+    await fixture.settle();
+    expect(runs(fixture).map(run => [run.workflow_name, run.status, run.working_path])).toEqual([
+      ['ask-build', 'completed', asking?.working_path],
+      ['carry-on', 'completed', asking?.working_path],
+    ]);
   });
 });

@@ -7,6 +7,11 @@
  * this read as a fallback for ever. The removal claim on the registration is the one
  * stored state.
  */
+import {
+  checkoutRelease,
+  type CheckoutHeld,
+  type HandoffWait,
+} from '@archon/workflows/schemas/binding-refusal';
 import type { WorkflowRunStatus } from '@archon/workflows/schemas/workflow-run';
 import type { IIsolationStore } from './store';
 import { sameWorktreeRegistration, WorktreeRegistrationChangedError } from './types';
@@ -22,9 +27,10 @@ export type FailedRunRelease = { kind: 'settled' } | { kind: 'stale'; staleDays:
 /**
  * A checkout promised to a start that has not been admitted yet: a start already handed
  * it, or the open asks or waits of the run that recorded it (`asks_checkout`), which hand
- * it over once they settle or are met.
+ * it over once they settle or are met. Its `waitingFor` values are `HANDOFF_WAITS`, which a
+ * stored refusal also uses.
  */
-export type WaitingHandoff =
+export type WaitingHandoff = { waitingFor: HandoffWait } & (
   | ({
       receiptId: string;
       bindingId: string;
@@ -36,7 +42,8 @@ export type WaitingHandoff =
       | { waitingFor: 'capacity'; requestId: string }
     ))
   // No start exists yet: the run's asks are open, or its waits are.
-  | { waitingFor: 'asks' | 'waits'; fromRunId: string; itemKey: string };
+  | { waitingFor: 'asks' | 'waits'; fromRunId: string; itemKey: string }
+);
 
 /** Who holds a checkout, with the text every surface shows for it. */
 export type CheckoutHolder =
@@ -56,17 +63,29 @@ export function handoffHolder(handoff: WaitingHandoff): CheckoutHolder {
   return { reason: 'pending_handoff', display: handoffDisplay(handoff), ...handoff };
 }
 
+/** The facts of a holder that a refused start stores (`checkoutHeldSchema`). */
+export function checkoutHeldBy(holder: CheckoutHolder): CheckoutHeld {
+  if (holder.reason === 'live_run') return { runId: holder.runId };
+  return {
+    runId: holder.fromRunId,
+    waitingFor: holder.waitingFor,
+    ...('itemKey' in holder ? { itemKey: holder.itemKey } : {}),
+    ...('requestId' in holder ? { requestId: holder.requestId } : {}),
+  };
+}
+
 function handoffDisplay(handoff: WaitingHandoff): string {
+  const release = checkoutRelease({ ...handoff, runId: handoff.fromRunId }) ?? '';
   const from = `run ${handoff.fromRunId.slice(0, 8)}`;
   switch (handoff.waitingFor) {
     case 'capacity':
-      return `start request ${handoff.requestId} handed this checkout by ${from} is queued (archon trigger withdraw ${handoff.requestId} releases it)`;
+      return `start request ${handoff.requestId} handed this checkout by ${from} is queued (${release})`;
     case 'preparation':
       return `a start handed this checkout by ${from} is being prepared (receipt ${handoff.receiptId}, binding ${handoff.bindingId})`;
     case 'asks':
-      return `${from} left open asks that will hand over this checkout (answer or withdraw them; archon workflow runs --item ${handoff.itemKey} lists them)`;
+      return `${from} left open asks that will hand over this checkout (${release})`;
     case 'waits':
-      return `${from} left open waits that will hand over this checkout (archon workflow runs --item ${handoff.itemKey} lists them)`;
+      return `${from} left open waits that will hand over this checkout (${release})`;
   }
 }
 

@@ -5,9 +5,14 @@
  * is where an operator runs them.
  */
 import { formatAge } from '@archon/paths/duration';
-import type { AttentionQueueItem, RunAttentionQueueItem } from './attention-queue';
+import type {
+  AttentionQueueItem,
+  RefusedStartQueueItem,
+  RunAttentionQueueItem,
+} from './attention-queue';
 import { CLI_WORKFLOW_SURFACE, spellWorkflowCommand } from './deps';
 import { PACK_SETTING_ORIGIN_TEXT } from './pack-settings';
+import { checkoutRelease, type CheckoutHeld } from './schemas/binding-refusal';
 import type { FileSettingRefusal } from './schemas/pack-settings';
 import type { StoppedRefusal } from './schemas/run-metadata';
 import { describeAttentionRecommendation } from './schemas/workflow-run';
@@ -101,6 +106,22 @@ export function refusedStartLines(refused: readonly StoppedRefusal[]): string[] 
     ...refusalFixLines(start),
     `see the refusal: archon trigger inspect ${start.receiptId}`,
   ]);
+}
+
+/**
+ * Who held the checkout a start was refused, as it stood then, and how to release it: one text
+ * for attention and `trigger inspect`.
+ */
+export function checkoutHeldText(held: CheckoutHeld): string {
+  const release = checkoutRelease(held);
+  const what = {
+    held: 'held the checkout',
+    preparation: 'had handed the checkout to a start that was being prepared',
+    capacity: `had handed the checkout to start request ${held.requestId ?? ''}, which was queued`,
+    asks: 'had left open asks that will hand the checkout to another start',
+    waits: 'had left open waits that will hand the checkout to another start',
+  }[held.waitingFor ?? 'held'];
+  return `run ${held.runId} ${what}${release === undefined ? '' : ` (${release})`}`;
 }
 
 /** What clears a refusal, for the reasons whose fix the text can name. */
@@ -267,7 +288,7 @@ export function attentionItemWithoutRunLines(item: ItemWithoutRun): string[] {
 function refusedStartItemLines(
   item: Extract<AttentionQueueItem, { kind: 'refused_start' }>
 ): string[] {
-  const { receiptId, bindingId, workflow, itemKey, reason, limit, fileSetting } = item.start;
+  const { receiptId, bindingId, workflow, itemKey, limit } = item.start;
   const what = `the start of ${workflow ?? 'its workflow'} on item ${itemKey} (binding ${bindingId}) was refused`;
   const lines =
     limit !== undefined
@@ -275,9 +296,7 @@ function refusedStartItemLines(
           `${what} at start limit '${limit.name}': ${String(limit.used)} of ${String(limit.starts + limit.granted)} starts used`,
           `one more start: an asks-settled binding that grants '${limit.name}', or a start of ${limit.workflow} by hand`,
         ]
-      : [
-          `${what}: ${fileSetting === undefined ? refusalText(reason) : fileSettingReason(fileSetting)}`,
-        ];
+      : [`${what}: ${startRefusalText(item.start)}`];
   const { causedBy } = item.start;
   if (causedBy !== undefined)
     lines.push(`caused by run ${causedBy.runId} (${causedBy.workflow}) on another item`);
@@ -293,6 +312,16 @@ function refusedStartItemLines(
     );
   lines.push(`see the refusal: archon trigger inspect ${receiptId}`);
   return lines;
+}
+
+/** Why the start was refused: the setting or the holder its refusal names, else its code. */
+function startRefusalText({
+  reason,
+  fileSetting,
+  checkoutHeld,
+}: RefusedStartQueueItem['start']): string {
+  if (fileSetting !== undefined) return fileSettingReason(fileSetting);
+  return checkoutHeld === undefined ? refusalText(reason) : checkoutHeldText(checkoutHeld);
 }
 
 /** A stored refusal code as text; a code a newer binary wrote is shown as it is. */

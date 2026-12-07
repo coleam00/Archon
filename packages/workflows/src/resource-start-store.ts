@@ -12,7 +12,7 @@ import {
 import type { RunLimitState } from './schemas/run-limit';
 import type { StartRefusalReason } from './schemas/run-metadata';
 import type { FileSettingRefusal } from './schemas/pack-settings';
-import type { BindingRefusal, RefusalCause } from './schemas/binding-refusal';
+import type { BindingRefusal, CheckoutHeld, RefusalCause } from './schemas/binding-refusal';
 import type { z } from 'zod';
 import type { AwaitingExecution, StartExecutorObservation } from './schemas/start-executor';
 import type {
@@ -726,6 +726,8 @@ export interface IResourceStartStore {
     refusal?: StartRefusalReason;
     /** The setting a `file_setting_missing` refusal is about, recorded with it on the binding and the stop. */
     fileSetting?: FileSettingRefusal;
+    /** Who held the checkout of a `checkout_refused` start, recorded with it on the binding. */
+    checkoutHeld?: CheckoutHeld;
   }): Promise<boolean>;
   resetStartBindingPreparation(input: {
     receiptId: string;
