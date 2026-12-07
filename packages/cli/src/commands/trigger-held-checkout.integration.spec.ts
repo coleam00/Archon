@@ -52,25 +52,26 @@ test('a trigger start whose checkout is held at its claim fails, is seen, and re
   const path = (await run(first))?.working_path;
   if (!path || !existsSync(path)) throw new Error('Expected the worktree to be kept');
 
+  const hold = async (mutatesCheckout: boolean) =>
+    (
+      await inProcess(archonHome, async ({ deps: { store } }) => {
+        const holder = await store.createWorkflowRun({ workflow_name: 'hand', user_message: '' });
+        await store.claimPendingWorkflowRun(holder.id, path, { mutatesCheckout });
+        return holder.id;
+      })
+    ).value;
+
   const refusedThenResumed = async (mutatesCheckout: boolean, item?: string) => {
     writeFileSync(ran, '');
-    const hold = async () =>
-      (
-        await inProcess(archonHome, async ({ deps: { store } }) => {
-          const holder = await store.createWorkflowRun({ workflow_name: 'hand', user_message: '' });
-          await store.claimPendingWorkflowRun(holder.id, path, { mutatesCheckout });
-          return holder.id;
-        })
-      ).value;
     // A writer is there before the start, in a worktree admission has no record of. A read-only
     // run joins between admission and claim.
     if (mutatesCheckout)
       await inProcess(archonHome, () =>
         getDatabase().query('DELETE FROM remote_agent_isolation_environments')
       );
-    const before = mutatesCheckout ? await hold() : undefined;
+    const before = mutatesCheckout ? await hold(mutatesCheckout) : undefined;
     const id = await admit(item);
-    const holder = before ?? (await hold());
+    const holder = before ?? (await hold(mutatesCheckout));
     expect(await start(id)).toBe(false);
     expect(await Bun.file(ran).text()).toBe('');
 
@@ -113,4 +114,17 @@ test('a trigger start whose checkout is held at its claim fails, is seen, and re
   await refusedThenResumed(false, 'issue-1');
   await refusedThenResumed(true);
   await refusedThenResumed(true, 'issue-2');
+
+  // The worktree is registered again, so admission sees a live run there: the start waits, and
+  // is judged again when its turn comes.
+  writeFileSync(ran, '');
+  const holder = await hold(true);
+  const drained = async () => (await inProcess(archonHome, host => drain(host, hostId))).value;
+  expect((await inProcess(archonHome, host => fixture.fire(host))).value).toEqual([]);
+  expect(await drained()).toEqual([]);
+  expect(fixture.requests().at(-1)?.status).toBe('queued');
+  await inProcess(archonHome, host => host.deps.store.cancelWorkflowRun(holder));
+  const [turn] = await drained();
+  expect(await run(String(turn))).toMatchObject({ status: 'completed', working_path: path });
+  expect(await Bun.file(ran).text()).toBe('ran\n');
 }, 60_000);

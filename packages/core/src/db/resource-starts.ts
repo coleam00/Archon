@@ -56,7 +56,7 @@ import {
 import { checkoutSharers } from './checkout-claim';
 import { drainAdmits, runLimitBlocker } from './run-room';
 import { PromisedCheckoutError } from '@archon/isolation/types';
-import { refusePromisedBranch } from './promised-checkout';
+import { promisedBranch } from './promised-checkout';
 import {
   isQueuedAhead,
   PRIORITY_ITEMS_CTE,
@@ -266,7 +266,7 @@ export async function admitPendingRun(input: {
 /**
  * Admit this host's queued requests that fit the slot and the run limit; none under the hold.
  * One whose named branch was promised to another start while it waited goes back to
- * preparation, whose own admission refuses it on its receipt (`refusePromisedBranch`).
+ * preparation, whose own admission refuses it on its receipt (`promisedBranch`).
  */
 export async function drainResourceStarts(options: {
   resource: string;
@@ -279,7 +279,7 @@ export async function drainResourceStarts(options: {
     const slot = await resourceStartOccupancy(query, options.resource, capacity);
     const decided: (ResourceStartDisposition | ReturnedQueuedStart)[] = [];
     for (const start of await drainAdmits(query, options.hostId, options.resource, slot)) {
-      if (await branchPromised(query, start.launch)) {
+      if (await promisedBranch(query, start.launch)) {
         const origin = readResourceStartOrigin(start.launch.run.metadata);
         const launch =
           origin && (await returnToPreparation(query, { requestId: start.id, ...origin }));
@@ -290,16 +290,6 @@ export async function drainResourceStarts(options: {
     }
     return decided;
   });
-}
-
-async function branchPromised(query: Query, launch: PreparedWorkflowLaunch): Promise<boolean> {
-  try {
-    await refusePromisedBranch(query, launch);
-    return false;
-  } catch (error) {
-    if (error instanceof PromisedCheckoutError) return true;
-    throw error;
-  }
 }
 
 export async function hasStartReceiptForDelivery(
@@ -513,7 +503,8 @@ export async function completeStartBindingPreparation(
       return { status: 'held', hold };
     }
     // Thrown, so nothing is written here; the host records the refusal on the binding.
-    await refusePromisedBranch(query, input.launch);
+    const promised = await promisedBranch(query, input.launch);
+    if (promised) throw new PromisedCheckoutError(promised);
     const persisted = readStoredIntent(row);
     const { item, sourceInstanceId } = await namedItem(query, input, row.item_key);
     const counted = await countStartLimits(query, item, persisted.limit, persisted.grants, {

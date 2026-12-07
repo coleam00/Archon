@@ -180,8 +180,8 @@ export function isolationStatusReadTests(
   test('a queued start whose branch was promised to a waiting start goes back to preparation', async () => {
     const db = getDb();
     const { drainResourceStarts } = await import('./resource-starts');
-    const { refusePromisedBranch } = await import('./promised-checkout');
-    const { checkoutHeldBy, PromisedCheckoutError } = await import('@archon/isolation/types');
+    const { promisedBranch } = await import('./promised-checkout');
+    const { checkoutHeldBy } = await import('@archon/isolation/types');
     const env = await createEnv(randomUUID());
     const branch = randomUUID();
     await db.query(
@@ -226,11 +226,8 @@ export function isolationStatusReadTests(
     const { from, queue } = await seedHandoff(env.id);
     const promised = await queue();
 
-    const refusal = await db
-      .withTransaction(query => refusePromisedBranch(query, launch))
-      .catch((error: unknown) => error);
-    if (!(refusal instanceof PromisedCheckoutError)) throw new Error('Expected a refusal');
-    expect(checkoutHeldBy(refusal.holder)).toEqual({
+    const held = await db.withTransaction(query => promisedBranch(query, launch));
+    expect(held && checkoutHeldBy(held.holder)).toEqual({
       runId: from,
       waitingFor: 'capacity',
       requestId: promised,
