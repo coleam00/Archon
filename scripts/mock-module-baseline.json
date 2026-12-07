@@ -1995,7 +1995,6 @@
       "RUN_ARTIFACTS_ENGINE_SUBDIR",
       "TELEMETRY_SCHEMA_VERSION",
       "WORKFLOW_TERMINAL_EVENT_TYPE",
-      "canonicalizeProjectPath",
       "captureApprovalResolved",
       "captureArchonActive",
       "captureArchonStarted",

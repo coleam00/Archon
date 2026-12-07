@@ -69,6 +69,7 @@ function standing(
               kind: 'refused_start' as const,
               start: {
                 reason: 'start_limit',
+                reasonText: 'it reached its start limit',
                 receiptId: 'r1',
                 bindingId: 'build',
                 hostId: null,

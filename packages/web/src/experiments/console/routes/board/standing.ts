@@ -4,7 +4,7 @@
  * column headings. Whether an item has open asks is not read here (`factory/lib/item-asks.ts`).
  */
 import { itemStartWait, refusedStartWords, type StartWait } from '../../lib/start-wait';
-import { refusalCause, stopReason } from '../../lib/stop-reason';
+import { stopReason } from '../../lib/stop-reason';
 import type { ItemRead } from '../../skills/items';
 
 export type Chip = ItemRead['standing']['state'] | 'needs_you' | 'preparing';
@@ -181,7 +181,7 @@ export function decisionReason(
     if (refused !== undefined) {
       const why = refusedStartWords(refused.start);
       const what = `The start of ${refused.start.workflow ?? 'its next stage'} was refused`;
-      return why === null ? `${what} (${refusalCause(refused.start)})` : `${what}: ${why.text}`;
+      return `${what}: ${why.text}`;
     }
     return `${stage} ended ${how(run, run?.outcome)} and nothing followed`;
   }

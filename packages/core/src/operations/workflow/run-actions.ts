@@ -9,7 +9,7 @@ import {
 } from '@archon/workflows/schemas/workflow-run';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { DashboardWorkflowRun } from '@archon/workflows/schemas/workflow-run-listing';
-import type { IWorkflowStore } from '@archon/workflows/store';
+import { supersedesCommand, type IWorkflowStore } from '@archon/workflows/store';
 import { runExecutor } from '@archon/workflows/run-attention-resolution';
 import { unprovenOwnerAdvice } from '../../services/run-owner-endpoint';
 import {
@@ -177,10 +177,8 @@ function notResumableError(message: string, restartCommand?: string): ResumeRefu
 }
 
 /**
- * The command that starts a run again from its record. With no workflow name,
- * `workflow run --supersedes <id>` takes the workflow, message, inputs, definitions source
- * and item from the run's record and starts fresh, without its completed nodes. The line
- * holds only the run id, so it pastes unchanged into any shell.
+ * The command that starts a run again from its record (`supersedesCommand`), fresh, without its
+ * completed nodes.
  *
  * A `workflow:` sub-run gets none, also after its parent was deleted: restarting it alone
  * would run the child outside its parent, and the parent is the run to resume or abandon.
@@ -188,7 +186,7 @@ function notResumableError(message: string, restartCommand?: string): ResumeRefu
 export function restartCommandFor(
   run: Pick<WorkflowRun, 'id' | 'parent_run_id' | 'metadata'>
 ): string | undefined {
-  return isSubrun(run) ? undefined : `archon workflow run --supersedes ${run.id}`;
+  return isSubrun(run) ? undefined : supersedesCommand(run.id);
 }
 
 /**

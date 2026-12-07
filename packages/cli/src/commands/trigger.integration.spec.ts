@@ -123,6 +123,42 @@ describe('trigger durable execution', () => {
     ).toContain(metadata.error);
   }, 30_000);
 
+  test("a trigger's and a CLI start's worktree setup run the base's landed postCreate, not the checkout's", async () => {
+    const fixture = await heldTriggerRun('landed-setup');
+    fixture.writeWorkflow('echo done');
+    const setup = (command: string) => `worktree:\n  postCreate:\n    - ${command}\n`;
+    writeFileSync(join(fixture.projectRoot, '.archon', 'config.yaml'), setup('exit 3'));
+    expect(await Bun.spawn(['git', 'add', '-A'], { cwd: fixture.projectRoot }).exited).toBe(0);
+    await commitProject(fixture.projectRoot);
+    await publishProject(fixture.projectRoot);
+    // The base repairs the setup command; the operator's checkout does not pull it.
+    const other = join(fixture.root, 'other');
+    const landSetup = [
+      ['git', 'clone', '-q', join(fixture.root, 'origin.git'), other],
+      ['git', '-C', other, 'checkout', '-q', 'main'],
+    ];
+    for (const argv of landSetup) expect(await Bun.spawn(argv).exited).toBe(0);
+    writeFileSync(join(other, '.archon', 'config.yaml'), setup('echo landed > setup-ran'));
+    expect(await Bun.spawn(['git', 'add', '-A'], { cwd: other }).exited).toBe(0);
+    await commitProject(other);
+    expect(await Bun.spawn(['git', '-C', other, 'push', '-q', 'origin', 'main']).exited).toBe(0);
+    const head = Bun.spawnSync(['git', '-C', fixture.projectRoot, 'rev-parse', 'HEAD']);
+    fixture.editConfig(config => {
+      config.binding.launch.isolation = { kind: 'default' };
+    });
+
+    await inProcess(fixture.archonHome, async host => {
+      const [requestId] = await fixture.fire(host);
+      await execute(host, fixture.hostId, String(requestId));
+      await workflowRunCommand(host, fixture.projectRoot, 'landed-setup-proof', '', {});
+    });
+
+    expect(fixture.runs().map(run => run.status)).toEqual(['completed', 'completed']);
+    expect(Bun.spawnSync(['git', '-C', fixture.projectRoot, 'rev-parse', 'HEAD']).stdout).toEqual(
+      head.stdout
+    );
+  }, 30_000);
+
   test.each([
     ['ambiguous remotes', 'multiple remotes exist (feb, jan)'],
     ['a local base that does not exist', "Base branch 'does-not-exist' does not exist"],

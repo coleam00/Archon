@@ -274,6 +274,11 @@ export const attentionQueueItemSchema = z.discriminatedUnion('kind', [
       workflow: z.string().nullable(),
       itemKey: z.string(),
       ...bindingRefusalSchema.shape,
+      /**
+       * `reason` in words (`refusalText`), so a reader need not know the codes; the code
+       * itself for one this binary does not know. Match on `reason`, never on this text.
+       */
+      reasonText: z.string(),
       causedBy: refusalCauseSchema.optional(),
     }),
   }),

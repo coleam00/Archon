@@ -30,6 +30,7 @@ import { RunLiveOwnerAlreadyOwnedError } from '../../services/run-live-owner';
  * `run_files_retired`: retention retired the run's source snapshot, artifacts and log.
  * `checkout_released`: the run's worktree was removed (`gone`), or is being removed, which
  *   may still clear; once it is gone the run can only be restarted from its record.
+ *   `restartCommand` is the restart its message names: for a sub-run, its parent's.
  */
 export type ResumeRefusal =
   | {
@@ -53,7 +54,7 @@ export type ResumeRefusal =
   | { kind: 'checkout_held'; message: string; holderRunId: string }
   | { kind: 'run_limit_full'; message: string }
   | { kind: 'run_files_retired'; message: string }
-  | { kind: 'checkout_released'; gone: boolean; message: string };
+  | { kind: 'checkout_released'; gone: boolean; message: string; restartCommand: string };
 
 /** The refusals `resumeWorkflow` decides from the run's record before anything is claimed. */
 export type PrecheckRefusal = Extract<
@@ -103,7 +104,12 @@ export function resumeRefusalOf(error: unknown): ResumeRefusal | undefined {
   if (error instanceof RunFilesRetiredError)
     return { kind: 'run_files_retired', message: error.message };
   if (error instanceof ResumeCheckoutReleasedError)
-    return { kind: 'checkout_released', gone: error.gone, message: error.message };
+    return {
+      kind: 'checkout_released',
+      gone: error.gone,
+      message: error.message,
+      restartCommand: error.restartCommand,
+    };
   return undefined;
 }
 
