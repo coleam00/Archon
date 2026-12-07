@@ -166,6 +166,26 @@ describe('core clone child security boundary', () => {
     }
   );
 
+  // The add-project API answers with this error's message.
+  test.skipIf(process.platform === 'win32')(
+    'a failed clone throws and logs no credential from its address',
+    async () => {
+      const root = trackTempRoot(await mkdtemp(join(tmpdir(), 'archon-core-clone-failed-')));
+      workspaceRoot = join(root, 'workspaces');
+      const fixture = await createRecordingGitFixture(root);
+      const error = await fixture
+        .run(
+          () => cloneRepository('ssh://user:synthetic-secret@git.invalid/team/repo'),
+          'remote: login synthetic-secret is disabled'
+        )
+        .catch((reason: unknown) => reason);
+      if (!(error instanceof Error)) throw new Error('expected the clone to fail');
+      expect(error.message).toContain('git.invalid/team/repo');
+      const shown = Bun.inspect([error, mockLogger.error.mock.calls], { depth: 10 });
+      expect(shown).not.toContain('synthetic-secret');
+    }
+  );
+
   for (const { name, url, credential } of [
     {
       name: 'query credentials',

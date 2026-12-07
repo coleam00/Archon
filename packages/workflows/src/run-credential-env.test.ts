@@ -79,7 +79,7 @@ describe('gh shim activation', () => {
       );
       expect(warnings).toEqual([
         [
-          { repo: 'acme/demo', reason: 'archon_port_unset' },
+          { remote: 'https://github.com/acme/demo', reason: 'archon_port_unset' },
           'workflow.gh_token_refresh_unavailable',
         ],
       ]);
