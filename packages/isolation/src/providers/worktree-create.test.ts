@@ -264,7 +264,9 @@ describe('a new checkout', () => {
       await access(path);
     });
     const assertTrusted = (path: string): void => {
-      expect(addSafeDirectorySpy).toHaveBeenCalledWith(git.toRepoPath(path));
+      expect(addSafeDirectorySpy.mock.calls.map(([trusted]) => trusted)).toContain(
+        git.toRepoPath(path)
+      );
     };
     execSpy.mockImplementation(async (_command, args) => {
       if (args[0] === '-C' && args[1] !== issueRequest.canonicalRepoPath) {
@@ -279,7 +281,9 @@ describe('a new checkout', () => {
     });
 
     const env = await provider.create(issueRequest);
-    expect(addSafeDirectorySpy.mock.calls).toEqual([[git.toRepoPath(env.workingPath)]]);
+    expect(addSafeDirectorySpy.mock.calls).toEqual([
+      [git.toRepoPath(env.workingPath), git.toRepoPath(issueRequest.canonicalRepoPath)],
+    ]);
     expect(ranGit('submodule')).toBe(true);
     expect(refreshWorktreeIndexSpy).toHaveBeenCalled();
     expect(getGitCheckoutIdentitySpy).toHaveBeenCalled();

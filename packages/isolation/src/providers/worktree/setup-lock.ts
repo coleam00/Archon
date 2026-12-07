@@ -3,7 +3,9 @@
  * unfinished, and how an attempt that fails removes only the checkout it holds.
  */
 
+import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { canonicalPath } from '@archon/paths/canonical-path';
 
 import {
   execFileAsync,
@@ -22,6 +24,7 @@ import { IsolationFailure, recordCleanupFailure } from '../../errors';
 import {
   GIT_OPERATION_TIMEOUT_MS,
   RELEASE_LOCK_REASON,
+  SAFE_DIRECTORY_MARKER,
   SETUP_LOCK_PREFIX,
   directoryExists,
   getLog,
@@ -59,7 +62,12 @@ export async function addLockedWorktree(
       `Worktree at ${worktreePath} is already registered. Inspect its registration before retrying.`
     );
   }
-  await addSafeDirectory(toRepoPath(worktreePath));
+  // Before the add: git's post-checkout hook runs in the new checkout without GIT_DIR.
+  // Under the canonical path (`canonicalPath`), the form destroy removes it by.
+  const addedSafeDirectory = await addSafeDirectory(
+    toRepoPath(await canonicalPath(worktreePath)),
+    toRepoPath(repoPath)
+  );
   const hookExists = await postCheckoutHookExists(repoPath);
   await rollBackOnFailure(
     toRepoPath(repoPath),
@@ -75,9 +83,19 @@ export async function addLockedWorktree(
       } catch (error) {
         throw new WorktreeAddError(error instanceof Error ? error : new Error(String(error)));
       }
+      if (addedSafeDirectory) await markSafeDirectoryGrant(worktreePath);
     },
     { allowMissingIndex: !hookExists }
   );
+}
+
+/**
+ * Record in the checkout's Git directory that Archon added its global safe.directory
+ * entry, so destroying the checkout removes that entry and no other.
+ */
+export async function markSafeDirectoryGrant(worktreePath: string): Promise<void> {
+  const { gitDir } = await getGitCheckoutIdentity(worktreePath);
+  await writeFile(join(gitDir, SAFE_DIRECTORY_MARKER), '');
 }
 
 export async function postCheckoutHookExists(repoPath: string): Promise<boolean> {
