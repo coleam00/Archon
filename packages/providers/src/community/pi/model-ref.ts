@@ -1,13 +1,10 @@
-import { normalizedConfigString } from '@archon/provider-contract';
+import { normalizedConfigString, withConfigError } from '@archon/provider-contract';
 import { z } from 'zod';
 
 export const piModelRefSchema = normalizedConfigString(
-  z
-    .string()
-    .regex(
-      /^\s*[a-z][a-z0-9-]*\s*\/\s*\S[\s\S]*$/,
-      "expected a Pi vendor/model reference such as 'minimax/minimax-m3'"
-    ),
+  withConfigError("expected a Pi vendor/model reference such as 'minimax/minimax-m3'", error =>
+    z.string().regex(/^\s*[a-z][a-z0-9-]*\s*\/\s*\S[\s\S]*$/, error)
+  ),
   'slash-separated'
 );
 

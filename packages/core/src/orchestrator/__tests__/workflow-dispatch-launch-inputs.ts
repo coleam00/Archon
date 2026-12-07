@@ -159,6 +159,40 @@ export function registerLaunchInputTests(fixture: ReturnType<typeof setupRouting
     }
   });
 
+  for (const [label, make] of [
+    ['foreground', makeForegroundPlatform],
+    ['background', makePlatform],
+  ] as const) {
+    test(`a ${label} start by a user whose record could not be read is refused only when it needs their preferences`, async () => {
+      const adapter = await import('../../workflows/store-adapter');
+      const original = adapter.createWorkflowDeps();
+      const factory = spyOn(adapter, 'createWorkflowDeps').mockImplementation(() => ({
+        ...original,
+        getUserAiPrefs: async () => ({}),
+      }));
+      const start = async (model: string) => {
+        const platform = make();
+        mockGetOrCreateConversation.mockResolvedValueOnce(makeDispatchConversation());
+        mockGetCodebase.mockResolvedValueOnce(makeCodebase());
+        mockHandleCommand.mockResolvedValueOnce(fixture.makeWorkflowResult({ model }));
+        await handleMessage(platform, 'conv-1', '/workflow run test-workflow', {
+          actor: { kind: 'unresolved', error: new Error('db down') },
+        });
+        return JSON.stringify(platform.sendMessage.mock.calls);
+      };
+      const started = label === 'foreground' ? mockExecuteWorkflow : mockDispatchBackgroundWorkflow;
+      try {
+        expect(await start('large')).toContain('archon doctor');
+        expect(started).not.toHaveBeenCalled();
+        await start('sonnet');
+        expect(started).toHaveBeenCalledTimes(1);
+      } finally {
+        factory.mockRestore();
+        (adapter.createWorkflowDeps as ReturnType<typeof mock>).mockImplementation(() => original);
+      }
+    });
+  }
+
   test('foreground credential refusal stops before isolation or execution', async () => {
     const adapter = await import('../../workflows/store-adapter');
     const original = adapter.createWorkflowDeps();

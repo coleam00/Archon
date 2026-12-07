@@ -116,6 +116,7 @@ export {
   MAINTAINED_PROVIDER_IDS,
   isMaintainedProvider,
   missingProviderMessage,
+  knownMissingProviderMessage,
   noDefaultProviderMessage,
   NO_DEFAULT_PROVIDER_MESSAGE,
   NoDefaultProviderError,
@@ -153,7 +154,12 @@ export {
 
 export { buildProviderSubprocessEnv } from './agent-provider';
 
-export { mcpServerMap, type McpServerMap } from './mcp-config';
+export {
+  mcpServerMap,
+  parseMcpConfigText,
+  type CheckedMcpServer,
+  type McpServerMap,
+} from './mcp-config';
 
 export {
   providerDiagnosticsSchema,
@@ -163,11 +169,13 @@ export {
 } from './information';
 
 export {
+  CONFIG_ERROR_MESSAGE_KEY,
   CONFIG_STRING_NORMALIZATION_KEY,
   configStringNormalizationSchema,
   normalizeConfigString,
   normalizedConfigString,
   snapshotConfigSchema,
+  withConfigError,
 } from './config-schema';
 
 export { nativeToolInputParser } from './native-tools';

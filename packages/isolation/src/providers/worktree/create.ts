@@ -465,9 +465,8 @@ export async function checkWorktreeStart(
 
 async function resolveRemote(
   repoPath: RepoPath,
-  configuredRemote?: string
+  configured?: string
 ): Promise<{ kind: 'remote'; name: string } | { kind: 'none' }> {
-  const configured = configuredRemote?.trim();
   if (configured) {
     getLog().debug({ repoPath, remote: configured }, 'worktree.remote_from_config');
     return { kind: 'remote', name: configured };

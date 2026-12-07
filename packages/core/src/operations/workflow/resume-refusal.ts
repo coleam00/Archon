@@ -25,8 +25,8 @@ import { RunLiveOwnerAlreadyOwnedError } from '../../services/run-live-owner';
  * `item_held`: another run of the same workflow holds the run's item.
  * `run_limit_full`: the install's run limit is full.
  * `run_files_retired`: retention retired the run's source snapshot, artifacts and log.
- * `checkout_released`: the run's worktree was removed or is being removed; it can only be
- *   restarted from its record.
+ * `checkout_released`: the run's worktree was removed (`gone`), or is being removed, which
+ *   may still clear; once it is gone the run can only be restarted from its record.
  */
 export type ResumeRefusal =
   | {
@@ -49,7 +49,7 @@ export type ResumeRefusal =
   | { kind: 'item_held'; message: string; holderRunId: string }
   | { kind: 'run_limit_full'; message: string }
   | { kind: 'run_files_retired'; message: string }
-  | { kind: 'checkout_released'; message: string };
+  | { kind: 'checkout_released'; gone: boolean; message: string };
 
 /** The refusals `resumeWorkflow` decides from the run's record before anything is claimed. */
 export type PrecheckRefusal = Extract<
@@ -69,6 +69,8 @@ export class ResumeRefusedError extends Error {
  * The refusal a resume attempt threw, or undefined when the error is not a refusal. A caller
  * rethrows an undefined result: an unexpected failure stays an error on every surface.
  */
+export function resumeRefusalOf(error: ResumeCheckoutReleasedError): ResumeRefusal;
+export function resumeRefusalOf(error: unknown): ResumeRefusal | undefined;
 export function resumeRefusalOf(error: unknown): ResumeRefusal | undefined {
   if (error instanceof ResumeRefusedError) return error.refusal;
   if (error instanceof WorkflowNotResumableError) {
@@ -95,7 +97,7 @@ export function resumeRefusalOf(error: unknown): ResumeRefusal | undefined {
   if (error instanceof RunFilesRetiredError)
     return { kind: 'run_files_retired', message: error.message };
   if (error instanceof ResumeCheckoutReleasedError)
-    return { kind: 'checkout_released', message: error.message };
+    return { kind: 'checkout_released', gone: error.gone, message: error.message };
   return undefined;
 }
 

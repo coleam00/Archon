@@ -186,7 +186,7 @@ These files are persistent layers. For one invocation, use repeatable [`workflow
 
 ### How `assistants:` is validated
 
-Every `assistants.<provider>` block is checked by that provider when the config loads, in both `~/.archon/config.yaml` and a repository `.archon/config.yaml`. A misspelled key, an unsupported value, or a wrong type stops the load with a message naming the file, the provider, the key, and the accepted values. A `--config` run layer is checked by the same provider parser at run scope. Settings that apply to the whole process, such as `assistants.pi.env` and `assistants.pi.maxConcurrent`, belong only in `~/.archon/config.yaml`. A repository config that sets a setting a bundled provider declares process-scoped is refused with an error naming the key and the provider's own reason, which for Pi names `~/.archon/config.yaml`. That refusal is checked before the provider's own parser, so it reports the repository refusal and the global file whatever the value; it reads the provider's descriptor, so it holds whether or not the provider is installed, and a registered community provider that declares no such setting is not covered by it. The invalid-value diagnostic therefore applies to the settings a repository may specify, and needs the provider registered. A `--config` run layer is refused by the provider's run-scope parser instead, which needs the provider registered, so an unregistered provider fails earlier with a different message. Pi model, extension settings, and `nodes` defaults remain valid in repository config. Values the provider would have quietly discarded used to reach a run and be reported as the setting the node ran at:
+Every `assistants.<provider>` block is checked by that provider when the config loads, in both `~/.archon/config.yaml` and a repository `.archon/config.yaml`. A misspelled key, an unsupported value, or a wrong type stops the load with a message naming the file, the provider, the key, and the accepted values. A block for a provider that is not registered is not checked, except `assistants.pi.maxConcurrent` in `~/.archon/config.yaml`, which must be a positive integer either way. A `--config` run layer is checked by the same provider parser at run scope. Settings that apply to the whole process, such as `assistants.pi.env` and `assistants.pi.maxConcurrent`, belong only in `~/.archon/config.yaml`. A repository config that sets a setting a bundled provider declares process-scoped is refused with an error naming the key and the provider's own reason, which for Pi names `~/.archon/config.yaml`. That refusal is checked before the provider's own parser, so it reports the repository refusal and the global file whatever the value; it reads the provider's descriptor, so it holds whether or not the provider is installed, and a registered community provider that declares no such setting is not covered by it. The invalid-value diagnostic therefore applies to the settings a repository may specify, and needs the provider registered. A `--config` run layer is refused by the provider's run-scope parser instead, which needs the provider registered, so an unregistered provider fails earlier with a different message. Pi model, extension settings, and `nodes` defaults remain valid in repository config. Values the provider would have quietly discarded used to reach a run and be reported as the setting the node ran at:
 
 ```
 Invalid assistants config in '/Users/you/.archon/config.yaml':
@@ -195,7 +195,31 @@ Invalid assistants config in '/Users/you/.archon/config.yaml':
 
 `archon doctor` reports the same failure as the **Config files** check. To repair `~/.archon/config.yaml` through Archon, change the invalid value from the console settings; any other settings, `archon ai tier set`, or `archon ai alias set` change is refused until that value is fixed, because Archon validates the whole file before writing it. Ordinary provider validation ignores an `assistants:` entry for a provider this install has not registered, as before — there is no provider to validate it. The repository refusal above is the exception: a bundled provider's process-scoped settings are still refused when that provider is not registered.
 
-The other blocks, `tiers`, `aliases`, `workflows`, `streaming`, `attentionNotices`, `itemTracker`, `retention` and `concurrency.maxConversations`, fail the same way when their own check refuses a value. So does a file that is not valid YAML, whose top level is not a map of settings, or that Archon cannot read. The failure names the file and stops startup, `archon doctor`, run starts, chat messages and workflow listings such as `archon workflow list`; Archon never loads the file with that block replaced by defaults. Only a missing file falls back: `~/.archon/config.yaml` is created from the template, and a missing repository config uses defaults. Provider caps are checked differently; see [Provider concurrency caps](#provider-concurrency-caps).
+### How the rest of the file is validated
+
+Each config file is read through one schema, whichever part of Archon reads it first: the loader, store selection, admission, forge plugin discovery, `archon setup` or `archon doctor`. A wrong value for a known key stops the load with a message naming the file, the key path and what was expected. The message never repeats the value, because config can hold secrets:
+
+```
+Invalid env config in '/path/to/repo/.archon/config.yaml': env.PORT: an env value must be a string; quote it in the YAML, for example "3000"
+```
+
+So does a file that is not valid YAML, whose top level is not a map of settings, or that Archon cannot read. The failure names the file and stops startup, run starts, chat messages and workflow listings such as `archon workflow list`; Archon never loads the file with that block replaced by defaults. Only a missing file falls back: `~/.archon/config.yaml` is created from the template, and a missing repository config uses defaults. A block written with nothing under it (`streaming:` or `concurrency:` alone) sets nothing, like an absent key; a setting written with no value (`maxConversations:` alone) is a wrong value.
+
+Two kinds of key load with a warning instead, because an older and a newer Archon may read the same file:
+
+- **Unknown keys**, at the top level or inside a block such as `concurrency` or `container`: `unknown key 'concurrency.maxConversationz' is ignored`.
+- **Keys the other file reads**, such as `commands` in `~/.archon/config.yaml` or `streaming` in a repository config: `'commands' is read only from a repository's .archon/config.yaml, not here`.
+
+Keys under `assistants.<provider>` belong to that provider (see above), and `forge:` belongs to the forge plugin host, which checks it when it looks for forge plugins. Neither raises an unknown-key warning. A few blocks refuse an unknown key instead of warning, because a misspelling there would silently change behaviour: `retention`, and every `assistants.<provider>` block of a registered provider.
+
+Archon logs each warning once per process, as the `config.keys_ignored` event with the file and the key paths, on the CLI's stderr and in the server log. `archon doctor` lists every warning each time it runs, in the **Config files** check, including the warnings of a file that loaded when the other file fails. Deprecated `workflows` quota keys are reported the same way. Before a CLI command runs, Archon checks only the `store` setting, so `archon doctor` and the `archon ai tier` and `archon ai alias` repair commands run on a file with a wrong value elsewhere; the command itself then reports or repairs it.
+
+| Key | `~/.archon/config.yaml` | `.archon/config.yaml` |
+| --- | --- | --- |
+| `assistants`, `aliases`, `tiers`, `workflows`, `container` | yes | yes |
+| `store`, `botName`, `defaultAssistant`, `streaming`, `attentionNotices`, `itemTracker`, `retention`, `concurrency`, `forge` | yes | no (warning) |
+| `worktree` | `linkFiles` only (other keys warn) | yes |
+| `assistant`, `commands`, `docs`, `env`, `recommendedWorkflows`, `defaults` | no (warning) | yes |
 
 ## Provider concurrency caps
 
@@ -204,7 +228,7 @@ The other blocks, `tiers`, `aliases`, `workflows`, `streaming`, `attentionNotice
 - **Attempts, not runs.** One attempt holds one slot from the moment the provider starts until its stream has closed. Retry backoff between attempts holds no slot. A rate limit is retried with backoff as before; it never lowers the cap.
 - **Waiting.** An attempt that finds the cap full waits and checks again about once a second. Waiting attempts are not queued among themselves: the first check after a slot frees takes it. A slot counts as free once its release commits, wherever the release runs, so a check that overlaps the release can find the slot still full and wait for its next check while a later check takes the slot. Cancelling the run stops the wait without starting the attempt. Time spent waiting for a slot does not count toward the node's `idle_timeout`.
 - **Changes apply immediately.** The cap is re-read on every admission check, including by attempts already waiting. Lowering it blocks new attempts until enough running ones finish; running attempts are never cancelled.
-- **Strict.** A key that is not a registered provider ID, a value that is not a positive integer, or a config file that cannot be parsed refuses every provider attempt with an error naming the problem, instead of silently running uncapped. A settings write refuses such a value and leaves the file unchanged, including an edit to another setting while the file already holds one. Loading a file that already holds a bad `concurrency.providers` entry is permissive: admission is the authority, and refuses the provider attempt.
+- **Strict.** A value that is not a positive integer fails the config load, naming the key, like any other wrong value. A key that is not a registered provider ID, or a config file that does not load, refuses every provider attempt with an error naming the problem, instead of silently running uncapped. Which providers are registered depends on the host, so loading a file with such a key is not refused; admission and settings writes refuse it, and a write leaves the file unchanged, including an edit to another setting while the file already holds one.
 - **Process loss.** A slot belongs to the process that took it. When that process dies, the next admission on the same host releases the slot. A holder from another host is never released by time or guesswork: list it with `archon ai capacity` and, once you have verified that process is gone, release it with `archon ai capacity release <attempt-id>`. Hosts that share one PostgreSQL database need distinct hostnames. A recreated Docker container gets a new hostname unless the compose service sets `hostname:`, so holders left by the old container need an explicit release.
 
 ## Resource capacity
@@ -540,7 +564,7 @@ Started, completed, and failed commands appear in the run audit trail and `workf
 
 Copy the **real** gitignored file, never a tracked template. Listing `.env.example` is wrong twice over: the worktree already has it, because it is tracked; and materialising it as `.env` produces placeholder credentials, so a server starts misconfigured instead of failing loudly.
 
-`worktree.copyFiles` is read from the repo's own `.archon/config.yaml`. It is not a global setting — placing it in `~/.archon/config.yaml` parses without error and has no effect.
+`worktree.copyFiles` is read from the repo's own `.archon/config.yaml`. It is not a global setting — in `~/.archon/config.yaml` it has no effect and loads with a warning.
 
 **Nothing is copied unless you list it.** Archon used to copy `.archon/` into every worktree automatically, because that was the only way a workflow's own commands and scripts could be found from inside the worktree it was running against. Runs now carry their own source (see below), so the implicit copy is gone.
 
@@ -578,6 +602,7 @@ worktree:
 **Semantics:**
 
 - Each entry is a path (file or directory) relative to the repo root — source and destination are always identical. No rename syntax.
+- A blank entry fails the config load, naming its position, such as `worktree.copyFiles.1`.
 - Missing files are silently skipped (`ENOENT` at debug level), so you can list "optional" entries without bookkeeping.
 - Directories are copied recursively.
 - Per-entry failures are isolated — one bad entry won't abort the rest. Non-ENOENT failures (permissions, disk full) are surfaced as warnings on the environment.
@@ -620,6 +645,8 @@ worktree:
 
 **Submodule behavior:** When a repo contains `.gitmodules`, submodules are initialized in new worktrees by default (git's `worktree add` does not do this). Repos without submodules skip this step. Submodule init failure throws a classified error (credentials, network, timeout). The incomplete checkout stays locked for manual inspection because parent-repository status cannot prove that submodules contain no changes. The error names the leftover path. Inspect it and preserve any changes, then finish any needed setup and run `git worktree unlock <path>` for reuse, or remove the checkout. Checkouts with index flags that can hide changes are also preserved when setup fails. Set `worktree.initSubmodules: false` to opt out.
 
+**Blank values and spaces:** Archon trims spaces around `worktree.baseBranch`, `worktree.remote`, `worktree.path` and each `copyFiles` and `linkFiles` entry. A blank one, such as `remote: ""`, fails the config load and names the key. To use the automatic remote, base branch or worktree location, omit the key.
+
 **Remote behavior:** By default, all git operations (fetch, push, branch tracking) use the `origin` remote. If your repo uses a different remote name, configure `worktree.remote`. Resolution order:
 1. If `worktree.remote` is set: Uses the configured remote name for all operations.
 2. If omitted: Auto-detects — `origin` if it exists, otherwise the sole remote if only one is configured. Merged cleanup is the exception: it judges merges only against `origin` and keeps, with a reason, the worktrees of a repository that has no `origin`.
@@ -652,6 +679,7 @@ recommendedWorkflows:
 - **List order = pin order.** First entry appears first in both UIs.
 - Each entry is a **workflow name** matched against the discovered set (bundled + global + project).
 - A name that matches **no** discovered workflow is **silently ignored** (debug log). The list is advisory — a stale entry never breaks discovery.
+- An entry that is not a non-empty name, or a value that is not a list, fails the config load, naming `recommendedWorkflows`. Entries are trimmed.
 - Search and category filters apply to **both** partitions. If filtering hides all recommended cards, the header is not rendered.
 - Key **absent or empty** → flat list, no header, no divider. Zero-config safe.
 - The list lives **per-project only** — it is not part of global config (`~/.archon/config.yaml`) and is not per-user.

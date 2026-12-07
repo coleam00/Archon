@@ -1426,6 +1426,15 @@ export interface paths {
             'application/json': components['schemas']['Error'];
           };
         };
+        /** @description The path is in no git repository and the request did not set "folder": true */
+        422: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
         /** @description Server error */
         500: {
           headers: {
@@ -6482,6 +6491,10 @@ export interface components {
     InspectBaseBranchResponse:
       | {
           /** @enum {string} */
+          kind: 'registered';
+        }
+      | {
+          /** @enum {string} */
           kind: 'folder';
         }
       | {
@@ -8673,6 +8686,10 @@ export interface components {
               /** @enum {string} */
               origin: 'supplied' | 'project' | 'workflow_default' | 'pack_default';
             };
+            causedBy?: {
+              runId: string;
+              workflow: string;
+            };
           };
         }
       | {
@@ -9229,6 +9246,10 @@ export interface components {
                 path: string;
                 /** @enum {string} */
                 origin: 'supplied' | 'project' | 'workflow_default' | 'pack_default';
+              };
+              causedBy?: {
+                runId: string;
+                workflow: string;
               };
             };
           }
@@ -9969,6 +9990,10 @@ export interface components {
                 path: string;
                 /** @enum {string} */
                 origin: 'supplied' | 'project' | 'workflow_default' | 'pack_default';
+              };
+              causedBy?: {
+                runId: string;
+                workflow: string;
               };
             };
           }
@@ -11062,6 +11087,10 @@ export interface components {
                   /** @enum {string} */
                   origin: 'supplied' | 'project' | 'workflow_default' | 'pack_default';
                 };
+                causedBy?: {
+                  runId: string;
+                  workflow: string;
+                };
               };
             }
           | {
@@ -12040,6 +12069,10 @@ export interface components {
                     path: string;
                     /** @enum {string} */
                     origin: 'supplied' | 'project' | 'workflow_default' | 'pack_default';
+                  };
+                  causedBy?: {
+                    runId: string;
+                    workflow: string;
                   };
                 };
               }

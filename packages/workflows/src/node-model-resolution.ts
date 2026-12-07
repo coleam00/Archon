@@ -1,3 +1,4 @@
+import { UserAiPrefsError } from './base-ai-profile';
 import { NoDefaultProviderError } from '@archon/provider-contract';
 /**
  * Which provider and model a node will actually run on — and where each value came from.
@@ -131,12 +132,19 @@ export function workflowProviderConflict(
   workflow: AuthoredWorkflowModel,
   aiProfile: ResolvedAiProfile | undefined
 ): NodeModelResolution['providerConflict'] {
+  if (!aiProfile) return undefined;
   const { provider, model } =
     (workflow as WithAuthoredWorkflowModel)[AUTHORED_WORKFLOW_MODEL] ?? workflow;
-  const modelRef = selectModelRef(model, aiProfile);
-  if (!aiProfile || !modelRef) return undefined;
-  const preset = findModelRefPreset(aiProfile, modelRef);
-  return preset ? providerConflict(provider, preset, modelRef).providerConflict : undefined;
+  try {
+    const modelRef = selectModelRef(model, aiProfile);
+    if (!modelRef) return undefined;
+    const preset = findModelRefPreset(aiProfile, modelRef);
+    return preset ? providerConflict(provider, preset, modelRef).providerConflict : undefined;
+  } catch (error) {
+    // An unused workflow-level ref must not refuse the run; a node that uses it does.
+    if (error instanceof UserAiPrefsError) return undefined;
+    throw error;
+  }
 }
 
 /**
@@ -300,6 +308,25 @@ function resolveTier(
 ): TierName | undefined {
   if (nodeModel) return isTierName(nodeModel) ? nodeModel : undefined;
   return inheritsWorkflowModel ? scope.tier : undefined;
+}
+
+/**
+ * The scope a loop_group's body runs in: the group's resolved provider, model, preset and
+ * tier, with everything else (the workflow-level effort) as the enclosing scope has it.
+ * The executor builds a body's context from the same four values (`executeLoopGroupNode`).
+ */
+export function loopGroupBodyModelScope(
+  scope: WorkflowModelScope,
+  group: ReturnType<typeof resolveNodeModelScope>
+): WorkflowModelScope {
+  return {
+    ...scope,
+    provider: group.provider,
+    model: group.model,
+    preset: group.preset,
+    tier: group.tier,
+    providerOrigin: group.providerOrigin,
+  };
 }
 
 /**

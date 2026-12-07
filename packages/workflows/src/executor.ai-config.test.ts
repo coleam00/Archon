@@ -320,23 +320,6 @@ describe('per-user AI prefs', () => {
     expect(getUserAiPrefs).not.toHaveBeenCalled();
   });
 
-  it.each([
-    [
-      'a throwing prefs lookup',
-      async () => {
-        throw new Error('db down');
-      },
-    ],
-    // An alias without the '@' prefix makes buildAiProfile throw.
-    [
-      'structurally invalid prefs',
-      async () => ({ aliases: { fast: { provider: 'claude', model: 'haiku' } } }),
-    ],
-  ])('%s degrades to config-only and the run still starts', async (_label, prefs) => {
-    await withPrefs(mock(prefs));
-    expect(dagCall()?.workflowProvider).toBe('claude');
-  });
-
   it("per-user default provider rebases tier defaults for the run's profile", async () => {
     // No tiers configured anywhere → built-in tier defaults follow the user's provider.
     await withPrefs(mock(async () => ({ defaultProvider: 'codex' })));

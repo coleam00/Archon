@@ -9,6 +9,12 @@ describe('starter or admin run authorization', () => {
       { actor: { kind: 'operator' }, role: undefined, owned: true, unowned: true },
       { actor: { kind: 'unidentified' }, role: undefined, owned: false, unowned: false },
       { actor: { kind: 'unidentified' }, role: 'admin', owned: false, unowned: false },
+      {
+        actor: { kind: 'unresolved', error: new Error('db down') },
+        role: 'admin',
+        owned: false,
+        unowned: false,
+      },
       { actor: { kind: 'user', userId: 'starter' }, role: 'member', owned: true, unowned: false },
       { actor: { kind: 'user', userId: 'starter' }, role: undefined, owned: true, unowned: false },
       { actor: { kind: 'user', userId: 'starter' }, role: 'admin', owned: true, unowned: true },

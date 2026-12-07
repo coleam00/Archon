@@ -187,7 +187,7 @@ export function registerAuthoredConfigTests() {
           effort: nodeConfig.effort,
           sandbox: nodeConfig.sandbox,
           betas: nodeConfig.betas,
-          fallbackModel: nodeConfig.fallbackModel,
+          fallbackModel: queryOptions.fallbackModel,
         });
       }
       return result;

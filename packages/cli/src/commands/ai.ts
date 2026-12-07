@@ -53,6 +53,7 @@ import {
   isEffortRung,
   type TiersPatch,
   type EffortRung,
+  type DroppedUserAiPrefs,
   type UserAiPrefs,
 } from '@archon/core';
 import { isRegisteredProvider, getProviderInfoList } from '@archon/providers';
@@ -380,6 +381,16 @@ function validateEntryInputs(
   return true;
 }
 
+/** Name the stored entries a user-scope write removed because they were not valid. */
+function reportDropped(column: 'tiers' | 'aliases', dropped: DroppedUserAiPrefs | undefined): void {
+  if (!dropped) return;
+  console.log(
+    dropped.kind === 'all'
+      ? `The stored ${column} could not be parsed, so all of them were removed.`
+      : `Also removed stored ${column} that were not valid: ${dropped.names.map(name => `'${name}'`).join(', ')}.`
+  );
+}
+
 /** `archon ai tier set <small|medium|large> <provider> <model> [--effort <e>] [--scope user|install]` */
 export async function aiTierSetCommand(
   tier: string | undefined,
@@ -398,11 +409,12 @@ export async function aiTierSetCommand(
   }
   if (!validateEntryInputs(provider, effort)) return 1;
   const entry: RawAliasEntry = { provider, model, ...(effort ? { effort } : {}) };
+  let dropped: DroppedUserAiPrefs | undefined;
   try {
     if (resolvedScope === 'user') {
       const user = await resolveUser();
       if (!user) return 1;
-      await setUserTiers(user.id, { [tier]: entry });
+      dropped = await setUserTiers(user.id, { [tier]: entry });
     } else {
       const tiers: TiersPatch = {};
       tiers[tier] = entry;
@@ -412,6 +424,7 @@ export async function aiTierSetCommand(
     console.log(
       `✓ Set tier '${tier}' → ${provider}/${model}${effort ? ` (effort: ${effort})` : ''}${scopeLabel}.`
     );
+    reportDropped('tiers', dropped);
     return 0;
   } catch (err) {
     getLog().error({ err: err as Error, tier, scope: resolvedScope }, 'cli.ai_tier_set_failed');
@@ -435,8 +448,9 @@ export async function aiTierUnsetCommand(
     if (resolvedScope === 'user') {
       const user = await resolveUser();
       if (!user) return 1;
-      await setUserTiers(user.id, { [tier]: null });
+      const dropped = await setUserTiers(user.id, { [tier]: null });
       console.log(`✓ Unset your tier '${tier}' (falls back to the install config).`);
+      reportDropped('tiers', dropped);
     } else {
       const tiers: TiersPatch = {};
       tiers[tier] = null;
@@ -555,11 +569,12 @@ export async function aiAliasSetCommand(
   if (!validateAliasName(name)) return 1;
   if (!validateEntryInputs(provider, effort)) return 1;
   const entry: RawAliasEntry = { provider, model, ...(effort ? { effort } : {}) };
+  let dropped: DroppedUserAiPrefs | undefined;
   try {
     if (resolvedScope === 'user') {
       const user = await resolveUser();
       if (!user) return 1;
-      await setUserAliases(user.id, { [name]: entry });
+      dropped = await setUserAliases(user.id, { [name]: entry });
     } else {
       await updateGlobalConfig({ aliases: { [name]: entry } });
     }
@@ -567,6 +582,7 @@ export async function aiAliasSetCommand(
     console.log(
       `✓ Set alias '${name}' → ${provider}/${model}${effort ? ` (effort: ${effort})` : ''}${scopeLabel}.`
     );
+    reportDropped('aliases', dropped);
     return 0;
   } catch (err) {
     getLog().error({ err: err as Error, name, scope: resolvedScope }, 'cli.ai_alias_set_failed');
@@ -590,8 +606,9 @@ export async function aiAliasUnsetCommand(
     if (resolvedScope === 'user') {
       const user = await resolveUser();
       if (!user) return 1;
-      await setUserAliases(user.id, { [name]: null });
+      const dropped = await setUserAliases(user.id, { [name]: null });
       console.log(`✓ Unset your alias '${name}'.`);
+      reportDropped('aliases', dropped);
     } else {
       await updateGlobalConfig({ aliases: { [name]: null } });
       console.log(`✓ Unset alias '${name}'.`);

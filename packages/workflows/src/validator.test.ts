@@ -1,6 +1,7 @@
 // @archon-test-isolated
 import { NoDefaultProviderError, type ProviderRegistry } from '@archon/provider-contract';
 import { providerRegistry } from '@archon/providers';
+import { loadMcpConfig } from '@archon/providers/mcp/config';
 import { describe, test, expect, beforeEach, afterEach, afterAll, mock, spyOn } from 'bun:test';
 import { mkdtemp, mkdir, writeFile, rm, symlink as fsSymlink } from 'fs/promises';
 import { join } from 'path';
@@ -672,7 +673,7 @@ nodes:
         i => i.field === 'mcp'
       );
       expect(issues).toHaveLength(1);
-      expect(issues[0].message).toContain('invalid JSON');
+      expect(issues[0].message).toContain('not valid JSON');
     }
   );
 
@@ -735,7 +736,33 @@ nodes:
     const issues = await validateWorkflowResources(workflow, tmpDir, providerRegistry);
     const mcpErrors = issues.filter(i => i.field === 'mcp' && i.level === 'error');
     expect(mcpErrors).toHaveLength(1);
-    expect(mcpErrors[0].message).toContain('invalid JSON');
+    expect(mcpErrors[0].message).toContain('not valid JSON');
+  });
+
+  test("a config the provider refuses is an error with the provider's reason", async () => {
+    for (const [content, reason] of [
+      ['{"figma": "npx figma"}', 'MCP server "figma" must be a JSON object'],
+      [
+        '{"figma": {"command": "npx", "env": {"PORT": 3000}}}',
+        'MCP config figma.env.PORT must be a string',
+      ],
+      [
+        '{"figma": {"url": "https://example.test", "headers": {"X-Retries": 3}}}',
+        'MCP config figma.headers.X-Retries must be a string',
+      ],
+    ]) {
+      const mcpPath = join(tmpDir, 'servers.json');
+      await writeFile(mcpPath, content);
+      const workflow = makeWorkflow('test', [
+        dagNodeSchema.parse({ id: 'step1', prompt: 'do stuff', mcp: mcpPath }),
+      ]);
+      const issues = await validateWorkflowResources(workflow, tmpDir, providerRegistry);
+
+      expect(issues.filter(i => i.field === 'mcp')).toEqual([
+        expect.objectContaining({ level: 'error', message: expect.stringContaining(reason) }),
+      ]);
+      await expect(loadMcpConfig(mcpPath, tmpDir)).rejects.toThrow(reason);
+    }
   });
 
   test('error when MCP config is an array instead of object', async () => {
@@ -828,6 +855,42 @@ nodes:
       workflowSource: 'bundled',
     });
     expect(issues.filter(i => i.field === 'mcp')).toEqual([]);
+
+    // A present file the provider would refuse is withheld the same way: Pi never reads it.
+    const mcpPath = join(tmpDir, 'bad.json');
+    await writeFile(mcpPath, '{bad json');
+    const withFile = makeWorkflow(
+      'test',
+      [
+        {
+          id: 'step1',
+          kind: 'agent',
+          source: { kind: 'inline', prompt: 'do stuff' },
+          mcp: { path: mcpPath, optional: true },
+        } as DagNode,
+      ],
+      'pi'
+    );
+    const fileIssues = await validateWorkflowResources(withFile, tmpDir, providerRegistry);
+    expect(fileIssues.filter(i => i.field === 'mcp')).toEqual([]);
+  });
+
+  test('a loop_group mcp file is not checked; the run never loads it', async () => {
+    const mcpPath = join(tmpDir, 'bad.json');
+    await writeFile(mcpPath, '{"tool": {"command": "npx", "env": {"PORT": 3000}}}');
+    const workflow = makeWorkflow('test', [
+      dagNodeSchema.parse({
+        id: 'group',
+        mcp: mcpPath,
+        loop_group: {
+          until: 'DONE',
+          max_iterations: 1,
+          nodes: [{ id: 'body', prompt: 'p', mcp: mcpPath }],
+        },
+      }),
+    ]);
+    const issues = await validateWorkflowResources(workflow, tmpDir, providerRegistry);
+    expect(issues.filter(i => i.field === 'mcp').map(i => i.nodeId)).toEqual(['body']);
   });
 
   test('an optional MCP declaration whose file exists still rejects invalid JSON', async () => {
@@ -844,7 +907,7 @@ nodes:
     const issues = await validateWorkflowResources(workflow, tmpDir, providerRegistry);
     const mcpErrors = issues.filter(i => i.field === 'mcp' && i.level === 'error');
     expect(mcpErrors).toHaveLength(1);
-    expect(mcpErrors[0].message).toContain('invalid JSON');
+    expect(mcpErrors[0].message).toContain('not valid JSON');
   });
 });
 
@@ -1015,6 +1078,62 @@ describe('validateWorkflowResources — script nodes', () => {
         // A runtime conflict, not a missing file: it names the file and both runtimes.
         message: expect.stringMatching(/'uv'.*check\.ts.*'bun'/),
       }),
+    ]);
+  });
+
+  const toolFor = (script: string) => ({
+    description: 'Check',
+    script,
+    input_schema: { type: 'object', properties: {}, additionalProperties: false },
+    output_schema: { type: 'object', properties: {} },
+  });
+
+  test('a duplicate name the node does not select is not an issue, as at run', async () => {
+    const scriptsDir = join(tmpDir, '.archon', 'scripts');
+    await mkdir(scriptsDir, { recursive: true });
+    await writeFile(join(scriptsDir, 'check.ts'), 'console.log("ok")');
+    await writeFile(join(scriptsDir, 'unrelated.ts'), '');
+    await writeFile(join(scriptsDir, 'unrelated.py'), '');
+    const workflow = makeTestWorkflow({
+      name: 'test',
+      nodes: [
+        { id: 'run', script: 'check', runtime: 'bun' },
+        { id: 'ask', prompt: 'Use check', provider: 'claude', tools: { check: toolFor('check') } },
+      ],
+    });
+    const issues = await validateWorkflowResources(workflow, tmpDir, providerRegistry);
+    expect(issues.filter(i => i.level === 'error')).toEqual([]);
+  });
+
+  test.each([
+    ['script node', { id: 'run', script: 'check', runtime: 'bun' }],
+    [
+      'agent tool',
+      { id: 'ask', prompt: 'Use check', provider: 'claude', tools: { check: toolFor('check') } },
+    ],
+  ])('a duplicate of the selected name fails validation (%s)', async (_kind, node) => {
+    const scriptsDir = join(tmpDir, '.archon', 'scripts');
+    await mkdir(scriptsDir, { recursive: true });
+    await writeFile(join(scriptsDir, 'check.ts'), '');
+    await writeFile(join(scriptsDir, 'check.py'), '');
+    const workflow = makeTestWorkflow({ name: 'test', nodes: [node] });
+    await expect(validateWorkflowResources(workflow, tmpDir, providerRegistry)).rejects.toThrow();
+  });
+
+  test('an agent tool whose script does not exist is an error', async () => {
+    const scriptsDir = join(tmpDir, '.archon', 'scripts');
+    await mkdir(scriptsDir, { recursive: true });
+    await writeFile(join(scriptsDir, 'check.ts'), '');
+    const workflow = makeTestWorkflow({
+      name: 'test',
+      nodes: [
+        { id: 'run', script: 'check', runtime: 'bun' },
+        { id: 'ask', prompt: 'Use it', provider: 'claude', tools: { gone: toolFor('missing') } },
+      ],
+    });
+    const issues = await validateWorkflowResources(workflow, tmpDir, providerRegistry);
+    expect(issues.filter(i => i.level === 'error')).toEqual([
+      expect.objectContaining({ nodeId: 'ask', field: 'tools.gone.script' }),
     ]);
   });
 
@@ -1639,6 +1758,29 @@ describe('validateWorkflowResources — skills search roots', () => {
     expect(missing[0].message).toContain('installed elsewhere');
     expect(missing[0].hint).toContain(join(tmpDir, '.claude', 'skills'));
     expect(missing[0].hint).not.toContain('.agents');
+  });
+
+  test('a loop_group skill is not checked; its body nodes skills still are', async () => {
+    await stageSkill(tmpDir, '.agents', 'my-skill');
+    const workflow = makeWorkflow(
+      'test',
+      [
+        dagNodeSchema.parse({
+          id: 'group',
+          skills: ['my-skill'],
+          loop_group: {
+            until: 'DONE',
+            max_iterations: 1,
+            nodes: [{ id: 'body', prompt: 'p', skills: ['my-skill'] }],
+          },
+        }),
+      ],
+      'claude'
+    );
+    const issues = await validateWorkflowResources(workflow, tmpDir, providerRegistry);
+    expect(
+      issues.filter(i => i.field === 'skills').map(({ level, nodeId }) => ({ level, nodeId }))
+    ).toEqual([{ level: 'error', nodeId: 'body' }]);
   });
 
   test('Claude accepts a skill under <cwd>/.claude/skills/', async () => {

@@ -3,7 +3,7 @@ import { beforeEach, expect, mock, test } from 'bun:test';
 import { getArchonWorkspacesPath } from '@archon/paths';
 import type { IWorkflowEngine, WorkflowResumeInput } from '@archon/workflows/engine-port';
 import type { WorkflowDeps } from '@archon/workflows/deps';
-import { WorkflowNotResumableError } from '@archon/workflows/store';
+import { ResumeCheckoutReleasedError, WorkflowNotResumableError } from '@archon/workflows/store';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import { HeadlessPlatform } from './headless-platform';
 
@@ -48,13 +48,14 @@ beforeEach(() => {
   resolveRunWorkflow.mockClear();
 });
 
-function headlessHost(run: WorkflowRun) {
+function headlessHost(run: WorkflowRun, released?: ResumeCheckoutReleasedError) {
   const resume = mock<IWorkflowEngine['resume']>(async () => ({
     runId: run.id,
     settled: Promise.resolve({ success: true, workflowRunId: run.id }),
   }));
   const engine = { resume } as unknown as IWorkflowEngine;
-  const deps = { store: { getWorkflowRun: async () => run } } as unknown as WorkflowDeps;
+  const store = { getWorkflowRun: async () => run, readCheckoutRefusal: async () => released };
+  const deps = { store } as unknown as WorkflowDeps;
   return { host: { deps, engine }, resume };
 }
 const headlessContext = async () =>
@@ -80,6 +81,16 @@ test('a run whose files retention removed is refused, naming retention, before i
   });
   expect(resolveRunWorkflow).not.toHaveBeenCalled();
   expect(resume).not.toHaveBeenCalled();
+});
+
+test('a gone checkout is refused as gone even when this host cannot read the run source', async () => {
+  const unreadable = { ...pausedRun, files_retired_at: new Date(0) };
+  const gone = new ResumeCheckoutReleasedError(pausedRun.id, 'paused', true, null);
+  const { host } = headlessHost(unreadable, gone);
+  expect(await resumeRunContinuation(host, pausedRun.id, headlessContext)).toMatchObject({
+    kind: 'refused',
+    refusal: { kind: 'checkout_released', gone: true },
+  });
 });
 
 test('a codebase-less paused run resumes from the workspaces path without host records', async () => {

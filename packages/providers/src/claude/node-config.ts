@@ -6,11 +6,7 @@
 import type { HookCallbackMatcher, Options } from '@anthropic-ai/claude-agent-sdk';
 import { clampEffort, declaredSkillRoots, type AssertNever } from '@archon/provider-contract';
 import { createLogger } from '@archon/paths';
-import {
-  findInstalledSkillNames,
-  resolveSkillDirectoriesFromRoots,
-  skillSearchRoots,
-} from '@archon/paths/skills';
+import { locateSkillNames } from '@archon/paths/skills';
 import type { NodeConfig, ProviderWarning } from '../types';
 import { loadMcpConfig } from '../mcp/config';
 import { ClassifiedProviderError } from '../shared/failure';
@@ -201,22 +197,17 @@ function applyWorkflowCapabilityScope(
 
   if (!nodeConfig.skills || nodeConfig.skills.length === 0) return [];
   const roots = declaredSkillRoots(CLAUDE_SKILL_DISCOVERY, cwd, skillSearch);
-  const { missing } = resolveSkillDirectoriesFromRoots(roots, nodeConfig.skills);
-  if (missing.length === 0) return [];
-
-  // Split by whether the name exists on disk at all. A skill that resolves
-  // under some other root — `.agents/skills/`, or a scope this node's
-  // settingSources disables — is installed but unreachable, so fail before
-  // spend with the exact remediation. A name that resolves nowhere may be
-  // one of Claude's built-in or `plugin:skill` entries, which live outside
-  // every filesystem root: the SDK is the authority on those, so warn
-  // rather than block a capability Claude genuinely provides.
-  const unreachable = findInstalledSkillNames(
-    [
-      ...skillSearchRoots(cwd),
-      ...declaredSkillRoots(CLAUDE_SKILL_DISCOVERY, cwd, { env: skillSearch.env }),
-    ],
-    missing
+  // A skill that resolves under some other root — `.agents/skills/`, or a scope this
+  // node's settingSources disables — is installed but unreachable, so fail before spend
+  // with the exact remediation. A name that resolves nowhere may be one of Claude's
+  // built-in or `plugin:skill` entries, which live outside every filesystem root: the
+  // SDK is the authority on those, so warn rather than block a capability Claude
+  // genuinely provides.
+  const { unreachable, missing } = locateSkillNames(
+    cwd,
+    roots,
+    declaredSkillRoots(CLAUDE_SKILL_DISCOVERY, cwd, { env: skillSearch.env }),
+    nodeConfig.skills
   );
   if (unreachable.length > 0) {
     getLog().error(
@@ -226,6 +217,7 @@ function applyWorkflowCapabilityScope(
     throw unreachableSkillsError(unreachable, skillSearch);
   }
 
+  if (missing.length === 0) return [];
   getLog().warn({ nodeId: nodeConfig.nodeId, missing, roots }, 'claude.declared_skills_unresolved');
   return [
     {
@@ -357,18 +349,6 @@ function applyPassThroughOptions(options: Options, nodeConfig: NodeConfig): void
   }
   if (nodeConfig.betas !== undefined) {
     options.betas = nodeConfig.betas as Options['betas'];
-  }
-  if (nodeConfig.output_format) {
-    options.outputFormat = {
-      type: 'json_schema',
-      schema: nodeConfig.output_format,
-    } as Options['outputFormat'];
-  }
-  if (nodeConfig.maxBudgetUsd !== undefined) {
-    options.maxBudgetUsd = nodeConfig.maxBudgetUsd;
-  }
-  if (nodeConfig.fallbackModel !== undefined) {
-    options.fallbackModel = nodeConfig.fallbackModel;
   }
 
   // Phase 4 of #975 — enable AI-generated progress summaries for subagents

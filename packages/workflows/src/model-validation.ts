@@ -38,7 +38,7 @@ import {
   type TierName,
 } from './schemas/model-binding';
 
-import { findTierPreset, isTierName, resolveTierWithFallback } from './model-tiers';
+import { findPreset, findTierPreset, isTierName, resolveTierWithFallback } from './model-tiers';
 
 export {
   isTierName,
@@ -339,7 +339,7 @@ function presetForOverrideTarget(profile: ResolvedAiProfile, name: string): Mode
   if (isTierName(name)) return resolveTierWithFallback(profile, name).preset;
   assertNotReserved(name);
   assertCustomAliasPrefix(name);
-  const preset = profile.aliases[name];
+  const preset = findPreset(profile, name);
   if (!preset) {
     throw new Error(
       `Alias '${name}' is not configured, so a bare model id has no provider to keep. Use <provider>/<model>, a tier, or another @alias.`
@@ -452,18 +452,25 @@ export function resolveRunModelOverrides(
   };
 }
 
+/** The unusable user bindings that `bound`, a layer above the user's, does not replace. */
+export function unusableExcept(
+  unusable: ResolvedAiProfile['unusableUserBindings'],
+  bound: Readonly<Record<string, unknown>>
+): Pick<ResolvedAiProfile, 'unusableUserBindings'> {
+  const left = Object.entries(unusable ?? {}).filter(([name]) => !Object.hasOwn(bound, name));
+  return { unusableUserBindings: left.length > 0 ? Object.fromEntries(left) : undefined };
+}
+
 /** Apply already validated sparse run bindings without rebuilding lower config layers. */
 export function applyResolvedRunModelOverrides(
   profile: ResolvedAiProfile,
   overrides: ResolvedRunModelOverrides
 ): ResolvedAiProfile {
+  const bound = { ...overrides.tiers, ...overrides.aliases };
   return {
-    ...(profile.defaultProvider !== undefined ? { defaultProvider: profile.defaultProvider } : {}),
-    aliases: {
-      ...profile.aliases,
-      ...overrides.tiers,
-      ...overrides.aliases,
-    },
+    ...profile,
+    ...unusableExcept(profile.unusableUserBindings, bound),
+    aliases: { ...profile.aliases, ...bound },
   };
 }
 
@@ -598,14 +605,14 @@ export function readRunModelBindingsMetadata(
 
 /**
  * The preset a tier or `@alias` ref names in this profile. A literal model, or a ref the
- * profile does not define, names none; unlike `resolveModelSpec` this never throws.
+ * profile does not define, names none.
  */
 export function findModelRefPreset(
   profile: ResolvedAiProfile,
   ref: string
 ): ModelAliasPreset | undefined {
   if (isTierName(ref)) return findTierPreset(profile, ref)?.preset;
-  return ref.startsWith('@') ? profile.aliases[ref] : undefined;
+  return ref.startsWith('@') ? findPreset(profile, ref) : undefined;
 }
 
 /**
@@ -620,7 +627,7 @@ export function resolveModelSpec(profile: ResolvedAiProfile, ref: string): Resol
   }
 
   if (ref.startsWith('@')) {
-    const preset = profile.aliases[ref];
+    const preset = findPreset(profile, ref);
     if (preset) return preset;
     const defined = Object.keys(profile.aliases);
     const list = defined.length > 0 ? defined.join(', ') : '(none)';
@@ -649,7 +656,7 @@ export function selectModelRef(
   const fallback = ref[ref.length - 1] as string;
   if (!profile) return fallback;
   return (
-    ref.find(entry => entry.startsWith('@') && profile.aliases[entry] !== undefined) ?? fallback
+    ref.find(entry => entry.startsWith('@') && findPreset(profile, entry) !== undefined) ?? fallback
   );
 }
 

@@ -209,7 +209,7 @@ async function fetchAndListTips(repo: RepoPath): Promise<string[]> {
  * the worktree is retained for them.
  */
 async function readTipsRemote(repo: RepoPath): Promise<string | null> {
-  return (await loadRepoConfig(repo)).worktree?.remote?.trim() || (await getDefaultRemote(repo));
+  return (await loadRepoConfig(repo)).worktree?.remote ?? (await getDefaultRemote(repo));
 }
 
 async function listAdvertisedTips(repo: RepoPath, remote: string): Promise<string[]> {

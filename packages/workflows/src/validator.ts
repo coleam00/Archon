@@ -10,6 +10,7 @@
  * validator in `validator/`.
  */
 import { NoDefaultProviderError, type ProviderRegistry } from '@archon/provider-contract';
+import { UserAiPrefsError } from './base-ai-profile';
 import { walkProviderInvokingNodes } from './dag/capability-preflight';
 import { readComposedFanOutBody } from './compiled-command';
 import { TierResolutionError } from './model-validation';
@@ -34,6 +35,7 @@ import { validateMcp } from './validator/mcp';
 import {
   buildValidationAiProfile,
   validateNodeModel,
+  validateUserAiPrefs,
   validateWorkflowModel,
 } from './validator/models';
 import { validateOutputFormat } from './validator/output-format';
@@ -91,6 +93,7 @@ export async function validateWorkflowResources(
     issues,
   };
   validateWorkflowModel(validation, workflow);
+  validateUserAiPrefs(validation, workflow);
   const invocations = resolveInvocations(validation, workflow);
 
   for (const node of allNodes(workflow.nodes)) {
@@ -157,6 +160,7 @@ function unsetModelScope(effort: WorkflowModelScope['effort']): WorkflowModelSco
 function recordedModelRefError(error: unknown): boolean {
   return (
     error instanceof TierResolutionError ||
+    error instanceof UserAiPrefsError ||
     (error instanceof Error && error.message.startsWith('Unknown alias '))
   );
 }

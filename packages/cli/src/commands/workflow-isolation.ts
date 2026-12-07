@@ -2,11 +2,8 @@ import { CLI_WORKFLOW_SURFACE } from '@archon/workflows/deps';
 import { ISOLATION_ENV_ID_METADATA_KEY } from '@archon/workflows/schemas/run-metadata';
 import { canonicalizeProjectPath } from '@archon/paths';
 import { statSync } from 'node:fs';
-import {
-  registerRepository,
-  registerFolder,
-  ProjectRegistrationError,
-} from '@archon/core/handlers/clone';
+import { ProjectRegistrationError } from '@archon/core/handlers/clone';
+import { registerLocalProject } from '@archon/core/handlers/register-local-project';
 import { InvalidCodebaseDefaultCwdError } from '@archon/core/utils/codebase-path';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import type { Codebase } from '@archon/core/schemas/codebase';
@@ -25,6 +22,7 @@ import type { LaunchBase } from './workflow-run-config';
 import type { RunWorkspace } from './workflow-run-launch';
 import { mkdir } from 'node:fs/promises';
 import { loadRepoConfig } from '@archon/core/config/config-loader';
+import type { ContainerConfig } from '@archon/core/config';
 import type { OverlayMode } from '@archon/workflows/container-context';
 import { getWorkflowEventEmitter } from '@archon/workflows/event-emitter';
 import { resolveProjectPaths } from '@archon/workflows/run-paths';
@@ -55,43 +53,19 @@ import {
 const DEFAULT_RUNNER_IMAGE = 'archon-runner:latest';
 
 /**
- * Resolve the container backend config from the merged `container` config,
- * applying Phase B defaults (bridge network, 4 GiB memory, 512 pids).
- *
- * `container.*` comes from hand-parsed YAML (not Zod), so the values are
- * untrusted at runtime despite their static types — validate them here. In
- * particular `network` must be `bridge`/`none`: a stray `host` would otherwise
- * flow straight to `docker run --network host` and drop the network isolation.
+ * The container backend config from the merged `container` config, with Phase B defaults
+ * (bridge network, 4 GiB memory, 512 pids). The config file schema has already refused a
+ * `network` other than `bridge`/`none` (no `docker run --network host`) and a count that
+ * is not a positive integer.
  */
 export function resolveContainerBackendConfig(
-  cfg: { image?: string; network?: string; memoryMb?: number; pidsLimit?: number } | undefined
+  cfg: ContainerConfig | undefined
 ): ContainerBackendConfig {
-  const network = cfg?.network;
-  if (network !== undefined && network !== 'bridge' && network !== 'none') {
-    throw new Error(
-      `Invalid container.network '${network}' in .archon/config.yaml — must be ` +
-        "'bridge' or 'none'. Host networking is not allowed for container isolation."
-    );
-  }
-  // Positive INTEGERS — `docker run --memory`/`--pids-limit` reject fractions,
-  // and Number.isFinite alone would let `512.5` through to a runtime docker error.
-  const memoryMb = cfg?.memoryMb;
-  if (memoryMb !== undefined && (!Number.isInteger(memoryMb) || memoryMb <= 0)) {
-    throw new Error(
-      `Invalid container.memoryMb '${String(memoryMb)}' — must be a positive integer (MiB).`
-    );
-  }
-  const pidsLimit = cfg?.pidsLimit;
-  if (pidsLimit !== undefined && (!Number.isInteger(pidsLimit) || pidsLimit <= 0)) {
-    throw new Error(
-      `Invalid container.pidsLimit '${String(pidsLimit)}' — must be a positive integer.`
-    );
-  }
   return {
     image: cfg?.image?.trim() || DEFAULT_RUNNER_IMAGE,
-    network: network ?? 'bridge',
-    memoryMb: memoryMb ?? 4096,
-    pidsLimit: pidsLimit ?? 512,
+    network: cfg?.network ?? 'bridge',
+    memoryMb: cfg?.memoryMb ?? 4096,
+    pidsLimit: cfg?.pidsLimit ?? 512,
   };
 }
 
@@ -240,10 +214,9 @@ export function assertWorkflowNotWorktreePinnedForFolder(
  * Registered folders own descendants unless a nested repository starts inside
  * them. Repository checkouts resolve through Git identity.
  *
- * One implementation because three callers need the same answer: the `--detach`
+ * One implementation because two callers need the same answer: the `--detach`
  * pre-flight, which must resolve the project before it can create the run row or
- * refuse an adoption (#2872), the run path itself, and `archon project add`, which
- * performs this registration ahead of the first run. Registration is idempotent,
+ * refuse an adoption (#2872), and the run path itself. Registration is idempotent,
  * so the detached child's own call finds what the parent registered.
  *
  * Explicit folder selection fails on unknown or conflicting registration. Any lookup
@@ -268,8 +241,8 @@ export async function resolveRunCodebase(
   await assertInheritedWorkflowCodebase(host, codebase?.id);
   assertRegistrationOptions(options, codebase, repoRoot);
 
-  if (codebase || !(options.folder || repoRoot)) return { codebase, registered: false };
-  return registerRunCodebase(host, projectCwd, options, repoRoot);
+  if (codebase) return { codebase, registered: false };
+  return registerRunCodebase(host, projectCwd, options);
 }
 
 /**
@@ -277,7 +250,7 @@ export async function resolveRunCodebase(
  * else the folder or repository of `cwd`. Read-only, so a lookup that must agree with
  * the run's own project (the item a fresh start takes its config from) asks it here
  * instead of resolving `cwd` a second way. `codebase` is null when nothing is registered
- * yet; `repoRoot` and the canonical `cwd` are what registration needs after that.
+ * yet; `repoRoot` checks the registration options and the canonical `cwd` is what registers.
  */
 export function findLaunchCodebase(
   host: WorkflowHost,
@@ -369,19 +342,20 @@ function assertRegistrationOptions(
   }
 }
 
-/** Register the unregistered folder or repository the run starts in. */
+/** Register the run's directory; one in no repository needs `--folder`, else stays unregistered. */
 async function registerRunCodebase(
   host: WorkflowHost,
   cwd: string,
-  options: RunCodebaseOptions,
-  repoRoot: string | null
-): Promise<{ codebase: Codebase; registered: boolean; registeredFolder?: RegisteredFolder }> {
+  options: RunCodebaseOptions
+): ReturnType<typeof resolveRunCodebase> {
   try {
-    const result = options.folder
-      ? await registerFolder(host.records.codebases, cwd)
-      : await registerRepository(host.records.codebases, repoRoot ?? cwd, {
-          baseBranch: options.registrationBaseBranch,
-        });
+    const registration = await registerLocalProject(host.records.codebases, {
+      path: cwd,
+      folder: options.folder,
+      baseBranch: options.registrationBaseBranch,
+    });
+    if (registration.status === 'not_a_repository') return { codebase: null, registered: false };
+    const { result } = registration;
     const codebase = await host.records.codebases.getCodebase(result.codebaseId);
     if (!codebase)
       throw new Error(`Registered project "${result.codebaseId}" could not be read back.`);
@@ -667,9 +641,9 @@ export async function warnOnReusedWorktree(
   // Validate base branch before reuse (warning-only — non-blocking)
   try {
     const repoConfig = await loadRepoConfig(codebase.default_cwd);
-    const rawBase = repoConfig?.worktree?.baseBranch?.trim();
+    const rawBase = repoConfig?.worktree?.baseBranch;
     const repoPath = git.toRepoPath(codebase.default_cwd);
-    const remote = repoConfig?.worktree?.remote?.trim() || (await git.getDefaultRemote(repoPath));
+    const remote = repoConfig?.worktree?.remote ?? (await git.getDefaultRemote(repoPath));
     if (!remote) throw new Error('Set worktree.remote to select a git remote.');
     // Four-level fallback: base override (--base or the item's landing branch) → repo config → codebase default →
     // git auto-detect. Mirrors WorktreeProvider and executeWorkflow, so the

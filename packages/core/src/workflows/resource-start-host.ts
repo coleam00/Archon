@@ -106,7 +106,7 @@ import {
   handoffIsolation,
 } from './resource-start-lanes';
 import { resolveBindingInputs, selectStartedWorkflow } from './binding-workflow';
-import { prepareLaunchBase } from './launch-base';
+import { landingLane, withRecordedLanding } from './resource-start-landing';
 import {
   bindingItem,
   captureBindingDefinitions,
@@ -270,7 +270,8 @@ async function prepareBinding(
 
   return await withCapturedSource(async owner => {
     const codebase = await findOrRegisterCodebase(host, cwd);
-    let source = await captureBindingDefinitions(host, intent, cwd, codebase, item);
+    const captured = await captureBindingDefinitions(host, intent, cwd, codebase, item);
+    let source = captured.source;
     owner.hold(source);
     let workflow = await selectBindingWorkflow(host, intent.launch, cwd, source.roots);
     if (source.definitions?.from === 'base' && workflow.worktree?.enabled === false) {
@@ -328,7 +329,7 @@ async function prepareBinding(
     const inputs = await assertRunForgeAccess(host.deps, workflow, preparedAi, site);
     const chosen =
       'prHeadOf' in lane ? await prHeadLane(host, preparedAi, site, lane.prHeadOf) : lane;
-    const { isolation } = chosen;
+    const isolation = withRecordedLanding(chosen.isolation, captured.landing);
     const launch: PreparedWorkflowLaunch = {
       version: 2,
       run: {
@@ -956,33 +957,6 @@ async function prepareAdmittedResourceSubmission(
       ...runConfig,
     },
   };
-}
-
-/**
- * The prepared lane with the base the run takes. The item's landing branch outranks the
- * trigger file's static `baseOverride`, which is the same for every item the file starts.
- * Read now as well as at preparation, so a queued start whose item changed its branch while
- * it waited is refused (`definitionsStartCommit`) rather than run on definitions read from
- * another branch, and the persisted launch keeps its shape. A missing branch, or an in-place start
- * on an item that has one, refuses it here.
- */
-async function landingLane(
-  host: WorkflowHost,
-  codebase: Codebase,
-  run: { item_id: string | null },
-  prepared: PreparedWorkflowLaunch['execution']['isolation']
-): Promise<{ lane: PreparedWorkflowLaunch['execution']['isolation']; baseOverride?: string }> {
-  let landing: string | undefined;
-  if (run.item_id) {
-    const item = await host.deps.store.getItem(run.item_id);
-    if (!item) throw new Error(`The run's item '${run.item_id}' is missing from the store.`);
-    // A hand-off lane is a worktree lane, so only a true in-place start is refused.
-    const inPlace = prepared.kind === 'in-place';
-    landing = (await prepareLaunchBase(host.deps.store, codebase, { item, inPlace }))?.branch;
-  }
-  if (prepared.kind !== 'worktree') return { lane: prepared };
-  const baseOverride = landing ?? prepared.baseOverride;
-  return baseOverride ? { lane: { ...prepared, baseOverride }, baseOverride } : { lane: prepared };
 }
 
 async function loadAdmittedResourceStart(input: StartAdmittedResourceStartInput) {

@@ -30,14 +30,17 @@ import type { WorkflowHost } from './host-store';
 import { LandingBranchRefusedError } from './item-landing';
 import { prepareLaunchBase, remoteReadEnv } from './launch-base';
 
-/** Capture a binding's definitions by the rule in `bindingDefinitionsPlan`. */
+/**
+ * Capture a binding's definitions by the rule in `bindingDefinitionsPlan`, with the item's
+ * landing branch when it could be read; the launch records that branch (`landingLane`).
+ */
 export async function captureBindingDefinitions(
   host: WorkflowHost,
   intent: ResourceStartBindingIntent,
   cwd: string,
   codebase: Codebase,
   item: WorkflowItem | null
-): Promise<PreparedWorkflowSource> {
+): Promise<{ source: PreparedWorkflowSource; landing: string | undefined }> {
   // The remote is read as the binding's run-as user, not as the process that fires it: a
   // node whose own run is scrubbed can start work for a connected user, and an unconnected
   // run-as user gets the scrub, so nothing reaches the host login. Resolved only when a
@@ -45,6 +48,17 @@ export async function captureBindingDefinitions(
   let remoteEnv: Promise<NodeJS.ProcessEnv> | undefined;
   const runAsEnv = () => (remoteEnv ??= remoteReadEnv(host.deps, codebase, intent.runAsUserId));
   const landing = item ? await preparedLanding(host, codebase, item, runAsEnv) : undefined;
+  return { source: await captureSource(host, intent, cwd, codebase, landing, runAsEnv), landing };
+}
+
+async function captureSource(
+  host: WorkflowHost,
+  intent: ResourceStartBindingIntent,
+  cwd: string,
+  codebase: Codebase,
+  landing: string | undefined,
+  runAsEnv: () => Promise<NodeJS.ProcessEnv>
+): Promise<PreparedWorkflowSource> {
   const plan = bindingDefinitionsPlan(intent.launch, cwd, codebase, landing);
   if (plan.kind === 'directory')
     return prepareWorkflowSource(host.deps, {
@@ -80,10 +94,10 @@ export async function captureBindingDefinitions(
 }
 
 /**
- * The item's landing branch, for the base its definitions are read from. A branch that
- * cannot be used is refused when the run starts (`landingLane`), on the run with its
- * reason, so here it only leaves the base to the binding. The lane is not chosen yet, so
- * the in-place refusal is left to the start too.
+ * The item's landing branch, for the base its definitions are read from and for the launch
+ * to record. A branch that cannot be used is refused when the run starts (`landingLane`),
+ * on the run with its reason, so here it only leaves the base to the binding. The lane is
+ * not chosen yet, so the in-place refusal is left to the start too.
  */
 async function preparedLanding(
   host: WorkflowHost,

@@ -14,7 +14,7 @@ import {
   selectStartedWorkflow,
   startedWorkflowInputProblems,
 } from './binding-workflow';
-import { runEndedBindingCheck } from './run-ended';
+import { runEndedBindingCheck } from './run-ended-checks';
 import { WorkflowInputContractError } from '@archon/workflows/workflow-inputs';
 
 const track = trackTempRoots();

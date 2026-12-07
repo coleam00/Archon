@@ -52,6 +52,7 @@ import { acceptStartReceipt } from '../db/start-receipt-writes';
 import { createWakeMapping } from './wake-start';
 import { updateWorkflowRunMetadataIfPending } from '../db/workflow-run-writes';
 import { getWorkflowRunItemIds } from '../db/workflow-run-reads';
+import { readCheckoutRefusal } from '../db/workflow-run-resume';
 import * as installHold from '../db/install-hold';
 import { queuedItemStarts } from '../db/item-step';
 import { isOutcomeUnknownRun } from '@archon/workflows/unknown-outcome';
@@ -74,12 +75,12 @@ import type { WorktreeOwnershipReaders } from '../services/cleanup/run-worktree'
 import { loadConfig as loadMergedConfig } from '../config/config-loader';
 import { createLogger } from '@archon/paths';
 import {
-  createRunEndedPreflight,
   createRunEndedStarts,
   getTriggersPath,
   launchProjectKey,
   type RunEndedStartsDependencies,
 } from './run-ended';
+import { createRunEndedPreflight } from './run-ended-checks';
 import {
   createAsksCheckout,
   createAsksSettledPreflight,
@@ -139,7 +140,7 @@ async function requiredCredentialRows(
   });
 }
 
-import { getUserAiPrefs, type UserAiPrefs } from '../db/user-ai-prefs-store';
+import { requireUserAiPrefs } from '../db/user-ai-prefs-store';
 import { sealWorkflowRunConfig, unsealWorkflowRunConfig } from '../config/run-config';
 
 // Compile-time assertion: MergedConfig must remain a structural subtype of WorkflowConfig.
@@ -445,6 +446,7 @@ export function createWorkflowStore(): IWorkflowStore {
     listWorkflowNoticeRows,
     signalWorkflowWait: workflowDb.signalWorkflowWait,
     resumeWorkflowRun: workflowDb.resumeWorkflowRun,
+    readCheckoutRefusal,
     releasePausedRunSlot: workflowDb.releasePausedRunSlot,
     recoverCancelledFanOutRun: workflowDb.recoverCancelledFanOutRun,
     updateWorkflowRun: workflowDb.updateWorkflowRun,
@@ -688,20 +690,7 @@ export function createWorkflowDeps(
             }
             return { env, files, protectedValues: [...protectedValues] };
           },
-          // Per-user AI prefs (Phase 3): personal tiers/aliases/default-provider,
-          // folded into buildAiProfile as the highest-precedence layer. Non-throwing —
-          // a DB failure means the run falls back to install-wide config.
-          getUserAiPrefs: async (userId: string): Promise<UserAiPrefs> => {
-            try {
-              return await getUserAiPrefs(userId);
-            } catch (err) {
-              getLog().warn(
-                { err: err as Error, userId },
-                'workflow_deps.user_ai_prefs_resolve_failed'
-              );
-              return {};
-            }
-          },
+          getUserAiPrefs: requireUserAiPrefs,
         }
       : // Files hold no stored credentials; providers authenticate through native configuration.
         { isPerUserProviderKeysEnabled: () => isPerUserProviderKeysEnabled() }),
