@@ -18,12 +18,19 @@ const preparedIsolationSchema = z.discriminatedUnion('kind', [
     branch: absent,
     fromBranch: absent,
     baseOverride: absent,
+    landing: absent,
   }),
   z.looseObject({
     kind: z.literal('worktree'),
     branch: z.string().min(1).optional(),
     fromBranch: z.string().min(1).optional(),
     baseOverride: z.string().min(1).optional(),
+    /**
+     * The item's landing branch as preparation read it from the remote. A start whose item
+     * still records it takes it without reading the remote again. Releases since 0.16.1 keep
+     * an unknown lane key, so an older binary reads the launch and reads the remote itself.
+     */
+    landing: z.string().min(1).optional(),
   }),
 ]);
 
