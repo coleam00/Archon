@@ -218,13 +218,34 @@ function placeholderFromSchema(
     return structuredClone(schema.enum[0]);
   }
 
-  // A type union such as [object, 'null'] stubs as its first non-null member, so the
-  // simulation follows the path where a value exists; 'null' is used only when it is
-  // the sole member. generatedStubFor certifies the result against the full schema,
-  // so a member that cannot be satisfied still fails the node with the schema errors.
-  const type: unknown = Array.isArray(schema.type)
-    ? (schema.type.find(member => member !== 'null') ?? schema.type[0])
-    : schema.type;
+  if (!Array.isArray(schema.type)) return placeholderForType(schema.type, schema, rootSchema);
+
+  // A type union such as [object, 'null'] prefers its non-null members in order, so the
+  // simulation follows the path where a value exists, and falls back through the rest,
+  // ending with 'null', when the schema rejects a member's value. When none validates,
+  // the preferred value is returned and generatedStubFor's full-schema check fails the
+  // node with the schema errors.
+  const members: unknown[] = [
+    ...schema.type.filter(member => member !== 'null'),
+    ...schema.type.filter(member => member === 'null'),
+  ];
+  const [preferredType, ...otherTypes] = members;
+  const preferred = placeholderForType(preferredType, schema, rootSchema);
+  if (otherTypes.length === 0 || candidateSatisfiesSchema(preferred, schema, rootSchema) === true) {
+    return preferred;
+  }
+  for (const type of otherTypes) {
+    const value = placeholderForType(type, schema, rootSchema);
+    if (candidateSatisfiesSchema(value, schema, rootSchema) === true) return value;
+  }
+  return preferred;
+}
+
+function placeholderForType(
+  type: unknown,
+  schema: Record<string, unknown>,
+  rootSchema: Record<string, unknown>
+): unknown {
   switch (type) {
     case 'object':
       return objectPlaceholder(schema, rootSchema);

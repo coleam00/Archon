@@ -452,6 +452,29 @@ describe('dry-run stub scaffolding and sparse defaults (#2624)', () => {
       { verdict: 'TODO' },
     ],
     [
+      'nullable object whose required property the object placeholder cannot satisfy',
+      {
+        type: ['object', 'null'],
+        properties: { verdict: { type: 'string', maxLength: 3 } },
+        required: ['verdict'],
+      },
+      null,
+    ],
+    [
+      'union whose first member fails the schema',
+      { type: ['object', 'string'], minProperties: 1 },
+      'TODO',
+    ],
+    [
+      'three-member union falling past a failing object',
+      {
+        type: ['object', 'string', 'null'],
+        properties: { verdict: { type: 'string', maxLength: 3 } },
+        required: ['verdict'],
+      },
+      'TODO',
+    ],
+    [
       'nullable values nested in an object',
       {
         type: 'object',
@@ -487,6 +510,28 @@ describe('dry-run stub scaffolding and sparse defaults (#2624)', () => {
       ],
     });
     expect(createDryRunStubScaffold(workflow)).toEqual({ read: { approved: expected } });
+  });
+
+  test('rejects a type union when no member placeholder satisfies the schema', () => {
+    const workflow = makeTestWorkflow({
+      name: 'impossible-union',
+      nodes: [
+        {
+          id: 'read',
+          bash: 'echo unused',
+          output_format: {
+            type: ['object', 'integer'],
+            minimum: 1,
+            multipleOf: 7,
+            properties: { code: { type: 'string', pattern: '^OK$' } },
+            required: ['code'],
+          },
+        },
+      ],
+    });
+    expect(() => createDryRunStubScaffold(workflow)).toThrow(
+      "Cannot generate schema-valid dry-run stub for node 'read'"
+    );
   });
 
   test('rejects a composed placeholder that fails the original schema', () => {
