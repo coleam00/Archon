@@ -378,7 +378,8 @@ test('the plugin process conforms', async () => {
   try {
     expect(await runChatConformance(() => connect(platform))).toEqual([]);
     // The suite sends one long message; the platform must get all of it, in parts it accepts.
-    expect(platform.posted.map(({ text }) => text).join('')).toContain('🦊'.repeat(20_000));
+    const received = platform.posted.map(({ text }) => text).join('');
+    expect(received.match(/🦊/gu)).toHaveLength(20_000);
     expect(platform.posted.length).toBeGreaterThan(1);
     expect(platform.posted.every(({ text }) => text.length <= 4000)).toBe(true);
   } finally {

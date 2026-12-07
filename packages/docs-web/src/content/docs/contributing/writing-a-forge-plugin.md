@@ -236,6 +236,8 @@ function parseRemote(value: string | null): RepoRef | null {
       const parsed = parseRemoteUrl(remote);
       if (!['http:', 'https:', 'ssh:'].includes(parsed.url.protocol)) return null;
       host = parsed.host;
+      // An encoded slash is part of a name, which this forge does not allow.
+      if (/%2f/i.test(parsed.pathname)) return null;
       path = decodeURIComponent(parsed.pathname);
     } catch {
       return null;
@@ -406,7 +408,7 @@ export async function handle(
 
 Return `none` for a remote that is not a repository on this forge.
 
-A forge served under a path, such as `https://example.com/git/`, is not supported. A host claim is `host[:port]` and has no place for a path, so a `forge.hosts` key that contains one never matches a remote. Serve the forge at the root of its own host, such as `https://git.example.com/`. The example refuses the extra path segment by returning `none`. If your forge has nested groups, you cannot tell a group from a sub-path, so state the limit in your README.
+A forge served under a path, such as `https://example.com/git/`, is not supported. A host claim is `host[:port]` and has no place for a path, so a `forge.hosts` key that contains one is refused. Serve the forge at the root of its own host, such as `https://git.example.com/`. The example refuses the extra path segment by returning `none`. If your forge has nested groups, you cannot tell a group from a sub-path, so state the limit in your README.
 
 ### Report a write
 
