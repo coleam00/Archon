@@ -213,7 +213,8 @@ function resolveInvocations(
     ({ node, invoked, resolved, persistSessionsDefault }) => {
       if (!resolved.ok) {
         if (resolved.error instanceof NoDefaultProviderError) {
-          validation.issues.push(missingProviderIssue(invoked.id, resolved.error));
+          const error = new NoDefaultProviderError(validation.providers);
+          validation.issues.push(missingProviderIssue(invoked.id, error));
         } else if (!recordedModelRefError(resolved.error)) {
           throw resolved.error;
         }
@@ -239,9 +240,6 @@ function resolveInvocations(
           effortOrigin,
           persistSessionsDefault,
         });
-      } else if (invoked.kind !== 'loop_group') {
-        // A group without a provider passes none to its body; each body node reports.
-        validation.issues.push(missingProviderIssue(invoked.id, new NoDefaultProviderError()));
       }
     }
   );

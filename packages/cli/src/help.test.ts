@@ -463,6 +463,8 @@ Commands:
   ai capacity [--json]       Show provider attempts holding concurrency.providers capacity
   ai capacity release <id>   Release a held attempt whose owner process you verified is gone
   ai default <p> [<model>]   Set the default assistant (+ chat model) [--scope user|install]
+                             A --scope user default covers chat and the tiers nobody has set.
+                             A workflow node that names no provider, tier or alias uses the install's default.
   telemetry status           Show anonymous telemetry state (enabled, reason, ID, host)
   telemetry reset            Rotate the anonymous install UUID
   telemetry no-match         Record an agent decision that no workflow fits

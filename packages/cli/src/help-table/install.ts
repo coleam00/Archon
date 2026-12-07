@@ -13,6 +13,12 @@ function attachmentHelp(command: keyof typeof attachmentCommands, scopedOnly = f
     }));
 }
 
+/** What `ai default --scope user` reaches. The command prints it when it sets one. */
+export const USER_DEFAULT_COVERAGE = [
+  'A --scope user default covers chat and the tiers nobody has set.',
+  "A workflow node that names no provider, tier or alias uses the install's default.",
+] as const;
+
 export const installHelp: HelpGroup = {
   entries: [
     {
@@ -112,7 +118,7 @@ export const installHelp: HelpGroup = {
       command: 'ai',
       subcommand: 'default',
       spec: 'ai default <p> [<model>]',
-      description: 'Set the default assistant (+ chat model) [--scope user|install]',
+      description: `Set the default assistant (+ chat model) [--scope user|install]\n${USER_DEFAULT_COVERAGE.join('\n')}`,
     },
     {
       command: 'telemetry',

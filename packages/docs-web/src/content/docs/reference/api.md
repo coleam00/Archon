@@ -781,7 +781,7 @@ curl -X PATCH http://localhost:3090/api/config/aliases \
 
 ## Per-User AI Preferences
 
-Each user can override the install-wide model config with **personal** tiers, `@custom` aliases, and a default assistant — the highest-precedence resolver layer, applied to runs and chats *they* start. These routes require a resolved web identity (`X-Archon-User` header or a Better Auth session) but **no** `TOKEN_ENCRYPTION_KEY` — model names aren't secrets. Without an identity they return `401`, and model resolution stays config-only (solo installs are unchanged). A run or chat that needs preferences that cannot be read or are not valid is refused, not run on the install config; see [`ai`](/reference/cli/#ai).
+Each user can store **personal** tiers, `@custom` aliases and a default assistant, applied to runs and chats *they* start. Personal tiers and aliases override the install config. The personal default covers chat and the tiers nobody has set; a workflow node that names no provider, tier or alias uses the install's default. These routes require a resolved web identity (`X-Archon-User` header or a Better Auth session) but **no** `TOKEN_ENCRYPTION_KEY` — model names aren't secrets. Without an identity they return `401`, and model resolution stays config-only (solo installs are unchanged). A run or chat that needs preferences that cannot be read or are not valid is refused, not run on the install config; see [`ai`](/reference/cli/#ai).
 
 | Method | Path | Description |
 |--------|------|-------------|

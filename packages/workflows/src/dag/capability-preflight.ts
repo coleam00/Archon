@@ -1,5 +1,4 @@
 import {
-  NoDefaultProviderError,
   type ExecutionContext,
   type ProviderRegistry,
   type PreparedStrictSchemaIssue,
@@ -20,6 +19,7 @@ import type { ResolvedAiProfile } from '../model-validation';
 import {
   type WorkflowModelScope,
   loopGroupBodyModelScope,
+  resolveNodeModel,
   resolveNodeModelScope,
 } from '../node-model-resolution';
 import { gateReworkNode } from '../gate-rework';
@@ -87,7 +87,10 @@ export interface ProviderInvokingNode {
    * without it.
    */
   persistSessionsDefault: boolean;
-  /** The run's own resolution of `invoked`; a group's body inherits its scope. */
+  /**
+   * The run's own resolution of `invoked`; a group's body inherits its scope. Only a group
+   * resolves without a provider: any other node then fails with `NoDefaultProviderError`.
+   */
   resolved:
     | { ok: true; resolution: ReturnType<typeof resolveNodeModelScope> }
     | { ok: false; error: unknown };
@@ -125,12 +128,10 @@ export function walkProviderInvokingNodes(
       continue;
     }
     const invoked = invocation.kind === 'gate_rework' ? invocation.rework : invocation.node;
+    const resolve = invocation.kind === 'group' ? resolveNodeModelScope : resolveNodeModel;
     let resolved: ProviderInvokingNode['resolved'];
     try {
-      resolved = {
-        ok: true,
-        resolution: resolveNodeModelScope(invoked, scope, assistantModels, aiProfile),
-      };
+      resolved = { ok: true, resolution: resolve(invoked, scope, assistantModels, aiProfile) };
     } catch (error) {
       resolved = { ok: false, error };
     }
@@ -184,7 +185,6 @@ export function visitProviderInvokingNodes(
       if (!resolved.ok) throw resolved.error;
       const { provider } = resolved.resolution;
       if (provider !== undefined) visit(node, provider);
-      else if (node.kind !== 'loop_group') throw new NoDefaultProviderError();
     }
   );
 }

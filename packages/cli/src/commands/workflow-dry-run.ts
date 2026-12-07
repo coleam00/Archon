@@ -8,7 +8,7 @@ import {
   type RunModelOverrides,
 } from '@archon/workflows/model-validation';
 import { buildBaseAiProfile } from '@archon/workflows/base-ai-profile';
-import { applyRunEnvironment, userAiPrefsRefusals } from '@archon/workflows/run-preflight';
+import { applyRunEnvironment, assertDryRunModels } from '@archon/workflows/run-preflight';
 import { applyWorkflowRunConfigLayer } from '@archon/workflows/run-config';
 import { resolveCodebaseForPath } from '@archon/core/services/codebase-checkout-resolver';
 import type {
@@ -80,8 +80,7 @@ async function buildDryRunAiProfile(
     base,
     resolveRunModelOverrides(host.deps.providers, base, modelOverrides)
   );
-  const [refusal] = userAiPrefsRefusals(workflow, config, aiProfile);
-  if (refusal) throw refusal.error;
+  assertDryRunModels(host.deps.providers, workflow, config, aiProfile);
   return aiProfile;
 }
 
