@@ -27,7 +27,7 @@ import type { RefusalCause } from '@archon/workflows/schemas/binding-refusal';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { SourceReceiptAcceptance } from '@archon/workflows/schemas/resource-start';
 import { getDialect, pool } from './connection';
-import { stepRun } from './item-step';
+import { recordedText, stepRun } from './item-step';
 import type { TransactionQuery as Query } from './resource-slots';
 import {
   normalizeMetadata,
@@ -207,7 +207,8 @@ function startedAfter(later: string, earlier: string, tie: string): string {
 /**
  * Before deleting runs, remove the fact a failed observing run is listed by from those an
  * item's deleted run of the same workflow came after: that run closed the entry, and without
- * it the old failure would be listed again.
+ * it the old failure would be listed again. A failed run whose metadata does not parse records
+ * nothing, and must not keep another run from being deleted.
  */
 export async function closeObserverFailuresBefore(
   query: Query,
@@ -219,7 +220,7 @@ export async function closeObserverFailuresBefore(
   await query(
     `UPDATE ${runs} SET metadata = ${dialect.jsonRemove('metadata', OBSERVER_FAILED_METADATA_KEY)}
       WHERE status = 'failed' AND item_id IS NOT NULL
-        AND ${dialect.jsonText('metadata', OBSERVER_FAILED_METADATA_KEY)} IS NOT NULL
+        AND ${recordedText('metadata', OBSERVER_FAILED_METADATA_KEY)} IS NOT NULL
         AND EXISTS (
           SELECT 1 FROM ${runs} n
            WHERE n.id IN (${ids.map((_, index) => `$${String(index + 1)}`).join(', ')})

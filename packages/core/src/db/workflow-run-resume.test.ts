@@ -95,6 +95,7 @@ describe('workflow run resume', () => {
         tool_call_attention: null,
         error: null,
         stop_reason: null,
+        observer_failed: null,
         continuation_given_up: null,
         continuation_retry_at: null,
         capacity_wait: null,

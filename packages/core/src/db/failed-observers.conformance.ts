@@ -109,9 +109,19 @@ export function describeSqlFailedObserverConformance(makeHarness: () => Promise<
     await harness.store.completeWorkflowRun(next, { duration_ms: 1 });
     expect(await failures(harness)).toHaveLength(1);
 
-    // Deleting the run that closed it does not open it again.
+    // Deleting the run that closed it does not open it again, also beside a failed run whose
+    // stored metadata does not parse (text on SQLite; PostgreSQL stores no such value).
+    const { getDatabaseType } = await import('./connection');
+    const broken = await failOnItem(harness, 'build', 'pr-9');
+    const setMetadata = (metadata: string) =>
+      harness.db.query('UPDATE remote_agent_workflow_runs SET metadata = $1 WHERE id = $2', [
+        metadata,
+        broken,
+      ]);
+    if (getDatabaseType() === 'sqlite') await setMetadata('{');
     const { deleteWorkflowRun } = await import('./workflow-run-writes');
     await deleteWorkflowRun(next);
+    await setMetadata('{}');
     expect(await failures(harness)).not.toContain(failed);
     expect(await failures(harness)).toHaveLength(1);
   });
