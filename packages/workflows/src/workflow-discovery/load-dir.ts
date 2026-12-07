@@ -1,7 +1,6 @@
 import { type ProviderRegistry } from '@archon/provider-contract';
-import { readFile, readdir, access, stat } from 'fs/promises';
+import { readFile, readdir, stat } from 'fs/promises';
 import { join, resolve } from 'path';
-import { PLUGIN_MANIFEST_FILE } from '@archon/plugin-manifest';
 import type { WorkflowDefinition, WorkflowLoadError, WorkflowSource } from '../schemas';
 import { isIncludeDirective } from '../schemas';
 import { visitNodeTemplateSlots } from '../template-walker';
@@ -18,6 +17,7 @@ import { FIXTURES_DIR } from '../fixture-layout';
 import { getLog } from './log';
 import {
   fileSystemError,
+  isPackDirectory,
   isYamlFile,
   readPackWorkflowFolders,
   readScopePacks,
@@ -119,16 +119,6 @@ export async function loadScopeDirectory(
 // validator there share one source of truth and cannot drift apart. We stop at
 // one level deliberately — deeper nesting has never been part of the documented
 // convention and adds only routing ambiguity.
-
-async function isPackDirectory(dirPath: string): Promise<boolean> {
-  try {
-    await access(join(dirPath, PLUGIN_MANIFEST_FILE));
-    return true;
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
-    throw error;
-  }
-}
 
 async function isWorkflowSubdirectory(
   entryPath: string,

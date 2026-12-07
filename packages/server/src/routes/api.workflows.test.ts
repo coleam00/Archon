@@ -2115,6 +2115,10 @@ describe('DELETE /api/workflows/:name', () => {
       await writeFile(join(brokenDir, 'a.yaml'), 'name: a\nnodes: []\n');
       await writeFile(join(brokenDir, 'b.yaml'), 'name: b\nnodes: []\n');
     }
+    // Two loose files of the copy's folder declare one name, so discovery lists neither.
+    const twinFiles = ['twin-a.yaml', 'twin-b.yaml'].map(file => join(nestedCopy, file));
+    const twin = 'name: twin\ndescription: Twin\nnodes:\n  - id: run\n    bash: echo twin\n';
+    for (const file of twinFiles) await writeFile(file, twin);
     try {
       const app = createTestApp();
       registerApiRoutes(app, {} as WebAdapter, {} as ConversationLockManager);
@@ -2144,12 +2148,18 @@ describe('DELETE /api/workflows/:name', () => {
       await expect(
         access(join(testDir, '.archon', 'workflows', 'nested-broken.yaml'))
       ).rejects.toThrow();
-      const saved = await app.request(`/api/workflows/one?cwd=${testDir}`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ definition: { name: 'one', description: 'After', nodes: [] } }),
-      });
-      expect(saved.status).toBe(500);
+      for (const name of ['one', 'twin']) {
+        const saved = await app.request(`/api/workflows/${name}?cwd=${testDir}`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ definition: { name, description: 'After', nodes: [] } }),
+        });
+        expect(saved.status).toBe(500);
+      }
+      await expect(access(join(testDir, '.archon', 'workflows', 'twin.yaml'))).rejects.toThrow();
+      for (const file of twinFiles) {
+        expect(await readFile(file, 'utf-8')).toBe(twin);
+      }
       const deleted = await app.request(`/api/workflows/one?cwd=${testDir}`, { method: 'DELETE' });
       expect(deleted.status).toBe(500);
       expect(await readFile(packFile, 'utf-8')).toBe(content);
@@ -2162,6 +2172,8 @@ describe('DELETE /api/workflows/:name', () => {
         const fetched = await app.request(`/api/workflows/${name}?cwd=${testDir}`);
         expect(fetched.status).toBe(500);
       }
+      const byDeclaredName = await app.request(`/api/workflows/review?cwd=${testDir}`);
+      expect(byDeclaredName.status).toBe(404);
       const savedInCopy = await app.request(`/api/workflows/demo-pack%2Fnew?cwd=${testDir}`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
@@ -2177,8 +2189,12 @@ describe('DELETE /api/workflows/:name', () => {
 
   test("a nested copy of the root pack leaves the project's other workflows reachable", async () => {
     const testDir = join(tmpdir(), `wf-pack-folder-nested-other-${Date.now()}`);
-    const nestedDir = join(testDir, '.archon', 'workflows', 'demo-pack', 'one');
-    const flatFile = join(testDir, '.archon', 'workflows', 'other.yaml');
+    const workflowsDir = join(testDir, '.archon', 'workflows');
+    const nestedCopy = join(workflowsDir, 'demo-pack');
+    const nestedDir = join(nestedCopy, 'one');
+    const flatFile = join(workflowsDir, 'other.yaml');
+    const workflow = (name: string): string =>
+      `name: ${name}\ndescription: Before\nnodes:\n  - id: run\n    bash: echo ${name}\n`;
     await mkdir(join(testDir, 'one'), { recursive: true });
     await mkdir(nestedDir, { recursive: true });
     await writeFile(
@@ -2191,28 +2207,28 @@ describe('DELETE /api/workflows/:name', () => {
         entrypoints: { one: 'one/one.yaml' },
       })
     );
-    await writeFile(join(testDir, 'one', 'one.yaml'), 'name: one\nnodes: []\n');
-    await writeFile(join(nestedDir, 'one.yaml'), 'name: one\nnodes: []\n');
-    await writeFile(flatFile, 'name: other\ndescription: Before\nnodes: []\n');
+    await writeFile(join(testDir, 'one', 'one.yaml'), workflow('one'));
+    await writeFile(join(nestedDir, 'one.yaml'), workflow('one'));
+    await writeFile(flatFile, workflow('other'));
     // Both copies also declare `shared`, in a file whose name no flat file shares; discovery
     // loads neither copy and lists the flat `shared`.
-    for (const dir of [join(testDir, 'shared-copy'), join(nestedDir, '..', 'shared-copy')]) {
+    for (const dir of [join(testDir, 'shared-copy'), join(nestedCopy, 'shared-copy')]) {
       await mkdir(dir);
-      await writeFile(join(dir, 'workflow.yaml'), 'name: shared\nnodes: []\n');
+      await writeFile(join(dir, 'workflow.yaml'), workflow('shared'));
     }
-    await writeFile(
-      join(testDir, '.archon', 'workflows', 'shared.yaml'),
-      'name: shared\nnodes: []\n'
-    );
+    await writeFile(join(workflowsDir, 'shared.yaml'), workflow('shared'));
     // Another pack and the nested copy both declare `x`, in files of different names;
     // discovery lists the other pack's `x`.
-    for (const [dir, file] of [
-      [join(testDir, '.archon', 'workflows', 'q-pack', 'x'), 'x.yaml'],
-      [join(nestedDir, '..', 'x-copy'), 'x-copy.yaml'],
-    ]) {
-      await mkdir(dir, { recursive: true });
-      await writeFile(join(dir, file), 'name: x\nnodes: []\n');
+    const packagedFile = join(workflowsDir, 'q-pack', 'x', 'x.yaml');
+    const copyFile = join(nestedCopy, 'x-copy', 'x-copy.yaml');
+    for (const file of [packagedFile, copyFile]) {
+      await mkdir(dirname(file), { recursive: true });
+      await writeFile(file, workflow('x'));
     }
+    // With no manifest of its own, the nested copy's folder is also a grouping folder, and
+    // discovery lists its loose files by the names they declare.
+    const looseFile = join(nestedCopy, 'loose-file.yaml');
+    await writeFile(looseFile, workflow('loose'));
     try {
       const app = createTestApp();
       registerApiRoutes(app, {} as WebAdapter, {} as ConversationLockManager);
@@ -2226,20 +2242,39 @@ describe('DELETE /api/workflows/:name', () => {
       const otherPack = await app.request(`/api/workflows/x?cwd=${testDir}`);
       expect(otherPack.status).toBe(200);
       expect(((await otherPack.json()) as { filename: string }).filename).toBe('q-pack/x/x.yaml');
+      const loose = await app.request(`/api/workflows/loose?cwd=${testDir}`);
+      expect(loose.status).toBe(200);
+      expect(((await loose.json()) as { filename: string }).filename).toBe(
+        'demo-pack/loose-file.yaml'
+      );
+      const looseByPath = await app.request(`/api/workflows/demo-pack%2Floose-file?cwd=${testDir}`);
+      expect(looseByPath.status).toBe(500);
 
-      const saved = await app.request(`/api/workflows/other?cwd=${testDir}`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ definition: { name: 'other', description: 'After', nodes: [] } }),
-      });
-      expect(saved.status).toBe(200);
-      expect(await readFile(flatFile, 'utf-8')).toContain('description: After');
+      // A save changes the file the lookup found and writes no flat file beside it; a delete
+      // removes that file, or a packaged workflow's folder.
+      for (const [name, file, removed] of [
+        ['other', flatFile, flatFile],
+        ['x', packagedFile, dirname(packagedFile)],
+        ['loose', looseFile, looseFile],
+      ]) {
+        const saved = await app.request(`/api/workflows/${name}?cwd=${testDir}`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ definition: { name, description: 'After', nodes: [] } }),
+        });
+        expect(saved.status).toBe(200);
+        expect(await readFile(file, 'utf-8')).toContain('description: After');
+        if (file !== flatFile) {
+          await expect(access(join(workflowsDir, `${name}.yaml`))).rejects.toThrow();
+        }
 
-      const deleted = await app.request(`/api/workflows/other?cwd=${testDir}`, {
-        method: 'DELETE',
-      });
-      expect(deleted.status).toBe(200);
-      await expect(access(flatFile)).rejects.toThrow();
+        const deleted = await app.request(`/api/workflows/${name}?cwd=${testDir}`, {
+          method: 'DELETE',
+        });
+        expect(deleted.status).toBe(200);
+        await expect(access(removed)).rejects.toThrow();
+      }
+      expect(await readFile(copyFile, 'utf-8')).toBe(workflow('x'));
     } finally {
       mockListCodebases.mockImplementation(async () => [{ default_cwd: '/tmp/project' }]);
       await removeTempTree(testDir);

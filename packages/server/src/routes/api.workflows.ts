@@ -1,7 +1,7 @@
 import { type OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
 import type { Context } from 'hono';
 import { rm, writeFile, unlink, mkdir } from 'fs/promises';
-import { join, dirname } from 'path';
+import { basename, join, dirname } from 'path';
 import { loadConfig, loadRepoConfig } from '@archon/core';
 import * as codebaseDb from '@archon/core/db/codebases';
 import { readExecutionUserAiPrefs } from '@archon/core/operations/execution-user-ai-prefs';
@@ -40,6 +40,7 @@ import {
   findPackagedWorkflowAt,
   findProjectWorkflowAt,
   findWorkflowAt,
+  yamlStem,
   isBundledWorkflowsRoot,
   PackagedWorkflowFolderError,
 } from './workflow-files';
@@ -488,7 +489,12 @@ async function deleteWorkflowFiles(
     await rm(dirname(existing.absolutePath), { recursive: true });
     return c.json({ deleted: true, name });
   }
-  if (await unlinkWorkflowFiles(target.dir, name)) return c.json({ deleted: true, name });
+  // A flat workflow found by its declared name can live in a subfolder, under another file name.
+  const [dir, stem] =
+    existing === null
+      ? [target.dir, name]
+      : [dirname(existing.absolutePath), yamlStem(basename(existing.absolutePath))];
+  if (await unlinkWorkflowFiles(dir, stem)) return c.json({ deleted: true, name });
   if (target.source === 'project' && findBundledWorkflow(name) !== null) {
     return apiError(c, 400, `Cannot delete bundled default workflow: ${name}`);
   }

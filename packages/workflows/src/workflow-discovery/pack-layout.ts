@@ -5,8 +5,9 @@
  * inventory all read the tree through this module so they cannot disagree about it.
  * Nothing here parses: each reader reads and parses the located file on its own terms.
  */
-import { readdir, stat } from 'fs/promises';
+import { access, readdir, stat } from 'fs/promises';
 import { join } from 'path';
+import { PLUGIN_MANIFEST_FILE } from '@archon/plugin-manifest';
 import type { WorkflowLoadError } from '../schemas';
 import { isValidWorkflowFolderSegment } from '../packaged-workflow';
 import { FIXTURES_DIR } from '../fixture-layout';
@@ -14,6 +15,20 @@ import { getLog } from './log';
 
 export function isYamlFile(entry: string): boolean {
   return entry.endsWith('.yaml') || entry.endsWith('.yml');
+}
+
+/**
+ * Whether a directory holds a pack manifest. Discovery reads such a directory only as a pack,
+ * and one without a manifest also as a grouping folder whose YAML files list as flat workflows.
+ */
+export async function isPackDirectory(dirPath: string): Promise<boolean> {
+  try {
+    await access(join(dirPath, PLUGIN_MANIFEST_FILE));
+    return true;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
+    throw error;
+  }
 }
 
 /** A filesystem failure as a load error: `<operation> error: <message> (<code>)`. */

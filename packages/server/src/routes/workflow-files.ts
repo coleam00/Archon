@@ -1,8 +1,10 @@
-import { readFile } from 'fs/promises';
+import { readdir, readFile, stat } from 'fs/promises';
 import { join, basename, resolve } from 'path';
 import { getBundledWorkflowsPath, getWorkflowFolderSearchPaths } from '@archon/paths';
 import { providerRegistry } from '@archon/providers';
 import {
+  isPackDirectory,
+  isYamlFile,
   loadErrorToError,
   readPackWorkflowFolders,
   readScopePacks,
@@ -100,13 +102,13 @@ async function readPackagedFile(
  * parse that far has no declared name, so its file stem or workflow folder stands in,
  * letting GET report why the named workflow is broken.
  */
-function answersToName(file: RawWorkflowFile, workflowFolder: string, name: string): boolean {
+function answersToName(file: RawWorkflowFile, name: string, workflowFolder?: string): boolean {
   const declared = file.parsed.workflow?.name ?? file.parsed.error?.workflowName;
   if (declared !== undefined) return declared === name;
   return yamlStem(basename(file.absolutePath)) === name || workflowFolder === name;
 }
 
-function yamlStem(filename: string): string {
+export function yamlStem(filename: string): string {
   return filename.replace(/\.ya?ml$/, '');
 }
 
@@ -143,7 +145,7 @@ async function collectPackMatches(
       continue;
     }
     const file = await readPackagedFile(pack, entry);
-    if (file !== null && answersToName(file, entry.folder, name)) matches.files.push(file);
+    if (file !== null && answersToName(file, name, entry.folder)) matches.files.push(file);
   }
 }
 
@@ -199,12 +201,37 @@ async function projectPackFolder(
 }
 
 /**
+ * A YAML file directly under the nested copy's folder that answers to `name`. Without a
+ * manifest that folder is also a grouping folder, and discovery lists those files as flat
+ * workflows by the names they declare; with one, it reads the folder only as a pack.
+ */
+async function findLooseInNestedCopy(
+  workflowsRoot: string,
+  pack: string,
+  name: string
+): Promise<RawWorkflowFile | null> {
+  const folder = join(workflowsRoot, pack);
+  if (await isPackDirectory(folder)) return null;
+  const files: RawWorkflowFile[] = [];
+  for (const entry of await readdir(folder)) {
+    const absolutePath = join(folder, entry);
+    if (!isYamlFile(entry) || (await stat(absolutePath)).isDirectory()) continue;
+    const content = await readFile(absolutePath, 'utf-8');
+    const parsed = parseWorkflow(content, entry, providerRegistry);
+    const file = { absolutePath, filename: `${pack}/${entry}`, packaged: false, parsed, content };
+    if (answersToName(file, name)) files.push(file);
+  }
+  if (files.length > 1) throw new Error(`Multiple workflows declare the name '${name}'`);
+  return files[0] ?? null;
+}
+
+/**
  * A project workflow by name when the project holds two copies of its root pack. Discovery
  * loads neither copy and lists the project's other workflows, so the lookup skips the
- * nested copy as discovery does. A name under the nested copy's folder, or one that nothing
- * else answers to and a copy declares, is refused: a save or delete must not pick a copy.
- * Failing that, a malformed folder of either copy that answers to the name throws its load
- * error, as with a single pack.
+ * nested copy as discovery does, and finds a loose file of its folder by declared name. A
+ * `P/<name>` path, or a name that nothing else answers to and a copy declares, is refused:
+ * a save or delete must not pick a copy. Failing that, a malformed
+ * folder of either copy that answers to the name throws its load error, as with a single pack.
  */
 async function findBesideTwoCopies(
   projectRoot: string,
@@ -216,7 +243,9 @@ async function findBesideTwoCopies(
   // A name under the nested copy's folder reaches its files through the flat lookup.
   // Lowercased, as pack names are: a case-insensitive disk opens that folder under any spelling.
   if (name.toLowerCase().startsWith(`${pack}/`)) throw twoCopies;
-  const found = await findWorkflowAt(workflowsRoot, name, pack);
+  const found =
+    (await findWorkflowAt(workflowsRoot, name, pack)) ??
+    (await findLooseInNestedCopy(workflowsRoot, pack, name));
   if (found !== null) return found;
   const matches: PackagedMatches = { files: [], folderErrors: [] };
   await collectPackMatches(pack, projectRoot, name, matches);
