@@ -1,3 +1,4 @@
+import { listCheckoutPaths } from '../db/isolation-env-users';
 import type { ItemStart } from '@archon/workflows/schemas/item-role';
 import { createRunResourceRelease } from '../services/cleanup/run-verification-images';
 /**
@@ -324,6 +325,7 @@ export function createWorkflowStore(): IWorkflowStore {
     listItemStarts,
     listPreparingStarts,
     listRefusedStarts,
+    listCheckoutPaths,
     getRunLimit: installHold.getRunLimit,
     admitResourceStart: resourceStarts.admitResourceStart,
     admitPendingRun: resourceStarts.admitPendingRun,

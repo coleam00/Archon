@@ -38,7 +38,7 @@ import type {
 import type { AttentionAnswer } from './schemas/run-wait';
 import type { ItemWait, ItemWaitsWithdrawResult, StoredItemWait } from './schemas/item-wait';
 import type { AttentionAnswerWrite, AttentionLabelWrite } from './store/attention-writes';
-import type { CheckoutClaimedRun, CheckoutUse } from './store/checkout-claim';
+import type { CheckoutClaimedRun, CheckoutUse, ICheckoutPathStore } from './store/checkout-claim';
 import type { WorkflowResumeCursor } from './store/continuation-cursors';
 import type { IWorkflowEventFeed } from './store/event-feed';
 import type {
@@ -168,6 +168,7 @@ export interface IWorkflowRunNodeSessionStore {
 export interface IWorkflowStore
   extends IRunTreeStore,
     IRunResumeStore,
+    ICheckoutPathStore,
     IMetricRecordStore,
     IWorkflowRunNodeSessionStore,
     IResourceStartStore,

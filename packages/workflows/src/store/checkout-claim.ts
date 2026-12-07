@@ -1,5 +1,4 @@
-import { realpath } from 'node:fs/promises';
-import { sameCheckout } from '../checkout-keys';
+import { atCheckout, onePath, type CheckoutPath } from '../checkout-keys';
 import type { WorkflowRun } from '../schemas/workflow-run';
 import { CheckoutMovedError } from './errors';
 
@@ -23,6 +22,11 @@ export interface CheckoutUse {
    */
   workingPath?: string;
   /**
+   * Every spelling stored records hold for the directory the claim or resume names, that path
+   * first (`CheckoutPath`, `resolveCheckoutPath`). Absent means that path alone.
+   */
+  spellings?: readonly string[];
+  /**
    * The run whose node started this one in the foreground. A claim whose checkout that run,
    * or one of its ancestors, holds is refused (`CheckoutHeldError.heldByCaller`): the start
    * would wait for the run that waits for it.
@@ -30,33 +34,34 @@ export interface CheckoutUse {
   callerRunId?: string;
 }
 
-/**
- * `cwd` as the run recorded it, when both paths lead to one directory through a link. The
- * engine asks before it claims or resumes, so a store compares text and reads no file under
- * its lock. A path that does not resolve is left as it is.
- */
-export async function recordedSpelling(
-  { working_path: recorded }: Pick<WorkflowRun, 'working_path'>,
-  cwd: string
-): Promise<string> {
-  if (recorded === null || sameCheckout(recorded, cwd)) return cwd;
-  const [from, to] = await Promise.all(
-    [recorded, cwd].map(path => realpath(path).catch(() => undefined))
-  );
-  return from !== undefined && from === to ? recorded : cwd;
-}
+/** The checkout a claim or resume names: `path` with the spellings `use` resolved for it. */
+export const claimedCheckout = (path: string, use: CheckoutUse | undefined): CheckoutPath =>
+  use?.spellings === undefined ? onePath(path) : { path, spellings: use.spellings };
 
 /**
  * The refusal of a claim or resume in `cwd` of a run that recorded another checkout. Compares
- * text: see `recordedSpelling`.
+ * text, with every spelling of `cwd` (`CheckoutUse.spellings`), so it reads no file.
  */
 export function movedCheckoutRefusal(
   run: Pick<WorkflowRun, 'id' | 'working_path'>,
-  cwd: string | undefined
+  cwd: string | undefined,
+  use?: Pick<CheckoutUse, 'spellings'>
 ): CheckoutMovedError | undefined {
-  return run.working_path === null || cwd === undefined || sameCheckout(run.working_path, cwd)
+  return run.working_path === null ||
+    cwd === undefined ||
+    atCheckout(run.working_path, claimedCheckout(cwd, use))
     ? undefined
     : new CheckoutMovedError(run.id);
+}
+
+/** The checkout paths a store holds for live work, read before a lock (`resolveCheckoutPath`). */
+export interface ICheckoutPathStore {
+  /**
+   * Every distinct checkout path recorded for work that can still hold one: the working path of
+   * a run that is not terminal, an active worktree record, and the launch directory of a start
+   * request still queued or admitted. Spelled as stored.
+   */
+  listCheckoutPaths(): Promise<string[]>;
 }
 
 /** A run its store just made `running`, with what the claim's checkout decision found. */

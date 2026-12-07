@@ -15,6 +15,7 @@
  * admitted runs that have not ended hold it: counting a failed run would stop `--branch` from
  * reusing its worktree.
  */
+import type { CheckoutPath } from '@archon/workflows/checkout-keys';
 import { checkoutHolderIds } from '@archon/workflows/checkout-rule';
 import { readableLaunch } from './unreadable-queue';
 import { readReusableCheckouts } from './reusable-checkouts';
@@ -213,10 +214,13 @@ export const startHoldersSql = (): string => `SELECT r.id, r.status, r.working_p
       ORDER BY r.started_at, r.id`;
 
 /**
- * The runs that hold the checkout at `path` against a start (`checkoutHolderIds`), oldest
- * first. Read under `lockAdmission`, in the transaction that moves the starting run.
+ * The runs that hold the checkout `at` against a start (`checkoutHolderIds`), oldest first.
+ * Read under `lockAdmission`, in the transaction that moves the starting run.
  */
-export async function readStartHolders(query: TransactionQuery, path: string): Promise<string[]> {
+export async function readStartHolders(
+  query: TransactionQuery,
+  at: CheckoutPath
+): Promise<string[]> {
   const { rows } = await query<{
     id: string;
     status: string;
@@ -232,7 +236,28 @@ export async function readStartHolders(query: TransactionQuery, path: string): P
     launch: (row.launch !== null && readableLaunch(row.launch)) || undefined,
   }));
   const reusable = candidates.some(run => run.launch) ? await readReusableCheckouts(query) : [];
-  return checkoutHolderIds(path, candidates, reusable);
+  return checkoutHolderIds(at, candidates, reusable);
+}
+
+/**
+ * The checkout paths held for live work (`ICheckoutPathStore`), read without a lock: each live
+ * run's recorded path, else its admitted launch's directory, and each active worktree record.
+ */
+export async function listCheckoutPaths(): Promise<string[]> {
+  const runs = await pool.query<{ working_path: string | null; launch: unknown }>(
+    startHoldersSql()
+  );
+  const worktrees = await pool.query<{ working_path: string }>(
+    "SELECT DISTINCT working_path FROM remote_agent_isolation_environments WHERE status = 'active'"
+  );
+  const paths = new Set(worktrees.rows.map(row => row.working_path));
+  for (const row of runs.rows) {
+    const path =
+      row.working_path ??
+      ((row.launch !== null && readableLaunch(row.launch)) || undefined)?.execution.cwd;
+    if (path !== undefined) paths.add(path);
+  }
+  return [...paths];
 }
 
 const PREPARING_BINDING_STATUSES = startBindingPreparationStatusSchema.extract([

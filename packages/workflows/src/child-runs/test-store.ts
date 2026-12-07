@@ -2,6 +2,7 @@ import { CANCELLED_REASON_METADATA_KEY } from '../schemas/run-metadata';
 import { inMemoryEventRows, unsetStoreMethods, type InMemoryStoreEvent } from '../test-utils';
 import { readEventsForRuns } from './test-events';
 import { foldDagResumeSnapshot } from '../dag-resume-snapshot';
+import { onePath } from '../checkout-keys';
 import { checkoutHolderIds, decideCheckout } from '../checkout-rule';
 import type { CheckoutClaimedRun, CheckoutUse, IWorkflowStore } from '../store';
 import {
@@ -95,8 +96,8 @@ export class InMemoryStore {
       const live = [...this.runs.values()].map(run => ({ ...run, admitted: false }));
       const decision = decideCheckout({
         id,
-        path,
-        holders: checkoutHolderIds(path, live, []),
+        path: onePath(path),
+        holders: checkoutHolderIds(onePath(path), live, []),
         runs: this.runs,
         alreadyHolds: false,
       });
