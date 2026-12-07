@@ -233,6 +233,7 @@ mock.module('../../workflows/store-adapter', () => ({
       checkCredential: async () => ({ state: 'not_checked', source: 'native' }),
     }),
     loadConfig: async () => ({ assistant: 'claude', assistants: { claude: {} }, commands: {} }),
+    getUserAiPrefs: async () => ({}),
   })),
 }));
 
@@ -590,6 +591,19 @@ describe('dispatchBackgroundWorkflow', () => {
       makeConversation({ id: 'worker-conv-1', platform_conversation_id: 'web-worker-1' })
     );
     mockGetCodebase.mockResolvedValue(makeCodebase());
+  });
+
+  test('a start that needs the preferences of a user who could not be read is refused', async () => {
+    await expect(
+      dispatchBackgroundWorkflow(
+        makeRoutingCtx({ userLookupError: new Error('db down') }),
+        makeTestResolvedWorkflow({
+          name: 'tier-run',
+          nodes: [{ id: 'one', prompt: 'do work', model: 'large' }],
+        })
+      )
+    ).rejects.toThrow('archon doctor');
+    expect(mockCreateWorkflowRun).not.toHaveBeenCalled();
   });
 
   test('credential refusal prevents worker isolation and engine submission', async () => {

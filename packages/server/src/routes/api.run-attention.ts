@@ -159,7 +159,9 @@ const withdrawAttentionItemRoute = createRoute({
       content: { 'application/json': { schema: attentionItemActionResponseSchema } },
       description: 'Withdrawn, or already withdrawn',
     },
-    400: jsonError('The ref names an item a paused run holds, which is answered, not withdrawn'),
+    400: jsonError(
+      'The ref names an item that cannot be withdrawn: only an ask, or the open waits, a completed run left can be'
+    ),
     404: jsonError('Nothing the caller may withdraw has this ref'),
     409: jsonError('The ask was already answered or replaced, or the waits met or replaced'),
     500: jsonError('Server error'),
@@ -478,7 +480,11 @@ export function registerRunAttentionRoutes(
         case 'unknown':
           return apiError(c, 404, `Nothing you may withdraw has ref '${body.ref}'`);
         case 'not_an_ask':
-          return apiError(c, 400, `Item '${body.ref}' is held by a paused run; answer it instead`);
+          return apiError(
+            c,
+            400,
+            `Item '${body.ref}' cannot be withdrawn: only an ask, or the open waits, a completed run left can be`
+          );
         case 'refused':
           return apiError(c, 409, `Item '${body.ref}' was already ${result.closedAs}`);
       }

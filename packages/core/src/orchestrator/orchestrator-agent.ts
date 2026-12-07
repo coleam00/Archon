@@ -6,6 +6,7 @@
  * - Can answer directly or invoke workflows
  * - Does NOT require a project to be selected before starting a conversation
  */
+import { executionUserOf } from '../operations/run-authorization';
 import { createSqlWorkflowOperations, createWorkflowHostStore } from '../workflows/sql-host';
 import { createWorkflowStore } from '../workflows/store-adapter';
 import {
@@ -91,7 +92,8 @@ export async function handleMessage(
 ): Promise<void> {
   const { issueContext, threadContext, parentConversationId, attachedFiles, actor, workflowName } =
     context;
-  const userId = actor.kind === 'user' ? actor.userId : undefined;
+  const sender = executionUserOf(actor);
+  const { userId } = sender;
   // Anchor "is this a slash command" at the true start of the message —
   // leading whitespace (e.g. from a platform that doesn't pre-trim after
   // stripping a bot mention) must not let a command masquerade as a plain
@@ -242,7 +244,7 @@ export async function handleMessage(
       conversation,
       message,
       trimmedMessage,
-      userId,
+      sender,
       codebases,
       workflows,
       config,

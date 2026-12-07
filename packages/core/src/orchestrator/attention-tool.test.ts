@@ -190,6 +190,19 @@ describe('attention tool', () => {
     expect(out).toContain('find / -name zod');
     expect(out).toContain('archon workflow end-turn run-stalled');
     expect(answerWorkflow).not.toHaveBeenCalled();
+
+    const denied = harness([{ ...stalled, user_id: 'user-2' }], null, {
+      kind: 'user',
+      userId: 'user-1',
+    });
+    for (const hidden of [
+      await denied.tool.handler({ action: 'list' }),
+      await denied.tool.handler({ action: 'answer', item: item?.ref ?? '', choose: '["approve"]' }),
+    ]) {
+      expect(hidden).not.toContain('find / -name zod');
+      expect(hidden).not.toContain('end-turn run-stalled');
+    }
+    expect(denied.answerWorkflow).not.toHaveBeenCalled();
   });
 
   test('a chat without a project lists every project, oldest first, as the queue describes each item', async () => {

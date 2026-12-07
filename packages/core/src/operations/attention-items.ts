@@ -310,10 +310,7 @@ async function answerAsk(
 export type AttentionItemWithdrawResult =
   /** Nothing the actor may withdraw has this ref. */
   | { kind: 'unknown' }
-  /**
-   * Only an ask or the waits a completed run left can be withdrawn; a paused run's item is
-   * answered.
-   */
+  /** Only an ask or the waits a completed run left can be withdrawn. */
   | { kind: 'not_an_ask' }
   /** The ask was answered or replaced, or the waits met or replaced; that close stands. */
   | { kind: 'refused'; closedAs: 'answered' | 'replaced' | 'met' }

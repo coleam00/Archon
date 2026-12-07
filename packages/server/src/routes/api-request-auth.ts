@@ -18,13 +18,20 @@ interface WebUserContext {
   role: User['role'];
 }
 
+/** `failed`: the request may name a user, and the lookup that would say could not finish. */
+type WebUserLookup =
+  | { kind: 'user'; user: WebUserContext }
+  | { kind: 'absent' }
+  | { kind: 'failed'; error: Error };
+
 /**
  * Trusted proxy headers require a proxy that strips client-supplied values, or
  * a loopback-only server. Missing identity leaves solo requests unattributed;
  * the API gate maps it to 401 when authentication is required.
  */
-export async function resolveAuthContext(c: Context): Promise<WebUserContext | undefined> {
+async function lookUpWebUser(c: Context): Promise<WebUserLookup> {
   const auth = getAuth();
+  let sessionError: Error | undefined;
   if (auth) {
     try {
       const session = await auth.api.getSession({ headers: c.req.raw.headers });
@@ -34,41 +41,66 @@ export async function resolveAuthContext(c: Context): Promise<WebUserContext | u
           session.user.id,
           session.user.name ?? session.user.email ?? undefined
         );
-        return { userId: user.id, role: user.role };
+        return { kind: 'user', user: { userId: user.id, role: user.role } };
       }
     } catch (err) {
       // Proxy-authenticated installs can keep attributing requests during a
       // session-backend outage. Without a header the API gate fails closed.
+      sessionError = err as Error;
       getLog().warn({ err: err as Error, path: c.req.path }, 'web.session_resolve_failed');
     }
   }
 
   const headerName = webAuthHeaderName();
   const headerVal = c.req.header(headerName)?.trim();
-  if (!headerVal) return undefined;
+  if (!headerVal) {
+    return sessionError ? { kind: 'failed', error: sessionError } : { kind: 'absent' };
+  }
   try {
     const user = await userDb.findOrCreateUserByPlatformIdentity('web', headerVal, headerVal);
-    return { userId: user.id, role: user.role };
+    return { kind: 'user', user: { userId: user.id, role: user.role } };
   } catch (err) {
     // Attribution is best-effort; the strict credential guard reports 503.
     getLog().warn(
       { err: err as Error, headerPresent: true, path: c.req.path },
       'web.user_resolve_failed'
     );
-    return undefined;
+    return { kind: 'failed', error: err as Error };
   }
 }
 
-export async function resolveRunActor(c: Context): Promise<RunActor> {
-  const identity = await resolveAuthContext(c);
-  if (identity) return { kind: 'user', userId: identity.userId };
-  const headerName = webAuthHeaderName();
-  const suppliedIdentity = Boolean(c.req.header(headerName)?.trim());
-  return { kind: isWebAuthEnabled() || suppliedIdentity ? 'unidentified' : 'operator' };
+/**
+ * Whether the API gate lets a request in. A failed lookup reads as signed out, so a caller
+ * that acts for the user takes `resolveRunActor` or `resolveWebUserId` instead.
+ */
+export async function resolveAuthContext(c: Context): Promise<WebUserContext | undefined> {
+  const lookup = await lookUpWebUser(c);
+  return lookup.kind === 'user' ? lookup.user : undefined;
 }
 
+export async function resolveRunActor(c: Context): Promise<RunActor> {
+  const lookup = await lookUpWebUser(c);
+  if (lookup.kind === 'user') return { kind: 'user', userId: lookup.user.userId };
+  if (lookup.kind === 'failed') return { kind: 'unresolved', error: lookup.error };
+  return { kind: isWebAuthEnabled() ? 'unidentified' : 'operator' };
+}
+
+/** The caller's user id, undefined for an anonymous request. Throws when the lookup failed. */
 export async function resolveWebUserId(c: Context): Promise<string | undefined> {
-  return (await resolveAuthContext(c))?.userId;
+  const lookup = await lookUpWebUser(c);
+  if (lookup.kind === 'failed') throw lookup.error;
+  return lookup.kind === 'user' ? lookup.user.userId : undefined;
+}
+
+/** {@link resolveWebUserId} for a route that answers a failed lookup itself, with a 503. */
+export async function identifyOptionalWebUser(
+  c: Context
+): Promise<{ userId?: string } | { error: Response }> {
+  const lookup = await lookUpWebUser(c);
+  if (lookup.kind === 'failed') {
+    return { error: apiError(c, 503, 'Could not verify web identity — backend unavailable') };
+  }
+  return lookup.kind === 'user' ? { userId: lookup.user.userId } : {};
 }
 
 /**

@@ -45,16 +45,6 @@ function useAttentionActions(runId: string): AttentionActions {
   return { busy, error, resolve };
 }
 
-function PromotedWaitPointer({ run }: { run: Run }): ReactElement {
-  return (
-    <div className="mt-2 rounded border border-warning/25 bg-warning/[0.05] px-3 py-2 text-console-12 text-warning">
-      {run.attention?.kind === 'usage_limit'
-        ? 'Waiting on a provider limit — see the banner at the top.'
-        : 'Waiting for your input — see the banner at the top.'}
-    </div>
-  );
-}
-
 function AttentionActionButtons({
   attention,
   actions,
@@ -194,7 +184,6 @@ function PausedRunSection({
   const paused = run.status === 'paused';
   return (
     <>
-      {paused && inputPromoted ? <PromotedWaitPointer run={run} /> : null}
       {paused && !inputPromoted && run.wait != null ? (
         <WaitPanel run={run} wait={run.wait} actions={actions} />
       ) : null}
@@ -228,7 +217,7 @@ export function RunAttention({
   /** The owning card's or row's `useStallClock` sample, shared with its status label. */
   now: number;
   /**
-   * Promoted runs show a pointer instead of duplicating the banner's actions.
+   * The banner above the feed holds this run's actions, so the card does not repeat them.
    * Dismissing the banner restores the inline controls.
    */
   inputPromoted: boolean;
