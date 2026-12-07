@@ -4,7 +4,6 @@
  * chat model and its model tiers.
  */
 import { confirm, isCancel, log, multiselect, note, select, text } from '@clack/prompts';
-import { existsSync, readFileSync } from 'fs';
 import { join } from 'path';
 import { getRegisteredProviders, registerProvider, providerRegistry } from '@archon/providers';
 import { MAINTAINED_PROVIDER_IDS, isMaintainedProvider } from '@archon/provider-contract';
@@ -21,6 +20,8 @@ import {
   BUNDLED_VERSION,
   getPluginsPath,
 } from '@archon/paths';
+import { logConfigWarnings, readConfigFileAtSync } from '@archon/core/config/config-file';
+import type { GlobalConfig } from '@archon/core/config';
 import { setInstallDefault } from './ai';
 import { DEFAULT_CHAT_MODEL_OPTIONS } from './setup-model-options';
 import type { CheckResult } from './doctor-check';
@@ -46,55 +47,45 @@ const KEEP_MODEL = '__keep__';
 const CUSTOM_MODEL = '__custom__';
 
 /**
- * Best-effort read of the install-scope default chat model
- * (`assistants.<provider>.model` in ~/.archon/config.yaml) so a setup re-run
- * surfaces the current value (#1999). Hint-only: any read/parse failure
- * returns undefined rather than blocking the wizard — the authoritative parse
- * happens in @archon/core's config loader at runtime.
+ * `~/.archon/config.yaml` read through the config file schema, for setup hints. A file
+ * that does not load is reported and shows no saved value; the hint never blocks setup.
  */
-export function readInstallDefaultModel(
-  provider: string,
-  configPath: string = join(pathsGetArchonHome(), 'config.yaml')
-): string | undefined {
+function readInstallConfig(configPath: string): GlobalConfig | undefined {
   try {
-    if (!existsSync(configPath)) return undefined;
-    const parsed: unknown = Bun.YAML.parse(readFileSync(configPath, 'utf-8'));
-    if (typeof parsed !== 'object' || parsed === null) return undefined;
-    const assistants = (parsed as Record<string, unknown>).assistants;
-    if (typeof assistants !== 'object' || assistants === null) return undefined;
-    const entry = (assistants as Record<string, unknown>)[provider];
-    if (typeof entry !== 'object' || entry === null) return undefined;
-    const model = (entry as Record<string, unknown>).model;
-    if (typeof model !== 'string') return undefined;
-    const trimmed = model.trim();
-    // 'inherit' means "no explicit model" in assistant config — treat as unset.
-    return trimmed.length > 0 && trimmed !== 'inherit' ? trimmed : undefined;
-  } catch {
-    // Intentional best-effort fallback: an unreadable/malformed config.yaml
-    // must not break setup; the prompt just won't show a current value.
+    const read = readConfigFileAtSync(configPath, 'global');
+    if (read) logConfigWarnings(configPath, 'global', read.warnings);
+    return read?.config;
+  } catch (error) {
+    log.warning(
+      `Could not load ${configPath} (${(error as Error).message}), so setup shows no saved value from it.`
+    );
     return undefined;
   }
 }
 
 /**
- * Best-effort check for a non-empty `tiers:` block in ~/.archon/config.yaml,
- * mirroring readInstallDefaultModel's read: a setup re-run on an install that
- * already configured tiers must not warn that tiers are missing. Any
- * read/parse failure reports "not configured" — the authoritative parse
- * happens in @archon/core's config loader at runtime.
+ * The install-scope default chat model (`assistants.<provider>.model` in
+ * ~/.archon/config.yaml), so a setup re-run surfaces the current value (#1999).
+ */
+export function readInstallDefaultModel(
+  provider: string,
+  configPath: string = join(pathsGetArchonHome(), 'config.yaml')
+): string | undefined {
+  const model = readInstallConfig(configPath)?.assistants?.[provider]?.model;
+  if (typeof model !== 'string') return undefined;
+  const trimmed = model.trim();
+  // 'inherit' means "no explicit model" in assistant config — treat as unset.
+  return trimmed.length > 0 && trimmed !== 'inherit' ? trimmed : undefined;
+}
+
+/**
+ * Whether ~/.archon/config.yaml has a non-empty `tiers:` block, so a setup re-run on an
+ * install that already configured tiers does not warn that tiers are missing.
  */
 export function readInstallTiersConfigured(
   configPath: string = join(pathsGetArchonHome(), 'config.yaml')
 ): boolean {
-  try {
-    if (!existsSync(configPath)) return false;
-    const parsed: unknown = Bun.YAML.parse(readFileSync(configPath, 'utf-8'));
-    if (typeof parsed !== 'object' || parsed === null) return false;
-    const tiers = (parsed as Record<string, unknown>).tiers;
-    return typeof tiers === 'object' && tiers !== null && Object.keys(tiers).length > 0;
-  } catch {
-    return false;
-  }
+  return Object.keys(readInstallConfig(configPath)?.tiers ?? {}).length > 0;
 }
 
 /**

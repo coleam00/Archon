@@ -8,6 +8,7 @@
  * warning: an older and a newer binary may read the same file. Messages carry key paths,
  * never values, because config can hold secrets.
  */
+import { readFileSync } from 'fs';
 import { readFile } from 'fs/promises';
 import type { z } from '@hono/zod-openapi';
 // The leaf module, not the package root: admission reads config through here on every
@@ -27,6 +28,8 @@ import {
 } from './config-validation';
 
 export type { ConfigFileScope };
+// The errors a read throws, for callers that import only this module.
+export { ConfigParseError, InvalidConfigError };
 
 export interface ConfigWarning {
   /** Dotted key path, such as `concurrency.maxConversationz`. */
@@ -306,6 +309,47 @@ export async function readConfigFileAt(
     throw error;
   }
   return validateConfigMapping(parseConfigMapping(content, configPath, scope), configPath, scope);
+}
+
+/** `readConfigFileAt` for synchronous callers (CLI setup prompts). */
+export function readConfigFileAtSync(
+  configPath: string,
+  scope: 'global'
+): ConfigFileRead<GlobalConfig> | undefined;
+export function readConfigFileAtSync(
+  configPath: string,
+  scope: 'repo'
+): ConfigFileRead<RepoConfig> | undefined;
+export function readConfigFileAtSync(
+  configPath: string,
+  scope: ConfigFileScope
+): ConfigFileRead<GlobalConfig | RepoConfig> | undefined;
+export function readConfigFileAtSync(
+  configPath: string,
+  scope: ConfigFileScope
+): ConfigFileRead<GlobalConfig | RepoConfig> | undefined {
+  let content: string;
+  try {
+    content = readFileSync(configPath, 'utf-8');
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+    throw error;
+  }
+  return validateConfigMapping(parseConfigMapping(content, configPath, scope), configPath, scope);
+}
+
+/**
+ * The `forge:` block of the install config at `configPath`, read through the file schema,
+ * for `hostForgeDiscovery`; `@archon/forge` validates the block itself. `{}` when the file
+ * or the block is absent. Logs the file's warnings once per process, as the loader does.
+ */
+export async function readForgeBlock(configPath: string): Promise<unknown> {
+  const read = await readConfigFileAt(configPath, 'global');
+  if (read === undefined) return {};
+  logConfigWarnings(configPath, 'global', read.warnings);
+  // Only an absent block defaults; an explicit `forge:` with nothing under it reaches the
+  // forge schema, which refuses it, so a placeholder never turns on default discovery.
+  return read.config.forge === undefined ? {} : read.config.forge;
 }
 
 /**

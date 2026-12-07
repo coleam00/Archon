@@ -22,6 +22,7 @@ import type { LaunchBase } from './workflow-run-config';
 import type { RunWorkspace } from './workflow-run-launch';
 import { mkdir } from 'node:fs/promises';
 import { loadRepoConfig } from '@archon/core/config/config-loader';
+import type { ContainerConfig } from '@archon/core/config';
 import type { OverlayMode } from '@archon/workflows/container-context';
 import { getWorkflowEventEmitter } from '@archon/workflows/event-emitter';
 import { resolveProjectPaths } from '@archon/workflows/run-paths';
@@ -52,43 +53,19 @@ import {
 const DEFAULT_RUNNER_IMAGE = 'archon-runner:latest';
 
 /**
- * Resolve the container backend config from the merged `container` config,
- * applying Phase B defaults (bridge network, 4 GiB memory, 512 pids).
- *
- * `container.*` comes from hand-parsed YAML (not Zod), so the values are
- * untrusted at runtime despite their static types — validate them here. In
- * particular `network` must be `bridge`/`none`: a stray `host` would otherwise
- * flow straight to `docker run --network host` and drop the network isolation.
+ * The container backend config from the merged `container` config, with Phase B defaults
+ * (bridge network, 4 GiB memory, 512 pids). The config file schema has already refused a
+ * `network` other than `bridge`/`none` (no `docker run --network host`) and a count that
+ * is not a positive integer.
  */
 export function resolveContainerBackendConfig(
-  cfg: { image?: string; network?: string; memoryMb?: number; pidsLimit?: number } | undefined
+  cfg: ContainerConfig | undefined
 ): ContainerBackendConfig {
-  const network = cfg?.network;
-  if (network !== undefined && network !== 'bridge' && network !== 'none') {
-    throw new Error(
-      `Invalid container.network '${network}' in .archon/config.yaml — must be ` +
-        "'bridge' or 'none'. Host networking is not allowed for container isolation."
-    );
-  }
-  // Positive INTEGERS — `docker run --memory`/`--pids-limit` reject fractions,
-  // and Number.isFinite alone would let `512.5` through to a runtime docker error.
-  const memoryMb = cfg?.memoryMb;
-  if (memoryMb !== undefined && (!Number.isInteger(memoryMb) || memoryMb <= 0)) {
-    throw new Error(
-      `Invalid container.memoryMb '${String(memoryMb)}' — must be a positive integer (MiB).`
-    );
-  }
-  const pidsLimit = cfg?.pidsLimit;
-  if (pidsLimit !== undefined && (!Number.isInteger(pidsLimit) || pidsLimit <= 0)) {
-    throw new Error(
-      `Invalid container.pidsLimit '${String(pidsLimit)}' — must be a positive integer.`
-    );
-  }
   return {
     image: cfg?.image?.trim() || DEFAULT_RUNNER_IMAGE,
-    network: network ?? 'bridge',
-    memoryMb: memoryMb ?? 4096,
-    pidsLimit: pidsLimit ?? 512,
+    network: cfg?.network ?? 'bridge',
+    memoryMb: cfg?.memoryMb ?? 4096,
+    pidsLimit: cfg?.pidsLimit ?? 512,
   };
 }
 
