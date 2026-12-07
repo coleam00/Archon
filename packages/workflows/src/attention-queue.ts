@@ -452,17 +452,29 @@ async function rootRun(
   );
 }
 
+/** Whether the owner of the top-level run `root` is proven gone. */
+type LostRootCheck = (root: WorkflowRun) => boolean | Promise<boolean>;
+
+/**
+ * The items `run` holds for `attention`. This is where a lost owner replaces stalls: a process
+ * that died mid-call leaves them on its rows, so once the top-level run's owner is proven gone,
+ * no run of its tree holds one. The list, the single read and the stream all come through here.
+ */
 async function itemsFor(
   source: AttentionQueueSource,
   run: WorkflowRun,
   attention: QueuedRunAttention,
-  codebases: CodebaseCache
+  codebases: CodebaseCache,
+  isLostRoot: LostRootCheck
 ): Promise<RunAttentionQueueItem[]> {
+  const root = await rootRun(source.store, run);
+  if (attention.kind === 'stalled_tool_calls' && root !== null && (await isLostRoot(root)))
+    return [];
   return toAttentionQueueItems(run, attention, {
     codebase: await codebaseFor(source, run, codebases),
     branch: await source.branchOf(run),
     // Only a run started for an item has one, so most reads skip the store.
-    ...(await queueItemOf(source.store, (await rootRun(source.store, run))?.item_id ?? null)),
+    ...(await queueItemOf(source.store, root?.item_id ?? null)),
     // The wait stores no provider, so a binary that reads it strictly still reads it.
     ...(attention.kind === 'usage_limit'
       ? {
@@ -498,15 +510,17 @@ async function ownQueuedAttention(
 /**
  * The items `run` holds on its own: one for a paused run, one per stalled stream of a
  * running run, and none for any other run or for a parent whose walk reaches a child,
- * which is an item by its own row. The list and the stream use this one rule.
+ * which is an item by its own row. The list and the stream use this one rule; the list
+ * passes `isLostRoot` from the owners it already observed.
  */
 export async function attentionQueueItemsForRun(
   source: AttentionQueueSource,
   run: WorkflowRun,
-  codebases: CodebaseCache = new Map()
+  codebases: CodebaseCache = new Map(),
+  isLostRoot: LostRootCheck = async root => (await observeLostOwner(source, root)) !== null
 ): Promise<RunAttentionQueueItem[]> {
   const attention = await ownQueuedAttention(source, run);
-  return attention === undefined ? [] : itemsFor(source, run, attention, codebases);
+  return attention === undefined ? [] : itemsFor(source, run, attention, codebases, isLostRoot);
 }
 
 /**
@@ -516,10 +530,10 @@ export async function attentionQueueItemsForRun(
 async function ownerLostItem(
   source: AttentionQueueSource,
   run: WorkflowRun,
-  lost: LostOwner | null | undefined,
+  lost: LostOwner | null,
   codebases: CodebaseCache
 ): Promise<RunAttentionQueueItem | null> {
-  if (lost == null || run.parent_run_id !== null) return null;
+  if (lost === null || run.parent_run_id !== null) return null;
   const sources: AttentionQueueItemSources = {
     codebase: await codebaseFor(source, run, codebases),
     branch: await source.branchOf(run),
@@ -540,21 +554,27 @@ async function ownerLostItem(
   };
 }
 
-/** The `owner_lost` items, in the store's order; a run already in `reported` is not repeated. */
-async function ownerLostItems(
+/** What proves the owner of `run` gone, observed now; null when nothing does. */
+async function observeLostOwner(
   source: AttentionQueueSource,
-  reported: ReadonlySet<string>
+  run: WorkflowRun
+): Promise<LostOwner | null> {
+  if (source.ownerLost === undefined) return null;
+  return (await observeLostOwners(source.ownerLost, [run]))[0] ?? null;
+}
+
+/** The `owner_lost` items, in the store's order, and the runs the scan could not read. */
+async function ownerLostItems(
+  source: AttentionQueueSource
 ): Promise<AttentionRead<RunAttentionQueueItem>[]> {
   if (source.ownerLost === undefined) return [];
   const { values, degraded } = splitAttentionRead(await source.ownerLost.runs());
   const top = values.filter(run => run.parent_run_id === null);
   const lost = await observeLostOwners(source.ownerLost, top);
   const codebases: CodebaseCache = new Map();
-  const items: AttentionRead<RunAttentionQueueItem>[] = degraded.filter(
-    run => !reported.has(run.runId)
-  );
+  const items: AttentionRead<RunAttentionQueueItem>[] = [...degraded];
   for (const [index, run] of top.entries()) {
-    const item = await ownerLostItem(source, run, lost[index], codebases);
+    const item = await ownerLostItem(source, run, lost[index] ?? null, codebases);
     if (item !== null) items.push(item);
   }
   return items;
@@ -565,38 +585,14 @@ async function readOwnerLostItem(
   source: AttentionQueueSource,
   run: WorkflowRun
 ): Promise<RunAttentionQueueItem | null> {
-  if (source.ownerLost === undefined) return null;
-  const [lost] = await observeLostOwners(source.ownerLost, [run]);
-  return ownerLostItem(source, run, lost, new Map());
-}
-
-/**
- * `held` without the stalls of runs `lost` lists, sub-runs included: a process that died
- * mid-call leaves its stall on the row, and the gone owner is what someone has to act on.
- */
-async function withoutLostStalls(
-  source: AttentionQueueSource,
-  held: readonly AttentionRead<RunAttentionQueueItem>[],
-  lost: readonly AttentionRead<RunAttentionQueueItem>[]
-): Promise<AttentionRead<RunAttentionQueueItem>[]> {
-  const gone = new Set(splitAttentionRead(lost).values.map(item => item.run.id));
-  if (gone.size === 0) return [...held];
-  const kept: AttentionRead<RunAttentionQueueItem>[] = [];
-  for (const item of held) {
-    if (!isAttentionDegraded(item) && item.kind === 'stalled') {
-      const { id, parentRunId } = item.run;
-      const root = parentRunId === null ? id : (await rootRun(source.store, parentRunId))?.id;
-      if (root !== undefined && gone.has(root)) continue;
-    }
-    kept.push(item);
-  }
-  return kept;
+  return ownerLostItem(source, run, await observeLostOwner(source, run), new Map());
 }
 
 /** The items the store's queue rows hold, in the rows' order. */
 async function runAttentionQueueItems(
   source: AttentionQueueSource,
-  runs: readonly AttentionRead<WorkflowRun>[]
+  runs: readonly AttentionRead<WorkflowRun>[],
+  isLostRoot: LostRootCheck
 ): Promise<AttentionRead<RunAttentionQueueItem>[]> {
   const unreadableIds = new Set(splitAttentionRead(runs).degraded.map(report => report.runId));
   const reportedUnreadableRun = new Error('Run already reported unreadable by attention batch');
@@ -628,7 +624,7 @@ async function runAttentionQueueItems(
       continue;
     }
     try {
-      items.push(...(await attentionQueueItemsForRun(batchSource, run, codebases)));
+      items.push(...(await attentionQueueItemsForRun(batchSource, run, codebases, isLostRoot)));
     } catch (error) {
       if (error === reportedUnreadableRun) continue;
       if (error !== unreadableDescendant) throw error;
@@ -649,15 +645,15 @@ export async function listAttentionQueue(
   source: AttentionQueueSource,
   runs?: readonly AttentionRead<WorkflowRun>[]
 ): Promise<AttentionRead<AttentionQueueItem>[]> {
-  const held = await runAttentionQueueItems(
-    source,
-    runs ?? (await source.store.listAttentionQueueRows())
-  );
+  const rows = runs ?? (await source.store.listAttentionQueueRows());
+  const lost = await ownerLostItems(source);
+  const lostRoots = new Set(splitAttentionRead(lost).values.map(item => item.run.id));
+  const held = await runAttentionQueueItems(source, rows, root => lostRoots.has(root.id));
+  // A run both reads could not read is reported once.
   const reported = new Set(splitAttentionRead(held).degraded.map(report => report.runId));
-  const lost = await ownerLostItems(source, reported);
   return [
-    ...(await withoutLostStalls(source, held, lost)),
-    ...lost,
+    ...held,
+    ...lost.filter(entry => !isAttentionDegraded(entry) || !reported.has(entry.runId)),
     ...((await source.itemsWithoutRun?.()) ?? []),
   ];
 }
@@ -684,12 +680,14 @@ async function readRunQueueItems(
       : await source.store.getWorkflowRun(resolution.attention.runId);
   const attention = holder === null ? undefined : queuedRunAttention(holder, resolution.attention);
   if (holder === null || attention === undefined) return [];
-  if (attention.kind === 'stalled_tool_calls' && run.parent_run_id !== null) {
-    const root = await rootRun(source.store, run);
-    const lostRoot = root === null ? null : await readOwnerLostItem(source, root);
-    if (lostRoot !== null) return [lostRoot];
-  }
-  return itemsFor(source, holder, attention, new Map());
+  const lostRoots: RunAttentionQueueItem[] = [];
+  const items = await itemsFor(source, holder, attention, new Map(), async root => {
+    const lostRoot = await readOwnerLostItem(source, root);
+    if (lostRoot !== null) lostRoots.push(lostRoot);
+    return lostRoot !== null;
+  });
+  // The gone owner stands in for the stalls it replaced.
+  return [...lostRoots, ...items];
 }
 
 /**

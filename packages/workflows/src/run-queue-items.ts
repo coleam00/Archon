@@ -91,13 +91,16 @@ function stalledItems(
   sources: AttentionQueueItemSources
 ): RunAttentionQueueItem[] {
   const held = heldRun(run, sources);
-  const streams = new Map<string, StalledAttention['calls']>();
-  for (const call of attention.calls)
-    streams.set(call.streamId, [...(streams.get(call.streamId) ?? []), call]);
+  type Call = StalledAttention['calls'][number];
+  const streams = new Map<string, [Call, ...Call[]]>();
+  for (const call of attention.calls) {
+    const calls = streams.get(call.streamId);
+    if (calls === undefined) streams.set(call.streamId, [call]);
+    else calls.push(call);
+  }
   const items: RunAttentionQueueItem[] = [];
   for (const [streamId, calls] of streams) {
     const [first] = calls;
-    if (first === undefined) continue;
     items.push({
       kind: 'stalled',
       ref: runItemRef(run.id, streamId),

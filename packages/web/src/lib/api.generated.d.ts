@@ -2139,7 +2139,7 @@ export interface paths {
             'application/json': components['schemas']['AttentionItemActionResponse'];
           };
         };
-        /** @description The ref names an item a paused run holds, which is answered, not withdrawn */
+        /** @description The ref names an item that cannot be withdrawn: only an ask, or the open waits, a completed run left can be */
         400: {
           headers: {
             [name: string]: unknown;

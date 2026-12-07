@@ -2166,7 +2166,7 @@ instead of `settled`. A refusal exits 1 and prints `{ ok: false, error, message 
 `error` is `unknown` (nothing the caller may answer has the ref), `closed`, `moved`,
 `takes_no_answer` (an overdue wait is withdrawn, not answered), `already_answered`,
 `already_replaced`, `already_met` (waits an event already met), `not_an_ask` (a
-`--withdraw` of an item a paused run holds) or `error`. Withdrawing an ask or waits that are
+`--withdraw` of any other item, which cannot be withdrawn) or `error`. Withdrawing an ask or waits that are
 already withdrawn is not a refusal: it exits 0 with `{ ok: true, action: "withdraw",
 unchanged: true }`. The HTTP equivalents are
 `POST /api/attention/answer` and `POST /api/attention/withdraw`.

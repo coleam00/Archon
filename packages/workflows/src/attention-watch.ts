@@ -87,8 +87,8 @@ export type RunOwnerLossWatch = (
 
 /** What a host gives the watch beyond the store. */
 export interface AttentionWatchHost
-  extends Pick<AttentionQueueSource, 'branchOf' | 'itemsWithoutRun'> {
-  /** Without it the stream reports no `owner_lost`. */
+  extends Pick<AttentionQueueSource, 'branchOf' | 'itemsWithoutRun' | 'ownerLost'> {
+  /** Reports lost owners as lines; `ownerLost` decides which stalls they replace. Without it the stream reports no `owner_lost`. */
   ownerLoss?: RunOwnerLossWatch;
   doorbell?: WorkflowEventDoorbell;
 }
@@ -190,6 +190,7 @@ export async function watchAttentionQueue(
     store,
     branchOf: host.branchOf,
     ...(host.itemsWithoutRun === undefined ? {} : { itemsWithoutRun: host.itemsWithoutRun }),
+    ...(host.ownerLost === undefined ? {} : { ownerLost: host.ownerLost }),
   };
   const bookmarkIntervalMs = options.bookmarkIntervalMs ?? DEFAULT_BOOKMARK_INTERVAL_MS;
   const pollIntervalMs = options.pollIntervalMs ?? DEFAULT_POLL_INTERVAL_MS;
@@ -314,7 +315,9 @@ export async function watchAttentionQueue(
 
   // 1. Refill the open set on every connect, reporting rows we cannot read.
   const { values, degraded } = splitAttentionRead(await listAttentionQueue(source));
-  const snapshot = selectAttentionQueue(values, {
+  // A lost owner is a line of its own here, never an open item.
+  const items = values.filter(item => item.kind !== 'owner_lost');
+  const snapshot = selectAttentionQueue(items, {
     scope,
     labels,
     order: { by: 'age' },
@@ -376,10 +379,7 @@ export async function watchAttentionQueue(
   ): Promise<RunView | null> => {
     const run = await store.getWorkflowRun(runId);
     if (run === null) return null;
-    const held = await attentionQueueItemsForRun(source, run, cache);
-    // A lost owner's stall is stale, and its `owner_lost` line says what to act on.
-    const ownerGone = lost.has(runId) && lost.get(runId) === executionClaim(run.metadata);
-    const items = ownerGone ? held.filter(item => item.kind !== 'stalled') : held;
+    const items = await attentionQueueItemsForRun(source, run, cache);
     return { run, items, project: await runProject(source, run, cache) };
   };
   const viewOf = (runId: string): Promise<RunView | null> => {
@@ -536,12 +536,19 @@ export async function watchAttentionQueue(
   };
 
   /**
-   * Close the stalls of runs whose owner this stream reported gone. A dead owner commits no
-   * event that would reconcile its run, so this runs each time the tail reaches the head.
+   * Read the runs with an open stall again. A dead owner commits no event that would reconcile
+   * its tree's runs, so this runs each time the tail reaches the head.
    */
-  const closeLostStalls = async (): Promise<void> => {
-    for (const item of [...open.values()])
-      if (item.kind === 'stalled' && lost.has(item.run.id)) await resolve(item, position(), null);
+  const reconcileStalls = async (): Promise<void> => {
+    const stalled = [...open.values()].flatMap(item =>
+      item.kind === 'stalled' ? [item.run.id] : []
+    );
+    for (const runId of new Set(stalled)) {
+      const view = await projectRun(runId);
+      // An event still to be delivered owns any other change to the run.
+      if (view?.run.status === 'running' && view.items.length === 0)
+        await reconcile(runId, view, position());
+    }
   };
 
   /**
@@ -719,7 +726,7 @@ export async function watchAttentionQueue(
             reconcileItemsWithoutRun
           );
           await refreshPriorities();
-          await closeLostStalls();
+          await reconcileStalls();
         } finally {
           await armRunning(true);
         }

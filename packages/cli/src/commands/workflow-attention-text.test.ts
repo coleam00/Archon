@@ -1,4 +1,4 @@
-import { expect, test } from 'bun:test';
+import { expect, setSystemTime, test } from 'bun:test';
 import type { AttentionQueueItem } from '@archon/workflows/attention-queue';
 import type { AttentionQueueScope } from '@archon/workflows/attention-query';
 import { refusedStartLines } from '@archon/workflows/attention-text';
@@ -526,30 +526,39 @@ test('a missing file setting points the fix at whoever owns the value', () => {
   expect(refused('project')).toContain('.archon/packs');
 });
 
-test('a stall names its node, how long it was quiet, each open call and both actions', () => {
-  const ago = (minutes: number): string => new Date(Date.now() - minutes * 60_000).toISOString();
-  const block = opened({
+test('a stall names its node, how long it was quiet, each open call and how to end it', () => {
+  setSystemTime(new Date('2026-12-07T06:00:00.000Z'));
+  const call = {
+    startedAt: '2026-12-07T02:30:00.000Z',
+    lastProgressAt: '2026-12-07T02:40:00.000Z',
+  };
+  const stall: AttentionQueueItem = {
     ...base,
     labels: {},
     kind: 'stalled',
     ref: 'run-1:stream',
-    pausedAt: ago(5),
+    pausedAt: '2026-12-07T05:55:00.000Z',
     run: { ...held, node: 'inspect' },
     provider: 'codex',
-    quietSince: ago(200),
+    quietSince: '2026-12-07T02:40:00.000Z',
     calls: [
-      {
-        toolCallId: 'call-1',
-        name: 'shell',
-        title: 'find /\n-name zod',
-        startedAt: ago(210),
-        lastProgressAt: ago(200),
-      },
+      { ...call, toolCallId: 'call-1', name: 'shell', title: 'find /\n-name zod' },
+      { ...call, toolCallId: 'call-2', name: 'web_search', startedAt: '2026-12-07T05:00:00.000Z' },
     ],
-  });
-  expect(block).toContain('stalled, noticed 5m ago');
-  expect(block).toContain('inspect: no progress on its open calls for 3h 20m');
-  expect(block).toContain('open call: shell: find / -name zod (running 3h 30m)');
-  expect(block).toContain('discards their unfinished work: archon workflow end-turn run-1;');
-  expect(block).toContain('or keep waiting');
+  };
+  try {
+    const listed = attentionListBlocks([stall]).map(block => block.join('\n'));
+    expect(listed).toHaveLength(1);
+    for (const block of [opened(stall), ...listed])
+      for (const fact of [
+        'inspect',
+        '3h 20m',
+        'shell: find / -name zod (running 3h 30m)',
+        'web_search (running 1h 0m)',
+        'archon workflow end-turn run-1',
+      ])
+        expect(block).toContain(fact);
+  } finally {
+    setSystemTime();
+  }
 });
