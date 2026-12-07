@@ -16,7 +16,7 @@ The host is the Archon process that runs your plugin. Do not repeat these decisi
 | Question | Who decides |
 | --- | --- |
 | Which plugin serves a repository | The host matches the remote's `host[:port]` with the hosts your metadata claims and the operator's `forge.hosts`. |
-| Which credential to use | The host reads the variables named in your `token_env`, or the operator's `token_env`, and passes the value as `ARCHON_FORGE_TOKEN`. |
+| Which credential to use | The host reads the variables named in your `token_env`, and passes the value as `ARCHON_FORGE_TOKEN`. If the operator's config sets `token_env` for the plugin or the host, the host reads only that variable; the host's setting wins. |
 | Whether an operation is supported | The host refuses an operation your metadata does not list, before it starts the plugin for it. |
 | Whether to retry | The host repeats a read that fails with `unavailable` or `rate_limited`. It never repeats a write. |
 | Whether an answer is valid | The host checks each answer with the operation's schema and against the request. |
@@ -110,18 +110,20 @@ The host does not read your forge's error text, and neither should you. Choose t
 import type { ForgeError, PrRef } from '@archon/forge';
 import { z } from 'zod';
 
+// Archon refuses a pull request record with an empty name, so an empty one is refused here.
+const text = z.string().trim().min(1);
 const pullSchema = z.object({
   url: z.url(),
   state: z.enum(['open', 'closed', 'merged']),
   draft: z.boolean(),
   /** `repo` is the fork a pull request comes from, or null when it was deleted. */
-  head: z.object({ branch: z.string(), sha: z.string(), repo: z.string().nullable() }),
-  base: z.object({ branch: z.string(), sha: z.string() }),
+  head: z.object({ branch: text, sha: text, repo: text.nullable() }),
+  base: z.object({ branch: text, sha: text }),
 });
 export type Pull = z.infer<typeof pullSchema>;
 const checkSchema = z.object({
-  id: z.string(),
-  name: z.string(),
+  id: text,
+  name: text,
   status: z.enum(['queued', 'running', 'done']),
   passed: z.boolean().nullable(),
 });
@@ -220,7 +222,8 @@ import { metadata } from './metadata';
 type Request<Op extends ForgeRequest['op']> = Extract<ForgeRequest, { op: Op }>;
 
 /** `git@host:owner/repo.git`, or an http(s) or ssh URL. Anything else is not ours. */
-function parseRemote(remote: string | null): RepoRef | null {
+function parseRemote(value: string | null): RepoRef | null {
+  const remote = value?.trim();
   if (!remote) return null;
   let host: string;
   let path: string;
@@ -229,10 +232,14 @@ function parseRemote(remote: string | null): RepoRef | null {
     host = scp[1].toLowerCase();
     path = scp[2];
   } else {
-    const parsed = parseRemoteUrl(remote);
-    if (!['http:', 'https:', 'ssh:'].includes(parsed.url.protocol)) return null;
-    host = parsed.host;
-    path = parsed.pathname;
+    try {
+      const parsed = parseRemoteUrl(remote);
+      if (!['http:', 'https:', 'ssh:'].includes(parsed.url.protocol)) return null;
+      host = parsed.host;
+      path = decodeURIComponent(parsed.pathname);
+    } catch {
+      return null;
+    }
   }
   const segments = path.replace(/^\/+|\/+$/g, '').replace(/\.git$/, '').split('/');
   // This forge has exactly owner/repo. More segments would be a server under a sub-path.

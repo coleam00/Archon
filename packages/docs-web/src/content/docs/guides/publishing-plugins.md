@@ -82,16 +82,20 @@ Publish a GitHub release with `<executable>-<os>-<arch>` assets (`.exe` on Windo
 
 These steps are the same for forge, chat and provider plugins written for Bun. Replace `archon-forge-example` with the `executable` in your manifest.
 
-Compile one executable for each platform you support, in CI. Build the macOS ones on a macOS runner and the others on Linux:
+Commit and push the source, any `vendor/` packages and the manifest, but not `node_modules/` or `dist/`. `archon plugin add` reads `archon-plugin.json` from the tagged commit, so build and release that same commit.
+
+Compile one executable for each platform you support, in CI. Build the macOS ones on a macOS runner and the others on Linux. This builds the Linux x64 one:
 
 ```sh
 bun build --compile --no-compile-autoload-dotenv --no-compile-autoload-bunfig \
   --target=bun-linux-x64 src/main.ts --outfile dist/archon-forge-example-linux-x64
 ```
 
+For another platform, change both the `--target` and the end of the file name: `bun-darwin-arm64` builds `archon-forge-example-darwin-arm64`, and `bun-windows-x64` builds `archon-forge-example-windows-x64.exe`.
+
 The two `--no-compile-autoload` flags stop the executable from reading `.env` and `bunfig.toml` in whatever directory it starts in.
 
-Commit and push the source, any `vendor/` packages and the manifest, but not `node_modules/` or `dist/`: `archon plugin add` reads `archon-plugin.json` from the tagged commit. Then collect the executables in `dist/`, write the checksums and create the release from that commit:
+Collect the executables in `dist/`, write the checksums and create the release from the commit you built:
 
 ```sh
 (cd dist && sha256sum archon-* > checksums.txt)

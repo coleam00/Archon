@@ -377,7 +377,8 @@ test('the plugin process conforms', async () => {
   const platform = fakePlatform();
   try {
     expect(await runChatConformance(() => connect(platform))).toEqual([]);
-    // The suite sends one long message; the platform must get it in parts it accepts.
+    // The suite sends one long message; the platform must get all of it, in parts it accepts.
+    expect(platform.posted.map(({ text }) => text).join('')).toContain('🦊'.repeat(20_000));
     expect(platform.posted.length).toBeGreaterThan(1);
     expect(platform.posted.every(({ text }) => text.length <= 4000)).toBe(true);
   } finally {
@@ -394,7 +395,7 @@ bun test ./conformance.test.ts
 
 Expect no output from `tsc` and `1 pass` from the test. It also prints `receive failed: PluginRemoteError`: the suite corrupts one message on purpose, and the plugin reports that the host refused it. Give `bun test` the file path, or it also runs the tests inside `vendor/`.
 
-The suite checks run actions for every plugin, even one that declares no optional capability. That is why the example has a "cancel run" event.
+The example has a "cancel run" event, so its test supplies the `runAction` driver. A plugin that offers buttons must supply it. If yours has none, leave the driver out: the suite then skips run actions and prints that it did.
 
 ## Add capabilities
 
@@ -426,7 +427,7 @@ Put `archon-plugin.json` at the root of a public GitHub repository:
 }
 ```
 
-Then [build and release the executable](/guides/publishing-plugins/#build-and-release-an-executable). Before you create the release, run the suite against the executable for the runner's own platform:
+Then [build and release the executable](/guides/publishing-plugins/#build-and-release-an-executable). Before you create the release, run the suite against the executable for the runner's own platform, here Linux x64:
 
 ```sh
 PLUGIN_BINARY="$PWD/dist/archon-chat-example-linux-x64" bun test ./conformance.test.ts
