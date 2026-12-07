@@ -82,19 +82,18 @@ export class SlackAttentionNotices {
       return {};
     }
     const [channel, threadTs] = splitConversationId(destination);
-    if (notice.type === 'stalled') {
-      const { blocks, fallbackText } = buildStallNoticeBlocks(notice);
-      await client.chat.postMessage({ channel, thread_ts: threadTs, text: fallbackText, blocks });
-      return {};
-    }
-    const { blocks, fallbackText } = buildAttentionNoticeBlocks(notice);
+    const { blocks, fallbackText } =
+      notice.type === 'stalled'
+        ? buildStallNoticeBlocks(notice)
+        : buildAttentionNoticeBlocks(notice);
     const { ts } = await client.chat.postMessage({
       channel,
       thread_ts: threadTs,
       text: fallbackText,
       blocks,
     });
-    if (!ts) return {};
+    // A stall has no controls to close and no follow-up to thread.
+    if (notice.type === 'stalled' || !ts) return {};
     this.remember(`${channel}:${ts}`, notice);
     return { conversationId: `${channel}:${threadTs ?? ts}` };
   }

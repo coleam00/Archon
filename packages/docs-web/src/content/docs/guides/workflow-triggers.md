@@ -71,9 +71,11 @@ time of the last progress and the tools, not their command lines. Nothing follow
 stall clears, and a stall alone sends no follow-up when the run finishes. A stream that makes
 progress and stalls again is a new stall. A stall whose process is gone is not sent.
 
-A route records pauses and stalls that are already open as a baseline instead of sending them. Until the
+A new route records pauses and stalls that are already open as a baseline instead of sending them. Until the
 route has delivered or baselined anything, it baselines again at each startup, so a pause
-that opens while the server is down is not sent for a route that has never had a pause.
+that opens while the server is down is not sent for a route that has never had a pause. After
+that it no longer baselines: a route that is removed and added again is sent the pauses and
+stalls that opened in between and are still open.
 
 Actions from chat go through the plugin's allowlist, its identity resolution and the same
 authorization as every surface: the run's starter or an admin may act. A chat member acts as

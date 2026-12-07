@@ -1,6 +1,6 @@
 import { splitAttentionRead } from '@archon/workflows/schemas/attention-degraded';
 import { createLogger } from '@archon/paths';
-import type { IDatabase } from '@archon/core/db';
+import { getDatabase, type IDatabase } from '@archon/core/db';
 import {
   getWorkflowRun,
   listAttentionQueueRows,
@@ -12,12 +12,15 @@ import {
   listAttentionNotices,
   listUndeliveredPauseNotices,
   persistWorkflowEvent,
+  type AttentionNoticeRecord,
 } from '@archon/core/db/workflow-events';
 import {
-  currentStall,
   selectAttentionNotices,
+  stallNotice,
+  stallRows,
   type AttentionNotice,
   type NoticeDestination,
+  type SelectedNotice,
 } from '@archon/core/services/attention-notices';
 import { observeRunOwner } from '@archon/core/services/run-attention-watch';
 import type { AttentionNoticeData } from '@archon/workflows/schemas/attention-notice';
@@ -70,12 +73,7 @@ export async function recordActivationBaseline(
     inlinePlatforms,
     undeliveredNotices,
   });
-  for (const baseline of baselines)
-    await insertWorkflowEvent(query, {
-      workflow_run_id: baseline.runId,
-      event_type: 'attention_notice_sent',
-      data: baseline.data,
-    });
+  await insertRows(query, baselines);
 }
 
 /**
@@ -83,12 +81,40 @@ export async function recordActivationBaseline(
  * take time, so a stall is read again: undefined once it cleared, or while the process that
  * raised it is provably gone, which is a lost owner and not a stall.
  */
-async function noticeToSend(notice: AttentionNotice): Promise<AttentionNotice | undefined> {
+async function noticeToSend(notice: SelectedNotice): Promise<AttentionNotice | undefined> {
   if (notice.kind !== 'stalled') return notice;
   if ((await observeRunOwner({ getWorkflowRun }, notice.run)) === 'unreachable') return undefined;
   const run = await getWorkflowRun(notice.run.id);
-  const stall = run ? currentStall(run, notice.key) : undefined;
-  return run && stall ? { ...notice, run, stall } : undefined;
+  return run ? stallNotice(notice, run) : undefined;
+}
+
+/** Record a delivery: a pause or finish under its key, a stall under every call it covered. */
+async function recordDelivery(
+  notice: AttentionNotice,
+  { conversationId }: PushDeliveryResult
+): Promise<void> {
+  if (notice.kind !== 'stalled') {
+    const { run, destination, key } = notice;
+    await persistWorkflowEvent({
+      workflow_run_id: run.id,
+      event_type: 'attention_notice_sent',
+      data: { destination, key, conversationId },
+    });
+    return;
+  }
+  await getDatabase().withTransaction(query => insertRows(query, stallRows(notice)));
+}
+
+async function insertRows(
+  query: IDatabase['query'],
+  rows: readonly AttentionNoticeRecord[]
+): Promise<void> {
+  for (const { runId, data } of rows)
+    await insertWorkflowEvent(query, {
+      workflow_run_id: runId,
+      event_type: 'attention_notice_sent',
+      data,
+    });
 }
 
 export class AttentionRouter {
@@ -156,17 +182,10 @@ export class AttentionRouter {
       try {
         const notice = await noticeToSend(selected);
         if (!notice) continue;
-        const result = await destination.deliver(notice, notice.previous);
+        const previous = notice.kind === 'stalled' ? undefined : notice.previous;
+        const result = await destination.deliver(notice, previous);
         // Sending first permits a duplicate after a crash; recording first could lose the notice.
-        await persistWorkflowEvent({
-          workflow_run_id: notice.run.id,
-          event_type: 'attention_notice_sent',
-          data: {
-            destination: destination.id,
-            key: notice.key,
-            conversationId: result.conversationId,
-          },
-        });
+        await recordDelivery(notice, result);
         this.log.info('attention.notice_sent');
       } catch (err) {
         this.log.error(

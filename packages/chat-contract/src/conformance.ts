@@ -203,7 +203,7 @@ export async function runChatConformance(
             destination: 'fixture',
             notice: {
               type: 'stalled',
-              runId: 'fixture',
+              runId: 'fixture-running',
               workflowName: 'fixture',
               nodeId: 'fixture',
               quietSince: '2026-01-01T00:00:00.000Z',

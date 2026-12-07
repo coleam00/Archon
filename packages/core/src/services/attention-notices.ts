@@ -1,28 +1,35 @@
 import { runAttention, type WorkflowRun } from '@archon/workflows/schemas/workflow-run';
-import {
-  STALL_NOTICE_KEY_PREFIX,
-  type AttentionNoticeData,
-  type AttentionNoticeKind,
+import type {
+  AttentionNoticeData,
+  AttentionNoticeKind,
 } from '@archon/workflows/schemas/attention-notice';
 import { stalledStreams, type StalledStream } from '@archon/workflows/stalled-streams';
 import { undeliveredNoticeKey, type AttentionNoticeRecord } from '../db/workflow-events';
 
-/** What a stall notice says about the open calls: tool names, never a title or command line. */
-export interface StallNoticeFacts {
-  nodeId: string;
-  quietSince: string;
-  tools: string[];
-}
-
-export type AttentionNotice = {
+interface RunNotice {
   run: WorkflowRun;
   destination: string;
+  kind: Exclude<AttentionNoticeKind, 'stalled'>;
   key: string;
   previous?: AttentionNoticeData;
-} & (
-  | { kind: Exclude<AttentionNoticeKind, 'stalled'> }
-  | { kind: 'stalled'; stall: StallNoticeFacts }
-);
+}
+
+/** A stall as it was selected. What its notice says is read right before it is sent. */
+export interface StallCandidate {
+  run: WorkflowRun;
+  destination: string;
+  kind: 'stalled';
+  /** The ledger key of each of the stream's overdue calls. */
+  keys: string[];
+}
+
+interface StallNotice extends StallCandidate {
+  /** Tool names, never a call's title or command line. */
+  stall: { nodeId: string; quietSince: string; tools: string[] };
+}
+
+export type SelectedNotice = RunNotice | StallCandidate;
+export type AttentionNotice = RunNotice | StallNotice;
 
 export interface NoticeDestination {
   readonly id: string;
@@ -43,10 +50,10 @@ interface AttentionNoticeInput {
 }
 
 export function selectAttentionNotices(input: AttentionNoticeInput): {
-  pushes: AttentionNotice[];
+  pushes: SelectedNotice[];
   baselines: AttentionNoticeRecord[];
 } {
-  const pushes: AttentionNotice[] = [];
+  const pushes: SelectedNotice[] = [];
   const baselines: AttentionNoticeRecord[] = [];
   for (const { id: destination, takesStalls } of input.destinations) {
     const initialized = input.initialized.has(destination);
@@ -76,7 +83,7 @@ function pauseNotice(
   input: AttentionNoticeInput,
   run: WorkflowRun,
   destination: string
-): AttentionNotice | undefined {
+): RunNotice | undefined {
   const attention = runAttention(run);
   if (attention?.kind !== 'awaiting_response' && attention?.kind !== 'attention') return undefined;
   if (toldInline(input, run.id, attention.occurrence)) return undefined;
@@ -108,37 +115,36 @@ function toldInline(input: AttentionNoticeInput, runId: string, occurrence: stri
   );
 }
 
-/** One key per moment the stream's calls were raised, the earliest first. */
-function stallKeys(stream: StalledStream): string[] {
-  return [...new Set(stream.calls.map(call => call.raisedAt))]
-    .sort((a, b) => Date.parse(a) - Date.parse(b))
-    .map(raisedAt => `${STALL_NOTICE_KEY_PREFIX}${stream.streamId}:${raisedAt}`);
-}
+/**
+ * One key per moment the stream's calls were raised. Two reads of a stream that share a key
+ * show the same stall, whichever of its calls finished or joined in between.
+ */
+const stallKeys = ({ streamId, calls }: StalledStream): string[] => [
+  ...new Set(calls.map(call => `:stalled:${streamId}:${call.raisedAt}`)),
+];
+
+/** The ledger rows of a stall: none of them earns a finish notice, so all are baselines. */
+export const stallRows = ({ run, destination, keys }: StallCandidate): AttentionNoticeRecord[] =>
+  keys.map(key => ({ runId: run.id, data: { destination, key, baseline: true } }));
 
 function runStalls(run: WorkflowRun): StalledStream[] {
   const attention = runAttention(run);
   return attention?.kind === 'stalled_tool_calls' ? stalledStreams(attention) : [];
 }
 
-const stallFacts = ({ nodeId, quietSince, calls }: StalledStream): StallNoticeFacts => ({
-  nodeId,
-  quietSince,
-  tools: [...new Set(calls.map(call => call.name))],
-});
-
 /**
  * The stalls of a running run a destination has not recorded yet. A call that becomes overdue
- * while its stream's stall is already recorded belongs to that stall, so it is recorded as a
- * baseline: the stall stays one when the call that raised it finishes first. Chat platforms do
- * not show a stall in the run's conversation, so an inline platform's runs are not excluded.
+ * while its stream's stall is already recorded belongs to that stall, so it is recorded without
+ * sending. Chat platforms do not show a stall in the run's conversation, so an inline platform's
+ * runs are not excluded.
  */
 function stallNotices(
   ledger: readonly AttentionNoticeRecord[],
   run: WorkflowRun,
   destination: string,
   initialized: boolean
-): { pushes: AttentionNotice[]; baselines: AttentionNoticeRecord[] } {
-  const pushes: AttentionNotice[] = [];
+): { pushes: StallCandidate[]; baselines: AttentionNoticeRecord[] } {
+  const pushes: StallCandidate[] = [];
   const baselines: AttentionNoticeRecord[] = [];
   const recorded = new Set(
     ledger
@@ -147,44 +153,39 @@ function stallNotices(
   );
   for (const stream of runStalls(run)) {
     const keys = stallKeys(stream);
-    const [key] = keys;
-    if (initialized && key !== undefined && !keys.some(known => recorded.has(known)))
-      pushes.push({ run, kind: 'stalled', destination, key, stall: stallFacts(stream) });
-    else
-      baselines.push(
-        ...keys
-          .filter(unknown => !recorded.has(unknown))
-          .map(unknown => ({
-            runId: run.id,
-            data: { destination, key: unknown, baseline: true as const },
-          }))
-      );
+    const unrecorded = keys.filter(key => !recorded.has(key));
+    const candidate: StallCandidate = { run, destination, kind: 'stalled', keys: unrecorded };
+    if (initialized && unrecorded.length === keys.length) pushes.push(candidate);
+    else baselines.push(...stallRows(candidate));
   }
   return { pushes, baselines };
 }
 
-/** What the stall recorded as `key` says on `run` as read now; undefined once it cleared. */
-export function currentStall(run: WorkflowRun, key: string): StallNoticeFacts | undefined {
-  const stream = runStalls(run).find(candidate => stallKeys(candidate).includes(key));
-  return stream && stallFacts(stream);
+/** The notice for `candidate` on its run as read now; undefined once that stall cleared. */
+export function stallNotice(candidate: StallCandidate, run: WorkflowRun): StallNotice | undefined {
+  const stream = runStalls(run).find(open =>
+    stallKeys(open).some(key => candidate.keys.includes(key))
+  );
+  if (stream === undefined) return undefined;
+  const { nodeId, quietSince, calls } = stream;
+  const tools = [...new Set(calls.map(call => call.name))];
+  return { ...candidate, run, keys: stallKeys(stream), stall: { nodeId, quietSince, tools } };
 }
 
 /**
  * A finished run's terminal notice, owed to a destination once it was told about a pause of
- * the run (a baseline or a stall does not count) and has not recorded the terminal notice yet.
+ * the run (a baseline does not count) and has not recorded the terminal notice yet.
  */
 function terminalNotice(
   ledger: readonly AttentionNoticeRecord[],
   run: WorkflowRun,
   destination: string
-): AttentionNotice | undefined {
+): RunNotice | undefined {
   const records = ledger.filter(
     row => row.runId === run.id && row.data.destination === destination
   );
   if (records.some(row => row.data.key === 'terminal')) return undefined;
-  const previous = [...records]
-    .reverse()
-    .find(row => row.data.baseline !== true && !row.data.key.startsWith(STALL_NOTICE_KEY_PREFIX));
+  const previous = [...records].reverse().find(row => row.data.baseline !== true);
   if (previous === undefined) return undefined;
   return { run, kind: 'terminal', destination, key: 'terminal', previous: previous.data };
 }

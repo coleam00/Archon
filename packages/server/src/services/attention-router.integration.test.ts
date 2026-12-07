@@ -114,13 +114,22 @@ const openCall = (call: Partial<ToolCallAttention> = {}): ToolCallAttention => (
   thresholdMs: 1_800_000,
   ...call,
 });
-async function setCalls(runId: string, calls: ToolCallAttention[]): Promise<void> {
+const laterCall = openCall({
+  toolCallId: 'two',
+  name: 'web_fetch',
+  raisedAt: '2026-12-07T03:20:00.000Z',
+});
+async function setCalls(
+  runId: string,
+  calls: ToolCallAttention[],
+  owner: object = { [EXECUTION_OWNER_METADATA_KEY]: currentExecutionOwner() }
+): Promise<void> {
   await getDatabase().query(
     "UPDATE remote_agent_workflow_runs SET status = 'running', metadata = $1 WHERE id = $2",
     [
       JSON.stringify({
         tool_call_attention: calls,
-        [EXECUTION_OWNER_METADATA_KEY]: currentExecutionOwner(),
+        ...owner,
       }),
       runId,
     ]
@@ -548,7 +557,8 @@ test('one stall is pushed once across scans, a restart and overlapping calls; a 
   await scan();
   expect(payloads(sender).slice(1)).toEqual([{ ...pushed, tools: ['shell'] }]);
 
-  // A stall alone owes no finish notice.
+  // A stall alone owes no finish notice, also to a binary that knows only the baseline flag.
+  expect((await listAttentionNotices([runId])).every(row => row.data.baseline === true)).toBe(true);
   await finish(runId);
   await finish(open);
   await scan();
@@ -595,4 +605,70 @@ test('a stall whose process is gone, or that cleared before its turn to be sent,
   await router.scan();
   await router.scan();
   expect(sender).toHaveBeenCalledTimes(1);
+});
+
+test('a stall stays one when the first of its overdue calls finishes between two scans', async () => {
+  const sender = mock<typeof webPush.sendNotification>(async () => sent);
+  const destination = new WebPushDestination(new Set(), sender);
+  await destination.subscribe(userId, subscription('one'));
+  const runId = await stall([openCall(), laterCall]);
+  await new AttentionRouter([destination], new Set()).scan();
+  await setCalls(runId, [laterCall]);
+  await new AttentionRouter([destination], new Set()).scan();
+  expect(payloads(sender)).toMatchObject([{ runId, tools: ['shell', 'web_fetch'] }]);
+});
+
+test('a stall whose first call finished before its turn to be sent is sent with what is still open', async () => {
+  const runs: string[] = [];
+  const sender = mock<typeof webPush.sendNotification>(async (_subscription, payload) => {
+    const { runId } = webPushPayloadSchema.parse(JSON.parse(String(payload)));
+    for (const other of runs.filter(id => id !== runId)) await setCalls(other, [laterCall]);
+    return sent;
+  });
+  const destination = new WebPushDestination(new Set(), sender);
+  await destination.subscribe(userId, subscription('one'));
+  runs.push(await stall([openCall(), laterCall]), await stall([openCall(), laterCall]));
+  await new AttentionRouter([destination], new Set()).scan();
+  expect(payloads(sender)).toMatchObject([
+    { tools: ['shell', 'web_fetch'] },
+    { tools: ['web_fetch'] },
+  ]);
+});
+
+test('a stall is sent once when nobody can tell whether its owner is gone', async () => {
+  const sender = mock<typeof webPush.sendNotification>(async () => sent);
+  const destination = new WebPushDestination(new Set(), sender);
+  await destination.subscribe(userId, subscription('one'));
+  const runId = await pause();
+  const owner = { ...currentExecutionOwner(), host: 'another-host' };
+  await setCalls(runId, [openCall()], { [EXECUTION_OWNER_METADATA_KEY]: owner });
+  const router = new AttentionRouter([destination], new Set());
+  await router.scan();
+  await router.scan();
+  expect(payloads(sender)).toMatchObject([{ runId, kind: 'stalled' }]);
+});
+
+test('a run from a chat thread is not pushed for its pause, which the thread shows, but is for its stall', async () => {
+  const sender = mock<typeof webPush.sendNotification>(async () => sent);
+  const inline = new Set(['fixture-chat']);
+  const destination = new WebPushDestination(inline, sender);
+  await destination.subscribe(userId, subscription('one'));
+  const runId = await pause();
+  const conversation = crypto.randomUUID();
+  const db = getDatabase();
+  await db.query(
+    'INSERT INTO remote_agent_conversations (id, platform_type, platform_conversation_id) VALUES ($1, $2, $3)',
+    [conversation, 'fixture-chat', conversation]
+  );
+  await db.query(
+    'UPDATE remote_agent_workflow_runs SET parent_conversation_id = $1 WHERE id = $2',
+    [conversation, runId]
+  );
+  const router = new AttentionRouter([destination], inline);
+  await router.scan();
+  expect(sender).not.toHaveBeenCalled();
+  await setCalls(runId, [openCall()]);
+  owners.push(await startRunLiveOwner(runId));
+  await router.scan();
+  expect(payloads(sender)).toMatchObject([{ runId, kind: 'stalled' }]);
 });
