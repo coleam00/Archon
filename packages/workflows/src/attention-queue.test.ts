@@ -4,8 +4,7 @@ import { join } from 'node:path';
 import { getArchonHome, getArchonWorkspacesPath } from '@archon/paths/archon-paths';
 import {
   type AttentionQueueSource,
-  attentionQueueItemForRun,
-  fanOutPosition,
+  attentionQueueItemsForRun,
   listAttentionQueue,
 } from './attention-queue';
 import {
@@ -16,6 +15,7 @@ import {
 } from './attention-query';
 import { projectRefForRun } from './project-ref';
 import { OWNER_OBSERVATION_CONCURRENCY, OWNER_OBSERVATION_DEADLINE_MS } from './owner-observation';
+import { fanOutPosition } from './run-queue-items';
 import { queuedRunAttention, type WorkflowRun } from './schemas/workflow-run';
 
 describe('attention queue arguments', () => {
@@ -174,7 +174,7 @@ describe('a usage-limit wait', () => {
       branchOf: async () => null,
     });
     expect(
-      await attentionQueueItemForRun(
+      await attentionQueueItemsForRun(
         source([
           failed('implement', 'codex'),
           failed('review', 'pi'),
@@ -182,19 +182,19 @@ describe('a usage-limit wait', () => {
         ]),
         run
       )
-    ).toMatchObject({
-      kind: 'usage_limit',
-      ref: 'limited',
-      run: { id: 'limited', node: 'implement' },
-      resetAt: '2026-10-15T14:00:00.000Z',
-      provider: 'claude',
-      pausedAt: '2026-10-15T09:00:00.000Z',
-    });
+    ).toMatchObject([
+      {
+        kind: 'usage_limit',
+        ref: 'limited',
+        run: { id: 'limited', node: 'implement' },
+        resetAt: '2026-10-15T14:00:00.000Z',
+        provider: 'claude',
+        pausedAt: '2026-10-15T09:00:00.000Z',
+      },
+    ]);
     // A failure record bound to no provider names none.
-    expect(await attentionQueueItemForRun(source([failed('implement')]), run)).not.toHaveProperty(
-      'provider',
-      expect.anything()
-    );
+    const [unnamed] = await attentionQueueItemsForRun(source([failed('implement')]), run);
+    expect(unnamed).not.toHaveProperty('provider', expect.anything());
   });
 });
 
@@ -322,7 +322,7 @@ describe('a continuation a host gave up on', () => {
   };
 
   test('is listed while the run is at that continuation, with what to do', async () => {
-    const item = await attentionQueueItemForRun(
+    const [item] = await attentionQueueItemsForRun(
       source,
       paused({ wait, continuation_given_up: givenUp(wait.resumeAt) })
     );
@@ -332,11 +332,11 @@ describe('a continuation a host gave up on', () => {
 
   test('is inert once the run waits at another continuation', async () => {
     expect(
-      await attentionQueueItemForRun(
+      await attentionQueueItemsForRun(
         source,
         paused({ wait, continuation_given_up: givenUp('2026-11-25T08:30:00.000Z') })
       )
-    ).toBeNull();
+    ).toEqual([]);
   });
 
   test('a gone checkout sends a sub-run to its parent, whatever its continuation', async () => {
@@ -348,7 +348,7 @@ describe('a continuation a host gave up on', () => {
           reason: 'checkout_gone',
         },
       });
-      const item = await attentionQueueItemForRun(source, { ...run, parent_run_id: parent });
+      const [item] = await attentionQueueItemsForRun(source, { ...run, parent_run_id: parent });
       return item && 'detail' in item ? item.detail : '';
     };
     expect(await goneDetail(null)).toContain('archon workflow abandon parked');

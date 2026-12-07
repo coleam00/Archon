@@ -95,7 +95,12 @@ test('auto-resume notifies the operator when parent hydration fails', async () =
     );
     expect(result).toBeUndefined();
     // A continuation by itself, so the claim can refuse a parent holding an unknown outcome.
-    expect(hydrate).toHaveBeenCalledWith(deps, run, { kind: 'child', childRunId: 'child' });
+    expect(hydrate).toHaveBeenCalledWith(
+      deps,
+      run,
+      { kind: 'child', childRunId: 'child' },
+      { mutatesCheckout: true }
+    );
     expect(notifyStuck).toHaveBeenCalledTimes(1);
     expect(notifyStuck).toHaveBeenCalledWith('preparing the parent for resume failed');
     expect(execute).not.toHaveBeenCalled();

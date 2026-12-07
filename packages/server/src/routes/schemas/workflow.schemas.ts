@@ -544,8 +544,8 @@ export const attentionStreamLineResponseSchema =
   classifiedAttentionStreamLineSchema.openapi('AttentionStreamLine');
 
 /**
- * GET /api/runs/attention list response. `items` is the queue; `runs` holds the runs that hold them
- * as dashboard rows for the console.
+ * GET /api/runs/attention list response. `items` is the queue; `runs` holds the paused runs that
+ * hold them as dashboard rows for the console.
  */
 export const runsNeedingAttentionResponseSchema = z
   .object({
@@ -557,7 +557,7 @@ export const runsNeedingAttentionResponseSchema = z
      */
     answerRefusals: z.record(z.string(), z.string()),
     /**
-     * Each listed item no run holds, by ref: the lines `archon workflow attention` prints
+     * Each listed stall and each item no run holds, by ref: the lines `archon workflow attention` prints
      * under its heading, the next step included.
      */
     lines: z.record(z.string(), z.array(z.string())),

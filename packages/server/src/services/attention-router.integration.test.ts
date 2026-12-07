@@ -14,6 +14,10 @@ import {
 } from '@archon/core/db/workflow-events';
 import { webPushPayloadSchema } from '@archon/core/schemas/web-push';
 import { listWebPushSubscriptions } from '@archon/core/db/web-push-subscriptions';
+import { startRunLiveOwner, type RunLiveOwner } from '@archon/core/services/run-live-owner';
+import { currentExecutionOwner } from '@archon/workflows/store';
+import { EXECUTION_OWNER_METADATA_KEY } from '@archon/workflows/schemas/run-metadata';
+import type { ToolCallAttention } from '@archon/workflows/schemas/run-attention';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { ConversationLockManager } from '@archon/core/utils/conversation-lock';
 import { registerApiRoutes } from '../routes/api';
@@ -33,6 +37,7 @@ const postgresUrl = process.env.ARCHON_TEST_PG_URL;
 let postgresAdmin: Pool | undefined;
 let scratchDatabase: string | undefined;
 let savedAuthSecret: string | undefined;
+const owners: RunLiveOwner[] = [];
 const subscription = (name: string) => ({
   endpoint: `https://push.example/${name}`,
   keys: { p256dh: 'B'.repeat(87), auth: 'A'.repeat(22) },
@@ -59,6 +64,7 @@ beforeEach(async () => {
   await getDatabase().query('INSERT INTO remote_agent_users (id) VALUES ($1)', [userId]);
 });
 afterEach(async () => {
+  await Promise.all(owners.splice(0).map(owner => owner.close()));
   await closeDatabase();
   if (postgresAdmin && scratchDatabase) {
     try {
@@ -94,6 +100,55 @@ async function pause(pauseId = 'first', metadata?: Record<string, unknown>): Pro
   );
   return run.id;
 }
+
+const openCall = (call: Partial<ToolCallAttention> = {}): ToolCallAttention => ({
+  streamId: 'stream',
+  nodeId: 'inspect',
+  provider: 'codex',
+  toolCallId: 'one',
+  name: 'shell',
+  title: 'private command line',
+  startedAt: '2026-12-07T02:30:00.000Z',
+  lastProgressAt: '2026-12-07T02:36:00.000Z',
+  raisedAt: '2026-12-07T03:06:00.000Z',
+  thresholdMs: 1_800_000,
+  ...call,
+});
+const laterCall = openCall({
+  toolCallId: 'two',
+  name: 'web_fetch',
+  raisedAt: '2026-12-07T03:20:00.000Z',
+});
+async function setCalls(
+  runId: string,
+  calls: ToolCallAttention[],
+  owner: object = { [EXECUTION_OWNER_METADATA_KEY]: currentExecutionOwner() }
+): Promise<void> {
+  await getDatabase().query(
+    "UPDATE remote_agent_workflow_runs SET status = 'running', metadata = $1 WHERE id = $2",
+    [
+      JSON.stringify({
+        tool_call_attention: calls,
+        ...owner,
+      }),
+      runId,
+    ]
+  );
+}
+async function stall(calls: ToolCallAttention[] = [openCall()]): Promise<string> {
+  const runId = await pause();
+  await setCalls(runId, calls);
+  owners.push(await startRunLiveOwner(runId));
+  return runId;
+}
+async function finish(runId: string): Promise<void> {
+  await getDatabase().query(
+    "UPDATE remote_agent_workflow_runs SET status = 'completed', metadata = '{}' WHERE id = $1",
+    [runId]
+  );
+}
+const payloads = (sender: { mock: { calls: unknown[][] } }): unknown[] =>
+  sender.mock.calls.map(call => JSON.parse(String(call[1])));
 
 test('activation is quiet; new occurrences and terminal follow-ups survive repeated scans and restart', async () => {
   const sender = mock<typeof webPush.sendNotification>(async () => sent);
@@ -463,4 +518,161 @@ test('unreadable origins remain diagnostics during activation and valid notice d
   expect(JSON.parse(String(sender.mock.calls[0]?.[1]))).toMatchObject({ runId: fresh });
   expect(await listAttentionNotices([bad])).toEqual([]);
   expect(await stored()).toEqual(before);
+});
+
+test('one stall is pushed once across scans, a restart and overlapping calls; a later stall is a new push', async () => {
+  const sender = mock<typeof webPush.sendNotification>(async () => sent);
+  const destination = new WebPushDestination(new Set(), sender);
+  const open = await stall();
+  await destination.subscribe(userId, subscription('one'));
+  const scan = () => new AttentionRouter([destination], new Set()).scan();
+  await scan();
+  // Raised before the first browser subscribed.
+  expect(sender).not.toHaveBeenCalled();
+
+  const runId = await stall([openCall(), openCall({ toolCallId: 'two' })]);
+  await scan();
+  await scan();
+  const pushed = { runId, workflowName: 'nightly', kind: 'stalled', nodeId: 'inspect' };
+  expect(payloads(sender)).toEqual([{ ...pushed, tools: ['shell'] }]);
+
+  // The stream never stopped being stalled, so another overdue call is the same stall, and
+  // stays so once the call that raised it finishes.
+  const later = openCall({
+    toolCallId: 'three',
+    name: 'web_search',
+    raisedAt: '2026-12-07T03:20:00.000Z',
+  });
+  await setCalls(runId, [openCall(), later]);
+  await scan();
+  await setCalls(runId, [later]);
+  await scan();
+  expect(sender).toHaveBeenCalledTimes(1);
+
+  await setCalls(runId, []);
+  await scan();
+  expect(sender).toHaveBeenCalledTimes(1);
+  await setCalls(runId, [openCall({ raisedAt: '2026-12-07T04:10:00.000Z' })]);
+  await scan();
+  await scan();
+  expect(payloads(sender).slice(1)).toEqual([{ ...pushed, tools: ['shell'] }]);
+
+  // A stall alone owes no finish notice, also to a binary that knows only the baseline flag.
+  expect((await listAttentionNotices([runId])).every(row => row.data.baseline === true)).toBe(true);
+  await finish(runId);
+  await finish(open);
+  await scan();
+  expect(sender).toHaveBeenCalledTimes(2);
+});
+
+test('a run pushed for a pause and a stall still gets its finish notice', async () => {
+  const sender = mock<typeof webPush.sendNotification>(async () => sent);
+  const destination = new WebPushDestination(new Set(), sender);
+  await destination.subscribe(userId, subscription('one'));
+  const router = new AttentionRouter([destination], new Set());
+  const runId = await pause();
+  await router.scan();
+  await setCalls(runId, [openCall()]);
+  owners.push(await startRunLiveOwner(runId));
+  await router.scan();
+  await finish(runId);
+  await router.scan();
+  await router.scan();
+  expect(payloads(sender)).toMatchObject([
+    { kind: 'gate' },
+    { kind: 'stalled' },
+    { kind: 'terminal' },
+  ]);
+});
+
+test('a stall whose process is gone, or that cleared before its turn to be sent, is not pushed', async () => {
+  const runs: string[] = [];
+  const sender = mock<typeof webPush.sendNotification>(async (_subscription, payload) => {
+    const { runId } = webPushPayloadSchema.parse(JSON.parse(String(payload)));
+    for (const other of runs.filter(id => id !== runId)) await setCalls(other, []);
+    return sent;
+  });
+  const destination = new WebPushDestination(new Set(), sender);
+  await destination.subscribe(userId, subscription('one'));
+  const gone = await stall();
+  await owners.pop()?.close();
+  const router = new AttentionRouter([destination], new Set());
+  await router.scan();
+  expect(sender).not.toHaveBeenCalled();
+  expect(await listAttentionNotices([gone])).toEqual([]);
+
+  runs.push(await stall(), await stall());
+  await router.scan();
+  await router.scan();
+  expect(sender).toHaveBeenCalledTimes(1);
+});
+
+test('a stall stays one when the first of its overdue calls finishes between two scans', async () => {
+  const sender = mock<typeof webPush.sendNotification>(async () => sent);
+  const destination = new WebPushDestination(new Set(), sender);
+  await destination.subscribe(userId, subscription('one'));
+  const runId = await stall([openCall(), laterCall]);
+  await new AttentionRouter([destination], new Set()).scan();
+  // One notice went out, so one of the two calls' rows says so.
+  expect(
+    (await listAttentionNotices([runId])).map(row => row.data.delivered).filter(Boolean)
+  ).toEqual([true]);
+  await setCalls(runId, [laterCall]);
+  await new AttentionRouter([destination], new Set()).scan();
+  expect(payloads(sender)).toMatchObject([{ runId, tools: ['shell', 'web_fetch'] }]);
+});
+
+test('a stall whose first call finished before its turn to be sent is sent with what is still open', async () => {
+  const runs: string[] = [];
+  const sender = mock<typeof webPush.sendNotification>(async (_subscription, payload) => {
+    const { runId } = webPushPayloadSchema.parse(JSON.parse(String(payload)));
+    for (const other of runs.filter(id => id !== runId)) await setCalls(other, [laterCall]);
+    return sent;
+  });
+  const destination = new WebPushDestination(new Set(), sender);
+  await destination.subscribe(userId, subscription('one'));
+  runs.push(await stall([openCall(), laterCall]), await stall([openCall(), laterCall]));
+  await new AttentionRouter([destination], new Set()).scan();
+  expect(payloads(sender)).toMatchObject([
+    { tools: ['shell', 'web_fetch'] },
+    { tools: ['web_fetch'] },
+  ]);
+});
+
+test('a stall is sent once when nobody can tell whether its owner is gone', async () => {
+  const sender = mock<typeof webPush.sendNotification>(async () => sent);
+  const destination = new WebPushDestination(new Set(), sender);
+  await destination.subscribe(userId, subscription('one'));
+  const runId = await pause();
+  const owner = { ...currentExecutionOwner(), host: 'another-host' };
+  await setCalls(runId, [openCall()], { [EXECUTION_OWNER_METADATA_KEY]: owner });
+  const router = new AttentionRouter([destination], new Set());
+  await router.scan();
+  await router.scan();
+  expect(payloads(sender)).toMatchObject([{ runId, kind: 'stalled' }]);
+});
+
+test('a run from a chat thread is not pushed for its pause, which the thread shows, but is for its stall', async () => {
+  const sender = mock<typeof webPush.sendNotification>(async () => sent);
+  const inline = new Set(['fixture-chat']);
+  const destination = new WebPushDestination(inline, sender);
+  await destination.subscribe(userId, subscription('one'));
+  const runId = await pause();
+  const conversation = crypto.randomUUID();
+  const db = getDatabase();
+  await db.query(
+    'INSERT INTO remote_agent_conversations (id, platform_type, platform_conversation_id) VALUES ($1, $2, $3)',
+    [conversation, 'fixture-chat', conversation]
+  );
+  await db.query(
+    'UPDATE remote_agent_workflow_runs SET parent_conversation_id = $1 WHERE id = $2',
+    [conversation, runId]
+  );
+  const router = new AttentionRouter([destination], inline);
+  await router.scan();
+  expect(sender).not.toHaveBeenCalled();
+  await setCalls(runId, [openCall()]);
+  owners.push(await startRunLiveOwner(runId));
+  await router.scan();
+  expect(payloads(sender)).toMatchObject([{ runId, kind: 'stalled' }]);
 });

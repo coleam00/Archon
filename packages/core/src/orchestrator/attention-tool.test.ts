@@ -158,6 +158,53 @@ function listed(out: string): AttentionQueueItem[] {
 }
 
 describe('attention tool', () => {
+  test('a stalled run takes no answer, and the refusal says what is open and what to do', async () => {
+    const stalled: WorkflowRun = {
+      ...pausedRun('run-stalled', WEB, {
+        tool_call_attention: [
+          {
+            streamId: 'stream',
+            nodeId: 'inspect',
+            provider: 'codex',
+            toolCallId: 'call-1',
+            name: 'shell',
+            title: 'find / -name zod',
+            startedAt: '2026-06-01T10:00:00.000Z',
+            lastProgressAt: '2026-06-01T10:00:00.000Z',
+            raisedAt: '2026-06-01T10:30:00.000Z',
+            thresholdMs: 1_800_000,
+          },
+        ],
+      }),
+      status: 'running',
+    };
+    const { tool, answerWorkflow } = harness([stalled]);
+    const [item] = listed(await tool.handler({ action: 'list' }));
+    expect(item?.kind).toBe('stalled');
+    const out = await tool.handler({
+      action: 'answer',
+      item: item?.ref ?? '',
+      choose: '["approve"]',
+    });
+    expect(out).toContain('takes no answer');
+    expect(out).toContain('find / -name zod');
+    expect(out).toContain('archon workflow end-turn run-stalled');
+    expect(answerWorkflow).not.toHaveBeenCalled();
+
+    const denied = harness([{ ...stalled, user_id: 'user-2' }], null, {
+      kind: 'user',
+      userId: 'user-1',
+    });
+    for (const hidden of [
+      await denied.tool.handler({ action: 'list' }),
+      await denied.tool.handler({ action: 'answer', item: item?.ref ?? '', choose: '["approve"]' }),
+    ]) {
+      expect(hidden).not.toContain('find / -name zod');
+      expect(hidden).not.toContain('end-turn run-stalled');
+    }
+    expect(denied.answerWorkflow).not.toHaveBeenCalled();
+  });
+
   test('a chat without a project lists every project, oldest first, as the queue describes each item', async () => {
     const { tool } = harness([webAsk, apiAsk, webGate]);
     const items = listed(await tool.handler({ action: 'list' }));

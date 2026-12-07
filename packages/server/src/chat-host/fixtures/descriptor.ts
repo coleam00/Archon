@@ -18,3 +18,8 @@ export const descriptor: ChatPluginDescriptor = {
   allowlist: { envVar: 'FIXTURE_ALLOWED_USERS' },
   workflowCommand: { prefix: '/fixture-workflow ' },
 };
+
+export const stallDescriptor: ChatPluginDescriptor = {
+  ...descriptor,
+  capabilities: { ...descriptor.capabilities, stallNotices: true },
+};

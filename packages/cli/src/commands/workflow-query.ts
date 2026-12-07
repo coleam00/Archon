@@ -1,3 +1,4 @@
+import { formatAge } from '@archon/paths/duration';
 import {
   listedRunThroughput,
   printModelThroughput,
@@ -30,7 +31,7 @@ import { operatorPause } from '@archon/workflows/schemas/operator-pause';
 import { withRunDetail } from './workflow-node-summaries';
 import { runItemsOf } from './workflow-run-items';
 import { writeJsonLine, writeStderr } from '../utils/stdout';
-import { formatAge, getLog, resolveRunIdArg, resolveRunTranscriptPath } from './workflow-shared';
+import { getLog, resolveRunIdArg, resolveRunTranscriptPath } from './workflow-shared';
 import {
   TRANSCRIPT_POLL_INTERVAL_MS,
   type TranscriptFormat,

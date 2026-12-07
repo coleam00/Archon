@@ -296,3 +296,20 @@ describe('where an item stands', () => {
     expect(standing([]).pack).toBeNull();
   });
 });
+
+test('a stalled run that only observes a resting item does not make the item wait', () => {
+  const observer = run('observer', 'running', { metadata: { observes_item: true } });
+  expect(
+    itemStanding({
+      runs: [run('build', 'completed'), observer],
+      queued: [],
+      held: [],
+      waits: [],
+      questions: [{ kind: 'stalled' }],
+      merged: false,
+      ended: null,
+      parts: [],
+      dependsOn: [],
+    }).state
+  ).toBe('resting');
+});

@@ -18,7 +18,7 @@ import type {
   WorkflowRunStatus,
 } from './schemas';
 import { isApprovalContext, isFanOutBlockReleased, isRunBlockedOnChild } from './schemas';
-import { continuablePauseCursor } from './store';
+import { checkoutUse, continuablePauseCursor } from './store';
 import { requireTerminalStatusWrite } from './terminal-status-write';
 
 /** Lazy-initialized logger, under the executor name these events have always carried. */
@@ -203,7 +203,13 @@ export async function continueBlockedRun(
     return undefined;
   }
 
-  const hydrated = await prepareParentResume(deps, parent, notifyStuck, trigger.childRunId);
+  const hydrated = await prepareParentResume(
+    deps,
+    parent,
+    parentWorkflow,
+    notifyStuck,
+    trigger.childRunId
+  );
   if (!hydrated) return undefined;
 
   getLog().info(
@@ -252,16 +258,19 @@ export async function continueBlockedRun(
 async function prepareParentResume(
   deps: WorkflowDeps,
   parent: WorkflowRun,
+  workflow: ResolvedWorkflow,
   notifyStuck: (reason: string) => Promise<void>,
   childRunId: string | undefined
 ): Promise<Awaited<ReturnType<typeof hydrateResumableRun>> | undefined> {
   const parentRunId = parent.id;
   try {
     // A continuation by itself: the claim refuses a parent holding a live unknown outcome.
-    return await hydrateResumableRun(deps, parent, {
-      kind: 'child',
-      ...(childRunId !== undefined ? { childRunId } : {}),
-    });
+    return await hydrateResumableRun(
+      deps,
+      parent,
+      { kind: 'child', ...(childRunId !== undefined ? { childRunId } : {}) },
+      checkoutUse(workflow)
+    );
   } catch (err) {
     // Nothing has been mutated yet on a pre-CAS throw (resumeWorkflowRun's CAS is
     // hydrate's last step; a lost CAS throws WorkflowNotResumableError instead) —

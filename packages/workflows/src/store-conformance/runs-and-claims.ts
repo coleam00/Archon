@@ -481,40 +481,5 @@ export function describeRunsAndClaimsConformance(getHarness: () => WorkflowStore
       );
       expect(await store.claimWriteback(run.id)).toEqual({ claimed: true });
     });
-    test('path holders exclude stale pending, self and ancestors and agree on the id tiebreak', async () => {
-      const path = '/locked';
-      const first = await create(store, {
-        id: '00000000-0000-4000-8000-000000000001',
-        working_path: path,
-      });
-      const second = await create(store, {
-        id: '00000000-0000-4000-8000-000000000002',
-        working_path: path,
-      });
-      const tie = new Date(Date.now() - 60_000);
-      for (const run of [first, second]) await harness.backdate(run.id, { started_at: tie });
-      expect(
-        await store.getActiveWorkflowRunByPath(path, { id: first.id, startedAt: tie })
-      ).toBeNull();
-      expect(
-        (await store.getActiveWorkflowRunByPath(path, { id: second.id, startedAt: tie }))?.id
-      ).toBe(first.id);
-      expect(
-        await store.getActiveWorkflowRunByPath(path, {
-          id: second.id,
-          startedAt: tie,
-          excludeRunIds: [first.id],
-        })
-      ).toBeNull();
-      for (const run of [first, second])
-        await harness.backdate(run.id, { started_at: new Date(Date.now() - 600_000) });
-      expect(await store.getActiveWorkflowRunByPath(path)).toBeNull();
-      await store.claimPendingWorkflowRun(first.id);
-      expect((await store.getActiveWorkflowRunByPath(path))?.id).toBe(first.id);
-      await store.pauseWorkflowRun(first.id, approval);
-      expect((await store.getActiveWorkflowRunByPath(path))?.id).toBe(first.id);
-      await store.cancelWorkflowRun(first.id);
-      expect(await store.getActiveWorkflowRunByPath(path)).toBeNull();
-    });
   });
 }

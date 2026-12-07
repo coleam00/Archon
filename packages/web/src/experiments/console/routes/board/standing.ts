@@ -39,6 +39,16 @@ export function standingRun(read: ItemRead): ItemRead['runs'][number] | undefine
 }
 
 /**
+ * The run of the item that is stalled, or the first of several. It can be a live sub-run of a
+ * run that waits or lost its owner, so the item's state does not say whether it has one.
+ */
+export function stalledRunId(read: ItemRead): string | undefined {
+  return read.questions.flatMap(question =>
+    question.kind === 'stalled' ? [question.run.id] : []
+  )[0];
+}
+
+/**
  * A workflow the pack no longer has whose runs still count, and the stage (by workflow name)
  * an item standing on one of its runs is placed at; null places it nowhere. The graph words'
  * `retired`, from each stage's `display.replaces` (`factory/lib/graph-view.ts`).

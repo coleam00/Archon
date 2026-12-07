@@ -202,9 +202,9 @@ ${fanOut}
       observe();
       return createRun(data);
     };
-    const claim = store.claimPendingWorkflowRun;
-    store.claimPendingWorkflowRun = async (id, workingPath) => {
-      const claimed = await claim(id, workingPath);
+    const claim = store.claimPendingWorkflowRun.bind(store);
+    store.claimPendingWorkflowRun = async (...args) => {
+      const claimed = await claim(...args);
       observe();
       return claimed;
     };
