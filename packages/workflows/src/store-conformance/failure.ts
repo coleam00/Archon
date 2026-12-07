@@ -1,4 +1,3 @@
-import { observesItemMetadata } from '../schemas/item-role';
 import { expect, test } from 'bun:test';
 import { DETACHED_LAUNCH_METADATA_KEY, executionClaim } from '../store';
 import type { WorkflowStoreHarness } from '../store-conformance';
@@ -164,27 +163,32 @@ export function describeExecutionFailureConformance(getHarness: () => WorkflowSt
       }
     }
   );
-  test.each([true, false])(
-    'a failure records observer_failed only on a run that observes its item, until a resume (observes=%j)',
-    async observes => {
+  // Its failure stops no item, so attention lists it by this key (`runFailedMetadata`). A
+  // child's failure is its parent's to tell.
+  test.each(['top-level', 'child'] as const)(
+    'a failure on no item records run_failed only on a top-level run, until a resume (%s)',
+    async role => {
       const { store } = getHarness();
+      const parent =
+        role === 'child'
+          ? await store.createWorkflowRun({ workflow_name: 'parent', user_message: '' })
+          : undefined;
       const run = await store.createWorkflowRun({
         workflow_name: 'inspect',
         user_message: '',
-        metadata: observesItemMetadata({ observes }),
+        ...(parent === undefined ? {} : { parent_run_id: parent.id }),
       });
+      const expected = role === 'top-level' ? true : undefined;
       const recorded = async (): Promise<unknown> =>
-        (await store.getWorkflowRun(run.id))?.metadata.observer_failed;
+        (await store.getWorkflowRun(run.id))?.metadata.run_failed;
       await store.claimPendingWorkflowRun(run.id);
       expect(await recorded()).toBeUndefined();
       await store.failWorkflowRun(run.id, 'first');
-      expect(await recorded()).toBe(observes ? true : undefined);
+      expect(await recorded()).toBe(expected);
       await store.resumeWorkflowRun(run.id);
       expect(await recorded()).toBeUndefined();
       await store.failWorkflowRun(run.id, 'second');
-      expect(await recorded()).toBe(observes ? true : undefined);
-      // It observes no item, so nothing lists it.
-      expect(await store.listFailedObserverRuns()).toEqual([]);
+      expect(await recorded()).toBe(expected);
     }
   );
 }

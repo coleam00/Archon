@@ -25,9 +25,22 @@ export function getLog(): ReturnType<typeof createLogger> {
 export async function lockedRunRow(
   query: TransactionQuery,
   id: string
-): Promise<{ status: WorkflowRunStatus; metadata: unknown } | undefined> {
-  const result = await query<{ status: string; metadata: unknown }>(
-    `SELECT status, metadata FROM remote_agent_workflow_runs WHERE id = $1${getDialect().rowLock()}`,
+): Promise<
+  | {
+      status: WorkflowRunStatus;
+      metadata: unknown;
+      item_id: string | null;
+      parent_run_id: string | null;
+    }
+  | undefined
+> {
+  const result = await query<{
+    status: string;
+    metadata: unknown;
+    item_id: string | null;
+    parent_run_id: string | null;
+  }>(
+    `SELECT status, metadata, item_id, parent_run_id FROM remote_agent_workflow_runs WHERE id = $1${getDialect().rowLock()}`,
     [id]
   );
   const row = result.rows[0];

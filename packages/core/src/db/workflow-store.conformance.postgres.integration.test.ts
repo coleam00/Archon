@@ -34,7 +34,7 @@ import {
 } from './run-event-retention.conformance';
 import { describeSqlItemStopConformance } from './item-stops.conformance';
 import { describeSqlCheckoutGoneWakeConformance } from './checkout-gone-wake.conformance';
-import { describeSqlFailedObserverConformance } from './failed-observers.conformance';
+import { describeSqlRunFailureConformance } from './run-failures.conformance';
 import { describeSqlItemStopScopeConformance } from './item-stop-scopes.conformance';
 import { stoppedItemRunsSql } from './item-stops';
 import { listItemLinksSql } from './item-links';
@@ -424,7 +424,7 @@ describe.skipIf(!baseUrl)('scratch PostgreSQL', () => {
   describeSqlItemStopConformance(makeHarness);
   describeSqlCheckoutGoneWakeConformance(makeHarness);
   describeSqlItemStopScopeConformance(makeHarness);
-  describeSqlFailedObserverConformance(makeHarness);
+  describeSqlRunFailureConformance(makeHarness);
   describeSqlItemEndConformance(makeHarness);
   describePostgresItemEndOverlap(makeHarness);
   describeSqlItemAskStartConformance(makeHarness);

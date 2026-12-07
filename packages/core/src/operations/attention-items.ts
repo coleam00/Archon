@@ -73,7 +73,7 @@ export type AttentionItemAnswerResult =
             | 'owner_lost'
             | 'overdue_wait'
             | 'stopped'
-            | 'observer_failed'
+            | 'run_failed'
             | 'no_waker';
         }
       >;
@@ -211,12 +211,12 @@ export async function answerAttentionItem(
   if (visible === undefined) return { kind: 'unknown' };
   const { item, run: holder } = visible;
   // An overdue wait is closed by its event, a new run of its workflow, or a withdrawal;
-  // a stopped item by any new run on the item; a failed observing run by a new run of its
-  // workflow, its resume or its abandon; due continuations by a waker passing.
+  // a stopped item by any new run on the item; a failed run that stopped no item by a later run
+  // of its workflow, its resume or its abandon; due continuations by a waker passing.
   if (
     item.kind === 'overdue_wait' ||
     item.kind === 'stopped' ||
-    item.kind === 'observer_failed' ||
+    item.kind === 'run_failed' ||
     item.kind === 'no_waker'
   )
     return { kind: 'takes_no_answer', item };

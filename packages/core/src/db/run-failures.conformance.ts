@@ -1,7 +1,8 @@
 /**
- * Conformance for failed runs that observe their item, on the SQL stores: attention lists each
- * as `observer_failed` until something closes it, and the item stands where its steps put it
- * throughout. Runs follow each other at once, so on SQLite they share one second.
+ * Conformance for failed runs that stopped no item, on the SQL stores: a run that observes its
+ * item, or a top-level run on no item. Attention lists each as `run_failed` until something
+ * closes it, and an item stands where its steps put it throughout. Runs follow each other at
+ * once, so on SQLite they share one second.
  */
 import { expect, test } from 'bun:test';
 import {
@@ -15,6 +16,7 @@ import { answerAttentionItem } from '../operations/attention-items';
 import { watchSource } from '../operations/attention-queue';
 import { itemDeps, operator, type Harness } from './item-asks.conformance';
 import { completeOnItem, createOnItem, failOnItem } from './item-stops.conformance';
+import { CONFORMANCE_CODEBASE_ID } from '@archon/workflows/store-conformance';
 
 /** Claim and fail the pending run `runId`. */
 async function failObserving(
@@ -32,6 +34,22 @@ async function observe(harness: Harness, workflow = 'inspect', key = 'pr-7'): Pr
   return failObserving(harness, await createOnItem(harness, workflow, key, true));
 }
 
+/** A new top-level run of `workflow` on no item, in the conformance project or in none. */
+async function createOffItem(
+  { store }: Harness,
+  workflow: string,
+  project: 'conformance' | 'none' = 'conformance',
+  parentRunId?: string
+): Promise<string> {
+  const run = await store.createWorkflowRun({
+    workflow_name: workflow,
+    user_message: '',
+    ...(project === 'conformance' ? { codebase_id: CONFORMANCE_CODEBASE_ID } : {}),
+    ...(parentRunId === undefined ? {} : { parent_run_id: parentRunId }),
+  });
+  return run.id;
+}
+
 async function listed(harness: Harness): Promise<AttentionQueueItem[]> {
   return (await listAttentionQueue(itemDeps(harness).queue)).flatMap(item =>
     'kind' in item ? [item] : []
@@ -40,11 +58,11 @@ async function listed(harness: Harness): Promise<AttentionQueueItem[]> {
 
 async function failures(harness: Harness): Promise<string[]> {
   return (await listed(harness)).flatMap(item =>
-    item.kind === 'observer_failed' ? [item.failedIn.runId] : []
+    item.kind === 'run_failed' ? [item.failedIn.runId] : []
   );
 }
 
-export function describeSqlFailedObserverConformance(makeHarness: () => Promise<Harness>): void {
+export function describeSqlRunFailureConformance(makeHarness: () => Promise<Harness>): void {
   const withHarness = (name: string, body: (harness: Harness) => Promise<void>): void => {
     test(name, async () => {
       const harness = await makeHarness();
@@ -59,11 +77,11 @@ export function describeSqlFailedObserverConformance(makeHarness: () => Promise<
   withHarness('a failed observing run is listed and takes no answer', async harness => {
     const deps = itemDeps(harness);
     const failed = await observe(harness);
-    const ref = `observer-failed:${failed}`;
+    const ref = `run-failed:${failed}`;
     const [item, ...others] = await listed(harness);
     expect(others).toEqual([]);
     expect(item).toMatchObject({
-      kind: 'observer_failed',
+      kind: 'run_failed',
       ref,
       item: { key: 'pr-7' },
       pausedAt: expect.any(String),
@@ -160,7 +178,7 @@ export function describeSqlFailedObserverConformance(makeHarness: () => Promise<
     async harness => {
       const { store } = harness;
       const old = await observe(harness, 'inspect', 'pr-1');
-      await store.updateWorkflowRun(old, { metadata: { observer_failed: null } });
+      await store.updateWorkflowRun(old, { metadata: { run_failed: null } });
       const scheduled = await observe(harness, 'inspect', 'pr-2');
       const resumeAt = new Date(Date.now() + 60_000).toISOString();
       await store.updateWorkflowRun(scheduled, {
@@ -182,7 +200,7 @@ export function describeSqlFailedObserverConformance(makeHarness: () => Promise<
       );
       // Only `true` is the fact.
       const other = await observe(harness, 'inspect', 'pr-4');
-      await store.updateWorkflowRun(other, { metadata: { observer_failed: 'yes' } });
+      await store.updateWorkflowRun(other, { metadata: { run_failed: 'yes' } });
       expect((await listed(harness)).map(item => item.ref)).toEqual([`stopped:${unknown}`]);
     }
   );
@@ -221,7 +239,7 @@ export function describeSqlFailedObserverConformance(makeHarness: () => Promise<
         );
       try {
         const failed = await observe(harness);
-        const ref = `observer-failed:${failed}`;
+        const ref = `run-failed:${failed}`;
         await until(() => about(ref).length > 0);
         // Quiet ticks name the shown run, so none of them reads the entry as closed.
         const seen = reads.length;
@@ -236,4 +254,56 @@ export function describeSqlFailedObserverConformance(makeHarness: () => Promise<
       }
     }
   );
+
+  withHarness('a failed top-level run on no item is listed with no item', async harness => {
+    const failed = await failObserving(harness, await createOffItem(harness, 'nightly'));
+    const [item, ...others] = await listed(harness);
+    expect(others).toEqual([]);
+    expect(item).toMatchObject({
+      kind: 'run_failed',
+      ref: `run-failed:${failed}`,
+      failedIn: { runId: failed, workflow: 'nightly' },
+      failed: { error: 'the provider refused the request' },
+      checkout: '/conformance',
+    });
+    expect(item).not.toHaveProperty('item');
+    // A child's failure is its parent's to tell.
+    const parent = await createOffItem(harness, 'parent');
+    await failObserving(harness, await createOffItem(harness, 'child', 'conformance', parent));
+    expect(await failures(harness)).toEqual([failed]);
+  });
+
+  withHarness(
+    'only a later top-level run of its workflow on no item in its project closes it',
+    async harness => {
+      const failed = await failObserving(harness, await createOffItem(harness, 'nightly'));
+      // None of these is the same work: another workflow, a run on an item, another project,
+      // a child run.
+      await createOffItem(harness, 'weekly');
+      await createOnItem(harness, 'nightly', 'pr-7');
+      await createOffItem(harness, 'nightly', 'none');
+      await createOffItem(harness, 'nightly', 'conformance', await createOffItem(harness, 'p'));
+      expect(await failures(harness)).toContain(failed);
+
+      const next = await createOffItem(harness, 'nightly');
+      expect(await failures(harness)).not.toContain(failed);
+      // Deleting the run that closed it does not open it again.
+      await harness.store.cancelWorkflowRun(next);
+      const { deleteWorkflowRun } = await import('./workflow-run-writes');
+      await deleteWorkflowRun(next);
+      expect(await failures(harness)).not.toContain(failed);
+    }
+  );
+
+  withHarness('a run on no item closes by its resume or its abandon too', async harness => {
+    const { store } = harness;
+    const failed = await failObserving(harness, await createOffItem(harness, 'nightly', 'none'));
+    expect(await failures(harness)).toEqual([failed]);
+    await store.resumeWorkflowRun(failed);
+    expect(await failures(harness)).toEqual([]);
+    await store.failWorkflowRun(failed, 'again');
+    expect(await failures(harness)).toEqual([failed]);
+    await store.cancelWorkflowRun(failed);
+    expect(await failures(harness)).toEqual([]);
+  });
 }

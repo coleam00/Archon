@@ -117,7 +117,7 @@ export type TransactionView = Omit<
   | 'answerItemAsk'
   | 'withdrawItemAsk'
   | 'listOpenItemWaits'
-  | 'listFailedObserverRuns'
+  | 'listRunFailures'
   | 'withdrawItemWaits'
   | 'countRunEventsPastRetention'
   | 'deleteRunEventsPastRetention'

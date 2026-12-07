@@ -617,8 +617,9 @@ when a provider usage limit resets or a rate limit's wait ends (its reported res
 progress, and `unreadable` pauses needing inspection. Branch on `kind` before acting:
 only `attention` and `awaiting_response` accept answers. A `stalled` item names the node
 (`run.node`), `quietSince` and the open `calls`; its run is running, so it is not in `runs`,
-and its text is in `lines`. An `observer_failed` item is a failed run that only observes its
-item (`failedIn`, `failed`, `checkout`); its text is in `lines` too. Outside answerers can submit an
+and its text is in `lines`. A `run_failed` item is a failed top-level run that stopped no item,
+one that only observes its item or one on no item (`failedIn`, `failed`, `checkout`, and `item`
+when it has one); its text is in `lines` too. Outside answerers can submit an
 answer through `/api/workflows/runs/{runId}/answer`. Answers and label writes that name a stale occurrence return `409`.
 
 ---

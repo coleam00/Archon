@@ -53,7 +53,7 @@ import { placeClaimedRun } from './checkout-claim';
 import { continuedItem, ensureItem } from './items';
 import { insertWorkflowEvent } from './workflow-events';
 import { assertPublicConversation, ensureWorkflowOriginAnchor } from './workflow-origin-anchor';
-import { observerFailedMetadata } from '@archon/workflows/schemas/item-role';
+import { runFailedMetadata } from '@archon/workflows/schemas/item-role';
 import { normalizeWorkflowRun, type WorkflowRunRow } from './workflow-run-normalization';
 import { getWorkflowRunStatus } from './workflow-run-reads';
 import {
@@ -545,7 +545,12 @@ export async function failWorkflowRun(
           id,
           JSON.stringify({
             error,
-            ...observerFailedMetadata(normalizeMetadata(locked?.metadata, { workflowRunId: id })),
+            ...(locked === undefined
+              ? {}
+              : runFailedMetadata({
+                  ...locked,
+                  metadata: normalizeMetadata(locked.metadata, { workflowRunId: id }),
+                })),
             ...(changeSize !== undefined ? { [CHANGE_SIZE_METADATA_KEY]: changeSize } : {}),
             ...(exitReason !== undefined
               ? {

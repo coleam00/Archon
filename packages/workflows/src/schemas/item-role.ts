@@ -44,23 +44,27 @@ export function observesItemRecorded(metadata: unknown): boolean {
 }
 
 /**
- * Set on a run that observes its item in the write that marks it failed, so attention tells
- * someone (`failedObserverItems`): its failure stops no item, so no stop shows it. A resume
- * removes it, and so does deleting the later run that closed it. A run that failed before this
- * key existed has none and is never listed.
+ * Set in the write that marks a top-level run failed when its failure stops no item: a run
+ * that observes its item, or one on no item. Attention lists the run by it (`runFailedItems`),
+ * since no stop shows it. A step's failure stops its item and is listed as that stop; a child
+ * run's failure is its parent's. A resume removes the key, and so does the creation of a later
+ * run that closes it. A run that failed before this key existed has none and is never listed.
  */
-export const OBSERVER_FAILED_METADATA_KEY = 'observer_failed';
+export const RUN_FAILED_METADATA_KEY = 'run_failed';
 
-/** What a failing run's write adds to its metadata: the fact above, or nothing for a step. */
-export function observerFailedMetadata(metadata: unknown): {
-  [OBSERVER_FAILED_METADATA_KEY]?: true;
-} {
-  return observesItemRecorded(metadata) ? { [OBSERVER_FAILED_METADATA_KEY]: true } : {};
+/** What a failing run's write adds to its metadata: the fact above, or nothing. */
+export function runFailedMetadata(run: {
+  item_id: string | null;
+  parent_run_id: string | null;
+  metadata: unknown;
+}): { [RUN_FAILED_METADATA_KEY]?: true } {
+  const stopsNoItem = run.item_id === null || observesItemRecorded(run.metadata);
+  return run.parent_run_id === null && stopsNoItem ? { [RUN_FAILED_METADATA_KEY]: true } : {};
 }
 
-/** Whether run metadata records a failure of an observing run (`observerFailedMetadata`). */
-export function observerFailedRecorded(metadata: Record<string, unknown>): boolean {
-  return metadata[OBSERVER_FAILED_METADATA_KEY] === true;
+/** Whether run metadata records a failure that stopped no item (`runFailedMetadata`). */
+export function runFailedRecorded(metadata: Record<string, unknown>): boolean {
+  return metadata[RUN_FAILED_METADATA_KEY] === true;
 }
 
 /** The role a prepared launch records; an unprepared start is outside this schema. */

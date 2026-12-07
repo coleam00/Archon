@@ -22,7 +22,7 @@ import { describeSqlRunDeleteConformance } from './workflow-run-delete.conforman
 import { describeSqlRunEventRetentionConformance } from './run-event-retention.conformance';
 import { describeSqlItemStopConformance } from './item-stops.conformance';
 import { describeSqlCheckoutGoneWakeConformance } from './checkout-gone-wake.conformance';
-import { describeSqlFailedObserverConformance } from './failed-observers.conformance';
+import { describeSqlRunFailureConformance } from './run-failures.conformance';
 import { describeSqlItemStopScopeConformance } from './item-stop-scopes.conformance';
 import { describeSqlItemEndConformance } from './item-ends.conformance';
 import { describeSqlStartLimitConformance } from './start-limits.conformance';
@@ -67,7 +67,7 @@ describeSqlItemWaitConformance(makeHarness);
 describeSqlItemStopConformance(makeHarness);
 describeSqlCheckoutGoneWakeConformance(makeHarness);
 describeSqlItemStopScopeConformance(makeHarness);
-describeSqlFailedObserverConformance(makeHarness);
+describeSqlRunFailureConformance(makeHarness);
 describeSqlItemEndConformance(makeHarness);
 describeSqlItemAskStartConformance(makeHarness);
 describeSqlRunDeleteConformance(makeHarness);

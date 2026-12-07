@@ -3040,7 +3040,7 @@ declare module 'archon:script' {
       };
       readonly checkout: string | null;
     } | {
-      readonly kind: 'observer_failed';
+      readonly kind: 'run_failed';
       readonly ref: string;
       readonly project: {
         readonly key: string;
@@ -4022,7 +4022,7 @@ declare module 'archon:script' {
         };
         readonly checkout: string | null;
       } | {
-        readonly kind: 'observer_failed';
+        readonly kind: 'run_failed';
         readonly ref: string;
         readonly project: {
           readonly key: string;
