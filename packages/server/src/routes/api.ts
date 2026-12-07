@@ -35,7 +35,7 @@ import {
 import type { ItemTracker } from '@archon/adapters/item-tracker/item-tracker';
 import type { WebPushDestination } from '../services/web-push';
 import { createOrchestratorDispatch } from './api-message-dispatch';
-import { requireWebUser, resolveAuthContext, resolveWebUserId } from './api-request-auth';
+import { identifyOptionalWebUser, requireWebUser, resolveAuthContext } from './api-request-auth';
 import { registerArtifactRoutes } from './api.artifacts';
 import { registerAuthRoutes } from './api.auth';
 import { registerCodebaseEnvironmentRoute, registerCodebaseRoutes } from './api.codebases';
@@ -226,12 +226,12 @@ export function registerApiRoutes(
   registerCodebaseEnvironmentRoute(app);
   registerProjectForgeRoute(app, {
     getCodebase: codebaseDb.getCodebase,
-    // The read uses the caller's own credential. Where every request must be identified, an
-    // identity that fails to resolve here refuses the read instead of using the shared one.
+    // The read uses the caller's own credential. A caller whose identity fails to resolve is
+    // refused instead of reading with the shared one; only an anonymous one may use it.
     caller: async c =>
       isApiGateEnabled()
         ? requireWebUser(c, 'Authentication required')
-        : { userId: await resolveWebUserId(c) },
+        : identifyOptionalWebUser(c),
     readProjectForge: createProjectForgeReader({
       ...hostForgeAccess(),
       credentialEnv: projectCredentialEnv(() => createSqlWorkflowHost().deps),

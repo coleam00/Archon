@@ -1,5 +1,8 @@
+import { collapseWorkflowScope } from '../include/workflow-scope';
+import { userAiPrefsRefusals } from '../run-preflight';
 import type { DagNode } from '../schemas';
-import { buildAiProfile, isAliasRef, resolveModelRef } from '../model-validation';
+import { buildBaseAiProfile, UserAiPrefsError } from '../base-ai-profile';
+import { isAliasRef, resolveModelRef } from '../model-validation';
 import type { ResolvedAiProfile } from '../model-validation';
 import type { ResourceValidation, ValidatedWorkflow } from './context';
 import type { ValidationConfig, ValidationIssue } from './types';
@@ -14,9 +17,10 @@ export function buildValidationAiProfile(
   issues: ValidationIssue[]
 ): ResolvedAiProfile | undefined {
   try {
-    return buildAiProfile(config?.assistant ?? defaultProvider, {
-      repoTiers: config?.tiers,
-      repoAliases: config?.aliases,
+    return buildBaseAiProfile(config?.userAiPrefs ?? {}, {
+      assistant: config?.assistant ?? defaultProvider,
+      tiers: config?.tiers,
+      aliases: config?.aliases,
     });
   } catch (error) {
     issues.push({
@@ -29,6 +33,31 @@ export function buildValidationAiProfile(
   }
 }
 
+/**
+ * Report each node a run would refuse because the user's preferences cannot be used. The
+ * run's own walk decides, over the collapsed definition a run starts from.
+ */
+export function validateUserAiPrefs(
+  { config, defaultProvider, aiProfile, issues }: ResourceValidation,
+  workflow: ValidatedWorkflow
+): void {
+  if (!aiProfile) return;
+  const refusals = userAiPrefsRefusals(
+    collapseWorkflowScope({ ...workflow, nodes: [...workflow.nodes] }),
+    { assistant: config?.assistant ?? defaultProvider, assistants: config?.assistants ?? {} },
+    aiProfile
+  );
+  for (const { nodeId, error } of refusals) {
+    issues.push({
+      level: 'error',
+      nodeId,
+      field: 'model',
+      message: error.problem,
+      hint: error.fix,
+    });
+  }
+}
+
 function validateModelRef(
   validation: ResourceValidation,
   ref: NonNullable<DagNode['model']>,
@@ -38,6 +67,8 @@ function validateModelRef(
   try {
     resolveModelRef(validation.aiProfile, ref);
   } catch (error) {
+    // Whether a run needs this ref is `validateUserAiPrefs`' to say.
+    if (error instanceof UserAiPrefsError) return;
     validation.issues.push({
       level: 'error',
       ...(nodeId !== undefined ? { nodeId } : {}),

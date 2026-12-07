@@ -5,7 +5,7 @@ import type { prepareRunAiConfiguration } from '@archon/workflows/run-preflight'
 import type { CapturedSourceOwner, PreparedWorkflowSource } from '@archon/workflows/run-source';
 import type { WorkflowRunConfigInput } from '@archon/workflows/schemas/run-config';
 import type { ResolvedWorkflow, WorkflowSource } from '@archon/workflows/schemas/workflow';
-import type { RunActor } from '../../operations/run-authorization';
+import { executionUserOf, type RunActor } from '../../operations/run-authorization';
 import type {
   resolveRegisteredWorktree,
   resolveWorkflowAdoption,
@@ -85,7 +85,7 @@ export interface DispatchTarget {
 
 export function createDispatchScope(target: DispatchTarget): DispatchScope {
   const { owner, platform, conversationId, conversation, codebase, request, actor } = target;
-  const userId = actor.kind === 'user' ? actor.userId : undefined;
+  const { userId } = executionUserOf(actor);
   // The codebase's stored default branch — the $BASE_BRANCH fallback for every
   // executeWorkflow dispatch (repo config worktree.baseBranch still wins).
   const codebaseBaseBranch = codebase.default_branch?.trim() || undefined;

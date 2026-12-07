@@ -107,27 +107,6 @@ export async function resolveContinuationDeclaration(
 }
 
 /**
- * The acting CLI user's Archon id, or undefined when `ARCHON_USER_ID`/`$USER` is unset
- * or the identity cannot be resolved. Attribution is best-effort by design — a run must
- * not fail because the user table could not be reached.
- */
-export async function resolveCliUserRecordId(host: WorkflowHost): Promise<string | undefined> {
-  const cliId = resolveCliUserId();
-  if (!cliId) return undefined;
-  try {
-    const cliUser = await host.records.users.findOrCreateUserByPlatformIdentity(
-      'cli',
-      cliId,
-      cliId
-    );
-    return cliUser?.id;
-  } catch (error) {
-    getLog().warn({ err: error as Error, cliId }, 'cli.user_identity_resolve_failed');
-    return undefined;
-  }
-}
-
-/**
  * Capability gate for the CLI run path.
  *
  * Mirrors the orchestrator's `requires: [github]` enforcement
@@ -213,7 +192,7 @@ export async function maybePrintTierNotice(
   }
   const configuredTiers: RawTiersConfig = config.tiers ?? {};
 
-  // Layer in the CLI user's personal tier prefs (best-effort, non-fatal).
+  // Layer in the CLI user's personal tier prefs.
   let userTiers: RawTiersConfig = {};
   let userAliases: RawAliasesConfig = {};
   let userDefaultProvider: string | undefined;
@@ -223,8 +202,10 @@ export async function maybePrintTierNotice(
       userTiers = prefs.tiers ?? {};
       userAliases = prefs.aliases ?? {};
       userDefaultProvider = prefs.defaultProvider;
-    } catch {
-      // Non-fatal — proceed without user tier info.
+    } catch (err) {
+      // Without them the notice would name defaults the user may have replaced.
+      getLog().debug({ err }, 'tier_notice.user_prefs_load_failed');
+      return;
     }
   }
 
