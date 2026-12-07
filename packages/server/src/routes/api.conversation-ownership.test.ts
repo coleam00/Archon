@@ -37,11 +37,12 @@ const noopLogger = () => ({
 
 let ownershipEnforced = false;
 let apiGateEnabled = false;
+let webAuthEnabled = false;
 let authInstance: { api: { getSession: () => Promise<unknown> } } | null = null;
 
 mock.module('../auth', () => ({
   getAuth: () => authInstance,
-  isWebAuthEnabled: () => false,
+  isWebAuthEnabled: () => webAuthEnabled,
   getSignupMode: () => 'disabled',
   isApiGateEnabled: () => apiGateEnabled,
   isConversationOwnershipEnforced: () => ownershipEnforced,
@@ -434,6 +435,7 @@ function expectNoEffects(ingress: Ingress): void {
 beforeEach(() => {
   ownershipEnforced = false;
   apiGateEnabled = false;
+  webAuthEnabled = false;
   usersDown = false;
   identityCalls = 0;
   firstIdentityLookupFails = false;
@@ -744,6 +746,29 @@ describe('conversation identity collisions', () => {
 });
 
 describe('dispatch identity and lookup failures', () => {
+  const create = (app: OpenAPIHono, user?: string) =>
+    app.request('/api/conversations', {
+      method: 'POST',
+      headers: headersFor(user, json),
+      body: JSON.stringify({ message: 'hello' }),
+    });
+  for (const { name, call } of [...DISPATCHES, { name: 'create', call: create }]) {
+    test(`${name}: off enforcement, a failed identity lookup reaches core as unresolved`, async () => {
+      webAuthEnabled = true;
+      usersDown = true;
+      expect((await call(makeApp(), 'alice')).status).toBe(200);
+      expect(mockHandleMessage.mock.calls[0]?.[3]).toMatchObject({ actor: { kind: 'unresolved' } });
+    });
+
+    test(`${name}: off enforcement, a request without an identity stays unidentified`, async () => {
+      webAuthEnabled = true;
+      expect((await call(makeApp())).status).toBe(200);
+      expect(mockHandleMessage.mock.calls[0]?.[3]).toMatchObject({
+        actor: { kind: 'unidentified' },
+      });
+    });
+  }
+
   for (const ingress of DISPATCHES) {
     test(`${ingress.name}: a transient identity failure cannot accept an unattributed action`, async () => {
       ownershipEnforced = true;

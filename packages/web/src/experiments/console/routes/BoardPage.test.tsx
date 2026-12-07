@@ -201,9 +201,10 @@ test('each open item is under the stage it stands at, in the order the pack grap
     item('issue-3', 'check', 'failed'),
   ]);
   set(K.packGraph('web', 'flow'), graph);
-  set(K.runsAttention, {
+  set(K.projectAttention('web'), {
     runs: [],
     ownerLost: [],
+    entries: [],
     asks: [ask],
     answerRefusals: {},
     itemIds: new Set(['id-issue-2']),
@@ -280,9 +281,10 @@ test("a column header's chips count its cards: needs you by their buttons, the r
   ];
   seedBoard(reads);
   set(K.packGraph('web', 'flow'), graph);
-  set(K.runsAttention, {
+  set(K.projectAttention('web'), {
     runs: [],
     ownerLost: [],
+    entries: [],
     // issue-a holds two asks: the header counts cards with a button (2), not asks (3).
     asks: [askOn('issue-a'), { ...askOn('issue-a'), ref: 'ask:issue-a-2' }, askOn('issue-c')],
     answerRefusals: {},
@@ -361,7 +363,7 @@ test('the board page hands its headers the asks as unread until the attention li
   seedBoard([item('issue-a', 'build', 'waiting')]);
   set(K.packGraph('web', 'flow'), graph);
   // The attention list has not answered: the header waits rather than guessing 0.
-  invalidate(K.runsAttention);
+  invalidate(K.projectAttention('web'));
   const page = render('/console/p/web/board', <BoardPage />);
   const column = page.querySelector('[data-pack="flow"] [data-stage="build"]');
   expect(column?.querySelector('[data-chip-reading]')).not.toBeNull();
@@ -622,8 +624,6 @@ function seedBoard(reads: ItemRead[]): void {
     refs: new Set<string>(),
     degraded: [],
   };
-  set(K.runsAttention, none);
-  // The tab row reads the project's own list.
   set(K.projectAttention('web'), none);
 }
 
@@ -1202,7 +1202,7 @@ test('a board whose asks could not be read says so once, and claims no needs-you
   seedBoard([item('issue-1', 'build', 'waiting'), item('issue-2', 'build', 'running')]);
   set(K.packGraph('web', 'flow'), graph);
   // Never read: the board's read is the first, and it fails.
-  invalidate(K.runsAttention);
+  invalidate(K.projectAttention('web'));
   const board = await mountBoard(attentionDown);
   try {
     await board.act(async () => new Promise(resolve => setTimeout(resolve, 10)));
@@ -1249,13 +1249,12 @@ test('a failed re-read of the asks keeps the asks read before, with no alert (#2
     refs: new Set<string>(),
     degraded: [],
   };
-  set(K.runsAttention, read);
   set(K.projectAttention('web'), read);
   const board = await mountBoard(attentionDown);
   try {
     // The attention list is read again, and that read fails.
     await board.act(async () => {
-      invalidate(K.runsAttention);
+      invalidate(K.projectAttention('web'));
       await new Promise(resolve => setTimeout(resolve, 10));
     });
     const page = board.container;
