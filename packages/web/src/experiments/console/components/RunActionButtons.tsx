@@ -3,7 +3,10 @@ import type { MouseEvent, ReactElement } from 'react';
 import { Link } from 'react-router';
 import type { RunAction, RunActions } from '../lib/use-run-actions';
 
-/** Runs `onClick` without the click reaching a run card or row, which would open the run. */
+/**
+ * Runs `onClick` without the click reaching a run card or row, which would open the run. Each
+ * control here stops its own click, since all of them can sit inside one.
+ */
 const own =
   (onClick: () => void) =>
   (event: MouseEvent): void => {
@@ -60,6 +63,8 @@ export function ActionFeedback({
             {' '}
             <Link
               to={`/console/r/${encodeURIComponent(holder)}`}
+              // Inside a run card, which would open its own run instead.
+              onClick={event => event.stopPropagation()}
               className="underline hover:text-text-primary"
             >
               Open run {holder.slice(0, 8)}
