@@ -1,4 +1,6 @@
+import { isAbsolute } from 'node:path';
 import { listChildRepos, execFileAsync } from '@archon/git';
+import { parseGitRemote } from '@archon/paths/git-remote';
 import { spellWorkflowCommand, type WorkflowCommandSurface } from '@archon/workflows/deps';
 import type { Codebase, CommandResult, Conversation } from '../../types';
 import * as codebaseDb from '../../db/codebases';
@@ -160,15 +162,13 @@ export async function handleStatusCommand(
   return { success: true, message: msg };
 }
 
+/** The host a project's remote names; the rest of a stored remote can embed credentials. */
 function repositoryIdentity(remote: string): string {
-  const scp = /^(?:[^@/]+@)?([^/:]+):(.+)$/.exec(remote);
-  try {
-    const url = new URL(remote.includes('://') || !scp ? remote : `ssh://${scp[1]}/${scp[2]}`);
-    if (url.protocol === 'file:') return 'local repository';
-    return url.host || 'repository identity unavailable';
-  } catch {
-    return remote.startsWith('/') ? 'local repository' : 'repository identity unavailable';
-  }
+  const parsed = parseGitRemote(remote);
+  if (parsed.kind === 'unrecognized')
+    return isAbsolute(remote) ? 'local repository' : 'repository identity unavailable';
+  if (parsed.kind === 'git' && parsed.remote.form === 'file') return 'local repository';
+  return parsed.remote.host;
 }
 
 async function registeredProjectsSection(): Promise<string> {
