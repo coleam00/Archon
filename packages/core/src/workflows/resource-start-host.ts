@@ -663,7 +663,7 @@ export async function startReceiptBindings(
  * One host pass: admit this host's queued requests while their slots have capacity, then
  * prepare all its pending receipt bindings, handing each admitted start to the host.
  * Queued requests go first because a new start yields to an older runnable request of its
- * host (`resourceStartBlocker`): after an install hold, a held `overlap: skip` binding
+ * host (`decideStart`): after an install hold, a held `overlap: skip` binding
  * would otherwise be dropped behind requests the hold left undrained. A damaged receipt is
  * reported after the pass. Safe to run concurrently with other hosts and processes: the
  * store claims preparation and admission atomically.
