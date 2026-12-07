@@ -1568,6 +1568,38 @@ describe('watchAttentionQueue', () => {
     }
   );
 
+  test("an unreadable stalled run keeps its stall and does not keep another's open", async () => {
+    const store = await makeStore();
+    const unreadable = await running(store);
+    const orphan = await running(store);
+    for (const runId of [unreadable, orphan])
+      await store.setToolCallAttention(runId, 'stream', [stalledCall('stream')]);
+    let gone = false;
+    const failing: IWorkflowStore = Object.create(store);
+    failing.getWorkflowRun = async id =>
+      gone && id === unreadable
+        ? Promise.reject(new Error('database unavailable'))
+        : store.getWorkflowRun(id);
+    const stream = await watch(
+      failing,
+      {},
+      {
+        ...host,
+        ownerLost: {
+          runs: () => store.listUnfinishedRuns(),
+          observe: async () => (gone ? 'unreachable' : 'reachable'),
+        },
+      }
+    );
+    try {
+      gone = true;
+      await stream.next(ofRun(orphan, 'resolved'));
+    } finally {
+      await stream.close();
+    }
+    expect(stream.lines.some(ofRun(unreadable, 'resolved'))).toBe(false);
+  });
+
   test('a run claimed after ready, before its first event, is still watched for owner loss', async () => {
     const store = await makeStore();
     const stream = await watch(

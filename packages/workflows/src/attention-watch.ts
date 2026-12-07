@@ -537,14 +537,28 @@ export async function watchAttentionQueue(
 
   /**
    * Read the runs with an open stall again. A dead owner commits no event that would reconcile
-   * its tree's runs, so this runs each time the tail reaches the head.
+   * its tree's runs, so this runs each time the tail reaches the head. The runs are read
+   * together, so one slow owner does not add to another's wait, and one that cannot be read
+   * keeps its items until a later pass.
    */
   const reconcileStalls = async (): Promise<void> => {
     const stalled = [...open.values()].flatMap(item =>
       item.kind === 'stalled' ? [item.run.id] : []
     );
-    for (const runId of new Set(stalled)) {
-      const view = await projectRun(runId);
+    const views = await Promise.all(
+      [...new Set(stalled)].map(async runId => {
+        try {
+          return { runId, view: await projectRun(runId) };
+        } catch (error) {
+          getLog().warn(
+            { err: error as Error, runId },
+            'workflow.attention_watch_stalled_run_read_failed'
+          );
+          return { runId, view: null };
+        }
+      })
+    );
+    for (const { runId, view } of views) {
       // An event still to be delivered owns any other change to the run.
       if (view?.run.status === 'running' && view.items.length === 0)
         await reconcile(runId, view, position());
