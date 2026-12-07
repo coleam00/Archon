@@ -786,7 +786,6 @@ export async function recordConversationLaunch(launch: ForegroundLaunch): Promis
     throw new Error(`Failed to update conversation: ${err.message}`);
   }
 
-  // Persist user message for Web UI history.
   try {
     await host.records.messages.addMessage(
       conversation.id,
