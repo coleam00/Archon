@@ -367,7 +367,6 @@ const MOCK_ENV = {
 function makeApp(dependencies?: Parameters<typeof registerApiRoutes>[5]): OpenAPIHono {
   const app = new OpenAPIHono({ defaultHook: validationErrorHook });
   const mockWebAdapter = {
-    setConversationDbId: mock((_platformId: string, _dbId: string) => {}),
     emitSSE: mock(async () => {}),
     emitLockEvent: mock(async () => {}),
   } as unknown as WebAdapter;

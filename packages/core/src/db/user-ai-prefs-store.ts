@@ -26,6 +26,7 @@ import {
 } from '@archon/workflows/schemas/model-binding';
 import { z, type ZodType } from 'zod';
 import type { DroppedUserAiPrefs } from '../schemas/dropped-user-ai-prefs';
+import type { StoredAiPrefProblem } from '../schemas/stored-ai-pref-problem';
 
 let cachedLog: ReturnType<typeof createLogger> | undefined;
 function getLog(): ReturnType<typeof createLogger> {
@@ -151,18 +152,57 @@ async function readStoredUserAiPrefs(userId: string): Promise<StoredUserAiPrefs>
   };
 }
 
+interface UnusablePref extends Omit<StoredAiPrefProblem, 'problem'> {
+  error: UserAiPrefsError;
+}
+
+/** Everything stored that cannot be used: what Settings shows, and what a lookup refuses. */
+function unusablePrefs({ prefs, problems }: StoredUserAiPrefs): UnusablePref[] {
+  const found: UnusablePref[] = [];
+  for (const part of ['tiers', 'aliases'] as const) {
+    const invalid = problems[part];
+    if (invalid) found.push({ part, error: new UserAiPrefsError(part, invalid.error) });
+  }
+  const unusableDefault = defaultProblem(prefs);
+  if (unusableDefault) found.push({ part: 'default', error: unusableDefault });
+  for (const part of ['tiers', 'aliases'] as const) {
+    for (const [name, entry] of Object.entries(prefs[part] ?? {})) {
+      if (isRegisteredProvider(entry.provider)) continue;
+      const cause = new Error('A stored entry names a provider that is not installed');
+      found.push({ part, name, error: new UserAiPrefsError({ uninstalled: name }, cause) });
+    }
+  }
+  return found;
+}
+
+async function readPrefsForSettings(userId: string): Promise<StoredUserAiPrefs> {
+  const stored = await readStoredUserAiPrefs(userId);
+  for (const column of ['tiers', 'aliases'] as const) {
+    const err = stored.problems[column]?.error;
+    if (err) getLog().error({ err, userId, column }, 'db.user_ai_prefs_validation_failed');
+  }
+  return stored;
+}
+
 /**
  * The preferences a settings surface shows and edits: `{}` without a row, and without the
  * entries that are not valid, so the settings still open and the next write to the column
  * removes those entries. To resolve a model, use {@link requireUserAiPrefs}.
  */
 export async function getUserAiPrefs(userId: string): Promise<UserAiPrefs> {
-  const { prefs, problems } = await readStoredUserAiPrefs(userId);
-  for (const column of ['tiers', 'aliases'] as const) {
-    const err = problems[column]?.error;
-    if (err) getLog().error({ err, userId, column }, 'db.user_ai_prefs_validation_failed');
-  }
-  return prefs;
+  return (await readPrefsForSettings(userId)).prefs;
+}
+
+/** {@link getUserAiPrefs}, and why what is stored cannot be used; no `problems` when it can. */
+export async function getUserAiPrefsWithProblems(
+  userId: string
+): Promise<UserAiPrefs & { problems?: StoredAiPrefProblem[] }> {
+  const stored = await readPrefsForSettings(userId);
+  const problems = unusablePrefs(stored).map(({ error, ...where }) => ({
+    ...where,
+    problem: error.problem,
+  }));
+  return { ...stored.prefs, ...(problems.length > 0 ? { problems } : {}) };
 }
 
 /**
@@ -173,23 +213,18 @@ export async function getUserAiPrefs(userId: string): Promise<UserAiPrefs> {
  * that cannot be used refuses only what resolves through the default.
  */
 export async function requireUserAiPrefs(userId: string): Promise<UserAiPrefs & UserAiPrefsLayer> {
-  const { prefs, problems } = await readStoredUserAiPrefs(userId);
-  if (problems.tiers) throw new UserAiPrefsError('tiers', problems.tiers.error);
-  if (problems.aliases) throw new UserAiPrefsError('aliases', problems.aliases.error);
-  const unusable = Object.entries({ ...prefs.tiers, ...prefs.aliases })
-    .filter(([, entry]) => !isRegisteredProvider(entry.provider))
-    .map(([name]) => [
-      name,
-      new UserAiPrefsError(
-        { uninstalled: name },
-        new Error('A stored entry names a provider that is not installed')
-      ),
-    ]);
-  const unusableDefault = defaultProblem(prefs);
+  const stored = await readStoredUserAiPrefs(userId);
+  const unusable: Record<string, UserAiPrefsError> = {};
+  let unusableDefault: UserAiPrefsError | undefined;
+  for (const { part, name, error } of unusablePrefs(stored)) {
+    if (name !== undefined) unusable[name] = error;
+    else if (part === 'default') unusableDefault = error;
+    else throw error;
+  }
   return {
-    ...prefs,
+    ...stored.prefs,
     ...(unusableDefault ? { defaultProvider: undefined, unusableDefault } : {}),
-    ...(unusable.length > 0 ? { unusable: Object.fromEntries(unusable) } : {}),
+    ...(Object.keys(unusable).length > 0 ? { unusable } : {}),
   };
 }
 

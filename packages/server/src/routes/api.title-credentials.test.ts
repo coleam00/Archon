@@ -123,6 +123,7 @@ mock.module('../../../core/src/config/config-loader', () => ({
 const requireUserAiPrefs = mock(async (_userId: string) => ({}));
 mock.module('../../../core/src/db/user-ai-prefs-store', () => ({
   getUserAiPrefs: async () => ({}),
+  getUserAiPrefsWithProblems: async () => ({}),
   requireUserAiPrefs,
 }));
 const listCredentials = mock(async (_userId: string) => []);
@@ -171,7 +172,6 @@ function createTitleApp(): OpenAPIHono {
   registerApiRoutes(
     app,
     {
-      setConversationDbId() {},
       emitLockEvent() {},
       async emitSSE() {},
     } as unknown as WebAdapter,

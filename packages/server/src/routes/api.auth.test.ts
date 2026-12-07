@@ -176,7 +176,6 @@ function makeApp(
   app = new OpenAPIHono({ defaultHook: validationErrorHook })
 ): OpenAPIHono {
   const mockWebAdapter = {
-    setConversationDbId: mock(() => {}),
     emitSSE: mock(async () => {}),
     emitLockEvent: mock(async () => {}),
   } as unknown as WebAdapter;
