@@ -458,8 +458,8 @@ type OwnerLostCheck = (run: WorkflowRun) => boolean | Promise<boolean>;
  * The items `run` holds for `attention`. This is where a lost owner ends a stall: a process
  * that died mid-call leaves it on the row, and nothing is left to end the turn. Only the
  * stalled run's own owner counts, because sub-runs can run in processes of their own: a lost
- * parent or sibling says nothing about a live one. The list, the single read and the stream
- * all come through here, each with the owner evidence it has.
+ * parent or sibling says nothing about a live one. The list and the stream pass the
+ * owners they observed; the single read has already answered `owner_lost` for such a run.
  */
 async function itemsFor(
   source: AttentionQueueSource,
