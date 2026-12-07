@@ -3914,7 +3914,10 @@ Consequences worth planning for:
 
 Failure markers have `archon_failed: true`, a string `error`, and `status: "failed" | "cancelled"`.
 Collectors check `archon_failed === true`; `error` and `status` alone may also appear in a
-successful payload. The discriminator is reserved, so child payloads must avoid it.
+successful payload. The discriminator is reserved for failure markers: a completed child whose
+structured output has `archon_failed: true` at its top level fails the fan-out node under
+either join, naming the child, and the child keeps its own terminal state. A text child's
+output is never checked, because it stays a string.
 Paused children stay held until they finish and do not become aggregate slots.
 
 **Every child runs to its own terminal state before the join reduces, under both joins.** A

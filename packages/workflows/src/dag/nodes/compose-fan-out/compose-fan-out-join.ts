@@ -4,7 +4,12 @@ import { type JsonValue } from '../../../output-ref';
 import type { FanOutInstanceSnapshot } from '../../../fan-out-identity';
 import { aggregateProviderFailure } from '../../../executor-shared';
 import type { RunLayersContext } from '../../run-context';
-import { fanOutFailureMarker, fanOutJoinElement } from '../fan-out-shared';
+import {
+  fanOutFailureMarker,
+  fanOutJoinElement,
+  firstForgedFailureMarker,
+  forgedFailureMarkerError,
+} from '../fan-out-shared';
 import type { ComposeFanOutFailure } from './compose-fan-out-expansion';
 import type { ComposeInstanceOutcome } from './compose-fan-out-instance';
 
@@ -57,6 +62,18 @@ export function joinComposeOutcomes(
         ),
       };
     }
+  }
+
+  // A completed instance's structured output may not forge the marker the join writes.
+  const forged = firstForgedFailureMarker(outcomes);
+  if (forged !== -1) {
+    const error = `composed fan_out node '${node.id}' (join: ${join}): ${forgedFailureMarkerError(`instance ${snapshots[forged].identity}`)}`;
+    return {
+      status: 'failed',
+      error,
+      failureKind: 'output_contract',
+      notice: `❌ **Composed fan-out failed** (node \`${node.id}\`): ${error}`,
+    };
   }
 
   // all_done represents a failure as a marker object; all_success reaching here is all-completed.
