@@ -63,7 +63,13 @@ export function runLiveOwnerLockPath(runId: string): string {
 /** Create the lock, naming this process as the endpoint's holder (`endpointHolder`). */
 export function createOwnerLock(lockPath: string): number {
   const fd = openSync(lockPath, 'wx', 0o600);
-  writeSync(fd, JSON.stringify(currentProcessOwner));
+  try {
+    writeSync(fd, JSON.stringify(currentProcessOwner));
+  } catch (error) {
+    // A full disk: the caller never gets the descriptor, so the lock is released here.
+    releaseOwnerLock(lockPath, fd);
+    throw error;
+  }
   return fd;
 }
 
