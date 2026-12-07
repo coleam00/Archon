@@ -403,7 +403,7 @@ export function registerResumeSelectionTests(fixture: ReturnType<typeof setupRou
       expect.anything(),
       expect.objectContaining({ id: 'old-run' }),
       undefined,
-      { mutatesCheckout: true }
+      { mutatesCheckout: true, workingPath: '/repos/test-repo/worktrees/old' }
     );
     expect(mockExecuteWorkflow).toHaveBeenCalled();
     const callArgs = mockExecuteWorkflow.mock.calls[0] as unknown[];
@@ -744,7 +744,7 @@ export function registerResumeSelectionTests(fixture: ReturnType<typeof setupRou
       expect.anything(),
       expect.objectContaining({ id: requestedRun.id }),
       undefined,
-      { mutatesCheckout: true }
+      { mutatesCheckout: true, workingPath: '/repos/test-repo/worktrees/feature' }
     );
   });
 }

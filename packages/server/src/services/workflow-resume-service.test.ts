@@ -528,6 +528,7 @@ describe('workflow continuation scanner', () => {
 
     expect(mockHydrateResumableRun).toHaveBeenCalledWith(expect.anything(), paused, cursor, {
       mutatesCheckout: true,
+      workingPath: '/tmp/worktree',
     });
     expect(mockExecuteWorkflow).toHaveBeenCalledTimes(1);
     expect(mockExecuteWorkflow.mock.calls[0]?.[1]).toBe(platform);
@@ -570,6 +571,7 @@ describe('workflow continuation scanner', () => {
     );
     expect(mockHydrateResumableRun).toHaveBeenCalledWith(expect.anything(), refreshed, undefined, {
       mutatesCheckout: true,
+      workingPath: '/tmp/refreshed-worktree',
     });
     expect(mockExecuteWorkflow.mock.calls[0]?.[2]).toBe('refreshed-conversation');
     expect(mockExecuteWorkflow.mock.calls[0]?.[3]).toBe('/tmp/refreshed-worktree');

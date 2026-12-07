@@ -96,7 +96,7 @@ describe('workflow run resume', () => {
       expect(updateQuery).toContain("status = 'running'");
       expect(updateQuery).toContain('completed_at = NULL');
       expect(updateQuery).toContain('metadata = (metadata || $2::jsonb');
-      expect(updateParams).toEqual(['workflow-run-123', expect.any(String)]);
+      expect(updateParams).toEqual(['workflow-run-123', expect.any(String), null]);
       expect(JSON.parse(String(updateParams[1]))).toEqual({
         tool_call_attention: null,
         error: null,
@@ -163,9 +163,9 @@ describe('workflow run resume', () => {
 
       const [updateQuery, updateParams] = mockQuery.mock.calls[1] as [string, unknown[]];
       expect(updateQuery).toContain("AND status = 'running' AND");
-      expect(updateQuery).toContain("->>'execution_claim' = $3");
+      expect(updateQuery).toContain("->>'execution_claim' = $4");
       expect(updateQuery).not.toContain("status IN ('failed', 'paused')");
-      expect(updateParams).toEqual(['workflow-run-123', expect.any(String), 'claim-1']);
+      expect(updateParams).toEqual(['workflow-run-123', expect.any(String), null, 'claim-1']);
     });
 
     test('preserves the cleared error as a workflow_resumed event (CAS winner only)', async () => {
