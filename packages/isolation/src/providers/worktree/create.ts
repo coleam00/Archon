@@ -84,7 +84,10 @@ export async function createWorktreeEnvironment(
     );
   }
 
-  const repoConfig = await loadRepoConfig(request.canonicalRepoPath, loadConfig);
+  const repoConfig = await loadRepoConfig(
+    request.configRoot ?? request.canonicalRepoPath,
+    loadConfig
+  );
   validateWorktreeConfig(repoConfig);
   // Here, not in validateWorktreeConfig: core's global config load calls that,
   // and a Windows refusal there would stop every config load.
@@ -140,7 +143,7 @@ export async function createWorktreeEnvironment(
 }
 
 async function loadRepoConfig(
-  repoPath: RepoPath,
+  repoPath: string,
   loadConfig: RepoConfigLoader
 ): Promise<WorktreeCreateConfig | null> {
   try {

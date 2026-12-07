@@ -634,6 +634,19 @@ describe("a run's definitions", () => {
     expect(projectReads).toBe(2);
   }, 30_000);
 
+  test('compose a local file that replaces a tracked directory', async () => {
+    const { checkout, upstream } = project();
+    land(upstream, { '.archon/scripts/lib/x.ts': 'x\n' });
+    git(checkout, 'pull', '-q');
+    rmSync(join(checkout, '.archon/scripts/lib'), { recursive: true });
+    write(checkout, '.archon/scripts/lib', 'now a file\n');
+
+    const { read } = await compose(checkout);
+
+    expect(read('.archon/scripts/lib')).toBe('now a file\n');
+    expect(read('.archon/scripts/lib/x.ts')).toBeUndefined();
+  });
+
   test('a binding check reads the checkout for a workflow pinned in place, with no remote', async () => {
     const root = track(realpathSync(mkdtempSync(join(tmpdir(), 'archon-definitions-'))));
     git(root, 'init', '-q');
