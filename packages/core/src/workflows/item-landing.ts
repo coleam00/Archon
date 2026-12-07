@@ -96,20 +96,33 @@ async function advertisedBranches(
   return advertised.branches;
 }
 
+/** How the remote check of a run's landing branch is made, or skipped. */
+export interface LandingCheck {
+  /**
+   * A branch an earlier read already found on the remote: when the item still lands on it,
+   * it is taken without reading the remote again.
+   */
+  checkedLanding?: string;
+  /**
+   * What the remote read authenticates with: the launching user's GitHub credential, or
+   * its scrub (`remoteReadEnv`). Called only when the remote is read, so a start on no item
+   * resolves no credential. This process's env when unset.
+   */
+  remoteEnv?: () => Promise<NodeJS.ProcessEnv>;
+}
+
 /**
  * Resolve where a run on `item` lands and check that the branch is on the remote. Null
  * when nothing records a branch, so the run takes its base as it would without an item.
- * `remoteEnv` gives what the remote read authenticates with, and is called only when a
- * branch is recorded; this process's env when unset.
  */
 export async function resolveRunLanding(
   store: Pick<IWorkflowStore, 'getItemLanding' | 'listItemLinks'>,
   codebase: Pick<Codebase, 'kind' | 'name' | 'default_cwd'>,
   item: WorkflowItem,
-  remoteEnv?: () => Promise<NodeJS.ProcessEnv>
+  { checkedLanding, remoteEnv }: LandingCheck
 ): Promise<ResolvedItemLanding | null> {
   const landing = await resolveItemLanding(store, item);
-  if (landing === null) return null;
+  if (landing === null || landing.branch === checkedLanding) return landing;
   const subject = describe(item, landing);
   const refuse = (problem: string, options?: ErrorOptions) =>
     new LandingBranchRefusedError(`${subject}, but ${problem}. The run is refused.`, options);

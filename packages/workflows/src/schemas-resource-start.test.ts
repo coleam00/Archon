@@ -225,10 +225,11 @@ describe('persisted records a newer binary may have written', () => {
       execution: { cwd: '/project', conversationId: 'conversation', isolation },
     });
     expect(preparedWorkflowLaunchSchema.safeParse(launch({ kind: 'in-place' })).success).toBe(true);
-    expect(
-      preparedWorkflowLaunchSchema.safeParse(launch({ kind: 'in-place', branch: 'feature' }))
-        .success
-    ).toBe(false);
+    for (const worktreeOnly of [{ branch: 'feature' }, { landing: 'feat/order' }])
+      expect(
+        preparedWorkflowLaunchSchema.safeParse(launch({ kind: 'in-place', ...worktreeOnly }))
+          .success
+      ).toBe(false);
   });
 });
 
