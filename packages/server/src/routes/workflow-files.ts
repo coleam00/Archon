@@ -216,9 +216,7 @@ async function findBesideTwoCopies(
   // A name under the nested copy's folder reaches its files through the flat lookup.
   // Lowercased, as pack names are: a case-insensitive disk opens that folder under any spelling.
   if (name.toLowerCase().startsWith(`${pack}/`)) throw twoCopies;
-  const found =
-    (await findFlatWorkflowAt(workflowsRoot, name)) ??
-    (await findPackagedWorkflowAt(workflowsRoot, name, pack));
+  const found = await findWorkflowAt(workflowsRoot, name, pack);
   if (found !== null) return found;
   const matches: PackagedMatches = { files: [], folderErrors: [] };
   await collectPackMatches(pack, projectRoot, name, matches);
@@ -256,11 +254,12 @@ export async function findProjectWorkflowAt(
 
 export async function findWorkflowAt(
   workflowsRoot: string,
-  name: string
+  name: string,
+  skipPack?: string
 ): Promise<RawWorkflowFile | null> {
   return (
     (await findFlatWorkflowAt(workflowsRoot, name)) ??
-    (await findPackagedWorkflowAt(workflowsRoot, name))
+    (await findPackagedWorkflowAt(workflowsRoot, name, skipPack))
   );
 }
 
