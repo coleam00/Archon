@@ -7,7 +7,7 @@ import { mkdtemp, writeFile, unlink, stat, rm as realRm } from 'fs/promises';
 import { tmpdir } from 'os';
 import { projectKeyForCodebase } from '@archon/paths/archon-paths';
 import { join } from 'path';
-import { isPathInside } from '@archon/paths';
+import { canonicalPath, isPathInside } from '@archon/paths';
 import { removeTempTree } from '@archon/paths/test-utils';
 import {
   toRepoPath,
@@ -48,6 +48,7 @@ import { makeListDashboardRunsMock, mockAllWorkflowModules } from '../test/workf
 // Capture before Bun replaces the shared export with the route mock.
 const workspacesRoot = join(tmpdir(), '.archon', 'workspaces');
 const insidePath = isPathInside;
+const canonicalForReal = canonicalPath;
 const detectRealRepoRoot = realFindRepoRoot;
 const removeRealWorktree = realRemoveWorktree;
 const checkRealRegistration = realIsWorktreeRegistered;
@@ -1224,6 +1225,8 @@ describe('POST /api/codebases', () => {
 
 describe('DELETE /api/codebases/:id', () => {
   beforeEach(() => {
+    // Deletion compares checkouts with Git's own registration, which needs the real form.
+    mockCanonicalize.mockImplementation(canonicalForReal);
     // A managed clone's deletion reads every project for one registered inside it.
     mockListCodebaseClaims.mockResolvedValue([]);
     mockGetCodebase.mockReset();
