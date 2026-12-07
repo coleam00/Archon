@@ -557,24 +557,6 @@ async function inspectedRun(host: WorkflowHost, runId: string) {
     : null;
 }
 
-/**
- * The at-limit start a refused binding requested, as its own receipt stands now: pending,
- * preparing, complete (with its request and run) or rejected (with why).
- */
-async function atLimitStanding(
-  host: WorkflowHost,
-  atLimit: { receiptId: string; workflow: string }
-) {
-  const binding = (await host.deps.store.getStartReceipt(atLimit.receiptId))?.bindings[0];
-  return {
-    ...atLimit,
-    status: binding?.status ?? null,
-    error: binding?.error ?? null,
-    requestStatus: binding?.requestStatus ?? null,
-    runId: binding?.disposition?.status === 'admitted' ? binding.disposition.runId : null,
-  };
-}
-
 async function triggerInspect(host: WorkflowHost, args: string[]): Promise<void> {
   if (!args[0]) throw new Error('Usage: archon trigger inspect <receipt-or-request-id>');
   const value =
@@ -587,9 +569,6 @@ async function triggerInspect(host: WorkflowHost, args: string[]): Promise<void>
       bindings: await Promise.all(
         value.bindings.map(async binding => ({
           ...binding,
-          ...(binding.refusal?.atLimit
-            ? { atLimit: await atLimitStanding(host, binding.refusal.atLimit) }
-            : {}),
           ...(binding.refusal?.checkoutHeld
             ? { refusedBecause: checkoutHeldText(binding.refusal.checkoutHeld) }
             : {}),

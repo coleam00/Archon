@@ -20,7 +20,6 @@ import {
   readPrHead,
   readResourceStartReceiptId,
   startCause,
-  type StartCause,
   type CheckoutHandoff,
   type CheckoutHandoffRunMetadata,
   type PreparedWorkflowLaunch,
@@ -310,15 +309,15 @@ async function continueLane(
 /**
  * A start its asks' answers caused takes the asking run's checkout only while the worktree
  * that holds it is still there: settling checked it, and a start that runs later checks it
- * again, so neither lane recreates it from the branch. Other hand-offs may recreate it. A
- * start a limit requested in place of a refused one took that start's hand-off, so the
- * refused start's cause decides.
+ * again, so neither lane recreates it from the branch. Other hand-offs may recreate it.
  */
 async function assertAskingWorktree(
   host: WorkflowHost,
   run: Pick<WorkflowRun, 'metadata'>
 ): Promise<void> {
-  const cause = await handoffCause(host, readResourceStartReceiptId(run.metadata));
+  const receiptId = readResourceStartReceiptId(run.metadata);
+  const receipt = receiptId ? await host.deps.store.getStartReceipt(receiptId) : null;
+  const cause = receipt ? startCause(receipt) : null;
   if (cause?.kind !== 'asks_settled') return;
   const asking = await host.deps.store.getWorkflowRun(cause.runId);
   const recorded = asking ? readAsksCheckout(asking) : undefined;
@@ -330,16 +329,6 @@ async function assertAskingWorktree(
     throw new Error(
       `${gone}; its hand-off is refused. Run '${asking?.workflow_name ?? 'the asking workflow'}' again on the item.`
     );
-}
-
-/** The cause of the start receipt `receiptId`, or of the start an at-limit start replaced. */
-async function handoffCause(
-  host: WorkflowHost,
-  receiptId: string | undefined
-): Promise<StartCause | null> {
-  const receipt = receiptId ? await host.deps.store.getStartReceipt(receiptId) : null;
-  const cause = receipt ? startCause(receipt) : null;
-  return cause?.kind === 'start_limit' ? handoffCause(host, cause.receiptId) : cause;
 }
 
 export interface ExecutionLane {

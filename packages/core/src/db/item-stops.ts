@@ -8,7 +8,6 @@ import type { StoppedItemRunsScope } from '@archon/workflows/store';
 import {
   ASKS_SETTLED_SOURCE_ACTOR,
   RUN_ENDED_SOURCE_ACTOR,
-  START_LIMIT_SOURCE_ACTOR,
   sourceReceiptInputSchema,
 } from '@archon/workflows/schemas/resource-start';
 import {
@@ -253,12 +252,10 @@ function storedActor(stored: unknown) {
 /**
  * The run whose stop shows a refused binding start, or undefined when none does: the run,
  * still recorded, whose end or settled asks caused it (`causingRun`). A start limit counts on
- * one item, so a refusal at a limit (`atLimit: true`) and a refusal of the start its limit
- * requested in its place (an at-limit start, whose actor's `id` is the refused start) belong
- * to that item: they follow to the run that caused the refused start, and only while that
- * run is on the item. A linked start refused at its limit has no such run, and is listed on
- * its own item instead. Any other refusal is shown on the run that caused it, whichever item
- * the start was for. The one reader of where a refusal belongs, for the stop written here
+ * one item, so a refusal at a limit (`atLimit: true`) belongs to that item: it shows on the
+ * run that caused it only while that run is on the item. A linked start refused at its limit
+ * has no such run, and is listed on its own item instead. Any other refusal is shown on the
+ * run that caused it, whichever item the start was for. The one reader of where a refusal belongs, for the stop written here
  * and the refused starts listed without one. With the run come its workflow and the key of
  * the item it is on (null for none).
  */
@@ -276,19 +273,8 @@ export async function causingRunOf(
       [start.receiptId, start.bindingId]
     )
   ).rows[0];
-  let stored = row?.source_actor;
-  let atLimit = start.atLimit;
-  const actor = storedActor(stored);
-  if (actor?.source === START_LIMIT_SOURCE_ACTOR) {
-    atLimit = true;
-    stored = (
-      await query<{ source_actor: unknown }>(
-        'SELECT source_actor FROM remote_agent_start_receipts WHERE id = $1',
-        [actor.id]
-      )
-    ).rows[0]?.source_actor;
-  }
-  const runId = causingRun(stored);
+  const { atLimit } = start;
+  const runId = causingRun(row?.source_actor);
   if (runId === undefined) return undefined;
   // A deleted run has no stop to show the refusal on.
   const found = (
