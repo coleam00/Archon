@@ -37,8 +37,8 @@ import {
   captureArchonStarted,
   isVerboseBoot,
   refreshCompiledInstallManifest,
-  canonicalPath,
 } from '@archon/paths';
+import { canonicalPath } from '@archon/paths/canonical-path';
 
 /** The environments the process boot resolved for one invocation. */
 export interface CliEnv {

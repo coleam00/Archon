@@ -24,7 +24,7 @@ import { join } from 'node:path';
 import { AppPrivateKeyError } from '@archon/core';
 import { registerGitHubAppAuthProvider } from '@archon/core/workflows/store-adapter';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
-import { canonicalPath } from '@archon/paths';
+import { canonicalPath } from '@archon/paths/canonical-path';
 import { removeTempTree } from '@archon/paths/test-utils';
 import {
   claudeDescriptor,

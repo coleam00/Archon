@@ -1,6 +1,6 @@
 import { CLI_WORKFLOW_SURFACE } from '@archon/workflows/deps';
 import { ISOLATION_ENV_ID_METADATA_KEY } from '@archon/workflows/schemas/run-metadata';
-import { canonicalPath } from '@archon/paths';
+import { canonicalPath } from '@archon/paths/canonical-path';
 import { statSync } from 'node:fs';
 import { ProjectRegistrationError } from '@archon/core/handlers/clone';
 import { registerLocalProject } from '@archon/core/handlers/register-local-project';

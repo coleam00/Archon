@@ -19,7 +19,8 @@ import {
   toWorktreePath,
 } from '@archon/git';
 import type { BranchName, RepoPath } from '@archon/git';
-import { canonicalPath, isInsideArchonWorkspaces } from '@archon/paths';
+import { isInsideArchonWorkspaces } from '@archon/paths';
+import { canonicalPath } from '@archon/paths/canonical-path';
 import { validateWorktreeConfig } from '../../worktree-config';
 import { IsolationFailure, MissingProjectDirectoryError } from '../../errors';
 import { copyWorktreeFiles } from '../../worktree-copy';

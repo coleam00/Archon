@@ -35,7 +35,6 @@ export {
   isWorktreeRegistered,
   readWorktreeRegistration,
   isSameWorktreePath,
-  sameWorktreeOnDisk,
   toNativeWorktreePath,
 } from './worktree';
 export type {

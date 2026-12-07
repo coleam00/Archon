@@ -24,8 +24,6 @@ export {
   getWebDistDir,
   getServerDistDir,
 } from './home-paths';
-// The canonical form of a directory path
-export { canonicalPath } from './canonical-path';
 // Project and codebase paths
 export {
   parseOwnerRepo,

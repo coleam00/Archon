@@ -7,7 +7,8 @@ import { mkdtemp, writeFile, unlink, stat, rm as realRm } from 'fs/promises';
 import { tmpdir } from 'os';
 import { projectKeyForCodebase } from '@archon/paths/archon-paths';
 import { join } from 'path';
-import { canonicalPath, isPathInside } from '@archon/paths';
+import { isPathInside } from '@archon/paths';
+import { canonicalPath } from '@archon/paths/canonical-path';
 import { removeTempTree } from '@archon/paths/test-utils';
 import {
   toRepoPath,
@@ -205,9 +206,13 @@ mock.module('@archon/core', () => ({
   }),
 }));
 
+const realCanonicalPath = await import('@archon/paths/canonical-path');
+mock.module('@archon/paths/canonical-path', () => ({
+  ...realCanonicalPath,
+  canonicalPath: (path: string) => mockCanonicalize(path),
+}));
 mock.module('@archon/paths', () => ({
   isInsideArchonWorkspaces: (path: string) => insidePath(workspacesRoot, path),
-  canonicalPath: (path: string) => mockCanonicalize(path),
   createLogger: () => ({
     fatal: mock(() => undefined),
     error: mock(() => undefined),

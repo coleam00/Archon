@@ -1,6 +1,6 @@
 import { existsSync } from 'fs';
 import { findRepoRoot, trustRegisteredPath } from '@archon/git';
-import { canonicalPath } from '@archon/paths';
+import { canonicalPath } from '@archon/paths/canonical-path';
 import type { ProjectBaseBranchInspection } from '../schemas/codebase';
 import { findRegisteredCheckout } from '../services/codebase-checkout-resolver';
 import type { Codebase } from '../types';

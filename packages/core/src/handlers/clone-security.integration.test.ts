@@ -21,11 +21,15 @@ const mockLogger = {
 let workspaceRoot = '';
 const realPaths = await import('@archon/paths');
 
+const realCanonicalPath = await import('@archon/paths/canonical-path');
+mock.module('@archon/paths/canonical-path', () => ({
+  ...realCanonicalPath,
+  canonicalPath: async (path: string) => resolve(path),
+}));
 mock.module('@archon/paths', () => ({
   ...realPaths,
   createLogger: mock(() => mockLogger),
   expandTilde: (path: string) => path,
-  canonicalPath: async (path: string) => resolve(path),
   getCommandFolderSearchPaths: () => [],
   getProjectSourcePath: (owner: string, repo: string) => join(workspaceRoot, owner, repo, 'source'),
   ensureProjectStructure: async (owner: string, repo: string) => {

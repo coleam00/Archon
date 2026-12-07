@@ -37,11 +37,11 @@ import { readdir, mkdir, stat, copyFile, rm } from 'fs/promises';
 import { existsSync } from 'fs';
 import { join, resolve } from 'path';
 import {
-  canonicalPath,
   resolveProjectStorageKey,
   getProjectStoragePaths,
   type ProjectStorageKey,
 } from '@archon/paths';
+import { canonicalPath } from '@archon/paths/canonical-path';
 import { getDatabaseType, getSqliteDbPath } from '@archon/core/db/connection';
 import * as codebaseDb from '@archon/core/db/codebases';
 

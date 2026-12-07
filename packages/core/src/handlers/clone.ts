@@ -46,7 +46,6 @@ import {
 import { quoteCommandArg } from '../utils/command-args';
 import {
   expandTilde,
-  canonicalPath,
   getCommandFolderSearchPaths,
   ensureProjectStructure,
   ensureFolderProjectStructure,
@@ -58,6 +57,7 @@ import {
   resolveRepoProjectIdentity,
   slugifyFolderName,
 } from '@archon/paths';
+import { canonicalPath } from '@archon/paths/canonical-path';
 import { parseGitRemote } from '@archon/paths/git-remote';
 import { findCommandFiles } from '../utils/commands';
 import { createLogger } from '@archon/paths';

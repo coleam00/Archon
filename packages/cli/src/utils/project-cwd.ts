@@ -1,6 +1,6 @@
 import { existsSync } from 'node:fs';
 import { findRepoRoot } from '@archon/git';
-import { canonicalPath } from '@archon/paths';
+import { canonicalPath } from '@archon/paths/canonical-path';
 import { loadOpenedStoreKind } from '@archon/core/config/store-selection';
 import { resolveCodebaseForPath } from '@archon/core/services/codebase-checkout-resolver';
 import { createCliWorkflowHost } from './workflow-host';

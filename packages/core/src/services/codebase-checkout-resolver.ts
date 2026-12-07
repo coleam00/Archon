@@ -1,6 +1,7 @@
 import type { Codebase } from '../types';
 import { resolve, relative, isAbsolute, sep } from 'node:path';
-import { canonicalPath, isPathInside, projectKeyForCodebase } from '@archon/paths';
+import { isPathInside, projectKeyForCodebase } from '@archon/paths';
+import { canonicalPath } from '@archon/paths/canonical-path';
 import {
   findRepoRoot,
   CanonicalRepoPathUnavailableError,

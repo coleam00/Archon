@@ -18,7 +18,7 @@ import type { WorkflowRunOptions } from './workflow-shared';
 import { captureCli, captureWorkflowCommand } from '../test-support/command';
 import * as gitModule from '@archon/git';
 import { findRepoRoot } from '@archon/git';
-import { canonicalPath } from '@archon/paths';
+import { canonicalPath } from '@archon/paths/canonical-path';
 import { removeTempTree } from '@archon/paths/test-utils';
 
 mock.module('@archon/core/services/title-generator', () => ({

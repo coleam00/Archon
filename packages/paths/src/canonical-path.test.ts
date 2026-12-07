@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { chmod, mkdir, realpath, symlink } from 'fs/promises';
+import { chmod, mkdir, mkdtemp, realpath, symlink } from 'fs/promises';
 import { homedir, tmpdir } from 'os';
 import { join } from 'path';
-import { canonicalPath } from './canonical-path';
-import { removeTempTree } from './test-utils';
+import { canonicalPath, sameDirectory } from './canonical-path';
+import { removeTempTree, trackTempRoots } from './test-utils';
 
 describe('canonicalPath', () => {
   let root: string;
@@ -62,4 +62,31 @@ describe('canonicalPath', () => {
       }
     }
   );
+});
+
+describe('sameDirectory', () => {
+  const trackTempRoot = trackTempRoots();
+
+  test('a link path and the real path Git prints name one worktree; another does not', async () => {
+    const root = trackTempRoot(await mkdtemp(join(tmpdir(), 'archon-same-directory-')));
+    await mkdir(join(root, 'real', 'wt'), { recursive: true });
+    await mkdir(join(root, 'other'));
+    await symlink(join(root, 'real'), join(root, 'link'), 'junction');
+    const listed = join(await realpath(root), 'real', 'wt');
+
+    expect(await sameDirectory(listed, join(root, 'link', 'wt'))).toBe(true);
+    // A removed worktree still matches through its existing ancestor.
+    expect(await sameDirectory(join(listed, 'gone'), join(root, 'link', 'wt', 'gone'))).toBe(true);
+    expect(await sameDirectory(listed, join(root, 'other'))).toBe(false);
+  });
+});
+
+describe.skipIf(process.platform !== 'win32')('sameDirectory on Windows', () => {
+  test('a drive letter in another case names one directory', async () => {
+    const root = await realpath(tmpdir());
+    const upper = `${root.charAt(0).toUpperCase()}${root.slice(1)}`;
+    const lower = `${root.charAt(0).toLowerCase()}${root.slice(1)}`;
+    expect(await sameDirectory(upper, lower)).toBe(true);
+    expect(await canonicalPath(lower)).toBe(await canonicalPath(upper));
+  });
 });

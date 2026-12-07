@@ -7,7 +7,8 @@ import type { WorktreeSetupExecutor } from './types';
  * union results; the caller handles messaging and DB updates.
  */
 
-import { canonicalPath, createLogger } from '@archon/paths';
+import { createLogger } from '@archon/paths';
+import { canonicalPath } from '@archon/paths/canonical-path';
 import {
   worktreeExists,
   toWorktreePath,

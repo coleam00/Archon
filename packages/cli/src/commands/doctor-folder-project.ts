@@ -1,4 +1,4 @@
-import { canonicalPath } from '@archon/paths';
+import { canonicalPath } from '@archon/paths/canonical-path';
 import type { Codebase } from '@archon/core';
 import { doctorLog, type CheckResult } from './doctor-check';
 

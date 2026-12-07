@@ -21,11 +21,11 @@ import ts from 'typescript';
 import { cliArgOptions } from './args';
 import { generateConversationId } from './utils/conversation-id';
 import {
-  canonicalPath,
   getRunArtifactsDirForRoot,
   getRunLogPathForRoot,
   projectKeyForCodebase,
 } from '@archon/paths';
+import { canonicalPath } from '@archon/paths/canonical-path';
 import { removeTempTree, testTimeout } from '@archon/paths/test-utils';
 import { spawnSync } from 'node:child_process';
 import {

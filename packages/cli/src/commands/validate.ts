@@ -42,7 +42,7 @@ import type { PluginDiscovery } from '@archon/forge/discovery';
 import type { WorkflowPack } from '@archon/workflows/schemas/pack-settings';
 import { manifestBindingRefusals, rootPackDirs } from '@archon/workflows/pack-binding-rule';
 import { PACK_DECLARATION_PATH } from '@archon/workflows/pack-settings';
-import { canonicalPath } from '@archon/paths';
+import { canonicalPath } from '@archon/paths/canonical-path';
 import { discoverInstalledForgePlugins } from './forge';
 import {
   checkGroups,

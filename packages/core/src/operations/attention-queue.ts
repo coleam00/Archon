@@ -2,7 +2,8 @@
  * Host wiring for the attention queue (`@archon/workflows/attention-queue`): the branch
  * lookup it reads from isolation records, and the project a query is scoped to.
  */
-import { canonicalPath, createLogger } from '@archon/paths';
+import { createLogger } from '@archon/paths';
+import { canonicalPath } from '@archon/paths/canonical-path';
 import { projectKeyForCodebase } from '@archon/paths/archon-paths';
 import type { LimitBindingsReader } from '@archon/workflows/start-limit';
 import { type AttentionQueueSource } from '@archon/workflows/attention-queue';

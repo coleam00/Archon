@@ -106,12 +106,11 @@ mock.module('../db/codebases', () => ({
 const mockLogger = createMockLogger();
 let managedSourceOverride: string | undefined;
 
-mock.module('@archon/paths', () => ({
-  createLogger: mock(() => mockLogger),
-  expandTilde: mock((p: string) => p.replace(/^~/, '/home/test')),
-  // Mirrors the real canonicalizer's contract (resolve, then realpath, falling
-  // back to the resolved path) and reads `fsPromises.realpath` at call time so
-  // the symlink test's spy still drives it.
+const realCanonicalPath = await import('@archon/paths/canonical-path');
+mock.module('@archon/paths/canonical-path', () => ({
+  ...realCanonicalPath,
+  // Resolves, then reads `fsPromises.realpath` at call time so the symlink test's spy still
+  // drives it; the fixture's paths are fake, so a path that does not resolve keeps its form.
   canonicalPath: mock(async (p: string) => {
     const absolute = resolve(p.replace(/^~/, '/home/test'));
     try {
@@ -120,6 +119,10 @@ mock.module('@archon/paths', () => ({
       return absolute;
     }
   }),
+}));
+mock.module('@archon/paths', () => ({
+  createLogger: mock(() => mockLogger),
+  expandTilde: mock((p: string) => p.replace(/^~/, '/home/test')),
   getCommandFolderSearchPaths: mock(() => ['.archon/commands']),
   ensureProjectStructure: mockEnsureProjectStructure,
   getProjectSourcePath: mock(

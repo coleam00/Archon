@@ -6,7 +6,8 @@ import { join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import { providerRegistry } from '@archon/providers';
 import { loadConfig } from '@archon/core/config/config-loader';
-import { canonicalPath, getProjectStoragePaths } from '@archon/paths';
+import { getProjectStoragePaths } from '@archon/paths';
+import { canonicalPath } from '@archon/paths/canonical-path';
 import { stateCommand, type StateCommandOptions } from './state';
 import {
   createScratchWorkflowStore,

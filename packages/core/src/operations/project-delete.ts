@@ -13,7 +13,8 @@ import {
   toWorktreePath,
   type RepoPath,
 } from '@archon/git';
-import { canonicalPath, createLogger, isInsideArchonWorkspaces, isPathInside } from '@archon/paths';
+import { createLogger, isInsideArchonWorkspaces, isPathInside } from '@archon/paths';
+import { canonicalPath } from '@archon/paths/canonical-path';
 import * as codebaseDb from '../db/codebases';
 import * as isolationDb from '../db/isolation-environments';
 import { readCheckoutHolders, readClaimableRunPaths } from '../db/isolation-env-users';

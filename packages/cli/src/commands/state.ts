@@ -1,10 +1,10 @@
 import { z } from '@hono/zod-openapi';
 import {
-  canonicalPath,
   projectKeyForCodebase,
   projectKeyForStorageRoot,
   resolveRunStorageRoot,
 } from '@archon/paths';
+import { canonicalPath } from '@archon/paths/canonical-path';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import { registerRepository } from '@archon/core/handlers/clone';
 import { resolveCodebaseForPath } from '@archon/core/services/codebase-checkout-resolver';

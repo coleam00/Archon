@@ -5,7 +5,7 @@
  */
 import { existsSync } from 'fs';
 import { isAbsolute } from 'node:path';
-import { canonicalPath } from '@archon/paths';
+import { canonicalPath } from '@archon/paths/canonical-path';
 import type { IPlatformAdapter, Conversation, Codebase } from '../types';
 import * as db from '../db/conversations';
 import * as codebaseDb from '../db/codebases';

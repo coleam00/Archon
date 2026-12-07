@@ -92,8 +92,12 @@ mock.module('@archon/core', () => ({
   createLogger: () => mockLogger,
 }));
 
-mock.module('@archon/paths', () => ({
+const realCanonicalPath = await import('@archon/paths/canonical-path');
+mock.module('@archon/paths/canonical-path', () => ({
+  ...realCanonicalPath,
   canonicalPath: async (path: string) => path,
+}));
+mock.module('@archon/paths', () => ({
   createLogger: () => mockLogger,
   getWorkflowFolderSearchPaths: mock(() => ['.archon/workflows']),
   getCommandFolderSearchPaths: mock(() => ['.archon/commands']),

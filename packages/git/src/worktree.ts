@@ -3,7 +3,6 @@ import { readFile, access } from 'fs/promises';
 import * as nodePath from 'path';
 import { isAbsolute, join, relative, resolve } from 'path';
 import {
-  canonicalPath,
   createLogger,
   getArchonWorkspacesPath,
   getProjectWorktreesPath,
@@ -11,6 +10,7 @@ import {
   parseOwnerRepo,
   resolveRepoProjectIdentity,
 } from '@archon/paths';
+import { canonicalPath } from '@archon/paths/canonical-path';
 import { execFileAsync } from './exec';
 import { waitOutGitLocks } from './lock-wait';
 import type { RepoPath, BranchName, WorktreePath, WorktreeInfo } from './types';
@@ -565,7 +565,8 @@ export function toNativeWorktreePath(
  *
  * Git prints Windows paths with forward slashes and its own drive-letter case,
  * so on win32 both sides are normalized and compared case-insensitively.
- * Symlinks are not resolved here: compare a path Git printed with `sameWorktreeOnDisk`.
+ * Symlinks are not resolved here: compare a path Git printed in canonical form
+ * (`canonicalPath`) on both sides.
  */
 export function isSameWorktreePath(
   a: string,
@@ -577,16 +578,6 @@ export function isSameWorktreePath(
     return paths.sep === '\\' ? resolved.toLowerCase() : resolved;
   };
   return normalize(a) === normalize(b);
-}
-
-/**
- * Whether two paths name one worktree on disk: both canonical (`canonicalPath`), then
- * compared as `isSameWorktreePath` does. Use it wherever one side comes from Git, which
- * records the canonical form, and the other from Archon or a caller, which may hold a link.
- */
-export async function sameWorktreeOnDisk(a: string, b: string): Promise<boolean> {
-  const [left, right] = await Promise.all([canonicalPath(a), canonicalPath(b)]);
-  return isSameWorktreePath(left, right);
 }
 
 /**

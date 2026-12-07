@@ -2,7 +2,7 @@ import { describe, it, expect } from 'bun:test';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import { mkdirSync, mkdtempSync, symlinkSync } from 'fs';
-import { canonicalPath } from '@archon/paths';
+import { canonicalPath } from '@archon/paths/canonical-path';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { checkFolderProject, type FolderProjectDeps } from './doctor-folder-project';
 

@@ -154,8 +154,12 @@ mock.module('@archon/core/db/user-ai-prefs-store', () => ({
   clearUserAiPrefs: mock(async () => {}),
 }));
 
-mock.module('@archon/paths', () => ({
+const realCanonicalPath = await import('@archon/paths/canonical-path');
+mock.module('@archon/paths/canonical-path', () => ({
+  ...realCanonicalPath,
   canonicalPath: async (path: string) => path,
+}));
+mock.module('@archon/paths', () => ({
   createLogger: noopLogger,
   getWorkflowFolderSearchPaths: mock(() => ['.archon/workflows']),
   getCommandFolderSearchPaths: mock(() => ['.archon/commands']),

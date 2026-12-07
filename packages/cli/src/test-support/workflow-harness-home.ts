@@ -71,8 +71,12 @@ const mockExpandTilde = (path: string): string =>
 export const mockCanonicalPath = mock(async (path: string) => path);
 
 // Mock @archon/paths (createLogger moved here from @archon/core)
-mock.module('@archon/paths', () => ({
+const realCanonicalPath = await import('@archon/paths/canonical-path');
+mock.module('@archon/paths/canonical-path', () => ({
+  ...realCanonicalPath,
   canonicalPath: mockCanonicalPath,
+}));
+mock.module('@archon/paths', () => ({
   captureApprovalResolved: () => undefined,
   createLogger: mock(() => mockLogger),
   expandTilde: mockExpandTilde,

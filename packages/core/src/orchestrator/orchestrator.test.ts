@@ -57,8 +57,12 @@ async function canonicalizeForTest(p: string): Promise<string> {
 }
 const { getProjectStoragePaths, resolveProjectStorageKey } = await import('@archon/paths');
 const mockCanonicalPath = mock(canonicalizeForTest);
-mock.module('@archon/paths', () => ({
+const realCanonicalPath = await import('@archon/paths/canonical-path');
+mock.module('@archon/paths/canonical-path', () => ({
+  ...realCanonicalPath,
   canonicalPath: mockCanonicalPath,
+}));
+mock.module('@archon/paths', () => ({
   getProjectStoragePaths,
   resolveProjectStorageKey,
   captureApprovalResolved: () => undefined,

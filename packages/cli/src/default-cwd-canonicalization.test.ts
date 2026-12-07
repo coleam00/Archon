@@ -56,7 +56,7 @@ describe('default_cwd canonicalization seam', () => {
 
       it('resolves default_cwd through the shared canonicalizer', () => {
         expect(code).toContain('canonicalPath');
-        expect(code).toMatch(/from '@archon\/paths'/);
+        expect(code).toMatch(/from '@archon\/paths\/canonical-path'/);
       });
 
       it('does not reach a realpath of its own', () => {

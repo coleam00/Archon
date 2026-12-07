@@ -39,7 +39,7 @@ mock.module('../db/connection', () => ({
 
 const { registerFolder } = await import('./sql-registration');
 const { findCodebaseByDefaultCwd, findCodebaseByPathPrefix } = await import('../db/codebases');
-const { canonicalPath } = await import('@archon/paths');
+const { canonicalPath } = await import('@archon/paths/canonical-path');
 
 const tempRoots: string[] = [archonHome];
 

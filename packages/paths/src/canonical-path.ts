@@ -32,3 +32,13 @@ export async function canonicalPath(path: string): Promise<string> {
     return join(await canonicalPath(parent), basename(absolute));
   }
 }
+
+/**
+ * Whether two paths name one directory: equal in canonical form (`canonicalPath`), without
+ * regard to case on Windows, whose file system ignores it and where Git prints a drive letter
+ * in its own case. The comparison for a path Git printed against one Archon or a caller holds.
+ */
+export async function sameDirectory(a: string, b: string): Promise<boolean> {
+  const [left, right] = await Promise.all([canonicalPath(a), canonicalPath(b)]);
+  return process.platform === 'win32' ? left.toLowerCase() === right.toLowerCase() : left === right;
+}

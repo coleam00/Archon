@@ -3,7 +3,7 @@
  * is proven to belong to the same repository and to be finished.
  */
 
-import { canonicalPath } from '@archon/paths';
+import { canonicalPath } from '@archon/paths/canonical-path';
 import {
   addSafeDirectory,
   execFileAsync,
