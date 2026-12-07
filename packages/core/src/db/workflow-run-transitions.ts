@@ -594,7 +594,7 @@ export async function failWorkflowRun(
   await reportRunTerminal(id);
   return {
     failed: true,
-    startReceipts: started,
+    ...(started.length > 0 ? { startReceipts: started } : {}),
     ...(failureKind !== undefined ? { failureKind } : {}),
   };
 }
