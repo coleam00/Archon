@@ -1,18 +1,29 @@
 import { NoDefaultProviderError } from '@archon/provider-contract';
 import { providerRegistry } from '@archon/providers';
 import { discoverWorkflowsWithConfig } from '@archon/workflows/workflow-discovery';
-import { buildAiProfile } from '@archon/workflows/model-validation';
+import {
+  buildBaseAiProfile,
+  readUserAiPrefs,
+  UserAiPrefsError,
+  type UserAiPrefsLayer,
+} from '@archon/workflows/base-ai-profile';
+import type { ResolvedAiProfile } from '@archon/workflows/model-validation';
 import {
   assistantModelDefaults,
   collectRunCredentialRequirements,
   resolveWorkflowModelScope,
+  userAiPrefsRefusals,
 } from '@archon/workflows/run-preflight';
+import { readInstallUserAiPrefs } from '../utils/install-user-ai-prefs';
 import { loadMergedConfig, type CheckResult } from './doctor-check';
 
 interface WorkflowChecks {
   /** Whether every discoverable workflow file loads, regardless of provider configuration. */
   files: CheckResult;
-  /** Whether workflows can select a provider; only asked when no default provider resolves. */
+  /**
+   * Whether the user's stored AI preferences can be used and, when no default provider
+   * resolves, whether workflows can select a provider.
+   */
   providers: CheckResult;
   allowEmptyProviderInventory: boolean;
 }
@@ -60,13 +71,68 @@ export async function checkWorkflows(cwd = process.cwd()): Promise<WorkflowCheck
     providers: check,
     allowEmptyProviderInventory,
   });
-  if (config.assistant !== undefined)
-    return withProviders(providers('skip', 'default provider configured'));
-  const selection = checkProviderSelection(config, workflows);
+  const userAiPrefs = await readUserAiPrefs(readInstallUserAiPrefs);
+  const problems = userAiPrefsProblems(userAiPrefs);
+  const hasDefault = config.assistant !== undefined;
+  const defaultConfigured = providers('skip', 'default provider configured');
+  if (hasDefault && problems.length === 0) return withProviders(defaultConfigured);
+  let aiProfile: ResolvedAiProfile;
+  try {
+    aiProfile = buildBaseAiProfile(userAiPrefs, config);
+  } catch (error) {
+    return withProviders(providers('fail', error instanceof Error ? error.message : String(error)));
+  }
+  const prefsCheck = checkUserAiPrefs(config, workflows, aiProfile, problems);
+  const withPrefs = (check: CheckResult, allowEmptyProviderInventory = false) =>
+    withProviders(
+      prefsCheck && (prefsCheck.status === 'fail' || check.status !== 'fail') ? prefsCheck : check,
+      allowEmptyProviderInventory
+    );
+  if (hasDefault) return withPrefs(defaultConfigured);
+  const selection = checkProviderSelection(config, workflows, aiProfile);
   if (selection.check.status === 'pass' && errors.length > 0)
     // A file that did not load may still need a provider, so do not vouch for an empty inventory.
-    return withProviders(providers('skip', 'not every workflow file loaded; see Workflow files'));
-  return withProviders(selection.check, selection.allowEmptyProviderInventory);
+    return withPrefs(providers('skip', 'not every workflow file loaded; see Workflow files'));
+  return withPrefs(selection.check, selection.allowEmptyProviderInventory);
+}
+
+/** What is wrong with the user's stored AI preferences, each with its repair. */
+function userAiPrefsProblems(userAiPrefs: UserAiPrefsLayer | UserAiPrefsError): string[] {
+  if (!(userAiPrefs instanceof UserAiPrefsError)) {
+    const { unusable, unusableDefault } = userAiPrefs;
+    return [...(unusableDefault ? [unusableDefault] : []), ...Object.values(unusable ?? {})].map(
+      error => error.message
+    );
+  }
+  // The error's own repair is to run doctor.
+  return [
+    userAiPrefs.kind === 'unreadable'
+      ? `${userAiPrefs.problem} Fix the Database check if it fails; if it passes, the cause is in the \`workflow.user_ai_prefs_unusable\` warning on stderr.`
+      : userAiPrefs.message,
+  ];
+}
+
+/**
+ * The row for those problems: a failure when none of the preferences can be used or a
+ * workflow needs one that cannot, a warning when no workflow needs it.
+ */
+function checkUserAiPrefs(
+  config: MergedConfig,
+  workflows: Discovered['workflows'],
+  aiProfile: ResolvedAiProfile,
+  problems: readonly string[]
+): CheckResult | undefined {
+  if (problems.length === 0) return undefined;
+  if (aiProfile.userPrefsError) return providers('fail', problems.join('\n'));
+  for (const { workflow } of workflows) {
+    const [refusal] = userAiPrefsRefusals(workflow, config, aiProfile);
+    if (refusal)
+      return providers(
+        'fail',
+        `${workflow.name}: Node '${refusal.nodeId}': ${refusal.error.message}`
+      );
+  }
+  return providers('warn', `No workflow that loaded needs this. ${problems.join('\n')}`);
 }
 
 type MergedConfig = Awaited<ReturnType<typeof loadMergedConfig>>;
@@ -75,7 +141,8 @@ type Discovered = Awaited<ReturnType<typeof discoverWorkflowsWithConfig>>;
 /** Without a default provider, fails on the first workflow that needs one. */
 function checkProviderSelection(
   config: MergedConfig,
-  workflows: Discovered['workflows']
+  workflows: Discovered['workflows'],
+  aiProfile: ResolvedAiProfile
 ): { check: CheckResult; allowEmptyProviderInventory: boolean } {
   const result = (
     status: CheckResult['status'],
@@ -83,10 +150,6 @@ function checkProviderSelection(
     allowEmptyProviderInventory = false
   ) => ({ check: providers(status, message), allowEmptyProviderInventory });
   try {
-    const aiProfile = buildAiProfile(config.assistant, {
-      repoTiers: config.tiers,
-      repoAliases: config.aliases,
-    });
     let needsProvider = false;
     for (const { workflow } of workflows) {
       try {
