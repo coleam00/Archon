@@ -58,7 +58,7 @@ test('a parent and its sub-run whose process is gone are two cards on one item, 
   }
 });
 
-test('a run that never began offers no resume, and an admitted one names the command that starts it', () => {
+test('a run that never began offers no resume, and an admitted one reads Not started with the command that starts it', () => {
   const [subRun, admitted] = cards([
     { ...base('child', 'parent'), kind: 'owner_lost', observedStatus: 'pending' },
     {
@@ -72,6 +72,10 @@ test('a run that never began offers no resume, and an admitted one names the com
   expect(subRun?.text).not.toContain('archon trigger');
   expect(admitted?.buttons).toEqual(['Abandon']);
   expect(admitted?.text).toContain('archon trigger execute start-1 --host h1');
+  // It never began, so it has no owner to lose; a sub-run that was handed out did.
+  expect(admitted?.text).toContain('Not started');
+  expect(admitted?.text).not.toContain('Owner gone');
+  expect(subRun?.text).toContain('Owner gone');
 });
 
 test('a paused run nothing can read or continue says why, and is not shown as waiting for an answer', () => {
