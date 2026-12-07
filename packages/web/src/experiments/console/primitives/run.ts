@@ -406,11 +406,16 @@ type StuckItem = Extract<AttentionQueueItem, { kind: 'owner_lost' | 'unreadable'
 /** What the console calls a paused run it cannot describe. */
 export const REPAIR_LABEL = 'Repair needed';
 
-/** What every surface calls a run nothing moves. */
+/**
+ * What every surface calls a run nothing moves. An admitted start no process runs never began,
+ * so it has no owner to lose: the queue says so with its `start` (`awaitingExecution`).
+ */
 export function stuckLabel(
-  entry: { kind: 'owner_lost' } | { kind: 'unreadable'; reason: string }
+  entry:
+    | { kind: 'owner_lost'; start?: { requestId: string } }
+    | { kind: 'unreadable'; reason: string }
 ): string {
-  if (entry.kind === 'owner_lost') return 'Owner gone';
+  if (entry.kind === 'owner_lost') return entry.start === undefined ? 'Owner gone' : 'Not started';
   return entry.reason === 'continuation_given_up' ? 'Cannot continue' : REPAIR_LABEL;
 }
 
