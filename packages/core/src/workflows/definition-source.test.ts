@@ -1,6 +1,7 @@
 import { afterAll, describe, expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
 import {
+  chmodSync,
   cpSync,
   lstatSync,
   mkdirSync,
@@ -532,6 +533,69 @@ describe("a run's definitions", () => {
     expect(definitions.local_files).toEqual([
       { path: '.archon/workflows/linked/linked.yaml', change: 'deleted' },
     ]);
+  });
+
+  test.skipIf(process.platform === 'win32')(
+    'carry a tracked script made executable with its bytes unchanged, listed and at 0755',
+    async () => {
+      const { checkout } = project();
+      chmodSync(join(checkout, '.archon/scripts/check.ts'), 0o755);
+
+      const { mode, definitions } = await withLayeredDefinitions({ checkout }, async composed => ({
+        mode: statSync(join(composed.root, '.archon/scripts/check.ts')).mode & 0o777,
+        definitions: composed.definitions,
+      }));
+
+      expect(mode).toBe(0o755);
+      expect(definitions.local_files).toEqual([
+        { path: '.archon/scripts/check.ts', change: 'modified' },
+      ]);
+    }
+  );
+
+  test('compare by content alone in a checkout that does not track the executable bit', async () => {
+    const { checkout } = project();
+    git(checkout, 'config', 'core.fileMode', 'false');
+    chmodSync(join(checkout, '.archon/scripts/check.ts'), 0o755);
+
+    const { definitions } = await compose(checkout);
+
+    expect(definitions.local_files).toEqual([]);
+  });
+
+  test('read landed bytes through a clean link to a directory, listing nothing', async () => {
+    const { checkout, upstream } = project();
+    write(upstream, 'shared/flows/linked.yaml', 'name: linked\nversion: old\n');
+    symlinkSync('../../shared/flows', join(upstream, '.archon/workflows/linked'));
+    commitAll(upstream, 'linked dir');
+    git(upstream, 'push', '-q', 'origin', 'dev');
+    git(checkout, 'pull', '-q');
+    land(upstream, { 'shared/flows/linked.yaml': 'name: linked\nversion: new\n' });
+
+    const { read, definitions } = await compose(checkout);
+
+    expect(read('.archon/workflows/linked/linked.yaml')).toContain('version: new');
+    expect(definitions.local_files).toEqual([]);
+  });
+
+  test('refuse a local edit to the old target of a link the base retargeted to equal content', async () => {
+    const { checkout, upstream } = project();
+    write(upstream, 'shared/old.yaml', 'name: same\n');
+    write(upstream, 'shared/new.yaml', 'name: same\n');
+    rmSync(join(upstream, '.archon/workflows/build.yaml'));
+    symlinkSync('../../shared/old.yaml', join(upstream, '.archon/workflows/build.yaml'));
+    commitAll(upstream, 'old link');
+    git(upstream, 'push', '-q', 'origin', 'dev');
+    git(checkout, 'pull', '-q');
+    rmSync(join(upstream, '.archon/workflows/build.yaml'));
+    symlinkSync('../../shared/new.yaml', join(upstream, '.archon/workflows/build.yaml'));
+    commitAll(upstream, 'retarget');
+    git(upstream, 'push', '-q', 'origin', 'dev');
+    write(checkout, 'shared/old.yaml', 'name: same\nlocal: edit\n');
+
+    const error = await refusal(checkout);
+
+    expect(error.message).toContain('.archon/workflows/build.yaml: uncommitted in');
   });
 
   const checkDeps = (checkout: string, default_branch: string | null) => ({
