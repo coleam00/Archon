@@ -2315,7 +2315,7 @@ A failed run whose worktree directory is gone is refused before anything is admi
 
 A failed run whose checkout another run has taken since, and still holds, is refused and stays failed. The refusal names that run; resume again once it ends.
 
-With `--json` the command validates that the run is resumable, reports its state and returns without executing, because execution output would corrupt the JSON. To drive the run to completion, use the blocking form or `--detach`.
+With `--json` the command validates that the run is resumable, including that its checkout is still in place, reports its state and returns without executing, because execution output would corrupt the JSON. To drive the run to completion, use the blocking form or `--detach`.
 
 `--detach` hands the resume to a background child that runs it without `--json`, so the run does continue, outside your shell. The acknowledgement carries `continues: true` and is sent only after the engine accepts the resume and clears the old pause. An immediate `workflow wait` can therefore report a new pause, even repeated attention at the same node, but never the cleared one. See [Detached control verbs](#detached-control-verbs).
 

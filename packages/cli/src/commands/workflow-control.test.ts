@@ -30,7 +30,6 @@ import {
   workflowRejectCommand,
   workflowRespondCommand,
 } from './workflow-control';
-import { jsonWriteError } from './workflow-shared';
 import { ResumeCheckoutReleasedError } from '@archon/workflows/store';
 
 /** Each discovery call's path, and whether it judged an already admitted run. */
@@ -247,7 +246,8 @@ describe('write command --json output', () => {
       id: 'run-rs',
       workflow_name: 'implement',
       status: 'failed',
-      working_path: '/tmp/wt',
+      // The ack checks the checkout exists, as admission would.
+      working_path: tmpdir(),
     });
     const discoverSpy = discovery.discoverWorkflowsWithConfig as ReturnType<typeof mock>;
     discoverSpy.mockClear();
@@ -364,19 +364,33 @@ describe('workflowResumeCommand', () => {
     ['a top-level run', null, 'run-top'],
     ['a sub-run', 'run-parent', 'run-parent'],
   ] as const)(
-    'a refusal for a released checkout of %s carries the restart its text names',
-    (_, parent, restarted) => {
+    'resume --json of %s whose checkout was released refuses, carrying the restart its text names',
+    async (_, parent, restarted) => {
+      const workflowDb = await import('@archon/core/db/workflows');
       const runId = parent === null ? 'run-top' : 'run-child';
-      const json = jsonWriteError(
-        runId,
-        'resume',
-        new ResumeCheckoutReleasedError(runId, 'failed', true, parent)
-      );
-      const command = `archon workflow run --supersedes ${restarted}`;
-      expect(json.restartCommand).toBe(command);
-      expect(json.error).toContain(command);
-      // A sub-run restarted alone runs outside its parent: it is never offered its own.
-      if (parent !== null) expect(json.error).not.toContain('--supersedes run-child');
+      (workflowDb.getWorkflowRun as ReturnType<typeof mock>).mockResolvedValueOnce({
+        id: runId,
+        workflow_name: 'implement',
+        status: 'failed',
+        working_path: '/tmp/test-worktree',
+        parent_run_id: parent,
+        metadata: {},
+      });
+      const host = createTestWorkflowHost();
+      host.deps.store.readCheckoutRefusal = async id =>
+        new ResumeCheckoutReleasedError(id, 'failed', true, parent);
+      const stdoutSpy = spyOnJsonStdout();
+      try {
+        expect(await workflowResumeCommand(host, runId, true)).toBe(1);
+        const json = JSON.parse(firstJsonPayload(stdoutSpy)) as Record<string, unknown>;
+        const command = `archon workflow run --supersedes ${restarted}`;
+        expect(json).toMatchObject({ ok: false, action: 'resume', restartCommand: command });
+        expect(json.error).toContain(command);
+        // A sub-run restarted alone runs outside its parent: it is never offered its own.
+        expect(json.error).not.toContain('--supersedes run-child');
+      } finally {
+        stdoutSpy.mockRestore();
+      }
     }
   );
 
