@@ -120,9 +120,7 @@ export function ModelTiersPanel(): ReactElement {
     setSaveError(null);
     setDropped(undefined);
     try {
-      const loaded =
-        scope === 'user' ? TIER_ORDER.filter(t => userPrefs?.tiers?.[t] !== undefined) : TIER_ORDER;
-      const body = await skill.buildTiersUpdate(form, scope, loaded);
+      const body = await skill.buildTiersUpdate(form, scope, bindings);
       if (scope === 'user') {
         const saved = await skill.updateUserTiers(body);
         await reload(K.userAiPrefs, () => Promise.resolve(saved));

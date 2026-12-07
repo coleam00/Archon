@@ -1,6 +1,6 @@
 import { requestJson } from '../lib/http';
 import type { components } from '@/lib/api.generated';
-import type { ModelEffortSelection, SettingsScope } from '../primitives/settings';
+import type { ModelBindings, ModelEffortSelection, SettingsScope } from '../primitives/settings';
 import { getSettled, loadIfNeeded } from '../store/cache';
 import { K } from '../store/keys';
 
@@ -23,13 +23,36 @@ export function listProviderModels(
   });
 }
 
+function changedEfforts(
+  entries: ModelBindings,
+  baseline: ModelBindings
+): Required<ModelEffortSelection>[] {
+  const changes: Required<ModelEffortSelection>[] = [];
+  for (const [key, entry] of Object.entries(entries)) {
+    if (!entry?.effort) continue;
+    const { provider, model, effort } = entry;
+    const saved = baseline[key];
+    if (
+      saved?.provider.trim() === provider &&
+      saved.model.trim() === model &&
+      saved.effort === effort
+    )
+      continue;
+    if (!model)
+      throw new Error(
+        `Enter an explicit model ID to verify ${effort} effort, or clear the effort.`
+      );
+    changes.push({ provider, model, effort });
+  }
+  return changes;
+}
+
 export async function validateModelEfforts(
   scope: SettingsScope,
-  entries: readonly (ModelEffortSelection | null | undefined)[]
+  entries: ModelBindings,
+  baseline: ModelBindings
 ): Promise<void> {
-  const selections = entries.filter((row): row is Required<ModelEffortSelection> =>
-    Boolean(row?.effort)
-  );
+  const selections = changedEfforts(entries, baseline);
   const providers = new Set(selections.map(row => row.provider));
   await Promise.all(
     [...providers].map(provider =>

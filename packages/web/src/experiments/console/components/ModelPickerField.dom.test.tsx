@@ -762,12 +762,13 @@ test.each(['Tiers', 'Aliases'] as const)(
     invalidate(K.userAiPrefs, { discardData: true });
     const prefs = Promise.withResolvers<Response>();
     const personal = { provider: 'codex', model: 'personal-model' };
+    const retained = { ...personal, effort: 'high' };
     const saved = {
-      tiers: { small: personal, medium: personal, large: personal },
-      aliases: { '@mine': personal },
+      tiers: { small: personal, medium: retained, large: personal },
+      aliases: { '@mine': personal, '@retained': retained },
     };
     const writes: unknown[] = [];
-    mockFetch((url, init) => {
+    const requests = mockFetch((url, init) => {
       if (url === '/api/auth/me/ai-prefs') return prefs.promise.then(response => response.clone());
       if (init?.method === 'PATCH' && typeof init.body === 'string') {
         writes.push({ url, body: JSON.parse(init.body) });
@@ -798,13 +799,14 @@ test.each(['Tiers', 'Aliases'] as const)(
       panel === 'Tiers'
         ? {
             url: '/api/auth/me/ai-prefs/tiers',
-            body: { tiers: { small: null, medium: personal, large: personal } },
+            body: { tiers: { small: null, medium: retained, large: personal } },
           }
         : {
             url: '/api/auth/me/ai-prefs/aliases',
-            body: { aliases: { '@renamed': personal, '@mine': null } },
+            body: { aliases: { '@renamed': personal, '@mine': null, '@retained': retained } },
           },
     ]);
+    expect(requests.filter(url => url.includes('model-catalog'))).toEqual([]);
   }
 );
 

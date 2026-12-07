@@ -274,7 +274,7 @@ export function AssistantConfigPanel(): ReactElement {
             onChange={v => {
               setModel(form.assistant, v);
             }}
-            placeholder="model — blank = tier default"
+            placeholder="Search or enter a model ID"
             ariaLabel="Install default chat model"
             className="min-w-40 flex-1"
             agents={keyData?.agents}
@@ -325,7 +325,7 @@ export function AssistantConfigPanel(): ReactElement {
                   onChange={v => {
                     setModel(p.id, v);
                   }}
-                  placeholder="Search or enter a model ID — blank = inherit"
+                  placeholder="Search or enter a model ID"
                   ariaLabel={`${p.displayName} default model`}
                   className="w-full"
                   agents={keyData?.agents}

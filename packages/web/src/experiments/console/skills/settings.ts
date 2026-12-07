@@ -55,12 +55,17 @@ async function buildCodexDefaultsUpdate(
 ): Promise<Record<string, unknown>> {
   const entry: Record<string, unknown> = {};
   if (form.modelReasoningEffort !== '') {
-    const savedModel = previousCodex?.model;
-    const effectiveModel = model || (typeof savedModel === 'string' ? savedModel : '');
-    if (effectiveModel !== '')
-      await validateModelEfforts('install', [
-        { provider: 'codex', model: effectiveModel, effort: form.modelReasoningEffort },
-      ]);
+    const savedEffort = previousCodex?.modelReasoningEffort;
+    const saved = {
+      provider: 'codex',
+      model: typeof previousCodex?.model === 'string' ? previousCodex.model.trim() : '',
+      effort: typeof savedEffort === 'string' ? savedEffort : undefined,
+    };
+    await validateModelEfforts(
+      'install',
+      { codex: { ...saved, model: model || saved.model, effort: form.modelReasoningEffort } },
+      { codex: saved }
+    );
     entry.modelReasoningEffort = form.modelReasoningEffort;
   } else if (typeof previousCodex?.modelReasoningEffort === 'string') {
     entry.modelReasoningEffort = null;
@@ -112,14 +117,14 @@ export function updateTiers(body: UpdateTiersBody): Promise<ConfigResponse> {
 export async function buildTiersUpdate(
   form: TiersForm,
   scope: SettingsScope,
-  unsettable: readonly TierName[] = TIER_ORDER
+  baseline: TiersMap | undefined
 ): Promise<UpdateTiersBody> {
   const tiers: UpdateTiersBody['tiers'] = {};
   for (const tier of TIER_ORDER) {
     const row = form[tier];
     const provider = row.provider.trim();
     if (provider === '') {
-      if (unsettable.includes(tier)) tiers[tier] = null;
+      if (scope === 'install' || baseline?.[tier] !== undefined) tiers[tier] = null;
       continue;
     }
     const model = row.model.trim();
@@ -128,7 +133,7 @@ export async function buildTiersUpdate(
     if (row.effort) entry.effort = row.effort;
     tiers[tier] = entry;
   }
-  await validateModelEfforts(scope, Object.values(tiers));
+  await validateModelEfforts(scope, tiers, baseline ?? {});
   return { tiers };
 }
 
@@ -204,10 +209,11 @@ export function aliasNameError(name: string): string | null {
  */
 export async function buildAliasesUpdate(
   rows: AliasRowForm[],
-  baselineNames: readonly string[],
+  baseline: SafeConfig['aliases'],
   scope: SettingsScope
 ): Promise<UpdateAliasesBody> {
-  const entries = rows.map((row, index): [string, TierEntry] => {
+  const aliases: UpdateAliasesBody['aliases'] = {};
+  for (const [index, row] of rows.entries()) {
     const name = row.name.trim();
     const provider = row.provider.trim();
     const model = row.model.trim();
@@ -218,14 +224,10 @@ export async function buildAliasesUpdate(
     if (nameError !== null) throw new Error(nameError);
     const entry: TierEntry = { provider, model };
     if (row.effort) entry.effort = row.effort;
-    return [name, entry];
-  });
-  await validateModelEfforts(
-    scope,
-    entries.map(([, entry]) => entry)
-  );
-  const aliases: UpdateAliasesBody['aliases'] = Object.fromEntries(entries);
-  for (const name of baselineNames) {
+    aliases[name] = entry;
+  }
+  await validateModelEfforts(scope, aliases, baseline ?? {});
+  for (const name of Object.keys(baseline ?? {})) {
     if (!Object.hasOwn(aliases, name)) aliases[name] = null;
   }
   return { aliases };

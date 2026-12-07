@@ -19,6 +19,7 @@ export interface AssistantConfigForm {
 export type ModelEffortSelection = Pick<TierEntry, 'provider' | 'model'> & {
   effort?: AssistantConfigForm['modelReasoningEffort'];
 };
+export type ModelBindings = Readonly<Record<string, ModelEffortSelection | null | undefined>>;
 
 export interface TierRowForm {
   provider: TierEntry['provider']; // '' = unset (falls back to the built-in default)

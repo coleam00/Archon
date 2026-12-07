@@ -74,12 +74,17 @@ describe('buildAssistantUpdate', () => {
     });
   });
 
-  test('codex enums attach even when its model is blank (effort-only edit)', async () => {
-    const body = await buildAssistantUpdate(
-      form({ models: { codex: '' }, modelReasoningEffort: 'medium' })
-    );
-    expect(body.assistants).toEqual({ codex: { modelReasoningEffort: 'medium' } });
-  });
+  test.each([{}, { modelReasoningEffort: 'low' }])(
+    'requires an explicit model when changing inherited Codex reasoning (saved %j)',
+    async previousCodex => {
+      await expect(
+        buildAssistantUpdate(
+          form({ models: { codex: '  ' }, modelReasoningEffort: 'high' }),
+          previousCodex
+        )
+      ).rejects.toThrow(/explicit model ID/i);
+    }
+  );
 
   test('validates effort against the retained model when an empty model is omitted', async () => {
     await expect(
@@ -141,14 +146,77 @@ function buildModelRows(kind: 'tiers' | 'aliases', scope: SettingsScope) {
     { name: '@third', provider: 'second-provider', model: 'third-model', effort: 'high' },
   ] as const;
   return kind === 'tiers'
-    ? buildTiersUpdate(tierForm({ small: rows[0], medium: rows[1], large: rows[2] }), scope)
-    : buildAliasesUpdate([...rows], [], scope);
+    ? buildTiersUpdate(tierForm({ small: rows[0], medium: rows[1], large: rows[2] }), scope, {})
+    : buildAliasesUpdate([...rows], {}, scope);
 }
 
 function stubCatalogFetch(respond: () => Promise<Response>) {
   const fetchStub = Object.assign(respond, { preconnect: fetch.preconnect });
   return spyOn(globalThis, 'fetch').mockImplementation(fetchStub);
 }
+
+const savedCodex = { provider: 'codex', model: 'retained-model', effort: 'high' } as const;
+const newClaude = { provider: 'claude', model: 'new-manual', effort: '' } as const;
+
+test.each([
+  {
+    edit: 'switching the default assistant',
+    save: () =>
+      buildAssistantUpdate(
+        form({
+          assistant: 'claude',
+          models: { codex: savedCodex.model },
+          modelReasoningEffort: savedCodex.effort,
+        }),
+        { model: savedCodex.model, modelReasoningEffort: savedCodex.effort }
+      ),
+    expected: { assistant: 'claude' },
+  },
+  {
+    edit: 'changing web search while retaining a historical effort without a model',
+    save: () =>
+      buildAssistantUpdate(
+        form({ webSearchMode: 'live', models: { codex: '' }, modelReasoningEffort: 'high' }),
+        { modelReasoningEffort: 'high' }
+      ),
+    expected: { assistants: { codex: { webSearchMode: 'live' } } },
+  },
+  {
+    edit: 'adding a tier on another provider',
+    save: () =>
+      buildTiersUpdate(tierForm({ small: savedCodex, large: newClaude }), 'install', {
+        small: { ...savedCodex, model: ' retained-model ' },
+      }),
+    expected: { tiers: { large: { provider: 'claude', model: 'new-manual' } } },
+  },
+  {
+    edit: 'adding an alias on another provider',
+    save: () =>
+      buildAliasesUpdate(
+        [
+          { name: '@saved', ...savedCodex },
+          { name: '@new', ...newClaude },
+        ],
+        { '@saved': savedCodex },
+        'install'
+      ),
+    expected: { aliases: { '@new': { provider: 'claude', model: 'new-manual' } } },
+  },
+])(
+  '$edit does not query the unchanged Codex binding during an outage',
+  async ({ save, expected }) => {
+    invalidate(K.providerModelCatalog('codex', 'install'), { discardData: true });
+    const fetchCatalog = stubCatalogFetch(async () =>
+      Response.json({ status: 'unavailable', reason: 'timeout' })
+    );
+    try {
+      expect(await save()).toMatchObject(expected);
+      expect(fetchCatalog).not.toHaveBeenCalled();
+    } finally {
+      fetchCatalog.mockRestore();
+    }
+  }
+);
 
 test.each([
   ['tiers', 'install'],
@@ -259,7 +327,8 @@ describe('buildTiersUpdate', () => {
   test('omits effort when blank', async () => {
     const body = await buildTiersUpdate(
       tierForm({ large: { provider: 'claude', model: 'opus' } }),
-      'install'
+      'install',
+      {}
     );
     expect(body.tiers.large).toEqual({ provider: 'claude', model: 'opus' });
   });
@@ -267,19 +336,33 @@ describe('buildTiersUpdate', () => {
   test('blank provider → null (unset)', async () => {
     const body = await buildTiersUpdate(
       tierForm({ large: { provider: '', model: 'opus' } }),
-      'install'
+      'install',
+      {}
     );
     expect(body.tiers.large).toBeNull();
   });
 
+  test.each([
+    { provider: 'claude', model: 'retained-model', effort: 'high' },
+    { provider: 'codex', model: 'RETAINED-MODEL', effort: 'high' },
+    { provider: 'codex', model: 'retained-model', effort: 'low' },
+  ] as const)(
+    'changing any part of a saved selection validates the new effort (baseline %j)',
+    async baseline => {
+      await expect(
+        buildTiersUpdate(tierForm({ small: savedCodex }), 'install', { small: baseline })
+      ).rejects.toThrow('does not support high');
+    }
+  );
+
   test('a selected provider requires a model ID', async () => {
     await expect(
-      buildTiersUpdate(tierForm({ large: { provider: 'claude', model: '  ' } }), 'install')
+      buildTiersUpdate(tierForm({ large: { provider: 'claude', model: '  ' } }), 'install', {})
     ).rejects.toThrow('Enter a model ID for the large tier, or choose Default.');
   });
 
   test('a blank row unsets its tier only when the tier was loaded', async () => {
-    expect(await buildTiersUpdate(tierForm({}), 'user', ['large'])).toEqual({
+    expect(await buildTiersUpdate(tierForm({}), 'user', { large: savedCodex })).toEqual({
       tiers: { large: null },
     });
   });
@@ -287,7 +370,8 @@ describe('buildTiersUpdate', () => {
   test('always sends all three tiers (set + null)', async () => {
     const body = await buildTiersUpdate(
       tierForm({ small: { provider: 'claude', model: 'haiku' } }),
-      'install'
+      'install',
+      {}
     );
     expect(body.tiers.small).toEqual({ provider: 'claude', model: 'haiku' });
     expect(body.tiers.medium).toBeNull();
@@ -297,7 +381,8 @@ describe('buildTiersUpdate', () => {
   test('trims whitespace on every field', async () => {
     const body = await buildTiersUpdate(
       tierForm({ large: { provider: '  claude ', model: ' opus ', effort: 'high' } }),
-      'install'
+      'install',
+      {}
     );
     expect(body.tiers.large).toEqual({ provider: 'claude', model: 'opus', effort: 'high' });
   });
@@ -310,22 +395,44 @@ describe('buildAliasesUpdate / seedAliasRows', () => {
         { name: '@fast', provider: 'claude', model: 'haiku', effort: '' },
         { name: '@deep', provider: 'codex', model: 'gpt-5.5', effort: 'high' },
       ],
-      [],
+      {},
       'install'
     );
     expect(body.aliases['@fast']).toEqual({ provider: 'claude', model: 'haiku' });
     expect(body.aliases['@deep']).toEqual({ provider: 'codex', model: 'gpt-5.5', effort: 'high' });
   });
 
+  test('a new alias does not inherit the validation exemption of another name', async () => {
+    await expect(
+      buildAliasesUpdate([{ name: '@new', ...savedCodex }], { '@old': savedCodex }, 'install')
+    ).rejects.toThrow('does not support high');
+  });
+
+  test('validates the final binding of duplicate trimmed alias names', async () => {
+    const body = await buildAliasesUpdate(
+      [
+        { name: '@same', ...savedCodex },
+        { name: ' @same ', ...newClaude },
+      ],
+      {},
+      'install'
+    );
+    expect(body.aliases).toEqual({ '@same': { provider: 'claude', model: 'new-manual' } });
+  });
+
   test('baseline names missing from the rows are sent as null (delete)', async () => {
-    const body = await buildAliasesUpdate([], ['@fast'], 'install');
+    const body = await buildAliasesUpdate(
+      [],
+      { '@fast': { provider: 'claude', model: 'haiku' } },
+      'install'
+    );
     expect(body.aliases['@fast']).toBeNull();
   });
 
   test('rename = old name null + new name set', async () => {
     const body = await buildAliasesUpdate(
       [{ name: '@quick', provider: 'claude', model: 'haiku', effort: '' }],
-      ['@fast'],
+      { '@fast': { provider: 'claude', model: 'haiku' } },
       'install'
     );
     expect(body.aliases['@fast']).toBeNull();
@@ -338,7 +445,7 @@ describe('buildAliasesUpdate / seedAliasRows', () => {
       await expect(
         buildAliasesUpdate(
           [{ name: '@quick', provider: 'claude', model: 'haiku', effort: '', [field]: ' ' }],
-          ['@fast'],
+          { '@fast': { provider: 'claude', model: 'haiku' } },
           'install'
         )
       ).rejects.toThrow('Enter a name, provider, and model ID for alias row 1.');
@@ -349,7 +456,7 @@ describe('buildAliasesUpdate / seedAliasRows', () => {
     await expect(
       buildAliasesUpdate(
         [{ name: 'fast', provider: 'claude', model: 'haiku', effort: '' }],
-        [],
+        {},
         'install'
       )
     ).rejects.toThrow("Alias name 'fast' must start with '@' (e.g. '@fast').");
