@@ -100,15 +100,13 @@ describe('the drain after a run ends', () => {
 
   test('a failure that won hands on the starts it wrote', async () => {
     const followed: [string, readonly SourceReceiptAcceptance[]][] = [];
-    const wrapped = drainAfterRunEnds(
-      {
-        ...terminalStore(true),
-        failWorkflowRun: async () => ({ failed: true, startReceipts: [CAUSED] }),
-      },
-      async (runId, receipts) => {
-        followed.push([runId, receipts]);
-      }
-    );
+    const store: TerminalWriters = {
+      ...terminalStore(true),
+      failWorkflowRun: async () => ({ failed: true, startReceipts: [CAUSED] }),
+    };
+    const wrapped = drainAfterRunEnds(store, async (runId, receipts) => {
+      followed.push([runId, receipts]);
+    });
     await wrapped.failWorkflowRun('failed-run', 'boom');
     expect(followed).toEqual([['failed-run', [CAUSED]]]);
   });
