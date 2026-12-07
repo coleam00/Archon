@@ -3359,7 +3359,7 @@ bindings:
     workflow: review-fix
     resource: fix
     overlap: queue
-    limit: { starts: 3, reset_on: plan, at_limit: escalate }  # optional, on any binding: starts per item
+    limit: { starts: 3, reset_on: plan }  # optional, on any binding: starts per item
     grants: fix-again                 # optional, asks-settled only: one more start of a limited binding
     asks_settled:                     # starts when the asks a run of this pack's workflow left settle
       workflow: review-fix
@@ -3427,20 +3427,7 @@ its workflow on one item, as
 [`binding.limit`](/guides/workflow-triggers/#limit-how-often-a-stage-starts-on-an-item) does:
 admission refuses the start past the limit with a reason, and a completed run of `reset_on`, a
 workflow of this pack, on the item starts the count again. Every file the binding is written as
-counts under one name. `limit.at_limit: <workflow>`, a workflow of this pack, says what starts
-when the limit refuses a start on an item: the same admission requests that workflow on the
-item in its place, with the inputs, event inputs and checkout the refused start had. It takes a
-slot of the binding's `resource` unless the workflow declares a `resource:` of its own, which
-wins, as it does for any binding start. That start is not counted under the limit and raises
-none, and the run's `cause` names the limit and the refused start's receipt. The refused start
-stops its item as any start refused at its limit does, and the at-limit start moves the item on;
-if that start is refused in turn, its refusal is shown with the limit on the same item: on the
-stop, or, for a linked start, beside the limited start's own refusal on the item it was for.
-`at_limit` may not name the binding's own workflow. On a run-ended, asks-settled or event
-binding, `archon pack bindings` refuses one that does not take the binding's inputs, as it
-refuses the started workflow; on a timer or fire-only binding, `archon trigger check` reports
-it, with the started workflow, once the file is registered. The pack graph shows it on the
-binding's arrow, and counts it in flow for an entry binding too. Without `at_limit` the refused start starts nothing. `grants: <binding id>`, on an asks-settled binding only, allows that
+counts under one name. The refused start starts nothing in its place. `grants: <binding id>`, on an asks-settled binding only, allows that
 binding one more start on the item each time this one starts; it must name a declared binding
 with a `limit`. A binding without `limit` starts as often as it matches.
 

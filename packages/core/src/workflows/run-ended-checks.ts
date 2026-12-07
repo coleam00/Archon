@@ -7,7 +7,7 @@ import { observesItem } from '@archon/workflows/schemas/item-role';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import { declaredOutcome } from '@archon/workflows/completed-outcome';
 import { discoverBindingWorkflows, type BindingDefinitionsDeps } from './definition-source';
-import { selectStartedWorkflows, startedWorkflowInputProblems } from './binding-workflow';
+import { selectStartedWorkflow, startedWorkflowInputProblems } from './binding-workflow';
 import { declaredInputNames } from './declared-inputs';
 import {
   bindingProjectKey,
@@ -55,23 +55,20 @@ export async function runEndedBindingCheck(
     problems.push(
       `workflow '${ended.name}' runs in place (worktree.enabled: false), so it leaves no checkout for checkout: ended-run`
     );
-  const all = selectStartedWorkflows(binding, discovered);
-  const [started] = all;
-  for (const each of all) {
-    if (
-      runEnded.checkout !== undefined &&
-      'workflow' in each &&
-      each.workflow.worktree?.enabled === false
-    )
-      problems.push(
-        `workflow '${each.workflow.name}' runs in place (worktree.enabled: false), so it cannot take the ended run's checkout`
-      );
+  const started = selectStartedWorkflow(binding.launch, discovered);
+  if (
+    runEnded.checkout !== undefined &&
+    'workflow' in started &&
+    started.workflow.worktree?.enabled === false
+  )
     problems.push(
-      ...startedWorkflowInputProblems(each, binding.launch.inputs, {
-        mapped: Object.keys(runEnded.inputs ?? {}),
-      })
+      `workflow '${started.workflow.name}' runs in place (worktree.enabled: false), so it cannot take the ended run's checkout`
     );
-  }
+  problems.push(
+    ...startedWorkflowInputProblems(started, binding.launch.inputs, {
+      mapped: Object.keys(runEnded.inputs ?? {}),
+    })
+  );
   return { problems, startsStep: !('workflow' in started && observesItem(started.workflow)) };
 }
 

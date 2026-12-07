@@ -44,8 +44,7 @@ export function checkoutRelease(held: CheckoutHeld): string | undefined {
 /**
  * Why a binding start was refused, stored on its binding row (`refusal`) by the write that
  * refuses it, so a read can name the reason without parsing `preparation_error`'s text:
- * a `StartRefusalReason`, `start_limit` with the limit's standing (and `atLimit`, the
- * receipt and workflow the limit started on the item in its place), `file_setting_missing`
+ * a `StartRefusalReason`, `start_limit` with the limit's standing, `file_setting_missing`
  * with the setting it is about, `checkout_refused` with who held the checkout when another
  * start was promised it, or `rejected_by_source` when the source plugin rejected the
  * event (its reason stays in `preparation_error`). An item's stop records the limit
@@ -55,7 +54,6 @@ export function checkoutRelease(held: CheckoutHeld): string | undefined {
 export const bindingRefusalSchema = z.object({
   reason: z.string().min(1),
   limit: stoppedLimitSchema.optional(),
-  atLimit: z.object({ receiptId: z.string(), workflow: z.string() }).optional(),
   fileSetting: fileSettingRefusalSchema.optional(),
   checkoutHeld: checkoutHeldSchema.optional(),
 });

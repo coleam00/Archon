@@ -102,10 +102,7 @@ export const DIRECT_START_HOST_ID = 'direct-start';
 export type StartBindingInspection = z.infer<typeof startBindingInspectionSchema> & {
   requestStatus: ResourceStartRequestInspection['status'] | null;
   disposition: ResourceStartDisposition | null;
-  /**
-   * Why a `rejected` binding was refused, as its row records it (`bindingRefusalSchema`),
-   * with the start a refusal at a limit requested in its place (`atLimit`).
-   */
+  /** Why a `rejected` binding was refused, as its row records it (`bindingRefusalSchema`). */
   refusal?: BindingRefusal;
 };
 
@@ -244,12 +241,11 @@ export interface HeldPreparation {
 /**
  * A binding start admission refused at its binding's start limit on the item (`limit`), or
  * because a limited start names no item to count on. The binding is `rejected` with
- * `reason`; no request or run is written for it, but a limit's `atLimit` start was, pending.
+ * `reason`; no request or run is written for it.
  */
 export interface RefusedPreparation {
   status: 'refused';
   reason: string;
-  atLimitReceiptId?: string;
 }
 
 /**
