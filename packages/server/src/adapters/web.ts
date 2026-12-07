@@ -62,13 +62,6 @@ export class WebAdapter implements IPlatformAdapter {
     }
   }
 
-  /**
-   * Map a platform conversation ID to its database UUID for message persistence.
-   */
-  setConversationDbId(platformConversationId: string, dbId: string): void {
-    this.persistence.setConversationDbId(platformConversationId, dbId);
-  }
-
   async sendMessage(
     conversationId: string,
     message: string,
@@ -325,8 +318,7 @@ export class WebAdapter implements IPlatformAdapter {
   async prepareBackgroundConversation(
     context: Parameters<NonNullable<IPlatformAdapter['prepareBackgroundConversation']>>[0]
   ): Promise<() => Promise<void>> {
-    const { workerConversationId, parentConversationId, conversationDbId } = context;
-    this.setConversationDbId(workerConversationId, conversationDbId);
+    const { workerConversationId, parentConversationId } = context;
     // Worker workflow events are forwarded to the parent conversation's stream.
     const unsubscribe = this.workflowBridge.bridgeWorkerEvents(
       workerConversationId,
