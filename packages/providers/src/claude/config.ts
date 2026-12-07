@@ -3,7 +3,7 @@
  * derived from it.
  */
 import { DEFAULT_SETTING_SOURCES, SETTING_SOURCES } from '@archon/paths/skills';
-import { snapshotConfigSchema } from '@archon/provider-contract';
+import { snapshotConfigSchema, withConfigError } from '@archon/provider-contract';
 import { z } from 'zod';
 import { configStringSchema, parseConfigLenient } from '../shared/run-config';
 
@@ -19,7 +19,9 @@ const localFields = {
    *  @default ['project', 'user']
    */
   settingSources: z
-    .array(z.enum(SETTING_SOURCES, { error: "expected 'project' or 'user'" }))
+    .array(
+      withConfigError("expected 'project' or 'user'", error => z.enum(SETTING_SOURCES, { error }))
+    )
     .optional(),
   /** Absolute path to the Claude Code SDK's `cli.js`. Required in compiled
    *  Archon builds when `CLAUDE_BIN_PATH` is not set; optional in dev mode

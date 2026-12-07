@@ -6,6 +6,8 @@ import { PI_CAPABILITIES } from './capabilities';
 import { configSchemas } from './config';
 import { PI_CREDENTIAL_SPECS, PI_PROVIDER_ENV_VARS } from './pi-vendor-map.generated';
 
+const installSchema = z.toJSONSchema(configSchemas.install, { io: 'input' });
+
 export const descriptor = providerPluginDescriptorSchema.parse({
   protocol: PROVIDER_PLUGIN_PROTOCOL,
   id: 'pi',
@@ -19,9 +21,9 @@ export const descriptor = providerPluginDescriptorSchema.parse({
       return envVars ? { ...spec, envVars: [...envVars] } : spec;
     }),
   },
-  configSchema: z.toJSONSchema(configSchemas.install, { io: 'input' }),
+  configSchema: installSchema,
   config: {
-    install: z.toJSONSchema(configSchemas.install, { io: 'input' }),
+    install: installSchema,
     run: z.toJSONSchema(configSchemas.run, { io: 'input' }),
     snapshot: z.toJSONSchema(configSchemas.snapshot, { io: 'input' }),
     stripUnknownKeys: true,
