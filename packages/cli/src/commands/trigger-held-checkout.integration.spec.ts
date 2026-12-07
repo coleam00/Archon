@@ -88,16 +88,19 @@ test('a trigger start whose checkout is held at its claim fails, is seen, and re
     const { items } = await printed(host =>
       workflowAttentionCommand(host, cwd, undefined, { json: true, labels: [] })
     );
-    expect(items.filter((listed: { failed?: unknown }) => listed.failed)).toEqual(
+    // On an item the failure stops it; on no item it is listed as a failed run of its own.
+    expect(items.filter((listed: { failed?: unknown }) => listed.failed)).toEqual([
       item === undefined
-        ? []
-        : [
-            expect.objectContaining({
-              stoppedIn: expect.objectContaining({ runId: id }),
-              failed: { error },
-            }),
-          ]
-    );
+        ? expect.objectContaining({
+            kind: 'run_failed',
+            failedIn: expect.objectContaining({ runId: id }),
+            failed: { error },
+          })
+        : expect.objectContaining({
+            stoppedIn: expect.objectContaining({ runId: id }),
+            failed: { error },
+          }),
+    ]);
 
     if (item !== undefined) {
       // It never ran, so it leaves no gap in what the item spent.
