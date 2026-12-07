@@ -122,6 +122,8 @@ a connected host, plugin-owned drivers for inbound messages and actions, a
 malformed inbound driver that bypasses local validation, a next-render failure
 driver, and a promise that resolves once the plugin stops. Drivers must exercise
 the real transport and platform implementation; they must not fabricate results.
+The `runAction` driver is optional. A plugin that offers buttons must supply it; without it
+the runner skips the run-action checks and prints that it did.
 The runner installs fixture host handlers for sender ids `allowed` and `denied`.
 `PluginRemoteError` is exported from the conformance subpath for process-fixture
 drivers that carry a remote error through a separate control channel.
