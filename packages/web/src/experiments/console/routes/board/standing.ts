@@ -3,6 +3,7 @@
  * tone, the run it stands at, and why it needs a decision. Shared by the board's card and its
  * column headings. Whether an item has open asks is not read here (`factory/lib/item-asks.ts`).
  */
+import { itemStartWait, refusedStartWords, type StartWait } from '../../lib/start-wait';
 import type { ItemRead } from '../../skills/items';
 
 export type Chip = ItemRead['standing']['state'] | 'needs_you';
@@ -157,8 +158,11 @@ export function decisionReason(
     const [refused] = read.questions.flatMap(question =>
       question.kind === 'refused_start' ? [question] : []
     );
-    if (refused !== undefined)
-      return `The start of ${refused.start.workflow ?? 'its next stage'} was refused (${refused.start.reason})`;
+    if (refused !== undefined) {
+      const why = refusedStartWords(refused.start);
+      const what = `The start of ${refused.start.workflow ?? 'its next stage'} was refused`;
+      return why === null ? `${what} (${refused.start.reason})` : `${what}: ${why.text}`;
+    }
     return `${stage} ended ${how(run, run?.outcome)} and nothing followed`;
   }
   // The words are keyed on the run that stopped, which the question names.
@@ -203,6 +207,18 @@ function ownerGoneReason(read: ItemRead, stage: string): string | undefined {
   return 'start' in lost && lost.start !== undefined
     ? `${stage} was admitted and no process runs it`
     : `${stage} lost the process running it`;
+}
+
+/**
+ * The start a card explains, and the run it can open for it: for a failed or stopped item, the
+ * refused start it names; for a queued one, what its next start waits for.
+ */
+export function startHolder(read: ItemRead): StartWait | null {
+  const [refused] = read.questions.flatMap(question =>
+    question.kind === 'refused_start' ? [question] : []
+  );
+  if (needsDecision(read)) return refused === undefined ? null : refusedStartWords(refused.start);
+  return read.standing.state === 'queued' ? itemStartWait(read) : null;
 }
 
 export const runPath = (projectId: string, runId: string): string =>

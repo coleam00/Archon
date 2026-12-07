@@ -30,6 +30,7 @@ import {
   runPath,
   runToOpen,
   stalledRunId,
+  startHolder,
   standingRun,
 } from './standing';
 
@@ -75,7 +76,7 @@ export function ItemCard({
         at => runStageName(packs === null ? null : packOf(packs, read), at),
         words
       )
-    : undefined;
+    : startHolder(read)?.text;
   const meta = [
     stage,
     run === undefined
@@ -162,11 +163,13 @@ function CardActions({
       : []
   );
   const stalledRun = stalledRunId(read);
+  const holder = startHolder(read)?.holderRunId;
   if (
     progress.pr === null &&
     progress.needsYou === null &&
     heldByRun === undefined &&
-    stalledRun === undefined
+    stalledRun === undefined &&
+    holder === undefined
   )
     return null;
   return (
@@ -181,6 +184,11 @@ function CardActions({
         </Link>
       )}
       {stalledRun === undefined ? null : <StalledLink projectId={projectId} runId={stalledRun} />}
+      {holder === undefined ? null : (
+        <Link to={runPath(projectId, holder)} className={CARD_BUTTON}>
+          Open the run holding it
+        </Link>
+      )}
     </div>
   );
 }
