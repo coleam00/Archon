@@ -22,6 +22,7 @@ const CHIP_DOT: Record<Chip, string> = {
   running: 'bg-[color:var(--running)]',
   waiting: 'bg-text-tertiary/60',
   queued: 'bg-text-tertiary/60',
+  preparing: 'bg-text-tertiary/60',
   failed: 'bg-error',
   stopped: 'bg-error',
   done: 'bg-success',

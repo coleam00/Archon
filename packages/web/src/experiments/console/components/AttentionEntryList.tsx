@@ -1,7 +1,9 @@
 /**
  * The attention entries no answer form fits (`AttentionEntry`): a stalled run, a stopped item,
- * a failed observing run, a refused or lost start, an overdue wait, an unreadable queued start, due continuations no
- * waker resumes. A stall's card shows its open calls and the run page's action on them. Every
+ * a refused or lost start, an overdue wait, an unreadable queued start, due continuations no
+ * waker resumes. A stall's card shows its open calls and the run page's action on them; a
+ * stopped item's says why it stopped, links the run and gives the command that moves it on; a
+ * failed observing run's says why it failed and offers resume and abandon. Every
  * other card prints the lines `archon workflow attention` prints for it, next step included, as
  * the server sent them; the commands are selectable text to copy, not buttons.
  */
@@ -9,12 +11,20 @@ import type { ReactElement } from 'react';
 import { Link } from 'react-router';
 import { relativeTime, shortRunId } from '../lib/format';
 import { STALLED_LABEL } from '../lib/run-status';
+import { stopReason, stopSteps } from '../lib/stop-reason';
 import { useNow } from '../lib/use-now';
 import * as skill from '../skills';
 import { EndStalledTurns } from './EndStalledTurns';
 import { displayItemKey } from '../lib/item-key';
-import { runDetailPath, type AttentionEntry, type StalledEntry } from '../primitives/run';
+import {
+  runDetailPath,
+  type AttentionEntry,
+  type ObserverFailedEntry,
+  type StalledEntry,
+  type StoppedEntry,
+} from '../primitives/run';
 import { StatusStrip } from './StatusStrip';
+import { StuckRunActions } from './StuckRunActions';
 import { ago, callText } from './ToolCallAttentionSection';
 
 /** What a card calls its entry: the nouns the CLI's heading uses. */
@@ -57,12 +67,88 @@ function StallBody({ stall }: { stall: StalledEntry['stall'] }): ReactElement {
   );
 }
 
-/** The run a card names and links to, or null for an entry that is not about one run. */
-function entryRun(entry: AttentionEntry): { id: string; workflow: string } | null {
+/** Why a failed run needs someone; with an unknown outcome a restart would not close it. */
+function failedReason(
+  workflow: string,
+  failed: NonNullable<StoppedEntry['stop']['failed']> | ObserverFailedEntry['observer']['failed']
+): string {
+  const what = `${workflow} failed${failed.error === null ? '' : `: ${failed.error}`}`;
+  if (failed.outcomeUnknown === undefined) return what;
+  const nodes = failed.outcomeUnknown.join(', ');
+  return `${what}. The outcome${nodes === '' ? '' : ` of ${nodes}`} is unknown: check what it did, then resume or abandon it on its page.`;
+}
+
+function StopBody({ entry }: { entry: StoppedEntry }): ReactElement {
+  const { stop } = entry;
+  const { workflow, outcome } = stop.stoppedIn;
+  return (
+    <div className="mt-3 flex flex-col gap-2 text-sm text-text-primary">
+      <p className="whitespace-pre-wrap break-words">
+        {stop.failed === undefined
+          ? stopReason(stop, `${workflow} ended${outcome === null ? '' : ` (${outcome})`}`)
+          : failedReason(workflow, stop.failed)}
+      </p>
+      {stopSteps(entry).map(step => (
+        <StepLine key={step.command} {...step} />
+      ))}
+    </div>
+  );
+}
+
+/** A step only a terminal can take, its command selectable to copy. */
+function StepLine({ does, command }: { does: string; command: string }): ReactElement {
+  return (
+    <p className="text-console-12 text-text-secondary">
+      {does}: <code className="select-text break-words text-text-primary">{command}</code>
+    </p>
+  );
+}
+
+/** Why an observing run failed, that its item did not stop, and what clears it. */
+function ObserverFailedBody({
+  observer: { failedIn, failed },
+}: {
+  observer: ObserverFailedEntry['observer'];
+}): ReactElement {
+  return (
+    <div className="mt-3 flex flex-col gap-2 text-sm text-text-primary">
+      <p className="whitespace-pre-wrap break-words">{failedReason(failedIn.workflow, failed)}</p>
+      <p>It only observes the item, so the item did not stop.</p>
+      <StuckRunActions
+        stuck={{ runId: failedIn.runId, workflow: failedIn.workflow, resumable: true }}
+      />
+      <StepLine
+        does="Or start it again from its record"
+        command={`archon workflow run --supersedes ${failedIn.runId}`}
+      />
+    </div>
+  );
+}
+
+/** The server's own text for an entry, its commands selectable to copy. */
+function TextLines({ lines }: { lines: readonly string[] }): ReactElement {
+  return (
+    <div className="mt-3 flex flex-col gap-1 select-text">
+      {lines.map((line, index) => (
+        <p
+          // A line can repeat within an entry, and the lines never reorder: its place keys it.
+          key={index}
+          className="whitespace-pre-wrap break-words font-mono text-console-12 text-text-primary"
+        >
+          {line}
+        </p>
+      ))}
+    </div>
+  );
+}
+
+/** The run a card is about, for the kinds that name one. */
+function entryRun(entry: AttentionEntry): { id: string; workflow: string } | undefined {
   if (entry.kind === 'stalled') return entry.stall.run;
-  return entry.kind === 'observer_failed'
-    ? { id: entry.failedIn.runId, workflow: entry.failedIn.workflow }
-    : null;
+  if (entry.kind === 'observer_failed')
+    return { id: entry.observer.failedIn.runId, workflow: entry.observer.failedIn.workflow };
+  if (entry.kind !== 'stopped') return undefined;
+  return { id: entry.stop.stoppedIn.runId, workflow: entry.stop.stoppedIn.workflow };
 }
 
 function EntryCard({
@@ -84,7 +170,7 @@ function EntryCard({
           <span className="shrink-0 text-console-10 font-semibold uppercase tracking-console-label text-warning">
             {KIND_LABELS[entry.kind]}
           </span>
-          {run === null ? null : (
+          {run === undefined ? null : (
             <>
               <span className="text-sm font-medium text-text-primary">{run.workflow}</span>
               <Link
@@ -124,18 +210,12 @@ function EntryCard({
         </div>
         {entry.kind === 'stalled' ? (
           <StallBody stall={entry.stall} />
+        ) : entry.kind === 'stopped' ? (
+          <StopBody entry={entry} />
+        ) : entry.kind === 'observer_failed' ? (
+          <ObserverFailedBody observer={entry.observer} />
         ) : (
-          <div className="mt-3 flex flex-col gap-1 select-text">
-            {entry.lines.map((line, index) => (
-              <p
-                // A line can repeat within an entry, and the lines never reorder: its place keys it.
-                key={index}
-                className="whitespace-pre-wrap break-words font-mono text-console-12 text-text-primary"
-              >
-                {line}
-              </p>
-            ))}
-          </div>
+          <TextLines lines={entry.lines} />
         )}
       </div>
     </article>

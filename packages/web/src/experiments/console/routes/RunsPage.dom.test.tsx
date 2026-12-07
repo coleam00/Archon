@@ -43,7 +43,7 @@ async function mount(url = '/'): Promise<HTMLElement> {
     total: 1,
     counts: { all: 1, running: 1, paused: 0, failed: 0, cancelled: 0, completed: 0, pending: 0 },
   });
-  set(K.runsAttention, { runs: [], ownerLost: [], degraded: [] });
+  set(K.runsAttention, { runs: [], stuck: [], degraded: [] });
   const mounted = await mountTree(
     <MemoryRouter initialEntries={[url]}>
       <RunsPage />
@@ -134,7 +134,7 @@ function serveRunsFeed(respond: () => Promise<Response>): () => void {
 
 /** Mounts the page with only the attention read cached, so the runs feed goes through fetch. */
 async function mountBeforeFeed(): Promise<HTMLElement> {
-  set(K.runsAttention, { runs: [], ownerLost: [], degraded: [] });
+  set(K.runsAttention, { runs: [], stuck: [], degraded: [] });
   const mounted = await mountTree(
     <MemoryRouter>
       <RunsPage />
@@ -254,7 +254,7 @@ test("a project's paused question and gate are answered on their own cards, wher
     counts: { all: 2, running: 0, paused: 2, failed: 0, cancelled: 0, completed: 0, pending: 0 },
   };
   set(K.runs('web'), feed);
-  const attention = { runs: [run, gate], ownerLost: [], asks: [], entries: [], degraded: [] };
+  const attention = { runs: [run, gate], stuck: [], asks: [], entries: [], degraded: [] };
   set(K.runsAttention, attention);
   set(K.projectAttention('web'), attention);
   set(K.projects, []);

@@ -6,14 +6,15 @@ import { K } from '../store/keys';
 import type { Run } from '../primitives/run';
 
 export type RunAction = 'cancel' | 'resume' | 'abandon';
+type ActionRun = Pick<Run, 'id' | 'workflow'>;
 
-const CONFIRMATION: Record<Exclude<RunAction, 'resume'>, (run: Run) => string> = {
+const CONFIRMATION: Record<Exclude<RunAction, 'resume'>, (run: ActionRun) => string> = {
   cancel: run => `Cancel the running ${run.workflow} run? It stops and cannot be resumed.`,
   abandon: run => `Abandon the ${run.workflow} run? It is cancelled and cannot be resumed.`,
 };
 
 /** Cancel and abandon end the run for good, so a stray click must not; resume needs no asking. */
-function confirmed(action: RunAction, run: Run): boolean {
+function confirmed(action: RunAction, run: ActionRun): boolean {
   return action === 'resume' || globalThis.confirm(CONFIRMATION[action](run));
 }
 
@@ -35,7 +36,7 @@ export interface RunActions {
  * Every surface that offers one of these goes through here, so each asks before ending a
  * run and reports a refusal the same way. Demo runs short-circuit the backend calls.
  */
-export function useRunActions(run: Run): RunActions {
+export function useRunActions(run: ActionRun): RunActions {
   const [busy, setBusy] = useState<RunAction | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -54,6 +55,7 @@ export function useRunActions(run: Run): RunActions {
         if (action === 'abandon') await skill.abandonRun(run.id);
       }
       invalidate('runs');
+      invalidate(K.railAttention);
       invalidate(K.run(run.id));
     } catch (e: unknown) {
       if (action === 'cancel' && e instanceof HttpError && e.status === 409) {

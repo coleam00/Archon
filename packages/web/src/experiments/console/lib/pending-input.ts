@@ -5,7 +5,7 @@
  */
 import { useEffect, useMemo, useState } from 'react';
 import { useItemAsks, type ItemAsks } from '../components/ItemAsksSection';
-import type { OwnerLostHolder, Run, RunsAttention } from '../primitives/run';
+import type { Run, RunsAttention, StuckRun } from '../primitives/run';
 import * as skill from '../skills';
 import { useEntity, type EntityView } from '../store/cache';
 import { K } from '../store/keys';
@@ -17,16 +17,14 @@ function attentionKey(run: Run): string {
 }
 
 /** What waits on the operator, by kind. */
-type Waiting = Pick<RunsAttention, 'runs' | 'ownerLost' | 'entries' | 'asks'>;
+type Waiting = Pick<RunsAttention, 'runs' | 'stuck' | 'entries' | 'asks'>;
 
 /**
  * How many things wait on the operator in a list: what both Needs you pages, the project tab's
  * badge, the Overview, a board card's link and the rail show, so all count the same kinds.
  */
 export function waitingCount(waiting: Waiting): number {
-  return (
-    waiting.runs.length + waiting.ownerLost.length + waiting.entries.length + waiting.asks.length
-  );
+  return waiting.runs.length + waiting.stuck.length + waiting.entries.length + waiting.asks.length;
 }
 
 /** What of `attention` waits on the items `wanted` names; all of it when it names none. */
@@ -39,7 +37,7 @@ export function waitingOn<List extends Waiting>(attention: List, wanted: readonl
   return {
     ...attention,
     runs: attention.runs.filter(holds),
-    ownerLost: attention.ownerLost.filter(holds),
+    stuck: attention.stuck.filter(holds),
     entries: attention.entries.filter(matches),
     asks: attention.asks.filter(matches),
   };
@@ -60,7 +58,7 @@ export interface PendingInput {
   /** Pending-input runs the banner shows: the ones not dismissed. */
   visible: Run[];
   /** Runs holding their item while their owner is gone. */
-  ownerLost: OwnerLostHolder[];
+  stuck: StuckRun[];
   promotedRunIds: ReadonlySet<string>;
   error: Error | undefined;
   dismiss: (runId: string) => void;
@@ -111,7 +109,7 @@ export function usePendingInput(): PendingInput {
   const itemAsks = useItemAsks(attentionRuns);
   return {
     visible,
-    ownerLost: attentionRuns?.ownerLost ?? [],
+    stuck: attentionRuns?.stuck ?? [],
     promotedRunIds,
     degraded: attentionRuns?.degraded ?? [],
     error,

@@ -123,6 +123,15 @@ async function streamOf(...events: unknown[]): Promise<MessageChunk[]> {
   return (await chunksOf('test', '/workspace')).filter(chunk => !isTurnEnd(chunk));
 }
 
+/** One assistant message of the main conversation, or of the subagent `parentToolUseId` started. */
+function assistantOn(model: string, parentToolUseId: string | null = null): unknown {
+  return {
+    type: 'assistant',
+    parent_tool_use_id: parentToolUseId,
+    message: { model, content: [{ type: 'text', text: 'ok' }] },
+  };
+}
+
 /** The options the SDK received on query number `call`. */
 function sdkOptions(call = 0): Options {
   const options = mockQuery.mock.calls[call]?.[0].options;
@@ -1606,21 +1615,14 @@ describe('result', () => {
     ]);
   });
 
-  test('yields result with cost, stopReason, numTurns, and a resolved model when SDK provides them', async () => {
+  test('yields result with cost, stopReason and numTurns when SDK provides them', async () => {
     const chunks = await streamOf({
       type: 'result',
       session_id: 'sid-cost',
       total_cost_usd: 0.0042,
       stop_reason: 'end_turn',
       num_turns: 3,
-      modelUsage: {
-        'claude-sonnet-4-6': {
-          inputTokens: 100,
-          outputTokens: 50,
-          cacheReadInputTokens: 10,
-          cacheCreationInputTokens: 0,
-        },
-      },
+      modelUsage: { 'claude-sonnet-4-6': {} },
     });
 
     expect(chunks).toHaveLength(1);
@@ -1630,55 +1632,77 @@ describe('result', () => {
       cost: 0.0042,
       stopReason: 'end_turn',
       numTurns: 3,
-      resolvedModel: { id: 'claude-sonnet-4-6' },
     });
-    // Single-model usage is unambiguous — no ambiguity warning.
-    expect(mockLogger.warn).not.toHaveBeenCalled();
   });
 
-  test('fresh cost and model remain available when SDK model output counts are absent', async () => {
-    const chunks = await streamOf({
-      type: 'result',
-      session_id: 'spend-missing-output',
-      total_cost_usd: 0.25,
-      modelUsage: { 'claude-sonnet-4-6': {} },
+  describe('the resolved model is the one that answered in the main conversation', () => {
+    const usage = (outputTokens: number): Record<string, number> => ({
+      inputTokens: 10,
+      outputTokens,
+      cacheReadInputTokens: 0,
+      cacheCreationInputTokens: 0,
     });
-    expect(chunks[0]).toMatchObject({ cost: 0.25, resolvedModel: { id: 'claude-sonnet-4-6' } });
-  });
-
-  test('picks the greatest-output-token model and warns when modelUsage has multiple keys', async () => {
-    // A subagent pinned via `agents:` (or a fallbackModel takeover) puts more
-    // than one model in the record, and key order carries no guarantee — the
-    // main model here is deliberately NOT first.
-    const chunks = await streamOf({
+    const result = (modelUsage: Record<string, unknown>): unknown => ({
       type: 'result',
-      session_id: 'sid-multi-model',
-      modelUsage: {
-        'claude-haiku-4-5-20251001': {
-          inputTokens: 400,
-          outputTokens: 20,
-          cacheReadInputTokens: 0,
-        },
-        'claude-sonnet-5': { inputTokens: 120, outputTokens: 900, cacheReadInputTokens: 10 },
-      },
+      session_id: 'sid-model',
+      modelUsage,
     });
+    async function resultsAfter(...events: unknown[]): Promise<MessageChunk[]> {
+      return (await streamOf(...events)).filter(chunk => chunk.type === 'result');
+    }
 
-    expect(chunks[0]).toMatchObject({ resolvedModel: { id: 'claude-sonnet-5' } });
-    expect(mockLogger.warn).toHaveBeenCalledWith(
-      { models: ['claude-haiku-4-5-20251001', 'claude-sonnet-5'], selected: 'claude-sonnet-5' },
-      'claude.resolved_model_ambiguous'
-    );
-  });
-
-  test('omits resolvedModel when modelUsage is an empty record', async () => {
-    const chunks = await streamOf({
-      type: 'result',
-      session_id: 'sid-empty-usage',
-      modelUsage: {},
+    test('a helper call that wrote more than a short answer does not name it', async () => {
+      const [chunk] = await resultsAfter(
+        assistantOn('claude-sonnet-5-5'),
+        result({ 'claude-haiku-5-5': usage(295), 'claude-sonnet-5-5': usage(219) })
+      );
+      expect(chunk).toMatchObject({
+        resolvedModel: { id: 'claude-sonnet-5-5' },
+        tokens: { input: 20, output: 514 },
+      });
     });
 
-    expect(chunks[0]).not.toHaveProperty('resolvedModel');
-    expect(mockLogger.warn).not.toHaveBeenCalled();
+    test('a subagent on another model does not name it, even when it speaks last', async () => {
+      const [chunk] = await resultsAfter(
+        assistantOn('claude-sonnet-5-5'),
+        assistantOn('claude-haiku-5-5', 'toolu_agent'),
+        result({ 'claude-haiku-5-5': usage(900), 'claude-sonnet-5-5': usage(40) })
+      );
+      expect(chunk).toMatchObject({
+        resolvedModel: { id: 'claude-sonnet-5-5' },
+        tokens: { output: 940 },
+      });
+    });
+
+    test('a fallback model that took over the conversation names it', async () => {
+      const [chunk] = await resultsAfter(
+        assistantOn('claude-opus-5-5'),
+        assistantOn('claude-sonnet-5-5'),
+        result({ 'claude-opus-5-5': usage(900), 'claude-sonnet-5-5': usage(40) })
+      );
+      expect(chunk).toMatchObject({ resolvedModel: { id: 'claude-sonnet-5-5' } });
+    });
+
+    test('a message the SDK wrote itself does not name it', async () => {
+      const [chunk] = await resultsAfter(
+        assistantOn('claude-sonnet-5-5'),
+        assistantOn('<synthetic>'),
+        result({ 'claude-sonnet-5-5': usage(40) })
+      );
+      expect(chunk).toMatchObject({ resolvedModel: { id: 'claude-sonnet-5-5' } });
+    });
+
+    test('a result with no main-conversation message of its own names no model', async () => {
+      const totals = { 'claude-sonnet-5-5': usage(40) };
+      const chunks = await resultsAfter(
+        assistantOn('claude-sonnet-5-5'),
+        result(totals),
+        result(totals)
+      );
+      expect(chunks).toHaveLength(2);
+      expect(chunks[0]).toMatchObject({ resolvedModel: { id: 'claude-sonnet-5-5' } });
+      expect(chunks[1]).not.toHaveProperty('resolvedModel');
+    });
   });
 
   test('omits cost, stopReason, numTurns, resolvedModel and structuredOutput when SDK result has none', async () => {
@@ -1900,7 +1924,6 @@ describe('cost of a resumed or forked session is the query’s own spend', () =>
       expect((await resultsOf(sessionId, { forkSession }))[0]).toMatchObject({
         cost: expect.closeTo(0.2, 10),
         tokens: { input: 98, output: 20, cacheRead: 36, cacheWrite: 47 },
-        resolvedModel: { id: 'main' },
       });
     }
   );
@@ -1986,8 +2009,6 @@ describe('cost of a resumed or forked session is the query’s own spend', () =>
         expect.objectContaining({ baseline: 'known' }),
         'claude.query_tokens_unknown'
       );
-      if (scenario !== 'missing-model')
-        expect(result).toMatchObject({ resolvedModel: { id: 'main' } });
     }
   );
 
@@ -2095,7 +2116,6 @@ describe('cost of a resumed or forked session is the query’s own spend', () =>
           await chunksOf('test', '/workspace', sessionId, { forkSession, env: { [homeKey]: home } })
         ).filter(chunk => chunk.type === 'result');
         expect(results[0]?.cost).toBeCloseTo(0.2, 10);
-        expect(results[0]?.resolvedModel?.id).toBe('claude-haiku-4-5-20251001');
         expect(sdkOptions().env).toMatchObject({ [homeKey]: home });
       } finally {
         if (previous !== undefined) process.env.CLAUDE_CONFIG_DIR = previous;
@@ -2134,57 +2154,6 @@ describe('cost of a resumed or forked session is the query’s own spend', () =>
       { sessionIdPreview: '20000000', baseline: 'unknown' },
       'claude.query_cost_unknown'
     );
-  });
-
-  test('the resolved model is the one this query used, not the session’s busiest', async () => {
-    const sessionId = '10000000-0000-4000-8000-000000000004';
-    const opus = { 'claude-opus-5-5': { outputTokens: 4000, costUSD: 0.5 } };
-    yieldsPersisted({ session_id: sessionId, total_cost_usd: 0.5, modelUsage: opus });
-    await costOf();
-    yieldsPersisted({
-      session_id: sessionId,
-      total_cost_usd: 0.51,
-      modelUsage: { ...opus, 'claude-haiku-4-5-20251001': { outputTokens: 60, costUSD: 0.01 } },
-    });
-
-    expect((await resultsOf(sessionId)).at(-1)?.resolvedModel?.id).toBe(
-      'claude-haiku-4-5-20251001'
-    );
-  });
-
-  test('a resumed query with no new output names no model from earlier turns', async () => {
-    // A crash or startup-error result can carry the session's totals unchanged.
-    const totals = {
-      session_id: '10000000-0000-4000-8000-000000000005',
-      total_cost_usd: 0.6,
-      modelUsage: {
-        'claude-opus-5-5': { outputTokens: 5000, costUSD: 0.5 },
-        'claude-haiku-4-5-20251001': { outputTokens: 100, costUSD: 0.1 },
-      },
-    };
-    yieldsPersisted(totals);
-    await costOf();
-    yieldsPersisted(totals);
-
-    const results = await resultsOf(totals.session_id);
-    expect(results).toHaveLength(1);
-    expect(results[0]).toMatchObject({ cost: 0 });
-    expect(results[0]).not.toHaveProperty('resolvedModel');
-  });
-
-  test('without a baseline, a multi-model session names no model', async () => {
-    yieldsPersisted({
-      session_id: '20000000-0000-4000-8000-000000000002',
-      total_cost_usd: 0.6,
-      modelUsage: {
-        'claude-opus-5-5': { outputTokens: 5000, costUSD: 0.5 },
-        'claude-haiku-4-5-20251001': { outputTokens: 100, costUSD: 0.1 },
-      },
-    });
-
-    const results = await resultsOf('20000000-0000-4000-8000-000000000002');
-    expect(results[0]).not.toHaveProperty('resolvedModel');
-    expect(results[0]).not.toHaveProperty('cost');
   });
 
   test('a total below the baseline reports cost as unknown', async () => {
