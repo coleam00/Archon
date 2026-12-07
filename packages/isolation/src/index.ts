@@ -110,7 +110,6 @@ export type { PrLookup, CommitPrLookup } from './pr-state';
 export {
   copyWorktreeFiles,
   copyWorktreeFile,
-  parseCopyFileEntry,
   isPathWithinRoot,
 } from './worktree-copy';
 export type { CopyFileEntry } from './worktree-copy';

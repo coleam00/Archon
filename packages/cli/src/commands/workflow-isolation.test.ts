@@ -1689,7 +1689,7 @@ describe('workflowRunCommand — isolation and worktree flags', () => {
     const core = await import('@archon/core');
     const gitModule = await import('@archon/git');
     (core.loadRepoConfig as ReturnType<typeof mock>).mockResolvedValueOnce({
-      worktree: { remote: ' upstream ' },
+      worktree: { remote: 'upstream' },
     });
     // isAncestorOf returns true by default — no warning expected
     (conversationDb.updateConversation as ReturnType<typeof mock>).mockResolvedValueOnce(undefined);

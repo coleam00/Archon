@@ -22,8 +22,8 @@ const originalEnv = {
 let root: string;
 let repo: string;
 
-function git(...args: string[]): void {
-  execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8' });
+function git(...args: string[]): string {
+  return execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8' }).trim();
 }
 
 beforeEach(async () => {
@@ -84,4 +84,25 @@ test("a project's own worktree.linkFiles replaces the global list", async () => 
   await writeFile(join(repo, '.archon', 'config.yaml'), 'worktree:\n  linkFiles: []\n');
   const worktree = await createWorktree();
   expect(existsSync(join(worktree, '.cache'))).toBe(false);
+});
+
+test('a worktree.baseBranch written with spaces around it is the branch a worktree is cut from', async () => {
+  git('branch', 'main');
+  git('commit', '-q', '--allow-empty', '-m', 'only on dev');
+  await mkdir(join(repo, '.archon'));
+  await writeFile(
+    join(repo, '.archon', 'config.yaml'),
+    'worktree:\n  baseBranch: " main "\n  linkFiles: []\n'
+  );
+
+  const created = await getIsolationProvider().create({
+    codebaseId: 'cb-base',
+    codebaseName: 'test/repo',
+    canonicalRepoPath: toRepoPath(repo),
+    workflowType: 'task',
+    identifier: 'base',
+  });
+
+  expect(created.resolvedBaseBranch).toBe('main');
+  expect(git('rev-parse', created.branchName)).toBe(git('rev-parse', 'main'));
 });
