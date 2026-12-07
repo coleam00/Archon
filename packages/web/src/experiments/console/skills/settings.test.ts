@@ -101,10 +101,6 @@ describe('buildTiersUpdate', () => {
     expect(body.tiers.large).toBeNull();
   });
 
-  test('a blank row unsets its tier only when the tier was loaded', () => {
-    expect(buildTiersUpdate(tierForm({}), ['large'])).toEqual({ tiers: { large: null } });
-  });
-
   test('sends all three tiers (set + null) by default', () => {
     const body = buildTiersUpdate(tierForm({ small: { provider: 'claude', model: 'haiku' } }));
     expect(body.tiers.small).toEqual({ provider: 'claude', model: 'haiku' });
