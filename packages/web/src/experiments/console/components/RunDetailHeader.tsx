@@ -92,19 +92,7 @@ export function RunDetailHeader({
 
       <div className="mx-1 h-4 w-px bg-border" aria-hidden />
 
-      {/* Status pill */}
-      <div className="flex items-center gap-2">
-        {stuck === undefined ? (
-          <RunStatusDot run={run} live={isLive} />
-        ) : (
-          <span aria-hidden className="h-2 w-2 rounded-full bg-error" />
-        )}
-        <span
-          className={`text-console-11 font-semibold uppercase tracking-console-label ${statusTextClass[stuck === undefined ? runTone(run) : 'failed']}`}
-        >
-          {stuck?.label ?? runStatusLabel(run)}
-        </span>
-      </div>
+      <RunStatusPill run={run} stuck={stuck} live={isLive} />
 
       <ToolCallAttentionSection run={run} />
       {/* Kept mounted when the stall clears, so the answer to a request stays readable. */}
@@ -191,6 +179,28 @@ export function RunDetailHeader({
         </div>
       ) : null}
     </header>
+  );
+}
+
+function RunStatusPill({
+  run,
+  stuck,
+  live,
+}: Pick<RunDetailHeaderProps, 'run' | 'stuck'> & { live: boolean }): ReactElement {
+  const tone = stuck === undefined ? runTone(run) : 'failed';
+  return (
+    <div className="flex items-center gap-2">
+      {stuck === undefined ? (
+        <RunStatusDot run={run} live={live} />
+      ) : (
+        <span aria-hidden className="h-2 w-2 rounded-full bg-error" />
+      )}
+      <span
+        className={`text-console-11 font-semibold uppercase tracking-console-label ${statusTextClass[tone]}`}
+      >
+        {stuck?.label ?? runStatusLabel(run)}
+      </span>
+    </div>
   );
 }
 
