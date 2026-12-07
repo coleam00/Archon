@@ -15,7 +15,6 @@ export function waitForDetachedResumeReceipt(
   return new Promise((resolve, reject) => {
     let received = '';
     let exit: Error | undefined;
-    let pipeClosed = false;
     const cleanup = (): void => {
       clearTimeout(timer);
       child.off('close', onClose);
@@ -43,12 +42,11 @@ export function waitForDetachedResumeReceipt(
     // Bun emits child close at exit without waiting for an extra stdio pipe, so the
     // exit error waits for the receipt pipe to close: a receipt sent before exit wins.
     const onPipeClose = (): void => {
-      pipeClosed = true;
       if (exit) settle(exit);
     };
     const onClose = (code: number | null, signal: NodeJS.Signals | null): void => {
       exit = exitError(code, signal);
-      if (pipeClosed) settle(exit);
+      if (pipe.closed) settle(exit);
     };
     const timer = setTimeout(() => {
       settle(

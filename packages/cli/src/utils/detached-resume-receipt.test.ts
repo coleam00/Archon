@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, jest, mock, spyOn } from 'bun:test';
 import { ChildProcess } from 'node:child_process';
+import { once } from 'node:events';
 import * as fs from 'node:fs';
 import { PassThrough } from 'node:stream';
 import { DETACHED_RUN_FAILED_EXIT_CODE } from './workflow-exit-code';
@@ -130,7 +131,8 @@ describe('detached resume acceptance', () => {
 
   it('refuses pipe closure without acceptance', async () => {
     const f = fixture();
-    f.pipe.emit('close');
+    f.pipe.end();
+    await once(f.pipe, 'close');
     f.child.emit('close', null, null);
     await expect(f.result).rejects.toThrow('No receipt');
     expectReleased(f);
