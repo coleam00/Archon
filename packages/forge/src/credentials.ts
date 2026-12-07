@@ -18,11 +18,12 @@ export async function selectCredential(
   hostEnv: NodeJS.ProcessEnv,
   appRefreshInCredentialEnv = false
 ): Promise<ResolvedForgeCredential> {
-  // The App-owned PATH shim refreshes installation tokens per operation. Preserve
-  // its dispatch token so the shim recognizes App mode; personal tokens bypass it.
+  // The App-owned PATH shim refreshes installation tokens per operation for the
+  // run's GitHub host (github.com, or an Enterprise Server). Preserve its dispatch
+  // token so the shim recognizes App mode; personal tokens bypass it.
   const refreshApp =
     github &&
-    host === 'github.com' &&
+    host === appHostName(credentialEnv) &&
     Boolean(credentialEnv.ARCHON_GITHUB_APP_REPO && credentialEnv.ARCHON_PORT) &&
     credentialEnv.GH_TOKEN?.startsWith('ghs_') === true;
   for (const name of names) {
@@ -46,6 +47,13 @@ export async function selectCredential(
     kind: 'missing',
     message: `credential environment ${names.join(' or ')} is not set${github ? '; gh is not installed' : ''}`,
   };
+}
+
+/** The host name of the run's App-mode GitHub host, as the run's `gh` shim serves it. */
+function appHostName(credentialEnv: NodeJS.ProcessEnv): string | undefined {
+  const url = credentialEnv.ARCHON_GITHUB_APP_URL;
+  // Archon writes it from a parsed GitHub host, so it is always a URL.
+  return url ? new URL(url).hostname : undefined;
 }
 
 async function readGhCredential(

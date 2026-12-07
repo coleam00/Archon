@@ -181,6 +181,7 @@ test('App-owned installation credentials refresh through the run gh shim on ever
     GH_TOKEN: 'ghs_expired',
     GITHUB_TOKEN: 'ghs_expired',
     ARCHON_GITHUB_APP_REPO: 'coleam00/Archon',
+    ARCHON_GITHUB_APP_URL: 'https://github.com',
     ARCHON_PORT: '3090',
   };
   for (let operation = 0; operation < 2; operation++) {
@@ -191,10 +192,34 @@ test('App-owned installation credentials refresh through the run gh shim on ever
   }
 });
 
+test("an Enterprise Server run's installation credential refreshes through the shim for that host", async () => {
+  const env = {
+    GH_TOKEN: 'ghs_expired',
+    ARCHON_GITHUB_APP_REPO: 'coleam00/Archon',
+    ARCHON_GITHUB_APP_URL: 'https://github.example.com',
+    ARCHON_PORT: '3090',
+  };
+  const result = await read(
+    env,
+    'cli-secret',
+    'app',
+    undefined,
+    root,
+    undefined,
+    'github.example.com'
+  );
+  expect(result.response.ok).toBe(true);
+  expect(result.credentialSource).toBe('gh auth token');
+  expect(readFileSync(join(root, 'calls'), 'utf8')).toContain(
+    '["auth","token","--hostname","github.example.com"]'
+  );
+});
+
 test('a caller whose credential environment is a resolved run environment refreshes through its shim', async () => {
   const env = {
     GH_TOKEN: 'ghs_expired',
     ARCHON_GITHUB_APP_REPO: 'coleam00/Archon',
+    ARCHON_GITHUB_APP_URL: 'https://github.com',
     ARCHON_PORT: '3090',
     PATH: root,
     HOME: root,
@@ -217,7 +242,11 @@ test('a caller whose credential environment is a resolved run environment refres
 });
 
 test('personal tokens and credential scrubs never use App refresh or the host login', async () => {
-  const app = { ARCHON_GITHUB_APP_REPO: 'coleam00/Archon', ARCHON_PORT: '3090' };
+  const app = {
+    ARCHON_GITHUB_APP_REPO: 'coleam00/Archon',
+    ARCHON_GITHUB_APP_URL: 'https://github.com',
+    ARCHON_PORT: '3090',
+  };
   const personal = await read({ ...app, GH_TOKEN: 'ghp_personal' }, 'ghp_personal', 'app');
   expect(personal.response.ok).toBe(true);
   expect(personal.credentialSource).toBe('GH_TOKEN');

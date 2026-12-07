@@ -905,6 +905,7 @@ test.skipIf(process.platform === 'win32')(
       PATH: shim,
       ARCHON_PORT: '3090',
       ARCHON_GITHUB_APP_REPO: 'acme/archon',
+      ARCHON_GITHUB_APP_URL: 'https://github.com',
       GH_TOKEN: 'ghs_installation',
     };
     const trustedEnv = await loadCliEnv(checkout, { env });

@@ -19,9 +19,10 @@ describe('gh shim activation', () => {
     else process.env.ARCHON_PORT = previousPort;
   });
 
-  function githubDeps(perUser?: { token: string | undefined }): Parameters<
-    typeof resolveWorkflowGithubEnvironment
-  >[0] & {
+  function githubDeps(
+    perUser?: { token: string | undefined },
+    repositoryUrl = 'https://github.com/acme/demo'
+  ): Parameters<typeof resolveWorkflowGithubEnvironment>[0] & {
     githubApp: { installCliShim: ReturnType<typeof mock> };
   } {
     return {
@@ -29,7 +30,7 @@ describe('gh shim activation', () => {
         getCodebase: mock(async () => ({
           id: 'codebase-1',
           name: 'demo',
-          repository_url: 'https://github.com/acme/demo',
+          repository_url: repositoryUrl,
           default_cwd: '/tmp',
           kind: 'repo' as const,
         })),
@@ -57,10 +58,42 @@ describe('gh shim activation', () => {
         PATH: `/archon/bin/gh-shim${delimiter}/run/bin`,
         ARCHON_PORT: '3090',
         ARCHON_GITHUB_APP_REPO: 'acme/demo',
+        ARCHON_GITHUB_APP_URL: 'https://github.com',
       });
       expect(environment.protectedEnvKeys).toEqual(['GH_TOKEN', 'GITHUB_TOKEN']);
     }
   );
+
+  it('on an Enterprise Server, mints for its repositories only and puts the token where gh reads it', async () => {
+    delete process.env.ARCHON_PORT;
+    const previous = process.env.GITHUB_URL;
+    process.env.GITHUB_URL = 'https://github.example.com';
+    try {
+      const enterprise = githubDeps(undefined, 'git@github.example.com:acme/demo.git');
+      const environment = await resolveWorkflowGithubEnvironment(
+        enterprise,
+        'codebase-1',
+        undefined,
+        {}
+      );
+      expect(environment.envVars).toEqual({
+        GH_TOKEN: 'ghs_dispatch',
+        GITHUB_TOKEN: 'ghs_dispatch',
+        GH_ENTERPRISE_TOKEN: 'ghs_dispatch',
+        GITHUB_ENTERPRISE_TOKEN: 'ghs_dispatch',
+      });
+      expect(enterprise.githubApp.resolveInstallationToken).toHaveBeenCalledWith('acme', 'demo');
+
+      // A github.com repository is not the App's host here, so it gets no App token.
+      const dotcom = githubDeps();
+      const inherited = await resolveWorkflowGithubEnvironment(dotcom, 'codebase-1', undefined, {});
+      expect(inherited.envVars).toEqual({});
+      expect(dotcom.githubApp.resolveInstallationToken).not.toHaveBeenCalled();
+    } finally {
+      if (previous === undefined) delete process.env.GITHUB_URL;
+      else process.env.GITHUB_URL = previous;
+    }
+  });
 
   it.skipIf(process.platform === 'win32')(
     'keeps the dispatch token and warns once without ARCHON_PORT',
