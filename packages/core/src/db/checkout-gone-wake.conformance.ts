@@ -116,8 +116,9 @@ export function describeSqlCheckoutGoneWakeConformance(makeHarness: () => Promis
         await withCheckoutRemoval(checkout, { force: true }, markDestroyed => markDestroyed());
       const now = new Date(Date.parse(due) + 1000);
 
-      // After every write of the pass, the failed run holds its schedule or the give-up,
-      // never both or neither: a pass cut off between two writes would hide the stop.
+      // What each write of the pass left on the failed run. Asserted after the pass, which
+      // catches and logs a throw from the write that records a give-up.
+      const written: { scheduled: boolean; givenUp: boolean }[] = [];
       const store = {
         ...harness.store,
         updateWorkflowRun: async (
@@ -125,14 +126,19 @@ export function describeSqlCheckoutGoneWakeConformance(makeHarness: () => Promis
         ): Promise<void> => {
           await harness.store.updateWorkflowRun(...write);
           const metadata = (await harness.store.getWorkflowRun(failed.runId))?.metadata;
-          expect(metadata?.scheduled_resume == null).toBe(
-            metadata?.continuation_given_up !== undefined
-          );
+          written.push({
+            scheduled: metadata?.scheduled_resume != null,
+            givenUp: metadata?.continuation_given_up != null,
+          });
         },
       };
       const first = await pass(harness, now, store);
       expect(first.get(failed.runId)).toBe('failed');
       expect(first.get(paused.runId)).toBe('failed');
+      // The failed run holds its schedule or the give-up, never both or neither: a pass cut
+      // off between two writes would hide the stop.
+      expect(written).not.toBeEmpty();
+      for (const { scheduled, givenUp } of written) expect(givenUp).toBe(!scheduled);
       // The record is read with every key an older binary requires, the cursor included.
       for (const [{ runId }, cursor] of [
         [failed, { kind: 'quota', attempt: schedule.attempt, resumeAt: due }],

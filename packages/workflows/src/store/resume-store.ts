@@ -26,8 +26,9 @@ export interface IRunResumeStore {
   resumeWorkflowRun(id: string, cursor?: ResumeClaimCursor): Promise<WorkflowRun>;
   /**
    * The refusal `resumeWorkflowRun` would throw now for run `id`'s released checkout, or
-   * undefined. A continuation reads it before any check of its own host, so a gone checkout is
-   * known even where its directory is missing; a resume still refuses in its own write.
+   * undefined. A continuation reads it before any check of its own host, so a checkout that is
+   * gone or being removed is known even where its directory is missing; a resume still refuses
+   * in its own write.
    */
   readCheckoutRefusal(id: string): Promise<ResumeCheckoutReleasedError | undefined>;
   /**

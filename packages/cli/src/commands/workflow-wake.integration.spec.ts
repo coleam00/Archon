@@ -10,7 +10,14 @@
  */
 import { afterEach, describe, expect, test } from 'bun:test';
 import { Database } from 'bun:sqlite';
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { removeTempTree } from '@archon/paths/test-utils';
@@ -18,6 +25,7 @@ import { loadConfig } from '@archon/core/config/config-loader';
 import { createCodebase } from '@archon/core/db/codebases';
 import {
   create as registerCheckout,
+  updateMetadata as updateCheckoutMetadata,
   withCheckoutRemoval,
 } from '@archon/core/db/isolation-environments';
 import { getDatabase } from '@archon/core/db/connection';
@@ -27,6 +35,8 @@ import { startRunLiveOwner } from '@archon/core/services/run-live-owner';
 import { HeadlessPlatform } from '@archon/core/workflows/headless-platform';
 import { createWorkflowDeps } from '@archon/core/workflows/store-adapter';
 import { toBranchName } from '@archon/git';
+import { WORKTREE_REMOVAL_OWNER } from '@archon/isolation/types';
+import { currentProcessOwner } from '@archon/paths/process-owner';
 import { InProcessWorkflowEngine } from '@archon/workflows/in-process-engine';
 import { prepareWorkflowSource } from '@archon/workflows/run-source';
 import { discoverWorkflowsWithConfig } from '@archon/workflows/workflow-discovery';
@@ -204,9 +214,45 @@ function metadata(f: Fixture): {
   wait: { resumeAt: string; pauseId: string; signaledAt?: string };
   continuation_retry_at?: string;
   continuation_given_up?: { reason?: string };
+  workflow_source: { root: string };
 } {
   return JSON.parse(row(f).metadata) as ReturnType<typeof metadata>;
 }
+
+/** Run `act` against the fixture's store, as a command of this host would reach it. */
+async function inStore<T>(f: Fixture, act: () => Promise<T>): Promise<T> {
+  let result: T | undefined;
+  await command(f, async () => {
+    result = await act();
+    return 0;
+  });
+  return result as T;
+}
+
+/** Register `path` as a worktree of the run's project and make it the run's checkout. */
+function moveToCheckout(f: Fixture, path: string): ReturnType<typeof registerCheckout> {
+  return inStore(f, async () => {
+    const { id, codebase_id } = row(f);
+    if (codebase_id === null) throw new Error('the seeded run has no codebase');
+    await getDatabase().query(
+      'UPDATE remote_agent_workflow_runs SET working_path = $1 WHERE id = $2',
+      [path, id]
+    );
+    return registerCheckout({
+      codebase_id,
+      workflow_type: 'task',
+      workflow_id: 'removed',
+      working_path: path,
+      branch_name: toBranchName('removed'),
+    });
+  });
+}
+
+/** Put a deferred continuation's retry time in the past, instead of sleeping until it. */
+function pastRetry(f: Fixture): void {
+  setMetadata(f, '$.continuation_retry_at', new Date(Date.now() - 1000).toISOString());
+}
+
 function events(f: Fixture, type: string): number {
   const db = openReadOnly(join(f.home, 'archon.db'));
   try {
@@ -269,45 +315,55 @@ describe('cold CLI continuation host', () => {
   test('a missing directory is retried until its worktree record is retired, then given up once', async () => {
     const f = await seed('    wait:\n      duration_ms: 1000');
     makeDue(f);
-    const path = join(f.root, 'removed-worktree');
-    const inStore = async <T>(act: () => Promise<T>): Promise<T> => {
-      let result: T | undefined;
-      await command(f, async () => {
-        result = await act();
-        return 0;
-      });
-      return result as T;
-    };
-    const checkout = await inStore(async () => {
-      const { id, codebase_id } = row(f);
-      if (codebase_id === null) throw new Error('the seeded run has no codebase');
-      await getDatabase().query(
-        'UPDATE remote_agent_workflow_runs SET working_path = $1 WHERE id = $2',
-        [path, id]
-      );
-      return registerCheckout({
-        codebase_id,
-        workflow_type: 'task',
-        workflow_id: 'removed',
-        working_path: path,
-        branch_name: toBranchName('removed'),
-      });
-    });
+    const checkout = await moveToCheckout(f, join(f.root, 'removed-worktree'));
 
     expect((await wake(f)).doc.outcomes).toMatchObject([{ kind: 'unavailable' }]);
     expect(metadata(f).continuation_given_up).toBeUndefined();
 
-    await inStore(() =>
+    await inStore(f, () =>
       withCheckoutRemoval(checkout, { force: true }, markDestroyed => markDestroyed())
     );
-    const pastRetry = () =>
-      setMetadata(f, '$.continuation_retry_at', new Date(Date.now() - 1000).toISOString());
-    pastRetry();
+    pastRetry(f);
     expect((await wake(f)).doc.outcomes).toMatchObject([{ kind: 'failed' }]);
     expect(metadata(f).continuation_given_up).toMatchObject({ reason: 'checkout_gone' });
-    pastRetry();
+    pastRetry(f);
     expect((await wake(f)).doc.outcomes).toEqual([]);
   }, 30_000);
+
+  for (const missing of ['directory', 'source'] as const) {
+    test(`a run whose worktree is being removed is retried with its ${missing} missing, and continues if the removal fails`, async () => {
+      const f = await seed('    wait:\n      duration_ms: 1000');
+      makeDue(f);
+      const worktree = join(f.root, 'worktree');
+      mkdirSync(worktree);
+      const checkout = await moveToCheckout(f, worktree);
+      const lost = missing === 'directory' ? worktree : metadata(f).workflow_source.root;
+      renameSync(lost, `${lost}-away`);
+      await inStore(f, () =>
+        updateCheckoutMetadata(checkout.id, { [WORKTREE_REMOVAL_OWNER]: currentProcessOwner })
+      );
+
+      // One pass more than the three failed source reads a host gives up after.
+      for (let pass = 0; pass < 4; pass += 1) {
+        pastRetry(f);
+        expect((await wake(f)).doc.outcomes).toMatchObject([
+          { kind: 'failed', error: expect.stringContaining('is being removed') },
+        ]);
+        expect(metadata(f).continuation_given_up).toBeUndefined();
+      }
+
+      renameSync(`${lost}-away`, lost);
+      await inStore(f, () =>
+        getDatabase().query(
+          "UPDATE remote_agent_isolation_environments SET metadata = '{}' WHERE id = $1",
+          [checkout.id]
+        )
+      );
+      pastRetry(f);
+      expect((await wake(f)).doc.accepted).toBe(1);
+      expect(row(f).status).toBe('completed');
+    }, 30_000);
+  }
 
   test('an answer recorded without resuming is continued by the next wake', async () => {
     const f = await seed(
