@@ -34,30 +34,29 @@ export function UnusablePrefsNotice({
   const problems = prefs?.problems?.filter(p => p.part === part) ?? [];
   if (problems.length === 0) return null;
   return (
-    <ul
-      role="alert"
-      className="mb-4 flex flex-col gap-2.5 rounded-lg border border-warning/30 bg-warning/[0.06] p-3"
-    >
-      {problems.map(problem => (
-        <li key={problem.name ?? ''} className="flex flex-wrap items-center gap-2">
-          <span className="min-w-50 flex-1 text-console-12 text-warning">{problem.problem}</span>
-          {scope === 'install' && onEdit ? (
-            <button type="button" onClick={onEdit} disabled={disabled} className={BUTTON_CLASS}>
-              Set again
+    <div role="status" className="mb-4 rounded-lg border border-warning/30 bg-warning/[0.06] p-3">
+      <ul className="flex flex-col gap-2.5">
+        {problems.map(problem => (
+          <li key={problem.name ?? ''} className="flex flex-wrap items-center gap-2">
+            <span className="min-w-50 flex-1 text-console-12 text-warning">{problem.problem}</span>
+            {scope === 'install' && onEdit ? (
+              <button type="button" onClick={onEdit} disabled={disabled} className={BUTTON_CLASS}>
+                Set again
+              </button>
+            ) : null}
+            <button
+              type="button"
+              onClick={() => {
+                onRemove(problem);
+              }}
+              disabled={disabled}
+              className={BUTTON_CLASS}
+            >
+              {removeLabel(problem)}
             </button>
-          ) : null}
-          <button
-            type="button"
-            onClick={() => {
-              onRemove(problem);
-            }}
-            disabled={disabled}
-            className={BUTTON_CLASS}
-          >
-            {removeLabel(problem)}
-          </button>
-        </li>
-      ))}
-    </ul>
+          </li>
+        ))}
+      </ul>
+    </div>
   );
 }

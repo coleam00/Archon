@@ -73,7 +73,7 @@ async function click(container: HTMLElement, text: string): Promise<void> {
 }
 
 const notices = (container: HTMLElement): (string | null | undefined)[] =>
-  [...container.querySelectorAll('[role="alert"] li')].map(
+  [...container.querySelectorAll('[role="status"] li')].map(
     li => li.querySelector('span')?.textContent
   );
 
