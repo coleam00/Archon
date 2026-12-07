@@ -13,7 +13,11 @@ import { DEFAULT_TEST_TIMEOUT_MS } from '@archon/paths/test-utils';
 const rows = new Map<string, WorkflowRun>();
 const mockGetWorkflowRun = mock((id: string) => Promise.resolve(rows.get(id) ?? null));
 
-const store = { getWorkflowRun: mockGetWorkflowRun };
+const store = {
+  getWorkflowRun: mockGetWorkflowRun,
+  findChildRuns: (id: string) =>
+    Promise.resolve([...rows.values()].filter(run => run.parent_run_id === id)),
+};
 let doorbell: RunDoorbell | undefined;
 
 const mockLogger = {
@@ -45,7 +49,9 @@ const mockWatchRunLiveOwner = mock(
   }
 );
 let ownedInProcess = new Set<string>();
+const realRunLiveOwner = { ...(await import('./run-live-owner')) };
 mock.module('./run-live-owner', () => ({
+  ...realRunLiveOwner,
   isRunOwnedByThisProcess: (runId: string): boolean => ownedInProcess.has(runId),
   watchRunLiveOwner: mockWatchRunLiveOwner,
 }));

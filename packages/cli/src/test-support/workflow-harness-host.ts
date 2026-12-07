@@ -8,7 +8,7 @@ import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { WorkflowEventRow } from '@archon/core/schemas/workflow-event';
 import { mockCreateWorkflowEvent, mockPersistWorkflowEvent } from './workflow-harness-core';
 import {
-  mockIsRunOwnerAnswering,
+  mockProbeRunOwner,
   mockReclaimContainerEnv,
   mockRequestDetachedRunStop,
 } from './workflow-harness-run-owner';
@@ -92,7 +92,7 @@ mock.module('@archon/core/workflows/sql-host', () => ({
       },
       requestDetachedRunStop: mockRequestDetachedRunStop,
       isRunOwnedByThisProcess: () => false,
-      isRunOwnerAnswering: mockIsRunOwnerAnswering,
+      probeRunOwner: mockProbeRunOwner,
       reclaimRunWorktree: async () => ({ warnings: [] }),
       reclaimContainerEnv: mockReclaimContainerEnv,
     }),

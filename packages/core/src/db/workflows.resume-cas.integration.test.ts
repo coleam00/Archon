@@ -96,7 +96,7 @@ const { assertAnswerAdmissible, StaleGateAnswerError } = await import(
 );
 const { createIsolationStore } = await import('./isolation-environments');
 const { requestDetachedRunStop } = await import('../services/run-owner-stop');
-const { isRunOwnedByThisProcess, isRunOwnerAnswering } = await import('../services/run-live-owner');
+const { isRunOwnedByThisProcess, probeRunOwner } = await import('../services/run-live-owner');
 const operationDeps = {
   getUserRole: async () => undefined,
   store: {
@@ -113,7 +113,7 @@ const operationDeps = {
   hostStore: { isolation: createIsolationStore() },
   requestDetachedRunStop,
   isRunOwnedByThisProcess,
-  isRunOwnerAnswering,
+  probeRunOwner,
   reclaimRunWorktree: async () => ({ warnings: [] }),
   reclaimContainerEnv: async () => {
     throw new Error('Unexpected container cleanup');

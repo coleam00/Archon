@@ -22,6 +22,7 @@ import {
 import { resourceResumeBlocker, resumeRefusal } from '@archon/workflows/resource-start-store';
 import {
   EXECUTION_CLAIM_METADATA_KEY,
+  currentExecutionOwner,
   FAN_OUT_CANCEL_REASONS,
   WorkflowNotResumableError,
   WorkflowItemHeldError,
@@ -38,6 +39,7 @@ import {
   type CheckoutUse,
   type ResumeClaimCursor,
 } from '@archon/workflows/store';
+import { EXECUTION_OWNER_METADATA_KEY } from '@archon/workflows/schemas/run-metadata';
 import { claimCheckout } from './checkout-claim';
 import { getDatabase, getDialect, pool } from './connection';
 import {
@@ -440,6 +442,7 @@ export async function recoverCancelledFanOutRun(
           JSON.stringify({
             [TOOL_CALL_ATTENTION_METADATA_KEY]: null,
             [EXECUTION_CLAIM_METADATA_KEY]: crypto.randomUUID(),
+            [EXECUTION_OWNER_METADATA_KEY]: currentExecutionOwner(),
           }),
           ...FAN_OUT_CANCEL_REASONS,
         ]

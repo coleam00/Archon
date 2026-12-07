@@ -62,7 +62,7 @@ export function attentionQueueSource<
     PreparingItemStore &
     RefusedStartItemStore &
     UnreadableStartItemStore &
-    Pick<IWorkflowStore, 'listUnfinishedRuns' | 'getResourceStartRequest'>,
+    Pick<IWorkflowStore, 'listUnfinishedRuns' | 'getResourceStartRequest' | 'findChildRuns'>,
 >(
   store: Store,
   isolation: Pick<IWorkflowHostStore['isolation'], 'findLatestByCodebaseAndWorkingPath'>

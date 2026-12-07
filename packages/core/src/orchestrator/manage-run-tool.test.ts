@@ -1384,7 +1384,7 @@ describe('manage_run authorization refusal', () => {
         },
         requestDetachedRunStop: unexpected,
         isRunOwnedByThisProcess: () => false,
-        isRunOwnerAnswering: async () => false,
+        probeRunOwner: async () => 'absent',
         reclaimRunWorktree: unexpected,
         reclaimContainerEnv: unexpected,
       });

@@ -5,7 +5,11 @@ import type { RunLiveOwnerWatchResult } from './run-live-owner';
 
 /** The rows the waiters read; mutating one simulates another process committing a change. */
 const rows = new Map<string, WorkflowRun>();
-const store = { getWorkflowRun: (id: string) => Promise.resolve(rows.get(id) ?? null) };
+const store = {
+  getWorkflowRun: (id: string) => Promise.resolve(rows.get(id) ?? null),
+  findChildRuns: (id: string) =>
+    Promise.resolve([...rows.values()].filter(run => run.parent_run_id === id)),
+};
 /** The item's runs as a re-read returns them, in start order. */
 let itemRunIds: string[] = [];
 const reread = (): Promise<WorkflowRun[]> =>

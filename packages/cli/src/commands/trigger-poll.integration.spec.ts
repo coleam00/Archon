@@ -53,7 +53,7 @@ async function hostForTest(): Promise<WorkflowHost> {
       getUserRole: async id => (await records.users.getUserById(id))?.role,
       requestDetachedRunStop: unsupported,
       isRunOwnedByThisProcess: () => false,
-      isRunOwnerAnswering: async () => false,
+      probeRunOwner: async () => 'absent',
       reclaimRunWorktree: unsupported,
       reclaimContainerEnv: unsupported,
     }),
