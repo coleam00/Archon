@@ -861,12 +861,15 @@ test('files report a missing native login at preflight with a CLI user', async (
   expect(deps.getUserProviderCredential).not.toHaveBeenCalled();
 });
 
-test('a run needing an unset default fails in preflight before provider execution', async () => {
+test.each([
+  ['no model', {}],
+  ['a literal model', { model: 'some-model' }],
+])('a run whose node has %s fails in preflight when no default is set', async (_case, model) => {
   const { deps } = fixture();
   deps.loadConfig.mockResolvedValue({ ...config, assistant: undefined });
   const workflow = makeTestResolvedWorkflow({
     name: 'default-needed',
-    nodes: [{ id: 'ai', prompt: 'never spend' }],
+    nodes: [{ id: 'ai', prompt: 'never spend', ...model }],
   });
   await expect(prepareRunAiConfiguration(deps, workflow, '/project')).rejects.toThrow(
     "No default provider: set 'defaultAssistant' in ~/.archon/config.yaml or run archon setup"

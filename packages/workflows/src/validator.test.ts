@@ -2706,6 +2706,12 @@ describe('validateWorkflowResources — provider resolution', () => {
     expect(providerIssues(issues)[0]?.hint).toContain('provider:');
     expect(providerIssues(issues)[0]?.hint).toContain('@alias');
     expect(() => resolveNodeModel(draft, scope, models, aiProfile)).toThrow(NoDefaultProviderError);
+
+    const none = { get: () => undefined, list: () => [] };
+    const [withoutProviders] = providerIssues(
+      await validateWorkflowResources(workflow, tmpDir, none)
+    );
+    expect(withoutProviders?.message).toBe(new NoDefaultProviderError(none).message);
   });
 
   test('an explicit provider needs no default', async () => {
