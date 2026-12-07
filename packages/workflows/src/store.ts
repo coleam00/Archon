@@ -8,6 +8,7 @@
  * The records and rules every store shares live in `./store/` by area and are
  * re-exported here, so this stays the one import path for the port.
  */
+import type { StoppedItemRunsScope } from './attention-scope';
 import type { AttentionRead } from './schemas/attention-degraded';
 import type { IResourceStartStore } from './resource-start-store';
 import type { LinkedRunEndedStart, SourceReceiptAcceptance } from './schemas/resource-start';
@@ -141,17 +142,6 @@ export interface MetricRecordRow {
   metrics: unknown;
   /** The raw `structured_output.metric_dimensions` value, when the output has one. */
   metricDimensions?: unknown;
-}
-
-/**
- * What a stopped-item read covers (`IWorkflowStore.listStoppedItemRuns`): the stops among
- * `runs`, and the stop of each item in `items` whose last step (not an `observes: true` run)
- * stopped it. A reader names the items whose stops a change may show or hide
- * (`itemsAffectedBy`).
- */
-export interface StoppedItemRunsScope {
-  runs: readonly string[];
-  items: readonly string[];
 }
 
 /**

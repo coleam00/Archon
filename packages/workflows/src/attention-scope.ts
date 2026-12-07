@@ -10,7 +10,7 @@
  */
 import { createLogger } from '@archon/paths';
 import type { AttentionQueueItem } from './attention-queue';
-import type { IWorkflowStore, StoppedItemRunsScope } from './store';
+import type { IWorkflowStore } from './store';
 import { itemsAffectedBy } from './work-order';
 
 function getLog(): ReturnType<typeof createLogger> {
@@ -32,6 +32,17 @@ const SWEEP_INTERVAL_MS = 30_000;
 export interface AttentionScope {
   shown: readonly string[];
   changed: readonly string[];
+}
+
+/**
+ * What a stopped-item read covers (`IWorkflowStore.listStoppedItemRuns`): the stops among
+ * `runs`, and the stop of each item in `items` whose last step (not an `observes: true` run)
+ * stopped it. A reader names the items whose stops a change may show or hide
+ * (`itemsAffectedBy`).
+ */
+export interface StoppedItemRunsScope {
+  runs: readonly string[];
+  items: readonly string[];
 }
 
 /**
