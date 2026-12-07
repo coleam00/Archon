@@ -19,6 +19,7 @@ import * as checkout from './checkout-observation';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { afterEach, beforeEach, describe, expect, it, mock, spyOn } from 'bun:test';
 import { mkdtemp } from 'node:fs/promises';
+import { canonicalPath } from '@archon/paths/canonical-path';
 import { hostname, tmpdir } from 'node:os';
 import { join } from 'path';
 import type { IWorkflowPlatform } from './deps';
@@ -596,9 +597,10 @@ describe('run row stamps', () => {
       cwd: '/tmp/worktree',
       options: { preCreatedRun: makeRun({ id: 'pending-run', status: 'pending' }) },
     });
+    // In canonical form: the claim records the directory, however it was reached.
     expect(store.claimPendingWorkflowRun).toHaveBeenCalledWith(
       'pending-run',
-      '/tmp/worktree',
+      await canonicalPath('/tmp/worktree'),
       expect.anything()
     );
     expect(store.updateWorkflowRun).toHaveBeenCalled();
@@ -678,8 +680,10 @@ describe('run checkout baseline (#3305)', () => {
     expect(sampler).toHaveBeenCalledTimes(1);
     expect(sampler).toHaveBeenCalledWith(repo, { kind: 'host' });
     // The claim carries the checkout so a pre-created row without a path is fenced by it.
-    expect(store.claimPendingWorkflowRun).toHaveBeenCalledWith('run-123', repo, {
+    const at = await canonicalPath(repo);
+    expect(store.claimPendingWorkflowRun).toHaveBeenCalledWith('run-123', at, {
       mutatesCheckout: true,
+      spellings: [at],
     });
     expect(store.recordWorkflowRunCheckoutBaseline).toHaveBeenCalledTimes(1);
     expect(store.recordWorkflowRunCheckoutBaseline).toHaveBeenCalledWith(

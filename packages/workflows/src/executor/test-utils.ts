@@ -192,6 +192,7 @@ export function makeStore(overrides: Partial<IWorkflowStore> = {}): IWorkflowSto
       findChildRuns: mock(async () => []),
       getRunAncestry: mock(async () => []),
       createWorkflowRun: mock(async () => makeRun()),
+      listCheckoutPaths: mock(async () => []),
       claimPendingWorkflowRun: mock(async () => ({ ...makeRun(), checkoutShared: false })),
       pendingRunSlotFull: mock(async () => false),
       recordWorkflowRunCheckoutBaseline: mock(
