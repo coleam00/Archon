@@ -1,5 +1,5 @@
 /**
- * The mark a board card and a Table row carry beside "Running" for an item whose run is stalled.
+ * The mark a board card and a Table row carry beside the item's state when a run of it is stalled.
  * It links to that run's page, where its stalled turns can be ended.
  */
 import type { ReactElement } from 'react';

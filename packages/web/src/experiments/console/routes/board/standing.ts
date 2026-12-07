@@ -38,7 +38,10 @@ export function standingRun(read: ItemRead): ItemRead['runs'][number] | undefine
   return read.runs.find(run => run.id === read.standing.runId);
 }
 
-/** The run of the item that is stalled, or the first of several: the item still reads running. */
+/**
+ * The run of the item that is stalled, or the first of several. It can be a live sub-run of a
+ * run that waits or lost its owner, so the item's state does not say whether it has one.
+ */
 export function stalledRunId(read: ItemRead): string | undefined {
   return read.questions.flatMap(question =>
     question.kind === 'stalled' ? [question.run.id] : []

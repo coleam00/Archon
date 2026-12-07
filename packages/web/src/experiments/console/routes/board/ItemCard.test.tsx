@@ -288,6 +288,31 @@ test('a card whose run is stalled stays Running, links to the stalled run and of
   }
 });
 
+test('a live stalled sub-run still shows on a card whose run lost its owner', async () => {
+  const base = READS[0]!;
+  const read: ItemRead = {
+    ...base,
+    item: { ...base.item, id: 'id-issue-12', key: 'issue-12' },
+    standing: { runId: 'parent', state: 'stopped', pack: base.standing.pack },
+    questions: [
+      { kind: 'owner_lost', ref: 'parent', run: { id: 'parent' }, observedStatus: 'paused' },
+      { kind: 'stalled', ref: 'live-child:stream', run: { id: 'live-child' } },
+    ],
+  } as unknown as ItemRead;
+  const view = await mount([read]);
+  try {
+    const card = view.container.querySelector('[data-item="issue-12"]');
+    expect(card?.querySelector('[data-item-reason]')?.textContent).toContain(
+      'lost the process running it'
+    );
+    expect(card?.querySelector('[data-stalled-link]')?.getAttribute('href')).toBe(
+      '/console/p/web/r/live-child'
+    );
+  } finally {
+    await view.unmount();
+  }
+});
+
 test('a failed card keeps its label top right and its PR as a button at its bottom', async () => {
   const base = READS[0]!;
   const failed: ItemRead = {
