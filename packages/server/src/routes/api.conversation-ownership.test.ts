@@ -808,7 +808,9 @@ describe('dispatch identity and lookup failures', () => {
         mockGetConversationByPlatformId.mockRejectedValueOnce(new Error('database down'));
         const response = await call(makeApp(), 'alice');
         expect(response.status).toBe(503);
-        expect(await response.text()).toContain('archon doctor');
+        const body = await response.text();
+        expect(body).toContain('archon doctor');
+        expect(body).not.toContain('private-detail');
       });
     }
   }

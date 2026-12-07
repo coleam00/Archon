@@ -230,17 +230,16 @@ async function loadConversation(key: ConversationKey): Promise<Conversation | nu
 export async function authorizeConversation(
   c: Context,
   key: ConversationKey,
-  access: 'read' | 'write'
-): Promise<
-  { conversation: Conversation; visibility: ConversationVisibility } | { error: Response }
-> {
-  const visibility = await requireConversationVisibility(c);
+  access: 'read' | 'write',
+  resolved?: ConversationVisibility
+): Promise<{ conversation: Conversation } | { error: Response }> {
+  const visibility = resolved ?? (await requireConversationVisibility(c));
   if ('error' in visibility) return visibility;
   const conversation = await loadConversation(key);
   if (!conversation) return { error: apiError(c, 404, 'Conversation not found') };
-  if (isConversationVisible(conversation, visibility)) return { conversation, visibility };
+  if (isConversationVisible(conversation, visibility)) return { conversation };
   if (access === 'read' && (await workflowDb.isRunTranscriptConversation(conversation.id))) {
-    return { conversation, visibility };
+    return { conversation };
   }
   getLog().warn(
     {
@@ -260,16 +259,15 @@ export async function authorizeConversation(
  */
 export async function authorizeWebConversation(
   c: Context,
-  platformId: string
-): Promise<
-  { conversation: Conversation | null; visibility: ConversationVisibility } | { error: Response }
-> {
+  platformId: string,
+  resolved?: ConversationVisibility
+): Promise<{ conversation: Conversation | null } | { error: Response }> {
+  const visibility = resolved ?? (await requireConversationVisibility(c));
+  if ('error' in visibility) return visibility;
+  const key = { webPlatformId: platformId };
   try {
-    if (isConversationOwnershipEnforced()) {
-      return await authorizeConversation(c, { webPlatformId: platformId }, 'write');
-    }
-    const conversation = await conversationDb.getConversationByPlatformId('web', platformId);
-    return { conversation, visibility: { kind: 'all' } };
+    if (visibility.kind === 'all') return { conversation: await loadConversation(key) };
+    return await authorizeConversation(c, key, 'write', visibility);
   } catch (err: unknown) {
     getLog().error({ err, conversationId: platformId }, 'conversation_lookup_failed');
     return { error: apiError(c, 500, 'Failed to load conversation') };
@@ -277,20 +275,17 @@ export async function authorizeWebConversation(
 }
 
 /**
- * The web row a dispatch names and who it acts for: the caller that authorized the row.
- * Without enforcement nothing has resolved the caller, so that comes first: a failed user
- * lookup is the 503 even when the conversation cannot be read either.
+ * The web row a dispatch names and who it acts for. The caller is resolved first: a failed
+ * user lookup is the 503 even when the conversation cannot be read either.
  */
 export async function authorizeDispatchConversation(
   c: Context,
   platformId: string
 ): Promise<{ conversation: Conversation | null; actor: StartActor } | { error: Response }> {
-  const optional = isConversationOwnershipEnforced()
-    ? undefined
-    : await resolveStartActor(c, { kind: 'all' });
-  if (optional && 'error' in optional) return optional;
-  const access = await authorizeWebConversation(c, platformId);
-  if ('error' in access) return access;
-  const starter = optional ?? (await resolveStartActor(c, access.visibility));
-  return 'error' in starter ? starter : { conversation: access.conversation, actor: starter.actor };
+  const visibility = await requireConversationVisibility(c);
+  if ('error' in visibility) return visibility;
+  const starter = await resolveStartActor(c, visibility);
+  if ('error' in starter) return starter;
+  const access = await authorizeWebConversation(c, platformId, visibility);
+  return 'error' in access ? access : { ...access, ...starter };
 }

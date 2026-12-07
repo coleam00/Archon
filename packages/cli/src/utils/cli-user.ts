@@ -25,10 +25,10 @@ export async function resolveCliUser(host: WorkflowHost): Promise<CliUser> {
     const user = await host.records.users.findOrCreateUserByPlatformIdentity('cli', cliId, cliId);
     return user ? { kind: 'user', userId: user.id } : { kind: 'unidentified' };
   } catch (error) {
-    createLogger('cli.user').warn(
-      { err: error as Error, cliId },
-      'cli.user_identity_resolve_failed'
-    );
+    // Warnings print to the caller's stderr by default, so the cause needs --verbose.
+    const log = createLogger('cli.user');
+    log.warn('cli.user_identity_resolve_failed');
+    log.debug({ err: error as Error, cliId }, 'cli.user_identity_resolve_failure_cause');
     return { kind: 'unresolved', error: error as Error };
   }
 }

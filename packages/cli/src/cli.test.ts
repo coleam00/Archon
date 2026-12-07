@@ -3164,7 +3164,7 @@ it('validate and dry run use the CLI user AI preferences and refuse unusable one
         const host = await createHost(...args);
         const users = {
           ...host.records.users,
-          findOrCreateUserByPlatformIdentity: () => Promise.reject(new Error('lookup failed')),
+          findOrCreateUserByPlatformIdentity: () => Promise.reject(new Error('private-detail')),
         };
         const getAgentProvider = () => {
           throw new Error('reached the credential check');
@@ -3176,13 +3176,16 @@ it('validate and dry run use the CLI user AI preferences and refuse unusable one
         };
       }
     );
-    const run = (name: string) => cli(['workflow', 'run', name, 'hi', '--no-worktree']);
+    const run = (name: string, ...flags: string[]) =>
+      cli(['workflow', 'run', name, 'hi', '--no-worktree', ...flags]);
     try {
       for (const name of ['aliased', 'literal']) {
         const refused = await run(name);
         expect(refused.status).toBe(1);
         expect(refused.stderr).toContain('archon doctor');
         expect(refused.stderr).not.toContain('reached the credential check');
+        const json = await run(name, '--json');
+        expect(refused.stderr + json.stdout).not.toContain('private-detail');
       }
       await expectRefused('archon doctor');
     } finally {

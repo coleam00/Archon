@@ -64,7 +64,7 @@ const mockGetLinkedIssueNumbers = mock(async () => []);
 
 mock.module('@archon/core', () => ({
   handleMessage: mockHandleMessage,
-  classifyAndFormatError: () => 'Error occurred',
+  classifyAndFormatError: (error: Error) => error.message,
   ConversationNotFoundError: class extends Error {},
   toError: (e: unknown) => (e instanceof Error ? e : new Error(String(e))),
   getLinkedIssueNumbers: mockGetLinkedIssueNumbers,
@@ -304,7 +304,7 @@ describe('GitHubAdapter non-slash command context passing', () => {
   test.each(['@archon fix this', '@archon /help'])(
     'a commenter who cannot be looked up gets a reply and sets nothing up: %s',
     async comment => {
-      mockFindOrCreateUserByPlatformIdentity.mockRejectedValueOnce(new Error('lookup unavailable'));
+      mockFindOrCreateUserByPlatformIdentity.mockRejectedValueOnce(new Error('private-detail'));
       const payload = createIssueCommentPayload(comment);
       await adapter.handleWebhook(payload, signPayload(payload));
       expect(mockHandleMessage).not.toHaveBeenCalled();
@@ -312,7 +312,11 @@ describe('GitHubAdapter non-slash command context passing', () => {
       expect(mockCloneRepository).not.toHaveBeenCalled();
       expect(mockGetOrCreateConversation).not.toHaveBeenCalled();
       // @ts-expect-error - the stubbed Octokit is private
-      expect(adapter.octokit.rest.issues.createComment).toHaveBeenCalledTimes(1);
+      const { createComment } = adapter.octokit.rest.issues;
+      expect(createComment).toHaveBeenCalledTimes(1);
+      expect(createComment).toHaveBeenCalledWith(
+        expect.objectContaining({ body: expect.not.stringContaining('private-detail') })
+      );
     }
   );
 
