@@ -2978,7 +2978,7 @@ run-ownership rules above. These skips are not failures and do not change the ex
 `--merged` prints the reason; the scheduled sweep's server log records only totals.
 
 With `--json`, `--merged` prints one document, `{ "codebases": [...] }`. Each entry carries
-`codebaseId`, `repositoryUrl` (any credential in it shown as `***`), `path`, and a `kind`: `swept` with the sweep's `result`
+`codebaseId`, `repositoryUrl` (a login other than `git`, and text after `?` or `#`, shown as `***`), `path`, and a `kind`: `swept` with the sweep's `result`
 (`removed`, `skipped`, `warnings`, `releasedFailedRuns`, `errors`); `repository-gone` with
 `environments` (`branchName`, `workingPath`); or `failed` with `error`. The exit status is
 the same as without `--json`.

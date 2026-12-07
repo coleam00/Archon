@@ -149,6 +149,8 @@ export function maskRemoteCredentials(address: string): string {
   const [, scheme, rest] = url ?? [address, '', address];
   // A URL's password may hold an unescaped `/`, so its login runs to the last `@`.
   const login = (url ? /^.*@/s : /^(?:[^/:]*|[^/]*)@/).exec(rest)?.[0] ?? '';
+  // An `@` after `?` or `#` may end a login or sit in a query, so no part is safe to show.
+  if (/[?#]/.test(login)) return `${scheme}***`;
   const shown = login === '' || login === 'git@' ? login : '***@';
   return `${scheme}${shown}${rest.slice(login.length).replace(/([?#]).+$/s, '$1***')}`;
 }
@@ -173,7 +175,8 @@ export function maskRemoteCredentialsInText(
       .replace(/(?<![a-z\d+.:-])[a-z\d+.:-]+:\/\/[^\s'"`<>]+/gi, url =>
         /[@?]/.test(url) ? maskRemoteCredentials(url) : url
       )
-      // ssh names its target as `user:password@host`, without a scheme.
+      // ssh names its target without a scheme: `login@host: Permission denied`.
+      .replace(/^(?!git@[^\s@]+: )\S+@(?=[^\s@]+: )/gm, '***@')
       .replace(/(?<![^\s'"`@/])[^\s'"`@/:]+:[^\s'"`/]*@/g, '***@')
   );
 }
