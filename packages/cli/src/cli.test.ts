@@ -3156,9 +3156,9 @@ it('validate and dry run use the CLI user AI preferences and refuse unusable one
       failingRead.mockRestore();
     }
 
-    // A run whose user record cannot be read stops before its first credential check,
-    // whatever models it uses. Validate and dry run start nothing, so they refuse only what
-    // needs the preferences.
+    // A run whose user record cannot be read stops before its first credential check, even
+    // when its model needs no preferences. Validate and dry run start nothing, so they
+    // refuse only what needs the preferences.
     const failingLookup = spyOn(workflowHost, 'createCliWorkflowHost').mockImplementation(
       async (...args) => {
         const host = await createHost(...args);
@@ -3176,18 +3176,15 @@ it('validate and dry run use the CLI user AI preferences and refuse unusable one
         };
       }
     );
-    const run = (name: string, ...flags: string[]) =>
-      cli(['workflow', 'run', name, 'hi', '--no-worktree', ...flags]);
     try {
-      for (const name of ['aliased', 'literal']) {
-        const refused = await run(name);
-        expect(refused.status).toBe(1);
-        expect(refused.stderr).toContain('archon doctor');
-        expect(refused.stderr).not.toContain('reached the credential check');
-        const json = await run(name, '--json');
-        expect(refused.stderr + json.stdout).not.toContain('private-detail');
-      }
-      await expectRefused('archon doctor');
+      const refused = await cli(['workflow', 'run', 'literal', 'hi', '--no-worktree']);
+      expect(refused.status).toBe(1);
+      expect(refused.stderr).toContain('archon doctor');
+      expect(refused.stderr).not.toContain('reached the credential check');
+      expect(refused.stderr).not.toContain('private-detail');
+      expect((await validate('aliased')).stdout).toContain('archon doctor');
+      const literal = await dryRun('literal');
+      expect(literal.status, literal.stdout + literal.stderr).toBe(0);
     } finally {
       failingLookup.mockRestore();
     }
@@ -3282,13 +3279,14 @@ it('a file-store run is refused when its user record cannot be read', async () =
     expect(before.worktrees).not.toBe(initial);
 
     rmSync(marker);
-    writeFileSync(join(home, 'store', 'host', 'users.json'), '{}');
+    writeFileSync(join(home, 'store', 'host', 'users.json'), 'privatedetail');
     const refused = await run();
     expect(refused.status).toBe(1);
     expect(refused.stderr).toContain('archon doctor');
     const json = await run('--json');
     expect(json.status).toBe(1);
     expect(JSON.parse(json.stdout)).toEqual({ ok: false, error: expect.any(String) });
+    expect(refused.stderr + json.stdout).not.toContain('privatedetail');
     expect(existsSync(marker)).toBe(false);
     expect(await created()).toEqual(before);
   } finally {
