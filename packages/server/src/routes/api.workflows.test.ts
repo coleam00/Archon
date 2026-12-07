@@ -2084,19 +2084,18 @@ describe('DELETE /api/workflows/:name', () => {
 
   test('refuses the workflows of a pack folder that also holds a nested copy of its pack', async () => {
     const testDir = join(tmpdir(), `wf-pack-folder-nested-${Date.now()}`);
-    const nestedDir = join(testDir, '.archon', 'workflows', 'demo-pack', 'one');
+    const nestedCopy = join(testDir, '.archon', 'workflows', 'demo-pack');
+    const nestedDir = join(nestedCopy, 'one');
     await mkdir(join(testDir, 'one'), { recursive: true });
     await mkdir(nestedDir, { recursive: true });
-    await writeFile(
-      join(testDir, 'archon-plugin.json'),
-      JSON.stringify({
-        schemaVersion: 1,
-        kind: 'workflow-pack',
-        name: 'demo-pack',
-        description: 'demo',
-        entrypoints: { one: 'one/one.yaml' },
-      })
-    );
+    const manifest = JSON.stringify({
+      schemaVersion: 1,
+      kind: 'workflow-pack',
+      name: 'demo-pack',
+      description: 'demo',
+      entrypoints: { one: 'one/one.yaml' },
+    });
+    await writeFile(join(testDir, 'archon-plugin.json'), manifest);
     const content = 'name: one\ndescription: Before\nnodes: []\n';
     const packFile = join(testDir, 'one', 'one.yaml');
     const nestedFile = join(nestedDir, 'one.yaml');
@@ -2155,6 +2154,21 @@ describe('DELETE /api/workflows/:name', () => {
       expect(deleted.status).toBe(500);
       expect(await readFile(packFile, 'utf-8')).toBe(content);
       expect(await readFile(nestedFile, 'utf-8')).toBe(content);
+
+      // With its own manifest the nested copy is a pack, and discovery loads none of its files.
+      await writeFile(join(nestedCopy, 'archon-plugin.json'), manifest);
+      await writeFile(join(nestedCopy, 'review.yaml'), 'name: review\nnodes: []\n');
+      for (const name of ['demo-pack%2Freview', 'DEMO-PACK%2Freview']) {
+        const fetched = await app.request(`/api/workflows/${name}?cwd=${testDir}`);
+        expect(fetched.status).toBe(500);
+      }
+      const savedInCopy = await app.request(`/api/workflows/demo-pack%2Fnew?cwd=${testDir}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ definition: { name: 'demo-pack/new', nodes: [] } }),
+      });
+      expect(savedInCopy.status).toBe(500);
+      await expect(access(join(nestedCopy, 'new.yaml'))).rejects.toThrow();
     } finally {
       mockListCodebases.mockImplementation(async () => [{ default_cwd: '/tmp/project' }]);
       await removeTempTree(testDir);

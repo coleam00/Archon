@@ -201,9 +201,10 @@ async function projectPackFolder(
 /**
  * A project workflow by name when the project holds two copies of its root pack. Discovery
  * loads neither copy and lists the project's other workflows, so the lookup skips the
- * nested copy as discovery does. A name that nothing else answers to and a copy declares
- * is refused: a save or delete must not pick a copy. Failing that, a malformed folder of
- * either copy that answers to the name throws its load error, as with a single pack.
+ * nested copy as discovery does. A name under the nested copy's folder, or one that nothing
+ * else answers to and a copy declares, is refused: a save or delete must not pick a copy.
+ * Failing that, a malformed folder of either copy that answers to the name throws its load
+ * error, as with a single pack.
  */
 async function findBesideTwoCopies(
   projectRoot: string,
@@ -212,6 +213,9 @@ async function findBesideTwoCopies(
   twoCopies: AmbiguousSourcePackError
 ): Promise<RawWorkflowFile | null> {
   const pack = twoCopies.packName;
+  // A name under the nested copy's folder reaches its files through the flat lookup.
+  // Lowercased, as pack names are: a case-insensitive disk opens that folder under any spelling.
+  if (name.toLowerCase().startsWith(`${pack}/`)) throw twoCopies;
   const found =
     (await findFlatWorkflowAt(workflowsRoot, name)) ??
     (await findPackagedWorkflowAt(workflowsRoot, name, pack));
