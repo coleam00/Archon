@@ -120,10 +120,14 @@ describe('checkChatConfig', () => {
     expect(result.message).toContain('matrix (chat.plugins.0 in ');
   });
 
-  it('fails with the entry the server would refuse', async () => {
-    const result = await check([{ plugin: 'matrix', command: 'bin/matrix' }]);
+  it('fails with the entry the server would refuse and still names the others', async () => {
+    const result = await check([
+      { plugin: 'bad', command: 'bin/bad' },
+      { plugin: 'matrix', command: process.execPath },
+    ]);
     expect(result.status).toBe('fail');
     expect(result.message).toContain('chat.plugins.0 in ');
+    expect(result.message).toContain('matrix (chat.plugins.1 in ');
   });
 });
 

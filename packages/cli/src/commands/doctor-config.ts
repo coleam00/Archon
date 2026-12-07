@@ -78,12 +78,13 @@ async function checkConfiguredPlugins(
   const problems = entries.flatMap(entry =>
     'problem' in entry ? [`${entry.source}: ${entry.problem}`] : []
   );
-  if (problems.length > 0) return { label, status: 'fail', message: problems.join('; ') };
   const named = entries.flatMap(entry =>
     'plugin' in entry ? [`${entry.plugin} (${entry.source})`] : []
   );
   const listed = named.length > 0 ? `; plugins from config, not started: ${named.join(', ')}` : '';
-  return { label, status: 'pass', message: `valid${listed}` };
+  return problems.length > 0
+    ? { label, status: 'fail', message: `${problems.join('; ')}${listed}` }
+    : { label, status: 'pass', message: `valid${listed}` };
 }
 
 /** Report a `forge:` block that every use of the forge would refuse, with the same error. */
