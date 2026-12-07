@@ -9,15 +9,17 @@ import type {
   TierName,
   TierRowForm,
   SettingsScope,
+  UpdatedUserAiPrefs,
   UserAiPrefs,
 } from '../skills';
 import { TIER_ORDER } from '../skills';
-import { useEntity, invalidate } from '../store/cache';
+import { useEntity, invalidate, reload } from '../store/cache';
 import { K } from '../store/keys';
 import { providerOptionHint } from '../lib/agent-status';
 import { effortOptionsForAgent, normalizeEffortForAgent } from '../lib/model-options';
 import { useCancelledRef } from '../lib/use-cancelled-ref';
 import { errorDetail } from '../lib/http';
+import { DroppedEntriesNotice } from './DroppedEntriesNotice';
 import { SettingsSection } from './SettingsSection';
 import { UserScopeSlot, userScopeStatus } from './ScopeToggle';
 import { SELECT_CLASS, SelectShell } from './SettingsFormPrimitives';
@@ -56,7 +58,7 @@ function defaultHint(cfg: SafeConfig, t: TierName, scope: SettingsScope): string
  * time). The "Just me" scope is hidden when GET /api/auth/me/ai-prefs 401s (no
  * web identity — solo-PAT or logged out), mirroring AgentsPanel; any other
  * failure of that read is shown in its place.
- * A row left on "Default" is sent as an unset and falls back to the next layer.
+ * A row left on "Default" falls back to the next layer.
  */
 export function ModelTiersPanel(): ReactElement {
   const { data: config, error: configError } = useEntity(K.config, skill.getConfig);
@@ -97,6 +99,7 @@ export function ModelTiersPanel(): ReactElement {
 
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
+  const [dropped, setDropped] = useState<UpdatedUserAiPrefs['dropped']>();
 
   // Guard async setState after unmount (mirrors AgentsPanel's cards).
   const cancelledRef = useCancelledRef();
@@ -127,11 +130,16 @@ export function ModelTiersPanel(): ReactElement {
   const onSave = async (): Promise<void> => {
     setSaving(true);
     setSaveError(null);
+    setDropped(undefined);
     try {
       if (scope === 'user') {
-        await skill.updateUserTiers(skill.buildTiersUpdate(form));
+        const loaded = TIER_ORDER.filter(t => userPrefs?.tiers?.[t] !== undefined);
+        const saved = await skill.updateUserTiers(skill.buildTiersUpdate(form, loaded));
+        // Re-seed from the response, so the next save can unset what this one stored.
+        await reload(K.userAiPrefs, () => Promise.resolve(saved));
+        invalidate(K.userAiPrefs); // the other panel's save may be newer than this response
         if (cancelledRef.current) return;
-        invalidate(K.userAiPrefs); // refetch re-seeds the form and clears `dirty`
+        setDropped(saved.dropped);
       } else {
         await skill.updateTiers(skill.buildTiersUpdate(form));
         if (cancelledRef.current) return;
@@ -251,6 +259,8 @@ export function ModelTiersPanel(): ReactElement {
           other tiers fall back to the nearest configured preset.
         </p>
       ) : null}
+
+      {scope === 'user' ? <DroppedEntriesNotice column="tiers" dropped={dropped} /> : null}
 
       <div className="mt-4.5 flex items-center justify-end gap-3">
         {saveError !== null ? (

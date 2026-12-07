@@ -1,6 +1,6 @@
 import { describe, test, expect, mock, beforeEach } from 'bun:test';
 import { OpenAPIHono } from '@hono/zod-openapi';
-import type { ConversationLockManager } from '@archon/core';
+import type { ConversationLockManager, DroppedUserAiPrefs } from '@archon/core';
 import type { WebAdapter } from '../adapters/web';
 import { validationErrorHook } from './openapi-defaults';
 import { makeIdleLockStats } from '../test/conversation-lock-fixtures';
@@ -72,6 +72,9 @@ function applyPatch(
   return merged;
 }
 
+/** What the store reports a write removed. */
+let storeDrops: DroppedUserAiPrefs | undefined;
+
 const mockGetPrefs = mock(async (userId: string): Promise<Prefs> => prefsByUser[userId] ?? {});
 const mockSetTiers = mock(async (userId: string, patch: Record<string, Entry | null>) => {
   const cur = prefsByUser[userId] ?? {};
@@ -80,6 +83,7 @@ const mockSetTiers = mock(async (userId: string, patch: Record<string, Entry | n
     ...cur,
     ...(Object.keys(tiers).length ? { tiers } : { tiers: undefined }),
   };
+  return storeDrops;
 });
 const mockSetAliases = mock(async (userId: string, patch: Record<string, Entry | null>) => {
   const cur = prefsByUser[userId] ?? {};
@@ -88,6 +92,7 @@ const mockSetAliases = mock(async (userId: string, patch: Record<string, Entry |
     ...cur,
     ...(Object.keys(aliases).length ? { aliases } : { aliases: undefined }),
   };
+  return storeDrops;
 });
 const mockSetDefault = mock(
   async (userId: string, provider: string | null, model: string | null) => {
@@ -236,6 +241,7 @@ const JSON_HEADERS = { ...ALICE, 'Content-Type': 'application/json' };
 
 beforeEach(() => {
   prefsByUser = {};
+  storeDrops = undefined;
   mockGetPrefs.mockClear();
   mockSetTiers.mockClear();
   mockSetAliases.mockClear();
@@ -391,6 +397,33 @@ describe('PATCH /api/auth/me/ai-prefs/aliases', () => {
     });
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({});
+  });
+});
+
+describe.each([
+  ['tiers', { tiers: { large: { provider: 'claude', model: 'opus' } } }],
+  ['aliases', { aliases: { '@keep': { provider: 'claude', model: 'haiku' } } }],
+])('entries a %s write removed because they were not valid', (column, body) => {
+  async function patch(): Promise<unknown> {
+    const res = await makeApp().request(`/api/auth/me/ai-prefs/${column}`, {
+      method: 'PATCH',
+      headers: JSON_HEADERS,
+      body: JSON.stringify(body),
+    });
+    expect(res.status).toBe(200);
+    return res.json();
+  }
+
+  test.each<[DroppedUserAiPrefs]>([[{ kind: 'entries', names: ['old'] }], [{ kind: 'all' }]])(
+    'the response passes on %j from the store',
+    async dropped => {
+      storeDrops = dropped;
+      expect(await patch()).toEqual({ ...body, dropped });
+    }
+  );
+
+  test('the field is absent when nothing was removed', async () => {
+    expect(await patch()).not.toHaveProperty('dropped');
   });
 });
 

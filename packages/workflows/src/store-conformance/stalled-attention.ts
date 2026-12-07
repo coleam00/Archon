@@ -75,7 +75,7 @@ export function describeStalledAttentionConformance(getHarness: () => WorkflowSt
       expect(await listed([run.id])).toEqual([]);
     });
 
-    test('a sub-run is listed under itself, and an owner proven gone replaces the stall', async () => {
+    test('a sub-run is listed under itself until its own owner is proven gone', async () => {
       const parent = await running(store);
       const child = await running(store, { parent_run_id: parent.id });
       await store.setToolCallAttention(child.id, 'stream', [stalledCall('stream')]);
@@ -84,12 +84,20 @@ export function describeStalledAttentionConformance(getHarness: () => WorkflowSt
         { kind: 'stalled', run: { id: child.id, parentRunId: parent.id } },
       ]);
 
-      const owners = (observed: 'reachable' | 'unreachable') =>
-        source({ runs: () => store.listUnfinishedRuns(), observe: async () => observed });
-      expect(await listed(ids, owners('reachable'))).toMatchObject([{ kind: 'stalled' }]);
-      const lost = await listed(ids, owners('unreachable'));
-      expect(lost).toMatchObject([{ kind: 'owner_lost', run: { id: parent.id } }]);
-      expect(await readAttentionQueueItem(owners('unreachable'), child.id)).toEqual(lost[0]);
+      const owners = (...gone: string[]) =>
+        source({
+          runs: () => store.listUnfinishedRuns(),
+          observe: async run => (gone.includes(run.id) ? 'unreachable' : 'unknown'),
+        });
+      const stalled = { kind: 'stalled', run: { id: child.id } };
+      const ownerLost = { kind: 'owner_lost', run: { id: parent.id } };
+      // An owner nobody could observe hides nothing, and neither does another run's lost owner.
+      expect(await listed(ids, owners())).toMatchObject([stalled]);
+      expect(await listed(ids, owners(parent.id))).toMatchObject([stalled, ownerLost]);
+      expect(await readAttentionQueueItem(owners(parent.id), child.id)).toMatchObject(stalled);
+      expect(await listed(ids, owners(child.id))).toEqual([]);
+      expect(await listed(ids, owners(...ids))).toMatchObject([ownerLost]);
+      expect(await readAttentionQueueItem(owners(...ids), child.id)).toMatchObject(ownerLost);
     });
   });
 }

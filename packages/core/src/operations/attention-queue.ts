@@ -157,10 +157,9 @@ export function withNoWakerItem<
 /** What the attention watch takes from a host's queue source: everything but the store. */
 export function watchSource(
   source: AttentionQueueSource
-): Pick<AttentionQueueSource, 'branchOf' | 'itemsWithoutRun' | 'ownerLost'> {
+): Pick<AttentionQueueSource, 'branchOf' | 'itemsWithoutRun'> {
   return {
     branchOf: source.branchOf,
-    ...(source.ownerLost === undefined ? {} : { ownerLost: source.ownerLost }),
     ...(source.itemsWithoutRun === undefined ? {} : { itemsWithoutRun: source.itemsWithoutRun }),
   };
 }

@@ -636,17 +636,22 @@ export function createTransactionView(
         (options?.pendingOnly && run.status !== 'pending')
       )
         return { cancelled: false };
-      if (run.status !== 'failed')
-        run.metadata = mergeRunMetadata(run.metadata, cancelledByNodeMetadata(details));
+      const byNode = run.status !== 'failed' ? cancelledByNodeMetadata(details) : undefined;
+      run.metadata = mergeRunMetadata(run.metadata, byNode);
       run.status = 'cancelled';
+      const nodeEvent = byNode ? options?.nodeEvent : undefined;
       const { step_name, ...data } = details ?? {};
-      terminal(run, {
-        workflow_run_id: id,
-        event_type: TERMINAL_RUN_EVENT_TYPE.cancelled,
-        step_name,
-        data,
-      });
-      return { cancelled: true };
+      terminal(
+        run,
+        {
+          workflow_run_id: id,
+          event_type: TERMINAL_RUN_EVENT_TYPE.cancelled,
+          step_name,
+          data,
+        },
+        nodeEvent ? [nodeEvent] : []
+      );
+      return { cancelled: true, ...(nodeEvent ? { nodeEvent } : {}) };
     },
     cancelFanOutRun: async (id, reason) => {
       const run = structuredClone(runs.get(id));

@@ -344,6 +344,8 @@ archon ai default pi openrouter/minimax/minimax-m2 --scope user   # pin your cha
 
 Chat picks its provider from your personal default, then the conversation's recorded assistant, then the install default. Its model is your personal pin when the pin's provider matches, then the configured `large` tier (yours, then repo, then global), then `assistants.<provider>.model` when no `large` tier is configured, then the built-in default. If chat asks for `large` and only another tier is configured, Archon uses the nearest one and says which. Workflow nodes ignore the chat pin; `model: large` always means the tier.
 
+When your just-me settings cannot be read, or a stored one is not valid, Archon refuses the run, dry run, validation or chat message that needs them and names the command that fixes them. It does not continue on the install config. See [`ai`](/reference/cli/#ai).
+
 For a single run, `archon workflow run --model <name>=<spec>` or the console's **Start a new run** card rebinds named tiers or aliases without touching shared config. See [`workflow run`](/reference/cli/#workflow-run-name-message).
 
 ## How assistant selection works

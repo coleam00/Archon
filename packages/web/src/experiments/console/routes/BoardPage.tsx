@@ -45,6 +45,7 @@ import type { FactoryWords } from '../factory/lib/graph-view';
 import type { TableRow } from '../factory/lib/board-table';
 import { itemMatches, outcomeWordsFor, outcomeWordsForRun } from '../factory/lib/item-card';
 import { workOrders } from '../factory/lib/work-orders';
+import { useProjectAttention } from '../lib/pending-input';
 import type { Project } from '../primitives/project';
 import * as skill from '../skills';
 import { getPackGraph, type ItemRead, type PackGraph } from '../skills/items';
@@ -561,8 +562,8 @@ export function BoardPage(): ReactElement {
     data: attention,
     error: attentionError,
     refetch: refetchAttention,
-  } = useEntity<skill.RunsAttention>(K.runsAttention, skill.listRunsNeedingAttention);
-  const asks = useItemAsks(attention, projectId);
+  } = useProjectAttention(projectId);
+  const asks = useItemAsks(attention);
   const itemAsks = askReadOf(attention, attentionError, asks);
   const [filter, setFilter] = useState('');
   const [order, setOrder] = useState<string | null>(null);

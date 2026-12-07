@@ -17,7 +17,7 @@ import {
   buildRunNodeStates,
   getTerminalRecord,
 } from '@archon/workflows/terminal-record';
-import { resolveAuthContext } from './api-request-auth';
+import { resolveWebUserId } from './api-request-auth';
 import { registerRunRecordsRoute } from './api.run-records';
 import { apiError, getLog, jsonError, openApiRouteRegistrar } from './api-route-kit';
 import { toApiDashboardWorkflowRun, toApiWorkflowRun } from './api-serializers';
@@ -213,10 +213,10 @@ export function registerWorkflowRunReadRoutes(app: OpenAPIHono): void {
       const codebaseId = c.req.query('codebaseId') ?? undefined;
       const limitRaw = Number(c.req.query('limit'));
       const limit = Number.isNaN(limitRaw) ? 50 : Math.min(Math.max(1, limitRaw), 200);
-      // Non-enforcing "mine" filter: only narrows when an identity resolves.
+      // Non-enforcing "mine" filter: an anonymous request is not narrowed.
       // Default visibility stays open (everyone sees everyone's runs).
       const mine = c.req.query('mine') === 'true';
-      const userId = mine ? (await resolveAuthContext(c))?.userId : undefined;
+      const userId = mine ? await resolveWebUserId(c) : undefined;
 
       // Open-work inbox (#2747): failed runs with no adopter/successor or holding item end.
       // Mutually exclusive with the other filters by contract; the inbox wins when combined.

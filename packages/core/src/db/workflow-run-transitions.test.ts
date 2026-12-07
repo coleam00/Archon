@@ -494,6 +494,7 @@ describe('workflow run transitions', () => {
     });
 
     test("merges the node and its reason into the run's metadata when a cancel node wins", async () => {
+      mockQuery.mockResolvedValueOnce(createQueryResult([{ status: 'running', metadata: {} }]));
       mockQuery.mockResolvedValueOnce(createQueryResult([], 1));
       mockTerminalSnapshot('cancelled');
       mockQuery.mockResolvedValueOnce(createQueryResult([], 1));
@@ -504,7 +505,9 @@ describe('workflow run transitions', () => {
         cancel_reason: 'halt_node',
       });
 
-      const [query, params] = mockQuery.mock.calls[0] as [string, unknown[]];
+      const [lockedRead] = mockQuery.mock.calls[0] as [string, unknown[]];
+      expect(lockedRead).toContain('SELECT status, metadata FROM remote_agent_workflow_runs');
+      const [query, params] = mockQuery.mock.calls[1] as [string, unknown[]];
       expect(query).toContain('metadata = ');
       expect(query).toContain('status NOT IN ($2, $3)');
       expect(params).toEqual([

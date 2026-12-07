@@ -38,7 +38,7 @@ interface ActiveRunCardProps {
   showProject?: boolean;
   selected?: boolean;
   /**
-   * Promoted runs show a pointer instead of duplicating the banner's actions.
+   * The banner above the feed holds this run's actions, so the card does not repeat them.
    * Dismissing the banner restores the inline controls.
    */
   inputPromoted?: boolean;

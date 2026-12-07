@@ -137,9 +137,10 @@ export function ItemCard({
 
 /**
  * The card's actions, a row of buttons at its bottom: the PR, "Needs you · N" for open asks,
- * a run that waits for an answer (not one whose owner is gone), and a stalled run. Nothing when it has none. Keyed on the asks, not the
- * state: an item can wait with an open ask its standing names no question for. Each button
- * sits above the card-wide link on its own, so the row's gaps still open the run log.
+ * a run that waits for an answer (not one whose owner is gone), and a stalled run. Nothing when
+ * it has none. Keyed on the asks, not the state: an item can wait with an open ask its standing
+ * names no question for. Each button sits above the card-wide link on its own, so the row's gaps
+ * still open the run log.
  */
 function CardActions({
   read,
@@ -163,7 +164,7 @@ function CardActions({
   const stalledRun = stalledRunId(read);
   if (
     progress.pr === null &&
-    progress.asks === null &&
+    progress.needsYou === null &&
     heldByRun === undefined &&
     stalledRun === undefined
   )
@@ -171,8 +172,8 @@ function CardActions({
   return (
     <div data-card-actions className="mt-1 flex flex-wrap items-center gap-2">
       <CardPrButton pr={progress.pr} />
-      {progress.asks === null ? null : (
-        <NeedsYouLink projectId={projectId} itemKey={read.item.key} count={progress.asks.count} />
+      {progress.needsYou === null ? null : (
+        <NeedsYouLink projectId={projectId} itemKey={read.item.key} count={progress.needsYou} />
       )}
       {heldByRun === undefined ? null : (
         <Link to={runPath(projectId, heldByRun.id)} className={CARD_BUTTON}>

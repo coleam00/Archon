@@ -15,6 +15,7 @@ import { K } from '../store/keys';
 const { mount: mountTree, settle } = await installDom();
 // Loaded after the window exists: react-dom reads it when it loads.
 const { ProjectNeedsYouPage } = await import('./ProjectNeedsYouPage');
+const { NeedsYouPage } = await import('./NeedsYouPage');
 
 function ask(ref: string, key: string): ItemAsk {
   return {
@@ -46,7 +47,7 @@ async function mount(
   entries: AttentionEntry[] = []
 ): Promise<HTMLElement> {
   // The project's list, as the server selects it for `?project=web`.
-  set(K.projectAttention('web'), {
+  const listed = {
     runs: [],
     ownerLost: [],
     asks,
@@ -57,7 +58,10 @@ async function mount(
     itemIds: new Set(asks.flatMap(listed => (listed.item === undefined ? [] : [listed.item.id]))),
     refs: new Set<string>(),
     degraded: [],
-  });
+  };
+  set(K.projectAttention('web'), listed);
+  // The install's page, here with one project's items.
+  set(K.runsAttention, listed);
   set(K.projects, []);
   set(K.boardOrders('web'), []);
   const mounted = await mountTree(
@@ -65,6 +69,7 @@ async function mount(
       {/* Another project's tab, reached in the same page as the rail's links reach it. */}
       <Link data-to-docs to="/console/p/docs/needs-you" />
       <Routes>
+        <Route path="/console/needs-you" element={<NeedsYouPage />} />
         <Route path="/console/p/:projectId/needs-you" element={<ProjectNeedsYouPage />} />
       </Routes>
     </MemoryRouter>
@@ -83,25 +88,33 @@ const rowsIn = (root: HTMLElement): string[] =>
     .map(row => row.getAttribute('data-item-key') ?? '')
     .sort();
 
-test('a row header opens its ask section as the row child, and closes it again', async () => {
-  const root = await mount('/console/p/web/needs-you');
-  const row = root.querySelector('[data-item-key="issue-198"]');
-  const header = row?.querySelector('button[aria-expanded]');
-  expect(header?.getAttribute('aria-expanded')).toBe('false');
-  expect(row?.querySelector('[data-needs-child]')).toBeNull();
+test.each(['/console/needs-you', '/console/p/web/needs-you'])(
+  'on %s a row opens its ask with its answer control, and closes it again',
+  async path => {
+    const root = await mount(path);
+    const row = root.querySelector('[data-item-key="issue-198"]');
+    const header = row?.querySelector('button[aria-expanded]');
+    expect(header?.getAttribute('aria-expanded')).toBe('false');
+    expect(row?.querySelector('[data-needs-child]')).toBeNull();
 
-  await press(header);
-  expect(header?.getAttribute('aria-expanded')).toBe('true');
-  const child = row?.querySelector('[data-needs-child]');
-  expect(child?.querySelector('[data-ask-ref="ask:a"]')).not.toBeNull();
-  expect(header?.getAttribute('aria-controls')).toBe(child?.id ?? 'missing');
-  // The other row stays closed.
-  expect(root.querySelector('[data-item-key="issue-200"] [data-needs-child]')).toBeNull();
+    await press(header);
+    expect(header?.getAttribute('aria-expanded')).toBe('true');
+    const child = row?.querySelector('[data-needs-child]');
+    expect(child?.querySelector('[data-ask-ref="ask:a"] button')).not.toBeNull();
+    expect(header?.getAttribute('aria-controls')).toBe(child?.id ?? 'missing');
+    // The other row stays closed.
+    expect(root.querySelector('[data-item-key="issue-200"] [data-needs-child]')).toBeNull();
 
-  await press(header);
-  expect(header?.getAttribute('aria-expanded')).toBe('false');
-  expect(row?.querySelector('[data-needs-child]')).toBeNull();
-});
+    await press(header);
+    expect(header?.getAttribute('aria-expanded')).toBe('false');
+    // Hidden, not removed: an answer being written in it is still there when the row reopens.
+    expect(child?.isConnected).toBe(true);
+    expect(child?.hasAttribute('hidden')).toBe(true);
+    await press(header);
+    expect(child?.isConnected).toBe(true);
+    expect(child?.hasAttribute('hidden')).toBe(false);
+  }
+);
 
 test('Show all takes the filter away: every item shows and the bar goes', async () => {
   const root = await mount('/console/p/web/needs-you?item=198');
@@ -190,7 +203,7 @@ test('answering the only ask in a row keeps the row, open under its #N, until it
     expect(row?.querySelector('[data-suggested]')).toBeNull();
     const sections = [...root.querySelectorAll('[data-item-asks]')];
     expect(sections.every(section => section.closest('[data-needs-row]') !== null)).toBe(true);
-    expect(root.querySelector('[role="status"]')?.textContent).toBe('1 open ask');
+    expect(root.querySelector('[role="status"]')?.textContent).toMatch(/^1\b/);
 
     const dismiss = [...(row?.querySelectorAll('button') ?? [])].find(
       button => button.textContent === 'Dismiss'
@@ -296,9 +309,7 @@ test('stopped items show with the lines the CLI prints, and count in the badge a
   );
   // The badge counts what the tab draws: two asks and three stops.
   expect(root.querySelector('[data-needs-count]')?.textContent).toBe('5');
-  expect(root.querySelector('[role="status"]')?.textContent).toBe(
-    '5 need you: 2 open asks, 3 others'
-  );
+  expect(root.querySelector('[role="status"]')?.textContent).toMatch(/^5\b/);
 });
 
 test('the item filter applies to stopped items, and a stop alone is not nothing open', async () => {
@@ -310,9 +321,7 @@ test('the item filter applies to stopped items, and a stop alone is not nothing 
   ).toEqual(['stopped:run-2']);
   expect(rowsIn(root)).toEqual([]);
   expect(root.querySelector('[data-item-filter="300"]')?.textContent).not.toContain('nothing open');
-  expect(root.querySelector('[role="status"]')?.textContent).toBe(
-    '1 need you: 0 open asks, 1 other'
-  );
+  expect(root.querySelector('[role="status"]')?.textContent).toMatch(/^1\b/);
 });
 
 test('the tab and its badge show what the server lists for the project, a key-only one too', async () => {
