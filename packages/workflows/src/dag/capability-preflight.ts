@@ -125,7 +125,7 @@ export function walkProviderInvokingNodes(
   start: ProviderWalkStart,
   visit: (entry: ProviderInvokingNode) => void
 ): void {
-  const { scope, assistantModels, aiProfile, providers, persistSessions } = start;
+  const { scope, persistSessions } = start;
   for (const node of nodes) {
     const invocation = providerInvocation(node);
     if (invocation.kind === 'none') continue;
@@ -134,16 +134,7 @@ export function walkProviderInvokingNodes(
       continue;
     }
     const invoked = invocation.kind === 'gate_rework' ? invocation.rework : invocation.node;
-    const resolve = invocation.kind === 'group' ? resolveNodeModelScope : resolveNodeModel;
-    let resolved: ProviderInvokingNode['resolved'];
-    try {
-      const resolution = resolve(invoked, scope, assistantModels, aiProfile);
-      if (providers && invocation.kind !== 'group' && resolution.provider !== undefined)
-        requireProvider(providers, resolution.provider);
-      resolved = { ok: true, resolution };
-    } catch (error) {
-      resolved = { ok: false, error };
-    }
+    const resolved = resolveInvoked(invoked, invocation.kind === 'group', start);
     visit({ node: invocation.node, invoked, resolved, persistSessionsDefault: persistSessions });
     if (invocation.kind !== 'group') continue;
     walkProviderInvokingNodes(
@@ -155,6 +146,24 @@ export function walkProviderInvokingNodes(
       },
       visit
     );
+  }
+}
+
+function resolveInvoked(
+  invoked: DagNode,
+  isGroup: boolean,
+  { scope, assistantModels, aiProfile, providers }: ProviderWalkStart
+): ProviderInvokingNode['resolved'] {
+  try {
+    if (isGroup) {
+      const resolution = resolveNodeModelScope(invoked, scope, assistantModels, aiProfile);
+      return { ok: true, resolution };
+    }
+    const resolution = resolveNodeModel(invoked, scope, assistantModels, aiProfile);
+    if (providers) requireProvider(providers, resolution.provider);
+    return { ok: true, resolution };
+  } catch (error) {
+    return { ok: false, error };
   }
 }
 
