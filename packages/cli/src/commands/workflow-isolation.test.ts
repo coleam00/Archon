@@ -588,7 +588,7 @@ describe('run codebase resolution', () => {
     expectChildExecution();
   });
 
-  it('uses the resolver for canonical lookup and passes the Git top level to registration', async () => {
+  it('uses the resolver for canonical lookup and registers the repository root', async () => {
     // Git prints `C:/...` on Windows while `default_cwd` is stored canonically.
     const gitSpelling = 'C:/parent/projects/child';
     (git.findRepoRoot as ReturnType<typeof mock>).mockResolvedValue(gitSpelling);
@@ -601,7 +601,10 @@ describe('run codebase resolution', () => {
       });
       expect(codebases.findCodebaseByDefaultCwd).toHaveBeenCalledWith(childRoot);
       expect(codebases.findCodebaseByDefaultCwd).not.toHaveBeenCalledWith(gitSpelling);
-      expect(core.registerRepository).toHaveBeenCalledWith(gitSpelling, { baseBranch: undefined });
+      expect(core.registerRepository).toHaveBeenCalledWith(childRoot, {
+        name: undefined,
+        baseBranch: undefined,
+      });
       expectChildExecution();
     } finally {
       mockCanonicalizeProjectPath.mockReset().mockImplementation(async (path: string) => path);
@@ -1182,7 +1185,10 @@ describe('workflowRunCommand — isolation and worktree flags', () => {
       id: 'conv-123',
     });
     (codebaseDb.findCodebaseByDefaultCwd as ReturnType<typeof mock>).mockResolvedValueOnce(null);
-    (gitModule.findRepoRoot as ReturnType<typeof mock>).mockResolvedValueOnce('/test/path');
+    // The run's project lookup and registration each ask Git for the repository root.
+    (gitModule.findRepoRoot as ReturnType<typeof mock>)
+      .mockResolvedValueOnce('/test/path')
+      .mockResolvedValueOnce('/test/path');
     (registerRepository as ReturnType<typeof mock>).mockRejectedValueOnce(
       new Error("EACCES: permission denied, mkdir '/home/test/.archon/workspaces/acme'")
     );
@@ -1214,7 +1220,10 @@ describe('workflowRunCommand — isolation and worktree flags', () => {
       id: 'conv-123',
     });
     (codebaseDb.findCodebaseByDefaultCwd as ReturnType<typeof mock>).mockResolvedValueOnce(null);
-    (gitModule.findRepoRoot as ReturnType<typeof mock>).mockResolvedValueOnce('/test/path');
+    // The run's project lookup and registration each ask Git for the repository root.
+    (gitModule.findRepoRoot as ReturnType<typeof mock>)
+      .mockResolvedValueOnce('/test/path')
+      .mockResolvedValueOnce('/test/path');
     (registerRepository as ReturnType<typeof mock>).mockRejectedValueOnce(
       new Error("EACCES: permission denied, mkdir '/home/test/.archon/workspaces/acme'")
     );

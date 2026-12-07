@@ -32,6 +32,7 @@
     "./platforms/types": "./src/platforms/types.ts",
     "./github-auth/config": "./src/github-auth/config.ts",
     "./handlers/clone": "./src/handlers/clone.ts",
+    "./handlers/register-local-project": "./src/handlers/register-local-project.ts",
     "./config/config-loader": "./src/config/config-loader.ts",
     "./config/store-selection": "./src/config/store-selection.ts",
     "./config/retention-config": "./src/config/retention-config.ts",
