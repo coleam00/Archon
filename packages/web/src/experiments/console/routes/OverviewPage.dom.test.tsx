@@ -109,15 +109,18 @@ test('a failed re-read of the asks keeps the asks read before on the Overview, w
     options: [{ id: 'go', does: 'Goes on.', cost: 'Nothing.' }],
     recommendation: { option: 'go', why: 'It is ready.' },
   };
-  set(K.runsAttention, {
+  const listed = {
     runs: [],
     ownerLost: [],
     asks: [ask],
+    entries: [],
     answerRefusals: {},
     itemIds: new Set(['item-a1']),
     refs: new Set<string>(),
     degraded: [],
-  });
+  };
+  set(K.runsAttention, listed);
+  set(K.projectAttention('p1'), listed);
   const page = await mountOverview();
   // The attention list is read again, through the test's fetch, which fails.
   await act(async () => {

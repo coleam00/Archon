@@ -5,9 +5,10 @@
  */
 import { afterAll, afterEach, expect, test } from 'bun:test';
 import { act } from 'react';
-import { MemoryRouter } from 'react-router';
+import { MemoryRouter, Route, Routes } from 'react-router';
 import { installDom } from '../factory/test-dom.test-helpers';
 import { activeRuns } from '../components/run-views.test-fixtures';
+import { toRun } from '../primitives/run';
 import { invalidate, set } from '../store/cache';
 import { K } from '../store/keys';
 
@@ -202,4 +203,73 @@ test('the filter tabs show no count when the first runs read fails', async () =>
   } finally {
     restore();
   }
+});
+
+test("a project's paused run is answered on its own card, where no banner is drawn", async () => {
+  const run = toRun({
+    id: 'question',
+    workflow_name: 'rotate-key',
+    codebase_id: 'web',
+    status: 'paused',
+    started_at: '2026-12-01T00:00:00.000Z',
+    metadata: {
+      wait: {
+        owner: 'node',
+        nodeId: 'hold',
+        kind: 'attention',
+        waitingSince: '2026-12-01T00:00:00.000Z',
+        message: 'Rotate the key?',
+        pauseId: 'p1',
+        form: 'approval',
+      },
+    },
+    attention: {
+      kind: 'attention',
+      runId: 'question',
+      nodeId: 'hold',
+      message: 'Rotate the key?',
+      occurrence: 'p1',
+      form: 'select',
+      options: [{ id: 'rotate', does: 'Rotates it.' }],
+    },
+  });
+  const feed = {
+    runs: [run],
+    total: 1,
+    counts: { all: 1, running: 0, paused: 1, failed: 0, cancelled: 0, completed: 0, pending: 0 },
+  };
+  for (const scope of ['web', 'all']) set(K.runs(scope), feed);
+  const attention = { runs: [run], ownerLost: [], asks: [], entries: [], degraded: [] };
+  set(K.runsAttention, attention);
+  set(K.projectAttention('web'), attention);
+  set(K.projects, []);
+  const open = async (path: string): Promise<HTMLElement> => {
+    await unmount?.();
+    const mounted = await mountTree(
+      <MemoryRouter initialEntries={[path]}>
+        <Routes>
+          <Route path="/console" element={<RunsPage />} />
+          <Route path="/console/p/:projectId" element={<RunsPage />} />
+        </Routes>
+      </MemoryRouter>
+    );
+    unmount = mounted.unmount;
+    const paused = [...mounted.container.querySelectorAll('button')].find(button =>
+      button.textContent?.startsWith('Paused')
+    );
+    await press(paused);
+    return mounted.container;
+  };
+  const answers = (root: ParentNode | null): number =>
+    [...(root?.querySelectorAll('button') ?? [])].filter(b => b.textContent?.startsWith('rotate'))
+      .length;
+
+  const project = await open('/console/p/web');
+  expect(project.querySelector('[data-pending-run-id]')).toBeNull();
+  expect(answers(project.querySelector('[data-run-id="question"]'))).toBe(1);
+
+  // The all-projects view has the banner, so the form is there and only there.
+  const all = await open('/console');
+  expect(answers(all.querySelector('[data-pending-run-id="question"]'))).toBe(1);
+  expect(answers(all.querySelector('[data-run-id="question"]'))).toBe(0);
 });

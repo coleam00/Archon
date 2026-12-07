@@ -22,7 +22,7 @@ export const K = {
    * refetches the install's list refetches it too.
    */
   projectAttention: (projectId: string): string => `runs:attention:project:${projectId}`,
-  /** How many things wait on the operator, for the rail; only the attention stream refetches it. */
+  /** How many things wait on the operator, for the rail; attention and run status events refetch it. */
   needsYouCount: 'needs-you:count' as const,
   /**
    * Every item of a project: the board's columns, decision strip, work orders, Merged column and

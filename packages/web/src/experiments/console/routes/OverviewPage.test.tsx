@@ -92,24 +92,33 @@ test('the Needs you line is the open-ask count, linking to the Needs you tab, an
   expect(line(undefined)).toBe('');
 });
 
-test('the Overview shows its asks as the one count link, never as ask rows', () => {
+test('the Overview shows what waits as the one count link with the number of its tab, never as ask rows', () => {
   seedPack();
   set(K.projects, [{ id: 'p1', name: 'p', itemPacks: ['flow'] } as unknown as Project]);
   set(K.boardOrders('p1'), [merged]);
-  set(K.runsAttention, {
+  const listed = {
     runs: [],
-    ownerLost: [],
-    asks: [
-      ask('ask:a1', 'Ship the widget?'),
-      ask('ask:a2', 'Rename the column?'),
-      // Another project's ask: the line counts this project's asks only.
-      ask('ask:b1', 'Elsewhere?', 'p2'),
+    ownerLost: [
+      {
+        runId: 'lost-1',
+        workflow: 'build',
+        projectId: 'p1',
+        projectName: 'p',
+        itemKey: null,
+        observedStatus: 'running',
+        start: null,
+      },
     ],
+    asks: [ask('ask:a1', 'Ship the widget?')],
+    entries: [],
     answerRefusals: {},
     itemIds: new Set<string>(),
     refs: new Set<string>(),
     degraded: [],
-  });
+  };
+  // Another project's ask is in the install's list only: the line counts this project's.
+  set(K.runsAttention, { ...listed, asks: [...listed.asks, ask('ask:b1', 'Elsewhere?', 'p2')] });
+  set(K.projectAttention('p1'), listed);
   const html = renderToStaticMarkup(
     <MemoryRouter initialEntries={['/console/p/p1/overview']}>
       <Routes>
@@ -121,10 +130,10 @@ test('the Overview shows its asks as the one count link, never as ask rows', () 
   const start = html.indexOf('<p data-needs-you');
   expect(start).toBeGreaterThan(-1);
   const line = html.slice(start, html.indexOf('</p>', start));
+  expect(html).toMatch(/data-needs-count[^>]*>2</);
   expect(line).toContain('href="/console/p/p1/needs-you"');
   expect(line).toContain('>2 need you</a>');
   expect(html).not.toContain('Ship the widget?');
-  expect(html).not.toContain('Rename the column?');
   expect(html).not.toContain('data-ask-ref');
   expect(html).not.toContain('data-recommended');
 });

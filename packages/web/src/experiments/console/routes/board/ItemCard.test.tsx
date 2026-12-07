@@ -487,9 +487,9 @@ test("a card's Needs you N is the open-ask count of the tab its link opens, twin
       return [link?.textContent, tab.querySelector('[role="status"]')?.textContent];
     });
     expect(counts).toEqual([
-      ['Needs you · 2', '2 open asks'],
-      ['Needs you · 2', '2 open asks'],
-      ['Needs you · 1', '1 open ask'],
+      ['Needs you · 2', '2 waiting'],
+      ['Needs you · 2', '2 waiting'],
+      ['Needs you · 1', '1 waiting'],
     ]);
   } finally {
     for (const prefix of ['projects', 'board', 'runs', 'forge-titles']) invalidate(prefix);

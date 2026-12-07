@@ -85,8 +85,12 @@ export function useDashboardSSE(onRunChanged: (runId: string) => void): void {
       if (ev.type === 'workflow_status' || ev.type === 'dag_node') {
         // Refetch every runs:* key (runs:all, runs:project:<id>).
         throttled.invalidate('runs');
-        // A run that starts, pauses or ends may move its item on an open board; a node does not.
-        if (ev.type === 'workflow_status') throttled.invalidate('board');
+        // A run that starts, pauses or ends may move its item on an open board, and may stop
+        // waiting for an owner, which the attention stream sends no line for; a node does neither.
+        if (ev.type === 'workflow_status') {
+          throttled.invalidate('board');
+          throttled.invalidate(K.needsYouCount);
+        }
         // Node outputs record metrics, so every metrics:* report may have changed.
         throttled.invalidate('metrics');
         // Also refresh any open run-detail cache so the detail page picks
@@ -116,6 +120,12 @@ export function useDashboardSSE(onRunChanged: (runId: string) => void): void {
   }, [onRunChanged]);
 }
 
+/** Whether the loaded install-wide list holds `ref`; an item a lost owner left has its run's id. */
+function isListed(ref: string | undefined): boolean {
+  const listed = get(K.runsAttention) as RunsAttention | undefined;
+  return ref !== undefined && listed?.refs.has(ref) === true;
+}
+
 /**
  * Subscribe to the attention stream and refetch the attention list when an item opens or
  * closes. An ask a completed run left changes no run, so the dashboard stream never tells
@@ -128,7 +138,9 @@ export function useDashboardSSE(onRunChanged: (runId: string) => void): void {
  * someone and that the loaded list does not hold refetches once (#286). A list still loading
  * at `ready` is not compared, so an item that opened just before the stream's open set can
  * still wait for the next line, and so does an item that closed in that gap.
- * After `ready`, an item that opens and needs someone, or closes, refetches. The server sends
+ * After `ready`, an item that opens and needs someone, or closes, refetches. A run whose owner is
+ * gone has a line of its own, which each connect sends again after `ready`; it refetches only
+ * while the loaded list does not hold the run. The server sends
  * the open set and `ready` on every connect, EventSource's own reconnects included, so each
  * connect starts a replay again; changes past the resumed cursor come after its `ready`.
  *
@@ -181,6 +193,7 @@ export function useAttentionStreamSSE(): void {
             replayed.push(line.item.ref);
         } else if (
           (line?.type === 'attention' && line.needs !== 'nothing') ||
+          (line?.type === 'owner_lost' && !isListed(line.runId)) ||
           line?.type === 'resolved'
         )
           scheduleRefetch();

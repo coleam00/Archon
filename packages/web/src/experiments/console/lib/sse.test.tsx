@@ -3,7 +3,7 @@ import { Window } from 'happy-dom';
 import { act, useState, type ReactElement } from 'react';
 import { invalidate, useEntity } from '../store/cache';
 import { K } from '../store/keys';
-import { useAttentionStreamSSE, useConversationSSE } from './sse';
+import { useAttentionStreamSSE, useConversationSSE, useDashboardSSE } from './sse';
 
 class TestEventSource {
   static instances: TestEventSource[] = [];
@@ -234,10 +234,46 @@ test('a replayed item the loaded list does not hold refetches once at ready; a h
       await settle();
     });
     expect(loadAttention).toHaveBeenCalledTimes(2);
+    // A lost owner's line comes after `ready`, on every connect: only an unlisted run is news.
+    await act(async () => {
+      stream.send({ type: 'owner_lost', runId: 'ask:a' });
+      await settle();
+    });
+    expect(loadAttention).toHaveBeenCalledTimes(2);
+    await act(async () => {
+      stream.send({ type: 'owner_lost', runId: 'run-lost' });
+      await settle();
+    });
+    expect(loadAttention).toHaveBeenCalledTimes(3);
   } finally {
     jest.useRealTimers();
     await act(async () => root.unmount());
     container.remove();
     invalidate(K.runsAttention);
+  }
+});
+
+test("a run's status change refreshes the rail's count; a node's does not", async () => {
+  const loadCount = mock(async () => 1);
+  const onRunChanged = (): void => undefined;
+  function Rail(): ReactElement {
+    useDashboardSSE(onRunChanged);
+    const { data } = useEntity(K.needsYouCount, loadCount);
+    return <div>{data}</div>;
+  }
+  const container = document.createElement('div');
+  document.body.append(container);
+  const root = createRoot(container);
+  try {
+    await act(async () => root.render(<Rail />));
+    const stream = TestEventSource.instances.at(-1);
+    await act(async () => stream?.send({ type: 'dag_node', runId: 'run-1' }));
+    expect(loadCount).toHaveBeenCalledTimes(1);
+    await act(async () => stream?.send({ type: 'workflow_status', runId: 'run-1' }));
+    expect(loadCount).toHaveBeenCalledTimes(2);
+  } finally {
+    await act(async () => root.unmount());
+    container.remove();
+    invalidate(K.needsYouCount);
   }
 });

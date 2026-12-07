@@ -1,6 +1,6 @@
 /**
  * A project's staged packs at a glance: what the pack says it is (its document's first
- * paragraph, linking to its How it works), how much is moving, how many asks wait on the
+ * paragraph, linking to its How it works), how much is moving, how many things wait on the
  * operator, and where the items sit in the pack's flow. A pack with nothing on its board still
  * shows its map, with a line saying nothing is on a stage; a project where no work has started
  * stages no pack yet, and says so.
@@ -8,7 +8,7 @@
  * The page decides nothing and names no pack. The pack's name, document, groups and arrows come
  * from the pack graph read; where an item is comes from the item read's `standing` and
  * `placeFor`, the same placement the board draws. Its numbers are `packBoard`'s over the board's
- * own every-item read, so they match the board. Of the asks it shows only their count, as one
+ * own every-item read, so they match the board. Of what waits it shows only the count, as one
  * link to the project's Needs you tab: Needs you is drawn on that tab and on Archon's
  * platform-wide Needs you page, nowhere else (#218).
  *
@@ -30,6 +30,7 @@ import { DocumentSummary } from '../factory/PackDocument';
 import { PackMap } from '../factory/PackMap';
 import { EmptyNote } from '../factory/ui/EmptyNote';
 import { useBoardItems } from '../factory/useBoardItems';
+import { useProjectAttention, waitingCount } from '../lib/pending-input';
 import type { Project } from '../primitives/project';
 import * as skill from '../skills';
 import { getPackGraph, type ItemRead, type PackGraph } from '../skills/items';
@@ -38,16 +39,16 @@ import { K } from '../store/keys';
 import { isMoving } from './board/standing';
 
 /**
- * The project's open asks as one line linking to its Needs you tab. Nothing while the asks are
- * read, so it never claims nothing waits before it knows, and nothing when none is open (the
- * need-you tile beside it already says 0).
+ * How many things wait in the project, as one line linking to its Needs you tab. Nothing while
+ * that is read, so it never claims nothing waits before it knows, and nothing when nothing waits
+ * (the need-you tile beside it already says 0).
  */
 export function NeedsYouLine({
   projectId,
   count,
 }: {
   projectId: string;
-  /** The project's open asks; undefined until the attention list answers. */
+  /** What waits in the project; undefined until the attention list answers. */
   count: number | undefined;
 }): ReactElement | null {
   if (count === undefined || count === 0) return null;
@@ -77,7 +78,7 @@ export function PackOverview({
   /** Every item of the project, as the board reads them; undefined while they are read. */
   items: ItemRead[] | undefined;
   itemsError: Error | undefined;
-  /** The project's open asks, as the need-you tile shows them. */
+  /** What waits in the project, as the need-you tile shows it. */
   needYou: NeedYou;
   /** The project's asks, which the map counts per stage (`PackMap`). */
   asks: AskRead;
@@ -151,10 +152,16 @@ export function OverviewPage(): ReactElement {
   // and the items on a stage are its open ones.
   const every = useBoardItems(projectId);
   const open = { data: every.data?.filter(isMoving), error: every.error };
-  // The tile counts asks, the Needs you tab's number, including asks on items at no stage; the
-  // map counts items with asks per stage (`PackMap`), so the two can differ on purpose.
+  // The tile and the line show the Needs you tab's number, from the tab's own read; the map
+  // counts items with asks per stage (`PackMap`), so the two can differ on purpose.
   const asks = askReadOf(attention, attentionError, itemAsks);
-  const needYou: NeedYou = typeof asks === 'string' ? asks : asks.asks.length;
+  const waiting = useProjectAttention(projectId);
+  const needYou: NeedYou =
+    waiting.data !== undefined
+      ? waitingCount(waiting.data)
+      : waiting.error === undefined
+        ? 'reading'
+        : 'failed';
   return (
     <section className="flex h-full min-h-0 flex-col">
       <header className="flex flex-col gap-3 border-b border-border px-4 py-4 md:px-6">

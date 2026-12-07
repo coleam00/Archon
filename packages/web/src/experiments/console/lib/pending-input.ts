@@ -1,15 +1,15 @@
 /**
- * What waits on the operator in a scope: paused runs that need input, runs holding an item
- * while their owner is gone, and the asks completed runs left on items. The runs page pins
- * it above its feed and the Needs you page shows it for the whole install. A project's own
- * Needs you tab reads the project's list as the server selects it (`useProjectAttention`).
+ * What waits on the operator: the one count every surface shows (`waitingCount`), a project's
+ * list as the server selects it (`useProjectAttention`), and what the all-projects runs page
+ * pins above its feed (`usePendingInput`).
  */
 import { useEffect, useMemo, useState } from 'react';
 import { useItemAsks, type ItemAsks } from '../components/ItemAsksSection';
 import type { OwnerLostHolder, Run, RunsAttention } from '../primitives/run';
 import * as skill from '../skills';
 import { useEntity, type EntityView } from '../store/cache';
-import { K, type Scope } from '../store/keys';
+import { ALL_SCOPE, K } from '../store/keys';
+import { matchesItemFilter } from './item-key';
 
 function attentionKey(run: Run): string {
   const attention = run.attention;
@@ -17,8 +17,8 @@ function attentionKey(run: Run): string {
 }
 
 /**
- * How many things wait on the operator: the Needs you page's count and the rail's badge, so
- * both count the same kinds.
+ * How many things wait on the operator in a list: what both Needs you pages, the project tab's
+ * badge, the Overview and the rail show, so all count the same kinds.
  */
 export function waitingCount(
   waiting: Pick<RunsAttention, 'runs' | 'ownerLost' | 'entries' | 'asks'>
@@ -26,6 +26,22 @@ export function waitingCount(
   return (
     waiting.runs.length + waiting.ownerLost.length + waiting.entries.length + waiting.asks.length
   );
+}
+
+/** What of `attention` waits on the items `wanted` names; all of it when it names none. */
+export function waitingOn(attention: RunsAttention, wanted: readonly string[]): RunsAttention {
+  if (wanted.length === 0) return attention;
+  const matches = (of: { item?: { key: string } }): boolean =>
+    wanted.some(value => matchesItemFilter(of, value));
+  const holds = ({ itemKey }: { itemKey?: string | null }): boolean =>
+    itemKey != null && matches({ item: { key: itemKey } });
+  return {
+    ...attention,
+    runs: attention.runs.filter(holds),
+    ownerLost: attention.ownerLost.filter(holds),
+    entries: attention.entries.filter(matches),
+    asks: attention.asks.filter(matches),
+  };
 }
 
 /**
@@ -40,9 +56,9 @@ export function useProjectAttention(projectId: string): EntityView<RunsAttention
 
 export interface PendingInput {
   degraded: skill.RunsAttention['degraded'];
-  /** Pending-input runs the banner shows: in scope and not dismissed. */
+  /** Pending-input runs the banner shows: the ones not dismissed. */
   visible: Run[];
-  /** In-scope runs holding their item while their owner is gone. */
+  /** Runs holding their item while their owner is gone. */
   ownerLost: OwnerLostHolder[];
   promotedRunIds: ReadonlySet<string>;
   error: Error | undefined;
@@ -51,7 +67,7 @@ export interface PendingInput {
 }
 
 /** Runs waiting on the user, for the pending-input banner, minus the ones dismissed this session. */
-export function usePendingInput(scope: Scope): PendingInput {
+export function usePendingInput(): PendingInput {
   // Pending-input runs the user has dismissed from the banner this session.
   // Not persisted — the run is still paused, so it re-surfaces on reload.
   const [dismissed, setDismissed] = useState<ReadonlySet<string>>(() => new Set());
@@ -59,10 +75,7 @@ export function usePendingInput(scope: Scope): PendingInput {
     K.runsAttention,
     skill.listRunsNeedingAttention
   );
-  const pendingRuns = useMemo(
-    () => (attentionRuns?.runs ?? []).filter(run => scope === 'all' || run.projectId === scope),
-    [attentionRuns, scope]
-  );
+  const pendingRuns = useMemo(() => attentionRuns?.runs ?? [], [attentionRuns]);
 
   // Drop dismissed ids that are no longer pending so a run that pauses again
   // (a later approval node, or a repeating interactive loop gate) re-surfaces
@@ -94,22 +107,12 @@ export function usePendingInput(scope: Scope): PendingInput {
       return next;
     });
   };
-  const degraded = (attentionRuns?.degraded ?? []).map(report =>
-    scope === 'all' ? report : { type: report.type, reason: report.reason }
-  );
-  const itemAsks = useItemAsks(attentionRuns, scope);
-  const ownerLost = useMemo(
-    () =>
-      (attentionRuns?.ownerLost ?? []).filter(
-        holder => scope === 'all' || holder.projectId === scope
-      ),
-    [attentionRuns, scope]
-  );
+  const itemAsks = useItemAsks(attentionRuns, ALL_SCOPE);
   return {
     visible,
-    ownerLost,
+    ownerLost: attentionRuns?.ownerLost ?? [],
     promotedRunIds,
-    degraded,
+    degraded: attentionRuns?.degraded ?? [],
     error,
     dismiss,
     itemAsks,
