@@ -7,7 +7,7 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
   type ReactElement,
 } from 'react';
-import { useSearchParams } from 'react-router';
+import { Link, useSearchParams } from 'react-router';
 import { WorkflowPicker } from './WorkflowPicker';
 import { useEntity, invalidate } from '../store/cache';
 import { K } from '../store/keys';
@@ -17,6 +17,7 @@ import { orderWithRecommended } from '../lib/recommended';
 import { collectSuppliedInputs } from '../lib/workflow-inputs';
 import { takeRerun } from '../lib/rerun';
 import { shortRunId } from '../lib/format';
+import { runDetailPath } from '../primitives/run';
 import { collectRunModelOverrides, type RunModelOverrideRow } from '../lib/run-model-overrides';
 
 interface DraftRunCardProps {
@@ -118,6 +119,8 @@ export function DraftRunCard({ projectId, projectCwd }: DraftRunCardProps): Reac
   const [dragOver, setDragOver] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  /** The run the last launch started, linked under the collapsed card. */
+  const [startedRun, setStartedRun] = useState<{ id: string; workflow: string } | null>(null);
   // Values for a workflow's declared `inputs:` (#2554), keyed by input name, held with
   // the workflow they were filled for, so one workflow's values can never be shown or
   // submitted against another's declaration, whichever path changes the workflow.
@@ -282,7 +285,7 @@ export function DraftRunCard({ projectId, projectCwd }: DraftRunCardProps): Reac
     }
     try {
       writeLastWorkflow(workflowName);
-      await skill.startRun({
+      const { runId } = await skill.startRun({
         projectId,
         workflow: workflowName,
         message: context,
@@ -293,9 +296,9 @@ export function DraftRunCard({ projectId, projectCwd }: DraftRunCardProps): Reac
         aliases: collectedModelOverrides.overrides.aliases,
         ...(adoptRunId !== null ? { adoptRunId } : {}),
       });
-      // Dispatch is fire-and-forget — the orchestrator creates the run row
-      // asynchronously. Nudge the runs feed so the new card appears as soon
-      // as the row exists, instead of waiting for the next 3s poll tick.
+      // The run row exists once the route answers with its id; nudge the runs feed so its
+      // card appears now rather than on the next poll tick.
+      setStartedRun(runId === undefined ? null : { id: runId, workflow: workflowName });
       setContext('');
       setFiles([]);
       setInputDraft(NO_INPUTS);
@@ -454,10 +457,11 @@ export function DraftRunCard({ projectId, projectCwd }: DraftRunCardProps): Reac
   );
 
   if (mode === 'collapsed') {
-    return (
+    const card = (
       <button
         type="button"
         onClick={() => {
+          setStartedRun(null);
           setMode('expanded');
         }}
         className="group flex w-full items-center gap-2.75 rounded-console-12 border border-dashed border-border bg-surface px-4.5 py-3.75 text-left transition-colors hover:border-accent-bright/50 hover:bg-surface-elevated"
@@ -476,6 +480,21 @@ export function DraftRunCard({ projectId, projectCwd }: DraftRunCardProps): Reac
           N
         </span>
       </button>
+    );
+    if (startedRun === null) return card;
+    return (
+      <div className="flex flex-col gap-1.5">
+        {card}
+        <p data-started-run className="px-1 text-console-12 text-text-secondary">
+          Started {startedRun.workflow} ·{' '}
+          <Link
+            to={runDetailPath({ id: startedRun.id, projectId })}
+            className="font-mono underline decoration-border-bright underline-offset-2 hover:text-text-primary"
+          >
+            {shortRunId(startedRun.id)}
+          </Link>
+        </p>
+      </div>
     );
   }
 

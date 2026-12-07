@@ -1,7 +1,13 @@
 import { z } from '@hono/zod-openapi';
 import { workflowRunConfigLayerSchema } from '@archon/workflows/schemas/run-config';
 import { MAX_FILES_PER_MESSAGE, MAX_UPLOAD_BYTES } from '../api-message-dispatch';
+import {
+  START_REFUSAL_KINDS,
+  type StartRefusalKind,
+} from '@archon/core/operations/workflow/launch-outcome';
+import { errorSchema } from './common.schemas';
 import { tierFields } from './config.schemas';
+import { dispatchResponseSchema } from './conversation.schemas';
 
 // HTTP accepts raw config spellings; the core parser owns their normalization and
 // provider-registry validation. Reuse the engine's nested structural constraints.
@@ -73,3 +79,42 @@ export const workflowRunLaunchMultipartSchema = sharedLaunchSchema
       'Launch a workflow with file attachments. adopt_run_id and supersedes_run_id are mutually exclusive.',
     not: { required: ['adopt_run_id', 'supersedes_run_id'] },
   });
+
+/**
+ * POST /api/workflows/{name}/run 200: the dispatch fields, and `runId` once the start created
+ * or continued its run. A start queued behind another turn has no `runId`: its outcome
+ * arrives on the conversation when it runs.
+ */
+export const workflowRunLaunchResponseSchema = dispatchResponseSchema
+  .extend({ runId: z.string().optional() })
+  .openapi('WorkflowRunLaunchResponse');
+export type WorkflowRunLaunchResponse = z.infer<typeof workflowRunLaunchResponseSchema>;
+
+/**
+ * The status each refusal the dispatch gives before any run exists answers with. 400: the
+ * request cannot start here. 409: it conflicts with runs the conversation already holds.
+ * 500: the start failed, such as on a source that could not be captured.
+ */
+export const START_REFUSAL_STATUS = {
+  no_project: 400,
+  workflow_unavailable: 400,
+  gate_refused: 400,
+  access_refused: 400,
+  continuation_refused: 409,
+  resume_offered: 409,
+  source_unavailable: 500,
+  start_failed: 500,
+} as const satisfies Record<StartRefusalKind, 400 | 409 | 500>;
+
+/** POST /api/workflows/{name}/run 400, 409 and 500 body. */
+export const workflowRunLaunchErrorSchema = z
+  .object({
+    ...errorSchema.shape,
+    /** Set when the dispatch refused the start and no run exists. */
+    refusal: z
+      .object({ kind: z.enum(START_REFUSAL_KINDS) })
+      .openapi('StartRefusal')
+      .optional(),
+  })
+  .openapi('WorkflowRunLaunchError');
+export type WorkflowRunLaunchError = z.infer<typeof workflowRunLaunchErrorSchema>;
