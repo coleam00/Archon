@@ -184,6 +184,25 @@ const message = (error: unknown): string =>
   error instanceof Error ? error.message : String(error);
 
 /**
+ * End each survivor by its exact PID, right after the listing that showed it. Returns the
+ * last failure other than "already gone", which the next listing checks for itself.
+ */
+function killSurvivors(
+  survivors: readonly number[],
+  deps: WindowsTreeStopDeps
+): string | undefined {
+  let failure: string | undefined;
+  for (const survivor of survivors) {
+    try {
+      deps.kill(survivor);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ESRCH') failure = message(error);
+    }
+  }
+  return failure;
+}
+
+/**
  * End the tree rooted at `pid` and return only once a listing shows no member of it.
  * Throws, naming what still runs, when that cannot be shown.
  *
@@ -218,14 +237,7 @@ export async function terminateWindowsTree(
     if (survivors.length === 0) return;
     // Every kill is followed by a listing, so the last round only lists.
     if (round === MAX_CONFIRM_ROUNDS - 1) break;
-    for (const survivor of survivors) {
-      try {
-        deps.kill(survivor);
-      } catch (error) {
-        // Gone already is what the next listing checks; anything else is evidence.
-        if ((error as NodeJS.ErrnoException).code !== 'ESRCH') killFailure = message(error);
-      }
-    }
+    killFailure = killSurvivors(survivors, deps) ?? killFailure;
   }
   throw new Error(
     `Could not confirm process tree ${String(pid)} ended: processes ` +
