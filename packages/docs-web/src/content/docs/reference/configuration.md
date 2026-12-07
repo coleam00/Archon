@@ -564,7 +564,7 @@ Started, completed, and failed commands appear in the run audit trail and `workf
 
 Copy the **real** gitignored file, never a tracked template. Listing `.env.example` is wrong twice over: the worktree already has it, because it is tracked; and materialising it as `.env` produces placeholder credentials, so a server starts misconfigured instead of failing loudly.
 
-`worktree.copyFiles` is read from the repo's own `.archon/config.yaml`. It is not a global setting — placing it in `~/.archon/config.yaml` parses without error and has no effect.
+`worktree.copyFiles` is read from the repo's own `.archon/config.yaml`. It is not a global setting — in `~/.archon/config.yaml` it has no effect and loads with a warning.
 
 **Nothing is copied unless you list it.** Archon used to copy `.archon/` into every worktree automatically, because that was the only way a workflow's own commands and scripts could be found from inside the worktree it was running against. Runs now carry their own source (see below), so the implicit copy is gone.
 
@@ -602,6 +602,7 @@ worktree:
 **Semantics:**
 
 - Each entry is a path (file or directory) relative to the repo root — source and destination are always identical. No rename syntax.
+- A blank entry fails the config load, naming its position, such as `worktree.copyFiles.1`.
 - Missing files are silently skipped (`ENOENT` at debug level), so you can list "optional" entries without bookkeeping.
 - Directories are copied recursively.
 - Per-entry failures are isolated — one bad entry won't abort the rest. Non-ENOENT failures (permissions, disk full) are surfaced as warnings on the environment.
@@ -643,6 +644,8 @@ worktree:
 **Defaults behavior:** The app's bundled default commands and workflows are loaded at runtime and merged with repo-specific ones. Repo commands/workflows override app defaults by name. Set `defaults.loadDefaultCommands: false` or `defaults.loadDefaultWorkflows: false` to disable runtime loading.
 
 **Submodule behavior:** When a repo contains `.gitmodules`, submodules are initialized in new worktrees by default (git's `worktree add` does not do this). Repos without submodules skip this step. Submodule init failure throws a classified error (credentials, network, timeout). The incomplete checkout stays locked for manual inspection because parent-repository status cannot prove that submodules contain no changes. The error names the leftover path. Inspect it and preserve any changes, then finish any needed setup and run `git worktree unlock <path>` for reuse, or remove the checkout. Checkouts with index flags that can hide changes are also preserved when setup fails. Set `worktree.initSubmodules: false` to opt out.
+
+**Blank values and spaces:** Archon trims spaces around `worktree.baseBranch`, `worktree.remote`, `worktree.path` and each `copyFiles` and `linkFiles` entry. A blank one, such as `remote: ""`, fails the config load and names the key. To use the automatic remote, base branch or worktree location, omit the key.
 
 **Remote behavior:** By default, all git operations (fetch, push, branch tracking) use the `origin` remote. If your repo uses a different remote name, configure `worktree.remote`. Resolution order:
 1. If `worktree.remote` is set: Uses the configured remote name for all operations.

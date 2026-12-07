@@ -266,7 +266,7 @@ test('configured upstream controls the worktree commit, dispatch metadata and BA
   await mkdir(join(local, '.archon'), { recursive: true });
   await writeFile(join(local, '.archon', 'config.yaml'), config);
   const project = await registerRepository(local);
-  const provider = new WorktreeProvider(async () => ({ remote: ' upstream ' }));
+  const provider = new WorktreeProvider(async () => ({ remote: 'upstream' }));
   const env = await provider.create({
     codebaseId: project.codebaseId,
     canonicalRepoPath: toRepoPath(local),

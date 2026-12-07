@@ -2017,7 +2017,6 @@
       "isGeneratedTaskBranch",
       "isPRIsolationRequest",
       "isPathWithinRoot",
-      "parseCopyFileEntry",
       "readWorktreeBranchCreated",
       "readWorktreeCreationId",
       "recordWorktreeAdoption",
@@ -2257,7 +2256,7 @@
       "updateUserTiers",
       "validateWorkflow"
     ],
-    "packages/web/src/lib/auth-client.ts": ["authClient", "signIn", "signOut", "signUp"],
+    "packages/web/src/lib/auth-client.ts": ["authClient", "signOut"],
     "packages/workflows/src/command-validation.ts": ["MAX_DISCOVERY_DEPTH", "isValidWorkflowName"],
     "packages/workflows/src/defaults/bundled-defaults.ts": [
       "BUNDLED_SCRIPT_PACKS",

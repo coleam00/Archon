@@ -74,7 +74,7 @@ async function landingRemote(
     throw refuse(`project '${codebase.name}' is a folder with no git branches`);
   const repoPath = toRepoPath(codebase.default_cwd);
   const config = await loadRepoConfig(codebase.default_cwd);
-  const remote = config.worktree?.remote?.trim() || (await getDefaultRemote(repoPath));
+  const remote = config.worktree?.remote ?? (await getDefaultRemote(repoPath));
   if (!remote)
     throw refuse(`project '${codebase.name}' has no remote to cut it from; set worktree.remote`);
   return { repoPath, remote };
