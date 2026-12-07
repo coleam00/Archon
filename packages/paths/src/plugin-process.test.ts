@@ -82,14 +82,17 @@ describe.skipIf(process.platform !== 'win32')('terminateWindowsTree on real proc
   test(
     'rejects when the root exited before the stop and its child still runs',
     async () => {
+      // PowerShell starts the child, as bash or a plugin would: a child a Bun root started
+      // ended with that root in this fixture, so it could not show the orphan.
+      const systemRoot = process.env.SystemRoot ?? 'C:\\Windows';
+      const script = [
+        `$p = Start-Process -PassThru -WindowStyle Hidden -FilePath '${process.execPath}' -ArgumentList '-e','setInterval(() => {}, 1000)'`,
+        '[Console]::Out.WriteLine($p.Id)',
+        'Start-Sleep -Seconds 60',
+      ].join('; ');
       const root = spawn(
-        process.execPath,
-        [
-          '-e',
-          `const c = require('node:child_process').spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore', windowsHide: true });
-           process.stdout.write(String(c.pid) + '\\n');
-           setInterval(() => {}, 1000);`,
-        ],
+        join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
+        ['-NoProfile', '-NonInteractive', '-Command', script],
         { stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true }
       );
       if (root.pid === undefined) throw new Error('Fixture failed to spawn');
