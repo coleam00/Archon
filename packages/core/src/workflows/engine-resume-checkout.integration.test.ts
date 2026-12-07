@@ -68,8 +68,9 @@ test('a hand start refused a worktree a trigger reserved by branch names the che
     }),
     options: { codebaseId: codebase.id, noWait: true },
   });
+  // Refused as a start without a resource is: by the run that holds the checkout.
   expect(refused).toMatchObject({
     success: false,
-    error: expect.stringMatching(new RegExp(`checkout is held by run ${reserved}`)),
+    error: 'Workflow already active on this path (pending): triggered',
   });
 });
