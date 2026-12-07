@@ -176,12 +176,10 @@ export function registerMessageRoutes(
     if (body instanceof Response) return body;
     const { message, savedFiles } = body;
 
-    // Persist user message and pass DB ID to adapter for assistant message persistence
     if (conv) {
       const userId = executionUserIdOf(actor);
       const refused = await persistUserMessage(c, conv, conversationId, body, userId);
       if (refused) return refused;
-      webAdapter.setConversationDbId(conversationId, conv.id);
     }
 
     // Pass savedFiles to dispatchToOrchestrator so cleanup happens inside the lock handler,

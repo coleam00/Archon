@@ -716,7 +716,6 @@ describe('dispatchBackgroundWorkflow', () => {
         expect(prepare).toHaveBeenCalledWith({
           workerConversationId: workerId,
           parentConversationId: 'parent-conv',
-          conversationDbId: 'worker-conv-1',
         });
         expect(finalize).toHaveBeenCalledTimes(1);
         expect(sendStructuredEvent).toHaveBeenCalledTimes(structured ? 1 : 0);

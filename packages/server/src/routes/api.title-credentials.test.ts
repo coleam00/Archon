@@ -172,7 +172,6 @@ function createTitleApp(): OpenAPIHono {
   registerApiRoutes(
     app,
     {
-      setConversationDbId() {},
       emitLockEvent() {},
       async emitSSE() {},
     } as unknown as WebAdapter,

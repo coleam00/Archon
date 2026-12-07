@@ -18,7 +18,6 @@ import { isValidWorkflowName } from '@archon/workflows/command-validation';
 import { TIER_NAMES, isTierName } from '@archon/workflows/model-validation';
 import type { RunModelOverrides } from '@archon/workflows/model-validation';
 import type { WorkflowRunConfigInput } from '@archon/workflows/schemas/run-config';
-import type { WebAdapter } from '../adapters/web';
 import { type OrchestratorDispatch, persistUploadedFiles } from './api-message-dispatch';
 import { authorizeDispatchConversation } from './api-request-auth';
 import { apiError, getLog, jsonError, openApiRouteRegistrar } from './api-route-kit';
@@ -397,27 +396,20 @@ async function removeLaunchFiles(launch: RunLaunch): Promise<void> {
 }
 
 /**
- * Persist the user message and register its DB ID (same as the message endpoint). File
+ * Persist the user message (same as the message endpoint). File
  * metadata (name/mime/size — no path, since the on-disk file is ephemeral) goes into message
  * metadata when present. Returns false, with the uploads removed, when the message cannot be
  * saved. A run started with an empty message gets no chat row, which would render as an
  * empty bubble, and no title request, which would have nothing to summarize.
  */
-async function recordLaunchMessage(
-  conv: Conversation,
-  launch: RunLaunch,
-  webAdapter: WebAdapter
-): Promise<boolean> {
+async function recordLaunchMessage(conv: Conversation, launch: RunLaunch): Promise<boolean> {
   const { workflowName, request, savedFiles, actor } = launch;
   const userId = executionUserIdOf(actor);
   const meta =
     savedFiles.length > 0
       ? { files: savedFiles.map(f => ({ name: f.name, mimeType: f.mimeType, size: f.size })) }
       : undefined;
-  if (!request.message.trim()) {
-    webAdapter.setConversationDbId(request.conversationId, conv.id);
-    return true;
-  }
+  if (!request.message.trim()) return true;
   try {
     await messageDb.addMessage(conv.id, 'user', request.message, meta, userId);
   } catch (e: unknown) {
@@ -425,7 +417,6 @@ async function recordLaunchMessage(
     await removeLaunchFiles(launch);
     return false;
   }
-  webAdapter.setConversationDbId(request.conversationId, conv.id);
   if (!conv.title) {
     // Resolve the `small` tier (config tiers + per-user prefs) instead of the raw
     // assistant default (#1855). Both calls never throw.
@@ -466,7 +457,6 @@ function launchContext(launch: RunLaunch): Omit<HandleMessageContext, 'isolation
 }
 
 interface RunLaunchDeps {
-  webAdapter: WebAdapter;
   dispatchToOrchestrator: OrchestratorDispatch;
 }
 
@@ -488,7 +478,7 @@ async function launchWorkflowRun(
   c: Context,
   workflowName: string,
   request: RunLaunchRequest,
-  { webAdapter, dispatchToOrchestrator }: RunLaunchDeps
+  { dispatchToOrchestrator }: RunLaunchDeps
 ): Promise<Response> {
   // The conversation id arrives in the body, so attachments are written only
   // once it is known that the caller may reach this conversation.
@@ -543,7 +533,7 @@ async function launchWorkflowRun(
 
   try {
     if (access.conversation) {
-      const recorded = await recordLaunchMessage(access.conversation, launch, webAdapter);
+      const recorded = await recordLaunchMessage(access.conversation, launch);
       if (!recorded) return apiError(c, 500, 'Failed to save workflow request to history');
     }
     const result = await dispatchToOrchestrator(

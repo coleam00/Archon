@@ -144,7 +144,7 @@ export function registerApiRoutes(
   registerAuthRoutes(app);
   registerProviderKeyRoutes(app);
   registerUserAiPrefsRoutes(app);
-  registerConversationRoutes(app, { webAdapter, dispatchToOrchestrator });
+  registerConversationRoutes(app, { dispatchToOrchestrator });
   registerMessageRoutes(app, { webAdapter, dispatchToOrchestrator, lockManager });
   registerCodebaseRoutes(app, registration);
 
@@ -154,7 +154,7 @@ export function registerApiRoutes(
   });
 
   registerWorkflowListRoute(app);
-  registerWorkflowRunLaunchRoute(app, { webAdapter, dispatchToOrchestrator });
+  registerWorkflowRunLaunchRoute(app, { dispatchToOrchestrator });
   registerRunAttentionRoutes(app, operations);
   registerItemRoutes(app);
   // A host per stream keeps registration free of I/O; the API-types generator registers too.

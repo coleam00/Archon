@@ -257,7 +257,6 @@ const mockCancel = mock((_conversationId: string) => false);
 function makeApp(): OpenAPIHono {
   const app = new OpenAPIHono({ defaultHook: validationErrorHook });
   const webAdapter = {
-    setConversationDbId: mock(() => {}),
     emitSSE: mock(async () => {}),
     emitLockEvent: mock(async () => {}),
     registerStream: mock(() => {}),
