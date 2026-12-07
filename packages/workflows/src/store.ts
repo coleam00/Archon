@@ -14,7 +14,6 @@ import type { LinkedRunEndedStart, SourceReceiptAcceptance } from './schemas/res
 import type { CheckoutObservation } from './schemas/checkout-observation';
 import type { ProviderEventQuery, ProviderEventRecord } from './schemas/provider-event';
 import type { WorkflowEventRow } from './schemas/workflow-event';
-import type { NodeFailureKind } from './schemas/node-execution';
 import type { ExpectedApprovalGate } from './schemas/workflow-run';
 import type { ListDashboardRunsOptions, DashboardRunsResult } from './schemas/workflow-run-listing';
 import type {
@@ -52,7 +51,7 @@ import type {
 import type { IRunResumeStore } from './store/resume-store';
 import type { DagResumeSnapshot } from './store/resume-snapshot';
 import type { StoppedItemRunsScope } from './store/stopped-items';
-import type { WorkflowRunFailureOptions } from './workflow-run-failure';
+import type { WorkflowRunFailure, WorkflowRunFailureOptions } from './workflow-run-failure';
 import type {
   DeletedWorkflowRun,
   FanOutCancelReason,
@@ -77,7 +76,7 @@ export * from './store/event-types';
 export * from './store/resume-snapshot';
 export * from './store/run-writes';
 export * from './store/stopped-items';
-export type { WorkflowRunFailureOptions } from './workflow-run-failure';
+export type { WorkflowRunFailure, WorkflowRunFailureOptions } from './workflow-run-failure';
 
 /** Composite primary key identifying a single persisted node session row. */
 export interface WorkflowNodeSessionKey {
@@ -700,14 +699,7 @@ export interface IWorkflowStore
     id: string,
     error: string,
     options?: WorkflowRunFailureOptions
-  ): Promise<{
-    failed: boolean;
-    /**
-     * When this call failed the run: the recorded kind of the node it failed at, from the
-     * terminal record written in the same transaction. Absent when no node failure caused it.
-     */
-    failureKind?: NodeFailureKind;
-  }>;
+  ): Promise<WorkflowRunFailure>;
   /**
    * Pause a running run for human review, stamping the approval context. Optional
    * `extraMetadata` is folded into the SAME atomic metadata write (e.g. the

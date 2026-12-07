@@ -46,6 +46,7 @@ import {
   type RunEndedStartsDependencies,
 } from './run-ended';
 import { runEndedBindingCheck } from './run-ended-checks';
+import type { RunFailedBinding } from './trigger-files';
 
 type GraphDeps = BindingDefinitionsDeps &
   Pick<RunEndedStartsDependencies, 'triggersDirectory' | 'projectKeyOf'> & {
@@ -83,13 +84,13 @@ async function packCapacity(
 }
 
 /** The link a run-ended file starts its stage over, or null for a same-item start. */
-function installedLink(file: OnBinding): InstalledArrow['linked'] {
+function installedLink(file: Exclude<OnBinding, RunFailedBinding>): InstalledArrow['linked'] {
   return 'runEnded' in file ? graphLink(file.runEnded.linked, file.runEnded.inputs) : null;
 }
 
 /** Where an installed file's arrow starts, as the file spells it. */
 
-function installedFrom(file: OnBinding): InstalledArrow['from'] {
+function installedFrom(file: Exclude<OnBinding, RunFailedBinding>): InstalledArrow['from'] {
   return 'runEnded' in file
     ? { stage: file.runEnded.workflowName, outcome: file.runEnded.outcome }
     : {
@@ -110,7 +111,11 @@ async function installedArrows(
   deps: GraphDeps
 ): Promise<InstalledArrow[]> {
   deps = withOneDefinitionsRead(deps);
-  const files = await readOnBindings(deps.triggersDirectory());
+  // A run-failed file is the deployment's reaction to a failure, which no pack declares, so it
+  // draws no arrow; `trigger check` lists it.
+  const files = (await readOnBindings(deps.triggersDirectory())).filter(
+    (file): file is Exclude<OnBinding, RunFailedBinding> => !('runFailed' in file)
+  );
   if (files.length === 0) return [];
   // The file store has no items, so a binding with `on` can never start anything there.
   if ((await loadStoreSelection()) === 'files')

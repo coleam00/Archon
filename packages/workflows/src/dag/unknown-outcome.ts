@@ -18,7 +18,7 @@ import {
 } from '../unknown-outcome';
 import { getLog } from './log';
 import type { LayerNodeResult, RunLayersContext } from './run-context';
-import { failRun } from './run-terminal';
+import { failRun } from './fail-run';
 
 /** Fail the run with stop reason `outcome_unknown` naming `nodes`, under the pass's own claim. */
 export async function failRunOnUnknownOutcome(

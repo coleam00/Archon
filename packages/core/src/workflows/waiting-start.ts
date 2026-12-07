@@ -2,9 +2,11 @@ import type { StartReceiptInspection } from '@archon/workflows/resource-start-st
 import {
   ASKS_SETTLED_SOURCE_ACTOR,
   RUN_ENDED_SOURCE_ACTOR,
+  RUN_FAILED_SOURCE_ACTOR,
   type ResourceStartBindingIntent,
 } from '@archon/workflows/schemas/resource-start';
 import { rebuildAsksSettledStart } from './asks-settled';
+import { rebuildRunFailedStart } from './run-failed';
 import {
   rebuildRunEndedStart,
   startFileKey,
@@ -43,8 +45,8 @@ export type StartFile =
 export function startFile(start: WaitingStart, files: StartFiles): StartFile {
   const { receipt, intent } = start;
   const source = receipt.sourceActor?.source;
-  if (source !== RUN_ENDED_SOURCE_ACTOR && source !== ASKS_SETTLED_SOURCE_ACTOR)
-    return { keep: true };
+  const form = formOfSource(source);
+  if (form === undefined) return { keep: true };
   const entries = files.byStart.get(startFileKey(receipt.sourceInstanceId, intent.hostId)) ?? [];
   const [entry] = entries;
   if (!entry) return { keep: true };
@@ -56,11 +58,7 @@ export function startFile(start: WaitingStart, files: StartFiles): StartFile {
     };
   if ('unreadable' in entry) return { unknown: entry.unreadable };
   const file = entry.binding;
-  if (
-    !file ||
-    'runEnded' in file !== (source === RUN_ENDED_SOURCE_ACTOR) ||
-    file.binding.bindingId !== intent.bindingId
-  )
+  if (!file || !(form in file) || file.binding.bindingId !== intent.bindingId)
     return {
       refused: {
         reason: 'launch_preparation_failed',
@@ -76,7 +74,16 @@ export function rebuildStart(
   start: WaitingStart,
   reads: RebuildReads
 ): Promise<RebuiltStart> {
-  return 'runEnded' in file
-    ? rebuildRunEndedStart(file, start.receipt, start.intent, reads)
-    : rebuildAsksSettledStart(file, start.receipt, start.intent, reads);
+  if ('runEnded' in file) return rebuildRunEndedStart(file, start.receipt, start.intent, reads);
+  if ('runFailed' in file) return rebuildRunFailedStart(file, start.receipt, start.intent, reads);
+  return rebuildAsksSettledStart(file, start.receipt, start.intent, reads);
+}
+
+/** The `on` form whose start a receipt's source actor names, or none for another cause. */
+function formOfSource(
+  source: string | undefined
+): 'runEnded' | 'runFailed' | 'asksSettled' | undefined {
+  if (source === RUN_ENDED_SOURCE_ACTOR) return 'runEnded';
+  if (source === RUN_FAILED_SOURCE_ACTOR) return 'runFailed';
+  return source === ASKS_SETTLED_SOURCE_ACTOR ? 'asksSettled' : undefined;
 }

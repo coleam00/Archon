@@ -645,6 +645,25 @@ A worktree separates checkouts; it is not a sandbox. A check with `mutates_check
 
 An older Archon binary that prepares one of these starts reads only the branch in `launch.isolation`: it runs the stage on that branch with no commit check and no read-only copy, or fails when it cannot check the branch out. It never uses the base branch.
 
+## Start a stage when a run on an item fails
+
+A trigger file with `on.runFailed` starts its binding when a top-level run of a named workflow fails on an item, on that item. It is how a deployment reacts to a failure, by starting a stage that diagnoses it, reports it or repairs it, without polling. The file is written and added like a [run-ended file](#start-a-stage-when-a-run-on-an-item-ends), with `on.runFailed` in place of `on.runEnded`:
+
+```json
+"on": {
+  "runFailed": {
+    "workflowName": "build",
+    "inputs": { "issue": { "item": "key" }, "plan": { "input": "plan" } }
+  }
+}
+```
+
+- `workflowName` is the workflow whose failure starts the binding.
+- `inputs` maps the started workflow's inputs from the failed run: `{ "input": "<name>" }` for one of its own inputs, `{ "item": "key" }` for its item's key, or `{ "item": "answers" }` for every answer on the item. A failed run has no result, so `{ "result": … }` is refused.
+- `checkout: "ended-run"` starts the stage in the checkout the failed run left, as for a [run-ended file](#work-in-the-checkout-the-ended-run-left).
+
+The engine writes the start in the same write that fails the run, so it exists exactly when the failure does. Each failure is its own start: a run that is resumed and fails again starts the binding again, and a replayed write never starts it twice. Only a run whose nodes ran starts it. A run that fails at launch, or with an [unknown outcome](/reference/workflow-language/#a-failure-whose-outcome-is-unknown), starts nothing: nothing ran, or what ran must be checked first. A run on no item, or a child run, starts nothing either; [attention](/getting-started/operate/) lists a failed run on no item. When a run-failed file cannot be read at the failure, the run still fails, and its error says no stage started and why. `workflow runs --item` shows the started run's cause as `after run <id> failed`. `archon trigger check` lists the file under `runFailed`; a pack does not declare this form, so the pack graph shows no arrow for it.
+
 ## Start a stage on an item when the items it links to end
 
 A run-ended binding with `linked` starts its stage on the items the ended run's item is [linked](/reference/cli/#workflow-link) to, instead of on that item. With it, a work order can start its own stage as its members finish, and an item that depends on another can start when that one finishes, with no operator watching. It is the same binding as above, read at the same moment, through the same receipt, preparation, admission, capacity, overlap and queue order, and written in the same transaction that completes the run.
