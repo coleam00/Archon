@@ -31,6 +31,7 @@
     "./host-start-decision": "./src/host-start-decision.ts",
     "./store": "./src/store.ts",
     "./attention-queue": "./src/attention-queue.ts",
+    "./stalled-streams": "./src/stalled-streams.ts",
     "./attention-query": "./src/attention-query.ts",
     "./project-ref": "./src/project-ref.ts",
     "./attention-text": "./src/attention-text.ts",

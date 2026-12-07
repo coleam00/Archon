@@ -32,9 +32,9 @@ Keep the console open to receive live updates from runs started by another proce
 
 In **Settings → Alerts**, enable **Also notify this browser when the console is closed** and allow notifications. Subscription requires a signed-in web user or an identity supplied by your trusted authentication proxy. Push works over HTTPS or localhost in a browser supporting Web Push. On iOS, first install Archon as a home-screen web app.
 
-Every opted-in browser on this install receives notices for readable approval gates and `wait: attention` pauses, including runs started by the CLI or triggers. Runs already rendered inline by a chat plugin are excluded. A notified run also gets a completion notice. Notifications name the workflow and the kind of attention; messages, outputs and identities stay in Archon. Click the notification to open the run page and act there.
+Every opted-in browser on this install receives notices for readable approval gates and `wait: attention` pauses, including runs started by the CLI or triggers. Pauses already shown inline by a chat plugin are excluded. A run notified for a pause also gets a completion notice. A running run whose open tool calls stop reporting progress sends one notice per stall, which names the node and the tools; nothing is sent when the stall clears. Notifications otherwise name the workflow and the kind of attention; messages, tool titles, command lines, outputs and identities stay in Archon. Click the notification to open the run page and act there.
 
-The first browser subscription quietly records existing pauses as a baseline. New pause occurrences are delivered once across scans and server restarts. Archon sends before recording delivery, so a crash can cause a duplicate. If only some browsers receive a push, the next scan retries every browser. These duplicates replace the same browser notification because its tag is the run ID. There is no per-browser delivery ledger.
+The first browser subscription quietly records existing pauses and stalls as a baseline. New occurrences are delivered once across scans and server restarts. Archon sends before recording delivery, so a crash can cause a duplicate. If only some browsers receive a push, the next scan retries every browser. These duplicates replace the same browser notification because its tag is the run ID. There is no per-browser delivery ledger.
 
 Disable the toggle to unsubscribe this browser. Expired subscriptions are removed when the push service returns 404 or 410. With no subscriptions, no pushes or delivery rows are written. In-tab alerts remain an independent setting.
 
@@ -60,14 +60,22 @@ installed plugin, or whose plugin lacks the capability, is logged at startup and
 Each route receives one message per readable approval gate or `wait: attention` pause occurrence,
 across scans and server restarts, including runs started by the CLI or triggers. The message
 carries the gate's decisions or the wait's form and options, so the plugin can offer them as
-actions. A re-ask of the same gate is a new occurrence and gets a new message. A notified run
-gets one follow-up when it finishes, in the conversation the plugin returned for its notice.
-Runs started from a chat thread whose plugin renders run events are excluded: they already
-show in that thread. Archon sends before recording delivery, so a crash can cause a duplicate.
+actions. A re-ask of the same gate is a new occurrence and gets a new message. A run notified
+for a pause gets one follow-up when it finishes, in the conversation the plugin returned for its notice.
+Pauses of runs started from a chat thread whose plugin renders run events are excluded: they
+already show in that thread. Archon sends before recording delivery, so a crash can cause a duplicate.
 
-A route records pauses that are already open as a baseline instead of sending them. Until the
+A plugin that also declares `stallNotices`, as the Slack plugin does, gets one message per
+stall: a running run whose open tool calls stop reporting progress. It names the node, the
+time of the last progress and the tools, not their command lines. Nothing follows when the
+stall clears, and a stall alone sends no follow-up when the run finishes. A stream that makes
+progress and stalls again is a new stall. A stall whose process is gone is not sent.
+
+A new route records pauses and stalls that are already open as a baseline instead of sending them. Until the
 route has delivered or baselined anything, it baselines again at each startup, so a pause
-that opens while the server is down is not sent for a route that has never had a pause.
+that opens while the server is down is not sent for a route that has never had a pause. After
+that it no longer baselines: a route that is removed and added again is sent the pauses and
+stalls that opened in between and are still open.
 
 Actions from chat go through the plugin's allowlist, its identity resolution and the same
 authorization as every surface: the run's starter or an admin may act. A chat member acts as

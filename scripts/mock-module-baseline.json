@@ -1703,7 +1703,6 @@
       "listDueWorkflowContinuations",
       "listNotifiedTerminalRuns",
       "listResumableRunsByParentConversation",
-      "listRunsNeedingAttention",
       "listWorkflowEventSignalCandidates",
       "listWorkflowRuns",
       "pauseWorkflowRun",

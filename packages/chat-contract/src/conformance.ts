@@ -197,6 +197,21 @@ export async function runChatConformance(
           });
         });
       }
+      if (chat.descriptor.capabilities.stallNotices) {
+        await check('stall notice', async () => {
+          await chat.attentionNotice({
+            destination: 'fixture',
+            notice: {
+              type: 'stalled',
+              runId: 'fixture-running',
+              workflowName: 'fixture',
+              nodeId: 'fixture',
+              quietSince: '2026-01-01T00:00:00.000Z',
+              tools: ['fixture'],
+            },
+          });
+        });
+      }
       if (chat.descriptor.capabilities.resultFooter) {
         await check('result footer', () =>
           chat.resultFooter({ conversationId: 'fixture', cost: 0.01 })
