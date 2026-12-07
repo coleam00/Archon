@@ -796,12 +796,23 @@ describe('postgresDialect', () => {
   });
 
   describe('jsonMerge()', () => {
-    // Behavior (null removes the key) is proven against a real server in
-    // workflows.postgres.integration.test.ts.
-    test('merges the bound patch into the given column', () => {
+    // End-to-end behavior (null removes the key, non-object stored metadata merges as {})
+    // is proven against a real server in workflows.postgres.integration.test.ts and
+    // isolation-environments.live-run.postgres.integration.test.ts.
+    test('guards non-object stored values to {} before merging and stripping null patch keys', () => {
       const sql = postgresDialect.jsonMerge('extra_fields', 3);
-      expect(sql).toStartWith('(extra_fields || $3::jsonb)');
+      expect(sql).toBe(
+        "(CASE WHEN jsonb_typeof(extra_fields) = 'object' THEN extra_fields ELSE '{}'::jsonb END || $3::jsonb) - ARRAY(SELECT key FROM jsonb_each($3::jsonb) WHERE jsonb_typeof(value) = 'null')"
+      );
       expect(sql).not.toContain('$1');
+    });
+
+    test('wraps a compound column expression without precedence ambiguity', () => {
+      const removed = postgresDialect.jsonRemove('metadata', 'approval');
+      const sql = postgresDialect.jsonMerge(removed, 2);
+      expect(sql).toContain(
+        `(CASE WHEN jsonb_typeof(${removed}) = 'object' THEN ${removed} ELSE '{}'::jsonb END || $2::jsonb)`
+      );
     });
   });
 

@@ -990,12 +990,11 @@ export const sqliteDialect: SqlDialect = {
   },
 
   jsonMerge(column: string, paramIndex: number): string {
-    // Top-level, as Postgres `||`: json_patch is RFC 7396, which recurses and deletes a
-    // null at any depth, so a stored input that resolved to null was lost (#5939).
-    // `->` copies each kept value whole; $N (not ?) lets convertPlaceholders bind each use.
+    // Top-level, as Postgres `||` (#5939); non-object values merge as {}.
+    const base = `CASE WHEN (CASE WHEN json_valid(${column}) THEN json_type(${column}) END) = 'object' THEN ${column} ELSE '{}' END`;
     const patch = `$${String(paramIndex)}`;
     return `(SELECT json_group_object(key, json(v)) FROM (
-      SELECT key, ${column} -> fullkey AS v FROM json_each(${column})
+      SELECT key, ${column} -> fullkey AS v FROM json_each(${base})
         WHERE key NOT IN (SELECT key FROM json_each(${patch}))
       UNION ALL SELECT key, ${patch} -> fullkey FROM json_each(${patch}) WHERE type <> 'null'))`;
   },

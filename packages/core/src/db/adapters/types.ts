@@ -119,9 +119,11 @@ export interface SqlDialect {
   readonly rowOrderTieBreaker: string;
 
   /**
-   * SQL expression for a top-level JSON merge (existing || new). A null value in the
-   * patch removes that key on every dialect, so `{ key: null }` is how a caller clears it.
-   * @param column - Column name
+   * SQL expression for a top-level JSON merge (existing || new). Stored values that are
+   * not a JSON object (SQL NULL, JSON null, arrays, scalars, or malformed text on SQLite)
+   * merge as `{}` on every dialect. A null value in the patch removes that key on every
+   * dialect, so `{ key: null }` is how a caller clears it.
+   * @param column - Column name or SQL JSON expression
    * @param paramIndex - Parameter placeholder index
    */
   jsonMerge(column: string, paramIndex: number): string;

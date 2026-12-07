@@ -405,7 +405,7 @@ async function claimRemoval(observed: IsolationEnvironmentRow): Promise<void> {
     async () => {
       const result = await pool.query(
         `UPDATE remote_agent_isolation_environments
-         SET metadata = ${claimMetadataSql(2)}
+         SET metadata = ${getDialect().jsonMerge('metadata', 2)}
          WHERE id = $1 AND status = 'active'${predicate.sql}`,
         [
           observed.id,
@@ -417,20 +417,6 @@ async function claimRemoval(observed: IsolationEnvironmentRow): Promise<void> {
     }
   );
   if (!claimed) throw new WorktreeRegistrationChangedError(observed.id);
-}
-
-/**
- * The removal claim's metadata write. Stored metadata that is not an object reads as {},
- * so the claim replaces it with the owner instead of merging: PostgreSQL's `||` would make
- * an array with no top-level owner, which the settle step and other writers cannot see.
- * This is the one exception to "stored metadata is not rewritten": reads never write, but
- * this claim may replace a non-object value, and a removal that fails then leaves {}. Every
- * reader already reads that value as {}, so nothing a reader sees is lost.
- */
-function claimMetadataSql(param: number): string {
-  const sqlite = getDatabaseType() === 'sqlite';
-  const isObject = sqlite ? "json_type(metadata) = 'object'" : "jsonb_typeof(metadata) = 'object'";
-  return `CASE WHEN ${isObject} THEN ${getDialect().jsonMerge('metadata', param)} ELSE $${String(param)}${sqlite ? '' : '::jsonb'} END`;
 }
 
 /** Drop this process's claim, retiring the registration in the same write when asked. */

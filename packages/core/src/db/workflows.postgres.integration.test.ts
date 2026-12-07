@@ -250,6 +250,22 @@ describe.skipIf(!baseUrl)('workflow runs — real Postgres behavior', () => {
     expect(metadata.unrelated).toBe('keep me');
   });
 
+  test.each(['null', '[1]', '[]', '7', '"hello"', 'true', null])(
+    'merging metadata into non-object stored JSONB %p stores the patch object',
+    async stored => {
+      const id = await seed('running', {});
+      await db.query('UPDATE remote_agent_workflow_runs SET metadata = $1::jsonb WHERE id = $2', [
+        stored,
+        id,
+      ]);
+
+      await workflows.updateWorkflowRun(id, { metadata: { a: 1, cleared: null } });
+
+      expect(await storedMetadata(id)).toEqual({ a: 1 });
+      expect((await workflows.getWorkflowRun(id))?.metadata).toEqual({ a: 1 });
+    }
+  );
+
   test('releasing a write-back claim removes the key and lets it be claimed again', async () => {
     const id = await seed('running', {});
 
