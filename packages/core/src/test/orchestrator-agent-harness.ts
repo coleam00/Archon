@@ -571,14 +571,8 @@ export const mockResolveWorkflowAdoption = mock<typeof WorkflowAdoption.resolveW
 );
 const realWorkflowAdoption = await import('../operations/workflow-adoption');
 mock.module('../operations/workflow-adoption', () => ({
+  ...realWorkflowAdoption,
   resolveWorkflowAdoption: mockResolveWorkflowAdoption,
-  WorkflowAdoptionError: class WorkflowAdoptionError extends Error {
-    constructor(message: string) {
-      super(message);
-      this.name = 'WorkflowAdoptionError';
-    }
-  },
-  assertAdoptionWorktreePolicy: realWorkflowAdoption.assertAdoptionWorktreePolicy,
 }));
 
 mock.module('../orchestrator/prompt-builder', () => ({
