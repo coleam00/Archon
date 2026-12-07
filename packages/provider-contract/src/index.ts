@@ -169,11 +169,13 @@ export {
 } from './information';
 
 export {
+  CONFIG_ERROR_MESSAGE_KEY,
   CONFIG_STRING_NORMALIZATION_KEY,
   configStringNormalizationSchema,
   normalizeConfigString,
   normalizedConfigString,
   snapshotConfigSchema,
+  withConfigError,
 } from './config-schema';
 
 export { nativeToolInputParser } from './native-tools';
