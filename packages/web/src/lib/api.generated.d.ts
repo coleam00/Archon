@@ -8334,7 +8334,7 @@ export interface components {
       node_id: string;
       reason: string;
     };
-    /** @description What a pending run waits for (`kind`), the run that holds it when one does (`heldBy`), and since when. Read it only on a pending run: a cancelled or failed start may keep it. */
+    /** @description What a pending run waits for, the run that holds it when one does, and since when. Read only on a pending run: a cancelled or failed start may keep it. */
     StartWait: {
       /** @enum {string} */
       kind: 'checkout' | 'resource' | 'item' | 'install_hold' | 'run_limit';

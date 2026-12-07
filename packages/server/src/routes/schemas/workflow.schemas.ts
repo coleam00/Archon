@@ -203,10 +203,7 @@ export const cancelledByNodeMetadataSchema = engineCancelledByNodeMetadataSchema
   id: 'CancelledByNodeMetadata',
 });
 
-/**
- * Run metadata stays open-ended, but approval, waits, tool advisories, cost, stop reasons, the
- * cancel node that ended a run and what a pending start waits for are engine-owned and typed.
- */
+/** Run metadata stays open-ended; what the engine owns in it is typed. */
 export const workflowRunMetadataSchema = z
   .object({
     [TOOL_CALL_ATTENTION_METADATA_KEY]: toolCallAttentionArraySchema.optional(),
@@ -214,12 +211,7 @@ export const workflowRunMetadataSchema = z
     wait: workflowWaitContextSchema.optional(),
     [RUN_STOP_REASON_METADATA_KEY]: runStopReasonSchema.optional(),
     [CANCELLED_BY_NODE_METADATA_KEY]: cancelledByNodeMetadataSchema.optional(),
-    [START_WAIT_METADATA_KEY]: startWaitSchema
-      .openapi('StartWait', {
-        description:
-          'What a pending run waits for (`kind`), the run that holds it when one does (`heldBy`), and since when. Read it only on a pending run: a cancelled or failed start may keep it.',
-      })
-      .optional(),
+    [START_WAIT_METADATA_KEY]: startWaitSchema.optional(),
     ...runCostMetadataShape,
   })
   .catchall(z.unknown())

@@ -350,7 +350,7 @@ export function toRun(raw: RawWorkflowRun): Run {
     progress: raw.progress ?? null,
     status: normalizeStatus(raw.status),
     waitingToStart: raw.status === 'pending',
-    startWait: raw.status === 'pending' ? (raw.metadata?.start_wait ?? null) : null,
+    startWait: readStartWait(raw),
     ownerObservation: raw.owner_observation,
     attention: raw.attention ?? null,
     operatorPause: raw.operator_pause ?? null,
@@ -370,6 +370,11 @@ export function toRun(raw: RawWorkflowRun): Run {
     stopReason: raw.metadata?.stop_reason ?? null,
     cancelledByNode: readCancelledByNode(raw.metadata),
   };
+}
+
+/** What a pending run records it waits for; a cancelled or failed start may keep the record. */
+function readStartWait(raw: Pick<RawWorkflowRun, 'status' | 'metadata'>): Run['startWait'] {
+  return raw.status === 'pending' ? (raw.metadata?.start_wait ?? null) : null;
 }
 
 function readCancelledByNode(meta: WorkflowRunMetadata | undefined): Run['cancelledByNode'] {
