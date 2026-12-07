@@ -290,10 +290,13 @@ export function wakeAdmission(admission: ContinuationAdmission): WakeAdmission {
       return { kind: 'run_limit_full', message: refusal.message };
     case 'run_files_retired':
       return { kind: 'unavailable', reason: refusal.message };
+    // Missing on this host only: no record says which host's disk holds the checkout, so the
+    // run may belong to another host's live owner. The pass leaves it as it is and retries.
+    case 'checkout_missing':
+      return { kind: 'unavailable', reason: refusal.message };
     // Reported failed. A wake pass retries it while a removal holds the checkout, and records
     // a give-up once the checkout is gone (`recordCheckoutGone`).
     case 'checkout_released':
-    case 'checkout_missing':
     // Reported failed: the pass fails the run (`stopOnUnknownOutcome`).
     case 'outcome_unknown':
       return { kind: 'failed', error: new Error(refusal.message, { cause: admission.error }) };
@@ -406,10 +409,10 @@ async function endsWithoutRetry(
  * still in progress may fail and leave the checkout in place, so that refusal is retried.
  */
 function checkoutGone(admission: ContinuationAdmission): boolean {
-  if (admission.kind !== 'refused') return false;
-  const { refusal } = admission;
   return (
-    (refusal.kind === 'checkout_released' && refusal.gone) || refusal.kind === 'checkout_missing'
+    admission.kind === 'refused' &&
+    admission.refusal.kind === 'checkout_released' &&
+    admission.refusal.gone
   );
 }
 

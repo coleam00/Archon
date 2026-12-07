@@ -398,21 +398,17 @@ describe('a continuation that cannot go on by itself is ended, not deferred', ()
     expect(mockDeferWorkflowContinuation).toHaveBeenCalledTimes(1);
   });
 
-  test('a run whose working path is gone is given up on as a gone checkout', async () => {
-    mockListDueWorkflowContinuations.mockResolvedValue([run('gone', 'paused', { wait })]);
-    await wakeDueWorkflowContinuations(store, now, async () => ({
+  // No record says which host's disk holds a checkout: another host may still own the run.
+  test('a run whose working path is missing on this host is left as it is and retried', async () => {
+    mockListDueWorkflowContinuations.mockResolvedValue([run('elsewhere', 'paused', { wait })]);
+    const [outcome] = await wakeDueWorkflowContinuations(store, now, async () => ({
       kind: 'refused',
       refusal: { kind: 'checkout_missing', path: '/tmp/worktree', message: 'gone' },
     }));
-    expect(mockUpdateWorkflowRun).toHaveBeenCalledWith('gone', {
-      metadata: {
-        continuation_given_up: expect.objectContaining({
-          reason: 'checkout_gone',
-          path: '/tmp/worktree',
-        }),
-      },
-    });
-    expect(mockDeferWorkflowContinuation).not.toHaveBeenCalled();
+    expect(outcome).toMatchObject({ runId: 'elsewhere', kind: 'unavailable', reason: 'gone' });
+    expect(mockUpdateWorkflowRun).not.toHaveBeenCalled();
+    expect(mockFailWorkflowRun).not.toHaveBeenCalled();
+    expect(mockDeferWorkflowContinuation).toHaveBeenCalledTimes(1);
   });
 });
 
