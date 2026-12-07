@@ -3,6 +3,7 @@ import {
   type ProviderRegistry,
   type PreparedStrictSchemaIssue,
   findPreparedStrictSchemaIssues,
+  requireProvider,
 } from '@archon/provider-contract';
 import {
   type AgentNode,
@@ -101,6 +102,11 @@ export interface ProviderWalkStart {
   scope: WorkflowModelScope;
   assistantModels: Readonly<Record<string, string | undefined>>;
   aiProfile: ResolvedAiProfile | undefined;
+  /**
+   * Given, a node whose provider is not installed fails to resolve, as a run refuses it. A
+   * group is exempt: it calls no provider itself.
+   */
+  providers?: ProviderRegistry;
   /** The workflow-level `persist_sessions` default. */
   persistSessions: boolean;
 }
@@ -119,7 +125,7 @@ export function walkProviderInvokingNodes(
   start: ProviderWalkStart,
   visit: (entry: ProviderInvokingNode) => void
 ): void {
-  const { scope, assistantModels, aiProfile, persistSessions } = start;
+  const { scope, assistantModels, aiProfile, providers, persistSessions } = start;
   for (const node of nodes) {
     const invocation = providerInvocation(node);
     if (invocation.kind === 'none') continue;
@@ -131,7 +137,10 @@ export function walkProviderInvokingNodes(
     const resolve = invocation.kind === 'group' ? resolveNodeModelScope : resolveNodeModel;
     let resolved: ProviderInvokingNode['resolved'];
     try {
-      resolved = { ok: true, resolution: resolve(invoked, scope, assistantModels, aiProfile) };
+      const resolution = resolve(invoked, scope, assistantModels, aiProfile);
+      if (providers && invocation.kind !== 'group' && resolution.provider !== undefined)
+        requireProvider(providers, resolution.provider);
+      resolved = { ok: true, resolution };
     } catch (error) {
       resolved = { ok: false, error };
     }

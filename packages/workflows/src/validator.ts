@@ -9,7 +9,11 @@
  * REST API can use it. This module is the public entry; each resource kind has its own
  * validator in `validator/`.
  */
-import { NoDefaultProviderError, type ProviderRegistry } from '@archon/provider-contract';
+import {
+  NoDefaultProviderError,
+  type ProviderRegistry,
+  UnknownProviderError,
+} from '@archon/provider-contract';
 import { UserAiPrefsError } from './base-ai-profile';
 import { walkProviderInvokingNodes } from './dag/capability-preflight';
 import { readComposedFanOutBody } from './compiled-command';
@@ -145,6 +149,8 @@ function allNodes(nodes: readonly (DagNode | IncludeDirective)[]): (DagNode | In
 
 const PROVIDER_HINT =
   'Run `archon ai default <provider>`, or set `provider:`, a tier, or `@alias`.';
+const UNINSTALLED_PROVIDER_HINT =
+  'Install the provider, or point the tier, `@alias` or `provider:` the node uses at an installed one.';
 
 function unsetModelScope(effort: WorkflowModelScope['effort']): WorkflowModelScope {
   return {
@@ -208,13 +214,18 @@ function resolveInvocations(
       scope,
       assistantModels: models,
       aiProfile: validation.aiProfile,
+      providers: validation.providers,
       persistSessions: workflow.persist_sessions === true,
     },
     ({ node, invoked, resolved, persistSessionsDefault }) => {
       if (!resolved.ok) {
         if (resolved.error instanceof NoDefaultProviderError) {
           const error = new NoDefaultProviderError(validation.providers);
-          validation.issues.push(missingProviderIssue(invoked.id, error));
+          validation.issues.push(missingProviderIssue(invoked.id, error, PROVIDER_HINT));
+        } else if (resolved.error instanceof UnknownProviderError) {
+          validation.issues.push(
+            missingProviderIssue(invoked.id, resolved.error, UNINSTALLED_PROVIDER_HINT)
+          );
         } else if (!recordedModelRefError(resolved.error)) {
           throw resolved.error;
         }
@@ -258,13 +269,13 @@ function providerConflictIssue(
   };
 }
 
-function missingProviderIssue(nodeId: string, error: NoDefaultProviderError): ValidationIssue {
+function missingProviderIssue(nodeId: string, error: Error, hint: string): ValidationIssue {
   return {
     level: 'error',
     field: 'provider',
     nodeId,
     message: error.message,
-    hint: PROVIDER_HINT,
+    hint,
   };
 }
 

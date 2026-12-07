@@ -709,7 +709,11 @@ For AI, bash, and script nodes, the exception to strict stub coverage is a `trig
 
 Add `--default-stubs` to fill omitted reachable AI, bash, and script nodes with the same schema-aware placeholders used by scaffold generation. With `--exec-code`, unstubbed bash/script nodes execute locally instead of receiving placeholders. Explicit values always take precedence. Reached child-workflow nodes still require authored stubs unless fan-out items resolve to `[]`; skipped branches need no stubs. Without `--exec-code`, a reachable `bash:` or `script:` node that arrived through `include:` needs a stub like any other: a stubbed node never runs its body, so the caller's `with:` values are never delivered to it. With `--exec-code` it can run unstubbed and reads those values as described below. Supplied stubs for unknown or unreachable nodes appear in `unusedStubs`, while generated placeholders do not. Whole-output references retain their normal lenient behavior, while invalid strict `$node.output.field` references fail the consuming node exactly as they do in a real run. See [Node Output References](/reference/variables/#node-output-references).
 
-A dry run refuses to start, as the real run does, when an AI node has no provider: the node names none, directly or through its model, and neither the install nor the repo sets a default. Run `archon ai default <provider>` to set one.
+A dry run refuses to start when the real run would refuse the model settings of an AI node, with the same error. Every AI node counts, also one its `when:` would skip. The run refuses a node that:
+
+- has no provider: it names none, directly or through its model, and neither the install nor the repo sets a default. Run `archon ai default <provider>` to set one.
+- uses an `@alias` that is not defined, or a tier that nothing sets.
+- resolves to a provider that is not installed.
 
 A workflow's declared `inputs:` resolve exactly as in a real run: omitted inputs take their declared `default:`, `--input name=value` binds a value (visible in the trace's resolved text), and a missing **required** input or an **undeclared** name fails at the invocation gate with the same errors a real run gives, before any trace output. With `--exec-code`, bash and script nodes also receive the same `INPUTS_<UPPER_SNAKE>` environment variables a real run delivers: run-level inputs, an included block's own inputs, and a script node's `with:` bindings.
 

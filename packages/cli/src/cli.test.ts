@@ -3040,8 +3040,8 @@ it('validate workflows --workflow-source reports the source and only its workflo
 });
 
 // A personal default does not reach a node that names no provider: the install's default
-// decides, and without one every surface refuses what the run refuses.
-it('a node without a provider uses the install default in validate, dry run and run', async () => {
+// decides. Validate and dry run refuse the model bindings the run refuses.
+it('validate and dry run resolve providers as the run does, and refuse what it refuses', async () => {
   const root = mkdtempSync(join(tmpdir(), 'archon-install-default-'));
   const repo = join(root, 'repo');
   const home = join(root, 'home');
@@ -3050,11 +3050,16 @@ it('a node without a provider uses the install default in validate, dry run and 
   const configure = (assistant: string) =>
     writeFileSync(
       join(repo, '.archon', 'config.yaml'),
-      `${assistant}defaults:\n  loadDefaultCommands: false\n  loadDefaultWorkflows: false\n`
+      `${assistant}aliases:\n  '@gone': { provider: retired, model: m }\ndefaults:\n  loadDefaultCommands: false\n  loadDefaultWorkflows: false\n`
     );
   for (const [name, model] of [
     ['bare', ''],
     ['literal', '    model: some-model\n'],
+    ['uninstalled', "    model: '@gone'\n"],
+    [
+      'skipped',
+      "    model: '@nope'\n    depends_on: [no]\n    when: \"$no.output == 'yes'\"\n  - id: no\n    bash: echo no\n",
+    ],
   ])
     writeFileSync(
       join(repo, '.archon', 'workflows', `${name}.yaml`),
@@ -3079,14 +3084,19 @@ it('a node without a provider uses the install default in validate, dry run and 
     cli('workflow', 'run', name, 'hi', '--dry-run', '--default-stubs', '--json');
   try {
     expect((await cli('ai', 'default', 'codex', '--scope', 'user')).status).toBe(0);
-    for (const name of ['bare', 'literal'])
+    for (const [name, message] of [
+      ['bare', NO_DEFAULT_PROVIDER_MESSAGE],
+      ['literal', NO_DEFAULT_PROVIDER_MESSAGE],
+      ['uninstalled', "Unknown provider: 'retired'"],
+      ['skipped', "Unknown alias '@nope'"],
+    ] as const)
       for (const { status, stdout, stderr } of [
         await validate(name),
         await dryRun(name),
         await cli('workflow', 'run', name, 'hi', '--no-worktree'),
       ]) {
         expect(status, stdout + stderr).toBe(1);
-        expect(stdout + stderr).toContain(NO_DEFAULT_PROVIDER_MESSAGE);
+        expect(stdout + stderr).toContain(message);
       }
 
     configure('assistant: claude\n');
