@@ -148,13 +148,19 @@ describe.skipIf(process.platform !== 'win32')('terminateWindowsTree on real proc
       // ended with that root in this fixture, so it could not show the orphan.
       const systemRoot = process.env.SystemRoot ?? 'C:\\Windows';
       const script = [
-        `$p = Start-Process -PassThru -WindowStyle Hidden -FilePath '${process.execPath}' -ArgumentList '-e','setInterval(() => {}, 1000)'`,
+        `$p = Start-Process -PassThru -WindowStyle Hidden -FilePath '${process.execPath}' -ArgumentList '-e "setInterval(() => {}, 1000)"'`,
         '[Console]::Out.WriteLine($p.Id)',
         'Start-Sleep -Seconds 60',
       ].join('; ');
       const root = spawn(
         join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
-        ['-NoProfile', '-NonInteractive', '-Command', script],
+        // Encoded, so Windows argument quoting cannot alter the quotes inside it.
+        [
+          '-NoProfile',
+          '-NonInteractive',
+          '-EncodedCommand',
+          Buffer.from(script, 'utf16le').toString('base64'),
+        ],
         { stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true }
       );
       if (root.pid === undefined) throw new Error('Fixture failed to spawn');
@@ -166,7 +172,10 @@ describe.skipIf(process.platform !== 'win32')('terminateWindowsTree on real proc
         const exited = once(root, 'exit');
         process.kill(root.pid);
         await exited;
-        expect(() => process.kill(childPid, 0)).not.toThrow();
+        // Read from the table, not signal 0, which can misreport a process gone (5216).
+        expect(readWindowsProcesses().rows.find(entry => entry.pid === childPid)?.parentPid).toBe(
+          root.pid
+        );
 
         await expect(terminateWindowsTree(root.pid)).rejects.toThrow(
           `processes ${String(childPid)} name it as their parent`
