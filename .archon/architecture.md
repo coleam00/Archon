@@ -49,7 +49,7 @@ The import columns are each package's declared `@archon/*` dependencies, and `ch
 | Execution isolation | `IIsolationBackend` ([`isolation/src/types.ts`](../packages/isolation/src/types.ts)) | Built in: in-place and container |
 | Persistence | `IWorkflowStore` ([`workflows/src/store.ts`](../packages/workflows/src/store.ts)) | SQL (SQLite or PostgreSQL) or file store; the file store does not carry items |
 
-Details: [publishing plugins](../packages/docs-web/src/content/docs/guides/publishing-plugins.md), [building a community provider](../packages/docs-web/src/content/docs/contributing/adding-a-community-provider.mdx), [database](../packages/docs-web/src/content/docs/reference/database.md), [isolation](direction.md#isolation).
+Details: [publishing plugins](../packages/docs-web/src/content/docs/guides/publishing-plugins.md), [building a community provider](../packages/docs-web/src/content/docs/contributing/adding-a-community-provider.mdx), [writing a forge plugin](../packages/docs-web/src/content/docs/contributing/writing-a-forge-plugin.md), [writing a chat plugin](../packages/docs-web/src/content/docs/contributing/writing-a-chat-plugin.md), [database](../packages/docs-web/src/content/docs/reference/database.md), [isolation](direction.md#isolation).
 
 ### Module layout
 

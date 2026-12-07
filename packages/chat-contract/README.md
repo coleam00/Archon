@@ -4,6 +4,10 @@ The `archon-chat/1` contract for long-lived, out-of-process chat plugins. It dep
 on `@archon/provider-contract` for the symmetric NDJSON JSON-RPC peer and token
 usage schema. It has no engine, database, platform SDK or server dependency.
 
+To build a plugin with it, follow
+[Write a chat plugin](../docs-web/src/content/docs/contributing/writing-a-chat-plugin.md).
+This README describes the contract itself.
+
 `serveChat(plugin, io?)` serves a `ChatPlugin`, using stdin/stdout by default.
 `connectChat(io, expectedDescriptor)` initializes a host connection and checks
 the live descriptor against the installed descriptor. Register `onInbound` and
