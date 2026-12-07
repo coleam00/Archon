@@ -128,12 +128,12 @@ streaming:
 #         - { prefix: 'issue-', kind: issue }
 
 # GitHub App mode (global config only): a token covers its own repository only. List
-# other repositories a project's runs may reach, or `installation` for all of them.
-# See "What a run's token can reach" in the GitHub App guide.
+# other repositories a project's runs may reach; owner/* is every repository the App can
+# reach on that owner. See "What a run's token can reach" in the GitHub App guide.
 # githubApp:
 #   tokenRepositories:
 #     acme/factory: [acme/widgets, acme/docs]
-#     acme/tools: installation
+#     acme/tools: [acme/*, partner/api]
 
 # Server-wide conversation admission
 # Precedence: default (10) < global YAML < MAX_CONCURRENT_CONVERSATIONS.

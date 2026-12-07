@@ -3,10 +3,7 @@ import { tokenReachFor } from './token-reach';
 
 describe('tokenReachFor', () => {
   const settings = {
-    tokenRepositories: {
-      'Acme/Factory': ['acme/widgets', 'other/docs'],
-      'acme/tools': 'installation' as const,
-    },
+    tokenRepositories: { 'Acme/Factory': ['acme/widgets', 'partner/*'] },
   };
 
   test('a project without an entry reaches only its own repository', () => {
@@ -14,14 +11,10 @@ describe('tokenReachFor', () => {
     expect(tokenReachFor(settings, 'acme', 'unlisted')).toEqual([]);
   });
 
-  test('finds the entry whatever the case of the project name', () => {
-    expect(tokenReachFor(settings, 'acme', 'factory')).toEqual([
-      { owner: 'acme', repo: 'widgets' },
-      { owner: 'other', repo: 'docs' },
+  test('finds the entry whatever the case of the project name, reading owner/* as an owner', () => {
+    expect(tokenReachFor(settings, 'ACME', 'factory')).toEqual([
+      { kind: 'repository', owner: 'acme', repo: 'widgets' },
+      { kind: 'owner', owner: 'partner' },
     ]);
-  });
-
-  test('installation passes through', () => {
-    expect(tokenReachFor(settings, 'ACME', 'tools')).toBe('installation');
   });
 });
