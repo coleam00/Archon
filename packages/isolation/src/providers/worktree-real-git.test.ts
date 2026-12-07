@@ -648,6 +648,37 @@ describe('WorktreeProvider against real git', () => {
       }
     });
 
+    test('removes the safe.directory entry an adoption added', async () => {
+      await git(repoPath, 'remote', 'add', 'origin', repoPath);
+      const created = await provider.create(ownedRequest('owned'));
+      if (created.metadata.provenance !== 'created') throw new Error('Expected creation');
+      const grants = async (): Promise<string[]> =>
+        (await git(root, 'config', '--global', '--get-all', 'safe.directory').catch(() => ''))
+          .trim()
+          .split('\n')
+          .filter(Boolean);
+      expect(await grants()).not.toContain(created.workingPath);
+      await git(root, 'config', '--global', '--add', 'safe.directory', repoPath);
+      const previousOwner = process.env.GIT_TEST_ASSUME_DIFFERENT_OWNER;
+      // Git now refuses the checkout on ownership, so adopting it needs an entry.
+      process.env.GIT_TEST_ASSUME_DIFFERENT_OWNER = '1';
+      try {
+        const adopted = await provider.create(ownedRequest('owned'));
+        expect(adopted.metadata.provenance).toBe('adopted');
+        expect(await grants()).toContain(created.workingPath);
+        await provider.destroy(created.workingPath, {
+          canonicalRepoPath: request.canonicalRepoPath,
+          creationId: created.metadata.creationId,
+          branchName: created.branchName,
+        });
+        expect(existsSync(created.workingPath)).toBe(false);
+        expect(await grants()).toEqual([repoPath]);
+      } finally {
+        if (previousOwner === undefined) delete process.env.GIT_TEST_ASSUME_DIFFERENT_OWNER;
+        else process.env.GIT_TEST_ASSUME_DIFFERENT_OWNER = previousOwner;
+      }
+    });
+
     test('refuses, even with force, a checkout another clone registered at the same path', async () => {
       await git(repoPath, 'remote', 'add', 'origin', repoPath);
       const created = await provider.create(ownedRequest('owned'));

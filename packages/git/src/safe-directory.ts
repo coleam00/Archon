@@ -18,6 +18,7 @@ import {
 import { homedir } from 'os';
 import { dirname, join } from 'path';
 import { createLogger } from '@archon/paths';
+import { withoutRepositorySelectors } from './archon-commit';
 import { execFileAsync } from './exec';
 import { waitOutGitLocks } from './lock-wait';
 import type { RepoPath } from './types';
@@ -122,6 +123,9 @@ function isMissing(error: unknown): boolean {
  */
 async function gitAcceptsOwnership(path: string): Promise<boolean> {
   let scratch: string | undefined;
+  // An inherited GIT_DIR (a git hook exports it) would point both calls at that
+  // repository, and the probe would judge its owner instead of the path's.
+  const env = withoutRepositorySelectors(process.env);
   try {
     let probe = path;
     try {
@@ -130,11 +134,12 @@ async function gitAcceptsOwnership(path: string): Promise<boolean> {
       if (!isMissing(error)) throw error;
       scratch = await mkdtemp(join(await nearestExistingAncestor(path), '.archon-owner-probe-'));
       probe = scratch;
-      await execFileAsync('git', ['init', '--quiet', scratch], { timeout: 10000 });
+      await execFileAsync('git', ['init', '--quiet', scratch], { timeout: 10000, env });
     }
     // An empty value clears every safe.directory entry, so only ownership is judged.
     await execFileAsync('git', ['-c', 'safe.directory=', '-C', probe, 'rev-parse', '--git-dir'], {
       timeout: 10000,
+      env,
     });
     return true;
   } catch (err) {

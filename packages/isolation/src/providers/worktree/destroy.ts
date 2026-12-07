@@ -178,13 +178,15 @@ async function releaseGuarded(
  * checkout is already removed, so a failure is reported, not thrown.
  */
 async function dropSafeDirectory(worktreePath: string, warnings: string[]): Promise<void> {
+  let entry = worktreePath;
   try {
-    await removeSafeDirectory(toRepoPath(await canonicalPath(worktreePath)));
+    entry = await canonicalPath(worktreePath);
+    await removeSafeDirectory(toRepoPath(entry));
   } catch (error) {
     warnings.push(
       `Removed the worktree at ${worktreePath} but not the safe.directory entry Archon added for it ` +
         `(${(error as Error).message}); remove it with ` +
-        `\`git config --global --fixed-value --unset-all safe.directory ${worktreePath}\``
+        `\`git config --global --fixed-value --unset-all safe.directory "${entry}"\``
     );
   }
 }

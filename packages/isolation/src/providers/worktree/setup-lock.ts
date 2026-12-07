@@ -83,13 +83,19 @@ export async function addLockedWorktree(
       } catch (error) {
         throw new WorktreeAddError(error instanceof Error ? error : new Error(String(error)));
       }
-      if (addedSafeDirectory) {
-        const { gitDir } = await getGitCheckoutIdentity(worktreePath);
-        await writeFile(join(gitDir, SAFE_DIRECTORY_MARKER), '');
-      }
+      if (addedSafeDirectory) await markSafeDirectoryGrant(worktreePath);
     },
     { allowMissingIndex: !hookExists }
   );
+}
+
+/**
+ * Record in the checkout's Git directory that Archon added its global safe.directory
+ * entry, so destroying the checkout removes that entry and no other.
+ */
+export async function markSafeDirectoryGrant(worktreePath: string): Promise<void> {
+  const { gitDir } = await getGitCheckoutIdentity(worktreePath);
+  await writeFile(join(gitDir, SAFE_DIRECTORY_MARKER), '');
 }
 
 export async function postCheckoutHookExists(repoPath: string): Promise<boolean> {
