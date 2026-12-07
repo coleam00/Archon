@@ -20,11 +20,17 @@ export const startWaitKinds = [
 ] as const;
 
 // Not strict: a newer binary may add a field, and a kind this build does not know reads as none.
-const startWaitSchema = z.object({
-  kind: z.enum(startWaitKinds),
-  heldBy: z.string().min(1).optional(),
-  since: z.string().datetime(),
-});
+export const startWaitSchema = z
+  .object({
+    kind: z.enum(startWaitKinds),
+    heldBy: z.string().min(1).optional(),
+    since: z.string().datetime(),
+  })
+  .meta({
+    id: 'StartWait',
+    description:
+      'What a pending run waits for, the run that holds it when one does, and since when. Read only on a pending run: a cancelled or failed start may keep it.',
+  });
 export type StartWait = z.infer<typeof startWaitSchema>;
 
 /** What a pending run waits for; undefined for any other run, or one this build cannot read. */

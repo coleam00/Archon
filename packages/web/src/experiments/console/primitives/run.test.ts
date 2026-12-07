@@ -700,4 +700,16 @@ describe('a run waiting to start', () => {
     const started = toRun(raw({ id: 'r', workflow_name: 'build', status: 'running' }));
     expect(runStatusLabel(started)).toBe('Running');
   });
+
+  // A cancelled or failed start may keep the record; only a pending run's counts.
+  test('reads what it waits for only while it is pending', () => {
+    const startWait = { kind: 'checkout' as const, heldBy: 'h', since: '2026-12-07T00:00:00.000Z' };
+    const metadata = { start_wait: startWait };
+    expect(
+      toRun(raw({ id: 'p', workflow_name: 'b', status: 'pending', metadata })).startWait
+    ).toEqual(startWait);
+    expect(
+      toRun(raw({ id: 'c', workflow_name: 'b', status: 'cancelled', metadata })).startWait
+    ).toBeNull();
+  });
 });
