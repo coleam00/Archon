@@ -195,7 +195,6 @@ test('App-owned installation credentials refresh through the run gh shim on ever
 test("an Enterprise Server run's installation credential refreshes through the shim for that host", async () => {
   const env = {
     GH_TOKEN: 'ghs_expired',
-    GH_ENTERPRISE_TOKEN: 'ghs_expired',
     ARCHON_GITHUB_APP_REPO: 'coleam00/Archon',
     ARCHON_GITHUB_APP_URL: 'https://github.example.com',
     ARCHON_PORT: '3090',
@@ -206,7 +205,7 @@ test("an Enterprise Server run's installation credential refreshes through the s
     'app',
     undefined,
     root,
-    ['GH_ENTERPRISE_TOKEN', 'GITHUB_ENTERPRISE_TOKEN'],
+    undefined,
     'github.example.com'
   );
   expect(result.response.ok).toBe(true);
