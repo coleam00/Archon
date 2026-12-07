@@ -23,8 +23,9 @@
  *    `tls.connect` and `Bun.connect`, all as properties. `Bun.fetch` cannot be replaced, and a
  *    named import of a built-in (`import { request } from 'node:https'`) keeps the original:
  *    Bun does not refresh named built-in exports.
- * 2. A native program other than Codex, and a child started with `BUN_OPTIONS` cleared (the
- *    Windows run-job escape broker), are not covered.
+ * 2. A child is covered only when its environment keeps `BUN_OPTIONS` and
+ *    `ARCHON_TEST_NETWORK`: one started with an environment of its own, or with `BUN_OPTIONS`
+ *    cleared (the Windows run-job escape broker), is not. Nor is a native program other than Codex.
  * 3. Blame is per `afterEach`: a refusal from `beforeAll` or `afterAll` is raised by a
  *    neighbouring test, and one after the last `afterEach` of a file is dropped.
  */
@@ -63,11 +64,14 @@ function refusal(target: string): Error {
 function isLoopback(host: string | undefined): boolean {
   if (host === undefined || host === '') return true; // Node's default host is localhost.
   const bare = host.replace(/^\[|\]$/g, '').toLowerCase();
-  return (
-    bare === 'localhost' ||
-    bare === '::1' ||
-    /^(::ffff:)?127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(bare)
-  );
+  if (bare === 'localhost') return true;
+  const { isIP } = require('node:net') as typeof import('node:net');
+  if (isIP(bare) === 4) return bare.startsWith('127.');
+  if (isIP(bare) !== 6) return false;
+  // The URL parser writes every spelling of an IPv6 address the same way: `::1`, and an
+  // IPv4-mapped loopback (`::ffff:127.x.y.z`) as `::ffff:7fxx:...`.
+  const canonical = new URL(`http://[${bare}]`).hostname;
+  return canonical === '[::1]' || canonical.startsWith('[::ffff:7f');
 }
 
 /** Throws for a remote destination while the guard is on; `undefined` host means local. */
@@ -82,9 +86,8 @@ const isObject = (value: unknown): value is RequestOptions =>
   typeof value === 'object' && value !== null && !(value instanceof URL);
 const text = (value: unknown): string | undefined =>
   typeof value === 'string' ? value : undefined;
-/** `host` may carry a port (`example.com:443`); `hostname` never does. */
 const hostOf = (options: RequestOptions): string | undefined =>
-  text(options.hostname) ?? text(options.host)?.replace(/:\d+$/, '');
+  text(options.hostname) ?? text(options.host);
 
 /** `http.request(url?, options?, cb?)`: a URL first, options first, or both. */
 function checkHttp(kind: string, args: unknown[]): void {
@@ -101,7 +104,7 @@ function checkHttp(kind: string, args: unknown[]): void {
 
 /** `net.connect(options | port | path, host?)`; `tls.connect` takes the same leading forms. */
 function checkSocket(kind: string, args: unknown[]): void {
-  const [first, second] = args;
+  const [first, second, third] = args;
   if (isObject(first)) {
     if (text(first.path) !== undefined || first.socket !== undefined) return;
     check(kind, hostOf(first), first.port);
@@ -109,6 +112,8 @@ function checkSocket(kind: string, args: unknown[]): void {
   }
   if (typeof first === 'number' || (typeof first === 'string' && /^\d+$/.test(first))) {
     check(kind, text(second) ?? (isObject(second) ? hostOf(second) : undefined), first);
+    // `tls.connect(port, host, options)` takes its host from the options when `host` is unset.
+    if (isObject(third)) check(kind, hostOf(third), first);
   }
   // A non-numeric string is a local socket path.
 }

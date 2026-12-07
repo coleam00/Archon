@@ -2,6 +2,7 @@ import { afterAll, expect, test } from 'bun:test';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { takeNetworkViolations } from './network-guard';
 import { removeTempTree } from './test-utils';
 
 // Each case runs a fixture in its own process: the subject is what a test run and its
@@ -66,4 +67,27 @@ test('a Bun child of a test run is guarded too, and its request throws at once',
   const [exitCode, stderr] = await Promise.all([child.exited, new Response(child.stderr).text()]);
   expect(exitCode).not.toBe(0);
   expect(stderr).toContain(`${GUARD} https.request example.invalid`);
+});
+
+test('every spelling of loopback is allowed, and a TLS host given in options is checked', () => {
+  const net = require('node:net') as typeof import('node:net');
+  const tls = require('node:tls') as typeof import('node:tls');
+  for (const host of [
+    '::1',
+    '0:0:0:0:0:0:0:1',
+    '[::1]',
+    '127.0.0.2',
+    '::ffff:127.0.0.1',
+    'localhost',
+  ]) {
+    // Nothing listens on port 1: the socket fails later, the guard does not throw now.
+    const socket = net.connect({ host, port: 1 });
+    socket.on('error', () => {});
+    socket.destroy();
+  }
+  expect(() => net.connect({ host: '::2', port: 1 })).toThrow('Test network guard');
+  expect(() => tls.connect(443, undefined, { host: 'example.invalid' })).toThrow(
+    'Test network guard'
+  );
+  expect(takeNetworkViolations()).toEqual(['net.connect ::2:1', 'tls.connect example.invalid:443']);
 });
