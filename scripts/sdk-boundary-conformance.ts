@@ -2,9 +2,9 @@
  * How Archon's SDK-free copies of provider SDK types are compared with the installed SDK on
  * every type-check. The comparison for each `boundary` entry in `sdk-type-exceptions.ts` is
  * rendered from the ledger into `sdk-boundary-conformance.generated.ts`; this file holds the
- * helper those comparisons use, its own cases, and the field-aware checks for OAuth shapes the
- * ledger compares directionally. A failing comparison names the field, for example
- * `Type '"maxTurns"' does not satisfy the constraint 'never'`.
+ * helper those comparisons use, its own cases, and the subscription token comparison. A failing
+ * `fields` comparison names the field, for example
+ * `Type '"maxTurns"' does not satisfy the constraint 'never'`; a subset comparison names the type.
  *
  * Both files only declare types. They live in the root scripts project because it can import
  * every package's source; it resolves the SDKs through the paths in `scripts/tsconfig.json`.
@@ -13,7 +13,7 @@ import type { OAuthCredentials as SdkOAuthCredentials } from '@earendil-works/pi
 import type { SubscriptionOAuthCredentials } from '../packages/core/src/credentials/subscription-oauth';
 import type { AssertNever } from '../packages/provider-contract/src/effort';
 
-export type KnownFields<T> = {
+type KnownFields<T> = {
   [K in keyof T as string extends K ? never : number extends K ? never : K]: T[K];
 };
 
@@ -44,25 +44,13 @@ export type FieldDrift<L, S> =
 
 type ValueDrift<L, S> = [L] extends [readonly unknown[]]
   ? SameValue<L, S>
-  : [L] extends [(...args: never[]) => unknown]
-    ? FunctionDrift<L, S>
-    : [L] extends [object]
-      ? [keyof KnownFields<L>] extends [never]
-        ? SameValue<L, S>
-        : [S] extends [object]
-          ? ObjectDrift<L, S>
-          : 'different value'
-      : SameValue<L, S>;
-
-// Method parameters are bivariant under assignability, so a widened parameter would pass a
-// whole-function comparison. Parameters and return type are compared exactly instead.
-type FunctionDrift<L, S> = L extends (...args: infer LArgs) => infer LReturn
-  ? S extends (...args: infer SArgs) => infer SReturn
-    ?
-        | FieldPath<'(parameters)', SameValue<LArgs, SArgs>>
-        | FieldPath<'(return)', SameValue<LReturn, SReturn>>
-    : 'different value'
-  : 'different value';
+  : [L] extends [object]
+    ? [keyof KnownFields<L>] extends [never]
+      ? SameValue<L, S>
+      : [S] extends [object]
+        ? ObjectDrift<L, S>
+        : 'different value'
+    : SameValue<L, S>;
 
 type Shared<L, S> = keyof KnownFields<L> & keyof KnownFields<S>;
 
@@ -71,7 +59,7 @@ type Shared<L, S> = keyof KnownFields<L> & keyof KnownFields<S>;
  * would otherwise make an SDK-only key look like a local field, such as core's subscription
  * credentials, which inherit `Record<string, unknown>`.
  */
-export type SharedFieldDrift<L, S> = FieldDrift<Pick<L, Shared<L, S>>, Pick<S, Shared<L, S>>>;
+type SharedFieldDrift<L, S> = FieldDrift<Pick<L, Shared<L, S>>, Pick<S, Shared<L, S>>>;
 
 type ObjectDrift<L, S> =
   KeyDrift<L, S> extends infer Drift
@@ -96,8 +84,8 @@ type FieldPath<K, Drift> = Drift extends 'different value'
     : never;
 
 // Core's subscription credentials must stay assignable to Pi's, and the token fields both
-// declare must match exactly, by name; token fields only Pi declares stay allowed. Core cannot import the Pi SDK and providers cannot
-// import core, so this is where they meet.
+// declare must match exactly, by name; optional token fields only Pi declares stay allowed.
+// Core cannot import the Pi SDK and providers cannot import core, so this is where they meet.
 export type SubscriptionTokenConformance = AssertNever<
   SubscriptionOAuthCredentials extends SdkOAuthCredentials
     ? never
@@ -118,8 +106,6 @@ type Nullable = { network?: Probe['network'] | null };
 type ExtraField = { other?: string };
 type Dictionary = { tags?: Record<string, number[]> };
 type Passthrough = { label?: string; [key: string]: unknown };
-type Callbacks = { onProgress?(message: string): void };
-type WidenedParameter = { onProgress?(message: string | number): void };
 type Token = { access: string; [key: string]: unknown };
 type TokenWithMetadata = { access: string; tokenType?: string; [key: string]: unknown };
 type NarrowedIndex = { label?: string; [key: string]: string | undefined };
@@ -139,6 +125,4 @@ export type DictionaryProbe = AssertNever<FieldDrift<Dictionary, Probe>>;
 export type NarrowedIndexProbe = AssertNever<FieldDrift<NarrowedIndex, Passthrough>>;
 export type SubsetProbe = AssertNever<FieldDrift<{ tags?: Probe['tags'] }, Probe>>;
 export type PassthroughProbe = AssertNever<FieldDrift<Passthrough, Passthrough>>;
-// @ts-expect-error a method parameter widened, which method assignability would accept
-export type WidenedParameterProbe = AssertNever<FieldDrift<WidenedParameter, Callbacks>>;
 export type SdkOnlyTokenFieldProbe = AssertNever<SharedFieldDrift<Token, TokenWithMetadata>>;

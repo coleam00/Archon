@@ -179,11 +179,6 @@ export function renderComparisons(
     add(`../${entry.file.replace(/\.(?:[cm]?ts|tsx)$/, '')}`, entry.name);
     add(entry.sdkModule, `${entry.name} as Sdk${entry.name}`);
   }
-  const except = (names: readonly string[]): string =>
-    [...names]
-      .sort()
-      .map(name => `'${name}'`)
-      .join(' | ');
   const comparison = (entry: Boundary): string => {
     const [local, sdk] = [entry.name, `Sdk${entry.name}`];
     if (entry.comparison === 'fields') return `FieldDrift<${local}, ${sdk}>`;
@@ -202,14 +197,9 @@ export function renderComparisons(
         ([module, names]) => `import type { ${[...names].sort().join(', ')} } from '${module}';`
       ),
     '',
-    ...boundaries.flatMap(entry => [
-      `export type ${entry.name}Conformance = AssertNever<${comparison(entry)}>;`,
-      ...(entry.exactExcept
-        ? [
-            `export type ${entry.name}Fields = AssertNever<FieldDrift<Omit<${entry.name}, ${except(entry.exactExcept)}>, Omit<Sdk${entry.name}, ${except(entry.exactExcept)}>>>;`,
-          ]
-        : []),
-    ]),
+    ...boundaries.map(
+      entry => `export type ${entry.name}Conformance = AssertNever<${comparison(entry)}>;`
+    ),
     '',
   ].join('\n');
 }

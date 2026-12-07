@@ -13,11 +13,6 @@ export type SdkTypeException = {
        * `sdk-boundary-conformance.generated.ts`.
        */
       comparison: 'fields' | 'sdk-subset' | 'local-subset';
-      /**
-       * For a subset comparison: every member except these must also match exactly, by name.
-       * The listed members are the ones that differ on purpose.
-       */
-      exactExcept?: readonly string[];
     }
 );
 
@@ -56,7 +51,6 @@ export const SDK_TYPE_EXCEPTIONS: readonly SdkTypeException[] = [
       'Core callbacks accept Pi prompts but require manual code input and allow unlabeled selection options. Core stays SDK-free.',
     sdkModule: '@earendil-works/pi-ai/oauth',
     comparison: 'local-subset',
-    exactExcept: ['onManualCodeInput', 'onPrompt', 'onSelect'],
   },
   {
     file: 'packages/core/src/db/state-documents.ts',

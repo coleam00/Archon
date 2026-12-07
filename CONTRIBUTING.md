@@ -108,7 +108,8 @@ matching declared fields, an SDK subset, or a local subset. `bun run
 scripts/check-sdk-type-drift.ts --write` renders one comparison per entry into
 `scripts/sdk-boundary-conformance.generated.ts`, and lint fails when that file is stale.
 Every type-check compiles it, with `FieldDrift` and its own cases from
-`scripts/sdk-boundary-conformance.ts`; a failing comparison names the drifting field.
+`scripts/sdk-boundary-conformance.ts`; a failing matching-fields comparison names the
+drifting field, and a failing subset comparison names the type.
 Removed collisions must lose their ledger entries; stale entries fail lint. The generated Codex protocol
 is excluded with the provider package; `generate:codex-protocol` owns it.
 
