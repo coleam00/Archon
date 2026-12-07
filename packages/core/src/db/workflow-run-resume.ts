@@ -230,7 +230,7 @@ async function casResumeRun(
   id: string,
   prior: PriorRunRow,
   cursor: ResumeClaimCursor | undefined,
-  workingPath: string | null
+  workingPath: string | null = null
 ): Promise<WorkflowRun | undefined> {
   const dialect = getDialect();
   const { metadataPatch, events } = resumeTransition({
@@ -287,10 +287,29 @@ async function casResumeRun(
   return normalizeWorkflowRun(row);
 }
 
+/**
+ * Whether a run in `status` can be resumed. One that ended another way gets no refusal about its
+ * checkout: the resume's write matches nothing, and it is reported as not resumable.
+ */
+const canResume = (status: WorkflowRun['status']): boolean =>
+  status === 'failed' || !isTerminalRunStatus(status);
+
+/** Why the run cannot continue at its checkout or, with none recorded, at `workingPath`. */
+async function resumePlaceRefusal(
+  query: TransactionQuery,
+  id: string,
+  prior: PriorRunRow,
+  workingPath: string | undefined
+): Promise<Error | undefined> {
+  const moved = movedCheckoutRefusal({ id, working_path: prior.working_path }, workingPath);
+  if (moved && canResume(workflowRunStatusSchema.parse(prior.status))) return moved;
+  return runCheckoutReleased(query, id, workingPath);
+}
+
 export async function resumeWorkflowRun(
   id: string,
   cursor?: ResumeClaimCursor,
-  use?: CheckoutUse
+  use: CheckoutUse = {}
 ): Promise<CheckoutClaimedRun> {
   requireOwnerlessLease(id, cursor);
   let updateResult:
@@ -316,18 +335,9 @@ export async function resumeWorkflowRun(
       if (isAutomaticClaim(cursor) && (await holdsUnknownOutcome(query, id, prior)))
         return { rowCount: 0 };
       const status = workflowRunStatusSchema.parse(prior.status);
-      // A run that ended another way gets no checkout refusal: the write below matches nothing,
-      // and it is reported as not resumable.
-      const resumable = status === 'failed' || !isTerminalRunStatus(status);
-      const workingPath = use?.workingPath ?? null;
       // Refused before any write, so the run keeps its status.
-      const moved = movedCheckoutRefusal(
-        { id, working_path: prior.working_path },
-        use?.workingPath
-      );
-      if (moved && resumable) return { refused: moved };
-      const released = await runCheckoutReleased(query, id, workingPath);
-      if (released) return { refused: released };
+      const refused = await resumePlaceRefusal(query, id, prior, use.workingPath);
+      if (refused) return { refused };
       // A paused or running run still holds its item; a failed one gave it up.
       const held =
         prior.status === 'failed' && prior.item_id != null
@@ -340,11 +350,11 @@ export async function resumeWorkflowRun(
       if (full) return { busy: full };
       // After what clears by itself, as in the claim.
       const { heldBy, ...checkout } = await claimCheckout(query, id, status, use);
-      if (heldBy && resumable)
+      if (heldBy && canResume(status))
         return { refused: new ResumeCheckoutHeldError(id, status, heldBy.runId) };
       const busy = await claimResourceSlot(query, id, prior, cursor);
       if (busy) return { busy };
-      const admitted = await casResumeRun(query, id, prior, cursor, workingPath);
+      const admitted = await casResumeRun(query, id, prior, cursor, use.workingPath);
       return admitted ? { admitted: { ...admitted, ...checkout } } : { rowCount: 0 };
     });
   } catch (error) {
