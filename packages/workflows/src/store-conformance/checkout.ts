@@ -201,10 +201,7 @@ export function describeCheckoutConformance(getHarness: () => WorkflowStoreHarne
     for (const run of [grandchild, second]) await store.cancelWorkflowRun(run.id);
     // The parent holds the checkout first, and does not hide the run of another node behind it.
     const other = await child('other');
-    await expect(takeSlot(other)).rejects.toMatchObject({
-      name: 'CheckoutHeldError',
-      holderRunId: first.id,
-    });
+    expect(await takeSlot(other)).toEqual({ kind: 'run', id: first.id });
     expect(await status(other)).toBe('pending');
     await store.cancelWorkflowRun(first.id);
     expect(await takeSlot(other)).toBeNull();
@@ -226,7 +223,7 @@ export function describeCheckoutConformance(getHarness: () => WorkflowStoreHarne
     expect((await store.getWorkflowRun(low))?.status).toBe('pending');
   });
 
-  test('a start waits for a full slot before its checkout is decided', async () => {
+  test('a start with a resource waits for a held checkout, also while a slot is free', async () => {
     const { store } = getHarness();
     const path = '/checkout/full';
     const takeSlot = (run: WorkflowRun, mutates = true) => {
@@ -239,19 +236,15 @@ export function describeCheckoutConformance(getHarness: () => WorkflowStoreHarne
       };
       return store.admitPendingRun({ resource: 'full', capacity: 1, launch });
     };
-    const holder = await create(path);
-    expect(await takeSlot(holder)).toBeNull();
-    await store.claimPendingWorkflowRun(holder.id);
+    // The holder works outside the resource, so the only slot is free.
+    const holder = await running(path);
     const next = await create(path);
     expect(await takeSlot(next)).toEqual({ kind: 'run', id: holder.id });
-    await store.completeWorkflowRun(holder.id, { duration_ms: 1 });
-    // Now the slot is free, and a run outside the resource has taken the checkout.
-    const outside = await running(path);
-    await expect(takeSlot(next)).rejects.toMatchObject({
-      name: 'CheckoutHeldError',
-      holderRunId: outside.id,
-    });
-    expect(await takeSlot(await create(path), false)).toBeNull();
+    expect(await status(next)).toBe('pending');
+    const reader = await create(path);
+    expect(await takeSlot(reader, false)).toBeNull();
+    for (const run of [reader, holder]) await store.cancelWorkflowRun(run.id);
+    expect(await takeSlot(next)).toBeNull();
   });
 
   test('a failed run is refused its held checkout before its full slot', async () => {

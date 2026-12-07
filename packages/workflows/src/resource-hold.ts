@@ -17,8 +17,7 @@ import {
   type PreparedWorkflowLaunch,
 } from './schemas/resource-start';
 import { describeRunLimit, type RunLimit } from './schemas/run-limit';
-import { checkoutInUseMessage } from './checkout-in-use-message';
-import { CheckoutHeldError, InstallHeldError, RunLimitError } from './store/errors';
+import { InstallHeldError, RunLimitError } from './store/errors';
 import { requireTerminalStatusWrite } from './terminal-status-write';
 
 let cachedLog: ReturnType<typeof createLogger> | undefined;
@@ -113,23 +112,30 @@ export async function waitForTurn(input: {
 /**
  * The hold behind `blocker`. A run of the same workflow on the same item holds the item,
  * not a slot: admission checks the item first and reports the holding run either way.
+ * A run in the same checkout is reported as its holder: the start waits for it at any capacity.
  */
 async function resourceHold(
   deps: WorkflowDeps,
   workflowRun: WorkflowRun,
   resource: string,
-  blocker: ResourceBlocker
+  blocker: ResourceBlocker,
+  cwd: string
 ): Promise<StartHold> {
-  if (blocker.kind === 'run' && workflowRun.item_id !== null) {
-    const holder = await deps.store.getWorkflowRun(blocker.id);
-    if (
-      holder?.item_id === workflowRun.item_id &&
-      holder.workflow_name === workflowRun.workflow_name
-    ) {
-      const item = await deps.store.getItem(workflowRun.item_id);
-      return itemHold(item?.key ?? workflowRun.item_id, blocker.id, holder.workflow_name);
-    }
+  const holder = blocker.kind === 'run' ? await deps.store.getWorkflowRun(blocker.id) : null;
+  if (
+    workflowRun.item_id !== null &&
+    holder?.item_id === workflowRun.item_id &&
+    holder.workflow_name === workflowRun.workflow_name
+  ) {
+    const item = await deps.store.getItem(workflowRun.item_id);
+    return itemHold(item?.key ?? workflowRun.item_id, blocker.id, holder.workflow_name);
   }
+  if (holder?.working_path === cwd)
+    return {
+      waiting: `run ${holder.id} ('${holder.workflow_name}'), which holds this checkout. The run takes a slot on resource '${resource}' once that run ends.`,
+      refusal: `Run ${holder.id} ('${holder.workflow_name}') holds this checkout; the start does not wait.`,
+      log: { resource, blocker },
+    };
   const held = `${blocker.kind === 'run' ? 'held by run' : 'behind queued start'} ${blocker.id}`;
   return {
     waiting: `resource '${resource}' (${held}). The run starts when a slot frees.`,
@@ -182,29 +188,6 @@ export async function cancelUnstarted(
     { workflowRunId: runId, site: 'workflow.start_refused' }
   );
   return { success: false, workflowRunId: runId, error };
-}
-
-/** Refuse a start whose checkout another run holds, saying what can be done about the holder. */
-export async function refuseHeldCheckout(
-  deps: WorkflowDeps,
-  platform: IWorkflowPlatform,
-  conversationId: string,
-  refusal: CheckoutHeldError
-): Promise<WorkflowExecutionResult> {
-  const holder = await deps.store.getWorkflowRun(refusal.holderRunId);
-  return cancelUnstarted(
-    deps,
-    platform,
-    conversationId,
-    refusal.runId,
-    holder
-      ? {
-          error: `Workflow already active on this path (${holder.status}): ${holder.workflow_name}`,
-          message: checkoutInUseMessage(platform, holder),
-        }
-      : { error: refusal.message, message: `❌ **Workflow not started**: ${refusal.message}` },
-    refusal.holderRunId
-  );
 }
 
 /**
@@ -281,13 +264,11 @@ export async function holdWorkflowResource(
       } catch (error) {
         if (error instanceof InstallHeldError) lastHeld = installHold(error.hold);
         else if (error instanceof RunLimitError) lastHeld = runLimitHold(error.runLimit);
-        else if (error instanceof CheckoutHeldError)
-          return { done: await refuseHeldCheckout(deps, platform, conversationId, error) };
         else return { done: await endResourceWait(deps, workflowRun, resource, error, refuse) };
         return { held: lastHeld };
       }
       if (!blocker) return { done: undefined };
-      lastHeld = await resourceHold(deps, workflowRun, resource, blocker);
+      lastHeld = await resourceHold(deps, workflowRun, resource, blocker, cwd);
       return { held: lastHeld };
     },
   });

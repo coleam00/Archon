@@ -8,6 +8,7 @@ import {
   type CheckoutClaimedRun,
 } from './store';
 import { captureWorkflowTerminal, createLogger } from '@archon/paths';
+import { checkoutInUseMessage } from './checkout-in-use-message';
 import { fanOutOf } from './checkout-rule';
 import { recordCheckoutSample, sampleCheckout, type CheckoutSample } from './checkout-observation';
 import type { IWorkflowPlatform, WorkflowDeps } from './deps';
@@ -32,7 +33,7 @@ import { ContinuedItemProjectError, type WorkflowRunOrigin } from './schemas/wor
 import { requireTerminalStatusWrite } from './terminal-status-write';
 import { refusePendingStart } from './start-refusal';
 import {
-  refuseHeldCheckout,
+  cancelUnstarted,
   holdWorkflowResource,
   installHold,
   itemHold,
@@ -429,6 +430,29 @@ async function claimPendingRun(
       checkoutShared: claimed.checkoutShared,
     },
   };
+}
+
+/** Refuse a start whose checkout another run holds, saying what can be done about the holder. */
+async function refuseHeldCheckout(
+  deps: WorkflowDeps,
+  platform: IWorkflowPlatform,
+  conversationId: string,
+  refusal: CheckoutHeldError
+): Promise<WorkflowExecutionResult> {
+  const holder = await deps.store.getWorkflowRun(refusal.holderRunId);
+  return cancelUnstarted(
+    deps,
+    platform,
+    conversationId,
+    refusal.runId,
+    holder
+      ? {
+          error: `Workflow already active on this path (${holder.status}): ${holder.workflow_name}`,
+          message: checkoutInUseMessage(platform, holder),
+        }
+      : { error: refusal.message, message: `❌ **Workflow not started**: ${refusal.message}` },
+    refusal.holderRunId
+  );
 }
 
 /**

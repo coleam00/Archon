@@ -1,7 +1,7 @@
 /**
  * The order the SQL stores give their refusals in, run by the SQLite and PostgreSQL integration
  * tests. The run limit clears by itself and often frees the checkout too, so it answers before
- * a held checkout wherever a run is admitted. The file store has no run limit; what it shares
+ * a held checkout at the claim and the resume. The file store has no run limit; what it shares
  * of the order is in the store conformance (`store-conformance/checkout.ts`).
  */
 import { expect, test } from 'bun:test';
@@ -15,7 +15,7 @@ import {
 export function describeSqlAdmissionOrderConformance(
   makeHarness: () => Promise<WorkflowStoreHarness>
 ): void {
-  test('a full run limit is reported before a held checkout by claim, slot and resume', async () => {
+  test('a full run limit is reported before a held checkout by claim and resume, and after it by the slot step', async () => {
     const harness = await makeHarness();
     const { store } = harness;
     const path = '/checkout/limit-order';
@@ -61,16 +61,13 @@ export function describeSqlAdmissionOrderConformance(
       ];
       const refusals = async () =>
         (await Promise.allSettled(admissions())).map(result =>
-          result.status === 'rejected' ? (result.reason as Error).name : result.value
+          result.status === 'rejected' ? (result.reason as Error).name : result.value?.id
         );
       await setRunLimit(1);
-      expect(await refusals()).toEqual(['RunLimitError', 'RunLimitError', 'RunLimitError']);
+      // The slot step waits for either, and reports the checkout's holder first.
+      expect(await refusals()).toEqual(['RunLimitError', holder.id, 'RunLimitError']);
       await setRunLimit(9);
-      expect(await refusals()).toEqual([
-        'CheckoutHeldError',
-        'CheckoutHeldError',
-        'ResumeCheckoutHeldError',
-      ]);
+      expect(await refusals()).toEqual(['CheckoutHeldError', holder.id, 'ResumeCheckoutHeldError']);
     } finally {
       await harness.close();
     }

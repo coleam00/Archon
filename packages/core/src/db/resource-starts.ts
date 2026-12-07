@@ -1,4 +1,3 @@
-import { pendingRunSlot } from '@archon/workflows/pending-run-slot';
 import { storedBindingRefusal } from '@archon/workflows/schemas/binding-refusal';
 import { WORKFLOW_NOTICE_LIMITS } from '@archon/workflows/workflow-notice';
 import { insertWorkflowEvent } from './workflow-events';
@@ -76,7 +75,7 @@ export {
 export { listUnreadableQueuedStarts } from './unreadable-queue';
 import { WorkflowStatusReadError } from './workflow-run-reads';
 import { toHydratedTimestamp } from './timestamps';
-import { CheckoutHeldError, InstallHeldError } from '@archon/workflows/store';
+import { InstallHeldError } from '@archon/workflows/store';
 
 /** Start requests are the run holder's durable FIFO waiters for a resource slot. */
 async function admitExisting(
@@ -238,16 +237,16 @@ export async function admitPendingRun(input: {
       run.rows[0]?.parent_run_id == null
         ? undefined
         : await checkoutSharers(query, id, launch.execution.cwd);
-    const { waitFor, checkoutHeldBy } = pendingRunSlot(
+    const blocker = resourceStartBlocker(
       await resourceStartOccupancy(query, input.resource, capacity, { sharers }),
       launch,
+      DIRECT_START_HOST_ID,
       itemId == null ? null : String(itemId)
     );
-    if (waitFor) return waitFor;
+    if (blocker) return blocker;
     // Thrown: the caller waits for the limit, not a resource. A sub-run of a counted tree passes.
     const refusal = await runLimitRefusal(query, id);
     if (refusal) throw refusal;
-    if (checkoutHeldBy) throw new CheckoutHeldError(id, checkoutHeldBy, launch.execution.cwd);
     await query(
       `INSERT INTO remote_agent_resource_start_requests
          (id, resource_key, host_id, overlap_policy, status, launch, admitted_at)
