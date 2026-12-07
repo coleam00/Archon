@@ -23,6 +23,8 @@ Fresh `--branch` runs first reuse a healthy active task worktree registered in A
 ## Related
 
 - [Build a community provider](/contributing/adding-a-community-provider/), including how native SDK events map to the provider contract
+- [Write a forge plugin](/contributing/writing-a-forge-plugin/)
+- [Write a chat plugin](/contributing/writing-a-chat-plugin/)
 - [Provider capabilities](/reference/provider-capabilities/)
 - [Forge operations](/reference/forge/)
 - [Database](/reference/database/)
