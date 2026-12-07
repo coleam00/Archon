@@ -4,7 +4,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter, Route, Routes } from 'react-router';
 import { NeedsYouPage } from './NeedsYouPage';
 import { ProjectNeedsYouPage } from './ProjectNeedsYouPage';
-import { toRun, type AttentionEntry, type ItemAsk, type RunsAttention } from '../primitives/run';
+import { toRun, type TextEntry, type ItemAsk, type RunsAttention } from '../primitives/run';
 import { invalidate, set } from '../store/cache';
 import { K } from '../store/keys';
 
@@ -26,7 +26,7 @@ const ask = (ref: string, project: string): ItemAsk => ({
   options: [{ id: 'go', does: 'Goes on.', cost: 'Nothing.' }],
 });
 
-const entry = (kind: AttentionEntry['kind'], key: string): AttentionEntry => ({
+const entry = (kind: TextEntry['kind'], key: string): TextEntry => ({
   ref: `${kind}:${key}`,
   kind,
   project: { key: 'acme/web', codebaseId: 'web', name: 'web' },
