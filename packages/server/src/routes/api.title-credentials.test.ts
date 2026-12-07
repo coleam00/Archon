@@ -244,11 +244,6 @@ describe('Web title credential isolation', () => {
     requireUserAiPrefs.mockRejectedValueOnce(new Error('read failed'));
     await post();
     expect(requireUserAiPrefs).toHaveBeenCalledWith('requesting-user');
-
-    // Without per-user GitHub, a title for nobody runs on the install's login.
-    delete process.env.GITHUB_APP_ID;
-    findUser.mockRejectedValueOnce(new Error('lookup failed'));
-    await post();
     // Title generation starts by resolving the credential it would run on.
     expect(listCredentials).not.toHaveBeenCalled();
     expect(send).not.toHaveBeenCalled();

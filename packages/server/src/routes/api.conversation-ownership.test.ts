@@ -753,11 +753,16 @@ describe('dispatch identity and lookup failures', () => {
       body: JSON.stringify({ message: 'hello' }),
     });
   for (const { name, call } of [...DISPATCHES, { name: 'create', call: create }]) {
-    test(`${name}: off enforcement, a failed identity lookup reaches core as unresolved`, async () => {
-      webAuthEnabled = true;
+    test(`${name}: off enforcement, a failed identity lookup is a 503 that writes nothing`, async () => {
       usersDown = true;
-      expect((await call(makeApp(), 'alice')).status).toBe(200);
-      expect(mockHandleMessage.mock.calls[0]?.[3]).toMatchObject({ actor: { kind: 'unresolved' } });
+      const response = await call(makeApp(), 'alice');
+      expect(response.status).toBe(503);
+      expect(await response.json()).toEqual({
+        error: expect.stringContaining('could not identify the user'),
+      });
+      expect(mockGetOrCreateConversation).not.toHaveBeenCalled();
+      expect(mockAddMessage).not.toHaveBeenCalled();
+      expect(mockHandleMessage).not.toHaveBeenCalled();
     });
 
     test(`${name}: off enforcement, a request without an identity stays unidentified`, async () => {
@@ -794,6 +799,12 @@ describe('dispatch identity and lookup failures', () => {
       expectNoEffects(ingress);
     });
   }
+
+  test('cancel: a stop starts nothing, so a failed identity lookup does not refuse it', async () => {
+    usersDown = true;
+    const cancel = INGRESSES.find(i => i.name === 'cancel')!;
+    expect((await cancel.call(makeApp(), 'alice')).status).toBe(200);
+  });
 });
 
 describe('refused uploads', () => {

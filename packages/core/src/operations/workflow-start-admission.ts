@@ -10,7 +10,7 @@ import {
 import type { DispatchScope } from '../orchestrator/dispatch/scope';
 import type { Conversation } from '../types';
 import { resolveWorkflowSourceRoot } from '../utils/workflow-source-root';
-import type { RunActor } from './run-authorization';
+import { executionUserIdOf, type StartActor } from './run-authorization';
 import type { ResolvedRunContinuation } from './workflow-continuation';
 
 /** One start by workflow name, as the run route receives it. */
@@ -23,7 +23,7 @@ export interface WorkflowStart {
   inputs: Readonly<Record<string, string>> | undefined;
   /** Set when the start adopts or supersedes another run. */
   declaredContinuation: ResolvedRunContinuation | undefined;
-  actor: RunActor;
+  actor: StartActor;
 }
 
 /**
@@ -74,7 +74,7 @@ export async function workflowStartRefusal(start: WorkflowStart): Promise<string
   const verdict = await judgeSignatureGates(
     {
       conversationId: start.conversationId,
-      userId: actor.kind === 'user' ? actor.userId : undefined,
+      userId: executionUserIdOf(actor),
       options: { inputs: start.inputs },
     },
     request.definition,

@@ -1,11 +1,15 @@
 import type { Context } from 'hono';
-import type { Conversation, RunActor, User } from '@archon/core';
+import type { Conversation, RunActor, StartActor, User } from '@archon/core';
 import * as conversationDb from '@archon/core/db/conversations';
 import {
   isConversationVisible,
   type ConversationVisibility,
 } from '@archon/core/db/conversation-visibility';
 import * as userDb from '@archon/core/db/users';
+import {
+  requireStartActor,
+  UserLookupFailedError,
+} from '@archon/core/operations/run-authorization';
 import * as workflowDb from '@archon/core/db/workflows';
 import { getAuth, isWebAuthEnabled, isConversationOwnershipEnforced } from '../auth';
 // Imported from the pure config module rather than the barrel: route tests mock
@@ -83,6 +87,24 @@ export async function resolveRunActor(c: Context): Promise<RunActor> {
   if (lookup.kind === 'user') return { kind: 'user', userId: lookup.user.userId };
   if (lookup.kind === 'failed') return { kind: 'unresolved', error: lookup.error };
   return { kind: isWebAuthEnabled() ? 'unidentified' : 'operator' };
+}
+
+/**
+ * Who a route that can start work acts for. A failed lookup is the request's 503, so the
+ * route calls this before it writes anything. Under enforcement the caller was already
+ * resolved on the strict path.
+ */
+export async function resolveStartActor(
+  c: Context,
+  visibility: ConversationVisibility
+): Promise<{ actor: StartActor } | { error: Response }> {
+  if (visibility.kind === 'owner') return { actor: { kind: 'user', userId: visibility.userId } };
+  try {
+    return { actor: requireStartActor(await resolveRunActor(c)) };
+  } catch (error) {
+    if (error instanceof UserLookupFailedError) return { error: apiError(c, 503, error.message) };
+    throw error;
+  }
 }
 
 /** The caller's user id, undefined for an anonymous request. Throws when the lookup failed. */
@@ -224,28 +246,34 @@ export async function authorizeConversation(
 }
 
 /**
- * Dispatch uses the web adapter's identity and the same caller that authorized
- * the row. Solo installs may dispatch to an absent row, but never through a
- * failed lookup.
+ * The web row a dispatch or stop names. Solo installs may name an absent row, but never
+ * through a failed row lookup.
  */
-export async function authorizeDispatchConversation(
+export async function authorizeWebConversation(
   c: Context,
   platformId: string
-): Promise<{ conversation: Conversation | null; actor: RunActor } | { error: Response }> {
+): Promise<
+  { conversation: Conversation | null; visibility: ConversationVisibility } | { error: Response }
+> {
   try {
     if (isConversationOwnershipEnforced()) {
-      const access = await authorizeConversation(c, { webPlatformId: platformId }, 'write');
-      if ('error' in access) return access;
-      const actor: RunActor =
-        access.visibility.kind === 'owner'
-          ? { kind: 'user', userId: access.visibility.userId }
-          : await resolveRunActor(c);
-      return { conversation: access.conversation, actor };
+      return await authorizeConversation(c, { webPlatformId: platformId }, 'write');
     }
     const conversation = await conversationDb.getConversationByPlatformId('web', platformId);
-    return { conversation, actor: await resolveRunActor(c) };
+    return { conversation, visibility: { kind: 'all' } };
   } catch (err: unknown) {
     getLog().error({ err, conversationId: platformId }, 'conversation_lookup_failed');
     return { error: apiError(c, 500, 'Failed to load conversation') };
   }
+}
+
+/** The web row a dispatch names and who it acts for: the caller that authorized the row. */
+export async function authorizeDispatchConversation(
+  c: Context,
+  platformId: string
+): Promise<{ conversation: Conversation | null; actor: StartActor } | { error: Response }> {
+  const access = await authorizeWebConversation(c, platformId);
+  if ('error' in access) return access;
+  const starter = await resolveStartActor(c, access.visibility);
+  return 'error' in starter ? starter : { conversation: access.conversation, actor: starter.actor };
 }

@@ -7,7 +7,8 @@ import {
 import { unlink } from 'fs/promises';
 import { type OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
 import type { Context } from 'hono';
-import type { AttachedFile, Conversation, HandleMessageContext, RunActor } from '@archon/core';
+import type { AttachedFile, Conversation, HandleMessageContext, StartActor } from '@archon/core';
+import { executionUserIdOf } from '@archon/core/operations/run-authorization';
 import { generateTitleForUser, resolveTitleRequest, createWorkflowDeps } from '@archon/core';
 import { workflowStartRefusal } from '@archon/core/operations/workflow-start-admission';
 import { parseWorkflowRunConfig } from '@archon/core/config';
@@ -364,7 +365,7 @@ async function parseJsonRunRequest(c: Context): Promise<Parsed<RunLaunchRequest>
 interface RunLaunch {
   workflowName: string;
   request: RunLaunchRequest;
-  actor: RunActor;
+  actor: StartActor;
   savedFiles: AttachedFile[];
 }
 
@@ -408,7 +409,7 @@ async function recordLaunchMessage(
   webAdapter: WebAdapter
 ): Promise<boolean> {
   const { workflowName, request, savedFiles, actor } = launch;
-  const userId = actor.kind === 'user' ? actor.userId : undefined;
+  const userId = executionUserIdOf(actor);
   const meta =
     savedFiles.length > 0
       ? { files: savedFiles.map(f => ({ name: f.name, mimeType: f.mimeType, size: f.size })) }
@@ -425,7 +426,7 @@ async function recordLaunchMessage(
     return false;
   }
   webAdapter.setConversationDbId(request.conversationId, conv.id);
-  if (actor.kind !== 'unresolved' && !conv.title) {
+  if (!conv.title) {
     // Resolve the `small` tier (config tiers + per-user prefs) instead of the raw
     // assistant default (#1855). Both calls never throw.
     void resolveTitleRequest(conv.ai_assistant_type, userId).then(titleRequest =>
