@@ -9,6 +9,7 @@ import { executeWorkflow, type ExecuteWorkflowOptions } from './executor';
 import type { ResolvedRunModelOverrides } from './model-validation';
 import type { JsonValue } from './output-ref';
 import { resolveWorkflowName } from './router';
+import { checkoutUse } from './store';
 import { RUN_AI_CONFIGURATION_METADATA_KEY } from './run-ai-configuration';
 import {
   assertRunCredentials,
@@ -54,39 +55,6 @@ import type { BaseRunDefinitions } from './schemas/run-metadata';
 
 /** Depth cap on the `workflow:` sub-run tree (D9). A node nested deeper fails fast. */
 const CHILD_WORKFLOW_DEPTH_CAP = 5;
-
-/** Safety bound on the descendant walk (guards a corrupted run tree). */
-const MAX_DESCENDANT_RUNS = 64;
-
-/**
- * Collect the transitive descendant run ids of `rootId` via a bounded downward walk
- * of `parent_run_id` (#2121 Phase 2). Used to exclude a run's own sub-run children
- * from its path-lock: they share the checkout by design, so a parent resumed while
- * still blocked on a paused child must not self-cancel against that child. Throws
- * are the caller's to handle (it fails closed).
- */
-export async function gatherDescendantRunIds(
-  deps: WorkflowDeps,
-  rootId: string
-): Promise<string[]> {
-  const out: string[] = [];
-  const queue: string[] = [rootId];
-  const seen = new Set<string>([rootId]);
-  let processed = 0;
-  while (queue.length > 0 && processed < MAX_DESCENDANT_RUNS) {
-    const id = queue.shift();
-    if (id === undefined) break;
-    processed++;
-    const children = await deps.store.findChildRuns(id);
-    for (const c of children) {
-      if (seen.has(c.id)) continue;
-      seen.add(c.id);
-      out.push(c.id);
-      queue.push(c.id);
-    }
-  }
-  return out;
-}
 
 /**
  * A child launch reads its parent's source before the child runs. The parent releases
@@ -155,13 +123,12 @@ interface ChildRunStart {
 /**
  * Start (or resume a failed) child workflow run in-process for a `workflow:` node
  * (#2121 Phase 2). Reuses the FULL executeWorkflow lifecycle for the child —
- * run-record creation, path-lock, artifacts, credential/model resolution, resume,
+ * run-record creation, the checkout rule, artifacts, credential/model resolution, resume,
  * terminal output — and returns the child's node-facing outcome.
  *
  * The runtime cycle guard + depth cap live here (include:'s guard is load-time and
- * does not cover runtime targets). The child shares the parent's checkout;
- * executeWorkflow derives the ancestor chain from the child's own parent_run_id
- * to exclude it from the path-lock.
+ * does not cover runtime targets). The child shares the parent's checkout,
+ * which the checkout rule allows along one line of runs.
  * Ordinary failures return a `{ status: 'failed' }` outcome so the calling node
  * fails cleanly rather than the whole DAG throwing. Lifecycle interruptions
  * propagate because the child has no trustworthy terminal outcome to return.
@@ -595,9 +562,9 @@ async function startChildRun(
   try {
     if (!resumeChild) return proceed(await createChildRun(launch, plan));
     if (resumeChild.kind === 'failed') {
-      return proceed(await resumeFailedChildRun(launch, resumeChild.run, plan.source));
+      return proceed(await resumeFailedChildRun(launch, resumeChild.run, plan));
     }
-    return proceed(await recoverCancelledChildRun(launch, resumeChild.run, plan.source));
+    return proceed(await recoverCancelledChildRun(launch, resumeChild.run, plan));
   } catch (err) {
     return refuse(
       `Failed to create sub-run '${launch.args.childWorkflowName}': ${(err as Error).message}`
@@ -615,17 +582,18 @@ function inheritedChildOptions(
 async function resumeFailedChildRun(
   launch: ChildLaunch,
   childRun: WorkflowRun,
-  childSource: PreparedWorkflowSource
+  plan: ChildRunPlan
 ): Promise<ChildRunStart> {
   // A parent continued by itself claims the child as an automatic continuation, so the
   // store refuses it if the child holds an unknown outcome by the time of the claim.
   const hydrated = await hydrateResumableRun(
     launch.deps,
     childRun,
-    launch.parentClaimedByHand ? undefined : { kind: 'redrive' }
+    launch.parentClaimedByHand ? undefined : { kind: 'redrive' },
+    checkoutUse(plan.workflow)
   );
   return {
-    opts: { ...hydrated, ...inheritedChildOptions(launch, childSource) },
+    opts: { ...hydrated, ...inheritedChildOptions(launch, plan.source) },
     runId: hydrated.preCreatedRun.id,
   };
 }
@@ -633,13 +601,16 @@ async function resumeFailedChildRun(
 async function recoverCancelledChildRun(
   launch: ChildLaunch,
   childRun: WorkflowRun,
-  childSource: PreparedWorkflowSource
+  plan: ChildRunPlan
 ): Promise<ChildRunStart> {
   const { deps } = launch;
   const inspection = await inspectResumableRun(deps, childRun);
   // `restoreRunState` decides which rows survive, as it does for a hydrated resume.
   const priorNodeSessions = await deps.store.listWorkflowRunNodeSessions(childRun.id);
-  const preCreatedRun = await deps.store.recoverCancelledFanOutRun(childRun.id);
+  const preCreatedRun = await deps.store.recoverCancelledFanOutRun(
+    childRun.id,
+    checkoutUse(plan.workflow)
+  );
   return {
     opts: {
       preCreatedRun,
@@ -647,7 +618,7 @@ async function recoverCancelledChildRun(
       priorUsage: inspection.priorUsage,
       priorNodeSessions,
       claimedByHand: launch.parentClaimedByHand,
-      ...inheritedChildOptions(launch, childSource),
+      ...inheritedChildOptions(launch, plan.source),
     },
     runId: preCreatedRun.id,
   };
@@ -768,7 +739,7 @@ async function executeChildRun(
     // executeWorkflow's EARLY setup (config load, getCodebaseEnvVars, token
     // resolution) fires BEFORE the status→running flip and BEFORE its own catch-all,
     // stranding the pre-created child at 'pending' (or 'running' on a later window) —
-    // a non-terminal row that holds the working-path lock. `cancelWorkflowRun` (NOT
+    // a non-terminal row that holds its checkout. `cancelWorkflowRun` (NOT
     // failWorkflowRun, whose `WHERE status='running'` would miss the 'pending' case)
     // flips any non-terminal child to 'cancelled' and no-ops on a child that reached
     // completed/cancelled on its own.

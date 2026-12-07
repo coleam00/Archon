@@ -16,6 +16,7 @@ import {
   buildComposeView,
   buildNoticeTerminalBlocks,
   buildSettledNoticeBlocks,
+  buildStallNoticeBlocks,
   parseNoticeAction,
 } from './blocks';
 import { SlackAdapter, splitConversationId, type SlackMessageRef } from './adapter';
@@ -25,7 +26,7 @@ import { logFailure } from './log';
 const UNUSABLE_CONTROL =
   ':warning: This control could not be read. Answer in the Archon web console.';
 
-type OpenNotice = Exclude<ChatAttentionNotice, { type: 'terminal' }>;
+type OpenNotice = Exclude<ChatAttentionNotice, { type: 'terminal' | 'stalled' }>;
 
 /** Where a notice control was used: the notice message, when Slack names it, and who acted. */
 interface Origin {
@@ -81,14 +82,18 @@ export class SlackAttentionNotices {
       return {};
     }
     const [channel, threadTs] = splitConversationId(destination);
-    const { blocks, fallbackText } = buildAttentionNoticeBlocks(notice);
+    const { blocks, fallbackText } =
+      notice.type === 'stalled'
+        ? buildStallNoticeBlocks(notice)
+        : buildAttentionNoticeBlocks(notice);
     const { ts } = await client.chat.postMessage({
       channel,
       thread_ts: threadTs,
       text: fallbackText,
       blocks,
     });
-    if (!ts) return {};
+    // A stall has no controls to close and no follow-up to thread.
+    if (notice.type === 'stalled' || !ts) return {};
     this.remember(`${channel}:${ts}`, notice);
     return { conversationId: `${channel}:${threadTs ?? ts}` };
   }

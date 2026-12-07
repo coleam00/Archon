@@ -290,7 +290,7 @@ export function runWorkflowEngineContractTests(
           expect(run).toEqual(resumed);
           entered.resolve();
           await ready.promise;
-          return { cwd: '/prepared', options: { codebaseId: 'prepared-codebase' } };
+          return { cwd: '/tmp/ops', options: { codebaseId: 'prepared-codebase' } };
         },
       });
       await entered.promise;
@@ -298,8 +298,36 @@ export function runWorkflowEngineContractTests(
       ready.resolve();
       const admission = await pending;
       await admission.settled;
-      expect(executionCwd).toBe('/prepared');
+      expect(executionCwd).toBe('/tmp/ops');
       expect(executionCodebase).toBe('prepared-codebase');
+    });
+
+    it('fails the admitted run, and executes nothing, when preparation moves it to another checkout', async () => {
+      let failed: string | undefined;
+      let loaded = false;
+      const store = resumableStore({
+        resumeWorkflowRun: async () => makeRun(),
+        failWorkflowRun: async id => {
+          failed = id;
+          return { failed: true };
+        },
+      });
+      const engine = makeEngine(
+        makeDeps(providers, store, {
+          loadConfig: async () => {
+            loaded = true;
+            return defaultConfig();
+          },
+        })
+      );
+      await expect(
+        engine.resume({
+          ...resumeCallInput(),
+          run: makeRun({ status: 'failed' }),
+          prepareExecution: async () => ({ cwd: '/held-by-another-run' }),
+        })
+      ).rejects.toThrow('checkout it recorded');
+      expect([failed, loaded]).toEqual(['run-123', false]);
     });
 
     it.each(['setup', ...RESUME_FORBIDDEN_OPTIONS])(
@@ -329,7 +357,7 @@ export function runWorkflowEngineContractTests(
             run: makeRun({ status: 'paused' }),
             prepareExecution: async () => {
               if (field === 'setup') throw new Error('setup rejected');
-              return { cwd: '/prepared', options: { [field]: {} } };
+              return { cwd: '/tmp/ops', options: { [field]: {} } };
             },
           })
         );

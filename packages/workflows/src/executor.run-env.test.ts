@@ -347,6 +347,7 @@ describe('GitHub credentials', () => {
     ['https://github.com/acme/demo.GIT', 'token'],
     ['https://github.com/acme//demo', 'token'],
     ['ssh://git@github.com/acme/demo#x.git', 'token', 'demo#x'],
+    ['ssh://git@github.com/acme/demo?synthetic-secret', 'token', 'demo?synthetic-secret'],
     ['https://github.com/acme/demo/tree/main', 'fail'],
     ['https://github.com/a/../acme/demo', 'fail'],
     ['git@github.com:acme', 'fail'],

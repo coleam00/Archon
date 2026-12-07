@@ -6126,12 +6126,21 @@ export interface components {
       | 'workflow_notice'
       | 'stall_message'
       | 'fan_out_instances';
-    WebPushPayload: {
-      runId: string;
-      workflowName: string;
-      /** @enum {string} */
-      kind: 'gate' | 'attention' | 'terminal';
-    };
+    WebPushPayload:
+      | {
+          runId: string;
+          workflowName: string;
+          /** @enum {string} */
+          kind: 'gate' | 'attention' | 'terminal';
+        }
+      | {
+          runId: string;
+          workflowName: string;
+          /** @enum {string} */
+          kind: 'stalled';
+          nodeId: string;
+          tools: string[];
+        };
     RunAttention:
       | {
           /** @enum {string} */

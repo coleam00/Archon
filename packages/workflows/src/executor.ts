@@ -56,7 +56,12 @@ import {
 } from './schemas';
 import type { WorkflowRunConfigInput } from './schemas/run-config';
 import { RUN_GRAPH_METADATA_KEY, runGraphSchema } from './schemas/terminal-record';
-import { executionClaim, type PersistedNodeOutput, type PriorFailedNode } from './store';
+import {
+  executionClaim,
+  type CheckoutClaimedRun,
+  type PersistedNodeOutput,
+  type PriorFailedNode,
+} from './store';
 import type { ResumeCause } from './run-resume';
 import { requireTerminalStatusWrite } from './terminal-status-write';
 import { PackSettingsError } from './pack-settings';
@@ -79,7 +84,7 @@ function getLog(): ReturnType<typeof createLogger> {
  */
 type ResumePayload =
   | {
-      preCreatedRun: WorkflowRun;
+      preCreatedRun: CheckoutClaimedRun;
       priorCompletedNodes?: Map<string, PersistedNodeOutput>;
       /** The prior pass's failures; replayed only when `resumeCause` is `continue_after_wait`. */
       priorFailedNodes?: Map<string, PriorFailedNode>;

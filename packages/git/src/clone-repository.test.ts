@@ -300,6 +300,23 @@ describe('git utilities', () => {
       );
     }
 
+    test('a failed clone neither logs nor returns the credential in its address', async () => {
+      execSpy.mockRestore();
+      // Git refuses a target that is not empty before it contacts the host.
+      const target = trackTempRoot(await mkdtemp(join(tmpdir(), 'archon-clone-occupied-')));
+      await writeFile(join(target, 'file'), '');
+      const result = await git.cloneRepository(
+        'ssh://user:synthetic-secret@host.invalid/owner/repo',
+        repo(target)
+      );
+      expect(result.ok).toBe(false);
+      const records = mockLogger.error.mock.calls;
+      expect(records).not.toEqual([]);
+      const shown = Bun.inspect([result, records], { depth: 10 });
+      expect(shown).not.toContain('synthetic-secret');
+      expect(shown).toContain('host.invalid/owner/repo');
+    });
+
     test('sanitizes authenticated clone failures before returning or logging them', async () => {
       const token = 'unexpected-error-token-654';
       execSpy.mockRejectedValue(

@@ -96,7 +96,6 @@ export interface ResolveWorkflowAdoptionArgs {
     branchExists?: (repoPath: string, branch: string) => Promise<boolean>;
     currentBranch?: (workingPath: string) => Promise<string | null>;
     getRun: IWorkflowStore['getWorkflowRun'];
-    getActiveRunByPath: IWorkflowStore['getActiveWorkflowRunByPath'];
     findEnvironmentByPath: IWorkflowHostStore['isolation']['findLatestByCodebaseAndWorkingPath'];
   };
   /** Codebase of the NEW run; cross-workflow is fine, cross-codebase is not. */
@@ -121,9 +120,8 @@ async function defaultCurrentBranch(workingPath: string): Promise<string | null>
  *  1. The adopted run must exist, be terminal, and share the new run's codebase.
  *     A live run refuses with a respond/resume/abandon pointer — adoption never
  *     takes a running run's lane.
- *  2. Its worktree still recorded AND on disk → reuse that path dirty-as-is,
- *     unless another LIVE run holds the same path (the terminal row no longer
- *     holds the lock; whoever does wins).
+ *  2. Its worktree still recorded AND on disk → reuse that path dirty-as-is.
+ *     Whether another live run works there is the admission decision's to refuse.
  *  3. Else its branch still exists → check out that exact branch in a worktree.
  *  4. Else refuse, naming what is missing.
  */
@@ -194,8 +192,7 @@ async function loadAdoptableRun(
 
 /**
  * Lane 2: the adopted run's worktree still exists — inherit it as-is, dirty
- * state and all. A live run holding the same path refuses: two writers on one
- * checkout is a collision, not continuation.
+ * state and all.
  */
 async function reuseWorktreeLane(
   args: ResolveWorkflowAdoptionArgs,
@@ -216,13 +213,6 @@ async function reuseWorktreeLane(
       `Cannot adopt run '${adoptedRunId}': its worktree at '${workingPath}' ` +
         `was recorded on branch '${historicalBranch}' but is now on ` +
         `'${actualBranch ?? 'detached HEAD'}'. Restore the recorded branch or start a fresh run.`
-    );
-  }
-  const liveHolder = await args.deps.getActiveRunByPath(workingPath);
-  if (liveHolder && liveHolder.id !== adoptedRunId) {
-    throw new WorkflowAdoptionError(
-      `Cannot adopt run '${adoptedRunId}': its worktree at '${workingPath}' ` +
-        `is held by live run '${liveHolder.id}' (${liveHolder.status}). Let it finish first.`
     );
   }
   return { kind: 'reuse-worktree', environment };

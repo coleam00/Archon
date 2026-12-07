@@ -23,7 +23,12 @@ import { executeWorkflow, type ExecuteWorkflowOptions } from '../executor';
 import { resolveWorkflow } from '../graph-plan';
 import type { ResolvedWorkflow, WorkflowDefinition, WorkflowRun } from '../schemas';
 import type { CheckoutObservation } from '../schemas/checkout-observation';
-import type { IWorkflowStore, ObservabilityEventInput, PersistedNodeOutput } from '../store';
+import type {
+  CheckoutClaimedRun,
+  IWorkflowStore,
+  ObservabilityEventInput,
+  PersistedNodeOutput,
+} from '../store';
 import { workflowStoreDouble } from '../test-utils';
 import { substituteWorkflowVariables } from '../workflow-variables';
 
@@ -184,11 +189,10 @@ export function makeStore(overrides: Partial<IWorkflowStore> = {}): IWorkflowSto
       listUnfinishedRuns: mock(async () => []),
       releasePausedRunSlot: mock(async () => ({ released: false })),
       findWorkflowRunsByIdPrefix: mock(async () => []),
-      getActiveWorkflowRunByPath: mock(async () => null),
       findChildRuns: mock(async () => []),
       getRunAncestry: mock(async () => []),
       createWorkflowRun: mock(async () => makeRun()),
-      claimPendingWorkflowRun: mock(async () => makeRun()),
+      claimPendingWorkflowRun: mock(async () => ({ ...makeRun(), checkoutShared: false })),
       pendingRunSlotFull: mock(async () => false),
       recordWorkflowRunCheckoutBaseline: mock(
         async (_id: string, baseline: CheckoutObservation) => baseline
@@ -346,9 +350,9 @@ export function makeRun(overrides: Partial<WorkflowRun> = {}): WorkflowRun {
 
 /** The options that continue `run` with these nodes already completed. */
 export function resumeOf(
-  run: WorkflowRun,
+  run: CheckoutClaimedRun,
   completed: [string, PersistedNodeOutput][] = []
-): { preCreatedRun: WorkflowRun; priorCompletedNodes: Map<string, PersistedNodeOutput> } {
+): { preCreatedRun: CheckoutClaimedRun; priorCompletedNodes: Map<string, PersistedNodeOutput> } {
   return { preCreatedRun: run, priorCompletedNodes: new Map(completed) };
 }
 

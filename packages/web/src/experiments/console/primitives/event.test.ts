@@ -755,9 +755,10 @@ describe('toRunEvent — container lifecycle (DB rows)', () => {
 });
 
 test.each([
-  { baseline: false, label: 'Attention notice sent' },
-  { baseline: true, label: 'Attention baseline recorded' },
-])('attention audit rows stay out of agent text ($label)', ({ baseline, label }) => {
+  { row: {}, label: 'Attention notice sent' },
+  { row: { baseline: true }, label: 'Attention baseline recorded' },
+  { row: { baseline: true, delivered: true }, label: 'Attention notice sent' },
+])('attention audit rows stay out of agent text ($row: $label)', ({ row, label }) => {
   expect(
     toRunEvent(
       raw({
@@ -765,7 +766,7 @@ test.each([
         data: {
           destination: 'web-push',
           key: 'review:pause-1',
-          ...(baseline ? { baseline: true } : {}),
+          ...row,
         },
       })
     )

@@ -1,5 +1,5 @@
 import { createLogger } from '@archon/paths';
-import { parseGitRemote } from '@archon/paths/git-remote';
+import { maskRemoteCredentials, parseGitRemote } from '@archon/paths/git-remote';
 import { delimiter, join } from 'path';
 import { removeArtifactFile, writeArtifactFile } from './artifact-writes';
 import {
@@ -102,7 +102,7 @@ export async function resolveWorkflowGithubEnvironment(
 async function resolveAppInstallationForWorkflow(
   deps: WorkflowGithubDeps,
   codebase: WorkflowGithubCodebase | undefined
-): Promise<{ token: string; repo: string; app: GithubApp } | undefined> {
+): Promise<{ token: string; repo: string; remote: string; app: GithubApp } | undefined> {
   const app = deps.githubApp;
   if (!codebase || !app) return undefined;
   const record = typeof codebase === 'string' ? await deps.store.getCodebase(codebase) : codebase;
@@ -111,8 +111,9 @@ async function resolveAppInstallationForWorkflow(
   if (!parsed) return undefined;
   const token = await app.resolveInstallationToken(parsed.owner, parsed.repo);
   if (!token) throw new Error('GitHub App token resolution returned no installation token');
-  getLog().debug({ owner: parsed.owner, repo: parsed.repo }, 'workflow.bot_github_token_injected');
-  return { token, repo: `${parsed.owner}/${parsed.repo}`, app };
+  const remote = maskRemoteCredentials(record.repository_url);
+  getLog().debug({ remote }, 'workflow.bot_github_token_injected');
+  return { token, repo: `${parsed.owner}/${parsed.repo}`, remote, app };
 }
 
 /**
@@ -126,14 +127,14 @@ async function resolveAppInstallationForWorkflow(
  * so a PATH key here would sit beside the inherited `Path`.
  */
 function resolveGithubCliShimEnv(
-  installation: { repo: string; app: GithubApp },
+  installation: { repo: string; remote: string; app: GithubApp },
   runPath: string | undefined
 ): Record<string, string> {
   const port = process.env.ARCHON_PORT;
   if (process.platform === 'win32' || !port) {
     getLog().warn(
       {
-        repo: installation.repo,
+        remote: installation.remote,
         reason: process.platform === 'win32' ? 'windows_unsupported' : 'archon_port_unset',
       },
       'workflow.gh_token_refresh_unavailable'
