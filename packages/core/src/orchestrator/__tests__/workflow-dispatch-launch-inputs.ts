@@ -86,6 +86,21 @@ export function registerLaunchInputTests(fixture: ReturnType<typeof setupRouting
     expect(opts.inputs).toEqual({ diff: 'D1' });
   });
 
+  // A chat start runs inside its conversation's lock, so it is refused on a held checkout
+  // instead of waiting behind the answer that would free it (#6955).
+  test('a fresh foreground chat start refuses a held checkout instead of waiting for it', async () => {
+    mockGetOrCreateConversation.mockReturnValueOnce(Promise.resolve(makeDispatchConversation()));
+    mockGetCodebase.mockReturnValueOnce(Promise.resolve(makeCodebase()));
+    mockHandleCommand.mockReturnValueOnce(Promise.resolve(fixture.makeWorkflowResult()));
+
+    await handleMessage(makeForegroundPlatform(), 'conv-1', '/workflow run test-workflow', {
+      actor: operator,
+    });
+
+    const opts = mockExecuteWorkflow.mock.calls[0]?.[7] as { refuseHeldCheckout?: boolean };
+    expect(opts.refuseHeldCheckout).toBe(true);
+  });
+
   test('threads context.workflowInputs into dispatchBackgroundWorkflow — the console default path', async () => {
     // Fresh web runs never touch the executeWorkflow branches, so dropping
     // the map here would ship a console run form that silently does nothing.

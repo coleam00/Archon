@@ -3832,7 +3832,7 @@ nodes:
 `mutates_checkout: false` is a **workflow-level** field asserting that the run does not write
 to its checkout, so the engine skips the checkout rule for it. It defaults to `true`: one run at a time
 works in the checkout, from its admission until it ends, paused or not. A hand start onto a
-held checkout is refused before it runs, or waits if the workflow declares a `resource`;
+held checkout waits for the holding run to end, or is refused with `--no-wait`;
 [trigger admission](/guides/workflow-triggers/#choose-a-resource-capacity-and-overlap-policy)
 queues or skips it according to `overlap`. It is author-declared on purpose: the author of a
 review or research workflow is the one who knows it only reads. Children launched by

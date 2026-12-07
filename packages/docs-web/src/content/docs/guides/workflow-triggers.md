@@ -963,7 +963,7 @@ A hand start of a full resource waits as a `pending` run and prints `Waiting for
 
 An included workflow runs inside its parent's run and takes no slot of its own. A `workflow:` sub-run takes none when one of its ancestor runs already holds the same resource, so a workflow that runs another declaring its resource holds one slot. A sub-run whose ancestors hold no slot on its resource waits for one like a hand start. A workflow without `resource:` that no binding starts takes no slot; a start of it on an item still waits for another run of it on that item ([one run of a workflow per item](#one-run-of-a-workflow-per-item)).
 
-A hand start of a workflow that declares a resource waits for its item the same way. While another run of the workflow holds the item, the slot is not given to it even when one is free, and it prints `Waiting for item '<key>'` instead of the resource. It also waits, with a slot free, while another run holds its checkout, and the message names that run.
+A hand start of a workflow that declares a resource waits for its item the same way. While another run of the workflow holds the item, the slot is not given to it even when one is free, and it prints `Waiting for item '<key>'` instead of the resource. It also waits, with a slot free, while another run holds its checkout, and the message names that run. A start of a workflow without `resource:` waits for a held checkout the same way. A binding start admitted before its checkout path was known, which finds the checkout held only when it runs, waits too, keeping the slot and item admission gave it. A waiting start records what it waits for on its run (`metadata.start_wait`).
 
 ## Hold all new starts on an install
 

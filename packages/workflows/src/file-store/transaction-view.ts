@@ -56,6 +56,7 @@ import {
   operatorPauseWrite,
 } from '../store';
 import { EXECUTION_OWNER_METADATA_KEY } from '../schemas/run-metadata';
+import { START_WAIT_METADATA_KEY } from '../schemas/start-wait';
 import {
   isTerminalRunStatus,
   isWorkflowWaitContext,
@@ -407,6 +408,7 @@ export function createTransactionView(
       if (run?.status !== 'pending') return null;
       run.status = 'running';
       run.metadata[EXECUTION_OWNER_METADATA_KEY] = currentExecutionOwner();
+      delete run.metadata[START_WAIT_METADATA_KEY];
       run.working_path ??= workingPath ?? null;
       run.last_activity_at = new Date();
       return structuredClone(run);

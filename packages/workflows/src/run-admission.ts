@@ -10,7 +10,6 @@ import {
   type CheckoutClaimedRun,
 } from './store';
 import { captureWorkflowTerminal, createLogger } from '@archon/paths';
-import { checkoutInUseMessage, formatRunCommand } from './checkout-in-use-message';
 import { fanOutOf } from './checkout-rule';
 import { recordCheckoutSample, sampleCheckout, type CheckoutSample } from './checkout-observation';
 import type { IWorkflowPlatform, WorkflowDeps } from './deps';
@@ -30,17 +29,22 @@ import {
   SUBRUN_METADATA_KEYS,
   runInputsMetadata,
 } from './schemas';
-import { readResourceStartOrigin } from './schemas/resource-start';
 import type { CheckoutSharedEventData } from './schemas/workflow-event';
-import { ContinuedItemProjectError, type WorkflowRunOrigin } from './schemas/workflow-run';
+import {
+  ContinuedItemProjectError,
+  isTerminalRunStatus,
+  type WorkflowRunOrigin,
+} from './schemas/workflow-run';
 import { requireTerminalStatusWrite } from './terminal-status-write';
 import { refusePendingStart } from './start-refusal';
 import {
-  cancelUnstarted,
+  checkoutHold,
   holdWorkflowResource,
   installHold,
   itemHold,
   refuseStart,
+  type StartHold,
+  type TurnAttempt,
   runLimitHold,
   waitForTurn,
 } from './resource-hold';
@@ -328,8 +332,13 @@ async function refuseRunBeforeClaim(
 /**
  * Take the workflow's resource slot, win execution ownership of a pending row, then sample
  * the checkout the run starts from. While another run of the workflow holds the run's item,
- * or the install hold is set, the claim waits for it like a full resource, or is refused
- * under `noWait`. A start whose checkout another run holds is refused at once.
+ * another run holds its checkout, or the install hold is set, the claim waits for it like a
+ * full resource, or is refused under `noWait`. A start admitted before its claim (a trigger's)
+ * keeps the slot and item admission gave it while it waits for its checkout.
+ *
+ * A held checkout is refused instead of waited for in two cases, where the wait would block
+ * what has to free it: `refuseHeldCheckout` (a chat start), and a holder that is the caller's
+ * own run or one of its ancestors (`CheckoutHeldError.heldByCaller`), decided at every attempt.
  */
 async function claimPendingRun(
   deps: WorkflowDeps,
@@ -339,7 +348,7 @@ async function claimPendingRun(
   workflow: ResolvedWorkflow,
   workflowRun: WorkflowRun,
   execContext: NonNullable<ExecuteWorkflowOptions['execContext']>,
-  { onExecutionClaimed, noWait }: ExecuteWorkflowOptions
+  { onExecutionClaimed, noWait, refuseHeldCheckout, callerRunId }: ExecuteWorkflowOptions
 ): Promise<RunPhase<{ sample: CheckoutSample } & Pick<CheckoutClaimedRun, 'checkoutShared'>>> {
   // Decided before any wait: a run that recorded another checkout can never start here.
   const claimPath = await recordedSpelling(workflowRun, cwd);
@@ -360,6 +369,11 @@ async function claimPendingRun(
   );
   if (refused) return { stopped: true, result: refused };
   const claim: { run?: CheckoutClaimedRun | null; error?: unknown } = {};
+  const use = { ...checkoutUse(workflow), ...(callerRunId === undefined ? {} : { callerRunId }) };
+  // A checkout is held until its holder ends, so while that run is live and this start still
+  // pending there is nothing to ask the claim, which takes the admission lock.
+  let heldCheckout: { holderRunId: string; hold: StartHold } | undefined;
+  const start = { deps, platform, conversationId, workflowRun, refuseHeldCheckout };
   const itemRefused = await waitForTurn({
     deps,
     platform,
@@ -367,30 +381,20 @@ async function claimPendingRun(
     workflowRun,
     noWait: noWait === true,
     attempt: async () => {
+      if (heldCheckout && (await checkoutStillHeld(deps, workflowRun.id, heldCheckout)))
+        return { held: heldCheckout.hold };
+      heldCheckout = undefined;
       try {
-        claim.run = await deps.store.claimPendingWorkflowRun(
-          workflowRun.id,
-          claimPath,
-          checkoutUse(workflow)
-        );
+        claim.run = await deps.store.claimPendingWorkflowRun(workflowRun.id, claimPath, use);
       } catch (error) {
-        if (error instanceof WorkflowItemHeldError)
-          return { held: itemHold(error.itemKey, error.holderRunId, error.workflow) };
-        if (error instanceof InstallHeldError) return { held: installHold(error.hold) };
-        if (error instanceof RunLimitError) return { held: runLimitHold(error.runLimit) };
-        if (error instanceof CheckoutHeldError)
-          return {
-            done: await refuseHeldCheckout(deps, platform, conversationId, workflowRun, error),
-          };
-        // The claim refused before writing anything, so the start is refused with the fix.
-        if (error instanceof ConcurrencyConfigError || error instanceof CheckoutMovedError)
-          return {
-            done: await refuseStart(deps, platform, conversationId, workflowRun, error.message),
-          };
-        // No claimant can start it, so this process, which knows why, ends it with the reason.
-        if (error instanceof PendingClaimRefusedError)
-          return { done: await failRefusedClaim(deps, platform, conversationId, error) };
-        claim.error = error;
+        const turn = await claimRefusalTurn(start, error);
+        if (turn === undefined) {
+          claim.error = error;
+          return { done: undefined };
+        }
+        if ('held' in turn && error instanceof CheckoutHeldError)
+          heldCheckout = { holderRunId: error.holderRunId, hold: turn.held };
+        return turn;
       }
       return { done: undefined };
     },
@@ -447,57 +451,74 @@ async function claimPendingRun(
 }
 
 /**
- * Refuse a start whose checkout another run holds. One by hand is cancelled, saying what can be
- * done about the holder; one a trigger made fails (`failHeldTriggerStart`).
+ * Whether the checkout `held` names is still held against this start: its holder is live and
+ * the start still pending. Read without a lock; anything else sends the start back to the claim,
+ * which decides under the lock.
  */
-async function refuseHeldCheckout(
+async function checkoutStillHeld(
   deps: WorkflowDeps,
-  platform: IWorkflowPlatform,
-  conversationId: string,
-  workflowRun: WorkflowRun,
-  refusal: CheckoutHeldError
-): Promise<WorkflowExecutionResult> {
-  if (readResourceStartOrigin(workflowRun.metadata) !== undefined)
-    return failHeldTriggerStart(deps, platform, conversationId, refusal);
-  const holder = await deps.store.getWorkflowRun(refusal.holderRunId);
-  return cancelUnstarted(
-    deps,
-    platform,
-    conversationId,
-    refusal.runId,
-    holder
-      ? {
-          error: `Workflow already active on this path (${holder.status}): ${holder.workflow_name}`,
-          message: checkoutInUseMessage(platform, holder),
-        }
-      : { error: refusal.message, message: `❌ **Workflow not started**: ${refusal.message}` },
-    refusal.holderRunId
-  );
+  runId: string,
+  held: { holderRunId: string }
+): Promise<boolean> {
+  const [own, holder] = await Promise.all([
+    deps.store.getWorkflowRunStatus(runId),
+    deps.store.getWorkflowRunStatus(held.holderRunId),
+  ]);
+  return own === 'pending' && holder !== null && !isTerminalRunStatus(holder);
 }
 
 /**
- * Fail a trigger's start whose checkout another run holds. Nobody reads its refusal as it
- * happens, and nobody cancelled it, so it ends like any other launch failure: attention lists it
- * on its item, and it can be resumed. The directory is recorded for that resume only after the
- * run failed, because a pending run that recorded one holds it.
+ * What the claim's refusal `error` makes of the attempt: a hold to wait behind, or the start's
+ * end. Undefined for an error the claim does not refuse with, which may hide a committed claim.
  */
-async function failHeldTriggerStart(
-  deps: WorkflowDeps,
-  platform: IWorkflowPlatform,
-  conversationId: string,
-  { runId, holderRunId, workingPath }: CheckoutHeldError
-): Promise<WorkflowExecutionResult> {
-  // Attention shows only the start of an error, so this one leaves the long path out.
-  const error = `Run ${holderRunId} holds this run's checkout. Once it is done: ${formatRunCommand(platform, 'resume', runId)}`;
-  const { failed } = await requireTerminalStatusWrite(
-    deps.store.failWorkflowRun(runId, error, { pendingOnly: true, exitReason: 'launch_failed' }),
-    { workflowRunId: runId, site: 'workflow.trigger_checkout_held' }
+async function claimRefusalTurn(
+  start: Parameters<typeof heldCheckoutTurn>[0],
+  error: unknown
+): Promise<TurnAttempt | undefined> {
+  const { deps, platform, conversationId, workflowRun } = start;
+  if (error instanceof WorkflowItemHeldError)
+    return { held: itemHold(error.itemKey, error.holderRunId, error.workflow) };
+  if (error instanceof InstallHeldError) return { held: installHold(error.hold) };
+  if (error instanceof RunLimitError) return { held: runLimitHold(error.runLimit) };
+  if (error instanceof CheckoutHeldError) return heldCheckoutTurn(start, error);
+  // The claim refused before writing anything, so the start is refused with the fix.
+  if (error instanceof ConcurrencyConfigError || error instanceof CheckoutMovedError)
+    return { done: await refuseStart(deps, platform, conversationId, workflowRun, error.message) };
+  // No claimant can start it, so this process, which knows why, ends it with the reason.
+  if (error instanceof PendingClaimRefusedError)
+    return { done: await failRefusedClaim(deps, platform, conversationId, error) };
+  return undefined;
+}
+
+/**
+ * What a claim refused for a held checkout does: wait for the holder, or be refused at once
+ * when the wait would block what has to free it (`claimPendingRun`).
+ */
+async function heldCheckoutTurn(
+  start: {
+    deps: WorkflowDeps;
+    platform: IWorkflowPlatform;
+    conversationId: string;
+    workflowRun: WorkflowRun;
+    refuseHeldCheckout: boolean | undefined;
+  },
+  error: CheckoutHeldError
+): Promise<TurnAttempt> {
+  const { deps, platform, conversationId, workflowRun } = start;
+  const hold = await checkoutHold(deps, platform, workflowRun, error.holderRunId);
+  const refuse = (refusal: string, message?: string) =>
+    refuseStart(deps, platform, conversationId, workflowRun, refusal, hold.heldBy, message);
+  if (error.heldByCaller) return { done: await refuse(waitsForCallerRefusal(error.holderRunId)) };
+  if (start.refuseHeldCheckout === true) return { done: await refuse(hold.refusal, hold.message) };
+  return { held: hold };
+}
+
+/** Why a start from inside a run's node is refused when that run's own lineage holds its checkout. */
+function waitsForCallerRefusal(holderRunId: string): string {
+  return (
+    `Run ${holderRunId}, which this start was made from or belongs to, holds this checkout, so the start would wait for itself. ` +
+    'Use a `workflow:` node, start it with --detach, or run it in a separate worktree.'
   );
-  if (failed) {
-    await deps.store.updateWorkflowRun(runId, { working_path: workingPath });
-    await sendCriticalMessage(platform, conversationId, `❌ **Workflow not started**: ${error}`);
-  }
-  return { success: false, workflowRunId: runId, error };
 }
 
 /**

@@ -1,3 +1,4 @@
+import { foregroundCaller } from '../utils/calling-node';
 import type { OwnedRunLease } from '../utils/owned-run-lease';
 import { cliUserIdOf } from '../utils/cli-user';
 import { disposeWorkflowSource } from '@archon/workflows/run-source';
@@ -322,6 +323,7 @@ function commonRunOptions(
     resolveChildIsolation,
     onExecutionClaimed,
     noWait: request.options.noWait,
+    ...foregroundCaller(request.detachedProcessOwner),
   };
 }
 

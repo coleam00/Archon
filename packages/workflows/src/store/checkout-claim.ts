@@ -22,6 +22,12 @@ export interface CheckoutUse {
    * The directory a resumed run continues in. A claim takes it as its own argument.
    */
   workingPath?: string;
+  /**
+   * The run whose node started this one in the foreground. A claim whose checkout that run,
+   * or one of its ancestors, holds is refused (`CheckoutHeldError.heldByCaller`): the start
+   * would wait for the run that waits for it.
+   */
+  callerRunId?: string;
 }
 
 /**

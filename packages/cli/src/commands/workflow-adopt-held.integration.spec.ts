@@ -45,7 +45,15 @@ test('a failed run whose worktree another run holds is refused on resume and sta
 async function adoptHeld(workflow: string) {
   const { fixture, ended, holder } = await heldWorktree('build');
   expect(ended.status).toBe('completed');
-  const result = await fixture.cli(route.run, ['workflow', 'run', workflow, '--adopt', ended.id]);
+  // Without --no-wait a writing adopter waits for the holder, like any start.
+  const result = await fixture.cli(route.run, [
+    'workflow',
+    'run',
+    workflow,
+    '--adopt',
+    ended.id,
+    '--no-wait',
+  ]);
   const adopters = fixture.rows<{ status: string; working_path: string }>(
     `SELECT status, working_path FROM remote_agent_workflow_runs
       WHERE adopted_from_run_id = '${ended.id}'`
@@ -53,7 +61,7 @@ async function adoptHeld(workflow: string) {
   return { fixture, ended, holder, result, adopters };
 }
 
-test('a workflow that writes to its checkout does not adopt a worktree a live run holds', async () => {
+test('with --no-wait, a workflow that writes to its checkout does not adopt a worktree a live run holds', async () => {
   const { fixture, holder, result, adopters } = await adoptHeld('build');
   expect(result.exitCode).not.toBe(0);
   expect(result.stderr + result.stdout).toContain(holder.id.slice(0, 8));
