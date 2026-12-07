@@ -235,7 +235,6 @@ import { isArchonOwnedAuthPath } from '../auth/config';
 function makeApp(): OpenAPIHono {
   const app = new OpenAPIHono({ defaultHook: validationErrorHook });
   const mockWebAdapter = {
-    setConversationDbId: mock(() => {}),
     emitSSE: mock(async () => {}),
     emitLockEvent: mock(async () => {}),
   } as unknown as WebAdapter;

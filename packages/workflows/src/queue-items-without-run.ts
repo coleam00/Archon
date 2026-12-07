@@ -29,7 +29,6 @@ import {
   runProject,
   withPriority,
   type AskQueueItem,
-  type AttentionQueueItemSources,
   type AttentionQueueItemWithoutRun,
   type CodebaseCache,
   type AttentionQueueItem,
@@ -40,6 +39,7 @@ import {
   type UnreadableStartQueueItem,
 } from './attention-queue';
 import { projectRef, projectRefForRun } from './project-ref';
+import type { AttentionQueueItemSources } from './run-queue-items';
 import { readDependsOn, waitsOn } from './item-depends-on';
 import { readHoldingItemEnd, type ItemEndStore } from './item-end';
 import { readItemStopped, type ItemStopped } from './schemas/run-metadata';
@@ -514,6 +514,7 @@ export async function refusedStartItems(
         reason: refusal.reason,
         ...(refusal.limit === undefined ? {} : { limit: refusal.limit }),
         ...(refusal.fileSetting === undefined ? {} : { fileSetting: refusal.fileSetting }),
+        ...(refusal.checkoutHeld === undefined ? {} : { checkoutHeld: refusal.checkoutHeld }),
         ...(start.causedBy === null ? {} : { causedBy: start.causedBy }),
       },
     });

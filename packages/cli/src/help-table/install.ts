@@ -16,7 +16,7 @@ function attachmentHelp(command: keyof typeof attachmentCommands, scopedOnly = f
 /** What `ai default --scope user` reaches. The command prints it when it sets one. */
 export const USER_DEFAULT_COVERAGE = [
   'A --scope user default covers chat and, for claude and codex, the tiers nobody has set.',
-  'A workflow node that names no provider, tier or alias uses the install or repo default.',
+  'A workflow node uses the install or repo default when it, its workflow and --config give no provider.',
 ] as const;
 
 export const installHelp: HelpGroup = {

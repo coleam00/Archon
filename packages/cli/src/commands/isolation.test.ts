@@ -1330,7 +1330,12 @@ describe('isolationCleanupMergedCommand', () => {
     mockListEnvironments.mockResolvedValueOnce({
       codebases: [
         { codebaseId: 'gone', defaultCwd: '/tmp/gone-repo', repositoryUrl: null, environments: [] },
-        { codebaseId: 'live', defaultCwd: '/test/repo', repositoryUrl: null, environments: [] },
+        {
+          codebaseId: 'live',
+          defaultCwd: '/test/repo',
+          repositoryUrl: 'https://user:synthetic-secret@git.example/acme/app',
+          environments: [],
+        },
       ],
       totalEnvironments: 0,
       ghostsReconciled: 0,
@@ -1383,12 +1388,30 @@ describe('isolationCleanupMergedCommand', () => {
         { codebaseId: 'gone', repositoryUrl: null, path: '/tmp/gone-repo', ...goneOutcome },
         {
           codebaseId: 'live',
-          repositoryUrl: null,
+          repositoryUrl: 'https://***@git.example/acme/app',
           path: '/test/repo',
           ...swept({ errors: [{ branchName: 'broken', error: 'merge check failed: exit 128' }] }),
         },
       ],
     });
+  });
+
+  it('prints a project address without its credential', async () => {
+    const codebase = {
+      codebaseId: 'cb',
+      defaultCwd: '/test/repo',
+      repositoryUrl: 'https://user:synthetic-secret@git.example/acme/app',
+      environments: [],
+    };
+    const data = { codebases: [codebase], totalEnvironments: 0, ghostsReconciled: 0 };
+    mockListEnvironments.mockResolvedValueOnce(data).mockResolvedValueOnce(data);
+    await isolationListCommand();
+    await cleanupRoute(true);
+    const shown = consoleLogSpy.mock.calls
+      .map((call: unknown[]) => String(call[0]))
+      .filter((line: string) => line.includes('git.example/acme/app'));
+    expect(shown).toHaveLength(2);
+    expect(shown.join()).not.toContain('synthetic-secret');
   });
 
   it('continues after a codebase failure and returns failure after the summary', async () => {

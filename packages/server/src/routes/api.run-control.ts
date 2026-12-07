@@ -18,12 +18,18 @@ import {
 import { signalWorkflowWaitRequestSchema } from '@archon/core/schemas/workflow-run';
 import { createSqlWorkflowHost } from '@archon/core/workflows/sql-host';
 import { createWorkflowStore } from '@archon/core/workflows/store-adapter';
-import { TERMINAL_WORKFLOW_STATUSES } from '@archon/workflows/schemas/workflow-run';
+import {
+  TERMINAL_WORKFLOW_STATUSES,
+  type WorkflowRun,
+} from '@archon/workflows/schemas/workflow-run';
 import { endTurnRequestSchema } from '@archon/workflows/end-turn-request';
 import { WorkflowRunDeleteRefusedError, checkedResumeCursor } from '@archon/workflows/store';
 import { isConversationOwnershipEnforced } from '../auth';
-import { resumeWorkflowRunFromServer } from '../services/workflow-resume-service';
-import type { OrchestratorDispatch } from './api-message-dispatch';
+import {
+  resumeWorkflowRunFromServer,
+  workflowResumeTargetForRun,
+} from '../services/workflow-resume-service';
+import type { WebAdapter } from '../adapters/web';
 import { authorizeConversation, resolveRunActor } from './api-request-auth';
 import {
   apiError,
@@ -40,6 +46,11 @@ import {
   workflowRunActionResponseSchema,
   deleteWorkflowRunResponseSchema,
 } from './schemas/workflow.schemas';
+import {
+  RESUME_REFUSAL_STATUS,
+  resumeWorkflowRunErrorSchema,
+  type ResumeWorkflowRunError,
+} from './schemas/run-resume.schemas';
 
 /** The route's answer to a refused end-turn request. */
 function endTurnRefusal(c: Context, reason: EndTurnRefusalReason): Response {
@@ -82,21 +93,26 @@ const cancelWorkflowRunRoute = createRoute({
   },
 });
 
+const resumeError = (description: string) => ({
+  content: { 'application/json': { schema: resumeWorkflowRunErrorSchema } },
+  description,
+});
+
 const resumeWorkflowRunRoute = createRoute({
   method: 'post',
   path: '/api/workflows/runs/{runId}/resume',
   tags: ['Workflows'],
-  summary: 'Resume a failed workflow run (dispatches resume on the parent web conversation)',
+  summary: 'Resume a workflow run; answers once the run continues or the resume is refused',
   request: { params: z.object({ runId: z.string() }) },
   responses: {
     200: {
       content: { 'application/json': { schema: workflowRunActionResponseSchema } },
       description: 'Resumed',
     },
-    400: jsonError('Bad request'),
+    400: resumeError('The run cannot continue as asked, or not on this server'),
     403: jsonError('Run action forbidden'),
     404: jsonError('Not found'),
-    409: jsonError(
+    409: resumeError(
       'The run conflicts with other work and keeps its state: a busy resource, held item, full run limit or lost claim clears on retry; a removed checkout means restart the run from its record, and one still being removed clears only if that removal fails'
     ),
     500: jsonError('Server error'),
@@ -222,7 +238,7 @@ export function registerRunControlRoutes(
   app: OpenAPIHono,
   {
     operations,
-    dispatchToOrchestrator,
+    webAdapter,
   }: {
     operations: Pick<
       WorkflowOperations,
@@ -232,7 +248,7 @@ export function registerRunControlRoutes(
       | 'signalWorkflowWait'
       | 'abandonWorkflow'
     >;
-    dispatchToOrchestrator: OrchestratorDispatch;
+    webAdapter: WebAdapter;
   }
 ): void {
   const registerOpenApiRoute = openApiRouteRegistrar(app);
@@ -291,46 +307,45 @@ export function registerRunControlRoutes(
       const actor = await resolveRunActor(c);
       await assertRunActionAllowed(run, actor, 'resume');
       const checked = await resumeWorkflow(runId, actor);
-      // Dispatch resume by sending `/workflow resume <id>` to the parent web
-      // conversation; the command handler validates the run and hands the
-      // orchestrator a resume request carrying that run. Explicit targeting (not
-      // a bare `/workflow run <name>`) so a genuinely-failed run resumes
-      // directly instead of hitting the disambiguation prompt (#2075).
-      if (!run.parent_conversation_id) {
-        // No parent conversation to dispatch a chat message through at all —
-        // every CLI-launched run (#2008). Execute directly instead of 400ing.
-        return await resumeHeadlessRun(c, runId, checked, actor);
-      }
-      const parentConv = await conversationDb.getConversationById(run.parent_conversation_id);
-      if (!parentConv?.platform_conversation_id || parentConv.platform_type !== 'web') {
+      const chat = await startingChat(run);
+      if (chat.kind === 'elsewhere')
         return apiError(
           c,
           400,
           `Cannot resume from web UI: the run's parent conversation is not a web conversation. Use \`archon workflow resume ${runId}\` from the CLI.`
         );
-      }
-      const resumeMessage = `/workflow resume ${run.id}`;
-      // Resume executes as the user who clicked resume (sender-first, #1982),
-      // not the conversation creator. Undefined on solo installs → fallback.
-      await dispatchToOrchestrator(parentConv.platform_conversation_id, resumeMessage, {
-        actor,
-      });
-      getLog().info(
-        {
-          runId,
-          workflowName: run.workflow_name,
-          platformConvId: parentConv.platform_conversation_id,
-        },
-        'api.workflow_run_resume_dispatched'
+      // Child worktrees belong to whoever resumed; credentials stay those of the run's starter.
+      const outcome = await resumeWorkflowRunFromServer(
+        createSqlWorkflowHost(),
+        checked,
+        actor.kind === 'user' ? actor.userId : undefined,
+        chat.kind === 'web'
+          ? await workflowResumeTargetForRun(checked, new Map([['web', webAdapter]]))
+          : undefined,
+        checkedResumeCursor(checked)
       );
-      return c.json({
-        success: true,
-        message: `Resuming workflow: ${run.workflow_name}`,
-      });
+      if (outcome.kind === 'refused') return resumeRefused(c, outcome.refusal);
+      if (outcome.kind === 'unavailable') {
+        return apiError(
+          c,
+          400,
+          `The server cannot resume this run: ${outcome.reason}. Resume it with \`archon workflow resume ${runId}\` from the CLI on the host that runs it.`
+        );
+      }
+      getLog().info({ runId, workflowName: run.workflow_name }, 'api.workflow_run_resumed');
+      if (chat.kind === 'web') {
+        // The run continues whether or not its chat can be told.
+        await webAdapter
+          .sendNotice(chat.conversationId, `▶️ **Resuming** workflow \`${run.workflow_name}\`.`)
+          .catch((err: unknown) => {
+            getLog().warn({ err, runId }, 'api.workflow_run_resume_notice_failed');
+          });
+      }
+      return c.json({ success: true, message: `Resuming workflow: ${run.workflow_name}` });
     } catch (error) {
       if (error instanceof RunActionForbiddenError) return apiError(c, 403, error.message);
       const refusal = resumeRefusalOf(error);
-      if (refusal) return apiError(c, resumeRefusalStatus(refusal), refusal.message);
+      if (refusal) return resumeRefused(c, refusal);
       getLog().error({ err: error, runId }, 'api.workflow_run_resume_failed');
       return apiError(c, 500, 'Failed to resume workflow run');
     }
@@ -514,64 +529,32 @@ function cancelCleanupWarnings(warnings: readonly string[] = []): string {
   return warnings.map(warning => ` — warning: ${warning}`).join('');
 }
 
-async function resumeHeadlessRun(
-  c: Context,
-  runId: string,
-  run: Parameters<typeof resumeWorkflowRunFromServer>[1],
-  actor: Awaited<ReturnType<typeof resolveRunActor>>
-): Promise<Response> {
-  const headless = await resumeWorkflowRunFromServer(
-    createSqlWorkflowHost(),
-    run,
-    actor.kind === 'user' ? actor.userId : undefined,
-    undefined,
-    checkedResumeCursor(run)
-  );
-  if (headless.kind === 'refused')
-    return apiError(c, resumeRefusalStatus(headless.refusal), headless.refusal.message);
-  if (headless.kind === 'unavailable') {
-    return apiError(
-      c,
-      400,
-      `The server cannot resume this run: ${headless.reason}. Resume it with \`archon workflow resume ${runId}\` from the CLI on the host that runs it.`
-    );
-  }
-  getLog().info(
-    { runId, workflowName: run.workflow_name },
-    'api.workflow_run_resume_headless_dispatched'
-  );
-  return c.json({
-    success: true,
-    message: `Resuming workflow: ${run.workflow_name}`,
-  });
+/** Where the run was started: a web chat, a conversation this route cannot reach, or none. */
+async function startingChat(
+  run: Pick<WorkflowRun, 'parent_conversation_id'>
+): Promise<{ kind: 'web'; conversationId: string } | { kind: 'elsewhere' } | { kind: 'none' }> {
+  // Every CLI-launched run (#2008).
+  if (!run.parent_conversation_id) return { kind: 'none' };
+  const parent = await conversationDb.getConversationById(run.parent_conversation_id);
+  return parent?.platform_conversation_id && parent.platform_type === 'web'
+    ? { kind: 'web', conversationId: parent.platform_conversation_id }
+    : { kind: 'elsewhere' };
 }
 
-/**
- * The status a resume refusal answers with. 409: the run conflicts with other work. For a
- * busy resource, a held item, a full run limit or a lost claim, the same request can succeed
- * once that work ends. A released checkout is final once the worktree is gone (the run is
- * restarted from its record; the message names the command) and can clear only if a removal
- * in progress fails. 400: the run itself cannot continue as asked.
- */
-function resumeRefusalStatus(refusal: ResumeRefusal): 400 | 409 {
-  switch (refusal.kind) {
-    case 'not_resumable':
-    case 'awaiting_answer':
-    case 'live_owner':
-    case 'owner_unreachable':
-    case 'run_files_retired':
-      return 400;
-    case 'already_continuing':
-    case 'resource_busy':
-    case 'item_held':
-    case 'run_limit_full':
-    case 'checkout_released':
-      return 409;
-    default: {
-      const unhandled: never = refusal;
-      throw new Error(`resumeRefusalStatus: unhandled refusal ${JSON.stringify(unhandled)}`);
-    }
-  }
+function resumeRefused(c: Context, refusal: ResumeRefusal): Response {
+  const holderRunId = refusalHolder(refusal);
+  const body: ResumeWorkflowRunError = {
+    error: refusal.message,
+    refusal: { kind: refusal.kind, ...(holderRunId === undefined ? {} : { holderRunId }) },
+  };
+  return c.json(body, RESUME_REFUSAL_STATUS[refusal.kind]);
+}
+
+/** The run that holds what the refused run needs, when a run does. */
+function refusalHolder(refusal: ResumeRefusal): string | undefined {
+  if ('holderRunId' in refusal) return refusal.holderRunId;
+  if (refusal.kind === 'resource_busy' && refusal.blocker.kind === 'run') return refusal.blocker.id;
+  return undefined;
 }
 
 /** The API's one-line report of a cancel that did not refuse. */

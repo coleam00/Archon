@@ -2,6 +2,7 @@ import type { z } from '@hono/zod-openapi';
 import type { Codebase, Conversation } from '@archon/core';
 import type { MessageRow } from '@archon/core/schemas/message';
 import type { DashboardWorkflowRun, RunOwnerObservation } from '@archon/core/schemas/workflow-run';
+import { maskRemoteCredentials } from '@archon/paths/git-remote';
 import { getApprovalDecisions } from '@archon/workflows/schemas/dag-node';
 import { operatorPause } from '@archon/workflows/schemas/operator-pause';
 import type { RunProgress } from '@archon/workflows/schemas/run-progress';
@@ -65,6 +66,7 @@ export function toApiCodebase(row: Codebase): ApiCodebase {
   }
   return {
     ...row,
+    repository_url: row.repository_url && maskRemoteCredentials(row.repository_url),
     commands,
     created_at: toISOString(row.created_at),
     updated_at: toISOString(row.updated_at),

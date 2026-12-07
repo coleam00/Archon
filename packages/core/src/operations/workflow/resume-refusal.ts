@@ -1,5 +1,6 @@
 import { RunFilesRetiredError } from '@archon/workflows/schemas/workflow-run';
 import {
+  ResumeCheckoutHeldError,
   ResumeCheckoutReleasedError,
   RunLimitError,
   WorkflowItemHeldError,
@@ -18,11 +19,13 @@ import { RunLiveOwnerAlreadyOwnedError } from '../../services/run-live-owner';
  * `not_resumable`: the run's status or record cannot continue. `restartCommand` is set when
  *   the refusal is final and the message ends with the command that starts the run again.
  * `awaiting_answer`: the run is paused at an attention wait that needs an answer.
- * `live_owner`: the run's owner, or its root run's owner, answers on this host.
- * `owner_unreachable`: the recorded owner is on another host or user and cannot be asked.
+ * `live_owner`: the process that executes the run answers on this host.
+ * `owner_unreachable`: nobody here can tell whether the owner is gone: it is recorded on
+ *   another host or user, or its endpoint did not answer in time.
  * `already_continuing`: another process claimed the run first and is executing it.
  * `resource_busy`: the run's resource is full; `state` says what the run stays as.
  * `item_held`: another run of the same workflow holds the run's item.
+ * `checkout_held`: another run took the run's checkout after it failed.
  * `run_limit_full`: the install's run limit is full.
  * `run_files_retired`: retention retired the run's source snapshot, artifacts and log.
  * `checkout_released`: the run's worktree was removed (`gone`), or is being removed, which
@@ -47,6 +50,7 @@ export type ResumeRefusal =
       state: ResumeRefusedState;
     }
   | { kind: 'item_held'; message: string; holderRunId: string }
+  | { kind: 'checkout_held'; message: string; holderRunId: string }
   | { kind: 'run_limit_full'; message: string }
   | { kind: 'run_files_retired'; message: string }
   | { kind: 'checkout_released'; gone: boolean; message: string };
@@ -93,6 +97,8 @@ export function resumeRefusalOf(error: unknown): ResumeRefusal | undefined {
     };
   if (error instanceof WorkflowItemHeldError)
     return { kind: 'item_held', message: error.message, holderRunId: error.holderRunId };
+  if (error instanceof ResumeCheckoutHeldError)
+    return { kind: 'checkout_held', message: error.message, holderRunId: error.holderRunId };
   if (error instanceof RunLimitError) return { kind: 'run_limit_full', message: error.message };
   if (error instanceof RunFilesRetiredError)
     return { kind: 'run_files_retired', message: error.message };

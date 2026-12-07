@@ -335,7 +335,7 @@ A key that resolves is only usable; only a model request proves the vendor accep
 
 The `small`, `medium` and `large` tiers map to a provider and model. Only `claude` and `codex` have built-in tier defaults; every other provider must configure each tier it uses. Set tiers and `@alias` references in the console's **Model Tiers** and **Model Aliases** sections, with `archon ai tier set` and `archon ai alias set`, or in the `tiers:` and `aliases:` blocks described in [Configuration](/reference/configuration/). These need no encryption key.
 
-When you are signed in to the web UI, those sections and **Defaults** have a **This install / Just me** toggle. Just-me settings are stored in Archon's database and apply only to runs and chats you start. Your tiers and aliases win over the install config. Your default covers chat and, when it is `claude` or `codex`, the tiers nobody has set; other providers have no built-in tiers. A workflow node that names no provider, tier or alias uses the install or repo default, not yours. The CLI equivalent is `--scope user`:
+When you are signed in to the web UI, those sections and **Defaults** have a **This install / Just me** toggle. Just-me settings are stored in Archon's database and apply only to runs and chats you start. Your tiers and aliases win over the install config. Your default covers chat and, when it is `claude` or `codex`, the tiers nobody has set; other providers have no built-in tiers. It never supplies a workflow node's provider directly: when the node, its workflow and the run's `--config` give none, the node uses the install or repo default. The CLI equivalent is `--scope user`:
 
 ```bash
 archon ai tier set large claude opus --scope user

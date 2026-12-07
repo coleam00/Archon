@@ -1152,7 +1152,7 @@ describe('manage_run — gate continuation', () => {
 
     expect(hydration).toBeDefined();
     expect(await hydration).not.toBeNull();
-    expect(resumeClaim).toHaveBeenCalledWith(reloaded.id);
+    expect(resumeClaim).toHaveBeenCalledWith(reloaded.id, undefined, undefined);
   });
 
   test('approve hands the run to the continuation and acknowledges the request', async () => {
@@ -1384,7 +1384,7 @@ describe('manage_run authorization refusal', () => {
         },
         requestDetachedRunStop: unexpected,
         isRunOwnedByThisProcess: () => false,
-        isRunOwnerAnswering: async () => false,
+        probeRunOwner: async () => 'absent',
         reclaimRunWorktree: unexpected,
         reclaimContainerEnv: unexpected,
       });

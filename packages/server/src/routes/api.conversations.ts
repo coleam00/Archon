@@ -6,7 +6,6 @@ import * as codebaseDb from '@archon/core/db/codebases';
 import * as conversationDb from '@archon/core/db/conversations';
 import * as messageDb from '@archon/core/db/messages';
 import { getArchonWorkspacesPath } from '@archon/paths';
-import type { WebAdapter } from '../adapters/web';
 import type { OrchestratorDispatch } from './api-message-dispatch';
 import {
   authorizeConversation,
@@ -136,10 +135,7 @@ const deleteConversationRoute = createRoute({
 
 export function registerConversationRoutes(
   app: OpenAPIHono,
-  {
-    webAdapter,
-    dispatchToOrchestrator,
-  }: { webAdapter: WebAdapter; dispatchToOrchestrator: OrchestratorDispatch }
+  { dispatchToOrchestrator }: { dispatchToOrchestrator: OrchestratorDispatch }
 ): void {
   const registerOpenApiRoute = openApiRouteRegistrar(app);
 
@@ -214,7 +210,6 @@ export function registerConversationRoutes(
         undefined,
         userId
       );
-      webAdapter.setConversationDbId(conversation.platform_conversation_id, conversation.id);
 
       // If message provided, dispatch it atomically (avoids ghost "Untitled" conversations)
       if (message) {

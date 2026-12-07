@@ -166,6 +166,7 @@ test('a start refused in preparation names its reason and detail until the bindi
       start: expect.objectContaining({ reason: 'file_setting_missing', fileSetting }),
     }),
   ]);
+  expect(JSON.stringify(await refused())).not.toContain('checkoutHeld');
 
   // The same binding starting a workflow that observes the item leaves it listed; starting a
   // step on the item later closes it.

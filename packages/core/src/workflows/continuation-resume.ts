@@ -63,7 +63,13 @@ export type ContinuationAdmission =
   | { kind: 'refused'; refusal: ResumeRefusal; error?: unknown }
   | { kind: 'unavailable'; reason: string; sourceError?: runSource.WorkflowSourceIntegrityError };
 export type ContinuationContext =
-  | { kind: 'ready'; platform: IWorkflowPlatform; conversationId: string }
+  | {
+      kind: 'ready';
+      platform: IWorkflowPlatform;
+      conversationId: string;
+      /** Runs once the resume is accepted, before the run executes; a refused one never calls it. */
+      onAccepted?: () => Promise<void>;
+    }
   | { kind: 'unavailable'; reason: string };
 
 /** The project a run belongs to: where its workflow source resolves and what the engine needs. */
@@ -140,16 +146,25 @@ export async function resumeRunContinuation(
   const source = await resolveRunWorkflow(host.deps, run, project.sourceCwd, context.platform);
   if (!source.ok)
     return { kind: 'unavailable', reason: source.message, sourceError: source.sourceError };
+  const cwd = run.working_path;
+  const resumeOptions = { ...project.options, ...executionOptions };
+  const { onAccepted } = context;
   return resumeWithLiveOwner(host.engine, {
     platform: context.platform,
     conversationId: context.conversationId,
-    cwd: run.working_path,
+    cwd,
     legacyWorkflow: source.workflow,
     userMessage: run.user_message ?? '',
     origin: run.origin ?? undefined,
     run,
     cursor,
-    options: { ...project.options, ...executionOptions },
+    options: resumeOptions,
+    ...(onAccepted && {
+      prepareExecution: async () => {
+        await onAccepted();
+        return { cwd, options: resumeOptions };
+      },
+    }),
   });
 }
 
@@ -275,6 +290,7 @@ export function wakeAdmission(admission: ContinuationAdmission): WakeAdmission {
       return { kind: 'failed', error: new Error(refusal.message, { cause: admission.error }) };
     // Clears when the holder ends, so a later pass retries it as it does a busy resource.
     case 'item_held':
+    case 'checkout_held':
     case 'not_resumable':
     case 'awaiting_answer':
     case 'live_owner':

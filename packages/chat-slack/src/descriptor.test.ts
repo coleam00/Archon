@@ -10,6 +10,7 @@ test('Slack declares the installed host policy', () => {
       defaultWorkflowDispatch: 'foreground',
       resultFooter: true,
       runEvents: true,
+      stallNotices: true,
     },
     workflowCommand: { prefix: '/archon-workflow ' },
     policy: {

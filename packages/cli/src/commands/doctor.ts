@@ -8,7 +8,7 @@
 import { cwdEnvStrip } from '@archon/paths/strip-cwd-env-boot';
 import { providerRegistry } from '@archon/providers';
 import { doctorLog, type CheckResult } from './doctor-check';
-import { checkConfigFiles, checkCwdEnvIsolation } from './doctor-config';
+import { checkConfigFiles, checkCwdEnvIsolation, checkForgeConfig } from './doctor-config';
 import { checkInstalledProviders, checkProviderDiagnostics } from './doctor-providers';
 import { checkAssistantLogin } from './doctor-assistant-login';
 import { checkDatabase } from './doctor-database';
@@ -25,6 +25,7 @@ async function runDefaultChecks(env: NodeJS.ProcessEnv): Promise<CheckOutcome[]>
   const workflows = await checkWorkflows();
   return [
     checkConfigFiles(),
+    checkForgeConfig(env),
     Promise.resolve(checkCwdEnvIsolation(cwdEnvStrip)),
     Promise.resolve(workflows.files),
     Promise.resolve(workflows.providers),

@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState, type ReactElement } from 'react';
+import { useState, type ReactElement } from 'react';
 import * as skill from '../skills';
 import type {
+  ConfigResponse,
   PiModelInfo,
   ProviderInfo,
   ProviderKeyList,
@@ -9,20 +10,21 @@ import type {
   TierName,
   TierRowForm,
   SettingsScope,
-  UpdatedUserAiPrefs,
+  UserAiPrefProblem,
   UserAiPrefs,
 } from '../skills';
 import { TIER_ORDER } from '../skills';
-import { useEntity, invalidate, reload } from '../store/cache';
+import { useEntity } from '../store/cache';
 import { K } from '../store/keys';
 import { providerOptionHint } from '../lib/agent-status';
 import { effortOptionsForAgent, normalizeEffortForAgent } from '../lib/model-options';
-import { useCancelledRef } from '../lib/use-cancelled-ref';
-import { errorDetail } from '../lib/http';
+import { changedEntries, useSettingsSave } from '../lib/use-settings-save';
+import { useStoredForm } from '../lib/use-stored-form';
 import { DroppedEntriesNotice } from './DroppedEntriesNotice';
+import { UnusablePrefsNotice } from './UnusablePrefsNotice';
 import { SettingsSection } from './SettingsSection';
 import { UserScopeSlot, userScopeStatus } from './ScopeToggle';
-import { SELECT_CLASS, SelectShell } from './SettingsFormPrimitives';
+import { SELECT_CLASS, SelectShell, UninstalledProviderOption } from './SettingsFormPrimitives';
 import { ModelPickerField } from './ModelPickerField';
 
 /** Seed the editable tier form from a tier map (configured tiers only). */
@@ -32,6 +34,16 @@ function seedTiers(tiers: SafeConfig['tiers']): TiersForm {
     return { provider: set?.provider ?? '', model: set?.model ?? '', effort: set?.effort ?? '' };
   };
   return { small: row('small'), medium: row('medium'), large: row('large') };
+}
+
+/** The form for what `scope` stores, undefined until it has loaded. */
+function storedTiers(
+  scope: SettingsScope,
+  config: ConfigResponse | undefined,
+  userPrefs: UserAiPrefs | undefined
+): TiersForm | undefined {
+  if (scope === 'user') return userPrefs && seedTiers(userPrefs.tiers);
+  return config && seedTiers(config.config.tiers);
 }
 
 /**
@@ -87,22 +99,15 @@ export function ModelTiersPanel(): ReactElement {
   // install values as "Just me".
   const scope: SettingsScope = userScope.kind === 'available' ? selectedScope : 'install';
 
-  const [form, setForm] = useState<TiersForm | null>(null);
-  const baselineRef = useRef('');
-  useEffect(() => {
-    if (config === undefined) return;
-    if (scope === 'user' && userPrefs === undefined) return;
-    const seeded = scope === 'user' ? seedTiers(userPrefs?.tiers) : seedTiers(config.config.tiers);
-    setForm(seeded);
-    baselineRef.current = JSON.stringify(seeded);
-  }, [config, userPrefs, scope]);
-
-  const [saving, setSaving] = useState(false);
-  const [saveError, setSaveError] = useState<string | null>(null);
-  const [dropped, setDropped] = useState<UpdatedUserAiPrefs['dropped']>();
-
-  // Guard async setState after unmount (mirrors AgentsPanel's cards).
-  const cancelledRef = useCancelledRef();
+  const { form, setForm, dirty, reset } = useStoredForm(
+    storedTiers(scope, config, userPrefs),
+    scope
+  );
+  const { saving, saveError, dropped, saveInstall, saveUser } = useSettingsSave(
+    userPrefs,
+    'Failed to save tiers.',
+    reset
+  );
 
   const loadError = configError ?? providersError;
   if (loadError !== undefined) {
@@ -121,36 +126,28 @@ export function ModelTiersPanel(): ReactElement {
   }
 
   const cfg = config.config;
-  const dirty = JSON.stringify(form) !== baselineRef.current;
 
   const setRow = (t: TierName, partial: Partial<TierRowForm>): void => {
-    setForm(f => (f === null ? f : { ...f, [t]: { ...f[t], ...partial } }));
+    setForm(f => ({ ...f, [t]: { ...f[t], ...partial } }));
   };
 
-  const onSave = async (): Promise<void> => {
-    setSaving(true);
-    setSaveError(null);
-    setDropped(undefined);
-    try {
-      if (scope === 'user') {
-        const loaded = TIER_ORDER.filter(t => userPrefs?.tiers?.[t] !== undefined);
-        const saved = await skill.updateUserTiers(skill.buildTiersUpdate(form, loaded));
-        // Re-seed from the response, so the next save can unset what this one stored.
-        await reload(K.userAiPrefs, () => Promise.resolve(saved));
-        invalidate(K.userAiPrefs); // the other panel's save may be newer than this response
-        if (cancelledRef.current) return;
-        setDropped(saved.dropped);
-      } else {
-        await skill.updateTiers(skill.buildTiersUpdate(form));
-        if (cancelledRef.current) return;
-        invalidate(K.config); // refetch re-seeds the form and clears `dirty`
-      }
-    } catch (e: unknown) {
-      if (cancelledRef.current) return;
-      setSaveError(e instanceof Error ? errorDetail(e) : 'Failed to save tiers.');
-    } finally {
-      if (!cancelledRef.current) setSaving(false);
+  const onSave = (): void => {
+    if (scope === 'install') {
+      void saveInstall(() => skill.updateTiers(skill.buildTiersUpdate(form)));
+      return;
     }
+    void saveUser(() => {
+      const { tiers } = skill.buildTiersUpdate(form);
+      return skill.updateUserTiers({ tiers: changedEntries(tiers, userPrefs?.tiers) });
+    });
+  };
+
+  // A write that names no tier still removes the stored ones that are not valid.
+  const onRemove = ({ name }: UserAiPrefProblem): void => {
+    setScope('user');
+    void saveUser(() =>
+      skill.updateUserTiers({ tiers: name === undefined ? {} : { [name]: null } })
+    );
   };
 
   return (
@@ -164,6 +161,19 @@ export function ModelTiersPanel(): ReactElement {
         </p>
         <UserScopeSlot status={userScope} scope={scope} onChange={setScope} />
       </div>
+
+      <UnusablePrefsNotice
+        part="tiers"
+        status={userScope}
+        prefs={userPrefs}
+        scope={scope}
+        // Both actions load the rows again, which would discard an unsaved edit.
+        disabled={dirty || saving}
+        onEdit={() => {
+          setScope('user');
+        }}
+        onRemove={onRemove}
+      />
 
       <div className="flex flex-col gap-2.75">
         {TIER_ORDER.map(tier => {
@@ -194,6 +204,7 @@ export function ModelTiersPanel(): ReactElement {
                   className={SELECT_CLASS}
                 >
                   <option value="">Default ({defaultHint(cfg, tier, scope)})</option>
+                  <UninstalledProviderOption provider={row.provider} providers={providers} />
                   {providers.map(p => (
                     <option key={p.id} value={p.id}>
                       {p.displayName}
@@ -268,7 +279,7 @@ export function ModelTiersPanel(): ReactElement {
         ) : null}
         <button
           type="button"
-          onClick={() => void onSave()}
+          onClick={onSave}
           disabled={!dirty || saving}
           className="brand-bar rounded-lg px-4.5 py-2.5 text-console-13 font-bold text-white shadow-[0_8px_22px_-10px_color-mix(in_oklch,var(--brand-magenta),transparent_20%)] transition-all hover:-translate-y-px hover:brightness-110 disabled:translate-y-0 disabled:opacity-40 disabled:shadow-none"
         >

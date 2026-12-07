@@ -429,7 +429,7 @@ nodes:
   if (first.status !== 'admitted') throw new Error('First timer was not admitted');
   await paused(first.runId);
   // The paused run gave back its slot but still holds the directory, so later fires for it
-  // wait in the queue instead of failing the path lock.
+  // wait in the queue instead of being refused the checkout.
   const queued = await fire(queueConfig);
   expect(queued).toMatchObject({ status: 'queued', blocker: { kind: 'run', id: first.runId } });
   const skipped = await fire(skipConfig);

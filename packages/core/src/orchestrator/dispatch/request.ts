@@ -7,7 +7,11 @@ import { isWorkflowWaitContext } from '@archon/workflows/schemas/workflow-run';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import * as workflowDb from '../../db/workflows';
 import { RunActionForbiddenError } from '../../operations/run-authorization';
-import { resolveWorkflowAdoption, WorkflowAdoptionError } from '../../operations/workflow-adoption';
+import {
+  assertAdoptionWorktreePolicy,
+  resolveWorkflowAdoption,
+  WorkflowAdoptionError,
+} from '../../operations/workflow-adoption';
 import type { ResolvedRunContinuation } from '../../operations/workflow-continuation';
 import type { WorkflowRequest } from '../../types';
 import { resolveRunWorkflow } from '../../workflows/resolve-run-workflow';
@@ -60,7 +64,6 @@ export async function resolveDispatchAdoption(
       ? await resolveWorkflowAdoption({
           deps: {
             getRun: sqlWorkflow.getWorkflowRun,
-            getActiveRunByPath: sqlWorkflow.getActiveWorkflowRunByPath,
             findEnvironmentByPath: sqlIsolation.findLatestByCodebaseAndWorkingPath,
           },
           adoptedRunId: declaredContinuation.run.id,
@@ -69,21 +72,7 @@ export async function resolveDispatchAdoption(
           codebaseKind: codebase.kind,
         })
       : undefined;
-
-  // A lane other than in-place inherits a worktree or branch estate; a workflow
-  // that opted out of worktrees runs in the parent checkout and has nothing to
-  // inherit, so honoring the adoption would mean silently dropping the lane.
-  if (
-    adoption !== undefined &&
-    adoption.lane.kind !== 'in-place' &&
-    workflow.worktree?.enabled === false
-  ) {
-    throw new WorkflowAdoptionError(
-      `Cannot adopt run '${adoption.adoptedRun.id}': workflow '${workflow.name}' disables ` +
-        'worktrees, so there is no worktree or branch estate to inherit. ' +
-        'Drop the adoption or run a worktree-isolated workflow.'
-    );
-  }
+  if (adoption) assertAdoptionWorktreePolicy(adoption, workflow);
   return adoption;
 }
 

@@ -522,13 +522,13 @@ export interface paths {
       };
       requestBody?: never;
       responses: {
-        /** @description The user’s stored prefs (raw per-user layer, not merged with config) */
+        /** @description The user’s stored prefs (raw per-user layer, not merged with config), and each one that cannot be used */
         200: {
           headers: {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['UserAiPrefs'];
+            'application/json': components['schemas']['UserAiPrefsWithProblems'];
           };
         };
         /** @description Web auth required */
@@ -1889,7 +1889,7 @@ export interface paths {
     put?: never;
     /**
      * Run a workflow via the orchestrator (JSON or multipart with file uploads)
-     * @description Accepts `application/json` with `{ conversationId, message, inputs?, config?, tiers?, aliases? }` or `multipart/form-data` with `conversationId`, `message`, optional `inputs` and `config` fields holding their objects JSON-encoded, optional `tiers` and `aliases` JSON object fields, and optional file attachments (max 5 files, 10 MB each). `message` may be empty: what a run needs to start is decided by the workflow's declared inputs, not by this route. `inputs` supplies values for the workflow's declared `inputs:` (#2554). A start the engine refuses returns HTTP 400 with its reason before anything is written or queued: a workflow that does not resolve, a missing required input, an undeclared key, or an unmet `requires:`. For the input refusals the reason is the text `archon workflow run` prints. A start that names `adopt_run_id`, whose conversation sits in a worktree, or that continues a paused run of the same workflow in the conversation, is judged by the dispatch on the definition it will run and is answered on conversation SSE after an HTTP 200. `config` supplies a sparse runtime layer; `tiers` and `aliases` rebind named model presets above it. Caller-supplied filesystem config paths are rejected. JSON requests may supply `adopt_run_id` or `supersedes_run_id`, but not both. Unique prefixes resolve in the conversation selected project; full IDs select the exact run. Missing project scope for a prefix, unknown or ambiguous IDs, and non-terminal targets return HTTP 400 before queuing; ambiguity errors list candidates. Execution rechecks targets after queuing. If the conversation holds a run of the same workflow that dispatch would continue, or several it would list, either declaration returns HTTP 400 before anything is written or queued, and execution refuses it again before any of those runs is resumed. Other execution-time refusals arrive on conversation SSE after an HTTP 200 accepted response. The refusal names the existing runs: resume one with `/workflow resume <id>`, abandon it with `/workflow abandon <id>` before retrying, or use a conversation with no open run. An accepted fresh supersede records `adopted_from_run_id` and `metadata.continuation.mode: "supersede"` on the new run.
+     * @description Accepts `application/json` with `{ conversationId, message, inputs?, config?, tiers?, aliases? }` or `multipart/form-data` with `conversationId`, `message`, optional `inputs` and `config` fields holding their objects JSON-encoded, optional `tiers` and `aliases` JSON object fields, and optional file attachments (max 5 files, 10 MB each). `message` may be empty: what a run needs to start is decided by the workflow's declared inputs, not by this route. `inputs` supplies values for the workflow's declared `inputs:` (#2554). A start the engine refuses returns HTTP 400 with its reason before anything is written or queued: a workflow that does not resolve, a missing required input, an undeclared key, or an unmet `requires:`. For the input refusals the reason is the text `archon workflow run` prints. A start that names `adopt_run_id` is also refused with HTTP 400 when admission refuses the adoption: the project's codebase, a missing estate, a reused worktree that is not this project, or the worktree setting of the workflow it resolves. An adoption's input and capability gates are still judged by the dispatch on the definition its lane executes. A start whose conversation sits in a worktree, or that continues a paused run of the same workflow in the conversation, is judged by the dispatch and is answered on conversation SSE after an HTTP 200. `config` supplies a sparse runtime layer; `tiers` and `aliases` rebind named model presets above it. Caller-supplied filesystem config paths are rejected. JSON and multipart requests may supply `adopt_run_id` or `supersedes_run_id`, but not both. Unique prefixes resolve in the conversation selected project; full IDs select the exact run. Missing project scope for a prefix, unknown or ambiguous IDs, and non-terminal targets return HTTP 400 before queuing; ambiguity errors list candidates. Execution rechecks targets after queuing. If the conversation holds a run of the same workflow that dispatch would continue, or several it would list, either declaration returns HTTP 400 before anything is written or queued, and execution refuses it again before any of those runs is resumed. Beside one failed run the declaration starts a fresh run instead of offering that run for resume; a failed run can itself be the declaration target. Other execution-time refusals arrive on conversation SSE after an HTTP 200 accepted response. The refusal names the existing runs: resume one with `/workflow resume <id>`, abandon it with `/workflow abandon <id>` before retrying, or use a conversation with no open run. An accepted fresh supersede records `adopted_from_run_id` and `metadata.continuation.mode: "supersede"` on the new run.
      */
     post: {
       parameters: {
@@ -2139,7 +2139,7 @@ export interface paths {
             'application/json': components['schemas']['AttentionItemActionResponse'];
           };
         };
-        /** @description The ref names an item a paused run holds, which is answered, not withdrawn */
+        /** @description The ref names an item that cannot be withdrawn: only an ask, or the open waits, a completed run left can be */
         400: {
           headers: {
             [name: string]: unknown;
@@ -2933,7 +2933,7 @@ export interface paths {
     };
     get?: never;
     put?: never;
-    /** Resume a failed workflow run (dispatches resume on the parent web conversation) */
+    /** Resume a workflow run; answers once the run continues or the resume is refused */
     post: {
       parameters: {
         query?: never;
@@ -2954,13 +2954,13 @@ export interface paths {
             'application/json': components['schemas']['WorkflowRunActionResponse'];
           };
         };
-        /** @description Bad request */
+        /** @description The run cannot continue as asked, or not on this server */
         400: {
           headers: {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['Error'];
+            'application/json': components['schemas']['ResumeWorkflowRunError'];
           };
         };
         /** @description Run action forbidden */
@@ -2987,7 +2987,7 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['Error'];
+            'application/json': components['schemas']['ResumeWorkflowRunError'];
           };
         };
         /** @description Server error */
@@ -6126,12 +6126,21 @@ export interface components {
       | 'workflow_notice'
       | 'stall_message'
       | 'fan_out_instances';
-    WebPushPayload: {
-      runId: string;
-      workflowName: string;
-      /** @enum {string} */
-      kind: 'gate' | 'attention' | 'terminal';
-    };
+    WebPushPayload:
+      | {
+          runId: string;
+          workflowName: string;
+          /** @enum {string} */
+          kind: 'gate' | 'attention' | 'terminal';
+        }
+      | {
+          runId: string;
+          workflowName: string;
+          /** @enum {string} */
+          kind: 'stalled';
+          nodeId: string;
+          tools: string[];
+        };
     RunAttention:
       | {
           /** @enum {string} */
@@ -6341,13 +6350,14 @@ export interface components {
       sessionId: string;
       code?: string;
     };
-    UserAiPrefs: {
+    UserAiPrefsWithProblems: {
       tiers?: components['schemas']['UserTiersConfig'];
       aliases?: {
         [key: string]: components['schemas']['TierEntry'];
       };
       defaultProvider?: string;
       defaultModel?: string;
+      problems?: components['schemas']['UserAiPrefProblem'][];
     };
     UserTiersConfig: {
       small?: components['schemas']['TierEntry'];
@@ -6359,6 +6369,12 @@ export interface components {
       model: string;
       /** @enum {string} */
       effort?: 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max' | 'ultra' | 'persistent';
+    };
+    UserAiPrefProblem: {
+      /** @enum {string} */
+      part: 'tiers' | 'aliases' | 'default';
+      name?: string;
+      problem: string;
     };
     UpdatedUserAiPrefs: {
       tiers?: components['schemas']['UserTiersConfig'];
@@ -6409,6 +6425,14 @@ export interface components {
           effort?: 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max' | 'ultra' | 'persistent';
         } | null;
       };
+    };
+    UserAiPrefs: {
+      tiers?: components['schemas']['UserTiersConfig'];
+      aliases?: {
+        [key: string]: components['schemas']['TierEntry'];
+      };
+      defaultProvider?: string;
+      defaultModel?: string;
     };
     UpdateUserDefaultBody: {
       provider: string | null;
@@ -7209,6 +7233,7 @@ export interface components {
         [key: string]: string;
       };
     };
+    /** @description Launch a workflow with file attachments. adopt_run_id and supersedes_run_id are mutually exclusive. */
     WorkflowRunLaunchMultipart: {
       conversationId: string;
       message: string;
@@ -7220,6 +7245,8 @@ export interface components {
       aliases?: string;
       /** @description JSON encoding of WorkflowRunLaunchConfig. */
       config?: string;
+      adopt_run_id?: string;
+      supersedes_run_id?: string;
       /** @description Repeated files parts, each at most 10485760 bytes. Upload MIME type restrictions apply. */
       files?: string[];
     };
@@ -8466,6 +8493,58 @@ export interface components {
         }
       | {
           /** @enum {string} */
+          kind: 'stalled';
+          ref: string;
+          project: {
+            key: string;
+            codebaseId: string | null;
+            name: string;
+          } | null;
+          item?: {
+            id: string;
+            projectKey: string;
+            key: string;
+            title?: string | null;
+          };
+          priority: boolean;
+          revision: number;
+          labels: {
+            [key: string]: string;
+          };
+          /** Format: date-time */
+          pausedAt: string | null;
+          run: {
+            id: string;
+            workflow: string;
+            parentRunId: string | null;
+            fanOut: {
+              parentRunId: string;
+              nodeId: string;
+              index: number;
+            } | null;
+            context: {
+              artifactsDir: string | null;
+              transcript: string | null;
+              workingPath: string | null;
+              branch: string | null;
+            };
+            node: string;
+          };
+          provider?: string;
+          /** Format: date-time */
+          quietSince: string;
+          calls: {
+            toolCallId: string;
+            name: string;
+            title?: string;
+            /** Format: date-time */
+            startedAt: string;
+            /** Format: date-time */
+            lastProgressAt: string;
+          }[];
+        }
+      | {
+          /** @enum {string} */
           kind: 'unreadable';
           ref: string;
           project: {
@@ -8702,6 +8781,13 @@ export interface components {
               path: string;
               /** @enum {string} */
               origin: 'supplied' | 'project' | 'workflow_default' | 'pack_default';
+            };
+            checkoutHeld?: {
+              runId: string;
+              /** @enum {string} */
+              waitingFor?: 'preparation' | 'capacity' | 'asks' | 'waits';
+              itemKey?: string;
+              requestId?: string;
             };
             causedBy?: {
               runId: string;
@@ -9027,6 +9113,58 @@ export interface components {
           }
         | {
             /** @enum {string} */
+            kind: 'stalled';
+            ref: string;
+            project: {
+              key: string;
+              codebaseId: string | null;
+              name: string;
+            } | null;
+            item?: {
+              id: string;
+              projectKey: string;
+              key: string;
+              title?: string | null;
+            };
+            priority: boolean;
+            revision: number;
+            labels: {
+              [key: string]: string;
+            };
+            /** Format: date-time */
+            pausedAt: string | null;
+            run: {
+              id: string;
+              workflow: string;
+              parentRunId: string | null;
+              fanOut: {
+                parentRunId: string;
+                nodeId: string;
+                index: number;
+              } | null;
+              context: {
+                artifactsDir: string | null;
+                transcript: string | null;
+                workingPath: string | null;
+                branch: string | null;
+              };
+              node: string;
+            };
+            provider?: string;
+            /** Format: date-time */
+            quietSince: string;
+            calls: {
+              toolCallId: string;
+              name: string;
+              title?: string;
+              /** Format: date-time */
+              startedAt: string;
+              /** Format: date-time */
+              lastProgressAt: string;
+            }[];
+          }
+        | {
+            /** @enum {string} */
             kind: 'unreadable';
             ref: string;
             project: {
@@ -9263,6 +9401,13 @@ export interface components {
                 path: string;
                 /** @enum {string} */
                 origin: 'supplied' | 'project' | 'workflow_default' | 'pack_default';
+              };
+              checkoutHeld?: {
+                runId: string;
+                /** @enum {string} */
+                waitingFor?: 'preparation' | 'capacity' | 'asks' | 'waits';
+                itemKey?: string;
+                requestId?: string;
               };
               causedBy?: {
                 runId: string;
@@ -9771,6 +9916,58 @@ export interface components {
           }
         | {
             /** @enum {string} */
+            kind: 'stalled';
+            ref: string;
+            project: {
+              key: string;
+              codebaseId: string | null;
+              name: string;
+            } | null;
+            item?: {
+              id: string;
+              projectKey: string;
+              key: string;
+              title?: string | null;
+            };
+            priority: boolean;
+            revision: number;
+            labels: {
+              [key: string]: string;
+            };
+            /** Format: date-time */
+            pausedAt: string | null;
+            run: {
+              id: string;
+              workflow: string;
+              parentRunId: string | null;
+              fanOut: {
+                parentRunId: string;
+                nodeId: string;
+                index: number;
+              } | null;
+              context: {
+                artifactsDir: string | null;
+                transcript: string | null;
+                workingPath: string | null;
+                branch: string | null;
+              };
+              node: string;
+            };
+            provider?: string;
+            /** Format: date-time */
+            quietSince: string;
+            calls: {
+              toolCallId: string;
+              name: string;
+              title?: string;
+              /** Format: date-time */
+              startedAt: string;
+              /** Format: date-time */
+              lastProgressAt: string;
+            }[];
+          }
+        | {
+            /** @enum {string} */
             kind: 'unreadable';
             ref: string;
             project: {
@@ -10007,6 +10204,13 @@ export interface components {
                 path: string;
                 /** @enum {string} */
                 origin: 'supplied' | 'project' | 'workflow_default' | 'pack_default';
+              };
+              checkoutHeld?: {
+                runId: string;
+                /** @enum {string} */
+                waitingFor?: 'preparation' | 'capacity' | 'asks' | 'waits';
+                itemKey?: string;
+                requestId?: string;
               };
               causedBy?: {
                 runId: string;
@@ -10861,6 +11065,58 @@ export interface components {
             }
           | {
               /** @enum {string} */
+              kind: 'stalled';
+              ref: string;
+              project: {
+                key: string;
+                codebaseId: string | null;
+                name: string;
+              } | null;
+              item?: {
+                id: string;
+                projectKey: string;
+                key: string;
+                title?: string | null;
+              };
+              priority: boolean;
+              revision: number;
+              labels: {
+                [key: string]: string;
+              };
+              /** Format: date-time */
+              pausedAt: string | null;
+              run: {
+                id: string;
+                workflow: string;
+                parentRunId: string | null;
+                fanOut: {
+                  parentRunId: string;
+                  nodeId: string;
+                  index: number;
+                } | null;
+                context: {
+                  artifactsDir: string | null;
+                  transcript: string | null;
+                  workingPath: string | null;
+                  branch: string | null;
+                };
+                node: string;
+              };
+              provider?: string;
+              /** Format: date-time */
+              quietSince: string;
+              calls: {
+                toolCallId: string;
+                name: string;
+                title?: string;
+                /** Format: date-time */
+                startedAt: string;
+                /** Format: date-time */
+                lastProgressAt: string;
+              }[];
+            }
+          | {
+              /** @enum {string} */
               kind: 'unreadable';
               ref: string;
               project: {
@@ -11103,6 +11359,13 @@ export interface components {
                   path: string;
                   /** @enum {string} */
                   origin: 'supplied' | 'project' | 'workflow_default' | 'pack_default';
+                };
+                checkoutHeld?: {
+                  runId: string;
+                  /** @enum {string} */
+                  waitingFor?: 'preparation' | 'capacity' | 'asks' | 'waits';
+                  itemKey?: string;
+                  requestId?: string;
                 };
                 causedBy?: {
                   runId: string;
@@ -11844,6 +12107,58 @@ export interface components {
               }
             | {
                 /** @enum {string} */
+                kind: 'stalled';
+                ref: string;
+                project: {
+                  key: string;
+                  codebaseId: string | null;
+                  name: string;
+                } | null;
+                item?: {
+                  id: string;
+                  projectKey: string;
+                  key: string;
+                  title?: string | null;
+                };
+                priority: boolean;
+                revision: number;
+                labels: {
+                  [key: string]: string;
+                };
+                /** Format: date-time */
+                pausedAt: string | null;
+                run: {
+                  id: string;
+                  workflow: string;
+                  parentRunId: string | null;
+                  fanOut: {
+                    parentRunId: string;
+                    nodeId: string;
+                    index: number;
+                  } | null;
+                  context: {
+                    artifactsDir: string | null;
+                    transcript: string | null;
+                    workingPath: string | null;
+                    branch: string | null;
+                  };
+                  node: string;
+                };
+                provider?: string;
+                /** Format: date-time */
+                quietSince: string;
+                calls: {
+                  toolCallId: string;
+                  name: string;
+                  title?: string;
+                  /** Format: date-time */
+                  startedAt: string;
+                  /** Format: date-time */
+                  lastProgressAt: string;
+                }[];
+              }
+            | {
+                /** @enum {string} */
                 kind: 'unreadable';
                 ref: string;
                 project: {
@@ -12086,6 +12401,13 @@ export interface components {
                     path: string;
                     /** @enum {string} */
                     origin: 'supplied' | 'project' | 'workflow_default' | 'pack_default';
+                  };
+                  checkoutHeld?: {
+                    runId: string;
+                    /** @enum {string} */
+                    waitingFor?: 'preparation' | 'capacity' | 'asks' | 'waits';
+                    itemKey?: string;
+                    requestId?: string;
                   };
                   causedBy?: {
                     runId: string;
@@ -12439,6 +12761,27 @@ export interface components {
     WorkflowRunActionResponse: {
       success: boolean;
       message: string;
+    };
+    ResumeWorkflowRunError: {
+      error: string;
+      detail?: string;
+      refusal?: components['schemas']['ResumeRefusal'];
+    };
+    ResumeRefusal: {
+      /** @enum {string} */
+      kind:
+        | 'not_resumable'
+        | 'awaiting_answer'
+        | 'live_owner'
+        | 'owner_unreachable'
+        | 'run_files_retired'
+        | 'already_continuing'
+        | 'resource_busy'
+        | 'item_held'
+        | 'checkout_held'
+        | 'run_limit_full'
+        | 'checkout_released';
+      holderRunId?: string;
     };
     GateRefusal: components['schemas']['Error'] & {
       childRunId?: string;
@@ -13036,6 +13379,11 @@ export interface components {
                   | 'unobserved';
               };
         } | null;
+        /** @description The predecessor when this run explicitly adopted a run in the same project. Null for supersession, a missing predecessor, or another project. */
+        continued_from_run_id: string | null;
+        /** @description Ids of the runs in the same project that adopted this run, oldest first. Supersessions are not listed. */
+        adopted_by: string[];
+        current_item: components['schemas']['RunCurrentItem'];
         usage: {
           totals: {
             usd: number | null;
@@ -13414,6 +13762,20 @@ export interface components {
       };
       events: components['schemas']['WorkflowEvent'][];
     };
+    /** @description The item's currently open asks and waits, read live rather than from this run's terminal history. Null when the run is on no item. */
+    RunCurrentItem: {
+      questions: {
+        message: string;
+      }[];
+      waits: {
+        event: string;
+        about: string;
+        workflow: string;
+        /** Format: date-time */
+        deadline: string;
+        overdue: boolean;
+      }[];
+    } | null;
     WorkflowEvent: {
       id: string;
       workflow_run_id: string;

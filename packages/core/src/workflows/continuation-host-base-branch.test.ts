@@ -56,7 +56,9 @@ mock.module('@archon/isolation', () => ({
   configureIsolation: mock(() => undefined),
   getIsolationProvider: () => ({ create: providerCreate }),
 }));
+const realRunLiveOwner = { ...(await import('../services/run-live-owner')) };
 mock.module('../services/run-live-owner', () => ({
+  ...realRunLiveOwner,
   startRunLiveOwner: async () => ({ close: async () => {} }),
   RunLiveOwnerAlreadyOwnedError: class extends Error {},
 }));

@@ -464,18 +464,20 @@ describe('durable resource starts', () => {
           status: 'queued',
           blocker: { kind: 'run', id: holder.run.id },
         });
-        const skip = makeLaunch();
-        skip.execution.isolation = incoming.execution.isolation;
-        expect(await store.admitResourceStart({ ...input(skip), overlap: 'skip' })).toMatchObject({
-          status: 'skipped',
-          blocker: { kind: 'run', id: holder.run.id },
-        });
+        // By the branch it was registered for, and by the one git has checked out there.
+        for (const branch of ['reusable', 'different-git-branch']) {
+          const skip = makeLaunch();
+          skip.execution.isolation = { kind: 'worktree', branch };
+          expect(await store.admitResourceStart({ ...input(skip), overlap: 'skip' })).toMatchObject(
+            {
+              status: 'skipped',
+              blocker: { kind: 'run', id: holder.run.id },
+            }
+          );
+        }
         for (const isolation of local
           ? []
-          : [
-              { kind: 'worktree' as const },
-              { kind: 'worktree' as const, branch: 'different-git-branch' },
-            ]) {
+          : [{ kind: 'worktree' as const }, { kind: 'worktree' as const, branch: 'unrelated' }]) {
           const independent = makeLaunch();
           independent.execution.isolation = isolation;
           expect(await store.admitResourceStart(input(independent))).toMatchObject({
@@ -1331,7 +1333,7 @@ describe('resource slot holders', () => {
     expect(await whileWriterLocked(() => full(waiting))).toBe(true);
     expect(
       await store.admitPendingRun({ resource: 'pool', capacity: 1, launch: launch(waiting) })
-    ).toEqual({ kind: 'run', id: holder });
+    ).toEqual({ kind: 'run', id: holder, holds: 'slot' });
     await setCapacity(2);
     expect(await full(waiting)).toBe(false);
     await setCapacity(1);
@@ -1375,7 +1377,8 @@ describe('resource slot holders', () => {
         );
       const admit = (runId: string) =>
         store.admitPendingRun({ resource: 'pool', capacity: 1, launch: launch(runId) });
-      for (const id of waiters) expect(await admit(id)).toEqual({ kind: 'run', id: holder });
+      for (const id of waiters)
+        expect(await admit(id)).toEqual({ kind: 'run', id: holder, holds: 'slot' });
       // A later poll, as `holdWorkflowResource` makes it: the read first, admission only if it may fit.
       const poll = async (runId: string) =>
         (await store.pendingRunSlotFull({ resource: 'pool', capacity: 1, runId }))
@@ -1402,7 +1405,7 @@ describe('resource slot holders', () => {
       }
       expect(await poll(second)).toBeNull();
       // The earlier waiter is held again and keeps waiting; nothing fails it.
-      expect(await admit(first)).toEqual({ kind: 'run', id: second });
+      expect(await admit(first)).toEqual({ kind: 'run', id: second, holds: 'slot' });
     });
   });
 
@@ -1500,6 +1503,12 @@ for (const branchFirst of [false, true]) {
     });
     expect(await store.getWorkflowRun(queued[1]!.run.id)).toBeNull();
     expect(await drain()).toEqual([]);
+    // The admitted start records no path yet, and still keeps a hand start out of it.
+    const byHand = await store.createWorkflowRun(makeLaunch().run);
+    await expect(store.claimPendingWorkflowRun(byHand.id, workingPath)).rejects.toMatchObject({
+      name: 'CheckoutHeldError',
+      holderRunId: queued[0]!.run.id,
+    });
     await store.claimPendingWorkflowRun(queued[0]!.run.id, workingPath);
     await store.completeWorkflowRun(queued[0]!.run.id, { duration_ms: 1 });
     expect(await drain()).toEqual([
@@ -1595,7 +1604,9 @@ for (const corruptLaunch of ['{', '{}']) {
     expect(await admitResourceStart(input(readOnly, 'read-only'))).toMatchObject({
       status: 'admitted',
     });
-    await store.claimPendingWorkflowRun(readOnly.run.id, readOnly.execution.cwd);
+    await store.claimPendingWorkflowRun(readOnly.run.id, readOnly.execution.cwd, {
+      mutatesCheckout: false,
+    });
     await store.completeWorkflowRun(readOnly.run.id, { duration_ms: 1 });
     await store.completeWorkflowRun(local.run.id, { duration_ms: 1 });
     expect(await drainResourceStarts({ resource: 'local', hostId: 'host' })).toMatchObject([
@@ -2194,7 +2205,7 @@ for (const phase of ['admission', 'drain'] as const) {
 
 for (const operation of ['admission', 'preparation', 'drain'] as const) {
   for (const damage of ['valid', 'missing', 'corrupt'] as const) {
-    test(`expired foreign pending checkout permits ${operation} with ${damage} launch`, async () => {
+    test(`an admitted foreign pending run blocks ${operation} at any age with ${damage} launch`, async () => {
       const store = createWorkflowStore();
       const foreign = launch(crypto.randomUUID());
       const incoming = launch(crypto.randomUUID());
@@ -2231,19 +2242,16 @@ for (const operation of ['admission', 'preparation', 'drain'] as const) {
           'UPDATE remote_agent_resource_start_requests SET launch = $2 WHERE id = $1',
           [foreign.run.id, '{']
         );
+      const drain = () => store.drainResourceStarts({ resource: 'local', hostId: 'host' });
+      const blocked = { status: 'queued', blocker: { kind: 'run', id: foreign.run.id } };
       if (operation === 'admission')
-        expect(await store.admitResourceStart(input(incoming))).toMatchObject({
-          status: 'admitted',
-        });
+        expect(await store.admitResourceStart(input(incoming))).toMatchObject(blocked);
       else if (preparing)
-        expect(await store.completeStartBindingPreparation(preparing)).toMatchObject({
-          status: 'admitted',
-        });
-      else
-        expect(
-          await store.drainResourceStarts({ resource: 'local', hostId: 'host' })
-        ).toMatchObject([{ runId: incoming.run.id }]);
+        expect(await store.completeStartBindingPreparation(preparing)).toMatchObject(blocked);
+      expect(await drain()).toEqual([]);
       expect((await store.getWorkflowRun(foreign.run.id))?.status).toBe('pending');
+      await store.cancelWorkflowRun(foreign.run.id);
+      expect(await drain()).toMatchObject([{ runId: (preparing?.launch ?? incoming).run.id }]);
     });
   }
 }

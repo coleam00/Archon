@@ -19,7 +19,7 @@ import { createLogger } from '@archon/paths';
 import { execFileAsync } from './exec';
 import { waitOutGitLocks } from './lock-wait';
 import { getDefaultBranch } from './branch';
-import { parseGitRemote } from '@archon/paths/git-remote';
+import { isMaskedRemote, maskRemoteCredentials, parseGitRemote } from '@archon/paths/git-remote';
 import type {
   RepoPath,
   BranchName,
@@ -425,7 +425,11 @@ function normalizeCloneSource(url: string): string {
   // A `git@` remote is cloned over HTTPS, where forge credentials apply. Any other
   // SSH user is a deliberate login, so that remote stays SSH.
   const parsed = parseGitRemote(url);
-  if (parsed.ok && parsed.remote.form === 'scp' && parsed.remote.sshUser !== undefined) {
+  if (
+    parsed.kind === 'git' &&
+    parsed.remote.form === 'scp' &&
+    parsed.remote.sshUser !== undefined
+  ) {
     const { sshUser, host, path } = parsed.remote;
     return sshUser === 'git' ? `https://${host}/${path}` : url;
   }
@@ -445,6 +449,12 @@ function normalizeCloneSource(url: string): string {
 export function validateCloneUrl(
   url: string
 ): { ok: true; url: string; httpUrl: URL | null } | { ok: false; error: string } {
+  if (isMaskedRemote(url)) {
+    return {
+      ok: false,
+      error: 'Repository URL has its credentials hidden as ***. Enter the original URL',
+    };
+  }
   const cloneSource = normalizeCloneSource(url);
   if (!/^\s*https?:/i.test(cloneSource)) {
     return { ok: true, url: cloneSource, httpUrl: null };
@@ -532,8 +542,9 @@ export async function cloneRepository(
     return { ok: true, value: undefined };
   } catch (error) {
     const sanitizedMessage = sanitizeGitError(error, options?.credentials);
+    const shownUrl = maskRemoteCredentials(cloneUrl);
     getLog().error(
-      { url: cloneUrl, targetPath, errorMessage: sanitizedMessage },
+      { url: shownUrl, targetPath, errorMessage: sanitizedMessage },
       'clone_repository_failed'
     );
     // GitHub over SSH prints this before the generic "Could not read from remote
@@ -542,9 +553,9 @@ export async function cloneRepository(
     const cause = /^ERROR: Repository not found\.\r?$/m.test(stderrOf(error))
       ? 'missing'
       : reportedCause(error);
-    if (cause === 'missing') return { ok: false, error: { code: 'not_a_repo', path: cloneUrl } };
+    if (cause === 'missing') return { ok: false, error: { code: 'not_a_repo', path: shownUrl } };
     if (cause === 'denied')
-      return { ok: false, error: { code: 'permission_denied', path: cloneUrl } };
+      return { ok: false, error: { code: 'permission_denied', path: shownUrl } };
     if (cause === 'no_space') return { ok: false, error: { code: 'no_space', path: targetPath } };
     return { ok: false, error: { code: 'unknown', message: sanitizedMessage } };
   }

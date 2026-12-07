@@ -19,7 +19,7 @@ import { loopRoundSchema } from '@archon/workflows/schemas/loop-rounds';
 import { runProgressSchema as engineRunProgressSchema } from '@archon/workflows/schemas/run-progress';
 import { openAttentionQueueCountsSchema } from '@archon/workflows/attention-counts';
 import { attentionQueueItemSchema } from '@archon/workflows/attention-queue';
-import { itemReadSchema } from '@archon/workflows/item-read';
+import { itemOpenWaitSchema, itemReadSchema } from '@archon/workflows/item-read';
 import { runUsageReportSchema } from '@archon/workflows/schemas/run-usage-report';
 import { RUN_RECORDS_MAX, runRecordSchema } from '@archon/workflows/run-records';
 import { itemWindowSchema } from '@archon/workflows/item-window';
@@ -317,6 +317,21 @@ export const runRecordsResponseSchema = z
   })
   .meta({ id: 'RunRecords' });
 
+const runCurrentItemSchema = z
+  .object({
+    questions: z.array(z.object({ message: z.string() })),
+    waits: z.array(
+      itemOpenWaitSchema.pick({
+        event: true,
+        about: true,
+        workflow: true,
+        deadline: true,
+        overdue: true,
+      })
+    ),
+  })
+  .openapi('RunCurrentItem');
+
 /** GET /api/workflows/runs/:runId response. */
 export const workflowRunDetailSchema = z
   .object({
@@ -330,6 +345,18 @@ export const workflowRunDetailSchema = z
       conversation_platform_id: z.string().nullable(),
       owner_observation: ownerObservationSchema,
       terminal_record: terminalRecordSchema.nullable(),
+      continued_from_run_id: z.string().nullable().openapi({
+        description:
+          'The predecessor when this run explicitly adopted a run in the same project. Null for supersession, a missing predecessor, or another project.',
+      }),
+      adopted_by: z.array(z.string()).openapi({
+        description:
+          'Ids of the runs in the same project that adopted this run, oldest first. Supersessions are not listed.',
+      }),
+      current_item: runCurrentItemSchema.nullable().openapi({
+        description:
+          "The item's currently open asks and waits, read live rather than from this run's terminal history. Null when the run is on no item.",
+      }),
       usage: runUsageReportSchema,
       nodes: z.array(runNodeStateSchema).openapi({
         description:
@@ -544,8 +571,8 @@ export const attentionStreamLineResponseSchema =
   classifiedAttentionStreamLineSchema.openapi('AttentionStreamLine');
 
 /**
- * GET /api/runs/attention list response. `items` is the queue; `runs` holds the runs that hold them
- * as dashboard rows for the console.
+ * GET /api/runs/attention list response. `items` is the queue; `runs` holds the paused runs that
+ * hold them as dashboard rows for the console.
  */
 export const runsNeedingAttentionResponseSchema = z
   .object({
@@ -557,7 +584,7 @@ export const runsNeedingAttentionResponseSchema = z
      */
     answerRefusals: z.record(z.string(), z.string()),
     /**
-     * Each listed item no run holds, by ref: the lines `archon workflow attention` prints
+     * Each listed stall and each item no run holds, by ref: the lines `archon workflow attention` prints
      * under its heading, the next step included.
      */
     lines: z.record(z.string(), z.array(z.string())),

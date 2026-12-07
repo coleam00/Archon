@@ -100,7 +100,9 @@ const mockStartRunLiveOwner = mock<typeof RunLiveOwnerModule.startRunLiveOwner>(
     registerTerminationPreparation: () => () => undefined,
   });
 });
+const realRunLiveOwner = { ...(await import('../../services/run-live-owner')) };
 mock.module('../../services/run-live-owner', () => ({
+  ...realRunLiveOwner,
   startRunLiveOwner: mockStartRunLiveOwner,
 }));
 
@@ -729,7 +731,6 @@ describe('dispatchBackgroundWorkflow', () => {
         expect(prepare).toHaveBeenCalledWith({
           workerConversationId: workerId,
           parentConversationId: 'parent-conv',
-          conversationDbId: 'worker-conv-1',
         });
         expect(finalize).toHaveBeenCalledTimes(1);
         expect(sendStructuredEvent).toHaveBeenCalledTimes(structured ? 1 : 0);

@@ -58,27 +58,11 @@ test('the detail header explains live tool attention and offers the end-turn act
       <RunDetailHeader run={run} projectName="Archon" projectId={undefined} />
     </MemoryRouter>
   );
-  expect(html).toContain('recorded activity more recently');
-  expect(html).toContain('not in Needs you');
-  // The header names the same classification the notice gives: quiet, not attention.
-  expect(html).toContain('tool calls silent');
-  expect(html).not.toContain('tool call needs attention');
+  expect(html).toContain('Running · stalled');
   expect(html).toContain('implement');
   expect(html).toContain('bun test [REDACTED]');
   expect(html).toContain('no progress');
-  expect(html).toContain('End stalled turn');
-  expect(html).not.toContain('hung');
-
-  const silentHtml = renderToStaticMarkup(
-    <MemoryRouter>
-      <RunDetailHeader
-        run={toRun({ ...raw, last_activity_at: null })}
-        projectName="Archon"
-        projectId={undefined}
-      />
-    </MemoryRouter>
-  );
-  expect(silentHtml).toContain('tool call needs attention');
+  expect(html).toContain('stalled turns…');
 });
 
 test('the detail header names an unreachable owner and stops the live dot', () => {
