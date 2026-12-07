@@ -1046,24 +1046,35 @@ test.serial(
     const page = await items({});
     expect(page.items.map(entry => entry.item.key).sort()).toEqual(['item-1', 'item-2']);
     const one = page.items.find(entry => entry.item.key === 'item-1');
-    expect(one).toEqual(await readItemJson('item-1'));
+    // The list holds what the item's own read does, but for what the item spent and its coverage.
+    const single = await readItemJson('item-1');
+    const { spend, ...shared } = single;
+    expect(one).toEqual({
+      ...shared,
+      runs: single.runs.map(({ spend: { coverage: _, ...totals }, ...run }) => ({
+        ...run,
+        spend: totals,
+      })),
+    });
     expect(one?.merged?.change).toBe(change);
-    expect(one?.spend).toMatchObject({ usd: 0.5, inputTokens: 8, outputTokens: 4 });
-    expect(one?.spend.coverage.usd).toMatchObject({
+    expect(spend).toMatchObject({ usd: 0.5, inputTokens: 8, outputTokens: 4 });
+    expect(spend.coverage.usd).toMatchObject({
       state: 'complete',
       recordedNodes: 2,
       expectedNodes: 2,
     });
-    const mixed = page.items.find(entry => entry.item.key === 'item-2');
-    expect(mixed?.spend).toMatchObject({ usd: 0.25, inputTokens: 8, outputTokens: 4 });
-    expect(mixed?.spend.coverage.usd).toMatchObject({
+    const mixed = await readItemJson('item-2');
+    expect(mixed.spend).toMatchObject({ usd: 0.25, inputTokens: 8, outputTokens: 4 });
+    // The sum is partial, and the gap that makes it so stands under its run alone.
+    expect(mixed.spend.coverage.usd).toMatchObject({
       state: 'partial',
       recordedNodes: 1,
       expectedNodes: 2,
+      gaps: [],
     });
-    expect(mixed?.spend.coverage.usd.gaps).toContainEqual(
-      expect.objectContaining({ path: 'review', reason: 'unsupported' })
-    );
+    expect(mixed.runs[0]?.spend.coverage.usd.gaps).toEqual([
+      { path: 'review', reason: 'unsupported' },
+    ]);
     const first = await items({ limit: 1 });
     const rest = await items({ after: first.next ?? '' });
     expect(first.items).toHaveLength(1);

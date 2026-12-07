@@ -579,8 +579,7 @@ describe('item usage', () => {
       gaps: [],
     });
     expect(usage.aggregate.coverage.outputTokens.state).not.toBe('complete');
-    expect(usage.aggregate.coverage.outputTokens.gaps).toContainEqual({
-      runId: 'input',
+    expect(usage.reports[1].coverage.outputTokens.gaps).toContainEqual({
       reason: 'total_unavailable',
     });
   });
@@ -595,8 +594,8 @@ describe('item usage', () => {
       outputTokens: null,
     });
     expect(usage.aggregate.totals).toEqual({ usd: 0.25, inputTokens: 4, outputTokens: null });
-    expect(usage.aggregate.coverage.outputTokens.gaps).toContainEqual({
-      runId: 'one',
+    expect(usage.aggregate.coverage.outputTokens.state).not.toBe('complete');
+    expect(usage.reports[0].coverage.outputTokens.gaps).toContainEqual({
       reason: 'total_invalid',
     });
   });
@@ -643,15 +642,9 @@ describe('item usage', () => {
     const fixture = source([pending], [row]);
     const usage = await readItemUsage(fixture.store, [pending], []);
     expect(usage.reports[0].coverage.usd.state).toBe('unknown');
-    expect(usage.reports[0].coverage.usd.gaps).toContainEqual({
-      runId: 'pending',
-      reason: 'record_unreadable',
-    });
-    // The gap has to survive into the item report, not only into the run's own.
-    expect(usage.aggregate.coverage.usd.gaps).toContainEqual({
-      runId: 'pending',
-      reason: 'record_unreadable',
-    });
+    expect(usage.reports[0].coverage.usd.gaps).toContainEqual({ reason: 'record_unreadable' });
+    // The item cannot read as if the record were not there.
+    expect(usage.aggregate.coverage.usd.state).toBe('unknown');
   });
 
   it('reads the same item report with and without a start refused before execution', async () => {

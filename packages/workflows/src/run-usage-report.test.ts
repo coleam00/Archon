@@ -11,7 +11,6 @@ import {
   aggregateUsageReports,
   buildRunUsageReport,
   collectRunUsageEvidence,
-  itemRunUsageReport,
 } from './run-usage-report';
 import { formatUsageReport } from './run-usage-format';
 import { runUsageReportSchema, USAGE_METRICS } from './schemas/run-usage-report';
@@ -152,39 +151,7 @@ describe('recorded usage coverage', () => {
     expect(aggregate.coverage.usd.expectedNodes).toBe(1);
   });
 
-  it("does not call an own run's gap a child run's gap", () => {
-    const partial = {
-      totals: { usd: 0.25, inputTokens: 4, outputTokens: 2 },
-      coverage: {
-        usd: {
-          state: 'partial' as const,
-          recordedNodes: 1,
-          expectedNodes: 2,
-          gaps: [{ runId: 'run', path: 'review', reason: 'unsupported' as const }],
-        },
-        inputTokens: {
-          state: 'complete' as const,
-          recordedNodes: 2,
-          expectedNodes: 2,
-          gaps: [],
-        },
-        outputTokens: {
-          state: 'complete' as const,
-          recordedNodes: 2,
-          expectedNodes: 2,
-          gaps: [],
-        },
-      },
-    };
-    expect(formatUsageReport(partial, new Set(['run']))).toContain(
-      '    review: cost not recorded (unsupported)'
-    );
-    expect(formatUsageReport(partial)).toContain(
-      '    review (child run): cost not recorded (unsupported)'
-    );
-  });
-
-  it("does not call an own run's run-level gap a child run's gap", () => {
+  it("names a gap in an item's sum as the item's own run, and in a run's report as its child", () => {
     const report = {
       totals: { usd: null, inputTokens: 4, outputTokens: 2 },
       coverage: {
@@ -208,9 +175,7 @@ describe('recorded usage coverage', () => {
         },
       },
     };
-    expect(formatUsageReport(report, new Set(['run']))).toContain(
-      '    cost total was not recorded'
-    );
+    expect(formatUsageReport(report, 'item')).toContain('    cost total was not recorded');
     expect(formatUsageReport(report)).toContain('    child run: cost total was not recorded');
   });
 
@@ -998,16 +963,16 @@ describe('recorded usage coverage', () => {
 describe('item usage', () => {
   it('keeps a recorded run total as read and names an invalid one with its run', () => {
     const run = { id: 'run', metadata: { total_cost_usd: -1 } };
-    const result = itemRunUsageReport(run, buildRunUsageReport(run, foldDagUsage([], 'run')));
+    const result = buildRunUsageReport(run, foldDagUsage([], 'run'));
     expect(result.totals.usd).toBeNull();
-    expect(result.coverage.usd.gaps).toContainEqual({ runId: 'run', reason: 'total_invalid' });
+    expect(result.coverage.usd.gaps).toContainEqual({ reason: 'total_invalid' });
     expect(aggregateUsageReports([result]).totals.usd).toBeNull();
   });
 
   it('never repairs a missing stored total from the spend its own history measured', () => {
     const fold = foldDagUsage([serializeNodeStateRecord(agent('build', measured))], 'run');
     const run = { id: 'run', metadata: {} };
-    const result = itemRunUsageReport(run, buildRunUsageReport(run, fold));
+    const result = buildRunUsageReport(run, fold);
     expect(result.totals).toEqual({ usd: null, inputTokens: null, outputTokens: null });
     expect(result.coverage.usd).toMatchObject({
       state: 'unknown',
@@ -1021,24 +986,24 @@ describe('item usage', () => {
     });
   });
 
-  it.each(USAGE_METRICS)('names an invalid zero-AI %s total in an item aggregate', metric => {
-    const deterministic = startNodeExecution({
-      runId: 'bad',
-      path: 'script',
-      node: { id: 'script', kind: 'exec', runtime: 'sh', script: 'true' },
-      invocation: newNodeInvocation(),
-    });
-    const bad = {
-      id: 'bad',
-      metadata: {
-        total_cost_usd: metric === 'usd' ? -1 : null,
-        total_tokens_in: metric === 'inputTokens' ? -2 : 4,
-        total_tokens_out: metric === 'outputTokens' ? 1.5 : 2,
-      },
-    };
-    const badReport = itemRunUsageReport(
-      bad,
-      buildRunUsageReport(
+  it.each(USAGE_METRICS)(
+    'an invalid zero-AI %s total keeps an item sum from reading complete',
+    metric => {
+      const deterministic = startNodeExecution({
+        runId: 'bad',
+        path: 'script',
+        node: { id: 'script', kind: 'exec', runtime: 'sh', script: 'true' },
+        invocation: newNodeInvocation(),
+      });
+      const bad = {
+        id: 'bad',
+        metadata: {
+          total_cost_usd: metric === 'usd' ? -1 : null,
+          total_tokens_in: metric === 'inputTokens' ? -2 : 4,
+          total_tokens_out: metric === 'outputTokens' ? 1.5 : 2,
+        },
+      };
+      const badReport = buildRunUsageReport(
         bad,
         foldDagUsage(
           [
@@ -1048,16 +1013,13 @@ describe('item usage', () => {
           ],
           'bad'
         )
-      )
-    );
-    const good = report([serializeNodeStateRecord(agent('build', measured))]);
-    const result = aggregateUsageReports([badReport, good]);
-    expect(result.coverage[metric].state).not.toBe('complete');
-    expect(result.coverage[metric].gaps).toContainEqual({
-      runId: 'bad',
-      reason: 'total_invalid',
-    });
-  });
+      );
+      const good = report([serializeNodeStateRecord(agent('build', measured))]);
+      const result = aggregateUsageReports([badReport, good]);
+      expect(badReport.coverage[metric].gaps).toContainEqual({ reason: 'total_invalid' });
+      expect(result.coverage[metric]).toMatchObject({ state: 'partial', gaps: [] });
+    }
+  );
 
   it('reports an item without runs as not applicable, not a fabricated zero', () => {
     const result = aggregateUsageReports([]);

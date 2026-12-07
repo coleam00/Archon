@@ -5,11 +5,7 @@ import { readRunItemId } from './item-of-run';
 import { heldRunOf } from './attention-queue';
 import { finishNodeExecution, newNodeInvocation, startNodeExecution } from './node-execution';
 import { serializeNodeStateRecord } from './node-record-serialization';
-import {
-  aggregateUsageReports,
-  itemRunUsageReport,
-  unknownRunUsageReport,
-} from './run-usage-report';
+import { aggregateUsageReports, unknownRunUsageReport } from './run-usage-report';
 import type { ResourceStartRequestInspection } from './resource-start-store';
 import type { ItemMerge } from './schemas/item-merge';
 import type { ItemEnd } from './schemas/item-end';
@@ -435,8 +431,7 @@ describe('reading an item', () => {
           usd: 0.42,
           inputTokens: 1200,
           outputTokens: 300,
-          coverage: itemRunUsageReport(first, unknownRunUsageReport(first, 'history_absent'))
-            .coverage,
+          coverage: unknownRunUsageReport(first, 'history_absent').coverage,
         },
         heldBehind: null,
         operatorPause: null,
@@ -462,8 +457,7 @@ describe('reading an item', () => {
           usd: null,
           inputTokens: null,
           outputTokens: null,
-          coverage: itemRunUsageReport(second, unknownRunUsageReport(second, 'history_absent'))
-            .coverage,
+          coverage: unknownRunUsageReport(second, 'history_absent').coverage,
         },
         heldBehind: null,
         operatorPause: null,
@@ -726,7 +720,6 @@ describe('reading an item', () => {
     expect(await readItem(empty, item.projectKey, item.key)).toEqual({
       item,
       spend: { ...aggregateUsageReports([]).totals, coverage: aggregateUsageReports([]).coverage },
-      ownRunIds: [],
       standing: { runId: null, state: 'done', pack: null },
       runs: [],
       queued: [],
@@ -1062,8 +1055,12 @@ describe('reading an item', () => {
     };
     const read = await readItem(broken, item.projectKey, item.key);
     expect(read?.runs.map(row => row.id)).toEqual(['first', 'second']);
-    // The unreadable own run is the item's own; the unreadable child is not.
-    expect(read?.ownRunIds).toEqual(['first', 'second', 'lost-root']);
+    // The sum names only the own run that could not be read: the readable runs hold their own
+    // gaps, and the unreadable child is no run of the item.
+    expect(read?.runs[0].spend.coverage.usd.gaps).not.toEqual([]);
+    expect(read?.spend.coverage.usd.gaps).toEqual([
+      { runId: 'lost-root', reason: 'history_unavailable' },
+    ]);
     expect(read?.questions.map(question => heldRunOf(question)?.id)).toEqual(['child']);
     expect(read?.answers.map(answer => answer.kind !== 'ruling' && answer.runId)).toEqual([
       'first',

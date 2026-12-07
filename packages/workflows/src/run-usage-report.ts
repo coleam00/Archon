@@ -800,28 +800,6 @@ export function notStartedUsageReport(): RunUsageReport {
   };
 }
 
-/**
- * A run's report as an item lists it. The item shows several runs, so a gap the run's own
- * report leaves unqualified names this run. Totals are the run row's; children were folded
- * into its coverage, never its totals.
- */
-export function itemRunUsageReport(run: ReportRun, report: RunUsageReport): RunUsageReport {
-  const metric = (key: UsageMetric): MetricCoverage => ({
-    ...report.coverage[key],
-    gaps: report.coverage[key].gaps.map(gap =>
-      gap.runId === undefined ? { ...gap, runId: run.id } : gap
-    ),
-  });
-  return {
-    totals: report.totals,
-    coverage: {
-      usd: metric('usd'),
-      inputTokens: metric('inputTokens'),
-      outputTokens: metric('outputTokens'),
-    },
-  };
-}
-
 function aggregateMetric(
   reports: readonly RunUsageReport[],
   metric: UsageMetric,
@@ -829,10 +807,9 @@ function aggregateMetric(
   missingRunIds: readonly string[]
 ): MetricCoverage {
   const members = reports.map(report => report.coverage[metric]);
-  const gaps: UsageGap[] = [
-    ...members.flatMap(member => member.gaps),
-    ...missingRunIds.map(runId => ({ runId, reason: 'history_unavailable' as const })),
-  ];
+  // A member's gaps stand in its own report; only a missing run has none to stand in.
+  const gaps: UsageGap[] = missingRunIds.map(runId => ({ runId, reason: 'history_unavailable' }));
+  const gapless = gaps.length === 0 && members.every(member => member.gaps.length === 0);
   // A missing run leaves the item's node count unknown; children already counted in their
   // parent's report are not added again.
   const expectedNodes =
@@ -846,11 +823,11 @@ function aggregateMetric(
     0
   );
   const state =
-    expectedNodes === 0 && gaps.length === 0
+    expectedNodes === 0 && gapless
       ? 'not_applicable'
       : total === null || certifiedNodes === 0
         ? 'unknown'
-        : expectedNodes !== null && gaps.length === 0 && certifiedNodes === expectedNodes
+        : expectedNodes !== null && gapless && certifiedNodes === expectedNodes
           ? 'complete'
           : 'partial';
   return {

@@ -42,10 +42,9 @@ export type UsageGapReason = z.infer<typeof usageGapReasonSchema>;
 
 /**
  * One gap. A node gap names its node and one reason it has no usable figure; a node with
- * two reasons has two gaps. A run-level gap has no path. `runId` names the run a gap belongs
- * to whenever the report covers more runs than the reader already knows: a run's own report
- * leaves its own gaps unqualified and qualifies a child run's, while an item's report
- * qualifies every gap, the ones on the item's own runs included.
+ * two reasons has two gaps. A run-level gap has no path. In a run's report `runId` is
+ * present only for a gap in a child run: the report's own run is known to the reader. In an
+ * item's sum it names the item's own run that could not be read.
  */
 export const usageGapSchema = z.object({
   path: z.string().optional(),

@@ -7,11 +7,7 @@ import {
   type ItemWindowSource,
 } from './item-window';
 import { ITEM_STANDING_STATES } from './item-standing';
-import { finishNodeExecution, newNodeInvocation, startNodeExecution } from './node-execution';
-import { serializeNodeStateRecord } from './node-record-serialization';
-import type { AttentionRead } from './schemas/attention-degraded';
 import type { ItemLink } from './schemas/item-link';
-import type { WorkflowEventRow } from './schemas/workflow-event';
 import type { WorkflowItem, WorkflowRun } from './schemas/workflow-run';
 
 const PROJECT = 'acme/web';
@@ -207,69 +203,20 @@ function source(world: World = {}): ItemWindowSource {
 const NOVEMBER = { since: '2026-11-01T00:00:00Z', until: '2026-12-01T00:00:00Z' };
 
 describe('reading items over a window', () => {
-  test('sums full item histories outside the window and names only unreadable own runs as coverage gaps', async () => {
-    const rows = (defaultRuns.get('item-a') ?? []).map(row => ({
-      ...row,
-      metadata: { total_cost_usd: 0.25, total_tokens_in: 4, total_tokens_out: 2 },
-    }));
-    const events: WorkflowEventRow[] = rows.map(row => {
-      const start = startNodeExecution({
-        runId: row.id,
-        path: 'work',
-        node: { id: 'work', kind: 'agent', source: { kind: 'inline', prompt: 'p' } },
-        invocation: newNodeInvocation(),
-        provider: 'claude',
-      });
-      return {
-        ...serializeNodeStateRecord(
-          finishNodeExecution(
-            start,
-            { status: 'completed' },
-            { costUsd: 0.25, tokens: { input: 4, output: 2 } }
-          )
-        ),
-        id: row.id,
-        step_index: null,
-        created_at: '2026-11-25T00:00:00Z',
-      };
-    });
+  test('lists each run with its recorded totals and reads no node events for them', async () => {
     const scoped = source();
-    let runs: AttentionRead<WorkflowRun>[] = rows;
-    scoped.store.getItemRuns = async (_project, key) => {
-      const entry = defaultItems.find(item => item.key === key);
-      return entry === undefined
-        ? null
-        : { item: entry, runs: key === 'a' ? runs : [], descendantIds: [] };
+    const asked = new Set<string>();
+    scoped.store.listEventsForRuns = async (_ids, types) => {
+      for (const type of types) asked.add(type);
+      return new Map();
     };
-    scoped.store.listEventsForRuns = async (ids, types) =>
-      new Map(
-        ids.map(id => [
-          id,
-          events.filter(
-            row => row.workflow_run_id === id && types.some(type => type === row.event_type)
-          ),
-        ])
-      );
-    const complete = await readItemWindow(scoped, PROJECT, NOVEMBER);
-    expect(complete.items[0].spend).toMatchObject({ usd: 0.5, inputTokens: 8, outputTokens: 4 });
-    expect(complete.items[0].spend.coverage.usd).toMatchObject({
-      state: 'complete',
-      recordedNodes: 2,
-      expectedNodes: 2,
-      gaps: [],
+    const page = await readItemWindow(scoped, PROJECT, NOVEMBER);
+    expect(page.items[0].runs[0].spend).toEqual({
+      usd: null,
+      inputTokens: null,
+      outputTokens: null,
     });
-    runs = [{ type: 'degraded', reason: 'run_unreadable', runId: 'a1' }, rows[1]];
-    const partial = await readItemWindow(scoped, PROJECT, NOVEMBER);
-    expect(partial.items[0].spend.usd).toBe(0.25);
-    expect(partial.items[0].spend.coverage.usd).toMatchObject({
-      state: 'partial',
-      recordedNodes: 1,
-      expectedNodes: null,
-    });
-    expect(partial.items[0].spend.coverage.usd.gaps).toContainEqual({
-      runId: 'a1',
-      reason: 'history_unavailable',
-    });
+    expect([...asked].filter(type => type.startsWith('node_'))).toEqual([]);
   });
 
   test('returns exactly the items with a run in the window, each with all its runs in start order', async () => {

@@ -10,7 +10,6 @@ import { NO_ITEM_ASKS } from '../components/ItemAsksSection';
 import { OverviewPage } from './OverviewPage';
 import { packBoard } from '../factory/lib/board-numbers';
 import { ProjectViewTabs } from '../components/ProjectViewTabs';
-import { unrecordedSpend } from '../primitives/run.test-fixtures';
 import type { Project } from '../primitives/project';
 import type { ItemAsk } from '../primitives/run';
 import { graphWords } from '../factory/lib/graph-view';
@@ -39,8 +38,6 @@ function item(key: string, stage: string | null, state: ItemRead['standing']['st
   return {
     item: { id: `id-${key}`, projectKey: 'acme/web', key, title: `Title of ${key}` },
     standing: { runId: `run-${key}`, state, pack: stage === null ? null : 'flow' },
-    spend: unrecordedSpend(),
-    ownRunIds: [`run-${key}`],
     runs: [
       {
         id: `run-${key}`,
@@ -55,7 +52,7 @@ function item(key: string, stage: string | null, state: ItemRead['standing']['st
         cause: null,
         awaitingExecution: null,
         startLimit: null,
-        spend: unrecordedSpend(),
+        spend: { usd: null, inputTokens: null, outputTokens: null },
         heldBehind: null,
         operatorPause: null,
         hasResult: false,

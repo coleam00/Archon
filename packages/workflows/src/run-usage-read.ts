@@ -10,7 +10,6 @@ import { DEFERRED_NODE_USAGE_EVENT_TYPE } from './node-record-serialization';
 import {
   aggregateUsageReports,
   collectRunUsageEvidence,
-  itemRunUsageReport,
   notStartedUsageReport,
   toRunUsageReport,
   unknownRunUsageEvidence,
@@ -291,8 +290,7 @@ export async function readItemUsage(
   const read = await readRunUsageReports(store, runs);
   const reports = runs.map(run => {
     const resolved = read.get(run.id) ?? unknownRunUsageReport(run, 'history_unavailable');
-    const report = neverStarted(run, resolved) ? notStartedUsageReport() : resolved;
-    return itemRunUsageReport(run, report);
+    return neverStarted(run, resolved) ? notStartedUsageReport() : resolved;
   });
   const aggregate = aggregateUsageReports(reports, { missingRunIds });
   return { reports, aggregate };

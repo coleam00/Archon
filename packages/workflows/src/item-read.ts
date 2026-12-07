@@ -48,6 +48,7 @@ import { ItemLandingUnresolvedError, resolveItemLanding } from './item-landing';
 import { itemDependencySchema, readDependsOn } from './item-depends-on';
 import { readWorkOrder } from './work-order';
 import { workOrderMemberUnreadableSchema, workOrderSchema } from './schemas/work-order';
+import { parseRunUsage } from './schemas/run-usage';
 import { itemWaitSubjectSchema } from './schemas/item-wait';
 import { workflowItemSchema, type WorkflowItem, type WorkflowRun } from './schemas/workflow-run';
 import type { WorkflowEventRow } from './schemas/workflow-event';
@@ -78,7 +79,7 @@ import { readLinked } from './item-parts';
 import { itemStanding, itemStandingSchema, type ItemStanding } from './item-standing';
 import { askAnswers, itemAnswer, itemAnswerSchema } from './item-answers';
 import { itemHeldBehindSchema, itemHolds, type ItemHeldBehind } from './item-held-behind';
-import { recordedSpendSchema, type RunUsageReport } from './schemas/run-usage-report';
+import { recordedSpendSchema } from './schemas/run-usage-report';
 import { readItemUsage } from './run-usage-read';
 
 // Parts of the item read's shape, owned where they are built.
@@ -91,7 +92,7 @@ function getLog(): ReturnType<typeof createLogger> {
   return cachedLog;
 }
 
-export const itemRunSchema = runFieldsSchema.extend({
+export const windowItemRunSchema = runFieldsSchema.extend({
   /** Whether this run observes its item rather than acting as one of its steps. */
   observes: z.boolean(),
   /**
@@ -110,7 +111,11 @@ export const itemRunSchema = runFieldsSchema.extend({
    */
   startLimit: z.string().nullable(),
   /** The totals recorded on the run row; null where the run recorded no figure. */
-  spend: recordedSpendSchema,
+  spend: z.object({
+    usd: z.number().nullable(),
+    inputTokens: z.number().nullable(),
+    outputTokens: z.number().nullable(),
+  }),
   /**
    * Set while the run is a pending start waiting for another run of its workflow on the
    * item, and kept on a start that was refused for it (`--no-wait`), which is cancelled.
@@ -144,7 +149,7 @@ export const itemRunSchema = runFieldsSchema.extend({
    */
   prHead: prHeadRunMetadataSchema.nullable(),
 });
-export type ItemRun = z.infer<typeof itemRunSchema>;
+export type WindowItemRun = z.infer<typeof windowItemRunSchema>;
 
 /**
  * A start on the item still waiting for admission, which has no run yet. `heldBehind`
@@ -235,17 +240,10 @@ export type ItemReadLink = z.infer<typeof itemReadLinkSchema>;
  * start is refused, and the refusal is on its receipt (`trigger inspect`). `standing` is
  * where the item stands: see `itemStandingSchema`.
  */
-export const itemReadSchema = z.object({
-  spend: recordedSpendSchema,
-  /**
-   * The ids of the item's own runs: the ones `runs` lists and the ones `degraded` names as
-   * unreadable. A gap in `spend` whose `runId` is none of them belongs to a run below one of
-   * them, so a reader that labels a gap by its run can tell an own run from a child.
-   */
-  ownRunIds: z.array(z.string()),
+export const windowItemSchema = z.object({
   item: workflowItemSchema,
   standing: itemStandingSchema,
-  runs: z.array(itemRunSchema),
+  runs: z.array(windowItemRunSchema),
   queued: z.array(itemQueuedStartSchema),
   skipped: z.array(itemSkippedStartSchema),
   hold: installHoldSchema.nullable(),
@@ -275,6 +273,21 @@ export const itemReadSchema = z.object({
       heldStartUnplacedSchema,
     ])
   ),
+});
+export type WindowItem = z.infer<typeof windowItemSchema>;
+
+export const itemRunSchema = windowItemRunSchema.extend({ spend: recordedSpendSchema });
+export type ItemRun = z.infer<typeof itemRunSchema>;
+
+/**
+ * One item read by itself: what a window lists, and what its runs spent with what each figure's
+ * coverage can claim. Coverage reads every node event of the item's runs, so a window, which
+ * reads many items, does not carry it. The item's `spend` adds up its own runs. Its `gaps` name
+ * only own runs that could not be read; every other gap stands under its run.
+ */
+export const itemReadSchema = windowItemSchema.extend({
+  spend: recordedSpendSchema,
+  runs: z.array(itemRunSchema),
 });
 export type ItemRead = z.infer<typeof itemReadSchema>;
 
@@ -313,7 +326,7 @@ export interface ItemReadSource extends AttentionQueueSource {
 function readResult(
   run: WorkflowRun,
   events: readonly WorkflowEventRow[]
-): Pick<ItemRun, 'hasResult' | 'resultCommit'> {
+): Pick<WindowItemRun, 'hasResult' | 'resultCommit'> {
   try {
     return {
       hasResult: readCompletedRunResult(run, events).kind === 'result',
@@ -343,19 +356,23 @@ async function itemRun(
   request: ResourceStartRequestInspection | null,
   heldBehind: ItemHeldBehind | null,
   terminalEvents: ReadonlyMap<string, WorkflowEventRow[]>,
-  startLimit: string | null,
-  report: RunUsageReport
-): Promise<ItemRun> {
+  startLimit: string | null
+): Promise<WindowItemRun> {
   // The receipt stays the one owner of why a start happened; this only reads it.
   const receiptId = readResourceStartReceiptId(run.metadata);
   const receipt = receiptId ? await source.store.getStartReceipt(receiptId) : null;
+  const usage = parseRunUsage(run.metadata);
   return {
     ...runFields(run),
     observes: observesItemRecorded(run.metadata),
     cause: receipt ? startCause(receipt) : null,
     awaitingExecution: await awaitingExecution(request, run, source.startExecutor),
     startLimit,
-    spend: { ...report.totals, coverage: report.coverage },
+    spend: {
+      usd: usage.costUsd ?? null,
+      inputTokens: usage.tokens?.input ?? null,
+      outputTokens: usage.tokens?.output ?? null,
+    },
     heldBehind,
     operatorPause: operatorPause(run),
     ...readResult(run, terminalEvents.get(run.id) ?? []),
@@ -409,7 +426,22 @@ export async function readItem(
   const resolved = await readItemRuns(source.store, projectKey, key);
   if (resolved === null) return null;
   const placed = await placeItem(source, resolved.item, await readInstallFacts(source));
-  return placed === null ? null : placed.read();
+  if (placed === null) return null;
+  const read = await placed.read();
+  const usage = await readItemUsage(
+    source.store,
+    placed.own.values,
+    placed.own.degraded.map(report => report.runId)
+  );
+  return {
+    ...read,
+    spend: { ...usage.aggregate.totals, coverage: usage.aggregate.coverage },
+    // `read` lists the item's own runs in the order `placed` holds them.
+    runs: read.runs.map((run, index) => {
+      const { totals, coverage } = usage.reports[index];
+      return { ...run, spend: { ...totals, coverage } };
+    }),
+  };
 }
 
 /**
@@ -551,7 +583,9 @@ export async function placeItem(
   standing: ItemStanding;
   /** The run `standing.runId` names, for a reader that orders or filters items by it. */
   run: WorkflowRun | undefined;
-  read: () => Promise<ItemRead>;
+  /** The item's own runs, and those that could not be read. */
+  own: { values: WorkflowRun[]; degraded: IdentifiedAttentionDegraded[] };
+  read: () => Promise<WindowItem>;
   /** A cycle of links was cut short in placing it (`readLinked`). */
   cut: boolean;
 } | null> {
@@ -582,13 +616,11 @@ export async function placeItem(
   if (placing === null) return null;
   const { waiting, found, merge, linkReads, end } = placing;
   const own = { values: found.runs, degraded: found.degraded };
-  // What the read reports as this item's own, kept apart from the runs below them: the
-  // degraded list it returns holds both, and a reader labels a spend gap by which it is.
-  const ownRunIds = new Set([
+  const tree = new Set([
     ...own.values.map(run => run.id),
     ...own.degraded.map(report => report.runId),
+    ...found.descendantIds,
   ]);
-  const tree = new Set([...ownRunIds, ...found.descendantIds]);
   const { values, degraded } = install.queue;
   // An ask no run holds belongs to the item it was left on.
   const questions = values
@@ -632,7 +664,7 @@ export async function placeItem(
     ended: end === null || 'type' in end ? null : end.via === 'engine' ? 'outcome' : 'operator',
     ...linked,
   });
-  const read = async (): Promise<ItemRead> => {
+  const read = async (): Promise<WindowItem> => {
     const events =
       tree.size === 0
         ? new Map<string, WorkflowEventRow[]>()
@@ -643,8 +675,6 @@ export async function placeItem(
       ...facts
     } = await readItemFacts(source, found.item, merge, linkReads, end);
     const terminalEvents = await completionEvents(source, own.values);
-    const missing = own.degraded.map(r => r.runId);
-    const usage = await readItemUsage(source.store, own.values, missing);
     const asks = splitAttentionRead(await source.store.listItemAsks(found.item.id));
     const answers = [
       ...[...events.values()].flat().map(itemAnswer),
@@ -672,20 +702,17 @@ export async function placeItem(
         heldBehind: (await holds.skippedHeldBehind(start)) ?? null,
       });
     return {
-      spend: { ...usage.aggregate.totals, coverage: usage.aggregate.coverage },
-      ownRunIds: [...ownRunIds],
       item: found.item,
       standing,
       runs: await Promise.all(
-        own.values.map(async (run, index) =>
+        own.values.map(async run =>
           itemRun(
             source,
             run,
             holds.request(run.id),
             (await holds.runHeldBehind(run)) ?? null,
             terminalEvents,
-            startLimits.countedUnder[run.id] ?? null,
-            usage.reports[index]
+            startLimits.countedUnder[run.id] ?? null
           )
         )
       ),
@@ -713,7 +740,7 @@ export async function placeItem(
       ],
     };
   };
-  return { standing, run: own.values.find(run => run.id === standing.runId), read, cut };
+  return { standing, run: own.values.find(run => run.id === standing.runId), own, read, cut };
 }
 
 /**

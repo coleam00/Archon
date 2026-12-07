@@ -21,7 +21,6 @@ const noHistory: UsageCoverage = {
 const read: ItemRead = {
   item: { id: 'item-row', projectKey: 'acme/web', key: 'issue-7' },
   spend: { usd: 0.5, inputTokens: 100, outputTokens: 20, coverage: noHistory },
-  ownRunIds: ['run-done-1'],
   standing: { runId: null, state: 'resting', pack: null },
   runs: [
     {
@@ -345,17 +344,16 @@ test('the item and each run print the totals and counts the engine gave them, ea
   });
   const first = { ...read.runs[0]!, id: 'firstrun-0001', workflow: 'deliver' };
   const second = { ...read.runs[0]!, id: 'secondrn-0002', workflow: 'review' };
-  const gap = { runId: second.id, path: 'draft', reason: 'not_reported' as const };
+  const gap = { path: 'draft', reason: 'not_reported' as const };
   const lines = itemReadLines(
     {
       ...read,
-      ownRunIds: [first.id, second.id],
       spend: {
         usd: 9,
         inputTokens: 1000,
         outputTokens: 7,
         coverage: {
-          usd: { state: 'partial', recordedNodes: 1, expectedNodes: 2, gaps: [gap] },
+          usd: { state: 'partial', recordedNodes: 1, expectedNodes: 2, gaps: [] },
           inputTokens: { state: 'partial', recordedNodes: 2, expectedNodes: 3, gaps: [] },
           outputTokens: complete(3),
         },
@@ -402,8 +400,8 @@ test('the item and each run print the totals and counts the engine gave them, ea
   );
   expect(lines[at[2]!]).toContain('cost $0.5 (partial; 1/2 AI nodes recorded)');
   expect(lines[at[2]!]).toContain('input tokens 100 (complete; 2/2 AI nodes recorded)');
-  // The node gap names a run of this item, so it is not a child run's.
-  expect(lines.filter(line => line === '    draft: cost not reported')).toHaveLength(2);
+  // The gap prints once, under its run.
+  expect(lines.filter(line => line === '    draft: cost not reported')).toHaveLength(1);
 });
 
 test('no spend block prints when no metric applies to the item or its runs', () => {
@@ -432,7 +430,6 @@ test("an item's own run that could not be read does not print as a child run", (
   const lines = itemReadLines(
     {
       ...read,
-      ownRunIds: [...read.ownRunIds, lost],
       spend: {
         usd: 0.5,
         inputTokens: 100,
@@ -459,38 +456,15 @@ test("an item's own run that could not be read does not print as a child run", (
   expect(lines.join('\n')).not.toContain('child run');
 });
 
-test('an unreadable child run prints as a child run in the item block and under its parent', () => {
-  const child = 'run-child-1';
-  const gap = { runId: child, path: 'subproof', reason: 'child_unavailable' as const };
-  const coverage = (): UsageCoverage => ({
-    usd: { state: 'partial', recordedNodes: 1, expectedNodes: 2, gaps: [gap] },
-    inputTokens: { state: 'partial', recordedNodes: 1, expectedNodes: 2, gaps: [gap] },
-    outputTokens: { state: 'partial', recordedNodes: 1, expectedNodes: 2, gaps: [gap] },
-  });
-  const lines = itemReadLines(
-    {
-      ...read,
-      spend: { usd: 0.5, inputTokens: 100, outputTokens: 20, coverage: coverage() },
-      runs: [
-        {
-          ...read.runs[0]!,
-          spend: { usd: 0.5, inputTokens: 100, outputTokens: 20, coverage: coverage() },
-        },
-      ],
-      // The queue could not read the paused child, so the read reports it beside its own runs.
-      degraded: [...read.degraded, { type: 'degraded', reason: 'run_unreadable', runId: child }],
-    },
-    SERVED
-  );
-  const marked = lines.flatMap((line, index) => (line.includes('(child run)') ? [index] : []));
-  expect(marked).toHaveLength(2);
-  // Once in the item's block, above its runs, and once under the run that holds the child.
-  expect(marked[0]!).toBeLessThan(lines.indexOf('Runs:'));
-  expect(marked[1]!).toBeGreaterThan(lines.findIndex(line => line.includes('deliver')));
-  for (const index of marked)
-    expect(lines[index]).toBe(
-      '    subproof (child run): cost, input tokens and output tokens child run could not be read'
-    );
+test('an item a window listed prints no usage', () => {
+  const { spend: _, ...listed } = {
+    ...read,
+    runs: read.runs.map(({ spend: { coverage: __, ...totals }, ...run }) => ({
+      ...run,
+      spend: totals,
+    })),
+  };
+  expect(itemReadLines(listed, SERVED).join('\n')).not.toContain('Usage:');
 });
 
 test('a start held behind a run whose owner is gone prints both actions on that run', () => {
