@@ -128,6 +128,21 @@ function RunRowDetails({
   );
 }
 
+/** A moving run's last activity; any other run's state, a stall included. */
+function RowActivity({
+  run,
+  activity,
+}: {
+  run: Run;
+  activity: ReturnType<typeof runActivity>;
+}): ReactElement {
+  return run.status === 'running' && !isStalled(run) ? (
+    <RunActivityText activity={activity} />
+  ) : (
+    <span className={statusTextClass[runTone(run)]}>{runStatusLabel(run)}</span>
+  );
+}
+
 function ActiveRunRow({
   run,
   showProject,
@@ -146,8 +161,7 @@ function ActiveRunRow({
   const isLive = isRunLive(run);
   const activity = runActivity(run, now);
   const quietMinutes = activity?.kind === 'quiet' ? activity.minutes : null;
-  const stalled = isStalled(run);
-  const amber = quietMinutes !== null || stalled;
+  const amber = quietMinutes !== null || isStalled(run);
   const canOpen = !run.id.startsWith('demo-');
   const open = (): void => {
     if (canOpen) navigate(runDetailPath(run));
@@ -218,11 +232,7 @@ function ActiveRunRow({
           ) : null}
         </span>
         <span className={`${ACTIVITY_CELL} text-console-11`}>
-          {run.status === 'running' && !stalled ? (
-            <RunActivityText activity={activity} />
-          ) : (
-            <span className={statusTextClass[runTone(run)]}>{runStatusLabel(run)}</span>
-          )}
+          <RowActivity run={run} activity={activity} />
         </span>
       </div>
       <div className="px-3.5 pb-2.5 empty:hidden sm:pl-10.5">
