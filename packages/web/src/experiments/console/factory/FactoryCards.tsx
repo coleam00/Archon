@@ -19,7 +19,7 @@ import {
 import { CardsContext, useFactoryCards, type FactoryCards } from './cards-context';
 import { graphWords } from './lib/graph-view';
 import { issueNumber } from '../lib/item-key';
-import { itemAsksOf, type AskRead } from './lib/item-asks';
+import { needsYouOf, type AskRead } from './lib/item-asks';
 import {
   cardProgress,
   OUTPUT_KEYS,
@@ -262,8 +262,8 @@ export function useCardList(reads: readonly ItemRead[]): (read: ItemRead) => Car
   const progressOf = (read: ItemRead, forge: ForgeSubjects | null): CardProgress => {
     // While the asks are read, or could not be, a card shows no button (its header no count).
     const ask = cards?.itemAsks;
-    const asks = ask === undefined || typeof ask === 'string' ? [] : itemAsksOf(ask, read);
-    const progress = cardProgress(read, packOf(packs, read), { records, asked, forge }, asks);
+    const needsYou = ask === undefined || typeof ask === 'string' ? null : needsYouOf(ask, read);
+    const progress = cardProgress(read, packOf(packs, read), { records, asked, forge }, needsYou);
     return cards?.packsError === true ? { ...progress, unread: true } : progress;
   };
   const changes = reads.flatMap(read => {

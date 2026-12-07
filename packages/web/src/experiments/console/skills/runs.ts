@@ -55,8 +55,17 @@ export async function listRuns(
 export async function listRunsNeedingAttention(project?: string): Promise<RunsAttention> {
   const res = await requestJson('/api/runs/attention', 'get', { query: { project } });
   if (!('runs' in res)) throw new Error('Attention endpoint returned counts instead of runs');
+  // A sub-run's row names no item; the queue gives it its root run's.
+  const itemKeys = new Map(
+    res.items.flatMap(item =>
+      'run' in item && item.run !== undefined ? [[item.run.id, item.item?.key ?? null]] : []
+    )
+  );
   return {
-    runs: res.runs.map(toRun),
+    runs: res.runs.map(raw => {
+      const run = toRun(raw);
+      return { ...run, itemKey: itemKeys.get(run.id) ?? run.itemKey };
+    }),
     ownerLost: toOwnerLostHolders(res.items),
     asks: res.items.filter(isItemAsk),
     entries: toAttentionEntries(res.items, res.lines),
