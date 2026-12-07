@@ -8,7 +8,16 @@
  * the start it hands the checkout to, and admission turns a queued request into a pending
  * run. Separate reads, in any order, can miss one of those moves and see a held checkout
  * as free.
+ *
+ * Two policies read who holds a checkout. Removal (readCheckoutHolders) takes the checkout
+ * away, so a failed run that could still resume, a promised start and open asks all hold it.
+ * A start (readStartHolders) only keeps two runs from working there at once, so just the
+ * admitted runs that have not ended hold it: counting a failed run would stop `--branch` from
+ * reusing its worktree.
  */
+import { checkoutHolderIds } from '@archon/workflows/checkout-rule';
+import { readableLaunch } from './unreadable-queue';
+import { readReusableCheckouts } from './reusable-checkouts';
 import {
   resourceStartRequestStatusSchema,
   startBindingPreparationStatusSchema,
@@ -28,6 +37,8 @@ import {
   type WaitingHandoff,
 } from '@archon/isolation/types';
 import { getDatabaseType, getDialect, pool } from './connection';
+import type { TransactionQuery } from './resource-slots';
+import { liveRunCondition } from './workflow-run-reads';
 import { readWorkflowRunStatus } from './workflow-run-status';
 
 /**
@@ -174,14 +185,63 @@ function liveRunOwnerSql(
     excludeRunId === undefined
       ? ''
       : `AND ${postgres ? 'r.id::text' : 'r.id'} <> $${String(params.push(excludeRunId))}`;
-  return `SELECT r.id, r.status
-     FROM remote_agent_workflow_runs r
-     WHERE r.id ${inRunIds('SELECT id FROM claimants')}
+  return `${claimantRunsSql('r.id, r.status')}
        AND r.status NOT IN (${unclaimable})
        ${releaseFilter}
        ${exclusion}
      ORDER BY r.started_at DESC, r.id
      LIMIT 1`;
+}
+
+/** SELECT of the `claimants` runs, as `r`, for a policy to append which of them hold. */
+function claimantRunsSql(columns: string, join = ''): string {
+  return `SELECT ${columns}
+     FROM remote_agent_workflow_runs r ${join}
+     WHERE r.id ${inRunIds('SELECT id FROM claimants')}`;
+}
+
+/**
+ * The start policy's statement: the live runs that may hold the checkout at `path`, oldest
+ * first. `claimants` is every live run recorded there, registered worktree or not, and the few
+ * that record no path yet, whose launch says whether they will work in it.
+ */
+export function startHoldersQuery(path: string): { sql: string; params: unknown[] } {
+  const sql = `WITH claimants AS (
+       SELECT l.id FROM remote_agent_workflow_runs l
+        WHERE l.working_path = $1 AND ${liveRunCondition('l')}
+       UNION SELECT l.id FROM remote_agent_workflow_runs l
+        WHERE l.working_path IS NULL AND ${liveRunCondition('l')})
+     ${claimantRunsSql(
+       'r.id, r.status, r.working_path, q.launch, q.id AS request_id',
+       "LEFT JOIN remote_agent_resource_start_requests q ON q.id = r.id AND q.status = 'admitted'"
+     )}
+       AND ${liveRunCondition('r')}
+     ORDER BY r.started_at, r.id`;
+  return { sql, params: [path] };
+}
+
+/**
+ * The runs that hold the checkout at `path` against a start (`checkoutHolderIds`), oldest
+ * first. Read under `lockAdmission`, in the transaction that moves the starting run.
+ */
+export async function readStartHolders(query: TransactionQuery, path: string): Promise<string[]> {
+  const { sql, params } = startHoldersQuery(path);
+  const { rows } = await query<{
+    id: string;
+    status: string;
+    working_path: string | null;
+    launch: unknown;
+    request_id: string | null;
+  }>(sql, params);
+  const candidates = rows.map(row => ({
+    id: String(row.id),
+    status: readWorkflowRunStatus(String(row.id), row.status),
+    working_path: row.working_path,
+    admitted: row.request_id !== null,
+    launch: (row.working_path === null && readableLaunch(row.launch)) || undefined,
+  }));
+  const reusable = candidates.some(run => run.launch) ? await readReusableCheckouts(query) : [];
+  return checkoutHolderIds(path, candidates, reusable);
 }
 
 const PREPARING_BINDING_STATUSES = startBindingPreparationStatusSchema.extract([
@@ -294,11 +354,12 @@ export function checkoutHoldersQuery(
  */
 export async function readCheckoutHolders(
   envId: string,
-  options: HolderReadOptions & { handoffOnly?: boolean } = {}
+  options: HolderReadOptions & { handoffOnly?: boolean } = {},
+  query: TransactionQuery = (sql, params) => pool.query(sql, params)
 ): Promise<CheckoutHolders> {
   const { release, handoffOnly = false } = options;
   const { sql, params } = checkoutHoldersQuery(envId, options);
-  const result = await pool.query<{
+  const result = await query<{
     owner_id: string | null;
     owner_status: string | null;
     released_id: string | null;

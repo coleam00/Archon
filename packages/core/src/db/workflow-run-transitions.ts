@@ -27,6 +27,9 @@ import {
   type OperatorPauseRequest,
   type SourceReleaseWrite,
   type WorkflowCancellationEventDetails,
+  CheckoutHeldError,
+  type CheckoutClaimedRun,
+  type CheckoutUse,
 } from '@archon/workflows/store';
 import { RUN_AI_CONFIGURATION_METADATA_KEY } from '@archon/workflows/schemas/run-ai-configuration';
 import { PAUSE_CAUSE_METADATA_KEY } from '@archon/workflows/schemas/pause-cause';
@@ -47,6 +50,7 @@ import type { IDatabase } from './adapters/types';
 import { getDatabase, getDialect } from './connection';
 import { lockConversationOwnership } from './conversation-ownership';
 import { claimAdmissionRefusal, runLimitRefusal, type TransactionQuery } from './resource-slots';
+import { claimCheckout } from './checkout-claim';
 import { continuedItem, ensureItem } from './items';
 import { insertWorkflowEvent } from './workflow-events';
 import { assertPublicConversation, ensureWorkflowOriginAnchor } from './workflow-origin-anchor';
@@ -256,12 +260,13 @@ function claimAdmissionHeld(): string {
  */
 export async function claimPendingWorkflowRun(
   id: string,
-  workingPath?: string
-): Promise<WorkflowRun | null> {
+  workingPath?: string,
+  use?: CheckoutUse
+): Promise<CheckoutClaimedRun | null> {
   return getDatabase().withTransaction(async query => {
     // Run row and checkout records first, as every start orders them (lockRunCheckout).
     await lockRunCheckout(query, id, workingPath ?? null);
-    const held = await claimAdmissionRefusal(query, id);
+    const held = await claimAdmissionRefusal(query, id, use?.mutatesCheckout !== false);
     if (held) throw held;
     const checkoutReleased = claimCheckoutReleased();
     const admissionHeld = claimAdmissionHeld();
@@ -295,11 +300,15 @@ export async function claimPendingWorkflowRun(
       if (!row.held) throw new PendingClaimRefusedError(id, 'admission_revoked');
       return null;
     }
+    // Last, because it refuses the start where the others make it wait: a checkout is often
+    // freed by the run the start was waiting for. The throw rolls the claim back.
+    const { heldBy, ...checkout } = await claimCheckout(query, id, 'pending', use);
+    if (heldBy) throw new CheckoutHeldError(id, heldBy.runId, heldBy.path);
     const selected = await query<WorkflowRunRow>(
       'SELECT *, CAST(origin AS TEXT) AS origin FROM remote_agent_workflow_runs WHERE id = $1',
       [id]
     );
-    return selected.rows[0] ? normalizeWorkflowRun(selected.rows[0]) : null;
+    return selected.rows[0] ? { ...normalizeWorkflowRun(selected.rows[0]), ...checkout } : null;
   });
 }
 

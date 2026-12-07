@@ -72,7 +72,7 @@ The same tree works under `~/.archon/workflows/` for home-scoped workflows. Exis
 | `webSearchMode` | Codex web search: `disabled`, `cached` or `live`. Workflow level only. See [Codex options](#codex-specific-options). |
 | `worktree.enabled` | `false` always runs in the live checkout, and `--branch` or `--from` is an error. `true` always uses a worktree, and `--no-worktree` is an error. Omit it to let the caller decide; the default is a worktree. |
 | `container` | `enabled` and `write_back` (`approve` or `auto`) for container runs of folder projects. |
-| `mutates_checkout` | `false` asserts that runs of this workflow never write to their checkout, so the engine skips the path lock and several runs can share one checkout. Default `true`. See [Running sub-runs side by side](#running-sub-runs-side-by-side). |
+| `mutates_checkout` | `false` asserts that runs of this workflow never write to their checkout, so the engine skips the checkout rule and several runs can share one checkout. Default `true`. See [Running sub-runs side by side](#running-sub-runs-side-by-side). |
 | `resource` | The resource every run of this workflow holds a slot on, however it starts, including a binding start: `resource: build`, or `resource: { name: build, capacity: 3 }` to set the capacity its hand starts declare, and its binding starts when the binding sets none (default 1). A start waits while the resource is full; `archon workflow run --no-wait` refuses instead. An included workflow, and a `workflow:` sub-run whose ancestor holds the same resource, share the parent's slot. See [Workflows that declare a resource](/guides/workflow-triggers/#workflows-that-declare-a-resource). |
 | `budget` | Ceiling on the run's total work and spend. See [Run budgets](#run-budgets). |
 | `persist_sessions` | Default for every AI node's `persist_session`. See [Persistent sessions](#persistent-sessions-across-re-runs). |
@@ -119,7 +119,7 @@ A node without `depends_on` starts in the first layer. A node starts when every 
 | `context` | `'fresh'` \| `'shared'` \| `'same'` \| `{ resume: node-id }` | unset | `fresh` = new session; `shared` = inherit the ambient prior session in a sequential layer; `same` = continue the session this node itself last had, in its previous loop round or an earlier run on the same item (see [Continuing a node's own session](#continuing-a-nodes-own-session)); `resume` = fork the named upstream node's conversation, as continued by the upstream nodes that also resumed it (see [Addressable session ancestry](#addressable-session-ancestry)). Parallel layers require named resume, `same`, or fresh context |
 | `idle_timeout` | number | unset | Kill node after this many milliseconds without a provider chunk. Any chunk counts as progress, thinking included. Time spent waiting for a provider concurrency slot does not count. Open tool calls and reported live background work suspend the timer until a result arrives. After a result, silence counts toward this timeout while waiting for turn settlement, even if work remains live; a timeout fails the node as incomplete. A new running wake turn or newly started tool or subtask restores live-work protection until its next result |
 | `retry` | object | unset | Per-node retry configuration. See [Retry Configuration](#retry-configuration) |
-| `mutates_checkout` | boolean | unset | `false` asserts this node leaves the git checkout untouched. The engine compares before/after Git status and content fingerprints of Git-visible dirty and individually listed untracked paths, excluding the run's artifacts, state, and log directories. It fails the node naming changed paths, including edits to already-dirty files and additions inside already-untracked directories. One exception: when the run holds its checkout alone (it took the path lock, it runs in a registered Archon worktree on the host, no ancestor run or fan-out sibling shares that path, and its graph starts no sub-run there: no `workflow:` node without `isolation: worktree` and no composed fan-out), and the node is not inside a loop_group body, a composed fan-out instance or a parallel layer of guarded nodes, a change made only of new untracked files, with HEAD unchanged, does not fail the node. A file counts as new only if neither it nor any of its parent directories is the same file on disk (same device and inode) as a path Git tracks at that depth, or as a path that was dirty or ignored when the node started. So clearing an exclude rule does not make an old file new, and the checkout's filesystem decides whether two spellings (letter case, Unicode normalization) name one file. Git lists a wholly ignored directory as one entry, so a file the node moves out of such a directory to a visible path is not recognised as old and is moved like scratch; its copy in artifacts keeps it recoverable. When the engine cannot establish this for every path, nothing moves. The engine copies each file to `$ARTIFACTS_DIR/checkout-scratch/<step>/<invocation-id>/<path>`, records a `workflow_cleanup_warning` event on the run naming every file and its copy, removes the files from the checkout, and the node completes. If a copy or the warning cannot be written, nothing is removed and the node fails as before. A workflow that declares workflow-level `mutates_checkout: false` holds no path lock, so a file it writes into that worktree during the node's run would be moved too; the copy in artifacts keeps it recoverable. Dirty checkout cost scales with the visible dirty/untracked bytes read. This observation does not prevent writes or detect changes restored before the final snapshot; ignored paths and recursive submodule contents are not fingerprinted. Enforced on `command`, `prompt`, `bash`, and `script` nodes; the check is skipped outside a git repository or when Git or required filesystem reads fail. This includes Git status output exceeding the subprocess buffer limit (1 MiB on stdout or stderr); a large untracked tree can skip the entire assertion, even when those paths would be excluded from fingerprinting. A layer whose parallel nodes all declare it still runs in parallel, and a violation there also names the guarded siblings that ran in the same layer, since the change may not be the failing node's alone. Since one snapshot covers the whole checkout, every guarded node running when the write lands fails, not only the writer. A layer that mixes guarded nodes with any node that isn't checkout-guarded (a node of another kind, or one without `mutates_checkout: false`) runs one node at a time, so a sibling's write is never blamed on a guarded node. Distinct from the workflow-level [`mutates_checkout`](#running-sub-runs-side-by-side), which controls the path lock |
+| `mutates_checkout` | boolean | unset | `false` asserts this node leaves the git checkout untouched. The engine compares before/after Git status and content fingerprints of Git-visible dirty and individually listed untracked paths, excluding the run's artifacts, state, and log directories. It fails the node naming changed paths, including edits to already-dirty files and additions inside already-untracked directories. One exception: when the run holds its checkout alone (it took the checkout under the checkout rule, it runs in a registered Archon worktree on the host, no ancestor run or fan-out sibling shares that path, and its graph starts no sub-run there: no `workflow:` node without `isolation: worktree` and no composed fan-out), and the node is not inside a loop_group body, a composed fan-out instance or a parallel layer of guarded nodes, a change made only of new untracked files, with HEAD unchanged, does not fail the node. A file counts as new only if neither it nor any of its parent directories is the same file on disk (same device and inode) as a path Git tracks at that depth, or as a path that was dirty or ignored when the node started. So clearing an exclude rule does not make an old file new, and the checkout's filesystem decides whether two spellings (letter case, Unicode normalization) name one file. Git lists a wholly ignored directory as one entry, so a file the node moves out of such a directory to a visible path is not recognised as old and is moved like scratch; its copy in artifacts keeps it recoverable. When the engine cannot establish this for every path, nothing moves. The engine copies each file to `$ARTIFACTS_DIR/checkout-scratch/<step>/<invocation-id>/<path>`, records a `workflow_cleanup_warning` event on the run naming every file and its copy, removes the files from the checkout, and the node completes. If a copy or the warning cannot be written, nothing is removed and the node fails as before. A workflow that declares workflow-level `mutates_checkout: false` skips the checkout rule, so a file it writes into that worktree during the node's run would be moved too; the copy in artifacts keeps it recoverable. Dirty checkout cost scales with the visible dirty/untracked bytes read. This observation does not prevent writes or detect changes restored before the final snapshot; ignored paths and recursive submodule contents are not fingerprinted. Enforced on `command`, `prompt`, `bash`, and `script` nodes; the check is skipped outside a git repository or when Git or required filesystem reads fail. This includes Git status output exceeding the subprocess buffer limit (1 MiB on stdout or stderr); a large untracked tree can skip the entire assertion, even when those paths would be excluded from fingerprinting. A layer whose parallel nodes all declare it still runs in parallel, and a violation there also names the guarded siblings that ran in the same layer, since the change may not be the failing node's alone. Since one snapshot covers the whole checkout, every guarded node running when the write lands fails, not only the writer. A layer that mixes guarded nodes with any node that isn't checkout-guarded (a node of another kind, or one without `mutates_checkout: false`) runs one node at a time, so a sibling's write is never blamed on a guarded node. Distinct from the workflow-level [`mutates_checkout`](#running-sub-runs-side-by-side), which controls the path lock |
 | `always_run` | boolean | `false` | Not a scheduling field: it does not change whether the node runs in a normal pass (use `when:` and `trigger_rule` for that). It opts the node out of the resume cache, so on resume it is evaluated again instead of replaying a prior completion, and still runs only if its `when:` and `trigger_rule` allow it. See [Opting Out of Resume Caching](#opting-out-of-resume-caching) |
 | `output_type` | string | unset | Semantic label for this node's output (e.g. `'plan'`, `'findings'`, `'code'`). When set, the executor writes a typed output + metadata pair after the node completes (best-effort). Top-level nodes use `$ARTIFACTS_DIR/nodes/<id>.md` + `<id>.meta.json`; loop-body executions use [iteration-specific paths](#the-artifact-chain). |
 | `asks` | boolean | `false` | The node writes asks for an operator: the engine adds its ask schema to the node's `output_format` as the required property `asks`, limited to the workflow's `returns.options`. Needs an object `output_format` the engine enforces. See [Asks written before the returns node](#asks-written-before-the-returns-node) |
@@ -1782,7 +1782,7 @@ subdirectories inside `$ARTIFACTS_DIR`.
 ### Concurrency: no locking, and what that means
 
 The engine does **no** locking on `$STATE_DIR`. Two runs of the same stateful workflow in
-one project (each in its own worktree, so the working-path lock does not serialize them)
+one project (each in its own worktree, so the checkout rule does not serialize them)
 share one directory, and the failure mode is a lost update:
 
 1. Run A reads `{1, 2}`
@@ -1802,14 +1802,13 @@ This is an **authoring** concern, not an engine one. Options, in order of prefer
   matter.
 - **Accept last-writer-wins.** Fine when the state is a cache or a cursor that self-corrects.
 - **Don't run the workflow concurrently.** A workflow with `worktree: enabled: false` shares
-  one working path. With the default `mutates_checkout: true`, direct executor dispatch
-  rejects a second run when it finds an earlier-priority holder with "This worktree is in
-  use"; the operator must re-run it afterwards. Exact-priority ties can bypass an admitted
-  holder; see the [checkout-priority limitation](/reference/database/#workflow-run-timestamps).
+  one working path. With the default `mutates_checkout: true`, a second hand start is
+  refused before it runs while another run holds the path, and the message names that run;
+  the operator must re-run it afterwards.
   Trigger admission instead queues or skips the request according to `overlap`, naming the
   holding run as its blocker. See
   [trigger admission](/guides/workflow-triggers/#choose-a-resource-capacity-and-overlap-policy).
-  `mutates_checkout: false` bypasses the executor's path lock, so it does not prevent
+  `mutates_checkout: false` skips the checkout rule, so it does not prevent
   concurrent state writes.
 
 Put the state write in a `script:` node, not in an AI node's Write tool. A `script:` node is
@@ -1984,7 +1983,7 @@ inputs:
     commit-bound `returns:` node its own layer;
   - the workflow declares `mutates_checkout: false` and the commit is not the one the run
     started on, or anything moved HEAD since its first pass began, even to another commit and
-    back. Such a run takes no path lock, so another run can move its checkout while it judges;
+    back. Such a run does not hold others out of its checkout, so another run can move its checkout while it judges;
     it never commits itself, so any move came from elsewhere. A resumed run of such a workflow
     whose earlier pass completed a node holds at no commit: no mark covers that pass;
   - the run is outside a git repository, on a commit-less branch, or on a backend the engine
@@ -3805,15 +3804,12 @@ happens next depends on whether those children share a checkout.
 Children **in their own worktrees** (`isolation: worktree`) never interact: separate
 directories, separate branches.
 
-Children **sharing the parent's checkout** meet the engine's path-priority guard. At start,
-a run that finds an earlier-priority active run on its working path **cancels itself**.
-At exactly equal effective priority, a later lower-ID contender can pass an already
-admitted higher-ID holder, so overlapping execution is possible; see the
-[checkout-priority limitation](/reference/database/#workflow-run-timestamps).
-The guard excludes a run's own ancestors and descendants: a child never blocks against
-its own parent. Children of the **same `fan_out` node** are also excluded and may share the
-checkout. Children of different `workflow:` nodes are not excluded. When two such children
-in one layer collide, the earlier-priority run keeps the path, the other cancels itself,
+Children **sharing the parent's checkout** meet the checkout rule: one run holds a checkout
+until it ends, and a run that would start in a held one is **cancelled before it runs**.
+A run's own ancestors and descendants do not hold it out: a child never blocks against
+its own parent. Children of the **same `fan_out` node** may share the checkout too.
+Children of different `workflow:` nodes may not. When two such children in one layer
+collide, the one admitted first keeps the checkout, the other is cancelled,
 and the parent run fails.
 
 > **Resume does not recover from this.** A parent's resume re-drives a *failed* child, but a
@@ -3827,21 +3823,20 @@ The way to avoid it is to declare what the child does, on the child workflow its
 # review-block.yaml — reads the repo, writes only to $ARTIFACTS_DIR
 name: review-block
 description: Reviews the diff and writes findings. Composes into a parent; also runs on its own.
-mutates_checkout: false      # skips the path lock: N of these coexist in one checkout
+mutates_checkout: false      # skips the checkout rule: N of these coexist in one checkout
 nodes:
   - id: review
     command: review-diff
 ```
 
 `mutates_checkout: false` is a **workflow-level** field asserting that the run does not write
-to its checkout, so the engine skips the path lock for it. It defaults to `true` (apply the
-path-priority guard, subject to the
-[exact-priority tie limitation](/reference/database/#workflow-run-timestamps)).
-Direct executor dispatch rejects a run when it finds an earlier-priority holder;
+to its checkout, so the engine skips the checkout rule for it. It defaults to `true`: one run at a time
+works in the checkout, from its admission until it ends, paused or not. A hand start onto a
+held checkout is refused before it runs;
 [trigger admission](/guides/workflow-triggers/#choose-a-resource-capacity-and-overlap-policy)
 queues or skips it according to `overlap`. It is author-declared on purpose: the author of a
 review or research workflow is the one who knows it only reads. Children launched by
-separate `workflow:` nodes still compete for the path lock unless they declare it.
+separate `workflow:` nodes still hold each other out of the checkout unless they declare it.
 Children of the same `fan_out:` node and their nested sub-runs may share the checkout
 without that declaration; see [fanning out over a list](#fanning-out-over-a-list-with-fan_out).
 
@@ -4014,19 +4009,19 @@ the producer node.
 
 Fan-out changes nothing about [`isolation:`](#choosing-the-childs-checkout-with-isolation).
 Without `isolation: worktree`, children share the parent's checkout and run up to
-`max_parallel`, including children that write to it. The engine excludes children of the
-same `fan_out` node and their nested sub-runs from one another's path lock.
+`max_parallel`, including children that write to it. Children of the
+same `fan_out` node and their nested sub-runs do not hold each other out of it.
 Agents own coordination of their edits; the engine adds no coordination mechanism between them.
 
 Each child's `workflow.checkout_shared` events name its siblings on that checkout through
 `sibling_run_id`, with `parent_run_id`, `parent_node_id`, and `working_path`. This records
 checkout sharing, including children that use it at different times, rather than claiming
-their execution overlapped. Unrelated runs and children of different nodes still compete
-for the path lock.
+their execution overlapped. Unrelated runs and children of different nodes are still
+held out.
 
 Use `isolation: worktree` explicitly when every child should have its own checkout and
 branch, or `max_parallel: 1` when children should run serially. Workflow-level
-`mutates_checkout: false` still skips the path lock; node-level `mutates_checkout: false`
+`mutates_checkout: false` still skips the checkout rule; node-level `mutates_checkout: false`
 still enforces the checkout guard. Neither declaration is required to share a checkout
 within one fan-out.
 

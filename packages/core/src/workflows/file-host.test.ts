@@ -687,18 +687,18 @@ for (const { late, local } of [
         status: 'queued',
         blocker: { kind: 'run', id: holder.run.id },
       });
-      const skip = makeLaunch();
-      skip.execution.isolation = incoming.execution.isolation;
-      expect(await store.admitResourceStart({ ...input(skip), overlap: 'skip' })).toMatchObject({
-        status: 'skipped',
-        blocker: { kind: 'run', id: holder.run.id },
-      });
+      // By the branch it was registered for, and by the one git has checked out there.
+      for (const branch of ['reusable', 'different-git-branch']) {
+        const skip = makeLaunch();
+        skip.execution.isolation = { kind: 'worktree', branch };
+        expect(await store.admitResourceStart({ ...input(skip), overlap: 'skip' })).toMatchObject({
+          status: 'skipped',
+          blocker: { kind: 'run', id: holder.run.id },
+        });
+      }
       for (const isolation of local
         ? []
-        : [
-            { kind: 'worktree' as const },
-            { kind: 'worktree' as const, branch: 'different-git-branch' },
-          ]) {
+        : [{ kind: 'worktree' as const }, { kind: 'worktree' as const, branch: 'unrelated' }]) {
         const independent = makeLaunch();
         independent.execution.isolation = isolation;
         expect(await store.admitResourceStart(input(independent))).toMatchObject({
@@ -777,6 +777,12 @@ for (const branchFirst of [false, true]) {
     });
     expect(await store.getWorkflowRun(queued[1]!.run.id)).toBeNull();
     expect(await drain()).toEqual([]);
+    // The admitted start records no path yet, and still keeps a hand start out of it.
+    const byHand = await store.createWorkflowRun(makeLaunch().run);
+    await expect(store.claimPendingWorkflowRun(byHand.id, workingPath)).rejects.toMatchObject({
+      name: 'CheckoutHeldError',
+      holderRunId: queued[0]!.run.id,
+    });
     await store.claimPendingWorkflowRun(queued[0]!.run.id, workingPath);
     await store.completeWorkflowRun(queued[0]!.run.id, { duration_ms: 1 });
     expect(await drain()).toEqual([

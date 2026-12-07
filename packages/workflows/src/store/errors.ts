@@ -73,6 +73,40 @@ export class WorkflowItemHeldError extends Error {
 }
 
 /**
+ * Another run holds the checkout this run would start in (`decideCheckout`). Thrown by
+ * `claimPendingWorkflowRun`; nothing was written and the run is still pending.
+ */
+export class CheckoutHeldError extends Error {
+  constructor(
+    public readonly runId: string,
+    public readonly holderRunId: string,
+    public readonly workingPath: string
+  ) {
+    super(`Checkout '${workingPath}' is held by run ${holderRunId}.`);
+    this.name = 'CheckoutHeldError';
+  }
+}
+
+/**
+ * `resumeWorkflowRun` or `recoverCancelledFanOutRun` refused a run because another run took
+ * its checkout after it ended (`decideCheckout`). Nothing was written: the run keeps `status`
+ * and can resume once the holder ends.
+ */
+export class ResumeCheckoutHeldError extends Error {
+  constructor(
+    public readonly runId: string,
+    public readonly status: WorkflowRunStatus,
+    public readonly holderRunId: string
+  ) {
+    super(
+      `The checkout of run ${runId} is held by run ${holderRunId}. ` +
+        `The run stays ${status}; resume it once that run ends.`
+    );
+    this.name = 'ResumeCheckoutHeldError';
+  }
+}
+
+/**
  * The install hold is set, so admission admits no new run. Thrown by `admitPendingRun` and
  * by `claimPendingWorkflowRun` for a top-level run nothing admitted; nothing was written.
  * A hand start that gets it waits and asks again, or is refused under `--no-wait`.

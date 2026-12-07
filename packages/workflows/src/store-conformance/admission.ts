@@ -331,7 +331,7 @@ export function describeAdmissionConformance(getHarness: () => WorkflowStoreHarn
       ]);
       expect(await store.getWorkflowRun(first.launch.run.id)).toBeNull();
       await end(other.launch.run.id);
-      // A new start that would fail the path lock is skipped behind the paused run.
+      // A new start that would be refused the checkout is skipped behind the paused run.
       expect(await store.admitResourceStart(start('skip', 'host', 1, shared))).toMatchObject({
         status: 'skipped',
         blocker: { kind: 'run', id: paused },

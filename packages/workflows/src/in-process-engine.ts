@@ -24,7 +24,7 @@ import type { WorkflowDeps } from './deps';
 import type { WorkflowExecutionResult } from './schemas';
 import { requireTerminalStatusWrite } from './terminal-status-write';
 import { resolveRunExecutionMode } from './container-context';
-import { executionClaim } from './store';
+import { checkoutUse, executionClaim } from './store';
 
 function rejectOptions(
   options: ExecuteWorkflowOptions | undefined,
@@ -80,7 +80,12 @@ export class InProcessWorkflowEngine implements IWorkflowEngine {
       }
       workflow = input.legacyWorkflow;
     }
-    const hydrated = await hydrateResumableRun(this.deps, input.run, input.cursor);
+    const hydrated = await hydrateResumableRun(
+      this.deps,
+      input.run,
+      input.cursor,
+      checkoutUse(workflow)
+    );
 
     let context: Pick<WorkflowResumeInput, 'cwd' | 'options'> = input;
     if (input.prepareExecution) {

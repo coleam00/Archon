@@ -14,7 +14,7 @@ import {
   type Receipt,
   type Binding,
 } from './admission-documents';
-import { holdsWorkflowPath } from '../workflow-path-lock';
+import { holdsCheckout } from '../checkout-rule';
 import { readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { z } from 'zod';
@@ -243,7 +243,8 @@ export function createAdmissionTransaction(
         kind: 'unknown' as const,
         run: { ...run, launch: preparedWorkflowLaunchSchema.parse(envelope.launch) },
       };
-    if (!holdsWorkflowPath(run)) return null;
+    if (!holdsCheckout({ status: run.status, admitted: knownForeign || envelope !== null }))
+      return null;
     const launch = envelope ? preparedWorkflowLaunchSchema.parse(envelope.launch) : undefined;
     return {
       kind: 'foreign' as const,
@@ -256,7 +257,7 @@ export function createAdmissionTransaction(
     knownForeign: boolean,
     error: z.ZodError | SyntaxError
   ) {
-    if (!holdsWorkflowPath(run)) return null;
+    if (!holdsCheckout({ status: run.status, admitted: knownForeign })) return null;
     // A released paused run may still be local. Only proven foreign membership
     // permits the corruption fallback, which allows read-only concurrency.
     if (!knownForeign) throw error;

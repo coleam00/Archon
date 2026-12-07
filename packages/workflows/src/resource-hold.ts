@@ -146,21 +146,41 @@ export async function refuseStart(
   error: string,
   heldBy?: string
 ): Promise<WorkflowExecutionResult> {
-  await sendCriticalMessage(platform, conversationId, `❌ **Workflow not started**: ${error}`);
+  const message = `❌ **Workflow not started**: ${error}`;
+  return cancelUnstarted(
+    deps,
+    platform,
+    conversationId,
+    workflowRun.id,
+    { error, message },
+    heldBy
+  );
+}
+
+/** Send `message`, then cancel run `runId` while it is still pending; its result is `error`. */
+export async function cancelUnstarted(
+  deps: WorkflowDeps,
+  platform: IWorkflowPlatform,
+  conversationId: string,
+  runId: string,
+  { error, message }: { error: string; message: string },
+  heldBy?: string
+): Promise<WorkflowExecutionResult> {
+  await sendCriticalMessage(platform, conversationId, message);
   await requireTerminalStatusWrite(
     // Unclaimed, the row may be claimed by another dispatcher while the message is sent:
     // cancel it only while it is still pending.
     deps.store.cancelWorkflowRun(
-      workflowRun.id,
+      runId,
       {
         cancel_reason: 'precondition_failed',
         ...(heldBy === undefined ? {} : { held_by_run_id: heldBy }),
       },
       { pendingOnly: true }
     ),
-    { workflowRunId: workflowRun.id, site: 'workflow.start_refused' }
+    { workflowRunId: runId, site: 'workflow.start_refused' }
   );
-  return { success: false, workflowRunId: workflowRun.id, error };
+  return { success: false, workflowRunId: runId, error };
 }
 
 /**

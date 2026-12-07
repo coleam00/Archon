@@ -1,0 +1,169 @@
+import { expect, test } from 'bun:test';
+import { resourceStartFixtures } from '../resource-start-conformance';
+import { CheckoutHeldError, ResumeCheckoutHeldError } from '../store/errors';
+import { WorkflowNotResumableError } from '../store';
+import type { WorkflowRun } from '../schemas/workflow-run';
+import type { WorkflowStoreHarness } from '../store-conformance';
+import { approval, CONFORMANCE_CODEBASE_ID, CONFORMANCE_CONVERSATION_ID } from './fixtures';
+
+/** Who may work in a checkout (`decideCheckout`), decided by the claim and the resume. */
+export function describeCheckoutConformance(getHarness: () => WorkflowStoreHarness): void {
+  const { start } = resourceStartFixtures(CONFORMANCE_CODEBASE_ID, CONFORMANCE_CONVERSATION_ID);
+  const readOnly = { mutatesCheckout: false };
+  const create = (
+    path: string,
+    overrides: Partial<Parameters<WorkflowStoreHarness['store']['createWorkflowRun']>[0]> = {}
+  ): Promise<WorkflowRun> =>
+    getHarness().store.createWorkflowRun({
+      workflow_name: 'checkout',
+      user_message: '',
+      working_path: path,
+      ...overrides,
+    });
+  const running = async (...args: Parameters<typeof create>): Promise<WorkflowRun> => {
+    const run = await create(...args);
+    await getHarness().store.claimPendingWorkflowRun(run.id);
+    return run;
+  };
+  const status = async (run: WorkflowRun) =>
+    (await getHarness().store.getWorkflowRun(run.id))?.status;
+  /** A bound start admitted onto `path` whose executor has not claimed it, ten minutes ago. */
+  const admittedLongAgo = async (path: string): Promise<string> => {
+    const { store, backdate } = getHarness();
+    const intent = start('queue', 'host', 3, { cwd: path });
+    intent.launch.run.working_path = path;
+    await store.admitResourceStart(intent);
+    await backdate(intent.launch.run.id, { started_at: new Date(Date.now() - 600_000) });
+    return intent.launch.run.id;
+  };
+
+  test('two starts onto one checkout: one claim wins, the other is refused and stays pending', async () => {
+    const { store } = getHarness();
+    const runs = [await create('/checkout/race'), await create('/checkout/race')];
+    const claims = await Promise.allSettled(runs.map(run => store.claimPendingWorkflowRun(run.id)));
+    const refused = claims.findIndex(claim => claim.status === 'rejected');
+    const [loser, winner] = [runs[refused], runs[1 - refused]];
+    if (!loser || !winner) throw new Error('Expected exactly one refusal');
+    expect(claims[refused]).toMatchObject({ reason: { holderRunId: winner.id } });
+    expect([await status(winner), await status(loser)]).toEqual(['running', 'pending']);
+  });
+
+  test('an admitted start holds its checkout at any age, and an unadmitted one never does', async () => {
+    const { store, backdate } = getHarness();
+    const abandoned = await create('/checkout/age');
+    await backdate(abandoned.id, { started_at: new Date() });
+    const admitted = await admittedLongAgo('/checkout/age');
+    const later = await create('/checkout/age');
+    await expect(store.claimPendingWorkflowRun(later.id)).rejects.toMatchObject({
+      name: 'CheckoutHeldError',
+      holderRunId: admitted,
+    });
+    await store.cancelWorkflowRun(admitted);
+    expect((await store.claimPendingWorkflowRun(later.id))?.status).toBe('running');
+  });
+
+  test('a run that does not mutate its checkout joins one, and still keeps others out', async () => {
+    const { store } = getHarness();
+    const admitted = await admittedLongAgo('/checkout/read');
+    const reader = await create('/checkout/read');
+    expect((await store.claimPendingWorkflowRun(reader.id, undefined, readOnly))?.status).toBe(
+      'running'
+    );
+    // Admission decided the first start before the reader joined; its claim does not again.
+    expect((await store.claimPendingWorkflowRun(admitted))?.checkoutShared).toBe(true);
+    await store.cancelWorkflowRun(admitted);
+    const writer = await create('/checkout/read');
+    await expect(store.claimPendingWorkflowRun(writer.id)).rejects.toBeInstanceOf(
+      CheckoutHeldError
+    );
+  });
+
+  test('a failed run whose checkout another run took is refused, stays failed and resumes later', async () => {
+    const { store } = getHarness();
+    const failed = await running('/checkout/resume');
+    await store.failWorkflowRun(failed.id, 'failed');
+    const holder = await running('/checkout/resume');
+    for (const state of ['running', 'paused'] as const) {
+      if (state === 'paused') await store.pauseWorkflowRun(holder.id, approval);
+      const refusal = await store.resumeWorkflowRun(failed.id).catch((error: unknown) => error);
+      expect(refusal).toBeInstanceOf(ResumeCheckoutHeldError);
+      expect(refusal).toMatchObject({ holderRunId: holder.id, status: 'failed' });
+      expect(await status(failed)).toBe('failed');
+      expect(await status(holder)).toBe(state);
+    }
+    await store.cancelWorkflowRun(holder.id);
+    expect(await store.resumeWorkflowRun(failed.id)).toMatchObject({
+      status: 'running',
+      checkoutShared: false,
+    });
+  });
+
+  test('a paused run keeps its checkout, so a run that joined it does not stop its resume', async () => {
+    const { store } = getHarness();
+    const paused = await running('/checkout/paused');
+    await store.pauseWorkflowRun(paused.id, approval);
+    const reader = await create('/checkout/paused');
+    await store.claimPendingWorkflowRun(reader.id, undefined, readOnly);
+    expect((await store.resumeWorkflowRun(paused.id)).status).toBe('running');
+  });
+
+  test('a run tree shares its checkout along its line and within one fan-out, not across nodes', async () => {
+    const { store } = getHarness();
+    const path = '/checkout/tree';
+    const parent = await running(path);
+    const child = (node: string, index?: number) =>
+      create(path, {
+        parent_run_id: parent.id,
+        metadata: {
+          parent_node_id: node,
+          ...(index === undefined ? {} : { child_index: index }),
+        },
+      });
+    const first = await child('fan', 0);
+    expect((await store.claimPendingWorkflowRun(first.id))?.checkoutShared).toBe(true);
+    const sibling = await child('fan', 1);
+    expect((await store.claimPendingWorkflowRun(sibling.id))?.status).toBe('running');
+    const nephew = await create(path, {
+      parent_run_id: sibling.id,
+      metadata: { parent_node_id: 'leaf' },
+    });
+    expect((await store.claimPendingWorkflowRun(nephew.id))?.status).toBe('running');
+    const other = await child('other');
+    const refusal = await store.claimPendingWorkflowRun(other.id).catch((error: unknown) => error);
+    if (!(refusal instanceof CheckoutHeldError)) throw new Error('Expected a held checkout');
+    // Its parent is not what holds it out; the fan-out's runs are.
+    expect([first.id, sibling.id, nephew.id]).toContain(refusal.holderRunId);
+  });
+
+  test('a cancelled fan-out child is not recovered onto a checkout another run took', async () => {
+    const { store } = getHarness();
+    const child = await running('/checkout/recover');
+    await store.cancelFanOutRun(child.id, 'fan_out_orphan');
+    const holder = await running('/checkout/recover');
+    await expect(store.recoverCancelledFanOutRun(child.id)).rejects.toMatchObject({
+      name: 'ResumeCheckoutHeldError',
+      holderRunId: holder.id,
+    });
+    expect(await status(child)).toBe('cancelled');
+    await store.cancelWorkflowRun(holder.id);
+    expect((await store.recoverCancelledFanOutRun(child.id)).status).toBe('running');
+  });
+
+  test('a run that cannot resume says so, whoever holds its checkout', async () => {
+    const { store } = getHarness();
+    const completed = await running('/checkout/ended');
+    await store.completeWorkflowRun(completed.id, { duration_ms: 1 });
+    const cancelled = await running('/checkout/ended');
+    await store.cancelWorkflowRun(cancelled.id);
+    await running('/checkout/ended');
+    for (const run of [completed, cancelled])
+      await expect(store.resumeWorkflowRun(run.id)).rejects.toBeInstanceOf(
+        WorkflowNotResumableError
+      );
+    for (const run of [completed, cancelled]) {
+      const refusal = await store.recoverCancelledFanOutRun(run.id).catch((e: unknown) => e);
+      expect(refusal).toBeInstanceOf(Error);
+      expect(refusal).not.toBeInstanceOf(ResumeCheckoutHeldError);
+    }
+  });
+}

@@ -526,7 +526,9 @@ describe('workflow continuation scanner', () => {
       )
     ).resolves.toEqual({ kind: 'resumed' });
 
-    expect(mockHydrateResumableRun).toHaveBeenCalledWith(expect.anything(), paused, cursor);
+    expect(mockHydrateResumableRun).toHaveBeenCalledWith(expect.anything(), paused, cursor, {
+      mutatesCheckout: true,
+    });
     expect(mockExecuteWorkflow).toHaveBeenCalledTimes(1);
     expect(mockExecuteWorkflow.mock.calls[0]?.[1]).toBe(platform);
     expect(mockExecuteWorkflow.mock.calls[0]?.[2]).toBe('slack-thread-123');
@@ -566,7 +568,9 @@ describe('workflow continuation scanner', () => {
       '/tmp/workspaces',
       expect.any(HeadlessPlatform)
     );
-    expect(mockHydrateResumableRun).toHaveBeenCalledWith(expect.anything(), refreshed, undefined);
+    expect(mockHydrateResumableRun).toHaveBeenCalledWith(expect.anything(), refreshed, undefined, {
+      mutatesCheckout: true,
+    });
     expect(mockExecuteWorkflow.mock.calls[0]?.[2]).toBe('refreshed-conversation');
     expect(mockExecuteWorkflow.mock.calls[0]?.[3]).toBe('/tmp/refreshed-worktree');
     expect(mockExecuteWorkflow.mock.calls[0]?.[5]).toBe('refreshed request');

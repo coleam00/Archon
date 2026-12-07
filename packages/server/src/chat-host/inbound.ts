@@ -331,6 +331,7 @@ function refusesResumeAction(refusal: ResumeRefusal): boolean {
     case 'already_continuing':
     case 'resource_busy':
     case 'item_held':
+    case 'checkout_held':
     case 'run_limit_full':
     case 'run_files_retired':
       return false;

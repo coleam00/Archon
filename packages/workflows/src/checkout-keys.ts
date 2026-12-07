@@ -4,7 +4,8 @@
  */
 import type { PreparedWorkflowLaunch } from './schemas/resource-start';
 
-const checkoutPath = (path: string): string => JSON.stringify(['path', path]);
+/** The key of the checkout at `path`. */
+export const pathCheckout = (path: string): string => JSON.stringify(['path', path]);
 const checkoutBranch = (codebaseId: string, branch: string): string =>
   JSON.stringify(['branch', codebaseId, branch]);
 
@@ -15,16 +16,44 @@ const checkoutBranch = (codebaseId: string, branch: string): string =>
  */
 export function launchCheckout(launch: PreparedWorkflowLaunch): string | undefined {
   const { cwd, isolation } = launch.execution;
-  if (isolation.kind === 'in-place') return checkoutPath(cwd);
+  if (isolation.kind === 'in-place') return pathCheckout(cwd);
   return isolation.branch === undefined
     ? undefined
     : checkoutBranch(launch.run.codebase_id, isolation.branch);
 }
 
+/** A registered worktree under one branch a start can name it by. */
 export interface ReusableCheckout {
   codebaseId: string;
   branch: string;
   workingPath: string;
+}
+
+/**
+ * Every branch a start can name an active worktree by: the one a task start asked for
+ * (`workflow_id`), and the branch git has checked out there, which a hand-off continues on.
+ * The two differ for a worktree on a generated branch.
+ */
+export function reusableCheckouts(
+  environments: Iterable<{
+    codebase_id: string;
+    workflow_type: string;
+    workflow_id: string;
+    provider: string;
+    branch_name: string | null;
+    working_path: string;
+  }>
+): ReusableCheckout[] {
+  const reusable: ReusableCheckout[] = [];
+  for (const env of environments) {
+    const branches = new Set([
+      ...(env.workflow_type === 'task' ? [env.workflow_id] : []),
+      ...(env.provider === 'worktree' && env.branch_name ? [env.branch_name] : []),
+    ]);
+    for (const branch of branches)
+      reusable.push({ codebaseId: env.codebase_id, branch, workingPath: env.working_path });
+  }
+  return reusable;
 }
 
 /** The checkout keys a run holds: its launch checkout, its working path, and their aliases. */
@@ -36,14 +65,14 @@ export function checkoutKeys(
   const keys = new Set(
     [
       launch ? launchCheckout(launch) : undefined,
-      workingPath ? checkoutPath(workingPath) : undefined,
+      workingPath ? pathCheckout(workingPath) : undefined,
     ].filter((key): key is string => key !== undefined)
   );
   for (const checkout of reusable)
     if (keys.has(checkoutBranch(checkout.codebaseId, checkout.branch)))
-      keys.add(checkoutPath(checkout.workingPath));
+      keys.add(pathCheckout(checkout.workingPath));
   for (const checkout of reusable)
-    if (keys.has(checkoutPath(checkout.workingPath)))
+    if (keys.has(pathCheckout(checkout.workingPath)))
       keys.add(checkoutBranch(checkout.codebaseId, checkout.branch));
   return keys;
 }

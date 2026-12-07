@@ -1,11 +1,15 @@
 import { observesItemMetadata } from './schemas/item-role';
 import { CONTAINER_ISOLATION_MARKER, ISOLATION_ENV_ID_METADATA_KEY } from './schemas/run-metadata';
 import { isWorkflowExecutionInterruption } from './execution-interruption';
-import { currentExecutionOwner, executionClaim } from './store';
+import {
+  checkoutUse,
+  currentExecutionOwner,
+  executionClaim,
+  type CheckoutClaimedRun,
+} from './store';
 import { captureWorkflowTerminal, createLogger } from '@archon/paths';
 import { recordCheckoutSample, sampleCheckout, type CheckoutSample } from './checkout-observation';
 import { checkoutInUseMessage } from './checkout-in-use-message';
-import { gatherDescendantRunIds } from './child-runs';
 import type { IWorkflowPlatform, WorkflowDeps } from './deps';
 import type { ExecuteWorkflowOptions } from './executor';
 import { safeSendMessage, sendCriticalMessage } from './platform-messages';
@@ -29,6 +33,7 @@ import { ContinuedItemProjectError, type WorkflowRunOrigin } from './schemas/wor
 import { requireTerminalStatusWrite } from './terminal-status-write';
 import { refusePendingStart } from './start-refusal';
 import {
+  cancelUnstarted,
   holdWorkflowResource,
   installHold,
   itemHold,
@@ -38,13 +43,13 @@ import {
 } from './resource-hold';
 import { resolveItemInputs, unsuppliedItemInputs } from './run-result';
 import {
+  CheckoutHeldError,
   ConcurrencyConfigError,
   InstallHeldError,
   PendingClaimRefusedError,
   RunLimitError,
   WorkflowItemHeldError,
 } from './store/errors';
-import { workflowPathPriorityTime } from './workflow-path-lock';
 
 let cachedLog: ReturnType<typeof createLogger> | undefined;
 function getLog(): ReturnType<typeof createLogger> {
@@ -57,16 +62,16 @@ export interface AdmittedRun {
   /** The starting checkout, sampled when a fresh run wins execution ownership. */
   checkoutBaselineSample: CheckoutSample | undefined;
   /**
-   * No other run may hold this checkout path while this run does: it took the path
-   * lock, no ancestor run or fan-out sibling shares the path, and its own graph starts
-   * no sub-run in it (`startsSubrunsInCheckout`).
+   * No other run may hold this checkout path while this run does: the claim's checkout
+   * decision admitted it and found no run sharing the path (`CheckoutClaimedRun`), and its
+   * own graph starts no sub-run in it (`startsSubrunsInCheckout`).
    */
   checkoutExclusive: boolean;
 }
 
 /**
  * Give this process the run it will execute: create the row, or claim and stamp the one a
- * caller supplied, then hold the checkout's path lock. The caller decides whether to
+ * caller supplied. The store's claim or resume decided its checkout. The caller decides whether to
  * resume by passing `preCreatedRun` (from `hydrateResumableRun`) and `priorCompletedNodes`;
  * when both are absent a fresh row is created.
  */
@@ -110,6 +115,7 @@ export async function admitWorkflowRun(
   // A continuation's row already says everything this process adds: the store's resume
   // recorded this process as its owner.
   let checkoutBaselineSample: CheckoutSample | undefined;
+  let checkoutShared = preCreatedRun?.checkoutShared;
   if (!dispatch.isContinuation) {
     const started = await startFreshRun(
       deps,
@@ -123,23 +129,23 @@ export async function admitWorkflowRun(
       dispatch
     );
     if (started.stopped) return started;
-    ({ workflowRun, checkoutBaselineSample } = started.value);
+    ({ workflowRun, checkoutBaselineSample, checkoutShared } = started.value);
   }
 
-  const lock = await holdCheckoutPathLock(
-    deps,
-    platform,
-    conversationId,
-    cwd,
-    workflow,
-    workflowRun
-  );
-  if ('blocked' in lock) return { stopped: true, result: lock.blocked };
+  const unrecorded = await recordCheckoutSharing(deps, platform, conversationId, cwd, workflowRun);
+  if (unrecorded) return { stopped: true, result: unrecorded };
   return {
     stopped: false,
-    value: { workflowRun, checkoutBaselineSample, checkoutExclusive: lock.checkoutExclusive },
+    value: {
+      workflowRun,
+      checkoutBaselineSample,
+      checkoutExclusive: checkoutShared === false && !startsSubrunsInCheckout(workflow),
+    },
   };
 }
+
+type StartedRun = Omit<AdmittedRun, 'checkoutExclusive'> &
+  Pick<CheckoutClaimedRun, 'checkoutShared'>;
 
 /**
  * Claim a fresh run and record a pre-created row's invocation, then fill its `result_of`
@@ -156,7 +162,7 @@ async function startFreshRun(
   execContext: NonNullable<ExecuteWorkflowOptions['execContext']>,
   opts: ExecuteWorkflowOptions,
   dispatch: RunDispatch
-): Promise<RunPhase<Omit<AdmittedRun, 'checkoutExclusive'>>> {
+): Promise<RunPhase<StartedRun>> {
   const notStarted = await refuseRunBeforeClaim(
     deps,
     platform,
@@ -197,12 +203,16 @@ async function startFreshRun(
     conversationId,
     run,
     unsuppliedItemInputs(workflow, dispatch.startInputs),
-    claimed.value
+    claimed.value.sample
   );
   if (resolved.stopped) return resolved;
   return {
     stopped: false,
-    value: { workflowRun: resolved.value, checkoutBaselineSample: claimed.value },
+    value: {
+      workflowRun: resolved.value,
+      checkoutBaselineSample: claimed.value.sample,
+      checkoutShared: claimed.value.checkoutShared,
+    },
   };
 }
 
@@ -316,7 +326,7 @@ async function refuseRunBeforeClaim(
  * Take the workflow's resource slot, win execution ownership of a pending row, then sample
  * the checkout the run starts from. While another run of the workflow holds the run's item,
  * or the install hold is set, the claim waits for it like a full resource, or is refused
- * under `noWait`.
+ * under `noWait`. A start whose checkout another run holds is refused at once.
  */
 async function claimPendingRun(
   deps: WorkflowDeps,
@@ -327,7 +337,7 @@ async function claimPendingRun(
   workflowRun: WorkflowRun,
   execContext: NonNullable<ExecuteWorkflowOptions['execContext']>,
   { onExecutionClaimed, noWait }: ExecuteWorkflowOptions
-): Promise<RunPhase<CheckoutSample>> {
+): Promise<RunPhase<{ sample: CheckoutSample } & Pick<CheckoutClaimedRun, 'checkoutShared'>>> {
   const refused = await holdWorkflowResource(
     deps,
     platform,
@@ -338,7 +348,7 @@ async function claimPendingRun(
     noWait === true
   );
   if (refused) return { stopped: true, result: refused };
-  const claim: { run?: WorkflowRun | null; error?: unknown } = {};
+  const claim: { run?: CheckoutClaimedRun | null; error?: unknown } = {};
   const itemRefused = await waitForTurn({
     deps,
     platform,
@@ -347,12 +357,18 @@ async function claimPendingRun(
     noWait: noWait === true,
     attempt: async () => {
       try {
-        claim.run = await deps.store.claimPendingWorkflowRun(workflowRun.id, cwd);
+        claim.run = await deps.store.claimPendingWorkflowRun(
+          workflowRun.id,
+          cwd,
+          checkoutUse(workflow)
+        );
       } catch (error) {
         if (error instanceof WorkflowItemHeldError)
           return { held: itemHold(error.itemKey, error.holderRunId, error.workflow) };
         if (error instanceof InstallHeldError) return { held: installHold(error.hold) };
         if (error instanceof RunLimitError) return { held: runLimitHold(error.runLimit) };
+        if (error instanceof CheckoutHeldError)
+          return { done: await refuseHeldCheckout(deps, platform, conversationId, error) };
         // The claim refused before writing anything, so the start is refused with the fix.
         if (error instanceof ConcurrencyConfigError)
           return {
@@ -407,7 +423,36 @@ async function claimPendingRun(
   // the final cwd and backend bound and before anything else can touch the checkout.
   // Its manifest is written, and the baseline persisted, once the run's artifacts
   // directory exists. A resume never samples: it keeps the baseline the run started with.
-  return { stopped: false, value: await sampleCheckout(cwd, execContext) };
+  return {
+    stopped: false,
+    value: {
+      sample: await sampleCheckout(cwd, execContext),
+      checkoutShared: claimed.checkoutShared,
+    },
+  };
+}
+
+/** Refuse a start whose checkout another run holds, saying what can be done about the holder. */
+async function refuseHeldCheckout(
+  deps: WorkflowDeps,
+  platform: IWorkflowPlatform,
+  conversationId: string,
+  refusal: CheckoutHeldError
+): Promise<WorkflowExecutionResult> {
+  const holder = await deps.store.getWorkflowRun(refusal.holderRunId);
+  return cancelUnstarted(
+    deps,
+    platform,
+    conversationId,
+    refusal.runId,
+    holder
+      ? {
+          error: `Workflow already active on this path (${holder.status}): ${holder.workflow_name}`,
+          message: checkoutInUseMessage(platform, holder),
+        }
+      : { error: refusal.message, message: `❌ **Workflow not started**: ${refusal.message}` },
+    refusal.holderRunId
+  );
 }
 
 /**
@@ -540,120 +585,73 @@ function freshInvocationMetadata(
 }
 
 /**
- * Path-lock guard: ensure no other workflow run holds this working_path.
- *
- * Skipped when `workflow.mutates_checkout` is false — the author asserts
- * that concurrent runs will not race (e.g. all writes are per-run-scoped).
- *
- * Excluded from the lock: this run's ancestors and descendants, which share its
- * checkout by construction (#2121), and its fan-out siblings — children of the same
- * parent and `fan_out` node on the same path — plus their descendants (#2777). The
- * walk repeats for every ancestor that is itself a fan-out child, so a grandchild
- * does not collide with its parent's siblings in a nested fan-out. Sharing is the
- * author's choice; agents coordinate their own edits, and every sibling pair is
- * recorded as `workflow.checkout_shared` events. A fan-out child still runs this
- * block under `mutates_checkout: false`, only to record those events.
- *
- * Runs after workflowRun is finalized (pre-created, resumed, or freshly
- * created) so we always have self-ID + path priority for the deterministic
- * older-wins tiebreaker. The query treats `pending` rows older than 5 min
- * as orphaned, so leaks from crashed dispatches or resume orphans don't
- * permanently block the path.
+ * Record that a fan-out child shares its checkout with its siblings, the author's choice
+ * (#2777): agents coordinate their own edits, and every pair is on both runs' event logs. The
+ * claim already let the child in (`decideCheckout`); this decides nothing. Siblings of any
+ * status count, because an earlier one may have finished before this child existed.
  */
-async function holdCheckoutPathLock(
+async function recordCheckoutSharing(
   deps: WorkflowDeps,
   platform: IWorkflowPlatform,
   conversationId: string,
   cwd: string,
-  workflow: ResolvedWorkflow,
   workflowRun: WorkflowRun
-): Promise<{ blocked: WorkflowExecutionResult } | { checkoutExclusive: boolean }> {
-  const subrun = readSubrunMetadata(workflowRun.metadata);
-  if (workflow.mutates_checkout === false && subrun.childIndex === undefined)
-    return { checkoutExclusive: false };
+): Promise<WorkflowExecutionResult | undefined> {
+  const { parentNodeId, childIndex } = readSubrunMetadata(workflowRun.metadata);
+  const parentRunId = workflowRun.parent_run_id;
+  if (!parentRunId || parentNodeId === undefined || childIndex === undefined) return undefined;
+  if (workflowRun.working_path !== cwd) return undefined;
   try {
-    const { pathLockExclude, sharedCheckoutSiblings, sharesAncestorCheckout } =
-      await findSharedCheckoutRuns(deps, cwd, workflowRun);
-    const skipPathLock = workflow.mutates_checkout === false;
-    if (!skipPathLock) {
-      pathLockExclude.push(...(await gatherDescendantRunIds(deps, workflowRun.id)));
-    }
-    const activeWorkflow = skipPathLock
-      ? null
-      : await deps.store.getActiveWorkflowRunByPath(cwd, {
-          id: workflowRun.id,
-          startedAt: workflowPathPriorityTime(workflowRun),
-          ...(pathLockExclude.length > 0 ? { excludeRunIds: pathLockExclude } : {}),
+    for (const peer of await deps.store.findChildRuns(parentRunId)) {
+      const sibling = readSubrunMetadata(peer.metadata);
+      if (
+        peer.id === workflowRun.id ||
+        peer.working_path !== cwd ||
+        sibling.parentNodeId !== parentNodeId ||
+        sibling.childIndex === undefined
+      )
+        continue;
+      for (const [runId, siblingId] of [
+        [workflowRun.id, peer.id],
+        [peer.id, workflowRun.id],
+      ]) {
+        await deps.store.persistWorkflowEvent({
+          workflow_run_id: runId,
+          event_type: 'workflow.checkout_shared',
+          data: {
+            parent_run_id: parentRunId,
+            parent_node_id: parentNodeId,
+            working_path: cwd,
+            sibling_run_id: siblingId,
+          } satisfies CheckoutSharedEventData,
         });
-    if (activeWorkflow) {
-      await sendCriticalMessage(
-        platform,
-        conversationId,
-        checkoutInUseMessage(platform, activeWorkflow)
-      );
-      // The notification explains the block; it does not prove cleanup succeeded.
-      // Release our lock token, preserving a rejected write instead of returning.
-      await requireTerminalStatusWrite(
-        deps.store.cancelWorkflowRun(workflowRun.id, { cancel_reason: 'precondition_failed' }),
-        {
-          workflowRunId: workflowRun.id,
-          site: 'executor.guard_self_cancel',
-        }
-      );
-
-      return {
-        blocked: {
-          success: false,
-          error: `Workflow already active on this path (${activeWorkflow.status}): ${activeWorkflow.workflow_name}`,
-        },
-      };
+      }
     }
-    await recordCheckoutSharing(
-      deps,
-      cwd,
-      workflowRun,
-      subrun.parentNodeId,
-      sharedCheckoutSiblings
-    );
-    return {
-      checkoutExclusive:
-        !skipPathLock &&
-        !sharesAncestorCheckout &&
-        sharedCheckoutSiblings.length === 0 &&
-        !startsSubrunsInCheckout(workflow),
-    };
+    return undefined;
   } catch (error) {
     if (isWorkflowExecutionInterruption(error)) throw error;
-    const err = error as Error;
     getLog().error(
-      { err, conversationId, cwd, pendingRunId: workflowRun.id },
-      'db_active_workflow_check_failed'
+      { err: error as Error, conversationId, cwd, workflowRunId: workflowRun.id },
+      'workflow.checkout_sharing_record_failed'
     );
     await sendCriticalMessage(
       platform,
       conversationId,
-      '❌ **Workflow blocked**: Unable to verify if another workflow is running (database error). Please try again in a moment.'
+      '❌ **Workflow blocked**: Unable to record which runs share this checkout (database error). Please try again in a moment.'
     );
-    // Even if notification delivery failed, release this run's lock token.
-    // A rejected cleanup must escape rather than become an ordinary guard result.
-    // A fan-out child is cancelled with a fan-out reason so the parent's resume
-    // re-drives it; an untagged cancel reads as a user's and is never re-run (#2180).
+    // Cancelled with a fan-out reason so the parent's resume re-drives it; an untagged
+    // cancel reads as a user's and is never re-run (#2180).
     await requireTerminalStatusWrite(
-      subrun.childIndex !== undefined
-        ? deps.store.cancelFanOutRun(workflowRun.id, 'fan_out_checkout_check')
-        : deps.store.cancelWorkflowRun(workflowRun.id, { cancel_reason: 'precondition_failed' }),
-      {
-        workflowRunId: workflowRun.id,
-        site: 'executor.guard_query_failure_cleanup',
-      }
+      deps.store.cancelFanOutRun(workflowRun.id, 'fan_out_checkout_check'),
+      { workflowRunId: workflowRun.id, site: 'executor.checkout_sharing_failure_cleanup' }
     );
-    return { blocked: { success: false, error: 'Database error checking for active workflow' } };
+    return { success: false, error: 'Database error recording shared checkout' };
   }
 }
 
 /**
  * Whether this run can start a sub-run that works in its checkout. Such a child is let
- * past the path lock as a descendant, and one that pauses can be resumed while the
+ * past the checkout rule as a descendant, and one that pauses can be resumed while the
  * parent's later nodes run, so the parent never holds its checkout alone. A composed
  * fan-out's body is not in this graph, so it counts as able to start one.
  */
@@ -662,79 +660,6 @@ function startsSubrunsInCheckout(workflow: Pick<ResolvedWorkflow, 'nodes'>): boo
     node =>
       node.kind === 'compose_fan_out' || (node.kind === 'workflow' && node.isolation !== 'worktree')
   );
-}
-
-async function findSharedCheckoutRuns(
-  deps: WorkflowDeps,
-  cwd: string,
-  workflowRun: WorkflowRun
-): Promise<{
-  pathLockExclude: string[];
-  sharedCheckoutSiblings: WorkflowRun[];
-  sharesAncestorCheckout: boolean;
-}> {
-  const ancestry = workflowRun.parent_run_id ? await deps.store.getRunAncestry(workflowRun.id) : [];
-  const pathLockExclude = ancestry.map(run => run.id);
-  const sharedCheckoutSiblings: WorkflowRun[] = [];
-  for (const branch of [workflowRun, ...ancestry]) {
-    const branchMetadata = readSubrunMetadata(branch.metadata);
-    if (
-      branch.working_path !== cwd ||
-      !branch.parent_run_id ||
-      branchMetadata.parentNodeId === undefined ||
-      branchMetadata.childIndex === undefined
-    ) {
-      continue;
-    }
-    const siblings = (await deps.store.findChildRuns(branch.parent_run_id)).filter(peer => {
-      const peerMetadata = readSubrunMetadata(peer.metadata);
-      return (
-        peer.id !== branch.id &&
-        peer.working_path === cwd &&
-        peerMetadata.parentNodeId === branchMetadata.parentNodeId &&
-        peerMetadata.childIndex !== undefined
-      );
-    });
-    if (branch.id === workflowRun.id) sharedCheckoutSiblings.push(...siblings);
-    for (const sibling of siblings) {
-      pathLockExclude.push(sibling.id, ...(await gatherDescendantRunIds(deps, sibling.id)));
-    }
-  }
-  return {
-    pathLockExclude,
-    sharedCheckoutSiblings,
-    sharesAncestorCheckout: ancestry.some(run => run.working_path === cwd),
-  };
-}
-
-async function recordCheckoutSharing(
-  deps: WorkflowDeps,
-  cwd: string,
-  workflowRun: WorkflowRun,
-  parentNodeId: string | undefined,
-  sharedCheckoutSiblings: WorkflowRun[]
-): Promise<void> {
-  if (workflowRun.parent_run_id && parentNodeId !== undefined) {
-    for (const sibling of sharedCheckoutSiblings) {
-      // Append on both runs: the earlier child may already have finished before
-      // this child exists. No read/modify/write metadata race is needed.
-      for (const [runId, siblingId] of [
-        [workflowRun.id, sibling.id],
-        [sibling.id, workflowRun.id],
-      ]) {
-        await deps.store.persistWorkflowEvent({
-          workflow_run_id: runId,
-          event_type: 'workflow.checkout_shared',
-          data: {
-            parent_run_id: workflowRun.parent_run_id,
-            parent_node_id: parentNodeId,
-            working_path: cwd,
-            sibling_run_id: siblingId,
-          } satisfies CheckoutSharedEventData,
-        });
-      }
-    }
-  }
 }
 
 /** Persist the baseline sampled at claim time, now that the run's artifacts directory exists. */

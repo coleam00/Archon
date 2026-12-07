@@ -340,6 +340,7 @@ export function cliResumeRefusalError(
   switch (refusal.kind) {
     case 'resource_busy':
     case 'item_held':
+    case 'checkout_held':
     case 'run_limit_full':
       text = subject(' now');
       break;

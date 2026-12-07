@@ -402,7 +402,8 @@ export function registerResumeSelectionTests(fixture: ReturnType<typeof setupRou
     expect(mockHydrateResumableRun).toHaveBeenCalledWith(
       expect.anything(),
       expect.objectContaining({ id: 'old-run' }),
-      undefined
+      undefined,
+      { mutatesCheckout: true }
     );
     expect(mockExecuteWorkflow).toHaveBeenCalled();
     const callArgs = mockExecuteWorkflow.mock.calls[0] as unknown[];
@@ -724,7 +725,8 @@ export function registerResumeSelectionTests(fixture: ReturnType<typeof setupRou
     expect(mockHydrateResumableRun).toHaveBeenCalledWith(
       expect.anything(),
       expect.objectContaining({ id: requestedRun.id }),
-      undefined
+      undefined,
+      { mutatesCheckout: true }
     );
   });
 }

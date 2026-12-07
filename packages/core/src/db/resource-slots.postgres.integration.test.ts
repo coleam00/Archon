@@ -53,7 +53,7 @@ describe.skipIf(!baseUrl)('resource slot holders — real Postgres behavior', ()
   let db: import('./adapters/postgres').PostgresAdapter;
   let slots: typeof import('./resource-slots');
   let waits: typeof import('./workflow-run-waits');
-  let reads: typeof import('./workflow-run-reads');
+  let users: typeof import('./isolation-env-users');
   let transitions: typeof import('./workflow-run-transitions');
   let hold: typeof import('./install-hold');
   let conversationId: string;
@@ -110,7 +110,7 @@ describe.skipIf(!baseUrl)('resource slot holders — real Postgres behavior', ()
 
     slots = await import('./resource-slots');
     waits = await import('./workflow-run-waits');
-    reads = await import('./workflow-run-reads');
+    users = await import('./isolation-env-users');
     transitions = await import('./workflow-run-transitions');
     hold = await import('./install-hold');
     home = mkdtempSync(join(tmpdir(), 'archon-pg-admission-'));
@@ -182,13 +182,13 @@ describe.skipIf(!baseUrl)('resource slot holders — real Postgres behavior', ()
   });
 
   /**
-   * Admission reads live runs inside its write transaction, the path lock looks up one
-   * checkout, and the wake pass runs every 5 s. On a failure-heavy history whose quota
+   * Admission reads live runs inside its write transaction, the checkout rule looks up one
+   * checkout there, and the wake pass runs every 5 s. On a failure-heavy history whose quota
    * schedules already triggered, beside many paused runs on other checkouts, each must touch
    * only live runs and wake candidates: right after the history is loaded, before the planner
    * has statistics for it, and after ANALYZE.
    */
-  test('admission, path-lock and wake reads stay off the run history', async () => {
+  test('admission, checkout and wake reads stay off the run history', async () => {
     const { rows } = await db.query<{ id: string }>(
       `INSERT INTO remote_agent_conversations (platform_type, platform_conversation_id)
        VALUES ('test', 'history') RETURNING id`
@@ -252,13 +252,13 @@ describe.skipIf(!baseUrl)('resource slot holders — real Postgres behavior', ()
       countedTrees: await captured(() => slots.countedTrees(record)),
       occupancy: await captured(
         () => slots.resourceStartOccupancy(record, 'res', 1),
-        sql => sql.includes('holds_path')
+        sql => sql.includes('foreign_membership')
       ),
       wake: {
         sql: waits.dueWorkflowContinuationsSql(),
         params: ['2026-01-01T00:00:00.000Z', 25, 0],
       },
-      pathLock: reads.activeWorkflowRunByPathQuery('/w/7'),
+      startHolders: users.startHoldersQuery('/w/7'),
     };
 
     // Rows each plan node on the run table produced or filtered out, summed over its loops.
@@ -285,7 +285,8 @@ describe.skipIf(!baseUrl)('resource slot holders — real Postgres behavior', ()
     };
     // The history is 30,000 runs. Admission and the wake pass may read the live runs and
     // candidates (running, paused, the due schedule and the first test's live run); the path
-    // lookup reads only the live runs on its checkout, which has none.
+    // lookup reads only the live runs on its checkout, which has none, and those that record
+    // no path, which is the first test's live run: once as a candidate and once as a row.
     const live = 6 + 2000 + 1 + 1;
     const historyReads = async (): Promise<[string, { work: number; seqScans: number }][]> => {
       const offenders: [string, { work: number; seqScans: number }][] = [];
@@ -295,7 +296,7 @@ describe.skipIf(!baseUrl)('resource slot holders — real Postgres behavior', ()
           params
         );
         const work = runTableWork(explained.rows[0]['QUERY PLAN'][0].Plan);
-        if (work.seqScans > 0 || work.work > (name === 'pathLock' ? 0 : live))
+        if (work.seqScans > 0 || work.work > (name === 'startHolders' ? 2 : live))
           offenders.push([name, work]);
       }
       return offenders;
@@ -304,6 +305,9 @@ describe.skipIf(!baseUrl)('resource slot holders — real Postgres behavior', ()
     await db.query('ANALYZE remote_agent_workflow_runs');
     expect(await historyReads()).toEqual([]);
   });
+
+  /** Not judged by the checkout rule, so its claim can hold the admission lock shared. */
+  const readOnly = { mutatesCheckout: false };
 
   async function pendingRuns(count: number, itemId: string | null = null): Promise<string[]> {
     const ids = Array.from({ length: count }, () => crypto.randomUUID());
@@ -372,13 +376,13 @@ describe.skipIf(!baseUrl)('resource slot holders — real Postgres behavior', ()
     else writeFileSync(configPath, `concurrency:\n  runs: ${limit}\n`);
   }
 
-  test('a hand claim does not wait on another reader of the admission lock', async () => {
+  test('a claim of a run that does not mutate its checkout waits on no other reader of the admission lock', async () => {
     const [id] = await pendingRuns(1);
     const release = await holdAdmission('shared');
     const stop = { done: false };
     try {
       const first = await Promise.race([
-        transitions.claimPendingWorkflowRun(id),
+        transitions.claimPendingWorkflowRun(id, undefined, readOnly),
         admissionWaiter(stop),
       ]);
       expect(first).not.toBe('waiting');
@@ -478,7 +482,7 @@ describe.skipIf(!baseUrl)('resource slot holders — real Postgres behavior', ()
       },
     };
     try {
-      const claim = transitions.claimPendingWorkflowRun(id);
+      const claim = transitions.claimPendingWorkflowRun(id, undefined, readOnly);
       claim.catch(() => undefined);
       await released;
       await hold.setInstallHold({ setBy: 'test' });
@@ -501,7 +505,7 @@ describe.skipIf(!baseUrl)('resource slot holders — real Postgres behavior', ()
     // then waits for the lock exclusive.
     const release = await holdAdmission('shared');
     try {
-      const claim = transitions.claimPendingWorkflowRun(id);
+      const claim = transitions.claimPendingWorkflowRun(id, undefined, readOnly);
       claim.catch(() => undefined);
       expect(await admissionWaiter({ done: false })).toBe('waiting');
       await writeRunLimit(live);
@@ -556,10 +560,12 @@ describe.skipIf(!baseUrl)('resource slot holders — real Postgres behavior', ()
         )
       ).rows[0].id;
       warnings.length = 0;
-      const ids = [...(await pendingRuns(4)), ...(await pendingRuns(3, itemId))];
-      const settled = await Promise.allSettled(
-        ids.map(id => transitions.claimPendingWorkflowRun(id))
-      );
+      const shared = await pendingRuns(4);
+      const exclusive = await pendingRuns(3, itemId);
+      const settled = await Promise.allSettled([
+        ...shared.map(id => transitions.claimPendingWorkflowRun(id, undefined, readOnly)),
+        ...exclusive.map(id => transitions.claimPendingWorkflowRun(id)),
+      ]);
       for (const result of settled) {
         if (result.status === 'fulfilled') expect(result.value?.status).toBe('running');
         else

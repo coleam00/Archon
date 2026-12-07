@@ -1,10 +1,11 @@
 import { z } from 'zod';
-import { activeWorkflowPathHolderCondition, liveRunCondition } from './workflow-run-reads';
+import { liveRunCondition } from './workflow-run-reads';
+import { readReusableCheckouts } from './reusable-checkouts';
+import { holdsCheckout } from '@archon/workflows/checkout-rule';
 import {
   capacityWaiters,
   recordedResourceCapacity,
   heldCheckouts,
-  type ReusableCheckout,
   type ResourceSlotOccupancy,
   type QueuedStart,
 } from '@archon/workflows/resource-start-store';
@@ -176,14 +177,17 @@ export async function readInstallHold(query: TransactionQuery): Promise<InstallH
  * limit: a start cancelled while it waits learns that from the claim.
  *
  * This owns how a claim takes the admission lock, and so which decision is made under it. A
- * hand start with no item, on an install with no run limit, is decided by the hold alone: it
- * holds the lock shared (`shareAdmissionWithoutLimit`), so such claims do not queue behind each
+ * hand start of a `mutates_checkout: false` workflow with no item, on an install with no run
+ * limit, is decided by the hold alone: it holds the lock shared (`shareAdmissionWithoutLimit`), so such claims do not queue behind each
  * other, and the hold's writers take it exclusive, so none commits after the hold. Every other
- * claim decides under the exclusive lock, as every other admission point does.
+ * claim decides under the exclusive lock, as every other admission point does. A run that
+ * `mutatesCheckout` is also decided by the checkout rule (`claimCheckout`), so it always takes
+ * the lock exclusive.
  */
 export async function claimAdmissionRefusal(
   query: TransactionQuery,
-  runId: string
+  runId: string,
+  mutatesCheckout: boolean
 ): Promise<InstallHeldError | WorkflowItemHeldError | RunLimitError | undefined> {
   const run = (
     await query<{ item_id: string | null }>(
@@ -194,7 +198,7 @@ export async function claimAdmissionRefusal(
     )
   ).rows[0];
   if (run !== undefined) {
-    if (run.item_id === null && (await shareAdmissionWithoutLimit(query)))
+    if (!mutatesCheckout && run.item_id === null && (await shareAdmissionWithoutLimit(query)))
       return holdRefusal(query);
     await lockAdmission(query);
     const held = await holdRefusal(query);
@@ -593,23 +597,16 @@ export async function resourceStartOccupancy(
     launch: unknown;
     resource_key: string | null;
     foreign_membership: boolean | number;
-    holds_path: boolean | number;
   }>(
-    `SELECT w.id, w.status, w.metadata, w.working_path, q.launch, q.resource_key, w.holds_path,
+    `SELECT w.id, w.status, w.metadata, w.working_path, q.launch, q.resource_key,
        EXISTS (
          SELECT 1 FROM remote_agent_resource_slot_holders h
           WHERE h.holder_kind = 'run' AND h.holder_id = CAST(w.id AS TEXT)
             AND h.resource_key <> $1
        ) AS foreign_membership
-       FROM (
-         SELECT *, ${activeWorkflowPathHolderCondition()} AS holds_path FROM remote_agent_workflow_runs
-       ) w
+       FROM remote_agent_workflow_runs w
        LEFT JOIN remote_agent_resource_start_requests q ON q.id = w.id AND q.status = 'admitted'
       WHERE ${liveRunCondition('w')}
-        AND (q.resource_key = $1 OR w.holds_path OR EXISTS (
-          SELECT 1 FROM remote_agent_resource_slot_holders h
-           WHERE h.resource_key = $1 AND h.holder_kind = 'run' AND h.holder_id = CAST(w.id AS TEXT)
-        ))
       ORDER BY w.started_at, w.id`,
     [resource]
   );
@@ -634,13 +631,17 @@ export async function resourceStartOccupancy(
       launch: parseLaunch(row.launch),
     };
   });
-  const reusable = await query<ReusableCheckout>(
-    `SELECT codebase_id AS "codebaseId", workflow_id AS branch, working_path AS "workingPath"
-       FROM remote_agent_isolation_environments WHERE status = 'active' AND workflow_type = 'task'`
-  );
+  const reusable = await readReusableCheckouts(query);
   let unknownForeignCheckoutHolder: string | undefined;
   const foreign = live.rows
-    .filter(row => !isLocal(row) && row.holds_path)
+    .filter(
+      row =>
+        !isLocal(row) &&
+        holdsCheckout({
+          status: row.status,
+          admitted: row.resource_key !== null || Boolean(row.foreign_membership),
+        })
+    )
     .map(row => {
       const run = { id: String(row.id), working_path: row.working_path };
       if (row.launch === null) {
@@ -681,13 +682,13 @@ export async function resourceStartOccupancy(
   }
   return {
     capacity,
-    reusableCheckouts: reusable.rows,
+    reusableCheckouts: reusable,
     holders,
     waiters: capacityWaiters(liveRuns.filter(run => !holding.has(run.id))),
     queue,
     queueError,
-    heldCheckouts: heldCheckouts(liveRuns, reusable.rows),
-    foreignHeldCheckouts: heldCheckouts(foreign, reusable.rows),
+    heldCheckouts: heldCheckouts(liveRuns, reusable),
+    foreignHeldCheckouts: heldCheckouts(foreign, reusable),
     unknownForeignCheckoutHolder,
     heldItems: itemHolders(await liveItemRuns(query)),
     priorityItems: await readPriorityItems(query),

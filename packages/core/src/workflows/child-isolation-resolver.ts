@@ -50,8 +50,8 @@ const NODE_HASH_LEN = 8;
  * existing worktree at the computed path (a WARN `worktree_adopted` line, no error).
  * Two children colliding on an identifier therefore share one checkout —
  * the opposite of what `isolation: worktree` asked for — and, when they're in the
- * same DAG layer, land on the same `working_path`, where the sibling path-lock
- * cancels one of them (#2180 Defect A, reproduced in the case the author got right).
+ * same DAG layer, land on the same `working_path`, where the checkout rule
+ * refuses one of them (#2180 Defect A, reproduced in the case the author got right).
  *
  * The node id cannot go in verbatim: the provider truncates the slug at 50 chars, so
  * two long node ids sharing a prefix would collide exactly as before, just less

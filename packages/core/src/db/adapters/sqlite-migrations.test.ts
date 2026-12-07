@@ -18,7 +18,7 @@ import { dashboardRunsCountsSql, dashboardRunsListSql } from '../workflow-run-li
 import { countedTrees, liveItemRuns, resourceStartOccupancy } from '../resource-slots';
 import { checkoutHoldersQuery } from '../isolation-env-users';
 import { dueWorkflowContinuationsSql } from '../workflow-run-waits';
-import { activeWorkflowRunByPathQuery } from '../workflow-run-reads';
+import { startHoldersQuery } from '../isolation-env-users';
 import { stoppedItemRunsSql } from '../item-stops';
 import { listItemLinksSql } from '../item-links';
 import { itemPrioritySql } from '../item-priorities';
@@ -644,10 +644,10 @@ describe('dashboard run list indexes', () => {
   });
 });
 
-describe('run indexes for admission, the path lock and the wake pass', () => {
+describe('run indexes for admission, the checkout rule and the wake pass', () => {
   /**
-   * Admission reads live runs inside its write transaction, the path lock looks up one
-   * checkout, and the wake pass runs every 5 s. Each must read only live runs or wake
+   * Admission reads live runs inside its write transaction, the checkout rule looks up one
+   * checkout there, and the wake pass runs every 5 s. Each must read only live runs or wake
    * candidates, never the terminal history, whether or not the database has statistics.
    */
   test('are created on an existing database and keep each read off run history', async () => {
@@ -736,17 +736,17 @@ describe('run indexes for admission, the path lock and the wake pass', () => {
       countedTrees: await captured(query => countedTrees(query)),
       occupancy: await captured(
         query => resourceStartOccupancy(query, 'res', 1),
-        sql => sql.includes('holds_path')
+        sql => sql.includes('foreign_membership')
       ),
       wake: dueWorkflowContinuationsSql(),
-      pathLock: activeWorkflowRunByPathQuery('/w/7').sql,
+      startHolders: startHoldersQuery('/w/7').sql,
     };
 
     // Every access to the run table goes through the primary key or an index that holds only
     // live runs or wake candidates. Other tables (q, h) and the recursive CTE are not runs. The
     // status index searched by status is bounded too where the only status term is
     // `liveRunCondition()`, whose equalities name live statuses; the wake query names its index.
-    const runTable = /^(SCAN|SEARCH) (remote_agent_workflow_runs|w|p|r)\b/;
+    const runTable = /^(SCAN|SEARCH) (remote_agent_workflow_runs|w|p|r|l)\b/;
     const bounded =
       /USING (COVERING )?INDEX (idx_workflow_runs_(live|live_path|wake)\b|sqlite_autoindex_remote_agent_workflow_runs_1 \(id=\?\))/;
     const liveStatusSearch = /USING (COVERING )?INDEX idx_workflow_runs_status \(status=\?\)$/;
