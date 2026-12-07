@@ -38,27 +38,30 @@ export function runStartWait(read: ItemRead, runId: string): StartWait | null {
   return read.hold === null ? null : installHold(read.hold);
 }
 
+type Queued = ItemRead['queued'][number];
+
+/** What a queued start waits for, most specific first. */
+function queuedStartWait(read: ItemRead, queued: Queued): StartWait {
+  if (queued.blockedBy !== null)
+    return {
+      text: `Queued behind start ${queued.blockedBy}, whose record does not read; archon trigger withdraw ${queued.blockedBy} removes it`,
+    };
+  if (queued.heldBehind !== null) return behind(queued.heldBehind);
+  if (queued.waitsForRunLimit && read.runLimit !== null)
+    return {
+      text: `Waits for the run limit (${read.runLimit.live} of ${read.runLimit.limit} runs)`,
+    };
+  if (read.hold !== null) return installHold(read.hold);
+  if (queued.ahead === 0)
+    return { text: `Waits for a slot on resource '${queued.resource}' or for its checkout` };
+  const starts = queued.ahead === 1 ? 'start' : 'starts';
+  return { text: `${queued.ahead} ${starts} ahead on resource '${queued.resource}'` };
+}
+
 /** What the item's next start waits for: its queued, held or preparing start, else its pending run. */
 export function itemStartWait(read: ItemRead): StartWait | null {
   const [queued] = read.queued;
-  if (queued !== undefined) {
-    if (queued.blockedBy !== null)
-      return {
-        text: `Queued behind start ${queued.blockedBy}, whose record does not read; archon trigger withdraw ${queued.blockedBy} removes it`,
-      };
-    if (queued.heldBehind !== null) return behind(queued.heldBehind);
-    if (queued.waitsForRunLimit && read.runLimit !== null)
-      return {
-        text: `Waits for the run limit (${read.runLimit.live} of ${read.runLimit.limit} runs)`,
-      };
-    if (read.hold !== null) return installHold(read.hold);
-    return {
-      text:
-        queued.ahead > 0
-          ? `${queued.ahead} ${queued.ahead === 1 ? 'start' : 'starts'} ahead on resource '${queued.resource}'`
-          : `Waits for a slot on resource '${queued.resource}' or for its checkout`,
-    };
-  }
+  if (queued !== undefined) return queuedStartWait(read, queued);
   if (read.held.length > 0)
     return read.hold === null
       ? { text: "Waits for its host's next pass to prepare it" }
