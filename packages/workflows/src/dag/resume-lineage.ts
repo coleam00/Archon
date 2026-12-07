@@ -117,11 +117,10 @@ export function clearGroupExports(
  */
 export function deleteSessionsOf(
   handles: Map<string, SessionCursor> | undefined,
-  node: DagNode,
-  bodyCursors?: Map<string, SessionCursor> | undefined
+  node: DagNode
 ): void {
   handles?.delete(node.id);
-  if (isLoopGroupNode(node)) clearGroupExports(node, handles, bodyCursors);
+  if (isLoopGroupNode(node)) clearGroupExports(node, handles);
 }
 
 /** Every source a node inside the group resumes, nested groups included. */

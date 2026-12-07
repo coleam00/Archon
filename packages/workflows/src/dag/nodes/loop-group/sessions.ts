@@ -5,7 +5,7 @@
  */
 import type { LoopGroupNode, SessionCursor } from '../../../schemas';
 import { getLog } from '../../log';
-import type { LoopGroupBodyResult, LoopGroupResume } from './loop-group-state';
+import type { LoopGroupResume } from './loop-group-state';
 import { forkableHandle, type RunLayersContext } from '../../run-context';
 import {
   clearGroupExports,
@@ -127,25 +127,4 @@ export async function publishGroupExports(
     getLog().info({ nodeId: group.id, dropped }, 'dag.session_branches_dropped');
   }
   return [...dropped];
-}
-
-/**
- * Single owner of a loop group invocation's exports at settlement: publishes on
- * completion, clears any stale export from an earlier round on failure or skip, and
- * leaves enclosing state intact while still running (e.g. suspended for approval/wait).
- */
-export async function settleGroupExports(
-  ctx: RunLayersContext,
-  group: LoopGroupNode,
-  state: LoopGroupBodyResult['state'],
-  bodyCursors: ReadonlyMap<string, SessionCursor> | undefined,
-  invocationId: string
-): Promise<string[]> {
-  if (state === 'completed') {
-    return publishGroupExports(ctx, group, bodyCursors, invocationId);
-  }
-  if (state === 'failed' || state === 'skipped') {
-    clearGroupExports(group, ctx.nodeSessionHandles, ctx.bodySessionCursors);
-  }
-  return [];
 }

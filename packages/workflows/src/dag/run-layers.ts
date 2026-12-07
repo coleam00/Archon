@@ -370,7 +370,7 @@ async function replayPriorSuccess(
   );
   if (staleDeps.length > 0) {
     await recordPriorCacheInvalidated(ctx, node, priorCompletedNodes, staleDeps);
-    deleteSessionsOf(ctx.nodeSessionHandles, node, ctx.bodySessionCursors);
+    deleteSessionsOf(ctx.nodeSessionHandles, node);
     return undefined;
   }
   return replayCachedSuccess(ctx, node, priorCompletedNodes);

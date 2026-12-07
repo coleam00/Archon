@@ -12,7 +12,7 @@ import { type ModelAliasPreset, type TierName } from '../../../model-validation'
 import { getLog } from '../../log';
 import { RunSourceUnreadableError } from '../../node-source';
 import { beginExecution, type RunLayersContext } from '../../run-context';
-import { settleGroupExports } from './sessions';
+import { publishGroupExports } from './sessions';
 import type {
   InterruptedIteration,
   LoopGroupBodyResult,
@@ -229,14 +229,13 @@ async function executeLoopGroupBody(
     ),
   };
   const result = await runGroupBody(run);
-  const dropped = await settleGroupExports(
+  if (result.state !== 'completed') return result;
+  const dropped = await publishGroupExports(
     run.ctx,
     run.node,
-    result.state,
     run.resume.bodySessionCursors,
     run.execution.invocation.id
   );
-  if (result.state !== 'completed') return result;
   return dropped.length > 0 ? { ...result, sessionDroppedBranches: dropped } : result;
 }
 
