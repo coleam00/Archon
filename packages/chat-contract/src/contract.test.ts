@@ -23,7 +23,7 @@ import { runChatConformance, type ChatConformanceFixture } from './conformance';
 import { descriptor } from './fixtures/descriptor';
 
 async function fixture(startError?: Error): Promise<
-  ChatConformanceFixture & {
+  Required<ChatConformanceFixture> & {
     sent: string[];
     events: ChatRunEvent[];
     footers: number[];
@@ -523,6 +523,25 @@ test('conformance refuses fabricated inbound success that never reached the host
     ]);
   } finally {
     log.mockRestore();
+  }
+});
+
+test('a plugin without buttons conforms, and the suite says it skipped run actions', async () => {
+  const log = spyOn(console, 'error').mockImplementation(() => {});
+  const warn = spyOn(console, 'warn').mockImplementation(() => {});
+  try {
+    const textOnly = async (): Promise<ChatConformanceFixture> => {
+      const { runAction: _runAction, ...rest } = await fixture();
+      return rest;
+    };
+    expect(await runChatConformance(textOnly)).toEqual([]);
+    expect(warn.mock.calls.flat().join()).toContain('skipped run actions');
+    warn.mockClear();
+    expect(await runChatConformance(() => fixture())).toEqual([]);
+    expect(warn).not.toHaveBeenCalled();
+  } finally {
+    log.mockRestore();
+    warn.mockRestore();
   }
 });
 
