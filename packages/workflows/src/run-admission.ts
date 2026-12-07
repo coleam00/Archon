@@ -336,9 +336,10 @@ async function refuseRunBeforeClaim(
  * full resource, or is refused under `noWait`. A start admitted before its claim (a trigger's)
  * keeps the slot and item admission gave it while it waits for its checkout.
  *
- * A held checkout is refused instead of waited for in two cases, where the wait would block
- * what has to free it: `refuseHeldCheckout` (a chat start), and a holder that is the caller's
- * own run or one of its ancestors (`CheckoutHeldError.heldByCaller`), decided at every attempt.
+ * A held checkout is refused instead of waited for where the wait would block what has to
+ * free it: `refuseHeldCheckout` (a chat start), a `workflow:` sub-run, and a holder that is the
+ * caller's own run or one of its ancestors (`CheckoutHeldError.heldByCaller`), decided at every
+ * attempt.
  */
 async function claimPendingRun(
   deps: WorkflowDeps,
@@ -492,7 +493,8 @@ async function claimRefusalTurn(
 
 /**
  * What a claim refused for a held checkout does: wait for the holder, or be refused at once
- * when the wait would block what has to free it (`claimPendingRun`).
+ * when the wait would block what has to free it: a chat start, a sub-run, or a holder in the
+ * caller's own lineage (`claimPendingRun`).
  */
 async function heldCheckoutTurn(
   start: {
@@ -509,7 +511,11 @@ async function heldCheckoutTurn(
   const refuse = (refusal: string, message?: string) =>
     refuseStart(deps, platform, conversationId, workflowRun, refusal, hold.heldBy, message);
   if (error.heldByCaller) return { done: await refuse(waitsForCallerRefusal(error.holderRunId)) };
-  if (start.refuseHeldCheckout === true) return { done: await refuse(hold.refusal, hold.message) };
+  // A `workflow:` sub-run is not a hand start: its node fails naming the holder, because the
+  // holder may be what the sub-run's own run waits on (two read-only parents each starting a
+  // writing child, or a sibling paused at a gate).
+  if (start.refuseHeldCheckout === true || workflowRun.parent_run_id !== null)
+    return { done: await refuse(hold.refusal, hold.message) };
   return { held: hold };
 }
 
