@@ -502,7 +502,7 @@ function warnedAtWorkflowLevel(
 }
 
 /**
- * The run's `returns:` node to observe. A run that takes no path lock marks its checkout
+ * The run's `returns:` node to observe. A run that skips the checkout rule marks its checkout
  * as its first pass begins, so completion can show nothing moved HEAD while it judged.
  */
 async function returnsCheckout(

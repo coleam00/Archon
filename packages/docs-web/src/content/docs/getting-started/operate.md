@@ -225,7 +225,7 @@ An ask a completed run left on its item is listed as an `attention` item with no
 
 Over HTTP the list also returns `answerRefusals`: each listed `ref` the caller may not answer, with the reason, by the rule the answer route enforces. A `ref` absent from it is one the caller may answer.
 
-It also returns `lines`: for each listed `stalled` item and each item no run holds, by `ref`, the lines `archon workflow attention` prints under that item's heading, its next step included. The web console's **Needs you** pages draw a stalled run, a stopped item, a refused or lost start, an overdue wait and an unreadable queued start from these lines, so they say what the CLI says. A project's tab shows what this list returns for that project (`?project=`), and the install-wide page shows them all.
+It also returns `lines`: for each listed `stalled` item and each item no run holds, by `ref`, the lines `archon workflow attention` prints under that item's heading, its next step included. The web console's **Needs you** pages draw a stopped item, a refused or lost start, an overdue wait and an unreadable queued start from these lines, so they say what the CLI says. A stalled run's card shows its node and open calls, and a button that ends all of that run's stalled turns, as `end-turn` does. A project's tab shows what this list returns for that project (`?project=`), and the install-wide page shows them all.
 
 | Operation | CLI | HTTP |
 |---|---|---|

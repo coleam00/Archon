@@ -60,7 +60,6 @@ export async function resolveDispatchAdoption(
       ? await resolveWorkflowAdoption({
           deps: {
             getRun: sqlWorkflow.getWorkflowRun,
-            getActiveRunByPath: sqlWorkflow.getActiveWorkflowRunByPath,
             findEnvironmentByPath: sqlIsolation.findLatestByCodebaseAndWorkingPath,
           },
           adoptedRunId: declaredContinuation.run.id,

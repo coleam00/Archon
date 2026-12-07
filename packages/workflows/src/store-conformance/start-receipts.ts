@@ -90,6 +90,7 @@ export function describeStartReceiptConformance(getHarness: () => WorkflowStoreH
       ).toEqual({
         kind: 'run',
         id: prepared.run.id,
+        holds: 'slot',
       });
     });
     /** Prepare `count` starts of one binding onto its workflow's declared resource. */

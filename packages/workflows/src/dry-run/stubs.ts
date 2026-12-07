@@ -218,7 +218,29 @@ function placeholderFromSchema(
     return structuredClone(schema.enum[0]);
   }
 
-  switch (schema.type) {
+  // A nullable type such as [object, 'null'] stubs as its one non-null type, so the
+  // simulation follows the path where a value exists, and as null when the property's
+  // own schema rejects that value. A list with two or more non-null types keeps the
+  // 'TODO' default. generatedStubFor still certifies the result against the whole output.
+  if (Array.isArray(schema.type)) {
+    const valueTypes: unknown[] = schema.type.filter(member => member !== 'null');
+    if (valueTypes.length <= 1) {
+      const value = placeholderForType(valueTypes[0], schema, rootSchema);
+      return schema.type.includes('null') &&
+        candidateSatisfiesSchema(value, schema, rootSchema) !== true
+        ? null
+        : value;
+    }
+  }
+  return placeholderForType(schema.type, schema, rootSchema);
+}
+
+function placeholderForType(
+  type: unknown,
+  schema: Record<string, unknown>,
+  rootSchema: Record<string, unknown>
+): unknown {
+  switch (type) {
     case 'object':
       return objectPlaceholder(schema, rootSchema);
     case 'array': {

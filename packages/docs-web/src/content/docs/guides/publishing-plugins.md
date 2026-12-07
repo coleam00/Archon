@@ -179,8 +179,8 @@ off, and outside Docker a set `SLACK_BOT_TOKEN` makes startup log the install co
 Docker images provision their shipped Slack release offline when `SLACK_BOT_TOKEN` is
 configured; upgrading needs no manual plugin installation.
 
-The plugin declares `attentionNotices`. A route's `destination` is a channel id the bot
-has joined, or `channel:thread_ts` to post inside an existing thread. Each notice offers
+The plugin declares `attentionNotices` and `stallNotices`. A route's `destination` is a channel id the bot
+has joined, or `channel:thread_ts` to post inside an existing thread. Each pause notice offers
 the gate's decisions or the wait's form as controls: a button per decision or option, a
 menu and Submit for a multi-select, and an answer modal for a message wait or a reply to an
 interactive loop, which needs Interactivity enabled in the Slack app. A wait without a
@@ -296,6 +296,10 @@ carries it back. Answer an `attention` notice with the `answer` run action, nami
 answers existed; continue it with the `resume` run action. The host refuses an answer to an
 occurrence that is no longer open, so a stale button reports the run's current state instead
 of answering a later pause.
+
+A plugin that also declares `stallNotices` receives a `stalled` notice for a running run whose
+open tool calls report no progress: its `nodeId`, `quietSince` and the `tools` by name. It takes
+no answer and gets no follow-up. A plugin without the capability is never sent one.
 
 A run action that records an answer or a decision reports whether the run continued
 (`resumed`). When it did not because the resume was refused, the result carries
