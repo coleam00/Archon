@@ -19,6 +19,10 @@ import {
   type StoppedLimit,
   type StoppedRefusal,
 } from '@archon/workflows/schemas/run-metadata';
+import {
+  OBSERVER_FAILED_METADATA_KEY,
+  observerFailedRecorded,
+} from '@archon/workflows/schemas/item-role';
 import type { RefusalCause } from '@archon/workflows/schemas/binding-refusal';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { SourceReceiptAcceptance } from '@archon/workflows/schemas/resource-start';
@@ -64,8 +68,13 @@ export async function listStoppedItemRuns(
     ),
     scope === undefined ? undefined : [...scope.runs, ...scope.items]
   );
+  return readableRuns(result.rows);
+}
+
+/** The rows as runs, each one that does not read reported in its place. */
+function readableRuns(rows: readonly WorkflowRunRow[]): AttentionRead<WorkflowRun>[] {
   const runs: AttentionRead<WorkflowRun>[] = [];
-  for (const row of result.rows) {
+  for (const row of rows) {
     try {
       runs.push(normalizeWorkflowRun(row));
     } catch {
@@ -151,6 +160,73 @@ export function stoppedItemRunsSql(scope?: { runs: number; items: number }): str
          OR NOT EXISTS (SELECT 1 FROM remote_agent_item_waits
                          WHERE run_id = CAST(r.id AS TEXT) AND closed_as IS NULL))))
      ORDER BY r.started_at, r.${tie}`;
+}
+
+/**
+ * The failed observing runs attention still tells of (`IWorkflowStore.listFailedObserverRuns`).
+ * Kept apart from the stops above: none of these stops its item, and no step on the item closes
+ * one, only a later run of its own workflow.
+ */
+export async function listFailedObserverRuns(
+  runIds?: readonly string[]
+): Promise<AttentionRead<WorkflowRun>[]> {
+  if (runIds?.length === 0) return [];
+  const tie = getDialect().rowOrderTieBreaker;
+  const named =
+    runIds === undefined
+      ? ''
+      : `r.id IN (${runIds.map((_, index) => `$${String(index + 1)}`).join(', ')}) AND `;
+  const text = (path: string): string => getDialect().jsonText('r.metadata', path);
+  const result = await pool.query<WorkflowRunRow>(
+    `SELECT r.*, CAST(r.origin AS TEXT) AS origin
+       FROM remote_agent_workflow_runs r
+      WHERE ${named}r.status = 'failed' AND r.item_id IS NOT NULL AND r.parent_run_id IS NULL
+        AND ${text(OBSERVER_FAILED_METADATA_KEY)} IS NOT NULL
+        -- A failed run with a scheduled resume is due to move on by itself.
+        AND ${text('scheduled_resume.resumeAt')} IS NULL
+        AND COALESCE(${text(`${RUN_STOP_REASON_METADATA_KEY}.reason`)}, '') <> 'outcome_unknown'
+        AND NOT EXISTS (
+          SELECT 1 FROM remote_agent_workflow_runs n
+           WHERE n.item_id = r.item_id AND n.workflow_name = r.workflow_name
+             AND ${startedAfter('n', 'r', tie)})
+      ORDER BY r.started_at, r.${tie}`,
+    runIds === undefined ? undefined : [...runIds]
+  );
+  return readableRuns(result.rows).filter(
+    run => 'type' in run || observerFailedRecorded(run.metadata)
+  );
+}
+
+/** SQL true when run `later` started after run `earlier`, in the order the stops use. */
+function startedAfter(later: string, earlier: string, tie: string): string {
+  return `${later}.started_at >= ${earlier}.started_at
+             AND (${later}.started_at > ${earlier}.started_at
+               OR (${later}.started_at = ${earlier}.started_at AND ${later}.${tie} > ${earlier}.${tie}))`;
+}
+
+/**
+ * Before deleting runs, remove the fact a failed observing run is listed by from those an
+ * item's deleted run of the same workflow came after: that run closed the entry, and without
+ * it the old failure would be listed again.
+ */
+export async function closeObserverFailuresBefore(
+  query: Query,
+  ids: readonly string[]
+): Promise<void> {
+  if (ids.length === 0) return;
+  const dialect = getDialect();
+  const runs = 'remote_agent_workflow_runs';
+  await query(
+    `UPDATE ${runs} SET metadata = ${dialect.jsonRemove('metadata', OBSERVER_FAILED_METADATA_KEY)}
+      WHERE status = 'failed' AND item_id IS NOT NULL
+        AND ${dialect.jsonText('metadata', OBSERVER_FAILED_METADATA_KEY)} IS NOT NULL
+        AND EXISTS (
+          SELECT 1 FROM ${runs} n
+           WHERE n.id IN (${ids.map((_, index) => `$${String(index + 1)}`).join(', ')})
+             AND n.item_id = ${runs}.item_id AND n.workflow_name = ${runs}.workflow_name
+             AND ${startedAfter('n', runs, dialect.rowOrderTieBreaker)})`,
+    [...ids]
+  );
 }
 
 /**

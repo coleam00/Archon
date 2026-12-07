@@ -430,6 +430,14 @@ export interface IWorkflowStore
    * order; a scope that covers nothing returns none without reading.
    */
   listStoppedItemRuns(scope?: StoppedItemRunsScope): Promise<AttentionRead<WorkflowRun>[]>;
+  /**
+   * The failed top-level runs that observe their item and recorded so when they failed
+   * (`observerFailedMetadata`), oldest first, while no later run of the same workflow exists on
+   * the item and no resume is scheduled. A run whose outcome is unknown is a stop
+   * (`listStoppedItemRuns`) and not listed here. With `runIds`, only those among them. A store
+   * without items has none.
+   */
+  listFailedObserverRuns(runIds?: readonly string[]): Promise<AttentionRead<WorkflowRun>[]>;
   /** `pending`, `running` or `paused` runs, sub-runs included, oldest first; see `OwnerObserver`. */
   listUnfinishedRuns(): Promise<AttentionRead<WorkflowRun>[]>;
   deleteOldWorkflowRuns(olderThanDays: number): Promise<{ runs: DeletedWorkflowRun[] }>;

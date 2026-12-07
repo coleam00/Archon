@@ -8710,6 +8710,38 @@ export interface components {
         }
       | {
           /** @enum {string} */
+          kind: 'observer_failed';
+          ref: string;
+          project: {
+            key: string;
+            codebaseId: string | null;
+            name: string;
+          } | null;
+          item?: {
+            id: string;
+            projectKey: string;
+            key: string;
+            title?: string | null;
+          };
+          priority: boolean;
+          revision: number;
+          labels: {
+            [key: string]: string;
+          };
+          /** Format: date-time */
+          pausedAt: string | null;
+          failedIn: {
+            runId: string;
+            workflow: string;
+          };
+          failed: {
+            error: string | null;
+            outcomeUnknown?: string[];
+          };
+          checkout: string | null;
+        }
+      | {
+          /** @enum {string} */
           kind: 'refused_start';
           ref: string;
           project: {
@@ -9316,6 +9348,38 @@ export interface components {
               };
             }[];
             failed?: {
+              error: string | null;
+              outcomeUnknown?: string[];
+            };
+            checkout: string | null;
+          }
+        | {
+            /** @enum {string} */
+            kind: 'observer_failed';
+            ref: string;
+            project: {
+              key: string;
+              codebaseId: string | null;
+              name: string;
+            } | null;
+            item?: {
+              id: string;
+              projectKey: string;
+              key: string;
+              title?: string | null;
+            };
+            priority: boolean;
+            revision: number;
+            labels: {
+              [key: string]: string;
+            };
+            /** Format: date-time */
+            pausedAt: string | null;
+            failedIn: {
+              runId: string;
+              workflow: string;
+            };
+            failed: {
               error: string | null;
               outcomeUnknown?: string[];
             };
@@ -10112,6 +10176,38 @@ export interface components {
               };
             }[];
             failed?: {
+              error: string | null;
+              outcomeUnknown?: string[];
+            };
+            checkout: string | null;
+          }
+        | {
+            /** @enum {string} */
+            kind: 'observer_failed';
+            ref: string;
+            project: {
+              key: string;
+              codebaseId: string | null;
+              name: string;
+            } | null;
+            item?: {
+              id: string;
+              projectKey: string;
+              key: string;
+              title?: string | null;
+            };
+            priority: boolean;
+            revision: number;
+            labels: {
+              [key: string]: string;
+            };
+            /** Format: date-time */
+            pausedAt: string | null;
+            failedIn: {
+              runId: string;
+              workflow: string;
+            };
+            failed: {
               error: string | null;
               outcomeUnknown?: string[];
             };
@@ -11267,6 +11363,38 @@ export interface components {
             }
           | {
               /** @enum {string} */
+              kind: 'observer_failed';
+              ref: string;
+              project: {
+                key: string;
+                codebaseId: string | null;
+                name: string;
+              } | null;
+              item?: {
+                id: string;
+                projectKey: string;
+                key: string;
+                title?: string | null;
+              };
+              priority: boolean;
+              revision: number;
+              labels: {
+                [key: string]: string;
+              };
+              /** Format: date-time */
+              pausedAt: string | null;
+              failedIn: {
+                runId: string;
+                workflow: string;
+              };
+              failed: {
+                error: string | null;
+                outcomeUnknown?: string[];
+              };
+              checkout: string | null;
+            }
+          | {
+              /** @enum {string} */
               kind: 'refused_start';
               ref: string;
               project: {
@@ -12295,6 +12423,38 @@ export interface components {
                   };
                 }[];
                 failed?: {
+                  error: string | null;
+                  outcomeUnknown?: string[];
+                };
+                checkout: string | null;
+              }
+            | {
+                /** @enum {string} */
+                kind: 'observer_failed';
+                ref: string;
+                project: {
+                  key: string;
+                  codebaseId: string | null;
+                  name: string;
+                } | null;
+                item?: {
+                  id: string;
+                  projectKey: string;
+                  key: string;
+                  title?: string | null;
+                };
+                priority: boolean;
+                revision: number;
+                labels: {
+                  [key: string]: string;
+                };
+                /** Format: date-time */
+                pausedAt: string | null;
+                failedIn: {
+                  runId: string;
+                  workflow: string;
+                };
+                failed: {
                   error: string | null;
                   outcomeUnknown?: string[];
                 };

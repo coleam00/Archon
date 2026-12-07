@@ -312,6 +312,22 @@ test('stopped items show with the lines the CLI prints, and count in the badge a
   expect(root.querySelector('[role="status"]')?.textContent).toMatch(/^5\b/);
 });
 
+test('a failed observing run shows its label, its reason and a link to the run', async () => {
+  const {
+    lines: _lines,
+    kind: _kind,
+    ...facts
+  } = stopped('observer-failed:run-4', 'issue-302', []);
+  const lines = ['inspect failed: the provider refused the request'];
+  const root = await mount('/console/p/web/needs-you', undefined, [
+    { ...facts, kind: 'observer_failed', lines, failedIn: { runId: 'run-4', workflow: 'inspect' } },
+  ]);
+  const card = root.querySelector('[data-attention-entry="observer-failed:run-4"]');
+  expect(card?.textContent).toContain('Observing run failed');
+  expect(entryLines(root, 'observer-failed:run-4')).toEqual(lines);
+  expect(card?.querySelector('a')?.getAttribute('href')).toContain('run-4');
+});
+
 test('the item filter applies to stopped items, and a stop alone is not nothing open', async () => {
   const root = await mount('/console/p/web/needs-you?item=300', undefined, [failed, refused]);
   expect(

@@ -1,6 +1,6 @@
 /**
  * The attention entries no answer form fits (`AttentionEntry`): a stalled run, a stopped item,
- * a refused or lost start, an overdue wait, an unreadable queued start, due continuations no
+ * a failed observing run, a refused or lost start, an overdue wait, an unreadable queued start, due continuations no
  * waker resumes. A stall's card shows its open calls and the run page's action on them. Every
  * other card prints the lines `archon workflow attention` prints for it, next step included, as
  * the server sent them; the commands are selectable text to copy, not buttons.
@@ -21,6 +21,7 @@ import { ago, callText } from './ToolCallAttentionSection';
 const KIND_LABELS: Record<AttentionEntry['kind'], string> = {
   stalled: STALLED_LABEL,
   stopped: 'Stopped',
+  observer_failed: 'Observing run failed',
   refused_start: 'Refused start',
   overdue_wait: 'Overdue wait',
   preparation_lost: 'Preparer gone',
@@ -56,6 +57,14 @@ function StallBody({ stall }: { stall: StalledEntry['stall'] }): ReactElement {
   );
 }
 
+/** The run a card names and links to, or null for an entry that is not about one run. */
+function entryRun(entry: AttentionEntry): { id: string; workflow: string } | null {
+  if (entry.kind === 'stalled') return entry.stall.run;
+  return entry.kind === 'observer_failed'
+    ? { id: entry.failedIn.runId, workflow: entry.failedIn.workflow }
+    : null;
+}
+
 function EntryCard({
   entry,
   showProject,
@@ -63,6 +72,7 @@ function EntryCard({
   entry: AttentionEntry;
   showProject: boolean;
 }): ReactElement {
+  const run = entryRun(entry);
   return (
     <article
       data-attention-entry={entry.ref}
@@ -74,19 +84,17 @@ function EntryCard({
           <span className="shrink-0 text-console-10 font-semibold uppercase tracking-console-label text-warning">
             {KIND_LABELS[entry.kind]}
           </span>
-          {entry.kind !== 'stalled' ? null : (
+          {run === null ? null : (
             <>
-              <span className="text-sm font-medium text-text-primary">
-                {entry.stall.run.workflow}
-              </span>
+              <span className="text-sm font-medium text-text-primary">{run.workflow}</span>
               <Link
                 className="font-mono text-console-11 text-text-tertiary underline"
                 to={runDetailPath({
-                  id: entry.stall.run.id,
+                  id: run.id,
                   projectId: entry.project?.codebaseId ?? null,
                 })}
               >
-                {shortRunId(entry.stall.run.id)}
+                {shortRunId(run.id)}
               </Link>
             </>
           )}

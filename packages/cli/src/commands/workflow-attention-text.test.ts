@@ -421,6 +421,26 @@ test('an unreadable queued start names what it holds and the withdrawal that fre
   expect(block).toContain('archon trigger withdraw q-1');
 });
 
+test('a failed observing run names its reason and each way to clear it', () => {
+  const block = attentionItemLines(
+    {
+      ...base,
+      kind: 'observer_failed',
+      ref: 'observer-failed:run-9',
+      item: { id: 'i-1', projectKey: 'acme/web', key: 'pr-7' },
+      failedIn: { runId: 'run-9', workflow: 'inspect' },
+      failed: { error: 'the provider refused the request' },
+      checkout: null,
+    },
+    'brief'
+  ).join('\n');
+  expect(block).toContain('observer-failed:run-9  observing run failed');
+  expect(block).toContain('item pr-7');
+  expect(block).toContain('inspect failed: the provider refused the request');
+  for (const clears of ['run --supersedes run-9', 'resume run-9', 'abandon run-9'])
+    expect(block).toContain(`archon workflow ${clears}`);
+});
+
 test('a stopped item names its stage and outcome, and its commands work from any directory', () => {
   const stopped: Extract<AttentionQueueItem, { kind: 'stopped' }> = {
     ...base,

@@ -380,8 +380,8 @@ export interface OwnerLostHolder {
 type StalledItem = Extract<AttentionQueueItem, { kind: 'stalled' }>;
 
 /**
- * A stalled run, or an item no run holds that is not an ask: a stopped item, a refused or lost
- * start, an overdue wait, an unreadable queued start, or due continuations no waker resumes. No
+ * A stalled run, or an item no run holds that is not an ask: a stopped item, a failed run that
+ * only observes its item, a refused or lost start, an overdue wait, an unreadable queued start, or due continuations no waker resumes. No
  * answer form fits it.
  */
 type EntryItem =
@@ -407,12 +407,19 @@ export interface StalledEntry extends EntryFacts {
 
 /** Any other entry: its card draws what `archon workflow attention` prints under the heading. */
 export interface TextEntry extends EntryFacts {
-  kind: Exclude<EntryItem['kind'], 'stalled'>;
+  kind: Exclude<EntryItem['kind'], 'stalled' | 'observer_failed'>;
   /** The server's own text, next step included. */
   lines: string[];
 }
 
-export type AttentionEntry = StalledEntry | TextEntry;
+/** A failed run that only observes its item: drawn as text, and its card links to the run. */
+export interface ObserverFailedEntry extends EntryFacts {
+  kind: 'observer_failed';
+  lines: string[];
+  failedIn: Extract<AttentionQueueItem, { kind: 'observer_failed' }>['failedIn'];
+}
+
+export type AttentionEntry = StalledEntry | ObserverFailedEntry | TextEntry;
 
 export interface RunsAttention {
   runs: Run[];
@@ -465,6 +472,8 @@ export function toAttentionEntries(
     }
     const text = lines[ref];
     if (text === undefined) throw new Error(`Attention endpoint listed ${ref} without its text`);
-    return { ...entry, kind: item.kind, lines: text };
+    return item.kind === 'observer_failed'
+      ? { ...entry, kind: item.kind, lines: text, failedIn: item.failedIn }
+      : { ...entry, kind: item.kind, lines: text };
   });
 }
