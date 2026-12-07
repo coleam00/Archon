@@ -8,8 +8,13 @@ import {
   sharesCheckout,
   type CheckoutRun,
 } from '@archon/workflows/checkout-rule';
-import type { WorkflowRunStatus } from '@archon/workflows/schemas/workflow-run';
-import type { CheckoutClaimedRun, CheckoutUse } from '@archon/workflows/store';
+import type { WorkflowRun, WorkflowRunStatus } from '@archon/workflows/schemas/workflow-run';
+import {
+  CheckoutHeldError,
+  movedCheckoutRefusal,
+  type CheckoutClaimedRun,
+  type CheckoutUse,
+} from '@archon/workflows/store';
 import { readStartHolders } from './isolation-env-users';
 import { lockAdmission, type TransactionQuery } from './resource-slots';
 import { normalizeMetadata } from './workflow-run-normalization';
@@ -60,6 +65,31 @@ export async function claimCheckout(
   return decision.heldBy === undefined
     ? { checkoutShared: decision.shared }
     : { heldBy: { runId: decision.heldBy, path } };
+}
+
+/**
+ * Give the pending run this transaction just claimed its checkout: the one it recorded, or
+ * `workingPath`, which is then recorded (`CheckoutUse`). Throws when it may not work there.
+ */
+export async function placeClaimedRun(
+  query: TransactionQuery,
+  run: WorkflowRun,
+  workingPath: string | undefined,
+  use: CheckoutUse | undefined
+): Promise<CheckoutClaimedRun> {
+  const moved = movedCheckoutRefusal(run, workingPath);
+  if (moved) throw moved;
+  const { heldBy, ...checkout } = await claimCheckout(query, run.id, 'pending', {
+    ...use,
+    workingPath,
+  });
+  if (heldBy) throw new CheckoutHeldError(run.id, heldBy.runId, heldBy.path);
+  if (run.working_path !== null || workingPath === undefined) return { ...run, ...checkout };
+  await query('UPDATE remote_agent_workflow_runs SET working_path = $2 WHERE id = $1', [
+    run.id,
+    workingPath,
+  ]);
+  return { ...run, working_path: workingPath, ...checkout };
 }
 
 /**

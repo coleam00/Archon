@@ -27,8 +27,6 @@ import {
   type OperatorPauseRequest,
   type SourceReleaseWrite,
   type WorkflowCancellationEventDetails,
-  CheckoutHeldError,
-  movedCheckoutRefusal,
   type CheckoutClaimedRun,
   type CheckoutUse,
 } from '@archon/workflows/store';
@@ -51,7 +49,7 @@ import type { IDatabase } from './adapters/types';
 import { getDatabase, getDialect } from './connection';
 import { lockConversationOwnership } from './conversation-ownership';
 import { claimAdmissionRefusal, runLimitRefusal, type TransactionQuery } from './resource-slots';
-import { claimCheckout } from './checkout-claim';
+import { placeClaimedRun } from './checkout-claim';
 import { continuedItem, ensureItem } from './items';
 import { insertWorkflowEvent } from './workflow-events';
 import { assertPublicConversation, ensureWorkflowOriginAnchor } from './workflow-origin-anchor';
@@ -304,23 +302,11 @@ export async function claimPendingWorkflowRun(
       'SELECT *, CAST(origin AS TEXT) AS origin FROM remote_agent_workflow_runs WHERE id = $1',
       [id]
     );
-    const run = selected.rows[0] && normalizeWorkflowRun(selected.rows[0]);
-    if (!run) return null;
     // Last, because it refuses the start where the others make it wait: a checkout is often
     // freed by the run the start was waiting for. A throw rolls the claim back.
-    const moved = movedCheckoutRefusal(run, workingPath);
-    if (moved) throw moved;
-    const { heldBy, ...checkout } = await claimCheckout(query, id, 'pending', {
-      ...use,
-      workingPath,
-    });
-    if (heldBy) throw new CheckoutHeldError(id, heldBy.runId, heldBy.path);
-    if (run.working_path !== null || workingPath === undefined) return { ...run, ...checkout };
-    await query('UPDATE remote_agent_workflow_runs SET working_path = $2 WHERE id = $1', [
-      id,
-      workingPath,
-    ]);
-    return { ...run, working_path: workingPath, ...checkout };
+    return selected.rows[0]
+      ? placeClaimedRun(query, normalizeWorkflowRun(selected.rows[0]), workingPath, use)
+      : null;
   });
 }
 
