@@ -81,6 +81,10 @@ const keyClassifications = {
     kind: 'unavailable',
     reason: 'the item tracker is install-scoped and has no per-run consumer',
   },
+  githubApp: {
+    kind: 'unavailable',
+    reason: 'GitHub App token scope is install-scoped and applied when a token is minted',
+  },
   retention: {
     kind: 'unavailable',
     reason: 'run-file retention is install-scoped and has no per-run consumer',

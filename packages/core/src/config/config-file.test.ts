@@ -178,6 +178,30 @@ describe('config file schema', () => {
       'global',
     ],
     ['global', 'concurrency:\n  maxConversations:\n', 'concurrency.maxConversations', 'global'],
+    [
+      'global',
+      'githubApp:\n  tokenRepositories:\n    acme/factory: [acme]\n',
+      'githubApp.tokenRepositories.acme/factory.0',
+      'global',
+    ],
+    [
+      'global',
+      'githubApp:\n  tokenRepositories:\n    _folder/platform: [acme/widgets]\n',
+      'githubApp.tokenRepositories._folder/platform',
+      'global',
+    ],
+    [
+      'global',
+      'githubApp:\n  tokenRepositories:\n    acme/factory: all\n',
+      'githubApp.tokenRepositories.acme/factory',
+      'global',
+    ],
+    [
+      'global',
+      'githubApp:\n  tokenRepositories:\n    acme/factory: installation\n    Acme/Factory: []\n',
+      'githubApp.tokenRepositories.Acme/Factory',
+      'global',
+    ],
   ])('refuses a wrong value (%s file: %j), naming %s', async (_file, text, key, where) => {
     if (where === 'repo') files('', text);
     else files(text);
