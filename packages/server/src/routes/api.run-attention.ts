@@ -410,7 +410,10 @@ export function registerRunAttentionRoutes(
           ...reports,
         });
       const selected = selectAttentionQueue(items, { scope, labels, order });
-      const ids = new Set(selected.map(item => heldRunOf(item)?.id));
+      // A run whose owner is gone has nothing to answer: its item is all there is to show.
+      const ids = new Set(
+        selected.flatMap(item => (item.kind === 'owner_lost' ? [] : (heldRunOf(item)?.id ?? [])))
+      );
       // A stalled run's row is running, not a pause to answer: the console shows it by its
       // lines, or as `owner_lost` once its owner is gone.
       const runs = splitAttentionRead(rows).values.filter(
