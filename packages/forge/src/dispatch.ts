@@ -698,6 +698,7 @@ async function runOperation(
     forge: plugin.metadata.forge,
     stdin: JSON.stringify(request),
     token,
+    remote: request.op === 'resolve' ? request.remote : null,
     timeoutMs: options.timeoutMs,
     maxOutputBytes: options.maxOutputBytes,
     signal: options.signal,
