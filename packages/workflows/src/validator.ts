@@ -221,10 +221,12 @@ function resolveInvocations(
       if (!resolved.ok) {
         if (resolved.error instanceof NoDefaultProviderError) {
           const error = new NoDefaultProviderError(validation.providers);
-          validation.issues.push(missingProviderIssue(invoked.id, error, PROVIDER_HINT));
+          validation.issues.push(missingProviderIssue(invoked.id, error, 'error', PROVIDER_HINT));
         } else if (resolved.error instanceof UnknownProviderError) {
+          // A warning, not an error: a workflow may be written before its provider is
+          // installed, and the builder must still save it. A run and a dry run refuse it.
           validation.issues.push(
-            missingProviderIssue(invoked.id, resolved.error, UNINSTALLED_PROVIDER_HINT)
+            missingProviderIssue(invoked.id, resolved.error, 'warning', UNINSTALLED_PROVIDER_HINT)
           );
         } else if (!recordedModelRefError(resolved.error)) {
           throw resolved.error;
@@ -269,9 +271,14 @@ function providerConflictIssue(
   };
 }
 
-function missingProviderIssue(nodeId: string, error: Error, hint: string): ValidationIssue {
+function missingProviderIssue(
+  nodeId: string,
+  error: Error,
+  level: ValidationIssue['level'],
+  hint: string
+): ValidationIssue {
   return {
-    level: 'error',
+    level,
     field: 'provider',
     nodeId,
     message: error.message,
