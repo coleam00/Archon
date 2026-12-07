@@ -151,7 +151,8 @@ A node without `depends_on` starts in the first layer. A node starts when every 
 
 When a host `bash:` or `script:` node reaches its `timeout`, Archon signals the node's
 process tree, including work behind a wrapper such as `bun run` or `uv run`.
-On Windows it runs `taskkill /T /F` on the node's process. On macOS and Linux, foreground
+On Windows it runs `taskkill /T /F` on the node's process, then reads the process table and
+ends, by PID, any descendant still running, including one whose parent already exited. On macOS and Linux, foreground
 CLI commands and `archon serve` start each node in its own process group and send that
 group `SIGTERM`. Detached CLI runs now use separate node groups too.
 `until_bash` checks end only their own process. A container node's timeout ends only the
