@@ -358,6 +358,7 @@ mock.module('../../db/workflows', () => ({
 }));
 
 mock.module('../../db/workflow-events', () => ({
+  listRunNodeActivity: mock(async () => new Map()),
   listLatestEventTimes: mock(async () => new Map()),
   listLatestAgentMessages: mock(async () => new Map()),
   listWorkflowEvents: mock<typeof WorkflowEventDb.listWorkflowEvents>(async () => []),
