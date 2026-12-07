@@ -10,7 +10,7 @@ mock.module('@archon/paths', () => ({
 }));
 mock.module('../utils/cli-user', () => ({
   resolveCliUserId: () => 'local-operator',
-  resolveCliUserRecord: async () => ({ cliUserId: 'user-1' }),
+  resolveCliUser: async () => ({ kind: 'user', userId: 'user-1' }),
 }));
 mock.module('@archon/core/db/users', () => ({
   findOrCreateUserByPlatformIdentity: async () => ({ id: 'user-1' }),

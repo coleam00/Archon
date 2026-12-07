@@ -477,7 +477,7 @@ describe('per-user AI prefs in chat + tier-fallback nudge', () => {
     expect(mockSendQuery).not.toHaveBeenCalled();
     expect(mockRequireUserAiPrefs).not.toHaveBeenCalled();
     const sent = JSON.stringify((platform.sendMessage as ReturnType<typeof mock>).mock.calls);
-    expect(sent).toContain('archon doctor');
+    expect(sent).toContain('could not identify the user');
   });
 
   test("nudges once per conversation (not per message) when tier 'large' falls back", async () => {
@@ -864,7 +864,7 @@ describe('resolveTitleRequest', () => {
       tiers: { small: { provider: 'codex', model: 'gpt-5.4-mini' } },
     });
 
-    const req = await resolveTitleRequest('codex', { userId: 'user-1' });
+    const req = await resolveTitleRequest('codex', 'user-1');
 
     expect(mockRequireUserAiPrefs).toHaveBeenCalledWith('user-1');
     expect(req?.provider).toBe('codex');
@@ -900,7 +900,7 @@ describe('resolveTitleRequest', () => {
   test('per-user default provider rebases the built-in tier defaults', async () => {
     mockRequireUserAiPrefs.mockResolvedValueOnce({ defaultProvider: 'claude' });
 
-    const req = await resolveTitleRequest('codex', { userId: 'user-1' });
+    const req = await resolveTitleRequest('codex', 'user-1');
 
     expect(req?.provider).toBe('claude');
     expect(req?.options.model).toBe('haiku');
@@ -908,13 +908,13 @@ describe('resolveTitleRequest', () => {
 
   test('preferences that cannot be used skip the title instead of using the install model', async () => {
     mockRequireUserAiPrefs.mockRejectedValueOnce(new Error('db down'));
-    expect(await resolveTitleRequest('codex', { userId: 'user-1' })).toBeUndefined();
+    expect(await resolveTitleRequest('codex', 'user-1')).toBeUndefined();
   });
 
   test('NEVER throws — config load failure falls back to the bare legacy request', async () => {
     mockLoadConfig.mockRejectedValueOnce(new Error('config exploded'));
 
-    const req = await resolveTitleRequest('codex', { userId: 'user-1' });
+    const req = await resolveTitleRequest('codex', 'user-1');
 
     expect(req).toEqual({ provider: 'codex', options: {} });
   });

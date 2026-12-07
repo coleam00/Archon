@@ -1,7 +1,7 @@
 import type * as WorkflowRunSource from '@archon/workflows/run-source';
 import { testRunOwnerLease } from '@archon/workflows/store-conformance';
 /** Shared handleMessage mocks and fixtures; importing registers the suites' module mocks. */
-import type { RunActor } from '../operations/run-authorization';
+import type { StartActor } from '../operations/run-authorization';
 import type { ProviderRegistry } from '@archon/provider-contract';
 import { mock, beforeEach } from 'bun:test';
 import {
@@ -87,7 +87,7 @@ mock.module('../workflows/branch-launch-source', () => ({
   ) => prepare('/adopted/snapshot'),
 }));
 
-export const operator: RunActor = { kind: 'operator' };
+export const operator: StartActor = { kind: 'operator' };
 
 // ─── Mock setup (ALL mocks must come before the module under test import) ────
 

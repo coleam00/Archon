@@ -1106,6 +1106,11 @@ describe('workflowRunCommand — detached child adopts the pre-created run (#287
     (prepareWorkflowSource as ReturnType<typeof mock>).mockClear();
     (executeWorkflow as ReturnType<typeof mock>).mockClear();
 
+    // The row records the user the run executes as, so this lookup is not needed.
+    const usersDb = await import('@archon/core/db/users');
+    (usersDb.findOrCreateUserByPlatformIdentity as ReturnType<typeof mock>).mockRejectedValueOnce(
+      new Error('lookup failed')
+    );
     await workflowRunCommand(createTestWorkflowHost(), '/test/path', 'plan', 'hello', {
       detachedRunId: 'run-precreated',
       conversationId: 'cli-123',

@@ -3135,8 +3135,9 @@ it('validate and dry run use the CLI user AI preferences and refuse unusable one
       failingRead.mockRestore();
     }
 
-    // A run whose user record cannot be read stops before its first credential check; one
-    // that does not need the preferences gets that far.
+    // A run whose user record cannot be read stops before its first credential check,
+    // whatever models it uses. Validate and dry run start nothing, so they refuse only what
+    // needs the preferences.
     const failingLookup = spyOn(workflowHost, 'createCliWorkflowHost').mockImplementation(
       async (...args) => {
         const host = await createHost(...args);
@@ -3156,14 +3157,51 @@ it('validate and dry run use the CLI user AI preferences and refuse unusable one
     );
     const run = (name: string) => cli(['workflow', 'run', name, 'hi', '--no-worktree']);
     try {
-      const refused = await run('aliased');
-      expect(refused.status).toBe(1);
-      expect(refused.stderr).toContain('archon doctor');
-      expect(refused.stderr).not.toContain('reached the credential check');
-      expect((await run('literal')).stderr).toContain('reached the credential check');
+      for (const name of ['aliased', 'literal']) {
+        const refused = await run(name);
+        expect(refused.status).toBe(1);
+        expect(refused.stderr).toContain('could not identify the user');
+        expect(refused.stderr).not.toContain('reached the credential check');
+      }
+      await expectRefused('archon doctor');
     } finally {
       failingLookup.mockRestore();
     }
+  } finally {
+    await removeTempTree(root);
+  }
+});
+
+it('a file-store run is refused when its user record cannot be read', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'archon-file-store-user-'));
+  const repo = join(root, 'repo');
+  const home = join(root, 'home');
+  const marker = join(root, 'node-ran');
+  mkdirSync(join(repo, '.archon', 'workflows'), { recursive: true });
+  mkdirSync(home);
+  writeFileSync(join(home, 'config.yaml'), 'store: files\n');
+  expect(spawnSync('git', ['init', '-q', repo]).status).toBe(0);
+  writeFileSync(
+    join(repo, '.archon', 'workflows', 'probe.yaml'),
+    `name: probe\ndescription: Probe\nnodes:\n  - id: probe\n    bash: touch '${marker}'\n`
+  );
+  const run = () =>
+    captureCli(['workflow', 'run', 'probe', 'hi', '--no-worktree', '--cwd', repo], {
+      ARCHON_HOME: home,
+      ARCHON_USER_ID: 'file-user',
+      DATABASE_URL: '',
+    });
+  try {
+    const started = await run();
+    expect(started.status, started.stdout + started.stderr).toBe(0);
+    expect(existsSync(marker)).toBe(true);
+
+    rmSync(marker);
+    writeFileSync(join(home, 'store', 'host', 'users.json'), '{}');
+    const refused = await run();
+    expect(refused.status).toBe(1);
+    expect(refused.stderr).toContain('could not identify the user');
+    expect(existsSync(marker)).toBe(false);
   } finally {
     await removeTempTree(root);
   }

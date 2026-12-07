@@ -18,23 +18,33 @@ export type RunActor =
   | ChatActor
   | { kind: 'unresolved'; error: Error };
 
-/** The user a start or chat turn by an actor executes as, as run preparation takes it. */
-export interface ExecutionUser {
-  userId?: string;
-  /** Why the user's record could not be read; their AI preferences are then unknown. */
-  userLookupError?: Error;
+/**
+ * Who may start a run or a chat turn: a known user, or nobody by design. An `unresolved`
+ * actor may not, because work started without its user would run on the install's own
+ * provider login. Only {@link requireStartActor} turns a `RunActor` into one.
+ */
+export type StartActor = Exclude<RunActor, { kind: 'unresolved' }>;
+
+/** The user a start would run as could not be looked up. The message is shown as is. */
+export class UserLookupFailedError extends Error {
+  constructor(cause: Error) {
+    super(
+      'Archon could not identify the user this would run as, so nothing was started. ' +
+        'Check the database with `archon doctor`, then try again.',
+      { cause }
+    );
+    this.name = 'UserLookupFailedError';
+  }
 }
 
-export function executionUserOf(actor: RunActor): ExecutionUser {
-  switch (actor.kind) {
-    case 'user':
-      return { userId: actor.userId };
-    case 'unresolved':
-      return { userLookupError: actor.error };
-    case 'operator':
-    case 'unidentified':
-      return {};
-  }
+export function requireStartActor(actor: RunActor): StartActor {
+  if (actor.kind === 'unresolved') throw new UserLookupFailedError(actor.error);
+  return actor;
+}
+
+/** The user a start or chat turn by `actor` executes as; undefined when it has none. */
+export function executionUserIdOf(actor: StartActor): string | undefined {
+  return actor.kind === 'user' ? actor.userId : undefined;
 }
 
 /** Who an answer by `actor` is recorded as coming from, when the actor says. */

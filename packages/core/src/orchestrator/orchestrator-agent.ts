@@ -6,7 +6,11 @@
  * - Can answer directly or invoke workflows
  * - Does NOT require a project to be selected before starting a conversation
  */
-import { executionUserOf } from '../operations/run-authorization';
+import {
+  executionUserIdOf,
+  requireStartActor,
+  type StartActor,
+} from '../operations/run-authorization';
 import { createSqlWorkflowOperations, createWorkflowHostStore } from '../workflows/sql-host';
 import { createWorkflowStore } from '../workflows/store-adapter';
 import {
@@ -92,8 +96,8 @@ export async function handleMessage(
 ): Promise<void> {
   const { issueContext, threadContext, parentConversationId, attachedFiles, actor, workflowName } =
     context;
-  const sender = executionUserOf(actor);
-  const { userId } = sender;
+  // Attribution only. What the turn runs as is decided by `requireStartActor` below.
+  const userId = actor.kind === 'user' ? actor.userId : undefined;
   // Anchor "is this a slash command" at the true start of the message —
   // leading whitespace (e.g. from a platform that doesn't pre-trim after
   // stripping a bot mention) must not let a command masquerade as a plain
@@ -150,6 +154,9 @@ export async function handleMessage(
     ) {
       return;
     }
+
+    // Everything below runs an AI turn. The commands above that start nothing still answer.
+    const turnContext = { ...context, actor: requireStartActor(actor) };
 
     // Runs before the persist below so a refused turn leaves no `user` row without its
     // `assistant` pair, and after the deterministic-command early-returns above so
@@ -244,7 +251,7 @@ export async function handleMessage(
       conversation,
       message,
       trimmedMessage,
-      sender,
+      senderUserId: executionUserIdOf(turnContext.actor),
       codebases,
       workflows,
       config,
@@ -257,7 +264,7 @@ export async function handleMessage(
     const { gateResolution, pendingLaunch } = attachNativeTools(
       platform,
       conversation,
-      actor,
+      turnContext.actor,
       workflowsWithSource,
       caps,
       requestOptions
@@ -276,7 +283,7 @@ export async function handleMessage(
       },
       gateResolution,
       discoveredCodebase ?? null,
-      context,
+      turnContext,
       providerKey
     );
 
@@ -286,7 +293,7 @@ export async function handleMessage(
       conversation,
       pendingLaunch.launch,
       turn,
-      context
+      turnContext
     );
     await reportSourceWork(platform, conversationId, conversation, discoveredCodebase);
 
@@ -303,13 +310,16 @@ export async function handleMessage(
   }
 }
 
+/** The context of a message that may start work. */
+type TurnContext = HandleMessageContext & { readonly actor: StartActor };
+
 async function dispatchPendingLaunch(
   platform: IPlatformAdapter,
   conversationId: string,
   conversation: Conversation,
   launch: ChatLaunch | null,
   turn: Pick<ChatTurn, 'failed' | 'stopped'>,
-  context: HandleMessageContext
+  context: TurnContext
 ): Promise<void> {
   // After the gate continuation: a launch has committed nothing yet, so unlike a resolved
   // gate it is dropped when the turn throws, ends in an error result, or is stopped by the
@@ -376,7 +386,7 @@ async function runChatTurn(
   input: Omit<ChatTurnInput, 'turn'>,
   gateResolution: { resolved: ResolvedGate | null },
   codebase: Codebase | null,
-  context: HandleMessageContext,
+  context: TurnContext,
   providerKey: string
 ): Promise<ChatTurn> {
   const { platform, conversationId, conversation, aiClient, requestOptions } = input;
@@ -480,14 +490,18 @@ async function handleDeterministicCommand(
 ): Promise<boolean> {
   const { actor, isolationHints, workflowName } = context;
   const deliverCommandResult = async (result: CommandResult): Promise<void> => {
+    if (!result.workflow) {
+      await platform.sendMessage(conversationId, result.message);
+      return;
+    }
+    const starter = requireStartActor(actor);
     await platform.sendMessage(conversationId, result.message);
-    if (!result.workflow) return;
     await handleWorkflowRunCommand(
       platform,
       conversationId,
       conversation,
       result.workflow,
-      actor,
+      starter,
       isolationHints,
       {
         // Declared inputs (#2554) arrive on the request context, not in the

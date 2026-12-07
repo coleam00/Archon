@@ -593,19 +593,6 @@ describe('dispatchBackgroundWorkflow', () => {
     mockGetCodebase.mockResolvedValue(makeCodebase());
   });
 
-  test('a start that needs the preferences of a user who could not be read is refused', async () => {
-    await expect(
-      dispatchBackgroundWorkflow(
-        makeRoutingCtx({ userLookupError: new Error('db down') }),
-        makeTestResolvedWorkflow({
-          name: 'tier-run',
-          nodes: [{ id: 'one', prompt: 'do work', model: 'large' }],
-        })
-      )
-    ).rejects.toThrow('archon doctor');
-    expect(mockCreateWorkflowRun).not.toHaveBeenCalled();
-  });
-
   test('credential refusal prevents worker isolation and engine submission', async () => {
     const adapter = await import('../../workflows/store-adapter');
     const original = adapter.createWorkflowDeps();

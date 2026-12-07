@@ -68,7 +68,8 @@ import {
   emitDeprecationNotice,
   emitParseWarnings,
 } from './workflow-run-preflight';
-import { resolveCliUserRecord } from '../utils/cli-user';
+import { requireStartActor } from '@archon/core/operations/run-authorization';
+import { resolveCliUser, type CliUser } from '../utils/cli-user';
 
 /** One attempt of `workflowRunCommand`, with the owner that reclaims its captured source. */
 export interface OwnedRunRequest {
@@ -125,9 +126,9 @@ export interface RunSelection extends RunSourceSlot {
  * against it, and adoption names the run whose AI configuration the launch inherits.
  */
 export interface OwnedRunAdmission extends RunSelection {
+  /** `unresolved` only for a run whose row already records the user it runs as. */
+  readonly cliUser: CliUser;
   readonly cliUserId: string | undefined;
-  /** Why the CLI user's record could not be read, when it could not. */
-  readonly cliUserLookupError: Error | undefined;
   /**
    * Per-dispatch --base override, normalized once. `resolveLaunchBase` ranks it above the
    * item's landing branch; the result wins over repo config + the codebase default for
@@ -555,18 +556,22 @@ export async function admitRunExecution(
     ? undefined
     : resolveTopLevelInputs(workflow, suppliedInputs);
 
+  // A continued run, and a detached child, runs as the user its row records, so only a new
+  // start needs this lookup to succeed.
+  const cliUser = await resolveCliUser(host);
+  if (!selection.isContinuation && !selection.preCreatedRun) requireStartActor(cliUser);
+
   // Capability gate: hard-fail before the --detach fork and any worktree/clone/
   // AI cost if the workflow declares `requires: [github]` and the acting CLI
   // user hasn't connected. No-op on solo PAT installs. Mirrors the orchestrator
   // gate (dispatchOrchestratorWorkflow) so CLI, REST (via orchestrator), and
   // chat dispatch enforce `requires: [github]` identically.
-  await assertCliWorkflowRequirementsMet(host, workflow);
+  await assertCliWorkflowRequirementsMet(host, workflow, cliUser);
 
-  const { cliUserId, cliUserLookupError } = await resolveCliUserRecord(host);
   return {
     ...selection,
-    cliUserId,
-    cliUserLookupError,
+    cliUser,
+    cliUserId: cliUser.kind === 'user' ? cliUser.userId : undefined,
     flagBase,
     pinnedEnabled,
     wantsIsolation,
@@ -644,7 +649,7 @@ export async function recaptureForLane(
   if (!options.resume) {
     admission.resolvedInputs = resolveTopLevelInputs(workflow, admission.suppliedInputs);
   }
-  await assertCliWorkflowRequirementsMet(host, workflow);
+  await assertCliWorkflowRequirementsMet(host, workflow, admission.cliUser);
 }
 
 /** Where a launch reads its AI configuration from, given the lane it executes in. */
@@ -713,7 +718,6 @@ async function prepareCredentialPreflight(
     aiConfigurationRun: preCreatedRun ?? admission.aiConfigurationRun,
     ...(preCreatedRun ? { inheritAiConfiguration: true } : {}),
     userId: preCreatedRun ? (preCreatedRun.user_id ?? undefined) : admission.cliUserId,
-    ...(preCreatedRun ? {} : { userLookupError: admission.cliUserLookupError }),
     ...(admission.isContinuation && continuationRun
       ? { continuationRun }
       : {

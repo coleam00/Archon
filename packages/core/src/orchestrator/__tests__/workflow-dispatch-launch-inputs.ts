@@ -145,7 +145,7 @@ export function registerLaunchInputTests(fixture: ReturnType<typeof setupRouting
     ['foreground', makeForegroundPlatform],
     ['background', makePlatform],
   ] as const) {
-    test(`a ${label} start by a user whose record could not be read is refused only when it needs their preferences`, async () => {
+    test(`a ${label} start by a user whose record could not be read is refused whatever models it uses`, async () => {
       const adapter = await import('../../workflows/store-adapter');
       const original = adapter.createWorkflowDeps();
       const factory = spyOn(adapter, 'createWorkflowDeps').mockImplementation(() => ({
@@ -164,10 +164,12 @@ export function registerLaunchInputTests(fixture: ReturnType<typeof setupRouting
       };
       const started = label === 'foreground' ? mockExecuteWorkflow : mockDispatchBackgroundWorkflow;
       try {
-        expect(await start('large')).toContain('archon doctor');
+        for (const model of ['large', 'sonnet']) {
+          const sent = await start(model);
+          expect(sent).toContain('could not identify the user');
+          expect(sent).not.toContain('db down');
+        }
         expect(started).not.toHaveBeenCalled();
-        await start('sonnet');
-        expect(started).toHaveBeenCalledTimes(1);
       } finally {
         factory.mockRestore();
         (adapter.createWorkflowDeps as ReturnType<typeof mock>).mockImplementation(() => original);
