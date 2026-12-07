@@ -152,20 +152,24 @@ export function registerLaunchInputTests(fixture: ReturnType<typeof setupRouting
         ...original,
         getUserAiPrefs: async () => ({}),
       }));
-      const start = async (model: string) => {
+      const start = async (model: string, workflowName?: string) => {
         const platform = make();
         mockGetOrCreateConversation.mockResolvedValueOnce(makeDispatchConversation());
         mockGetCodebase.mockResolvedValueOnce(makeCodebase());
         mockHandleCommand.mockResolvedValueOnce(fixture.makeWorkflowResult({ model }));
         await handleMessage(platform, 'conv-1', '/workflow run test-workflow', {
           actor: { kind: 'unresolved', error: new Error('db down') },
+          workflowName,
         });
         return JSON.stringify(platform.sendMessage.mock.calls);
       };
       const started = label === 'foreground' ? mockExecuteWorkflow : mockDispatchBackgroundWorkflow;
       try {
-        for (const model of ['large', 'sonnet']) {
-          const sent = await start(model);
+        for (const sent of [
+          await start('large'),
+          await start('sonnet'),
+          await start('sonnet', 'test-workflow'),
+        ]) {
           expect(sent).toContain('could not identify the user');
           expect(sent).not.toContain('db down');
         }

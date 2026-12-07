@@ -307,6 +307,17 @@ describe('GitHubAdapter non-slash command context passing', () => {
     expect(mockHandleMessage.mock.calls[0][3]?.actor).toEqual({ kind: 'unresolved', error });
   });
 
+  test('a message that would start work for them is answered before the project is set up', async () => {
+    mockFindOrCreateUserByPlatformIdentity.mockRejectedValueOnce(new Error('lookup unavailable'));
+    const payload = createIssueCommentPayload('@archon fix this');
+    await adapter.handleWebhook(payload, signPayload(payload));
+    expect(mockHandleMessage).not.toHaveBeenCalled();
+    expect(mockFindCodebaseByRepoUrl).not.toHaveBeenCalled();
+    expect(mockGetOrCreateConversation).not.toHaveBeenCalled();
+    // @ts-expect-error - the stubbed Octokit is private
+    expect(adapter.octokit.rest.issues.createComment).toHaveBeenCalledTimes(1);
+  });
+
   test('should set contextToAppend for issue_comment events on issues', async () => {
     const payload = createIssueCommentPayload('@archon help me with this issue', {
       issueNumber: 99,

@@ -930,7 +930,7 @@ describe('GitHubAdapter', () => {
     test('handleWebhook never throws when identity resolution fails', async () => {
       const adapter = createSelfFilterAdapter();
       mockFindOrCreateUserByPlatformIdentity.mockRejectedValueOnce(new Error('db down'));
-      const payload = createCommentPayload('@archon help', 'user123');
+      const payload = createCommentPayload('@archon /help', 'user123');
 
       // Deliberately NOT wrapped in try/catch: "never throws" is the assertion.
       await adapter.handleWebhook(payload, 'mock-signature');

@@ -6,6 +6,7 @@
  * - Can answer directly or invoke workflows
  * - Does NOT require a project to be selected before starting a conversation
  */
+import { assertMessageMayStart, commandOf } from '../operations/message-start';
 import {
   executionUserIdOf,
   requireStartActor,
@@ -96,7 +97,7 @@ export async function handleMessage(
 ): Promise<void> {
   const { issueContext, threadContext, parentConversationId, attachedFiles, actor, workflowName } =
     context;
-  // Attribution only. What the turn runs as is decided by `requireStartActor` below.
+  // Attribution only. What the turn runs as is decided by `requireStartActor`.
   const userId = actor.kind === 'user' ? actor.userId : undefined;
   // Anchor "is this a slash command" at the true start of the message —
   // leading whitespace (e.g. from a platform that doesn't pre-trim after
@@ -106,10 +107,11 @@ export async function handleMessage(
   try {
     getLog().debug({ conversationId, userId }, 'orchestrator_message_received');
 
-    const parsed =
-      workflowName === undefined && trimmedMessage.startsWith('/')
-        ? commandHandler.parseCommand(message)
-        : undefined;
+    // First, so a refused message leaves no conversation without an owner.
+    if (workflowName === undefined) assertMessageMayStart(message, actor);
+    else requireStartActor(actor);
+
+    const parsed = workflowName === undefined ? commandOf(message) : undefined;
     if (parsed?.command === 'detach-project') {
       const reply = await handleDetachProject(
         platform,
@@ -155,7 +157,7 @@ export async function handleMessage(
       return;
     }
 
-    // Everything below runs an AI turn. The commands above that start nothing still answer.
+    // Everything below runs an AI turn.
     const turnContext = { ...context, actor: requireStartActor(actor) };
 
     // Runs before the persist below so a refused turn leaves no `user` row without its
@@ -525,21 +527,6 @@ async function handleDeterministicCommand(
   }
   if (!parsed) return false;
   const { command } = parsed;
-  const deterministicCommands = [
-    'help',
-    'status',
-    'reset',
-    'workflow',
-    'register-project',
-    'update-project',
-    'remove-project',
-    'setproject',
-    'commands',
-    'init',
-    'worktree',
-  ];
-
-  if (!deterministicCommands.includes(command)) return false;
   getLog().debug({ command, conversationId }, 'deterministic_command');
   if (command === 'register-project') {
     const result = await handleRegisterProject(message);

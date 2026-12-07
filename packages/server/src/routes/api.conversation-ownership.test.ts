@@ -57,7 +57,7 @@ mock.module('@archon/core/db/users', () => ({
   findOrCreateUserByPlatformIdentity: mock(async (_platform: string, platformUserId: string) => {
     identityCalls++;
     if (firstIdentityLookupFails && identityCalls === 1) throw new Error('transient failure');
-    if (usersDown) throw new Error('connection refused');
+    if (usersDown) throw new Error('connection refused: private-detail');
     return {
       id: `user-${platformUserId}`,
       display_name: null,
@@ -757,9 +757,9 @@ describe('dispatch identity and lookup failures', () => {
       usersDown = true;
       const response = await call(makeApp(), 'alice');
       expect(response.status).toBe(503);
-      expect(await response.json()).toEqual({
-        error: expect.stringContaining('could not identify the user'),
-      });
+      const body = await response.text();
+      expect(body).toContain('archon doctor');
+      expect(body).not.toContain('private-detail');
       expect(mockGetOrCreateConversation).not.toHaveBeenCalled();
       expect(mockAddMessage).not.toHaveBeenCalled();
       expect(mockHandleMessage).not.toHaveBeenCalled();
@@ -800,6 +800,19 @@ describe('dispatch identity and lookup failures', () => {
     });
   }
 
+  for (const { name, call } of [...DISPATCHES, { name: 'create', call: create }]) {
+    for (const enforced of [true, false]) {
+      test(`${name}: with the whole store down the answer is the same 503 (enforced: ${enforced})`, async () => {
+        ownershipEnforced = enforced;
+        usersDown = true;
+        mockGetConversationByPlatformId.mockRejectedValueOnce(new Error('database down'));
+        const response = await call(makeApp(), 'alice');
+        expect(response.status).toBe(503);
+        expect(await response.text()).toContain('archon doctor');
+      });
+    }
+  }
+
   test('cancel: a stop starts nothing, so a failed identity lookup does not refuse it', async () => {
     usersDown = true;
     const cancel = INGRESSES.find(i => i.name === 'cancel')!;
@@ -810,9 +823,15 @@ describe('dispatch identity and lookup failures', () => {
 describe('refused uploads', () => {
   // The upload directory is per conversation and shared by every request into it,
   // so a refused request must not write into it, nor delete what the owner wrote.
-  for (const route of ['send', 'workflow run'] as const) {
-    test(`${route}: a refused multipart request leaves the owner's directory untouched`, async () => {
-      ownershipEnforced = true;
+  for (const [route, refusal] of [
+    ['send', 'not the owner'],
+    ['workflow run', 'not the owner'],
+    ['send', 'failed lookup'],
+    ['workflow run', 'failed lookup'],
+  ] as const) {
+    test(`${route}: a multipart request refused as ${refusal} leaves the owner's directory untouched`, async () => {
+      ownershipEnforced = refusal === 'not the owner';
+      usersDown = refusal === 'failed lookup';
       const home = await mkdtemp(join(tmpdir(), 'archon-ownership-uploads-'));
       mockArchonHome = home;
       const uploadDir = join(home, 'artifacts', 'uploads', PLATFORM_ID);
@@ -837,7 +856,7 @@ describe('refused uploads', () => {
             body: form,
           });
         }
-        expect(res.status).toBe(404);
+        expect(res.status).toBe(refusal === 'failed lookup' ? 503 : 404);
         expect(mockHandleMessage).not.toHaveBeenCalled();
         expect(await readdir(uploadDir)).toEqual(['owner-attachment.txt']);
       } finally {

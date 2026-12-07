@@ -89,6 +89,15 @@ export async function resolveRunActor(c: Context): Promise<RunActor> {
   return { kind: isWebAuthEnabled() ? 'unidentified' : 'operator' };
 }
 
+/** The 503 of a route that needs the caller and could not look them up. */
+function identityUnavailable(c: Context, what: 'web identity' | 'session'): Response {
+  return apiError(
+    c,
+    503,
+    `Could not verify ${what} — backend unavailable. Check the database with \`archon doctor\`, then try again.`
+  );
+}
+
 /**
  * Who a route that can start work acts for. A failed lookup is the request's 503, so the
  * route calls this before it writes anything. Under enforcement the caller was already
@@ -120,7 +129,7 @@ export async function identifyOptionalWebUser(
 ): Promise<{ userId?: string } | { error: Response }> {
   const lookup = await lookUpWebUser(c);
   if (lookup.kind === 'failed') {
-    return { error: apiError(c, 503, 'Could not verify web identity — backend unavailable') };
+    return { error: identityUnavailable(c, 'web identity') };
   }
   return lookup.kind === 'user' ? { userId: lookup.user.userId } : {};
 }
@@ -141,7 +150,7 @@ export async function requireWebUser(
       session = await auth.api.getSession({ headers: c.req.raw.headers });
     } catch (err) {
       getLog().error({ err: err as Error }, 'web.session_resolve_failed');
-      return { error: apiError(c, 503, 'Could not verify session — backend unavailable') };
+      return { error: identityUnavailable(c, 'session') };
     }
     if (session?.user) {
       try {
@@ -153,7 +162,7 @@ export async function requireWebUser(
         return { userId: user.id, role: user.role };
       } catch (err) {
         getLog().error({ err: err as Error }, 'web.user_resolve_failed');
-        return { error: apiError(c, 503, 'Could not verify web identity — backend unavailable') };
+        return { error: identityUnavailable(c, 'web identity') };
       }
     }
   }
@@ -166,7 +175,7 @@ export async function requireWebUser(
     return { userId: user.id, role: user.role };
   } catch (err) {
     getLog().error({ err: err as Error, headerPresent: true }, 'web.user_resolve_failed');
-    return { error: apiError(c, 503, 'Could not verify web identity — backend unavailable') };
+    return { error: identityUnavailable(c, 'web identity') };
   }
 }
 
@@ -267,13 +276,21 @@ export async function authorizeWebConversation(
   }
 }
 
-/** The web row a dispatch names and who it acts for: the caller that authorized the row. */
+/**
+ * The web row a dispatch names and who it acts for: the caller that authorized the row.
+ * Without enforcement nothing has resolved the caller, so that comes first: a failed user
+ * lookup is the 503 even when the conversation cannot be read either.
+ */
 export async function authorizeDispatchConversation(
   c: Context,
   platformId: string
 ): Promise<{ conversation: Conversation | null; actor: StartActor } | { error: Response }> {
+  const optional = isConversationOwnershipEnforced()
+    ? undefined
+    : await resolveStartActor(c, { kind: 'all' });
+  if (optional && 'error' in optional) return optional;
   const access = await authorizeWebConversation(c, platformId);
   if ('error' in access) return access;
-  const starter = await resolveStartActor(c, access.visibility);
+  const starter = optional ?? (await resolveStartActor(c, access.visibility));
   return 'error' in starter ? starter : { conversation: access.conversation, actor: starter.actor };
 }

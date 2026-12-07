@@ -12,6 +12,11 @@ export function resolveCliUserId(env: NodeJS.ProcessEnv = process.env): string |
 /** Who a CLI start runs as, in the kinds every surface uses. Not the actor of a run action. */
 export type CliUser = Extract<RunActor, { kind: 'user' | 'unidentified' | 'unresolved' }>;
 
+/** The CLI user's Archon id for attribution; undefined when absent or not looked up. */
+export function cliUserIdOf(user: CliUser): string | undefined {
+  return user.kind === 'user' ? user.userId : undefined;
+}
+
 /** The acting CLI user; `unidentified` when `ARCHON_USER_ID`/`$USER` is unset. */
 export async function resolveCliUser(host: WorkflowHost): Promise<CliUser> {
   const cliId = resolveCliUserId();

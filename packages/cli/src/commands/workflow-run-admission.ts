@@ -69,7 +69,7 @@ import {
   emitParseWarnings,
 } from './workflow-run-preflight';
 import { requireStartActor } from '@archon/core/operations/run-authorization';
-import { resolveCliUser, type CliUser } from '../utils/cli-user';
+import { cliUserIdOf, resolveCliUser, type CliUser } from '../utils/cli-user';
 
 /** One attempt of `workflowRunCommand`, with the owner that reclaims its captured source. */
 export interface OwnedRunRequest {
@@ -128,7 +128,6 @@ export interface RunSelection extends RunSourceSlot {
 export interface OwnedRunAdmission extends RunSelection {
   /** `unresolved` only for a run whose row already records the user it runs as. */
   readonly cliUser: CliUser;
-  readonly cliUserId: string | undefined;
   /**
    * Per-dispatch --base override, normalized once. `resolveLaunchBase` ranks it above the
    * item's landing branch; the result wins over repo config + the codebase default for
@@ -571,7 +570,6 @@ export async function admitRunExecution(
   return {
     ...selection,
     cliUser,
-    cliUserId: cliUser.kind === 'user' ? cliUser.userId : undefined,
     flagBase,
     pinnedEnabled,
     wantsIsolation,
@@ -717,7 +715,7 @@ async function prepareCredentialPreflight(
     codebaseId,
     aiConfigurationRun: preCreatedRun ?? admission.aiConfigurationRun,
     ...(preCreatedRun ? { inheritAiConfiguration: true } : {}),
-    userId: preCreatedRun ? (preCreatedRun.user_id ?? undefined) : admission.cliUserId,
+    userId: preCreatedRun ? (preCreatedRun.user_id ?? undefined) : cliUserIdOf(admission.cliUser),
     ...(admission.isContinuation && continuationRun
       ? { continuationRun }
       : {

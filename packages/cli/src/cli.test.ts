@@ -3225,23 +3225,48 @@ it('a file-store run is refused when its user record cannot be read', async () =
     join(repo, '.archon', 'workflows', 'probe.yaml'),
     `name: probe\ndescription: Probe\nnodes:\n  - id: probe\n    bash: touch '${marker}'\n`
   );
-  const run = () =>
-    captureCli(['workflow', 'run', 'probe', 'hi', '--no-worktree', '--cwd', repo], {
+  const git = (...args: string[]) => {
+    const done = spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], {
+      cwd: repo,
+      encoding: 'utf8',
+    });
+    expect(done.status, done.stderr).toBe(0);
+    return done.stdout;
+  };
+  git('add', '.');
+  git('commit', '-qm', 'workflow');
+  const cli = (...args: string[]) =>
+    captureCli([...args, '--cwd', repo], {
       ARCHON_HOME: home,
       ARCHON_USER_ID: 'file-user',
       DATABASE_URL: '',
     });
+  const run = (...flags: string[]) => cli('workflow', 'run', 'probe', 'hi', ...flags);
+  const created = async () => ({
+    worktrees: git('worktree', 'list', '--porcelain'),
+    branches: git('branch', '--list'),
+    runs: (JSON.parse((await cli('workflow', 'runs', '--json')).stdout) as { runs: unknown[] }).runs
+      .length,
+  });
+  const initial = git('worktree', 'list', '--porcelain');
   try {
     const started = await run();
     expect(started.status, started.stdout + started.stderr).toBe(0);
     expect(existsSync(marker)).toBe(true);
+    const before = await created();
+    expect(before.runs).toBe(1);
+    expect(before.worktrees).not.toBe(initial);
 
     rmSync(marker);
     writeFileSync(join(home, 'store', 'host', 'users.json'), '{}');
     const refused = await run();
     expect(refused.status).toBe(1);
     expect(refused.stderr).toContain('could not identify the user');
+    const json = await run('--json');
+    expect(json.status).toBe(1);
+    expect(JSON.parse(json.stdout)).toEqual({ ok: false, error: expect.any(String) });
     expect(existsSync(marker)).toBe(false);
+    expect(await created()).toEqual(before);
   } finally {
     await removeTempTree(root);
   }

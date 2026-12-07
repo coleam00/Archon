@@ -29,7 +29,11 @@ import { descriptor } from './chat-host/fixtures/descriptor';
 import { registerChatInbound } from './chat-host/inbound';
 import { ChatPluginPlatform } from './chat-host/platform';
 
-const saved = { home: process.env.ARCHON_HOME, database: process.env.DATABASE_URL };
+const saved = {
+  home: process.env.ARCHON_HOME,
+  database: process.env.DATABASE_URL,
+  authHeader: process.env.ARCHON_WEB_AUTH_HEADER,
+};
 let root: string;
 let inbound: Parameters<ConnectedChat['onInbound']>[0];
 let sent: string[];
@@ -41,6 +45,7 @@ beforeEach(async () => {
   root = await realpath(await mkdtemp(join(tmpdir(), 'archon-unidentified-start-')));
   process.env.ARCHON_HOME = join(root, 'home');
   delete process.env.DATABASE_URL;
+  delete process.env.ARCHON_WEB_AUTH_HEADER;
   resetDatabase();
   const project = join(root, 'project');
   await mkdir(process.env.ARCHON_HOME, { recursive: true });
@@ -106,6 +111,7 @@ afterEach(async () => {
   for (const [key, value] of [
     ['ARCHON_HOME', saved.home],
     ['DATABASE_URL', saved.database],
+    ['ARCHON_WEB_AUTH_HEADER', saved.authHeader],
   ] as const) {
     if (value === undefined) Reflect.deleteProperty(process.env, key);
     else process.env[key] = value;
@@ -114,11 +120,11 @@ afterEach(async () => {
 });
 
 /** Send `text` and return the runs that exist once its turn has ended. */
-async function runsAfter(text: string, platformUserId: string) {
-  await inbound({ conversationId: 'thread-1', text, sender: { platformUserId } });
+async function runsAfter(text: string, platformUserId: string, conversationId = 'thread-1') {
+  await inbound({ conversationId, text, sender: { platformUserId } });
   // The conversation lock runs turns in order, so this one starts after the message's ends.
   await new Promise<void>(resolve => {
-    void lock.acquireLock('thread-1', async () => resolve());
+    void lock.acquireLock(conversationId, async () => resolve());
   });
   const { rows } = await getDatabase().query<{ status: string; user_id: string | null }>(
     'SELECT status, user_id FROM remote_agent_workflow_runs'
@@ -126,17 +132,29 @@ async function runsAfter(text: string, platformUserId: string) {
   return [...rows];
 }
 
-test('a start is refused when the sender cannot be looked up, and no run is created', async () => {
+test('a start is refused when the sender cannot be looked up, and nothing is created', async () => {
+  await runsAfter('/help', 'sender');
+  const [help] = sent.splice(0);
+  const conversations = async () =>
+    (await getDatabase().query('SELECT id FROM remote_agent_conversations')).rows.length;
+  const before = await conversations();
+
   await getDatabase().query('ALTER TABLE remote_agent_user_identities RENAME TO unreadable');
   expect(await runsAfter('/workflow run proof', 'sender')).toEqual([]);
-  expect(sent).toHaveLength(1);
   expect(sent[0]).toContain('could not identify the user');
   expect(sent[0]).not.toContain('remote_agent_user_identities');
 
+  // In a new conversation the refusal leaves no row, which would have no owner.
+  for (const text of ['/workflow run proof', 'hello'])
+    expect(await runsAfter(text, 'sender', 'thread-new')).toEqual([]);
+  const refusals = sent.splice(0);
+  expect(refusals).toHaveLength(3);
+  expect(new Set(refusals).size).toBe(1);
+  expect(await conversations()).toBe(before);
+
   // A command that starts nothing still answers.
   await runsAfter('/help', 'sender');
-  expect(sent).toHaveLength(2);
-  expect(sent[1]).not.toContain('could not identify the user');
+  expect(sent).toEqual([help]);
 }, 30_000);
 
 test('a known sender starts a run as themselves, and a message without a sender as nobody', async () => {
@@ -195,12 +213,14 @@ test('the web routes that can start work answer 503 and leave no row and no uplo
   expect(before).toMatchObject({ messages: 0, runs: 0, uploads: false });
 
   await getDatabase().query('ALTER TABLE remote_agent_user_identities RENAME TO unreadable');
-  for (const [path, body] of [
+  const requests = [
     ['/api/conversations', {}],
     ['/api/conversations', { message: 'hello' }],
     ['/api/conversations/web-1/message', upload({ message: 'hello' })],
+    ['/api/conversations/web-1/message', { message: '/help' }],
     ['/api/workflows/proof/run', upload({ conversationId: 'web-1', message: 'hello' })],
-  ] as const) {
+  ] as const;
+  for (const [path, body] of requests) {
     const response = await post(path, body);
     expect(response.status, path).toBe(503);
     expect(await response.json()).toEqual({

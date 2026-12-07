@@ -19,6 +19,7 @@ import {
 import { resolveGitHubHost, type GitHubHost } from '@archon/git';
 import * as db from '@archon/core/db/conversations';
 import * as userDb from '@archon/core/db/users';
+import { assertMessageMayStart } from '@archon/core/operations/message-start';
 import type { RunActor } from '@archon/core/operations/run-authorization';
 import { parseAllowlist, type Allowlist } from '@archon/core/utils/allowlist';
 import { isCheckRunCompletedEvent, type WebhookEvent } from './types';
@@ -426,6 +427,18 @@ export class GitHubAdapter implements IPlatformAdapter {
     const actor = await resolveArchonUser(event.comment?.user?.login ?? event.sender?.login);
     const conversationId = buildConversationId(owner, repo, number);
     this.comments.rememberActor(conversationId, actor.kind === 'user' ? actor.userId : undefined);
+    const { message, issueContext } = buildCommentMessage(
+      stripMention(parsed.comment, this.botMention),
+      issue,
+      pullRequest
+    );
+    // Before the project is registered or cloned for a message that will start nothing.
+    try {
+      assertMessageMayStart(message, actor);
+    } catch (error) {
+      await this.reportFailure(conversationId, error, 'github.start_refused');
+      return;
+    }
 
     const {
       codebase,
@@ -451,11 +464,6 @@ export class GitHubAdapter implements IPlatformAdapter {
 
     const isPR = !!pullRequest || !!issue?.pull_request;
     const isolationHints = await buildIsolationHints(this.callApi, parsed, isPR, this.github.host);
-    const { message, issueContext } = buildCommentMessage(
-      stripMention(parsed.comment, this.botMention),
-      issue,
-      pullRequest
-    );
 
     const commentHistory = await fetchCommentHistory(this.callApi, owner, repo, number);
     const threadContext = commentHistory.length > 0 ? commentHistory.join('\n') : undefined;

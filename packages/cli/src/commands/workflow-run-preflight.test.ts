@@ -197,31 +197,21 @@ describe('workflowRunCommand — requires: [github] gate', () => {
     expect(executeWorkflow).not.toHaveBeenCalled();
   });
 
-  it('names a failed user lookup, and reads a failed token lookup as not connected', async () => {
+  it('reads a failed token lookup as not connected', async () => {
     const { discoverWorkflowsWithConfig } = await import('@archon/workflows/workflow-discovery');
     const { isPerUserGitHubEnabled, getDecryptedAccessToken } = await import('@archon/core');
     const { executeWorkflow } = await import('@archon/workflows/executor');
-    const usersDb = await import('@archon/core/db/users');
-    const start = () => {
-      (discoverWorkflowsWithConfig as ReturnType<typeof mock>).mockResolvedValueOnce({
-        workflows: [makeTestWorkflowWithSource({ name: 'ship', requires: ['github'] }, 'project')],
-        errors: [],
-      });
-      return workflowRunCommand(createTestWorkflowHost(), '/repo/root', 'ship', 'go', {
-        noWorktree: true,
-      });
-    };
-
-    (usersDb.findOrCreateUserByPlatformIdentity as ReturnType<typeof mock>).mockRejectedValueOnce(
-      new Error('db unavailable')
-    );
-    await expect(start()).rejects.toThrow('could not identify the user');
-
+    (discoverWorkflowsWithConfig as ReturnType<typeof mock>).mockResolvedValueOnce({
+      workflows: [makeTestWorkflowWithSource({ name: 'ship', requires: ['github'] }, 'project')],
+      errors: [],
+    });
     (isPerUserGitHubEnabled as ReturnType<typeof mock>).mockReturnValueOnce(true);
     (getDecryptedAccessToken as ReturnType<typeof mock>).mockRejectedValueOnce(
       new Error('db unavailable')
     );
-    await expect(start()).rejects.toThrow(/connected github identity/i);
+    await expect(
+      workflowRunCommand(createTestWorkflowHost(), '/repo/root', 'ship', 'go', { noWorktree: true })
+    ).rejects.toThrow(/connected github identity/i);
 
     expect(executeWorkflow).not.toHaveBeenCalled();
   });

@@ -1,4 +1,5 @@
 import { observesItemMetadata } from '@archon/workflows/schemas/item-role';
+import { cliUserIdOf } from '../utils/cli-user';
 import type { OwnedRunLease } from '../utils/owned-run-lease';
 import { recordWorktreeAdoption } from '@archon/isolation';
 import type {
@@ -141,7 +142,7 @@ export async function launchDetachedOwnedRun(
     workflow: admission.workflow,
     isContinuation: admission.isContinuation,
     continuationRun: admission.continuationRun,
-    cliUserId: admission.cliUserId,
+    cliUserId: cliUserIdOf(admission.cliUser),
     codebase: detachCodebase,
     isFolder: detachIsFolder,
     wantsIsolation: admission.wantsIsolation,
@@ -724,7 +725,7 @@ function createSetupRun(
     workflow_name: admission.workflow.name,
     origin: {
       ...(conversation ? { conversationId: conversation.id } : {}),
-      userId: admission.cliUserId,
+      userId: cliUserIdOf(admission.cliUser),
     },
     codebase_id: codebase.id,
     user_message: request.userMessage,
@@ -783,7 +784,7 @@ export async function recordConversationLaunch(launch: ForegroundLaunch): Promis
       'user',
       request.userMessage,
       undefined,
-      launch.admission.cliUserId
+      cliUserIdOf(launch.admission.cliUser)
     );
   } catch (error) {
     getLog().warn(
