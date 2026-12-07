@@ -2108,6 +2108,14 @@ describe('DELETE /api/workflows/:name', () => {
     await mkdir(nestedOnlyDir);
     await writeFile(join(rootOnlyDir, 'root-only.yaml'), 'name: root-only\nnodes: []\n');
     await writeFile(join(nestedOnlyDir, 'nested-only.yaml'), 'name: nested-only\nnodes: []\n');
+    for (const brokenDir of [
+      join(testDir, 'root-broken'),
+      join(testDir, '.archon', 'workflows', 'demo-pack', 'nested-broken'),
+    ]) {
+      await mkdir(brokenDir);
+      await writeFile(join(brokenDir, 'a.yaml'), 'name: a\nnodes: []\n');
+      await writeFile(join(brokenDir, 'b.yaml'), 'name: b\nnodes: []\n');
+    }
     try {
       const app = createTestApp();
       registerApiRoutes(app, {} as WebAdapter, {} as ConversationLockManager);
@@ -2117,6 +2125,26 @@ describe('DELETE /api/workflows/:name', () => {
         const fetched = await app.request(`/api/workflows/${name}?cwd=${testDir}`);
         expect(fetched.status).toBe(500);
       }
+      for (const name of ['root-broken', 'nested-broken']) {
+        const fetched = await app.request(`/api/workflows/${name}?cwd=${testDir}`);
+        expect(fetched.status).toBe(500);
+        expect(((await fetched.json()) as { error: string }).error).toBe(
+          `Workflow file is invalid: Packaged workflow 'demo-pack/${name}' must contain exactly one .yaml or .yml file (found 2).`
+        );
+      }
+      const savedBroken = await app.request(`/api/workflows/nested-broken?cwd=${testDir}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ definition: { name: 'nested-broken', nodes: [] } }),
+      });
+      expect(savedBroken.status).toBe(500);
+      const brokenBody = (await savedBroken.json()) as { detail?: string };
+      expect(brokenBody.detail).toBe(
+        "Packaged workflow 'demo-pack/nested-broken' must contain exactly one .yaml or .yml file (found 2)."
+      );
+      await expect(
+        access(join(testDir, '.archon', 'workflows', 'nested-broken.yaml'))
+      ).rejects.toThrow();
       const saved = await app.request(`/api/workflows/one?cwd=${testDir}`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },

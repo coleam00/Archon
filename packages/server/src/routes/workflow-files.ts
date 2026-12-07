@@ -202,7 +202,8 @@ async function projectPackFolder(
  * A project workflow by name when the project holds two copies of its root pack. Discovery
  * loads neither copy and lists the project's other workflows, so the lookup skips the
  * nested copy as discovery does. A name that nothing else answers to and a copy declares
- * is refused: a save or delete must not pick a copy.
+ * is refused: a save or delete must not pick a copy. Failing that, a malformed folder of
+ * either copy that answers to the name throws its load error, as with a single pack.
  */
 async function findBesideTwoCopies(
   projectRoot: string,
@@ -219,7 +220,7 @@ async function findBesideTwoCopies(
   await collectPackMatches(pack, projectRoot, name, matches);
   await collectPackMatches(pack, join(workflowsRoot, pack), name, matches);
   if (matches.files.length > 0) throw twoCopies;
-  return null;
+  return singleMatch(matches, name);
 }
 
 /**
