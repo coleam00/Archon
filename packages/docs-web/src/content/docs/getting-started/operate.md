@@ -224,7 +224,7 @@ The write merges: a key it sets replaces that key, a key it unsets is removed, a
 
 Everything above is also JSON, for scripts and agents. The list, the single read, the stream and `workflow wait` share the run projection for readable runs. An unreadable stored descendant is an exception: a batch can omit its blocked parent, while a single read or `workflow wait` can fail.
 
-An ask a completed run left on its item is listed as an `attention` item with no `run`: its `askedIn` names the run that left it, its options carry a `cost`, and it carries a `context` and any `artifacts`. An ask with no recommendation carries `noRecommendation` instead when its stage said why it recommends none, and the text output prints it as `no recommendation: <reason>`. Answer or withdraw it by its `ref`. The web console shows these asks on its **Needs you** pages and in the all-projects "Needs your input" banner, one row per item, which opens to answer them by `ref`.
+An ask a completed run left on its item is listed as an `attention` item with no `run`: its `askedIn` names the run that left it, its options carry a `cost`, and it carries a `context` and any `artifacts`. An ask with no recommendation carries `noRecommendation` instead when its stage said why it recommends none, and the text output prints it as `no recommendation: <reason>`. Answer or withdraw it by its `ref`. The web console shows these asks on its **Needs you** pages, one row per item, which opens to answer them by `ref`.
 
 Over HTTP the list also returns `answerRefusals`: each listed `ref` the caller may not answer, with the reason, by the rule the answer route enforces. A `ref` absent from it is one the caller may answer.
 

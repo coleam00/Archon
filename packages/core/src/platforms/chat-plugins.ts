@@ -6,52 +6,55 @@ import { isChatReceipt } from '@archon/plugin-manifest';
 import { loadRuntimeReceipts } from '../utils/plugin-receipts';
 import type { PlatformPolicy } from './types';
 
-// Policy registration and process startup share this selection, so a receipt that
-// cannot start never owns a platform policy either.
-async function usableChatReceipts(pluginsDir: string) {
-  const receipts = (await loadRuntimeReceipts(pluginsDir)).filter(isChatReceipt);
-  return receipts.flatMap(receipt => {
-    const executable = receipt.manifest.executable + (process.platform === 'win32' ? '.exe' : '');
-    if (receipt.files.some(file => file.path === executable))
-      return [{ descriptor: receipt.descriptor, executable }];
-    createLogger('core.chat-plugins').warn(
-      {
-        receipt: receiptPath(pluginsDir, receipt.id),
-        reason: 'receipt does not own its executable',
-      },
-      `Plugin unavailable. Run archon plugin update ${receipt.id} or archon plugin remove ${receipt.id}`
-    );
-    return [];
-  });
+export interface LoadedChatPlugin {
+  descriptor: ChatPluginDescriptor;
+  argv: readonly [string, ...string[]];
+  /** The config file and entry that run it. An installed plugin has none. */
+  configSource?: string;
 }
 
-export async function chatPluginPolicies(pluginsDir: string): Promise<PlatformPolicy[]> {
-  return (await usableChatReceipts(pluginsDir)).map(({ descriptor }) => ({
-    id: descriptor.id,
-    ...descriptor.policy,
-  }));
+export interface InstalledChatPlugin extends LoadedChatPlugin {
+  receiptId: string;
 }
 
-export async function loadPlatformPolicies(
-  pluginsDir: string,
-  defaults: readonly PlatformPolicy[]
-): Promise<PlatformPolicy[]> {
-  const chatPolicies = await chatPluginPolicies(pluginsDir);
-  const chatIds = new Set(chatPolicies.map(policy => policy.id));
-  return [...defaults.filter(policy => !chatIds.has(policy.id)), ...chatPolicies];
-}
-
-export async function loadChatPlugins(pluginsDir: string): Promise<
-  {
-    descriptor: ChatPluginDescriptor;
-    argv: readonly [string, ...string[]];
-  }[]
-> {
+/**
+ * The installed chat plugins this host can run. A host reads them once and uses that result
+ * for policies, id collisions and startup, so a receipt that cannot start owns none of them.
+ */
+export async function loadChatPlugins(pluginsDir: string): Promise<InstalledChatPlugin[]> {
   const ids = new Set<string>();
-  return (await usableChatReceipts(pluginsDir)).map(({ descriptor, executable }) => {
+  return (await loadRuntimeReceipts(pluginsDir)).filter(isChatReceipt).flatMap(receipt => {
+    const { id: receiptId, descriptor, files, manifest } = receipt;
+    const executable = manifest.executable + (process.platform === 'win32' ? '.exe' : '');
+    if (!files.some(file => file.path === executable)) {
+      createLogger('core.chat-plugins').warn(
+        {
+          receipt: receiptPath(pluginsDir, receiptId),
+          reason: 'receipt does not own its executable',
+        },
+        `Plugin unavailable. Run archon plugin update ${receiptId} or archon plugin remove ${receiptId}`
+      );
+      return [];
+    }
     if (ids.has(descriptor.id))
       throw new Error(`Duplicate installed chat platform ${descriptor.id}`);
     ids.add(descriptor.id);
-    return { descriptor, argv: [join(pluginsDir, executable)] };
+    return [{ receiptId, descriptor, argv: [join(pluginsDir, executable)] }];
   });
+}
+
+/**
+ * A CLI command passes only the installed plugins: it does not start a configured one to learn
+ * its policy, so there cleanup keeps that platform's workspaces as it does for any platform it
+ * does not know.
+ */
+export function platformPolicies(
+  defaults: readonly PlatformPolicy[],
+  plugins: readonly LoadedChatPlugin[]
+): PlatformPolicy[] {
+  const ids = new Set(plugins.map(({ descriptor }) => descriptor.id));
+  return [
+    ...defaults.filter(policy => !ids.has(policy.id)),
+    ...plugins.map(({ descriptor }) => ({ id: descriptor.id, ...descriptor.policy })),
+  ];
 }

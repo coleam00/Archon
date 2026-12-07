@@ -296,6 +296,12 @@ export interface WorktreeDestroyOptions extends DestroyOptions {
    * the lock may pass this — for anyone else, a lock means "not yours".
    */
   removeLocked?: boolean;
+  /**
+   * Untouched `worktree.copyFiles` copies recorded at creation may go with the checkout.
+   * Only a caller that has ruled out an open PR (merged cleanup) passes this. Unlike
+   * `force`, the provider still reads the checkout and refuses any other work.
+   */
+  removeUntouchedCopies?: boolean;
   /** Expected repository; required for present-checkout removal and absent-path branch cleanup. */
   canonicalRepoPath?: RepoPath;
   /** Delete the remote branch (best-effort, e.g., after PR merge) */

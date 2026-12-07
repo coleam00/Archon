@@ -1,8 +1,8 @@
 /**
  * Worktree file copy utility
  *
- * Copies git-ignored files from the canonical repo to a new worktree
- * based on configuration in .archon/config.yaml
+ * Copies the files listed under `worktree.copyFiles` in .archon/config.yaml from
+ * the canonical repo to a new worktree
  */
 
 import { copyFile, cp, stat, mkdir } from 'fs/promises';

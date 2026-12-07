@@ -487,7 +487,7 @@ describe.skipIf(!baseUrl)('scratch PostgreSQL', () => {
       // The earlier waiter is held again and keeps waiting; nothing fails it.
       expect(await admit(first)).toEqual({ kind: 'run', id: second.run.id, holds: 'slot' });
     } finally {
-      await other.end();
+      await endPgPool(other);
       await harness.close();
     }
   });

@@ -62,6 +62,12 @@ export interface Run {
   origin: RunOrigin;
   status: RunStatus;
   /**
+   * The server reports the run `pending`: created, and not yet claimed by a process. Its
+   * `status` reads `running`, so every list that shows active runs keeps it; its label and
+   * tone say it waits to start. Absent for a run this client assembled.
+   */
+  waitingToStart?: boolean;
+  /**
    * What the server observes about a running run's execution owner. Null or absent when it
    * makes no claim: the run is not running, or the payload carries no observation.
    */
@@ -337,6 +343,7 @@ export function toRun(raw: RawWorkflowRun): Run {
     itemTitle: raw.item_title ?? null,
     progress: raw.progress ?? null,
     status: normalizeStatus(raw.status),
+    waitingToStart: raw.status === 'pending',
     ownerObservation: raw.owner_observation,
     attention: raw.attention ?? null,
     operatorPause: raw.operator_pause ?? null,

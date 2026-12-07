@@ -8,7 +8,6 @@ import { ActiveRunCard } from './ActiveRunCard';
 import { activeRuns, minutesAgo, progressOf, running, visible } from './run-views.test-fixtures';
 
 const {
-  attentionRun,
   bareRun,
   commandRun,
   keyOnlyRun,
@@ -340,18 +339,6 @@ test('a running card displays overdue tools without offering resume', () => {
   expect(html).toContain('no progress');
   expect(html).not.toContain('Resume');
   expect(html).not.toContain('stalled turns…');
-});
-
-test('a run the banner holds leaves its actions to it, and any other keeps them on its card', () => {
-  const promoted = renderToStaticMarkup(
-    <MemoryRouter>
-      <ActiveRunCard run={attentionRun} inputPromoted />
-    </MemoryRouter>
-  );
-  expect(promoted).not.toContain('Resume');
-  const inline = render(attentionRun);
-  expect(inline).toContain('Rotate the key');
-  expect(inline).toContain('Resume');
 });
 
 test.each(['unreachable', 'unknown'] as const)(

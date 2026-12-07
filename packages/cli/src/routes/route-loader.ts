@@ -69,13 +69,18 @@ export async function loadRoute<T>(
   loader: () => Promise<T>,
   options: { providers?: false; database?: boolean } = {}
 ): Promise<T> {
-  const [{ setPlatformPolicies }, { defaultPlatformPolicies }, { loadPlatformPolicies }] =
-    await Promise.all([
-      import('@archon/core/platforms/registry'),
-      import('@archon/adapters/platform-policies'),
-      import('@archon/core/platforms/chat-plugins'),
-    ]);
-  setPlatformPolicies(await loadPlatformPolicies(getPluginsPath(), defaultPlatformPolicies));
+  const [
+    { setPlatformPolicies },
+    { defaultPlatformPolicies },
+    { loadChatPlugins, platformPolicies },
+  ] = await Promise.all([
+    import('@archon/core/platforms/registry'),
+    import('@archon/adapters/platform-policies'),
+    import('@archon/core/platforms/chat-plugins'),
+  ]);
+  setPlatformPolicies(
+    platformPolicies(defaultPlatformPolicies, await loadChatPlugins(getPluginsPath()))
+  );
   if (options.providers !== false) await registerProviders();
   if (options.database) {
     if (!(await usesDatabaseStore())) {
