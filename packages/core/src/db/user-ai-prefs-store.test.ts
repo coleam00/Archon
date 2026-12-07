@@ -21,8 +21,10 @@ mock.module('@archon/paths', () => ({
   })),
 }));
 
+import { UserAiPrefsError } from '@archon/workflows/base-ai-profile';
 import {
   getUserAiPrefs,
+  requireUserAiPrefs,
   setUserTiers,
   setUserAliases,
   setUserDefault,
@@ -134,6 +136,33 @@ describe('user-ai-prefs-store', () => {
         expect(err.message).toMatch(/thinking.*effort:/);
       }
     );
+  });
+
+  describe('requireUserAiPrefs', () => {
+    test.each([
+      ['tiers', '{secret-model'],
+      ['tiers', JSON.stringify({ large: { provider: 'secret-model' } })],
+      ['aliases', JSON.stringify({ 'secret-model': { provider: 'claude', model: 'opus' } })],
+    ])('refuses invalid stored %s without naming the stored value', async (column, raw) => {
+      mockQuery.mockResolvedValueOnce(createQueryResult([prefsRow({ [column]: raw })]));
+      const error = await requireUserAiPrefs(USER).catch((e: unknown) => e);
+      if (!(error instanceof UserAiPrefsError)) throw new Error('expected a refusal');
+      expect(error.problem).toContain(column);
+      expect(`${error.message} ${String(error.cause)}`).not.toContain('secret-model');
+    });
+  });
+
+  // The refusal names these writes as the fix, so each must leave a column that reads back.
+  test('a write to a column removes its invalid entries and keeps the valid ones', async () => {
+    const opus = { provider: 'claude', model: 'opus' };
+    mockQuery.mockResolvedValueOnce(
+      createQueryResult([
+        prefsRow({ aliases: JSON.stringify({ '@keep': opus, unprefixed: opus, '@broken': {} }) }),
+      ])
+    );
+    await setUserAliases(USER, { '@other': null });
+    const [, params] = mockQuery.mock.calls[1] as unknown as [string, unknown[]];
+    expect(JSON.parse(params[2] as string)).toEqual({ '@keep': opus });
   });
 
   describe('setUserTiers', () => {

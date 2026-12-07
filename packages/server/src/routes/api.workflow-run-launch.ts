@@ -433,14 +433,16 @@ async function recordLaunchMessage(
     // Resolve the `small` tier (config tiers + per-user prefs) instead of the raw
     // assistant default (#1855). Both calls never throw.
     void resolveTitleRequest(conv.ai_assistant_type, userId).then(titleRequest =>
-      generateTitleForUser(
-        conv.id,
-        request.message,
-        titleRequest,
-        getArchonWorkspacesPath(),
-        userId,
-        workflowName
-      )
+      titleRequest
+        ? generateTitleForUser(
+            conv.id,
+            request.message,
+            titleRequest,
+            getArchonWorkspacesPath(),
+            userId,
+            workflowName
+          )
+        : undefined
     );
   }
   return true;

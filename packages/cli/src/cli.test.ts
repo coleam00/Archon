@@ -3038,6 +3038,80 @@ it('validate workflows --workflow-source reports the source and only its workflo
   }
 });
 
+// Validate and dry run answer for the CLI user's stored preferences, as a run does: a
+// user-scope alias resolves, and preferences that cannot be used are refused with the fix.
+it('validate and dry run use the CLI user AI preferences and refuse unusable ones', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'archon-validate-prefs-'));
+  const repo = join(root, 'repo');
+  const home = join(root, 'home');
+  const workflows = join(repo, '.archon', 'workflows');
+  mkdirSync(workflows, { recursive: true });
+  mkdirSync(home);
+  expect(spawnSync('git', ['init', '-q', repo]).status).toBe(0);
+  writeFileSync(
+    join(repo, '.archon', 'config.yaml'),
+    'assistant: claude\ndefaults:\n  loadDefaultCommands: false\n  loadDefaultWorkflows: false\n'
+  );
+  for (const [name, model] of [
+    ['aliased', "'@reviewer'"],
+    ['literal', 'sonnet'],
+  ])
+    writeFileSync(
+      join(workflows, `${name}.yaml`),
+      `name: ${name}\ndescription: Probe\nnodes:\n  - id: ask\n    prompt: hi\n    model: ${model}\n`
+    );
+  const git = (...args: string[]) =>
+    expect(
+      spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd: repo }).status
+    ).toBe(0);
+  git('add', '.');
+  git('commit', '-qm', 'workflows');
+  const cli = (args: string[]) =>
+    captureCli([...args, '--cwd', repo], {
+      ARCHON_HOME: home,
+      ARCHON_USER_ID: 'prefs-user',
+      DATABASE_URL: '',
+    });
+  const validate = (name: string) => cli(['validate', 'workflows', name, '--json']);
+  const dryRun = (name: string) =>
+    cli(['workflow', 'run', name, 'hi', '--dry-run', '--default-stubs']);
+  const expectRefused = async (fix: string) => {
+    for (const result of [await validate('aliased'), await dryRun('aliased')]) {
+      expect(result.status, result.stdout + result.stderr).toBe(1);
+      expect(result.stdout + result.stderr).toContain(fix);
+    }
+    for (const result of [await validate('literal'), await dryRun('literal')])
+      expect(result.status, result.stdout + result.stderr).toBe(0);
+  };
+  try {
+    const set = await cli(['ai', 'alias', 'set', '@reviewer', 'claude', 'opus', '--scope', 'user']);
+    expect(set.status, set.stdout + set.stderr).toBe(0);
+    for (const result of [await validate('aliased'), await dryRun('aliased')])
+      expect(result.status, result.stdout + result.stderr).toBe(0);
+
+    const db = new Database(join(home, 'archon.db'));
+    db.run(`UPDATE remote_agent_user_ai_prefs SET aliases = '{"@reviewer":{"provider":"claude"}}'`);
+    db.close();
+    await expectRefused('archon ai alias set <@name> <provider> <model> --scope user');
+
+    const createHost = workflowHost.createCliWorkflowHost;
+    const failingRead = spyOn(workflowHost, 'createCliWorkflowHost').mockImplementation(
+      async (...args) => {
+        const host = await createHost(...args);
+        const getUserAiPrefs = () => Promise.reject(new Error('read failed'));
+        return { ...host, deps: { ...host.deps, getUserAiPrefs } };
+      }
+    );
+    try {
+      await expectRefused('archon doctor');
+    } finally {
+      failingRead.mockRestore();
+    }
+  } finally {
+    await removeTempTree(root);
+  }
+});
+
 // The route resolves cwd to the Git root before validate runs, and a named workflow
 // filters results; neither may hide a plugin manifest's unknown keys.
 it('validate names unknown keys in the manifest of the plugin directory it runs in', async () => {

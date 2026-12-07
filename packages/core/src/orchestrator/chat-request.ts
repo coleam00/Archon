@@ -7,7 +7,11 @@ import {
 } from '@archon/providers';
 import type { ResolvedWorkflow } from '@archon/workflows/schemas/workflow';
 import {
-  buildAiProfile,
+  buildBaseAiProfile,
+  readUserAiPrefs,
+  UserAiPrefsError,
+} from '@archon/workflows/base-ai-profile';
+import {
   isLiteralSpec,
   isTierName,
   resolveModelSpec,
@@ -16,6 +20,7 @@ import {
   tierResolutionMessage,
   TierResolutionError,
   type ModelAliasPreset,
+  type ResolvedAiProfile,
   type TierName,
 } from '@archon/workflows/model-validation';
 import type { IPlatformAdapter, Conversation, Codebase } from '../types';
@@ -29,7 +34,7 @@ import {
   resolveUserProviderCredentials,
   type UserProviderCredential,
 } from '../credentials/user-provider-resolution';
-import { getUserAiPrefs, type UserAiPrefs } from '../db/user-ai-prefs-store';
+import { requireUserAiPrefs, type UserAiPrefs } from '../db/user-ai-prefs-store';
 import { loadConfig } from '../config/config-loader';
 import type { MergedConfig } from '../config/config-types';
 import { getCodebaseEnvVars } from '../db/env-vars';
@@ -73,7 +78,7 @@ interface ResolvedModelRequest {
 }
 
 export function resolveModelRequest(
-  aiProfile: ReturnType<typeof buildAiProfile>,
+  aiProfile: ResolvedAiProfile,
   modelRef: string,
   fallbackProvider: string
 ): ResolvedModelRequest {
@@ -96,7 +101,7 @@ export function resolveModelRequest(
  *      `default_provider` matches the effective provider (a stale pin must
  *      never ride a different provider). Routed through resolveModelRequest so
  *      `@alias` and tier refs keep working; an unresolvable ref (e.g. deleted
- *      alias) degrades to the tier path with a warning instead of failing chat.
+ *      alias) throws `UserAiPrefsError`, since another model is not the one pinned.
  *   2. tier `large` from CONFIGURED tiers (user > repo > global).
  *   3. install `assistants.<p>.model` — outranks the BUILT-IN tier default
  *      only, never a configured tier ('inherit' means "SDK default", skip).
@@ -107,7 +112,7 @@ export function resolveModelRequest(
  * to the previous `resolveModelRequest(aiProfile, 'large', provider)` call.
  */
 export function resolveChatModelRequest(
-  aiProfile: ReturnType<typeof buildAiProfile>,
+  aiProfile: ResolvedAiProfile,
   configuredProviderKey: string,
   userAiPrefs: UserAiPrefs,
   config: Pick<MergedConfig, 'assistants' | 'tiers'>
@@ -119,10 +124,7 @@ export function resolveChatModelRequest(
     try {
       return resolveModelRequest(aiProfile, userAiPrefs.defaultModel, configuredProviderKey);
     } catch (err) {
-      getLog().warn(
-        { err: err as Error, defaultModel: userAiPrefs.defaultModel },
-        'orchestrator.user_default_model_invalid'
-      );
+      throw new UserAiPrefsError('default model', err);
     }
   }
   const request = resolveTierRequestFor(aiProfile, 'large', configuredProviderKey, 'chat');
@@ -147,7 +149,7 @@ export function resolveChatModelRequest(
  * resolves through (#3007): a missing tier is never filled from `assistants.<p>.model`.
  */
 function resolveTierRequestFor(
-  aiProfile: ReturnType<typeof buildAiProfile>,
+  aiProfile: ResolvedAiProfile,
   tier: TierName,
   provider: string,
   purpose: string
@@ -173,7 +175,7 @@ export interface TitleRequest {
  * the caller passes one.
  */
 export function titleRequestOptions(
-  aiProfile: ReturnType<typeof buildAiProfile>,
+  aiProfile: ResolvedAiProfile,
   providerKey: string,
   config: Pick<MergedConfig, 'assistants'>,
   env?: Record<string, string>
@@ -207,38 +209,25 @@ export function titleRequestOptions(
  * already-loaded config and profile instead; both paths build options through
  * `titleRequestOptions`.
  *
- * NEVER THROWS — degrades to `{ provider: fallbackProvider, options: {} }`
- * (the legacy behavior) so fire-and-forget callers stay safe.
+ * NEVER THROWS, so fire-and-forget callers stay safe. Returns undefined when the user's
+ * AI preferences cannot be used: the title is skipped, not generated on another model. Any
+ * other failure degrades to `{ provider: fallbackProvider, options: {} }`.
  */
 export async function resolveTitleRequest(
   fallbackProvider: string,
   userId?: string,
   repoPath?: string
-): Promise<TitleRequest> {
+): Promise<TitleRequest | undefined> {
   try {
     const config = await loadConfig(repoPath);
-    const userAiPrefs = userId ? await resolveUserAiPrefsForChat(userId) : {};
-    let configuredProviderKey = userAiPrefs.defaultProvider ?? fallbackProvider;
-    let aiProfile: ReturnType<typeof buildAiProfile>;
-    try {
-      aiProfile = buildAiProfile(configuredProviderKey, {
-        repoTiers: config.tiers,
-        repoAliases: config.aliases,
-        userTiers: userAiPrefs.tiers,
-        userAliases: userAiPrefs.aliases,
-      });
-    } catch (profileErr) {
-      // Structurally invalid STORED prefs must not break title generation —
-      // degrade to config-only (mirrors prepareChatTurnRequest).
-      getLog().warn({ err: profileErr as Error, userId }, 'orchestrator.title_prefs_invalid');
-      configuredProviderKey = fallbackProvider;
-      aiProfile = buildAiProfile(configuredProviderKey, {
-        repoTiers: config.tiers,
-        repoAliases: config.aliases,
-      });
-    }
+    const { configuredProviderKey, aiProfile } = await resolveChatProfile(
+      userId,
+      fallbackProvider,
+      config
+    );
     return titleRequestOptions(aiProfile, configuredProviderKey, config);
   } catch (err) {
+    if (err instanceof UserAiPrefsError) return undefined;
     getLog().warn(
       { err: err as Error, fallbackProvider },
       'orchestrator.title_request_resolve_failed'
@@ -290,23 +279,6 @@ export async function resolveUserProviderEnvForChat(userId: string): Promise<{
 }
 
 /**
- * Resolve the user's personal AI prefs (tiers / aliases / default assistant)
- * for a direct-chat turn (Phase 3). Folded into `buildAiProfile` as the
- * highest-precedence layer.
- *
- * NEVER THROWS — returns `{}` on any failure so model resolution falls back
- * to install-wide config exactly as before.
- */
-export async function resolveUserAiPrefsForChat(userId: string): Promise<UserAiPrefs> {
-  try {
-    return await getUserAiPrefs(userId);
-  } catch (err) {
-    getLog().warn({ err: err as Error, userId }, 'orchestrator.user_ai_prefs_resolve_failed');
-    return {};
-  }
-}
-
-/**
  * Conversations (DB ids) already nudged about a tier fallback. Process-lifetime
  * memory is intentional and sufficient: the nudge is a discovery aid, not
  * state — a server restart re-nudging once per conversation is acceptable.
@@ -341,7 +313,8 @@ export interface ChatTurnRequest {
 /**
  * Resolve the provider, model, env and system prompt for one direct-chat turn, and start
  * title generation for an untitled conversation. Throws `ConnectedCredentialUnavailableError`
- * when the turn's vendor has a connected credential that cannot be used.
+ * when the turn's vendor has a connected credential that cannot be used, and
+ * `UserAiPrefsError` when the user's stored AI preferences cannot be used.
  */
 export async function prepareChatTurnRequest(
   input: ChatTurnRequestInput
@@ -359,15 +332,11 @@ export async function prepareChatTurnRequest(
     cwd,
   } = input;
   const executionUserId = resolveChatExecutionUser(userId, conversation, conversationId);
-  // Per-user AI prefs (Phase 3): the user's tiers/aliases/default-assistant
-  // override install config (highest precedence). `{}` (no identity, no row,
-  // or DB failure) keeps config-only behavior byte-for-byte.
-  const userAiPrefs = executionUserId ? await resolveUserAiPrefsForChat(executionUserId) : {};
-  const { configuredProviderKey, aiProfile } = resolveChatProfile(
-    userAiPrefs,
+  // The user's tiers, aliases and default assistant override install config.
+  const { userAiPrefs, configuredProviderKey, aiProfile } = await resolveChatProfile(
+    executionUserId,
     conversation.ai_assistant_type,
-    config,
-    executionUserId
+    config
   );
   // Main chat model: per-user default_model > configured `large` tier >
   // install assistants.<p>.model > built-in tier default (#1998).
@@ -466,36 +435,32 @@ function resolveChatExecutionUser(
   return executionUserId;
 }
 
-function resolveChatProfile(
-  userAiPrefs: UserAiPrefs,
+/**
+ * The profile a chat turn or title resolves through. Both always need the user's
+ * preferences (the default provider and a tier), so preferences that cannot be used throw.
+ */
+async function resolveChatProfile(
+  userId: string | undefined,
   fallbackProvider: string,
-  config: MergedConfig,
-  executionUserId: string | undefined
-): { configuredProviderKey: string; aiProfile: ReturnType<typeof buildAiProfile> } {
-  let configuredProviderKey = userAiPrefs.defaultProvider ?? fallbackProvider;
-  let aiProfile: ReturnType<typeof buildAiProfile>;
-  try {
-    aiProfile = buildAiProfile(configuredProviderKey, {
-      repoTiers: config.tiers,
-      repoAliases: config.aliases,
-      userTiers: userAiPrefs.tiers,
-      userAliases: userAiPrefs.aliases,
-    });
-  } catch (profileErr) {
-    // Structurally invalid STORED prefs (corrupt DB row) must not break the
-    // user's chat — degrade to config-only. A broken config layer still
-    // fails fast: the rebuild rethrows the same error.
-    getLog().error(
-      { err: profileErr as Error, userId: executionUserId },
-      'orchestrator.user_ai_prefs_profile_invalid'
-    );
-    configuredProviderKey = fallbackProvider;
-    aiProfile = buildAiProfile(configuredProviderKey, {
-      repoTiers: config.tiers,
-      repoAliases: config.aliases,
-    });
-  }
-  return { configuredProviderKey, aiProfile };
+  config: MergedConfig
+): Promise<{
+  userAiPrefs: UserAiPrefs;
+  configuredProviderKey: string;
+  aiProfile: ResolvedAiProfile;
+}> {
+  const userAiPrefs: UserAiPrefs | UserAiPrefsError = userId
+    ? await readUserAiPrefs(() => requireUserAiPrefs(userId))
+    : {};
+  if (userAiPrefs instanceof UserAiPrefsError) throw userAiPrefs;
+  return {
+    userAiPrefs,
+    configuredProviderKey: userAiPrefs.defaultProvider ?? fallbackProvider,
+    aiProfile: buildBaseAiProfile(userAiPrefs, {
+      assistant: fallbackProvider,
+      tiers: config.tiers,
+      aliases: config.aliases,
+    }),
+  };
 }
 
 async function reportTierFallback(

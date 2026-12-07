@@ -1,5 +1,6 @@
 import type { DagNode } from '../schemas';
-import { buildAiProfile, isAliasRef, resolveModelRef } from '../model-validation';
+import { buildBaseAiProfile, UserAiPrefsError } from '../base-ai-profile';
+import { isAliasRef, resolveModelRef } from '../model-validation';
 import type { ResolvedAiProfile } from '../model-validation';
 import type { ResourceValidation, ValidatedWorkflow } from './context';
 import type { ValidationConfig, ValidationIssue } from './types';
@@ -14,9 +15,10 @@ export function buildValidationAiProfile(
   issues: ValidationIssue[]
 ): ResolvedAiProfile | undefined {
   try {
-    return buildAiProfile(config?.assistant ?? defaultProvider, {
-      repoTiers: config?.tiers,
-      repoAliases: config?.aliases,
+    return buildBaseAiProfile(config?.userAiPrefs ?? {}, {
+      assistant: config?.assistant ?? defaultProvider,
+      tiers: config?.tiers,
+      aliases: config?.aliases,
     });
   } catch (error) {
     issues.push({
@@ -29,6 +31,16 @@ export function buildValidationAiProfile(
   }
 }
 
+function userAiPrefsIssue(error: UserAiPrefsError, nodeId?: string): ValidationIssue {
+  return {
+    level: 'error',
+    ...(nodeId !== undefined ? { nodeId } : {}),
+    field: 'model',
+    message: error.problem,
+    hint: error.fix,
+  };
+}
+
 function validateModelRef(
   validation: ResourceValidation,
   ref: NonNullable<DagNode['model']>,
@@ -38,6 +50,10 @@ function validateModelRef(
   try {
     resolveModelRef(validation.aiProfile, ref);
   } catch (error) {
+    if (error instanceof UserAiPrefsError) {
+      validation.issues.push(userAiPrefsIssue(error, nodeId));
+      return;
+    }
     validation.issues.push({
       level: 'error',
       ...(nodeId !== undefined ? { nodeId } : {}),
@@ -66,6 +82,11 @@ export function validateWorkflowModel(
 }
 
 export function validateNodeModel(validation: ResourceValidation, node: DagNode): void {
+  const userPrefsError = validation.aiProfile?.userPrefsError;
+  // The run refuses to start a child run on a profile that lacks the user's preferences.
+  if (node.kind === 'workflow' && userPrefsError) {
+    validation.issues.push(userAiPrefsIssue(userPrefsError, node.id));
+  }
   if (!('model' in node) || !node.model) return;
   if (validation.requiresPortableModelRefs && isAliasRef(node.model)) {
     validation.issues.push({

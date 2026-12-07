@@ -14,15 +14,16 @@
  */
 import { pool, getDialect } from './connection';
 import { createLogger } from '@archon/paths';
+import { UserAiPrefsError } from '@archon/workflows/base-ai-profile';
 import {
-  rawAliasesConfigSchema,
-  rawTiersConfigSchema,
+  modelAliasPresetSchema,
+  tierNameSchema,
   type RawAliasEntry,
   type RawAliasesConfig,
   type RawTiersConfig,
   type TierName,
 } from '@archon/workflows/schemas/model-binding';
-import type { ZodType } from 'zod';
+import { z, type ZodType } from 'zod';
 
 let cachedLog: ReturnType<typeof createLogger> | undefined;
 function getLog(): ReturnType<typeof createLogger> {
@@ -48,33 +49,46 @@ export interface UserAiPrefs {
 export type UserTiersPatch = Partial<Record<TierName, RawAliasEntry | null>>;
 export type UserAliasesPatch = Record<string, RawAliasEntry | null>;
 
-function parseJsonColumn<T>(
-  userId: string,
-  column: string,
+const userAliasNameSchema = z.string().startsWith('@');
+
+interface StoredEntries {
+  /** The entries that are valid on their own. */
+  valid: Record<string, RawAliasEntry>;
+  /** Why the column as a whole is not valid. Names fields, never stored values. */
+  error?: Error;
+}
+
+function parseEntriesColumn(
+  column: 'tiers' | 'aliases',
   raw: string | null,
-  schema: ZodType<T>
-): T | undefined {
-  if (!raw) return undefined;
+  nameSchema: ZodType<string>
+): StoredEntries {
+  if (!raw) return { valid: {} };
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw);
-  } catch (err) {
-    // A corrupt column must not break model resolution — log and behave as unset.
-    getLog().error({ err: err as Error, userId, column }, 'db.user_ai_prefs_parse_failed');
-    return undefined;
+  } catch {
+    // The parser's message quotes the stored text.
+    return { valid: {}, error: new Error(`Stored '${column}' is not JSON`) };
+  }
+  const entries = z.record(z.string(), z.unknown()).safeParse(parsed);
+  if (!entries.success) {
+    return { valid: {}, error: new Error(`Stored '${column}' is not an object`) };
   }
 
-  const result = schema.safeParse(parsed);
-  if (!result.success) {
-    const issues = result.error.issues
-      .map(issue => `${issue.path.join('.') || '<root>'}: ${issue.message}`)
-      .join('; ');
-    const err = new Error(`Invalid stored AI preferences in '${column}': ${issues}`);
-    // Treat only the invalid column as unset so valid preferences in the row survive.
-    getLog().error({ err, userId, column }, 'db.user_ai_prefs_validation_failed');
-    return undefined;
+  const valid: Record<string, RawAliasEntry> = {};
+  const problems: string[] = [];
+  for (const [storedName, storedEntry] of Object.entries(entries.data)) {
+    const name = nameSchema.safeParse(storedName);
+    const entry = modelAliasPresetSchema.safeParse(storedEntry);
+    if (name.success && entry.success) valid[name.data] = entry.data;
+    if (!name.success) problems.push('an entry name is not valid');
+    for (const issue of entry.error?.issues ?? []) {
+      problems.push(`${issue.path.join('.') || 'entry'}: ${issue.message}`);
+    }
   }
-  return result.data;
+  if (problems.length === 0) return { valid };
+  return { valid, error: new Error(`Stored '${column}' is not valid: ${problems.join('; ')}`) };
 }
 
 /** The columns of a `remote_agent_user_ai_prefs` row this store reads. */
@@ -85,8 +99,13 @@ interface UserAiPrefsRow {
   default_model: string | null;
 }
 
-/** Fetch a user's AI prefs. Returns `{}` when the user has no row. */
-export async function getUserAiPrefs(userId: string): Promise<UserAiPrefs> {
+interface StoredUserAiPrefs {
+  /** Everything stored that is valid. */
+  prefs: UserAiPrefs;
+  invalid: { column: 'tiers' | 'aliases'; error: Error }[];
+}
+
+async function readStoredUserAiPrefs(userId: string): Promise<StoredUserAiPrefs> {
   let result: Awaited<ReturnType<typeof pool.query<UserAiPrefsRow>>>;
   try {
     result = await pool.query<UserAiPrefsRow>(
@@ -94,21 +113,49 @@ export async function getUserAiPrefs(userId: string): Promise<UserAiPrefs> {
       [userId]
     );
   } catch (err) {
-    // Log here so a query failure is distinguishable from a parse failure
-    // in caller logs; callers own the fallback policy (rethrow).
     getLog().error({ err: err as Error, userId }, 'db.user_ai_prefs_read_failed');
     throw err;
   }
   const row = result.rows[0];
-  if (!row) return {};
-  const tiers = parseJsonColumn(userId, 'tiers', row.tiers, rawTiersConfigSchema);
-  const aliases = parseJsonColumn(userId, 'aliases', row.aliases, rawAliasesConfigSchema);
+  if (!row) return { prefs: {}, invalid: [] };
+  const tiers = parseEntriesColumn('tiers', row.tiers, tierNameSchema);
+  const aliases = parseEntriesColumn('aliases', row.aliases, userAliasNameSchema);
   return {
-    ...(tiers !== undefined ? { tiers } : {}),
-    ...(aliases !== undefined ? { aliases } : {}),
-    ...(row.default_provider ? { defaultProvider: row.default_provider } : {}),
-    ...(row.default_model ? { defaultModel: row.default_model } : {}),
+    prefs: {
+      ...(Object.keys(tiers.valid).length > 0 ? { tiers: tiers.valid } : {}),
+      ...(Object.keys(aliases.valid).length > 0 ? { aliases: aliases.valid } : {}),
+      ...(row.default_provider ? { defaultProvider: row.default_provider } : {}),
+      ...(row.default_model ? { defaultModel: row.default_model } : {}),
+    },
+    invalid: [
+      ...(tiers.error ? [{ column: 'tiers' as const, error: tiers.error }] : []),
+      ...(aliases.error ? [{ column: 'aliases' as const, error: aliases.error }] : []),
+    ],
   };
+}
+
+/**
+ * The preferences a settings surface shows and edits: `{}` without a row, and without the
+ * entries that are not valid, so the settings still open and the next write to the column
+ * removes those entries. To resolve a model, use {@link requireUserAiPrefs}.
+ */
+export async function getUserAiPrefs(userId: string): Promise<UserAiPrefs> {
+  const { prefs, invalid } = await readStoredUserAiPrefs(userId);
+  for (const { column, error } of invalid) {
+    getLog().error({ err: error, userId, column }, 'db.user_ai_prefs_validation_failed');
+  }
+  return prefs;
+}
+
+/**
+ * The preferences a run or chat resolves models with. Throws {@link UserAiPrefsError} when
+ * any stored entry is not valid, since leaving it out would pick another model.
+ */
+export async function requireUserAiPrefs(userId: string): Promise<UserAiPrefs> {
+  const { prefs, invalid } = await readStoredUserAiPrefs(userId);
+  const [first] = invalid;
+  if (first) throw new UserAiPrefsError(first.column, first.error);
+  return prefs;
 }
 
 /** Upsert one column on the user's row (creates the row when absent). */

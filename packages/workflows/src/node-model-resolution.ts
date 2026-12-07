@@ -131,10 +131,12 @@ export function workflowProviderConflict(
   workflow: AuthoredWorkflowModel,
   aiProfile: ResolvedAiProfile | undefined
 ): NodeModelResolution['providerConflict'] {
+  // An unused workflow-level ref must not refuse the run; a node that uses it does.
+  if (!aiProfile || aiProfile.userPrefsError) return undefined;
   const { provider, model } =
     (workflow as WithAuthoredWorkflowModel)[AUTHORED_WORKFLOW_MODEL] ?? workflow;
   const modelRef = selectModelRef(model, aiProfile);
-  if (!aiProfile || !modelRef) return undefined;
+  if (!modelRef) return undefined;
   const preset = findModelRefPreset(aiProfile, modelRef);
   return preset ? providerConflict(provider, preset, modelRef).providerConflict : undefined;
 }

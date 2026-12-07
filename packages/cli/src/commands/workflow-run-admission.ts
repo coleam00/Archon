@@ -67,7 +67,7 @@ import {
   countWorkflowSources,
   emitDeprecationNotice,
   emitParseWarnings,
-  resolveCliUserRecordId,
+  resolveCliUserRecord,
 } from './workflow-run-preflight';
 
 /** One attempt of `workflowRunCommand`, with the owner that reclaims its captured source. */
@@ -126,6 +126,8 @@ export interface RunSelection extends RunSourceSlot {
  */
 export interface OwnedRunAdmission extends RunSelection {
   readonly cliUserId: string | undefined;
+  /** Why the CLI user's record could not be read, when it could not. */
+  readonly cliUserLookupError: Error | undefined;
   /**
    * Per-dispatch --base override, normalized once. `resolveLaunchBase` ranks it above the
    * item's landing branch; the result wins over repo config + the codebase default for
@@ -560,10 +562,11 @@ export async function admitRunExecution(
   // chat dispatch enforce `requires: [github]` identically.
   await assertCliWorkflowRequirementsMet(host, workflow);
 
-  const cliUserId = await resolveCliUserRecordId(host);
+  const { cliUserId, cliUserLookupError } = await resolveCliUserRecord(host);
   return {
     ...selection,
     cliUserId,
+    cliUserLookupError,
     flagBase,
     pinnedEnabled,
     wantsIsolation,
@@ -710,6 +713,7 @@ async function prepareCredentialPreflight(
     aiConfigurationRun: preCreatedRun ?? admission.aiConfigurationRun,
     ...(preCreatedRun ? { inheritAiConfiguration: true } : {}),
     userId: preCreatedRun ? (preCreatedRun.user_id ?? undefined) : admission.cliUserId,
+    ...(preCreatedRun ? {} : { userLookupError: admission.cliUserLookupError }),
     ...(admission.isContinuation && continuationRun
       ? { continuationRun }
       : {

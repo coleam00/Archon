@@ -312,7 +312,7 @@ curl -X POST http://localhost:3090/api/workflows/validate \
 Query parameters:
 - `cwd` (optional) -- A registered project to check the workflow's resources against
 
-Returns `{ valid, issues, errors? }` and saves nothing. `issues[]` holds each finding as `{ level: "error" | "warning", nodeId?, field, message, hint? }`, as `archon validate workflows` reports it. A definition that does not load gives its load error, one issue per failing node when the engine knows the node, and `errors` repeats that load error as one string. A definition that loads gives its parse warnings. With `cwd`, it also gives the resource checks against that project (commands, scripts, MCP configs, skills and models), and `valid` is false when any issue is an error. Without `cwd`, `valid` is false only when the definition does not load.
+Returns `{ valid, issues, errors? }` and saves nothing. `issues[]` holds each finding as `{ level: "error" | "warning", nodeId?, field, message, hint? }`, as `archon validate workflows` reports it. A definition that does not load gives its load error, one issue per failing node when the engine knows the node, and `errors` repeats that load error as one string. A definition that loads gives its parse warnings. With `cwd`, it also gives the resource checks against that project (commands, scripts, MCP configs, skills and models), and `valid` is false when any issue is an error. Without `cwd`, `valid` is false only when the definition does not load. Models resolve with the requesting user's [AI preferences](#per-user-ai-preferences); when those are needed and cannot be used, each affected node gets an error issue whose `hint` names the fix.
 
 Workflow names follow one rule in GET, PUT and DELETE: a name may sit one folder deep, such as `triage/review`, sent percent-encoded (`triage%2Freview`).
 
@@ -781,7 +781,7 @@ curl -X PATCH http://localhost:3090/api/config/aliases \
 
 ## Per-User AI Preferences
 
-Each user can override the install-wide model config with **personal** tiers, `@custom` aliases, and a default assistant — the highest-precedence resolver layer, applied to runs and chats *they* start. These routes require a resolved web identity (`X-Archon-User` header or a Better Auth session) but **no** `TOKEN_ENCRYPTION_KEY` — model names aren't secrets. Without an identity they return `401`, and model resolution stays config-only (solo installs are unchanged).
+Each user can override the install-wide model config with **personal** tiers, `@custom` aliases, and a default assistant — the highest-precedence resolver layer, applied to runs and chats *they* start. These routes require a resolved web identity (`X-Archon-User` header or a Better Auth session) but **no** `TOKEN_ENCRYPTION_KEY` — model names aren't secrets. Without an identity they return `401`, and model resolution stays config-only (solo installs are unchanged). A run or chat that needs preferences that cannot be read or are not valid is refused, not run on the install config; see [`ai`](/reference/cli/#ai).
 
 | Method | Path | Description |
 |--------|------|-------------|

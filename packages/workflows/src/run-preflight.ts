@@ -17,14 +17,20 @@ import {
 import type { RunAiConfigurationSnapshot } from './schemas/run-ai-configuration';
 import type { CredentialSource, CredentialStatus } from '@archon/provider-contract';
 import type { StoredProviderCredential, WorkflowConfig, WorkflowDeps } from './deps';
-import type { ResolvedWorkflow, WorkflowRun } from './schemas';
+import type { DagNode, IncludeDirective, ResolvedWorkflow, WorkflowRun } from './schemas';
+import {
+  buildBaseAiProfile,
+  readUserAiPrefs,
+  type UserAiPrefsError,
+  type UserAiPrefsLayer,
+} from './base-ai-profile';
+import { readComposedFanOutBody } from './compiled-command';
 import {
   assistantModelDefaults,
   resolveWorkflowModelScope,
   type WorkflowModelScope,
 } from './node-model-resolution';
 import {
-  buildAiProfile,
   applyResolvedRunModelOverrides,
   createRunModelBindingsMetadata,
   readRunModelBindingsMetadata,
@@ -47,11 +53,12 @@ import { createLogger } from '@archon/paths';
 export { assistantModelDefaults, resolveWorkflowModelScope } from './node-model-resolution';
 
 const log = createLogger('workflow.run-preflight');
-type UserAiPrefsLayer = Awaited<ReturnType<NonNullable<WorkflowDeps['getUserAiPrefs']>>>;
 
 export interface RunAiConfigurationOptions {
   codebaseId?: string;
   userId?: string;
+  /** Why the starting user's record could not be read; their preferences are then unknown. */
+  userLookupError?: Error;
   continuationRun?: WorkflowRun;
   aiConfigurationRun?: WorkflowRun;
   inheritAiConfiguration?: boolean;
@@ -147,7 +154,11 @@ async function prepareAiConfiguration(
   if (snapshot) restoreRunAiConfigurationDefaults(deps.providers, config, snapshot);
   const baseAiProfile = snapshot
     ? snapshot.baseAiProfile
-    : await buildBaseAiProfile(deps, executionUserId, fileConfig, effectiveRunConfig);
+    : buildBaseAiProfile(
+        await loadRunUserAiPrefs(deps, executionUserId, options.userLookupError),
+        fileConfig,
+        effectiveRunConfig?.layer
+      );
   const resolvedModelOverrides = resolveModelOverrides(
     deps.providers,
     options,
@@ -155,6 +166,7 @@ async function prepareAiConfiguration(
     baseAiProfile
   );
   const aiProfile = applyResolvedRunModelOverrides(baseAiProfile, resolvedModelOverrides);
+  assertUserAiPrefsNotNeeded(workflow, config, aiProfile);
   const modelBindingsMetadata = createRunModelBindingsMetadata(resolvedModelOverrides, aiProfile);
   const initialScope = resolveWorkflowModelScope(
     workflow,
@@ -263,57 +275,53 @@ function overridesAiConfiguration(options: RunAiConfigurationOptions): boolean {
   );
 }
 
-/** The run's AI profile from its run config, the user's stored preferences and the file config. */
-async function buildBaseAiProfile(
+/** The preferences of the user the run executes as; none without a user or a database. */
+async function loadRunUserAiPrefs(
   deps: Pick<WorkflowDeps, 'getUserAiPrefs'>,
   executionUserId: string | undefined,
-  fileConfig: WorkflowConfig,
-  effectiveRunConfig: WorkflowRunConfigInput | undefined
-): Promise<ResolvedAiProfile> {
-  const userAiPrefs = await loadUserAiPrefs(deps, executionUserId);
-  const runLayer = effectiveRunConfig?.layer;
-  try {
-    return buildAiProfile(
-      runLayer?.assistant ?? userAiPrefs.defaultProvider ?? fileConfig.assistant,
-      {
-        repoTiers: fileConfig.tiers,
-        repoAliases: fileConfig.aliases,
-        userTiers: userAiPrefs.tiers,
-        userAliases: userAiPrefs.aliases,
-        runTiers: runLayer?.tiers,
-        runAliases: runLayer?.aliases,
-      }
-    );
-  } catch (error) {
-    // Corrupt stored preferences degrade to config-only. Invalid file or run
-    // configuration still fails when rebuilt without the stored preferences.
-    log.error(
-      { err: error as Error, userId: executionUserId },
-      'workflow.user_ai_prefs_profile_invalid'
-    );
-    return buildAiProfile(runLayer?.assistant ?? fileConfig.assistant, {
-      repoTiers: fileConfig.tiers,
-      repoAliases: fileConfig.aliases,
-      runTiers: runLayer?.tiers,
-      runAliases: runLayer?.aliases,
-    });
-  }
+  userLookupError: Error | undefined
+): Promise<UserAiPrefsLayer | UserAiPrefsError> {
+  const { getUserAiPrefs } = deps;
+  if (!getUserAiPrefs) return {};
+  if (userLookupError) return readUserAiPrefs(() => Promise.reject(userLookupError));
+  return executionUserId ? readUserAiPrefs(() => getUserAiPrefs(executionUserId)) : {};
 }
 
-async function loadUserAiPrefs(
-  deps: Pick<WorkflowDeps, 'getUserAiPrefs'>,
-  executionUserId: string | undefined
-): Promise<UserAiPrefsLayer> {
-  if (!executionUserId || !deps.getUserAiPrefs) return {};
-  try {
-    return await deps.getUserAiPrefs(executionUserId);
-  } catch (error) {
-    log.warn(
-      { err: error as Error, userId: executionUserId },
-      'workflow.user_ai_prefs_resolve_failed'
-    );
-    return {};
-  }
+/**
+ * Refuse a workflow that resolves a model through user preferences that could not be used.
+ * One whose nodes all resolve without them passes. A child run resolves its own nodes
+ * against this run's recorded profile, so a workflow that starts one needs them.
+ */
+export function assertUserAiPrefsNotNeeded(
+  workflow: ResolvedWorkflow,
+  config: WorkflowConfig,
+  aiProfile: ResolvedAiProfile
+): void {
+  const { userPrefsError } = aiProfile;
+  if (!userPrefsError) return;
+  if (startsChildRun(workflow.nodes)) throw userPrefsError;
+  const assistantModels = assistantModelDefaults(config);
+  walkProviderInvokingNodes(
+    workflow.nodes,
+    {
+      scope: resolveWorkflowModelScope(workflow, config.assistant, assistantModels, aiProfile),
+      assistantModels,
+      aiProfile,
+      persistSessions: false,
+    },
+    ({ resolved }) => {
+      if (!resolved.ok) throw resolved.error;
+    }
+  );
+}
+
+function startsChildRun(nodes: readonly (DagNode | IncludeDirective)[]): boolean {
+  return nodes.some(
+    node =>
+      node.kind === 'workflow' ||
+      (node.kind === 'loop_group' && startsChildRun(node.loop_group.nodes)) ||
+      startsChildRun(readComposedFanOutBody(node) ?? [])
+  );
 }
 
 /** Recorded overrides win, then a continuation's persisted bindings, then this dispatch's. */

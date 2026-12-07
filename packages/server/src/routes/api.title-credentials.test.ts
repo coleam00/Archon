@@ -122,6 +122,7 @@ mock.module('../../../core/src/config/config-loader', () => ({
 }));
 mock.module('../../../core/src/db/user-ai-prefs-store', () => ({
   getUserAiPrefs: async () => ({}),
+  requireUserAiPrefs: async () => ({}),
 }));
 const listCredentials = mock(async (_userId: string) => []);
 mock.module('../../../core/src/db/user-provider-key-store', () => ({

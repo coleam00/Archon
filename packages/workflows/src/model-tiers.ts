@@ -89,12 +89,22 @@ export function resolveTierWithFallback(
   throw new TierResolutionError(tierResolutionMessage(tier, profile.defaultProvider));
 }
 
+/**
+ * The preset `profile` binds a tier or `@alias` name to. Throws when only the user's
+ * preferences could say and they could not be used. Every lookup goes through here.
+ */
+export function findPreset(profile: ResolvedAiProfile, name: string): ModelAliasPreset | undefined {
+  const preset = profile.aliases[name];
+  if (preset === undefined && profile.userPrefsError) throw profile.userPrefsError;
+  return preset;
+}
+
 export function findTierPreset(
   profile: ResolvedAiProfile,
   tier: TierName
 ): { preset: ModelAliasPreset; matchedTier: TierName } | undefined {
   for (const candidate of TIER_FALLBACK[tier]) {
-    const preset = profile.aliases[candidate];
+    const preset = findPreset(profile, candidate);
     if (preset) return { preset, matchedTier: candidate };
   }
   return undefined;

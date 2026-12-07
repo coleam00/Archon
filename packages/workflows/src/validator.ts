@@ -10,6 +10,7 @@
  * validator in `validator/`.
  */
 import { NoDefaultProviderError, type ProviderRegistry } from '@archon/provider-contract';
+import { UserAiPrefsError } from './base-ai-profile';
 import { walkProviderInvokingNodes } from './dag/capability-preflight';
 import { readComposedFanOutBody } from './compiled-command';
 import { TierResolutionError } from './model-validation';
@@ -157,6 +158,7 @@ function unsetModelScope(effort: WorkflowModelScope['effort']): WorkflowModelSco
 function recordedModelRefError(error: unknown): boolean {
   return (
     error instanceof TierResolutionError ||
+    error instanceof UserAiPrefsError ||
     (error instanceof Error && error.message.startsWith('Unknown alias '))
   );
 }

@@ -10,6 +10,7 @@ import type {
 } from '@archon/providers/types';
 import type { StoredProviderCredential, WorkflowConfig } from './deps';
 import type { WorkflowRun } from './schemas';
+import { UserAiPrefsError } from './base-ai-profile';
 import { makeTestResolvedWorkflow, makeTestComposedWorkflow, makeTestWorkflow } from './test-utils';
 import {
   prepareRunAiConfiguration,
@@ -565,6 +566,78 @@ test('restoration skips user preferences and native model rediscovery', async ()
   expect(resumed.config.assistants.pi?.model).toBe('openai/native-model');
   expect(getUserAiPrefs).toHaveBeenCalledTimes(1);
   expect(provider.resolveCredentialModel).toHaveBeenCalledTimes(1);
+});
+
+describe('user AI preferences that cannot be used', () => {
+  const failing = async () => {
+    throw new Error('db down');
+  };
+  const sealRunConfig = () => ({
+    version: 1 as const,
+    source: { kind: 'cli' as const, label: 'test' },
+    ciphertext: 'test',
+    keys: ['tiers'],
+  });
+  const start = (
+    workflow: ReturnType<typeof makeTestResolvedWorkflow>,
+    options: Parameters<typeof prepareRunAiConfiguration>[3] = {}
+  ) =>
+    prepareRunAiConfiguration(
+      { ...fixture().deps, getUserAiPrefs: failing, sealRunConfig },
+      workflow,
+      '/p',
+      { userId: 'u', ...options }
+    );
+  const agent = (model?: string | string[]) =>
+    makeTestResolvedWorkflow({
+      name: 'ai',
+      nodes: [{ id: 'a', prompt: 'a', provider: 'claude', ...(model ? { model } : {}) }],
+    });
+  const runTiers = {
+    runConfig: {
+      layer: { tiers: { large: { provider: 'claude', model: 'opus' } } },
+      source: { kind: 'cli' as const, label: 'test' },
+    },
+  };
+  const override = (tiers: Record<string, string>) => ({
+    modelOverrideLayer: { kind: 'raw' as const, overrides: { tiers } },
+  });
+
+  test.each([
+    ['a tier', agent('large'), {}],
+    ['an alias', agent('@reviewer'), {}],
+    // The user could define the alias, so the literal is not known to be the choice.
+    ['a preference list ending in a literal model', agent(['@reviewer', 'sonnet']), {}],
+    // The user could define small, so falling back to the run's large would be a guess.
+    ['a tier beside the one the run config binds', agent('small'), runTiers],
+    ['an override that names a tier', agent('large'), override({ large: 'small' })],
+    [
+      'a child run',
+      makeTestResolvedWorkflow({ name: 'p', nodes: [{ id: 'c', workflow: 'child' }] }),
+      {},
+    ],
+  ])('%s refuses the start', async (_case, workflow, options) => {
+    await expect(start(workflow, options)).rejects.toBeInstanceOf(UserAiPrefsError);
+  });
+
+  test.each([
+    ['a literal model', agent('sonnet'), {}],
+    ['no model', agent(), {}],
+    ['a tier the run config binds', agent('large'), runTiers],
+    ['a tier an override binds outright', agent('large'), override({ large: 'claude/opus' })],
+  ])('%s starts', async (_case, workflow, options) => {
+    const prepared = await start(workflow, options);
+    expect(prepared.requirements.map(r => r.provider)).toEqual(['claude']);
+    // A run that adopts this one must not read install bindings as the user's.
+    expect(prepared.aiConfigurationSnapshot.baseAiProfile.aliases.small).toBeUndefined();
+    expect(prepared.aiConfigurationSnapshot.baseAiProfile).not.toHaveProperty('userPrefsError');
+  });
+
+  test('a user whose record could not be read is refused like a failed preference read', async () => {
+    const lookupFailed = { userId: undefined, userLookupError: new Error('db down') };
+    await expect(start(agent('large'), lookupFailed)).rejects.toBeInstanceOf(UserAiPrefsError);
+    expect((await start(agent('sonnet'), lookupFailed)).requirements).toHaveLength(1);
+  });
 });
 
 test('AI-only inheritance uses the new actor and refuses conflicting adoption inputs', async () => {

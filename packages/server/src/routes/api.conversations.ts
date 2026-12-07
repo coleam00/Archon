@@ -235,13 +235,15 @@ export function registerConversationRoutes(
         // active account (e.g. ChatGPT-plan accounts, #1855). Both calls never throw.
         if (!message.startsWith('/')) {
           void resolveTitleRequest(conversation.ai_assistant_type, userId).then(titleRequest =>
-            generateTitleForUser(
-              conversation.id,
-              message,
-              titleRequest,
-              getArchonWorkspacesPath(),
-              userId
-            )
+            titleRequest
+              ? generateTitleForUser(
+                  conversation.id,
+                  message,
+                  titleRequest,
+                  getArchonWorkspacesPath(),
+                  userId
+                )
+              : undefined
           );
         }
 

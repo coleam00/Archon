@@ -4,6 +4,7 @@ import { rm, writeFile, unlink, mkdir } from 'fs/promises';
 import { join, dirname } from 'path';
 import { loadConfig, loadRepoConfig } from '@archon/core';
 import * as codebaseDb from '@archon/core/db/codebases';
+import { requireUserAiPrefs } from '@archon/core/db/user-ai-prefs-store';
 import { findCommandFiles } from '@archon/core/utils/commands';
 import {
   getWorkflowFolderSearchPaths,
@@ -19,9 +20,11 @@ import { discoverWorkflowsWithConfig } from '@archon/workflows/workflow-discover
 import { parseWorkflow } from '@archon/workflows/loader';
 import { resolveWorkflowName } from '@archon/workflows/router';
 import { isValidWorkflowName } from '@archon/workflows/command-validation';
+import { readUserAiPrefs } from '@archon/workflows/base-ai-profile';
 import { validateWorkflowResources, type ValidationIssue } from '@archon/workflows/validator';
 import { workflowValidationConfig } from '@archon/workflows/validation-config';
 import { BUNDLED_COMMANDS, isBinaryBuild } from '@archon/workflows/defaults';
+import { resolveWebUserId } from './api-request-auth';
 import {
   apiError,
   getLog,
@@ -589,12 +592,14 @@ export function registerWorkflowDefinitionRoutes(app: OpenAPIHono): void {
           return apiError(c, 400, INVALID_CWD);
         }
         const config = await loadConfig(workingDir.path);
+        const userId = await resolveWebUserId(c);
+        const userAiPrefs = userId ? await readUserAiPrefs(() => requireUserAiPrefs(userId)) : {};
         issues.push(
           ...(await validateWorkflowResources(
             result.workflow,
             workingDir.path,
             providerRegistry,
-            workflowValidationConfig(config),
+            { ...workflowValidationConfig(config), userAiPrefs },
             config.assistant
           ))
         );
