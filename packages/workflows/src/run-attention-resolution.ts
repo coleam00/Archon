@@ -81,7 +81,9 @@ export interface RunExecutor {
  * once the sub-run it was started on has ended, the parent it continues with that parent's
  * later sub-runs. So the endpoint of an ancestor, or of a finished sub-run, answers for `run`
  * when both record the same process. An unfinished sub-run's endpoint answers for that
- * sub-run alone. An ancestor with no record cannot be told apart, so it counts.
+ * sub-run alone. An ancestor with no record cannot be told apart, so it counts. For a finished
+ * sub-run the question is who continues its parent, which the parent's own process can do too
+ * (`continueReleasedFanOutParent`), so the parent counts whatever it records.
  */
 export async function runExecutor(
   store: RunExecutorReadStore,
@@ -101,8 +103,11 @@ export async function runExecutor(
   return {
     recordedOwner,
     async *endpointRunIds(): AsyncGenerator<string> {
+      const own = isTerminalRunStatus(run.status) ? 1 : 0;
       const ids = chain
-        .filter((_, index) => index === 0 || owners[index] === undefined || executes(owners[index]))
+        .filter(
+          (_, index) => index <= own || owners[index] === undefined || executes(owners[index])
+        )
         .map(({ id }) => id);
       yield* ids;
       // Grows while it is walked: a finished sub-run's own finished sub-runs count too.

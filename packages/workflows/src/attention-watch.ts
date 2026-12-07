@@ -172,6 +172,8 @@ function closedItemFields(item: AttentionQueueItem): { ref: string; runId?: stri
   };
 }
 
+type OwnerLoss = Awaited<ReturnType<RunOwnerLossWatch>>;
+
 /**
  * Start a watch: snapshot the open items in scope, emit `ready`, then follow the feed.
  * Resolves once the snapshot and `ready` were accepted by the listener; an initial
@@ -256,6 +258,15 @@ export async function watchAttentionQueue(
     lost.has(run.id) && lost.get(run.id) === executionClaim(run.metadata);
   const isWatched = (run: WorkflowRun, claim = executionClaim(run.metadata)): boolean =>
     waiters.get(run.id)?.claim === claim || lost.get(run.id) === claim;
+  /**
+   * `loss`, or null when it is not the paused parent's to report: a sub-run resumed since the
+   * parent was armed is the run to name, and has its own watch.
+   */
+  const ownLoss = async (loss: OwnerLoss, runId: string): Promise<OwnerLoss> => {
+    if (loss?.observedStatus !== 'paused') return loss;
+    const current = await store.getWorkflowRun(runId);
+    return current !== null && (await needsOwnProcess(store, current)) ? loss : null;
+  };
   const arm = (run: WorkflowRun, project: ProjectRef | null): void => {
     const watchOwner = host.ownerLoss;
     if (watchOwner === undefined || closed) return;
@@ -268,10 +279,10 @@ export async function watchAttentionQueue(
     const { signal } = controller;
     waiters.set(runId, { claim, controller });
     void (async (): Promise<void> => {
-      let result: Awaited<ReturnType<RunOwnerLossWatch>>;
+      let result: OwnerLoss;
       for (;;) {
         try {
-          result = await watchOwner(runId, signal, claim);
+          result = await ownLoss(await watchOwner(runId, signal, claim), runId);
           break;
         } catch (error) {
           if (signal.aborted) return;
