@@ -800,6 +800,20 @@ curl -X PATCH http://localhost:3090/api/auth/me/ai-prefs/tiers \
 
 All writes validate the provider (registered), effort (provider vocabulary), and alias names (`@` prefix, not a reserved tier keyword), and return the updated prefs. The console exposes the same scopes as the **"This install / Just me"** toggle on AI Settings; the CLI as `archon ai … --scope user`.
 
+A write to tiers or aliases also removes stored entries of that kind that cannot be read as a provider and model. The response then has a `dropped` field:
+
+- `{ "kind": "entries", "names": ["@old"] }` names the removed entries, never their values. Entries the request itself sets or unsets are not listed.
+- `{ "kind": "all" }` means the stored tiers or aliases were not a JSON object, so all of them were removed.
+
+The field is absent when nothing was removed.
+
+```json
+{
+  "aliases": { "@keep": { "provider": "claude", "model": "haiku" } },
+  "dropped": { "kind": "entries", "names": ["@old"] }
+}
+```
+
 ---
 
 ## AI Provider Credentials

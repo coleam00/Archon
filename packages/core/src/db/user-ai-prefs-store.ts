@@ -25,6 +25,7 @@ import {
   type TierName,
 } from '@archon/workflows/schemas/model-binding';
 import { z, type ZodType } from 'zod';
+import type { DroppedUserAiPrefs } from '../schemas/dropped-user-ai-prefs';
 
 let cachedLog: ReturnType<typeof createLogger> | undefined;
 function getLog(): ReturnType<typeof createLogger> {
@@ -51,12 +52,6 @@ export type UserTiersPatch = Partial<Record<TierName, RawAliasEntry | null>>;
 export type UserAliasesPatch = Record<string, RawAliasEntry | null>;
 
 const userAliasNameSchema = z.string().startsWith('@');
-
-/**
- * Stored entries a write removed because they were not valid, by name. `all`: the column
- * was not a JSON object, so it had no names to report.
- */
-export type DroppedUserAiPrefs = { kind: 'entries'; names: string[] } | { kind: 'all' };
 
 interface ColumnProblem {
   /** Why the column is not valid. Names fields, never stored values. */

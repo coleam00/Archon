@@ -1,14 +1,14 @@
 /**
  * A project's staged packs at a glance: what the pack says it is (its document's first
- * paragraph, linking to its How it works), how much is moving, how many asks wait on the
+ * paragraph, linking to its How it works), how much is moving, how many things wait on the
  * operator, and where the items sit in the pack's flow. A pack with nothing on its board still
- * shows its map, with a line saying nothing is on a stage; a project where no work has started
- * stages no pack yet, and says so.
+ * shows its map, with a line saying nothing is on a stage; a project no item ran a pack in has no
+ * map, and says so under what waits in it.
  *
  * The page decides nothing and names no pack. The pack's name, document, groups and arrows come
  * from the pack graph read; where an item is comes from the item read's `standing` and
  * `placeFor`, the same placement the board draws. Its numbers are `packBoard`'s over the board's
- * own every-item read, so they match the board. Of the asks it shows only their count, as one
+ * own every-item read, so they match the board. Of what waits it shows only the count, as one
  * link to the project's Needs you tab: Needs you is drawn on that tab and on Archon's
  * platform-wide Needs you page, nowhere else (#218).
  *
@@ -30,6 +30,7 @@ import { DocumentSummary } from '../factory/PackDocument';
 import { PackMap } from '../factory/PackMap';
 import { EmptyNote } from '../factory/ui/EmptyNote';
 import { useBoardItems } from '../factory/useBoardItems';
+import { useProjectAttention, waitingCount } from '../lib/pending-input';
 import type { Project } from '../primitives/project';
 import * as skill from '../skills';
 import { getPackGraph, type ItemRead, type PackGraph } from '../skills/items';
@@ -38,16 +39,16 @@ import { K } from '../store/keys';
 import { isMoving } from './board/standing';
 
 /**
- * The project's open asks as one line linking to its Needs you tab. Nothing while the asks are
- * read, so it never claims nothing waits before it knows, and nothing when none is open (the
- * need-you tile beside it already says 0).
+ * How many things wait in the project, as one line linking to its Needs you tab. Nothing while
+ * that is read, so it never claims nothing waits before it knows, and nothing when nothing waits
+ * (the need-you tile beside it already says 0).
  */
 export function NeedsYouLine({
   projectId,
   count,
 }: {
   projectId: string;
-  /** The project's open asks; undefined until the attention list answers. */
+  /** What waits in the project; undefined until the attention list answers. */
   count: number | undefined;
 }): ReactElement | null {
   if (count === undefined || count === 0) return null;
@@ -77,7 +78,7 @@ export function PackOverview({
   /** Every item of the project, as the board reads them; undefined while they are read. */
   items: ItemRead[] | undefined;
   itemsError: Error | undefined;
-  /** The project's open asks, as the need-you tile shows them. */
+  /** What waits in the project, as the need-you tile shows it. */
   needYou: NeedYou;
   /** The project's asks, which the map counts per stage (`PackMap`). */
   asks: AskRead;
@@ -138,23 +139,34 @@ export function OverviewPage(): ReactElement {
   const { data: projects } = useEntity<Project[]>(K.projects, () => skill.listProjects());
   const project = projects?.find(candidate => candidate.id === projectId);
   const packs = project?.itemPacks ?? [];
-  // A project's packs are the ones its items ran (`itemPacks`), so one where no work has started
-  // has none to draw: it says so, once the project is read, rather than showing nothing.
-  const noWork = project !== undefined && packs.length === 0;
-  const {
-    data: attention,
-    error: attentionError,
-    refetch: refetchAttention,
-  } = useEntity<skill.RunsAttention>(K.runsAttention, skill.listRunsNeedingAttention);
-  const itemAsks = useItemAsks(attention, projectId);
+  // A project's packs are the ones its items ran (`itemPacks`), so without one there is no map to
+  // draw, though its runs may still wait: the page says so, once the project is read.
+  const noPack = project !== undefined && packs.length === 0;
+  const waiting = useProjectAttention(projectId);
+  const itemAsks = useItemAsks(waiting.data);
   // The board's every-item read, under its key: opening one page after the other reads once,
   // and the items on a stage are its open ones.
   const every = useBoardItems(projectId);
   const open = { data: every.data?.filter(isMoving), error: every.error };
-  // The tile counts asks, the Needs you tab's number, including asks on items at no stage; the
-  // map counts items with asks per stage (`PackMap`), so the two can differ on purpose.
-  const asks = askReadOf(attention, attentionError, itemAsks);
-  const needYou: NeedYou = typeof asks === 'string' ? asks : asks.asks.length;
+  // The tile and the line show the Needs you tab's number; the map counts items with asks per
+  // stage (`PackMap`), so the two can differ on purpose.
+  const asks = askReadOf(waiting.data, waiting.error, itemAsks);
+  const needYou: NeedYou =
+    waiting.data === undefined
+      ? waiting.error === undefined
+        ? 'reading'
+        : 'failed'
+      : waitingCount(waiting.data);
+  // The count is the project's, so it is drawn once: under the first pack's tiles, or alone.
+  const summary =
+    asks === 'failed' && waiting.error !== undefined ? (
+      <AsksUnread error={waiting.error} retry={waiting.refetch} />
+    ) : (
+      <NeedsYouLine
+        projectId={projectId}
+        count={typeof needYou === 'number' ? needYou : undefined}
+      />
+    );
   return (
     <section className="flex h-full min-h-0 flex-col">
       <header className="flex flex-col gap-3 border-b border-border px-4 py-4 md:px-6">
@@ -173,9 +185,10 @@ export function OverviewPage(): ReactElement {
         <ProjectViewTabs projectId={projectId} active="overview" />
       </header>
       <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-8 pt-5 md:px-6">
-        {noWork ? (
-          <div data-empty-overview>
-            <EmptyNote sentence="No work has started in this project yet. Its factory map shows here once the first item runs." />
+        {noPack ? (
+          <div data-empty-overview className="flex flex-col gap-4">
+            {summary}
+            <EmptyNote sentence="This project has no factory map yet. It shows here once an item runs in a pack." />
           </div>
         ) : null}
         {packs.map((pack, index) => (
@@ -188,16 +201,7 @@ export function OverviewPage(): ReactElement {
             needYou={needYou}
             asks={asks}
           >
-            {/* The count is the project's, so it is drawn once, under the first pack's tiles,
-                and so is the word that it could not be read. */}
-            {index !== 0 ? null : asks === 'failed' && attentionError !== undefined ? (
-              <AsksUnread error={attentionError} retry={refetchAttention} />
-            ) : (
-              <NeedsYouLine
-                projectId={projectId}
-                count={typeof needYou === 'number' ? needYou : undefined}
-              />
-            )}
+            {index === 0 ? summary : null}
           </PackOverview>
         ))}
       </div>
