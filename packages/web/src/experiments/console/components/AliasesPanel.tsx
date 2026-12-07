@@ -7,6 +7,7 @@ import type {
   ProviderKeyList,
   SafeConfigAliases,
   SettingsScope,
+  UpdatedUserAiPrefs,
   UserAiPrefs,
 } from '../skills';
 import { useEntity, invalidate } from '../store/cache';
@@ -15,6 +16,7 @@ import { providerOptionHint } from '../lib/agent-status';
 import { effortOptionsForAgent, normalizeEffortForAgent } from '../lib/model-options';
 import { useCancelledRef } from '../lib/use-cancelled-ref';
 import { errorDetail } from '../lib/http';
+import { DroppedEntriesNotice } from './DroppedEntriesNotice';
 import { SettingsSection } from './SettingsSection';
 import { UserScopeSlot, userScopeStatus } from './ScopeToggle';
 import { INPUT_CLASS, SELECT_CLASS, SelectShell } from './SettingsFormPrimitives';
@@ -70,6 +72,7 @@ export function AliasesPanel(): ReactElement {
 
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
+  const [dropped, setDropped] = useState<UpdatedUserAiPrefs['dropped']>();
 
   // Guard async setState after unmount (mirrors AgentsPanel's cards).
   const cancelledRef = useCancelledRef();
@@ -109,11 +112,13 @@ export function AliasesPanel(): ReactElement {
   const onSave = async (): Promise<void> => {
     setSaving(true);
     setSaveError(null);
+    setDropped(undefined);
     try {
       const body = skill.buildAliasesUpdate(rows, baselineNamesRef.current);
       if (scope === 'user') {
-        await skill.updateUserAliases(body);
+        const saved = await skill.updateUserAliases(body);
         if (cancelledRef.current) return;
+        setDropped(saved.dropped);
         invalidate(K.userAiPrefs);
       } else {
         await skill.updateAliases(body);
@@ -238,6 +243,8 @@ export function AliasesPanel(): ReactElement {
           })}
         </div>
       )}
+
+      {scope === 'user' ? <DroppedEntriesNotice column="aliases" dropped={dropped} /> : null}
 
       <div className="mt-4.5 flex items-center justify-between gap-3">
         <button

@@ -415,16 +415,16 @@ describe('entries a write removed because they were not valid', () => {
   }
 
   test('a tiers write passes on what the store removed', async () => {
-    storeDrops = { kind: 'all' };
-    expect(await patch('tiers', { tiers })).toEqual({ tiers, dropped: { kind: 'all' } });
+    storeDrops = { kind: 'entries', names: ['small'] };
+    expect(await patch('tiers', { tiers })).toEqual({
+      tiers,
+      dropped: { kind: 'entries', names: ['small'] },
+    });
   });
 
   test('an aliases write passes on what the store removed', async () => {
-    storeDrops = { kind: 'entries', names: ['@old'] };
-    expect(await patch('aliases', { aliases })).toEqual({
-      aliases,
-      dropped: { kind: 'entries', names: ['@old'] },
-    });
+    storeDrops = { kind: 'all' };
+    expect(await patch('aliases', { aliases })).toEqual({ aliases, dropped: { kind: 'all' } });
   });
 
   test('the field is absent when nothing was removed', async () => {
