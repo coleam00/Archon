@@ -325,6 +325,19 @@ export function completedRuns(fixture: Fixture, count: number): RunRow[] {
   return runs;
 }
 
+/**
+ * `completedRuns`, once the `count` runs completed. For a run that a real CLI process may
+ * execute: `settle` runs only the starts this process handed off.
+ */
+export async function awaitCompletedRuns(fixture: Fixture, count: number): Promise<RunRow[]> {
+  for (let waited = 0; waited < 30_000; waited += 50) {
+    const runs = fixture.rows<RunRow>(RUNS_SQL);
+    if (runs.length === count && runs.every(run => run.status === 'completed')) break;
+    await Bun.sleep(50);
+  }
+  return completedRuns(fixture, count);
+}
+
 export const RUN_ENDED = {
   runEnded: {
     workflowName: 'stage-a',
