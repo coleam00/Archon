@@ -1175,7 +1175,7 @@ describe.skipIf(!baseUrl)('scratch PostgreSQL', () => {
             },
           })
         )
-      ).toEqual({ kind: 'run', id: slotHolder, holds: 'slot' });
+      ).toEqual({ kind: 'run', id: slotHolder, holds: 'item' });
     } finally {
       await harness.close();
     }
