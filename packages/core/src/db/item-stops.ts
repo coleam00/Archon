@@ -4,7 +4,7 @@
  * runs, read for the attention queue while each is still its item's last step.
  */
 import type { AttentionRead } from '@archon/workflows/schemas/attention-degraded';
-import type { StoppedItemRunsScope } from '@archon/workflows/attention-scope';
+import type { StoppedItemRunsScope } from '@archon/workflows/store';
 import {
   ASKS_SETTLED_SOURCE_ACTOR,
   RUN_ENDED_SOURCE_ACTOR,

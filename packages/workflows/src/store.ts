@@ -8,7 +8,6 @@
  * The records and rules every store shares live in `./store/` by area and are
  * re-exported here, so this stays the one import path for the port.
  */
-import type { StoppedItemRunsScope } from './attention-scope';
 import type { AttentionRead } from './schemas/attention-degraded';
 import type { IResourceStartStore } from './resource-start-store';
 import type { LinkedRunEndedStart, SourceReceiptAcceptance } from './schemas/resource-start';
@@ -51,6 +50,7 @@ import type {
 } from './store/event-types';
 import type { IRunResumeStore } from './store/resume-store';
 import type { DagResumeSnapshot } from './store/resume-snapshot';
+import type { StoppedItemRunsScope } from './store/stopped-items';
 import type { WorkflowRunFailureOptions } from './workflow-run-failure';
 import type {
   DeletedWorkflowRun,
@@ -74,6 +74,7 @@ export * from './store/event-feed';
 export * from './store/event-types';
 export * from './store/resume-snapshot';
 export * from './store/run-writes';
+export * from './store/stopped-items';
 export type { WorkflowRunFailureOptions } from './workflow-run-failure';
 
 /** Composite primary key identifying a single persisted node session row. */

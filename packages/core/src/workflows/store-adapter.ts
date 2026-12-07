@@ -1,4 +1,3 @@
-import type { StoppedItemRunsScope } from '@archon/workflows/attention-scope';
 import type { ItemStart } from '@archon/workflows/schemas/item-role';
 import { createRunResourceRelease } from '../services/cleanup/run-verification-images';
 /**
@@ -14,6 +13,7 @@ import {
   type WorkflowEventCursor,
   type WorkflowEventPage,
   type IWorkflowStore,
+  type StoppedItemRunsScope,
   type WorkflowStoreKind,
 } from '@archon/workflows/store';
 import type { WorkflowConfig, WorkflowDeps } from '@archon/workflows/deps';
