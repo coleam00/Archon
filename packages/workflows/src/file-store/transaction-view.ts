@@ -88,6 +88,7 @@ export type TransactionView = Omit<
   | 'upsertWorkflowNodeSession'
   | 'deleteWorkflowNodeSessions'
   | 'releasePausedRunSlot'
+  | 'readCheckoutRefusal'
   | 'getItemRuns'
   | 'getItem'
   | 'listItemRulings'
