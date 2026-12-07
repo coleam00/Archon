@@ -1,6 +1,8 @@
 import { afterAll, expect, jest, mock, test } from 'bun:test';
 import { Window } from 'happy-dom';
 import { act, useState, type ReactElement } from 'react';
+import { MemoryRouter } from 'react-router';
+import { NeedsYouLink } from '../components/ProjectRail';
 import { invalidate, useEntity } from '../store/cache';
 import { K } from '../store/keys';
 import { useAttentionStreamSSE, useConversationSSE, useDashboardSSE } from './sse';
@@ -253,27 +255,86 @@ test('a replayed item the loaded list does not hold refetches once at ready; a h
   }
 });
 
-test("a run's status change refreshes the rail's count; a node's does not", async () => {
-  const loadCount = mock(async () => 1);
+test("the rail's badge counts every kind, and follows the attention stream and run status", async () => {
+  const entry = (ref: string) => ({
+    kind: 'stopped',
+    ref,
+    project: null,
+    priority: false,
+    revision: 1,
+    labels: {},
+    pausedAt: null,
+  });
+  const ask = { ...entry('ask:a'), kind: 'attention', message: 'Go?', form: 'select', options: [] };
+  const lost = {
+    ...entry('lost-1'),
+    kind: 'owner_lost',
+    run: { id: 'lost-1', workflow: 'build' },
+    observedStatus: 'running',
+  };
+  const paused = {
+    id: 'paused-1',
+    workflow_name: 'plan',
+    codebase_id: null,
+    status: 'paused',
+    started_at: '2026-12-01T00:00:00.000Z',
+  };
+  let items: object[] = [ask, lost, entry('stopped:1')];
+  let reads = 0;
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = Object.assign(
+    async () => {
+      reads += 1;
+      return Response.json({
+        runs: [paused],
+        items,
+        answerRefusals: {},
+        lines: { 'stopped:1': ['it stopped'] },
+      });
+    },
+    { preconnect: originalFetch.preconnect }
+  );
   const onRunChanged = (): void => undefined;
   function Rail(): ReactElement {
     useDashboardSSE(onRunChanged);
-    const { data } = useEntity(K.needsYouCount, loadCount);
-    return <div>{data}</div>;
+    useAttentionStreamSSE();
+    return (
+      <MemoryRouter>
+        <NeedsYouLink />
+      </MemoryRouter>
+    );
   }
   const container = document.createElement('div');
   document.body.append(container);
   const root = createRoot(container);
+  const wait = (ms: number): Promise<void> =>
+    act(async () => new Promise(resolve => setTimeout(resolve, ms)));
+  const count = (): string | undefined => /\d+$/.exec(container.textContent)?.[0];
   try {
     await act(async () => root.render(<Rail />));
-    const stream = TestEventSource.instances.at(-1);
-    await act(async () => stream?.send({ type: 'dag_node', runId: 'run-1' }));
-    expect(loadCount).toHaveBeenCalledTimes(1);
-    await act(async () => stream?.send({ type: 'workflow_status', runId: 'run-1' }));
-    expect(loadCount).toHaveBeenCalledTimes(2);
+    await wait(0);
+    expect(count()).toBe('4');
+    const [dashboard, attention] = TestEventSource.instances.slice(-2);
+
+    items = [lost, entry('stopped:1')];
+    attention?.send({ type: 'ready', cursor: 'c1' });
+    attention?.send({ type: 'resolved', ref: 'ask:a' });
+    await wait(120);
+    expect(count()).toBe('3');
+
+    // Abandoning a run whose owner is gone changes its status and closes no attention line.
+    items = [entry('stopped:1')];
+    const before = reads;
+    dashboard?.send({ type: 'dag_node', runId: 'lost-1' });
+    await wait(0);
+    expect(reads).toBe(before);
+    dashboard?.send({ type: 'workflow_status', runId: 'lost-1' });
+    await wait(0);
+    expect(count()).toBe('2');
   } finally {
+    globalThis.fetch = originalFetch;
     await act(async () => root.unmount());
     container.remove();
-    invalidate(K.needsYouCount);
+    invalidate(K.railAttention);
   }
 });

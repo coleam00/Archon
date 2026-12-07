@@ -39,10 +39,10 @@ function seedPack(): void {
   } as unknown as PackGraph);
 }
 
-const ask = (ref: string, message: string, project = 'p1'): ItemAsk => ({
+const ask = (ref: string, message: string): ItemAsk => ({
   kind: 'attention',
   ref,
-  project: { key: `acme/${project}`, codebaseId: project, name: project },
+  project: { key: 'acme/p1', codebaseId: 'p1', name: 'p1' },
   item: { id: `item-${ref}`, projectKey: 'acme/p', key: `issue-${ref}` },
   priority: false,
   revision: 1,
@@ -116,8 +116,6 @@ test('the Overview shows what waits as the one count link with the number of its
     refs: new Set<string>(),
     degraded: [],
   };
-  // Another project's ask is in the install's list only: the line counts this project's.
-  set(K.runsAttention, { ...listed, asks: [...listed.asks, ask('ask:b1', 'Elsewhere?', 'p2')] });
   set(K.projectAttention('p1'), listed);
   const html = renderToStaticMarkup(
     <MemoryRouter initialEntries={['/console/p/p1/overview']}>
@@ -131,6 +129,8 @@ test('the Overview shows what waits as the one count link with the number of its
   expect(start).toBeGreaterThan(-1);
   const line = html.slice(start, html.indexOf('</p>', start));
   expect(html).toMatch(/data-needs-count[^>]*>2</);
+  const tile = html.slice(html.indexOf('data-number="need-you"'));
+  expect(tile.slice(0, tile.indexOf('</li>'))).toMatch(/data-value=[^>]*>2</);
   expect(line).toContain('href="/console/p/p1/needs-you"');
   expect(line).toContain('>2 need you</a>');
   expect(html).not.toContain('Ship the widget?');
@@ -142,7 +142,7 @@ test('while the asks are read, the need-you tile shows its skeleton and nothing 
   seedPack();
   set(K.projects, [{ id: 'p1', name: 'p', itemPacks: ['flow'] } as unknown as Project]);
   set(K.boardOrders('p1'), [merged]);
-  invalidate(K.runsAttention);
+  invalidate(K.projectAttention('p1'));
   const html = renderToStaticMarkup(
     <MemoryRouter initialEntries={['/console/p/p1/overview']}>
       <Routes>

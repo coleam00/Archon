@@ -15,6 +15,7 @@ import { K } from '../store/keys';
 const { mount: mountTree } = await installDom();
 // Loaded after the window exists: react-dom reads it when it loads.
 const { ProjectNeedsYouPage } = await import('./ProjectNeedsYouPage');
+const { NeedsYouPage } = await import('./NeedsYouPage');
 
 function ask(ref: string, key: string): ItemAsk {
   return {
@@ -46,7 +47,7 @@ async function mount(
   entries: AttentionEntry[] = []
 ): Promise<HTMLElement> {
   // The project's list, as the server selects it for `?project=web`.
-  set(K.projectAttention('web'), {
+  const listed = {
     runs: [],
     ownerLost: [],
     asks,
@@ -57,7 +58,10 @@ async function mount(
     itemIds: new Set(asks.flatMap(listed => (listed.item === undefined ? [] : [listed.item.id]))),
     refs: new Set<string>(),
     degraded: [],
-  });
+  };
+  set(K.projectAttention('web'), listed);
+  // The install's page, here with one project's items.
+  set(K.runsAttention, listed);
   set(K.projects, []);
   set(K.boardOrders('web'), []);
   const mounted = await mountTree(
@@ -65,6 +69,7 @@ async function mount(
       {/* Another project's tab, reached in the same page as the rail's links reach it. */}
       <Link data-to-docs to="/console/p/docs/needs-you" />
       <Routes>
+        <Route path="/console/needs-you" element={<NeedsYouPage />} />
         <Route path="/console/p/:projectId/needs-you" element={<ProjectNeedsYouPage />} />
       </Routes>
     </MemoryRouter>
@@ -83,30 +88,33 @@ const rowsIn = (root: HTMLElement): string[] =>
     .map(row => row.getAttribute('data-item-key') ?? '')
     .sort();
 
-test('a row header opens its ask section as the row child, and closes it again', async () => {
-  const root = await mount('/console/p/web/needs-you');
-  const row = root.querySelector('[data-item-key="issue-198"]');
-  const header = row?.querySelector('button[aria-expanded]');
-  expect(header?.getAttribute('aria-expanded')).toBe('false');
-  expect(row?.querySelector('[data-needs-child]')).toBeNull();
+test.each(['/console/needs-you', '/console/p/web/needs-you'])(
+  'on %s a row opens its ask with its answer control, and closes it again',
+  async path => {
+    const root = await mount(path);
+    const row = root.querySelector('[data-item-key="issue-198"]');
+    const header = row?.querySelector('button[aria-expanded]');
+    expect(header?.getAttribute('aria-expanded')).toBe('false');
+    expect(row?.querySelector('[data-needs-child]')).toBeNull();
 
-  await press(header);
-  expect(header?.getAttribute('aria-expanded')).toBe('true');
-  const child = row?.querySelector('[data-needs-child]');
-  expect(child?.querySelector('[data-ask-ref="ask:a"]')).not.toBeNull();
-  expect(header?.getAttribute('aria-controls')).toBe(child?.id ?? 'missing');
-  // The other row stays closed.
-  expect(root.querySelector('[data-item-key="issue-200"] [data-needs-child]')).toBeNull();
+    await press(header);
+    expect(header?.getAttribute('aria-expanded')).toBe('true');
+    const child = row?.querySelector('[data-needs-child]');
+    expect(child?.querySelector('[data-ask-ref="ask:a"] button')).not.toBeNull();
+    expect(header?.getAttribute('aria-controls')).toBe(child?.id ?? 'missing');
+    // The other row stays closed.
+    expect(root.querySelector('[data-item-key="issue-200"] [data-needs-child]')).toBeNull();
 
-  await press(header);
-  expect(header?.getAttribute('aria-expanded')).toBe('false');
-  // Hidden, not removed: an answer being written in it is still there when the row reopens.
-  expect(child?.isConnected).toBe(true);
-  expect(child?.hasAttribute('hidden')).toBe(true);
-  await press(header);
-  expect(child?.isConnected).toBe(true);
-  expect(child?.hasAttribute('hidden')).toBe(false);
-});
+    await press(header);
+    expect(header?.getAttribute('aria-expanded')).toBe('false');
+    // Hidden, not removed: an answer being written in it is still there when the row reopens.
+    expect(child?.isConnected).toBe(true);
+    expect(child?.hasAttribute('hidden')).toBe(true);
+    await press(header);
+    expect(child?.isConnected).toBe(true);
+    expect(child?.hasAttribute('hidden')).toBe(false);
+  }
+);
 
 test('Show all takes the filter away: every item shows and the bar goes', async () => {
   const root = await mount('/console/p/web/needs-you?item=198');

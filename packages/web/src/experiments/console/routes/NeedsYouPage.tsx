@@ -8,14 +8,14 @@ import { useItemAsks } from '../components/ItemAsksSection';
 import { NeedsYouBody, waitingStatus } from '../components/NeedsYouBody';
 import * as skill from '../skills';
 import { useEntity } from '../store/cache';
-import { ALL_SCOPE, K } from '../store/keys';
+import { K } from '../store/keys';
 
 export function NeedsYouPage(): ReactElement {
   const { data: attention, error } = useEntity<skill.RunsAttention>(
     K.runsAttention,
     skill.listRunsNeedingAttention
   );
-  const itemAsks = useItemAsks(attention, ALL_SCOPE);
+  const itemAsks = useItemAsks(attention);
   return (
     <section className="flex h-full min-h-0 flex-col">
       <header className="border-b border-border px-4 py-4 md:px-6">

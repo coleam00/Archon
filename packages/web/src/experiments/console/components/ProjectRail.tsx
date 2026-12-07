@@ -153,10 +153,11 @@ export function RailForgeCounts({ projectId }: { projectId: string }): ReactElem
  * refresh it. So the count costs one attention list request when the Console opens and one each
  * time a run changes status or something starts or stops waiting, whatever page is open.
  */
-function NeedsYouLink(): ReactElement {
-  const { data: count = 0 } = useEntity<number>(K.needsYouCount, async () =>
-    waitingCount(await skill.listRunsNeedingAttention())
+export function NeedsYouLink(): ReactElement {
+  const { data } = useEntity<skill.RunsAttention>(K.railAttention, () =>
+    skill.listRunsNeedingAttention()
   );
+  const count = data === undefined ? 0 : waitingCount(data);
   return (
     <RailNavLink
       to="/console/needs-you"

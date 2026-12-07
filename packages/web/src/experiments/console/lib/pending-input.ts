@@ -8,7 +8,7 @@ import { useItemAsks, type ItemAsks } from '../components/ItemAsksSection';
 import type { OwnerLostHolder, Run, RunsAttention } from '../primitives/run';
 import * as skill from '../skills';
 import { useEntity, type EntityView } from '../store/cache';
-import { ALL_SCOPE, K } from '../store/keys';
+import { K } from '../store/keys';
 import { matchesItemFilter } from './item-key';
 
 function attentionKey(run: Run): string {
@@ -16,20 +16,21 @@ function attentionKey(run: Run): string {
   return `${run.id}:${attention?.kind === 'awaiting_response' || attention?.kind === 'attention' ? attention.occurrence : ''}`;
 }
 
+/** What waits on the operator, by kind. */
+type Waiting = Pick<RunsAttention, 'runs' | 'ownerLost' | 'entries' | 'asks'>;
+
 /**
  * How many things wait on the operator in a list: what both Needs you pages, the project tab's
- * badge, the Overview and the rail show, so all count the same kinds.
+ * badge, the Overview, a board card's link and the rail show, so all count the same kinds.
  */
-export function waitingCount(
-  waiting: Pick<RunsAttention, 'runs' | 'ownerLost' | 'entries' | 'asks'>
-): number {
+export function waitingCount(waiting: Waiting): number {
   return (
     waiting.runs.length + waiting.ownerLost.length + waiting.entries.length + waiting.asks.length
   );
 }
 
 /** What of `attention` waits on the items `wanted` names; all of it when it names none. */
-export function waitingOn(attention: RunsAttention, wanted: readonly string[]): RunsAttention {
+export function waitingOn<List extends Waiting>(attention: List, wanted: readonly string[]): List {
   if (wanted.length === 0) return attention;
   const matches = (of: { item?: { key: string } }): boolean =>
     wanted.some(value => matchesItemFilter(of, value));
@@ -107,7 +108,7 @@ export function usePendingInput(): PendingInput {
       return next;
     });
   };
-  const itemAsks = useItemAsks(attentionRuns, ALL_SCOPE);
+  const itemAsks = useItemAsks(attentionRuns);
   return {
     visible,
     ownerLost: attentionRuns?.ownerLost ?? [],

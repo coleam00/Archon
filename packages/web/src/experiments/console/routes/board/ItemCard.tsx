@@ -154,12 +154,12 @@ function CardActions({
       ? [question.run]
       : []
   );
-  if (progress.pr === null && progress.asks === null && heldByRun === undefined) return null;
+  if (progress.pr === null && progress.needsYou === null && heldByRun === undefined) return null;
   return (
     <div data-card-actions className="mt-1 flex flex-wrap items-center gap-2">
       <CardPrButton pr={progress.pr} />
-      {progress.asks === null ? null : (
-        <NeedsYouLink projectId={projectId} itemKey={read.item.key} count={progress.asks.count} />
+      {progress.needsYou === null ? null : (
+        <NeedsYouLink projectId={projectId} itemKey={read.item.key} count={progress.needsYou} />
       )}
       {heldByRun === undefined ? null : (
         <Link to={runPath(projectId, heldByRun.id)} className={CARD_BUTTON}>

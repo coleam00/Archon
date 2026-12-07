@@ -89,7 +89,7 @@ export function useDashboardSSE(onRunChanged: (runId: string) => void): void {
         // waiting for an owner, which the attention stream sends no line for; a node does neither.
         if (ev.type === 'workflow_status') {
           throttled.invalidate('board');
-          throttled.invalidate(K.needsYouCount);
+          throttled.invalidate(K.railAttention);
         }
         // Node outputs record metrics, so every metrics:* report may have changed.
         throttled.invalidate('metrics');
@@ -120,10 +120,10 @@ export function useDashboardSSE(onRunChanged: (runId: string) => void): void {
   }, [onRunChanged]);
 }
 
-/** Whether the loaded install-wide list holds `ref`; an item a lost owner left has its run's id. */
-function isListed(ref: string | undefined): boolean {
-  const listed = get(K.runsAttention) as RunsAttention | undefined;
-  return ref !== undefined && listed?.refs.has(ref) === true;
+/** The install's list as a page loaded it, else as the rail did, which every page has. */
+function listedRefs(): RunsAttention['refs'] | undefined {
+  const listed = (get(K.runsAttention) ?? get(K.railAttention)) as RunsAttention | undefined;
+  return listed?.refs;
 }
 
 /**
@@ -140,7 +140,7 @@ function isListed(ref: string | undefined): boolean {
  * still wait for the next line, and so does an item that closed in that gap.
  * After `ready`, an item that opens and needs someone, or closes, refetches. A run whose owner is
  * gone has a line of its own, which each connect sends again after `ready`; it refetches only
- * while the loaded list does not hold the run. The server sends
+ * while the loaded list does not hold the run, whose id is the item's ref. The server sends
  * the open set and `ready` on every connect, EventSource's own reconnects included, so each
  * connect starts a replay again; changes past the resumed cursor come after its `ready`.
  *
@@ -158,7 +158,7 @@ export function useAttentionStreamSSE(): void {
       flushTimer = setTimeout(() => {
         flushTimer = null;
         invalidate(K.runsAttention);
-        invalidate(K.needsYouCount);
+        invalidate(K.railAttention);
         // An ask that opens or closes changes where its item stands, and no run changed.
         invalidate('board');
       }, 100);
@@ -176,9 +176,8 @@ export function useAttentionStreamSSE(): void {
         const line = parse(e.data);
         if (line?.type === 'ready') {
           replaying = false;
-          const listed = get(K.runsAttention) as RunsAttention | undefined;
-          if (listed !== undefined && replayed.some(ref => !listed.refs.has(ref)))
-            scheduleRefetch();
+          const listed = listedRefs();
+          if (listed !== undefined && replayed.some(ref => !listed.has(ref))) scheduleRefetch();
           replayed = [];
         } else if (line?.type === 'error') {
           es.close();
@@ -193,7 +192,7 @@ export function useAttentionStreamSSE(): void {
             replayed.push(line.item.ref);
         } else if (
           (line?.type === 'attention' && line.needs !== 'nothing') ||
-          (line?.type === 'owner_lost' && !isListed(line.runId)) ||
+          (line?.type === 'owner_lost' && listedRefs()?.has(line.runId ?? '') !== true) ||
           line?.type === 'resolved'
         )
           scheduleRefetch();

@@ -108,7 +108,13 @@ const CARDS =
   '[data-attention-entry], [data-owner-lost-run-id], [data-pending-run-id], [data-needs-row]';
 
 /** The page at `path`: each card it draws with its buttons, its status and its tab's badge. */
-function page(path: string): { cards: string[]; status: string; badge: string | undefined } {
+function page(path: string): {
+  cards: string[];
+  status: string;
+  badge: string | undefined;
+  loading: boolean;
+  text: string;
+} {
   const dom = new Window();
   dom.document.body.innerHTML = renderToStaticMarkup(
     <MemoryRouter initialEntries={[path]}>
@@ -129,6 +135,8 @@ function page(path: string): { cards: string[]; status: string; badge: string | 
     ),
     status: doc.querySelector('[role="status"]')?.textContent ?? '',
     badge: doc.querySelector('[data-needs-count]')?.textContent ?? undefined,
+    loading: doc.querySelector('[data-needs-loading]') !== null,
+    text: doc.body.textContent ?? '',
   };
 }
 
@@ -155,6 +163,8 @@ test("a project's tab shows every kind the install's page shows, with the same a
     'unreadable',
     'item-ask:a1',
   ]);
+  // A dismissed item would still need an answer, and the count would not be true.
+  for (const card of [...project.cards, ...install.cards]) expect(card).not.toContain('Dismiss');
   expect(project.badge).toBe('8');
   expect(project.status).toMatch(/^8\b/);
   expect(install.status).toMatch(/^8\b/);
@@ -176,5 +186,9 @@ test("the tab's item filter takes in paused and owner-gone runs", () => {
 });
 
 test("before the list is read, the install's page does not say nothing needs you", () => {
-  expect(page('/console/needs-you').status).not.toMatch(/\d/);
+  const reading = page('/console/needs-you');
+  expect(reading.status).not.toBe('');
+  expect(reading.status).not.toMatch(/\d/);
+  expect(reading.loading).toBe(true);
+  expect(reading.text).not.toContain('Nothing needs you');
 });

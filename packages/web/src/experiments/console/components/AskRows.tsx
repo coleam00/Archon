@@ -16,13 +16,18 @@ import { humaniseId } from '../factory/lib/item-card';
 import { relativeTime } from '../lib/format';
 import { displayItemKey } from '../lib/item-key';
 import type { ItemAsk } from '../primitives/run';
-import {
-  askGroupKey,
-  itemAsksAnchor,
-  ItemAsksSection,
-  type AnsweredAsk,
-  type ItemAsks,
-} from './ItemAsksSection';
+import { askGroupKey, ItemAsksSection, type AnsweredAsk, type ItemAsks } from './ItemAsksSection';
+
+/** The element id of an item's row, for a link to it from elsewhere. */
+function rowAnchor(groupKey: string): string {
+  return `item-asks-${groupKey}`;
+}
+
+/** A link from another page names a row in the hash; the page scrolls inside itself. */
+function scrollToWhenLinked(element: HTMLElement | null): void {
+  if (element !== null && window.location.hash === `#${element.id}`)
+    element.scrollIntoView({ block: 'start' });
+}
 
 /** How a row names its item, and the stage the item sits at when the page has read it. */
 export interface AskName {
@@ -176,14 +181,14 @@ function AskRow({
   const [open, setOpen] = useState(startOpen);
   // Once opened the child stays mounted, hidden while closed, so an answer being written is kept.
   const [opened, setOpened] = useState(startOpen);
-  const anchor = itemAsksAnchor(row.key);
+  const anchor = rowAnchor(row.key);
   const childId = `${anchor}-child`;
   return (
     <li
       data-needs-row={row.key}
       data-item-key={row.newest.item?.key}
-      // The opened ask section carries the anchor itself; one id on the page.
-      id={opened ? undefined : anchor}
+      id={anchor}
+      ref={scrollToWhenLinked}
       className="relative overflow-hidden rounded-console-12 border border-border bg-surface"
     >
       {/* The open row's marker is a filled bar, not a border colour: the console theme sets
@@ -210,10 +215,14 @@ function AskRow({
           className="border-t border-border bg-surface-inset py-3 pl-11 pr-3"
         >
           <ItemAsksSection
-            {...itemAsks}
+            groupKey={row.key}
+            item={row.newest.item}
             asks={row.asks}
             answered={row.answered}
-            showProject={false}
+            answerRefusals={itemAsks.answerRefusals}
+            itemIds={itemAsks.itemIds}
+            onAnswered={itemAsks.onAnswered}
+            onDismissItem={itemAsks.onDismissItem}
           />
         </div>
       ) : null}
@@ -246,7 +255,7 @@ export function AskRows({
           name={nameOf(row.newest)}
           showProject={showProject}
           itemAsks={itemAsks}
-          startOpen={linked === itemAsksAnchor(row.key) || openOnly}
+          startOpen={linked === rowAnchor(row.key) || openOnly}
         />
       ))}
     </ul>

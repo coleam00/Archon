@@ -25,7 +25,7 @@ import type { Project } from '../primitives/project';
 import * as skill from '../skills';
 import type { ItemRead } from '../skills/items';
 import { useEntity } from '../store/cache';
-import { ALL_SCOPE, K } from '../store/keys';
+import { K } from '../store/keys';
 
 /** The issue titles the board reads, as its hook returns them. */
 type ForgeTitles = ReturnType<typeof useForgeTitles>;
@@ -170,7 +170,7 @@ function ProjectNeedsYou({ projectId }: { projectId: string }): ReactElement {
   const wanted = itemFilter(params);
   const attention = data === undefined ? undefined : waitingOn(data, wanted);
   // The server already selected the project's items, so nothing here filters by project.
-  const everyAsk = useItemAsks(attention, ALL_SCOPE);
+  const everyAsk = useItemAsks(attention);
   const itemAsks = {
     ...everyAsk,
     answered: everyAsk.answered.filter(
