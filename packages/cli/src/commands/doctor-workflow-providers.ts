@@ -96,7 +96,10 @@ export async function checkWorkflows(cwd = process.cwd()): Promise<WorkflowCheck
   return withPrefs(selection.check, selection.allowEmptyProviderInventory);
 }
 
-/** What is wrong with the user's stored AI preferences, each with its repair. */
+/**
+ * What is wrong with the user's stored AI preferences, each with its repair. When the stored
+ * tiers or aliases are not valid, only the first of those, as a run is refused with.
+ */
 function userAiPrefsProblems(userAiPrefs: UserAiPrefsLayer | UserAiPrefsError): string[] {
   if (!(userAiPrefs instanceof UserAiPrefsError)) {
     const { unusable, unusableDefault } = userAiPrefs;

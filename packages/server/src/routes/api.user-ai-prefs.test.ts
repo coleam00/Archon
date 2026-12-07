@@ -1,6 +1,7 @@
 import { describe, test, expect, mock, beforeEach } from 'bun:test';
 import { OpenAPIHono } from '@hono/zod-openapi';
 import type { ConversationLockManager, DroppedUserAiPrefs } from '@archon/core';
+import type { StoredAiPrefProblem } from '@archon/core/schemas/stored-ai-pref-problem';
 import type { WebAdapter } from '../adapters/web';
 import { validationErrorHook } from './openapi-defaults';
 import { makeIdleLockStats } from '../test/conversation-lock-fixtures';
@@ -75,6 +76,9 @@ function applyPatch(
 /** What the store reports a write removed. */
 let storeDrops: DroppedUserAiPrefs | undefined;
 
+/** What the store reports cannot be used. */
+let storeProblems: StoredAiPrefProblem[] | undefined;
+
 const mockGetPrefs = mock(async (userId: string): Promise<Prefs> => prefsByUser[userId] ?? {});
 const mockSetTiers = mock(async (userId: string, patch: Record<string, Entry | null>) => {
   const cur = prefsByUser[userId] ?? {};
@@ -134,11 +138,20 @@ mock.module('@archon/core', () => ({
   SUBSCRIPTION_PROVIDERS: new Set<string>(['anthropic']),
   startOAuth: mock(async () => ({})),
   pollOAuth: mock(() => ({ status: 'pending' })),
-  // Per-user AI prefs surface under test:
+}));
+
+// The per-user AI prefs surface under test.
+mock.module('@archon/core/db/user-ai-prefs-store', () => ({
   getUserAiPrefs: mockGetPrefs,
+  getUserAiPrefsWithProblems: async (userId: string) => ({
+    ...(await mockGetPrefs(userId)),
+    ...(storeProblems ? { problems: storeProblems } : {}),
+  }),
   setUserTiers: mockSetTiers,
   setUserAliases: mockSetAliases,
   setUserDefault: mockSetDefault,
+  requireUserAiPrefs: mock(async () => ({})),
+  clearUserAiPrefs: mock(async () => {}),
 }));
 
 mock.module('@archon/paths', () => ({
@@ -242,6 +255,7 @@ const JSON_HEADERS = { ...ALICE, 'Content-Type': 'application/json' };
 beforeEach(() => {
   prefsByUser = {};
   storeDrops = undefined;
+  storeProblems = undefined;
   mockGetPrefs.mockClear();
   mockSetTiers.mockClear();
   mockSetAliases.mockClear();
@@ -271,6 +285,19 @@ describe('GET /api/auth/me/ai-prefs', () => {
       tiers: { large: { provider: 'claude', model: 'opus' } },
       defaultProvider: 'codex',
     });
+  });
+
+  test('serves what cannot be used; a write response does not', async () => {
+    storeProblems = [{ part: 'tiers', name: 'large', problem: 'Cannot be used.' }];
+    const app = makeApp();
+    const read = await app.request('/api/auth/me/ai-prefs', { headers: ALICE });
+    expect(await read.json()).toEqual({ problems: storeProblems });
+    const write = await app.request('/api/auth/me/ai-prefs/tiers', {
+      method: 'PATCH',
+      headers: JSON_HEADERS,
+      body: JSON.stringify({ tiers: {} }),
+    });
+    expect(await write.json()).toEqual({});
   });
 
   test('path is exempt from the Better Auth catch-all', () => {
