@@ -185,6 +185,8 @@ test.each([
   ['https://github.com/acme/app', 'https://me@corp.example:synthetic-secret@github.com/acme/app'],
   ['https://ghe.example/acme/app', 'git@ghe.example:acme/app.git'],
   ['https://ghe.example/acme/app', 'https://ghe.example:443/acme/app.git?x=1'],
+  ['https://ghe.example/acme/app', 'https://ghe.example/acme/app.git#x'],
+  ['ssh://git@[::1]/acme/app', 'git@[::1]:acme/app.git'],
   ['s3://bucket/app', 's3://key:synthetic-secret@bucket/app.git'],
 ])('%s and %s are one project', async (a, b) => {
   expect(await remoteIdentity(b)).toBe(await remoteIdentity(a));

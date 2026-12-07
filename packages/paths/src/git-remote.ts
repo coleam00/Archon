@@ -17,20 +17,13 @@ export type GitRemoteForm = 'scp' | (typeof URL_FORMS)[number];
 export interface RemoteLocation {
   /** Lowercased host; an IPv6 literal keeps its brackets. Empty only for `file:///path`. */
   host: string;
-  /**
-   * The authority as written, `host[:port]` without the user: case and leading
-   * zeros kept. Use it where the spelling is stored, such as a directory name.
-   */
-  authority: string;
   /** `host[:port]` for comparing servers: the port is left out when it is the scheme's default. */
   endpoint: string;
   /**
-   * The repository path as written, without the leading slash of a URL. The query
-   * and fragment of an http(s) or `other` remote are dropped; elsewhere `?` and
-   * `#` are kept.
+   * The repository path without the leading slash of a URL, trailing slashes and a
+   * trailing `.git`. The query and fragment of an http(s) or `other` remote are
+   * dropped; elsewhere `?` and `#` are kept.
    */
-  path: string;
-  /** `path` without trailing slashes and a trailing `.git`. */
   repository: string;
   /** `repository` split on `/`, without empty segments. */
   segments: string[];
@@ -43,6 +36,13 @@ export interface GitRemote extends RemoteLocation {
    * so it is never kept, and a password is dropped from every form.
    */
   sshUser: string | undefined;
+  /**
+   * The authority as written, `host[:port]` without the user: case and leading
+   * zeros kept. Use it where the spelling is stored, such as a directory name.
+   */
+  authority: string;
+  /** `repository` as written, with its trailing slashes and `.git`. */
+  path: string;
 }
 
 /**
@@ -61,6 +61,7 @@ const DEFAULT_PORTS: Partial<Record<GitRemoteForm, number>> = {
   http: 80,
   https: 443,
   ftp: 21,
+  git: 9418,
 };
 
 // A URL's userinfo runs to the last `@`: an email address is a valid login. A host
@@ -85,7 +86,7 @@ export function parseGitRemote(remote: string): ParsedGitRemote {
   const at = location({ host, port: '', path, defaultPort: undefined });
   return path === ''
     ? { kind: 'other', remote: at }
-    : { kind: 'git', remote: { ...at, form: 'scp', sshUser } };
+    : { kind: 'git', remote: { ...at, form: 'scp', sshUser, authority: host, path } };
 }
 
 function urlRemote([
@@ -99,15 +100,18 @@ function urlRemote([
   const lowered = scheme.toLowerCase();
   const name = lowered === 'git+ssh' || lowered === 'ssh+git' ? 'ssh' : lowered;
   const form = URL_FORMS.find(candidate => candidate === name);
+  const http = form === 'http' || form === 'https';
   if (host === '' && form !== 'file') return UNRECOGNIZED;
+  // An HTTP client maps a non-ASCII host to an ASCII one: `github。com` is github.com.
+  if (http && /[^\x21-\x7e]/.test(host)) return UNRECOGNIZED;
   // In Git's own non-http forms `?` and `#` are literal path characters. A query
   // can carry a token, so every other form drops it.
-  const literal = form !== undefined && form !== 'http' && form !== 'https';
-  const path = literal ? rest : rest.replace(/[?#].*$/, '');
+  const path = form && !http ? rest : rest.replace(/[?#].*$/, '');
   const at = location({ host, port, path, defaultPort: form && DEFAULT_PORTS[form] });
   if (!form) return { kind: 'other', remote: at };
   const sshUser = form === 'ssh' ? userinfo?.split(':')[0] || undefined : undefined;
-  return { kind: 'git', remote: { ...at, form, sshUser } };
+  const authority = port ? `${host}:${port}` : host;
+  return { kind: 'git', remote: { ...at, form, sshUser, authority, path } };
 }
 
 function location(parts: {
@@ -116,15 +120,12 @@ function location(parts: {
   path: string;
   defaultPort: number | undefined;
 }): RemoteLocation {
-  const { path } = parts;
   const host = parts.host.toLowerCase();
   const port = parts.port ? Number(parts.port) : undefined;
-  const repository = path.replace(/\/+$/, '').replace(/\.git$/, '');
+  const repository = parts.path.replace(/\/+$/, '').replace(/\.git$/, '');
   return {
     host,
-    authority: parts.port ? `${parts.host}:${parts.port}` : parts.host,
     endpoint: port === undefined || port === parts.defaultPort ? host : `${host}:${port}`,
-    path,
     repository,
     segments: repository.split('/').filter(segment => segment !== ''),
   };
