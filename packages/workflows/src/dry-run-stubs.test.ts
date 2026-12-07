@@ -460,20 +460,8 @@ describe('dry-run stub scaffolding and sparse defaults (#2624)', () => {
       },
       null,
     ],
-    [
-      'union whose first member fails the schema',
-      { type: ['object', 'string'], minProperties: 1 },
-      'TODO',
-    ],
-    [
-      'three-member union falling past a failing object',
-      {
-        type: ['object', 'string', 'null'],
-        properties: { verdict: { type: 'string', maxLength: 3 } },
-        required: ['verdict'],
-      },
-      'TODO',
-    ],
+    // Two or more non-null types are out of scope for #6953 and keep the base stub.
+    ['several non-null types', { type: ['object', 'string', 'null'] }, 'TODO'],
     [
       'nullable values nested in an object',
       {
@@ -512,9 +500,8 @@ describe('dry-run stub scaffolding and sparse defaults (#2624)', () => {
     expect(createDryRunStubScaffold(workflow)).toEqual({ read: { approved: expected } });
   });
 
-  test('keeps the previous union stub when the enclosing schema rejects the preferred member', () => {
-    // The property's own schema accepts {}, but the parent's if/then then requires
-    // `verdict`, which only the full output_format check can see.
+  test('several non-null types keep the base stub under a parent if/then', () => {
+    // An object here would break the parent's if/then; the base stub 'TODO' does not.
     const workflow = makeTestWorkflow({
       name: 'conditional-union',
       nodes: [
@@ -532,28 +519,6 @@ describe('dry-run stub scaffolding and sparse defaults (#2624)', () => {
       ],
     });
     expect(createDryRunStubScaffold(workflow)).toEqual({ read: { approved: 'TODO' } });
-  });
-
-  test('rejects a type union when no member placeholder satisfies the schema', () => {
-    const workflow = makeTestWorkflow({
-      name: 'impossible-union',
-      nodes: [
-        {
-          id: 'read',
-          bash: 'echo unused',
-          output_format: {
-            type: ['object', 'integer'],
-            minimum: 1,
-            multipleOf: 7,
-            properties: { code: { type: 'string', pattern: '^OK$' } },
-            required: ['code'],
-          },
-        },
-      ],
-    });
-    expect(() => createDryRunStubScaffold(workflow)).toThrow(
-      "Cannot generate schema-valid dry-run stub for node 'read'"
-    );
   });
 
   test('rejects a composed placeholder that fails the original schema', () => {

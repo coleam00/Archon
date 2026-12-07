@@ -114,26 +114,16 @@ function isIterationSequence(candidate: unknown): candidate is DryRunStubValue[]
   return true;
 }
 
-/**
- * What every placeholder builder shares: the schema resource that local references
- * resolve against, and whether a `type` list picks one of its members. When it does
- * not, a `type` list stubs as 'TODO'; generatedStubFor falls back to that (see there).
- */
-interface PlaceholderContext {
-  rootSchema: Record<string, unknown>;
-  resolveTypeUnions: boolean;
-}
-
 function objectPlaceholder(
   schema: Record<string, unknown>,
-  context: PlaceholderContext
+  rootSchema: Record<string, unknown>
 ): Record<string, unknown> {
   const properties = isRecord(schema.properties) ? schema.properties : {};
   const required = Array.isArray(schema.required)
     ? schema.required.filter((name): name is string => typeof name === 'string')
     : [];
   return Object.fromEntries(
-    required.map(name => [name, schemaPlaceholder(properties[name], context)])
+    required.map(name => [name, schemaPlaceholder(properties[name], rootSchema)])
   );
 }
 
@@ -206,21 +196,21 @@ function candidateSatisfiesSchema(
   }
 }
 
-function schemaPlaceholder(input: unknown, context: PlaceholderContext): unknown {
+function schemaPlaceholder(input: unknown, rootSchema: Record<string, unknown>): unknown {
   if (!isRecord(input)) return 'TODO';
-  const value = placeholderFromSchema(input, context);
+  const value = placeholderFromSchema(input, rootSchema);
   if (
     !COMPOSITION_KEYWORDS.some(keyword => Array.isArray(input[keyword])) ||
-    candidateSatisfiesSchema(value, input, context.rootSchema) === true
+    candidateSatisfiesSchema(value, input, rootSchema) === true
   ) {
     return value;
   }
-  return placeholderFromSchema(composedPlaceholderSchema(input), context);
+  return placeholderFromSchema(composedPlaceholderSchema(input), rootSchema);
 }
 
 function placeholderFromSchema(
   schema: Record<string, unknown>,
-  context: PlaceholderContext
+  rootSchema: Record<string, unknown>
 ): unknown {
   if ('const' in schema) return structuredClone(schema.const);
   if ('default' in schema) return structuredClone(schema.default);
@@ -228,44 +218,34 @@ function placeholderFromSchema(
     return structuredClone(schema.enum[0]);
   }
 
-  if (!Array.isArray(schema.type) || !context.resolveTypeUnions) {
-    return placeholderForType(schema.type, schema, context);
+  // A nullable type such as [object, 'null'] stubs as its one non-null type, so the
+  // simulation follows the path where a value exists, and as null when the property's
+  // own schema rejects that value. A list with two or more non-null types keeps the
+  // 'TODO' default. generatedStubFor still certifies the result against the whole output.
+  if (Array.isArray(schema.type)) {
+    const valueTypes: unknown[] = schema.type.filter(member => member !== 'null');
+    if (valueTypes.length <= 1) {
+      const value = placeholderForType(valueTypes[0], schema, rootSchema);
+      return schema.type.includes('null') &&
+        candidateSatisfiesSchema(value, schema, rootSchema) !== true
+        ? null
+        : value;
+    }
   }
-
-  // A type union such as [object, 'null'] prefers its non-null members in order, so the
-  // simulation follows the path where a value exists, and falls back through the rest,
-  // ending with 'null', when the property's schema rejects a member's value. Constraints
-  // outside the property are generatedStubFor's to check.
-  const members: unknown[] = [
-    ...schema.type.filter(member => member !== 'null'),
-    ...schema.type.filter(member => member === 'null'),
-  ];
-  const [preferredType, ...otherTypes] = members;
-  const preferred = placeholderForType(preferredType, schema, context);
-  if (
-    otherTypes.length === 0 ||
-    candidateSatisfiesSchema(preferred, schema, context.rootSchema) === true
-  ) {
-    return preferred;
-  }
-  for (const type of otherTypes) {
-    const value = placeholderForType(type, schema, context);
-    if (candidateSatisfiesSchema(value, schema, context.rootSchema) === true) return value;
-  }
-  return preferred;
+  return placeholderForType(schema.type, schema, rootSchema);
 }
 
 function placeholderForType(
   type: unknown,
   schema: Record<string, unknown>,
-  context: PlaceholderContext
+  rootSchema: Record<string, unknown>
 ): unknown {
   switch (type) {
     case 'object':
-      return objectPlaceholder(schema, context);
+      return objectPlaceholder(schema, rootSchema);
     case 'array': {
       const minItems = nonnegativeInteger(schema.minItems);
-      return Array.from({ length: minItems }, () => schemaPlaceholder(schema.items, context));
+      return Array.from({ length: minItems }, () => schemaPlaceholder(schema.items, rootSchema));
     }
     case 'boolean':
       return false;
@@ -294,23 +274,18 @@ export function generatedStubFor(node: DagNode): DryRunStubValue {
     );
   }
 
-  const outputFormat = node.output_format;
-  const untilField = isLoopNode(node) ? node.loop.until_field : undefined;
-  const placeholder = (resolveTypeUnions: boolean): unknown => {
-    const value = schemaPlaceholder(outputFormat, { rootSchema: outputFormat, resolveTypeUnions });
-    if (untilField !== undefined && isRecord(value)) value[untilField] = true;
-    return value;
-  };
-
-  let value = placeholder(true);
-  if (untilField !== undefined && !isRecord(value)) {
-    throw new Error(
-      `Cannot generate dry-run stub for node '${node.id}': loop.until_field requires an object-typed output_format`
-    );
+  const value = schemaPlaceholder(node.output_format, node.output_format);
+  if (isLoopNode(node) && node.loop.until_field !== undefined) {
+    if (!isRecord(value)) {
+      throw new Error(
+        `Cannot generate dry-run stub for node '${node.id}': loop.until_field requires an object-typed output_format`
+      );
+    }
+    value[node.loop.until_field] = true;
   }
 
   let compileError: string | undefined;
-  const validation = validateStructuredOutput(value, outputFormat, message => {
+  const validation = validateStructuredOutput(value, node.output_format, message => {
     compileError = message;
   });
   if (compileError !== undefined) {
@@ -319,20 +294,9 @@ export function generatedStubFor(node: DagNode): DryRunStubValue {
     );
   }
   if (!validation.valid) {
-    // A union member the property accepts can still break a constraint elsewhere in
-    // the output, such as a parent if/then on that property's type. Fall back to the
-    // stub generated before type unions were resolved, so a schema that had a valid
-    // stub keeps one; the preferred value's errors explain a node that has neither.
-    const unresolved = placeholder(false);
-    if (
-      (untilField !== undefined && !isRecord(unresolved)) ||
-      !validateStructuredOutput(unresolved, outputFormat).valid
-    ) {
-      throw new Error(
-        `Cannot generate schema-valid dry-run stub for node '${node.id}': ${validation.errors.join('; ')}`
-      );
-    }
-    value = unresolved;
+    throw new Error(
+      `Cannot generate schema-valid dry-run stub for node '${node.id}': ${validation.errors.join('; ')}`
+    );
   }
   if (!isStubValue(value)) {
     throw new Error(
