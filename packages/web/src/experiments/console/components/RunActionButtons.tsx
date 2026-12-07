@@ -1,7 +1,18 @@
 /** The buttons and feedback of the actions `useRunActions` runs, wherever they are offered. */
-import type { ReactElement } from 'react';
+import type { MouseEvent, ReactElement } from 'react';
 import { Link } from 'react-router';
 import type { RunAction, RunActions } from '../lib/use-run-actions';
+
+/**
+ * Runs `onClick` without the click reaching a run card or row, which would open the run. Each
+ * control here stops its own click, since all of them can sit inside one.
+ */
+const own =
+  (onClick: () => void) =>
+  (event: MouseEvent): void => {
+    event.stopPropagation();
+    onClick();
+  };
 
 interface ActionButtonProps {
   busy: RunAction | null;
@@ -12,7 +23,7 @@ export function ResumeButton({ busy, onClick }: ActionButtonProps): ReactElement
   return (
     <button
       type="button"
-      onClick={onClick}
+      onClick={own(onClick)}
       disabled={busy !== null}
       className="brand-bar rounded-lg px-5 py-2.5 text-console-13 font-bold text-white shadow-[0_6px_18px_-8px_color-mix(in_oklch,var(--brand-magenta),transparent_20%)] transition-all hover:-translate-y-px hover:brightness-110 disabled:translate-y-0 disabled:opacity-50 disabled:shadow-none"
     >
@@ -25,7 +36,7 @@ export function AbandonButton({ busy, onClick }: ActionButtonProps): ReactElemen
   return (
     <button
       type="button"
-      onClick={onClick}
+      onClick={own(onClick)}
       disabled={busy !== null}
       className="rounded-lg border bg-surface-elevated px-4.5 py-2.5 text-console-13 font-semibold text-text-secondary transition-colors hover:bg-surface-hover hover:text-text-primary disabled:opacity-50"
       // Inline because the console scope's wildcard border-color rule
@@ -52,6 +63,8 @@ export function ActionFeedback({
             {' '}
             <Link
               to={`/console/r/${encodeURIComponent(holder)}`}
+              // Inside a run card, which would open its own run instead.
+              onClick={event => event.stopPropagation()}
               className="underline hover:text-text-primary"
             >
               Open run {holder.slice(0, 8)}

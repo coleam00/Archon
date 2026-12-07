@@ -72,7 +72,7 @@ import type { IIsolationStore } from '@archon/isolation';
 import * as envVarDb from '../db/env-vars';
 import { getAgentProvider } from '../services/provider-admission';
 import type { WorktreeOwnershipReaders } from '../services/cleanup/run-worktree';
-import { loadConfig as loadMergedConfig } from '../config/config-loader';
+import { loadConfig as loadMergedConfig, loadGlobalConfig } from '../config/config-loader';
 import { createLogger } from '@archon/paths';
 import {
   createRunEndedStarts,
@@ -96,6 +96,7 @@ import type { IGitHubAppAuthProvider } from '../github-auth/types';
 import { createGitHubAppAuthProvider } from '../github-auth/auth';
 import { installGitHubCliShim } from '../github-auth/gh-shim-install';
 import { loadGitHubAppConfig, isPerUserGitHubEnabled } from '../github-auth/config';
+import { tokenReachFor } from '../github-auth/token-reach';
 import { getDecryptedAccessToken, getUserGithubAuthor } from '../db/user-github-token-store';
 import { isPerUserProviderKeysEnabled } from '../credentials/config';
 import { join } from 'node:path';
@@ -501,7 +502,10 @@ export function initializeWorkflowGitHubAppAuth(
   if (registeredGitHubAppAuthProvider) return registeredGitHubAppAuthProvider;
   const config = loadGitHubAppConfig(env);
   if (!config) return null;
-  const provider = createGitHubAppAuthProvider(config);
+  // Looked up on every mint in the process's loaded global config.
+  const provider = createGitHubAppAuthProvider(config, async (owner, repo) =>
+    tokenReachFor((await loadGlobalConfig()).githubApp, owner, repo)
+  );
   registerGitHubAppAuthProvider(provider);
   return provider;
 }

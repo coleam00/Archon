@@ -61,6 +61,14 @@ interface IsolationRequestBase {
   canonicalRepoPath: RepoPath;
 
   /**
+   * Where the run this worktree is for reads its project `.archon/config.yaml`, when that
+   * is not `canonicalRepoPath`: the capture of definitions read from the base branch. The
+   * `worktree` settings come from here, so setup runs the config the run records rather
+   * than whatever the operator's checkout last pulled.
+   */
+  configRoot?: string;
+
+  /**
    * Preferred base branch for new worktrees when repo config does not override
    * it (`worktree.baseBranch` still wins).
    *

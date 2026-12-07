@@ -15,31 +15,6 @@ export type WorkflowCommands = typeof import('../commands/workflow');
 /** A gated workflow invocation with its command module loaded and its host built. */
 export type WorkflowRoute = CliRouteContext & { commands: WorkflowCommands; host: WorkflowHost };
 
-/** `workflow wake|signal`, routed before the project gate. */
-export async function runWorkflowContinuation(
-  { positionals, values, forgeTrustedEnv }: CliRouteContext,
-  subcommand: 'wake' | 'signal'
-): Promise<number> {
-  // `workflow wake schedule` installs an OS timer and never opens the store or a provider.
-  const wakeSchedule = subcommand === 'wake' && positionals[2] === 'schedule';
-  const { workflowContinuationCommand, workflowWakeScheduleCommand } = await loadRoute(
-    () => import('../commands/workflow-continuations'),
-    wakeSchedule ? { providers: false } : { database: await usesDatabaseStore() }
-  );
-  if (wakeSchedule) return await workflowWakeScheduleCommand(positionals.slice(2), values);
-  const { createCliWorkflowHost } = await import('../utils/workflow-host');
-  const host = await createCliWorkflowHost({ forgeTrustedEnv });
-  // Loaded only when wake asks for it, so `signal` never loads the source plugins.
-  return await workflowContinuationCommand(
-    host,
-    subcommand,
-    positionals.slice(2),
-    values,
-    async () =>
-      (await import('../commands/wake-observation')).wakeObservation(host, forgeTrustedEnv)
-  );
-}
-
 /** `workflow test`: fixture testing reads workflow files only, so it runs before the gate. */
 export async function runWorkflowTest({
   positionals,

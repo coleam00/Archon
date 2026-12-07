@@ -1104,6 +1104,9 @@ test('a linked refused start keeps the run that caused it in the body and its li
     const [refused] = items;
     if (refused?.kind !== 'refused_start') throw new Error('Expected the refused start');
     expect(refused.start.causedBy).toEqual({ runId: 'run-member', workflow: 'stage-a' });
+    // The code stays the contract; its words come with it, so no reader needs the code list.
+    expect(refused.start.reason).toBe('no_default_provider');
+    expect(refused.start.reasonText).toBe('no default AI provider is set');
     expect(lines[refused.ref]).toContainEqual(
       expect.stringContaining('caused by run run-member (stage-a) on another item')
     );

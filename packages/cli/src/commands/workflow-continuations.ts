@@ -253,7 +253,9 @@ export async function workflowContinuationCommand(
   action: 'wake' | 'signal',
   args: string[],
   values: Values,
-  observation?: () => Promise<WakeObservation | undefined>
+  observation?: () => Promise<WakeObservation | undefined>,
+  /** Told the error that fails the command, so a watch's exit record can name it. */
+  onFailure?: (reason: string) => void
 ): Promise<number> {
   const json = values.json === true;
   try {
@@ -265,6 +267,7 @@ export async function workflowContinuationCommand(
       process.env.ARCHON_WEBHOOK_SOURCES = values.sources.trim();
     return await wake(host, args, values, json, await observation?.());
   } catch (error) {
+    onFailure?.(errorMessage(error));
     if (action === 'wake' && values.watch === true)
       await recordWakeStartFailure(errorMessage(error));
     if (json)
@@ -343,7 +346,7 @@ async function signalEvent(
  * job starts it again on its interval after any exit; the code is nonzero for a
  * supervisor built by hand that restarts only on a failure.
  */
-const WAKE_ENGINE_CHANGED_EXIT = 75;
+export const WAKE_ENGINE_CHANGED_EXIT = 75;
 
 /**
  * A resident watcher runs every resume, and each run's terminal trigger read,
@@ -770,12 +773,18 @@ async function wake(
     process.off('SIGINT', stop);
     process.off('SIGTERM', stop);
   }
-  return wakeExitCode(control.moved(), [ok, observedOk, retainedOk]);
+  return wakeExitCode(values.watch === true, control.moved(), [ok, observedOk, retainedOk]);
 }
 
-/** 75 when the engine changed under the watch, so its supervisor restarts it; else 0 or 1. */
-function wakeExitCode(engineMoved: boolean, passes: readonly boolean[]): number {
+/**
+ * 75 when the engine changed under the watch, so its supervisor restarts it. A watch ends
+ * only when it is told to stop (its job removed or replaced, its sources file changed, a
+ * signal), which is not a failure: its failed passes are in its record. A one-shot wake
+ * exits 1 when its pass failed.
+ */
+function wakeExitCode(watch: boolean, engineMoved: boolean, passes: readonly boolean[]): number {
   if (engineMoved) return WAKE_ENGINE_CHANGED_EXIT;
+  if (watch) return 0;
   return passes.every(Boolean) ? 0 : 1;
 }
 

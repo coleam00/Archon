@@ -27,6 +27,7 @@ import {
 import type { ExecuteWorkflowOptions } from '@archon/workflows/executor';
 import type { ResolvedWorkflow } from '@archon/workflows/schemas/workflow';
 import type { OwnedWorktree, WorkflowRun } from '@archon/workflows/schemas/workflow-run';
+import { runProjectConfigRoot } from '@archon/workflows/workflow-source';
 import { adoptRegisteredWorktree, resolveWorkflowAdoption } from '../operations/workflow-adoption';
 import { ensureIsolationConfigured } from '../orchestrator/dispatch/isolation-resolver';
 import type { Codebase } from '../schemas/codebase';
@@ -82,7 +83,8 @@ export async function assertLaneStartable(
 ): Promise<void> {
   if (lane.kind !== 'worktree' || lane.branch) return;
   ensureIsolationConfigured();
-  await checkWorktreeStartable(worktreeLaneRequest(lane, codebase, '', {}));
+  // Before admission there is no capture yet; the base is checked under the checkout's config.
+  await checkWorktreeStartable(worktreeLaneRequest(lane, codebase, '', {}, codebase.default_cwd));
 }
 
 /**
@@ -147,7 +149,8 @@ function worktreeLaneRequest(
   lane: WorktreeLaneSpec,
   codebase: Codebase,
   identifier: string,
-  cut: LaneCut
+  cut: LaneCut,
+  configRoot: string
 ): RegisteredWorktreeInput['request'] {
   const fromBranch = lane.fromBranch ? toBranchName(lane.fromBranch) : undefined;
   const defaultBranch = codebase.default_branch?.trim();
@@ -168,6 +171,7 @@ function worktreeLaneRequest(
     codebaseId: codebase.id,
     codebaseName: codebase.name,
     canonicalRepoPath: toRepoPath(codebase.default_cwd),
+    configRoot,
     description: `Resource start: ${identifier}`,
   };
 }
@@ -180,13 +184,14 @@ async function worktreeLane(
   platformType: string,
   userId: string | undefined,
   setupExecutor: WorktreeSetupExecutor,
-  cut: LaneCut
+  cut: LaneCut,
+  configRoot: string
 ): Promise<WorktreeLane> {
   ensureIsolationConfigured();
   const adopted = await adoptBranchWorktree(host, lane, codebase);
   if (adopted) return adopted;
   const created = await createRegisteredWorktree(host.records.isolation, {
-    request: worktreeLaneRequest(lane, codebase, identifier, cut),
+    request: worktreeLaneRequest(lane, codebase, identifier, cut, configRoot),
     setupExecutor,
     createdByPlatform: platformType,
     ...(userId ? { createdByUserId: userId } : {}),
@@ -249,7 +254,8 @@ async function continueLane(
   codebase: Codebase,
   platformType: string,
   userId: string | undefined,
-  setupExecutor: WorktreeSetupExecutor
+  setupExecutor: WorktreeSetupExecutor,
+  configRoot: string
 ): Promise<WorktreeLane> {
   ensureIsolationConfigured();
   const { lane } = await resolveWorkflowAdoption({
@@ -293,6 +299,7 @@ async function continueLane(
       codebaseId: codebase.id,
       codebaseName: codebase.name,
       canonicalRepoPath: toRepoPath(codebase.default_cwd),
+      configRoot,
       description: `Resource start: continue run ${handoff.runId}`,
     },
     setupExecutor,
@@ -375,8 +382,9 @@ export async function executionLane(
   const userId = run.user_id ?? undefined;
   const handoff = readCheckoutHandoff(run);
   if (handoff) await assertAskingWorktree(host, run);
+  const configRoot = runProjectConfigRoot(run.metadata, codebase.default_cwd);
   if (handoff?.lane === 'continue')
-    return continueLane(host, handoff, codebase, platformType, userId, setupExecutor);
+    return continueLane(host, handoff, codebase, platformType, userId, setupExecutor, configRoot);
   if (handoff?.lane === 'copy') await assertBranchAtHandoff(codebase, handoff);
   if (lane.kind === 'in-place') return { cwd: input.cwd };
   // A pull-request head is checked out detached at the commit preparation read and recorded,
@@ -395,6 +403,7 @@ export async function executionLane(
     platformType,
     userId,
     setupExecutor,
-    cut
+    cut,
+    configRoot
   );
 }

@@ -127,7 +127,7 @@ async function registeredWatcher(
   const lastPass = recorded.pass;
   return {
     watcher: { ...watcher, lastPass },
-    ...(!lastPass.ok || lastPass.lastFailure
+    ...(!lastPass.ok || lastPass.lastFailure || lastPass.lastExit
       ? {
           problem: `The wake watcher runs, but ${describeWakeLastPass(lastPass).replace(/^Its/, 'its')}`,
         }

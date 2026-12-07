@@ -26,6 +26,23 @@ export interface GitHubAppConfig {
   apiBaseUrl: string;
 }
 
+/** A GitHub repository by owner and name. */
+export interface GitHubRepositoryRef {
+  owner: string;
+  repo: string;
+}
+
+/**
+ * What a repository's installation token may reach besides the repository itself: the
+ * other repositories listed for it, or `installation` for every repository the
+ * installation can reach. Listed repositories in another installation are left out of the
+ * token; git reaches them through the credential helper, which asks per repository.
+ */
+export type TokenReach = 'installation' | readonly GitHubRepositoryRef[];
+
+/** Resolves the {@link TokenReach} configured for a repository; read on every mint. */
+export type TokenReachResolver = (owner: string, repo: string) => Promise<TokenReach>;
+
 /** A cached installation token with its absolute expiry timestamp (ms epoch). */
 export interface CachedInstallationToken {
   token: string;
@@ -42,14 +59,11 @@ export interface IGitHubAppAuthProvider {
   readonly slug: string;
 
   /**
-   * Resolve a fresh installation token for the (owner, repo). Uses a two-level
-   * cache: lookupCache for `owner/repo → installationId`, tokenCache for
-   * `installationId → token`. Refreshes ahead of expiry (5min buffer).
+   * Resolve a fresh token for (owner, repo): an installation token from the repository's
+   * installation, limited to the repositories its {@link TokenReach} names in that
+   * installation. Cached per installation and repository set; refreshed 5min before expiry.
    */
   getInstallationToken(owner: string, repo: string): Promise<string>;
-
-  /** Same as above but takes a pre-resolved installationId (skips lookup). */
-  getInstallationTokenById(installationId: number): Promise<string>;
 
   /**
    * Return an Octokit instance authenticated for the given (owner, repo). Each

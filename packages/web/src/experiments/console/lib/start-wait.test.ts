@@ -71,8 +71,12 @@ test('a queued start says what keeps it, most specific first', () => {
   );
 });
 
-test('a refused start names its limit, file setting or the run that held its checkout', () => {
-  const start = { workflow: 'build', reason: 'checkout_refused' };
+test('a refused start names its limit, file setting or checkout holder, else the engine words', () => {
+  const start = {
+    workflow: 'build',
+    reason: 'checkout_refused',
+    reasonText: 'the checkout could not be handed on',
+  };
   expect(
     refusedStartWords({
       ...start,
@@ -82,15 +86,17 @@ test('a refused start names its limit, file setting or the run that held its che
     text: 'run 11111111 left open asks that promise its checkout to another start; answer or withdraw them on item issue-1',
     holderRunId: HOLDER,
   });
-  expect(refusedStartWords({ ...start, checkoutHeld: { runId: HOLDER } } as never)?.text).toBe(
+  expect(refusedStartWords({ ...start, checkoutHeld: { runId: HOLDER } } as never).text).toBe(
     'run 11111111 held its checkout'
   );
-  expect(refusedStartWords(start as never)).toBeNull();
+  expect(refusedStartWords(start as never)).toEqual({
+    text: 'the checkout could not be handed on',
+  });
   expect(
     refusedStartWords({
       workflow: 'build',
       reason: 'start_limit',
       limit: { name: 'rounds', starts: 2, granted: 1, used: 3 },
-    } as never)?.text
+    } as never).text
   ).toBe("it reached start limit 'rounds' (3 of 3 starts used)");
 });

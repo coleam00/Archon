@@ -12,11 +12,14 @@ import type {
   ItemRead,
   ItemReadLink,
   ItemRun,
+  WindowItem,
+  WindowItemRun,
   ItemSkippedStart,
 } from '@archon/workflows/item-read';
 import { describeOperatorPause } from '@archon/workflows/schemas/operator-pause';
 import type { ItemHeldStart, ItemPreparingStart } from '@archon/workflows/schemas/item-held-start';
 import { landingSourceText } from '@archon/workflows/item-landing';
+import { formatUsageReport } from '@archon/workflows/run-usage-format';
 import { prioritySourceText } from './workflow-priority';
 import { answererText, attentionItemLines } from './workflow-attention-text';
 
@@ -117,15 +120,26 @@ function awaitingExecutionText(waiting: NonNullable<ItemRun['awaitingExecution']
   }
 }
 
+/** What was spent, for a read that has its coverage; an item a window listed has none. */
+function spendLines(
+  spend: ItemRun['spend'] | WindowItemRun['spend'],
+  of: 'run' | 'item'
+): string[] {
+  return 'coverage' in spend
+    ? formatUsageReport({ totals: spend, coverage: spend.coverage }, of)
+    : [];
+}
+
 /**
  * One run, how to read its result when it has one, and how to start it when it was admitted
  * but no process is running it.
  */
-function runLines(run: ItemRun): string[] {
+function runLines(run: ItemRun | WindowItemRun): string[] {
   const outcome = run.outcome === null ? '' : ` · authored outcome: ${run.outcome}`;
   const ended = run.completedAt === null ? '' : ` → ${minute(run.completedAt)}`;
   const lines = [
     `  ${run.id.slice(0, 8)}  ${run.status.padEnd(9)}  ${run.workflow}${outcome}  ${minute(run.startedAt)}${ended}${causeText(run.cause)}`,
+    ...spendLines(run.spend, 'run'),
   ];
   // A result can hold at a commit without being readable (a truncated untyped result).
   const holds = run.resultCommit ? `holds at ${run.resultCommit.slice(0, 12)}` : null;
@@ -224,7 +238,7 @@ function preparingLines(start: ItemPreparingStart): string[] {
  * The item's starts with no run: those waiting to start, unprepared ones first, then those
  * being prepared, then any that were refused.
  */
-function startSectionLines(read: ItemRead, served: ReadonlySet<string>): string[] {
+function startSectionLines(read: WindowItem, served: ReadonlySet<string>): string[] {
   const lines = ['', 'Waiting to start:'];
   if (read.hold)
     lines.push(
@@ -309,7 +323,7 @@ function answerLine(answer: ItemAnswer): string {
 }
 
 /** What the item waits for outside Archon, each open wait with when it falls due. */
-function waitLines(read: ItemRead): string[] {
+function waitLines(read: WindowItem): string[] {
   if (read.waits.length === 0) return ['  none'];
   return read.waits.map(
     wait =>
@@ -318,7 +332,7 @@ function waitLines(read: ItemRead): string[] {
 }
 
 /** Another item's key, qualified by its project when that is not the read item's. */
-function otherItemName(read: ItemRead, item: ItemRead['item']): string {
+function otherItemName(read: WindowItem, item: ItemRead['item']): string {
   return item.projectKey === read.item.projectKey ? item.key : `${item.projectKey}/${item.key}`;
 }
 
@@ -326,7 +340,7 @@ function otherItemName(read: ItemRead, item: ItemRead['item']): string {
  * A work order's state and the members it names: those open, or those whose state cannot be
  * told. Each member part that could not be read gets its own line, whatever the state.
  */
-function workOrderLines(read: ItemRead): string[] {
+function workOrderLines(read: WindowItem): string[] {
   const order = read.workOrder;
   if (order === null) return [];
   const name = (item: ItemRead['item']) => otherItemName(read, item);
@@ -367,7 +381,7 @@ function workOrderLines(read: ItemRead): string[] {
  * The items this one depends on, with their states. It states the links only: whether the
  * item waits is for attention to say, since a running or ended item depends on them too.
  */
-function dependsOnLines(read: ItemRead): string[] {
+function dependsOnLines(read: WindowItem): string[] {
   if (read.dependsOn.length === 0) return [];
   const deps = read.dependsOn.map(dep => `${otherItemName(read, dep.item)} (${dep.state})`);
   return [`Depends on: ${deps.join(', ')}`];
@@ -377,7 +391,7 @@ function dependsOnLines(read: ItemRead): string[] {
  * The facts under the item's name: its end, its merge, its work order, what it depends on
  * and the branch it lands on.
  */
-function itemFactLines(read: ItemRead): string[] {
+function itemFactLines(read: WindowItem): string[] {
   const lines: string[] = [];
   if (read.ended !== null)
     lines.push(
@@ -402,9 +416,13 @@ function itemFactLines(read: ItemRead): string[] {
  * `served` are the hosts this install drains (`installHosts`), which decide what a waiting
  * start is told admits it.
  */
-export function itemReadLines(read: ItemRead, served: ReadonlySet<string>): string[] {
+export function itemReadLines(read: ItemRead | WindowItem, served: ReadonlySet<string>): string[] {
   const title = read.item.title == null ? '' : `: ${read.item.title}`;
-  const lines = [`Item ${read.item.key} (${read.item.projectKey})${title}`, ...itemFactLines(read)];
+  const lines = [
+    `Item ${read.item.key} (${read.item.projectKey})${title}`,
+    ...itemFactLines(read),
+    ...('spend' in read ? spendLines(read.spend, 'item') : []),
+  ];
   lines.push('', 'Runs:');
   if (read.runs.length === 0) lines.push('  none');
   for (const run of read.runs) lines.push(...runLines(run));
