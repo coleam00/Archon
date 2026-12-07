@@ -751,8 +751,22 @@ export async function readItemOfRun(
   source: ItemReadSource,
   runId: string
 ): Promise<ItemRead | null> {
-  const itemId = await readRunItemId(source.store, runId);
-  if (itemId === null) return null;
-  const item = await source.store.getItem(itemId);
+  const item = await itemOfRun(source, runId);
   return item === null ? null : readItem(source, item.projectKey, item.key);
+}
+
+/** The item run `runId` belongs to as a window lists it, without its usage. */
+export async function readWindowItemOfRun(
+  source: ItemReadSource,
+  runId: string
+): Promise<WindowItem | null> {
+  const item = await itemOfRun(source, runId);
+  const placed =
+    item === null ? null : await placeItem(source, item, await readInstallFacts(source));
+  return placed === null ? null : placed.read();
+}
+
+async function itemOfRun(source: ItemReadSource, runId: string): Promise<WorkflowItem | null> {
+  const itemId = await readRunItemId(source.store, runId);
+  return itemId === null ? null : source.store.getItem(itemId);
 }

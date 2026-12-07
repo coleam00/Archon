@@ -1,6 +1,6 @@
 import { stoppedQueueItem } from './queue-items-without-run';
 import { describe, expect, test } from 'bun:test';
-import { readItem, readItemOfRun, type ItemReadSource } from './item-read';
+import { readItem, readItemOfRun, readWindowItemOfRun, type ItemReadSource } from './item-read';
 import { readRunItemId } from './item-of-run';
 import { heldRunOf } from './attention-queue';
 import { finishNodeExecution, newNodeInvocation, startNodeExecution } from './node-execution';
@@ -952,6 +952,27 @@ describe('reading an item', () => {
         ended: { ...linkAct, at: '2026-11-01T09:30:00.000Z', by: { declared: 'alice' } },
       },
     ]);
+  });
+
+  test("a run's item read for a page without spend is the listed item and reads no node events", async () => {
+    const asked = new Set<string>();
+    const watched: ItemReadSource = {
+      ...source,
+      store: {
+        ...source.store,
+        listEventsForRuns: async (ids, types) => {
+          for (const type of types) asked.add(type);
+          return source.store.listEventsForRuns(ids, types);
+        },
+      },
+    };
+    const listed = await readWindowItemOfRun(watched, 'child');
+    const whole = await readItem(source, item.projectKey, item.key);
+    if (listed === null || whole === null) throw new Error('Expected the item');
+    expect([...asked].filter(type => type.startsWith('node_'))).toEqual([]);
+    expect(listed).not.toHaveProperty('spend');
+    expect(listed.questions).toEqual(whole.questions);
+    expect(await readWindowItemOfRun(source, 'unrelated')).toBeNull();
   });
 
   test('a run reads the item of its root, and a run with no item reads null', async () => {
