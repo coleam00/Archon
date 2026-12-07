@@ -28,6 +28,7 @@ import { describeSqlStartLimitConformance } from './start-limits.conformance';
 import { describeSqlLaunchRecordConformance } from './launch-records.conformance';
 import { describeSqlItemWaitConformance } from './item-waits.conformance';
 import { describeSqlAdmissionOrderConformance } from './admission-order.conformance';
+import { describeEngineResumeCheckoutConformance } from '../workflows/engine-resume-checkout.conformance';
 import { describeSqlChildItemRefusalConformance } from './child-item-refusal.conformance';
 import { SqliteAdapter, sqliteDialect } from './adapters/sqlite';
 import { rootLogger, setLogSink } from '@archon/paths';
@@ -73,6 +74,7 @@ describeSqlStartLimitConformance(makeHarness);
 describeSqlLaunchRecordConformance(makeHarness);
 describeSqlChildItemRefusalConformance(makeHarness);
 describeSqlAdmissionOrderConformance(makeHarness);
+describeEngineResumeCheckoutConformance(makeHarness);
 
 test('open work skips a newer invalid start time before the eligible limit', async () => {
   const harness = await makeHarness();
