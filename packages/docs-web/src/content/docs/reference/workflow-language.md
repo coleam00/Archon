@@ -3112,8 +3112,9 @@ that includes it. Workflow validation still checks the block's resources.
 
 ### Running a workflow that declares inputs
 
-Declaring `inputs:` does not make a workflow callable-only. The same file runs on its own **and**
-composes into any number of parents. Supply the values at invocation:
+Declaring `inputs:` does not make a workflow callable-only, unless one of them is a
+[session input](#session-input-declarations). Any other workflow with `inputs:` runs on its own
+**and** composes into any number of parents. Supply the values at invocation:
 
 ```bash
 # one flag per input; repeat it
