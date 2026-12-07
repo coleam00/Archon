@@ -44,6 +44,7 @@ import {
 import { resolveItemInputs, unsuppliedItemInputs } from './run-result';
 import {
   CheckoutHeldError,
+  CheckoutMovedError,
   ConcurrencyConfigError,
   InstallHeldError,
   PendingClaimRefusedError,
@@ -370,7 +371,7 @@ async function claimPendingRun(
         if (error instanceof CheckoutHeldError)
           return { done: await refuseHeldCheckout(deps, platform, conversationId, error) };
         // The claim refused before writing anything, so the start is refused with the fix.
-        if (error instanceof ConcurrencyConfigError)
+        if (error instanceof ConcurrencyConfigError || error instanceof CheckoutMovedError)
           return {
             done: await refuseStart(deps, platform, conversationId, workflowRun, error.message),
           };

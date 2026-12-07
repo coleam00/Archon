@@ -1,5 +1,6 @@
 import { resolve } from 'node:path';
 import type { WorkflowRun } from '../schemas/workflow-run';
+import { CheckoutMovedError } from './errors';
 
 /** How a claimed run uses its checkout. */
 export interface CheckoutUse {
@@ -16,18 +17,16 @@ export interface CheckoutUse {
   workingPath?: string;
 }
 
-/** The refusal of a resume that would move a run out of the checkout it recorded. */
+/** The refusal of a claim or resume in `cwd` of a run that recorded another checkout. */
 export function movedCheckoutRefusal(
   run: Pick<WorkflowRun, 'id' | 'working_path'>,
   cwd: string | undefined
-): Error | undefined {
+): CheckoutMovedError | undefined {
   return run.working_path === null ||
     cwd === undefined ||
     resolve(run.working_path) === resolve(cwd)
     ? undefined
-    : new Error(
-        `Run '${run.id}' resumes only in the checkout it recorded, not in another directory.`
-      );
+    : new CheckoutMovedError(run.id);
 }
 
 /** A run its store just made `running`, with what the claim's checkout decision found. */

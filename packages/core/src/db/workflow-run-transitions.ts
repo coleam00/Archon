@@ -28,6 +28,7 @@ import {
   type SourceReleaseWrite,
   type WorkflowCancellationEventDetails,
   CheckoutHeldError,
+  movedCheckoutRefusal,
   type CheckoutClaimedRun,
   type CheckoutUse,
 } from '@archon/workflows/store';
@@ -300,15 +301,19 @@ export async function claimPendingWorkflowRun(
       if (!row.held) throw new PendingClaimRefusedError(id, 'admission_revoked');
       return null;
     }
-    // Last, because it refuses the start where the others make it wait: a checkout is often
-    // freed by the run the start was waiting for. The throw rolls the claim back.
-    const { heldBy, ...checkout } = await claimCheckout(query, id, 'pending', use);
-    if (heldBy) throw new CheckoutHeldError(id, heldBy.runId, heldBy.path);
     const selected = await query<WorkflowRunRow>(
       'SELECT *, CAST(origin AS TEXT) AS origin FROM remote_agent_workflow_runs WHERE id = $1',
       [id]
     );
-    return selected.rows[0] ? { ...normalizeWorkflowRun(selected.rows[0]), ...checkout } : null;
+    const run = selected.rows[0] && normalizeWorkflowRun(selected.rows[0]);
+    if (!run) return null;
+    // Last, because it refuses the start where the others make it wait: a checkout is often
+    // freed by the run the start was waiting for. A throw rolls the claim back.
+    const moved = movedCheckoutRefusal(run, workingPath);
+    if (moved) throw moved;
+    const { heldBy, ...checkout } = await claimCheckout(query, id, 'pending', use);
+    if (heldBy) throw new CheckoutHeldError(id, heldBy.runId, heldBy.path);
+    return { ...run, ...checkout };
   });
 }
 

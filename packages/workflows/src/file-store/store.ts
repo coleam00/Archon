@@ -275,6 +275,8 @@ export async function createFileWorkflowStore(
         // the reason. Any other run is the view's compare-and-set to refuse.
         let checkoutShared: boolean | undefined;
         if (run.status === 'pending') {
+          const moved = movedCheckoutRefusal(run, path);
+          if (moved) throw moved;
           if (await options.isCheckoutReleased?.(run, path))
             throw new PendingClaimRefusedError(id, 'checkout_released');
           if (!(await admission.canClaim(id)))
@@ -300,16 +302,12 @@ export async function createFileWorkflowStore(
       const outcome = await write([id], async (view, admission) => {
         const run = view.resumableRun(id, cursor);
         // As in the database store, every start onto a checkout reads whether it is released.
-        const working_path = use?.workingPath;
-        const refusal =
-          movedCheckoutRefusal(run, working_path) ?? (await checkoutRefusal(run, working_path));
+        const path = use?.workingPath;
+        const refusal = movedCheckoutRefusal(run, path) ?? (await checkoutRefusal(run, path));
         if (refusal) throw refusal;
         const { checkoutShared } = await resumeCheckout(admission, run, use);
         const blocker = await admission.resume(run);
-        if (!blocker) {
-          if (working_path !== undefined) await view.updateWorkflowRun(id, { working_path });
-          return { ...(await view.resumeWorkflowRun(id, cursor)), checkoutShared };
-        }
+        if (!blocker) return { ...(await view.resumeWorkflowRun(id, cursor, use)), checkoutShared };
         const busy = new WorkflowResourceBusyError(id, blocker, resumeRefusal(run, cursor));
         if (busy.refusal !== 'waiting') throw busy;
         view.recordCapacityWait(id);

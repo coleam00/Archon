@@ -88,6 +88,18 @@ export class CheckoutHeldError extends Error {
 }
 
 /**
+ * A claim or a resume was asked to run in another directory than the run recorded. The rule
+ * decides the recorded checkout, so a run works only there (`movedCheckoutRefusal`). Nothing
+ * was written.
+ */
+export class CheckoutMovedError extends Error {
+  constructor(public readonly runId: string) {
+    super(`Run '${runId}' works only in the checkout it recorded, not in another directory.`);
+    this.name = 'CheckoutMovedError';
+  }
+}
+
+/**
  * `resumeWorkflowRun` or `recoverCancelledFanOutRun` refused a run because another run took
  * its checkout after it ended (`decideCheckout`). Nothing was written: the run keeps `status`
  * and can resume once the holder ends.

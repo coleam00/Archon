@@ -99,6 +99,20 @@ export function describeCheckoutConformance(getHarness: () => WorkflowStoreHarne
     });
   });
 
+  test('a pending run is claimed only in the checkout it recorded', async () => {
+    const { store } = getHarness();
+    const run = await create('/checkout/recorded');
+    const before = await store.getWorkflowRun(run.id);
+    for (const use of [undefined, readOnly])
+      await expect(
+        store.claimPendingWorkflowRun(run.id, '/checkout/elsewhere', use)
+      ).rejects.toMatchObject({ name: 'CheckoutMovedError', runId: run.id });
+    expect(await store.getWorkflowRun(run.id)).toEqual(before);
+    expect((await store.claimPendingWorkflowRun(run.id, '/checkout/recorded'))?.status).toBe(
+      'running'
+    );
+  });
+
   test('a resumed run that recorded no checkout is placed by the same rule, and is never moved', async () => {
     const { store } = getHarness();
     const unplaced = async (mode: 'failed' | 'paused' = 'failed') => {

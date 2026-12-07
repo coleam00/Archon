@@ -3,6 +3,7 @@
  * file store, SQLite and PostgreSQL.
  */
 import { expect, onTestFinished, test } from 'bun:test';
+import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -84,5 +85,16 @@ export function describeEngineResumeCheckoutConformance(
     expect(await read(unplaced.id)).toEqual(['failed', null]);
     expect((await resume(unplaced.id, free)).success).toBe(true);
     expect(await read(unplaced.id)).toEqual(['completed', free]);
+
+    // A fresh start is held to the same rule: it claims and runs in one directory.
+    const preCreatedRun = await store.createWorkflowRun({
+      workflow_name: 'embedded',
+      user_message: 'go',
+      working_path: free,
+    });
+    const redirected = await engine.submit({ ...call(held), workflow, options: { preCreatedRun } });
+    expect(redirected.success).toBe(false);
+    expect(existsSync(join(held, 'ran'))).toBe(false);
+    expect(await read(preCreatedRun.id)).toEqual(['cancelled', free]);
   });
 }
