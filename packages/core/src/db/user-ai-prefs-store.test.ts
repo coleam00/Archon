@@ -160,9 +160,15 @@ describe('user-ai-prefs-store', () => {
         prefsRow({ aliases: JSON.stringify({ '@keep': opus, unprefixed: opus, '@broken': {} }) }),
       ])
     );
-    await setUserAliases(USER, { '@other': null });
+    const dropped = await setUserAliases(USER, { '@broken': null });
+    expect(dropped).toEqual({ kind: 'entries', names: ['unprefixed'] });
     const [, params] = mockQuery.mock.calls[1] as unknown as [string, unknown[]];
     expect(JSON.parse(params[2] as string)).toEqual({ '@keep': opus });
+  });
+
+  test('a write over a column that is not JSON reports that all of it was removed', async () => {
+    mockQuery.mockResolvedValueOnce(createQueryResult([prefsRow({ tiers: '{not json' })]));
+    expect(await setUserTiers(USER, { small: null })).toEqual({ kind: 'all' });
   });
 
   describe('setUserTiers', () => {

@@ -298,6 +298,7 @@ export {
   setUserAliases,
   setUserDefault,
   clearUserAiPrefs,
+  type DroppedUserAiPrefs,
   type UserAiPrefs,
   type UserTiersPatch,
   type UserAliasesPatch,

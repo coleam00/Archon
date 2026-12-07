@@ -51,11 +51,19 @@ export type UserAliasesPatch = Record<string, RawAliasEntry | null>;
 
 const userAliasNameSchema = z.string().startsWith('@');
 
+/**
+ * Stored entries a write removed because they were not valid, by name. `all`: the column
+ * was not a JSON object, so it had no names to report.
+ */
+export type DroppedUserAiPrefs = { kind: 'entries'; names: string[] } | { kind: 'all' };
+
 interface StoredEntries {
   /** The entries that are valid on their own. */
   valid: Record<string, RawAliasEntry>;
   /** Why the column as a whole is not valid. Names fields, never stored values. */
   error?: Error;
+  /** What `valid` leaves out. */
+  dropped?: DroppedUserAiPrefs;
 }
 
 function parseEntriesColumn(
@@ -69,26 +77,40 @@ function parseEntriesColumn(
     parsed = JSON.parse(raw);
   } catch {
     // The parser's message quotes the stored text.
-    return { valid: {}, error: new Error(`Stored '${column}' is not JSON`) };
+    return {
+      valid: {},
+      error: new Error(`Stored '${column}' is not JSON`),
+      dropped: { kind: 'all' },
+    };
   }
   const entries = z.record(z.string(), z.unknown()).safeParse(parsed);
   if (!entries.success) {
-    return { valid: {}, error: new Error(`Stored '${column}' is not an object`) };
+    return {
+      valid: {},
+      error: new Error(`Stored '${column}' is not an object`),
+      dropped: { kind: 'all' },
+    };
   }
 
   const valid: Record<string, RawAliasEntry> = {};
+  const names: string[] = [];
   const problems: string[] = [];
   for (const [storedName, storedEntry] of Object.entries(entries.data)) {
     const name = nameSchema.safeParse(storedName);
     const entry = modelAliasPresetSchema.safeParse(storedEntry);
     if (name.success && entry.success) valid[name.data] = entry.data;
+    else names.push(storedName);
     if (!name.success) problems.push('an entry name is not valid');
     for (const issue of entry.error?.issues ?? []) {
       problems.push(`${issue.path.join('.') || 'entry'}: ${issue.message}`);
     }
   }
-  if (problems.length === 0) return { valid };
-  return { valid, error: new Error(`Stored '${column}' is not valid: ${problems.join('; ')}`) };
+  if (names.length === 0) return { valid };
+  return {
+    valid,
+    error: new Error(`Stored '${column}' is not valid: ${problems.join('; ')}`),
+    dropped: { kind: 'entries', names },
+  };
 }
 
 /** The columns of a `remote_agent_user_ai_prefs` row this store reads. */
@@ -103,6 +125,7 @@ interface StoredUserAiPrefs {
   /** Everything stored that is valid. */
   prefs: UserAiPrefs;
   invalid: { column: 'tiers' | 'aliases'; error: Error }[];
+  dropped: { tiers?: DroppedUserAiPrefs; aliases?: DroppedUserAiPrefs };
 }
 
 async function readStoredUserAiPrefs(userId: string): Promise<StoredUserAiPrefs> {
@@ -117,7 +140,7 @@ async function readStoredUserAiPrefs(userId: string): Promise<StoredUserAiPrefs>
     throw err;
   }
   const row = result.rows[0];
-  if (!row) return { prefs: {}, invalid: [] };
+  if (!row) return { prefs: {}, invalid: [], dropped: {} };
   const tiers = parseEntriesColumn('tiers', row.tiers, tierNameSchema);
   const aliases = parseEntriesColumn('aliases', row.aliases, userAliasNameSchema);
   return {
@@ -131,6 +154,7 @@ async function readStoredUserAiPrefs(userId: string): Promise<StoredUserAiPrefs>
       ...(tiers.error ? [{ column: 'tiers' as const, error: tiers.error }] : []),
       ...(aliases.error ? [{ column: 'aliases' as const, error: aliases.error }] : []),
     ],
+    dropped: { tiers: tiers.dropped, aliases: aliases.dropped },
   };
 }
 
@@ -203,8 +227,19 @@ function applyPatch<K extends string>(
   return merged;
 }
 
+/** Entries the patch itself sets or unsets were changed on request, not dropped. */
+function droppedBesidesPatch(
+  dropped: DroppedUserAiPrefs | undefined,
+  patch: Record<string, unknown>
+): DroppedUserAiPrefs | undefined {
+  if (dropped?.kind !== 'entries') return dropped;
+  const names = dropped.names.filter(name => !Object.hasOwn(patch, name));
+  return names.length > 0 ? { kind: 'entries', names } : undefined;
+}
+
 /**
- * Per-key merge of the user's tier overrides (`null` unsets a tier).
+ * Per-key merge of the user's tier overrides (`null` unsets a tier). Returns the stored
+ * tiers it removed because they were not valid.
  *
  * KNOWN LIMITATION: the merge is a non-atomic read-modify-write — two
  * concurrent saves by the SAME user (double-click, two tabs) can drop the
@@ -212,20 +247,29 @@ function applyPatch<K extends string>(
  * an acceptable failure mode for now; revisit with a transaction/`FOR UPDATE`
  * (or SQL-side JSON merge on Postgres) if the multi-user smoke surfaces it.
  */
-export async function setUserTiers(userId: string, patch: UserTiersPatch): Promise<void> {
-  const current = (await getUserAiPrefs(userId)).tiers ?? {};
-  const merged = applyPatch(current, patch);
+export async function setUserTiers(
+  userId: string,
+  patch: UserTiersPatch
+): Promise<DroppedUserAiPrefs | undefined> {
+  const { prefs, dropped } = await readStoredUserAiPrefs(userId);
+  const merged = applyPatch(prefs.tiers ?? {}, patch);
   await upsertPrefsColumn(userId, 'tiers', toJsonOrNull(merged));
+  return droppedBesidesPatch(dropped.tiers, patch);
 }
 
 /**
- * Per-key merge of the user's `@custom` aliases (`null` unsets an alias).
+ * Per-key merge of the user's `@custom` aliases (`null` unsets an alias). Returns the
+ * stored aliases it removed because they were not valid.
  * Same non-atomic read-modify-write caveat as {@link setUserTiers}.
  */
-export async function setUserAliases(userId: string, patch: UserAliasesPatch): Promise<void> {
-  const current = (await getUserAiPrefs(userId)).aliases ?? {};
-  const merged = applyPatch(current, patch);
+export async function setUserAliases(
+  userId: string,
+  patch: UserAliasesPatch
+): Promise<DroppedUserAiPrefs | undefined> {
+  const { prefs, dropped } = await readStoredUserAiPrefs(userId);
+  const merged = applyPatch(prefs.aliases ?? {}, patch);
   await upsertPrefsColumn(userId, 'aliases', toJsonOrNull(merged));
+  return droppedBesidesPatch(dropped.aliases, patch);
 }
 
 /**

@@ -3094,6 +3094,20 @@ it('validate and dry run use the CLI user AI preferences and refuse unusable one
     db.close();
     await expectRefused('archon ai alias set <@name> <provider> <model> --scope user');
 
+    const repaired = await cli([
+      'ai',
+      'alias',
+      'set',
+      '@other',
+      'claude',
+      'opus',
+      '--scope',
+      'user',
+    ]);
+    expect(repaired.stdout).toContain(
+      "Also removed stored aliases that were not valid: '@reviewer'."
+    );
+
     const createHost = workflowHost.createCliWorkflowHost;
     const failingRead = spyOn(workflowHost, 'createCliWorkflowHost').mockImplementation(
       async (...args) => {
