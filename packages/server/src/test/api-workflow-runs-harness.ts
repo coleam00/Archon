@@ -669,6 +669,9 @@ export function makeApp(lockManager?: ConversationLockManager): {
   const mockWebAdapter = {
     emitSSE: mock(async () => {}),
     emitLockEvent: mock(async () => {}),
+    sendMessage: mock(async () => {}),
+    sendNotice: mock(async () => {}),
+    getPlatformType: () => 'web',
   } as unknown as WebAdapter;
   const mockLockManager = {
     acquireLock: mock(async (_id: string, fn: () => Promise<void>) => {
