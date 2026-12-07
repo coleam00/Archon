@@ -2,6 +2,7 @@
  * What a run's row and its events say about an attention item that closed and a run that
  * ended, for the attention stream (`attention-watch.ts`).
  */
+import { LAUNCH_FAILED_REASON } from './schemas/run-terminal-reason';
 import { askIdOfRef } from './attention-item-refs';
 import { createLogger } from '@archon/paths';
 import { recordSurfaceSchema } from './schemas/record-surface';
@@ -109,7 +110,7 @@ export function terminalFacts(
       firstFailedNode: record?.first_failed_node ?? null,
       reason:
         status === 'failed' && event.data.exit_reason === 'launch_failed'
-          ? ['launch failed before the first node']
+          ? [LAUNCH_FAILED_REASON]
           : failedOutcomeReason(record),
     };
   } catch (error) {

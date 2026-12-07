@@ -12,6 +12,8 @@
  * are left out too: an item at rest asks nothing. A failed run that stopped no item, one that
  * observes its item or one on no item, is listed apart from the stops (`runFailedItems`).
  */
+import { readRunStopReason } from './schemas/run-metadata';
+import { LAUNCH_FAILED_REASON } from './schemas/run-terminal-reason';
 import { createLogger } from '@archon/paths';
 import { isOwnerProvablyGone } from '@archon/paths/process-owner';
 import { projectKeyForCodebase } from '@archon/paths/archon-paths';
@@ -329,11 +331,13 @@ function failedStop(
   const reason = terminalReason(record)[0];
   const recorded = run.metadata.error;
   const error =
-    reason !== undefined && reason.trim() !== ''
-      ? reason
-      : typeof recorded === 'string' && recorded.trim() !== ''
-        ? recorded
-        : null;
+    readRunStopReason(run.metadata)?.reason === 'launch_failed'
+      ? LAUNCH_FAILED_REASON
+      : reason !== undefined && reason.trim() !== ''
+        ? reason
+        : typeof recorded === 'string' && recorded.trim() !== ''
+          ? recorded
+          : null;
   return isOutcomeUnknownRun(run) ? { error, outcomeUnknown: [...unknownNodes] } : { error };
 }
 
