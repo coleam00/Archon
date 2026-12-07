@@ -203,6 +203,8 @@ export async function makeFixture(
     ARCHON_TRIGGER_HOST: '',
     DATABASE_URL: '',
     ARCHON_HOME: home,
+    // A runner may have no USER to name the operator by.
+    ARCHON_USER_ID: 'checkout-handoff',
     GITHUB_TOKEN: '',
     GH_TOKEN: '',
     GITHUB_APP_ID: '',

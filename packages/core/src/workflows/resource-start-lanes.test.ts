@@ -106,7 +106,6 @@ describe('a continue hand-off', () => {
       deps: {
         store: {
           getWorkflowRun: async (id: string) => (id === source.id ? source : null),
-          getActiveWorkflowRunByPath: async () => null,
         },
       },
       records: {

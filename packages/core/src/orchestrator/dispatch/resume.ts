@@ -173,7 +173,9 @@ async function reportRefusedResume(
       workflowName: workflow.name,
       runId: resumableRun.id,
       refusal: refusal.kind,
-      ...(refusal.kind === 'item_held' ? { holderRunId: refusal.holderRunId } : {}),
+      ...(refusal.kind === 'item_held' || refusal.kind === 'checkout_held'
+        ? { holderRunId: refusal.holderRunId }
+        : {}),
       ...(refusal.kind === 'resource_busy' ? { blocker: refusal.blocker } : {}),
     },
     'orchestrator.resume_refused'
@@ -199,6 +201,7 @@ export function chatResumeRefusalText(refusal: ResumeRefusal, workflowName?: str
   switch (refusal.kind) {
     case 'resource_busy':
     case 'item_held':
+    case 'checkout_held':
     case 'run_limit_full':
       return `⏳ ${workflowName === undefined ? 'Cannot' : `**${workflowName}** cannot`} resume yet. ${refusal.message}`;
     case 'not_resumable':

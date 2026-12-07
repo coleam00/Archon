@@ -11,7 +11,7 @@ import { childOutcomeFromRun, type ChildWorkflowOutcome } from '../../child-run'
  * `metadata.cancelled_reason` values the fan-out path stamps on children it cancels
  * ITSELF (so the cancel is attributable and — unlike a user's out-of-band cancel —
  * recoverable on resume). `fan_out_orphan`: a child whose `child_index` fell out of range
- * when the item list shrank. `fan_out_checkout_check`: a child whose path-lock or
+ * when the item list shrank. `fan_out_checkout_check`: a child whose checkout or
  * checkout-sharing store access failed before it ran any node (executor.ts).
  *
  * `fan_out_sibling` and `fan_out_gate` are READ-ONLY legacy. `fan_out_sibling` marked an

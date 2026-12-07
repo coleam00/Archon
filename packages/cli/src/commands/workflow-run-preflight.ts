@@ -87,7 +87,6 @@ export async function resolveContinuationDeclaration(
       const { adoptedRun, lane } = await resolveWorkflowAdoption({
         deps: {
           getRun: id => host.deps.store.getWorkflowRun(id),
-          getActiveRunByPath: (...args) => host.deps.store.getActiveWorkflowRunByPath(...args),
           findEnvironmentByPath: (...args) =>
             host.records.isolation.findLatestByCodebaseAndWorkingPath(...args),
         },

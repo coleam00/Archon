@@ -297,6 +297,7 @@ describe('InProcessWorkflowEngine', () => {
       const run = await store.createWorkflowRun({
         workflow_name: parent.name,
         user_message: '',
+        working_path: '/tmp/ops',
         metadata: { ai_configuration: { version: 2 } },
       });
       let owned = await store.claimPendingWorkflowRun(run.id);
@@ -332,7 +333,11 @@ describe('InProcessWorkflowEngine', () => {
 
   it('preserves a configuration load failure with exactly one terminal write on resume', async () => {
     const { engine, store, deps } = await makeEngine();
-    const run = await store.createWorkflowRun({ workflow_name: parent.name, user_message: '' });
+    const run = await store.createWorkflowRun({
+      workflow_name: parent.name,
+      user_message: '',
+      working_path: '/tmp/ops',
+    });
     await completeNode(store, run.id, 'first');
     await store.failWorkflowRun(run.id, 'interrupted');
     const failed = await store.getWorkflowRun(run.id);
@@ -371,6 +376,7 @@ describe('InProcessWorkflowEngine', () => {
       const run = await store.createWorkflowRun({
         workflow_name: parent.name,
         user_message: '',
+        working_path: '/tmp/ops',
         metadata:
           phase === 'configuration'
             ? { ai_configuration: { version: 2 } }
@@ -392,7 +398,8 @@ describe('InProcessWorkflowEngine', () => {
         legacyWorkflow: parent,
         prepareExecution: async () => {
           await store.failWorkflowRun(run.id, 'replaced');
-          replacement = await store.resumeWorkflowRun(run.id);
+          await store.resumeWorkflowRun(run.id);
+          replacement = (await store.getWorkflowRun(run.id)) ?? undefined;
           if (phase === 'preparation') throw new Error('preparation refused');
           return { cwd: '/tmp/ops' };
         },
@@ -418,6 +425,7 @@ describe('InProcessWorkflowEngine', () => {
       const run = await store.createWorkflowRun({
         workflow_name: parent.name,
         user_message: '',
+        working_path: '/tmp/ops',
         metadata: phase === 'stamp' ? { continuation: { mode: 'unsupported' } } : {},
       });
       await completeNode(store, run.id, 'first');
@@ -460,6 +468,7 @@ describe('InProcessWorkflowEngine', () => {
         const run = await store.createWorkflowRun({
           workflow_name: parent.name,
           user_message: '',
+          working_path: '/tmp/ops',
           metadata: phase === 'stamp' ? { continuation: { mode: 'unsupported' } } : {},
         });
         await completeNode(store, run.id, 'first');
@@ -526,6 +535,7 @@ describe('InProcessWorkflowEngine', () => {
       const run = await store.createWorkflowRun({
         workflow_name: parent.name,
         user_message: '',
+        working_path: '/tmp/ops',
         metadata: { isolation: 'container', isolation_env_id: 'env-x' },
       });
       await completeNode(store, run.id, 'first');
@@ -539,7 +549,8 @@ describe('InProcessWorkflowEngine', () => {
           sendMessage: async () => {
             if (claim === 'replaced') {
               await store.failWorkflowRun(run.id, 'replaced');
-              replacement = await store.resumeWorkflowRun(run.id);
+              await store.resumeWorkflowRun(run.id);
+              replacement = (await store.getWorkflowRun(run.id)) ?? undefined;
             }
           },
         },
@@ -569,7 +580,11 @@ describe('InProcessWorkflowEngine', () => {
     'returns the original %s resume result without another terminal write or required status read',
     async status => {
       const { engine, store } = await makeEngine();
-      const run = await store.createWorkflowRun({ workflow_name: parent.name, user_message: '' });
+      const run = await store.createWorkflowRun({
+        workflow_name: parent.name,
+        user_message: '',
+        working_path: '/tmp/ops',
+      });
       await completeNode(store, run.id, 'first');
       await store.failWorkflowRun(run.id, 'interrupted');
       const failed = await store.getWorkflowRun(run.id);
@@ -624,6 +639,7 @@ describe('InProcessWorkflowEngine', () => {
     const run = await store.createWorkflowRun({
       workflow_name: parent.name,
       user_message: '',
+      working_path: '/tmp/ops',
       metadata: { isolation: 'container', isolation_env_id: 'env-x' },
     });
     await completeNode(store, run.id, 'first');
@@ -683,7 +699,11 @@ describe('InProcessWorkflowEngine', () => {
     'preserves ownership across a %s rejection on resume',
     async kind => {
       const { engine, store } = await makeEngine();
-      const run = await store.createWorkflowRun({ workflow_name: parent.name, user_message: '' });
+      const run = await store.createWorkflowRun({
+        workflow_name: parent.name,
+        user_message: '',
+        working_path: '/tmp/ops',
+      });
       await completeNode(store, run.id, 'first');
       await store.failWorkflowRun(run.id, 'interrupted');
       const failed = await store.getWorkflowRun(run.id);
@@ -744,7 +764,11 @@ describe('InProcessWorkflowEngine', () => {
 
   it('keeps the execution error when resume cannot mark the run failed', async () => {
     const { engine, store } = await makeEngine();
-    const run = await store.createWorkflowRun({ workflow_name: parent.name, user_message: '' });
+    const run = await store.createWorkflowRun({
+      workflow_name: parent.name,
+      user_message: '',
+      working_path: '/tmp/ops',
+    });
     await completeNode(store, run.id, 'first');
     await store.failWorkflowRun(run.id, 'interrupted');
     const failed = await store.getWorkflowRun(run.id);
@@ -786,6 +810,7 @@ describe('InProcessWorkflowEngine', () => {
     const run = await store.createWorkflowRun({
       workflow_name: parent.name,
       user_message: '',
+      working_path: root,
     });
     await store.updateWorkflowRun(run.id, { output_root: root });
     await completeNode(store, run.id, 'first');

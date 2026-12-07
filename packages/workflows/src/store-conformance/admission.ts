@@ -157,7 +157,7 @@ export function describeAdmissionConformance(getHarness: () => WorkflowStoreHarn
         store.admitPendingRun({ resource: 'resource', capacity: 1, launch: direct });
       // A store may always answer false; it must never call a free slot full.
       const full = () => store.pendingRunSlotFull({ resource: 'resource', capacity: 1, runId: id });
-      expect(await admit()).toEqual({ kind: 'run', id: holder.launch.run.id });
+      expect(await admit()).toEqual({ kind: 'run', id: holder.launch.run.id, holds: 'slot' });
       expect(await store.getResourceStartRequest(id)).toBeNull();
       await end(holder.launch.run.id);
       expect(await full()).toBe(false);
@@ -331,7 +331,7 @@ export function describeAdmissionConformance(getHarness: () => WorkflowStoreHarn
       ]);
       expect(await store.getWorkflowRun(first.launch.run.id)).toBeNull();
       await end(other.launch.run.id);
-      // A new start that would fail the path lock is skipped behind the paused run.
+      // A new start that would be refused the checkout is skipped behind the paused run.
       expect(await store.admitResourceStart(start('skip', 'host', 1, shared))).toMatchObject({
         status: 'skipped',
         blocker: { kind: 'run', id: paused },

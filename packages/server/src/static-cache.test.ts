@@ -15,7 +15,9 @@ test('the shipped worker supports exactly the payload schema attention kinds', (
   const workerKinds: unknown = runInNewContext(`${script}\nObject.keys(attentionBodies).sort()`, {
     self: { addEventListener: () => {} },
   });
-  expect(workerKinds).toEqual([...webPushPayloadSchema.shape.kind.options].sort());
+  expect(workerKinds).toEqual(
+    webPushPayloadSchema.options.flatMap((option): string[] => option.shape.kind.options).sort()
+  );
 });
 
 // Each describe reads its tree across several tests, so clean up once at the end.
