@@ -742,15 +742,13 @@ describe('CodexProvider', () => {
       });
       const chunks: MessageChunk[] = [];
       for await (const chunk of provider.sendQuery('p', '/workspace', undefined, {
-        nodeConfig: {
-          output_format: {
-            type: 'json_schema',
-            schema: {
-              type: 'object',
-              properties: { answer: { type: 'string' } },
-              required: ['answer'],
-              additionalProperties: false,
-            },
+        outputFormat: {
+          type: 'json_schema',
+          schema: {
+            type: 'object',
+            properties: { answer: { type: 'string' } },
+            required: ['answer'],
+            additionalProperties: false,
           },
         },
       })) {
@@ -2028,7 +2026,7 @@ describe('CodexProvider', () => {
       });
     });
 
-    test.each(['explicit', 'workflow', 'split'] as const)(
+    test.each(['one-turn', 'split'] as const)(
       'sends satisfiable conditional output through the %s path',
       async path => {
         const conditional = {
@@ -2042,10 +2040,7 @@ describe('CodexProvider', () => {
         };
         const { provider, server } = providerWith();
         await run(provider, {
-          ...(path === 'explicit'
-            ? { outputFormat: { type: 'json_schema', schema: conditional } as const }
-            : {}),
-          nodeConfig: { output_format: path === 'explicit' ? schema : conditional },
+          outputFormat: { type: 'json_schema', schema: conditional },
           ...(path === 'split'
             ? {
                 assistantConfig: { model: 'glm-5.3', toolFreeStructuredOutputModels: ['glm-5.3'] },
@@ -2070,7 +2065,7 @@ describe('CodexProvider', () => {
       }
     );
 
-    test.each(['explicit', 'workflow', 'split'] as const)(
+    test.each(['one-turn', 'split'] as const)(
       'rejects unsupported conditional schemas before starting Codex through the %s path',
       async path => {
         const parent = {
@@ -2092,9 +2087,7 @@ describe('CodexProvider', () => {
           const { provider, server } = providerWith();
           const result = resultOf(
             await run(provider, {
-              ...(path === 'explicit'
-                ? { outputFormat: { type: 'json_schema', schema: unsupported } as const }
-                : { nodeConfig: { output_format: unsupported } }),
+              outputFormat: { type: 'json_schema', schema: unsupported },
               ...(path === 'split'
                 ? {
                     assistantConfig: {
@@ -2112,7 +2105,7 @@ describe('CodexProvider', () => {
       }
     );
 
-    test('parses the last message onto structuredOutput (workflow output_format path)', async () => {
+    test('parses the last message onto structuredOutput', async () => {
       const chunks = await streamOf(
         {
           notifications: [
@@ -2120,7 +2113,7 @@ describe('CodexProvider', () => {
             agentMessage('{"summary":"ok"}', 'm-2'),
           ],
         },
-        { nodeConfig: { output_format: schema } }
+        { outputFormat: { type: 'json_schema', schema } }
       );
       expect(resultOf(chunks).structuredOutput).toEqual({ summary: 'ok' });
     });
@@ -2144,7 +2137,8 @@ describe('CodexProvider', () => {
     describe('on a model that cannot take tools and a schema together', () => {
       const options = (model: string): SendQueryOptions => ({
         assistantConfig: { model, toolFreeStructuredOutputModels: ['glm-5.3'] },
-        nodeConfig: { nodeId: 'review', output_format: schema },
+        outputFormat: { type: 'json_schema', schema },
+        nodeConfig: { nodeId: 'review' },
       });
       const toolTurn: FakeTurnScript = {
         notifications: [

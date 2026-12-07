@@ -545,7 +545,6 @@ async function recordPreExecutionFailure(
   node: DagNode,
   error: unknown
 ): Promise<LayerNodeResult> {
-  // This dispatch boundary also owns provider/binding preparation failures.
   // Durable-write rejection and a budget refusal must reach run recovery
   // without becoming a node outcome: a refused node never started.
   if (
@@ -556,7 +555,8 @@ async function recordPreExecutionFailure(
     throw error;
 
   const err = error as Error;
-  getLog().error({ err, nodeId: node.id }, 'dag_node_pre_execution_failed');
+  const workflowRunId = ctx.workflowRun.id;
+  getLog().error({ err, workflowRunId, nodeId: node.id }, 'dag_node_pre_execution_failed');
   // Before the node's execution began, this is a preparation fault (provider,
   // binding, session source). After it, the executor itself threw something
   // it did not classify, such as a store read failing between iterations.
@@ -581,7 +581,7 @@ async function recordPreExecutionFailure(
     ctx.platform,
     ctx.conversationId,
     `Node '${node.id}' failed before execution: ${err.message}`,
-    { workflowId: ctx.workflowRun.id, nodeName: node.id }
+    { workflowId: workflowRunId, nodeName: node.id }
   );
   return {
     nodeId: node.id,
