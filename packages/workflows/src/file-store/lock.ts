@@ -249,8 +249,13 @@ async function acquire(
       // One clock read decides the deadline for the whole pass, so the error names the
       // holder that blocked this pass.
       const expired = clock.now() >= deadline;
-      const owner = await readHolder(path, expired);
-      if (!owner) continue;
+      const owner = await readOwner(path);
+      if (!owner) {
+        // The holder released between our link and read: retry at once. A lock name that
+        // blocks the link but never reads as an owner must not outlast the deadline.
+        if (expired) throw new FileStoreLockHeldError(path, null);
+        continue;
+      }
       if (await reclaimStranded(path, owner)) continue;
       if (!reported) {
         log.info({ path, owner }, 'file_store.lock_wait');
@@ -283,15 +288,6 @@ function claimLock(path: string): () => Promise<void> {
       throw error;
     }
   };
-}
-
-/** The lock's owner, or null when the holder released between our link and read. */
-async function readHolder(path: string, expired: boolean): Promise<ProcessOwner | null> {
-  const owner = await readOwner(path);
-  // Retry at once on null. A name that keeps existing for link but not for read must not
-  // outlast the deadline.
-  if (!owner && expired) throw new FileStoreLockHeldError(path, null);
-  return owner;
 }
 
 /** Removes `path` when this process stranded it and it still names this process. */
