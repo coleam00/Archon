@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { liveRunCondition } from './workflow-run-reads';
 import { readReusableCheckouts } from './reusable-checkouts';
-import { adoptsCheckout, holdsCheckout } from '@archon/workflows/checkout-rule';
+import { holdsCheckout } from '@archon/workflows/checkout-rule';
 import {
   capacityWaiters,
   recordedResourceCapacity,
@@ -181,7 +181,7 @@ export async function readInstallHold(query: TransactionQuery): Promise<InstallH
  * limit, is decided by the hold alone: it holds the lock shared (`shareAdmissionWithoutLimit`), so such claims do not queue behind each
  * other, and the hold's writers take it exclusive, so none commits after the hold. Every other
  * claim decides under the exclusive lock, as every other admission point does. A run that
- * `mutatesCheckout`, or adopts one, is also decided by the checkout rule (`claimCheckout`), so it always takes
+ * `mutatesCheckout` is also decided by the checkout rule (`claimCheckout`), so it always takes
  * the lock exclusive.
  */
 export async function claimAdmissionRefusal(
@@ -190,17 +190,15 @@ export async function claimAdmissionRefusal(
   mutatesCheckout: boolean
 ): Promise<InstallHeldError | WorkflowItemHeldError | RunLimitError | undefined> {
   const run = (
-    await query<{ item_id: string | null; metadata: unknown }>(
-      `SELECT w.item_id, w.metadata FROM remote_agent_workflow_runs w
+    await query<{ item_id: string | null }>(
+      `SELECT w.item_id FROM remote_agent_workflow_runs w
         WHERE w.id = $1 AND w.status = 'pending' AND w.parent_run_id IS NULL
           AND NOT EXISTS (SELECT 1 FROM remote_agent_resource_start_requests q WHERE q.id = w.id)`,
       [runId]
     )
   ).rows[0];
   if (run !== undefined) {
-    const judged =
-      mutatesCheckout || adoptsCheckout(normalizeMetadata(run.metadata, { workflowRunId: runId }));
-    if (!judged && run.item_id === null && (await shareAdmissionWithoutLimit(query)))
+    if (!mutatesCheckout && run.item_id === null && (await shareAdmissionWithoutLimit(query)))
       return holdRefusal(query);
     await lockAdmission(query);
     const held = await holdRefusal(query);

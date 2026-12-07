@@ -41,27 +41,31 @@ test('a failed run whose worktree another run holds is refused on resume and sta
   expect(runs(fixture).map(run => run.status)).toEqual(['failed', 'paused']);
 });
 
-test.each([
-  { workflow: 'build', kind: 'writes to' },
-  { workflow: 'check', kind: 'only reads' },
-])(
-  'a workflow that $kind its checkout does not adopt a worktree a live run holds',
-  async ({ workflow }) => {
-    const { fixture, ended, holder } = await heldWorktree('build');
-    expect(ended.status).toBe('completed');
-    const adopted = await fixture.cli(route.run, [
-      ...['workflow', 'run', workflow, '--adopt', ended.id],
-    ]);
-    expect(adopted.exitCode).not.toBe(0);
-    expect(adopted.stderr + adopted.stdout).toContain(holder.id.slice(0, 8));
-    const refused = fixture.rows<{ status: string; adopted_from_run_id: string; metadata: string }>(
-      `SELECT status, adopted_from_run_id, metadata FROM remote_agent_workflow_runs
-      WHERE id NOT IN ('${ended.id}', '${holder.id}')`
-    );
-    expect(refused).toMatchObject([{ status: 'cancelled', adopted_from_run_id: ended.id }]);
-    const [cancelled] = fixture.rows<{ data: string }>(
-      "SELECT data FROM remote_agent_workflow_events WHERE event_type = 'workflow_cancelled'"
-    );
-    expect(JSON.parse(cancelled?.data ?? '{}')).toMatchObject({ held_by_run_id: holder.id });
-  }
-);
+/** Adopts the ended run with `workflow` while a paused run holds its worktree. */
+async function adoptHeld(workflow: string) {
+  const { fixture, ended, holder } = await heldWorktree('build');
+  expect(ended.status).toBe('completed');
+  const result = await fixture.cli(route.run, ['workflow', 'run', workflow, '--adopt', ended.id]);
+  const adopters = fixture.rows<{ status: string; working_path: string }>(
+    `SELECT status, working_path FROM remote_agent_workflow_runs
+      WHERE adopted_from_run_id = '${ended.id}'`
+  );
+  return { fixture, ended, holder, result, adopters };
+}
+
+test('a workflow that writes to its checkout does not adopt a worktree a live run holds', async () => {
+  const { fixture, holder, result, adopters } = await adoptHeld('build');
+  expect(result.exitCode).not.toBe(0);
+  expect(result.stderr + result.stdout).toContain(holder.id.slice(0, 8));
+  expect(adopters).toMatchObject([{ status: 'cancelled' }]);
+  const [cancelled] = fixture.rows<{ data: string }>(
+    "SELECT data FROM remote_agent_workflow_events WHERE event_type = 'workflow_cancelled'"
+  );
+  expect(JSON.parse(cancelled?.data ?? '{}')).toMatchObject({ held_by_run_id: holder.id });
+});
+
+test('a workflow that only reads its checkout adopts a worktree beside the run that holds it', async () => {
+  const { ended, result, adopters } = await adoptHeld('check');
+  expect(result.exitCode).toBe(0);
+  expect(adopters).toMatchObject([{ status: 'completed', working_path: ended.working_path }]);
+});

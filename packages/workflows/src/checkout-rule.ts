@@ -8,11 +8,7 @@
 import { checkoutKeys, pathCheckout, type ReusableCheckout } from './checkout-keys';
 import { holdsItem } from './item-hold';
 import type { PreparedWorkflowLaunch } from './schemas/prepared-launch';
-import {
-  CONTINUATION_MODES,
-  readContinuationMode,
-  readSubrunMetadata,
-} from './schemas/run-metadata';
+import { readSubrunMetadata } from './schemas/run-metadata';
 import type { WorkflowRun } from './schemas/workflow-run';
 
 /**
@@ -143,13 +139,4 @@ export function fanOutOf(
     childIndex !== undefined
     ? { parentRunId: run.parent_run_id, nodeId: parentNodeId }
     : undefined;
-}
-
-/**
- * Whether a run took over another run's checkout (`--adopt`). Adopting a worktree is refused
- * while a live run works in it, even for a `mutates_checkout: false` workflow, which may join a
- * held checkout any other way: it asked for what the adopted run left, not for work in progress.
- */
-export function adoptsCheckout(metadata: WorkflowRun['metadata']): boolean {
-  return readContinuationMode(metadata) === CONTINUATION_MODES.adopt;
 }
