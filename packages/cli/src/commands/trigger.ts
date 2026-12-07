@@ -6,10 +6,10 @@ import { resolve } from 'node:path';
 import {
   drainResourceStartHost,
   findOrRegisterCodebase,
-  isPreparationStageFailure,
   ResourceStartDrainError,
   startAdmittedResourceStart,
 } from '@archon/core/workflows/resource-start-host';
+import { isPreparationStageFailure } from '@archon/core/workflows/preparation-refusal';
 import type { StartedExecutor } from '@archon/core/workflows/start-executor';
 import { getTriggersPath, triggerRevision } from '@archon/core/workflows/run-ended';
 import { registeredProjectKeyForPath } from '@archon/core/services/codebase-checkout-resolver';

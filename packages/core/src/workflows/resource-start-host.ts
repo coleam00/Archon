@@ -14,13 +14,9 @@ import {
   type PreparedRunAiConfiguration,
   WorkflowCredentialPreflightError,
 } from '@archon/workflows/run-preflight';
-import {
-  assertRunForgeAccess,
-  ForgeRequirementError,
-  runForgeCliContext,
-} from '@archon/workflows/run-forge-access';
-import { PrHeadUnavailableError, resolvePrHead } from '@archon/workflows/pr-head-start';
-import { assertReadFileSettings, FileSettingError } from '@archon/workflows/pack-settings';
+import { assertRunForgeAccess, runForgeCliContext } from '@archon/workflows/run-forge-access';
+import { resolvePrHead } from '@archon/workflows/pr-head-start';
+import { assertReadFileSettings } from '@archon/workflows/pack-settings';
 import {
   requireTerminalStatusWrite,
   TerminalStatusWriteError,
@@ -36,7 +32,6 @@ import {
  */
 import { randomUUID } from 'node:crypto';
 import { createLogger, canonicalizeProjectPath } from '@archon/paths';
-import { NoDefaultProviderError } from '@archon/provider-contract';
 import type { WorkflowEngineSubmitInput } from '@archon/workflows/engine-port';
 import type { IWorkflowPlatform } from '@archon/workflows/deps';
 import {
@@ -115,23 +110,14 @@ import {
   refuseWorktreeAfterInPlace,
 } from './binding-definitions';
 
+import {
+  forgeRefusalOf,
+  preparationRefusal,
+  preparationStageFailure,
+  type PreparationStage,
+} from './preparation-refusal';
+
 const log = createLogger('resource-start-host');
-
-const PREPARATION_STAGES = ['run_as_user', 'run_configuration', 'launch_preparation'] as const;
-type PreparationStage = (typeof PREPARATION_STAGES)[number];
-
-/** The error a binding stores when its preparation fails at `stage`. */
-function preparationStageFailure(stage: PreparationStage): `${PreparationStage}_failed` {
-  return `${stage}_failed`;
-}
-
-/**
- * Whether a binding's stored error is the stage its preparation failed at. `trigger fire`
- * reads it so a binding another process failed to prepare fails the fire as its own would.
- */
-export function isPreparationStageFailure(error: string | null): boolean {
-  return PREPARATION_STAGES.some(stage => error === preparationStageFailure(stage));
-}
 
 interface BindingIdentity {
   receiptId: string;
@@ -305,7 +291,7 @@ async function prepareBinding(
       lane = { prHeadOf: intent.checkoutPr };
     } else {
       const isolation = resolveBindingIsolation(intent.launch.isolation, workflow, codebase);
-      await assertLaneStartable(host, isolation, codebase);
+      await assertLaneStartable(isolation, codebase);
       lane = { isolation };
     }
 
@@ -426,27 +412,6 @@ async function prepareClaimedBinding(
     }
     throw error;
   }
-}
-
-/**
- * The forge refusal a rejected preparation stores: the pack's forge needs, or the head of
- * the pull request a `checkout: pr-head` start was for, named by its workflow.
- */
-function forgeRefusalOf(error: unknown, intent: ResourceStartBindingIntent) {
-  if (error instanceof ForgeRequirementError)
-    return { forgeRefusal: { pack: error.packKey, failures: error.failures } };
-  if (error instanceof PrHeadUnavailableError)
-    return { forgeRefusal: { pack: intent.launch.workflowName, failures: [error.failure] } };
-  return {};
-}
-
-/** Why a rejected preparation refused its start, and the setting when a file names none. */
-function preparationRefusal(error: unknown, stage: PreparationStage) {
-  if (error instanceof PrHeadUnavailableError) return { refusal: 'checkout_refused' } as const;
-  if (error instanceof FileSettingError)
-    return { refusal: 'file_setting_missing', fileSetting: error.fileSetting } as const;
-  if (error instanceof NoDefaultProviderError) return { refusal: 'no_default_provider' } as const;
-  return { refusal: preparationStageFailure(stage) };
 }
 
 export interface ResourceStartHost extends WorkflowHost {
@@ -733,7 +698,7 @@ export async function drainResourceStartHost(host: ResourceStartHost): Promise<v
   const queued = listed.filter(request => !returned.has(request.id));
   const failed = new Set<string>();
   const drain = async (resource: string): Promise<boolean> => {
-    let decisions: ResourceStartDisposition[];
+    let decisions: Awaited<ReturnType<typeof host.deps.store.drainResourceStarts>>;
     try {
       decisions = await host.deps.store.drainResourceStarts({ hostId: host.hostId, resource });
     } catch (error) {
@@ -753,6 +718,10 @@ export async function drainResourceStartHost(host: ResourceStartHost): Promise<v
       return false;
     }
     for (const decision of decisions) {
+      if (decision.status === 'returned') {
+        log.info({ requestId: decision.requestId }, 'resource_start.queued_start_returned');
+        await releaseQueuedLaunchSource(decision.launch);
+      }
       if (decision.status === 'admitted') {
         // A queued request names its receipt in the run metadata written at preparation.
         const request = queued.find(item => item.id === decision.requestId);
@@ -760,7 +729,8 @@ export async function drainResourceStartHost(host: ResourceStartHost): Promise<v
         await start(decision.requestId, receiptIdOfLaunch(launch));
       }
     }
-    return decisions.some(decision => decision.status === 'admitted');
+    // A returned start leaves its slot to the next one in the queue.
+    return decisions.length > 0;
   };
   // Under the run limit a resource's drain stops at the host's next start its decision admits
   // on another resource (`drainAdmits`), so the pass repeats while it admits anything.

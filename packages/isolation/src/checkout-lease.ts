@@ -77,17 +77,27 @@ export function holderLogFields(holder: CheckoutHolder): Record<string, string> 
   return handoff;
 }
 
+/** A worktree a start would reuse is promised to another start, which `holder` names. */
+export class PromisedCheckoutError extends Error {
+  constructor(
+    readonly workingPath: string,
+    readonly holder: CheckoutHolder
+  ) {
+    super(
+      `Cannot reuse worktree at '${workingPath}': ${holder.display}. ` +
+        'Start on another branch, or once that hand-off is done.'
+    );
+    this.name = 'PromisedCheckoutError';
+  }
+}
+
 /**
  * Refuses reusing `workingPath` for a new start while it is promised to another (`holder`,
  * read with `handoffOnly`). The promised start itself continues its lane's checkout and
  * never asks to reuse one.
  */
 export function refusePromisedCheckout(workingPath: string, holder: CheckoutHolder | null): void {
-  if (!holder) return;
-  throw new Error(
-    `Cannot reuse worktree at '${workingPath}': ${holder.display}. ` +
-      'Start on another branch, or once that hand-off is done.'
-  );
+  if (holder) throw new PromisedCheckoutError(workingPath, holder);
 }
 
 /**
