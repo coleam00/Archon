@@ -49,6 +49,15 @@ export async function workflowResumeCommand(
   cwd?: string,
   detach?: boolean
 ): Promise<number> {
+  // --detach and --json answer before admission: refuse first what it would, or they ack a
+  // resume nobody reads the refusal of. A released checkout's refusal names the restart.
+  const continuable = async (run: WorkflowRun): Promise<WorkflowRun> => {
+    const released = await host.deps.store.readCheckoutRefusal(run.id);
+    if (released) throw released;
+    if (!run.working_path) throw new Error(`Workflow run '${run.id}' has no working path.`);
+    assertResumeCheckoutExists(run);
+    return run;
+  };
   const resumeWorkflowOp = (id: string): Promise<WorkflowRun> =>
     host.operations.resumeWorkflow(id, { kind: 'operator' }).catch((error: unknown) => {
       const refusal = resumeRefusalOf(error);
@@ -61,16 +70,9 @@ export async function workflowResumeCommand(
   // Composes with --json (structured ack; nothing executes here).
   if (detach) {
     const resolvedId = await resolveRunIdArg(host, runId, cwd);
-    return runDetachedControlCommand(resolvedId, 'resume', json, cwd, async () => {
-      const run = await resumeWorkflowOp(resolvedId);
-      // The inline path below refuses a run whose checkout is gone. Check here too, on
-      // the run the precheck already holds: otherwise the parent acks success and the
-      // child throws where nobody reads it. Resume itself refuses a run with no working
-      // path, naming the command that starts it again.
-      if (!run.working_path) throw new Error(`Workflow run '${resolvedId}' has no working path.`);
-      assertResumeCheckoutExists(run);
-      return run;
-    });
+    return runDetachedControlCommand(resolvedId, 'resume', json, cwd, async () =>
+      continuable(await resumeWorkflowOp(resolvedId))
+    );
   }
 
   // JSON mode is a non-blocking control-plane ack: validate the run is resumable
@@ -81,7 +83,7 @@ export async function workflowResumeCommand(
   if (json) {
     try {
       const resolvedId = await resolveRunIdArg(host, runId, cwd);
-      const run = await resumeWorkflowOp(resolvedId);
+      const run = await continuable(await resumeWorkflowOp(resolvedId));
       await writeJsonLine({
         ok: true,
         runId: resolvedId,

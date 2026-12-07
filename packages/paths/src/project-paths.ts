@@ -6,52 +6,7 @@
 import { join, normalize, basename, resolve, relative } from 'path';
 import { createHash } from 'node:crypto';
 import { mkdir, symlink, lstat, readdir, readlink, realpath, rm } from 'fs/promises';
-import { createLogger } from './logger';
-import { expandTilde, getArchonWorkspacesPath, isPathInside } from './home-paths';
-
-/** Lazy-initialized logger (deferred so test mocks can intercept createLogger) */
-let cachedLog: ReturnType<typeof createLogger> | undefined;
-function getLog(): ReturnType<typeof createLogger> {
-  if (!cachedLog) cachedLog = createLogger('archon-paths');
-  return cachedLog;
-}
-
-/**
- * Canonicalize a directory path into the single form stored in and looked up
- * from `remote_agent_codebases.default_cwd`.
- *
- * Every writer and every reader of that column MUST resolve through this one
- * function. The column is matched by exact string equality (and by a
- * separator-anchored prefix), so two call sites using two different
- * canonicalizers silently stop finding each other's rows. That is issue #2927:
- * on Windows `fs/promises.realpath` expands an 8.3 short component
- * (`C:\Users\RUNNER~1\…` → `C:\Users\runneradmin\…`) while `fs.realpathSync`
- * does not, so a folder project registered by the CLI became invisible to every
- * later command run in that same directory.
- *
- * `fs/promises.realpath` is the chosen implementation for two reasons. It is the
- * only variant whose Windows short-name behaviour has actually been observed
- * here (`fs.realpathSync.native` is believed equivalent but is unverified on
- * Windows, so nothing depends on it). And expansion is what makes this a
- * canonicalization at all: the long name is the one name a directory has, so
- * the non-expanding variant would leave two spellings of one directory able to
- * register two rows.
- *
- * Fail-safe: a path that cannot be resolved (missing, unreadable parent, race)
- * canonicalizes to its own absolute form rather than throwing, so a lookup still
- * gets an answer to reject. Nothing is swallowed — callers that require the path
- * to exist detect it immediately afterwards (`registerFolder` stats the result;
- * a reader misses the lookup and reports an unregistered directory).
- */
-export async function canonicalizeProjectPath(path: string): Promise<string> {
-  const absolute = resolve(expandTilde(path));
-  try {
-    return await realpath(absolute);
-  } catch (err) {
-    getLog().debug({ err, path: absolute }, 'paths.canonicalize_project_path_failed');
-    return absolute;
-  }
-}
+import { getArchonWorkspacesPath, isPathInside } from './home-paths';
 
 /** Valid characters for owner/repo segments (GitHub-compatible, no path traversal) */
 const SAFE_NAME_CHARS = 'a-zA-Z0-9._-';
@@ -249,7 +204,7 @@ export function resolveProjectStorageKey(
  * change accepted in #2200 so that EVERY run's output is retrievable from one tree.
  *
  * An unregistered directory keys on a lexical SHA-256 of `resolve(cwd)`: pass a
- * {@link canonicalizeProjectPath} path to match the CLI's key. `@` starts no repo
+ * {@link canonicalPath} path to match the CLI's key. `@` starts no repo
  * owner, and 190 basename bytes + '-' + 64 hex digits fit a 255-byte name.
  */
 export function getProjectStoragePaths(key: ProjectStorageKey): ProjectStoragePaths {

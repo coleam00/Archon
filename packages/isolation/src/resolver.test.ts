@@ -1,3 +1,4 @@
+import { resolve } from 'node:path';
 import { IsolationFailure } from './errors';
 import { GitFailure } from '@archon/git';
 import { describe, test, expect, beforeEach, afterEach, spyOn, mock } from 'bun:test';
@@ -509,7 +510,8 @@ describe('IsolationResolver', () => {
       mockWarn.mock.calls.filter(([, event]) => event === 'isolation_worktree_adopted')
     ).toEqual([
       [
-        { adoptedPath: '/worktrees/feature-branch', prBranch: 'feature-branch' },
+        // Recorded in canonical form, which on Windows gives a rootless fixture path a drive.
+        { adoptedPath: resolve('/worktrees/feature-branch'), prBranch: 'feature-branch' },
         'isolation_worktree_adopted',
       ],
     ]);

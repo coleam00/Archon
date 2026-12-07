@@ -56,9 +56,13 @@ async function canonicalizeForTest(p: string): Promise<string> {
   return await realpath(absolute).catch(() => absolute);
 }
 const { getProjectStoragePaths, resolveProjectStorageKey } = await import('@archon/paths');
-const mockCanonicalizeProjectPath = mock(canonicalizeForTest);
+const mockCanonicalPath = mock(canonicalizeForTest);
+const realCanonicalPath = await import('@archon/paths/canonical-path');
+mock.module('@archon/paths/canonical-path', () => ({
+  ...realCanonicalPath,
+  canonicalPath: mockCanonicalPath,
+}));
 mock.module('@archon/paths', () => ({
-  canonicalizeProjectPath: mockCanonicalizeProjectPath,
   getProjectStoragePaths,
   resolveProjectStorageKey,
   captureApprovalResolved: () => undefined,
@@ -722,8 +726,8 @@ function clearAllMocks(): void {
   // Reset, not clear: a `mockImplementationOnce` that its test never reached
   // (because the handler returned early) would otherwise be consumed by the
   // next test and report a second, misleading failure.
-  mockCanonicalizeProjectPath.mockReset();
-  mockCanonicalizeProjectPath.mockImplementation(canonicalizeForTest);
+  mockCanonicalPath.mockReset();
+  mockCanonicalPath.mockImplementation(canonicalizeForTest);
   mockGenerateAndSetTitle.mockClear();
   mockClient.sendQuery.mockClear();
   mockClient.getType.mockClear();
@@ -1569,7 +1573,7 @@ describe('orchestrator-agent handleMessage', () => {
     ]) {
       test(`/register-project refuses a real non-git dir without --folder with ${trace || 'no tracing'}`, async () => {
         const projectPath = await mkdtemp(join(tmpdir(), 'archon-register-folder-'));
-        const canonicalPath = await mockCanonicalizeProjectPath(projectPath);
+        const canonicalPath = await mockCanonicalPath(projectPath);
         const previousTrace = trace ? process.env[trace] : undefined;
         if (trace) process.env[trace] = '1';
         try {
@@ -1628,7 +1632,7 @@ describe('orchestrator-agent handleMessage', () => {
       const projectPath = await mkdtemp(join(tmpdir(), 'archon-register-project-'));
       // handleRegisterProject canonicalizes before storing (macOS tmpdir lives
       // under /var → /private/var), so the stored default_cwd is canonical.
-      const canonicalPath = await mockCanonicalizeProjectPath(projectPath);
+      const canonicalPath = await mockCanonicalPath(projectPath);
       const repoSpy = spyOn(git, 'findRepoRoot').mockResolvedValue(git.toRepoPath(canonicalPath));
       try {
         mockExistsSync.mockReturnValue(true);
@@ -1740,7 +1744,7 @@ describe('orchestrator-agent handleMessage', () => {
       const canonicalPath = await realpath(
         await mkdtemp(join(tmpdir(), 'archon-register-canonical-'))
       );
-      mockCanonicalizeProjectPath.mockImplementationOnce(() => Promise.resolve(canonicalPath));
+      mockCanonicalPath.mockImplementationOnce(() => Promise.resolve(canonicalPath));
       try {
         mockExistsSync.mockReturnValue(true);
         mockListCodebases.mockResolvedValue([]);
@@ -1765,7 +1769,7 @@ describe('orchestrator-agent handleMessage', () => {
     // it would have stored.
     test('/register-project validates the canonical path, not the raw argument', async () => {
       const realPath = await realpath(await mkdtemp(join(tmpdir(), 'archon-register-tilde-')));
-      mockCanonicalizeProjectPath.mockImplementationOnce(() => Promise.resolve(realPath));
+      mockCanonicalPath.mockImplementationOnce(() => Promise.resolve(realPath));
       // Only the canonical path exists; the literal argument does not.
       mockExistsSync.mockImplementation(p => p.toString() === realPath);
       try {
@@ -1790,7 +1794,7 @@ describe('orchestrator-agent handleMessage', () => {
     test('/update-project stores exactly the shared canonicalizer output', async () => {
       const suppliedPath = await mkdtemp(join(tmpdir(), 'archon-update-supplied-'));
       const canonicalPath = await mkdtemp(join(tmpdir(), 'archon-update-canonical-'));
-      mockCanonicalizeProjectPath.mockImplementationOnce(() => Promise.resolve(canonicalPath));
+      mockCanonicalPath.mockImplementationOnce(() => Promise.resolve(canonicalPath));
       try {
         mockExistsSync.mockReturnValue(true);
         mockListCodebases.mockResolvedValue([mockCodebase]);

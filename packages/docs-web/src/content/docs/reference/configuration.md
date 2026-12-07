@@ -127,6 +127,14 @@ streaming:
 #       keys:
 #         - { prefix: 'issue-', kind: issue }
 
+# GitHub App mode (global config only): a token covers its own repository only. List
+# other repositories a project's runs may reach, or `installation` for all of them.
+# See "What a run's token can reach" in the GitHub App guide.
+# githubApp:
+#   tokenRepositories:
+#     acme/factory: [acme/widgets, acme/docs]
+#     acme/tools: installation
+
 # Server-wide conversation admission
 # Precedence: default (10) < global YAML < MAX_CONCURRENT_CONVERSATIONS.
 # Repository config cannot change this limit.
@@ -217,7 +225,7 @@ Archon logs each warning once per process, as the `config.keys_ignored` event wi
 | Key | `~/.archon/config.yaml` | `.archon/config.yaml` |
 | --- | --- | --- |
 | `assistants`, `aliases`, `tiers`, `workflows`, `container` | yes | yes |
-| `store`, `botName`, `defaultAssistant`, `streaming`, `attentionNotices`, `itemTracker`, `retention`, `concurrency`, `chat`, `forge` | yes | no (warning) |
+| `store`, `botName`, `defaultAssistant`, `streaming`, `attentionNotices`, `itemTracker`, `githubApp`, `retention`, `concurrency`, `chat`, `forge` | yes | no (warning) |
 | `worktree` | `linkFiles` only (other keys warn) | yes |
 | `assistant`, `commands`, `docs`, `env`, `recommendedWorkflows`, `defaults` | no (warning) | yes |
 
@@ -560,7 +568,7 @@ A path given as an input, such as a policy file, is not a definition: an agent r
 
 Some repo settings are read at launch from fixed places rather than the launch checkout:
 
-- **`worktree.*`** (`baseBranch`, `remote`, `path`, `copyFiles`, `linkFiles`, `initSubmodules`, `postCreate`, `postCreateTimeout`) is read from the project's registered checkout as it is, when Archon finds the base branch and when it creates the worktree. Registration also reads `worktree.remote` from the checkout being registered to select its remote, even for runs using `--no-worktree`.
+- **`worktree.*`** (`baseBranch`, `remote`, `path`, `copyFiles`, `linkFiles`, `initSubmodules`, `postCreate`, `postCreateTimeout`) is read from the project's registered checkout as it is when Archon finds the base branch. A run whose definitions came from the base branch creates its worktree with the `worktree` settings of those definitions, the config the run records, so a setup command changed on the base applies without pulling the checkout. Other runs create it with the registered checkout's. Registration also reads `worktree.remote` from the checkout being registered to select its remote, even for runs using `--no-worktree`.
 - **Workflow-source settings** (`defaults.loadDefaultWorkflows`, `defaults.loadDefaultCommands`, `commands.folder`) are read from the run's definitions when it captures its source (the base branch with local changes, the checkout, or `--workflow-source`), and are recorded with that capture.
 
 To change the configuration a run uses:

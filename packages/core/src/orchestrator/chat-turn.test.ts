@@ -4,7 +4,7 @@ import { mock, describe, test, expect, beforeEach } from 'bun:test';
 import { makeTestWorkflowWithSource } from '@archon/workflows/test-utils';
 import type { IPlatformAdapter } from '../types';
 import {
-  canonicalizeProjectPath,
+  canonicalPath,
   makeCodebase,
   makeConfig,
   makeConversation,
@@ -1050,7 +1050,7 @@ test('direct explicit folder command uses the folder primitive and refuses an ex
   await handleMessage(platform, 'conv-1', '/register-project --folder Platform /', {
     actor: operator,
   });
-  expect(mockRegisterFolder).toHaveBeenCalledWith(await canonicalizeProjectPath('/'), 'Platform');
+  expect(mockRegisterFolder).toHaveBeenCalledWith(await canonicalPath('/'), 'Platform');
   mockRegisterFolder.mockClear();
   mockRegisterFolder.mockRejectedValueOnce(
     new Error('Project "Platform" is already registered as a repo')
@@ -1065,7 +1065,7 @@ test('direct explicit folder command uses the folder primitive and refuses an ex
   await handleMessage(platform, 'conv-1', '/register-project --folder Platform /', {
     actor: operator,
   });
-  expect(mockRegisterFolder).toHaveBeenCalledWith(await canonicalizeProjectPath('/'), 'Platform');
+  expect(mockRegisterFolder).toHaveBeenCalledWith(await canonicalPath('/'), 'Platform');
   const messages = (platform.sendMessage as ReturnType<typeof mock>).mock.calls
     .map(call => String(call[1]))
     .join('\n');
@@ -1087,13 +1087,13 @@ describe('explicit registration results', () => {
     mockRegisterRepository.mockResolvedValueOnce({
       codebaseId: 'repo-id',
       name: '_local/app-2',
-      defaultCwd: await canonicalizeProjectPath('/path/app'),
+      defaultCwd: await canonicalPath('/path/app'),
       alreadyExisted: false,
     });
     const platform = makePlatform();
     await handleMessage(platform, 'conv-1', '/register-project app /path/app', { actor: operator });
 
-    const defaultCwd = await canonicalizeProjectPath('/path/app');
+    const defaultCwd = await canonicalPath('/path/app');
     expect(mockRegisterRepository).toHaveBeenCalledWith(defaultCwd, { name: 'app' });
     const sent = (platform.sendMessage as ReturnType<typeof mock>).mock.calls.map(
       call => call[1] as string

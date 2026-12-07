@@ -7,7 +7,7 @@ import type { NativeTool } from '@archon/providers/types';
 
 import {
   DEFAULT_PROVIDER_CAPS,
-  canonicalizeProjectPath,
+  canonicalPath,
   makeCodebase,
   makeCodebaseForSync,
   makeConfig,
@@ -637,10 +637,7 @@ describe('typed chat tools', () => {
     await handleMessage(makePlatform(), 'conv-1', 'register my folder and cancel the run', {
       actor: { kind: 'unidentified' },
     });
-    expect(mockRegisterFolder).toHaveBeenCalledWith(
-      await canonicalizeProjectPath('/'),
-      'new-folder'
-    );
+    expect(mockRegisterFolder).toHaveBeenCalledWith(await canonicalPath('/'), 'new-folder');
     expect(server.processes[0].toolResponses[0].result.contentItems).toEqual([
       { type: 'inputText', text: expect.stringContaining('registered successfully') },
     ]);

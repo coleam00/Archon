@@ -869,7 +869,12 @@ describe('workflow continuation scanner', () => {
 
     await expect(resumeWorkflowRunFromServer(host, failed)).resolves.toEqual({
       kind: 'refused',
-      refusal: { kind: 'checkout_released', gone: true, message: released.message },
+      refusal: {
+        kind: 'checkout_released',
+        gone: true,
+        message: released.message,
+        restartCommand: released.restartCommand,
+      },
     });
     expect(mockExecuteWorkflow).not.toHaveBeenCalled();
   });

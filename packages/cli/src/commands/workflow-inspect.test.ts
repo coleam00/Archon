@@ -2,7 +2,7 @@ import { throughputEvents } from '../test-support/throughput-fixtures';
 import { usageEvents } from '../test-support/usage-fixtures';
 import { runUsageReportSchema } from '@archon/workflows/schemas/run-usage-report';
 import {
-  mockCanonicalizeProjectPath,
+  mockCanonicalPath,
   mockListDashboardRuns,
   statusRuns,
   spyOnJsonStdout,
@@ -303,7 +303,7 @@ describe('workflowStatusCommand', () => {
           }
         : null
     );
-    mockCanonicalizeProjectPath.mockImplementation(async (path: string) =>
+    mockCanonicalPath.mockImplementation(async (path: string) =>
       path === gitSpelling ? canonical : path
     );
     mockListDashboardRuns.mockResolvedValueOnce(statusRuns([]));
@@ -317,7 +317,7 @@ describe('workflowStatusCommand', () => {
       expect(JSON.parse(firstJsonPayload(stdoutSpy))).toMatchObject({ scopeFallback: false });
     } finally {
       findExact.mockReset().mockResolvedValue(null);
-      mockCanonicalizeProjectPath.mockReset().mockImplementation(async (path: string) => path);
+      mockCanonicalPath.mockReset().mockImplementation(async (path: string) => path);
     }
   });
 

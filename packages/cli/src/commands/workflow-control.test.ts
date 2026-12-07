@@ -30,6 +30,7 @@ import {
   workflowRejectCommand,
   workflowRespondCommand,
 } from './workflow-control';
+import { ResumeCheckoutReleasedError } from '@archon/workflows/store';
 
 /** Each discovery call's path, and whether it judged an already admitted run. */
 function discoveries(spy: ReturnType<typeof mock>): { cwd: unknown; admitted: boolean }[] {
@@ -362,6 +363,40 @@ describe('workflowResumeCommand', () => {
       stdoutSpy.mockRestore();
     }
   });
+
+  it.each([
+    ['a top-level run', null, 'run-top'],
+    ['a sub-run', 'run-parent', 'run-parent'],
+  ] as const)(
+    'resume --json of %s whose checkout was released refuses, carrying the restart its text names',
+    async (_, parent, restarted) => {
+      const workflowDb = await import('@archon/core/db/workflows');
+      const runId = parent === null ? 'run-top' : 'run-child';
+      (workflowDb.getWorkflowRun as ReturnType<typeof mock>).mockResolvedValueOnce({
+        id: runId,
+        workflow_name: 'implement',
+        status: 'failed',
+        working_path: '/tmp/test-worktree',
+        parent_run_id: parent,
+        metadata: {},
+      });
+      const host = createTestWorkflowHost();
+      host.deps.store.readCheckoutRefusal = async id =>
+        new ResumeCheckoutReleasedError(id, 'failed', true, parent);
+      const stdoutSpy = spyOnJsonStdout();
+      try {
+        expect(await workflowResumeCommand(host, runId, true)).toBe(1);
+        const json = JSON.parse(firstJsonPayload(stdoutSpy)) as Record<string, unknown>;
+        const command = `archon workflow run --supersedes ${restarted}`;
+        expect(json).toMatchObject({ ok: false, action: 'resume', restartCommand: command });
+        expect(json.error).toContain(command);
+        // A sub-run restarted alone runs outside its parent: it is never offered its own.
+        expect(json.error).not.toContain('--supersedes run-child');
+      } finally {
+        stdoutSpy.mockRestore();
+      }
+    }
+  );
 
   it('forwards the codebase recorded on the run to the resumed run', async () => {
     const workflowDb = await import('@archon/core/db/workflows');

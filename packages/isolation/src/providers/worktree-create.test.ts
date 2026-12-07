@@ -22,6 +22,7 @@ import {
   prRequest,
   forkHeadPresent,
   ranGit,
+  ranGitOn,
   REPO,
   readWorktreeLockSpy,
   readWorktreeRegistrationSpy,
@@ -35,7 +36,7 @@ import {
   worktreeExistsSpy,
 } from './worktree-test-fixture';
 import { describe, test, expect, beforeEach, afterEach, spyOn, mock, type Mock } from 'bun:test';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import * as git from '@archon/git';
 import * as worktreeCopy from '../worktree-copy';
 import type {
@@ -58,7 +59,8 @@ beforeEach(() => {
 
 const withConfig = (config: WorktreeCreateConfig): WorktreeProvider =>
   new WorktreeProvider(async () => config);
-const issuePath = (): string => provider.getWorktreePath(issueRequest, 'archon/issue-42');
+// What create records: the canonical form, which on Windows gives a rootless fixture path a drive.
+const issuePath = (): string => resolve(provider.getWorktreePath(issueRequest, 'archon/issue-42'));
 const worktreeAdds = (): string[][] =>
   gitCalls().filter(args => args.includes('worktree') && args.includes('add'));
 const rejection = async (promise: Promise<unknown>): Promise<Error> => {
@@ -85,13 +87,13 @@ const failingStore = (message: string): IIsolationStore => ({
   },
   countActiveByCodebase: async () => 0,
 });
-// `.gitmodules` exists; worktree paths exist only between this test's add and remove.
+// `.gitmodules` exists; a worktree path exists only between its own add and remove.
 const gitmodulesPresent = (): void => {
   mockAccess.mockImplementation(async (path: unknown) => {
     if (
       typeof path === 'string' &&
       !path.endsWith('.gitmodules') &&
-      (!ranGit('add') || ranGit('remove'))
+      (!ranGitOn('add', path) || ranGitOn('remove', path))
     ) {
       throw errno('ENOENT');
     }
@@ -317,7 +319,7 @@ describe('a new checkout', () => {
       'sasha-demo',
       'worktrees'
     );
-    expect(env.workingPath).toBe(join(projectWorktrees, env.branchName));
+    expect(env.workingPath).toBe(resolve(projectWorktrees, env.branchName));
     expect(mkdirSpy).toHaveBeenCalledWith(projectWorktrees, { recursive: true });
   });
 
@@ -467,10 +469,10 @@ describe('task branches', () => {
     const env = await provider.create(existingLivePr);
 
     expect(verifyWorktreeOwnershipSpy).toHaveBeenCalledWith(
-      '/external/worktrees/feature-live-pr',
+      resolve('/external/worktrees/feature-live-pr'),
       existingLivePr.canonicalRepoPath
     );
-    expect(env.workingPath).toBe('/external/worktrees/feature-live-pr');
+    expect(env.workingPath).toBe(resolve('/external/worktrees/feature-live-pr'));
     expect(env.resolvedBaseBranch).toBeUndefined();
     expect(env.metadata).toMatchObject({ adopted: true, adoptedFrom: 'branch' });
     expect(adoptionWarnings()).toHaveLength(1);
@@ -586,7 +588,7 @@ describe('adopting an existing checkout', () => {
     test('adopts it', async () => {
       const env = await provider.create(prRequest(false));
 
-      expect(env.workingPath).toBe('/workspace/worktrees/repo/feature-auth');
+      expect(env.workingPath).toBe(resolve('/workspace/worktrees/repo/feature-auth'));
       expect(env.resolvedBaseBranch).toBeUndefined();
       expect(env.metadata).toHaveProperty('adopted', true);
       expect(env.metadata).toHaveProperty('adoptedFrom', 'branch');

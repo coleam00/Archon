@@ -99,6 +99,12 @@ test('a trigger start whose checkout is held at its claim fails, is seen, and re
           ]
     );
 
+    if (item !== undefined) {
+      // It never ran, so it leaves no gap in what the item spent.
+      const { spend } = await printed(host => workflowRunsCommand(host, cwd, { item, json: true }));
+      expect(spend.coverage.usd).toMatchObject({ state: 'not_applicable', gaps: [] });
+    }
+
     // Nothing starts it again by itself, and while the checkout is held neither does a resume.
     const resume = () => inProcess(archonHome, host => workflowResumeCommand(host, id, false, cwd));
     expect((await inProcess(archonHome, host => drain(host, hostId))).value).toEqual([]);

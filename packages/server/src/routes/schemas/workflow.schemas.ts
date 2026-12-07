@@ -22,7 +22,6 @@ import { attentionQueueItemSchema } from '@archon/workflows/attention-queue';
 import { itemOpenWaitSchema, itemReadSchema } from '@archon/workflows/item-read';
 import { runUsageReportSchema } from '@archon/workflows/schemas/run-usage-report';
 import { RUN_RECORDS_MAX, runRecordSchema } from '@archon/workflows/run-records';
-import { itemWindowSchema } from '@archon/workflows/item-window';
 import { ITEM_STANDING_STATES } from '@archon/workflows/item-standing';
 import { packGraphSchema } from '@archon/workflows/pack-graph';
 import { itemRulingSchema } from '@archon/workflows/schemas/item-ruling';
@@ -645,9 +644,6 @@ export const itemWindowQuerySchema = z.object({
       'true answers every item of the window in one answer, with next null. With states or pack, each page places every item of the window again, so a reader that wants them all reads them this way to place each once. Not with after or limit.',
   }),
 });
-
-/** GET /api/items/window response: a page of items, as `archon workflow items --json`. */
-export const itemWindowResponseSchema = itemWindowSchema.meta({ id: 'ItemWindow' });
 
 /** POST /api/items/rulings body: the item, by project and key, and the ruling's text. */
 export const recordItemRulingBodySchema = z
