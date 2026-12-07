@@ -5,6 +5,7 @@ import { useRunDetailSelection } from '../lib/use-run-detail-selection';
 import { RunDetailHeader } from '../components/RunDetailHeader';
 import { RunStream } from '../components/RunStream';
 import { RunActionBar } from '../components/RunActionBar';
+import { StuckRunActions } from '../components/StuckRunActions';
 import { StreamToolbar, type DetailView } from '../components/StreamToolbar';
 import { ApprovalContext } from '../components/ApprovalContext';
 import { ApprovalPanel } from '../components/ApprovalPanel';
@@ -216,6 +217,7 @@ function useRunDetailData(runId: string | undefined) {
     if (status !== 'running' && status !== 'paused') return;
     const id = setInterval(() => {
       invalidate(K.run(runId));
+      invalidate(K.railAttention);
       if (conversationPlatformId !== null) {
         invalidate(K.messages(conversationPlatformId));
       }
@@ -234,7 +236,19 @@ function useRunDetailData(runId: string | undefined) {
       runId !== undefined ? skill.listRunArtifacts(runId) : Promise.resolve([] as ArtifactFile[])
   );
 
-  return { detail, detailError, projectId, project, projectError, messages, artifactFiles };
+  // What Needs you says about this run when nothing moves it. The rail keeps this list on every
+  // page. While its last read failed, the page says what the run's own row says: the list kept
+  // from before can name a run that has since moved on, and would hide the question it now asks.
+  const { data: attention, error: attentionError } = useEntity<skill.RunsAttention>(
+    K.railAttention,
+    () => skill.listRunsNeedingAttention()
+  );
+  const stuck =
+    attentionError === undefined && (status === 'running' || status === 'paused')
+      ? attention?.stuck.find(candidate => candidate.runId === runId)
+      : undefined;
+
+  return { detail, detailError, projectId, project, projectError, messages, artifactFiles, stuck };
 }
 
 function JumpToBottom({
@@ -376,7 +390,7 @@ export function RunDetailPage(): ReactElement {
     return willMove;
   }, []);
 
-  const { detail, detailError, projectId, project, projectError, messages, artifactFiles } =
+  const { detail, detailError, projectId, project, projectError, messages, artifactFiles, stuck } =
     useRunDetailData(runId);
 
   // Distinct nodes drive the node-filter dropdown — derived from the same fold
@@ -612,14 +626,20 @@ export function RunDetailPage(): ReactElement {
                   showSystem={showSystem}
                   fullPaths={showFullPaths}
                   knownPaths={detail.knownPaths}
-                  live={run.status === 'running' || run.status === 'paused'}
+                  live={
+                    stuck === undefined && (run.status === 'running' || run.status === 'paused')
+                  }
                 />
               </div>
 
               <RunFinishedLine run={run} />
 
-              <ApprovalGate run={run} />
-              <AttentionGate run={run} />
+              {stuck === undefined ? (
+                <>
+                  <ApprovalGate run={run} />
+                  <AttentionGate run={run} />
+                </>
+              ) : null}
             </div>
           </div>
         </div>
@@ -656,13 +676,20 @@ export function RunDetailPage(): ReactElement {
       <section className="flex h-full flex-col">
         <RunDetailHeader
           run={run}
+          stuck={stuck}
           projectId={projectId}
           projectName={project?.name ?? detail.run.projectName ?? 'All runs'}
         />
 
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden">{content[view]}</div>
 
-        <RunActionBar run={run} />
+        {stuck === undefined ? (
+          <RunActionBar run={run} />
+        ) : (
+          <div className="sticky bottom-0 border-t border-border bg-surface px-7.5 py-3.5">
+            <StuckRunActions stuck={stuck} />
+          </div>
+        )}
       </section>
     </StreamContextProvider>
   );

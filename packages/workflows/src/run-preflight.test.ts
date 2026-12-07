@@ -752,12 +752,6 @@ describe('user AI preferences that cannot be used', () => {
       }
     );
   });
-
-  test('a user whose record could not be read is refused like a failed preference read', async () => {
-    const lookupFailed = { userId: undefined, userLookupError: new Error('db down') };
-    await expect(start(agent('large'), lookupFailed)).rejects.toBeInstanceOf(UserAiPrefsError);
-    expect((await start(agent('sonnet'), lookupFailed)).requirements).toHaveLength(1);
-  });
 });
 
 test('AI-only inheritance uses the new actor and refuses conflicting adoption inputs', async () => {

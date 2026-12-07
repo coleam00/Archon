@@ -92,7 +92,7 @@ const REFUSAL_REASONS: Record<StoppedRefusal['reason'], string> = {
   link_refused: 'the items it links to could not be read or hold no such link',
   no_default_provider: 'no default AI provider is set',
   file_setting_missing: 'a pack file setting it reads names no file',
-  run_as_user_failed: "the binding's run-as user could not be found",
+  run_as_user_failed: "the binding's run-as user could not be found or read",
   run_configuration_failed: "the item's or the binding's run configuration could not be read",
   launch_preparation_failed: 'preparing its launch failed',
 };

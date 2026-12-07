@@ -309,7 +309,7 @@ export { getPort } from './utils/port-allocation';
 // Worktree sync
 export { resolveWorkflowSourceRoot } from './utils/workflow-source-root';
 
-export type { ExecutionUser, RunActor } from './operations/run-authorization';
+export type { RunActor, StartActor } from './operations/run-authorization';
 
 export { authorizeRunAction, RunActionForbiddenError } from './operations/run-authorization';
 

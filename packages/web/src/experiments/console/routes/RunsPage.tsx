@@ -156,7 +156,7 @@ export function RunsPage(): ReactElement {
       {scope === 'all' ? (
         <PendingInputBanner
           runs={pending.visible}
-          ownerLost={pending.ownerLost}
+          stuck={pending.stuck}
           showProject
           onDismiss={pending.dismiss}
           itemAsks={pending.itemAsks}

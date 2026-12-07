@@ -1,4 +1,5 @@
 import { EndStalledTurns } from './EndStalledTurns';
+import { StuckRunReason } from './StuckRunActions';
 import { ToolCallAttentionSection } from './ToolCallAttentionSection';
 import type { ReactElement } from 'react';
 import { Link } from 'react-router';
@@ -6,7 +7,7 @@ import { RunningDot } from './LiveDot';
 import { OwnerObservationHint } from './OwnerObservationHint';
 import { OperatorPauseHint } from './OperatorPauseHint';
 import { OriginBadge } from './OriginBadge';
-import { runDetailPath, runPhaseStart, type Run } from '../primitives/run';
+import { runDetailPath, runPhaseStart, type Run, type StuckRun } from '../primitives/run';
 import {
   shortRunId,
   formatElapsed,
@@ -26,19 +27,23 @@ import {
   statusTextClass,
 } from '../lib/run-status';
 import { RunOutcomeBadge } from './RunOutcomeBadge';
+import { StartWaitNote } from './StartWaitNote';
 
 interface RunDetailHeaderProps {
   run: Run;
+  /** Set when nothing moves the run: the header then says that in place of its status. */
+  stuck?: StuckRun;
   projectName: string;
   projectId: string | undefined;
 }
 
 export function RunDetailHeader({
   run,
+  stuck,
   projectName,
   projectId,
 }: RunDetailHeaderProps): ReactElement {
-  const isLive = isRunLive(run);
+  const isLive = stuck === undefined && isRunLive(run);
   // Moves the elapsed time and a stall's times, which a run with an unknown owner can show too.
   useNow(isLive || isStalled(run) ? 1000 : null);
   const elapsed = formatElapsed(elapsedSince(runPhaseStart(run), run.finishedAt ?? undefined));
@@ -88,15 +93,8 @@ export function RunDetailHeader({
 
       <div className="mx-1 h-4 w-px bg-border" aria-hidden />
 
-      {/* Status pill */}
-      <div className="flex items-center gap-2">
-        <RunStatusDot run={run} live={isLive} />
-        <span
-          className={`text-console-11 font-semibold uppercase tracking-console-label ${statusTextClass[runTone(run)]}`}
-        >
-          {runStatusLabel(run)}
-        </span>
-      </div>
+      <RunStatusPill run={run} stuck={stuck} live={isLive} />
+      <StartWaitNote run={run} />
 
       <ToolCallAttentionSection run={run} />
       {/* Kept mounted when the stall clears, so the answer to a request stays readable. */}
@@ -163,7 +161,11 @@ export function RunDetailHeader({
         ) : null}
       </div>
 
-      <OwnerObservationHint run={run} className="w-full" />
+      {stuck === undefined ? (
+        <OwnerObservationHint run={run} className="w-full" />
+      ) : (
+        <StuckRunReason stuck={stuck} />
+      )}
       <OperatorPauseHint run={run} className="w-full" />
 
       {/* Provenance sub-row: the input that started this run. `w-full` forces its
@@ -181,6 +183,28 @@ export function RunDetailHeader({
         </div>
       ) : null}
     </header>
+  );
+}
+
+function RunStatusPill({
+  run,
+  stuck,
+  live,
+}: Pick<RunDetailHeaderProps, 'run' | 'stuck'> & { live: boolean }): ReactElement {
+  const tone = stuck === undefined ? runTone(run) : 'failed';
+  return (
+    <div className="flex items-center gap-2">
+      {stuck === undefined ? (
+        <RunStatusDot run={run} live={live} />
+      ) : (
+        <span aria-hidden className="h-2 w-2 rounded-full bg-error" />
+      )}
+      <span
+        className={`text-console-11 font-semibold uppercase tracking-console-label ${statusTextClass[tone]}`}
+      >
+        {stuck?.label ?? runStatusLabel(run)}
+      </span>
+    </div>
   );
 }
 

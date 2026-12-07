@@ -31,7 +31,8 @@ import {
   type ContinuationMetadata,
 } from '@archon/workflows/schemas/workflow-run';
 import { readChatProjectScope } from '../workflow-scope';
-import { resolveCliUserId } from '../utils/cli-user';
+import { executionUserIdOf, requireStartActor } from '@archon/core/operations/run-authorization';
+import type { CliUser } from '../utils/cli-user';
 import { getLog, type WorkflowRunOptions } from './workflow-shared';
 
 /** The refusal when a resume arrives without the run it continues. */
@@ -121,26 +122,19 @@ export async function resolveContinuationDeclaration(
  */
 export async function assertCliWorkflowRequirementsMet(
   host: WorkflowHost,
-  workflow: RequirementBearingWorkflow
+  workflow: RequirementBearingWorkflow,
+  cliUser: CliUser
 ): Promise<void> {
   if (!host.deps.isPerUserGitHubEnabled?.() || !workflow.requires?.length) return;
 
-  // Resolve the acting CLI user (ARCHON_USER_ID, else $USER/$USERNAME) → Archon
-  // user id, then check for a stored GitHub connection. An unresolvable user or
-  // a lookup failure means "not connected" — fail closed, never silently allow.
-  const cliId = resolveCliUserId();
+  // A failed token read means "not connected": fail closed, never silently allow.
+  const userId = executionUserIdOf(requireStartActor(cliUser));
   let githubConnected = false;
-  if (cliId) {
+  if (userId) {
     try {
-      const cliUser = await host.records.users.findOrCreateUserByPlatformIdentity(
-        'cli',
-        cliId,
-        cliId
-      );
-      githubConnected =
-        cliUser !== null && Boolean(await host.deps.getUserGithubToken?.(cliUser.id));
+      githubConnected = Boolean(await host.deps.getUserGithubToken?.(userId));
     } catch (error) {
-      getLog().warn({ err: error as Error, cliId }, 'cli.requirement_gate_user_resolve_failed');
+      getLog().warn({ err: error as Error, userId }, 'cli.requirement_gate_token_read_failed');
     }
   }
 

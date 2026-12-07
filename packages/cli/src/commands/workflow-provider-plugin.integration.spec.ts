@@ -21,7 +21,7 @@ import { codexDescriptor } from '@archon/providers';
 import { parseProviderRunModel } from '@archon/provider-contract';
 import { checkAssistantLogin } from './doctor-assistant-login';
 import { pluginCommand } from './plugin';
-import type { PluginEnvironment } from './plugin-common';
+import type { PluginCommandEnvironment } from './plugin-common';
 import { replacePlugin } from './plugin-install';
 import { captureCli } from '../test-support/command';
 
@@ -133,11 +133,12 @@ afterAll(async () => {
   if (root) await removeTempTree(root);
 });
 
-async function environment(): Promise<PluginEnvironment> {
+async function environment(): Promise<PluginCommandEnvironment> {
   const home = tempRoot(await mkdtemp(join(tmpdir(), 'archon-provider-install-')));
   const project = join(home, 'project');
   await mkdir(project);
   return {
+    configPath: join(home, 'home', 'config.yaml'),
     pluginsDir: join(home, 'home', 'plugins'),
     projectDir: project,
     archonVersion: '0.11.1',
@@ -147,7 +148,7 @@ async function environment(): Promise<PluginEnvironment> {
 }
 
 /** The home and provider configuration directories a CLI invocation in `env` uses. */
-function cliEnv(env: PluginEnvironment): NodeJS.ProcessEnv {
+function cliEnv(env: PluginCommandEnvironment): NodeJS.ProcessEnv {
   return {
     HOME: dirname(env.pluginsDir),
     USERPROFILE: dirname(env.pluginsDir),
@@ -160,7 +161,7 @@ function cliEnv(env: PluginEnvironment): NodeJS.ProcessEnv {
 
 /** A real CLI process: the subject is that the process registers its home's providers. */
 async function spawnCli(
-  env: PluginEnvironment,
+  env: PluginCommandEnvironment,
   args: string[]
 ): Promise<{ code: number; output: string }> {
   const child = Bun.spawn([process.execPath, entry, ...args], {
@@ -178,7 +179,7 @@ async function spawnCli(
 
 /** The same invocation in process. */
 async function cli(
-  env: PluginEnvironment,
+  env: PluginCommandEnvironment,
   args: string[]
 ): Promise<{ code: number; output: string }> {
   const { status, output } = await captureCli(args, cliEnv(env));
@@ -186,7 +187,7 @@ async function cli(
 }
 
 async function plugin(
-  env: PluginEnvironment,
+  env: PluginCommandEnvironment,
   command: string,
   args: string[]
 ): Promise<{ code: number; out: string; err: string }> {
