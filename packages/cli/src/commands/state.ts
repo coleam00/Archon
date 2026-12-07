@@ -1,10 +1,10 @@
 import { z } from '@hono/zod-openapi';
 import {
-  canonicalizeProjectPath,
   projectKeyForCodebase,
   projectKeyForStorageRoot,
   resolveRunStorageRoot,
 } from '@archon/paths';
+import { canonicalPath } from '@archon/paths/canonical-path';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import { registerRepository } from '@archon/core/handlers/clone';
 import { resolveCodebaseForPath } from '@archon/core/services/codebase-checkout-resolver';
@@ -166,7 +166,7 @@ async function resolveOperatorProjectKey(
 ): Promise<string> {
   // Folder registration stores the canonical path (#2927), so look up the same
   // spelling: a symlinked or Windows 8.3 cwd would otherwise miss its project.
-  const cwd = await canonicalizeProjectPath(options.cwd);
+  const cwd = await canonicalPath(options.cwd);
   let { codebase, repoRoot } = await resolveCodebaseForPath(cwd, host.records.codebases);
   if (repoRoot && !codebase) {
     const registered = await registerRepository(host.records.codebases, repoRoot);

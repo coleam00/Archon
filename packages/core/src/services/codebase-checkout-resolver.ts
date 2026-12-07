@@ -1,6 +1,7 @@
 import type { Codebase } from '../types';
 import { resolve, relative, isAbsolute, sep } from 'node:path';
-import { canonicalizeProjectPath, isPathInside, projectKeyForCodebase } from '@archon/paths';
+import { isPathInside, projectKeyForCodebase } from '@archon/paths';
+import { canonicalPath } from '@archon/paths/canonical-path';
 import {
   findRepoRoot,
   CanonicalRepoPathUnavailableError,
@@ -35,7 +36,7 @@ export async function findCodebaseForCheckoutPath(
   cwd: string,
   deps: CheckoutLookupDeps
 ): Promise<Codebase | null> {
-  cwd = await canonicalizeProjectPath(cwd);
+  cwd = await canonicalPath(cwd);
   const exact = await deps.findCodebaseByDefaultCwd(cwd);
   if (exact) return exact;
   const primary = await findPrimaryCheckoutCodebase(cwd, deps);
@@ -54,7 +55,7 @@ export async function findRegisteredCheckout(
 ): Promise<Codebase | null> {
   const found = await findCodebaseForCheckoutPath(root, deps);
   if (found) return found;
-  root = await canonicalizeProjectPath(root);
+  root = await canonicalPath(root);
   const inside: Codebase[] = [];
   for (const codebase of await deps.listCodebaseClaims()) {
     if (
@@ -65,7 +66,7 @@ export async function findRegisteredCheckout(
       continue;
     // A row whose path is gone cannot be shown to be in this checkout.
     const owner = await findRepoRoot(codebase.default_cwd).catch(() => null);
-    if (owner && (await canonicalizeProjectPath(owner)) === root) inside.push(codebase);
+    if (owner && (await canonicalPath(owner)) === root) inside.push(codebase);
   }
   if (inside.length > 1) {
     const paths = inside.map(codebase => codebase.default_cwd).join(', ');
@@ -89,9 +90,7 @@ async function findPrimaryCheckoutCodebase(
     if (canonicalCwd === cwd) return null;
     // The primary path comes from `git worktree list` (forward slashes on
     // Windows); `default_cwd` is stored in canonical form.
-    const primary = await deps.findCodebaseByDefaultCwd(
-      await canonicalizeProjectPath(canonicalCwd)
-    );
+    const primary = await deps.findCodebaseByDefaultCwd(await canonicalPath(canonicalCwd));
     return primary?.kind === 'repo' ? primary : null;
   } catch (error) {
     if (!(error instanceof CanonicalRepoPathUnavailableError)) throw error;
@@ -159,7 +158,7 @@ export async function resolveCodebaseForPath(
     findCodebaseByPathPrefix: (cwd: string) => Promise<Codebase | null>;
   }
 ): Promise<{ codebase: Codebase | null; repoRoot: string | null }> {
-  cwd = await canonicalizeProjectPath(cwd);
+  cwd = await canonicalPath(cwd);
   const exact = await deps.findCodebaseByDefaultCwd(cwd);
   if (exact?.kind === 'folder') return { codebase: exact, repoRoot: null };
   // Repository roots always come from Git: runs record this string as their working

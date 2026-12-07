@@ -4,7 +4,7 @@ import {
   mockLogger,
   mockRunLiveOwnerClose,
   recordCapturedSourceCalls,
-  mockCanonicalizeProjectPath,
+  mockCanonicalPath,
   mockDiscoverWorkflowsWithConfig,
   mockCreateWorkflowRun,
   captureError,
@@ -592,7 +592,7 @@ describe('run codebase resolution', () => {
     // Git prints `C:/...` on Windows while `default_cwd` is stored canonically.
     const gitSpelling = 'C:/parent/projects/child';
     (git.findRepoRoot as ReturnType<typeof mock>).mockResolvedValue(gitSpelling);
-    mockCanonicalizeProjectPath.mockImplementation(async (path: string) =>
+    mockCanonicalPath.mockImplementation(async (path: string) =>
       path === gitSpelling ? childRoot : path
     );
     try {
@@ -607,7 +607,7 @@ describe('run codebase resolution', () => {
       });
       expectChildExecution();
     } finally {
-      mockCanonicalizeProjectPath.mockReset().mockImplementation(async (path: string) => path);
+      mockCanonicalPath.mockReset().mockImplementation(async (path: string) => path);
     }
   });
 

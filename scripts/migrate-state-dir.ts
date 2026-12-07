@@ -37,11 +37,11 @@ import { readdir, mkdir, stat, copyFile, rm } from 'fs/promises';
 import { existsSync } from 'fs';
 import { join, resolve } from 'path';
 import {
-  canonicalizeProjectPath,
   resolveProjectStorageKey,
   getProjectStoragePaths,
   type ProjectStorageKey,
 } from '@archon/paths';
+import { canonicalPath } from '@archon/paths/canonical-path';
 import { getDatabaseType, getSqliteDbPath } from '@archon/core/db/connection';
 import * as codebaseDb from '@archon/core/db/codebases';
 
@@ -293,7 +293,7 @@ async function migrate(argv: readonly string[]): Promise<number> {
   if (!(await validateWorkingDirectory(args.cwd))) return 1;
   // The CLI and registration key on this canonical path; an unregistered
   // directory's $STATE_DIR digest only matches theirs when this one does too.
-  const CWD = await canonicalizeProjectPath(args.cwd);
+  const CWD = await canonicalPath(args.cwd);
 
   const { key, anchor, climbed } = await resolveTarget(CWD);
   const legacyDir = join(anchor, '.archon', 'state');
