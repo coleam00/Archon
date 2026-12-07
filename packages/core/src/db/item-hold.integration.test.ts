@@ -370,7 +370,7 @@ describe('one run of a workflow per item', () => {
       store.admitPendingRun({ resource: 'builds', capacity: 3, launch: launch(id, 'build') });
     expect(await admit(first)).toBeNull();
     // Admitted but not yet claimed, the first run already holds the item.
-    expect(await admit(second)).toEqual({ kind: 'run', id: first });
+    expect(await admit(second)).toEqual({ kind: 'run', id: first, holds: 'item' });
     expect(await admit(await pending('build', 'issue-2'))).toBeNull();
     expect((await claimPendingWorkflowRun(first))?.status).toBe('running');
     await end(first);

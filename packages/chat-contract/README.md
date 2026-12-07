@@ -22,7 +22,7 @@ shutdown of their platform connection after `serveChat` returns.
 | Host to plugin | `chat/send` | `{}` |
 | Host to plugin | `chat/result_footer` | `{}`; requires `resultFooter` capability |
 | Host to plugin | `chat/run_event` notification | Requires `runEvents` capability |
-| Host to plugin | `chat/attention_notice` | `{conversationId?}`; requires `attentionNotices` capability |
+| Host to plugin | `chat/attention_notice` | `{conversationId?}`; requires `attentionNotices` capability, and `stallNotices` for a `stalled` notice |
 
 All payloads have exported Zod schemas and inferred TypeScript types. Malformed
 request arguments get JSON-RPC `-32602`. Malformed reply payloads reject the
@@ -61,7 +61,11 @@ carries the gate type, message and decisions; an `attention` notice carries the
 attention wait's form (`message`, `approval`, `select` or `multi_select`), its
 options (each with an optional `does`) and an optional recommendation; an option's
 `value` is never sent to a plugin; a `terminal` notice closes a run the route was told about, with the
-`conversationId` the plugin returned for that run's earlier notice. A plugin that can
+`conversationId` the plugin returned for that run's earlier pause notice. A `stalled`
+notice says a running run's open tool calls report no progress: the node, the time of the
+last progress and the tool names, never a title or command line. It is sent once per stall,
+only to a plugin that declares `stallNotices`; it takes no answer, and nothing follows when
+the stall clears or the run ends. A plugin that can
 thread a follow-up returns `conversationId`; otherwise it returns `{}`.
 
 Run actions are approve, reject, respond, answer, resume and cancel. An optional
@@ -78,8 +82,8 @@ Unexpected host operation failures should become RPC errors, not a successful
 action result.
 
 The descriptor declares retention, streaming defaults and their environment key,
-an optional allowlist environment key, optional footer, run-event and attention-notice
-support, and
+an optional allowlist environment key, optional footer, run-event, attention-notice
+and stall-notice support, and
 `workflowCommand.prefix`. Hosts format workflow commands as `prefix + command`;
 the prefix's trailing space is significant.
 
@@ -98,7 +102,7 @@ Within `CHAT_PLUGIN_PROTOCOL` (`archon-chat/<n>`), changes are additive: every
 message valid for the baseline shape stays valid for the current receiver.
 Plugins parse host messages without rejecting unknown fields, so behavior a plugin
 must honor is introduced behind a descriptor capability, as `resultFooter`,
-`runEvents` and `attentionNotices` are. Removing or narrowing a field, making one
+`runEvents`, `attentionNotices` and `stallNotices` are. Removing or narrowing a field, making one
 required, adding an enum value the receiver parses, or changing a field's meaning
 bumps the protocol.
 
@@ -129,7 +133,7 @@ The runner installs fixture host handlers for sender ids `allowed` and `denied`.
 drivers that carry a remote error through a separate control channel.
 It checks start success or typed failure, long sends, both sender outcomes,
 invalid-params without delivery, render-error containment, optional footer, an
-optional attention notice and its terminal follow-up, and stdin closure. Each check has a bounded grace period (5 seconds by default).
+optional attention notice and its terminal follow-up, an optional stall notice, and stdin closure. Each check has a bounded grace period (5 seconds by default).
 
 Generate the language-independent schema with
 `bun run generate:chat-contract-schema` from the root; verify it with

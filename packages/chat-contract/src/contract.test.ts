@@ -239,6 +239,17 @@ test('bidirectional requests preserve messages, every action result, send, foote
           totalCostUsd: 0.5,
         },
       },
+      {
+        destination: 'ops',
+        notice: {
+          type: 'stalled',
+          runId: 'run',
+          workflowName: 'nightly',
+          nodeId: 'inspect',
+          quietSince: '2026-12-07T02:36:00.000Z',
+          tools: ['shell'],
+        },
+      },
     ];
     for (const [index, notice] of notices.entries())
       expect(await f.chat.attentionNotice(notice)).toEqual({

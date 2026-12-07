@@ -27,6 +27,8 @@ import {
   type OperatorPauseRequest,
   type SourceReleaseWrite,
   type WorkflowCancellationEventDetails,
+  type CheckoutClaimedRun,
+  type CheckoutUse,
 } from '@archon/workflows/store';
 import { RUN_AI_CONFIGURATION_METADATA_KEY } from '@archon/workflows/schemas/run-ai-configuration';
 import { PAUSE_CAUSE_METADATA_KEY } from '@archon/workflows/schemas/pause-cause';
@@ -47,6 +49,7 @@ import type { IDatabase } from './adapters/types';
 import { getDatabase, getDialect } from './connection';
 import { lockConversationOwnership } from './conversation-ownership';
 import { claimAdmissionRefusal, runLimitRefusal, type TransactionQuery } from './resource-slots';
+import { placeClaimedRun } from './checkout-claim';
 import { continuedItem, ensureItem } from './items';
 import { insertWorkflowEvent } from './workflow-events';
 import { assertPublicConversation, ensureWorkflowOriginAnchor } from './workflow-origin-anchor';
@@ -257,19 +260,19 @@ function claimAdmissionHeld(): string {
  */
 export async function claimPendingWorkflowRun(
   id: string,
-  workingPath?: string
-): Promise<WorkflowRun | null> {
+  workingPath?: string,
+  use?: CheckoutUse
+): Promise<CheckoutClaimedRun | null> {
   return getDatabase().withTransaction(async query => {
     // Run row and checkout records first, as every start orders them (lockRunCheckout).
     await lockRunCheckout(query, id, workingPath ?? null);
-    const held = await claimAdmissionRefusal(query, id);
+    const held = await claimAdmissionRefusal(query, id, use?.mutatesCheckout !== false);
     if (held) throw held;
     const checkoutReleased = claimCheckoutReleased();
     const admissionHeld = claimAdmissionHeld();
     const claimed = await query(
       `UPDATE remote_agent_workflow_runs
           SET status = 'running', last_activity_at = ${getDialect().now()},
-              working_path = COALESCE(working_path, CAST($2 AS TEXT)),
               metadata = ${getDialect().jsonMerge('metadata', 3)}
         WHERE id = $1 AND status = 'pending'
           AND NOT ${checkoutReleased}
@@ -300,7 +303,11 @@ export async function claimPendingWorkflowRun(
       'SELECT *, CAST(origin AS TEXT) AS origin FROM remote_agent_workflow_runs WHERE id = $1',
       [id]
     );
-    return selected.rows[0] ? normalizeWorkflowRun(selected.rows[0]) : null;
+    // Last, because it refuses the start where the others make it wait: a checkout is often
+    // freed by the run the start was waiting for. A throw rolls the claim back.
+    return selected.rows[0]
+      ? placeClaimedRun(query, normalizeWorkflowRun(selected.rows[0]), workingPath, use)
+      : null;
   });
 }
 

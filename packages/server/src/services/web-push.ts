@@ -66,8 +66,16 @@ export function loadVapidKeys(home: string = getArchonHome()): z.infer<typeof va
   }
 }
 
+function webPushPayload(notice: AttentionNotice): WebPushPayload {
+  const run = { runId: notice.run.id, workflowName: notice.run.workflow_name };
+  if (notice.kind !== 'stalled') return { ...run, kind: notice.kind };
+  const { nodeId, tools } = notice.stall;
+  return { ...run, kind: 'stalled', nodeId, tools };
+}
+
 export class WebPushDestination implements PushDestination {
   readonly id = 'web-push';
+  readonly takesStalls = true;
   private readonly log = createLogger('server.web-push');
   constructor(
     private readonly inlinePlatforms: ReadonlySet<string> = new Set(),
@@ -85,7 +93,7 @@ export class WebPushDestination implements PushDestination {
         await query('LOCK TABLE remote_agent_web_push_subscriptions IN SHARE ROW EXCLUSIVE MODE');
       const subscriptions = await listWebPushSubscriptions(query);
       if (subscriptions.length === 0 && !(await hasAnyAttentionNotice(this.id, query)))
-        await recordActivationBaseline(this.id, this.inlinePlatforms, query);
+        await recordActivationBaseline(this, this.inlinePlatforms, query);
       await addWebPushSubscription(userId, subscription, query);
     });
   }
@@ -98,11 +106,7 @@ export class WebPushDestination implements PushDestination {
     const subscriptions = await listWebPushSubscriptions();
     if (subscriptions.length === 0) throw new Error('Web push has no subscribers');
     const keys = loadVapidKeys();
-    const payload = JSON.stringify({
-      runId: notice.run.id,
-      workflowName: notice.run.workflow_name,
-      kind: notice.kind,
-    } satisfies WebPushPayload);
+    const payload = JSON.stringify(webPushPayload(notice));
     let failed = false;
     let delivered = 0;
     for (const subscription of subscriptions) {

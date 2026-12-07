@@ -143,6 +143,8 @@ export async function connectChat(
     async attentionNotice(params): Promise<ChatAttentionNoticeResponse> {
       if (!descriptor.capabilities.attentionNotices)
         throw rpc.error('attentionNotices is not declared');
+      if (params.notice.type === 'stalled' && !descriptor.capabilities.stallNotices)
+        throw rpc.error('stallNotices is not declared');
       return rpc.parse(
         chatAttentionNoticeResponseSchema,
         await rpc.request('chat/attention_notice', chatAttentionNoticeRequestSchema.parse(params))

@@ -106,7 +106,7 @@ export function resultCommitFromSample(sample: CheckoutSample): ResultCommit {
 /**
  * The top-level `returns:` node, and what was observed when it completed: the checkout and
  * its mark, or that it ran beside other nodes, so the checkout it ended on may not be its
- * own. `startMark` is the checkout's mark when a run that takes no path lock began its
+ * own. `startMark` is the checkout's mark when a run that skips the checkout rule began its
  * first pass: unset for a run that takes the lock, and on a resume, whose earlier pass
  * judged in a window no mark covers.
  */
@@ -171,8 +171,8 @@ async function observeCheckout(
  * The commit a completing run's result holds at: the clean checkout its `returns:` node
  * completed on, only when nothing moved HEAD from then until the run completed. A node that
  * commits after the `returns:` node moves the checkout off the commit the result was given
- * at, so the result holds at no commit rather than at one it never judged. A run that takes
- * no path lock must also show HEAD never moved since its first pass began: another run may
+ * at, so the result holds at no commit rather than at one it never judged. A run that skips
+ * the checkout rule must also show HEAD never moved since its first pass began: another run may
  * move its checkout to another commit and back while it judges (#5769). `sampleCheckout`
  * never throws; a checkout it cannot read holds at no commit. `endCommit` is the clean commit
  * the checkout ended on whatever the result holds at, or null: an item run's change size is
@@ -204,7 +204,7 @@ export async function sampleResultCommit(
 }
 
 /**
- * A run that declares `mutates_checkout: false` holds no path lock, so another run can
+ * A run that declares `mutates_checkout: false` skips the checkout rule, so another run can
  * move its checkout while it judges. It never commits itself, so its result holds only at
  * the commit it started on, and only when HEAD never moved since its first pass began: a
  * move to another commit and back leaves the commit samples equal but changes the mark.

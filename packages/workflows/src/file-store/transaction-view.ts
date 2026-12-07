@@ -518,7 +518,8 @@ export function createTransactionView(
     clearCapacityWait: id => {
       Reflect.deleteProperty(row(id).metadata, CAPACITY_WAIT_METADATA_KEY);
     },
-    resumeWorkflowRun: async (id, cursor) => resumeRun(resumableRun(id, cursor), record),
+    resumeWorkflowRun: async (id, cursor, use) =>
+      resumeRun(resumableRun(id, cursor), record, use?.workingPath),
     setToolCallAttention: async (id, streamId, calls) => {
       const snapshot = toolCallAttentionArraySchema.parse(calls);
       if (snapshot.some(call => call.streamId !== streamId))

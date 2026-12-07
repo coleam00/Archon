@@ -275,6 +275,7 @@ export function wakeAdmission(admission: ContinuationAdmission): WakeAdmission {
       return { kind: 'failed', error: new Error(refusal.message, { cause: admission.error }) };
     // Clears when the holder ends, so a later pass retries it as it does a busy resource.
     case 'item_held':
+    case 'checkout_held':
     case 'not_resumable':
     case 'awaiting_answer':
     case 'live_owner':

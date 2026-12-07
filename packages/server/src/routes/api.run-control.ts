@@ -548,8 +548,8 @@ async function resumeHeadlessRun(
 
 /**
  * The status a resume refusal answers with. 409: the run conflicts with other work. For a
- * busy resource, a held item, a full run limit or a lost claim, the same request can succeed
- * once that work ends. A released checkout is final once the worktree is gone (the run is
+ * busy resource, a held item or checkout, a full run limit or a lost claim, the same request
+ * can succeed once that work ends. A released checkout is final once the worktree is gone (the run is
  * restarted from its record; the message names the command) and can clear only if a removal
  * in progress fails. 400: the run itself cannot continue as asked.
  */
@@ -564,6 +564,7 @@ function resumeRefusalStatus(refusal: ResumeRefusal): 400 | 409 {
     case 'already_continuing':
     case 'resource_busy':
     case 'item_held':
+    case 'checkout_held':
     case 'run_limit_full':
     case 'checkout_released':
       return 409;

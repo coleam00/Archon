@@ -5,7 +5,6 @@ import { randomUUID } from 'node:crypto';
 import { Pool } from 'pg';
 import { resourceStartFixtures } from '@archon/workflows/store-conformance';
 import { executionClaim, type IWorkflowStore } from '@archon/workflows/store';
-import { workflowPathPriorityTime } from '@archon/workflows/workflow-path-lock';
 import {
   describeWorkflowStoreConformance,
   CONFORMANCE_CONVERSATION_ID,
@@ -46,6 +45,8 @@ import {
 } from './item-ends.conformance';
 import { describeSqlStartLimitConformance } from './start-limits.conformance';
 import { describeSqlLaunchRecordConformance } from './launch-records.conformance';
+import { describeSqlAdmissionOrderConformance } from './admission-order.conformance';
+import { describeEngineResumeCheckoutConformance } from '../workflows/engine-resume-checkout.conformance';
 import { describeSqlChildItemRefusalConformance } from './child-item-refusal.conformance';
 import {
   HEAD,
@@ -157,80 +158,6 @@ describe.skipIf(!baseUrl)('scratch PostgreSQL', () => {
       await harness.close();
     }
   });
-  test.each(['initial', 'resumed', 'recovered', 'legacy-writer'] as const)(
-    '%s preserves an admitted holder across submillisecond arrivals in either id order',
-    async mode => {
-      const harness = await makeHarness();
-      try {
-        const { db, store } = harness;
-        const activate = async (id: string) => {
-          await store.claimPendingWorkflowRun(id);
-          if (mode === 'resumed') {
-            await store.failWorkflowRun(id, 'retry');
-            await store.resumeWorkflowRun(id);
-          } else if (mode === 'recovered') {
-            await store.cancelFanOutRun(id, 'fan_out_orphan');
-            await store.recoverCancelledFanOutRun(id);
-          }
-        };
-        const setPriority = async (id: string, fraction: string) => {
-          const priority = `2021-01-01T00:00:00.${fraction}Z`;
-          const phaseOwnsPriority = mode === 'resumed' || mode === 'recovered';
-          await db.query(
-            'UPDATE remote_agent_workflow_runs SET started_at = $2, active_phase_started_at = $3 WHERE id = $1',
-            [
-              id,
-              phaseOwnsPriority ? '2020-01-01T00:00:00Z' : priority,
-              phaseOwnsPriority
-                ? priority
-                : mode === 'legacy-writer'
-                  ? '2020-01-01T00:00:00Z'
-                  : null,
-            ]
-          );
-        };
-        const blocker = async (id: string, path: string) => {
-          const hydrated = await store.getWorkflowRun(id);
-          if (!hydrated) throw new Error('Missing priority fixture');
-          return store.getActiveWorkflowRunByPath(path, {
-            id,
-            startedAt: workflowPathPriorityTime(hydrated),
-          });
-        };
-        for (const holderFirst of [false, true]) {
-          const path = `/submillisecond-priority/${holderFirst}`;
-          const firstId = randomUUID();
-          const secondId = randomUUID();
-          const ascending = firstId < secondId;
-          const [holderId, contenderId] =
-            ascending === holderFirst
-              ? ([firstId, secondId] as const)
-              : ([secondId, firstId] as const);
-          const create = (id: string) =>
-            store.createWorkflowRun({
-              id,
-              workflow_name: 'priority',
-              user_message: '',
-              working_path: path,
-            });
-          const holder = await create(holderId);
-          await activate(holder.id);
-          await setPriority(holder.id, '123100');
-          expect(await blocker(holder.id, path)).toBeNull();
-
-          const contender = await create(contenderId);
-          await activate(contender.id);
-          await setPriority(contender.id, '123900');
-          expect((await blocker(contender.id, path))?.id).toBe(holder.id);
-          expect(await blocker(holder.id, path)).toBeNull();
-          expect((await store.getActiveWorkflowRunByPath(path))?.id).toBe(holder.id);
-          expect((await store.getWorkflowRun(holder.id))?.status).toBe('running');
-        }
-      } finally {
-        await harness.close();
-      }
-    }
-  );
   test('a pre-phase schema upgrades legacy rows and accepts old-style inserts', async () => {
     const harness = await makeHarness();
     try {
@@ -362,6 +289,7 @@ describe.skipIf(!baseUrl)('scratch PostgreSQL', () => {
             id: randomUUID(),
             working_path: '/shared',
           });
+          await store.claimPendingWorkflowRun(holder.id);
           for (const [mode, intent] of [
             [firstMode, first],
             [secondMode, second],
@@ -520,7 +448,7 @@ describe.skipIf(!baseUrl)('scratch PostgreSQL', () => {
         store.admitPendingRun({ resource: 'resource', capacity: 1, launch: waiter });
       for (const waiter of [first, second]) {
         await store.createWorkflowRun({ ...waiter.run, working_path: waiter.execution.cwd });
-        expect(await admit(waiter)).toEqual({ kind: 'run', id: holderId });
+        expect(await admit(waiter)).toEqual({ kind: 'run', id: holderId, holds: 'slot' });
       }
       // A later poll, as `holdWorkflowResource` makes it: the read first, admission if it may fit.
       const poll = async (waiter: typeof first) =>
@@ -557,7 +485,7 @@ describe.skipIf(!baseUrl)('scratch PostgreSQL', () => {
       }
       expect(await poll(second)).toBeNull();
       // The earlier waiter is held again and keeps waiting; nothing fails it.
-      expect(await admit(first)).toEqual({ kind: 'run', id: second.run.id });
+      expect(await admit(first)).toEqual({ kind: 'run', id: second.run.id, holds: 'slot' });
     } finally {
       await other.end();
       await harness.close();
@@ -565,6 +493,8 @@ describe.skipIf(!baseUrl)('scratch PostgreSQL', () => {
   });
   describeSqlLaunchRecordConformance(makeHarness);
   describeSqlChildItemRefusalConformance(makeHarness);
+  describeSqlAdmissionOrderConformance(makeHarness);
+  describeEngineResumeCheckoutConformance(makeHarness);
   // Each claim locks the rows it selects, so a resume committed while it waits leaves the
   // row failing the claim's guards and nothing is claimed.
   test.each([
@@ -905,9 +835,7 @@ describe.skipIf(!baseUrl)('scratch PostgreSQL', () => {
     const harness = await makeHarness();
     try {
       const { db, store } = harness;
-      const { listRunsNeedingAttention, listAttentionQueueRows } = await import(
-        './workflow-run-lists'
-      );
+      const { listAttentionQueueRows } = await import('./workflow-run-lists');
       const valid = await store.createWorkflowRun({ workflow_name: 'valid', user_message: '' });
       const bad = await store.createWorkflowRun({ workflow_name: 'bad', user_message: '' });
       await db.query('UPDATE remote_agent_workflow_runs SET origin = $1 WHERE id = $2', [
@@ -925,11 +853,7 @@ describe.skipIf(!baseUrl)('scratch PostgreSQL', () => {
         events: (await db.query('SELECT * FROM remote_agent_workflow_events ORDER BY id')).rows,
       });
       const before = await snapshot();
-      for (const read of [
-        listRunsNeedingAttention,
-        listAttentionQueueRows,
-        () => store.listAttentionQueueRows(),
-      ]) {
+      for (const read of [listAttentionQueueRows, () => store.listAttentionQueueRows()]) {
         const { values, degraded } = splitAttentionRead(await read());
         expect(values.map(run => run.id)).toEqual([valid.id]);
         expect(degraded).toEqual([{ type: 'degraded', reason: 'run_unreadable', runId: bad.id }]);
@@ -1247,7 +1171,7 @@ describe.skipIf(!baseUrl)('scratch PostgreSQL', () => {
             },
           })
         )
-      ).toEqual({ kind: 'run', id: slotHolder });
+      ).toEqual({ kind: 'run', id: slotHolder, holds: 'item' });
     } finally {
       await harness.close();
     }

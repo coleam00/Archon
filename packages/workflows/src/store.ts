@@ -38,6 +38,7 @@ import type {
 import type { AttentionAnswer } from './schemas/run-wait';
 import type { ItemWait, ItemWaitsWithdrawResult, StoredItemWait } from './schemas/item-wait';
 import type { AttentionAnswerWrite, AttentionLabelWrite } from './store/attention-writes';
+import type { CheckoutClaimedRun, CheckoutUse } from './store/checkout-claim';
 import type { WorkflowResumeCursor } from './store/continuation-cursors';
 import type { IWorkflowEventFeed } from './store/event-feed';
 import type {
@@ -68,6 +69,7 @@ import type {
 
 export type { WorkflowNodeSession, WorkflowRunNodeSession } from './schemas';
 export * from './store/attention-writes';
+export * from './store/checkout-claim';
 export * from './store/continuation-cursors';
 export * from './store/errors';
 export * from './store/event-feed';
@@ -105,8 +107,7 @@ export interface IRunTreeStore {
   /**
    * Walk the `parent_run_id` chain from `runId` UP to the root, returning the
    * ancestors (nearest parent first), depth-capped. Used by the runtime cycle
-   * guard (reject a child whose target name is already an ancestor) and to build
-   * the path-lock exclusion set.
+   * guard (reject a child whose target name is already an ancestor).
    */
   getRunAncestry(runId: string): Promise<WorkflowRun[]>;
 }
@@ -509,14 +510,20 @@ export interface IWorkflowStore
   }): Promise<WorkflowRun>;
   /**
    * Fresh execution must win this pending-to-running CAS before doing any work.
-   * `workingPath` is the checkout the run will use; the claim stamps it on a row
-   * created without one. The claim records the calling process as the run's execution
+   * `workingPath` is the checkout the run will use; the claim decides it for a row created
+   * without one and records it (`CheckoutUse`). The claim records the calling process as the run's execution
    * owner (`currentExecutionOwner`). A store with items throws `WorkflowItemHeldError`,
    * writing nothing, while another run of the run's workflow holds its item (`holdsItem`).
    * A store with the install hold throws `InstallHeldError`, writing nothing, while the hold
-   * is set and nothing admitted the run (a top-level run with no start request).
+   * is set and nothing admitted the run (a top-level run with no start request). It throws
+   * `CheckoutHeldError`, writing nothing, while another run holds the checkout
+   * (`decideCheckout`); an admitted run already holds the one it recorded.
    */
-  claimPendingWorkflowRun(id: string, workingPath?: string): Promise<WorkflowRun | null>;
+  claimPendingWorkflowRun(
+    id: string,
+    workingPath?: string,
+    use?: CheckoutUse
+  ): Promise<CheckoutClaimedRun | null>;
   /**
    * Record the run's checkout baseline (#3305). Write-once in the store: the first value
    * sticks and a later call returns it unchanged. Returns the persisted baseline.
@@ -533,32 +540,6 @@ export interface IWorkflowStore
    * the association is read, so a run whose row does not otherwise read still names its item.
    */
   getWorkflowRunItemIds(ids: readonly string[]): Promise<string[]>;
-  /**
-   * Find the workflow run currently holding the lock on `workingPath`.
-   *
-   * Pass `self` from the calling dispatch so:
-   *   1. Self is never returned (excluded by `id != self.id`).
-   *   2. Two near-simultaneous dispatches deterministically agree on which
-   *      is "first" via the `(effective phase time, id)` tiebreaker — newer aborts.
-   *
-   * `startedAt` is the effective path priority from `workflowPathPriorityTime`.
-   * `id` and `startedAt` must travel together — the tiebreaker requires
-   * both. Bundling them as a single optional struct makes the
-   * paired-or-nothing invariant structural rather than a doc-only contract.
-   *
-   * Stale `pending` rows (older than ~5 minutes) are treated as orphaned
-   * and ignored, so leaks from crashed dispatches don't permanently block
-   * a path.
-   *
-   * `excludeRunIds` additionally drops those run ids from the active set. A
-   * `workflow:` sub-run shares its parent's checkout (#2121 Phase 2), so the
-   * child's path-lock must exclude its ancestor chain — otherwise the child
-   * self-blocks against the parent's own `running`/`paused` row on that path.
-   */
-  getActiveWorkflowRunByPath(
-    workingPath: string,
-    self?: { id: string; startedAt: Date; excludeRunIds?: string[] }
-  ): Promise<WorkflowRun | null>;
   /**
    * Return at most `limit` due continuations, defaulting to 25: time waits past their
    * deadline, signaled event waits, due quota resumes, and answered gates and attention
