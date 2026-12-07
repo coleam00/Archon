@@ -74,7 +74,7 @@ async function click(container: HTMLElement, text: string): Promise<void> {
 
 const notices = (container: HTMLElement): (string | null | undefined)[] =>
   [...container.querySelectorAll('[role="status"] li')].map(
-    li => li.querySelector('span')?.textContent
+    li => li.querySelector('span:last-of-type')?.textContent
   );
 
 test.each<[string, ReactElement, UserAiPrefs, string, string, unknown]>([

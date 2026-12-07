@@ -38,6 +38,9 @@ export function UnusablePrefsNotice({
       <ul className="flex flex-col gap-2.5">
         {problems.map(problem => (
           <li key={problem.name ?? ''} className="flex flex-wrap items-center gap-2">
+            <span className="font-mono text-console-10 font-bold uppercase tracking-wider text-text-tertiary">
+              just me
+            </span>
             <span className="min-w-50 flex-1 text-console-12 text-warning">{problem.problem}</span>
             {scope === 'install' && onEdit ? (
               <button type="button" onClick={onEdit} disabled={disabled} className={BUTTON_CLASS}>
