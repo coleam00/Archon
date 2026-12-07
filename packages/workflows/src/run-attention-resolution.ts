@@ -101,19 +101,21 @@ export async function runExecutor(
   return {
     recordedOwner,
     async *endpointRunIds(): AsyncGenerator<string> {
-      const seen = new Set<string>();
-      for (const [index, { id }] of chain.entries()) {
-        if (index > 0 && owners[index] !== undefined && !executes(owners[index])) continue;
-        seen.add(id);
-        yield id;
-      }
-      for (const parentId of seen) {
-        for (const child of await store.findChildRuns(parentId)) {
-          if (seen.size >= MAX_CHAIN_RUNS) return;
-          if (seen.has(child.id) || !isTerminalRunStatus(child.status)) continue;
-          if (!executes(readExecutionOwner(child.metadata))) continue;
-          seen.add(child.id);
-          yield child.id;
+      const ids = chain
+        .filter((_, index) => index === 0 || owners[index] === undefined || executes(owners[index]))
+        .map(({ id }) => id);
+      yield* ids;
+      // Grows while it is walked: a finished sub-run's own finished sub-runs count too.
+      for (const parentId of ids) {
+        const finished = (await store.findChildRuns(parentId)).filter(
+          child =>
+            isTerminalRunStatus(child.status) &&
+            executes(readExecutionOwner(child.metadata)) &&
+            !ids.includes(child.id)
+        );
+        for (const { id } of finished.slice(0, MAX_CHAIN_RUNS - ids.length)) {
+          ids.push(id);
+          yield id;
         }
       }
     },

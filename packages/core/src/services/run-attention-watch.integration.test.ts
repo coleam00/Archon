@@ -302,6 +302,53 @@ interface TreeRun {
   state?: 'completed' | { pausedOn: string[] };
 }
 
+/** Create `tree` in `files`; the runs' ids and names, each from the other. */
+async function createTree(files: IWorkflowStore, tree: Record<string, TreeRun>) {
+  const ids = new Map<string, string>();
+  const id = (name: string): string => ids.get(name) ?? '';
+  const nameOf = (runId: string): string =>
+    [...ids].find(([, value]) => value === runId)?.[0] ?? runId;
+  for (const [name, run] of Object.entries(tree)) {
+    const created = await files.createWorkflowRun({
+      workflow_name: 'wf',
+      user_message: '',
+      ...(run.parent === undefined ? {} : { parent_run_id: id(run.parent) }),
+    });
+    ids.set(name, created.id);
+    await files.claimPendingWorkflowRun(created.id);
+    const { execution_owner: owner } = localOwner;
+    await files.updateWorkflowRun(created.id, {
+      metadata: {
+        execution_owner: { ...owner, pid: run.process, host: run.host ?? owner.host },
+      },
+    });
+    if (run.stalled) await files.setToolCallAttention(created.id, 'stream', [stall]);
+  }
+  for (const [name, { state }] of Object.entries(tree)) {
+    if (state === 'completed')
+      await files.completeWorkflowRun(id(name), { duration_ms: 1 }, undefined);
+    else if (state !== undefined)
+      await files.pauseWorkflowRun(id(name), {
+        nodeId: 'work',
+        message: '',
+        ...(state.pausedOn.length === 1
+          ? { type: 'child_workflow', childRunId: id(state.pausedOn[0] ?? '') }
+          : { type: 'fan_out', childRunIds: state.pausedOn.map(id) }),
+      });
+  }
+  return { id, nameOf };
+}
+
+/** The runs whose stall the stream holds open after `lines`. */
+function openStalls(lines: readonly AttentionStreamLine[]): string[] {
+  const open = new Map<string, string>();
+  for (const line of lines)
+    if (line.type === 'attention' && line.item.kind === 'stalled')
+      open.set(line.item.ref, line.item.run.id);
+    else if (line.type === 'resolved') open.delete(line.ref);
+  return [...open.values()];
+}
+
 describe('the list, the single read and the watch name the same runs for a gone owner', () => {
   test.each<{ name: string; tree: Record<string, TreeRun>; lost: string[]; stalled: string[] }>([
     {
@@ -391,38 +438,7 @@ describe('the list, the single read and the watch name the same runs for a gone 
       const files = await createFileWorkflowStore({
         root: roots(await mkdtemp(join(tmpdir(), 'archon-gone-owner-'))),
       });
-      const ids = new Map<string, string>();
-      const id = (name: string): string => ids.get(name) ?? '';
-      const nameOf = (runId: string): string =>
-        [...ids].find(([, value]) => value === runId)?.[0] ?? runId;
-      for (const [name, run] of Object.entries(tree)) {
-        const created = await files.createWorkflowRun({
-          workflow_name: 'wf',
-          user_message: '',
-          ...(run.parent === undefined ? {} : { parent_run_id: id(run.parent) }),
-        });
-        ids.set(name, created.id);
-        await files.claimPendingWorkflowRun(created.id);
-        const { execution_owner: owner } = localOwner;
-        await files.updateWorkflowRun(created.id, {
-          metadata: {
-            execution_owner: { ...owner, pid: run.process, host: run.host ?? owner.host },
-          },
-        });
-        if (run.stalled) await files.setToolCallAttention(created.id, 'stream', [stall]);
-      }
-      for (const [name, { state }] of Object.entries(tree)) {
-        if (state === 'completed')
-          await files.completeWorkflowRun(id(name), { duration_ms: 1 }, undefined);
-        else if (state !== undefined)
-          await files.pauseWorkflowRun(id(name), {
-            nodeId: 'work',
-            message: '',
-            ...(state.pausedOn.length === 1
-              ? { type: 'child_workflow', childRunId: id(state.pausedOn[0] ?? '') }
-              : { type: 'fan_out', childRunIds: state.pausedOn.map(id) }),
-          });
-      }
+      const { id, nameOf } = await createTree(files, tree);
       const source = attentionQueueSource(files, {
         findLatestByCodebaseAndWorkingPath: async () => null,
       });
@@ -451,14 +467,7 @@ describe('the list, the single read and the watch name the same runs for a gone 
       );
       const watchedLost = (): string[] =>
         lines.flatMap(line => (line.type === 'owner_lost' ? [nameOf(line.runId)] : [])).sort();
-      const watchedStalls = (): string[] => {
-        const open = new Map<string, string>();
-        for (const line of lines)
-          if (line.type === 'attention' && line.item.kind === 'stalled')
-            open.set(line.item.ref, nameOf(line.item.run.id));
-          else if (line.type === 'resolved') open.delete(line.ref);
-        return [...open.values()].sort();
-      };
+      const watchedStalls = (): string[] => openStalls(lines).map(nameOf).sort();
       try {
         expect(await listed('owner_lost')).toEqual(lost);
         expect(await listed('stalled')).toEqual(stalled);

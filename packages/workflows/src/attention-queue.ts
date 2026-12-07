@@ -653,6 +653,13 @@ export async function listAttentionQueue(
   ];
 }
 
+/** The sub-runs `run` is paused on; none for any other run. */
+function blockingRunIds(run: WorkflowRun): readonly string[] {
+  const attention = runAttention(run);
+  if (attention?.kind === 'blocked_on_child') return [attention.childRunId];
+  return attention?.kind === 'blocked_on_children' ? attention.childRunIds : [];
+}
+
 /**
  * The items a run stands for, none when it has no queue item. A parent blocked on sub-runs
  * stands for the first of them that is an item, by the walk `workflow wait` uses, or else for
@@ -669,15 +676,8 @@ async function runQueueItems(
     const attention = queuedRunAttention(run, resolution.attention);
     return attention === undefined ? [] : itemsFor(source, run, attention, new Map(), () => false);
   }
-  const blocked = runAttention(run);
   const standIns =
-    resolution.kind === 'attention'
-      ? [resolution.attention.runId]
-      : blocked?.kind === 'blocked_on_child'
-        ? [blocked.childRunId]
-        : blocked?.kind === 'blocked_on_children'
-          ? blocked.childRunIds
-          : [];
+    resolution.kind === 'attention' ? [resolution.attention.runId] : blockingRunIds(run);
   for (const id of standIns) {
     const child = await source.store.getWorkflowRun(id);
     const items = child === null ? [] : await runQueueItems(source, child);
