@@ -8,7 +8,7 @@ import { runsOnlyCommands } from './step-model';
  * reported active.
  */
 export type RunPosition =
-  /** The run has a graph (or none yet) and no step has left `pending`. */
+  /** The run has begun and no step has left `pending`. */
   | { kind: 'starting' }
   /** One step is running; `index` is its 1-based place among `total` steps. */
   | { kind: 'step'; index: number; total: number; name: string }
@@ -19,12 +19,17 @@ export type RunPosition =
   /** The list served no progress for the run, only the nodes it reports active. */
   | { kind: 'nodes'; names: string[] };
 
-export function runPosition(run: Pick<Run, 'progress' | 'activeNodes'>): RunPosition | null {
+export function runPosition(
+  run: Pick<Run, 'status' | 'waitingToStart' | 'progress' | 'activeNodes'>
+): RunPosition | null {
   const steps = run.progress?.steps;
   if (steps === undefined) {
     return run.activeNodes.length > 0 ? { kind: 'nodes', names: run.activeNodes } : null;
   }
-  if (steps.every(step => step.state === 'pending')) return { kind: 'starting' };
+  // Only a run that has begun is starting. A paused run, or one still waiting to start (a
+  // queued or admitted start), says where it is elsewhere: its status, its wait, why it waits.
+  if (steps.every(step => step.state === 'pending'))
+    return run.status === 'running' && run.waitingToStart !== true ? { kind: 'starting' } : null;
   const running = steps.filter(step => step.state === 'running');
   const [only] = running;
   if (running.length === 1 && only !== undefined) {

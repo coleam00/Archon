@@ -28,6 +28,11 @@ describe('runPosition', () => {
     ).toEqual({ kind: 'starting' });
   });
 
+  test('a paused run, or one still waiting to start, with no step begun is not said to be starting', () => {
+    expect(runPosition({ ...startingRun, status: 'paused' })).toBeNull();
+    expect(runPosition({ ...startingRun, waitingToStart: true })).toBeNull();
+  });
+
   test('a run between steps says how many are done', () => {
     expect(
       runPosition({
