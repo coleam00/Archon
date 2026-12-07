@@ -11,9 +11,19 @@ import { toRun } from '../primitives/run';
 function buttonClick(node: ReactNode, label: string): (() => void) | undefined {
   let click: (() => void) | undefined;
   Children.forEach(node, child => {
-    if (!isValidElement<{ children?: ReactNode; onClick?: () => void }>(child)) return;
-    if (child.type === 'button' && child.props.children === label) click = child.props.onClick;
-    else if (typeof child.type === 'function' && child.props.onClick !== undefined) {
+    if (
+      !isValidElement<{
+        children?: ReactNode;
+        onClick?: (event: { stopPropagation: () => void }) => void;
+      }>(child)
+    )
+      return;
+    if (child.type === 'button' && child.props.children === label) {
+      const { onClick } = child.props;
+      // A button inside a run card stops its click there; the press passes what it calls.
+      click =
+        onClick === undefined ? undefined : () => onClick({ stopPropagation: () => undefined });
+    } else if (typeof child.type === 'function' && child.props.onClick !== undefined) {
       const props = child.props;
       const button = child.type as (buttonProps: typeof props) => ReactNode;
       click ??= buttonClick(button(props), label);
