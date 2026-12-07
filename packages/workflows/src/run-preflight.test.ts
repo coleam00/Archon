@@ -10,11 +10,12 @@ import type {
 } from '@archon/providers/types';
 import type { StoredProviderCredential, WorkflowConfig } from './deps';
 import type { WorkflowRun } from './schemas';
-import { UserAiPrefsError } from './base-ai-profile';
+import { buildBaseAiProfile, UserAiPrefsError } from './base-ai-profile';
 import { makeTestResolvedWorkflow, makeTestComposedWorkflow, makeTestWorkflow } from './test-utils';
 import {
   prepareRunAiConfiguration,
   assertRunCredentials,
+  resolveDryRunAiProfile,
   type InconclusiveCredentialCheck,
   WorkflowCredentialPreflightError,
 } from './run-preflight';
@@ -876,6 +877,39 @@ test.each([
       '/project'
     )
   ).rejects.toThrow('No providers installed. Run: archon provider add <claude|codex|pi>');
+});
+
+// A dry run checks the model bindings with the run's own function, so both refuse alike. A
+// node a `when:` may skip is checked too: the run checks every AI node before it spends.
+test.each([
+  ['an alias whose provider is not installed', { model: '@gone' }, "Unknown provider: 'retired'"],
+  [
+    'an unknown alias on a node a condition may skip',
+    { model: '@nope', when: "$gate.output == 'yes'", depends_on: ['gate'] },
+    "Unknown alias '@nope'",
+  ],
+])('run and dry run refuse %s', async (_case, node, message) => {
+  const { deps } = fixture();
+  const withAlias = { ...config, aliases: { '@gone': { provider: 'retired', model: 'm' } } };
+  deps.loadConfig.mockResolvedValue(withAlias);
+  const workflow = makeTestResolvedWorkflow({
+    name: 'bindings',
+    nodes: [
+      { id: 'gate', bash: 'echo no' },
+      { id: 'ai', prompt: 'never spend', ...node },
+    ],
+  });
+  await expect(prepareRunAiConfiguration(deps, workflow, '/project')).rejects.toThrow(message);
+  expect(() =>
+    resolveDryRunAiProfile(
+      providerRegistry,
+      workflow,
+      withAlias,
+      buildBaseAiProfile({}, withAlias),
+      undefined
+    )
+  ).toThrow(message);
+  expect(deps.getAgentProvider).not.toHaveBeenCalled();
 });
 
 test('an unset default permits deterministic nodes and explicitly selected AI nodes', async () => {
