@@ -8782,6 +8782,13 @@ export interface components {
               /** @enum {string} */
               origin: 'supplied' | 'project' | 'workflow_default' | 'pack_default';
             };
+            checkoutHeld?: {
+              runId: string;
+              /** @enum {string} */
+              waitingFor?: 'preparation' | 'capacity' | 'asks' | 'waits';
+              itemKey?: string;
+              requestId?: string;
+            };
             causedBy?: {
               runId: string;
               workflow: string;
@@ -9394,6 +9401,13 @@ export interface components {
                 path: string;
                 /** @enum {string} */
                 origin: 'supplied' | 'project' | 'workflow_default' | 'pack_default';
+              };
+              checkoutHeld?: {
+                runId: string;
+                /** @enum {string} */
+                waitingFor?: 'preparation' | 'capacity' | 'asks' | 'waits';
+                itemKey?: string;
+                requestId?: string;
               };
               causedBy?: {
                 runId: string;
@@ -10190,6 +10204,13 @@ export interface components {
                 path: string;
                 /** @enum {string} */
                 origin: 'supplied' | 'project' | 'workflow_default' | 'pack_default';
+              };
+              checkoutHeld?: {
+                runId: string;
+                /** @enum {string} */
+                waitingFor?: 'preparation' | 'capacity' | 'asks' | 'waits';
+                itemKey?: string;
+                requestId?: string;
               };
               causedBy?: {
                 runId: string;
@@ -11339,6 +11360,13 @@ export interface components {
                   /** @enum {string} */
                   origin: 'supplied' | 'project' | 'workflow_default' | 'pack_default';
                 };
+                checkoutHeld?: {
+                  runId: string;
+                  /** @enum {string} */
+                  waitingFor?: 'preparation' | 'capacity' | 'asks' | 'waits';
+                  itemKey?: string;
+                  requestId?: string;
+                };
                 causedBy?: {
                   runId: string;
                   workflow: string;
@@ -12373,6 +12401,13 @@ export interface components {
                     path: string;
                     /** @enum {string} */
                     origin: 'supplied' | 'project' | 'workflow_default' | 'pack_default';
+                  };
+                  checkoutHeld?: {
+                    runId: string;
+                    /** @enum {string} */
+                    waitingFor?: 'preparation' | 'capacity' | 'asks' | 'waits';
+                    itemKey?: string;
+                    requestId?: string;
                   };
                   causedBy?: {
                     runId: string;

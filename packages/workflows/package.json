@@ -54,6 +54,7 @@
     "./item-merge-observe": "./src/item-merge-observe.ts",
     "./item-metrics": "./src/item-metrics.ts",
     "./item-hold": "./src/item-hold.ts",
+    "./skipped-fire-notice": "./src/skipped-fire-notice.ts",
     "./start-limit": "./src/start-limit.ts",
     "./pack-graph": "./src/pack-graph.ts",
     "./pack-graph-words": "./src/pack-graph-words.ts",

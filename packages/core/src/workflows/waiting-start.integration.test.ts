@@ -31,7 +31,7 @@ import * as codebaseDb from '../db/codebases';
 import { registerFolder } from '../handlers/clone';
 import { setPlatformPolicies } from '../platforms/registry';
 import { registeredProjectKeyForPath } from '../services/codebase-checkout-resolver';
-import { drainResourceStartHost } from './resource-start-host';
+import { drainResourceStartHost, ResourceStartDrainError } from './resource-start-host';
 import { createRunEndedStarts, getTriggersPath, launchProjectKey } from './run-ended';
 import { createSqlWorkflowHost } from './sql-host';
 
@@ -622,4 +622,36 @@ test('a pending start of settled asks keeps the hand-off its asking run recorded
     checkoutFrom: handoff,
     launch: { isolation: { kind: 'worktree', branch: handoff.branch } },
   });
+});
+
+test('a returned start whose source cannot be removed is reported, and the start admitted after it still runs', async () => {
+  const { host, store, codebaseId, started, pass } = await setup();
+  const launch = (metadata: Record<string, unknown> = {}): PreparedWorkflowLaunch => ({
+    version: 2,
+    run: {
+      id: crypto.randomUUID(),
+      workflow_name: 'stage-b',
+      codebase_id: codebaseId,
+      user_message: '',
+      metadata: metadata as PreparedWorkflowLaunch['run']['metadata'],
+    },
+    execution: { cwd: project, conversationId: 'test', isolation: { kind: 'in-place' } },
+  });
+  const start = { resource: 'pool', capacity: 1, hostId: 'host', overlap: 'queue' } as const;
+  const holder = launch();
+  const next = launch();
+  for (const each of [holder, next]) await store.admitResourceStart({ ...start, launch: each });
+  await store.cancelWorkflowRun(holder.run.id);
+  const returned = launch({ workflow_source: 'unreadable' });
+  const drain = host.deps.store.drainResourceStarts;
+  let first = true;
+  host.deps.store.drainResourceStarts = async options => {
+    const decisions = await drain(options);
+    if (!first) return decisions;
+    first = false;
+    return [{ status: 'returned', requestId: returned.run.id, launch: returned }, ...decisions];
+  };
+  const reported = await pass().catch((error: unknown) => error);
+  expect(started).toEqual([next.run.id]);
+  expect(reported).toBeInstanceOf(ResourceStartDrainError);
 });
