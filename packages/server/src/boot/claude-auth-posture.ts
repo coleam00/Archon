@@ -12,6 +12,16 @@
  * actually authenticating fine — see #1983). These helpers keep the sentinel
  * to solo installs that truly rely on a shared `claude /login`.
  */
+import { hasInstallCredentialEnv } from '@archon/provider-contract';
+import { descriptor as claudeDescriptor } from '@archon/providers/claude/descriptor';
+
+const claudeSpec = claudeDescriptor.credentials.specs[0];
+
+/** The env names Claude reads, from its own spec. */
+export const CLAUDE_CREDENTIAL_ENV: readonly string[] = claudeSpec.envVars ?? [];
+
+/** What the boot check accepts for Claude, named in its log fields. */
+export const CLAUDE_BOOT_CHECKED = [...CLAUDE_CREDENTIAL_ENV, 'CLAUDE_USE_GLOBAL_AUTH'];
 
 /**
  * Whether the server should auto-set `CLAUDE_USE_GLOBAL_AUTH=true` at boot.
@@ -21,8 +31,7 @@
  */
 export function shouldDefaultClaudeGlobalAuth(env: NodeJS.ProcessEnv): boolean {
   if (env.CLAUDE_USE_GLOBAL_AUTH !== undefined) return false; // operator chose explicitly
-  // Using truthiness intentionally: an empty string is a missing credential.
-  if (env.CLAUDE_API_KEY || env.CLAUDE_CODE_OAUTH_TOKEN) return false; // explicit install creds
+  if (hasInstallCredentialEnv(claudeSpec, env)) return false; // explicit install creds
   if (env.TOKEN_ENCRYPTION_KEY) return false; // per-user keys → auth is per-request
   return true;
 }
@@ -34,8 +43,7 @@ export function shouldDefaultClaudeGlobalAuth(env: NodeJS.ProcessEnv): boolean {
  */
 export function hasClaudeBootAuthPosture(env: NodeJS.ProcessEnv): boolean {
   return Boolean(
-    env.CLAUDE_API_KEY ||
-      env.CLAUDE_CODE_OAUTH_TOKEN ||
+    hasInstallCredentialEnv(claudeSpec, env) ||
       // Enabled-only: `CLAUDE_USE_GLOBAL_AUTH=false` is an explicit opt-out (setup.ts
       // writes it), so plain truthiness would wrongly count it as a valid posture.
       env.CLAUDE_USE_GLOBAL_AUTH === 'true' ||

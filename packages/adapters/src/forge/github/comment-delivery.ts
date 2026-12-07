@@ -1,6 +1,6 @@
 import { Octokit } from '@octokit/rest';
+import { splitMessage } from '@archon/chat-contract';
 import { toError } from '@archon/core';
-import { splitIntoParagraphChunks } from '../../utils/message-splitting';
 import { getLog } from './log';
 import type { GitHubApiCall } from './types';
 
@@ -35,46 +35,17 @@ export function parseConversationId(conversationId: string): CommentTarget | nul
   return { owner: match[1], repo: match[2], number: parseInt(match[3], 10) };
 }
 
-/**
- * Check if an error is retryable (transient network issues)
- */
-export function isRetryableError(error: unknown): boolean {
-  interface StatusBearingError {
-    status?: unknown;
-    response?: { status?: unknown };
-    cause?: {
-      status?: unknown;
-      response?: { status?: unknown };
-    };
+/** Rate limiting and gateway failures; every other status is the answer. */
+const RETRYABLE_STATUSES: ReadonlySet<number> = new Set([429, 502, 503, 504]);
+
+/** Retry on a retryable status or a missing response; never on message text. */
+function isRetryableError(error: unknown): boolean {
+  if (!(error instanceof Error) || !('status' in error) || typeof error.status !== 'number') {
+    return false;
   }
-
-  const statusError = error as StatusBearingError;
-  const status = [
-    statusError.status,
-    statusError.response?.status,
-    statusError.cause?.status,
-    statusError.cause?.response?.status,
-  ].find((value): value is number => typeof value === 'number');
-
-  // Prefer structured status classification when available.
-  if (typeof status === 'number') {
-    return status === 429 || status === 502 || status === 503 || status === 504;
-  }
-
-  const err = error as Error | undefined;
-  const message = err?.message ?? '';
-  const causeErr = (error as { cause?: Error }).cause;
-  const cause = causeErr?.message ?? '';
-  const combined = `${message} ${cause}`.toLowerCase();
-
-  // Retry on transient network errors
-  return (
-    combined.includes('timeout') ||
-    combined.includes('econnrefused') ||
-    combined.includes('econnreset') ||
-    combined.includes('etimedout') ||
-    combined.includes('fetch failed')
-  );
+  // Octokit reports a request that got no response as status 500 without a `response`.
+  if (!('response' in error) || !error.response) return true;
+  return RETRYABLE_STATUSES.has(error.status);
 }
 
 export interface CommentDeliveryOptions {
@@ -115,7 +86,7 @@ export class CommentDelivery {
 
   /**
    * Send a message to a GitHub issue or PR.
-   * Splits long messages into paragraph-based chunks.
+   * Splits a long message into parts that each fit a comment.
    * Throws on failure so caller can handle appropriately.
    */
   async send(conversationId: string, message: string): Promise<void> {
@@ -132,7 +103,7 @@ export class CommentDelivery {
       return;
     }
     getLog().debug({ messageLength: message.length }, 'github.message_splitting');
-    const chunks = splitIntoParagraphChunks(message, MAX_LENGTH - 500);
+    const chunks = splitMessage(message, MAX_LENGTH - 500);
 
     // Fail-fast: if any chunk fails, stop and propagate error with context
     for (let i = 0; i < chunks.length; i++) {

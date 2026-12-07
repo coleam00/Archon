@@ -17,6 +17,7 @@ import {
   TOOL_CALL_ATTENTION_METADATA_KEY,
   readCapacityWait,
   workflowRunStatusSchema,
+  type WorkflowRunStatus,
 } from '@archon/workflows/schemas/workflow-run';
 import { resourceResumeBlocker, resumeRefusal } from '@archon/workflows/resource-start-store';
 import {
@@ -26,13 +27,14 @@ import {
   WorkflowItemHeldError,
   WorkflowResourceBusyError,
   RunLimitError,
+  ResumeCheckoutReleasedError,
   pauseCursorMatches,
   requireOwnerlessLease,
   resumeCursorMatches,
   type PauseCursor,
   type ResumeClaimCursor,
 } from '@archon/workflows/store';
-import { getDatabase, getDatabaseType, getDialect, pool } from './connection';
+import { getDatabase, getDialect, pool } from './connection';
 import {
   addResourceSlotHolder,
   heldItemRefusal,
@@ -51,13 +53,13 @@ import {
   UNKNOWN_OUTCOME_EVENT_TYPES,
 } from '@archon/workflows/unknown-outcome';
 import { normalizeWorkflowRun, type WorkflowRunRow } from './workflow-run-normalization';
-import { getLog, normalizeMetadata } from './workflow-run-shared';
+import { getLog, normalizeMetadata, runCheckoutReleased } from './workflow-run-shared';
 
 /**
  * List every resumable (failed/paused) run of a workflow scoped to (parent conversation,
  * codebase). The orchestrator (all platforms) continues one only when it is the single run a
  * chat message could continue; with more than one it continues none and lists them. Codebase
- * scope prevents cross-project resume on persistent chat conversation IDs (Telegram chat_id,
+ * scope prevents cross-project resume on persistent chat conversation IDs (chat_id,
  * Slack thread, etc.).
  *
  * The order (paused first, then newest within a status) only orders that listing.
@@ -95,12 +97,6 @@ type PriorRunRow = Pick<WorkflowRunRow, 'status' | 'metadata' | 'files_retired_a
 
 /** Pin the run row (and its admitted resource request, if any) for the resume transaction. */
 async function lockPriorRun(query: TransactionQuery, id: string): Promise<PriorRunRow | undefined> {
-  // Acquire the SQLite writer lock before taking a snapshot. Without this,
-  // another process can commit between the SELECT and our first UPDATE and
-  // make the deferred transaction fail its read-to-write upgrade.
-  if (getDatabaseType() === 'sqlite') {
-    await query('UPDATE remote_agent_workflow_runs SET id = id WHERE id = $1', [id]);
-  }
   const priorRows = await query<PriorRunRow>(
     `SELECT w.status, w.metadata, q.resource_key, w.item_id, w.files_retired_at
        FROM remote_agent_workflow_runs w
@@ -112,13 +108,17 @@ async function lockPriorRun(query: TransactionQuery, id: string): Promise<PriorR
   return priorRows.rows[0];
 }
 
-function priorMatchesCursor(prior: PriorRunRow, cursor: ResumeClaimCursor | undefined): boolean {
+function priorMatchesCursor(
+  id: string,
+  prior: PriorRunRow,
+  cursor: ResumeClaimCursor | undefined
+): boolean {
   return (
     cursor === undefined ||
     resumeCursorMatches(
       {
         status: workflowRunStatusSchema.parse(prior.status),
-        metadata: normalizeMetadata(prior.metadata),
+        metadata: normalizeMetadata(prior.metadata, { workflowRunId: id }),
       },
       cursor
     )
@@ -140,7 +140,10 @@ async function holdsUnknownOutcome(
     data: typeof row.data === 'string' ? (JSON.parse(row.data) as unknown) : row.data,
   }));
   return (
-    liveUnknownOutcomes({ id, metadata: normalizeMetadata(prior.metadata) }, events).length > 0
+    liveUnknownOutcomes(
+      { id, metadata: normalizeMetadata(prior.metadata, { workflowRunId: id }) },
+      events
+    ).length > 0
   );
 }
 
@@ -160,7 +163,7 @@ async function claimResourceSlot(
   const status = prior.status;
   if (resourceKey === undefined || (status !== 'failed' && status !== 'paused')) return undefined;
   const { capacity } = await lockResourceSlotForAdmission(query, resourceKey);
-  const metadata = normalizeMetadata(prior.metadata);
+  const metadata = normalizeMetadata(prior.metadata, { workflowRunId: id });
   const occupancy = await resourceStartOccupancy(query, resourceKey, capacity);
   const blocker = resourceResumeBlocker(occupancy, { id, status, metadata });
   if (!blocker) {
@@ -220,7 +223,7 @@ async function casResumeRun(
   const { metadataPatch, events } = resumeTransition({
     id,
     status: workflowRunStatusSchema.parse(prior.status),
-    metadata: normalizeMetadata(prior.metadata),
+    metadata: normalizeMetadata(prior.metadata, { workflowRunId: id }),
   });
 
   const params: unknown[] = [id, JSON.stringify(metadataPatch)];
@@ -279,6 +282,7 @@ export async function resumeWorkflowRun(
     | { rowCount: 0 }
     | { busy: WorkflowResourceBusyError | WorkflowItemHeldError | RunLimitError }
     | { retired: string }
+    | { checkoutReleased: WorkflowRunStatus }
     | { admitted: WorkflowRun };
   try {
     updateResult = await getDatabase().withTransaction(async query => {
@@ -292,10 +296,13 @@ export async function resumeWorkflowRun(
           prior.files_retired_at == null ? null : toHydratedTimestamp(prior.files_retired_at),
       });
       if (retired) return { retired };
-      if (!priorMatchesCursor(prior, cursor)) return { rowCount: 0 };
+      if (!priorMatchesCursor(id, prior, cursor)) return { rowCount: 0 };
       // An automatic claim never continues a run holding a live unknown outcome.
       if (isAutomaticClaim(cursor) && (await holdsUnknownOutcome(query, id, prior)))
         return { rowCount: 0 };
+      // Refused before any write, so the run keeps its status.
+      if (await runCheckoutReleased(query, id))
+        return { checkoutReleased: workflowRunStatusSchema.parse(prior.status) };
       // A paused or running run still holds its item; a failed one gave it up.
       const held =
         prior.status === 'failed' && prior.item_id != null
@@ -318,6 +325,8 @@ export async function resumeWorkflowRun(
   }
   if ('busy' in updateResult) throw updateResult.busy;
   if ('retired' in updateResult) throw new RunFilesRetiredError(updateResult.retired);
+  if ('checkoutReleased' in updateResult)
+    throw new ResumeCheckoutReleasedError(id, updateResult.checkoutReleased);
 
   if ('rowCount' in updateResult) {
     // CAS miss: the row is no longer resumable — deleted, terminal, or already
@@ -362,6 +371,8 @@ export async function recoverCancelledFanOutRun(id: string): Promise<WorkflowRun
 
   try {
     return await getDatabase().withTransaction(async query => {
+      if (await runCheckoutReleased(query, id))
+        throw new ResumeCheckoutReleasedError(id, 'cancelled');
       // A child recovered after its whole tree ended would revive the tree without room.
       const full = await runLimitRefusal(query, id);
       if (full) throw full;
@@ -412,7 +423,12 @@ export async function recoverCancelledFanOutRun(id: string): Promise<WorkflowRun
     });
   } catch (error) {
     if (error instanceof Error && error.message.startsWith('Workflow run ')) throw error;
-    if (error instanceof RunLimitError || error instanceof RunFilesRetiredError) throw error;
+    if (
+      error instanceof RunLimitError ||
+      error instanceof RunFilesRetiredError ||
+      error instanceof ResumeCheckoutReleasedError
+    )
+      throw error;
     const err = error as Error;
     getLog().error({ err, workflowRunId: id }, 'db.workflow_run_fan_out_recover_failed');
     throw new Error(`Failed to recover cancelled fan-out run: ${err.message}`);
@@ -429,9 +445,6 @@ export async function releasePausedRunSlot(
   cursor: PauseCursor
 ): Promise<{ released: boolean }> {
   return getDatabase().withTransaction(async query => {
-    if (getDatabaseType() === 'sqlite') {
-      await query('UPDATE remote_agent_workflow_runs SET id = id WHERE id = $1', [id]);
-    }
     const rows = await query<{ status: string; metadata: unknown; resource_key: string | null }>(
       `SELECT w.status, w.metadata, q.resource_key
          FROM remote_agent_workflow_runs w
@@ -446,7 +459,7 @@ export async function releasePausedRunSlot(
       !pauseCursorMatches(
         {
           status: workflowRunStatusSchema.parse(row.status),
-          metadata: normalizeMetadata(row.metadata),
+          metadata: normalizeMetadata(row.metadata, { workflowRunId: id }),
         },
         cursor
       )

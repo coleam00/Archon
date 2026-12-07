@@ -5,11 +5,8 @@
 import { canonicalizeProjectPath, createLogger } from '@archon/paths';
 import { projectKeyForCodebase } from '@archon/paths/archon-paths';
 import type { LimitBindingsReader } from '@archon/workflows/start-limit';
-import {
-  projectRef,
-  type AttentionQueueSource,
-  type ProjectRef,
-} from '@archon/workflows/attention-queue';
+import { type AttentionQueueSource } from '@archon/workflows/attention-queue';
+import { projectRef, type ProjectRef } from '@archon/workflows/project-ref';
 import {
   noWakerItems,
   overdueWaitItems,
@@ -76,12 +73,12 @@ export function attentionQueueSource<
 } {
   return {
     store,
-    itemsWithoutRun: async () => [
+    itemsWithoutRun: async (scope, reads) => [
       ...(await openAskItems(store)),
       ...(await overdueWaitItems(store)),
-      ...(await stoppedItems(store)),
+      ...(await stoppedItems(store, scope)),
       ...(await refusedStartItems(store)),
-      ...(await preparationLostItems(store)),
+      ...(await preparationLostItems(store, reads?.preparing)),
       ...(await unreadableStartItems(store)),
     ],
     branchOf: async run =>
@@ -144,8 +141,8 @@ export function withNoWakerItem<
   const { store, itemsWithoutRun } = source;
   return {
     ...source,
-    itemsWithoutRun: async () => [
-      ...((await itemsWithoutRun?.()) ?? []),
+    itemsWithoutRun: async (scope, reads) => [
+      ...((await itemsWithoutRun?.(scope, reads)) ?? []),
       ...(await noWakerItems(store, {
         absence: now => wakerAbsence(now),
         // Every due run, not one pass's batch, so each reader can find their own among them.

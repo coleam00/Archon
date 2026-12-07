@@ -17,6 +17,8 @@
  *       implement: "task-123"
  *     wait-labels:               # exact resolved labels of an attention wait
  *       review: { area: delivery }
+ *     session-continues:         # the session a named resume's first reached turn
+ *       report: fix              # continues: its source, or a newer upstream resumer
  *   exec-code: false             # opt into unstubbed executable bodies and loop probes
  *
  * Every remaining key is a node-id → stub-output entry, exactly what
@@ -64,7 +66,12 @@ import {
 import { FIXTURE_SUFFIX, FIXTURES_DIR } from './fixture-layout';
 import { parseYaml } from './loader';
 import { attentionLabelsSchema } from './schemas/wait-node';
-import { fixtureResolvedTextFailure, fixtureWaitLabelsFailure } from './fixture-expectations';
+import {
+  fixtureReachedFailure,
+  fixtureResolvedTextFailure,
+  fixtureSessionContinuesFailure,
+  fixtureWaitLabelsFailure,
+} from './fixture-expectations';
 import { assertDisjointStubs } from './dry-run/stubs';
 import { firstOperationalFailure } from './dry-run/context';
 
@@ -89,6 +96,7 @@ export const fixtureDeclarationSchema = z
     inputs: z.record(z.string(), z.string()).optional(),
     'resolved-text-contains': z.record(z.string(), z.string()).optional(),
     'wait-labels': z.record(z.string(), attentionLabelsSchema).optional(),
+    'session-continues': z.record(z.string(), z.string()).optional(),
     'iteration-stubs': dryRunIterationStubsSchema.optional(),
   })
   .strict()
@@ -678,24 +686,6 @@ function fixtureOutcomeFailure(
   return undefined;
 }
 
-function fixtureReachedFailure(
-  result: DryRunResult,
-  declaration: FixtureDeclaration
-): string | undefined {
-  if (declaration.reached === undefined) return undefined;
-  const missingReached = declaration.reached.filter(
-    nodeId =>
-      !result.trace.some(
-        entry =>
-          entry.nodeId === nodeId && (entry.state === 'completed' || entry.state === 'stubbed')
-      )
-  );
-  if (missingReached.length > 0) {
-    return `required nodes did not complete: ${missingReached.join(', ')}`;
-  }
-  return undefined;
-}
-
 async function checkFixture(
   workflowName: string,
   ws: WorkflowWithSource,
@@ -733,7 +723,8 @@ async function checkFixture(
       fixtureOutcomeFailure(result, parsed.declaration) ??
       fixtureReachedFailure(result, parsed.declaration) ??
       fixtureResolvedTextFailure(result, parsed.declaration) ??
-      fixtureWaitLabelsFailure(result, parsed.declaration);
+      fixtureWaitLabelsFailure(result, parsed.declaration) ??
+      fixtureSessionContinuesFailure(result, parsed.declaration);
     const blockingMissingStubs = result.missingStubs.filter(
       nodeId => !result.toleratedMissingStubs.includes(nodeId)
     );

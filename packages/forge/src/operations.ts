@@ -43,6 +43,8 @@ import {
   workItemCommentSchema,
   prMergeStateRequestSchema,
   prMergeStateSchema,
+  prHeadRequestSchema,
+  prHeadSchema,
   prFileSchema,
   prFilesRequestSchema,
   prFilesSchema,
@@ -176,8 +178,10 @@ export type ForgeAccessRefusalKind = (typeof forgeAccessRefusalKinds)[number];
 export function isForgeAccessRefusalKind(kind: string): kind is ForgeAccessRefusalKind {
   return (forgeAccessRefusalKinds as readonly string[]).includes(kind);
 }
+/** A forge plugin's name; discovery reads it from an `archon-forge-<name>` executable. */
+export const forgePluginNameSchema = z.string().regex(/^[a-z0-9-]+$/);
 export const pluginIdentitySchema = z.object({
-  name: z.string().regex(/^[a-z0-9-]+$/),
+  name: forgePluginNameSchema,
   version: z.string().min(1),
 });
 /** The most base64 characters a plugin's `display.icon` holds. */
@@ -362,6 +366,7 @@ const auditResponseSchema = z.discriminatedUnion('ok', [
       z.object({ op: checksRequestSchema.shape.op, value: checksObservationSchema }),
       z.object({ op: checksCommitRequestSchema.shape.op, value: commitChecksObservationSchema }),
       z.object({ op: prMergeStateRequestSchema.shape.op, value: prMergeStateSchema }),
+      z.object({ op: prHeadRequestSchema.shape.op, value: prHeadSchema }),
       z.object({
         op: workItemCommentsRequestSchema.shape.op,
         value: workItemCommentsSchema.extend({

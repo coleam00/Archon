@@ -18,8 +18,9 @@ import { RunActionForbiddenError } from '@archon/core/operations/run-authorizati
 import {
   ChildRunRedirectError,
   CancelRefusedError,
-  ResumeRefusedError,
   StaleGateAnswerError,
+  resumeRefusalOf,
+  type ResumeRefusal,
   assertAnswerAdmissible,
   assertAnswerable,
   attentionAnswerFor,
@@ -36,6 +37,7 @@ import { checkedResumeCursor, type ResumeRequestCursor } from '@archon/workflows
 import {
   workflowResumeTargetForRun,
   resumeWorkflowRunFromServer,
+  type ServerResumeOutcome,
 } from '../services/workflow-resume-service';
 
 let cachedLog: ReturnType<typeof createLogger> | undefined;
@@ -119,24 +121,21 @@ export function registerChatInbound(
     actor: ChatActor,
     action: ChatRunAction['action'],
     cursor?: ResumeRequestCursor
-  ): Promise<{ resumed: boolean; waitingForCapacity?: true }> => {
+  ): Promise<ContinueOutcome> => {
     try {
       const run = await workflowDb.getWorkflowRun(runId);
-      if (!run) return { resumed: false };
+      if (!run) return { kind: 'unavailable', reason: 'run no longer exists' };
       const target = await workflowResumeTargetForRun(run, platforms);
-      const outcome = await resumeWorkflowRunFromServer(
+      return await resumeWorkflowRunFromServer(
         createSqlWorkflowHost(),
         run,
         actor.kind === 'user' ? actor.userId : undefined,
         target,
         cursor
       );
-      return outcome.kind === 'waiting_for_capacity'
-        ? { resumed: false, waitingForCapacity: true }
-        : { resumed: outcome.kind === 'resumed' };
     } catch (err) {
       getLog().warn({ err, runId, plugin: descriptor.id, action }, 'chat.run_resume_failed');
-      return { resumed: false };
+      return { kind: 'failed' };
     }
   };
   type Operations = ReturnType<typeof createSqlWorkflowOperations>;
@@ -161,7 +160,7 @@ export function registerChatInbound(
     await operations.answerWorkflow(action.runId, request, actor, origin);
     return {
       status: 'done',
-      result: { kind: 'answered', ...(await continueRun(action.runId, actor, 'answer')) },
+      result: { kind: 'answered', ...continued(await continueRun(action.runId, actor, 'answer')) },
     };
   };
   const cancelRun = async (
@@ -222,7 +221,7 @@ export function registerChatInbound(
     );
     const resume =
       !('cancelled' in result) || !result.cancelled
-        ? await continueRun(action.runId, actor, action.action)
+        ? continued(await continueRun(action.runId, actor, action.action))
         : { resumed: false };
     return {
       status: 'done',
@@ -245,8 +244,9 @@ export function registerChatInbound(
       return { status: 'forbidden', message: error.message };
     if (error instanceof ChildRunRedirectError)
       return { status: 'refused', message: error.messageFor(platform) };
-    if (error instanceof StaleGateAnswerError || error instanceof ResumeRefusedError)
-      return { status: 'refused', message: error.message };
+    if (error instanceof StaleGateAnswerError) return { status: 'refused', message: error.message };
+    const refusal = resumeRefusalOf(error);
+    if (refusal) return { status: 'refused', message: refusal.message };
     if (error instanceof CancelRefusedError)
       return {
         status: 'refused',
@@ -271,13 +271,10 @@ export function registerChatInbound(
         // continuation is pinned to that claim or refused.
         const checked = await operations.resumeWorkflow(action.runId, actor);
         const cursor = checkedResumeCursor(checked);
-        return {
-          status: 'done',
-          result: {
-            kind: 'resumed',
-            ...(await continueRun(action.runId, actor, 'resume', cursor)),
-          },
-        };
+        const outcome = await continueRun(action.runId, actor, 'resume', cursor);
+        if (outcome.kind === 'refused' && refusesResumeAction(outcome.refusal))
+          return { status: 'refused', message: outcome.refusal.message };
+        return { status: 'done', result: { kind: 'resumed', ...continued(outcome) } };
       }
       if (action.action === 'answer') return await answerRun(operations, action, actor);
       if (action.action === 'cancel') return await cancelRun(operations, action, actor);
@@ -286,4 +283,47 @@ export function registerChatInbound(
       return actionFailure(error, action);
     }
   });
+}
+
+/** A chat action's continuation; `failed` is an unexpected error, already logged. */
+type ContinueOutcome = ServerResumeOutcome | { kind: 'failed' };
+
+/** What a chat action reports of the continuation that followed it. */
+function continued(outcome: ContinueOutcome) {
+  if (outcome.kind === 'resumed') return { resumed: true };
+  if (outcome.kind !== 'refused') return { resumed: false };
+  const { kind, message } = outcome.refusal;
+  return {
+    resumed: false,
+    ...(kind === 'resource_busy' && outcome.refusal.state === 'waiting'
+      ? { waitingForCapacity: true as const }
+      : {}),
+    refusal: { kind, message },
+  };
+}
+
+/**
+ * Whether an explicit resume answers `refused` for this refusal rather than `done` with
+ * `resumed: false`. Only a released checkout refuses it; an answer or approval is recorded
+ * either way, so its continuation never refuses the action.
+ */
+function refusesResumeAction(refusal: ResumeRefusal): boolean {
+  switch (refusal.kind) {
+    case 'checkout_released':
+      return true;
+    case 'not_resumable':
+    case 'awaiting_answer':
+    case 'live_owner':
+    case 'owner_unreachable':
+    case 'already_continuing':
+    case 'resource_busy':
+    case 'item_held':
+    case 'run_limit_full':
+    case 'run_files_retired':
+      return false;
+    default: {
+      const unhandled: never = refusal;
+      throw new Error(`refusesResumeAction: unhandled refusal ${JSON.stringify(unhandled)}`);
+    }
+  }
 }

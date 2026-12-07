@@ -93,6 +93,18 @@ nodes:
     expect(result.error).toBeNull();
   });
 
+  it('reserves the namespace of a loop group export key from authored ids', () => {
+    const result = parseSessionContext(`
+name: reserved-export
+description: reserved export
+nodes:
+  - id: group__archon_resume__source
+    prompt: collides with an export key
+`);
+
+    expect(result.error?.error).toContain("reserved engine namespace '__archon_resume__'");
+  });
+
   it('rejects scalar shared in a structurally parallel loop_group body', () => {
     const result = parseSessionContext(`
 name: loop-group-parallel-shared

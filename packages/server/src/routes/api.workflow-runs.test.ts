@@ -44,6 +44,7 @@ import {
   startNodeExecution,
 } from '@archon/workflows/node-execution';
 import { serializeNodeStateRecord } from '@archon/workflows/node-record-serialization';
+import { runUsageReportSchema } from '@archon/workflows/schemas/run-usage-report';
 import { RUN_PROGRESS_MESSAGE_LENGTH } from '@archon/workflows/schemas/run-progress';
 import { describe, test, expect, beforeEach } from 'bun:test';
 import { dirname, join, sep } from 'path';
@@ -118,6 +119,132 @@ describe('workflow run API cost metadata', () => {
 });
 
 describe('workflow run API wait metadata', () => {
+  // Each case drives the two history reads itself, so every case starts from the empty
+  // history rather than from whatever the previous one left queued.
+  beforeEach(() => {
+    mockListWorkflowEvents.mockReset();
+    mockListWorkflowEvents.mockImplementation(async () => [] as MockWorkflowEvent[]);
+    mockListEventsForRuns.mockReset();
+    mockListEventsForRuns.mockImplementation(
+      async (runIds: readonly string[]) =>
+        new Map<string, MockWorkflowEvent[]>(runIds.map(id => [id, []]))
+    );
+  });
+
+  test.each([false, true])(
+    'run detail reports actual usage coverage beside unchanged metadata, partial=%s',
+    async partial => {
+      const run = {
+        ...MOCK_COMPLETED_RUN,
+        metadata: { total_cost_usd: partial ? 0.25 : 0.5, total_tokens_in: 8, total_tokens_out: 4 },
+      };
+      const events = ['build', 'review'].map((path, index) => {
+        const start = startNodeExecution({
+          runId: run.id,
+          path,
+          node: { id: path, kind: 'agent', source: { kind: 'inline', prompt: 'PRIVATE_PROMPT' } },
+          invocation: newNodeInvocation(),
+          provider: partial && index === 1 ? 'codex' : 'claude',
+        });
+        const end = finishNodeExecution(
+          start,
+          { status: 'completed' },
+          {
+            costUsd: partial && index === 1 ? undefined : 0.25,
+            tokens: { input: 4, output: 2 },
+            output: { text: 'PRIVATE_OUTPUT' },
+          }
+        );
+        if (partial && index === 1)
+          end.spend.costUsd = { source: 'unavailable', reason: 'unsupported' };
+        return {
+          ...serializeNodeStateRecord(end),
+          id: path,
+          created_at: '2026-11-25T00:00:00Z',
+          step_index: index,
+        };
+      });
+      mockGetWorkflowRun.mockImplementationOnce(async () => run);
+      mockListWorkflowEvents.mockImplementationOnce(async () => events);
+      mockListEventsForRuns.mockImplementationOnce(async () => new Map([[run.id, events]]));
+      const { app } = makeApp();
+      const response = await app.request(`/api/workflows/runs/${run.id}`);
+      expect(response.status).toBe(200);
+      const raw = (await response.json()) as { run: { usage: unknown } };
+      // Read on the raw payload: parsing drops what the schema does not declare, so an
+      // assertion made after it cannot fail.
+      expect(JSON.stringify(raw.run.usage)).not.toContain('PRIVATE_OUTPUT');
+      const body = workflowRunDetailSchema.parse(raw);
+      const usage = runUsageReportSchema.parse(body.run.usage);
+      expect(body.run.metadata).toEqual(run.metadata);
+      expect(usage.totals).toEqual({ usd: partial ? 0.25 : 0.5, inputTokens: 8, outputTokens: 4 });
+      expect(usage.coverage.usd).toMatchObject({
+        state: partial ? 'partial' : 'complete',
+        recordedNodes: partial ? 1 : 2,
+        expectedNodes: 2,
+      });
+      expect(usage.coverage.inputTokens.state).toBe('complete');
+      if (partial)
+        expect(usage.coverage.usd.gaps).toContainEqual(
+          expect.objectContaining({ path: 'review', reason: 'unsupported' })
+        );
+    }
+  );
+
+  test('a malformed root event answers 200 with unknown coverage, not a failed detail read', async () => {
+    const run = { ...MOCK_COMPLETED_RUN, metadata: {} };
+    mockGetWorkflowRun.mockImplementationOnce(async () => run);
+    // The strict read rejects a row whose data is not JSON, by a fixed name that carries no
+    // event text.
+    const unreadableRow = (): Error =>
+      Object.assign(new Error('Event evt-1 of run run-1 holds data that is not JSON'), {
+        name: 'UnreadableEventDataError',
+      });
+    mockListWorkflowEvents.mockImplementationOnce(async () => {
+      throw unreadableRow();
+    });
+    // The reader reads the batch, then retries the run alone; both reads fail.
+    const unreadable = async (): Promise<never> => {
+      throw unreadableRow();
+    };
+    mockListEventsForRuns.mockImplementationOnce(unreadable);
+    mockListEventsForRuns.mockImplementationOnce(unreadable);
+    const { app } = makeApp();
+    const response = await app.request(`/api/workflows/runs/${run.id}`);
+    expect(response.status).toBe(200);
+    const usage = runUsageReportSchema.parse(
+      workflowRunDetailSchema.parse(await response.json()).run.usage
+    );
+    // Nothing recorded: null, never a zero invented for a history that could not be read.
+    expect(usage.totals).toEqual({ usd: null, inputTokens: null, outputTokens: null });
+    for (const metric of ['usd', 'inputTokens', 'outputTokens'] as const) {
+      expect(usage.coverage[metric].state).toBe('unknown');
+      expect(usage.coverage[metric].gaps).toContainEqual(
+        expect.objectContaining({ reason: 'history_unavailable' })
+      );
+    }
+  });
+
+  test('an empty usage history reads as history_absent, not as an unreadable one', async () => {
+    const run = { ...MOCK_COMPLETED_RUN, metadata: {} };
+    mockGetWorkflowRun.mockImplementationOnce(async () => run);
+    const { app } = makeApp();
+    const response = await app.request(`/api/workflows/runs/${run.id}`);
+    expect(response.status).toBe(200);
+    const usage = runUsageReportSchema.parse(
+      workflowRunDetailSchema.parse(await response.json()).run.usage
+    );
+    expect(usage.totals).toEqual({ usd: null, inputTokens: null, outputTokens: null });
+    for (const metric of ['usd', 'inputTokens', 'outputTokens'] as const) {
+      expect(usage.coverage[metric].gaps).toContainEqual(
+        expect.objectContaining({ reason: 'history_absent' })
+      );
+      expect(usage.coverage[metric].gaps).not.toContainEqual(
+        expect.objectContaining({ reason: 'history_unavailable' })
+      );
+    }
+  });
+
   const attentionWait = {
     owner: 'loop_group' as const,
     nodeId: 'recover-ci',
@@ -146,6 +273,27 @@ describe('workflow run API wait metadata', () => {
     expect(apiWorkflowRunSchema.shape.metadata.parse({ custom: { nested: true } })).toEqual({
       custom: { nested: true },
     });
+  });
+});
+
+describe('workflow run API cancel node metadata', () => {
+  test('a run ended by its own cancel node keeps the node and its reason in both serializers', () => {
+    const cancelledByNode = { node_id: 'stop', reason: 'nothing to ship' };
+    const run = {
+      ...MOCK_RUNNING_RUN,
+      status: 'cancelled' as const,
+      metadata: { cancelled_by_node: cancelledByNode },
+    };
+    for (const [wire, schema] of [
+      [toApiWorkflowRun(run), apiWorkflowRunSchema],
+      [
+        toApiDashboardWorkflowRun(makeDashboardWorkflowRun(run), null, null),
+        apiDashboardWorkflowRunSchema,
+      ],
+    ] as const) {
+      expect(schema.safeParse(wire).success).toBe(true);
+      expect(wire.metadata.cancelled_by_node).toEqual(cancelledByNode);
+    }
   });
 });
 
@@ -380,7 +528,8 @@ describe('GET /api/workflows/runs/:runId/provider-events', () => {
     event: {
       type: 'tool_call_update',
       toolCallId: 'call-1',
-      status: 'completed',
+      status: 'failed',
+      refused: true,
       output: 'x'.repeat(16_384),
       outputTruncated: true,
     },

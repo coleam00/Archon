@@ -42,10 +42,10 @@ import { type BindingDefinitionsDeps, withOneDefinitionsRead } from './definitio
 import {
   bindingProjectKey,
   readOnBindings,
-  runEndedBindingCheck,
   type OnBinding,
   type RunEndedStartsDependencies,
 } from './run-ended';
+import { runEndedBindingCheck } from './run-ended-checks';
 
 type GraphDeps = BindingDefinitionsDeps &
   Pick<RunEndedStartsDependencies, 'triggersDirectory' | 'projectKeyOf'> & {
@@ -100,8 +100,9 @@ function installedFrom(file: OnBinding): InstalledArrow['from'] {
 }
 
 /**
- * The run-ended and asks-settled files that touch the pack and launch in the project of `cwd`, each with
- * what keeps the engine from starting it. `touches` says whether a workflow name is one of
+ * The run-ended and asks-settled files that touch the pack (by the stage that fires them, the
+ * stage they start, or the one their limit starts in its place) and launch in the project of
+ * `cwd`, each with what keeps the engine from starting it. `touches` says whether a workflow name is one of
  * the pack's: a stage, or a name its declared bindings use, so a file about a stage that
  * failed to load still shows.
  */
@@ -125,7 +126,9 @@ async function installedArrows(
   for (const file of files) {
     const launchWorkflow = file.binding.launch.workflowName;
     const from = installedFrom(file);
-    if (!touches(from.stage) && !touches(launchWorkflow)) continue;
+    const atLimit = file.binding.limit?.atLimit;
+    if (![from.stage, launchWorkflow, atLimit].some(name => name !== undefined && touches(name)))
+      continue;
     const entry = {
       file: file.file,
       sourceInstanceId: file.sourceInstanceId,
@@ -134,6 +137,7 @@ async function installedArrows(
       from,
       launchWorkflow,
       linked: installedLink(file),
+      atLimit,
     };
     // A start from a missing checkout is in no project, so the end of a run never starts
     // it (`launchProjectKey`). Which project it was meant for cannot be known, so a file

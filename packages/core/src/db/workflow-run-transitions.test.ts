@@ -493,6 +493,28 @@ describe('workflow run transitions', () => {
       });
     });
 
+    test("merges the node and its reason into the run's metadata when a cancel node wins", async () => {
+      mockQuery.mockResolvedValueOnce(createQueryResult([], 1));
+      mockTerminalSnapshot('cancelled');
+      mockQuery.mockResolvedValueOnce(createQueryResult([], 1));
+
+      await cancelWorkflowRun('workflow-run-123', {
+        step_name: 'stop',
+        reason: 'rejected on purpose',
+        cancel_reason: 'halt_node',
+      });
+
+      const [query, params] = mockQuery.mock.calls[0] as [string, unknown[]];
+      expect(query).toContain('metadata = ');
+      expect(query).toContain('status NOT IN ($2, $3)');
+      expect(params).toEqual([
+        'workflow-run-123',
+        'completed',
+        'cancelled',
+        JSON.stringify({ cancelled_by_node: { node_id: 'stop', reason: 'rejected on purpose' } }),
+      ]);
+    });
+
     test('persists cancellation warnings without truncation', async () => {
       mockQuery.mockResolvedValueOnce(createQueryResult([], 1));
       mockTerminalSnapshot('cancelled');

@@ -64,7 +64,7 @@ Git tags are versions. For workflow packs, an untagged install resolves the defa
 archon plugin add acme/tools/packs/review-kit@v1.0.0
 ```
 
-A forge plugin declares an executable instead of workflow entrypoints:
+A forge plugin declares an executable instead of workflow entrypoints. The worked example is the GitHub forge plugin: its manifest is [`plugins/forge-github`](https://github.com/coleam00/Archon/tree/dev/plugins/forge-github) and its executable is built from [`packages/adapters/src/forge/github/plugin.ts`](https://github.com/coleam00/Archon/blob/dev/packages/adapters/src/forge/github/plugin.ts).
 
 ```json
 {
@@ -151,8 +151,11 @@ Remove provider plugins before downgrading to a release without provider-plugin 
 
 ## Chat plugins
 
-Slack is the maintained in-repository example in
+Slack is the worked example: its manifest is
+[`plugins/chat-slack`](https://github.com/coleam00/Archon/tree/dev/plugins/chat-slack) and its source is
 [`packages/chat-slack`](https://github.com/coleam00/Archon/tree/dev/packages/chat-slack).
+The [chat contract README](https://github.com/coleam00/Archon/blob/dev/packages/chat-contract/README.md)
+describes the protocol.
 It uses `@archon/chat-contract` and Slack Bolt, without engine types or database access.
 Outside Docker, install it from an Archon release that publishes the Slack asset:
 
@@ -253,8 +256,9 @@ optional descriptor fields. TypeScript plugins can use
 [`serveChat` from `@archon/chat-contract`](https://github.com/coleam00/Archon/tree/dev/packages/chat-contract)
 to handle initialization and framing.
 
-A platform id cannot belong to two chat installs. `web`, `cli`, `api`, `github`,
-`gitea`, and `gitlab` are reserved for host surfaces and bundled forge adapters.
+A platform id cannot belong to two chat installs. `web`, `cli`, `api`, and `github` are
+reserved for host surfaces and the GitHub forge adapter. The ids of removed bundled
+adapters (`telegram`, `discord`, `gitlab`, `gitea`) are free for a community plugin to claim.
 Collisions name both owners. A rejected initialization or collision leaves existing
 files unchanged; handled publication failures restore the previous install when the
 filesystem permits rollback. A rollback failure reports local recovery and backup paths,
@@ -292,6 +296,12 @@ carries it back. Answer an `attention` notice with the `answer` run action, nami
 answers existed; continue it with the `resume` run action. The host refuses an answer to an
 occurrence that is no longer open, so a stale button reports the run's current state instead
 of answering a later pause.
+
+A run action that records an answer or a decision reports whether the run continued
+(`resumed`). When it did not because the resume was refused, the result carries
+`refusal: {kind, message}`; show `message` to the operator. The set of `kind` values is open,
+so treat a kind the plugin does not know like any other refusal. `waitingForCapacity: true`
+means the run kept its place and continues once its resource frees.
 
 Crashes and retryable start failures restart with backoff from one to thirty seconds.
 A non-retryable start failure requires a server restart after correcting the configuration.

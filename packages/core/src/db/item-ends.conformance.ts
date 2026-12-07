@@ -598,6 +598,25 @@ export function describeSqlItemEndConformance(makeHarness: () => Promise<Harness
     }
   });
 
+  test('a step the end already saw stops it holding while that step is paused', async () => {
+    const harness = await makeHarness();
+    try {
+      const step = await startOnItem(harness);
+      await harness.store.failWorkflowRun(step, 'boom');
+      await recordItemEnd(harness.store, end, operator, 'cli');
+      expect(await holding(harness)).not.toBeNull();
+      // The run keeps the execution claim the end recorded, so only its live status opens
+      // the item; no run the end did not see is there to open it instead.
+      await harness.db.query(
+        "UPDATE remote_agent_workflow_runs SET status = 'paused' WHERE id = $1",
+        [step]
+      );
+      expect(await holding(harness)).toBeNull();
+    } finally {
+      await harness.close();
+    }
+  });
+
   test('a run the end did not see opens the item, however old its start time', async () => {
     const harness = await makeHarness();
     try {
@@ -693,6 +712,14 @@ export function describeSqlItemEndConformance(makeHarness: () => Promise<Harness
       await harness.store.failWorkflowRun(pending, 'parent failed');
       expect(await refusedBy()).toEqual({ kind: 'run', runId: child, status: 'running' });
       await harness.store.completeWorkflowRun(child, { duration_ms: 1 });
+      const paused = await startOnItem(harness);
+      await harness.store.pauseWorkflowRun(paused, {
+        nodeId: 'review',
+        message: 'Choose',
+        type: 'approval',
+      });
+      expect(await refusedBy()).toEqual({ kind: 'run', runId: paused, status: 'paused' });
+      await harness.store.cancelWorkflowRun(paused);
 
       // A start on another item holds the resource, so the start on this item queues.
       const { start } = starts(harness);

@@ -135,6 +135,53 @@ nodes:
     expect(error?.error).toContain(key === 'at' ? "without 'result_of'" : "'result_of'");
   });
 
+  it.each([
+    ['{ history_of: check, required: true }', ["'history_of'", "'required'"]],
+    ['{ history_of: check, default: [] }', ["'history_of'", "'default'"]],
+    ['{ history_of: check, result_of: check }', ["'result_of'", "'history_of'"]],
+    ['{ history_of: check, at: checkout }', ["'at' without 'result_of'"]],
+    ['{ reset_on: plan }', ["'reset_on' without 'history_of'"]],
+    ['{ result_of: check, reset_on: plan }', ["'reset_on' without 'history_of'"]],
+    ['{ history_of: check, reset_on: check }', ["'reset_on' equal to 'history_of'"]],
+  ])('refuses to load a history input declared %s', (spec, named) => {
+    const { workflow, error } = parseWorkflow(
+      `
+name: contradiction
+description: a contradictory history_of input
+inputs:
+  prior: ${spec}
+nodes:
+  - id: build
+    prompt: "hi"
+`,
+      'history-of-contradiction.yaml'
+    );
+    expect(workflow).toBeNull();
+    expect(error?.error).toContain("'prior'");
+    for (const text of named) expect(error?.error).toContain(text);
+  });
+
+  it('loads history_of inputs, with or without reset_on', () => {
+    const { workflow, error } = parseWorkflow(
+      `
+name: readers
+description: history_of inputs
+inputs:
+  all: { history_of: check }
+  rounds: { history_of: check, reset_on: plan }
+nodes:
+  - id: build
+    prompt: "hi"
+`,
+      'history-of.yaml'
+    );
+    expect(error).toBeNull();
+    expect(workflow?.inputs).toEqual({
+      all: { history_of: 'check' },
+      rounds: { history_of: 'check', reset_on: 'plan' },
+    });
+  });
+
   it('loads result_of inputs, with or without at', () => {
     const { workflow, error } = parseWorkflow(
       `

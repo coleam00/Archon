@@ -36,7 +36,7 @@ import {
   runLimitHold,
   waitForTurn,
 } from './resource-hold';
-import { resolveResultInputs, unsuppliedResultInputs } from './run-result';
+import { resolveItemInputs, unsuppliedItemInputs } from './run-result';
 import {
   ConcurrencyConfigError,
   InstallHeldError,
@@ -56,6 +56,12 @@ export interface AdmittedRun {
   workflowRun: WorkflowRun;
   /** The starting checkout, sampled when a fresh run wins execution ownership. */
   checkoutBaselineSample: CheckoutSample | undefined;
+  /**
+   * No other run may hold this checkout path while this run does: it took the path
+   * lock, no ancestor run or fan-out sibling shares the path, and its own graph starts
+   * no sub-run in it (`startsSubrunsInCheckout`).
+   */
+  checkoutExclusive: boolean;
 }
 
 /**
@@ -120,7 +126,7 @@ export async function admitWorkflowRun(
     ({ workflowRun, checkoutBaselineSample } = started.value);
   }
 
-  const blocked = await holdCheckoutPathLock(
+  const lock = await holdCheckoutPathLock(
     deps,
     platform,
     conversationId,
@@ -128,13 +134,17 @@ export async function admitWorkflowRun(
     workflow,
     workflowRun
   );
-  if (blocked) return { stopped: true, result: blocked };
-  return { stopped: false, value: { workflowRun, checkoutBaselineSample } };
+  if ('blocked' in lock) return { stopped: true, result: lock.blocked };
+  return {
+    stopped: false,
+    value: { workflowRun, checkoutBaselineSample, checkoutExclusive: lock.checkoutExclusive },
+  };
 }
 
 /**
  * Claim a fresh run and record a pre-created row's invocation, then fill its `result_of`
- * inputs: read after the resource wait, they are the latest when the run starts work.
+ * and `history_of` inputs: read after the resource wait, they are the latest when the run
+ * starts work.
  */
 async function startFreshRun(
   deps: WorkflowDeps,
@@ -146,7 +156,7 @@ async function startFreshRun(
   execContext: NonNullable<ExecuteWorkflowOptions['execContext']>,
   opts: ExecuteWorkflowOptions,
   dispatch: RunDispatch
-): Promise<RunPhase<AdmittedRun>> {
+): Promise<RunPhase<Omit<AdmittedRun, 'checkoutExclusive'>>> {
   const notStarted = await refuseRunBeforeClaim(
     deps,
     platform,
@@ -181,12 +191,12 @@ async function startFreshRun(
     if (stamped.stopped) return stamped;
     run = stamped.value;
   }
-  const resolved = await resolveResultInputs(
+  const resolved = await resolveItemInputs(
     deps,
     platform,
     conversationId,
     run,
-    unsuppliedResultInputs(workflow, dispatch.startInputs),
+    unsuppliedItemInputs(workflow, dispatch.startInputs),
     claimed.value
   );
   if (resolved.stopped) return resolved;
@@ -557,15 +567,13 @@ async function holdCheckoutPathLock(
   cwd: string,
   workflow: ResolvedWorkflow,
   workflowRun: WorkflowRun
-): Promise<WorkflowExecutionResult | undefined> {
+): Promise<{ blocked: WorkflowExecutionResult } | { checkoutExclusive: boolean }> {
   const subrun = readSubrunMetadata(workflowRun.metadata);
-  if (workflow.mutates_checkout === false && subrun.childIndex === undefined) return undefined;
+  if (workflow.mutates_checkout === false && subrun.childIndex === undefined)
+    return { checkoutExclusive: false };
   try {
-    const { pathLockExclude, sharedCheckoutSiblings } = await findSharedCheckoutRuns(
-      deps,
-      cwd,
-      workflowRun
-    );
+    const { pathLockExclude, sharedCheckoutSiblings, sharesAncestorCheckout } =
+      await findSharedCheckoutRuns(deps, cwd, workflowRun);
     const skipPathLock = workflow.mutates_checkout === false;
     if (!skipPathLock) {
       pathLockExclude.push(...(await gatherDescendantRunIds(deps, workflowRun.id)));
@@ -594,8 +602,10 @@ async function holdCheckoutPathLock(
       );
 
       return {
-        success: false,
-        error: `Workflow already active on this path (${activeWorkflow.status}): ${activeWorkflow.workflow_name}`,
+        blocked: {
+          success: false,
+          error: `Workflow already active on this path (${activeWorkflow.status}): ${activeWorkflow.workflow_name}`,
+        },
       };
     }
     await recordCheckoutSharing(
@@ -605,6 +615,13 @@ async function holdCheckoutPathLock(
       subrun.parentNodeId,
       sharedCheckoutSiblings
     );
+    return {
+      checkoutExclusive:
+        !skipPathLock &&
+        !sharesAncestorCheckout &&
+        sharedCheckoutSiblings.length === 0 &&
+        !startsSubrunsInCheckout(workflow),
+    };
   } catch (error) {
     if (isWorkflowExecutionInterruption(error)) throw error;
     const err = error as Error;
@@ -630,16 +647,32 @@ async function holdCheckoutPathLock(
         site: 'executor.guard_query_failure_cleanup',
       }
     );
-    return { success: false, error: 'Database error checking for active workflow' };
+    return { blocked: { success: false, error: 'Database error checking for active workflow' } };
   }
-  return undefined;
+}
+
+/**
+ * Whether this run can start a sub-run that works in its checkout. Such a child is let
+ * past the path lock as a descendant, and one that pauses can be resumed while the
+ * parent's later nodes run, so the parent never holds its checkout alone. A composed
+ * fan-out's body is not in this graph, so it counts as able to start one.
+ */
+function startsSubrunsInCheckout(workflow: Pick<ResolvedWorkflow, 'nodes'>): boolean {
+  return workflow.nodes.some(
+    node =>
+      node.kind === 'compose_fan_out' || (node.kind === 'workflow' && node.isolation !== 'worktree')
+  );
 }
 
 async function findSharedCheckoutRuns(
   deps: WorkflowDeps,
   cwd: string,
   workflowRun: WorkflowRun
-): Promise<{ pathLockExclude: string[]; sharedCheckoutSiblings: WorkflowRun[] }> {
+): Promise<{
+  pathLockExclude: string[];
+  sharedCheckoutSiblings: WorkflowRun[];
+  sharesAncestorCheckout: boolean;
+}> {
   const ancestry = workflowRun.parent_run_id ? await deps.store.getRunAncestry(workflowRun.id) : [];
   const pathLockExclude = ancestry.map(run => run.id);
   const sharedCheckoutSiblings: WorkflowRun[] = [];
@@ -667,7 +700,11 @@ async function findSharedCheckoutRuns(
       pathLockExclude.push(sibling.id, ...(await gatherDescendantRunIds(deps, sibling.id)));
     }
   }
-  return { pathLockExclude, sharedCheckoutSiblings };
+  return {
+    pathLockExclude,
+    sharedCheckoutSiblings,
+    sharesAncestorCheckout: ancestry.some(run => run.working_path === cwd),
+  };
 }
 
 async function recordCheckoutSharing(

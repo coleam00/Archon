@@ -111,7 +111,10 @@ const NO_LISTENER_CODES: ReadonlySet<string> = new Set(['ENOENT', 'ECONNREFUSED'
  * string it had to match.
  */
 export class RunLiveOwnerAlreadyOwnedError extends Error {
-  constructor(readonly endpointPath: string) {
+  constructor(
+    readonly runId: string,
+    readonly endpointPath: string
+  ) {
     super(`Run live-owner endpoint is already owned: ${endpointPath}`);
     this.name = 'RunLiveOwnerAlreadyOwnedError';
   }
@@ -219,7 +222,11 @@ function isNodeError(error: unknown): error is NodeJS.ErrnoException {
   return error instanceof Error;
 }
 
-async function listenWithoutReplacingOwner(server: Server, path: string): Promise<void> {
+async function listenWithoutReplacingOwner(
+  server: Server,
+  runId: string,
+  path: string
+): Promise<void> {
   try {
     await listen(server, path);
     return;
@@ -230,7 +237,7 @@ async function listenWithoutReplacingOwner(server: Server, path: string): Promis
   }
 
   if (await canConnectToRunLiveOwner(path)) {
-    throw new RunLiveOwnerAlreadyOwnedError(path);
+    throw new RunLiveOwnerAlreadyOwnedError(runId, path);
   }
 
   // A crashed Unix owner can leave a socket pathname behind. Refusal, not age,
@@ -248,13 +255,13 @@ async function acquireOwnerLock(runId: string, endpointPath: string): Promise<nu
   }
 
   if (await canConnectToRunLiveOwner(endpointPath)) {
-    throw new RunLiveOwnerAlreadyOwnedError(endpointPath);
+    throw new RunLiveOwnerAlreadyOwnedError(runId, endpointPath);
   }
   // The lock is created immediately before listen. Give that startup window one
   // chance to become reachable before treating both paths as crash residue.
   await new Promise<void>(resolve => setTimeout(resolve, STARTUP_RECHECK_MS));
   if (await canConnectToRunLiveOwner(endpointPath)) {
-    throw new RunLiveOwnerAlreadyOwnedError(endpointPath);
+    throw new RunLiveOwnerAlreadyOwnedError(runId, endpointPath);
   }
 
   rmSync(lockPath, { force: true });
@@ -412,7 +419,7 @@ export async function startRunLiveOwner(
   server.on('error', () => undefined);
 
   try {
-    await listenWithoutReplacingOwner(server, path);
+    await listenWithoutReplacingOwner(server, runId, path);
   } catch (error) {
     releaseOwnerLock(lockPath, lockFd);
     throw error;

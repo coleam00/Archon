@@ -36,7 +36,7 @@ Only a run's starter or an admin can act on it; see [Who can act on a run](#who-
 Archon runs the Claude Code SDK in `bypassPermissions` mode. This means the AI agent can read, write, and execute files without interactive confirmation prompts.
 
 **Why this is used:**
-- Archon is designed for automated, unattended workflows triggered from Slack, Telegram, GitHub, and other platforms where there is no human at a terminal to approve each action.
+- Archon is designed for automated, unattended workflows triggered from Slack, GitHub, and other surfaces where there is no human at a terminal to approve each action.
 - Requiring interactive permission prompts would block every workflow and make remote operation impossible.
 
 **What this means in practice:**
@@ -81,9 +81,9 @@ nodes:
 ```
 
 **How it works:**
-- `allowed_tools` is an allow list for the provider's tool filter. An empty list (`[]`) selects no built-in tools governed by that filter. A Claude node that declares `skills` keeps the `Skill` tool even then. On Copilot the filter covers MCP tools too, so `[]` also removes them.
+- `allowed_tools` is an allow list for the provider's tool filter. An empty list (`[]`) selects no built-in tools governed by that filter. A Claude node that declares `skills` keeps the `Skill` tool even then.
 - `denied_tools` blocks listed tools within the provider's restriction boundary. It removes only the named tools: denying `WebSearch` and `WebFetch` does not cut network access, because Bash and any other tool that can reach the network stay available.
-- If both are set on Claude, Pi or Copilot, `denied_tools` wins: a tool named in both lists is removed.
+- If both are set on Claude or Pi, `denied_tools` wins: a tool named in both lists is removed.
 - Support and tool names depend on the provider. See [Provider capabilities](/reference/provider-capabilities/#capabilities) for tool restriction support.
 
 Tool filtering is not a network boundary. To limit what a run can reach, use an execution environment that enforces it. On Claude, a node can set the [`sandbox:` option](/reference/workflow-language/#claude-sdk-advanced-options); Claude's [sandbox documentation](https://code.claude.com/docs/en/sandboxing) says which commands it confines and what runs outside it. A folder project's [container run](/reference/configuration/#container-isolation-folder-projects) takes a `network` setting. A worktree does not restrict the network.
@@ -123,10 +123,7 @@ Each platform adapter supports an optional user whitelist via environment variab
 | Platform | Whitelist Variable | Format |
 | --- | --- | --- |
 | Slack | `SLACK_ALLOWED_USER_IDS` | Comma-separated Slack user IDs (e.g., `U01ABC,U02DEF`) |
-| Telegram | `TELEGRAM_ALLOWED_USER_IDS` | Comma-separated Telegram user IDs |
-| Discord | `DISCORD_ALLOWED_USER_IDS` | Comma-separated Discord user IDs |
 | GitHub | `GITHUB_ALLOWED_USERS` | Comma-separated GitHub usernames (case-insensitive) |
-| Gitea | `GITEA_ALLOWED_USERS` | Comma-separated Gitea usernames (case-insensitive) |
 
 **Authorization behavior:**
 - Whitelist is parsed once at adapter startup (from the environment variable).
@@ -135,12 +132,12 @@ Each platform adapter supports an optional user whitelist via environment variab
 - Unauthorized attempts are logged with masked user identifiers for auditing.
 - SQLite/solo installs have no built-in user authentication -- use `CADDY_BASIC_AUTH` or form auth to protect the Web UI when exposing it publicly (see [Docker / Deployment](/reference/configuration/#docker--deployment) variables). PostgreSQL deployments can additionally enable optional per-user email/password login via Better Auth (`BETTER_AUTH_SECRET`).
 - When web auth is enabled it **gates the API server-side**: every `/api/*` request needs a session/identity or gets `401`, except `/api/auth/*` (login) and `/api/health*` (healthcheck). This makes Better Auth the real access boundary — so you can drop the Caddy `forward_auth` sidecar and stop the `auth-service`. **Before flipping, understand the header-trust caveat:** the gate also accepts the trusted `X-Archon-User` (`ARCHON_WEB_AUTH_HEADER`) header as an identity. If your proxy was setting or stripping that header, you MUST keep stripping it from inbound requests after retiring the sidecar (or bind the app to `127.0.0.1`) — otherwise any client can forge the header and bypass the gate. To flip the deployment: confirm `/api/health` and a webhook still work, then sign in and confirm an authenticated `/api/*` call succeeds — note `/api/stream/*` (SSE) is under `/api/*` and **is now gated**, so an unauthenticated client gets `401`; a browser carrying its session cookie reaches it. Then remove the `forward_auth` block from the Caddyfile and the `auth-service` from compose. Set `ARCHON_WEB_AUTH_REQUIRED=false` to keep login-UI-only (e.g. when a proxy still gates access).
-- **Operator conversations are private to their owner.** When web auth is enabled, or `ARCHON_WEB_AUTH_HEADER` is set for a proxy-authenticated install, a `web` or `cli` conversation belongs to the user who created it. The conversation list shows only the caller's own web and CLI conversations. Opening, reading history, streaming over `/api/stream/<id>`, renaming, deleting, sending, starting a workflow run in it, and resetting its workflow node sessions all return `404` to anyone else, the same response as a conversation that does not exist. A request without an identity gets `401`, and an identity-backend outage gets `503`; neither falls back to listing every conversation. Sending and starting a run act on the `web` conversation with that id, and streaming prefers it, so a Slack or other chat conversation sharing the id admits nobody to a web chat; streaming a run started from chat or a forge follows that platform's access model. Sending or starting a run with an unknown id is refused rather than creating it. Resetting node sessions across all scopes is refused with `403`. Existing ownerless web and CLI conversations become inaccessible when enforcement is enabled; start a new chat for those. Conversations that already have an owner remain available to that owner. A run's own transcript (its hidden worker conversation, or a CLI run's conversation) stays readable to any signed-in user, like the run itself. Chat and forge platforms (Slack, Discord, Telegram, GitHub, GitLab, Gitea) keep their own access model, and solo installs are unchanged. **Ownership inherits the header-trust caveat above:** the owner is whoever `X-Archon-User` names, so a proxy must strip client-supplied values or any client can read another user's chats. A proxy that sends the default `X-Archon-User` header without setting `ARCHON_WEB_AUTH_HEADER` does not turn ownership on; set the variable.
+- **Operator conversations are private to their owner.** When web auth is enabled, or `ARCHON_WEB_AUTH_HEADER` is set for a proxy-authenticated install, a `web` or `cli` conversation belongs to the user who created it. The conversation list shows only the caller's own web and CLI conversations. Opening, reading history, streaming over `/api/stream/<id>`, renaming, deleting, sending, starting a workflow run in it, and resetting its workflow node sessions all return `404` to anyone else, the same response as a conversation that does not exist. A request without an identity gets `401`, and an identity-backend outage gets `503`; neither falls back to listing every conversation. Sending and starting a run act on the `web` conversation with that id, and streaming prefers it, so a Slack or other chat conversation sharing the id admits nobody to a web chat; streaming a run started from chat or a forge follows that platform's access model. Sending or starting a run with an unknown id is refused rather than creating it. Resetting node sessions across all scopes is refused with `403`. Existing ownerless web and CLI conversations become inaccessible when enforcement is enabled; start a new chat for those. Conversations that already have an owner remain available to that owner. A run's own transcript (its hidden worker conversation, or a CLI run's conversation) stays readable to any signed-in user, like the run itself. Chat and forge platforms (Slack, GitHub) keep their own access model, and solo installs are unchanged. **Ownership inherits the header-trust caveat above:** the owner is whoever `X-Archon-User` names, so a proxy must strip client-supplied values or any client can read another user's chats. A proxy that sends the default `X-Archon-User` header without setting `ARCHON_WEB_AUTH_HEADER` does not turn ownership on; set the variable.
 - **Signup is closed by default.** With web auth on and no `ARCHON_AUTH_ALLOWED_EMAILS`, self-serve registration is **disabled** (login only) and the server logs `web_auth.signup_disabled_no_allowlist` at boot — it never silently opens public signup on a reachable URL. Set the allowlist to invite teammates, or `ARCHON_AUTH_OPEN_SIGNUP=true` for open signup.
 
 ## Webhook Security
 
-The GitHub and Gitea adapters verify webhook signatures to ensure payloads originate from the configured platform and have not been tampered with.
+The GitHub adapter verifies webhook signatures to ensure payloads originate from the configured platform and have not been tampered with.
 
 **GitHub:**
 - Uses the `X-Hub-Signature-256` header
@@ -148,14 +145,9 @@ The GitHub and Gitea adapters verify webhook signatures to ensure payloads origi
 - Timing-safe comparison prevents timing attacks
 - Invalid signatures are rejected and logged
 
-**Gitea:**
-- Uses the `X-Gitea-Signature` header (raw hex, no `sha256=` prefix)
-- Same HMAC SHA-256 verification and timing-safe comparison
-- Invalid signatures are rejected and logged
-
 **Setup:**
 1. Generate a random secret: `openssl rand -hex 32`
-2. Set it in both the platform webhook configuration and Archon's environment (`WEBHOOK_SECRET` for GitHub, `GITEA_WEBHOOK_SECRET` for Gitea)
+2. Set it in both the GitHub webhook configuration and Archon's `WEBHOOK_SECRET`
 3. The secrets must match exactly
 
 ## Secrets Handling

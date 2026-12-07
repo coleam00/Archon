@@ -18,7 +18,6 @@ import {
 } from '@archon/workflows/schemas/workflow-run';
 import type { Codebase } from '../schemas/codebase';
 import { resolveCodebaseForPath } from '../services/codebase-checkout-resolver';
-import { resolveWorkflowGithubEnvironment } from '@archon/workflows/run-credential-env';
 import {
   bindingDefinitionsPlan,
   baseRefName,
@@ -28,7 +27,8 @@ import {
   withLayeredDefinitions,
 } from './definition-source';
 import type { WorkflowHost } from './host-store';
-import { LandingBranchRefusedError, resolveRunLanding } from './item-landing';
+import { LandingBranchRefusedError } from './item-landing';
+import { prepareLaunchBase, remoteReadEnv } from './launch-base';
 
 /** Capture a binding's definitions by the rule in `bindingDefinitionsPlan`. */
 export async function captureBindingDefinitions(
@@ -43,10 +43,8 @@ export async function captureBindingDefinitions(
   // run-as user gets the scrub, so nothing reaches the host login. Resolved only when a
   // remote is read: a checkout read as it is needs no credential.
   let remoteEnv: Promise<NodeJS.ProcessEnv> | undefined;
-  const runAsEnv = () => (remoteEnv ??= runAsRemoteEnv(host, intent, codebase));
-  const landing = item
-    ? await preparedLanding(host.deps.store, codebase, item, await runAsEnv())
-    : undefined;
+  const runAsEnv = () => (remoteEnv ??= remoteReadEnv(host.deps, codebase, intent.runAsUserId));
+  const landing = item ? await preparedLanding(host, codebase, item, runAsEnv) : undefined;
   const plan = bindingDefinitionsPlan(intent.launch, cwd, codebase, landing);
   if (plan.kind === 'directory')
     return prepareWorkflowSource(host.deps, {
@@ -81,34 +79,21 @@ export async function captureBindingDefinitions(
   }
 }
 
-/** This process's env with the binding's run-as user's GitHub credential, or its scrub. */
-async function runAsRemoteEnv(
-  host: WorkflowHost,
-  intent: ResourceStartBindingIntent,
-  codebase: Codebase
-): Promise<NodeJS.ProcessEnv> {
-  const { envVars } = await resolveWorkflowGithubEnvironment(
-    host.deps,
-    codebase,
-    intent.runAsUserId,
-    { envVars: {} }
-  );
-  return { ...process.env, ...envVars };
-}
-
 /**
  * The item's landing branch, for the base its definitions are read from. A branch that
  * cannot be used is refused when the run starts (`landingLane`), on the run with its
- * reason, so here it only leaves the base to the binding.
+ * reason, so here it only leaves the base to the binding. The lane is not chosen yet, so
+ * the in-place refusal is left to the start too.
  */
-export async function preparedLanding(
-  store: Parameters<typeof resolveRunLanding>[0],
-  project: Parameters<typeof resolveRunLanding>[1],
+async function preparedLanding(
+  host: WorkflowHost,
+  codebase: Codebase,
   item: WorkflowItem,
-  env?: NodeJS.ProcessEnv
+  remoteEnv: () => Promise<NodeJS.ProcessEnv>
 ): Promise<string | undefined> {
   try {
-    return (await resolveRunLanding(store, project, item, env))?.branch;
+    const launch = { item, inPlace: false, remoteEnv };
+    return (await prepareLaunchBase(host.deps.store, codebase, launch))?.branch;
   } catch (error) {
     if (error instanceof LandingBranchRefusedError) return undefined;
     throw error;

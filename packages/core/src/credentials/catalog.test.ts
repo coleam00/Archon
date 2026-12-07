@@ -1,7 +1,16 @@
 // @archon-test-isolated
 import { describe, test, expect, beforeAll, afterEach } from 'bun:test';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { trackTempRoots } from '@archon/paths/test-utils';
 import { registerBuiltinProviders, registerCommunityProviders } from '@archon/providers/in-process';
-import { getRegisteredProviders, PI_PROVIDER_ENV_VARS } from '@archon/providers';
+import {
+  getRegisteredProviders,
+  getRegistration,
+  PI_PROVIDER_ENV_VARS,
+  registerProvider,
+} from '@archon/providers';
 import {
   getVendorCatalog,
   listConnectableVendors,
@@ -15,6 +24,8 @@ import {
   OPENAI_SUBSCRIPTION_VENDOR,
   subscriptionOAuthProviderFor,
 } from './oauth-providers';
+
+const trackTempRoot = trackTempRoots();
 
 beforeAll(() => {
   // The catalog derives from the provider registry — bootstrap like entrypoints do.
@@ -85,13 +96,12 @@ describe('credentials/catalog', () => {
     );
   });
 
-  test('legacy agent ids are not catalog vendors; opencode contributes nothing static', () => {
+  test('legacy agent ids are not catalog vendors', () => {
     const catalog = getVendorCatalog();
     for (const legacy of ['claude', 'codex', 'copilot']) {
       expect(catalog.has(legacy)).toBe(false);
     }
-    // The OpenCode HARNESS is dynamic (no static specs) — but 'opencode' the
-    // vendor id exists via Pi's OpenCode Zen backend. Its only agent is pi.
+    // 'opencode' the vendor id exists via Pi's OpenCode Zen backend.
     expect(catalog.get('opencode')?.agents).toEqual(['pi']);
   });
 
@@ -161,6 +171,8 @@ describe('credentials/catalog', () => {
         'CLAUDE_API_KEY',
         'CLAUDE_CODE_OAUTH_TOKEN',
         'ANTHROPIC_OAUTH_TOKEN',
+        'ANTHROPIC_AUTH_TOKEN',
+        'CODEX_API_KEY',
         'AWS_PROFILE',
         'AWS_ACCESS_KEY_ID',
         'AWS_BEARER_TOKEN_BEDROCK',
@@ -169,6 +181,8 @@ describe('credentials/catalog', () => {
         'AWS_WEB_IDENTITY_TOKEN_FILE',
         'GOOGLE_CLOUD_PROJECT',
         'GCLOUD_PROJECT',
+        'GOOGLE_CLOUD_LOCATION',
+        'GOOGLE_APPLICATION_CREDENTIALS',
       ];
       const saved = keys.map(key => [key, process.env[key]] as const);
       for (const key of keys) delete process.env[key];
@@ -222,6 +236,29 @@ describe('credentials/catalog', () => {
       });
     });
 
+    test('Codex reads CODEX_API_KEY as install env, and OPENAI_API_KEY only for Pi', () => {
+      function openaiRow(agentId: string): AgentCredentialStatus {
+        const agent = buildAgentCredentialMatrix([]).find(a => a.id === agentId)!;
+        return agent.credentials.find(s => s.vendor === 'openai')!;
+      }
+      withCredentialEnv({ CODEX_API_KEY: 'sk-codex' }, () => {
+        expect(openaiRow('codex')).toMatchObject({ installEnv: true, usable: true });
+        expect(openaiRow('pi').installEnv).toBe(false);
+      });
+      withCredentialEnv({ OPENAI_API_KEY: 'sk-openai' }, () => {
+        expect(openaiRow('codex')).toMatchObject({ installEnv: false, usable: false });
+        expect(openaiRow('pi').installEnv).toBe(true);
+      });
+    });
+
+    test('Claude reads ANTHROPIC_AUTH_TOKEN as install env, as Claude Code does', () => {
+      withCredentialEnv({ ANTHROPIC_AUTH_TOKEN: 'test-token' }, () => {
+        const matrix = buildAgentCredentialMatrix([]);
+        expect(anthropicRow(matrix, 'claude').row.installEnv).toBe(true);
+        expect(anthropicRow(matrix, 'pi').row.installEnv).toBe(false);
+      });
+    });
+
     test('subscriptionAvailable: all three subscription vendors connectable (#1924 gate lifted)', () => {
       const matrix = buildAgentCredentialMatrix([]);
       const codex = matrix.find(a => a.id === 'codex')!;
@@ -229,8 +266,11 @@ describe('credentials/catalog', () => {
       expect(codex.credentials[0]!.subscriptionAvailable).toBe(true);
       const claude = matrix.find(a => a.id === 'claude')!;
       expect(claude.credentials[0]!.subscriptionAvailable).toBe(true);
-      const copilot = matrix.find(a => a.id === 'copilot')!;
-      expect(copilot.credentials[0]!.subscriptionAvailable).toBe(true);
+      // GitHub Copilot's subscription reaches Pi as a backend vendor.
+      const copilot = matrix
+        .find(a => a.id === 'pi')!
+        .credentials.find(s => s.vendor === 'github-copilot')!;
+      expect(copilot.subscriptionAvailable).toBe(true);
     });
 
     test('install-env detection feeds readiness without any stored connection', () => {
@@ -275,12 +315,47 @@ describe('credentials/catalog', () => {
       expect(bedrock.ambientConfigured).toBe(true);
     });
 
-    test('opencode is dynamic: empty credentials, never ready from the matrix', () => {
+    test('vertex ambient readiness follows the ADC file on every call, beside an API key', () => {
+      // An explicit ADC path: the runtime reads the home directory once, so the default path
+      // is covered by scripts/pi-ambient-conformance.test.ts in a child with a scratch home.
+      const dir = trackTempRoot(mkdtempSync(join(tmpdir(), 'catalog-adc-')));
+      const adc = join(dir, 'adc.json');
+      writeFileSync(adc, '{}');
+      const vertex = (): AgentCredentialStatus =>
+        buildAgentCredentialMatrix([])
+          .find(a => a.id === 'pi')!
+          .credentials.find(s => s.vendor === 'google-vertex')!;
+      const env = {
+        GOOGLE_APPLICATION_CREDENTIALS: adc,
+        GOOGLE_CLOUD_PROJECT: 'p',
+        GOOGLE_CLOUD_LOCATION: 'l',
+      };
+      withCredentialEnv(env, () => {
+        expect(vertex().ambientConfigured).toBe(true);
+      });
+      // Pi uses a key before the chain; the matrix still reports both.
+      withCredentialEnv({ ...env, GOOGLE_CLOUD_API_KEY: 'key' }, () => {
+        expect(vertex()).toMatchObject({ installEnv: true, ambientConfigured: true });
+      });
+      withCredentialEnv(env, () => {
+        rmSync(adc);
+        expect(vertex().ambientConfigured).toBe(false);
+      });
+    });
+
+    test('a dynamic agent has empty credentials and is never ready from the matrix', () => {
+      // A provider plugin may declare a dynamic catalog: it resolves credentials itself.
+      const claude = getRegistration('claude');
+      registerProvider({
+        ...claude,
+        id: 'dynamic-agent',
+        credentials: { kind: 'dynamic', vendorFor: () => undefined },
+      });
       const matrix = buildAgentCredentialMatrix([{ provider: 'anthropic', kind: 'api_key' }]);
-      const opencode = matrix.find(a => a.id === 'opencode')!;
-      expect(opencode.catalog).toBe('dynamic');
-      expect(opencode.credentials).toEqual([]);
-      expect(opencode.ready).toBe(false);
+      const dynamic = matrix.find(a => a.id === 'dynamic-agent')!;
+      expect(dynamic.catalog).toBe('dynamic');
+      expect(dynamic.credentials).toEqual([]);
+      expect(dynamic.ready).toBe(false);
     });
   });
 });

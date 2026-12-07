@@ -1342,6 +1342,7 @@ process.stdout.write((n === 1 ? 'a' : 'b').repeat(40000));`
     const useCall = mockSendQueryDag.mock.calls.filter(call => call[0] !== 'review').at(-1);
     expect(useCall?.[0]).toBe('main=PRIOR');
     expect(useCall?.[3]?.systemPrompt).toBe('system=PRIOR');
+    expect(useCall?.[3]?.nodeConfig).not.toHaveProperty('systemPrompt');
     expect(useCall?.[3]?.nodeConfig?.agents?.helper?.description).toBe('description=PRIOR');
     expect(useCall?.[3]?.nodeConfig?.agents?.helper?.prompt).toBe('agent=PRIOR');
   });

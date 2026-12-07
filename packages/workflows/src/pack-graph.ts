@@ -152,6 +152,12 @@ const arrowEndsSchema = {
   to: z.string(),
   /** The link the arrow starts its stage over, or null when it starts on the ended run's own item. */
   linked: arrowLinkSchema.nullable(),
+  /**
+   * The workflow that starts in `to`'s place when the binding's start limit refuses a start
+   * (`limit.atLimit`); absent when its limit names none. An active arrow reports the
+   * installed file's, so a file that lost the fallback shows.
+   */
+  atLimit: z.string().optional(),
 };
 const declaredSourceSchema = z.object({
   binding: z.string(),
@@ -472,7 +478,7 @@ export function bindingWorkflowNames(binding: PackBinding): string[] {
   const kinded = kindedPackBinding(binding);
   const from = declaredFrom(binding);
   const wake = kinded.kind === 'event' ? kinded.binding.wake?.workflow : undefined;
-  return [binding.workflow, from, binding.limit?.reset_on, wake].filter(
+  return [binding.workflow, from, binding.limit?.reset_on, binding.limit?.at_limit, wake].filter(
     (name): name is string => name !== undefined
   );
 }
@@ -523,6 +529,8 @@ export interface InstalledArrow {
    * the same link.
    */
   linked: PackGraphLink | null;
+  /** The file's `binding.limit.atLimit`, when its limit names one. */
+  atLimit?: string;
   problems: readonly string[];
   /**
    * The workflow the file starts, as its check resolved it, is a step of its item; false for
@@ -577,6 +585,7 @@ interface DeclaredArrow {
   from: PackGraphArrowFrom;
   to: string;
   linked: PackGraphLink | null;
+  atLimit?: string;
 }
 
 // Which inputs read an entry is the file's input mapping, which never parts two arrows.
@@ -600,6 +609,8 @@ function declaredArrows(input: GraphInput): DeclaredArrow[] {
       );
       return qualifiedPackWorkflowName(names, declared);
     };
+    const atLimit =
+      binding.limit?.at_limit === undefined ? {} : { atLimit: stageName(binding.limit.at_limit) };
     if (kinded.kind === 'asks_settled') {
       const stage = stageName(kinded.binding.asks_settled.workflow);
       const to = stageName(kinded.binding.workflow);
@@ -611,6 +622,7 @@ function declaredArrows(input: GraphInput): DeclaredArrow[] {
         from: { stage, settled, ...(value === undefined ? {} : { option: value }) },
         to,
         linked: null,
+        ...atLimit,
       }));
     }
     const stage = stageName(kinded.binding.run_ended.workflow);
@@ -621,6 +633,7 @@ function declaredArrows(input: GraphInput): DeclaredArrow[] {
       from: { stage, outcome: value },
       to,
       linked: graphLink(linked, kinded.binding.inputs),
+      ...atLimit,
     }));
   });
 }
@@ -632,8 +645,8 @@ function declaredArrows(input: GraphInput): DeclaredArrow[] {
 function graphArrows(input: GraphInput): PackGraphArrow[] {
   const arrows: PackGraphArrow[] = [];
   const matched = new Set<InstalledArrow>();
-  for (const { binding, from, to, linked } of declaredArrows(input)) {
-    const ends = { from, to, linked };
+  for (const { binding, from, to, linked, atLimit } of declaredArrows(input)) {
+    const ends = { from, to, linked, ...(atLimit === undefined ? {} : { atLimit }) };
     const files = input.installed.filter(
       entry =>
         sameLink(entry.linked, linked) &&
@@ -648,6 +661,7 @@ function graphArrows(input: GraphInput): PackGraphArrow[] {
         ...ends,
         // What the installed file maps is what its starts receive.
         linked: entry.linked,
+        atLimit: entry.atLimit,
         active: true,
         declared: binding,
         installed: installedSource(entry),
@@ -660,6 +674,7 @@ function graphArrows(input: GraphInput): PackGraphArrow[] {
       from: entry.from,
       to: entry.launchWorkflow,
       linked: entry.linked,
+      ...(entry.atLimit === undefined ? {} : { atLimit: entry.atLimit }),
       active: true,
       declared: null,
       installed: installedSource(entry),
@@ -689,7 +704,7 @@ function graphStage(
   stage: Stage,
   started: ReadonlySet<string>,
   startedOnItem: ReadonlySet<string>,
-  flow: { entries: ReadonlySet<string>; arrows: readonly PackGraphArrow[] }
+  flow: { entries: ReadonlySet<string>; inFlow: ReadonlySet<string> }
 ): PackGraph['stages'][number] {
   const declared = declaredOutcome(stage);
   let outcome: PackGraph['stages'][number]['outcome'] = null;
@@ -715,9 +730,7 @@ function graphStage(
     workflow: stage.pack?.workflow ?? stage.name,
     entry: flow.entries.has(stage.name),
     roles: stageRoles(stage.nodes),
-    inFlow:
-      flow.entries.has(stage.name) ||
-      flow.arrows.some(arrow => arrow.from.stage === stage.name || arrow.to === stage.name),
+    inFlow: flow.inFlow.has(stage.name),
     returns: stage.returns ?? null,
     outcome,
     observes: observesItem(stage),
@@ -796,7 +809,20 @@ export function buildPackGraph(
   const startedOnItem = itemStepStarts(
     input.installed.filter(entry => entry.problems.length === 0)
   );
-  const flow = { entries: new Set(entryStages(input)), arrows };
+  const entries = entryStages(input);
+  // Work reaches a stage as an entry, along an arrow, or in place of a start a limit refused:
+  // an arrow's as its installed file has it, an entry binding's (which has no arrow) as declared.
+  const names = input.stages.map(stage => stage.name);
+  const inFlow = new Set([
+    ...entries,
+    ...arrows.flatMap(arrow => [arrow.from.stage, arrow.to, arrow.atLimit ?? []].flat()),
+    ...Object.values(input.declared ?? {}).flatMap(binding =>
+      declaredFrom(binding) !== undefined || binding.limit?.at_limit === undefined
+        ? []
+        : [qualifiedPackWorkflowName(names, binding.limit.at_limit)]
+    ),
+  ]);
+  const flow = { entries: new Set(entries), inFlow };
   const staged = inFlowOrder(input, arrows).map(stage =>
     graphStage(stage, started, startedOnItem, flow)
   );

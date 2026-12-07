@@ -20,6 +20,7 @@ import { runProgressSchema as engineRunProgressSchema } from '@archon/workflows/
 import { openAttentionQueueCountsSchema } from '@archon/workflows/attention-counts';
 import { attentionQueueItemSchema } from '@archon/workflows/attention-queue';
 import { itemReadSchema } from '@archon/workflows/item-read';
+import { runUsageReportSchema } from '@archon/workflows/schemas/run-usage-report';
 import { RUN_RECORDS_MAX, runRecordSchema } from '@archon/workflows/run-records';
 import { itemWindowSchema } from '@archon/workflows/item-window';
 import { ITEM_STANDING_STATES } from '@archon/workflows/item-standing';
@@ -48,9 +49,14 @@ import {
   workflowWaitContextSchema as engineWorkflowWaitContextSchema,
   RUN_STOP_REASON_METADATA_KEY,
 } from '@archon/workflows/schemas/workflow-run';
-import { runStopReasonSchema as engineRunStopReasonSchema } from '@archon/workflows/schemas/run-terminal-reason';
+import {
+  CANCELLED_BY_NODE_METADATA_KEY,
+  cancelledByNodeMetadataSchema as engineCancelledByNodeMetadataSchema,
+  runStopReasonSchema as engineRunStopReasonSchema,
+} from '@archon/workflows/schemas/run-terminal-reason';
 import { nodeCostScopeSchema } from '@archon/workflows/schemas/node-execution';
 import { workflowEventRowSchema } from '@archon/core/schemas/workflow-event';
+import { WORKFLOW_EVENT_TYPES } from '@archon/workflows/store';
 import {
   dashboardWorkflowRunSchema as coreDashboardWorkflowRunSchema,
   runOwnerObservationSchema,
@@ -123,11 +129,32 @@ export const saveWorkflowBodySchema = definitionBodySchema.openapi('SaveWorkflow
 /** POST /api/workflows/validate request body. */
 export const validateWorkflowBodySchema = definitionBodySchema.openapi('ValidateWorkflowBody');
 
+/** One finding of POST /api/workflows/validate. */
+export const workflowValidationIssueSchema = z
+  .object({
+    level: z.enum(['error', 'warning']),
+    /** The node the finding belongs to; absent for a workflow-level finding. */
+    nodeId: z.string().optional(),
+    /** What was checked, such as `validation_error`, `command` or `parse_warning`. */
+    field: z.string(),
+    message: z.string(),
+    hint: z.string().optional(),
+  })
+  .openapi('WorkflowValidationIssue');
+
 /** POST /api/workflows/validate response. */
 export const validateWorkflowResponseSchema = z
   .object({
+    /** False when any issue is an error. */
     valid: z.boolean(),
+    /** The load error, when the definition does not load. Superseded by `issues`. */
     errors: z.array(z.string()).optional(),
+    /**
+     * Every finding, as `archon validate workflows` reports it: the load error (one per
+     * failing node where the engine knows the node), or, when the request names a project
+     * with `cwd`, the resource checks against that project, then parse warnings.
+     */
+    issues: z.array(workflowValidationIssueSchema).optional(),
   })
   .openapi('ValidateWorkflowResponse');
 
@@ -171,9 +198,14 @@ export const workflowWaitContextSchema = engineWorkflowWaitContextSchema.meta({
 /** Why a run stopped, as the engine recorded it on the run row. */
 export const runStopReasonSchema = engineRunStopReasonSchema.meta({ id: 'RunStopReason' });
 
+/** The run's own `cancel:` node that ended it, and its reason, as recorded on the run row. */
+export const cancelledByNodeMetadataSchema = engineCancelledByNodeMetadataSchema.meta({
+  id: 'CancelledByNodeMetadata',
+});
+
 /**
- * Run metadata stays open-ended, but approval, waits, tool advisories, cost and stop reasons
- * are engine-owned and typed.
+ * Run metadata stays open-ended, but approval, waits, tool advisories, cost, stop reasons and
+ * the cancel node that ended a run are engine-owned and typed.
  */
 export const workflowRunMetadataSchema = z
   .object({
@@ -181,6 +213,7 @@ export const workflowRunMetadataSchema = z
     approval: approvalContextSchema.optional(),
     wait: workflowWaitContextSchema.optional(),
     [RUN_STOP_REASON_METADATA_KEY]: runStopReasonSchema.optional(),
+    [CANCELLED_BY_NODE_METADATA_KEY]: cancelledByNodeMetadataSchema.optional(),
     ...runCostMetadataShape,
   })
   .catchall(z.unknown())
@@ -232,6 +265,13 @@ export const workflowRunSchema = engineWorkflowRunSchema
 export const workflowRunListResponseSchema = z
   .object({ runs: z.array(workflowRunSchema) })
   .openapi('WorkflowRunListResponse');
+
+/**
+ * Every event type this Archon writes: the engine's closed list. Registered beside the routes
+ * rather than referenced from `WorkflowEvent`, whose `event_type` stays a plain string because
+ * a row an older Archon wrote keeps a type that may have left this list.
+ */
+export const workflowEventTypeSchema = z.enum(WORKFLOW_EVENT_TYPES);
 
 /** A workflow event record (wire shape). */
 export const workflowEventSchema = workflowEventRowSchema
@@ -290,6 +330,7 @@ export const workflowRunDetailSchema = z
       conversation_platform_id: z.string().nullable(),
       owner_observation: ownerObservationSchema,
       terminal_record: terminalRecordSchema.nullable(),
+      usage: runUsageReportSchema,
       nodes: z.array(runNodeStateSchema).openapi({
         description:
           "The engine's node states: the terminal record's when present, otherwise the engine fold over the events recorded so far. A loop body node holds its latest round.",
@@ -515,6 +556,11 @@ export const runsNeedingAttentionResponseSchema = z
      * answer route enforces. A ref absent here is one the caller may answer.
      */
     answerRefusals: z.record(z.string(), z.string()),
+    /**
+     * Each listed item no run holds, by ref: the lines `archon workflow attention` prints
+     * under its heading, the next step included.
+     */
+    lines: z.record(z.string(), z.array(z.string())),
     degraded: z.array(attentionDegradedSchema).optional(),
   })
   .openapi('RunsNeedingAttentionResponse');
@@ -566,6 +612,10 @@ export const itemWindowQuerySchema = z.object({
   pack: z.string().min(1).optional().openapi({
     description:
       'Keep only the items that count for this pack (standing.pack), by pack key. Ordered and counted as with states. Name it on every page.',
+  }),
+  all: z.enum(['true', 'false']).optional().openapi({
+    description:
+      'true answers every item of the window in one answer, with next null. With states or pack, each page places every item of the window again, so a reader that wants them all reads them this way to place each once. Not with after or limit.',
   }),
 });
 

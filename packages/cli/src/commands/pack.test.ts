@@ -416,6 +416,37 @@ describe('archon pack bindings', () => {
     );
   });
 
+  it('writes an event binding that starts on the pull request head, and refuses one that may match issues', async () => {
+    const INSPECT = `bindings:
+  inspect:
+    workflow: fixture-build
+    resource: build
+    overlap: queue
+    event:
+      kind: label.changed
+      actions: [added]
+      predicates: [{ field: subject.kind, equals: pr }]
+    checkout: pr-head
+`;
+    const github = () => options({ repo: 'github.com/acme/widgets' });
+    await writePack(INSPECT);
+    await packCommand('bindings', ['fixture'], github());
+    const [binding] = githubWebhookSourceConfigSchema.parse({
+      version: 1,
+      webhookSecretEnv: 'WEBHOOK_SECRET',
+      host: 'github.com',
+      bindings: [await readJson(await fileFor('inspect'))],
+    }).bindings;
+    expect(binding?.checkout).toBe('pr-head');
+
+    await writePack(
+      INSPECT.replace('      predicates: [{ field: subject.kind, equals: pr }]\n', '')
+    );
+    await expect(
+      packCommand('bindings', ['fixture'], { ...github(), force: true })
+    ).rejects.toThrow("Binding 'inspect' does not generate a valid GitHub source plugin binding");
+  });
+
   it('refuses an event binding for a host the source plugin does not read, writing nothing', async () => {
     await writePack(DECLARATION);
     await expect(packCommand('bindings', ['fixture'], options())).rejects.toThrow(
@@ -809,6 +840,84 @@ describe('archon pack bindings: start limits', () => {
   ])('refuses a grant that names %s', async (_case, from, to, reason) => {
     await writePack(LIMITED.replace(from, to));
     await expect(packCommand('bindings', ['fixture'], options())).rejects.toThrow(reason);
+  });
+
+  // `fixture-escalate` takes the inputs `build` starts `fixture-build` with.
+  const atLimit = (workflow: string) =>
+    LIMITED.replace('reset_on: fixture-plan }', `reset_on: fixture-plan, at_limit: ${workflow} }`);
+  const writeEscalate = () =>
+    writeWorkflow(
+      join(cwd, '.archon', 'workflows', 'fixture'),
+      'fixture-escalate',
+      BUILD_WORKFLOW.replace('name: fixture-build', 'name: fixture-escalate')
+    );
+
+  it('writes the at-limit workflow by its installed name into the limit', async () => {
+    await writePack(atLimit('fixture-escalate'));
+    await writeEscalate();
+    await packCommand('bindings', ['fixture'], options());
+
+    const [planned] = await readRunEndedBindings(out);
+    expect(planned?.binding.limit).toMatchObject({
+      resetOn: 'fixture-plan',
+      atLimit: 'fixture-escalate',
+    });
+  });
+
+  it.each([
+    ['a workflow the pack does not provide', 'missing', "names workflow 'missing'"],
+    ["the binding's own workflow", 'fixture-build', 'would start its own workflow again'],
+    [
+      'a workflow that does not take its inputs',
+      'fixture-sweep',
+      "'fixture-sweep' declares no inputs",
+    ],
+  ])('refuses an at-limit workflow that is %s, writing nothing', async (_case, name, reason) => {
+    await writePack(atLimit(name));
+    await writeEscalate();
+    await expect(packCommand('bindings', ['fixture'], options())).rejects.toThrow(reason);
+    expect(existsSync(out)).toBe(false);
+  });
+});
+
+describe('archon pack bindings: an event binding limit', () => {
+  // `opened` passes `number` from the event and `mode` as a literal.
+  const atLimit = (workflow: string) =>
+    DECLARATION.replace(
+      '    event:\n      kind: issue.lifecycle',
+      `    limit: { starts: 1, at_limit: ${workflow} }\n    event:\n      kind: issue.lifecycle`
+    );
+  const github = () => options({ repo: 'github.com/acme/widgets' });
+  const writeEscalate = () =>
+    writeWorkflow(
+      join(cwd, '.archon', 'workflows', 'fixture'),
+      'fixture-escalate',
+      'name: fixture-escalate\ndescription: d\ninputs:\n  number: { required: true }\n  mode: {}\nnodes:\n  - id: a\n    bash: echo hi\n'
+    );
+
+  it('writes an at-limit workflow that takes the binding inputs, read as generated', async () => {
+    // A repo literal reaches the check as the target resolves it, so a pack setting that
+    // allows only that host accepts it.
+    await writePack(
+      `inputs:\n  repo_host: { type: enum, values: [github.com] }\n${atLimit(
+        'fixture-escalate'
+      ).replace(
+        '      number: { event: subject.number }\n',
+        '      number: { event: subject.number }\n      repo_host: { repo: host }\n'
+      )}`
+    );
+    await writeEscalate();
+    await packCommand('bindings', ['fixture'], github());
+    expect(existsSync(out)).toBe(true);
+  });
+
+  it('refuses an at-limit workflow that does not take its inputs, writing nothing', async () => {
+    await writePack(atLimit('fixture-build'));
+    await writeEscalate();
+    await expect(packCommand('bindings', ['fixture'], github())).rejects.toThrow(
+      "Binding 'opened' (limit.at_limit)"
+    );
+    expect(existsSync(out)).toBe(false);
   });
 });
 

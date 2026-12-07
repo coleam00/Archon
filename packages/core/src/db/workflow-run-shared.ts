@@ -3,10 +3,11 @@
  * directly; the `./workflows` entry does not re-export them.
  */
 import { createLogger } from '@archon/paths';
+import { WORKTREE_REMOVAL_OWNER } from '@archon/isolation/types';
 import type { WorkflowRunStatus } from '@archon/workflows/schemas/workflow-run';
-import { getDatabaseType, getDialect } from './connection';
+import { getDialect } from './connection';
 import type { TransactionQuery } from './resource-slots';
-import { parseJsonObject } from './workflow-run-normalization';
+export { normalizeMetadata } from './workflow-run-normalization';
 import { readWorkflowRunStatus } from './workflow-run-status';
 
 /** Lazy-initialized logger (deferred so test mocks can intercept createLogger) */
@@ -16,27 +17,85 @@ export function getLog(): ReturnType<typeof createLogger> {
   return cachedLog;
 }
 
-export function normalizeMetadata(raw: unknown): Record<string, unknown> {
-  return parseJsonObject(raw) ?? {};
-}
-
 /**
- * Read one run row for a read-merge-write of its metadata. SQLite takes its write
- * lock before the read, so the merge acts on the row it read.
+ * Read one run row for a read-merge-write of its metadata. SQLite holds its write lock
+ * from BEGIN, so the merge acts on the row it read.
  */
 export async function lockedRunRow(
   query: TransactionQuery,
   id: string
 ): Promise<{ status: WorkflowRunStatus; metadata: unknown } | undefined> {
-  if (getDatabaseType() === 'sqlite') {
-    await query('UPDATE remote_agent_workflow_runs SET id = id WHERE id = $1', [id]);
-  }
   const result = await query<{ status: string; metadata: unknown }>(
     `SELECT status, metadata FROM remote_agent_workflow_runs WHERE id = $1${getDialect().rowLock()}`,
     [id]
   );
   const row = result.rows[0];
   return row ? { ...row, status: readWorkflowRunStatus(id, row.status) } : undefined;
+}
+
+/**
+ * The start side of the checkout lease: true when the checkout the run in
+ * `remote_agent_workflow_runs` starts from (its path, or `$2`) has worktree records and none
+ * is active, or one is being removed (`withCheckoutRemoval` holds its claim). No start may
+ * use it. Every transition that moves a run onto its checkout reads this one fragment, in
+ * the transaction that moves it and after `lockRunCheckout`: a pending run's claim and its
+ * refusal inline, a resume and a fan-out child's recovery through `runCheckoutReleased`.
+ */
+export function claimCheckoutReleased(): string {
+  return `EXISTS (
+            SELECT 1 FROM remote_agent_isolation_environments e
+             WHERE e.provider = 'worktree'
+               AND e.codebase_id = remote_agent_workflow_runs.codebase_id
+               AND e.working_path = COALESCE(remote_agent_workflow_runs.working_path, CAST($2 AS TEXT))
+             GROUP BY e.working_path
+            HAVING SUM(CASE WHEN e.status = 'active' THEN 1 ELSE 0 END) = 0
+                OR SUM(CASE WHEN e.status = 'active' AND ${getDialect().jsonText('e.metadata', WORKTREE_REMOVAL_OWNER)} IS NOT NULL THEN 1 ELSE 0 END) > 0
+          )`;
+}
+
+/**
+ * Lock run `id`'s row, then the worktree records of the checkout it starts from (its path,
+ * or `fallbackPath` for a run created without one), so a start onto the checkout and the
+ * removal claim are ordered. Removal's claim is one UPDATE of a record row: it waits for
+ * this transaction, then its holder read sees the run as moved; or it committed before,
+ * and `claimCheckoutReleased`, read after these locks, sees the claim. Without the record
+ * lock, PostgreSQL READ COMMITTED lets an uncommitted transition and the claim pass each
+ * other.
+ *
+ * Lock order for every start: run row, then checkout records, then admission
+ * (`claimAdmissionRefusal`, `runLimitRefusal`). Removal holds one record lock at a time.
+ * SQLite's write transaction already serializes all of this, so no statement runs there.
+ */
+export async function lockRunCheckout(
+  query: TransactionQuery,
+  id: string,
+  fallbackPath: string | null = null
+): Promise<void> {
+  const lock = getDialect().rowLock();
+  if (!lock) return;
+  await query(`SELECT id FROM remote_agent_workflow_runs WHERE id = $1${lock}`, [id]);
+  await query(
+    `SELECT e.id FROM remote_agent_isolation_environments e
+       JOIN remote_agent_workflow_runs r ON r.id = $1
+      WHERE e.provider = 'worktree'
+        AND e.codebase_id = r.codebase_id
+        AND e.working_path = COALESCE(r.working_path, CAST($2 AS TEXT))
+      ORDER BY e.id${getDialect().rowLock('e')}`,
+    [id, fallbackPath]
+  );
+}
+
+/**
+ * Whether run `id`'s checkout is released (`claimCheckoutReleased`), read once the run and
+ * its checkout are locked (`lockRunCheckout`).
+ */
+export async function runCheckoutReleased(query: TransactionQuery, id: string): Promise<boolean> {
+  await lockRunCheckout(query, id);
+  const { rows } = await query<{ released: boolean | number }>(
+    `SELECT ${claimCheckoutReleased()} AS released FROM remote_agent_workflow_runs WHERE id = $1`,
+    [id, null]
+  );
+  return Boolean(rows[0]?.released);
 }
 
 /** SQL fragment reading an integer from a JSON column at a dotted key path. */

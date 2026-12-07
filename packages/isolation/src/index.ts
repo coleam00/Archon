@@ -5,6 +5,7 @@ export type {
   EnvironmentStatus,
   IssueIsolationRequest,
   PRIsolationRequest,
+  PrHeadFetch,
   ReviewIsolationRequest,
   ThreadIsolationRequest,
   TaskBranchSelection,
@@ -53,6 +54,13 @@ export {
   readWorktreeBranchCreated,
   WorktreeRegistrationChangedError,
   WorktreeRemovalInProgressError,
+} from './types';
+export type {
+  CheckoutHolder,
+  CheckoutRemoval,
+  CheckoutRemovalLease,
+  FailedRunRelease,
+  WaitingHandoff,
 } from './types';
 
 // --- Backend seam (folder projects) ---

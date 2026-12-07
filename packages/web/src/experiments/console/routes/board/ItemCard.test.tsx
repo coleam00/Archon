@@ -42,6 +42,7 @@ const run = (id: string, startedAt: string): ItemRead['runs'][number] => ({
   outcome: 'ask',
   startedAt,
   completedAt: startedAt,
+  cancelledByNode: null,
   cause: null,
   awaitingExecution: null,
   startLimit: null,
@@ -51,6 +52,7 @@ const run = (id: string, startedAt: string): ItemRead['runs'][number] => ({
   hasResult: false,
   resultCommit: null,
   changeSize: null,
+  prHead: null,
 });
 
 function item(key: string, runs: ItemRead['runs']): ItemRead {
@@ -66,6 +68,7 @@ function item(key: string, runs: ItemRead['runs']): ItemRead {
     skipped: [],
     hold: null,
     held: [],
+    preparing: [],
     runLimit: null,
     startLimits: [],
     waits: [],
@@ -237,6 +240,27 @@ test('an item that waits on a question with no open ask shows its state label, n
     expect(chip?.tagName).toBe('SPAN');
     expect(chip?.textContent).toBe('Waiting');
     expect(card?.querySelector('[data-card-actions] [data-needs-you-link]')).toBeNull();
+  } finally {
+    await view.unmount();
+  }
+});
+
+test('a card whose run lost its owner says so and offers no answer', async () => {
+  const base = READS[0]!;
+  const runId = base.runs[0]?.id ?? 'run';
+  const read: ItemRead = {
+    ...base,
+    item: { ...base.item, id: 'id-issue-10', key: 'issue-10' },
+    standing: { runId, state: 'stopped', pack: base.standing.pack },
+    questions: [{ kind: 'owner_lost', ref: runId, run: { id: runId }, observedStatus: 'running' }],
+  } as unknown as ItemRead;
+  const view = await mount([read]);
+  try {
+    const card = view.container.querySelector('[data-item="issue-10"]');
+    expect(card?.textContent).not.toContain('waits for an answer');
+    expect(card?.querySelector('[data-item-reason]')?.textContent).toContain(
+      'lost the process running it'
+    );
   } finally {
     await view.unmount();
   }
@@ -417,15 +441,19 @@ test("a card's Needs you N is the open-ask count of the tab its link opens, twin
     ...item(key, [run(`run-${key}`, '2026-11-20T10:00:00.000Z')]),
     item: { id: `id-${key}`, projectKey: 'acme/web', key, title: `Title of ${key}` },
   }));
-  set(K.runsAttention, {
+  const attention = {
     runs: [],
     ownerLost: [],
     asks,
+    entries: [],
     answerRefusals: {},
     itemIds: new Set(reads.map(read => read.item.id)),
     refs: new Set<string>(),
     degraded: [],
-  });
+  };
+  // The board reads the install's list, the Needs you tab its project's.
+  set(K.runsAttention, attention);
+  set(K.projectAttention('web'), attention);
   set(K.projects, []);
   set(K.boardOrders('web'), reads);
   const markup = (path: string, element: ReactElement): Document => {

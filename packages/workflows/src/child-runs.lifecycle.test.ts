@@ -2114,6 +2114,48 @@ nodes:
     expect(parentRun?.status).toBe('failed');
   });
 
+  it('a child ended by its own cancel node records that node, and its parent still fails', async () => {
+    await writeWorkflow(
+      'child-halt',
+      `
+name: child-halt
+description: child that ends at its cancel node
+nodes:
+  - id: stop
+    cancel: the child chose to stop
+`
+    );
+    await writeWorkflow(
+      'parent-halt',
+      `
+name: parent-halt
+description: parent composing a child that cancels itself
+nodes:
+  - id: sub
+    workflow: child-halt
+    input: "x"
+`
+    );
+
+    const store = new InMemoryStore();
+    const deps = makeDeps(store);
+    const parent = await discover('parent-halt');
+    const result = await executeWorkflow(deps, makePlatform(), 'conv-plat', cwd, parent, 'goal', {
+      conversationId: 'conv-db',
+    });
+
+    expect(result.success).toBe(false);
+    expect(result).not.toHaveProperty('cancelledByNode');
+    const parentRun = [...store.runs.values()].find(r => r.workflow_name === 'parent-halt');
+    const child = [...store.runs.values()].find(r => r.workflow_name === 'child-halt');
+    expect(child?.status).toBe('cancelled');
+    expect(child?.metadata.cancelled_by_node).toEqual({
+      node_id: 'stop',
+      reason: 'the child chose to stop',
+    });
+    expect(parentRun?.status).toBe('failed');
+  });
+
   it('rejects a self-referential sub-run at runtime (cycle guard)', async () => {
     await writeWorkflow(
       'selfie',

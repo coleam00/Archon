@@ -25,7 +25,7 @@ import { handleGithubWorkItemComments } from './comments';
 import { handleGithubPrFiles, handleGithubRepoFile } from './files';
 import { handleGithubPrMergeState } from './merge-state';
 import { handleGithubMutation } from './lifecycle';
-import { handleGithubPrView } from './pull-requests';
+import { handleGithubPrHead, handleGithubPrView } from './pull-requests';
 import { handleGithubPrReviews } from './reviews';
 import { handleGithubRepoOverview } from './repo-overview';
 import {
@@ -84,6 +84,7 @@ export const githubPluginMetadata = {
     'pr.reviews',
     'pr.threads',
     'pr.merge-state',
+    'pr.head',
     'pr.files',
     'repo.file',
     'pr.thread.reply',
@@ -140,6 +141,7 @@ const readHandlers: { [Op in ReadOp]: ReadHandler<Op> } = {
   'pr.reviews': handleGithubPrReviews,
   'pr.threads': handleGithubPrThreads,
   'pr.merge-state': handleGithubPrMergeState,
+  'pr.head': handleGithubPrHead,
   'pr.files': handleGithubPrFiles,
   'repo.file': handleGithubRepoFile,
   'checks.state': handleGithubChecksState,

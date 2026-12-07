@@ -5,21 +5,18 @@ import {
   type SendQueryOptions,
   type SkillDiscovery,
   declaredSkillRoots,
-  mcpServerMap,
+  parseMcpConfigText,
   requireProvider,
   isEffortRung,
 } from '@archon/provider-contract';
 import {
+  DEFAULT_SETTING_SOURCES,
   findInstalledSkillNames,
+  parseSettingSources,
   resolveSkillDirectoriesFromRoots,
   skillSearchRoots,
 } from '@archon/paths/skills';
-import {
-  type ModelAliasPreset,
-  type PresetEffortRejection,
-  type TierName,
-  resolvePresetEffort,
-} from '../model-validation';
+import { type ModelAliasPreset, type TierName, resolvePresetEffort } from '../model-validation';
 import {
   type DagNode,
   type EffortLevel,
@@ -34,12 +31,15 @@ import type { McpUnavailable } from '../schemas/node-execution';
 import { capturedSourceReadGuard } from '../workflow-source';
 import {
   type NodeModelResolution,
+  type ResolutionOrigin,
+  providerConflictKey,
+  providerConflictMessage,
   resolveNodeModel,
   assistantModelDefaults,
 } from '../node-model-resolution';
 import { safeSendMessage } from '../platform-messages';
 import { getLog } from './log';
-import type { RunLayersContext } from './run-context';
+import type { RunLayersContext, WorkflowLevelOptions } from './run-context';
 import type { ScopedCapabilityMismatch } from './capability-preflight';
 
 export function applyPresetOptions(
@@ -49,7 +49,7 @@ export function applyPresetOptions(
   node: DagNode,
   declaredEffort: EffortLevel | undefined,
   nodeConfig: NodeConfig
-): PresetEffortRejection | undefined {
+): void {
   if (!preset) return;
 
   // An effort declared on the node or workflow outranks the preset's. Passed in
@@ -66,50 +66,41 @@ export function applyPresetOptions(
   if (!decision.ok) {
     // Warn rather than silently drop it — fail-loud per the project's fail-fast
     // guideline. `unsupported` means the resolved provider has no reasoning
-    // control at all (e.g. a `tiers:` entry sets `effort` on an OpenCode tier).
+    // control at all (e.g. a `tiers:` entry sets `effort` on such a provider's tier).
     getLog().warn(
       { provider, effort: preset.effort, nodeId: node.id, valid: decision.valid },
       decision.reason === 'unsupported'
         ? 'dag.preset_effort_unsupported'
         : 'dag.preset_effort_unknown'
     );
-    return decision;
+    return;
   }
   nodeConfig.effort = preset.effort;
-  return undefined;
-}
-
-/** The provider diagnoses invalid selected JSON; inspection only supplies filtering names. */
-export function parseMcpServerNames(raw: string, fullPath: string): string[] | undefined {
-  try {
-    const serverMap = mcpServerMap(JSON.parse(raw));
-    if (serverMap.ok) return Object.keys(serverMap.servers);
-    getLog().debug({ error: serverMap.error, fullPath }, 'dag.mcp_config_read_failed');
-  } catch (err) {
-    getLog().debug({ err, fullPath }, 'dag.mcp_config_read_failed');
-  }
-  return undefined;
 }
 
 /** What a node's `mcp:` declaration hands its provider for one attempt. */
 export type NodeMcpResolution =
   | Extract<McpPathResolution, { kind: 'read_error' }>
   | { kind: 'none' }
-  /** The provider loads `path`; `servers` are the names the file declares, if readable. */
-  | { kind: 'load'; path: string; servers: Set<string> }
+  /**
+   * The provider loads `path`; `servers` are the names the file declares, if usable.
+   * `invalid` is why the provider will refuse the file, when it will.
+   */
+  | { kind: 'load'; path: string; servers: Set<string>; invalid?: string }
   | { kind: 'missing'; path: string; servers: Set<string>; diagnostic: string }
   /** An optional declaration the node runs without. */
   | { kind: 'unavailable'; fullPath: string; record: McpUnavailable; diagnostic?: string };
 
 /**
  * Decide whether a node's MCP servers reach its provider. Missing required files and
- * readable invalid JSON still reach the provider for diagnosis; I/O errors retain their
- * cause for the executor. An optional declaration is withheld when the provider cannot
- * load MCP servers, or when its config file does not exist.
+ * readable invalid config still reach the provider, which refuses them; `invalid` and
+ * `diagnostic` carry the reason so `archon validate` reports the same one. I/O errors
+ * retain their cause for the executor. An optional declaration is withheld when the
+ * provider cannot load MCP servers, or when its config file does not exist.
  */
 export async function resolveNodeMcp(
   mcp: NodeMcp | undefined,
-  capabilities: ProviderCapabilities,
+  capabilities: Pick<ProviderCapabilities, 'mcp'>,
   cwd: string,
   homeYamlDirectory?: string,
   verifiedFiles?: ReadonlySet<string>
@@ -124,8 +115,9 @@ export async function resolveNodeMcp(
     capturedSourceReadGuard(verifiedFiles)
   );
   const fullPath = selected.kind === 'missing' ? selected.attemptedPaths[0] : selected.path;
-  const servers =
-    selected.kind === 'found' ? parseMcpServerNames(selected.content, fullPath) : undefined;
+  const parsed =
+    selected.kind === 'found' ? parseMcpConfigText(selected.content, fullPath) : undefined;
+  const servers = parsed?.ok ? Object.keys(parsed.servers) : parsed?.serverNames;
   if (optional && !capabilities.mcp) {
     return {
       kind: 'unavailable',
@@ -146,7 +138,12 @@ export async function resolveNodeMcp(
     }
     return { kind: 'missing', path: fullPath, servers: new Set(), diagnostic };
   }
-  return { kind: 'load', path: fullPath, servers: new Set(servers) };
+  return {
+    kind: 'load',
+    path: fullPath,
+    servers: new Set(servers),
+    ...(parsed?.ok === false ? { invalid: parsed.error } : {}),
+  };
 }
 
 /** Where one provider looks for a node's skills. `sources` undefined keeps every declared root. */
@@ -166,6 +163,25 @@ export function enabledSkillSearchRoots(scope: SkillResolutionScope): string[] {
     includeUser: sources?.includes('user') ?? true,
     env,
   });
+}
+
+/**
+ * The setting-source scopes whose skill roots a node's provider searches: the node's
+ * own `settingSources`, else the install's `assistants.<provider>.settingSources`,
+ * else the default. Undefined for a provider without the capability, which keeps every
+ * declared root.
+ */
+export function nodeSkillSources(
+  node: DagNode,
+  capabilities: Pick<ProviderCapabilities, 'settingSources'>,
+  assistant: unknown
+): readonly ('project' | 'user')[] | undefined {
+  if (!capabilities.settingSources) return undefined;
+  const configured =
+    assistant !== null && typeof assistant === 'object' && 'settingSources' in assistant
+      ? assistant.settingSources
+      : undefined;
+  return node.settingSources ?? parseSettingSources(configured) ?? DEFAULT_SETTING_SOURCES;
 }
 
 /** Names the provider receives, and the optional skills withheld from it. */
@@ -260,9 +276,10 @@ export async function resolveNodeProviderAndModel(
      */
     resolveAiText: (text: string) => string;
     /**
-     * Provider/model conflicts already reported this run. A conflict declared once at
-     * workflow level is collapsed onto every node (#1764), so without de-duplication one
-     * authoring mistake produces one chat message per node.
+     * Provider/model conflicts already reported this run, seeded with the workflow-level
+     * one run dispatch reports. A conflict declared once at workflow level is collapsed
+     * onto every node (#1764), so without de-duplication one authoring mistake produces
+     * one chat message per node.
      */
     warnedProviderConflicts: Set<string> | undefined;
   }
@@ -293,7 +310,7 @@ export async function resolveNodeProviderAndModel(
     assistantModelDefaults(config),
     ctx.aiProfile
   );
-  const { provider, model, preset: effectivePreset, declaredEffort } = resolution;
+  const { provider, model, preset: effectivePreset, declaredEffort, effort } = resolution;
   if (resolution.providerConflict) {
     await warnProviderConflict(ctx, node, resolution.providerConflict, warnedProviderConflicts);
   }
@@ -301,7 +318,12 @@ export async function resolveNodeProviderAndModel(
   // Get provider capabilities for capability warnings (static lookup, no instantiation)
   const caps = requireProvider(providers, provider).capabilities;
   assertDispatchCapabilities(ctx, node, provider, caps);
-  const unsupported = unsupportedCapabilities(ctx, node, provider, caps, declaredEffort);
+  const ignored = ignoredNodeFields(node, provider, caps, {
+    effort,
+    effortOrigin: resolution.effortOrigin,
+    workflowOptions: workflowLevelOptions,
+    envVars: config.envVars,
+  }).map(({ field }) => field);
 
   const aiFields = resolveNodeAiFields(node, workflowLevelOptions, resolveAiText);
   const baseOptions = baseQueryOptions(ctx, node, model, aiFields);
@@ -309,18 +331,8 @@ export async function resolveNodeProviderAndModel(
 
   // Pass assistantConfig from config — provider parses internally
   const assistantConfig: Record<string, unknown> = { ...(config.assistants[provider] ?? {}) };
-  const presetEffortRejection = applyPresetOptions(
-    providers,
-    provider,
-    effectivePreset,
-    node,
-    declaredEffort,
-    nodeConfig
-  );
-  if (presetEffortRejection?.reason === 'unsupported') {
-    unsupported.push('effort');
-  }
-  if (unsupported.length > 0) await warnUnsupportedCapabilities(ctx, node, provider, unsupported);
+  applyPresetOptions(providers, provider, effectivePreset, node, declaredEffort, nodeConfig);
+  if (ignored.length > 0) await warnIgnoredFields(ctx, node, provider, ignored);
 
   // `webSearchMode:` has no node-level form and no other consumer, so the
   // workflow-level value is the only value — written only where it is read.
@@ -349,7 +361,7 @@ async function warnProviderConflict(
   conflict: NonNullable<NodeModelResolution['providerConflict']>,
   warnedProviderConflicts: Set<string> | undefined
 ): Promise<void> {
-  const conflictKey = `${conflict.declared}|${conflict.resolved}|${conflict.modelRef}`;
+  const conflictKey = providerConflictKey(conflict);
   if (warnedProviderConflicts?.has(conflictKey)) return;
   warnedProviderConflicts?.add(conflictKey);
   const workflowRunId = ctx.workflowRun.id;
@@ -365,7 +377,7 @@ async function warnProviderConflict(
   const delivered = await safeSendMessage(
     ctx.platform,
     ctx.conversationId,
-    `Warning: Node '${node.id}' sets provider '${conflict.declared}' but model '${conflict.modelRef}' resolves to provider '${conflict.resolved}' — using '${conflict.resolved}'.`,
+    `Warning: ${providerConflictMessage(`Node '${node.id}'`, conflict)}`,
     { workflowId: workflowRunId, nodeName: node.id }
   );
   if (!delivered) {
@@ -401,51 +413,94 @@ function assertDispatchCapabilities(
   }
 }
 
-/** Fields the node sets that its provider does not support, so they will be ignored. */
-function unsupportedCapabilities(
-  ctx: Pick<ProviderResolutionContext, 'config' | 'workflowLevelOptions'>,
+/** What the ignored-field decision reads besides the node and its provider. */
+export interface IgnoredFieldContext {
+  /** The reasoning depth the node asks for: declared on it or its workflow, else its tier's. */
+  effort: EffortLevel | undefined;
+  /** Where `effort` came from, as the resolution chain reports it. */
+  effortOrigin: ResolutionOrigin;
+  workflowOptions: Pick<WorkflowLevelOptions, 'fallbackModel' | 'sandbox' | 'webSearchMode'>;
+  envVars: Record<string, string> | undefined;
+}
+
+/** A field the provider ignores, and where the node got it. */
+export interface IgnoredField {
+  field: string;
+  /** `model ref` is the node's tier or `@alias`; `config` is the install's env vars. */
+  source: 'node' | 'workflow' | 'model ref' | 'config';
+}
+
+/**
+ * Fields the node sets that its provider does not support, so the run ignores them.
+ * The run warns with this list when it dispatches the node and `archon validate`
+ * reports the same list, so neither can name a field the other does not.
+ */
+export function ignoredNodeFields(
   node: DagNode,
   provider: string,
   caps: ProviderCapabilities,
-  declaredEffort: EffortLevel | undefined
-): string[] {
-  const { config, workflowLevelOptions } = ctx;
-  const capChecks: [string, keyof ProviderCapabilities, boolean][] = [
+  { effort, effortOrigin, workflowOptions, envVars }: IgnoredFieldContext
+): IgnoredField[] {
+  const inherited = (own: unknown, workflow: unknown): IgnoredField['source'] | undefined =>
+    own !== undefined ? 'node' : workflow !== undefined ? 'workflow' : undefined;
+  const capChecks: [string, keyof ProviderCapabilities, IgnoredField['source'] | undefined][] = [
     [
       'allowed_tools/denied_tools',
       'toolRestrictions',
-      node.allowed_tools !== undefined || node.denied_tools !== undefined,
+      node.allowed_tools !== undefined || node.denied_tools !== undefined ? 'node' : undefined,
     ],
-    ['hooks', 'hooks', node.hooks !== undefined],
-    ['agents', 'agents', node.agents !== undefined],
-    ['effort', 'effortControl', declaredEffort !== undefined],
-    ['maxBudgetUsd', 'costControl', node.maxBudgetUsd !== undefined],
+    ['hooks', 'hooks', inherited(node.hooks, undefined)],
+    ['agents', 'agents', inherited(node.agents, undefined)],
+    [
+      'effort',
+      'effortControl',
+      effort === undefined
+        ? undefined
+        : effortOrigin === 'workflow' || effortOrigin === 'model ref'
+          ? effortOrigin
+          : 'node',
+    ],
+    ['maxBudgetUsd', 'costControl', inherited(node.maxBudgetUsd, undefined)],
     [
       'fallbackModel',
       'fallbackModel',
-      (node.fallbackModel ?? workflowLevelOptions.fallbackModel) !== undefined,
+      inherited(node.fallbackModel, workflowOptions.fallbackModel),
     ],
-    ['sandbox', 'sandbox', (node.sandbox ?? workflowLevelOptions.sandbox) !== undefined],
-    ['settingSources', 'settingSources', node.settingSources !== undefined],
-    ['env', 'envInjection', (config.envVars && Object.keys(config.envVars).length > 0) === true],
+    ['sandbox', 'sandbox', inherited(node.sandbox, workflowOptions.sandbox)],
+    ['settingSources', 'settingSources', inherited(node.settingSources, undefined)],
+    [
+      'env',
+      'envInjection',
+      envVars !== undefined && Object.keys(envVars).length > 0 ? 'config' : undefined,
+    ],
   ];
-  const unsupported = capChecks.filter(([, cap, isSet]) => isSet && !caps[cap]).map(([f]) => f);
+  const ignored = capChecks.flatMap(([field, cap, source]) =>
+    source !== undefined && !caps[cap] ? [{ field, source }] : []
+  );
 
   // `webSearchMode:` is Codex's alone — no other provider reads it, and #2556
   // decided it keeps no node-level form, making it the single workflow-level
   // field with no per-node counterpart. There is deliberately no
   // ProviderCapabilities axis for one provider's one field, so capChecks above
-  // cannot see it. Surfacing it here reuses the existing loud-mismatch path so a
-  // workflow that declares it on a node that cannot read it gets the same
-  // warning every other capability mismatch produces, instead of a silent no-op.
+  // cannot see it.
   //
   // Reasoning depth is NOT in this category any more: the loader translates the
   // deprecated `modelReasoningEffort:` into `effort:`, so the executor sees one
   // provider-agnostic field and needs no Codex branch for it.
-  if (provider !== 'codex' && workflowLevelOptions.webSearchMode !== undefined) {
-    unsupported.push('webSearchMode');
+  if (provider !== 'codex' && workflowOptions.webSearchMode !== undefined) {
+    ignored.push({ field: 'webSearchMode', source: 'workflow' });
   }
-  return unsupported;
+  return ignored;
+}
+
+/** The warning for fields a node's provider ignores, as the run sends it and validate reports it. */
+export function ignoredFieldsMessage(
+  nodeId: string,
+  provider: string,
+  fields: readonly string[]
+): string {
+  const one = fields.length === 1;
+  return `Node '${nodeId}' uses ${fields.join(', ')} but ${provider} doesn't support ${one ? 'it' : 'them'} — ${one ? 'this will be' : 'these will be'} ignored.`;
 }
 
 interface NodeAiFields {
@@ -523,7 +578,7 @@ function buildNodeConfig(
   workflowLevelOptions: ProviderResolutionContext['workflowLevelOptions'],
   caps: ProviderCapabilities,
   declaredEffort: EffortLevel | undefined,
-  { systemPrompt, agents, fallbackModel }: NodeAiFields
+  { agents, fallbackModel }: NodeAiFields
 ): NodeConfig {
   return {
     nodeId: node.id,
@@ -543,7 +598,7 @@ function buildNodeConfig(
     allowed_tools: node.allowed_tools,
     denied_tools: node.denied_tools,
     // Dropped for a provider with no reasoning control, matching what the preset
-    // path does in `applyPresetOptions`. `unsupportedCapabilities` has already told
+    // path does in `applyPresetOptions`. `ignoredNodeFields` has already told
     // the author it will be ignored; writing it anyway would make `node_started`
     // report a depth that was never applied, and would leave declared and preset
     // effort behaving oppositely on the same provider.
@@ -552,24 +607,26 @@ function buildNodeConfig(
     betas: node.betas ?? workflowLevelOptions.betas,
     output_format: node.output_format,
     maxBudgetUsd: node.maxBudgetUsd,
-    systemPrompt,
     fallbackModel,
     settingSources: node.settingSources,
   };
 }
 
-async function warnUnsupportedCapabilities(
+async function warnIgnoredFields(
   ctx: Pick<ProviderResolutionContext, 'platform' | 'conversationId' | 'workflowRun'>,
   node: DagNode,
   provider: string,
-  unsupported: readonly string[]
+  ignored: readonly string[]
 ): Promise<void> {
   const workflowRunId = ctx.workflowRun.id;
-  getLog().warn({ nodeId: node.id, provider, unsupported }, 'dag.unsupported_capabilities');
+  getLog().warn(
+    { nodeId: node.id, provider, unsupported: ignored },
+    'dag.unsupported_capabilities'
+  );
   const delivered = await safeSendMessage(
     ctx.platform,
     ctx.conversationId,
-    `Warning: Node '${node.id}' uses ${unsupported.join(', ')} but ${provider} doesn't support ${unsupported.length === 1 ? 'it' : 'them'} — ${unsupported.length === 1 ? 'this will be' : 'these will be'} ignored.`,
+    `Warning: ${ignoredFieldsMessage(node.id, provider, ignored)}`,
     { workflowId: workflowRunId, nodeName: node.id }
   );
   if (!delivered) {
@@ -584,8 +641,7 @@ async function warnUnsupportedCapabilities(
  * `assistants.<provider>.modelReasoningEffort` from config.yaml never enters nodeConfig,
  * so it stays the fallback.
  *
- * Providers clamp a rung their SDK lacks (`ultra` → `max` on Claude/Pi or `xhigh` on
- * Copilot), and this reports the declared rung rather than the clamped one — consistent
+ * Providers clamp a rung their SDK lacks (`ultra` → `max` on Claude/Pi), and this reports the declared rung rather than the clamped one — consistent
  * across providers, and no longer able to name a field the provider ignored, which was
  * the #2395 failure mode.
  */

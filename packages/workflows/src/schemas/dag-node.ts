@@ -39,6 +39,7 @@ import { validateNodeHooks } from './hooks';
 import type { AgentNode } from './agent-node';
 import {
   dagNodeBaseSchema,
+  NODE_ASKS_PROPERTY,
   isNodeContextResume,
   isNodeContextSame,
   nodeContextResumeSchema,
@@ -404,10 +405,23 @@ export const dagNodeSchema: z.ZodType<DagNode | IncludeDirective> = z
  * The field-path contract a node's own definition declares for its output. A
  * loop_group's `output_format` is not applied to the group's own output, so it declares
  * none. A `workflow:` node has no schema; its contract is the child's, carried at run
- * time.
+ * time. An `asks: true` node declares the engine's `asks` property too, also before the
+ * workflow is resolved and the property added (`withEngineResultSchemas`); its paths are
+ * the same whatever options the workflow declares.
  */
 export function definedOutputPaths(node: DagNode): DeclaredOutputPaths | undefined {
-  return isLoopGroupNode(node) ? undefined : declaredOutputPathsFromSchema(node.output_format);
+  if (isLoopGroupNode(node)) return undefined;
+  const schema = node.output_format;
+  if (node.asks !== true || schema === undefined) return declaredOutputPathsFromSchema(schema);
+  const properties = schema.properties;
+  // Only the name: the paths below an ask list are none, whatever its shape.
+  return declaredOutputPathsFromSchema({
+    ...schema,
+    properties: {
+      ...(properties !== null && typeof properties === 'object' ? properties : {}),
+      [NODE_ASKS_PROPERTY]: {},
+    },
+  });
 }
 
 // ---------------------------------------------------------------------------

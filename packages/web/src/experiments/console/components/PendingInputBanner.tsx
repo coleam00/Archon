@@ -6,11 +6,17 @@ import { ApprovalContext } from './ApprovalContext';
 import { RunActionBar } from './RunActionBar';
 import { AttentionAnswerPanel } from './AttentionAnswerPanel';
 import { ApprovalPanel } from './ApprovalPanel';
+import { AttentionEntryList } from './AttentionEntryList';
 import { ItemAsksSection, type ItemAsks } from './ItemAsksSection';
 import * as skill from '../skills';
-import { HttpError } from '../lib/http';
+import { errorDetail } from '../lib/http';
 import { invalidate } from '../store/cache';
-import { runDetailPath, type OwnerLostHolder, type Run } from '../primitives/run';
+import {
+  runDetailPath,
+  type AttentionEntry,
+  type OwnerLostHolder,
+  type Run,
+} from '../primitives/run';
 import { shortRunId, formatElapsed, elapsedSince } from '../lib/format';
 import { runStatusLabel } from '../lib/run-status';
 
@@ -24,6 +30,11 @@ interface PendingInputBannerProps {
   onDismiss: (runId: string) => void;
   /** Asks completed runs left on items; they have no run card of their own. */
   itemAsks: ItemAsks;
+}
+
+interface PendingInputListProps extends PendingInputBannerProps {
+  /** Entries no run holds that are not asks, such as stopped items; read-only. */
+  entries?: readonly AttentionEntry[];
 }
 
 /**
@@ -79,12 +90,14 @@ export function PendingInputBanner({
 export function PendingInputList({
   runs,
   ownerLost = [],
+  entries = [],
   showProject,
   onDismiss,
   itemAsks,
-}: PendingInputBannerProps): ReactElement {
+}: PendingInputListProps): ReactElement {
   return (
     <>
+      <AttentionEntryList entries={entries} showProject={showProject} />
       {ownerLost.map(holder => (
         <OwnerLostCard key={holder.runId} holder={holder} showProject={showProject} />
       ))}
@@ -220,13 +233,7 @@ function OwnerLostCard({
       else await skill.abandonRun(holder.runId);
       invalidate('runs');
     } catch (e: unknown) {
-      setError(
-        e instanceof HttpError && e.serverError !== undefined
-          ? e.serverError
-          : e instanceof Error
-            ? e.message
-            : 'Action failed.'
-      );
+      setError(errorDetail(e));
     } finally {
       setBusy(false);
     }

@@ -573,6 +573,56 @@ export function describeSqlStatusReadConformance(
     }
   });
 
+  test('the pull request a binding starts on is read back, and kept when its intent is rebuilt', async () => {
+    const harness = await makeHarness();
+    try {
+      const { store } = harness;
+      const receiptId = randomUUID();
+      const checkoutPr = { repo: { host: 'github.com', path: 'acme/widgets' }, number: 7 };
+      const intent = {
+        bindingId: 'inspect',
+        bindingRevision: '1',
+        hostId: 'host',
+        runAsUserId: 'operator',
+        resource: 'inspect',
+        overlap: 'queue' as const,
+        launch: {
+          cwd: '/c',
+          workflowName: 'inspect',
+          inputs: {},
+          isolation: { kind: 'default' as const },
+        },
+      };
+      await store.acceptStartReceipt({
+        receipt: {
+          id: receiptId,
+          sourceInstanceId: 'source',
+          deliveryId: null,
+          contentDigest: receiptId,
+          receivedAt: new Date().toISOString(),
+          occurredAt: null,
+          sourceActor: null,
+        },
+        outcome: 'matched',
+        bindings: [{ ...intent, checkoutPr }],
+      });
+      const stored = async () => (await store.getStartReceipt(receiptId))?.bindings[0]?.intent;
+      expect((await stored())?.checkoutPr).toEqual(checkoutPr);
+      const identity = { receiptId, bindingId: 'inspect', ownerId: 'owner' };
+      expect(await store.claimStartBindingPreparation(identity)).toBe(true);
+      // A trigger file's rebuilt intent names no pull request; the recorded one stays.
+      expect(
+        await store.replaceStartBindingIntent({
+          ...identity,
+          intent: { ...intent, bindingRevision: '2' },
+        })
+      ).toBe(true);
+      expect(await stored()).toMatchObject({ bindingRevision: '2', checkoutPr });
+    } finally {
+      await harness.close();
+    }
+  });
+
   test('a queued request whose launch does not read is named, blocks those behind it, and can be withdrawn', async () => {
     const harness = await makeHarness();
     try {

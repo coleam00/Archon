@@ -160,7 +160,11 @@ test('file host records persist across hosts and released worktrees fence pendin
     metadata: { worktree_creation_id: 'proof', worktree_branch_created: true, adopted: true },
   });
   expect(await reopened.records.isolation.countActiveByCodebase(codebase.id)).toBe(1);
-  await reopened.records.isolation.updateStatus(env.id, 'destroyed');
+  const current = await reopened.records.isolation.getById(env.id);
+  if (!current) throw new Error('expected the registration');
+  await reopened.records.isolation.withCheckoutRemoval(current, { force: true }, markDestroyed =>
+    markDestroyed()
+  );
   const run = await reopened.deps.store.createWorkflowRun({
     workflow_name: 'test',
     user_message: '',
@@ -181,6 +185,43 @@ test('file host records persist across hosts and released worktrees fence pendin
     status: 'running',
   });
 });
+
+test.each(['failed', 'paused'] as const)(
+  'a %s run whose worktree records are destroyed is refused on resume and keeps its status',
+  async status => {
+    const home = roots(await mkdtemp(join(tmpdir(), 'file-host-resume-')));
+    process.env.ARCHON_HOME = home;
+    process.env.DATABASE_URL = '';
+    process.env.GITHUB_APP_ID = '';
+    const host = await createFileWorkflowHost(join(home, 'store'));
+    const codebase = await host.records.codebases.createCodebase({ name: 'p', default_cwd: home });
+    const env = await host.records.isolation.create({
+      codebase_id: codebase.id,
+      workflow_type: 'task',
+      workflow_id: 'run',
+      working_path: join(home, 'checkout'),
+      branch_name: toBranchName('feature'),
+    });
+    const { store } = host.deps;
+    const run = await store.createWorkflowRun({
+      workflow_name: 'test',
+      user_message: '',
+      codebase_id: codebase.id,
+      working_path: env.working_path,
+    });
+    await store.claimPendingWorkflowRun(run.id);
+    if (status === 'failed') await store.failWorkflowRun(run.id, 'boom');
+    else await store.pauseWorkflowRun(run.id, { nodeId: 'gate', pauseId: 'pause', message: 'Go?' });
+    await host.records.isolation.withCheckoutRemoval(env, { force: true }, markDestroyed =>
+      markDestroyed()
+    );
+    await expect(store.resumeWorkflowRun(run.id)).rejects.toMatchObject({
+      name: 'ResumeCheckoutReleasedError',
+      status,
+    });
+    expect((await store.getWorkflowRun(run.id))?.status).toBe(status);
+  }
+);
 
 test('two file hosts cannot register owners of the same project storage', async () => {
   const home = roots(await mkdtemp(join(tmpdir(), 'file-host-storage-')));
@@ -283,36 +324,6 @@ test('file adoption metadata refuses a replaced registration, including the same
   }
 });
 
-test('file host retires only the observed worktree registration', async () => {
-  const home = roots(await mkdtemp(join(tmpdir(), 'file-retire-')));
-  process.env.ARCHON_HOME = home;
-  process.env.DATABASE_URL = '';
-  process.env.GITHUB_APP_ID = '';
-  const store = (await createFileWorkflowHost(join(home, 'store'))).records.isolation;
-  const input = {
-    codebase_id: 'cb',
-    workflow_type: 'task' as const,
-    workflow_id: 'run',
-    working_path: home,
-    branch_name: toBranchName('task'),
-  };
-  const observed = await store.create(input);
-  const replacement = await store.create(input);
-  expect(replacement.id).toBe(observed.id);
-  await expect(store.markWorktreeDestroyed(observed)).rejects.toThrow('changed during cleanup');
-  expect(await store.getById(observed.id)).toEqual(replacement);
-  await store.markWorktreeDestroyed(replacement);
-  expect((await store.getById(replacement.id))?.status).toBe('destroyed');
-  await store.markWorktreeDestroyed(replacement);
-  const destroyed = (await store.getById(replacement.id))!;
-  await store.markWorktreeDestroyed(destroyed);
-  expect(await store.getById(replacement.id)).toEqual(destroyed);
-  await expect(store.markWorktreeDestroyed(observed)).rejects.toThrow('changed during cleanup');
-  await expect(store.updateMetadata(destroyed.id, { adopted: true }, destroyed)).rejects.toThrow(
-    'changed during adoption'
-  );
-});
-
 test('file cleanup validates the selected registration before invoking removal', async () => {
   const home = roots(await mkdtemp(join(tmpdir(), 'file-cleanup-')));
   process.env.ARCHON_HOME = home;
@@ -330,14 +341,14 @@ test('file cleanup validates the selected registration before invoking removal',
   const replacement = await store.create(input);
   let removed = false;
   await expect(
-    store.withWorktreeRegistration(original, async mark => {
+    store.withCheckoutRemoval(original, {}, async mark => {
       removed = true;
       await mark();
     })
   ).rejects.toThrow('changed during cleanup');
   expect(removed).toBe(false);
   expect(await store.getById(replacement.id)).toEqual(replacement);
-  await store.withWorktreeRegistration(replacement, async mark => {
+  await store.withCheckoutRemoval(replacement, {}, async mark => {
     await mark();
   });
   expect((await store.getById(replacement.id))?.status).toBe('destroyed');
@@ -363,7 +374,7 @@ test('file worktree cleanup excludes replacement until removal finishes', async 
   const observed = await first.create(input);
   const entered = Promise.withResolvers<boolean>();
   const release = Promise.withResolvers<void>();
-  const cleanup = first.withWorktreeRegistration(observed, async markDestroyed => {
+  const cleanup = first.withCheckoutRemoval(observed, {}, async markDestroyed => {
     entered.resolve(
       await access(join(root, 'lock')).then(
         () => true,
@@ -492,7 +503,7 @@ test('file checkout removal releases the registration lock before removing', asy
   expect(await first.records.codebases.listCodebases()).toHaveLength(1);
 });
 
-test('file host retirement is idempotent for a legacy registration and fences replacements', async () => {
+test('file host retires a legacy registration and fences replacements', async () => {
   const home = roots(await mkdtemp(join(tmpdir(), 'legacy-retire-')));
   process.env.ARCHON_HOME = home;
   process.env.DATABASE_URL = '';
@@ -511,11 +522,11 @@ test('file host retirement is idempotent for a legacy registration and fences re
     result: undefined,
     changes: { documents: { 'host/isolation.json': [observed] } },
   }));
-  await store.markWorktreeDestroyed(observed);
+  const retire = (row: typeof observed) =>
+    store.withCheckoutRemoval(row, {}, markDestroyed => markDestroyed());
+  await retire(observed);
   const destroyed = (await store.getById(observed.id))!;
-  await store.markWorktreeDestroyed(observed);
-  await store.markWorktreeDestroyed(destroyed);
-  expect(await store.getById(observed.id)).toEqual(destroyed);
+  expect(destroyed.status).toBe('destroyed');
   await expect(store.updateMetadata(destroyed.id, { adopted: true }, destroyed)).rejects.toThrow(
     'changed during adoption'
   );
@@ -524,7 +535,7 @@ test('file host retirement is idempotent for a legacy registration and fences re
     result: undefined,
     changes: { documents: { 'host/isolation.json': [replacement] } },
   }));
-  await expect(store.markWorktreeDestroyed(observed)).rejects.toThrow('changed during cleanup');
+  await expect(retire(observed)).rejects.toThrow('changed during cleanup');
   expect(await store.getById(observed.id)).toEqual(replacement);
 });
 
@@ -1005,7 +1016,9 @@ for (const [damage, owner] of [
 }
 
 /** A project whose `factory` pack declares forge needs, with one pending binding to `deliver`. */
-async function pendingForgeBinding() {
+async function pendingForgeBinding(
+  binding: { launch?: { isolation: { kind: 'default' } }; checkoutPr?: typeof prRef } = {}
+) {
   const root = roots(await mkdtemp(join(tmpdir(), 'host-forge-')));
   process.env.ARCHON_HOME = join(root, 'home');
   // Preparing a binding loads the project's config, which needs the host's policies and providers.
@@ -1022,6 +1035,21 @@ async function pendingForgeBinding() {
   );
   // A checkout with no remote names no forge.
   execFileSync('git', ['init', '-q', project]);
+  // A worktree start reads its definitions at the base branch's commit.
+  if (binding.launch)
+    for (const args of [
+      ['add', '-A'],
+      ['commit', '-qm', 'initial'],
+    ])
+      execFileSync('git', [
+        '-C',
+        project,
+        '-c',
+        'user.email=t@example.com',
+        '-c',
+        'user.name=T',
+        ...args,
+      ]);
   const host = await createFileWorkflowHost(join(root, 'host'));
   const store = host.deps.store;
   const user = await host.records.users.findOrCreateUserByPlatformIdentity('cli', 'operator');
@@ -1051,8 +1079,9 @@ async function pendingForgeBinding() {
           cwd: project,
           workflowName: 'deliver',
           inputs: {},
-          isolation: { kind: 'in-place' },
+          isolation: binding.launch?.isolation ?? { kind: 'in-place' },
         },
+        ...(binding.checkoutPr ? { checkoutPr: binding.checkoutPr } : {}),
       },
     ],
   });
@@ -1070,6 +1099,67 @@ async function pendingForgeBinding() {
     });
   return { store, receiptId, started, drain };
 }
+
+const prRef = { repo: { host: 'github.com', path: 'o/project' }, number: 7 };
+
+/** A `checkout: pr-head` binding whose pack forge check passes and whose head read answers `read`. */
+async function prHeadBinding(read: () => Promise<unknown>) {
+  const forgeAccess = await import('@archon/workflows/run-forge-access');
+  const prHeadStart = await import('@archon/workflows/pr-head-start');
+  const spies = [
+    spyOn(forgeAccess, 'assertRunForgeAccess').mockResolvedValue({}),
+    spyOn(prHeadStart, 'resolvePrHead').mockImplementation(read as never),
+  ];
+  const pending = await pendingForgeBinding({
+    launch: { isolation: { kind: 'default' } },
+    checkoutPr: prRef,
+  });
+  return { ...pending, restore: () => spies.forEach(spy => spy.mockRestore()) };
+}
+
+test('a binding on a pull request head records the head it read and cuts its lane there', async () => {
+  const head = { pr: prRef, commit: 'c'.repeat(40), ref: 'refs/pull/7/head' };
+  const { store, receiptId, started, drain, restore } = await prHeadBinding(async () => head);
+  try {
+    await drain();
+    expect(started).toHaveLength(1);
+    expect((await store.getWorkflowRun(started[0]!))?.metadata).toMatchObject({ pr_head: head });
+    const [binding] = (await store.getStartReceipt(receiptId))?.bindings ?? [];
+    const request = await store.getResourceStartRequest(binding?.disposition?.requestId ?? '');
+    expect(request?.launch.execution.isolation).toEqual({
+      kind: 'worktree',
+      fromBranch: head.commit,
+    });
+  } finally {
+    restore();
+  }
+});
+
+test('a binding on a pull request head its forge cannot read is refused before admission', async () => {
+  const { PrHeadUnavailableError } = await import('@archon/workflows/pr-head-start');
+  const unsupported = {
+    reason: 'unsupported_op',
+    message: 'the plugin does not advertise pr.head',
+    unsupported: ['pr.head'],
+  };
+  const { store, receiptId, started, drain, restore } = await prHeadBinding(async () => {
+    throw new PrHeadUnavailableError(prRef, unsupported);
+  });
+  try {
+    await expect(drain()).rejects.toBeInstanceOf(ResourceStartDrainError);
+    expect(started).toEqual([]);
+    expect(await store.listQueuedResourceStartsForHost('host')).toEqual([]);
+    expect((await store.getStartReceipt(receiptId))?.bindings).toMatchObject([
+      {
+        status: 'rejected',
+        error: 'launch_preparation_failed',
+        forgeRefusal: { pack: 'deliver', failures: [unsupported] },
+      },
+    ]);
+  } finally {
+    restore();
+  }
+});
 
 test('a binding whose pack forge this checkout cannot reach is refused before admission', async () => {
   const { store, receiptId, started, drain } = await pendingForgeBinding();

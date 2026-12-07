@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from 'bun:test';
-import { HttpError } from '../lib/http';
+import { HttpError, errorDetail } from '../lib/http';
 import { createConversation, listConversations, sendMessage } from './conversations';
 
 const originalFetch = globalThis.fetch;
@@ -60,23 +60,21 @@ test('sends JSON messages and multipart messages with multiple browser files', a
   await sendMessage('web/1%', 'hello', files);
 });
 
-for (const [body, expected] of [
-  [JSON.stringify({ error: 'refused' }), 'refused'],
-  [JSON.stringify({ error: 42 }), '{"error":42}'],
-  ['<html>proxy</html>', '<html>proxy</html>'],
-  ['', 'HTTP 400'],
-  ['x'.repeat(250), `${'x'.repeat(200)}...`],
-]) {
-  test(`preserves multipart failure detail: ${expected.slice(0, 30)}`, async () => {
-    globalThis.window = { location: { origin: 'http://localhost' } } as Window & typeof globalThis;
-    globalThis.fetch = Object.assign(() => Promise.resolve(new Response(body, { status: 400 })), {
-      preconnect: originalFetch.preconnect,
-    });
-    await expect(sendMessage('web-1', 'hello', [new File(['a'], 'a.txt')])).rejects.toMatchObject({
-      name: HttpError.name,
-      status: 400,
-      path: '/api/conversations/web-1/message',
-      bodySnippet: expected,
-    });
-  });
-}
+test('a failed send with an attachment keeps the server message and detail', async () => {
+  globalThis.window = { location: { origin: 'http://localhost' } } as Window & typeof globalThis;
+  globalThis.fetch = Object.assign(
+    () =>
+      Promise.resolve(
+        Response.json(
+          { error: 'Attachment refused', detail: 'a.txt is too large' },
+          { status: 400 }
+        )
+      ),
+    { preconnect: originalFetch.preconnect }
+  );
+  const failure = await sendMessage('web-1', 'hello', [new File(['a'], 'a.txt')]).catch(
+    (e: unknown) => e
+  );
+  expect(failure).toBeInstanceOf(HttpError);
+  expect(errorDetail(failure)).toBe('Attachment refused: a.txt is too large');
+});

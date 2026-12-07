@@ -408,6 +408,7 @@ const resultMatchers: { [Op in ForgeOp]: ResultMatcher<Op> } = {
   'workitem.search': matchesSearch,
   'repo.overview': matchesOverview,
   'pr.merge-state': byRef,
+  'pr.head': (request, value) => sameRef(value.pr, request.ref),
   'pr.files': byRef,
   'repo.file': (request, value) =>
     sameRepo(value.repo, request.repo) &&

@@ -9,6 +9,7 @@ type WorkflowRunMetadata = components['schemas']['WorkflowRunMetadata'];
 type WorkflowApproval = NonNullable<WorkflowRunMetadata['approval']>;
 type WorkflowWait = NonNullable<WorkflowRunMetadata['wait']>;
 type WorkflowRunStopReason = NonNullable<WorkflowRunMetadata['stop_reason']>;
+type CancelledByNodeMetadata = components['schemas']['CancelledByNodeMetadata'];
 type WorkflowWaitOwnerField =
   | 'owner'
   | 'nodeId'
@@ -120,6 +121,11 @@ export interface Run {
    * run interrupted by a signal is still `failed`, and still resumable.
    */
   stopReason?: WorkflowRunStopReason | null;
+  /** The run's own `cancel:` node that ended it, and why (#6669); null for any other ending. */
+  cancelledByNode?: {
+    nodeId: CancelledByNodeMetadata['node_id'];
+    reason: CancelledByNodeMetadata['reason'];
+  } | null;
   /**
    * Run-tree parent (#2121 Phase 2). Set when this run is a `workflow:` sub-run
    * spawned by a parent run's node; null for top-level runs. Drives the "child of"
@@ -327,7 +333,13 @@ export function toRun(raw: RawWorkflowRun): Run {
     toolCallAttention: raw.status === 'running' ? (raw.metadata?.tool_call_attention ?? []) : [],
     ...readCurrentPause(raw),
     stopReason: raw.metadata?.stop_reason ?? null,
+    cancelledByNode: readCancelledByNode(raw.metadata),
   };
+}
+
+function readCancelledByNode(meta: WorkflowRunMetadata | undefined): Run['cancelledByNode'] {
+  const ending = meta?.cancelled_by_node;
+  return ending == null ? null : { nodeId: ending.node_id, reason: ending.reason };
 }
 
 export interface ListRunsOptions {
@@ -365,10 +377,36 @@ export interface OwnerLostHolder {
   observedStatus: Extract<AttentionQueueItem, { kind: 'owner_lost' }>['observedStatus'];
 }
 
+/**
+ * An item no run holds that is not an ask: a stopped item, a refused or lost start, an overdue
+ * wait, an unreadable queued start, or due continuations no waker resumes. No answer form fits
+ * it; what moves it on is a command, which its `lines` name.
+ */
+type EntryItem = Exclude<AttentionQueueItem, { run: unknown } | { kind: 'attention' }>;
+
+function isEntryItem(item: AttentionQueueItem): item is EntryItem {
+  return item.kind !== 'attention' && !('run' in item);
+}
+
+export interface AttentionEntry {
+  ref: string;
+  kind: EntryItem['kind'];
+  project: EntryItem['project'];
+  item: EntryItem['item'];
+  pausedAt: string | null;
+  /**
+   * What `archon workflow attention` prints under the entry's heading, next step included, as
+   * the server wrote it. The console draws these lines and never words an entry itself.
+   */
+  lines: string[];
+}
+
 export interface RunsAttention {
   runs: Run[];
   ownerLost: OwnerLostHolder[];
   asks: ItemAsk[];
+  /** Everything else no run holds, with its text. */
+  entries: AttentionEntry[];
   /** Each listed ref the caller may not answer, with the server's reason. */
   answerRefusals: AttentionResponse['answerRefusals'];
   /** The id of every item the list holds open, whether a run or an ask holds it. */
@@ -394,4 +432,27 @@ export function toOwnerLostHolders(items: AttentionQueueItem[]): OwnerLostHolder
         ]
       : []
   );
+}
+
+/**
+ * The listed entries (`AttentionEntry`) with the server's text for each. An entry the server
+ * sent no text for breaks the response's contract, so it throws rather than vanish from the page.
+ */
+export function toAttentionEntries(
+  items: AttentionQueueItem[],
+  lines: AttentionResponse['lines']
+): AttentionEntry[] {
+  return items.filter(isEntryItem).map(item => {
+    const text = lines[item.ref];
+    if (text === undefined)
+      throw new Error(`Attention endpoint listed ${item.ref} without its text`);
+    return {
+      ref: item.ref,
+      kind: item.kind,
+      project: item.project,
+      item: item.item,
+      pausedAt: item.pausedAt,
+      lines: text,
+    };
+  });
 }

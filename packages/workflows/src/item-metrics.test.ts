@@ -13,6 +13,7 @@ function run(workflow: string, startedAt: string, outcome: string | null = null)
     outcome,
     startedAt,
     completedAt: startedAt,
+    cancelledByNode: null,
     cause: null,
     awaitingExecution: null,
     startLimit: null,
@@ -22,6 +23,7 @@ function run(workflow: string, startedAt: string, outcome: string | null = null)
     hasResult: false,
     resultCommit: null,
     changeSize: null,
+    prHead: null,
   };
 }
 
@@ -37,6 +39,7 @@ function read(key: string, runs: ItemRun[], mergedAt: string | null): ItemRead {
     startLimits: [],
     waits: [],
     held: [],
+    preparing: [],
     questions: [],
     answers: [],
     links: [],

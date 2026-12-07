@@ -6,6 +6,7 @@ import type { ForgeRequest } from '@archon/forge/operations';
 import { githubPluginMetadata, handleGithubOperation } from './operations';
 import { readRequiredContexts } from './required-checks';
 import type { Fetch } from './api';
+import { pull } from './lifecycle-fixture';
 
 const invalidRemotePaths = [
   'team',
@@ -98,6 +99,7 @@ describe('GitHub outbound producer', () => {
         'pr.reviews',
         'pr.threads',
         'pr.merge-state',
+        'pr.head',
         'pr.files',
         'repo.file',
         'pr.thread.reply',
@@ -519,6 +521,47 @@ test('passes the public read conformance kit for an external-status-only reposit
     ]
   );
   expect(failures).toEqual([]);
+});
+
+test('passes the pr.head conformance kit for a same-repository and a fork pull request', async () => {
+  const { runForgePrHeadConformance } = await import('@archon/forge/conformance');
+  const repo = { host: 'github.com', path: 'archon/test' };
+  const fork = pull({
+    number: 8,
+    head: { ref: 'main', sha: 'f'.repeat(40), repo: { full_name: 'contributor/test' } },
+  });
+  const failures = await runForgePrHeadConformance(
+    request =>
+      handleGithubOperation(request, {
+        token: 'fixture',
+        fetch: async input => {
+          const url = String(input);
+          if (url.endsWith('/repos/archon/test/pulls/7'))
+            return json(pull({ head: { ref: 'feature', sha: 'a'.repeat(40), repo: null } }));
+          if (url.endsWith('/repos/archon/test/pulls/8')) return json(fork);
+          return json({ message: 'Not Found' }, 404);
+        },
+      }),
+    githubPluginMetadata,
+    [
+      {
+        name: 'same repository',
+        request: { operationId: 'head-7', op: 'pr.head', ref: { repo, number: 7 } },
+        expected: { revision: 'a'.repeat(40), ref: 'refs/pull/7/head' },
+      },
+      {
+        name: 'fork',
+        request: { operationId: 'head-8', op: 'pr.head', ref: { repo, number: 8 } },
+        expected: { revision: 'f'.repeat(40), ref: 'refs/pull/8/head' },
+      },
+    ]
+  );
+  expect(failures).toEqual([]);
+  const missing = await handleGithubOperation(
+    { operationId: 'head-9', op: 'pr.head', ref: { repo, number: 9 } },
+    { token: 'fixture', fetch: async () => json({ message: 'Not Found' }, 404) }
+  );
+  expect(missing).toMatchObject({ ok: false, error: { kind: 'not_found' } });
 });
 
 test.each([

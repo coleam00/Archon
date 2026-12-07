@@ -20,6 +20,14 @@ mock.module('./connection', () => ({
   getDatabaseType: () => 'postgresql' as const,
 }));
 
+// The checkout check is its own module's, proved on SQLite and PostgreSQL in the
+// removal-claim and live-run integration tests; here the checkout is never released.
+const shared = await import('./workflow-run-shared');
+mock.module('./workflow-run-shared', () => ({
+  ...shared,
+  runCheckoutReleased: mock(async () => false),
+}));
+
 import { currentExecutionOwner, WorkflowNotResumableError } from '@archon/workflows/store';
 import { testRunOwnerLease } from '@archon/workflows/store-conformance';
 import { listResumableRunsByParentConversation, resumeWorkflowRun } from './workflow-run-resume';

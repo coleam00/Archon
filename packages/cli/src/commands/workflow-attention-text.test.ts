@@ -1,12 +1,13 @@
 import { expect, test } from 'bun:test';
-import type { AttentionQueueItem, AttentionQueueScope } from '@archon/workflows/attention-queue';
+import type { AttentionQueueItem } from '@archon/workflows/attention-queue';
+import type { AttentionQueueScope } from '@archon/workflows/attention-query';
+import { refusedStartLines } from '@archon/workflows/attention-text';
 import type { AttentionStreamLine } from '@archon/workflows/attention-watch';
 import { workflowEventCursor } from '@archon/workflows/store';
 import {
   attentionItemLines,
   attentionListBlocks,
   attentionStreamText,
-  refusedStartLines,
 } from './workflow-attention-text';
 
 const scope: AttentionQueueScope = { kind: 'all' };
@@ -345,6 +346,11 @@ test('a refused start names its item, its reason and what moves it on', () => {
   expect(provider).toContain('on item issue-1');
   expect(provider).toContain('archon ai default <provider>');
   expect(provider).toContain('archon trigger inspect r-1');
+  // It says how it clears: a step on the item, or its binding firing again.
+  expect(provider).toContain(
+    'this clears when a step starts on item issue-1: archon workflow run build --item issue-1'
+  );
+  expect(provider).toContain('or when binding build fires again and starts it');
   const limited = lines('start_limit', {
     name: 'rounds',
     starts: 1,
@@ -356,6 +362,25 @@ test('a refused start names its item, its reason and what moves it on', () => {
   expect(limited).toContain("start limit 'rounds': 1 of 1 starts used");
   // A code a newer binary wrote reads as it is.
   expect(lines('a_newer_code')).toContain('a_newer_code');
+  // A linked start names the run on another item that caused it.
+  const linked = attentionItemLines(
+    {
+      ...base,
+      kind: 'refused_start',
+      ref: 'refused:r-1:build',
+      start: {
+        ...start,
+        reason: 'no_default_provider',
+        causedBy: { runId: 'run-7', workflow: 'deliver' },
+      },
+    },
+    'brief'
+  ).join('\n');
+  expect(linked.split('\n')).toContainEqual(
+    expect.stringMatching(/^\s*caused by run run-7 \(deliver\) on another item$/)
+  );
+  expect(linked).toContain('archon workflow run build --item issue-1');
+  expect(linked).toContain("closing run run-7's stop does not clear this");
 });
 
 test('a lost preparation names its start and the recovery that returns it to pending', () => {

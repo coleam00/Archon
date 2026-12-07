@@ -19,16 +19,7 @@ import { defaultTriggerHost } from '@archon/core/workflows/trigger-host';
 const trackTempRoot = trackTempRoots();
 let pluginsDir: string;
 
-const DEFAULT_POLICY_IDS = [
-  'api',
-  'cli',
-  'discord',
-  'gitea',
-  'github',
-  'gitlab',
-  'telegram',
-  'web',
-];
+const DEFAULT_POLICY_IDS = ['api', 'cli', 'github', 'web'];
 let expectedPolicyIds = DEFAULT_POLICY_IDS;
 
 async function writeChatReceipt(
@@ -78,14 +69,12 @@ mock.module('./chat-host/runtime', () => ({
   },
 }));
 
-class DisabledAdapter {
-  constructor(..._args: unknown[]) {}
-}
-
 mock.module('@archon/paths/strip-cwd-env-boot', () => ({
   cwdEnvStrip: { cwd: '', files: [], keys: [] },
 }));
 mock.module('./boot/claude-auth-posture', () => ({
+  CLAUDE_BOOT_CHECKED: [],
+  CLAUDE_CREDENTIAL_ENV: [],
   shouldDefaultClaudeGlobalAuth: (): boolean => false,
   hasClaudeBootAuthPosture: (): boolean => true,
 }));
@@ -172,7 +161,7 @@ mock.module('@archon/core', () => ({
   classifyAndFormatError: (error: unknown): string => String(error),
   startCleanupScheduler: (): void => {
     cleanupSchedulerStarts++;
-    expect(retainsWorkspace('telegram')).toBe(true);
+    expect(retainsWorkspace('github')).toBe(false);
   },
   stopCleanupScheduler: (): void => undefined,
   getDbNotificationListener: (): null => null,
@@ -196,6 +185,7 @@ mock.module('@archon/core', () => ({
 }));
 mock.module('@archon/core/config/store-selection', () => ({
   loadStoreSelection: async (): Promise<'database'> => 'database',
+  loadStoreKindSetting: async (): Promise<'database'> => 'database',
   loadOpenedStoreKind: async (): Promise<'sqlite'> => 'sqlite',
 }));
 
@@ -235,13 +225,7 @@ class MockGitHubAdapter {
   }
 }
 
-mock.module('@archon/adapters', () => ({
-  TelegramAdapter: DisabledAdapter,
-  GitHubAdapter: MockGitHubAdapter,
-  DiscordAdapter: DisabledAdapter,
-}));
-mock.module('@archon/adapters/community/forge/gitea', () => ({ GiteaAdapter: DisabledAdapter }));
-mock.module('@archon/adapters/community/forge/gitlab', () => ({ GitLabAdapter: DisabledAdapter }));
+mock.module('@archon/adapters', () => ({ GitHubAdapter: MockGitHubAdapter }));
 
 class MockSSETransport {
   constructor(_onCleanup: (conversationId: string) => void) {}
@@ -303,7 +287,10 @@ mock.module('./adapters/web/dashboard-event-poller', () => ({
 mock.module('./adapters/web/pg-notify-listener', () => ({
   PgNotifyListener: MockPgNotifyListener,
 }));
-mock.module('./static-cache', () => ({ serveWebUi: (): void => undefined }));
+const mockServeWebUi = mock(
+  (_app: unknown, _webDistPath: string, _basePath?: string): void => undefined
+);
+mock.module('./static-cache', () => ({ serveWebUi: mockServeWebUi }));
 mock.module('./routes/openapi-defaults', () => ({ validationErrorHook: (): void => undefined }));
 const mockWarmPackDiscovery = mock(async (): Promise<void> => undefined);
 const mockRegisterApiRoutes = mock<typeof import('./routes/api').registerApiRoutes>(() => ({
@@ -311,8 +298,6 @@ const mockRegisterApiRoutes = mock<typeof import('./routes/api').registerApiRout
 }));
 mock.module('./routes/api', () => ({ registerApiRoutes: mockRegisterApiRoutes }));
 mock.module('./routes/webhooks', () => ({
-  registerGiteaWebhookRoute: (): void => undefined,
-  registerGitlabWebhookRoute: (): void => undefined,
   registerGithubWebhookRoute: (): void => undefined,
   registerWebhookSourceRoutes: (): void => undefined,
 }));
@@ -354,7 +339,6 @@ mock.module('./services/workflow-resume-service', () => ({
     throw new Error('No resume expected during boot');
   },
 }));
-mock.module('./discord-mention', () => ({ isDiscordMentionRequired: (): boolean => false }));
 mock.module('./auth', () => ({
   getAuth: (): null => null,
   closeAuth: async (): Promise<void> => undefined,
@@ -363,7 +347,9 @@ mock.module('./auth', () => ({
   getSignupMode: (): 'disabled' => 'disabled',
   isArchonOwnedAuthPath: (): boolean => false,
 }));
+const realGit = await import('@archon/git');
 mock.module('@archon/git', () => ({
+  ...realGit,
   execFileAsync: async (): Promise<{ stdout: string; stderr: string }> => ({
     stdout: '',
     stderr: '',
@@ -379,18 +365,12 @@ const envKeys = [
   'CLAUDE_USE_GLOBAL_AUTH',
   'CODEX_ACCESS_TOKEN',
   'CODEX_ID_TOKEN',
-  'DISCORD_BOT_TOKEN',
-  'GITEA_TOKEN',
-  'GITEA_URL',
-  'GITEA_WEBHOOK_SECRET',
   'GITHUB_APP_ID',
   'GITHUB_APP_PRIVATE_KEY',
   'GITHUB_APP_PRIVATE_KEY_PATH',
   'WEBHOOK_SECRET',
   'GITHUB_TOKEN',
   'GH_TOKEN',
-  'GITLAB_TOKEN',
-  'GITLAB_WEBHOOK_SECRET',
   'HOST',
   'ARCHON_ALLOW_INTERNAL_ON_PUBLIC_BIND',
   'SLACK_BOT_TOKEN',
@@ -526,6 +506,46 @@ describe('server conversation admission configuration', () => {
     } finally {
       await unlink(join(pluginsDir, 'config.yaml'));
       clearConfigCache();
+    }
+  });
+});
+
+describe('server ARCHON_BASE_PATH', () => {
+  test('an invalid base path stops startup before listening', async () => {
+    const webUiDev = process.env.WEB_UI_DEV;
+    delete process.env.WEB_UI_DEV;
+    process.env.ARCHON_BASE_PATH = 'tools';
+    const serveSpy = spyOn(Bun, 'serve').mockImplementation((() => ({
+      port: 43210,
+    })) as unknown as typeof Bun.serve);
+    try {
+      const { startServer } = await import('./index');
+      await expect(startServer({ port: 12345, skipPlatformAdapters: true })).rejects.toThrow();
+      expect(serveSpy).not.toHaveBeenCalled();
+    } finally {
+      serveSpy.mockRestore();
+      delete process.env.ARCHON_BASE_PATH;
+      if (webUiDev !== undefined) process.env.WEB_UI_DEV = webUiDev;
+    }
+  });
+
+  test('a valid base path is passed to the web UI it serves', async () => {
+    const webUiDev = process.env.WEB_UI_DEV;
+    delete process.env.WEB_UI_DEV;
+    process.env.ARCHON_BASE_PATH = '/tools/archon/';
+    mockServeWebUi.mockClear();
+    const serveSpy = spyOn(Bun, 'serve').mockImplementation((() => ({
+      port: 43210,
+    })) as unknown as typeof Bun.serve);
+    try {
+      const { startServer } = await import('./index');
+      await startServer({ port: 12345, skipPlatformAdapters: true, webDistPath: '/web-dist' });
+      expect(mockServeWebUi).toHaveBeenCalledTimes(1);
+      expect(mockServeWebUi.mock.calls[0]?.slice(1)).toEqual(['/web-dist', '/tools/archon']);
+    } finally {
+      serveSpy.mockRestore();
+      delete process.env.ARCHON_BASE_PATH;
+      if (webUiDev !== undefined) process.env.WEB_UI_DEV = webUiDev;
     }
   });
 });
@@ -739,14 +759,14 @@ describe('server platform composition', () => {
       const before = cleanupSchedulerStarts;
       await startServer({ port: 12345, skipPlatformAdapters: true });
       expect(mockRegisterHostProviders).toHaveBeenCalledTimes(1);
-      expect(retainsWorkspace('telegram')).toBe(true);
+      expect(retainsWorkspace('github')).toBe(false);
       expect(cleanupSchedulerStarts).toBe(before + 1);
     } finally {
       serveSpy.mockRestore();
     }
   });
 
-  test('server reads a chat receipt before config loading and supersedes its bundled policy', async () => {
+  test('server reads a chat receipt before config loading, including one that takes a removed adapter id', async () => {
     const file = await writeChatReceipt('discord', {
       workspaceRetention: 'retain',
       streaming: { defaultMode: 'stream', envVar: 'FIXTURE_STREAMING_MODE' },
@@ -754,6 +774,7 @@ describe('server platform composition', () => {
     const serveSpy = spyOn(Bun, 'serve').mockImplementation((() => ({
       port: 12345,
     })) as unknown as typeof Bun.serve);
+    expectedPolicyIds = [...DEFAULT_POLICY_IDS, 'discord'].sort();
     try {
       const { startServer } = await import('./index');
       await startServer({ port: 12345, skipPlatformAdapters: true });
@@ -767,6 +788,7 @@ describe('server platform composition', () => {
     } finally {
       serveSpy.mockRestore();
       await unlink(file);
+      expectedPolicyIds = DEFAULT_POLICY_IDS;
     }
   });
 
@@ -791,6 +813,29 @@ describe('server platform composition', () => {
       serveSpy.mockRestore();
       warnSpy.mockRestore();
       delete process.env.SLACK_BOT_TOKEN;
+    }
+  });
+
+  test('a removed adapter still configured boots with a removal notice', async () => {
+    process.env.TELEGRAM_BOT_TOKEN = '123:abc';
+    const warnSpy = spyOn(logger, 'warn');
+    const serveSpy = spyOn(Bun, 'serve').mockImplementation((() => ({
+      port: 12345,
+    })) as unknown as typeof Bun.serve);
+    try {
+      const { startServer } = await import('./index');
+      await startServer({ port: 12345 });
+      expect(warnSpy).toHaveBeenCalledWith(
+        {
+          platform: 'telegram',
+          hint: expect.stringContaining('The bundled Telegram adapter was removed from Archon'),
+        },
+        'platform.bundled_adapter_removed'
+      );
+    } finally {
+      serveSpy.mockRestore();
+      warnSpy.mockRestore();
+      delete process.env.TELEGRAM_BOT_TOKEN;
     }
   });
 

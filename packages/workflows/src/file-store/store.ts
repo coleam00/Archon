@@ -24,6 +24,7 @@ import type { IWorkflowStore } from '../store';
 import { isTerminalRunStatus, type WorkflowRun } from '../schemas/workflow-run';
 import {
   PendingClaimRefusedError,
+  ResumeCheckoutReleasedError,
   WorkflowRunDeleteRefusedError,
   liveAdoptersRefusal,
   liveDescendantsRefusal,
@@ -231,6 +232,8 @@ export async function createFileWorkflowStore(
     },
     getWorkflowRun: id => readRun(root, id),
     getWorkflowRunsByIds: ids => query([...new Set(ids)], view => view.getWorkflowRunsByIds(ids)),
+    // This store holds no items, so no run belongs to one.
+    getWorkflowRunItemIds: async () => [],
     getWorkflowRunForAttention: id => readRun(root, id),
     getWorkflowRunStatus: async id => (await readRun(root, id))?.status ?? null,
     claimPendingWorkflowRun: (id, path) =>
@@ -259,6 +262,9 @@ export async function createFileWorkflowStore(
       // Repeated waiting refusals must also commit restored historical admission membership.
       const outcome = await write([id], async (view, admission) => {
         const run = view.resumableRun(id, cursor);
+        // As in the database store, every start onto a checkout reads whether it is released.
+        if (await options.isCheckoutReleased?.(run))
+          throw new ResumeCheckoutReleasedError(id, run.status);
         const blocker = await admission.resume(run);
         if (!blocker) return await view.resumeWorkflowRun(id, cursor);
         const busy = new WorkflowResourceBusyError(id, blocker, resumeRefusal(run, cursor));
@@ -277,7 +283,14 @@ export async function createFileWorkflowStore(
         if (released) view.clearCapacityWait(id);
         return { released };
       }),
-    recoverCancelledFanOutRun: id => write([id], view => view.recoverCancelledFanOutRun(id)),
+    recoverCancelledFanOutRun: id =>
+      write([id], async view => {
+        const run = await view.getWorkflowRun(id);
+        if (run && (await options.isCheckoutReleased?.(run))) {
+          throw new ResumeCheckoutReleasedError(id, run.status);
+        }
+        return view.recoverCancelledFanOutRun(id);
+      }),
     pauseWorkflowRun: (id, approval, extra, event) =>
       write([id], view => view.pauseWorkflowRun(id, approval, extra, event)),
     pauseWorkflowRunForWait: (id, wait, pause) =>
@@ -443,7 +456,11 @@ export async function createFileWorkflowStore(
     // A wait belongs to an item too: none are open, and none can be withdrawn.
     listOpenItemWaits: async () => [],
     withdrawItemWaits: async () => ({ kind: 'not_found' }),
-    listStoppedItemRuns: () => query('all', view => view.listStoppedItemRuns()),
+    // A scoped read opens only the named runs' files, so it costs what the scope does.
+    listStoppedItemRuns: async scope =>
+      scope?.runs.length === 0
+        ? []
+        : query(scope?.runs ?? 'all', view => view.listStoppedItemRuns(scope)),
     listWorkflowRuns: async options => {
       const result = await query('all', view => view.listWorkflowRuns(options));
       result.runs = await Promise.all(

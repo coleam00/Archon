@@ -202,3 +202,10 @@ test.each([
     }).success
   ).toBe(false);
 });
+
+test('plugin metadata refuses a name outside the plugin name rule', () => {
+  const metadata = { protocol: 1, version: '1', forge: 'test', hosts: [], capabilities: [] };
+  expect(pluginMetadataSchema.safeParse({ ...metadata, name: 'test-1' }).success).toBe(true);
+  for (const name of ['bad_name', 'Test', ''])
+    expect(pluginMetadataSchema.safeParse({ ...metadata, name }).success).toBe(false);
+});

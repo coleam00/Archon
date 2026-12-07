@@ -155,9 +155,12 @@ export function describeAdmissionConformance(getHarness: () => WorkflowStoreHarn
       await store.createWorkflowRun({ ...direct.run, working_path: direct.execution.cwd });
       const admit = () =>
         store.admitPendingRun({ resource: 'resource', capacity: 1, launch: direct });
+      // A store may always answer false; it must never call a free slot full.
+      const full = () => store.pendingRunSlotFull({ resource: 'resource', capacity: 1, runId: id });
       expect(await admit()).toEqual({ kind: 'run', id: holder.launch.run.id });
       expect(await store.getResourceStartRequest(id)).toBeNull();
       await end(holder.launch.run.id);
+      expect(await full()).toBe(false);
       expect(await admit()).toBeNull();
       expect(await admit()).toBeNull();
       expect(await store.getResourceStartRequest(id)).toMatchObject({
@@ -169,6 +172,8 @@ export function describeAdmissionConformance(getHarness: () => WorkflowStoreHarn
         status: 'queued',
         blocker: { kind: 'run', id },
       });
+      // The slot is full again, but the run is no longer pending.
+      expect(await full()).toBe(false);
     });
     test("a direct start is checked against its own capacity, not the slot's recorded one", async () => {
       const holder = start('queue', 'host', 1);

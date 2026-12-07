@@ -8,28 +8,29 @@
  * covered because the feed is the persisted store, not an in-process emitter.
  * The watch reads only.
  */
-import { attentionDegradedBaseSchema, splitAttentionRead } from './schemas/attention-degraded';
+import { splitAttentionRead } from './schemas/attention-degraded';
 import { isDeepStrictEqual } from 'node:util';
-import { z } from 'zod';
 import { createLogger } from '@archon/paths';
 import {
   attentionQueueItemForRun,
-  attentionQueueItemSchema,
   isHeldByRun,
-  isInAttentionScope,
   listAttentionQueue,
-  matchesAttentionLabels,
-  projectRefSchema,
   runProject,
-  selectAttentionQueue,
   type AttentionQueueItem,
   type AttentionQueueSource,
-  type ProjectRef,
   type RunAttentionQueueItem,
   heldRunOf,
   itemOccurrence,
   leftByRun,
 } from './attention-queue';
+import {
+  isInAttentionScope,
+  matchesAttentionLabels,
+  selectAttentionQueue,
+} from './attention-query';
+import type { ProjectRef } from './project-ref';
+import type { AttentionStreamLine } from './attention-stream-line';
+export { attentionStreamLineSchema, type AttentionStreamLine } from './attention-stream-line';
 import type {
   AttentionWatch,
   AttentionWatchOptions,
@@ -37,6 +38,7 @@ import type {
   WorkflowRunDelivery,
 } from './engine-port';
 import { followWorkflowEventFeed, type WorkflowEventFeedFollower } from './run-subscription';
+import { stoppedReadSchedule, type AttentionScope } from './attention-scope';
 import {
   answerKey,
   indexAnswers,
@@ -47,14 +49,10 @@ import {
   type Resolution,
   closedWithoutRun,
 } from './attention-watch-events';
-import { recordSurfaceSchema } from './schemas/record-surface';
 import type { WorkflowEventRow } from './schemas/workflow-event';
 import {
-  attentionAnswererSchema,
   attentionAnsweringRunSchema,
   terminalRunStatusForEventType,
-  terminalWorkflowRunStatusSchema,
-  workflowRunStatusSchema,
   type AttentionAnsweringRun,
   type WorkflowRun,
   type WorkflowRunStatus,
@@ -62,11 +60,10 @@ import {
 import {
   executionClaim,
   WorkflowEventCursorError,
-  workflowEventCursor,
   type IWorkflowStore,
   type WorkflowEventCursor,
 } from './store';
-import { nodeFailureKindSchema, type NodeFailureKind } from './schemas/node-execution';
+import { type NodeFailureKind } from './schemas/node-execution';
 import { firstFailedNodeEvent, recordedFailureKind } from './terminal-record';
 import { workflowNoticeDataSchema } from './workflow-notice';
 
@@ -77,136 +74,6 @@ function getLog(): ReturnType<typeof createLogger> {
 const DEFAULT_POLL_INTERVAL_MS = 1000;
 const DEFAULT_BOOKMARK_INTERVAL_MS = 30_000;
 const RUNNING_PAGE_LIMIT = 100;
-
-const cursorSchema = z.string().min(1).transform(workflowEventCursor);
-/**
- * What a run is part of, from its row; both null when the stream could not read the row,
- * and on a line about an item no run holds.
- */
-const runContextFields = { workflow: z.string().nullable(), parentRunId: z.string().nullable() };
-const lineBase = {
-  cursor: cursorSchema,
-  project: projectRefSchema.nullable(),
-  runId: z.string(),
-  ...runContextFields,
-};
-/** A line about an item that closed: `ref` names it; `runId` is absent when no run held it. */
-const itemLineBase = {
-  cursor: cursorSchema,
-  project: projectRefSchema.nullable(),
-  ref: z.string(),
-  runId: z.string().optional(),
-  ...runContextFields,
-};
-
-/**
- * One line of the stream. `cursor` is the feed position the line was produced at;
- * `--after` it replays later readable feed events, excluding every line at that cursor.
- * `attention` carries the queue item exactly as the list builds it. Every line about a run
- * carries the run's `workflow` and `parentRunId` (null for a top-level run), so a consumer
- * can filter on them; a line about an item carries those of the run that holds it.
- */
-export const attentionStreamLineSchema = z.discriminatedUnion('type', [
-  z.object({
-    type: z.literal('attention'),
-    cursor: cursorSchema,
-    /** True for the open items sent before `ready`. */
-    snapshot: z.boolean(),
-    project: projectRefSchema.nullable(),
-    ...runContextFields,
-    item: attentionQueueItemSchema,
-  }),
-  z.discriminatedUnion('reason', [
-    z.object({
-      type: z.literal('resolved'),
-      ...itemLineBase,
-      /** Null for an item with no occurrence: `usage_limit`, `unreadable`, or one no run holds. */
-      occurrence: z.string().nullable(),
-      reason: z.literal('answered'),
-      answeredVia: recordSurfaceSchema.nullable(),
-      /** Who answered an attention wait, when the answer recorded it; a declared name is a claim. */
-      answeredBy: attentionAnswererSchema.nullable(),
-      /** Null outside a run and for a gate. Reported by the run's environment, not verified. */
-      answeredFromRun: attentionAnsweringRunSchema.nullable(),
-      /** Null when the row had already moved past the answer when the stream read it. */
-      answeredAt: z.string().nullable(),
-    }),
-    z.object({
-      type: z.literal('resolved'),
-      ...itemLineBase,
-      occurrence: z.string().nullable(),
-      /** The item closed without an answer: resumed, ended, deleted or replaced. */
-      reason: z.literal('withdrawn'),
-    }),
-    z.object({
-      type: z.literal('resolved'),
-      ...itemLineBase,
-      occurrence: z.string().nullable(),
-      /** An ask a later completed run of the same workflow on the same item replaced. */
-      reason: z.literal('replaced'),
-      replacedByRunId: z.string(),
-    }),
-    z.object({
-      type: z.literal('resolved'),
-      ...itemLineBase,
-      occurrence: z.string().nullable(),
-      /**
-       * An item no run holds is no longer in the list. That is all the stream observed:
-       * it does not know whether the item was answered or withdrawn.
-       */
-      reason: z.literal('no_longer_listed'),
-    }),
-  ]),
-  z.object({
-    type: z.literal('unmatched'),
-    ...itemLineBase,
-    occurrence: z.string(),
-    revision: z.number().int().positive(),
-  }),
-  z.object({
-    type: z.literal('terminal'),
-    ...lineBase,
-    status: terminalWorkflowRunStatusSchema,
-    /**
-     * The outcome the run completed with: `succeeded` or `failed` for a boolean outcome, or
-     * the value of a named one. Null when the run did not complete or declares none.
-     */
-    outcome: z.string().min(1).nullable(),
-    /**
-     * Where a failed run failed: its terminal record's first failed node and the failure
-     * kind that node's `node_failed` event recorded (null when it recorded none). Null
-     * for any other status and when the record names no failed node or there is no record.
-     */
-    cause: z.object({ node: z.string(), errorClass: nodeFailureKindSchema.nullable() }).nullable(),
-    /**
-     * A fixed launch-failure indication, or why a run completed with a failed outcome.
-     * A failed run's error text never rides the stream: `cause` names where it failed.
-     */
-    reason: z.array(z.string()).min(1).optional(),
-  }),
-  z.object({ type: z.literal('resumed'), ...lineBase, status: z.literal('running') }),
-  /** What a node of the run said the run did (`workflow notice`); `at` is when it said it. */
-  z.object({
-    type: z.literal('notice'),
-    ...lineBase,
-    at: z.string(),
-    ...workflowNoticeDataSchema.shape,
-  }),
-  z.object({
-    type: z.literal('owner_lost'),
-    ...lineBase,
-    observedStatus: workflowRunStatusSchema,
-    /** The key of the item the run holds (`holdsItem`), so starts on it wait; null for none. */
-    item: z.string().nullable().optional(),
-  }),
-  z.object({ type: z.literal('ready'), cursor: cursorSchema }),
-  /** Sent only after a read that reached the head, so a stream that cannot read stops sending them. */
-  z.object({ type: z.literal('bookmark'), cursor: cursorSchema }),
-  attentionDegradedBaseSchema.extend({ cursor: cursorSchema }),
-  /** The store cannot read the stream's cursor; the last line of the stream. */
-  z.object({ type: z.literal('error'), error: z.literal('cursor_invalid') }),
-]);
-export type AttentionStreamLine = z.infer<typeof attentionStreamLineSchema>;
 
 /**
  * Watches one execution claim until its owner is lost (`observedStatus`), the claim
@@ -459,6 +326,7 @@ export async function watchAttentionQueue(
   }
   // Runs with an unreadable row, already reported: a reconcile warns again only for a new one.
   let unreadableAskRuns = new Set(degraded.map(report => report.runId));
+  const stoppedReads = stoppedReadSchedule();
   await emit({ type: 'ready', cursor: start });
 
   // 2. Arm liveness for every run running in scope, at start and on every caught-up read:
@@ -671,16 +539,22 @@ export async function watchAttentionQueue(
    * Items no run holds commit no event of their own to the feed, so they are read again
    * each time the tail reaches the head and compared with the open set. An ask's answer
    * or withdrawal writes an event on the run that left it, which brings the tail here.
+   * Stopped items are read as `stoppedReadSchedule` scopes them; the scope names every open
+   * stop, so either read can close any open item it no longer lists. Resolves to the number
+   * of stopped items the read listed.
    */
-  const reconcileItemsWithoutRun = async (): Promise<void> => {
-    if (source.itemsWithoutRun === undefined) return;
+  const reconcileItemsWithoutRun = async (scope?: AttentionScope): Promise<number> => {
+    if (source.itemsWithoutRun === undefined) return 0;
     const cursor = position();
-    const read = splitAttentionRead(await source.itemsWithoutRun());
+    const read = splitAttentionRead(await source.itemsWithoutRun(scope));
     const now = new Map(read.values.filter(inQuery).map(item => [item.ref, item]));
     const unreadable = new Set(read.degraded.map(report => report.runId));
     if ([...unreadable].some(runId => !unreadableAskRuns.has(runId)))
       await emit({ type: 'degraded', reason: 'run_unreadable', cursor });
-    unreadableAskRuns = unreadable;
+    // A scoped read cannot see an unreadable stopped run, which no shown item names, so it
+    // forgets none: otherwise the next whole read would report it again.
+    unreadableAskRuns =
+      scope === undefined ? unreadable : new Set([...unreadableAskRuns, ...unreadable]);
     for (const prev of [...open.values()])
       if (!isHeldByRun(prev) && !now.has(prev.ref)) {
         // A degraded row names only its run, so any open ask of that run may be the one
@@ -698,12 +572,13 @@ export async function watchAttentionQueue(
       }
     for (const item of now.values())
       if (!isDeepStrictEqual(open.get(item.ref), item)) await emitOpen(item, cursor, false);
+    return read.values.filter(item => item.kind === 'stopped').length;
   };
 
   /**
    * Setting or clearing an item's priority commits no event, so each paused run's open item
    * on an item is read for its priority each time the tail reaches the head, and sent again
-   * when it changed. Items no run holds are read whole by `reconcileItemsWithoutRun`.
+   * when it changed. Items no run holds are read by `reconcileItemsWithoutRun`.
    */
   const refreshPriorities = async (): Promise<void> => {
     const cursor = position();
@@ -816,6 +691,8 @@ export async function watchAttentionQueue(
       pollIntervalMs,
       ...(host.doorbell ? { doorbell: host.doorbell } : {}),
       beginPage: page => {
+        // Here, not in `handle`, which returns early for some runs whose events still count.
+        stoppedReads.noteEvents(page.events.map(({ event }) => event.workflow_run_id));
         views = new Map();
         codebases = new Map();
         reconciled.clear();
@@ -826,7 +703,12 @@ export async function watchAttentionQueue(
         // Owner-loss discovery must not wait on an unrelated read: the reconcile's failure
         // still reaches the follower, after the scan ran.
         try {
-          await reconcileItemsWithoutRun();
+          await stoppedReads.read(
+            [...open.values()].flatMap(item =>
+              item.kind === 'stopped' ? [item.stoppedIn.runId] : []
+            ),
+            reconcileItemsWithoutRun
+          );
           await refreshPriorities();
         } finally {
           await armRunning(true);

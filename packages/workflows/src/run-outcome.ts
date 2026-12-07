@@ -24,6 +24,7 @@ import {
   isTerminalRunStatus,
   pendingWorkflowWaitDeadline,
 } from './schemas';
+import { readCancelledByNode } from './schemas/run-terminal-reason';
 import { deadlineWaitCursor } from './store';
 import { TerminalStatusWriteError, requireTerminalStatusWrite } from './terminal-status-write';
 
@@ -51,8 +52,8 @@ type DagResult = Awaited<ReturnType<typeof executeDagWorkflow>>;
 /**
  * Read the run's status after the DAG returned and turn it into the execution result:
  * hand off a run another owner took over, re-enter a paused parent when this child
- * ended, continue a fan-out parent its children released, then report completed, paused
- * or failed.
+ * ended, continue a fan-out parent its children released, then report completed, paused,
+ * ended by its own `cancel:` node, or failed.
  */
 export async function settleRunOutcome(
   deps: WorkflowDeps,
@@ -95,6 +96,10 @@ export async function settleRunOutcome(
     return { success: true, workflowRunId: workflowRun.id, summary };
   }
   if (finalStatus.status === 'paused') return pausedResult(deps, finalStatus);
+  // The node comes from the record the cancel wrote, not from the `workflow_cancelled` event.
+  const cancelledByNode =
+    finalStatus.status === 'cancelled' ? readCancelledByNode(finalStatus.metadata) : undefined;
+  if (cancelledByNode) return { success: true, workflowRunId: workflowRun.id, cancelledByNode };
   return didNotComplete(workflowRun.id);
 }
 

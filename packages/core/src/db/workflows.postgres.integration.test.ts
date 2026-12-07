@@ -19,7 +19,9 @@ import { toolCallAttentionContract } from './tool-call-attention.contract';
 import { describe, test, expect, beforeAll, afterAll, mock } from 'bun:test';
 import type { Pool as PgPool } from 'pg';
 
+const realPaths = await import('@archon/paths');
 mock.module('@archon/paths', () => ({
+  ...realPaths,
   BUNDLED_IS_BINARY: false,
   createLogger: () => ({
     info() {},
@@ -142,6 +144,7 @@ describe.skipIf(!baseUrl)('workflow runs — real Postgres behavior', () => {
 
   test('a durable attention notification wakes an attached waiter before its poll', async () => {
     mock.module('../services/run-live-owner', () => ({
+      isRunOwnedByThisProcess: () => false,
       watchRunLiveOwner: async () => ({ kind: 'attached', handle: { unsubscribe() {} } }),
     }));
     const { waitForRunAttention } = await import('../services/run-attention-watch');

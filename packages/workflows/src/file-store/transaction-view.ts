@@ -47,6 +47,7 @@ import {
   waitContinuedEvent,
   waitStartedEvent,
   sourceReleaseMetadata,
+  cancelledByNodeMetadata,
   executionClaim,
   EXECUTION_CLAIM_METADATA_KEY,
   currentExecutionOwner,
@@ -634,6 +635,8 @@ export function createTransactionView(
         (options?.pendingOnly && run.status !== 'pending')
       )
         return { cancelled: false };
+      if (run.status !== 'failed')
+        run.metadata = mergeRunMetadata(run.metadata, cancelledByNodeMetadata(details));
       run.status = 'cancelled';
       const { step_name, ...data } = details ?? {};
       terminal(run, {

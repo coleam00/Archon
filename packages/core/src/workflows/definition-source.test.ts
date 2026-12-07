@@ -246,7 +246,43 @@ describe("a run's definitions", () => {
     expect((await compose(checkout)).read('.archon/config.yaml')).toBe('env: {}\n');
 
     write(checkout, '.archon/config.yaml', 'env: [still-a-list]\n');
-    expect((await refusal(checkout)).message).toContain('env must be a map of names');
+    expect((await refusal(checkout)).message).toContain('Invalid env config');
+  });
+
+  test('refuse a config that is not valid YAML, naming the copy, rather than read it as no command folder', async () => {
+    const { checkout, upstream } = project();
+    land(upstream, { '.archon/config.yaml': 'commands: [\n' });
+    expect((await refusal(checkout)).message).toMatch(
+      /\.archon\/config\.yaml, the copy on origin\/dev, is invalid.*not valid YAML/
+    );
+    write(checkout, '.archon/config.yaml', 'commands: [\n');
+    const local = (await refusal(checkout)).message;
+    expect(local).toContain(join(checkout, '.archon', 'config.yaml'));
+    expect(local).toContain('not valid YAML');
+  });
+
+  test('refuse a config path that cannot be read, rather than read it as no command folder', async () => {
+    const { checkout, upstream } = project();
+    rmSync(join(checkout, '.archon', 'config.yaml'));
+    mkdirSync(join(checkout, '.archon', 'config.yaml'));
+    // The project's own copy is valid, so only the checkout's command-folder read meets the
+    // directory.
+    const error = await withLayeredDefinitions(
+      { checkout, repoPath: upstream },
+      async () => {}
+    ).catch((caught: unknown) => caught);
+    expect((error as NodeJS.ErrnoException).code).toBe('EISDIR');
+  });
+
+  test("read the commands of an uncommitted repair's folder over a base config that is not valid YAML", async () => {
+    const { checkout, upstream } = project();
+    land(upstream, {
+      '.archon/config.yaml': 'commands: [\n',
+      'custom/fix.md': 'fix command\n',
+    });
+    git(checkout, 'pull', '-q', '--ff-only');
+    write(checkout, '.archon/config.yaml', 'commands:\n  folder: custom\n');
+    expect((await compose(checkout)).read('custom/fix.md')).toBe('fix command\n');
   });
 
   test('take a local change the base made identically', async () => {

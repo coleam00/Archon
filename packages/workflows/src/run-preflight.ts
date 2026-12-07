@@ -1,4 +1,4 @@
-import { providerInvocation } from './dag/capability-preflight';
+import { walkProviderInvokingNodes } from './dag/capability-preflight';
 import {
   type ExecutionContext,
   type ProviderRegistry,
@@ -17,12 +17,9 @@ import {
 import type { RunAiConfigurationSnapshot } from './schemas/run-ai-configuration';
 import type { CredentialSource, CredentialStatus } from '@archon/provider-contract';
 import type { StoredProviderCredential, WorkflowConfig, WorkflowDeps } from './deps';
-import type { ResolvedWorkflow, WorkflowRun, DagNode } from './schemas';
-import { resolvedBodyNodes } from './graph-plan';
+import type { ResolvedWorkflow, WorkflowRun } from './schemas';
 import {
   assistantModelDefaults,
-  resolveNodeModel,
-  resolveNodeModelScope,
   resolveWorkflowModelScope,
   type WorkflowModelScope,
 } from './node-model-resolution';
@@ -392,25 +389,19 @@ export function collectRunCredentialRequirements(
 ): RunCredentialRequirement[] {
   const requirements = new Map<string, RunCredentialRequirement>();
   const models = assistantModelDefaults(prepared.config);
-  const visit = (nodes: readonly DagNode[], scope: WorkflowModelScope): void => {
-    for (const node of nodes) {
-      const invocation = providerInvocation(node);
-      if (invocation.kind === 'none') continue;
-      if (invocation.kind === 'group') {
-        const group = invocation.node;
-        const resolved = resolveNodeModelScope(group, scope, models, prepared.aiProfile);
-        visit(resolvedBodyNodes(group.loop_group), {
-          ...scope,
-          provider: resolved.provider,
-          model: resolved.model,
-          preset: resolved.preset,
-          tier: resolved.tier,
-          providerOrigin: resolved.providerOrigin,
-        });
-        continue;
-      }
-      const invoked = invocation.kind === 'gate_rework' ? invocation.rework : invocation.node;
-      const { provider, model } = resolveNodeModel(invoked, scope, models, prepared.aiProfile);
+  walkProviderInvokingNodes(
+    workflow.nodes,
+    {
+      scope: prepared.scope,
+      assistantModels: models,
+      aiProfile: prepared.aiProfile,
+      persistSessions: false,
+    },
+    ({ invoked, resolved }) => {
+      if (!resolved.ok) throw resolved.error;
+      if (invoked.kind === 'loop_group') return;
+      const { provider, model } = resolved.resolution;
+      if (provider === undefined) throw new NoDefaultProviderError();
       requirements.set(JSON.stringify([provider, model, invoked.settingSources]), {
         provider,
         model,
@@ -418,8 +409,7 @@ export function collectRunCredentialRequirements(
         vendor: requireProvider(providers, provider).credentials.vendorFor(model),
       });
     }
-  };
-  visit(workflow.nodes, prepared.scope);
+  );
   return [...requirements.values()];
 }
 

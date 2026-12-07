@@ -1,48 +1,61 @@
 import { join } from 'path';
-import { getRegistration } from '@archon/providers';
-import type { MergedConfig } from '@archon/core';
 import type { CwdEnvStrip } from '@archon/paths/strip-cwd-env';
-import { loadMergedConfig, type CheckResult } from './doctor-check';
+import type { CheckResult } from './doctor-check';
 
-/**
- * Report whether the global and repository `.archon/config.yaml` actually load.
- */
-export async function checkConfigFiles(
-  cwd: string = process.cwd(),
-  // Injected so tests can drive both branches without the dynamic @archon/core
-  // import or a config file on disk.
-  load: (cwd: string) => Promise<Pick<MergedConfig, 'assistant'>> = loadMergedConfig
-): Promise<CheckResult> {
-  const label = 'Config files';
-  try {
-    const config = await load(cwd);
-    return { label, status: 'pass', message: `valid (default assistant: ${config.assistant})` };
-  } catch (err) {
-    return { label, status: 'fail', message: (err as Error).message };
-  }
+/** The config-file view `archon doctor` reports from. */
+export interface ConfigFilesReport {
+  /** The resolved default assistant, when both files loaded and merged. */
+  assistant?: string;
+  /** Every ignored key of each file that loaded, as `<file>: <what>`. */
+  ignored: string[];
+  /** Why a file did not load, or why the files did not merge. */
+  errors: string[];
 }
 
 /**
- * Warn when the configured default assistant is a deprecated provider. Skips
- * when the config cannot load: Config files already reports that failure.
+ * Read both config files once each, fresh. Not deduplicated: the loaders log each warning
+ * once per process, and this check is where an operator sees all of them every run.
  */
-export async function checkProviderDeprecation(
+async function inspectConfigFiles(cwd: string): Promise<ConfigFilesReport> {
+  // Lazy import so doctor loads core only for this check.
+  const [{ inspectConfig }, { describeConfigWarning }] = await Promise.all([
+    import('@archon/core/config/config-inspect'),
+    import('@archon/core/config/config-file'),
+  ]);
+  const inspection = await inspectConfig(cwd);
+  return {
+    ...(inspection.config ? { assistant: inspection.config.assistant } : {}),
+    ignored: inspection.files.flatMap(({ configPath, scope, warnings }) =>
+      warnings.map(warning => `${configPath}: ${describeConfigWarning(warning, scope)}`)
+    ),
+    errors: inspection.errors.map(error => error.message),
+  };
+}
+
+/**
+ * Report whether the global and repository `.archon/config.yaml` load, and every key in
+ * them that no reader uses, including the keys of a file that loaded when the other did not.
+ */
+export async function checkConfigFiles(
   cwd: string = process.cwd(),
-  load: (cwd: string) => Promise<Pick<MergedConfig, 'assistant'>> = loadMergedConfig
+  // Injected so tests can drive each branch without the dynamic @archon/core import.
+  inspect: (cwd: string) => Promise<ConfigFilesReport> = inspectConfigFiles
 ): Promise<CheckResult> {
-  const label = 'Provider support';
-  let assistant: string | undefined;
+  const label = 'Config files';
+  let report: ConfigFilesReport;
   try {
-    assistant = (await load(cwd)).assistant;
-  } catch {
-    return { label, status: 'skip', message: 'config did not load' };
+    report = await inspect(cwd);
+  } catch (err) {
+    return { label, status: 'fail', message: (err as Error).message };
   }
-  if (assistant === undefined)
-    return { label, status: 'skip', message: 'no default provider configured' };
-  const notice = getRegistration(assistant).deprecationNotice;
-  return notice
-    ? { label, status: 'warn', message: notice }
-    : { label, status: 'pass', message: `${assistant} is supported` };
+  const ignored = report.ignored.length > 0 ? `; ignores: ${report.ignored.join('; ')}` : '';
+  if (report.errors.length > 0) {
+    return { label, status: 'fail', message: `${report.errors.join('; ')}${ignored}` };
+  }
+  if (report.ignored.length > 0) {
+    return { label, status: 'warn', message: `valid, but ignores: ${report.ignored.join('; ')}` };
+  }
+  return { label, status: 'pass', message: `valid (default assistant: ${report.assistant})` };
 }
 
 /**

@@ -17,7 +17,6 @@ import {
   type ProviderRegistry,
   parseProviderRunModel,
   missingProviderMessage,
-  NoDefaultProviderError,
   isMaintainedProvider,
 } from '@archon/provider-contract';
 
@@ -39,6 +38,17 @@ import {
   type TierName,
 } from './schemas/model-binding';
 
+import { findTierPreset, isTierName, resolveTierWithFallback } from './model-tiers';
+
+export {
+  isTierName,
+  resolveTierWithFallback,
+  TierResolutionError,
+  tierResolutionMessage,
+  tierSetupInstructions,
+  TIER_DOCS_URL,
+  TIER_SETTINGS_PATH,
+} from './model-tiers';
 export { TIER_NAMES };
 export type {
   ModelAliasPreset,
@@ -60,27 +70,10 @@ export const RUN_MODEL_BINDINGS_METADATA_KEY = 'model_bindings';
 /** What resolveModelSpec returns */
 export type ResolvedModelSpec = ModelAliasPreset | { literal: string };
 
-/**
- * Per-tier fallback order. When a workflow asks for `large` but the install
- * has only `small` configured, we walk this chain and pick the first match.
- * Order rationale: prefer a "near miss" in capability over an unrelated tier,
- * but never throw when ANY tier alias exists.
- */
-const TIER_FALLBACK: Record<TierName, readonly TierName[]> = {
-  large: ['large', 'medium', 'small'],
-  medium: ['medium', 'large', 'small'], // prefer over-capable (large) when both sides missing
-  small: ['small', 'medium', 'large'],
-};
-
 const TIER_DEFAULTS = tierDefaults as Record<
   string,
   Record<TierName, { model: string; effort?: EffortLevel }>
 >;
-
-/** True when `value` is one of the reserved tier keywords (small/medium/large). */
-export function isTierName(value: string): value is TierName {
-  return (TIER_NAMES as readonly string[]).includes(value);
-}
 
 function assertNotReserved(name: string): void {
   if (isTierName(name)) {
@@ -604,40 +597,15 @@ export function readRunModelBindingsMetadata(
 }
 
 /**
- * Resolve a tier ref against the profile, reporting WHICH tier in the
- * fallback chain actually matched — `matchedTier !== requested` means the
- * requested tier is unset and a sibling preset was used. Callers that want
- * to surface a non-blocking "tier fell back" nudge use this; everything
- * else keeps the simpler {@link resolveModelSpec}.
+ * The preset a tier or `@alias` ref names in this profile. A literal model, or a ref the
+ * profile does not define, names none; unlike `resolveModelSpec` this never throws.
  */
-/**
- * A tier resolved to nothing — no configured preset, no built-in default. This
- * is authored configuration guidance, not a runtime fault: consumers that
- * format errors for users (core's classifyAndFormatError) deliver instances
- * verbatim so the CLI command, console panel, and docs pointers survive.
- */
-export class TierResolutionError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = 'TierResolutionError';
-  }
-}
-
-export function resolveTierWithFallback(
+export function findModelRefPreset(
   profile: ResolvedAiProfile,
-  tier: TierName
-): { preset: ModelAliasPreset; matchedTier: TierName } {
-  for (const candidate of TIER_FALLBACK[tier]) {
-    const preset = profile.aliases[candidate];
-    if (preset) return { preset, matchedTier: candidate };
-  }
-  if (profile.defaultProvider === undefined) throw new NoDefaultProviderError();
-  throw new TierResolutionError(
-    `Tier '${tier}' has no configured preset and no built-in default for provider '${profile.defaultProvider}'. ` +
-      'Built-in tier defaults exist only for claude and codex; every other provider must configure its own. ' +
-      "Set tiers with 'archon ai tier set <tier> <provider> <model>', the console AI Settings -> Model Tiers panel, " +
-      "or 'tiers.small/medium/large' in .archon/config.yaml. Docs: https://archon.diy/getting-started/ai-assistants/#per-user-credentials-and-ai-settings"
-  );
+  ref: string
+): ModelAliasPreset | undefined {
+  if (isTierName(ref)) return findTierPreset(profile, ref)?.preset;
+  return ref.startsWith('@') ? profile.aliases[ref] : undefined;
 }
 
 /**
@@ -710,8 +678,7 @@ export function isLiteralSpec(spec: ResolvedModelSpec): spec is { literal: strin
 
 /**
  * The reasoning-depth vocabulary a provider accepts, or `null` when it has no
- * reasoning control at all (OpenCode configures reasoning in `opencode.json`,
- * not per request).
+ * reasoning control at all.
  *
  * There is one vocabulary now, not one per provider (#2556): every provider
  * with `effortControl` takes the whole ladder and clamps any rung its SDK lacks
@@ -762,8 +729,7 @@ export function resolvePresetEffort(
   effort: string
 ): { ok: true } | PresetEffortRejection {
   const valid = validEffortsForProvider(providers, provider);
-  // The provider has no reasoning control at all (OpenCode configures it in
-  // opencode.json, not per request).
+  // The provider has no reasoning control at all.
   if (valid === null) return { ok: false, reason: 'unsupported', valid: null };
   if (!valid.some(validEffort => validEffort === effort)) {
     return { ok: false, reason: 'unknown', valid };

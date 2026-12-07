@@ -1,3 +1,4 @@
+import { CLI_WORKFLOW_SURFACE } from '@archon/workflows/deps';
 import type { WorkflowResumeOptions } from '@archon/workflows/engine-port';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import { toPersistedMessageMetadata } from '@archon/core/types';
@@ -6,8 +7,10 @@ import { signalWorkflowWaitRequestSchema } from '@archon/core/schemas/workflow-r
 import { resumeWorkflowContinuation } from '@archon/core/workflows/continuation-host';
 import {
   wakeDueWorkflowContinuations,
+  wakeAdmission,
   type ContinuationWakeOutcome,
   type ContinuationAdmission,
+  type WakeAdmission,
 } from '@archon/core/workflows/continuation-resume';
 import { HeadlessPlatform } from '@archon/core/workflows/headless-platform';
 import { recordWakePass, WAKE_PASS_INTERVAL_MS } from '@archon/core/workflows/wake-last-pass';
@@ -17,8 +20,9 @@ import type { ItemWaitObserver, ObservedSourceReport } from '@archon/core/workfl
 import type { StartedExecutor } from '@archon/core/workflows/start-executor';
 import { isWorkflowWaitContext } from '@archon/workflows/schemas/workflow-run';
 import type { WorkflowRun, WorkflowRunStatus } from '@archon/workflows/schemas/workflow-run';
+import type { WorkflowExecutionResult } from '@archon/workflows/schemas/workflow';
+import type { CancelledByNode } from '@archon/workflows/schemas/run-terminal-reason';
 import { deadlineWaitCursor, type WorkflowResumeCursor } from '@archon/workflows/store';
-import { CLI_WORKFLOW_SURFACE } from '../utils/workflow-surface';
 import { engineFingerprint } from '../utils/engine-fingerprint';
 import { validateFlags } from '../utils/command-flags';
 import { writeStdout } from '../utils/stdout';
@@ -103,16 +107,31 @@ async function admit(
   );
 }
 
+type EndedOutcome =
+  | { status: 'completed' }
+  | { status: 'cancelled_by_node'; cancelledByNode: CancelledByNode }
+  | { status: 'failed'; error: string };
+
 type SettledOutcome = { runId: string; deferError?: string } & (
-  | { kind: 'accepted'; status: 'paused' | 'completed' | 'failed'; error?: string }
+  | { kind: 'accepted'; status: 'paused' }
+  | (EndedOutcome & { kind: 'accepted' })
   | {
       kind: 'accepted';
       status: 'handed_off';
       observedStatus: Exclude<WorkflowRunStatus, 'failed' | 'cancelled'> | null;
     }
-  | Exclude<ContinuationAdmission, { kind: 'accepted' }>
+  | Exclude<WakeAdmission, { kind: 'accepted' | 'failed' }>
   | { kind: 'failed'; error: string }
 );
+
+/** How a continuation that neither paused nor handed off ended; a cancel node's end is not a failure. */
+function endedStatus(
+  result: Exclude<WorkflowExecutionResult, { paused: true } | { handedOff: true; success: true }>
+): EndedOutcome {
+  if ('cancelledByNode' in result)
+    return { status: 'cancelled_by_node', cancelledByNode: result.cancelledByNode };
+  return result.success ? { status: 'completed' } : { status: 'failed', error: result.error };
+}
 
 async function settle(outcome: ContinuationWakeOutcome): Promise<SettledOutcome> {
   const { runId, deferError } = outcome;
@@ -125,9 +144,7 @@ async function settle(outcome: ContinuationWakeOutcome): Promise<SettledOutcome>
         const { observedStatus } = result;
         return { runId, kind: outcome.kind, status: 'handed_off', observedStatus, ...deferral };
       }
-      return result.success
-        ? { runId, kind: outcome.kind, status: 'completed', ...deferral }
-        : { runId, kind: outcome.kind, status: 'failed', error: result.error, ...deferral };
+      return { runId, kind: outcome.kind, ...endedStatus(result), ...deferral };
     } catch (error) {
       return {
         runId,
@@ -312,7 +329,7 @@ async function signalEvent(
   try {
     outcome = {
       runId,
-      ...(await admit(host, run, deadlineWaitCursor(wait))),
+      ...wakeAdmission(await admit(host, run, deadlineWaitCursor(wait))),
     };
   } catch (error) {
     outcome = { runId, kind: 'failed', error };

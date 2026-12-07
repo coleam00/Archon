@@ -1,17 +1,25 @@
-import { observeExecutionSpend } from '../../../node-execution';
+import { finishNodeExecution, observeExecutionSpend } from '../../../node-execution';
 import { isWorkflowExecutionInterruption } from '../../../execution-interruption';
-import { finalizeLoopFromSignal } from '../../loop-completion';
+import { signaledCompletion } from '../../loop-completion';
 import { requireProvider, modelCallUsageSchema } from '@archon/provider-contract';
 import {
+  persistedOutputContract,
   serializeDeferredNodeUsage,
   serializeNodeOutput,
   type NodeExecutionResult,
 } from '../../../node-record-serialization';
+import { declaredOutputPathsFromSchema } from '../../../output-ref';
+import type { NodeStateEventInput } from '../../../store';
 import {
   nodeExecutionMetadataSchema,
   type NodeExecutionRecord,
 } from '../../../schemas/node-execution';
-import { NodeEventWriteError, persistNodeEvent, recordNodeState } from '../../../node-event-write';
+import {
+  NodeEventWriteError,
+  persistNodeEvent,
+  recordDerivedNodeState,
+  recordNodeState,
+} from '../../../node-event-write';
 import type { SendQueryOptions, ProviderCapabilities, TokenUsage } from '@archon/provider-contract';
 import type {
   ApprovalContext,
@@ -230,6 +238,7 @@ export async function executeLoopNode(
     resume,
     retryConfig: getEffectiveNodeRetryConfig(node),
     checkpointSession,
+    activity: { at: 0 },
   };
   for (let i = resume.startIteration; i <= resume.iterationLimit; i++) {
     const result = await runSettledLoopIteration(run, state, i);
@@ -573,12 +582,10 @@ function readLoopResume(
 }
 
 /**
- * Finalize-on-approve (#2074): a gate that paused on a completion-bearing iteration,
- * resumed WITHOUT feedback, completes the node from the persisted output instead of
- * re-running the (expensive) iteration. Feedback (loop_feedback_given) OR a
- * non-completing gate returns undefined and falls through to a normal resumed iteration.
- * Runs BEFORE prompt-source resolution: a bare approve never needs the prompt, so a
- * command file deleted while the run sat paused cannot fail the finalize.
+ * Finalize-on-approve (#2074): completes the captured execution from the signaled output
+ * without starting another attempt. Runs BEFORE prompt-source resolution: a bare approve
+ * never needs the prompt, so a command file deleted while the run sat paused cannot fail
+ * the finalize.
  */
 async function finalizeOnBareApprove(
   ctx: RunLayersContext,
@@ -591,34 +598,63 @@ async function finalizeOnBareApprove(
     checkpointSession: SessionCheckpoint | undefined;
   }
 ): Promise<NodeExecutionResult | undefined> {
-  const { resume, sessionId } = approval;
-  const gate = resume.gate;
-  if (gate?.completionSignaled !== true || resume.feedbackGiven) return undefined;
-  const finalizeOutput = gate.signaledOutput ?? '';
-  // The signaled iteration's structured payload (#2637) — attached below so this
-  // route matches natural completion's NodeOutput exactly. null/absent
-  // (pre-#2637 gates) → text-only, as before.
-  const finalizeStructured = gate.signaledStructuredOutput ?? null;
-  if (sessionId !== undefined) {
-    await approval.checkpointSession?.(sessionId);
-  }
-  return finalizeLoopFromSignal(
-    ctx.deps,
-    ctx.platform,
-    ctx.conversationId,
-    ctx.workflowRun,
+  const { resume, sessionId, savedExecution } = approval;
+  const signaled = await signaledCompletion(
+    ctx,
     node,
-    approval.stepName,
-    'Loop node',
-    finalizeOutput,
-    {
-      ...(resume.costUsd !== undefined ? { costUsd: resume.costUsd } : {}),
-      costPartial: !resume.priorCostKnown,
-      ...(resume.tokens !== undefined ? { tokens: resume.tokens } : {}),
-    },
-    finalizeStructured ?? undefined,
-    ctx.logDir,
-    approval.savedExecution,
-    sessionId
+    resume.gate,
+    resume.feedbackGiven,
+    async () => {
+      if (sessionId !== undefined) await approval.checkpointSession?.(sessionId);
+    }
   );
+  if (signaled === undefined) return undefined;
+  const { output: text, structuredOutput } = signaled;
+  const usage = {
+    ...(resume.costUsd !== undefined ? { costUsd: resume.costUsd } : {}),
+    ...(!resume.priorCostKnown ? { costPartial: true } : {}),
+    ...(resume.tokens !== undefined ? { tokens: resume.tokens } : {}),
+  };
+  const declaredOutputPaths = declaredOutputPathsFromSchema(node.output_format);
+  if (savedExecution !== undefined) {
+    return recordNodeState(
+      { store: ctx.deps.store, logDir: ctx.logDir },
+      finishNodeExecution(
+        savedExecution,
+        { status: 'completed' },
+        {
+          output: { text, structured: structuredOutput, declaredOutputPaths },
+          ...usage,
+          sessionId,
+          // Approval does no execution work. Keep the duration observed before pause.
+          durationMs: savedExecution.timing.durationMs,
+        }
+      )
+    );
+  }
+  // Older paused loop gates may lack execution identity and observed start time.
+  // Preserve their completion without inventing historical execution metadata.
+  const event: NodeStateEventInput = {
+    workflow_run_id: ctx.workflowRun.id,
+    event_type: 'node_completed',
+    step_name: approval.stepName,
+    data: {
+      node_output: text,
+      ...(structuredOutput !== undefined ? { structured_output: structuredOutput } : {}),
+      ...(declaredOutputPaths !== undefined ? persistedOutputContract(declaredOutputPaths) : {}),
+      ...(usage.costUsd !== undefined ? { cost_usd: usage.costUsd } : {}),
+      ...(usage.costPartial ? { cost_partial: true } : {}),
+      ...(usage.tokens !== undefined ? { tokens: usage.tokens } : {}),
+    },
+  };
+  await persistNodeEvent(ctx.deps.store, event);
+  await recordDerivedNodeState({ logDir: ctx.logDir }, node, event);
+  return {
+    state: 'completed',
+    output: text,
+    ...(structuredOutput !== undefined ? { structuredOutput } : {}),
+    ...(declaredOutputPaths !== undefined ? { declaredOutputPaths } : {}),
+    ...usage,
+    ...(sessionId !== undefined ? { sessionId } : {}),
+  };
 }

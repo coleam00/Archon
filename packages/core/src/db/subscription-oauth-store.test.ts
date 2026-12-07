@@ -3,7 +3,7 @@ import { afterEach, expect, mock, test } from 'bun:test';
 import { createMockQuery, createQueryResult, mockPostgresDialect } from '../test/mocks/database';
 import { createMockLogger } from '../test/mocks/logger';
 import { encryptToken, decryptToken, getEncryptionKey } from '../utils/token-crypto';
-import type { UserProviderKeyRow } from '../schemas/user-provider-key-row';
+import type { UserProviderKeyRow } from './user-provider-key-store';
 
 process.env.TOKEN_ENCRYPTION_KEY = 'a'.repeat(64);
 const paths = await import('@archon/paths');

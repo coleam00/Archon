@@ -34,9 +34,11 @@ import type {
 import { isPRIsolationRequest } from '../../types';
 import { findExisting } from './adopt';
 import {
+  commitOf,
   createFromExistingBranch,
   createFromPR,
   createNewBranch,
+  fetchPrHead,
   generateBranchName,
   requestedStartPoint,
 } from './branches';
@@ -44,15 +46,14 @@ import { worktreeBaseFor, worktreePathFor } from './location';
 import { releaseSetupLock, rollBackOnFailure } from './setup-lock';
 import {
   CREATION_MARKER,
+  GIT_OPERATION_TIMEOUT_MS,
   directoryExists,
   getForkReviewBranch,
   getLog,
   setupLockReasonFor,
 } from './shared';
 
-type BranchCheckout =
-  | ({ kind: 'checked_out' } & Awaited<ReturnType<typeof createNewBranch>>)
-  | { kind: 'adopted'; environment: WorktreeCreationEnvironment };
+type BranchCheckout = { kind: 'checked_out' } & Awaited<ReturnType<typeof createNewBranch>>;
 
 type WorktreeCreationResult =
   | {
@@ -202,7 +203,6 @@ async function createWorktree(
     worktreeConfig,
     setupLockReason
   );
-  if (checkout.kind === 'adopted') return checkout;
 
   // Reaching here means this call's own `git worktree add` produced the
   // directory and left the setup lock on it. The lock marks the checkout
@@ -270,22 +270,24 @@ async function checkOutBranch(
         `Cannot check out PR #${request.identifier}: ${repoPath} has no git remote to fetch it from.`
       );
     }
-    await syncWorkspaceBeforeCreate(repoPath, preferredBaseBranch, remote.name);
+    await syncWorkspaceBeforeCreate(repoPath, preferredBaseBranch, remote.name, request);
     // For PRs: fetch and checkout the PR branch (actual or synthetic)
     const pr = await createFromPR(request, worktreePath, setupLockReason, remote.name);
-    if ('adopted' in pr) {
-      return { kind: 'adopted', environment: pr.adopted };
-    }
     return { kind: 'checked_out', branchCreated: pr.branchCreated };
   }
+
+  // A pull request's head is cut as the task's `fromBranch`; bring it here first. Without
+  // a remote, `checkWorktreeStart` has already refused a head that is not here.
+  const prHead = request.workflowType === 'task' ? request.prHead : undefined;
+  if (prHead && remote.kind === 'remote') await fetchPrHead(repoPath, remote.name, prHead);
 
   // A start commit was read when the run's definitions were captured; fetching again
   // here could cut the code from a newer commit than the definitions.
   const startCommit = request.workflowType === 'task' ? request.startCommit : undefined;
   const baseBranch = startCommit
-    ? await ensureStartCommit(repoPath, startCommit, remote)
+    ? await ensureStartCommit(repoPath, startCommit, remote, request)
     : remote.kind === 'remote'
-      ? await syncWorkspaceBeforeCreate(repoPath, preferredBaseBranch, remote.name)
+      ? await syncWorkspaceBeforeCreate(repoPath, preferredBaseBranch, remote.name, request)
       : remote.baseBranch;
   // For issues, tasks, threads: create new branch
   const created = await createNewBranch(
@@ -297,6 +299,16 @@ async function checkOutBranch(
     setupLockReason,
     remote
   );
+  // A pull request's head is read, never built on: the checkout is detached at the head.
+  // The branch cut above stays as the record's `branch_name` and keeps the fetched commit
+  // reachable; destroying the worktree deletes it.
+  if (prHead) {
+    await rollBackOnFailure(repoPath, worktreePath, setupLockReason, () =>
+      execFileAsync('git', ['-C', worktreePath, 'checkout', '--quiet', '--detach'], {
+        timeout: GIT_OPERATION_TIMEOUT_MS,
+      })
+    );
+  }
   return { kind: 'checked_out', ...created };
 }
 
@@ -382,7 +394,7 @@ async function refreshIndex(worktreePath: string): Promise<void> {
 }
 
 /** The base inputs a request carries; config comes from the repository. */
-type WorktreeBaseInputs = Pick<IsolationRequest, 'baseOverride' | 'baseBranch'>;
+type WorktreeBaseInputs = Pick<IsolationRequest, 'landing' | 'baseOverride' | 'baseBranch'>;
 
 /**
  * The remote and base branch a new worktree is cut from, as creation resolves them.
@@ -402,7 +414,8 @@ export async function resolveWorktreeBase(
 }
 
 /**
- * Base precedence: a per-dispatch --base override (`baseOverride`) wins, then explicit
+ * Base precedence: an item's landing branch (`landing`) or a per-dispatch --base override
+ * (`baseOverride`) wins, then explicit
  * repo config, then the registered codebase's default branch (`baseBranch`). Undefined
  * means auto-detect: the remote's default branch, or with no remote the current branch.
  */
@@ -410,7 +423,9 @@ function preferredBase(
   inputs: WorktreeBaseInputs,
   worktreeConfig: WorktreeCreateConfig | null
 ): string | undefined {
-  return inputs.baseOverride ?? worktreeConfig?.baseBranch ?? inputs.baseBranch;
+  return (
+    inputs.landing?.branch ?? inputs.baseOverride ?? worktreeConfig?.baseBranch ?? inputs.baseBranch
+  );
 }
 
 /** Where a new worktree comes from: a remote to fetch the base from, or a local base. */
@@ -537,21 +552,6 @@ async function resolveLocalBase(repoPath: RepoPath, preferredBaseBranch?: string
   return current;
 }
 
-/** The commit a revision names in this repository, or undefined when it names none. */
-async function commitOf(repoPath: RepoPath, rev: string): Promise<string | undefined> {
-  try {
-    const { stdout } = await execFileAsync(
-      'git',
-      ['-C', repoPath, 'rev-parse', '--verify', '--quiet', `${rev}^{commit}`],
-      { timeout: 10000 }
-    );
-    return stdout.trim() || undefined;
-  } catch (error) {
-    if (error instanceof Error && 'code' in error && error.code === 1) return undefined;
-    throw error;
-  }
-}
-
 /**
  * The base branch of a start commit, once the commit is in this repository. The run's
  * definitions were read where it was launched, which with `--project` can be another clone
@@ -562,13 +562,14 @@ async function commitOf(repoPath: RepoPath, rev: string): Promise<string | undef
 async function ensureStartCommit(
   repoPath: RepoPath,
   startCommit: { commit: string; branch: BranchName },
-  remote: WorktreeStart
+  remote: WorktreeStart,
+  request: SyncRequest
 ): Promise<string> {
   const present = async (): Promise<boolean> =>
     (await commitOf(repoPath, startCommit.commit)) !== undefined;
   if (await present()) return startCommit.branch;
   if (remote.kind === 'remote') {
-    await syncWorkspaceBeforeCreate(repoPath, startCommit.branch, remote.name);
+    await syncWorkspaceBeforeCreate(repoPath, startCommit.branch, remote.name, request);
     if (await present()) return startCommit.branch;
   }
   const fetched =
@@ -592,10 +593,13 @@ async function ensureStartCommit(
  * All sync failures are fatal — creating a worktree from an unknown
  * start-point risks branching from the wrong commit.
  */
+type SyncRequest = Pick<IsolationRequest, 'landing'>;
+
 async function syncWorkspaceBeforeCreate(
   repoPath: RepoPath,
   configuredBaseBranch: string | undefined,
-  remote: string
+  remote: string,
+  { landing }: SyncRequest
 ): Promise<string> {
   try {
     getLog().debug(
@@ -604,12 +608,13 @@ async function syncWorkspaceBeforeCreate(
     );
     // Only hard-reset for Archon-managed clones when creating isolated worktrees. A
     // locally registered repository is the operator's checkout: it is only fetched,
-    // never moved, since the cut reads the remote-tracking ref anyway.
-    const isManagedClone = isInsideArchonWorkspaces(repoPath);
+    // never moved, since the cut reads the remote-tracking ref anyway. An item's landing
+    // branch is only fetched too (see `WorktreeLanding`).
+    const reset = isInsideArchonWorkspaces(repoPath) && landing === undefined;
     const { branch } = await syncWorkspace(
       repoPath,
       configuredBaseBranch ? toBranchName(configuredBaseBranch) : undefined,
-      { mode: isManagedClone ? 'reset' : 'fetch-only', remote }
+      { mode: reset ? 'reset' : 'fetch-only', remote, env: landing?.remoteEnv }
     );
     getLog().debug({ repoPath, branch, remote }, 'workspace_synced');
     return branch;

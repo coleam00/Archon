@@ -1,26 +1,31 @@
 /**
- * Where an admitted resource start works: in place, in a worktree of its own (cut fresh, or
- * on an explicit branch's reusable checkout), or in the checkout another run handed it
- * (`checkout_handoff`). Preparation picks the lane and admission keys it; this lays it out
- * when the run starts.
+ * Where an admitted resource start works: in place, in a worktree of its own (cut fresh, on
+ * an explicit branch's reusable checkout, or at a pull request's head: `pr_head`), or in the
+ * checkout another run handed it (`checkout_handoff`). Preparation picks the lane and
+ * admission keys it; this lays it out when the run starts.
  */
 import { execFileAsync, toBranchName, toRepoPath, type BranchName } from '@archon/git';
+import { refusePromisedCheckout, type IsolationEnvironmentRow } from '@archon/isolation/types';
 import {
   checkWorktreeStartable,
   getIsolationProvider,
   readWorktreeBaseBranch,
   recordWorktreeAdoption,
+  type TaskIsolationRequest,
   type WorktreeSetupExecutor,
 } from '@archon/isolation';
 import {
   readAsksCheckout,
   readCheckoutHandoff,
+  readPrHead,
   readResourceStartReceiptId,
   startCause,
+  type StartCause,
   type CheckoutHandoff,
   type CheckoutHandoffRunMetadata,
   type PreparedWorkflowLaunch,
 } from '@archon/workflows/schemas/resource-start';
+import type { ExecuteWorkflowOptions } from '@archon/workflows/executor';
 import type { ResolvedWorkflow } from '@archon/workflows/schemas/workflow';
 import type { OwnedWorktree, WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import { adoptRegisteredWorktree, resolveWorkflowAdoption } from '../operations/workflow-adoption';
@@ -44,32 +49,67 @@ export function handoffIsolation(
   isolation: PreparedWorkflowLaunch['execution']['isolation'];
   lane: CheckoutHandoffRunMetadata['lane'];
 } {
-  if (codebase.kind === 'folder')
-    throw new Error(
-      `Folder project '${codebase.name}' has no branch to continue run '${handoff.runId}''s checkout.`
-    );
-  if (workflow.worktree?.enabled === false)
-    throw new Error(
-      `Workflow '${workflow.name}' runs in place, so it cannot take run '${handoff.runId}''s checkout.`
-    );
+  assertWorktreeStart(workflow, codebase, `run '${handoff.runId}''s checkout`);
   return workflow.mutates_checkout === false
     ? { isolation: { kind: 'worktree', fromBranch: handoff.commit }, lane: 'copy' }
     : { isolation: { kind: 'worktree', branch: handoff.branch }, lane: 'continue' };
 }
 
 /**
- * Refuse, before admission, a fresh worktree lane that is already known to fail, so it
- * never takes a slot. A named branch may reuse a checkout at execution, so it is not
- * checked. With a remote the base is not checked: creation fetches it, and the item's
- * landing branch can replace it when the run starts (`landingLane`).
+ * Refuse a start on a checkout it is given (`what`: another run's, or a pull request's
+ * head) when it would have no git worktree to work in.
+ */
+export function assertWorktreeStart(
+  workflow: ResolvedWorkflow,
+  codebase: Codebase,
+  what: string
+): void {
+  if (codebase.kind === 'folder')
+    throw new Error(`Folder project '${codebase.name}' has no git checkout to start on ${what}.`);
+  if (workflow.worktree?.enabled === false)
+    throw new Error(`Workflow '${workflow.name}' runs in place, so it cannot start on ${what}.`);
+}
+
+/**
+ * Refuse, before admission, a worktree lane that is already known to fail, so it never
+ * takes a slot or records a run. A named branch whose worktree is promised to another
+ * start refuses (`promisedBranchWorktree`); otherwise it may reuse a checkout at
+ * execution, so its cut is not checked. With a remote the base is not checked: creation
+ * fetches it, and the item's landing branch can replace it when the run starts
+ * (`landingLane`).
  */
 export async function assertLaneStartable(
+  host: WorkflowHost,
   lane: PreparedWorkflowLaunch['execution']['isolation'],
   codebase: Codebase
 ): Promise<void> {
-  if (lane.kind !== 'worktree' || lane.branch) return;
+  if (lane.kind !== 'worktree') return;
   ensureIsolationConfigured();
-  await checkWorktreeStartable(worktreeLaneRequest(lane, codebase, '', undefined));
+  if (lane.branch) {
+    await promisedBranchWorktree(host, lane.branch, codebase);
+    return;
+  }
+  await checkWorktreeStartable(worktreeLaneRequest(lane, codebase, '', {}));
+}
+
+/**
+ * The healthy registered worktree a named branch would reuse, or undefined. Refuses one
+ * the checkout lease says is promised to another start (open asks or waits, or a start
+ * handed it), read on the hand-off arm alone so a run also holding it does not hide it.
+ */
+async function promisedBranchWorktree(
+  host: WorkflowHost,
+  branch: string,
+  codebase: Codebase
+): Promise<IsolationEnvironmentRow | undefined> {
+  const existing = await host.records.isolation.findActiveByWorkflow(codebase.id, 'task', branch);
+  if (!existing || !(await getIsolationProvider().healthCheck(existing.working_path)))
+    return undefined;
+  refusePromisedCheckout(
+    existing.working_path,
+    await host.records.isolation.readCheckoutHolder(existing.id, { handoffOnly: true })
+  );
+  return existing;
 }
 
 type WorktreeLaneSpec = Extract<
@@ -92,13 +132,9 @@ async function adoptBranchWorktree(
   codebase: Codebase
 ): Promise<WorktreeLane | undefined> {
   if (!lane.branch) return undefined;
-  const existing = await host.records.isolation.findActiveByWorkflow(
-    codebase.id,
-    'task',
-    lane.branch
-  );
-  if (!existing || !(await getIsolationProvider().healthCheck(existing.working_path)))
-    return undefined;
+  // Read again at execution: the hand-off may have been promised after admission.
+  const existing = await promisedBranchWorktree(host, lane.branch, codebase);
+  if (!existing) return undefined;
   await recordWorktreeAdoption(host.records.isolation, existing, codebase.default_cwd);
   const resolvedBaseBranch = readWorktreeBaseBranch(existing.metadata);
   return { cwd: existing.working_path, envId: existing.id, resolvedBaseBranch };
@@ -107,11 +143,18 @@ async function adoptBranchWorktree(
 /** The base commit a run's definitions were captured at; see `TaskIsolationRequest.startCommit`. */
 type StartCommit = { commit: string; branch: BranchName };
 
+/**
+ * Where a fresh worktree's cut comes from besides the lane's `fromBranch`: the commit the
+ * run's definitions were captured at, or the pull-request head the lane names, which the
+ * cut fetches when it is not here yet.
+ */
+type LaneCut = Pick<TaskIsolationRequest, 'startCommit' | 'prHead'>;
+
 function worktreeLaneRequest(
   lane: WorktreeLaneSpec,
   codebase: Codebase,
   identifier: string,
-  startCommit: StartCommit | undefined
+  cut: LaneCut
 ): RegisteredWorktreeInput['request'] {
   const fromBranch = lane.fromBranch ? toBranchName(lane.fromBranch) : undefined;
   const defaultBranch = codebase.default_branch?.trim();
@@ -128,7 +171,7 @@ function worktreeLaneRequest(
         : undefined,
     baseBranch: defaultBranch ? toBranchName(defaultBranch) : undefined,
     baseOverride: lane.baseOverride ? toBranchName(lane.baseOverride) : undefined,
-    ...(startCommit ? { startCommit } : {}),
+    ...cut,
     codebaseId: codebase.id,
     codebaseName: codebase.name,
     canonicalRepoPath: toRepoPath(codebase.default_cwd),
@@ -144,13 +187,13 @@ async function worktreeLane(
   platformType: string,
   userId: string | undefined,
   setupExecutor: WorktreeSetupExecutor,
-  startCommit: StartCommit | undefined
+  cut: LaneCut
 ): Promise<WorktreeLane> {
   ensureIsolationConfigured();
   const adopted = await adoptBranchWorktree(host, lane, codebase);
   if (adopted) return adopted;
   const created = await createRegisteredWorktree(host.records.isolation, {
-    request: worktreeLaneRequest(lane, codebase, identifier, startCommit),
+    request: worktreeLaneRequest(lane, codebase, identifier, cut),
     setupExecutor,
     createdByPlatform: platformType,
     ...(userId ? { createdByUserId: userId } : {}),
@@ -270,15 +313,15 @@ async function continueLane(
 /**
  * A start its asks' answers caused takes the asking run's checkout only while the worktree
  * that holds it is still there: settling checked it, and a start that runs later checks it
- * again, so neither lane recreates it from the branch. Other hand-offs may recreate it.
+ * again, so neither lane recreates it from the branch. Other hand-offs may recreate it. A
+ * start a limit requested in place of a refused one took that start's hand-off, so the
+ * refused start's cause decides.
  */
 async function assertAskingWorktree(
   host: WorkflowHost,
   run: Pick<WorkflowRun, 'metadata'>
 ): Promise<void> {
-  const receiptId = readResourceStartReceiptId(run.metadata);
-  const receipt = receiptId ? await host.deps.store.getStartReceipt(receiptId) : null;
-  const cause = receipt ? startCause(receipt) : null;
+  const cause = await handoffCause(host, readResourceStartReceiptId(run.metadata));
   if (cause?.kind !== 'asks_settled') return;
   const asking = await host.deps.store.getWorkflowRun(cause.runId);
   const recorded = asking ? readAsksCheckout(asking) : undefined;
@@ -292,6 +335,16 @@ async function assertAskingWorktree(
     );
 }
 
+/** The cause of the start receipt `receiptId`, or of the start an at-limit start replaced. */
+async function handoffCause(
+  host: WorkflowHost,
+  receiptId: string | undefined
+): Promise<StartCause | null> {
+  const receipt = receiptId ? await host.deps.store.getStartReceipt(receiptId) : null;
+  const cause = receipt ? startCause(receipt) : null;
+  return cause?.kind === 'start_limit' ? handoffCause(host, cause.receiptId) : cause;
+}
+
 export interface ExecutionLane {
   cwd: string;
   /** Absent for an in-place run. */
@@ -299,6 +352,22 @@ export interface ExecutionLane {
   cutFromCommit?: string;
   resolvedBaseBranch?: string;
   ownedWorktree?: OwnedWorktree;
+}
+
+/** What the engine learns about the checkout from the lane its run was placed in. */
+export function executionLaneOptions(
+  lane: ExecutionLane
+): Pick<
+  ExecuteWorkflowOptions,
+  'ownedWorktree' | 'worktreeEnvId' | 'cutFromCommit' | 'resolvedBaseBranch'
+> {
+  return {
+    ownedWorktree: lane.ownedWorktree,
+    // Set only for a worktree lane: the registered environment whose checkout is `cwd`.
+    worktreeEnvId: lane.envId,
+    ...(lane.cutFromCommit !== undefined ? { cutFromCommit: lane.cutFromCommit } : {}),
+    resolvedBaseBranch: lane.resolvedBaseBranch,
+  };
 }
 
 /** Lay out the lane an admitted run was prepared with. */
@@ -324,6 +393,14 @@ export async function executionLane(
     return continueLane(host, handoff, codebase, platformType, userId, setupExecutor);
   if (handoff?.lane === 'copy') await assertBranchAtHandoff(codebase, handoff);
   if (lane.kind === 'in-place') return { cwd: input.cwd };
+  // A pull-request head is checked out detached at the commit preparation read and recorded,
+  // in a worktree of the run's own, so concurrent starts on one pull request never share one.
+  const prHead = readPrHead(run);
+  const cut: LaneCut = prHead
+    ? { prHead: { commit: prHead.commit, ref: prHead.ref } }
+    : handoff || !input.startCommit
+      ? {}
+      : { startCommit: input.startCommit };
   return worktreeLane(
     host,
     lane,
@@ -332,6 +409,6 @@ export async function executionLane(
     platformType,
     userId,
     setupExecutor,
-    handoff ? undefined : input.startCommit
+    cut
   );
 }

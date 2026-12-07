@@ -1,101 +1,55 @@
 import { describe, test, expect } from 'bun:test';
 import {
-  serverErrorToIssues,
-  serverValidationToIssues,
-  validationFailureToIssues,
+  validationToIssues,
   clientIssue,
   errorToIssues,
   blockingErrors,
   isReadOnlySource,
   saveTargetFor,
-  isValidWorkflowName,
   renameReasonMessage,
   planRename,
 } from './save-logic';
-import { makeIssue } from '../validation/make-issue';
+import { makeIssue } from '../model/make-issue';
 import { HttpError } from '../../lib/http';
 import type { Issue } from '../types';
 
-describe('serverErrorToIssues', () => {
-  test('parses apiError JSON into error: detail and tags source:server', () => {
-    const err = new HttpError(
-      400,
-      '/api/workflows/foo',
-      JSON.stringify({ error: 'Workflow definition is invalid', detail: 'dangling depends_on' })
-    );
-    const issues = serverErrorToIssues(err);
-    expect(issues).toHaveLength(1);
-    expect(issues[0]?.source).toBe('server');
-    expect(issues[0]?.severity).toBe('error');
-    expect(issues[0]?.message).toBe('Workflow definition is invalid: dangling depends_on');
-  });
-
-  test('uses error alone when no detail', () => {
-    const err = new HttpError(
-      400,
-      '/api/workflows/foo',
-      JSON.stringify({ error: 'Cannot delete bundled default workflow: foo' })
-    );
-    expect(serverErrorToIssues(err)[0]?.message).toBe(
-      'Cannot delete bundled default workflow: foo'
-    );
-  });
-
-  test('falls back to the raw snippet when the body is truncated / non-JSON', () => {
-    const err = new HttpError(400, '/api/workflows/foo', '{"error":"Workflow definition is inval');
-    expect(serverErrorToIssues(err)[0]?.message).toBe('{"error":"Workflow definition is inval');
-  });
-
-  test('falls back to a verb-neutral status message when the snippet is empty', () => {
-    const err = new HttpError(500, '/api/workflows/foo', '');
-    expect(serverErrorToIssues(err)[0]?.message).toBe('Request failed (500)');
-  });
-
-  test('empty parsed error field falls back to the raw snippet (not the empty field)', () => {
-    const body = JSON.stringify({ error: '', detail: 'internal context' });
-    const err = new HttpError(400, '/api/workflows/foo', body);
-    expect(serverErrorToIssues(err)[0]?.message).toBe(body);
-  });
-});
-
-describe('serverValidationToIssues', () => {
-  test('maps each error string into a source:server error issue', () => {
-    const issues = serverValidationToIssues([
-      "Missing required field 'description'",
-      'Unknown node id',
+describe('validationToIssues', () => {
+  test('keeps each issue on its node, with its severity and hint', () => {
+    const issues = validationToIssues({
+      valid: false,
+      issues: [
+        { level: 'error', nodeId: 'run', field: 'command', message: 'not found', hint: 'Add it.' },
+        { level: 'warning', field: 'parse_warning', message: 'ignored key' },
+      ],
+    });
+    expect(issues.map(i => [i.severity, i.source, i.path.nodeId, i.message])).toEqual([
+      ['error', 'server', 'run', 'not found Add it.'],
+      ['warning', 'server', undefined, 'ignored key'],
     ]);
-    expect(issues).toHaveLength(2);
-    expect(issues.every(i => i.source === 'server' && i.severity === 'error')).toBe(true);
-    expect(issues[0]?.message).toBe("Missing required field 'description'");
   });
 
-  test('empty errors → no issues', () => {
-    expect(serverValidationToIssues([])).toEqual([]);
-  });
-});
-
-describe('validationFailureToIssues', () => {
-  test('maps present errors through', () => {
-    const issues = validationFailureToIssues(['boom']);
-    expect(issues).toHaveLength(1);
-    expect(issues[0]?.message).toBe('boom');
-  });
-
-  test('guarantees a fallback issue when errors is empty or undefined (never silent)', () => {
-    for (const input of [[], undefined]) {
-      const issues = validationFailureToIssues(input);
-      expect(issues).toHaveLength(1);
-      expect(issues[0]?.source).toBe('server');
-      expect(issues[0]?.severity).toBe('error');
-      expect(issues[0]?.message).toContain('no error details');
+  test('guarantees an error when the server rejects without one (never silent)', () => {
+    for (const issues of [
+      undefined,
+      [],
+      [{ level: 'warning' as const, field: 'f', message: 'm' }],
+    ]) {
+      const mapped = validationToIssues({ valid: false, issues });
+      expect(
+        mapped.some(i => i.severity === 'error' && i.message.includes('no error details'))
+      ).toBe(true);
     }
+  });
+
+  test('a valid response with no issues maps to none', () => {
+    expect(validationToIssues({ valid: true })).toEqual([]);
   });
 });
 
 describe('clientIssue', () => {
-  test('mints a client-instant error issue', () => {
+  test('mints a client error issue', () => {
     const issue = clientIssue('save.blocked', 'nope');
-    expect(issue.source).toBe('client-instant');
+    expect(issue.source).toBe('client');
     expect(issue.severity).toBe('error');
     expect(issue.rule).toBe('save.blocked');
     expect(issue.message).toBe('nope');
@@ -103,11 +57,25 @@ describe('clientIssue', () => {
 });
 
 describe('errorToIssues', () => {
-  test('HttpError delegates to serverErrorToIssues', () => {
-    const err = new HttpError(400, '/api/workflows/foo', JSON.stringify({ error: 'bad' }));
+  test('a failed request is one server.validation error carrying the server message and detail', () => {
+    const detail = `dangling depends_on ${'x'.repeat(300)} DETAIL-TAIL`;
+    const err = new HttpError(
+      400,
+      '/api/workflows/foo',
+      JSON.stringify({ error: 'Workflow definition is invalid', detail })
+    );
     const issues = errorToIssues(err, 'save.failed', 'fallback');
+    expect(issues).toHaveLength(1);
+    expect(issues[0]?.rule).toBe('server.validation');
     expect(issues[0]?.source).toBe('server');
-    expect(issues[0]?.message).toBe('bad');
+    expect(issues[0]?.severity).toBe('error');
+    expect(issues[0]?.message).toContain('Workflow definition is invalid');
+    expect(issues[0]?.message).toContain('DETAIL-TAIL');
+  });
+
+  test('a failed request with an empty body still names its status', () => {
+    const err = new HttpError(500, '/api/workflows/foo', '');
+    expect(errorToIssues(err, 'save.failed', 'fallback')[0]?.message).toContain('500');
   });
 
   test('generic Error uses e.message and the caller-supplied rule', () => {
@@ -169,31 +137,9 @@ describe('isReadOnlySource / saveTargetFor', () => {
   });
 });
 
-describe('isValidWorkflowName', () => {
-  test('accepts a kebab name and a dotted mid-name (server accepts a.b)', () => {
-    expect(isValidWorkflowName('my-flow')).toBe(true);
-    expect(isValidWorkflowName('a.b')).toBe(true);
-  });
-
-  test('rejects path traversal, separators, leading dot, and empty', () => {
-    expect(isValidWorkflowName('../x')).toBe(false);
-    expect(isValidWorkflowName('a/b')).toBe(false);
-    expect(isValidWorkflowName('a\\b')).toBe(false);
-    expect(isValidWorkflowName('.hidden')).toBe(false);
-    expect(isValidWorkflowName('')).toBe(false);
-  });
-});
-
 describe('renameReasonMessage', () => {
   test('collision interpolates the target name', () => {
     expect(renameReasonMessage('collision', 'my-flow')).toContain('"my-flow"');
-  });
-
-  test('invalid-name interpolates the name and lists the constraints (incl. backslash)', () => {
-    const msg = renameReasonMessage('invalid-name', '../evil');
-    expect(msg).toContain('"../evil"');
-    expect(msg).toContain('..');
-    expect(msg).toContain('\\');
   });
 });
 
@@ -211,10 +157,5 @@ describe('planRename', () => {
   test('no-op rename (to === from) is blocked, even when the name is in the list', () => {
     const plan = planRename({ from: 'old', to: 'old', existingNames: ['old', 'other'] });
     expect(plan).toEqual({ ok: false, reason: 'noop' });
-  });
-
-  test('invalid target name is blocked, and takes precedence over collision', () => {
-    const plan = planRename({ from: 'old', to: '../evil', existingNames: ['old', '../evil'] });
-    expect(plan).toEqual({ ok: false, reason: 'invalid-name' });
   });
 });

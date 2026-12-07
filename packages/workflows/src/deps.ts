@@ -147,6 +147,15 @@ export function spellWorkflowCommand(surface: WorkflowCommandSurface, command: s
 }
 
 /**
+ * How an operator types a workflow command in the CLI. The CLI's platform adapter, its
+ * renderers, and every other surface that prints a CLI command (the attention text the
+ * server serves) share this one spelling rather than each restating it.
+ */
+export const CLI_WORKFLOW_SURFACE: Required<WorkflowCommandSurface> = {
+  formatWorkflowCommand: command => `archon workflow ${command}`,
+};
+
+/**
  * The notice for a run released because this host could not read its source (#4209).
  * Continuation never selects a released container run, so that one is resumed by hand.
  */

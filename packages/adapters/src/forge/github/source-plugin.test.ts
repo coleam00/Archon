@@ -209,6 +209,21 @@ describe('GitHub source plugin', () => {
     ]);
   });
 
+  test("refuses a limit whose at-limit workflow is the binding's own", () => {
+    const parsed = githubWebhookSourceConfigSchema.safeParse({
+      version: 1,
+      webhookSecretEnv: 'ARCHON_SOURCE_PLUGIN_TEST_SECRET',
+      host: 'github.com',
+      bindings: [
+        binding({ limit: { name: 'react', starts: 2, atLimit: 'react-to-check' } }),
+        binding({ bindingId: 'other', limit: { name: 'react', starts: 2, atLimit: 'escalate' } }),
+      ],
+    });
+    expect(parsed.error?.issues.map(issue => issue.path.join('.'))).toEqual([
+      'bindings.0.limit.atLimit',
+    ]);
+  });
+
   test('authenticates signed delivery and resolves its configured binding', async () => {
     const recorded = recorder();
     const github = await adapter(config(), recorded.intake);
@@ -494,6 +509,82 @@ describe('GitHub source plugin', () => {
         launch: { ...binding().launch, isolation: { kind: 'in-place' } },
       })
     ).toEqual(["with checkout, isolation must be left out: the engine picks the start's lane"]);
+  });
+});
+
+describe('GitHub source plugin starting on a pull request head', () => {
+  const prLabelled = binding({
+    bindingId: 'inspect',
+    selector: {
+      kind: 'label.changed',
+      actions: ['added'],
+      predicates: [{ field: 'subject.kind', equals: 'pr' }],
+    },
+    inputMapping: { number: { source: 'field', field: 'subject.number' } },
+    checkout: 'pr-head',
+  });
+  const refused = (overrides: Record<string, unknown>) =>
+    githubWebhookSourceConfigSchema
+      .safeParse({
+        version: 1,
+        webhookSecretEnv: 'ARCHON_SOURCE_PLUGIN_TEST_SECRET',
+        host: 'github.com',
+        bindings: [{ ...prLabelled, ...overrides }],
+      })
+      .error?.issues.map(issue => issue.message);
+
+  test('takes a selector that matches only pull requests, no isolation and no other checkout', () => {
+    expect(refused({})).toBeUndefined();
+    expect(refused({ selector: { kind: 'pr.lifecycle', actions: ['opened'] } })).toBeUndefined();
+    expect(refused({ selector: { kind: 'label.changed', actions: ['added'] } })).toEqual([
+      'checkout: pr-head needs a selector that matches only pull requests',
+    ]);
+    expect(
+      refused({
+        selector: {
+          kind: 'label.changed',
+          actions: ['added'],
+          predicates: [{ field: 'subject.kind', in: ['pr', 'issue'] }],
+        },
+      })
+    ).toEqual(['checkout: pr-head needs a selector that matches only pull requests']);
+    expect(refused({ launch: { ...prLabelled.launch, isolation: { kind: 'in-place' } } })).toEqual([
+      "with checkout, isolation must be left out: the engine picks the start's lane",
+    ]);
+    expect(
+      refused({
+        wake: {
+          workflow: 'host',
+          wait: 'w',
+          about: { field: 'subject.number' },
+          checkout: 'waiting-run',
+        },
+      })
+    ).toContain('a binding takes one checkout');
+  });
+
+  test('names the pull request the event is about for the start', async () => {
+    const recorded = recorder();
+    const github = await adapter(config([prLabelled]), recorded.intake);
+    const labelled = JSON.stringify({
+      action: 'labeled',
+      repository: { full_name: 'owner/repo' },
+      sender: { id: 4242, login: 'maintainer' },
+      pull_request: { number: 7, state: 'open', head: { sha: 'c0ffee', ref: 'feature' } },
+      label: { id: 1, name: 'factory-review' },
+    });
+
+    await github.receiveWebhook(labelled, sign(labelled), 'delivery-pr-label', 'pull_request');
+
+    expect(recorded.calls[0]).toMatchObject({
+      outcome: 'matched',
+      bindings: [
+        {
+          bindingId: 'inspect',
+          checkoutPr: { repo: { host: 'github.com', path: 'owner/repo' }, number: 7 },
+        },
+      ],
+    });
   });
 });
 
