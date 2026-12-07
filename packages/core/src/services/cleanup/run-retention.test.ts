@@ -24,7 +24,7 @@ import {
 import { trackTempRoots } from '@archon/paths/test-utils';
 import type { DeletedWorkflowRun, RunFilesRetention } from '@archon/workflows/store';
 import { getLog } from './log';
-import { runConfiguredRetention, runRetentionPass } from './run-retention';
+import { type RetentionReport, runConfiguredRetention, runRetentionPass } from './run-retention';
 
 const roots = trackTempRoots();
 const prior = Object.fromEntries(
@@ -253,16 +253,19 @@ test('on PostgreSQL every run past the window, eligible or guarded, keeps its fi
     [],
     3
   );
+  // A guard's reason would say the files go once it clears; on PostgreSQL they never do.
+  // The dry run is what `workflow cleanup --retention` without `--yes` and home status show.
+  const sortedKept = (report: RetentionReport): RetentionReport['kept'] =>
+    [...report.kept].sort((a, b) => a.runId.localeCompare(b.runId));
+  const allShared = [1, 2, 3].map(n => ({ runId: id(n), reason: 'shared_database' as const }));
+  expect(sortedKept(await runRetentionPass(store, { days: 14, apply: false }))).toEqual(allShared);
   const info = spyOn(getLog(), 'info');
   try {
     const report = await runRetentionPass(store, { days: 14, apply: true });
     expect(claims).toEqual([]);
     for (const path of paths) expect(existsSync(path)).toBe(true);
     expect(report.projects).toEqual([]);
-    // A guard's reason would say the files go once it clears; on PostgreSQL they never do.
-    expect([...report.kept].sort((a, b) => a.runId.localeCompare(b.runId))).toEqual(
-      [1, 2, 3].map(n => ({ runId: id(n), reason: 'shared_database' }))
-    );
+    expect(sortedKept(report)).toEqual(allShared);
     // Event rows live in the database every home reads, so they go on PostgreSQL too.
     expect(report.events).toEqual({ removed: 3 });
     for (const n of [1, 2])
