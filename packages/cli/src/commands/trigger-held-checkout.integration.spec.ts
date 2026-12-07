@@ -88,13 +88,14 @@ test('a trigger start whose checkout is held at its claim fails, is seen, and re
     const { items } = await printed(host =>
       workflowAttentionCommand(host, cwd, undefined, { json: true, labels: [] })
     );
-    // On an item the failure stops it; on no item it is listed as a failed run of its own.
+    // On an item the failure stops it; on no item it is listed as a failed run of its own,
+    // which names a launch failure by its fixed reason, as the watch does.
     expect(items.filter((listed: { failed?: unknown }) => listed.failed)).toEqual([
       item === undefined
         ? expect.objectContaining({
             kind: 'run_failed',
             failedIn: expect.objectContaining({ runId: id }),
-            failed: { error },
+            failed: { error: 'launch failed before the first node' },
           })
         : expect.objectContaining({
             stoppedIn: expect.objectContaining({ runId: id }),

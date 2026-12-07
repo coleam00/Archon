@@ -331,13 +331,11 @@ function failedStop(
   const reason = terminalReason(record)[0];
   const recorded = run.metadata.error;
   const error =
-    readRunStopReason(run.metadata)?.reason === 'launch_failed'
-      ? LAUNCH_FAILED_REASON
-      : reason !== undefined && reason.trim() !== ''
-        ? reason
-        : typeof recorded === 'string' && recorded.trim() !== ''
-          ? recorded
-          : null;
+    reason !== undefined && reason.trim() !== ''
+      ? reason
+      : typeof recorded === 'string' && recorded.trim() !== ''
+        ? recorded
+        : null;
   return isOutcomeUnknownRun(run) ? { error, outcomeUnknown: [...unknownNodes] } : { error };
 }
 
@@ -464,7 +462,12 @@ export async function runFailedItems(
       labels: {},
       pausedAt: run.completed_at?.toISOString() ?? null,
       failedIn: { runId: run.id, workflow: run.workflow_name },
-      failed: failedStop(run, events.get(run.id) ?? [], []),
+      // A launch failure's error can carry setup output and local paths, and this entry reaches
+      // attention watchers, which show such a run only by its fixed reason.
+      failed:
+        readRunStopReason(run.metadata)?.reason === 'launch_failed'
+          ? { error: LAUNCH_FAILED_REASON }
+          : failedStop(run, events.get(run.id) ?? [], []),
       checkout: codebase?.default_cwd ?? null,
     });
   }
