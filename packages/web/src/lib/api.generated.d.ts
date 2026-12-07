@@ -8821,6 +8821,7 @@ export interface components {
               itemKey?: string;
               requestId?: string;
             };
+            reasonText: string;
             causedBy?: {
               runId: string;
               workflow: string;
@@ -9473,6 +9474,7 @@ export interface components {
                 itemKey?: string;
                 requestId?: string;
               };
+              reasonText: string;
               causedBy?: {
                 runId: string;
                 workflow: string;
@@ -10308,6 +10310,7 @@ export interface components {
                 itemKey?: string;
                 requestId?: string;
               };
+              reasonText: string;
               causedBy?: {
                 runId: string;
                 workflow: string;
@@ -11495,6 +11498,7 @@ export interface components {
                   itemKey?: string;
                   requestId?: string;
                 };
+                reasonText: string;
                 causedBy?: {
                   runId: string;
                   workflow: string;
@@ -12569,6 +12573,7 @@ export interface components {
                     itemKey?: string;
                     requestId?: string;
                   };
+                  reasonText: string;
                   causedBy?: {
                     runId: string;
                     workflow: string;

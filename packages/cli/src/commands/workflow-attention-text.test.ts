@@ -337,7 +337,12 @@ test('a refused start names its item, its reason and what moves it on', () => {
         ...base,
         kind: 'refused_start',
         ref: 'refused:r-1:build',
-        start: { ...start, reason, ...(limit === undefined ? {} : { limit }) },
+        start: {
+          ...start,
+          reason,
+          reasonText: reason,
+          ...(limit === undefined ? {} : { limit }),
+        },
       },
       'brief'
     ).join('\n');
@@ -371,6 +376,7 @@ test('a refused start names its item, its reason and what moves it on', () => {
       start: {
         ...start,
         reason: 'no_default_provider',
+        reasonText: 'no default AI provider is set',
         causedBy: { runId: 'run-7', workflow: 'deliver' },
       },
     },
