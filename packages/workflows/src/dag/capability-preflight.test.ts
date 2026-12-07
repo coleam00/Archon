@@ -1,5 +1,5 @@
 // @archon-test-isolated
-import { describe, it, expect } from 'bun:test';
+import { describe, it, expect, beforeEach, afterEach } from 'bun:test';
 import { join } from 'path';
 import { tmpdir } from 'os';
 import { mkdir, mkdtemp, writeFile } from 'fs/promises';
@@ -21,7 +21,6 @@ import { buildAiProfile } from '../model-validation';
 import { settlingProvider } from '../test-settling-provider';
 import { executeDagWorkflow } from '../dag-executor';
 import {
-  assertComposedFanOutCapabilities,
   assertRunCapabilities,
   collectContainerIncompatibleProviders,
   visitProviderInvokingNodes,
@@ -31,11 +30,16 @@ import {
 } from './capability-preflight';
 import {
   createMockDeps,
+  createMockStore,
   makeWorkflowRun,
   dagOptions,
+  mockClaudeCapabilities,
+  mockProviderRegistry,
   mockSendQueryDag,
   minimalConfig,
   ready,
+  persistedEvents,
+  withProviderCapabilities,
 } from './test-utils';
 
 describe('collectContainerIncompatibleProviders', () => {
@@ -745,80 +749,6 @@ nodes:
   });
 });
 
-describe('assertComposedFanOutCapabilities', () => {
-  const bodyAgent = (id: string, extra: Record<string, unknown> = {}): DagNode =>
-    ({
-      id,
-      kind: 'agent',
-      source: { kind: 'inline', prompt: `do ${id}` },
-      provider: 'codex',
-      ...extra,
-    }) as unknown as DagNode;
-
-  const fanOut = (id: string, include: string): DagNode =>
-    ({
-      id,
-      kind: 'compose_fan_out',
-      include,
-      fan_out: { items: "['a']", as: 'item', max_parallel: 1 },
-    }) as unknown as DagNode;
-
-  it('refuses a composed body node, naming the composed node that reaches it', async () => {
-    await expect(
-      assertComposedFanOutCapabilities(
-        providerRegistry,
-        [fanOut('work', 'block')],
-        'codex',
-        undefined,
-        async () => [bodyAgent('review', { allowed_tools: ['Read'] })]
-      )
-    ).rejects.toThrow("Node 'work → review' (provider 'codex') names allowed_tools/denied_tools");
-  });
-
-  it('admits a composed body whose node honours the field', async () => {
-    await expect(
-      assertComposedFanOutCapabilities(
-        providerRegistry,
-        [fanOut('work', 'block')],
-        'codex',
-        undefined,
-        async () => [bodyAgent('review', { provider: 'claude', allowed_tools: ['Read'] })]
-      )
-    ).resolves.toBeUndefined();
-  });
-
-  it('leaves an unresolvable body to the composed node that reports it', async () => {
-    await expect(
-      assertComposedFanOutCapabilities(
-        providerRegistry,
-        [fanOut('work', 'block')],
-        'codex',
-        undefined,
-        async () => undefined
-      )
-    ).resolves.toBeUndefined();
-  });
-
-  it('resolves each include target once, through a body that composes again', async () => {
-    const resolved: string[] = [];
-    await expect(
-      assertComposedFanOutCapabilities(
-        providerRegistry,
-        [fanOut('work', 'block'), fanOut('again', 'block')],
-        'codex',
-        undefined,
-        async include => {
-          resolved.push(include);
-          return include === 'block'
-            ? [fanOut('inner', 'inner-block')]
-            : [bodyAgent('review', { allowed_tools: ['Read'] })];
-        }
-      )
-    ).rejects.toThrow("Node 'inner → review' (provider 'codex') names allowed_tools/denied_tools");
-    expect(resolved).toEqual(['block', 'inner-block']);
-  });
-});
-
 describe('composed fan-out bodies reach the run preflight', () => {
   it('refuses a composed body before the upstream node spends', async () => {
     const testDir = await mkdtemp(join(tmpdir(), 'dag-composed-capability-'));
@@ -872,7 +802,7 @@ nodes:
             workflowRun: makeWorkflowRun('composed-capability'),
           })
         )
-      ).rejects.toThrow("Node 'work → review' (provider 'codex') names allowed_tools/denied_tools");
+      ).rejects.toThrow("Node 'work__review' (provider 'codex') names allowed_tools/denied_tools");
       expect(mockSendQueryDag).not.toHaveBeenCalled();
     } finally {
       await removeTempTree(testDir);
@@ -929,5 +859,130 @@ describe('providerInvocation', () => {
   it('gives a gate without rework no provider invocation', () => {
     const gate = dagNodeSchema.parse({ id: 'gate', approval: { message: 'ok?' } });
     expect(providerInvocation(gate)).toEqual({ kind: 'none' });
+  });
+});
+
+describe('assertRunCapabilities — session capability on the resolved provider', () => {
+  // No shipped provider lacks session resume, so `stateless` is Pi without it.
+  const pi = providerRegistry.get('pi');
+  if (pi === undefined) throw new Error('expected the pi provider');
+  const stateless = {
+    ...pi,
+    id: 'stateless',
+    capabilities: { ...pi.capabilities, sessionResume: false, sessionFork: false },
+  };
+  const registry = {
+    get: (id: string) => (id === 'stateless' ? stateless : providerRegistry.get(id)),
+    list: () => [...providerRegistry.list(), stateless],
+  };
+  const aiProfile = buildAiProfile('claude', {
+    repoTiers: undefined,
+    repoAliases: {
+      '@stateless': { provider: 'stateless', model: 'm' },
+      '@claude': { provider: 'claude', model: 'sonnet' },
+    },
+  });
+  const assert =
+    (nodes: Parameters<typeof makeTestResolvedWorkflow>[0]['nodes'], persist_sessions?: boolean) =>
+    () =>
+      assertRunCapabilities(
+        registry,
+        {
+          name: 'w',
+          nodes: makeTestResolvedWorkflow({ name: 'w', nodes }).nodes,
+          persist_sessions,
+        },
+        'claude',
+        aiProfile,
+        { kind: 'host' }
+      );
+
+  it('refuses persist_session behind a warmup node when its model ref resolves to a provider without resume', () => {
+    expect(
+      assert([
+        { id: 'warmup', prompt: 'p' },
+        {
+          id: 'step',
+          prompt: 'p',
+          model: '@stateless',
+          persist_session: true,
+          depends_on: ['warmup'],
+        },
+      ])
+    ).toThrow("Node 'step' has persist_session: true but resolved provider 'stateless'");
+  });
+
+  it('admits a node whose model ref overrides a declared provider without resume', () => {
+    expect(
+      assert([
+        { id: 'step', prompt: 'p', provider: 'stateless', model: '@claude', persist_session: true },
+      ])
+    ).not.toThrow();
+  });
+
+  it('does not give a loop_group body the workflow-level persist_sessions default', () => {
+    const body = [{ id: 'body', prompt: 'p', model: '@stateless' }];
+    const group = { id: 'group', loop_group: { until: 'DONE', max_iterations: 2, nodes: body } };
+    expect(assert([group], true)).not.toThrow();
+    expect(assert([{ id: 'top', prompt: 'p', model: '@stateless' }], true)).toThrow(
+      "Node 'top' has persist_session: true"
+    );
+  });
+});
+
+describe('a run is refused before any node when a composed fan-out body cannot resume', () => {
+  let cwd: string;
+
+  beforeEach(async () => {
+    cwd = await mkdtemp(join(tmpdir(), 'preflight-compose-'));
+  });
+
+  afterEach(async () => {
+    await removeTempTree(cwd);
+  });
+
+  it('refuses the parent before its upstream node starts', async () => {
+    const dir = join(cwd, '.archon', 'workflows');
+    await mkdir(dir, { recursive: true });
+    await writeFile(
+      join(dir, 'block.yaml'),
+      'name: block\ndescription: d\nnodes:\n  - id: work\n    prompt: work\n    persist_session: true\n'
+    );
+    await writeFile(
+      join(dir, 'parent.yaml'),
+      [
+        'name: parent',
+        'description: d',
+        'nodes:',
+        '  - id: list',
+        `    bash: echo '["a"]'`,
+        '  - id: fan',
+        '    include: block',
+        '    depends_on: [list]',
+        '    fan_out: { items: $list.output, as: item }',
+      ].join('\n')
+    );
+    const registry = withProviderCapabilities(mockProviderRegistry, 'claude', {
+      ...mockClaudeCapabilities(),
+      sessionResume: false,
+      sessionFork: false,
+    });
+    const catalog = await discoverWorkflows(cwd, { providers: registry, loadDefaults: false });
+    const parent = catalog.workflows.find(entry => entry.workflow.name === 'parent');
+    if (!parent) throw new Error(`parent not discovered: ${JSON.stringify(catalog.errors)}`);
+    const store = createMockStore();
+
+    await expect(
+      executeDagWorkflow(
+        dagOptions({
+          deps: createMockDeps(store, registry),
+          cwd,
+          workflow: parent.workflow,
+          workflowRun: makeWorkflowRun(),
+        })
+      )
+    ).rejects.toThrow('does not support sessionResume');
+
+    expect(persistedEvents(store).some(event => event.event_type === 'node_started')).toBe(false);
   });
 });

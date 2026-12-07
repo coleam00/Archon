@@ -23,6 +23,7 @@
       "name": "@archon/adapters",
       "version": "0.18.0",
       "dependencies": {
+        "@archon/chat-contract": "workspace:*",
         "@archon/core": "workspace:*",
         "@archon/forge": "workspace:*",
         "@archon/git": "workspace:*",
@@ -152,6 +153,7 @@
         "@archon/paths": "workspace:*",
         "@archon/provider-contract": "workspace:*",
         "@archon/workflows": "workspace:*",
+        "zod": "^4.4.3",
       },
       "peerDependencies": {
         "typescript": "^5.0.0",

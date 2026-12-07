@@ -70,7 +70,10 @@ interface World {
   statuses?: Record<string, WorkflowRun['status']>;
   queuedOn?: string[];
   mergedIds?: string[];
-  /** Item ids the engine recorded a stop for: the attention queue's `stopped` item. */
+  /**
+   * Item ids the engine recorded a stop for: the attention queue's `stopped` item, which
+   * carries `failed` when the item's last run failed.
+   */
   stoppedOn?: string[];
   /** Metadata by run id, in place of the run's own. */
   metadata?: Record<string, Record<string, unknown>>;
@@ -102,6 +105,7 @@ function source(world: World = {}): ItemWindowSource {
         .filter(item => stoppedOn.includes(item.id))
         .map(item => {
           const last = (runsByItem.get(item.id) ?? []).at(-1);
+          const failed = last !== undefined && (statuses[last.id] ?? last.status) === 'failed';
           return {
             kind: 'stopped' as const,
             ref: `stopped-${item.id}`,
@@ -117,6 +121,7 @@ function source(world: World = {}): ItemWindowSource {
               outcome: last?.completed_outcome ?? null,
             },
             summary: null,
+            ...(failed ? { failed: { error: null } } : {}),
             checkout: null,
           };
         }),
@@ -186,6 +191,7 @@ function source(world: World = {}): ItemWindowSource {
       getRunLimit: async () => null,
       listHeldItemStarts: async () => [],
       listAllHeldItemStarts: async () => [],
+      listPreparingStarts: async () => [],
       listItemStarts: async () => [],
       getResourceStartRequest: async () => null,
       getStartReceipt: async () => null,
@@ -246,7 +252,11 @@ describe('reading items over a window', () => {
     // a: its first run still runs after a later one ended. b: its only run failed.
     // c: every run ended, and a start waits for admission.
     const moving = (): ItemWindowSource =>
-      source({ statuses: { a1: 'running', b1: 'failed' }, queuedOn: ['item-c'] });
+      source({
+        statuses: { a1: 'running', b1: 'failed' },
+        queuedOn: ['item-c'],
+        stoppedOn: ['item-b'],
+      });
     const all = await readItemWindow(moving(), PROJECT, wide);
     expect(all.items.map(read => [read.item.key, read.standing])).toEqual([
       ['a', { runId: 'a1', state: 'running', pack: null }],
@@ -534,7 +544,14 @@ describe('reading items over a window', () => {
     const reads = async (query: ItemWindowQuery) => {
       const runReads = new Map<string, number>();
       const answer = await readItemWindow(
-        source({ items, runsByItem, links, statuses: { r1: 'failed' }, runReads }),
+        source({
+          items,
+          runsByItem,
+          links,
+          statuses: { r1: 'failed' },
+          stoppedOn: ['item-0001'],
+          runReads,
+        }),
         PROJECT,
         // A later page's cursor carries its window.
         { ...(query.after === undefined ? wide : {}), ...query }

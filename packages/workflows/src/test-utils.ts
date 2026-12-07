@@ -16,6 +16,7 @@ import type { CapturedSourceOwner } from './run-source';
 import type { IWorkflowStore, WorkflowEventInput } from './store';
 import type { WorkflowEventRow } from './schemas/workflow-event';
 import type { IncludeCommandContent } from './compiled-command';
+import { includeCommandContent } from './workflow-discovery/command-scan';
 
 const DEFAULT_NODE = { id: 'default', command: 'test-command' };
 
@@ -221,7 +222,14 @@ export function commandBodies(
   return new Map(
     [...entries].map(([name, content]) => [
       name,
-      content === null ? null : { kind: 'found', path: `${name}.md`, content },
+      content === null
+        ? null
+        : includeCommandContent(
+            name,
+            content.trim()
+              ? { kind: 'found', path: `${name}.md`, content }
+              : { kind: 'empty', path: `${name}.md` }
+          ),
     ])
   );
 }

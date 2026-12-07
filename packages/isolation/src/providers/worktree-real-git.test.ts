@@ -579,6 +579,80 @@ describe('WorktreeProvider against real git', () => {
     });
   });
 
+  test('a landing cut reads a token-gated remote only through its remoteEnv', async () => {
+    // The remote answers only a non-empty GH_TOKEN; this process has none, so every remote
+    // read of the cut (the base fetch, the branch lookup, the catch-up fetch) must use
+    // the landing's env.
+    const remote = join(root, 'remote');
+    await cp(templateRepo, remote, { recursive: true });
+    await git(remote, 'checkout', '-q', '-b', 'landing');
+    await writeFile(join(remote, 'on-landing'), '');
+    await git(remote, 'add', 'on-landing');
+    await git(remote, 'commit', '-qm', 'landing');
+    await git(remote, 'branch', 'on-remote');
+    await git(remote, 'checkout', '-q', 'main');
+    await git(repoPath, 'config', 'protocol.ext.allow', 'always');
+    await git(
+      repoPath,
+      'remote',
+      'add',
+      'origin',
+      `ext::sh -c test% -n% "$GH_TOKEN"% &&% exec% %S% '${remote}'`
+    );
+    const previousToken = process.env.GH_TOKEN;
+    delete process.env.GH_TOKEN;
+    try {
+      const cut = (identifier: string, token: string, branch?: string) =>
+        provider.create({
+          codebaseId: request.codebaseId,
+          codebaseName: CODEBASE_NAME,
+          canonicalRepoPath: toRepoPath(repoPath),
+          workflowType: 'task',
+          identifier,
+          taskBranch: { kind: 'new', ...(branch ? { branch: toBranchName(branch) } : {}) },
+          landing: {
+            branch: toBranchName('landing'),
+            remoteEnv: { ...process.env, GH_TOKEN: token },
+          },
+        });
+
+      await expect(cut('no-token', '')).rejects.toThrow();
+      const fresh = await cut('fresh', 'synthetic-token');
+      expect(existsSync(join(fresh.workingPath, 'on-landing'))).toBe(true);
+      // A branch the remote already has is caught up from it, with the same env.
+      const existing = await cut('existing', 'synthetic-token', 'on-remote');
+      expect(existsSync(join(existing.workingPath, 'on-landing'))).toBe(true);
+    } finally {
+      if (previousToken === undefined) delete process.env.GH_TOKEN;
+      else process.env.GH_TOKEN = previousToken;
+    }
+  }, 30_000);
+
+  test('--base still resets a managed clone onto the base it cuts from', async () => {
+    // A managed clone's checkout is where workflow discovery reads, so a `--base` cut moves
+    // it as before. Only an item's landing cut leaves it alone (`WorktreeLanding`).
+    const remote = join(root, 'remote');
+    await cp(templateRepo, remote, { recursive: true });
+    await git(remote, 'checkout', '-q', '-b', 'release');
+    await git(remote, 'commit', '-q', '--allow-empty', '-m', 'release');
+    await git(remote, 'checkout', '-q', 'main');
+    const release = (await git(remote, 'rev-parse', 'release')).trim();
+    const clone = join(root, 'archon-home', 'workspaces', 'acme', 'widgets', 'source');
+    await mkdir(join(clone, '..'), { recursive: true });
+    await git(root, 'clone', '-q', remote, clone);
+    const base = {
+      codebaseId: request.codebaseId,
+      codebaseName: CODEBASE_NAME,
+      canonicalRepoPath: toRepoPath(clone),
+      workflowType: 'issue' as const,
+      baseBranch: toBranchName('main'),
+    };
+
+    await provider.create({ ...base, identifier: 'cut', baseOverride: toBranchName('release') });
+
+    expect((await git(clone, 'rev-parse', 'HEAD')).trim()).toBe(release);
+  }, 30_000);
+
   test('two creates on one managed clone at the same moment both get a worktree', async () => {
     // A clone under the Archon workspaces is reset to its base before each cut, so the
     // two creates take the clone's index lock together. Git checks ownership, as on

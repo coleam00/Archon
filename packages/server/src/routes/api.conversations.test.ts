@@ -86,7 +86,7 @@ mock.module('@archon/core/db/conversations', () => ({
   })),
 }));
 
-mock.module('@archon/core/db/isolation-environments', () => ({}));
+mock.module('@archon/core/db/isolation-environments', () => ({ withCheckoutRemoval: mock() }));
 mock.module('@archon/core/db/workflows', () => ({
   pauseWorkflowRunForOperator: mock(async () => ({ paused: false })),
   requestOperatorPause: mock(async () => undefined),

@@ -1,6 +1,7 @@
 import type { ResourceBlocker } from '../resource-start-store';
 import { describeInstallHold, type InstallHold } from '../schemas/resource-start';
 import { describeRunLimit, type RunLimit } from '../schemas/run-limit';
+import type { WorkflowRunStatus } from '../schemas/workflow-run';
 
 /** Only a zero-row pause CAS produces this error; storage failures must propagate. */
 export class WorkflowRunPauseConflictError extends Error {
@@ -33,13 +34,13 @@ export class WorkflowNotResumableError extends Error {
  * What a refused resume leaves behind: a failed run stays failed; a paused run stays
  * paused, and `waiting` means it also keeps its place as a capacity waiter.
  */
-export type ResumeRefusal = 'failed' | 'paused' | 'waiting';
+export type ResumeRefusedState = 'failed' | 'paused' | 'waiting';
 
 export class WorkflowResourceBusyError extends Error {
   constructor(
     public readonly runId: string,
     public readonly blocker: ResourceBlocker,
-    public readonly refusal: ResumeRefusal = 'failed'
+    public readonly refusal: ResumeRefusedState = 'failed'
   ) {
     const reason = `Workflow run '${runId}' cannot resume while ${blocker.kind === 'run' ? 'resource owner' : 'queued request'} '${blocker.id}' has priority.`;
     super(
@@ -182,19 +183,48 @@ export function liveDescendantsRefusal(
 }
 
 /**
- * `resumeWorkflowRun` refused a failed run because the worktree it runs in was released: no
- * record of its checkout is active, or one is being removed. Nothing was written and the run
- * stays failed. Unlike `PendingClaimRefusedError`, the caller must not fail the run again.
+ * What to do with run `runId` in `status` once its checkout is gone. A `workflow:` sub-run
+ * restarted alone would run outside its parent, and a resumed parent does not move it: it
+ * waits on a paused child again, and a failed child meets the same refusal. So the parent is
+ * ended and restarted.
+ */
+export function checkoutGoneAdvice(
+  runId: string,
+  status: WorkflowRunStatus,
+  parentRunId: string | null
+): string {
+  if (parentRunId !== null)
+    return `It is a workflow: sub-run, and resuming its parent does not continue it. If the checkout is gone, end the parent with archon workflow abandon ${parentRunId}, then start it again from its record with: archon workflow run --supersedes ${parentRunId} (if the parent is a sub-run too, do this with the top run)`;
+  const restart = `archon workflow run --supersedes ${runId}`;
+  return status === 'failed'
+    ? `If the checkout is gone, start the run again from its record with: ${restart}`
+    : `If the checkout is gone, end it with archon workflow abandon ${runId}, then start it again from its record with: ${restart}`;
+}
+
+/**
+ * `resumeWorkflowRun` or `recoverCancelledFanOutRun` refused a run because the worktree it
+ * runs in was released: no record of its checkout is active (`gone`), or one is being
+ * removed, a claim that may still clear and leave the checkout in place. Nothing was written
+ * and the run keeps `status`. Unlike `PendingClaimRefusedError`, the caller must not fail the
+ * run again.
  * The store cannot see whether the checkout's directory survived, so the message says when a
- * retry can work and what to do otherwise.
+ * retry can work and, for the run's status, what to do otherwise: `--supersedes` takes only
+ * an ended run, so a paused or running one is abandoned first, and a sub-run belongs to its
+ * parent.
  */
 export class ResumeCheckoutReleasedError extends Error {
-  constructor(public readonly runId: string) {
+  constructor(
+    public readonly runId: string,
+    public readonly status: WorkflowRunStatus,
+    public readonly gone: boolean,
+    parentRunId: string | null
+  ) {
     super(
-      `Run ${runId} cannot resume: the worktree it runs in was removed, or is being removed. It stays failed. ` +
-        'Resuming again can work only while its checkout still exists and no removal holds it. ' +
-        `If the checkout is gone, start the run again from its record with: archon workflow run --supersedes ${runId} ` +
-        '(for a workflow: sub-run, resume or abandon its parent instead).'
+      (gone
+        ? `Run ${runId} cannot resume: the worktree it runs in was removed. It stays ${status}. `
+        : `Run ${runId} cannot resume: the worktree it runs in is being removed. It stays ${status}. ` +
+          'Resuming again can work if the removal fails and leaves its checkout in place. ') +
+        checkoutGoneAdvice(runId, status, parentRunId)
     );
     this.name = 'ResumeCheckoutReleasedError';
   }

@@ -73,6 +73,8 @@ mock.module('@archon/paths/strip-cwd-env-boot', () => ({
   cwdEnvStrip: { cwd: '', files: [], keys: [] },
 }));
 mock.module('./boot/claude-auth-posture', () => ({
+  CLAUDE_BOOT_CHECKED: [],
+  CLAUDE_CREDENTIAL_ENV: [],
   shouldDefaultClaudeGlobalAuth: (): boolean => false,
   hasClaudeBootAuthPosture: (): boolean => true,
 }));
@@ -183,6 +185,7 @@ mock.module('@archon/core', () => ({
 }));
 mock.module('@archon/core/config/store-selection', () => ({
   loadStoreSelection: async (): Promise<'database'> => 'database',
+  loadStoreKindSetting: async (): Promise<'database'> => 'database',
   loadOpenedStoreKind: async (): Promise<'sqlite'> => 'sqlite',
 }));
 
@@ -344,7 +347,9 @@ mock.module('./auth', () => ({
   getSignupMode: (): 'disabled' => 'disabled',
   isArchonOwnedAuthPath: (): boolean => false,
 }));
+const realGit = await import('@archon/git');
 mock.module('@archon/git', () => ({
+  ...realGit,
   execFileAsync: async (): Promise<{ stdout: string; stderr: string }> => ({
     stdout: '',
     stderr: '',

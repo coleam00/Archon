@@ -83,6 +83,8 @@ export async function discoverWorkflows(
      * config.
      */
     envVarNames?: readonly string[];
+    /** Continuing a run already admitted; see `DiscoveryContext.admittedRun`. */
+    admittedRun?: boolean;
   }
 ): Promise<WorkflowLoadResult> {
   const roots = options.sourceRoots ?? liveSourceRoots(cwd);
@@ -111,6 +113,7 @@ export async function discoverWorkflows(
       loadDefaultCommands: options.loadDefaultCommands,
     },
     allErrors: [],
+    admittedRun: options.admittedRun,
   };
   // Map of filename -> workflow + source + parse warnings, for deduplication.
   // A later scope's `set()` replaces all three together, so a clean project file
@@ -203,7 +206,8 @@ export async function discoverWorkflowsWithConfig(
    * whether the bundled scope counts at all — and a resume must use the ones in force
    * when the capture was taken, not the target's.
    */
-  sourceRoots?: WorkflowSourceRoots
+  sourceRoots?: WorkflowSourceRoots,
+  options: { admittedRun?: boolean } = {}
 ): Promise<WorkflowLoadResult> {
   const sourceConfig = sourceRoots && workflowSourceConfigForRoots(sourceRoots);
   let loadDefaults = sourceConfig?.load_default_workflows ?? true;
@@ -229,5 +233,6 @@ export async function discoverWorkflowsWithConfig(
     loadDefaultCommands,
     envVarNames,
     sourceRoots,
+    admittedRun: options.admittedRun,
   });
 }

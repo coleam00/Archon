@@ -104,11 +104,13 @@ tracked and untracked TypeScript sources outside `packages/providers/`. Import S
 types instead of declaring copies. Independent same-name types and necessary SDK-free
 boundary copies belong in `scripts/sdk-type-exceptions.ts`, one named type per entry
 with a reason. Boundary entries identify the SDK module and the required relationship:
-matching declared fields, an SDK subset, or a local subset. Their conformance test is
-`scripts/sdk-type-conformance.test.ts`, which generates TypeScript assertions importing
-the exact named local declaration and SDK export from each entry. Comparisons compile
-as implementation source; arbitrary proof files and keyed placeholder assertions are
-not accepted. Removed collisions must lose their ledger entries; stale entries fail lint. The generated Codex protocol
+matching declared fields, an SDK subset, or a local subset. `bun run
+scripts/check-sdk-type-drift.ts --write` renders one comparison per entry into
+`scripts/sdk-boundary-conformance.generated.ts`, and lint fails when that file is stale.
+Every type-check compiles it, with `FieldDrift` and its own cases from
+`scripts/sdk-boundary-conformance.ts`; a failing matching-fields comparison names the
+drifting field, and a failing subset comparison names the type.
+Removed collisions must lose their ledger entries; stale entries fail lint. The generated Codex protocol
 is excluded with the provider package; `generate:codex-protocol` owns it.
 
 ```bash

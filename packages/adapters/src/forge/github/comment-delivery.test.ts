@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, mock, spyOn, test } from 'bun:test';
 import type { Mock } from 'bun:test';
+import { Octokit } from '@octokit/rest';
 import { CommentDelivery } from './comment-delivery';
 import type { GitHubApi } from './types';
 import * as log from './log';
@@ -59,50 +60,73 @@ describe('conversationId format', () => {
   });
 });
 
-describe('message splitting', () => {
-  test('should split long messages into multiple chunks', async () => {
-    const mockCreateComment = makeCreateCommentMock();
+const MARKER = '\n\n<!-- archon-bot-response -->';
 
-    // Create message exceeding MAX_LENGTH (65000)
-    const paragraph1 = 'a'.repeat(40000);
-    const paragraph2 = 'b'.repeat(30000);
-    const message = `${paragraph1}\n\n${paragraph2}`;
+/** The comment bodies posted, with the bot marker removed. */
+function payloads(createComment: Mock<CreateComment>): string[] {
+  return createComment.mock.calls.map(([params]) => {
+    const body = params.body as string;
+    expect(body.endsWith(MARKER)).toBe(true);
+    return body.slice(0, -MARKER.length);
+  });
+}
+
+describe('message splitting', () => {
+  test('splits a long reply at its paragraph break', async () => {
+    const mockCreateComment = makeCreateCommentMock();
+    const first = 'a'.repeat(40000);
+    const second = 'b'.repeat(30000);
+
+    await createDelivery(mockCreateComment).send('owner/repo#123', `${first}\n\n${second}`);
+
+    expect(payloads(mockCreateComment)).toEqual([first, second]);
+  });
+
+  // Opening-newline cases, with the payloads the old comment splitter gave.
+  test.each<[string, string, string[]]>([
+    [
+      'one leading newline before two paragraphs',
+      `\n${'a'.repeat(34000)}\n\n${'b'.repeat(34000)}`,
+      [`\n${'a'.repeat(34000)}`, 'b'.repeat(34000)],
+    ],
+    [
+      'a leading blank paragraph',
+      `\n\n${'a'.repeat(34000)}\n\n${'b'.repeat(34000)}`,
+      ['a'.repeat(34000), 'b'.repeat(34000)],
+    ],
+    [
+      'a leading newline before a line that exactly fits',
+      `\n${'a'.repeat(64500)}\n${'b'.repeat(1000)}`,
+      ['a'.repeat(64500), 'b'.repeat(1000)],
+    ],
+  ])('splits %s', async (_, message, expected) => {
+    const mockCreateComment = makeCreateCommentMock();
 
     await createDelivery(mockCreateComment).send('owner/repo#123', message);
 
-    // Should have sent 2 separate comments
-    expect(mockCreateComment).toHaveBeenCalledTimes(2);
-
-    // First chunk should contain paragraph1
-    expect(mockCreateComment).toHaveBeenNthCalledWith(1, {
-      owner: 'owner',
-      repo: 'repo',
-      issue_number: 123,
-      body: expect.stringContaining('aaa'),
-    });
-
-    // Second chunk should contain paragraph2
-    expect(mockCreateComment).toHaveBeenNthCalledWith(2, {
-      owner: 'owner',
-      repo: 'repo',
-      issue_number: 123,
-      body: expect.stringContaining('bbb'),
-    });
-
-    // Verify chunk sizes are within limits
-    const firstChunkBody = mockCreateComment.mock.calls[0][0].body as string;
-    const secondChunkBody = mockCreateComment.mock.calls[1][0].body as string;
-    expect(firstChunkBody.length).toBeLessThanOrEqual(65000);
-    expect(secondChunkBody.length).toBeLessThanOrEqual(65000);
+    expect(payloads(mockCreateComment)).toEqual(expected);
   });
 
-  test('should not split message at exactly MAX_LENGTH', async () => {
+  test('a single line longer than the comment limit goes out in parts that each fit', async () => {
     const mockCreateComment = makeCreateCommentMock();
+    const line = 'x'.repeat(150000);
 
-    // Message exactly at MAX_LENGTH (65000) should not be split
-    await createDelivery(mockCreateComment).send('owner/repo#123', 'a'.repeat(65000));
+    await createDelivery(mockCreateComment).send('owner/repo#123', line);
 
-    expect(mockCreateComment).toHaveBeenCalledTimes(1);
+    const parts = payloads(mockCreateComment);
+    expect(parts.length).toBeGreaterThan(1);
+    expect(parts.every(part => part.length <= 64500)).toBe(true);
+    expect(parts.join('')).toBe(line);
+  });
+
+  test('posts a reply of 65,000 characters whole and splits one of 65,001', async () => {
+    const whole = makeCreateCommentMock();
+    await createDelivery(whole).send('owner/repo#123', 'a'.repeat(65000));
+    expect(payloads(whole)).toEqual(['a'.repeat(65000)]);
+
+    const split = makeCreateCommentMock();
+    await createDelivery(split).send('owner/repo#123', 'a'.repeat(65001));
+    expect(payloads(split)).toEqual(['a'.repeat(64500), 'a'.repeat(501)]);
   });
 
   test('should throw error when chunk posting fails', async () => {
@@ -125,67 +149,75 @@ describe('message splitting', () => {
   });
 });
 
+type FetchCall = (...args: Parameters<typeof fetch>) => ReturnType<typeof fetch>;
+
+/** Delivery through a real Octokit whose HTTP calls go to `fetchMock`. */
+function createFetchDelivery(fetchMock: FetchCall): CommentDelivery {
+  const octokit = new Octokit({ auth: 'token', request: { fetch: fetchMock } });
+  return new CommentDelivery({
+    appMode: false,
+    apiBaseUrl: 'https://api.github.com',
+    callApi: (_owner, _repo, fn) => fn(octokit),
+    retryDelayMs: () => 1,
+  });
+}
+
+function jsonResponse(status: number): Response {
+  return new Response(JSON.stringify({ message: 'repo 4291' }), {
+    status,
+    headers: { 'content-type': 'application/json' },
+  });
+}
+
+/** Answers each call with the next status, then repeats the last one. */
+function respondWith(...statuses: number[]): Mock<FetchCall> {
+  let call = 0;
+  return mock<FetchCall>(async () =>
+    jsonResponse(statuses[Math.min(call++, statuses.length - 1)] ?? 200)
+  );
+}
+
 describe('retry logic', () => {
-  test('should retry on transient network errors', async () => {
-    const mockCreateComment = makeCreateCommentMock()
-      .mockRejectedValueOnce(new Error('fetch failed')) // First attempt fails
-      .mockResolvedValueOnce({ data: {} }); // Second attempt succeeds
+  test.each([429, 502, 503, 504])('retries a %d and then posts', async status => {
+    const fetchMock = respondWith(status, 201);
 
-    await createDelivery(mockCreateComment, () => 1).send('owner/repo#123', 'test message');
+    await createFetchDelivery(fetchMock).send('owner/repo#123', 'test message');
 
-    // Should have retried once
-    expect(mockCreateComment).toHaveBeenCalledTimes(2);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
-  test('should retry on transient status errors', async () => {
-    const transientError = Object.assign(new Error('Gateway failure'), { status: 502 });
-    const mockCreateComment = makeCreateCommentMock()
-      .mockRejectedValueOnce(transientError) // First attempt fails
-      .mockResolvedValueOnce({ data: {} }); // Second attempt succeeds
+  test.each([401, 404, 500, 505])('does not retry a %d', async status => {
+    const fetchMock = respondWith(status);
 
-    await createDelivery(mockCreateComment, () => 1).send('owner/repo#123', 'test message');
+    await expect(
+      createFetchDelivery(fetchMock).send('owner/repo4291#123', 'test message')
+    ).rejects.toMatchObject({ status });
 
-    // Should have retried once for structured 502 status
-    expect(mockCreateComment).toHaveBeenCalledTimes(2);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
-  test('should not retry on non-retryable errors', async () => {
+  test('retries when no response arrives, up to three attempts', async () => {
+    const fetchMock = mock<FetchCall>(async () => {
+      throw new TypeError('The network connection was lost');
+    });
+
+    await expect(
+      createFetchDelivery(fetchMock).send('owner/repo#123', 'test message')
+    ).rejects.toBeInstanceOf(Error);
+
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
+  test('does not retry an error that is not an HTTP failure', async () => {
     const mockCreateComment = makeCreateCommentMock().mockRejectedValue(
-      new Error('Bad credentials')
+      new Error('timeout while 429')
     );
 
-    // Should throw immediately without retry
-    await expect(
-      createDelivery(mockCreateComment).send('owner/repo#123', 'test message')
-    ).rejects.toThrow('Bad credentials');
-
-    // Should only have tried once (no retry for auth errors)
-    expect(mockCreateComment).toHaveBeenCalledTimes(1);
-  });
-
-  test('should not retry on auth status errors', async () => {
-    const authError = Object.assign(new Error('Unauthorized'), { status: 401 });
-    const mockCreateComment = makeCreateCommentMock().mockRejectedValue(authError);
-
-    // Should throw immediately without retry
-    await expect(
-      createDelivery(mockCreateComment).send('owner/repo#123', 'test message')
-    ).rejects.toThrow('Unauthorized');
-
-    // Should only have tried once (no retry for auth errors)
-    expect(mockCreateComment).toHaveBeenCalledTimes(1);
-  });
-
-  test('should throw after exhausting retries', async () => {
-    const mockCreateComment = makeCreateCommentMock().mockRejectedValue(new Error('fetch failed'));
-
-    // Should throw after 3 attempts
     await expect(
       createDelivery(mockCreateComment, () => 1).send('owner/repo#123', 'test message')
-    ).rejects.toThrow('fetch failed');
+    ).rejects.toThrow('timeout while 429');
 
-    // Should have tried 3 times (max retries)
-    expect(mockCreateComment).toHaveBeenCalledTimes(3);
+    expect(mockCreateComment).toHaveBeenCalledTimes(1);
   });
 });
 

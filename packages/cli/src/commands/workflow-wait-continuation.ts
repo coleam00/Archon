@@ -1,10 +1,6 @@
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
-import { RunLiveOwnerAlreadyOwnedError } from '@archon/core/services/run-live-owner';
-import {
-  WorkflowNotResumableError,
-  deadlineWaitCursor,
-  resumeCursorMatches,
-} from '@archon/workflows/store';
+import { resumeRefusalOf, type ResumeRefusal } from '@archon/core/operations/workflow-operations';
+import { deadlineWaitCursor, resumeCursorMatches } from '@archon/workflows/store';
 import {
   pendingWorkflowWaitDeadline,
   workflowWaitStepName,
@@ -136,25 +132,19 @@ export async function buildWaitResumeAttempt(
 }
 
 /**
- * True when a resume attempt lost the run to another owner rather than failing.
- *
- * Both signals mean another process is executing the run — it won the claim (the
- * compare-and-swap left the row `running`) or still holds its endpoint — so this
- * process should say so and stop instead of reporting a failure. A claim lost to a
- * cancel, failure or completion is not that: nothing continues the run, so it stays
- * an error.
+ * The `already_continuing` refusal in a resume attempt's cause chain, when the attempt lost
+ * the run to another owner rather than failing. Another process is executing the run: it
+ * won the claim or holds its endpoint, so this process says so and stops instead of
+ * reporting a failure. A claim lost to a cancel, failure or completion is not that: nothing
+ * continues the run, so it stays an error.
  */
-export function isResumeSuperseded(error: unknown): boolean {
+export function supersedingRefusal(error: unknown): ResumeRefusal | undefined {
   const MAX_CAUSE_DEPTH = 5;
   for (let current: unknown = error, depth = 0; current instanceof Error; depth += 1) {
-    if (
-      (current instanceof WorkflowNotResumableError && current.currentStatus === 'running') ||
-      current instanceof RunLiveOwnerAlreadyOwnedError
-    ) {
-      return true;
-    }
-    if (depth >= MAX_CAUSE_DEPTH) return false;
+    const refusal = resumeRefusalOf(current);
+    if (refusal?.kind === 'already_continuing') return refusal;
+    if (depth >= MAX_CAUSE_DEPTH) return undefined;
     current = current.cause;
   }
-  return false;
+  return undefined;
 }

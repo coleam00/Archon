@@ -4,6 +4,8 @@ import {
   isAttentionQueueRow,
   isContainerRun,
   isScheduledWorkflowResume,
+  LIVE_WORKFLOW_STATUSES,
+  pendingScheduledResume,
   pendingWorkflowWaitDeadline,
   readSourceRelease,
   workflowRunStatusSchema,
@@ -17,6 +19,7 @@ import { foldDagResumeSnapshot } from '../dag-resume-snapshot';
 import { readProviderEventRows } from '../provider-event-reader';
 import type { TransactionView } from './transaction-view';
 import { isOutcomeUnknownRun } from '../unknown-outcome';
+import { readContinuationGiveUp } from '../schemas/continuation-give-up';
 
 type TransactionReads = Pick<
   TransactionView,
@@ -110,18 +113,14 @@ export function createTransactionReads(
           .filter(run => {
             const retry = run.metadata.continuation_retry_at;
             if (typeof retry === 'string' && Date.parse(retry) > now.getTime()) return false;
+            if (readContinuationGiveUp(run.metadata)?.reason === 'checkout_gone') return false;
             const wait = pendingWorkflowWaitDeadline(run);
             if (wait) return workflowWaitDue(wait, now.getTime());
             if (answeredPauseContinuation(run)) return true;
             if (run.status === 'paused' && readSourceRelease(run.metadata) && !isContainerRun(run))
               return true;
-            const scheduled = run.metadata.scheduled_resume;
-            return (
-              run.status === 'failed' &&
-              isScheduledWorkflowResume(scheduled) &&
-              !scheduled.triggeredAt &&
-              Date.parse(scheduled.resumeAt) <= now.getTime()
-            );
+            const scheduled = pendingScheduledResume(run);
+            return scheduled !== undefined && Date.parse(scheduled.resumeAt) <= now.getTime();
           })
           .sort((a, b) => {
             const [x, y] = [continuationTime(a), continuationTime(b)];
@@ -267,9 +266,7 @@ export function createTransactionReads(
       structuredClone(
         newestFirst(
           [...runs.values()].filter(
-            run =>
-              run.parent_run_id === null &&
-              (run.status === 'pending' || run.status === 'running' || run.status === 'paused')
+            run => run.parent_run_id === null && LIVE_WORKFLOW_STATUSES.includes(run.status)
           )
         ).reverse()
       ),

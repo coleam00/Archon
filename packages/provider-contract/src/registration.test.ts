@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import {
   assertProviderRegistrationAllowed,
   consumesStoredCredential,
+  hasInstallCredentialEnv,
   type ProviderCredentialCatalog,
   type ProviderRegistration,
 } from './index';
@@ -100,5 +101,19 @@ describe('consumesStoredCredential', () => {
   test('an undeclared vendor or a dynamic catalog consumes nothing stored', () => {
     expect(consumesStoredCredential(catalog(['api_key']), 'openai', 'api_key')).toBe(false);
     expect(consumesStoredCredential({ kind: 'dynamic' }, 'anthropic', 'api_key')).toBe(false);
+  });
+});
+
+describe('hasInstallCredentialEnv', () => {
+  const spec = { envVars: ['FIRST_KEY', 'SECOND_KEY'] };
+
+  test('any declared name with a value counts', () => {
+    expect(hasInstallCredentialEnv(spec, { SECOND_KEY: 'k' })).toBe(true);
+  });
+
+  test('a blank value, an undeclared name or a spec without envVars does not', () => {
+    expect(hasInstallCredentialEnv(spec, { FIRST_KEY: '  ' })).toBe(false);
+    expect(hasInstallCredentialEnv(spec, { OTHER_KEY: 'k' })).toBe(false);
+    expect(hasInstallCredentialEnv({}, { FIRST_KEY: 'k' })).toBe(false);
   });
 });

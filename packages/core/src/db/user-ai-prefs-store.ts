@@ -23,7 +23,6 @@ import {
   type TierName,
 } from '@archon/workflows/schemas/model-binding';
 import type { ZodType } from 'zod';
-import type { UserAiPrefsRow } from '../schemas/user-ai-prefs-row';
 
 let cachedLog: ReturnType<typeof createLogger> | undefined;
 function getLog(): ReturnType<typeof createLogger> {
@@ -76,6 +75,14 @@ function parseJsonColumn<T>(
     return undefined;
   }
   return result.data;
+}
+
+/** The columns of a `remote_agent_user_ai_prefs` row this store reads. */
+interface UserAiPrefsRow {
+  tiers: string | null;
+  aliases: string | null;
+  default_provider: string | null;
+  default_model: string | null;
 }
 
 /** Fetch a user's AI prefs. Returns `{}` when the user has no row. */

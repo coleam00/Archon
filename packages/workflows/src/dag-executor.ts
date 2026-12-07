@@ -17,10 +17,9 @@ import { createRunToolCallAttention } from './tool-call-attention';
 import { liveSourceRoots, type WorkflowSourceRoots } from './workflow-source';
 import { releaseUnreadableRunSource } from './source-release';
 import { sourceReleaseNotice, spellWorkflowCommand } from './deps';
-import type { WorkflowDeps } from './deps';
 import type { ExecutionContext } from '@archon/provider-contract';
 import { resolveRunExecutionMode, type ContainerRunContext } from './container-context';
-import type { DagNode, ResolvedWorkflow, WorkflowRunNodeSession } from './schemas';
+import type { ResolvedWorkflow, WorkflowRunNodeSession } from './schemas';
 import { isTerminalRunStatus } from './schemas';
 import { CONTINUATION_RETRY_MS, executionClaim } from './store';
 import type {
@@ -42,15 +41,12 @@ import {
 import { logWorkflowError } from './logger';
 import { safeSendMessage } from './platform-messages';
 import { isTierName, selectModelRef } from './model-validation';
+import { providerConflictKey, workflowProviderConflict } from './node-model-resolution';
 import { getLog } from './dag/log';
 import { runUsageMismatch, type RunUsageFigures } from './dag/usage';
 import { RunSourceUnreadableError } from './dag/node-source';
 import { type RunInputs, type RunLayersContext } from './dag/run-context';
-import {
-  assertComposedFanOutCapabilities,
-  assertRunCapabilities,
-} from './dag/capability-preflight';
-import { resolveFanOutChildDefinition } from './dag/nodes/compose-fan-out/compose-fan-out';
+import { assertRunCapabilities } from './dag/capability-preflight';
 import { runLayers } from './dag/run-layers';
 import { OperatorPauseBoundary } from './dag/operator-pause-boundary';
 import { failRunOnUnknownOutcome } from './dag/unknown-outcome';
@@ -480,13 +476,6 @@ async function preflightRun(
     options.aiProfile,
     execContext
   );
-  await assertComposedFanOutCapabilities(
-    deps.providers,
-    workflow.nodes,
-    options.workflowProvider,
-    options.aiProfile,
-    include => resolveComposedBodyNodes(deps, options, include)
-  );
   if (execContext.kind !== 'container') return;
   await announceContainerRun(
     deps,
@@ -500,30 +489,16 @@ async function preflightRun(
 }
 
 /**
- * One composed fan-out body, resolved exactly as its own dispatch resolves it. `undefined`
- * when it does not resolve here: the composed node reports that itself, with the error that
- * fits it, so the run-level check must not pre-empt it with a different one.
+ * Run dispatch already warned about a workflow-level provider conflict. The collapse put
+ * the same `provider:` and `model:` on every node that inherits them, so those nodes'
+ * identical conflict is not warned about again.
  */
-async function resolveComposedBodyNodes(
-  deps: WorkflowDeps,
-  options: Pick<ExecuteDagWorkflowOptions, 'cwd' | 'workflowSourceRoots'>,
-  include: string
-): Promise<readonly DagNode[] | undefined> {
-  try {
-    const resolved = await resolveFanOutChildDefinition(
-      deps,
-      options.cwd,
-      include,
-      options.workflowSourceRoots
-    );
-    return 'unresolved' in resolved ? undefined : resolved.definition.nodes;
-  } catch (error) {
-    getLog().warn(
-      { include, err: error as Error },
-      'dag.composed_fan_out_capability_preflight_unresolved'
-    );
-    return undefined;
-  }
+function warnedAtWorkflowLevel(
+  workflow: ExecuteDagWorkflowOptions['workflow'],
+  aiProfile: ExecuteDagWorkflowOptions['aiProfile']
+): Set<string> {
+  const conflict = workflowProviderConflict(workflow, aiProfile);
+  return new Set(conflict ? [providerConflictKey(conflict)] : []);
 }
 
 /**
@@ -661,7 +636,7 @@ async function createRunContext(
     nodeSessionHandles,
     forkableSessionNodeIds,
     lastSequentialSession: undefined,
-    warnedProviderConflicts: new Set<string>(),
+    warnedProviderConflicts: warnedAtWorkflowLevel(workflow, aiProfile),
     totalCostUsd: priorUsage?.costUsd,
     totalTokens: priorUsage?.tokens,
     totalTokensUnknown: priorUsage?.tokensUnknown,

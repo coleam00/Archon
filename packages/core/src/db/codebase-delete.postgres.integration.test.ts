@@ -1,5 +1,6 @@
 // @archon-test-isolated
 import { toBranchName } from '@archon/git';
+import type { IsolationEnvironmentRow } from '@archon/isolation';
 import { expect, mock, test } from 'bun:test';
 import { Pool } from 'pg';
 import {
@@ -48,7 +49,7 @@ for (const provider of ['container', 'worktree'] as const) {
          VALUES ($1, 'test', 'workflow', $2, '/missing', 'branch', 'active')`,
             [project.id, provider]
           );
-          const deletion = deleteCodebase(project.id, { requireWorktreeCleanup: true });
+          const deletion = deleteCodebase(project.id);
           const outcome = deletion.then(
             () => null,
             (error: unknown) => error
@@ -83,9 +84,11 @@ for (const provider of ['container', 'worktree'] as const) {
             ).rows
           ).toHaveLength(1);
           if (provider === 'worktree') {
-            const { listByCodebase, create, markWorktreeDestroyed } = await import(
+            const { listByCodebase, create, withCheckoutRemoval } = await import(
               './isolation-environments'
             );
+            const retire = (observed: IsolationEnvironmentRow) =>
+              withCheckoutRemoval(observed, {}, markDestroyed => markDestroyed());
             const original = (await listByCodebase(project.id))[0];
             if (!original) throw new Error('Expected registered worktree');
             const replacement = await create({
@@ -98,10 +101,8 @@ for (const provider of ['container', 'worktree'] as const) {
               branch_name: toBranchName(original.branch_name),
             });
             expect(replacement.id).toBe(original.id);
-            await expect(markWorktreeDestroyed(original)).rejects.toThrow('changed during cleanup');
-            await expect(
-              deleteCodebase(project.id, { requireWorktreeCleanup: true })
-            ).rejects.toThrow(original.id);
+            await expect(retire(original)).rejects.toThrow('changed during cleanup');
+            await expect(deleteCodebase(project.id)).rejects.toThrow(original.id);
             const identical = await create({
               codebase_id: project.id,
               workflow_type: replacement.workflow_type,
@@ -111,14 +112,10 @@ for (const provider of ['container', 'worktree'] as const) {
               metadata: replacement.metadata,
             });
             expect(identical.id).toBe(replacement.id);
-            await expect(markWorktreeDestroyed(replacement)).rejects.toThrow(
-              'changed during cleanup'
-            );
-            await expect(
-              deleteCodebase(project.id, { requireWorktreeCleanup: true })
-            ).rejects.toThrow(identical.id);
-            await markWorktreeDestroyed(identical);
-            await deleteCodebase(project.id, { requireWorktreeCleanup: true });
+            await expect(retire(replacement)).rejects.toThrow('changed during cleanup');
+            await expect(deleteCodebase(project.id)).rejects.toThrow(identical.id);
+            await retire(identical);
+            await deleteCodebase(project.id);
             expect(await getCodebase(project.id)).toBeNull();
           }
         } finally {

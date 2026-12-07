@@ -24,16 +24,17 @@ await serveChat({
   descriptor: mode === 'mismatch' ? { ...descriptor, version: '2' } : descriptor,
   async start(ctx) {
     if (mode === 'traffic') {
-      await ctx.inbound({
+      const message = await ctx.inbound({
         conversationId: 'thread',
         text: 'hello',
         sender: { platformUserId: 'starter' },
       });
-      await ctx.runAction({
+      const action = await ctx.runAction({
         runId: 'run',
         action: 'cancel',
         sender: { platformUserId: 'starter' },
       });
+      if (file) appendFileSync(file, `${JSON.stringify({ message, action })}\n`);
     }
     console.error('SECRET_TOKEN USER_MESSAGE');
     if (mode === 'nonretry') throw new ChatStartError('SECRET_TOKEN USER_MESSAGE', false);

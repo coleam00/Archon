@@ -131,7 +131,7 @@ mock.module('@archon/workflows/defaults', () => ({
 // calls naturally fail with ENOENT without needing to mock fs/promises (which would leak globally).
 
 mock.module('@archon/core/db/conversations', () => ({}));
-mock.module('@archon/core/db/isolation-environments', () => ({}));
+mock.module('@archon/core/db/isolation-environments', () => ({ withCheckoutRemoval: mock() }));
 mock.module('@archon/core/db/workflows', () => ({
   pauseWorkflowRunForOperator: mock(async () => ({ paused: false })),
   requestOperatorPause: mock(async () => undefined),

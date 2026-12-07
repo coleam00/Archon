@@ -11,9 +11,9 @@ import {
   isHeldByRun,
   type AttentionQueueItem,
   type AttentionQueueItemWithoutRun,
-  type AttentionQueueScope,
   type RunAttentionQueueItem,
 } from '@archon/workflows/attention-queue';
+import { type AttentionQueueScope } from '@archon/workflows/attention-query';
 import { attentionItemWithoutRunLines, offerLines } from '@archon/workflows/attention-text';
 import type { AttentionStreamLine } from '@archon/workflows/attention-watch';
 import { CLI_WORKFLOW_SURFACE, spellWorkflowCommand } from '@archon/workflows/deps';

@@ -42,10 +42,10 @@ import { type BindingDefinitionsDeps, withOneDefinitionsRead } from './definitio
 import {
   bindingProjectKey,
   readOnBindings,
-  runEndedBindingCheck,
   type OnBinding,
   type RunEndedStartsDependencies,
 } from './run-ended';
+import { runEndedBindingCheck } from './run-ended-checks';
 
 type GraphDeps = BindingDefinitionsDeps &
   Pick<RunEndedStartsDependencies, 'triggersDirectory' | 'projectKeyOf'> & {

@@ -96,11 +96,12 @@ export {
   type PauseRefusal,
   type PauseWorkflowResult,
 } from './workflow/pause';
+export { restartCommandFor, type WorkflowStatusData } from './workflow/run-actions';
 export {
   ResumeRefusedError,
-  restartCommandFor,
-  type WorkflowStatusData,
-} from './workflow/run-actions';
+  resumeRefusalOf,
+  type ResumeRefusal,
+} from './workflow/resume-refusal';
 
 export interface WorkflowOperations {
   assertRunActionAllowed: (run: WorkflowRun, actor: RunActor, action: RunAction) => Promise<void>;

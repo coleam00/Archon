@@ -1,14 +1,17 @@
 /**
- * Refused starts no stop shows: binding starts a fire, a schedule, a webhook or a label made,
- * refused with a stored reason (`refusal`, see `bindingRefusalSchema`), and a linked start
- * refused at its limit, which belongs to its own item rather than to the run that caused it.
- * A start whose refusal is a stop on its causing run (`causingRunOf` in `item-stops.ts`) is
- * not here while that run exists; once the run is deleted the stop has nowhere to show, so
- * the refusal is listed here.
+ * Refused starts listed on their own item: binding starts a fire, a schedule, a webhook or a
+ * label made, refused with a stored reason (`refusal`, see `bindingRefusalSchema`); a linked
+ * start refused at its limit, which belongs to its own item rather than to the run that
+ * caused it; and a linked start refused before launch, which the stop on its causing run
+ * shows too, and which is listed here naming that run (`causedBy`). A start whose refusal
+ * is a stop on a causing run on its own item (`causingRunOf` in `item-stops.ts`) is not here
+ * while that run exists; once the run is deleted the stop has nowhere to show, so the
+ * refusal is listed here.
  */
 import {
   bindingRefusalSchema,
   type BindingRefusal,
+  type RefusalCause,
 } from '@archon/workflows/schemas/binding-refusal';
 import { getDatabase } from './connection';
 import { heldIntent } from './install-hold';
@@ -29,6 +32,8 @@ export interface StoredRefusedStart {
   itemKey: string;
   refusal: BindingRefusal;
   refusedAt: string;
+  /** The run on another item whose end or settled asks caused the start, or null. */
+  causedBy: RefusalCause | null;
 }
 
 /**
@@ -71,13 +76,13 @@ export async function listStoredRefusedStarts(): Promise<StoredRefusedStart[]> {
       );
       continue;
     }
-    // A stop on its causing run shows it already.
-    const shown = await causingRunOf(query, {
+    const causedBy = await causingRunOf(query, {
       receiptId: String(row.receipt_id),
       bindingId: row.binding_id,
       atLimit: refusal.data.reason === 'start_limit',
     });
-    if (shown !== undefined) continue;
+    // A stop on its causing run shows it already when that run is on the start's own item.
+    if (causedBy !== undefined && causedBy.itemKey === row.item_key) continue;
     const intent = heldIntent(row.intent);
     starts.push({
       receiptId: String(row.receipt_id),
@@ -88,6 +93,8 @@ export async function listStoredRefusedStarts(): Promise<StoredRefusedStart[]> {
       itemKey: row.item_key,
       refusal: refusal.data,
       refusedAt: toHydratedTimestamp(row.updated_at).toISOString(),
+      causedBy:
+        causedBy === undefined ? null : { runId: causedBy.runId, workflow: causedBy.workflow },
     });
   }
   return starts;

@@ -1,6 +1,7 @@
 // @archon-test-isolated
 import { NoDefaultProviderError, type ProviderRegistry } from '@archon/provider-contract';
 import { providerRegistry } from '@archon/providers';
+import { loadMcpConfig } from '@archon/providers/mcp/config';
 import { describe, test, expect, beforeEach, afterEach, afterAll, mock, spyOn } from 'bun:test';
 import { mkdtemp, mkdir, writeFile, rm, symlink as fsSymlink } from 'fs/promises';
 import { join } from 'path';
@@ -29,6 +30,7 @@ import {
 import type { WorkflowDefinition, DagNode } from './schemas';
 import { dagNodeSchema } from './schemas';
 import { discoverWorkflows } from './workflow-discovery';
+import { assertRunCapabilities } from './dag/capability-preflight';
 import { makeTestWorkflow } from './test-utils';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { formatPackagedResourceReference } from './packaged-workflow';
@@ -127,6 +129,57 @@ describe('validateWorkflowResources — command nodes', () => {
     expect(issues.filter(issue => issue.level === 'error').map(issue => issue.field)).toEqual([
       'provider',
     ]);
+  });
+
+  test('error when the command file is empty, with the message the loader gives', async () => {
+    await createCommandFile('plan', ' \n');
+    const workflow = makeWorkflow('test', [
+      { id: 'plan', kind: 'agent', source: { kind: 'command', name: 'plan' } } as DagNode,
+    ]);
+    const issues = await validateWorkflowResources(workflow, tmpDir, providerRegistry);
+    expect(issues.filter(i => i.level === 'error' && i.field === 'command')).toEqual([
+      expect.objectContaining({ nodeId: 'plan', message: 'Command file is empty: plan.md' }),
+    ]);
+  });
+
+  test('an empty loop or packaged command is an error on its node and field', async () => {
+    await createCommandFile('turn', ' \n');
+    const packCommands = join(tmpDir, '.archon', 'workflows', 'team-pack', 'release', 'commands');
+    await mkdir(packCommands, { recursive: true });
+    await writeFile(join(packCommands, 'publish.md'), ' \n');
+    const publish = formatPackagedResourceReference(
+      { source: 'project', pack: 'team-pack', workflow: 'release' },
+      'publish'
+    );
+    const workflow = makeTestWorkflow({
+      name: 'test',
+      nodes: [
+        { id: 'repeat', loop: { command: 'turn', until: 'DONE', max_iterations: 1 } },
+        { id: 'ship', command: publish },
+      ],
+    });
+    const issues = await validateWorkflowResources(workflow, tmpDir, providerRegistry);
+    const located = issues
+      .filter(i => i.level === 'error' && (i.field === 'command' || i.field === 'loop.command'))
+      .map(({ nodeId, field }) => [nodeId, field]);
+    expect(located).toEqual([
+      ['repeat', 'loop.command'],
+      ['ship', 'command'],
+    ]);
+  });
+
+  test('an unreadable home command folder is an error, not a missing command', async () => {
+    await createCommandFile('plan');
+    // A file where the folder should be cannot be listed.
+    await writeFile(join(tmpHomeDir, 'commands'), 'not a folder');
+    const workflow = makeWorkflow('test', [
+      { id: 'step', kind: 'agent', source: { kind: 'command', name: 'plna' } } as DagNode,
+    ]);
+    const issues = await validateWorkflowResources(workflow, tmpDir, providerRegistry);
+    const errors = issues.filter(i => i.level === 'error' && i.field === 'command');
+    expect(errors).toHaveLength(1);
+    expect(errors[0]).toMatchObject({ nodeId: 'step' });
+    expect(errors[0]?.suggestions).toBeUndefined();
   });
 
   test('error when command file is missing', async () => {
@@ -620,7 +673,7 @@ nodes:
         i => i.field === 'mcp'
       );
       expect(issues).toHaveLength(1);
-      expect(issues[0].message).toContain('invalid JSON');
+      expect(issues[0].message).toContain('not valid JSON');
     }
   );
 
@@ -683,7 +736,33 @@ nodes:
     const issues = await validateWorkflowResources(workflow, tmpDir, providerRegistry);
     const mcpErrors = issues.filter(i => i.field === 'mcp' && i.level === 'error');
     expect(mcpErrors).toHaveLength(1);
-    expect(mcpErrors[0].message).toContain('invalid JSON');
+    expect(mcpErrors[0].message).toContain('not valid JSON');
+  });
+
+  test("a config the provider refuses is an error with the provider's reason", async () => {
+    for (const [content, reason] of [
+      ['{"figma": "npx figma"}', 'MCP server "figma" must be a JSON object'],
+      [
+        '{"figma": {"command": "npx", "env": {"PORT": 3000}}}',
+        'MCP config figma.env.PORT must be a string',
+      ],
+      [
+        '{"figma": {"url": "https://example.test", "headers": {"X-Retries": 3}}}',
+        'MCP config figma.headers.X-Retries must be a string',
+      ],
+    ]) {
+      const mcpPath = join(tmpDir, 'servers.json');
+      await writeFile(mcpPath, content);
+      const workflow = makeWorkflow('test', [
+        dagNodeSchema.parse({ id: 'step1', prompt: 'do stuff', mcp: mcpPath }),
+      ]);
+      const issues = await validateWorkflowResources(workflow, tmpDir, providerRegistry);
+
+      expect(issues.filter(i => i.field === 'mcp')).toEqual([
+        expect.objectContaining({ level: 'error', message: expect.stringContaining(reason) }),
+      ]);
+      await expect(loadMcpConfig(mcpPath, tmpDir)).rejects.toThrow(reason);
+    }
   });
 
   test('error when MCP config is an array instead of object', async () => {
@@ -776,6 +855,42 @@ nodes:
       workflowSource: 'bundled',
     });
     expect(issues.filter(i => i.field === 'mcp')).toEqual([]);
+
+    // A present file the provider would refuse is withheld the same way: Pi never reads it.
+    const mcpPath = join(tmpDir, 'bad.json');
+    await writeFile(mcpPath, '{bad json');
+    const withFile = makeWorkflow(
+      'test',
+      [
+        {
+          id: 'step1',
+          kind: 'agent',
+          source: { kind: 'inline', prompt: 'do stuff' },
+          mcp: { path: mcpPath, optional: true },
+        } as DagNode,
+      ],
+      'pi'
+    );
+    const fileIssues = await validateWorkflowResources(withFile, tmpDir, providerRegistry);
+    expect(fileIssues.filter(i => i.field === 'mcp')).toEqual([]);
+  });
+
+  test('a loop_group mcp file is not checked; the run never loads it', async () => {
+    const mcpPath = join(tmpDir, 'bad.json');
+    await writeFile(mcpPath, '{"tool": {"command": "npx", "env": {"PORT": 3000}}}');
+    const workflow = makeWorkflow('test', [
+      dagNodeSchema.parse({
+        id: 'group',
+        mcp: mcpPath,
+        loop_group: {
+          until: 'DONE',
+          max_iterations: 1,
+          nodes: [{ id: 'body', prompt: 'p', mcp: mcpPath }],
+        },
+      }),
+    ]);
+    const issues = await validateWorkflowResources(workflow, tmpDir, providerRegistry);
+    expect(issues.filter(i => i.field === 'mcp').map(i => i.nodeId)).toEqual(['body']);
   });
 
   test('an optional MCP declaration whose file exists still rejects invalid JSON', async () => {
@@ -792,7 +907,7 @@ nodes:
     const issues = await validateWorkflowResources(workflow, tmpDir, providerRegistry);
     const mcpErrors = issues.filter(i => i.field === 'mcp' && i.level === 'error');
     expect(mcpErrors).toHaveLength(1);
-    expect(mcpErrors[0].message).toContain('invalid JSON');
+    expect(mcpErrors[0].message).toContain('not valid JSON');
   });
 });
 
@@ -946,6 +1061,80 @@ describe('validateWorkflowResources — script nodes', () => {
     expect(errors).toHaveLength(1);
     expect(errors[0].message).toContain("Named script 'missing-py-script' not found");
     expect(errors[0].hint).toContain('.py');
+  });
+
+  test("error when the declared runtime is not the named script file's", async () => {
+    const scriptsDir = join(tmpDir, '.archon', 'scripts');
+    await mkdir(scriptsDir, { recursive: true });
+    await writeFile(join(scriptsDir, 'check.ts'), 'console.log("ok")');
+    const workflow = makeTestWorkflow({
+      name: 'test',
+      nodes: [{ id: 'run', script: 'check', runtime: 'uv' }],
+    });
+    const issues = await validateWorkflowResources(workflow, tmpDir, providerRegistry);
+    expect(issues.filter(i => i.level === 'error' && i.field === 'script')).toEqual([
+      expect.objectContaining({
+        nodeId: 'run',
+        // A runtime conflict, not a missing file: it names the file and both runtimes.
+        message: expect.stringMatching(/'uv'.*check\.ts.*'bun'/),
+      }),
+    ]);
+  });
+
+  const toolFor = (script: string) => ({
+    description: 'Check',
+    script,
+    input_schema: { type: 'object', properties: {}, additionalProperties: false },
+    output_schema: { type: 'object', properties: {} },
+  });
+
+  test('a duplicate name the node does not select is not an issue, as at run', async () => {
+    const scriptsDir = join(tmpDir, '.archon', 'scripts');
+    await mkdir(scriptsDir, { recursive: true });
+    await writeFile(join(scriptsDir, 'check.ts'), 'console.log("ok")');
+    await writeFile(join(scriptsDir, 'unrelated.ts'), '');
+    await writeFile(join(scriptsDir, 'unrelated.py'), '');
+    const workflow = makeTestWorkflow({
+      name: 'test',
+      nodes: [
+        { id: 'run', script: 'check', runtime: 'bun' },
+        { id: 'ask', prompt: 'Use check', provider: 'claude', tools: { check: toolFor('check') } },
+      ],
+    });
+    const issues = await validateWorkflowResources(workflow, tmpDir, providerRegistry);
+    expect(issues.filter(i => i.level === 'error')).toEqual([]);
+  });
+
+  test.each([
+    ['script node', { id: 'run', script: 'check', runtime: 'bun' }],
+    [
+      'agent tool',
+      { id: 'ask', prompt: 'Use check', provider: 'claude', tools: { check: toolFor('check') } },
+    ],
+  ])('a duplicate of the selected name fails validation (%s)', async (_kind, node) => {
+    const scriptsDir = join(tmpDir, '.archon', 'scripts');
+    await mkdir(scriptsDir, { recursive: true });
+    await writeFile(join(scriptsDir, 'check.ts'), '');
+    await writeFile(join(scriptsDir, 'check.py'), '');
+    const workflow = makeTestWorkflow({ name: 'test', nodes: [node] });
+    await expect(validateWorkflowResources(workflow, tmpDir, providerRegistry)).rejects.toThrow();
+  });
+
+  test('an agent tool whose script does not exist is an error', async () => {
+    const scriptsDir = join(tmpDir, '.archon', 'scripts');
+    await mkdir(scriptsDir, { recursive: true });
+    await writeFile(join(scriptsDir, 'check.ts'), '');
+    const workflow = makeTestWorkflow({
+      name: 'test',
+      nodes: [
+        { id: 'run', script: 'check', runtime: 'bun' },
+        { id: 'ask', prompt: 'Use it', provider: 'claude', tools: { gone: toolFor('missing') } },
+      ],
+    });
+    const issues = await validateWorkflowResources(workflow, tmpDir, providerRegistry);
+    expect(issues.filter(i => i.level === 'error')).toEqual([
+      expect.objectContaining({ nodeId: 'ask', field: 'tools.gone.script' }),
+    ]);
   });
 
   test('no error when named bun script file exists', async () => {
@@ -1605,6 +1794,29 @@ describe('validateWorkflowResources — skills search roots', () => {
     expect(missing[0].message).toContain('installed elsewhere');
     expect(missing[0].hint).toContain(join(tmpDir, '.claude', 'skills'));
     expect(missing[0].hint).not.toContain('.agents');
+  });
+
+  test('a loop_group skill is not checked; its body nodes skills still are', async () => {
+    await stageSkill(tmpDir, '.agents', 'my-skill');
+    const workflow = makeWorkflow(
+      'test',
+      [
+        dagNodeSchema.parse({
+          id: 'group',
+          skills: ['my-skill'],
+          loop_group: {
+            until: 'DONE',
+            max_iterations: 1,
+            nodes: [{ id: 'body', prompt: 'p', skills: ['my-skill'] }],
+          },
+        }),
+      ],
+      'claude'
+    );
+    const issues = await validateWorkflowResources(workflow, tmpDir, providerRegistry);
+    expect(
+      issues.filter(i => i.field === 'skills').map(({ level, nodeId }) => ({ level, nodeId }))
+    ).toEqual([{ level: 'error', nodeId: 'body' }]);
   });
 
   test('Claude accepts a skill under <cwd>/.claude/skills/', async () => {
@@ -2789,5 +3001,279 @@ describe('validateWorkflowResources — fields the provider ignores', () => {
     const leanHint = await hintFor('lean');
     expect(leanHint).toContain('optional: true');
     expect(leanHint).not.toContain('$skill-name');
+  });
+});
+
+describe('validateWorkflowResources — what the run decides about the resolved provider', () => {
+  // No shipped provider lacks session resume or fork, so `stateless` is Pi without
+  // resume and `resume-only` is Pi that resumes in place.
+  const pi = providerRegistry.get('pi');
+  if (pi === undefined) throw new Error('expected the pi provider');
+  const variant = (id: string, caps: Partial<typeof pi.capabilities>) => ({
+    ...pi,
+    id,
+    displayName: id,
+    capabilities: { ...pi.capabilities, ...caps },
+  });
+  const variants = [
+    variant('stateless', { sessionResume: false, sessionFork: false }),
+    variant('resume-only', { sessionResume: true, sessionFork: false }),
+  ];
+  const registry: ProviderRegistry = {
+    get: id => variants.find(v => v.id === id) ?? providerRegistry.get(id),
+    list: () => [...providerRegistry.list(), ...variants],
+  };
+  const aliases = {
+    '@stateless': { provider: 'stateless', model: 'm' },
+    '@resume-only': { provider: 'resume-only', model: 'm' },
+    '@claude': { provider: 'claude', model: 'sonnet' },
+  };
+  const validate = (nodes: Record<string, unknown>[], extra: Partial<WorkflowDefinition> = {}) =>
+    validateWorkflowResources(
+      {
+        ...makeWorkflow(
+          'test',
+          nodes.map(node => dagNodeSchema.parse(node)),
+          'claude'
+        ),
+        ...extra,
+      },
+      tmpDir,
+      registry,
+      { aliases }
+    );
+
+  const summary = (issues: Awaited<ReturnType<typeof validate>>) =>
+    issues.map(({ level, nodeId, field }) => ({ level, nodeId, field }));
+
+  /** Write the workflow files and return one as discovery loads it. */
+  async function discover(files: Record<string, string[]>, name: string) {
+    const dir = join(tmpDir, '.archon', 'workflows');
+    await mkdir(dir, { recursive: true });
+    for (const [file, lines] of Object.entries(files)) {
+      await writeFile(join(dir, file), lines.join('\n'));
+    }
+    const catalog = await discoverWorkflows(tmpDir, { providers: registry, loadDefaults: false });
+    const found = catalog.workflows.find(entry => entry.workflow.name === name);
+    if (!found) throw new Error(`${name} not discovered: ${JSON.stringify(catalog.errors)}`);
+    return found.workflow;
+  }
+
+  const fanOutParent = [
+    'name: parent',
+    'description: d',
+    'nodes:',
+    '  - id: list',
+    `    bash: echo '["a"]'`,
+    '  - id: fan',
+    '    include: block',
+    '    depends_on: [list]',
+    '    fan_out: { items: $list.output, as: item }',
+  ];
+  const block = (...work: string[]) => [
+    'name: block',
+    'description: d',
+    'nodes:',
+    '  - id: work',
+    '    prompt: work',
+    ...work.map(line => `    ${line}`),
+  ];
+
+  /** Validate a discovered workflow and run its run-start preflight on the same provider. */
+  async function validateAndStart(
+    workflow: Awaited<ReturnType<typeof discover>>,
+    provider: string
+  ) {
+    const issues = await validateWorkflowResources(
+      workflow,
+      tmpDir,
+      registry,
+      { aliases },
+      provider
+    );
+    const runStart = () =>
+      assertRunCapabilities(
+        registry,
+        workflow,
+        provider,
+        buildAiProfile(provider, { repoAliases: aliases }),
+        { kind: 'host' }
+      );
+    return { issues, runStart };
+  }
+
+  test('a provider its model ref overrides is a provider warning on the node that declares it', async () => {
+    const issues = await validate([
+      { id: 'step', prompt: 'Write.', provider: 'pi', model: '@claude' },
+    ]);
+
+    expect(summary(issues)).toEqual([{ level: 'warning', nodeId: 'step', field: 'provider' }]);
+  });
+
+  test('a workflow-level provider its model ref overrides is one warning at workflow level', async () => {
+    const workflow = await discover(
+      {
+        'wf.yaml': [
+          'name: wf',
+          'description: d',
+          'provider: pi',
+          "model: '@claude'",
+          'nodes:',
+          '  - id: one',
+          '    prompt: one',
+          '  - id: two',
+          '    prompt: two',
+        ],
+      },
+      'wf'
+    );
+
+    const issues = await validateWorkflowResources(workflow, tmpDir, registry, { aliases });
+
+    expect(summary(issues)).toEqual([{ level: 'warning', nodeId: undefined, field: 'provider' }]);
+    expect(issues[0]?.message).toContain("Workflow 'wf'");
+  });
+
+  test('a resolved provider without session resume is an error for persist_session and context: same', async () => {
+    expect(
+      summary(
+        await validate([
+          { id: 'step', prompt: 'Write.', model: '@stateless', persist_session: true },
+        ])
+      )
+    ).toEqual([{ level: 'error', nodeId: 'step', field: 'persist_session' }]);
+    expect(
+      summary(
+        await validate([{ id: 'step', prompt: 'Write.', model: '@stateless', context: 'same' }])
+      )
+    ).toEqual([{ level: 'error', nodeId: 'step', field: 'context' }]);
+  });
+
+  test('a resolved provider that cannot fork is a warning for persist_session and context: same', async () => {
+    expect(
+      summary(
+        await validate([
+          { id: 'step', prompt: 'Write.', model: '@resume-only', persist_session: true },
+        ])
+      )
+    ).toEqual([{ level: 'warning', nodeId: 'step', field: 'persist_session' }]);
+    expect(
+      summary(
+        await validate([{ id: 'step', prompt: 'Write.', model: '@resume-only', context: 'same' }])
+      )
+    ).toEqual([{ level: 'warning', nodeId: 'step', field: 'context' }]);
+  });
+
+  test('the workflow persist_sessions default reaches top-level nodes, not loop_group bodies', async () => {
+    const body = { id: 'body', prompt: 'Write.', model: '@stateless' };
+    const issues = await validate(
+      [
+        { id: 'top', prompt: 'Write.', model: '@stateless' },
+        { id: 'group', loop_group: { until: 'DONE', max_iterations: 2, nodes: [body] } },
+      ],
+      { persist_sessions: true }
+    );
+
+    expect(summary(issues)).toEqual([{ level: 'error', nodeId: 'top', field: 'persist_session' }]);
+  });
+
+  test('a declared provider its model ref overrides is not judged', async () => {
+    const issues = await validate([
+      {
+        id: 'step',
+        prompt: 'Write.',
+        provider: 'stateless',
+        model: '@claude',
+        persist_session: true,
+      },
+    ]);
+
+    expect(issues.filter(issue => issue.level === 'error')).toEqual([]);
+  });
+
+  test('a composed fan-out body is judged on the provider the parent gives it', async () => {
+    const parent = await discover(
+      { 'block.yaml': block('persist_session: true'), 'parent.yaml': fanOutParent },
+      'parent'
+    );
+
+    const { issues, runStart } = await validateAndStart(parent, 'stateless');
+
+    expect(summary(issues).filter(issue => issue.level === 'error')).toEqual([
+      { level: 'error', nodeId: expect.stringContaining('work'), field: 'persist_session' },
+    ]);
+    expect(runStart).toThrow();
+  });
+
+  test('a composed fan-out body is checked for the strict schema its inherited provider requires', async () => {
+    const parent = await discover(
+      {
+        'block.yaml': block('output_format: { type: object }'),
+        'parent.yaml': fanOutParent,
+      },
+      'parent'
+    );
+
+    const { issues, runStart } = await validateAndStart(parent, 'codex');
+
+    expect(summary(issues).filter(issue => issue.level === 'error')).toEqual([
+      { level: 'error', nodeId: expect.stringContaining('work'), field: 'output_format' },
+    ]);
+    expect(runStart).toThrow();
+  });
+
+  test.each([
+    ['codex', 'claude'],
+    ['claude', 'codex'],
+  ])(
+    'a fan-out block reused under %s and %s is checked once per occurrence',
+    async (first, second) => {
+      const group = (id: string, provider: string) => [
+        `  - id: ${id}`,
+        `    provider: ${provider}`,
+        '    loop_group:',
+        '      until: DONE',
+        '      max_iterations: 1',
+        '      nodes:',
+        '        - id: inc',
+        '          include: fanner',
+      ];
+      const parent = await discover(
+        {
+          'block.yaml': block('output_format: { type: object }'),
+          'fanner.yaml': ['name: fanner', ...fanOutParent.slice(1)],
+          'reuse.yaml': [
+            'name: reuse',
+            'description: d',
+            'nodes:',
+            ...group('g1', first),
+            ...group('g2', second),
+            '    depends_on: [g1]',
+          ],
+        },
+        'reuse'
+      );
+
+      const { issues, runStart } = await validateAndStart(parent, 'claude');
+
+      expect(summary(issues).filter(issue => issue.level === 'error')).toEqual([
+        { level: 'error', nodeId: expect.stringContaining('work'), field: 'output_format' },
+      ]);
+      expect(runStart).toThrow();
+    }
+  );
+
+  test('a composed fan-out body with an undefined alias is an error on the parent', async () => {
+    const parent = await discover(
+      { 'block.yaml': block("model: '@missing'"), 'parent.yaml': fanOutParent },
+      'parent'
+    );
+
+    const { issues, runStart } = await validateAndStart(parent, 'claude');
+
+    expect(summary(issues).filter(issue => issue.level === 'error')).toEqual([
+      { level: 'error', nodeId: expect.stringContaining('work'), field: 'model' },
+    ]);
+    expect(runStart).toThrow();
   });
 });

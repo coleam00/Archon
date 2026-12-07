@@ -7,12 +7,14 @@ import {
   attentionQueueItemForRun,
   fanOutPosition,
   listAttentionQueue,
+} from './attention-queue';
+import {
   parseAttentionLabelPairs,
   parseAttentionQueueCountBy,
   parseAttentionQueueOrder,
   parseAttentionQueueRequest,
-  projectRefForRun,
-} from './attention-queue';
+} from './attention-query';
+import { projectRefForRun } from './project-ref';
 import { OWNER_OBSERVATION_CONCURRENCY, OWNER_OBSERVATION_DEADLINE_MS } from './owner-observation';
 import { queuedRunAttention, type WorkflowRun } from './schemas/workflow-run';
 
@@ -335,5 +337,23 @@ describe('a continuation a host gave up on', () => {
         paused({ wait, continuation_given_up: givenUp('2026-11-25T08:30:00.000Z') })
       )
     ).toBeNull();
+  });
+
+  test('a gone checkout sends a sub-run to its parent, whatever its continuation', async () => {
+    const goneDetail = async (parent: string | null) => {
+      const run = paused({
+        wait,
+        continuation_given_up: {
+          ...givenUp('2026-11-25T08:30:00.000Z'),
+          reason: 'checkout_gone',
+        },
+      });
+      const item = await attentionQueueItemForRun(source, { ...run, parent_run_id: parent });
+      return item && 'detail' in item ? item.detail : '';
+    };
+    expect(await goneDetail(null)).toContain('archon workflow abandon parked');
+    const child = await goneDetail('parent-run');
+    expect(child).toContain('archon workflow abandon parent-run');
+    expect(child).not.toContain('--supersedes parked');
   });
 });
