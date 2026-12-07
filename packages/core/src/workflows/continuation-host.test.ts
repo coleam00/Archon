@@ -1,4 +1,5 @@
 // @archon-test-isolated
+import type { IWorkflowStore } from '@archon/workflows/store';
 import { beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
 import * as fs from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -26,10 +27,12 @@ const mockListDueWorkflowContinuations = mock(
 );
 const mockDeferWorkflowContinuation = mock(async () => undefined);
 const mockUpdateWorkflowRun = mock(async () => undefined);
+const mockFailWorkflowRun = mock<IWorkflowStore['failWorkflowRun']>(async () => ({ failed: true }));
 const store = {
   listDueWorkflowContinuations: mockListDueWorkflowContinuations,
   deferWorkflowContinuation: mockDeferWorkflowContinuation,
   updateWorkflowRun: mockUpdateWorkflowRun,
+  failWorkflowRun: mockFailWorkflowRun,
 };
 const { wakeDueWorkflowContinuations } = await import('@archon/core/workflows/continuation-resume');
 
@@ -319,6 +322,97 @@ describe('a refused continuation keeps the wake report kinds', () => {
     );
     expect(outcomes.map(outcome => outcome.kind)).toEqual([kind]);
     expect(mockDeferWorkflowContinuation).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('a continuation that cannot go on by itself is ended, not deferred', () => {
+  const wait = {
+    owner: 'node',
+    kind: 'time',
+    nodeId: 'delay',
+    waitingSince: '2026-08-24T10:00:00.000Z',
+    resumeAt: '2026-08-24T11:00:00.000Z',
+  };
+  const now = new Date('2026-08-24T11:00:00.000Z');
+  const unknown = {
+    kind: 'outcome_unknown',
+    nodes: ['deploy'],
+    message: 'not continued by itself',
+  } as const;
+  beforeEach(() => {
+    mockDeferWorkflowContinuation.mockClear();
+    mockFailWorkflowRun.mockClear();
+    mockUpdateWorkflowRun.mockClear();
+  });
+
+  test('a paused run holding an unknown outcome is failed under the claim it was paused with', async () => {
+    const paused = run('crashed', 'paused', { wait, execution_claim: 'claim-of-the-pass' });
+    mockListDueWorkflowContinuations.mockResolvedValue([paused]);
+    await wakeDueWorkflowContinuations(store, now, async () => ({
+      kind: 'refused',
+      refusal: unknown,
+    }));
+    expect(mockFailWorkflowRun).toHaveBeenCalledWith(
+      'crashed',
+      expect.stringContaining("'deploy'"),
+      {
+        exitReason: 'outcome_unknown',
+        expectedExecutionClaim: 'claim-of-the-pass',
+        pausedUnderClaim: true,
+      }
+    );
+    expect(mockDeferWorkflowContinuation).not.toHaveBeenCalled();
+  });
+
+  test('a failed run holding an unknown outcome loses its scheduled resume', async () => {
+    mockListDueWorkflowContinuations.mockResolvedValue([
+      run('crashed-quota', 'failed', {
+        scheduled_resume: {
+          reason: 'quota',
+          resumeAt: '2026-08-24T11:00:00.000Z',
+          deadlineAt: '2026-08-25T11:00:00.000Z',
+          attempt: 1,
+          maxAttempts: 2,
+          error: 'usage limit reached',
+        },
+      }),
+    ]);
+    await wakeDueWorkflowContinuations(store, now, async () => ({
+      kind: 'refused',
+      refusal: unknown,
+    }));
+    expect(mockUpdateWorkflowRun).toHaveBeenCalledWith('crashed-quota', {
+      metadata: { scheduled_resume: null },
+    });
+    expect(mockFailWorkflowRun).not.toHaveBeenCalled();
+    expect(mockDeferWorkflowContinuation).not.toHaveBeenCalled();
+  });
+
+  test('a run whose fail write fails is deferred, so the next wake tries again', async () => {
+    mockListDueWorkflowContinuations.mockResolvedValue([run('crashed', 'paused', { wait })]);
+    mockFailWorkflowRun.mockRejectedValueOnce(new Error('database is busy'));
+    await wakeDueWorkflowContinuations(store, now, async () => ({
+      kind: 'refused',
+      refusal: unknown,
+    }));
+    expect(mockDeferWorkflowContinuation).toHaveBeenCalledTimes(1);
+  });
+
+  test('a run whose working path is gone is given up on as a gone checkout', async () => {
+    mockListDueWorkflowContinuations.mockResolvedValue([run('gone', 'paused', { wait })]);
+    await wakeDueWorkflowContinuations(store, now, async () => ({
+      kind: 'refused',
+      refusal: { kind: 'checkout_missing', path: '/tmp/worktree', message: 'gone' },
+    }));
+    expect(mockUpdateWorkflowRun).toHaveBeenCalledWith('gone', {
+      metadata: {
+        continuation_given_up: expect.objectContaining({
+          reason: 'checkout_gone',
+          path: '/tmp/worktree',
+        }),
+      },
+    });
+    expect(mockDeferWorkflowContinuation).not.toHaveBeenCalled();
   });
 });
 

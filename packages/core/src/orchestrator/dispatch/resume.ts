@@ -211,6 +211,8 @@ export function chatResumeRefusalText(refusal: ResumeRefusal, workflowName?: str
     case 'already_continuing':
     case 'run_files_retired':
     case 'checkout_released':
+    case 'checkout_missing':
+    case 'outcome_unknown':
       return `⚠️ ${refusal.message}`;
     default: {
       const unhandled: never = refusal;

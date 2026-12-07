@@ -49,14 +49,13 @@ import {
 import type { WorkflowRunConfigInput } from '@archon/workflows/schemas/run-config';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import { recordedLaunchInputs } from './workflow-run-restart';
-import { DETACHED_LAUNCH_METADATA_KEY } from '@archon/workflows/store';
+import { assertResumeCheckoutExists, DETACHED_LAUNCH_METADATA_KEY } from '@archon/workflows/store';
 import { loadWorkflows } from './workflow-list';
 import { admitFromSource, withSourceContext } from './workflow-run-source-check';
 import { resolveLaunchRunConfig } from './workflow-run-config';
 import { assertInheritedWorkflowCodebase, type WorkflowRunOptions } from './workflow-shared';
 import {
   assertNoWorktreeOptionsForFolder,
-  assertResumeWorkingPathExists,
   assertWorkflowNotWorktreePinnedForFolder,
 } from './workflow-isolation';
 import {
@@ -247,9 +246,7 @@ async function locateContinuation(request: OwnedRunRequest): Promise<{
 
   // Before anything reads the run's checkout: codebase resolution on a removed
   // worktree fails with a raw git error that reads as a database fault.
-  if (options.resume === true && continuationRun?.working_path) {
-    assertResumeWorkingPathExists(continuationRun.working_path);
-  }
+  if (options.resume === true && continuationRun) assertResumeCheckoutExists(continuationRun);
 
   const continuation =
     continuationRun !== undefined

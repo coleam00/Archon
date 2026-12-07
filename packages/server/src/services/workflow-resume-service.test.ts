@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, mock, test } from 'bun:test';
+import { dirname } from 'node:path';
 import { testRunOwnerLease } from '@archon/workflows/store-conformance';
 import { captureLogLines } from '@archon/paths/test-utils';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
@@ -129,6 +130,11 @@ import {
   workflowResumeTargetForRun,
 } from './workflow-resume-service';
 
+/** A directory that exists, for a run's worktree; execution is mocked, so nothing writes to it. */
+const TEST_WORKTREE = import.meta.dir;
+/** Another directory that exists, for a run row that moved since it was selected. */
+const REFRESHED_WORKTREE = dirname(import.meta.dir);
+
 const host = {
   deps: mockWorkflowDeps,
   records: {
@@ -162,7 +168,7 @@ function run(
     started_at: new Date('2026-08-24T10:00:00.000Z'),
     completed_at: status === 'failed' ? new Date('2026-08-24T10:01:00.000Z') : null,
     last_activity_at: null,
-    working_path: '/tmp/worktree',
+    working_path: TEST_WORKTREE,
     user_id: null,
     parent_run_id: null,
     adopted_from_run_id: null,
@@ -530,7 +536,7 @@ describe('workflow continuation scanner', () => {
 
     expect(mockHydrateResumableRun).toHaveBeenCalledWith(expect.anything(), paused, cursor, {
       mutatesCheckout: true,
-      workingPath: '/tmp/worktree',
+      workingPath: TEST_WORKTREE,
     });
     expect(mockExecuteWorkflow).toHaveBeenCalledTimes(1);
     expect(mockExecuteWorkflow.mock.calls[0]?.[1]).toBe(platform);
@@ -544,7 +550,7 @@ describe('workflow continuation scanner', () => {
       origin: { conversationId: 'refreshed-conversation', userId: 'refreshed-user' },
       conversation_id: 'refreshed-conversation',
       user_message: 'refreshed request',
-      working_path: '/tmp/refreshed-worktree',
+      working_path: REFRESHED_WORKTREE,
       user_id: 'refreshed-user',
     };
     mockResumeWorkflow.mockResolvedValueOnce(refreshed);
@@ -573,10 +579,10 @@ describe('workflow continuation scanner', () => {
     );
     expect(mockHydrateResumableRun).toHaveBeenCalledWith(expect.anything(), refreshed, undefined, {
       mutatesCheckout: true,
-      workingPath: '/tmp/refreshed-worktree',
+      workingPath: REFRESHED_WORKTREE,
     });
     expect(mockExecuteWorkflow.mock.calls[0]?.[2]).toBe('refreshed-conversation');
-    expect(mockExecuteWorkflow.mock.calls[0]?.[3]).toBe('/tmp/refreshed-worktree');
+    expect(mockExecuteWorkflow.mock.calls[0]?.[3]).toBe(REFRESHED_WORKTREE);
     expect(mockExecuteWorkflow.mock.calls[0]?.[5]).toBe('refreshed request');
     expect(mockExecuteWorkflow.mock.calls[0]?.[7]).toEqual(
       expect.objectContaining({
@@ -634,6 +640,7 @@ describe('workflow continuation scanner', () => {
       listDueWorkflowContinuations: mockListDueWorkflowContinuations,
       deferWorkflowContinuation: mockDeferWorkflowContinuation,
       updateWorkflowRun,
+      failWorkflowRun: mockStoreFailWorkflowRun,
     };
     for (let attempt = 0; attempt < 4; attempt++) {
       await wakeDueWorkflowContinuations(

@@ -1,7 +1,7 @@
 import { type ProviderRegistry, requireProvider } from '@archon/provider-contract';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { describe, expect, it } from 'bun:test';
+import { beforeEach, describe, expect, it } from 'bun:test';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import { TerminalStatusWriteError } from './terminal-status-write';
 import { prepareWorkflowRunFailure } from './workflow-run-failure';
@@ -27,6 +27,7 @@ import {
   resumeCallInput,
   resumableStore,
   capturedRun,
+  opsCwd,
 } from './engine-contract-fixtures';
 
 interface WorkflowEngineContractObservations {
@@ -42,6 +43,9 @@ export function runWorkflowEngineContractTests(
     // Registered here, in the calling test file's scope: a hook registered while this shared
     // module is first imported would clean up after one importing file only.
     const trackTempRoot = trackTempRoots();
+    beforeEach(() => {
+      trackTempRoot(opsCwd());
+    });
 
     it('submits a fresh run with constructor-bound dependencies', async () => {
       const createdRuns: Record<string, unknown>[] = [];
@@ -290,7 +294,7 @@ export function runWorkflowEngineContractTests(
           expect(run).toEqual(resumed);
           entered.resolve();
           await ready.promise;
-          return { cwd: '/tmp/ops', options: { codebaseId: 'prepared-codebase' } };
+          return { cwd: opsCwd(), options: { codebaseId: 'prepared-codebase' } };
         },
       });
       await entered.promise;
@@ -298,7 +302,7 @@ export function runWorkflowEngineContractTests(
       ready.resolve();
       const admission = await pending;
       await admission.settled;
-      expect(executionCwd).toBe('/tmp/ops');
+      expect(executionCwd).toBe(opsCwd());
       expect(executionCodebase).toBe('prepared-codebase');
     });
 
@@ -357,7 +361,7 @@ export function runWorkflowEngineContractTests(
             run: makeRun({ status: 'paused' }),
             prepareExecution: async () => {
               if (field === 'setup') throw new Error('setup rejected');
-              return { cwd: '/tmp/ops', options: { [field]: {} } };
+              return { cwd: opsCwd(), options: { [field]: {} } };
             },
           })
         );

@@ -1,5 +1,6 @@
 import type { ProviderRegistry } from '@archon/provider-contract';
 
+import { existsSync, mkdtempSync } from 'fs';
 import { mkdir, mkdtemp, writeFile } from 'fs/promises';
 import { tmpdir } from 'os';
 import { join } from 'path';
@@ -9,6 +10,18 @@ import type { WorkflowDeps, IWorkflowPlatform, WorkflowConfig } from './deps';
 import type { WorkflowEngineSubmitInput, WorkflowResumeInput } from './engine-port';
 import type { DagResumeSnapshot, IWorkflowStore } from './store';
 import type { ResolvedWorkflow, WorkflowDefinition, WorkflowRun } from './schemas';
+
+let ops: string | undefined;
+/**
+ * The checkout the fixture runs work in. It exists, since a resume refuses a run whose working
+ * path is gone; each test file that uses it removes it (`trackTempRoots`), and the next one to
+ * ask makes another.
+ */
+export function opsCwd(): string {
+  if (ops === undefined || !existsSync(ops))
+    ops = mkdtempSync(join(tmpdir(), 'archon-engine-ops-'));
+  return ops;
+}
 
 export async function captureRejection(promise: Promise<unknown>): Promise<unknown> {
   try {
@@ -48,7 +61,7 @@ export function makeRun(overrides: Partial<WorkflowRun> = {}): WorkflowRun {
     started_at: new Date(),
     completed_at: null,
     last_activity_at: null,
-    working_path: '/tmp/ops',
+    working_path: opsCwd(),
     user_id: null,
     parent_run_id: null,
     output_root: null,
@@ -174,7 +187,7 @@ export function callInput(): Omit<WorkflowEngineSubmitInput, 'options'> {
   return {
     platform: makePlatform(),
     conversationId: 'conv-1',
-    cwd: '/tmp/ops',
+    cwd: opsCwd(),
     workflow: makeWorkflow(),
     userMessage: 'hello',
     origin: { conversationId: 'db-conv-1' },

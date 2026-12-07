@@ -2981,7 +2981,7 @@ export interface paths {
             'application/json': components['schemas']['Error'];
           };
         };
-        /** @description The run conflicts with other work and keeps its state: a busy resource, held item, full run limit or lost claim clears on retry; a removed checkout means restart the run from its record, and one still being removed clears only if that removal fails */
+        /** @description The run conflicts with other work and keeps its state: a busy resource, held item, full run limit or lost claim clears on retry; a removed or missing checkout means restart the run from its record, and one still being removed clears only if that removal fails */
         409: {
           headers: {
             [name: string]: unknown;
@@ -12940,12 +12940,14 @@ export interface components {
         | 'live_owner'
         | 'owner_unreachable'
         | 'run_files_retired'
+        | 'outcome_unknown'
         | 'already_continuing'
         | 'resource_busy'
         | 'item_held'
         | 'checkout_held'
         | 'run_limit_full'
-        | 'checkout_released';
+        | 'checkout_released'
+        | 'checkout_missing';
       holderRunId?: string;
     };
     GateRefusal: components['schemas']['Error'] & {

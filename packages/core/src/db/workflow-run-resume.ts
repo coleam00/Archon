@@ -30,6 +30,7 @@ import {
   RunLimitError,
   ResumeCheckoutHeldError,
   ResumeCheckoutReleasedError,
+  ResumeOutcomeUnknownError,
   movedCheckoutRefusal,
   pauseCursorMatches,
   requireOwnerlessLease,
@@ -140,12 +141,12 @@ function priorMatchesCursor(
   );
 }
 
-/** Whether the run's stored records, read in the claim's transaction, hold a live unknown outcome. */
-async function holdsUnknownOutcome(
+/** The live unknown outcomes the run's stored records hold, read in the claim's transaction. */
+async function liveUnknownOutcomesOf(
   query: TransactionQuery,
   id: string,
   prior: PriorRunRow
-): Promise<boolean> {
+): Promise<string[]> {
   const { rows } = await query<{ event_type: string; step_name: string | null; data: unknown }>(
     runEventsSql('event_type, step_name, data', 1, UNKNOWN_OUTCOME_EVENT_TYPES.length),
     [id, ...UNKNOWN_OUTCOME_EVENT_TYPES]
@@ -154,11 +155,9 @@ async function holdsUnknownOutcome(
     ...row,
     data: typeof row.data === 'string' ? (JSON.parse(row.data) as unknown) : row.data,
   }));
-  return (
-    liveUnknownOutcomes(
-      { id, metadata: normalizeMetadata(prior.metadata, { workflowRunId: id }) },
-      events
-    ).length > 0
+  return liveUnknownOutcomes(
+    { id, metadata: normalizeMetadata(prior.metadata, { workflowRunId: id }) },
+    events
   );
 }
 
@@ -333,10 +332,11 @@ export async function resumeWorkflowRun(
       });
       if (retired) return { retired };
       if (!priorMatchesCursor(id, prior, cursor)) return { rowCount: 0 };
-      // An automatic claim never continues a run holding a live unknown outcome.
-      if (isAutomaticClaim(cursor) && (await holdsUnknownOutcome(query, id, prior)))
-        return { rowCount: 0 };
       const status = workflowRunStatusSchema.parse(prior.status);
+      // An automatic claim never continues a run holding a live unknown outcome.
+      const unknown = isAutomaticClaim(cursor) ? await liveUnknownOutcomesOf(query, id, prior) : [];
+      if (unknown.length > 0)
+        return { refused: new ResumeOutcomeUnknownError(id, status, unknown) };
       // Refused before any write, so the run keeps its status.
       const refused = await resumePlaceRefusal(query, id, prior, use.workingPath);
       if (refused) return { refused };

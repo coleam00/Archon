@@ -312,12 +312,13 @@ function continued(outcome: ContinueOutcome) {
 
 /**
  * Whether an explicit resume answers `refused` for this refusal rather than `done` with
- * `resumed: false`. Only a released checkout refuses it; an answer or approval is recorded
+ * `resumed: false`. Only a released or missing checkout refuses it; an answer or approval is recorded
  * either way, so its continuation never refuses the action.
  */
 function refusesResumeAction(refusal: ResumeRefusal): boolean {
   switch (refusal.kind) {
     case 'checkout_released':
+    case 'checkout_missing':
       return true;
     case 'not_resumable':
     case 'awaiting_answer':
@@ -329,6 +330,7 @@ function refusesResumeAction(refusal: ResumeRefusal): boolean {
     case 'checkout_held':
     case 'run_limit_full':
     case 'run_files_retired':
+    case 'outcome_unknown':
       return false;
     default: {
       const unhandled: never = refusal;

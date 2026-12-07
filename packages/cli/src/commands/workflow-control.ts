@@ -9,7 +9,7 @@ import {
   printCleanupWarnings,
 } from './workflow-run-stop';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
-import { checkedResumeCursor } from '@archon/workflows/store';
+import { assertResumeCheckoutExists, checkedResumeCursor } from '@archon/workflows/store';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import {
   cancelledByNodeLabel,
@@ -34,7 +34,6 @@ import {
   cliResumeRefusalError,
 } from './workflow-shared';
 import { runDetachedControlCommand } from './workflow-detach';
-import { assertResumeWorkingPathExists } from './workflow-isolation';
 
 /**
  * Resume a workflow run by ID: a failed or paused one, or a running one whose owner is
@@ -69,7 +68,7 @@ export async function workflowResumeCommand(
       // child throws where nobody reads it. Resume itself refuses a run with no working
       // path, naming the command that starts it again.
       if (!run.working_path) throw new Error(`Workflow run '${resolvedId}' has no working path.`);
-      assertResumeWorkingPathExists(run.working_path);
+      assertResumeCheckoutExists(run);
       return run;
     });
   }

@@ -1,5 +1,6 @@
 // @archon-test-isolated
-import { describe, expect, it, spyOn } from 'bun:test';
+import { afterAll, describe, expect, it, spyOn } from 'bun:test';
+import { removeTempTree } from '@archon/paths/test-utils';
 import * as paths from '@archon/paths';
 import {
   readRunUsageReport,
@@ -9,7 +10,10 @@ import {
 import { finishNodeExecution, newNodeInvocation, startNodeExecution } from './node-execution';
 import { serializeDeferredNodeUsage, serializeNodeStateRecord } from './node-record-serialization';
 import type { WorkflowRun } from './schemas/workflow-run';
-import { makeRun } from './engine-contract-fixtures';
+import { makeRun, opsCwd } from './engine-contract-fixtures';
+
+// `makeRun` gives each run a real checkout; this file removes it.
+afterAll(() => removeTempTree(opsCwd()));
 import type { WorkflowEventRow } from './schemas/workflow-event';
 import { USAGE_METRICS } from './schemas/run-usage-report';
 
