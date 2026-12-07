@@ -76,6 +76,46 @@ describe('terminateWindowsTree', () => {
   });
 });
 
+// The real case: a root that exits before its stop leaves a child running, which
+// `taskkill /T` can no longer reach through the root. The stop must not report it stopped.
+describe.skipIf(process.platform !== 'win32')('terminateWindowsTree on real processes', () => {
+  test(
+    'rejects when the root exited before the stop and its child still runs',
+    async () => {
+      const root = spawn(
+        process.execPath,
+        [
+          '-e',
+          `const c = require('node:child_process').spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore', windowsHide: true });
+           process.stdout.write(String(c.pid) + '\\n');
+           setInterval(() => {}, 1000);`,
+        ],
+        { stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true }
+      );
+      if (root.pid === undefined) throw new Error('Fixture failed to spawn');
+      const [line] = (await once(root.stdout, 'data')) as [Buffer];
+      const childPid = Number(line.toString().trim());
+      expect(Number.isSafeInteger(childPid) && childPid > 0).toBe(true);
+      try {
+        // The root alone ends, by its exact PID; its child keeps running.
+        const exited = once(root, 'exit');
+        process.kill(root.pid);
+        await exited;
+        expect(() => process.kill(childPid, 0)).not.toThrow();
+
+        await expect(terminateWindowsTree(root.pid)).rejects.toThrow(String(childPid));
+      } finally {
+        try {
+          process.kill(childPid);
+        } catch {
+          // Already gone.
+        }
+      }
+    },
+    DEFAULT_TEST_TIMEOUT_MS
+  );
+});
+
 describe('Windows stop diagnostics', () => {
   const pid = 123;
   const entry: WindowsProcessIdentity = { pid, status: 'observed', creationTicks: '100' };
