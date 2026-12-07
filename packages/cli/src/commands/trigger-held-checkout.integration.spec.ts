@@ -10,6 +10,7 @@ import { expect, test } from 'bun:test';
 import { existsSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { getDatabase } from '@archon/core/db/connection';
+import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import { readStartWait } from '@archon/workflows/schemas/start-wait';
 import {
   drain,
@@ -18,6 +19,7 @@ import {
   inProcess,
   registerTriggerScratch,
 } from '../test-support/trigger-scratch';
+import { workflowRunsCommand } from './workflow';
 
 registerTriggerScratch();
 
@@ -36,13 +38,15 @@ test('a trigger start whose checkout is held at its claim waits, says for which 
   fixture.editConfig(config => {
     config.binding.launch.isolation = { kind: 'worktree', branch: 'topic' };
   });
-  const { archonHome, hostId } = fixture;
+  const { archonHome, projectRoot: cwd, hostId } = fixture;
   const run = async (id: string) =>
     (await inProcess(archonHome, host => host.deps.store.getWorkflowRun(id))).value;
   const admit = async (item?: string) =>
     String((await inProcess(archonHome, host => fixture.fire(host, { item }))).value[0]);
   const start = async (id: string) =>
     (await inProcess(archonHome, host => execute(host, hostId, id))).value.success;
+  const printed = async (command: (host: WorkflowHost) => Promise<unknown>) =>
+    JSON.parse((await inProcess(archonHome, command)).stdout);
 
   // The first start makes the branch's worktree.
   const first = await admit();
@@ -94,6 +98,11 @@ test('a trigger start whose checkout is held at its claim waits, says for which 
     expect(ended).toMatchObject({ status: 'completed', working_path: path });
     expect(ended && readStartWait({ ...ended, status: 'pending' })).toBeUndefined();
     expect(await Bun.file(ran).text()).toBe('ran\n');
+    if (item !== undefined) {
+      // It ran once, after its wait: the wait leaves no gap in what the item spent.
+      const { spend } = await printed(host => workflowRunsCommand(host, cwd, { item, json: true }));
+      expect(spend.coverage.usd.gaps).toEqual([]);
+    }
   };
   await waitsThenRuns(false);
   await waitsThenRuns(false, 'issue-1');
