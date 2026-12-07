@@ -380,7 +380,7 @@ describe('webhook source plugin host', () => {
 });
 
 const REVISION = 'a'.repeat(40);
-const REMOTE = 'https://github.com/owner/repo.git';
+const REMOTE = 'https://user:synthetic-secret@github.com/owner/repo.git';
 
 /**
  * A source that observes: it reads the checks at `revision` (by default the first wait's
@@ -612,6 +612,7 @@ describe('observing open item waits', () => {
     const [report] = (await observer?.pass(new Date())) ?? [];
     expect(report).toMatchObject({ source: 'source-1', waits: 1, reads: 0, receipts: [] });
     expect(report?.error).toContain('No open wait names commit');
+    expect(report?.error).not.toContain('synthetic-secret');
     expect(forge.reads).toEqual([]);
     expect(acceptReceipt).not.toHaveBeenCalled();
   });
@@ -649,6 +650,7 @@ describe('observing open item waits', () => {
       const refused = await observeNumber(8);
       expect(refused.reads).toEqual([]);
       expect(refused.report?.error).toContain('No open wait is on pull request 8');
+      expect(refused.report?.error).not.toContain('synthetic-secret');
       // A mapping whose prefix ends in a digit (`pr2` and 7 make `pr27`) still names 7.
       expect((await observeNumber(7, 'pr27')).reads).toEqual([read]);
       if (!prChecks) return;
@@ -656,6 +658,7 @@ describe('observing open item waits', () => {
       const otherCommit = await observeNumber(7, undefined, 'b'.repeat(40));
       expect(otherCommit.reads).toEqual([]);
       expect(otherCommit.report?.error).toContain('No open wait names commit');
+      expect(otherCommit.report?.error).not.toContain('synthetic-secret');
     }
   );
 
