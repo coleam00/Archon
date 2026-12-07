@@ -38,7 +38,8 @@ import {
   waitForDetachedTestOwnerExit,
 } from '../test-support/detached-owner';
 import { DETACHED_RUN_OWNER_ENV } from '../utils/detached-run-control';
-import { prepareWorkflowRoute, runWorkflowContinuation } from '../routes/workflow';
+import { prepareWorkflowRoute } from '../routes/workflow';
+import { runWorkflowContinuation } from '../routes/workflow-continuation';
 import type { CliRouteContext } from '../routes/context';
 import { workflowAnswerCommand, workflowResumeCommand } from './workflow-control';
 import { workflowContinuationCommand } from './workflow-continuations';

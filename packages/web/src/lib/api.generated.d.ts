@@ -14488,6 +14488,13 @@ export interface components {
           at: string;
           errors: string[];
         };
+        lastExit?: {
+          at: string;
+          pid: number;
+          host?: string;
+          code: number;
+          reason: string;
+        };
         sources?: string;
       } | null;
       lastPassUnreadable: string | null;
