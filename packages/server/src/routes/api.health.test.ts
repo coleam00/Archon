@@ -202,7 +202,6 @@ const T0 = '2026-01-01T00:00:00.000Z';
 function makeApp(commit?: AppCommit): OpenAPIHono {
   const app = new OpenAPIHono();
   const mockWebAdapter = {
-    setConversationDbId: mock((_platformId: string, _dbId: string) => {}),
     emitSSE: mock(async () => {}),
     emitLockEvent: mock(async () => {}),
   } as unknown as WebAdapter;
