@@ -37,8 +37,8 @@ import {
   captureArchonStarted,
   isVerboseBoot,
   refreshCompiledInstallManifest,
-  canonicalizeProjectPath,
 } from '@archon/paths';
+import { canonicalPath } from '@archon/paths/canonical-path';
 
 /** The environments the process boot resolved for one invocation. */
 export interface CliEnv {
@@ -336,7 +336,8 @@ async function dispatchCommand(base: CliRouteContext): Promise<number> {
   if (command === 'forge') return await routes.runForge(ctx);
   if (command === 'script') return await routes.runScript(ctx);
   if (command === 'workflow' && (subcommand === 'wake' || subcommand === 'signal')) {
-    return await workflowRoutes.runWorkflowContinuation(ctx, subcommand);
+    const { runWorkflowContinuation } = await import('./routes/workflow-continuation');
+    return await runWorkflowContinuation(ctx, subcommand);
   }
   if (command === 'continue') return await routes.runRemovedContinue(ctx);
   if (command === 'provider') return await routes.runProvider(ctx);
@@ -433,7 +434,7 @@ async function resolveEffectiveCwd(ctx: CliRouteContext): Promise<string | numbe
     return await fail(json, `Error: Directory does not exist: ${cwd}`);
   }
 
-  const realCwd = await canonicalizeProjectPath(cwd);
+  const realCwd = await canonicalPath(cwd);
   const isRun = command === 'workflow' && subcommand === 'run';
   if (isRun && values.folder) return realCwd;
   if (isRun && values['dry-run']) {

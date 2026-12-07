@@ -2,6 +2,7 @@
  * Retry classification, subprocess failure formatting and completion-signal detection
  * shared by the executors.
  */
+import { existsSync } from 'node:fs';
 import { escapeRegExp } from '@archon/paths/regexp';
 import type { ExecNode, DagNode, NodeOutput, WorkflowExecutionResult } from './schemas';
 import type { ProviderFailure } from '@archon/provider-contract';
@@ -268,12 +269,20 @@ export function retainStreamTail(text: string | undefined): string | undefined {
   )}`;
 }
 
+/**
+ * A host spawn's failure as the operator reads it, or undefined when it is not one of these.
+ * A spawn reports `ENOENT` both for a missing program and for a missing working directory
+ * `cwd`, so the directory is checked before the program is blamed.
+ */
 export function formatHostSpawnFailure(
   failure: ReturnType<typeof hostSpawnFailure>,
   runtime: ExecNode['runtime'],
   command: string,
-  label: string
+  label: string,
+  cwd: string
 ): string | undefined {
+  if ((failure === 'ENOENT' || failure === 'ENOTDIR') && !existsSync(cwd))
+    return `${label} failed: its working directory does not exist: ${cwd}`;
   if (runtime === 'sh' && (failure === 'ENOENT' || failure === 'ENOTDIR')) {
     return (
       `${label} failed: bash executable not found at '${command}'. ` +

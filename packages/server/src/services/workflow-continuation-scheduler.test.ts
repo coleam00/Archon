@@ -6,7 +6,11 @@ import type { IWorkflowPlatform } from '@archon/workflows/deps';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { WorkflowResumeCursor } from '@archon/workflows/store';
 const scan = mock<typeof wakeDueWorkflowContinuations>(async () => []);
-const resume = mock<typeof resumeWorkflowContinuation>(async () => ({ kind: 'not-accepted' }));
+const NOT_ACCEPTED = {
+  kind: 'refused',
+  refusal: { kind: 'already_continuing', message: 'Run is already continuing.' },
+} as const;
+const resume = mock<typeof resumeWorkflowContinuation>(async () => NOT_ACCEPTED);
 mock.module('@archon/core/workflows/continuation-host', () => ({
   resumeWorkflowContinuation: resume,
 }));
@@ -23,6 +27,7 @@ mock.module('@archon/core/workflows/wake-last-pass', async () => ({
   ...(await import('@archon/core/workflows/wake-last-pass')),
   recordWakePass,
 }));
+import { wakeAdmission } from '@archon/core/workflows/continuation-resume';
 import {
   startWorkflowContinuationScheduler,
   stopWorkflowContinuationScheduler,
@@ -33,7 +38,7 @@ afterEach(() => {
   scan.mockReset();
   scan.mockResolvedValue([]);
   resume.mockReset();
-  resume.mockResolvedValue({ kind: 'not-accepted' });
+  resume.mockResolvedValue(NOT_ACCEPTED);
   recordWakePass.mockClear();
 });
 
@@ -92,7 +97,7 @@ test('routes a scheduled continuation to its execution destination and delivers 
   resume.mockImplementationOnce(async (_engine, runId, resolveContext, receivedCursor) => {
     expect(runId).toBe(due.id);
     expect(receivedCursor).toEqual(cursor);
-    expect(await resolveContext(freshRun)).toEqual({
+    expect(await resolveContext(freshRun)).toMatchObject({
       kind: 'ready',
       platform,
       conversationId: 'execution-worker',
@@ -108,7 +113,7 @@ test('routes a scheduled continuation to its execution destination and delivers 
     };
   });
   scan.mockImplementationOnce(async (_store, _now, admit) => [
-    { runId: due.id, ...(await admit(due, cursor)) },
+    { runId: due.id, ...wakeAdmission(await admit(due, cursor)) },
   ]);
   spyOn(globalThis, 'setInterval').mockImplementation(
     () => ({ unref: () => undefined }) as unknown as ReturnType<typeof setInterval>

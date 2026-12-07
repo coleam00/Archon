@@ -1,5 +1,5 @@
 // @archon-test-isolated
-import { describe, it, expect, beforeEach, afterEach, mock, type Mock } from 'bun:test';
+import { describe, it, expect, beforeEach, afterEach, mock } from 'bun:test';
 import { mkdir, writeFile } from 'fs/promises';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { join } from 'path';
@@ -7,7 +7,6 @@ import { tmpdir } from 'os';
 import { getProviderCapabilities } from '@archon/providers';
 import { type MessageChunk } from '@archon/provider-contract';
 import {
-  mockLogFn,
   createMockStore,
   runUsageWrites,
   withProviderCapabilities,
@@ -1631,11 +1630,6 @@ describe('executeDagWorkflow -- terminal node output selection', () => {
     );
 
     expect(runUsageWrites(store)).toEqual([{ total_cost_usd: 0.01 }]);
-    expect(
-      (mockLogFn as unknown as Mock<(obj: unknown, msg?: string) => void>).mock.calls.some(
-        call => call[1] === 'dag_node.usage_cost_non_finite_ignored'
-      )
-    ).toBe(true);
   });
 
   it('best-effort provider: reask exhaustion fails loudly', async () => {

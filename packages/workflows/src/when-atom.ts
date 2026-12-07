@@ -1,15 +1,12 @@
 /**
- * The one parser for a `when:` ATOM — the smallest complete comparison a `when:`
- * expression is built from (`$ref.path <op> <literal>`).
+ * The one parser for a `when:` expression and its ATOMS — the smallest complete
+ * comparison an expression is built from (`$ref.path <op> <literal>`).
  *
- * Two consumers share it on purpose:
+ * Every consumer that needs to know which nodes, inputs and fields a `when:` references
+ * reads this parser's atoms, so a quoted right-hand side is a literal everywhere:
  *   - `condition-evaluator.ts` EVALUATES atoms at run time;
- *   - `loader/dag-references.ts` VALIDATES them at load time (#2566), which needs the same
- *     decomposition to tell a whole-output `$node.output` from a field access
- *     `$node.output.field` — a distinction the loader's coarse `WHEN_REF_SOURCE`
- *     ref sweep cannot make, because it captures only the first path segment.
- *
- * The grammar lives here once so validation and runtime evaluation agree.
+ *   - `loader/dag-references.ts` VALIDATES them at load time (#2566);
+ *   - `include/output-refs.ts` renames the ids they reference when a block is inlined.
  *
  * Grammar (compound expressions are split into atoms by {@link whenAtoms}):
  *   $nodeId.output            — whole output text of a node
@@ -63,37 +60,35 @@ const NESTED_SHORTHAND_WHEN_REF_PATTERN = new RegExp(
 
 /**
  * Capture groups:
- *   1. inputName   — `$INPUTS.<name>` (the input branch; tried first)
- *   2. nodeId      — `$nodeId`
- *   3. segment1    — first path segment (`output` for canonical refs, else a shorthand field)
- *   4. segment2    — optional object-field path (when segment1 is `output`)
- *   5. operator
- *   6. quotedValue — single-quoted RHS literal (may be empty)
- *   7. unquotedValue — bare numeric or boolean RHS
+ *   1. refText     — the whole left-hand reference as written
+ *   2. inputName   — `$INPUTS.<name>` (the input branch; tried first)
+ *   3. nodeId      — `$nodeId`
+ *   4. segment1    — first path segment (`output` for canonical refs, else a shorthand field)
+ *   5. segment2    — optional object-field path (when segment1 is `output`)
+ *   6. operator
+ *   7. quotedValue — single-quoted RHS literal (may be empty)
+ *   8. unquotedValue — bare numeric or boolean RHS
  *
  * The input branch is first so `$INPUTS.mode` binds to the input scope. `$INPUTS.a.b`
  * fails that branch (an input name cannot carry a sub-field) and backtracks into the
  * node branch, where {@link parseWhenAtom} rejects the reserved id explicitly.
  *
- * Exported for `scripts/node-ref-parity.test.ts`, which compares `.source` against the
- * web builder's hand-maintained copy of this grammar. Comparing the COMPILED pattern is
- * what makes that check immune to how either side spells its composition — the previous
- * text-scraping version broke the moment this constant became a `new RegExp(...)`
- * concatenation. No engine code outside this module reads it — `parseWhenAtom` is the
- * API, and callers that reach for the pattern instead are re-implementing it.
+ * `parseWhenAtom` is the API; callers that reach for the pattern are re-implementing it.
  */
-export const WHEN_ATOM_PATTERN = new RegExp(
-  '^(?:' +
+const WHEN_ATOM_PATTERN = new RegExp(
+  '^((?:' +
     String.raw`\$${INPUTS_SCOPE}\.(${INPUT_NAME_SOURCE})` +
     '|' +
     String.raw`\$(${NODE_ID_SOURCE})\.(${PATH_SEGMENT_SOURCE})(?:\.(${OUTPUT_PATH_SOURCE}))?` +
-    ')' +
+    '))' +
     String.raw`\s*(${WHEN_OPERATORS.join('|')})\s*` +
     String.raw`(?:'([^']*)'|(-?\d+(?:\.\d+)?|true|false))$`
 );
 
-export const LOOP_PREV_WHEN_ATOM_PATTERN = new RegExp(
-  String.raw`^\$LOOP_PREV\.(${NODE_ID_SOURCE})\.output(?:\.(${OUTPUT_PATH_SOURCE}))?` +
+const LOOP_PREV_PREFIX = '$LOOP_PREV.';
+
+const LOOP_PREV_WHEN_ATOM_PATTERN = new RegExp(
+  String.raw`^(\$LOOP_PREV\.(${NODE_ID_SOURCE})\.output(?:\.(${OUTPUT_PATH_SOURCE}))?)` +
     String.raw`\s*(${WHEN_OPERATORS.join('|')})\s*` +
     String.raw`(?:'([^']*)'|(-?\d+(?:\.\d+)?|true|false))$`
 );
@@ -118,6 +113,37 @@ export interface WhenAtom {
   operator: WhenOperator;
   /** The right-hand literal, already unquoted. */
   expected: string;
+  /** Where the left-hand reference is written, as `[start, end)` offsets into the parsed text. */
+  refSpan: readonly [number, number];
+}
+
+interface Segment {
+  /** The segment as written, untrimmed. */
+  text: string;
+  /** Offset of `text` in the string the split started from. */
+  start: number;
+}
+
+/** Split on `sep` outside single-quoted regions, keeping each segment's offset. */
+function splitSegments(expr: string, sep: string, base = 0): Segment[] {
+  const parts: Segment[] = [];
+  let start = 0;
+  let inQuote = false;
+  let i = 0;
+  while (i < expr.length) {
+    if (expr[i] === "'") {
+      inQuote = !inQuote;
+      i++;
+    } else if (!inQuote && expr.startsWith(sep, i)) {
+      parts.push({ text: expr.slice(start, i), start: base + start });
+      i += sep.length;
+      start = i;
+    } else {
+      i++;
+    }
+  }
+  parts.push({ text: expr.slice(start), start: base + start });
+  return parts;
 }
 
 /**
@@ -125,43 +151,30 @@ export interface WhenAtom {
  * Returns at least one element (the full trimmed string if no split occurs).
  */
 export function splitOutsideQuotes(expr: string, sep: string): string[] {
-  const parts: string[] = [];
-  let current = '';
-  let inQuote = false;
-  let i = 0;
-  while (i < expr.length) {
-    if (expr[i] === "'") {
-      inQuote = !inQuote;
-      current += expr[i++];
-    } else if (!inQuote && expr.startsWith(sep, i)) {
-      parts.push(current.trim());
-      current = '';
-      i += sep.length;
-    } else {
-      current += expr[i++];
-    }
-  }
-  parts.push(current.trim());
-  return parts;
+  return splitSegments(expr, sep).map(part => part.text.trim());
 }
 
 /**
  * Every atom string in a (possibly compound) `when:` expression, in source order.
  *
- * Flattens the `||` / `&&` structure away for reference diagnostics. Use
- * {@link parseWhenExpression} to validate syntax or preserve boolean structure.
+ * Flattens the `||` / `&&` structure away. Use {@link parseWhenExpression} to validate
+ * syntax, read references, or preserve boolean structure.
  */
 export function whenAtoms(expr: string): string[] {
   return splitOutsideQuotes(expr.trim(), '||').flatMap(clause => splitOutsideQuotes(clause, '&&'));
 }
 
-/** Parse the full OR-of-AND expression before any values can short-circuit it. */
+/**
+ * Parse the full OR-of-AND expression before any values can short-circuit it. This is the
+ * one answer to which nodes, inputs and fields a `when:` references: a quoted right-hand
+ * side is a literal, whatever it looks like.
+ */
 export function parseWhenExpression(expr: string, allowLoopPrev = false): WhenAtom[][] | null {
   const clauses: WhenAtom[][] = [];
-  for (const clause of splitOutsideQuotes(expr.trim(), '||')) {
+  for (const clause of splitSegments(expr, '||')) {
     const atoms: WhenAtom[] = [];
-    for (const text of splitOutsideQuotes(clause, '&&')) {
-      const atom = parseWhenAtomInternal(text, allowLoopPrev);
+    for (const segment of splitSegments(clause.text, '&&', clause.start)) {
+      const atom = parseWhenAtomInternal(segment.text, allowLoopPrev, segment.start);
       if (atom === null) return null;
       atoms.push(atom);
     }
@@ -170,25 +183,46 @@ export function parseWhenExpression(expr: string, allowLoopPrev = false): WhenAt
   return clauses;
 }
 
-/** Quoted RHS values are literal data, even when they contain reference-shaped text. */
-export function assertSupportedWhenOutputRefs(expr: string): void {
-  for (const atom of whenAtoms(expr)) {
-    const quote = atom.indexOf("'");
-    assertSupportedOutputRefs(quote < 0 ? atom : atom.slice(0, quote));
+/**
+ * Rename the node ids an expression references, leaving its literals as written. An
+ * expression that does not parse is returned unchanged; the loader reports it.
+ */
+export function renameWhenNodeRefs(
+  expr: string,
+  renameCurrent: (id: string) => string,
+  renamePrior: (id: string) => string
+): string {
+  const clauses = parseWhenExpression(expr, true);
+  if (clauses === null) return expr;
+  let renamed = expr;
+  // Last atom first, so earlier offsets stay valid as ids change length.
+  for (const { ref, refSpan } of clauses.flat().reverse()) {
+    if (ref.kind === 'input') continue;
+    const idStart = refSpan[0] + (ref.kind === 'loop_prev' ? LOOP_PREV_PREFIX.length : 1);
+    const id = ref.kind === 'loop_prev' ? renamePrior(ref.nodeId) : renameCurrent(ref.nodeId);
+    renamed = renamed.slice(0, idStart) + id + renamed.slice(idStart + ref.nodeId.length);
   }
+  return renamed;
 }
 
-/** Find unsupported nested shorthand on the left-hand side of a `when:` atom. */
-export function findUnsupportedNestedWhenRef(expr: string): { reference: string } | undefined {
+/**
+ * Why an expression {@link parseWhenExpression} rejected is unsupported, when the cause is
+ * a reference form (indexing, wildcards, nested shorthand) rather than plain bad syntax.
+ * Only the left-hand side of each atom is read: a quoted right-hand side is a literal.
+ */
+export function unsupportedWhenReference(expr: string): string | undefined {
   for (const atom of whenAtoms(expr)) {
+    const quote = atom.indexOf("'");
+    try {
+      assertSupportedOutputRefs(quote < 0 ? atom : atom.slice(0, quote));
+    } catch (error) {
+      return error instanceof Error ? error.message : String(error);
+    }
     const shorthand = NESTED_SHORTHAND_WHEN_REF_PATTERN.exec(atom);
     if (shorthand?.[1] !== undefined && shorthand[2] !== undefined && shorthand[3] !== undefined) {
       const nodeId = shorthand[2];
-      const firstSegment = shorthand[3];
-      if (nodeId === INPUTS_SCOPE || nodeId === 'LOOP_PREV' || firstSegment === 'output') continue;
-      return {
-        reference: shorthand[1],
-      };
+      if (nodeId === INPUTS_SCOPE || nodeId === 'LOOP_PREV' || shorthand[3] === 'output') continue;
+      return `Reference '${shorthand[1]}' uses nested shorthand; use canonical '.output' spelling for nested paths.`;
     }
   }
   return undefined;
@@ -202,39 +236,52 @@ export function parseWhenAtom(expr: string): WhenAtom | null {
   return parseWhenAtomInternal(expr, false);
 }
 
-function parseLoopPrevWhenAtom(expr: string): WhenAtom | null {
+function parseLoopPrevWhenAtom(expr: string, refStart: number): WhenAtom | null {
   const match = LOOP_PREV_WHEN_ATOM_PATTERN.exec(expr.trim());
   if (!match) return null;
-  const [, nodeId, field, operator, quotedValue, unquotedValue] = match;
-  const expected = quotedValue !== undefined ? quotedValue : unquotedValue;
-  if (
-    nodeId === undefined ||
-    operator === undefined ||
-    !isWhenOperator(operator) ||
-    expected === undefined ||
-    !isComparableLiteral(operator, expected)
-  )
-    return null;
-  return { ref: { kind: 'loop_prev', nodeId, field }, operator, expected };
+  const [, refText, nodeId, field, operator, quotedValue, unquotedValue] = match;
+  const compared = comparison(refText, operator, quotedValue, unquotedValue);
+  if (nodeId === undefined || compared === null) return null;
+  return {
+    ref: { kind: 'loop_prev', nodeId, field },
+    operator: compared.operator,
+    expected: compared.expected,
+    refSpan: [refStart, refStart + compared.refText.length],
+  };
 }
 
-function parseWhenAtomInternal(expr: string, allowLoopPrev: boolean): WhenAtom | null {
+/** The checked operator and right-hand literal of a matched atom, or null when unusable. */
+function comparison(
+  refText: string | undefined,
+  operator: string | undefined,
+  quotedValue: string | undefined,
+  unquotedValue: string | undefined
+): { refText: string; operator: WhenOperator; expected: string } | null {
+  // Quoted RHS takes precedence; the unquoted alternative covers numbers and booleans.
+  const expected = quotedValue ?? unquotedValue;
+  if (refText === undefined || operator === undefined || expected === undefined) return null;
+  if (!isWhenOperator(operator) || !isComparableLiteral(operator, expected)) return null;
+  return { refText, operator, expected };
+}
+
+function parseWhenAtomInternal(expr: string, allowLoopPrev: boolean, base = 0): WhenAtom | null {
+  const refStart = base + expr.length - expr.trimStart().length;
   if (allowLoopPrev) {
-    const loopPrev = parseLoopPrevWhenAtom(expr);
+    const loopPrev = parseLoopPrevWhenAtom(expr, refStart);
     if (loopPrev !== null) return loopPrev;
   }
   const match = WHEN_ATOM_PATTERN.exec(expr.trim());
   if (!match) return null;
 
-  const [, inputName, nodeId, segment1, segment2, operator, quotedValue, unquotedValue] = match;
+  const [, refText, inputName, nodeId, segment1, segment2, operator, quotedValue, unquotedValue] =
+    match;
 
-  // Quoted RHS takes precedence; the unquoted alternative covers numbers and booleans.
-  const expected = quotedValue !== undefined ? quotedValue : unquotedValue;
-  if (operator === undefined || !isWhenOperator(operator) || expected === undefined) return null;
-  if (!isComparableLiteral(operator, expected)) return null;
-
+  const compared = comparison(refText, operator, quotedValue, unquotedValue);
+  if (compared === null) return null;
+  const { operator: op, expected } = compared;
+  const refSpan: readonly [number, number] = [refStart, refStart + compared.refText.length];
   if (inputName !== undefined) {
-    return { ref: { kind: 'input', name: inputName }, operator, expected };
+    return { ref: { kind: 'input', name: inputName }, operator: op, expected, refSpan };
   }
 
   if (nodeId === undefined || segment1 === undefined) return null;
@@ -250,8 +297,8 @@ function parseWhenAtomInternal(expr: string, allowLoopPrev: boolean): WhenAtom |
   // The shorthand form cannot carry a sub-field (`$node.field.sub` is rejected).
   if (nodeId === 'LOOP_PREV') return null;
   if (segment1 === 'output') {
-    return { ref: { kind: 'node', nodeId, field: segment2 }, operator, expected };
+    return { ref: { kind: 'node', nodeId, field: segment2 }, operator: op, expected, refSpan };
   }
   if (segment2 !== undefined) return null;
-  return { ref: { kind: 'node', nodeId, field: segment1 }, operator, expected };
+  return { ref: { kind: 'node', nodeId, field: segment1 }, operator: op, expected, refSpan };
 }

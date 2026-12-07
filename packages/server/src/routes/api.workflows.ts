@@ -4,6 +4,8 @@ import { rm, writeFile, unlink, mkdir } from 'fs/promises';
 import { join, dirname } from 'path';
 import { loadConfig, loadRepoConfig } from '@archon/core';
 import * as codebaseDb from '@archon/core/db/codebases';
+import { readActorAiPrefs } from '@archon/core/operations/execution-user-ai-prefs';
+import { requireUserAiPrefs } from '@archon/core/db/user-ai-prefs-store';
 import { findCommandFiles } from '@archon/core/utils/commands';
 import {
   getWorkflowFolderSearchPaths,
@@ -18,8 +20,11 @@ import { providerRegistry } from '@archon/providers';
 import { discoverWorkflowsWithConfig } from '@archon/workflows/workflow-discovery';
 import { parseWorkflow } from '@archon/workflows/loader';
 import { resolveWorkflowName } from '@archon/workflows/router';
-import { isValidCommandName, isValidWorkflowName } from '@archon/workflows/command-validation';
+import { isValidWorkflowName } from '@archon/workflows/command-validation';
+import { validateWorkflowResources, type ValidationIssue } from '@archon/workflows/validator';
+import { workflowValidationConfig } from '@archon/workflows/validation-config';
 import { BUNDLED_COMMANDS, isBinaryBuild } from '@archon/workflows/defaults';
+import { resolveRunActor } from './api-request-auth';
 import {
   apiError,
   getLog,
@@ -81,6 +86,7 @@ const validateWorkflowRoute = createRoute({
   tags: ['Workflows'],
   summary: 'Validate a workflow definition without saving',
   request: {
+    query: cwdQuerySchema,
     body: {
       content: { 'application/json': { schema: validateWorkflowBodySchema } },
       required: true,
@@ -550,6 +556,7 @@ export function registerWorkflowDefinitionRoutes(app: OpenAPIHono): void {
   // MUST be registered before GET /api/workflows/:name so "validate" is not treated as :name
   registerOpenApiRoute(validateWorkflowRoute, async c => {
     const { definition } = getValidatedBody(c, validateWorkflowBodySchema);
+    const { cwd } = getValidatedQuery(c, cwdQuerySchema);
 
     let yamlContent: string;
     try {
@@ -564,9 +571,54 @@ export function registerWorkflowDefinitionRoutes(app: OpenAPIHono): void {
       const result = parseWorkflow(yamlContent, 'validate-input.yaml', providerRegistry);
 
       if (result.error) {
-        return c.json({ valid: false, errors: [result.error.error] });
+        const { error, errorType, problems } = result.error;
+        return c.json({
+          valid: false,
+          errors: [error],
+          issues: (problems ?? [{ message: error }]).map(problem => ({
+            level: 'error' as const,
+            field: errorType,
+            ...problem,
+          })),
+        });
       }
-      return c.json({ valid: true });
+
+      // With a project, the same checks `archon validate workflows` runs on a loaded
+      // workflow: its resources, then its parse warnings.
+      const issues: ValidationIssue[] = [];
+      if (cwd !== undefined) {
+        const workingDir = await resolveWorkingDir(cwd);
+        if (!workingDir.valid || workingDir.path === undefined) {
+          return apiError(c, 400, INVALID_CWD);
+        }
+        const config = await loadConfig(workingDir.path);
+        const userAiPrefs = await readActorAiPrefs(
+          { getUserAiPrefs: requireUserAiPrefs },
+          await resolveRunActor(c)
+        );
+        issues.push(
+          ...(await validateWorkflowResources(
+            result.workflow,
+            workingDir.path,
+            providerRegistry,
+            { ...workflowValidationConfig(config), userAiPrefs },
+            config.assistant
+          ))
+        );
+      }
+      for (const warning of result.warnings) {
+        issues.push({ level: 'warning', field: 'parse_warning', message: warning });
+      }
+      return c.json({
+        valid: !issues.some(issue => issue.level === 'error'),
+        issues: issues.map(({ level, nodeId, field, message, hint }) => ({
+          level,
+          nodeId,
+          field,
+          message,
+          hint,
+        })),
+      });
     } catch (error) {
       const err = error instanceof Error ? error : new Error(String(error));
       getLog().error({ err }, 'workflow.validate_failed');
@@ -595,7 +647,7 @@ export function registerWorkflowDefinitionRoutes(app: OpenAPIHono): void {
   // PUT /api/workflows/:name - Save (create or update) a workflow
   registerOpenApiRoute(saveWorkflowRoute, async c => {
     const name = c.req.param('name') ?? '';
-    if (!isValidCommandName(name)) {
+    if (!isValidWorkflowName(name)) {
       return apiError(c, 400, 'Invalid workflow name');
     }
 
@@ -618,7 +670,7 @@ export function registerWorkflowDefinitionRoutes(app: OpenAPIHono): void {
   // DELETE /api/workflows/:name - Delete a user-defined workflow
   registerOpenApiRoute(deleteWorkflowRoute, async c => {
     const name = c.req.param('name') ?? '';
-    if (!isValidCommandName(name)) {
+    if (!isValidWorkflowName(name)) {
       return apiError(c, 400, 'Invalid workflow name');
     }
 

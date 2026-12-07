@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { realpath, rename, stat } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -11,6 +11,7 @@ import {
   parseOwnerRepo,
   toSafeNameSegment,
 } from '@archon/paths';
+import { parseGitRemote } from '@archon/paths/git-remote';
 import type { Codebase } from '../schemas/codebase';
 
 export type ProjectIdentity = Pick<Codebase, 'kind' | 'name' | 'default_cwd'> &
@@ -58,7 +59,8 @@ export async function removeCheckoutUnlessRegistered(
   let detached: string | undefined;
   try {
     await locked(async readRegistered => {
-      // SQLite may replay a transaction after COMMIT; the checkout must move only once.
+      // PostgreSQL reruns this callback after a deadlock or serialization failure
+      // (`retryConflicts`); the checkout must move only once.
       if (detached) return;
       if (!(await isCheckoutRegistered(path, await readRegistered()))) {
         detached = await detachCheckout(path);
@@ -205,22 +207,17 @@ async function localRemoteIdentity(path: string): Promise<string> {
   }
 }
 
-/** Compare transport spellings without conflating hosts, ports or case-sensitive repo paths. */
+/**
+ * Compare transport spellings without conflating servers (a non-default port is
+ * another server) or case-sensitive repo paths. A remote the parser cannot read
+ * equals only its own spelling, hashed because it may embed a credential.
+ */
 export async function remoteIdentity(url: string, cwd = process.cwd()): Promise<string> {
   url = resolveRegistrationUrl(url, cwd);
   if (isAbsolute(url)) return localRemoteIdentity(url);
-  const cleaned = url
-    .trim()
-    .replace(/\/+$/, '')
-    .replace(/\.git$/, '');
-  const scp = !cleaned.includes('://') ? /^(?:[^@/:]+@)?([^:/]+):(.+)$/.exec(cleaned) : null;
-  let parsed: URL | undefined;
-  try {
-    parsed = new URL(cleaned);
-  } catch {
-    // SCP-style and local Git remotes need no URL parser.
-  }
-  const host = (scp?.[1] ?? parsed?.host ?? '').toLowerCase();
-  const path = scp?.[2] ?? parsed?.pathname.replace(/^\//, '') ?? cleaned;
-  return `${host}/${host === 'github.com' ? path.toLowerCase() : path}`;
+  const parsed = parseGitRemote(url);
+  if (parsed.kind === 'unrecognized')
+    return `unrecognized:${createHash('sha256').update(url).digest('hex')}`;
+  const { host, endpoint, repository } = parsed.remote;
+  return `${endpoint}/${host === 'github.com' ? repository.toLowerCase() : repository}`;
 }

@@ -18,39 +18,29 @@ import { collectPlatforms } from './setup-platforms';
 import { parse as parseDotenv } from 'dotenv';
 
 describe('setup platform selection', () => {
-  it.each(
-    [
-      [],
-      ['github'],
-      ['telegram'],
-      ['slack'],
-      ['github', 'telegram'],
-      ['github', 'slack'],
-      ['telegram', 'slack'],
-      ['github', 'telegram', 'slack'],
-    ].map(selected => ({ selected }))
-  )('collects the selected platforms: %j', async ({ selected }) => {
-    const selection = spyOn(prompts, 'multiselect').mockResolvedValue(selected);
-    try {
-      expect(await collectPlatforms()).toEqual({
-        github: selected.includes('github'),
-        telegram: selected.includes('telegram'),
-        slack: selected.includes('slack'),
-      });
-      expect(selection).toHaveBeenCalledWith({
-        message:
-          'Which chat adapters do you want to connect? (all optional — Archon works as CLI + skill without any)\n(↑↓ navigate, space select, enter confirm)',
-        options: [
-          { value: 'github', label: 'GitHub', hint: 'Respond to issues/PRs via webhooks' },
-          { value: 'telegram', label: 'Telegram', hint: 'Chat bot via BotFather' },
-          { value: 'slack', label: 'Slack', hint: 'Workspace app with Socket Mode' },
-        ],
-        required: false,
-      });
-    } finally {
-      selection.mockRestore();
+  it.each([[], ['github'], ['slack'], ['github', 'slack']].map(selected => ({ selected })))(
+    'collects the selected platforms: %j',
+    async ({ selected }) => {
+      const selection = spyOn(prompts, 'multiselect').mockResolvedValue(selected);
+      try {
+        expect(await collectPlatforms()).toEqual({
+          github: selected.includes('github'),
+          slack: selected.includes('slack'),
+        });
+        expect(selection).toHaveBeenCalledWith({
+          message:
+            'Which chat adapters do you want to connect? (all optional — Archon works as CLI + skill without any)\n(↑↓ navigate, space select, enter confirm)',
+          options: [
+            { value: 'github', label: 'GitHub', hint: 'Respond to issues/PRs via webhooks' },
+            { value: 'slack', label: 'Slack', hint: 'Workspace app with Socket Mode' },
+          ],
+          required: false,
+        });
+      } finally {
+        selection.mockRestore();
+      }
     }
-  });
+  );
 });
 
 // Test directory for file operations
@@ -185,6 +175,18 @@ describe('setup command', () => {
         if (comment !== -1) expect(written).toContain(line.slice(comment));
         if (line.startsWith('%YAML')) expect(written).toContain(line);
       }
+    });
+
+    it('refuses an edit that would change another value, leaving the file as it was', async () => {
+      const { path } = bootstrapProjectConfig(TEST_DIR);
+      // YAML 1.1 reads 1:20 as a sexagesimal number; re-serialized, it reads as another value.
+      const existing = '%YAML 1.1\n---\nenv:\n  START_TIME: 1:20\n';
+      writeFileSync(path, existing);
+
+      await configureDocsPath(TEST_DIR);
+
+      expect(readFileSync(path, 'utf-8')).toBe(existing);
+      expect(prompts.note).toHaveBeenCalledWith(expect.any(String), 'Docs path not written');
     });
 
     it('reports malformed YAML without changing the file', async () => {

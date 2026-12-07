@@ -248,6 +248,16 @@ bindings:
       JSON.parse(await fixture.cli(route.runs, ['workflow', 'runs', '--item', 'issue-1', '--json']))
     );
     expect(read.runs.map(run => run.awaitingExecution)).toEqual([null, waiting]);
+    // Nothing runs it, so the item needs someone: it stands stopped at that run, and its
+    // question is attention's owner_lost entry with the request and host that execute it.
+    expect(read.standing).toMatchObject({ state: 'stopped', runId: stranded.id });
+    expect(read.questions).toEqual([
+      expect.objectContaining({
+        kind: 'owner_lost',
+        run: expect.objectContaining({ id: stranded.id }),
+        start: { requestId: stranded.id, hostId: HOST },
+      }),
+    ]);
     expect(await fixture.cli(route.runs, ['workflow', 'runs', '--item', 'issue-1'])).toContain(
       `archon trigger execute ${stranded.id} --host ${HOST}`
     );

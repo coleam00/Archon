@@ -1,6 +1,7 @@
 import { createFileAdmissionStore } from './admission';
 import { FileStoreUnsupportedError } from './errors';
-import { createAdmissionTransaction } from './admission-transaction';
+import { createAdmissionTransaction, type AdmissionTransaction } from './admission-transaction';
+import { claimCheckout, type CheckoutClaim } from './checkout-claim';
 import {
   type ReusableCheckout,
   type ResourceCapacityOverride,
@@ -21,9 +22,17 @@ import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
 import { createLogger } from '@archon/paths';
 import type { IWorkflowStore } from '../store';
+import {
+  movedCheckoutRefusal,
+  type CheckoutClaimedRun,
+  type CheckoutUse,
+} from '../store/checkout-claim';
 import { isTerminalRunStatus, type WorkflowRun } from '../schemas/workflow-run';
 import {
+  CheckoutHeldError,
   PendingClaimRefusedError,
+  ResumeCheckoutHeldError,
+  ResumeCheckoutReleasedError,
   WorkflowRunDeleteRefusedError,
   liveAdoptersRefusal,
   liveDescendantsRefusal,
@@ -64,6 +73,7 @@ export interface FileWorkflowStoreOptions {
   getCodebaseEnvVars?: IWorkflowStore['getCodebaseEnvVars'];
   /** Called under the commit lock; must not enter store recovery or call this store. */
   listReusableCheckouts?: () => Promise<readonly ReusableCheckout[]>;
+  /** True when no record of the run's checkout is active: the checkout is gone. */
   isCheckoutReleased?: (run: WorkflowRun, workingPath?: string) => Promise<boolean>;
   /** Called under the commit lock at every resource admission. */
   resourceCapacity?: ResourceCapacityOverride;
@@ -76,6 +86,28 @@ export async function createFileWorkflowStore(
   const getCodebase = options.getCodebase ?? (async (): Promise<null> => null);
   const getCodebaseEnvVars =
     options.getCodebaseEnvVars ?? (async (): Promise<Record<string, string>> => ({}));
+  // The file host's records hold no removal claim, so a released checkout is gone.
+  const checkoutRefusal = async (
+    run: WorkflowRun,
+    path?: string
+  ): Promise<ResumeCheckoutReleasedError | undefined> =>
+    (await options.isCheckoutReleased?.(run, path))
+      ? new ResumeCheckoutReleasedError(run.id, run.status, true, run.parent_run_id)
+      : undefined;
+  const checkoutOf = (
+    admission: AdmissionTransaction,
+    ...run: [run: WorkflowRun, use?: CheckoutUse]
+  ): Promise<CheckoutClaim> =>
+    claimCheckout(root, admission, options.listReusableCheckouts ?? (async () => []), ...run);
+  async function resumeCheckout(
+    admission: AdmissionTransaction,
+    run: WorkflowRun,
+    use: CheckoutUse | undefined
+  ): Promise<Pick<CheckoutClaimedRun, 'checkoutShared'>> {
+    const { heldBy, ...claimed } = await checkoutOf(admission, run, use);
+    if (heldBy) throw new ResumeCheckoutHeldError(run.id, run.status, heldBy.runId);
+    return claimed;
+  }
   async function eventsFor(ids: readonly string[]): Promise<WorkflowEventRow[]> {
     const states = await Promise.all(ids.map(id => readRunState(root, id)));
     return states.flatMap(state => state?.events ?? []);
@@ -231,21 +263,36 @@ export async function createFileWorkflowStore(
     },
     getWorkflowRun: id => readRun(root, id),
     getWorkflowRunsByIds: ids => query([...new Set(ids)], view => view.getWorkflowRunsByIds(ids)),
+    // This store holds no items, so no run belongs to one.
+    getWorkflowRunItemIds: async () => [],
     getWorkflowRunForAttention: id => readRun(root, id),
     getWorkflowRunStatus: async id => (await readRun(root, id))?.status ?? null,
-    claimPendingWorkflowRun: (id, path) =>
+    claimPendingWorkflowRun: (id, path, use) =>
       write([id], async (view, admission) => {
         const run = await view.getWorkflowRun(id);
         if (!run) return null;
         // A still-pending run refused by its own state: the claimant that tried fails it with
         // the reason. Any other run is the view's compare-and-set to refuse.
+        let checkoutShared: boolean | undefined;
         if (run.status === 'pending') {
+          const moved = movedCheckoutRefusal(run, path);
+          if (moved) throw moved;
           if (await options.isCheckoutReleased?.(run, path))
             throw new PendingClaimRefusedError(id, 'checkout_released');
           if (!(await admission.canClaim(id)))
             throw new PendingClaimRefusedError(id, 'admission_revoked');
+          const checkout = await checkoutOf(admission, run, { ...use, workingPath: path });
+          if (checkout.heldBy)
+            throw new CheckoutHeldError(
+              id,
+              checkout.heldBy.runId,
+              checkout.heldBy.path,
+              checkout.heldBy.heldByCaller
+            );
+          ({ checkoutShared } = checkout);
         }
-        return view.claimPendingWorkflowRun(id, path);
+        const claimed = await view.claimPendingWorkflowRun(id, path);
+        return claimed && { ...claimed, checkoutShared };
       }),
     updateWorkflowRun: (id, updates) => write([id], view => view.updateWorkflowRun(id, updates)),
     updateWorkflowRunMetadataIfRunning: (id, metadata) =>
@@ -255,12 +302,17 @@ export async function createFileWorkflowStore(
     updateWorkflowActivity: id => write([id], view => view.updateWorkflowActivity(id)),
     recordWorkflowRunCheckoutBaseline: (id, baseline) =>
       write([id], view => view.recordWorkflowRunCheckoutBaseline(id, baseline)),
-    resumeWorkflowRun: async (id, cursor) => {
+    resumeWorkflowRun: async (id, cursor, use) => {
       // Repeated waiting refusals must also commit restored historical admission membership.
       const outcome = await write([id], async (view, admission) => {
         const run = view.resumableRun(id, cursor);
+        // As in the database store, every start onto a checkout reads whether it is released.
+        const path = use?.workingPath;
+        const refusal = movedCheckoutRefusal(run, path) ?? (await checkoutRefusal(run, path));
+        if (refusal) throw refusal;
+        const { checkoutShared } = await resumeCheckout(admission, run, use);
         const blocker = await admission.resume(run);
-        if (!blocker) return await view.resumeWorkflowRun(id, cursor);
+        if (!blocker) return { ...(await view.resumeWorkflowRun(id, cursor, use)), checkoutShared };
         const busy = new WorkflowResourceBusyError(id, blocker, resumeRefusal(run, cursor));
         if (busy.refusal !== 'waiting') throw busy;
         view.recordCapacityWait(id);
@@ -277,7 +329,20 @@ export async function createFileWorkflowStore(
         if (released) view.clearCapacityWait(id);
         return { released };
       }),
-    recoverCancelledFanOutRun: id => write([id], view => view.recoverCancelledFanOutRun(id)),
+    readCheckoutRefusal: id =>
+      query([id], async view => {
+        const run = await view.getWorkflowRun(id);
+        return run ? checkoutRefusal(run) : undefined;
+      }),
+    recoverCancelledFanOutRun: (id, use) =>
+      write([id], async (view, admission) => {
+        const run = await view.getWorkflowRun(id);
+        const released = run ? await checkoutRefusal(run) : undefined;
+        if (released) throw released;
+        // First, so a run that cannot be recovered says so; a refusal commits nothing.
+        const recovered = await view.recoverCancelledFanOutRun(id);
+        return { ...recovered, ...(run ? await resumeCheckout(admission, run, use) : {}) };
+      }),
     pauseWorkflowRun: (id, approval, extra, event) =>
       write([id], view => view.pauseWorkflowRun(id, approval, extra, event)),
     pauseWorkflowRunForWait: (id, wait, pause) =>
@@ -361,8 +426,6 @@ export async function createFileWorkflowStore(
       query([id], view => view.listProviderEvents(id, queryOptions), true),
     findChildRuns: id => query('all', view => view.findChildRuns(id)),
     getRunAncestry: id => query('all', view => view.getRunAncestry(id)),
-    getActiveWorkflowRunByPath: (path, self) =>
-      query('all', view => view.getActiveWorkflowRunByPath(path, self)),
     findWorkflowRunsByIdPrefix: (prefix, codebase) =>
       query('all', view => view.findWorkflowRunsByIdPrefix(prefix, codebase)),
     findAdoptingRuns: id => query('all', view => view.findAdoptingRuns(id)),
@@ -443,7 +506,13 @@ export async function createFileWorkflowStore(
     // A wait belongs to an item too: none are open, and none can be withdrawn.
     listOpenItemWaits: async () => [],
     withdrawItemWaits: async () => ({ kind: 'not_found' }),
-    listStoppedItemRuns: () => query('all', view => view.listStoppedItemRuns()),
+    // A scoped read opens only the named runs' files, so it costs what the scope does.
+    listStoppedItemRuns: async scope =>
+      scope?.runs.length === 0
+        ? []
+        : query(scope?.runs ?? 'all', view => view.listStoppedItemRuns(scope)),
+    // Nothing observes an item in a store that holds none.
+    listFailedObserverRuns: async () => [],
     listWorkflowRuns: async options => {
       const result = await query('all', view => view.listWorkflowRuns(options));
       result.runs = await Promise.all(

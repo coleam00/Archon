@@ -11,6 +11,7 @@ import { getDecryptedAccessToken } from '../../db/user-github-token-store';
 import { isPerUserGitHubEnabled } from '../../github-auth/config';
 import { toError } from '../../utils/error';
 import { getLog } from '../agent-log';
+import { refuseStart } from '../../operations/workflow/launch-outcome';
 import type { DispatchScope } from './scope';
 
 /** What the signature gates decide about one start; a refusal carries the reason to show. */
@@ -34,7 +35,7 @@ export async function runSignatureGates(
   willContinueExistingRun: boolean
 ): Promise<SignatureGates> {
   const verdict = await judgeSignatureGates(scope, definition, willContinueExistingRun);
-  if (!verdict.ok) await scope.platform.sendMessage(scope.conversationId, verdict.reason);
+  if (!verdict.ok) await refuseStart(scope, 'gate_refused', verdict.reason);
   return verdict;
 }
 

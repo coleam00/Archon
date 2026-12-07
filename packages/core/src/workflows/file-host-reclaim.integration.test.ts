@@ -143,7 +143,8 @@ async function createClaimant(
   });
   if (claimant === 'proof') await host.deps.store.failWorkflowRun(row.id, 'failure');
   if (claimant === 'env') await host.deps.store.updateWorkflowRun(row.id, { status: 'paused' });
-  if (claimant === 'completed') await host.deps.store.claimPendingWorkflowRun(row.id);
+  if (claimant === 'completed')
+    await host.deps.store.claimPendingWorkflowRun(row.id, undefined, { mutatesCheckout: false });
   if (claimant === 'completed')
     await host.deps.store.completeWorkflowRun(row.id, { duration_ms: 1 });
   return row.id;
@@ -180,7 +181,7 @@ test.each(['none', 'path', 'proof', 'partial-proof', 'env', 'completed', 'handof
       await git(repo, 'rev-parse', '--verify', created.branchName);
     } else {
       expect(result.releasedWorktrees ?? []).toHaveLength(0);
-      expect(result.cleanupWarnings?.join('\n')).toContain(`claimable run ${other}`);
+      expect(result.cleanupWarnings?.join('\n')).toContain(`run ${String(other).slice(0, 8)} is `);
       expect(existsSync(created.workingPath)).toBe(true);
       expect((await host.records.isolation.getById(env.id))?.status).toBe('active');
     }

@@ -2,10 +2,10 @@
  * CLI adapter for stdout output
  * Implements IPlatformAdapter to allow workflow execution via command line
  */
+import { CLI_WORKFLOW_SURFACE } from '@archon/workflows/deps';
 import { cliPolicy } from '@archon/adapters/cli/policy';
 import type { IPlatformAdapter, MessageMetadata } from '@archon/core';
 import { createLogger } from '@archon/paths';
-import { CLI_WORKFLOW_SURFACE } from '../utils/workflow-surface';
 
 /** Lazy-initialized logger (deferred so test mocks can intercept createLogger) */
 let cachedLog: ReturnType<typeof createLogger> | undefined;

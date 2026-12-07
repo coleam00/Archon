@@ -6,6 +6,7 @@
  * Imports only `@archon/forge` and `@archon/paths`, never this package's index, so a host
  * can load it without the chat adapters.
  */
+import { readForgeBlock } from '@archon/core/config/config-file';
 import { randomUUID } from 'node:crypto';
 import { discoverPlugins, type PluginDiscovery } from '@archon/forge/discovery';
 import { dispatchForge } from '@archon/forge/dispatch';
@@ -250,7 +251,9 @@ export function forgePluginsOnce(
   };
   return () => {
     if (held !== null) return held;
-    const started = hostForgeDiscovery(env).then(discover);
+    const started = hostForgeDiscovery(env, {
+      readConfig: readForgeBlock,
+    }).then(discover);
     held = started;
     started.then(
       found => {

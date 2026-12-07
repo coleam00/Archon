@@ -28,10 +28,12 @@ interface StructuredOutputMiss {
 /**
  * Runs the attempt's stream passes. A provider that declares `structuredOutputCorrection` gets a
  * bounded validate-and-reask loop: a structured output that is missing or fails its schema is
- * asked again with the errors, up to STRUCTURED_OUTPUT_MAX_REASKS times. 'fresh-session' (Pi,
- * Copilot) re-runs the original prompt plus the errors in a throwaway session; 'same-session'
+ * asked again with the errors, up to STRUCTURED_OUTPUT_MAX_REASKS times. 'fresh-session' (Pi)
+ * re-runs the original prompt plus the errors in a throwaway session; 'same-session'
  * (Codex) sends only the errors into the thread the failed answer ended in, so its work is kept.
- * Other providers and nodes without output_format run exactly once. Exhaustion throws a
+ * A named `context: resume` never continues a rejected pass: every pass forks the node's fixed
+ * starting point with the original prompt plus the errors, so the session a later resumer
+ * continues holds no rejected answer (#6470). Other providers and nodes without output_format run exactly once. Exhaustion throws a
  * NodeFailure.
  */
 export async function runUntilStructuredOutputValid(
@@ -41,7 +43,7 @@ export async function runUntilStructuredOutputValid(
   resumeSessionId: string | undefined,
   forksNamedSource: boolean
 ): Promise<void> {
-  const maxReasks = structuredOutputMaxReasks(pc.capabilities, !!pc.nodeOptions?.outputFormat);
+  const maxReasks = structuredOutputMaxReasks(pc.capabilities, !!pc.queryOptions.outputFormat);
   const total: AttemptUsage = { costUsd: undefined, tokens: undefined };
   let reaskAttempt = 0;
   let reaskPrompt = finalPrompt;
@@ -55,11 +57,10 @@ export async function runUntilStructuredOutputValid(
           reaskAttempt,
           resumeSessionId,
           forksNamedSource,
-          correctionThreadId(pc, state)
+          correctionThreadId(pc, state, forksNamedSource)
         )
       );
     } finally {
-      await state.watchdogResets.flush();
       foldPassUsage(pc.node.id, state, total);
     }
 
@@ -69,7 +70,7 @@ export async function runUntilStructuredOutputValid(
     // When output_format is set and the provider returned structured_output, use
     // it instead of the concatenated assistant text. Each provider normalizes its
     // own structured output onto the result chunk — no provider branching here.
-    if (!pc.nodeOptions?.outputFormat) return;
+    if (!pc.queryOptions.outputFormat) return;
 
     const miss = acceptStructuredOutput(pc, state);
     if (miss === undefined) return;
@@ -79,34 +80,48 @@ export async function runUntilStructuredOutputValid(
       reaskAttempt < maxReasks &&
       !state.cutOff &&
       !pc.abortController.signal.aborted &&
-      hasSessionToCorrect(pc, state);
+      hasSessionToCorrect(pc, state, forksNamedSource);
     if (!canReask) throw structuredOutputFailure(pc, state, miss);
     reaskAttempt++;
-    reaskPrompt = correctionPrompt(pc, finalPrompt, miss.errors);
+    reaskPrompt = correctionPrompt(pc, finalPrompt, miss.errors, forksNamedSource);
     await emitReask(pc, reaskAttempt, maxReasks);
   }
+}
+
+/** A correction continues the rejected pass's thread: same-session providers, outside a named fork. */
+function continuesRejectedThread(pc: AgentPassContext, forksNamedSource: boolean): boolean {
+  return !forksNamedSource && pc.capabilities.structuredOutputCorrection === 'same-session';
 }
 
 /**
  * The thread a same-session correction continues. state.sessionId is the node's thread:
  * only a threading pass writes it.
  */
-function correctionThreadId(pc: AgentPassContext, state: AgentAttemptState): string | undefined {
-  return pc.capabilities.structuredOutputCorrection === 'same-session'
-    ? state.sessionId
-    : undefined;
+function correctionThreadId(
+  pc: AgentPassContext,
+  state: AgentAttemptState,
+  forksNamedSource: boolean
+): string | undefined {
+  return continuesRejectedThread(pc, forksNamedSource) ? state.sessionId : undefined;
 }
 
 /** A same-session correction needs a session to continue; without one, the miss fails the node. */
-function hasSessionToCorrect(pc: AgentPassContext, state: AgentAttemptState): boolean {
-  return (
-    pc.capabilities.structuredOutputCorrection !== 'same-session' || state.sessionId !== undefined
-  );
+function hasSessionToCorrect(
+  pc: AgentPassContext,
+  state: AgentAttemptState,
+  forksNamedSource: boolean
+): boolean {
+  return !continuesRejectedThread(pc, forksNamedSource) || state.sessionId !== undefined;
 }
 
 /** Same-session: only the errors, since the thread already holds the task and its work. */
-function correctionPrompt(pc: AgentPassContext, finalPrompt: string, errors: string[]): string {
-  return pc.capabilities.structuredOutputCorrection === 'same-session'
+function correctionPrompt(
+  pc: AgentPassContext,
+  finalPrompt: string,
+  errors: string[],
+  forksNamedSource: boolean
+): string {
+  return continuesRejectedThread(pc, forksNamedSource)
     ? structuredOutputCorrectionBlock(errors)
     : buildReaskPrompt(finalPrompt, errors);
 }

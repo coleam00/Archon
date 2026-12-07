@@ -41,7 +41,9 @@ mock.module('pg', () => ({
 }));
 
 // ---- also mock @archon/paths so logger calls don't blow up ----------------
+const realPaths = await import('@archon/paths');
 mock.module('@archon/paths', () => ({
+  ...realPaths,
   createLogger: () => ({
     info: () => {},
     warn: () => {},

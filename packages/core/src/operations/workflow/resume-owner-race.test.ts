@@ -8,7 +8,7 @@ import { checkedResumeCursor, leasedResumeCursor } from '@archon/workflows/store
 import { testRunOwnerLease } from '@archon/workflows/store-conformance';
 import type { IIsolationStore } from '@archon/isolation';
 import { createWorkflowOperations, ResumeRefusedError } from '../workflow-operations';
-import { isRunOwnedByThisProcess, isRunOwnerAnswering } from '../../services/run-live-owner';
+import { isRunOwnedByThisProcess, probeRunOwner } from '../../services/run-live-owner';
 
 const trackTempRoot = trackTempRoots();
 let host: ReturnType<typeof spyOn> | undefined;
@@ -39,7 +39,7 @@ test('a run another host just resumed is refused, not resumed a second time', as
     hostStore: { isolation: {} as IIsolationStore },
     requestDetachedRunStop: unused,
     isRunOwnedByThisProcess,
-    isRunOwnerAnswering,
+    probeRunOwner,
     reclaimContainerEnv: unused,
     reclaimRunWorktree: unused,
   });
@@ -66,6 +66,6 @@ test('a run another host just resumed is refused, not resumed a second time', as
     (error: unknown) => error
   );
   expect(refusal).toBeInstanceOf(ResumeRefusedError);
-  expect((refusal as ResumeRefusedError).reason).toBe('owner_unreachable');
+  expect((refusal as ResumeRefusedError).refusal.kind).toBe('owner_unreachable');
   expect((refusal as ResumeRefusedError).message).toContain('host-2');
 });

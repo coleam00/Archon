@@ -58,8 +58,7 @@ async function remoteBaseRef(
   repoConfig: Awaited<ReturnType<typeof loadRepoConfig>>,
   remote: string
 ): Promise<BranchName> {
-  const branch =
-    repoConfig.worktree?.baseBranch?.trim() || (await getDefaultBranch(repoPath, remote));
+  const branch = repoConfig.worktree?.baseBranch ?? (await getDefaultBranch(repoPath, remote));
   return toBranchName(`${remote}/${branch}`);
 }
 
@@ -73,7 +72,7 @@ export async function resolveMergeRemote(
   repoPath: RepoPath,
   repoConfig: Awaited<ReturnType<typeof loadRepoConfig>>
 ): Promise<string | null> {
-  const configured = repoConfig.worktree?.remote?.trim();
+  const configured = repoConfig.worktree?.remote;
   if (configured) return configured;
   return (await getDefaultRemote(repoPath)) === 'origin' ? 'origin' : null;
 }
@@ -103,13 +102,21 @@ interface LocalTips {
   hasWorktree: boolean;
 }
 
+/**
+ * The forge is asked about the branch and every local tip before any evidence counts: an
+ * open PR on any of them keeps the worktree, whatever proves the work merged, because its
+ * review may still need the checkout. A lookup that cannot run keeps it too
+ * (`pr-unavailable`): it cannot rule an open PR out. Only then do Git integration and a
+ * covering merged (or included closed) PR settle it.
+ */
 export async function judgeBranchForRemoval(input: MergeJudgmentInput): Promise<MergeVerdict> {
   const tips = {
     refExists: await localBranchExists(input.repoPath, input.branchName),
     hasWorktree: await worktreeExists(input.worktreePath),
   };
+  let gitMerged: boolean;
   try {
-    if (await gitProvesMerged(input, tips)) return 'merged';
+    gitMerged = await gitProvesMerged(input, tips);
   } catch {
     throw new Error('Git integration check failed');
   }
@@ -135,25 +142,11 @@ export async function judgeBranchForRemoval(input: MergeJudgmentInput): Promise<
   }
   const pr = await getPrState(branchName, repoPath, prStateCache, remote);
   if (pr.state === 'UNAVAILABLE') return 'pr-unavailable';
-  const branchVerdict = await candidateVerdict(pr);
-  if (branchVerdict) return branchVerdict;
-  let hasOpenPr = pr.state === 'OPEN';
-  let hasClosedPr = pr.state === 'CLOSED';
-  async function judgeCandidates(
-    candidates: readonly PrLookup[]
-  ): Promise<'merged' | 'pr-closed' | null> {
-    for (const candidate of candidates) {
-      const verdict = await candidateVerdict(candidate);
-      if (verdict) return verdict;
-      hasOpenPr ||= candidate.state === 'OPEN';
-      hasClosedPr ||= candidate.state === 'CLOSED';
-    }
-    return null;
-  }
+  const candidates: PrLookup[] = [pr];
   let hasUnknownCommit = false;
   for (const sha of await resolveTips(input, tips)) {
-    const candidates = await getPrsForCommit(sha, repoPath, remote);
-    switch (candidates.state) {
+    const found = await getPrsForCommit(sha, repoPath, remote);
+    switch (found.state) {
       case 'UNAVAILABLE':
         return 'pr-unavailable';
       case 'UNKNOWN_COMMIT':
@@ -161,15 +154,19 @@ export async function judgeBranchForRemoval(input: MergeJudgmentInput): Promise<
         break;
       case 'NONE':
         break;
-      case 'FOUND': {
-        const verdict = await judgeCandidates(candidates.prs);
-        if (verdict) return verdict;
+      case 'FOUND':
+        candidates.push(...found.prs);
         break;
-      }
     }
   }
+  if (candidates.some(candidate => candidate.state === 'OPEN')) return 'open-pr';
+  if (gitMerged) return 'merged';
+  for (const candidate of candidates) {
+    const verdict = await candidateVerdict(candidate);
+    if (verdict) return verdict;
+  }
   if (hasUnknownCommit) return 'unknown-commit';
-  if (hasOpenPr) return 'open-pr';
+  const hasClosedPr = candidates.some(candidate => candidate.state === 'CLOSED');
   return hasClosedPr || pr.state !== 'NONE' || tips.refExists ? 'unmerged' : 'unjudgeable';
 }
 

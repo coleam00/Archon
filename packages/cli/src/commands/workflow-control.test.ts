@@ -8,7 +8,7 @@ import {
   mockReclaimContainerEnv,
   mockRequestDetachedRunStop,
   noOwnerAnswers,
-  mockIsRunOwnerAnswering,
+  mockProbeRunOwner,
   mockDiscoverWorkflowsWithConfig,
   mockLookupWorkflowRun,
   mockCancelWorkflowRunCommand,
@@ -16,12 +16,11 @@ import {
   firstJsonPayload,
   createTestWorkflowHost,
 } from '../test-support/workflow-command-harness';
-import { providerRegistry } from '@archon/providers';
-import { describe, it, expect, beforeEach, afterEach, spyOn, mock } from 'bun:test';
+import { describe, it, expect, beforeEach, afterAll, afterEach, spyOn, mock } from 'bun:test';
 import { mkdtempSync } from 'node:fs';
 import { hostname, tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { trackTempRoots } from '@archon/paths/test-utils';
+import { removeTempTree, trackTempRoots } from '@archon/paths/test-utils';
 import { makeTestWorkflowWithSource } from '@archon/workflows/test-utils';
 import {
   workflowResumeCommand,
@@ -31,6 +30,20 @@ import {
   workflowRejectCommand,
   workflowRespondCommand,
 } from './workflow-control';
+import { ResumeCheckoutReleasedError } from '@archon/workflows/store';
+
+/** Each discovery call's path, and whether it judged an already admitted run. */
+function discoveries(spy: ReturnType<typeof mock>): { cwd: unknown; admitted: boolean }[] {
+  return spy.mock.calls.map(call => ({
+    cwd: call[0],
+    admitted: (call[4] as { admittedRun?: boolean } | undefined)?.admittedRun === true,
+  }));
+}
+
+// A resume refuses a run whose checkout is gone, so the runs these suites resume point at a
+// directory that exists.
+const CHECKOUT = mkdtempSync(join(tmpdir(), 'archon-control-checkout-'));
+afterAll(() => removeTempTree(CHECKOUT));
 
 describe('write command --json output', () => {
   let consoleSpy: ReturnType<typeof spyOn>;
@@ -174,7 +187,7 @@ describe('write command --json output', () => {
       id: 'run-ap',
       workflow_name: 'implement',
       status: 'paused',
-      working_path: '/tmp/wt',
+      working_path: CHECKOUT,
       codebase_id: 'cb',
       conversation_id: 'conv',
       user_message: 'go',
@@ -205,7 +218,7 @@ describe('write command --json output', () => {
       id: 'run-rj',
       workflow_name: 'implement',
       status: 'paused',
-      working_path: '/tmp/wt',
+      working_path: CHECKOUT,
       codebase_id: 'cb',
       conversation_id: 'conv',
       user_message: 'go',
@@ -238,7 +251,7 @@ describe('write command --json output', () => {
       id: 'run-rs',
       workflow_name: 'implement',
       status: 'failed',
-      working_path: '/tmp/wt',
+      working_path: CHECKOUT,
     });
     const discoverSpy = discovery.discoverWorkflowsWithConfig as ReturnType<typeof mock>;
     discoverSpy.mockClear();
@@ -351,6 +364,40 @@ describe('workflowResumeCommand', () => {
     }
   });
 
+  it.each([
+    ['a top-level run', null, 'run-top'],
+    ['a sub-run', 'run-parent', 'run-parent'],
+  ] as const)(
+    'resume --json of %s whose checkout was released refuses, carrying the restart its text names',
+    async (_, parent, restarted) => {
+      const workflowDb = await import('@archon/core/db/workflows');
+      const runId = parent === null ? 'run-top' : 'run-child';
+      (workflowDb.getWorkflowRun as ReturnType<typeof mock>).mockResolvedValueOnce({
+        id: runId,
+        workflow_name: 'implement',
+        status: 'failed',
+        working_path: '/tmp/test-worktree',
+        parent_run_id: parent,
+        metadata: {},
+      });
+      const host = createTestWorkflowHost();
+      host.deps.store.readCheckoutRefusal = async id =>
+        new ResumeCheckoutReleasedError(id, 'failed', true, parent);
+      const stdoutSpy = spyOnJsonStdout();
+      try {
+        expect(await workflowResumeCommand(host, runId, true)).toBe(1);
+        const json = JSON.parse(firstJsonPayload(stdoutSpy)) as Record<string, unknown>;
+        const command = `archon workflow run --supersedes ${restarted}`;
+        expect(json).toMatchObject({ ok: false, action: 'resume', restartCommand: command });
+        expect(json.error).toContain(command);
+        // A sub-run restarted alone runs outside its parent: it is never offered its own.
+        expect(json.error).not.toContain('--supersedes run-child');
+      } finally {
+        stdoutSpy.mockRestore();
+      }
+    }
+  );
+
   it('forwards the codebase recorded on the run to the resumed run', async () => {
     const workflowDb = await import('@archon/core/db/workflows');
     const codebaseDb = await import('@archon/core/db/codebases');
@@ -360,7 +407,7 @@ describe('workflowResumeCommand', () => {
       workflow_name: 'implement',
       status: 'failed',
       user_message: 'add auth',
-      working_path: '/tmp/test-worktree',
+      working_path: CHECKOUT,
       codebase_id: 'cb-existing',
     });
     (codebaseDb.getCodebase as ReturnType<typeof mock>).mockResolvedValueOnce({
@@ -387,7 +434,7 @@ describe('workflowResumeCommand', () => {
       workflow_name: 'implement',
       status: 'failed',
       user_message: 'add auth',
-      working_path: '/tmp/test-worktree',
+      working_path: CHECKOUT,
       codebase_id: 'cb-bad',
     });
 
@@ -407,11 +454,7 @@ describe('workflowResumeCommand', () => {
       expect.objectContaining({ codebaseId: 'cb-bad' }),
       'cli.workflow_resume_codebase_lookup_failed'
     );
-    expect(discoverSpy).not.toHaveBeenCalledWith(
-      '/tmp/test-worktree',
-      expect.any(Function),
-      providerRegistry
-    );
+    expect(discoveries(discoverSpy).map(call => call.cwd)).not.toContain(CHECKOUT);
   });
 
   it('fails loudly when codebase row is missing during resume', async () => {
@@ -424,7 +467,7 @@ describe('workflowResumeCommand', () => {
       workflow_name: 'implement',
       status: 'failed',
       user_message: 'add auth',
-      working_path: '/tmp/test-worktree',
+      working_path: CHECKOUT,
       codebase_id: 'cb-missing',
     });
     (codebaseDb.getCodebase as ReturnType<typeof mock>).mockResolvedValueOnce(null);
@@ -435,11 +478,7 @@ describe('workflowResumeCommand', () => {
     await expect(
       workflowResumeCommand(createTestWorkflowHost(), 'run-missing-codebase')
     ).rejects.toThrow("references codebase 'cb-missing', but that codebase no longer exists");
-    expect(discoverSpy).not.toHaveBeenCalledWith(
-      '/tmp/test-worktree',
-      expect.any(Function),
-      providerRegistry
-    );
+    expect(discoveries(discoverSpy).map(call => call.cwd)).not.toContain(CHECKOUT);
   });
 
   it('should discover workflows from codebase.default_cwd, not working_path', async () => {
@@ -477,11 +516,10 @@ describe('workflowResumeCommand', () => {
 
     // A continuation takes no new capture, so discovery still reads the codebase source
     // path directly — #1663's guarantee, unchanged.
-    expect(discoverSpy).toHaveBeenCalledWith(
-      '/users/me/source-repo-with-yaml',
-      expect.any(Function),
-      providerRegistry
-    );
+    expect(discoveries(discoverSpy)).toContainEqual({
+      cwd: '/users/me/source-repo-with-yaml',
+      admitted: true,
+    });
   });
 
   it('should fall back to working_path for discovery when codebase_id is missing', async () => {
@@ -509,7 +547,7 @@ describe('workflowResumeCommand', () => {
     }
 
     // No codebase → falls back to working_path (preserves existing behavior)
-    expect(discoverSpy).toHaveBeenCalledWith(worktree, expect.any(Function), providerRegistry);
+    expect(discoveries(discoverSpy)).toContainEqual({ cwd: worktree, admitted: true });
   });
 
   it('resolves a resumed worktree through its Git-proven source checkout (#2127)', async () => {
@@ -569,7 +607,7 @@ describe('workflowResumeCommand', () => {
     findRepoRoot.mockClear();
 
     await expect(workflowResumeCommand(createTestWorkflowHost(), 'run-4090')).rejects.toThrow(
-      'the working path from the run no longer exists'
+      'its working path no longer exists'
     );
     expect(findRepoRoot).not.toHaveBeenCalled();
   });
@@ -609,7 +647,7 @@ describe('workflowApproveCommand', () => {
       workflow_name: 'implement',
       status: 'paused',
       user_message: 'add auth',
-      working_path: '/tmp/test-worktree',
+      working_path: CHECKOUT,
       codebase_id: 'cb-existing',
       metadata: {
         approval: {
@@ -649,7 +687,7 @@ describe('workflowApproveCommand', () => {
       workflow_name: 'implement',
       status: 'paused',
       user_message: 'add auth',
-      working_path: '/tmp/test-worktree',
+      working_path: CHECKOUT,
       codebase_id: 'cb-existing',
       metadata: { approval: { nodeId: 'review-node', message: 'Approve?' } },
     });
@@ -681,7 +719,7 @@ describe('workflowApproveCommand', () => {
       workflow_name: 'implement',
       status: 'paused',
       user_message: 'add auth',
-      working_path: '/tmp/test-worktree',
+      working_path: CHECKOUT,
       codebase_id: 'cb-missing',
       metadata: { approval: { type: 'approval', nodeId: 'review-node', message: 'Approve?' } },
     });
@@ -701,11 +739,7 @@ describe('workflowApproveCommand', () => {
     ).rejects.toThrow(
       "Approved but failed to resume workflow 'implement': Workflow run 'run-approve-missing-codebase' references codebase 'cb-missing', but that codebase no longer exists"
     );
-    expect(discoverSpy).not.toHaveBeenCalledWith(
-      '/tmp/test-worktree',
-      expect.any(Function),
-      providerRegistry
-    );
+    expect(discoveries(discoverSpy).map(call => call.cwd)).not.toContain(CHECKOUT);
   });
 
   it('fails with recorded-approval recovery when getCodebase throws during approve auto-resume', async () => {
@@ -719,7 +753,7 @@ describe('workflowApproveCommand', () => {
       workflow_name: 'implement',
       status: 'paused',
       user_message: 'add auth',
-      working_path: '/tmp/test-worktree',
+      working_path: CHECKOUT,
       codebase_id: 'cb-bad',
       metadata: { approval: { type: 'approval', nodeId: 'review-node', message: 'Approve?' } },
     });
@@ -750,11 +784,7 @@ describe('workflowApproveCommand', () => {
       expect.objectContaining({ runId: 'run-approve-codebase-error' }),
       'cli.workflow_approve_resume_failed'
     );
-    expect(discoverSpy).not.toHaveBeenCalledWith(
-      '/tmp/test-worktree',
-      expect.any(Function),
-      providerRegistry
-    );
+    expect(discoveries(discoverSpy).map(call => call.cwd)).not.toContain(CHECKOUT);
   });
 
   it('should pass original platform conversation ID through to workflowRunCommand', async () => {
@@ -769,7 +799,7 @@ describe('workflowApproveCommand', () => {
       workflow_name: 'implement',
       status: 'paused',
       user_message: 'add auth',
-      working_path: '/tmp/test-worktree',
+      working_path: CHECKOUT,
       codebase_id: 'cb-existing',
       conversation_id: 'db-uuid-original',
       metadata: { approval: { nodeId: 'review-node', message: 'Approve?' } },
@@ -823,7 +853,7 @@ describe('workflowApproveCommand', () => {
       workflow_name: 'my-approval-workflow',
       status: 'paused',
       user_message: 'go',
-      working_path: '/tmp/worktree-without-yaml',
+      working_path: CHECKOUT,
       codebase_id: 'cb-with-yaml',
       metadata: { approval: { nodeId: 'gate', message: 'Approve?' } },
     });
@@ -848,10 +878,8 @@ describe('workflowApproveCommand', () => {
       // downstream failure is acceptable
     }
 
-    expect(discoverSpy).toHaveBeenCalledWith(
-      '/users/me/source-repo-with-yaml',
-      expect.any(Function),
-      providerRegistry
+    expect(discoveries(discoverSpy).map(call => call.cwd)).toContain(
+      '/users/me/source-repo-with-yaml'
     );
   });
 });
@@ -1322,12 +1350,12 @@ describe('workflowCancelCommand', () => {
         { id: 'root-run', status: 'running', parent_run_id: null },
       ]);
       mockRequestDetachedRunStop.mockImplementation(noOwnerAnswers);
-      mockIsRunOwnerAnswering.mockResolvedValueOnce(true);
+      mockProbeRunOwner.mockResolvedValueOnce('answers');
 
       await workflowCancelCommand(createTestWorkflowHost(), runId, json);
 
       expect(mockRequestDetachedRunStop).toHaveBeenCalledWith(runId);
-      expect(mockIsRunOwnerAnswering).toHaveBeenCalledWith('root-run');
+      expect(mockProbeRunOwner).toHaveBeenCalledWith('root-run');
       // Cooperative cancellation reports possible host-command leftovers only on POSIX hosts.
       const posixHost = process.platform !== 'win32';
       if (json) {
@@ -1346,6 +1374,7 @@ describe('workflowCancelCommand', () => {
 });
 
 describe('workflowRejectCommand', () => {
+  const trackTempRoot = trackTempRoots();
   let consoleSpy: ReturnType<typeof spyOn>;
 
   beforeEach(() => {
@@ -1387,7 +1416,7 @@ describe('workflowRejectCommand', () => {
       workflow_name: 'plain-wf',
       status: 'paused',
       user_message: 'build it',
-      working_path: '/repo',
+      working_path: CHECKOUT,
       codebase_id: null,
       metadata: { approval: { type: 'approval', nodeId: 'gate', message: 'Approve?' } },
     });
@@ -1426,7 +1455,7 @@ describe('workflowRejectCommand', () => {
         id: 'run-plain',
         workflow_name: 'plain-wf',
         status: 'paused',
-        working_path: '/repo',
+        working_path: CHECKOUT,
         metadata: {
           approval: { type: 'approval', nodeId: 'gate', message: 'Approve?' },
           isolation: 'container',
@@ -1462,7 +1491,7 @@ describe('workflowRejectCommand', () => {
       workflow_name: 'new-mode-wf',
       status: 'paused',
       user_message: 'build it',
-      working_path: '/repo',
+      working_path: CHECKOUT,
       codebase_id: null,
       metadata: {
         approval: {
@@ -1535,7 +1564,7 @@ describe('workflowRejectCommand', () => {
       workflow_name: 'new-mode-wf',
       status: 'paused',
       user_message: 'build it',
-      working_path: '/repo',
+      working_path: CHECKOUT,
       codebase_id: null,
       metadata: {
         approval: {
@@ -1578,7 +1607,7 @@ describe('workflowRejectCommand', () => {
       workflow_name: 'my-wf',
       status: 'paused',
       user_message: 'build it',
-      working_path: '/repo',
+      working_path: CHECKOUT,
       codebase_id: null,
       metadata: {
         approval: {
@@ -1646,7 +1675,7 @@ describe('workflowRejectCommand', () => {
       workflow_name: 'my-wf',
       status: 'paused',
       user_message: 'build it',
-      working_path: '/repo',
+      working_path: CHECKOUT,
       codebase_id: null,
       conversation_id: 'db-uuid-reject',
       metadata: {
@@ -1700,7 +1729,7 @@ describe('workflowRejectCommand', () => {
       workflow_name: 'my-wf',
       status: 'paused',
       user_message: 'build it',
-      working_path: '/repo',
+      working_path: CHECKOUT,
       codebase_id: null,
       metadata: {
         approval: {
@@ -1771,6 +1800,8 @@ describe('workflowRejectCommand', () => {
   });
 
   it('should discover workflows from codebase.default_cwd on reject-resume, not working_path', async () => {
+    // A resume refuses a run whose checkout is gone, so the run's worktree must exist.
+    const worktree = trackTempRoot(mkdtempSync(join(tmpdir(), 'archon-worktree-without-yaml-')));
     // Regression for #1663: reject with on_reject configured re-invokes
     // workflowRunCommand. Discovery must use the source repo, not the worktree.
     const workflowDb = await import('@archon/core/db/workflows');
@@ -1782,7 +1813,7 @@ describe('workflowRejectCommand', () => {
       workflow_name: 'my-approval-workflow',
       status: 'paused',
       user_message: 'go',
-      working_path: '/tmp/worktree-without-yaml',
+      working_path: worktree,
       codebase_id: 'cb-with-yaml',
       metadata: {
         approval: {
@@ -1816,11 +1847,10 @@ describe('workflowRejectCommand', () => {
 
     // A continuation takes no new capture, so discovery still reads the codebase source
     // path directly — #1663's guarantee, unchanged.
-    expect(discoverSpy).toHaveBeenCalledWith(
-      '/users/me/source-repo-with-yaml',
-      expect.any(Function),
-      providerRegistry
-    );
+    expect(discoveries(discoverSpy)).toContainEqual({
+      cwd: '/users/me/source-repo-with-yaml',
+      admitted: true,
+    });
   });
 
   it('fails loudly when getCodebase throws during reject auto-resume', async () => {
@@ -1833,7 +1863,7 @@ describe('workflowRejectCommand', () => {
       workflow_name: 'my-approval-workflow',
       status: 'paused',
       user_message: 'go',
-      working_path: '/tmp/worktree-without-yaml',
+      working_path: CHECKOUT,
       codebase_id: 'cb-bad',
       metadata: {
         approval: {
@@ -1868,11 +1898,7 @@ describe('workflowRejectCommand', () => {
       expect.objectContaining({ runId: 'run-reject-codebase-error' }),
       'cli.workflow_reject_resume_failed'
     );
-    expect(discoverSpy).not.toHaveBeenCalledWith(
-      '/tmp/worktree-without-yaml',
-      expect.any(Function),
-      providerRegistry
-    );
+    expect(discoveries(discoverSpy).map(call => call.cwd)).not.toContain(CHECKOUT);
   });
 
   it('fails with recorded-rejection recovery when codebase row is missing during reject auto-resume', async () => {
@@ -1885,7 +1911,7 @@ describe('workflowRejectCommand', () => {
       workflow_name: 'my-approval-workflow',
       status: 'paused',
       user_message: 'go',
-      working_path: '/tmp/worktree-without-yaml',
+      working_path: CHECKOUT,
       codebase_id: 'cb-missing',
       metadata: {
         approval: {
@@ -1919,14 +1945,11 @@ describe('workflowRejectCommand', () => {
       expect.objectContaining({ runId: 'run-reject-missing-codebase' }),
       'cli.workflow_reject_resume_failed'
     );
-    expect(discoverSpy).not.toHaveBeenCalledWith(
-      '/tmp/worktree-without-yaml',
-      expect.any(Function),
-      providerRegistry
-    );
+    expect(discoveries(discoverSpy).map(call => call.cwd)).not.toContain(CHECKOUT);
   });
 
   it('should fall back to working_path for discovery on reject when codebase_id is missing', async () => {
+    const worktree = trackTempRoot(mkdtempSync(join(tmpdir(), 'archon-old-worktree-')));
     const workflowDb = await import('@archon/core/db/workflows');
     const workflowDiscovery = await import('@archon/workflows/workflow-discovery');
 
@@ -1935,7 +1958,7 @@ describe('workflowRejectCommand', () => {
       workflow_name: 'legacy',
       status: 'paused',
       user_message: 'go',
-      working_path: '/tmp/old-worktree',
+      working_path: worktree,
       codebase_id: null,
       metadata: {
         approval: {
@@ -1962,11 +1985,7 @@ describe('workflowRejectCommand', () => {
     }
 
     // No codebase → falls back to working_path (preserves existing behavior)
-    expect(discoverSpy).toHaveBeenCalledWith(
-      '/tmp/old-worktree',
-      expect.any(Function),
-      providerRegistry
-    );
+    expect(discoveries(discoverSpy)).toContainEqual({ cwd: worktree, admitted: true });
   });
 });
 
@@ -1996,7 +2015,7 @@ describe('workflowRespondCommand', () => {
       workflow_name: 'guided',
       status: 'paused',
       user_message: 'go',
-      working_path: '/repo',
+      working_path: CHECKOUT,
       codebase_id: null,
       metadata: {
         approval: {
@@ -2044,7 +2063,7 @@ describe('workflowRespondCommand', () => {
         workflow_name: 'guided',
         status: 'paused',
         user_message: 'go',
-        working_path: '/repo',
+        working_path: CHECKOUT,
         codebase_id: null,
         metadata: {
           approval: {
@@ -2086,7 +2105,7 @@ describe('workflowRespondCommand', () => {
       workflow_name: 'guided',
       status: 'paused',
       user_message: 'go',
-      working_path: '/repo',
+      working_path: CHECKOUT,
       codebase_id: null,
       metadata: {
         approval: {
@@ -2134,7 +2153,7 @@ describe('workflowRespondCommand', () => {
       workflow_name: 'guided',
       status: 'paused',
       user_message: 'go',
-      working_path: '/repo',
+      working_path: CHECKOUT,
       codebase_id: null,
       metadata: {
         approval: {
@@ -2180,7 +2199,7 @@ describe('workflowRespondCommand', () => {
       workflow_name: 'guided',
       status: 'paused',
       user_message: 'go',
-      working_path: '/repo',
+      working_path: CHECKOUT,
       codebase_id: null,
       metadata: {
         approval: {
@@ -2214,7 +2233,7 @@ describe('workflowRespondCommand', () => {
       workflow_name: 'guided',
       status: 'paused',
       user_message: 'go',
-      working_path: '/repo',
+      working_path: CHECKOUT,
       codebase_id: null,
       metadata: {
         approval: {
@@ -2242,7 +2261,7 @@ describe('workflowRespondCommand', () => {
       id: 'run-respond-detach',
       workflow_name: 'guided',
       status: 'completed',
-      working_path: '/repo',
+      working_path: CHECKOUT,
       metadata: {},
     });
     const spawnSpy = spyOn(Bun, 'spawn');

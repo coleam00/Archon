@@ -21,12 +21,14 @@ mock.module('@archon/paths', () => ({
 
 import {
   TOOL_OUTPUT_MAX_CHARS,
+  awaitingTurnSettlement,
   createTurnMessageQueue,
   TURN_MESSAGE_REFUSED_WARNING_CODE,
   type ProviderFailureClass,
 } from '@archon/provider-contract';
 import {
   checkFailureClasses,
+  checkEventVocabulary,
   runProviderConformance,
   type ProviderBackgroundCase,
 } from '@archon/provider-contract/conformance';
@@ -740,15 +742,13 @@ describe('CodexProvider', () => {
       });
       const chunks: MessageChunk[] = [];
       for await (const chunk of provider.sendQuery('p', '/workspace', undefined, {
-        nodeConfig: {
-          output_format: {
-            type: 'json_schema',
-            schema: {
-              type: 'object',
-              properties: { answer: { type: 'string' } },
-              required: ['answer'],
-              additionalProperties: false,
-            },
+        outputFormat: {
+          type: 'json_schema',
+          schema: {
+            type: 'object',
+            properties: { answer: { type: 'string' } },
+            required: ['answer'],
+            additionalProperties: false,
           },
         },
       })) {
@@ -821,16 +821,115 @@ describe('CodexProvider', () => {
           'started',
           status === 'declined' ? 'stopped' : status,
         ]);
-        expect(chunks.map(c => c.type)).toEqual([
-          'session',
-          'subtask',
-          'subtask',
-          'result',
-          'settled',
-        ]);
+        const expectedTypes: MessageChunk['type'][] = ['session', 'subtask', 'subtask'];
+        if (status === 'declined') expectedTypes.push('tool_call_update');
+        expectedTypes.push('result', 'settled');
+        expect(chunks.map(c => c.type)).toEqual(expectedTypes);
         expect(chunks.at(-1)).toEqual({ type: 'settled' });
       }
     );
+
+    test.each([true, false])(
+      'a declined unified exec command records one refusal and no foreground start (start observed: %s)',
+      async withStart => {
+        const bg = { ...command('exec-1', 'exit 1'), source: 'unifiedExecStartup' as const };
+        const declined = {
+          ...command('exec-1', 'exit 1', {
+            status: 'declined',
+            exitCode: 1,
+            output: 'Provider refused execution',
+          }),
+          source: 'unifiedExecStartup' as const,
+        };
+        const { provider, server } = providerWith({
+          notifications: [
+            ...(withStart ? [itemStarted(bg)] : []),
+            // The completion-only fixture replays the completion, as a resend would.
+            ...(withStart ? [] : [itemCompleted(declined), itemCompleted(declined)]),
+            turnCompleted('failed', turnError('other', 'parent failed')),
+          ],
+          completion: null,
+        });
+        const chunks: MessageChunk[] = [];
+        for await (const chunk of provider.sendQuery('p', '/workspace')) {
+          chunks.push(chunk);
+          if (chunk.type === 'subtask' && chunk.status === 'started')
+            server.processes[0].send(itemCompleted(declined));
+        }
+        expect(chunks.filter(c => c.type === 'tool_call')).toEqual([]);
+        expect(chunks.filter(c => c.type === 'tool_call_update')).toEqual([
+          {
+            type: 'tool_call_update',
+            toolCallId: 'exec-1',
+            status: 'failed',
+            refused: true,
+            exitCode: 1,
+            output: 'Provider refused execution',
+          },
+        ]);
+        expect(chunks.filter(c => c.type === 'subtask').map(c => c.status)).toEqual(
+          withStart ? ['started', 'stopped'] : []
+        );
+      }
+    );
+
+    test('a decline after the parent result leaves the result boundary settled', async () => {
+      const bg = { ...command('exec-1', 'sleep 20'), source: 'unifiedExecStartup' as const };
+      const declined = {
+        ...command('exec-1', 'sleep 20', {
+          status: 'declined',
+          output: 'Provider refused execution',
+        }),
+        source: 'unifiedExecStartup' as const,
+      };
+      const { provider, server } = providerWith({
+        notifications: [itemStarted(bg), agentMessage('parent answer'), turnCompleted('completed')],
+        completion: null,
+      });
+      const chunks: MessageChunk[] = [];
+      for await (const chunk of provider.sendQuery('p', '/workspace')) {
+        chunks.push(chunk);
+        // No usage is reported after the result, so the turn owes no second one.
+        if (chunk.type === 'result') server.processes[0].send(itemCompleted(declined));
+      }
+      expect(chunks.map(c => c.type)).toEqual([
+        'session',
+        'subtask',
+        'agent_message_chunk',
+        'result',
+        'subtask',
+        'tool_call_update',
+        'settled',
+      ]);
+      expect(chunks.filter(c => c.type === 'tool_call_update')).toEqual([
+        {
+          type: 'tool_call_update',
+          toolCallId: 'exec-1',
+          status: 'failed',
+          refused: true,
+          output: 'Provider refused execution',
+        },
+      ]);
+      let awaiting = false;
+      for (const chunk of chunks) {
+        if (chunk.type === 'settled') break;
+        awaiting = awaitingTurnSettlement(awaiting, chunk);
+      }
+      expect(awaiting).toBe(true);
+      // This refusal-only update is the sequence the event vocabulary has to accept: a refused
+      // update closes a call the turn never started, and every other unmatched update stays a
+      // violation.
+      expect(
+        await checkEventVocabulary([
+          {
+            name: 'declined completion',
+            run: async function* () {
+              for (const chunk of chunks) yield chunk;
+            },
+          },
+        ])
+      ).toEqual([]);
+    });
 
     test('drains observed work before a failed result can make the executor stop reading', async () => {
       const { provider, server } = providerWith({
@@ -1708,11 +1807,105 @@ describe('CodexProvider', () => {
       ]);
     });
 
-    test('a declined command closes as failed', async () => {
+    test('a declined command closes as failed and refused', async () => {
       const chunks = await streamOf({
         notifications: [itemCompleted(command('cmd-1', 'rm -rf /', { status: 'declined' }))],
       });
-      expect(chunks[1]).toMatchObject({ toolCallId: 'cmd-1', status: 'failed' });
+      expect(chunks[1]).toEqual({
+        type: 'tool_call_update',
+        toolCallId: 'cmd-1',
+        status: 'failed',
+        refused: true,
+        output: '',
+      });
+    });
+
+    test.each([
+      [
+        'declined',
+        { type: 'tool_call_update', toolCallId: 'fc-1', status: 'failed', refused: true },
+      ],
+      ['failed', { type: 'tool_call_update', toolCallId: 'fc-1', status: 'failed' }],
+      ['completed', { type: 'tool_call_update', toolCallId: 'fc-1', status: 'completed' }],
+    ] as const)('a %s file change preserves refusal semantics', async (status, expected) => {
+      const chunks = await streamOf({
+        notifications: [itemCompleted({ type: 'fileChange', id: 'fc-1', changes: [], status })],
+      });
+      expect(chunks[1]).toEqual(expected);
+    });
+
+    test('ordinary command and dynamic tool failures are not refusals', async () => {
+      const chunks = await streamOf({
+        notifications: [
+          itemCompleted(
+            command('cmd-1', 'false', { status: 'failed', output: 'Permission denied' })
+          ),
+          itemCompleted({
+            type: 'dynamicToolCall',
+            id: 'dynamic-1',
+            namespace: null,
+            tool: 'lookup',
+            arguments: {},
+            status: 'failed',
+            contentItems: [],
+            success: false,
+            durationMs: null,
+          }),
+        ],
+      });
+      expect(chunks.filter(chunk => chunk.type === 'tool_call_update')).toEqual([
+        {
+          type: 'tool_call_update',
+          toolCallId: 'cmd-1',
+          status: 'failed',
+          output: 'Permission denied',
+        },
+        { type: 'tool_call_update', toolCallId: 'dynamic-1', status: 'failed', output: '' },
+      ]);
+    });
+
+    test('MCP output preserves structured success and the missing-error fallback', async () => {
+      const chunks = await streamOf({
+        notifications: [
+          itemCompleted({
+            ...mcpToolCall('mcp-1', 'server', 'read', 'completed', {}),
+            result: {
+              content: [{ type: 'text', text: 'file body' }],
+              structuredContent: null,
+              _meta: null,
+            },
+          }),
+          itemCompleted(mcpToolCall('mcp-2', 'server', 'read', 'failed', {})),
+          itemCompleted({
+            ...mcpToolCall('mcp-3', 'server', 'read', 'completed', {}),
+            // The wire decoder does not validate a result's nested content, so it can arrive absent.
+            result: { structuredContent: null, _meta: null } as unknown as Extract<
+              ThreadItem,
+              { type: 'mcpToolCall' }
+            >['result'],
+          }),
+        ],
+      });
+      expect(chunks.filter(chunk => chunk.type === 'tool_call_update')).toEqual([
+        {
+          type: 'tool_call_update',
+          toolCallId: 'mcp-1',
+          status: 'completed',
+          output: '[{"type":"text","text":"file body"}]',
+        },
+        {
+          type: 'tool_call_update',
+          toolCallId: 'mcp-2',
+          status: 'failed',
+          output: 'MCP tool failed',
+        },
+        {
+          type: 'tool_call_update',
+          toolCallId: 'mcp-3',
+          status: 'completed',
+          output: '',
+        },
+      ]);
     });
 
     test('command output past the contract cap is truncated and flagged', async () => {
@@ -1833,7 +2026,7 @@ describe('CodexProvider', () => {
       });
     });
 
-    test.each(['explicit', 'workflow', 'split'] as const)(
+    test.each(['one-turn', 'split'] as const)(
       'sends satisfiable conditional output through the %s path',
       async path => {
         const conditional = {
@@ -1847,10 +2040,7 @@ describe('CodexProvider', () => {
         };
         const { provider, server } = providerWith();
         await run(provider, {
-          ...(path === 'explicit'
-            ? { outputFormat: { type: 'json_schema', schema: conditional } as const }
-            : {}),
-          nodeConfig: { output_format: path === 'explicit' ? schema : conditional },
+          outputFormat: { type: 'json_schema', schema: conditional },
           ...(path === 'split'
             ? {
                 assistantConfig: { model: 'glm-5.3', toolFreeStructuredOutputModels: ['glm-5.3'] },
@@ -1875,7 +2065,7 @@ describe('CodexProvider', () => {
       }
     );
 
-    test.each(['explicit', 'workflow', 'split'] as const)(
+    test.each(['one-turn', 'split'] as const)(
       'rejects unsupported conditional schemas before starting Codex through the %s path',
       async path => {
         const parent = {
@@ -1897,9 +2087,7 @@ describe('CodexProvider', () => {
           const { provider, server } = providerWith();
           const result = resultOf(
             await run(provider, {
-              ...(path === 'explicit'
-                ? { outputFormat: { type: 'json_schema', schema: unsupported } as const }
-                : { nodeConfig: { output_format: unsupported } }),
+              outputFormat: { type: 'json_schema', schema: unsupported },
               ...(path === 'split'
                 ? {
                     assistantConfig: {
@@ -1917,7 +2105,7 @@ describe('CodexProvider', () => {
       }
     );
 
-    test('parses the last message onto structuredOutput (workflow output_format path)', async () => {
+    test('parses the last message onto structuredOutput', async () => {
       const chunks = await streamOf(
         {
           notifications: [
@@ -1925,7 +2113,7 @@ describe('CodexProvider', () => {
             agentMessage('{"summary":"ok"}', 'm-2'),
           ],
         },
-        { nodeConfig: { output_format: schema } }
+        { outputFormat: { type: 'json_schema', schema } }
       );
       expect(resultOf(chunks).structuredOutput).toEqual({ summary: 'ok' });
     });
@@ -1949,7 +2137,8 @@ describe('CodexProvider', () => {
     describe('on a model that cannot take tools and a schema together', () => {
       const options = (model: string): SendQueryOptions => ({
         assistantConfig: { model, toolFreeStructuredOutputModels: ['glm-5.3'] },
-        nodeConfig: { nodeId: 'review', output_format: schema },
+        outputFormat: { type: 'json_schema', schema },
+        nodeConfig: { nodeId: 'review' },
       });
       const toolTurn: FakeTurnScript = {
         notifications: [
@@ -2137,25 +2326,15 @@ describe('CodexProvider', () => {
       ],
       ['whitespace only', { systemPrompt: '   ' }, 'test prompt'],
       ['none', {}, 'test prompt'],
-      [
-        'node-level',
-        { nodeConfig: { systemPrompt: 'node rules' } },
-        'node rules\n\n---\n\ntest prompt',
-      ],
-      [
-        'request-level over node-level',
-        { systemPrompt: 'request', nodeConfig: { systemPrompt: 'node' } },
-        'request\n\n---\n\ntest prompt',
-      ],
     ])('%s', async (_label, options, expected) => {
       expect(await promptSent(options as SendQueryOptions)).toBe(expected);
     });
 
     test('appended instructions are folded in when no system prompt replaces them', async () => {
       expect(await promptSent({ appendSystemPrompt: 'extra' })).toBe('extra\n\n---\n\ntest prompt');
-      expect(
-        await promptSent({ appendSystemPrompt: 'extra', nodeConfig: { systemPrompt: 'node' } })
-      ).toBe('node\n\n---\n\ntest prompt');
+      expect(await promptSent({ appendSystemPrompt: 'extra', systemPrompt: 'replaced' })).toBe(
+        'replaced\n\n---\n\ntest prompt'
+      );
     });
 
     test('a resumed thread gets the prepend too', async () => {
@@ -2461,6 +2640,21 @@ describe('CodexProvider', () => {
           evidence: "You've hit your usage limit.",
         },
       });
+    });
+
+    test('a status outside HTTP’s range is unknown, as it is for every provider', async () => {
+      const result = resultOf(
+        await streamOf({
+          completion: {
+            status: 'failed',
+            error: turnError(
+              { responseStreamDisconnected: { httpStatusCode: 600 } },
+              '503: upstream error'
+            ),
+          },
+        })
+      );
+      expect(result.failure?.class).toBe('unknown');
     });
 
     test('an unavailable model gets model-access advice before Codex’s own words', async () => {

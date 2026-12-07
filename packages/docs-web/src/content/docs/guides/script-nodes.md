@@ -268,7 +268,7 @@ Archon provides the `archon:script` module to every `runtime: bun` script: named
 | `item()` | The [item](/reference/cli/#items) the run belongs to (`archon workflow runs --item-of`): its runs, open questions, and answers with rulings, oldest first, and its links; `null` when the run is on no item. Each run's `pack` names its pack's `key` and its workflow's `name:` within the pack; `pack.workflow` is the same whether the pack is in the project or installed. See [Reading the item a run belongs to](/reference/workflow-language/#reading-the-item-a-run-belongs-to) |
 | `repository()` | The repository the run acts on, the one its `forge(...)` calls are for: `{ host, path }` as the forge plugin names it, or `null` when the project has no forge. See [The run's repository](#the-runs-repository) |
 | `items(query?)` | The items of the run's project with a run started in a window (`archon workflow items`), each read as `item()` reads one, a page at a time: `{ window, items, next }`; pass `next` as `after` for the following page. See [Reading a project's items over a window](/reference/workflow-language/#reading-a-projects-items-over-a-window) |
-| `runResult(id)` | Another run of the run's project by its full id (`archon workflow result`): its `status`, `outcome`, and `result`, the value its `returns:` node gave or why it has none. See [Reading another run's result](/reference/workflow-language/#reading-another-runs-result) |
+| `runResult(id)` | Another run of the run's project by its full id (`archon workflow result`): its `status`, `outcome`, `cancelledByNode` (the `cancel:` node that ended it and why, or `null`), and `result`, the value its `returns:` node gave or why it has none. See [Reading another run's result](/reference/workflow-language/#reading-another-runs-result) |
 | `linkItem({ kind, to })`, `linkItem({ kind, from })` | Records a link (`archon workflow link`) from the run's own item to `to`, or to it from `from` |
 | `recordMerge({ change, at, commit? })` | Records that the run's own item's change merged (`archon workflow merged`) |
 | `recordLanding(branch)` | Records the branch the run's own item's change lands on (`archon workflow landing`) |
@@ -338,8 +338,14 @@ Named scripts derive their runtime from the file extension:
 | `.ts`, `.js` | `bun` |
 | `.py` | `uv` |
 
-The `runtime:` declared on the node **must match the file's extension** — the
-validator rejects `runtime: uv` pointing at a `.ts` file, and vice versa. For
+The `runtime:` declared on the node **must match the file's extension**. A
+workflow with `runtime: uv` pointing at a `.ts` file, or the reverse, fails to
+load, and `archon validate` reports the same error, naming the node, the file and
+both runtimes. A `script:` name that comes from a substitution, such as
+`$pick.output`, cannot be checked at load: it is only known when the node runs,
+so that node fails with the same error then, and a dry run fails it too, even when
+the node is stubbed. An agent tool declares no runtime; its file's extension decides
+how it runs. For
 inline scripts, you can use any language that the chosen runtime supports.
 
 ## Offer a script to an agent as a tool

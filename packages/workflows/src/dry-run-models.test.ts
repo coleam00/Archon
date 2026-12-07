@@ -48,6 +48,26 @@ describe('dryRunWorkflow — effective provider/model per node', () => {
     });
   });
 
+  test('traces an install model written as an alias, and refuses one that does not resolve', async () => {
+    const run = (model: string) =>
+      dryRunWorkflow({
+        workflow: makeTestWorkflow({ name: 'install', nodes: [{ id: 'bare', prompt: 'p' }] }),
+        userMessage: 'go',
+        stubs: { bare: 'ok' },
+        config: { ...config, assistants: { ...config.assistants, claude: { model } } },
+        aiProfile: buildAiProfile('claude', {
+          globalAliases: { '@fast': { provider: 'codex', model: 'gpt-5.5' } },
+        }),
+      });
+    const traced = await run('@fast');
+    expect(traced.trace[0]?.resolution).toMatchObject({
+      provider: 'codex',
+      model: 'gpt-5.5',
+      providerFrom: 'assistant config',
+    });
+    await expect(run('@missing')).rejects.toThrow("assistants.claude.model '@missing'");
+  });
+
   test('reports a tier keyword resolved through the profile, with its effort', async () => {
     const byId = await trace([{ id: 'tiered', prompt: 'p', model: 'large' }]);
     expect(byId.get('tiered')).toMatchObject({
@@ -110,6 +130,9 @@ describe('dryRunWorkflow — effective provider/model per node', () => {
     expect(body).toBeDefined();
     expect(body?.model).toBe(group?.model);
     expect(body?.provider).toBe(group?.provider);
+    // The body inherits the group's preset, so its effort and the provider's origin are
+    // the group's model ref, not the workflow's default assistant.
+    expect(body).toMatchObject({ effort: 'xhigh', providerFrom: 'model ref' });
   });
 
   test('reports a provider/model conflict the real run would warn about', async () => {

@@ -8,7 +8,12 @@
 import { cwdEnvStrip } from '@archon/paths/strip-cwd-env-boot';
 import { providerRegistry } from '@archon/providers';
 import { doctorLog, type CheckResult } from './doctor-check';
-import { checkConfigFiles, checkCwdEnvIsolation, checkProviderDeprecation } from './doctor-config';
+import {
+  checkChatConfig,
+  checkConfigFiles,
+  checkCwdEnvIsolation,
+  checkForgeConfig,
+} from './doctor-config';
 import { checkInstalledProviders, checkProviderDiagnostics } from './doctor-providers';
 import { checkAssistantLogin } from './doctor-assistant-login';
 import { checkDatabase } from './doctor-database';
@@ -16,7 +21,7 @@ import { checkFolderProject } from './doctor-folder-project';
 import { checkConnectedProviders } from './doctor-connected-providers';
 import { checkWorkspaceWritable, checkBundledDefaults, checkTelemetry } from './doctor-install';
 import { checkArchonSkill } from './doctor-skill';
-import { checkGitHubApp, checkSlack, checkTelegram } from './doctor-platforms';
+import { checkGitHubApp, checkSlack } from './doctor-platforms';
 import { checkWorkflows } from './doctor-workflow-providers';
 
 type CheckOutcome = Promise<CheckResult | CheckResult[]>;
@@ -25,6 +30,8 @@ async function runDefaultChecks(env: NodeJS.ProcessEnv): Promise<CheckOutcome[]>
   const workflows = await checkWorkflows();
   return [
     checkConfigFiles(),
+    checkForgeConfig(env),
+    checkChatConfig(env),
     Promise.resolve(checkCwdEnvIsolation(cwdEnvStrip)),
     Promise.resolve(workflows.files),
     Promise.resolve(workflows.providers),
@@ -32,7 +39,6 @@ async function runDefaultChecks(env: NodeJS.ProcessEnv): Promise<CheckOutcome[]>
     ...providerRegistry.list().map(provider => checkProviderDiagnostics(provider.id)),
     checkGitHubApp(env),
     checkAssistantLogin(env),
-    checkProviderDeprecation(),
     checkDatabase(),
     checkFolderProject(),
     checkConnectedProviders(env),
@@ -41,7 +47,6 @@ async function runDefaultChecks(env: NodeJS.ProcessEnv): Promise<CheckOutcome[]>
     checkArchonSkill(),
     checkTelemetry(),
     checkSlack(env),
-    checkTelegram(env),
   ];
 }
 

@@ -15,8 +15,10 @@ import {
   type CancelWorkflowResult,
   describeAbandonOwner,
   describeReleasedWorktrees,
+  resumeRefusalOf,
   type WorkflowOperations,
 } from '../../operations/workflow-operations';
+import { chatResumeRefusalText } from '../../orchestrator/dispatch/resume';
 import * as workflowDb from '../../db/workflows';
 import type { CommandResult, Conversation } from '../../types';
 import { getLog } from './log';
@@ -241,6 +243,8 @@ export async function resumeWorkflowRun(input: WorkflowCommand): Promise<Command
       workflow: continuation.workflow,
     };
   } catch (error) {
+    const refusal = resumeRefusalOf(error);
+    if (refusal) return { success: false, message: chatResumeRefusalText(refusal) };
     const err = error as Error;
     getLog().error({ err, runId }, 'cmd.workflow_resume_failed');
     return { success: false, message: `Failed to resume workflow run: ${err.message}` };

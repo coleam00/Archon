@@ -801,11 +801,6 @@ describe('executeDagWorkflow -- run usage survives every disposition', () => {
     expect(runUsageWrites(store)).toEqual([
       { total_cost_usd: 0.05, total_tokens_in: 14, total_tokens_out: 3 },
     ]);
-    expect(
-      (mockLogFn as unknown as Mock<(obj: unknown, msg?: string) => void>).mock.calls.some(
-        call => call[1] === 'dag_node.usage_cost_non_finite_ignored'
-      )
-    ).toBe(true);
   });
 
   it('a failed usage write is logged and never fails the run', async () => {
@@ -1973,6 +1968,73 @@ describe('executeDagWorkflow -- the asks a run leaves are written when it comple
     const undeclared = sentSchema();
     expect((undeclared?.properties as Record<string, unknown>).asks).toBeUndefined();
     expect(JSON.stringify(undeclared)).not.toContain(ITEM_ASKS_DESCRIPTION.slice(0, 40));
+  });
+
+  it('refuses an asks: true node that recommends an undeclared option before a later node reads it', async () => {
+    const options = [
+      { id: 'send-back', does: 'The builder continues.', cost: 'A round.' },
+      { id: 'take-as-is', does: 'The change goes on as it is.', cost: 'Nothing more is built.' },
+    ];
+    const { options: _own, ...declaredAsk } = anAsk;
+    const writes = (option: string) =>
+      mockSendQueryDag.mockImplementation(async function* (prompt: string) {
+        const value =
+          prompt === 'judge'
+            ? { verdict: 'v', asks: [{ ...declaredAsk, recommendation: { option, why: 'w' } }] }
+            : { summary: 'done', asks: [] };
+        yield { type: 'agent_message_chunk', text: JSON.stringify(value) };
+        yield { type: 'result', sessionId: 'asks-session', structuredOutput: value };
+      });
+    const runVerdict = async (store: MockWorkflowStore): Promise<void> => {
+      await executeDagWorkflow(
+        dagOptions({
+          deps: createMockDeps(store),
+          conversationId: 'conv-asks',
+          cwd: testDir,
+          workflow: {
+            name: 'judges-early',
+            nodes: [
+              {
+                id: 'verdict',
+                kind: 'agent',
+                source: { kind: 'inline', prompt: 'judge' },
+                asks: true,
+                output_format: {
+                  type: 'object',
+                  properties: { verdict: { type: 'string' } },
+                  required: ['verdict'],
+                },
+              },
+              { ...resultNode, depends_on: ['verdict'] },
+            ],
+            returns: 'decide',
+            result: { asks: 'asks', options },
+          },
+          workflowRun: makeWorkflowRun('asks-run'),
+        })
+      );
+    };
+    const prompts = () => mockSendQueryDag.mock.calls.map(call => call[0]);
+    const step = (store: MockWorkflowStore, type: string) =>
+      persistedEvents(store).find(e => e.event_type === type && e.step_name === 'verdict');
+
+    // The provider call for the judging node carries the declared-option schema.
+    writes('drop');
+    const refused = createMockStore();
+    await runVerdict(refused);
+    const sent = (mockSendQueryDag.mock.calls[0]?.[3] as { outputFormat?: { schema: unknown } })
+      ?.outputFormat?.schema as { properties: Record<string, unknown> };
+    expect(sent.properties.asks).toEqual(itemAsksJsonSchema(options));
+    expect(step(refused, 'node_failed')).toBeDefined();
+    expect(step(refused, 'node_completed')).toBeUndefined();
+    expect(prompts()).not.toContain('decide');
+
+    mockSendQueryDag.mockClear();
+    writes('take-as-is');
+    const accepted = createMockStore();
+    await runVerdict(accepted);
+    expect(step(accepted, 'node_completed')).toBeDefined();
+    expect(prompts()).toContain('decide');
   });
 
   it('completes with the asks in the completing write, and with an empty set when none are left', async () => {

@@ -161,7 +161,7 @@ For the PostgreSQL container, use the service name as the host:
 DATABASE_URL=postgresql://postgres:postgres@postgres:5432/remote_coding_agent
 ```
 
-Platform tokens (`TELEGRAM_BOT_TOKEN`, `SLACK_BOT_TOKEN`, `GH_TOKEN`, `WEBHOOK_SECRET` and so on) are covered in each adapter's page under [Adapters](/adapters/). For a GitHub webhook, the payload URL is `https://archon.example.com/webhooks/github`; see [GitHub](/adapters/github/).
+Platform tokens (`SLACK_BOT_TOKEN`, `GH_TOKEN`, `WEBHOOK_SECRET` and so on) are covered in each adapter's page under [Adapters](/adapters/). For a GitHub webhook, the payload URL is `https://archon.example.com/webhooks/github`; see [GitHub](/adapters/github/).
 
 ## Profiles
 
@@ -388,7 +388,7 @@ Use the same profiles you deployed with. The app applies schema changes on start
 
 ### App exits with `no_ai_credentials`
 
-The server found no Claude credential and no Codex credential. Set `CLAUDE_CODE_OAUTH_TOKEN`, `CLAUDE_API_KEY`, or `ARCHON_CODEX_ID_TOKEN` with `ARCHON_CODEX_ACCESS_TOKEN`. See [AI credentials](#ai-credentials).
+The server found no Claude credential and no Codex credential. The log's `checked` field lists the env names it accepts for each provider. Set one of them; the Codex setup alternative needs two values, `ARCHON_CODEX_ID_TOKEN` and `ARCHON_CODEX_ACCESS_TOKEN`. See [AI credentials](#ai-credentials).
 
 ### Caddy fails with "not a directory"
 

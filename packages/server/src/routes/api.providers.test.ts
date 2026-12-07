@@ -1,7 +1,7 @@
 import { describe, test, expect, mock, beforeEach, afterEach } from 'bun:test';
 import { OpenAPIHono } from '@hono/zod-openapi';
 import { clearRegistry, getRegistration, registerProvider } from '@archon/providers';
-import { registerBuiltinProviders, registerOpencodeProvider } from '@archon/providers/in-process';
+import { registerBuiltinProviders } from '@archon/providers/in-process';
 import type { ConversationLockManager } from '@archon/core';
 import type { WebAdapter } from '../adapters/web';
 import { makeIdleLockStats } from '../test/conversation-lock-fixtures';
@@ -64,8 +64,12 @@ mock.module('@archon/core', () => ({
   }),
 }));
 
+const realCanonicalPath = await import('@archon/paths/canonical-path');
+mock.module('@archon/paths/canonical-path', () => ({
+  ...realCanonicalPath,
+  canonicalPath: async (path: string) => path,
+}));
 mock.module('@archon/paths', () => ({
-  canonicalizeProjectPath: async (path: string) => path,
   createLogger: () => ({
     fatal: mock(() => undefined),
     error: mock(() => undefined),
@@ -117,6 +121,7 @@ mock.module('@archon/core/db/codebases', () => ({
   deleteCodebase: mock(async () => {}),
 }));
 mock.module('@archon/core/db/isolation-environments', () => ({
+  withCheckoutRemoval: mock(),
   listByCodebase: mock(async () => []),
   listByCodebaseWithAge: mock(async () => []),
   updateStatus: mock(async () => {}),
@@ -165,7 +170,6 @@ type Hono = InstanceType<typeof OpenAPIHono>;
 function makeApp(): Hono {
   const app = new OpenAPIHono();
   const mockWebAdapter = {
-    setConversationDbId: mock(() => {}),
     emitSSE: mock(async () => {}),
     emitLockEvent: mock(async () => {}),
   } as unknown as WebAdapter;
@@ -336,17 +340,18 @@ describe('PATCH /api/config/tiers', () => {
   });
 
   test('effort for a provider without reasoning control → 400, no write', async () => {
-    registerOpencodeProvider();
+    const claude = getRegistration('claude');
+    registerProvider({
+      ...claude,
+      id: 'no-effort',
+      capabilities: { ...claude.capabilities, effortControl: false },
+    });
     try {
       const res = await patch({
-        large: {
-          provider: 'opencode',
-          model: 'anthropic/claude-sonnet-4-6',
-          effort: 'high',
-        },
+        large: { provider: 'no-effort', model: 'some-model', effort: 'high' },
       });
       expect(res.status).toBe(400);
-      expect(await res.text()).toContain("Provider 'opencode' does not support effort");
+      expect(await res.text()).toContain("Provider 'no-effort' does not support effort");
       expect(mockUpdateGlobalConfig).not.toHaveBeenCalled();
     } finally {
       clearRegistry();

@@ -61,3 +61,25 @@ test('the watcher line says never, unreadable, a clean pass, a failed pass and a
   expect(lines[3]).toContain('rate limited');
   expect(lines[4]).toContain('unknown user');
 });
+
+// A watcher that died is not a failed pass: the line says it beside the pass it last recorded.
+test('the watcher line names the last watcher exit with its code and reason', () => {
+  const now = Date.parse('2026-11-24T12:00:40Z');
+  const at = '2026-11-24T12:00:00Z';
+  const line = watcherLine(
+    {
+      lastPass: {
+        at,
+        pid: 1,
+        ok: true,
+        parts: {},
+        lastExit: { at, pid: 42, code: 1, reason: 'database is locked' },
+      },
+      lastPassUnreadable: null,
+    },
+    now
+  );
+  expect(line).toStartWith('The wake watcher last read');
+  expect(line).toContain('A watcher (pid 42) exited with code 1');
+  expect(line).toContain('database is locked');
+});

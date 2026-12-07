@@ -14,10 +14,12 @@ export async function submitFreshForeground(
     cutFromCommit: string | undefined;
     resolvedBaseBranch?: string;
     ownedWorktree: OwnedWorktree | undefined;
+    worktreeEnvId: string | undefined;
     preparedAiConfiguration: PreparedAiConfiguration | undefined;
     setupRun: WorkflowRun | undefined;
     setupOwner: Awaited<ReturnType<typeof startRunLiveOwner>> | undefined;
     resolvedInputs: Record<string, string> | undefined;
+    baseOverride: string | undefined;
     /** Called as the submit starts: from then on the engine owns the run's failure. */
     onSubmitted: () => void;
   }
@@ -44,10 +46,12 @@ export async function submitFreshForeground(
     cutFromCommit,
     resolvedBaseBranch,
     ownedWorktree,
+    worktreeEnvId,
     preparedAiConfiguration,
     setupRun,
     setupOwner,
     resolvedInputs,
+    baseOverride,
     onSubmitted,
   } = input;
   // Fresh foreground execution for foreground-default adapters.
@@ -82,6 +86,10 @@ export async function submitFreshForeground(
       },
       options: {
         codebaseId: codebase.id,
+        // This start runs inside the conversation's lock, so a typed answer to the run that
+        // holds the checkout would queue behind it: refuse instead of waiting. Removed when
+        // chat starts leave the lock (#6955). Every other wait of a chat start stays.
+        refuseHeldCheckout: true,
         source,
         preparedSource: captured.preparedSource,
         preparedAiConfiguration,
@@ -93,7 +101,9 @@ export async function submitFreshForeground(
         inputs: resolvedInputs,
         ...(cutFromCommit !== undefined ? { cutFromCommit } : {}),
         resolvedBaseBranch,
+        ...(baseOverride ? { baseOverride } : {}),
         ownedWorktree,
+        worktreeEnvId,
         ...(declaredContinuation
           ? {
               adoptedFromRunId: declaredContinuation.run.id,

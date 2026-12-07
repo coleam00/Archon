@@ -34,3 +34,29 @@ test('a run on an item shows its whole key, however long', () => {
 test('a run on no item shows nothing in its place', () => {
   expect(beforeWorkflowName(null)).toBeNull();
 });
+
+test('a run ended by its own cancel node says so and shows the first line of its reason', () => {
+  const run = toRun({
+    ...detailFixture.run,
+    status: 'cancelled',
+    outcome: null,
+    completed_outcome: null,
+    metadata: {
+      cancelled_by_node: { node_id: 'stop', reason: 'nothing to ship\nthe plan is empty' },
+    },
+  });
+  const document = new Window().document;
+  document.body.innerHTML = renderToStaticMarkup(
+    <MemoryRouter>
+      <RecentRunRow run={run} />
+    </MemoryRouter>
+  );
+  const texts = [...document.body.querySelectorAll('span')].map(span => span.textContent);
+  expect(texts).toContain('ended by the workflow');
+  expect(texts).not.toContain('cancelled');
+  const reason = [...document.body.querySelectorAll('span')].find(
+    span => span.textContent === 'nothing to ship'
+  );
+  expect(reason?.getAttribute('title')).toBe('nothing to ship\nthe plan is empty');
+  expect(document.body.textContent).not.toContain('the plan is empty');
+});

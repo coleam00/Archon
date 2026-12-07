@@ -124,12 +124,17 @@ export async function deleteWorkflow(
 }
 
 /**
- * Server-tier validation. Returns HTTP 200 even when invalid, so `requestJson`
- * will NOT throw — branch on `valid` and map `errors[]` into the issue panel.
- * NO `?cwd=` (validation is stateless).
+ * Validate a definition as `archon validate workflows` would, against the project
+ * at `cwd`. Returns HTTP 200 even when invalid, so `requestJson` will NOT throw;
+ * branch on `valid` and map `issues` into the panel.
  */
 export function validateWorkflow(
-  definition: BuilderWorkflowDefinition
+  definition: BuilderWorkflowDefinition,
+  opts: { cwd: string; signal?: AbortSignal }
 ): Promise<ValidateWorkflowResponse> {
-  return requestJson('/api/workflows/validate', 'post', { body: { definition } });
+  return requestJson('/api/workflows/validate', 'post', {
+    query: { cwd: opts.cwd },
+    body: { definition },
+    signal: opts.signal,
+  });
 }

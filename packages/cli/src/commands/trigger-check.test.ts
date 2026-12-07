@@ -29,7 +29,7 @@ import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import { InProcessWorkflowEngine } from '@archon/workflows/in-process-engine';
 import {
   createInMemoryWorkflowHostStore,
-  createInMemoryWorkflowStore,
+  createScratchWorkflowStore,
 } from '../test-support/workflow-store';
 import {
   installNativeSchedule,
@@ -81,9 +81,9 @@ afterEach(() => {
   else process.env.ARCHON_WEBHOOK_SOURCES = previousSources;
 });
 
-function hostForTest(): WorkflowHost {
+async function hostForTest(): Promise<WorkflowHost> {
   const records = createInMemoryWorkflowHostStore();
-  const store = createInMemoryWorkflowStore(records);
+  const store = await createScratchWorkflowStore(tempRoots, records);
   const deps = {
     store,
     providers: providerRegistry,
@@ -105,7 +105,7 @@ function hostForTest(): WorkflowHost {
       getUserRole: async id => (await records.users.getUserById(id))?.role,
       requestDetachedRunStop: unsupported,
       isRunOwnedByThisProcess: () => false,
-      isRunOwnerAnswering: async () => false,
+      probeRunOwner: async () => 'absent',
       reclaimRunWorktree: unsupported,
       reclaimContainerEnv: unsupported,
     }),
@@ -207,7 +207,7 @@ async function fixture() {
     }) as typeof process.stdout.write);
     let error: unknown;
     try {
-      await triggerCommand(hostForTest(), 'check', [], {}, { schedules });
+      await triggerCommand(await hostForTest(), 'check', [], {}, { schedules });
     } catch (caught) {
       error = caught;
     } finally {
@@ -453,6 +453,18 @@ test('names the observing sources nothing watches with the fix, and the watcher 
   });
   expect(failing.error).toBeUndefined();
 
+  // The watcher passes now, but one before it exited with a failure: check names that exit.
+  const lastExit = {
+    at: '2026-11-23T21:29:00.000Z',
+    pid: 42,
+    code: 1,
+    reason: 'uncaught exception: store closed',
+  };
+  await writeWakeLastPass(lastPass, { ...failed, ok: true, parts: {}, lastExit });
+  expect((await check()).observing?.problem).toBe(
+    'The wake watcher runs, but its last pass, at 2026-11-23T21:30:00.000Z, succeeded. A watcher (pid 42) exited with code 1 at 2026-11-23T21:29:00.000Z: uncaught exception: store closed.'
+  );
+
   // A record that exists but fails validation is a problem, not "no pass recorded".
   await writeFile(lastPass, JSON.stringify({ ...failed, ok: 'yes' }));
   const unreadable = await check();
@@ -607,7 +619,7 @@ test('warns of a settled-check wake on a source that does not observe, and only 
 describe('schedule finds the binding timer however ARCHON_HOME is spelled', () => {
   async function scheduleFixture() {
     const base = await fixture();
-    const host = hostForTest();
+    const host = await hostForTest();
     const user = await host.records.users.findOrCreateUserByPlatformIdentity('cli', 'me');
     if (!user) throw new Error('No run-as user');
     // A space, a `$` and a `'`: the printed commands must pass the path as one literal argument.

@@ -5,6 +5,7 @@ export type {
   EnvironmentStatus,
   IssueIsolationRequest,
   PRIsolationRequest,
+  PrHeadFetch,
   ReviewIsolationRequest,
   ThreadIsolationRequest,
   TaskBranchSelection,
@@ -54,6 +55,13 @@ export {
   WorktreeRegistrationChangedError,
   WorktreeRemovalInProgressError,
 } from './types';
+export type {
+  CheckoutHolder,
+  CheckoutRemoval,
+  CheckoutRemovalLease,
+  FailedRunRelease,
+  WaitingHandoff,
+} from './types';
 
 // --- Backend seam (folder projects) ---
 export { resolveFolderBackend } from './backend-router';
@@ -102,7 +110,6 @@ export type { PrLookup, CommitPrLookup } from './pr-state';
 export {
   copyWorktreeFiles,
   copyWorktreeFile,
-  parseCopyFileEntry,
   isPathWithinRoot,
 } from './worktree-copy';
 export type { CopyFileEntry } from './worktree-copy';

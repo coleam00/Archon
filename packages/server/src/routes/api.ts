@@ -35,7 +35,7 @@ import {
 import type { ItemTracker } from '@archon/adapters/item-tracker/item-tracker';
 import type { WebPushDestination } from '../services/web-push';
 import { createOrchestratorDispatch } from './api-message-dispatch';
-import { requireWebUser, resolveAuthContext, resolveWebUserId } from './api-request-auth';
+import { identifyOptionalWebUser, requireWebUser, resolveAuthContext } from './api-request-auth';
 import { registerArtifactRoutes } from './api.artifacts';
 import { registerAuthRoutes } from './api.auth';
 import { registerCodebaseEnvironmentRoute, registerCodebaseRoutes } from './api.codebases';
@@ -65,7 +65,11 @@ import { registerWorkflowDefinitionRoutes, registerWorkflowListRoute } from './a
 import type { AppCommit } from './schemas/system.schemas';
 import type { ObservingSource } from '@archon/core/workflows/source-plugins';
 import { readWakeLastPass } from '@archon/core/workflows/wake-last-pass';
-import { RUN_ATTENTION_SCHEMA_NAME, runAttentionSchema } from './schemas/workflow.schemas';
+import {
+  RUN_ATTENTION_SCHEMA_NAME,
+  runAttentionSchema,
+  workflowEventTypeSchema,
+} from './schemas/workflow.schemas';
 
 /**
  * Register all /api/* routes on the Hono app, one registrar per area.
@@ -102,6 +106,7 @@ export function registerApiRoutes(
   const dispatchToOrchestrator = createOrchestratorDispatch(webAdapter, lockManager);
 
   app.openAPIRegistry.register('DagNodeSseEvent', dagNodeSseEventSchema);
+  app.openAPIRegistry.register('WorkflowEventType', workflowEventTypeSchema);
   app.openAPIRegistry.register('WebPushPayload', webPushPayloadSchema);
   app.openAPIRegistry.register(RUN_ATTENTION_SCHEMA_NAME, runAttentionSchema);
 
@@ -139,7 +144,7 @@ export function registerApiRoutes(
   registerAuthRoutes(app);
   registerProviderKeyRoutes(app);
   registerUserAiPrefsRoutes(app);
-  registerConversationRoutes(app, { webAdapter, dispatchToOrchestrator });
+  registerConversationRoutes(app, { dispatchToOrchestrator });
   registerMessageRoutes(app, { webAdapter, dispatchToOrchestrator, lockManager });
   registerCodebaseRoutes(app, registration);
 
@@ -149,7 +154,7 @@ export function registerApiRoutes(
   });
 
   registerWorkflowListRoute(app);
-  registerWorkflowRunLaunchRoute(app, { webAdapter, dispatchToOrchestrator });
+  registerWorkflowRunLaunchRoute(app, { dispatchToOrchestrator });
   registerRunAttentionRoutes(app, operations);
   registerItemRoutes(app);
   // A host per stream keeps registration free of I/O; the API-types generator registers too.
@@ -158,7 +163,7 @@ export function registerApiRoutes(
   );
   registerDashboardRunsRoute(app);
   registerConversationProcessingRoute(app, { lockManager });
-  registerRunControlRoutes(app, { operations, dispatchToOrchestrator });
+  registerRunControlRoutes(app, { operations, webAdapter });
   registerRunGateRoutes(app, operations);
   registerRunCleanupRoutes(app, operations);
   registerWorkflowRunReadRoutes(app);
@@ -221,12 +226,12 @@ export function registerApiRoutes(
   registerCodebaseEnvironmentRoute(app);
   registerProjectForgeRoute(app, {
     getCodebase: codebaseDb.getCodebase,
-    // The read uses the caller's own credential. Where every request must be identified, an
-    // identity that fails to resolve here refuses the read instead of using the shared one.
+    // The read uses the caller's own credential. A caller whose identity fails to resolve is
+    // refused instead of reading with the shared one; only an anonymous one may use it.
     caller: async c =>
       isApiGateEnabled()
         ? requireWebUser(c, 'Authentication required')
-        : { userId: await resolveWebUserId(c) },
+        : identifyOptionalWebUser(c),
     readProjectForge: createProjectForgeReader({
       ...hostForgeAccess(),
       credentialEnv: projectCredentialEnv(() => createSqlWorkflowHost().deps),

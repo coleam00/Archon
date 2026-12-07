@@ -44,7 +44,6 @@ import type * as CodebaseDb from '../../db/codebases';
 import type * as ConversationDb from '../../db/conversations';
 import type * as IsolationEnvironmentDb from '../../db/isolation-environments';
 import type * as SessionDb from '../../db/sessions';
-import type * as CleanupRunLock from '../../services/cleanup/run-lock';
 import type * as WorkflowDb from '../../db/workflows';
 import type * as WorkflowEventDb from '../../db/workflow-events';
 import type * as WorkflowNodeSessionDb from '../../db/workflow-node-sessions';
@@ -384,13 +383,17 @@ export const mockIsolationEnvDbCreate = mock<typeof IsolationEnvironmentDb.creat
 export const mockIsolationEnvDbGet = mock<typeof IsolationEnvironmentDb.getById>(() =>
   Promise.resolve(null)
 );
-export const mockMarkWorktreeDestroyed = mock<typeof IsolationEnvironmentDb.markWorktreeDestroyed>(
-  () => Promise.resolve()
+/** Observes the registration a removal claim retires. */
+export const mockMarkDestroyed = mock(
+  (_observed: Parameters<typeof IsolationEnvironmentDb.withCheckoutRemoval>[0]) => Promise.resolve()
 );
 
-export const mockWithWorktreeRegistration = mock<
-  typeof IsolationEnvironmentDb.withWorktreeRegistration
->(async (observed, remove) => remove(() => mockMarkWorktreeDestroyed(observed)));
+export const mockWithCheckoutRemoval = mock<typeof IsolationEnvironmentDb.withCheckoutRemoval>(
+  async (observed, _lease, remove) => ({
+    kind: 'claimed',
+    result: await remove(() => mockMarkDestroyed(observed)),
+  })
+);
 export const mockCountActiveByCodebase = mock<typeof IsolationEnvironmentDb.countActiveByCodebase>(
   () => Promise.resolve(0)
 );
@@ -399,8 +402,7 @@ mock.module('../../db/isolation-environments', () => ({
   getById: mockIsolationEnvDbGet,
   getByWorkingPath: mock(() => Promise.resolve(null)),
   updateStatus: mock(() => Promise.resolve()),
-  markWorktreeDestroyed: mockMarkWorktreeDestroyed,
-  withWorktreeRegistration: mockWithWorktreeRegistration,
+  withCheckoutRemoval: mockWithCheckoutRemoval,
   markDestroyed: mock(() => Promise.resolve()),
   getActiveByCodebase: mock(() => Promise.resolve([])),
   getActiveEnvironments: mock(() => Promise.resolve([])),
@@ -505,9 +507,14 @@ mock.module('../../services/run-owner-stop', () => ({
 }));
 
 export const mockReclaimContainerEnv = mock(async () => undefined);
-export const mockGetUseBlocker = mock<typeof CleanupRunLock.getUseBlocker>(() =>
-  Promise.resolve(null)
-);
+export const mockReadCheckoutHolders = mock<
+  typeof import('../../db/isolation-env-users').readCheckoutHolders
+>(() => Promise.resolve({ holder: null, releasedRun: null }));
+const envUsers = await import('../../db/isolation-env-users');
+mock.module('../../db/isolation-env-users', () => ({
+  ...envUsers,
+  readCheckoutHolders: mockReadCheckoutHolders,
+}));
 export const mockGetWorktreeStatusBreakdown = mock<
   typeof import('../../services/cleanup-service').getWorktreeStatusBreakdown
 >(() =>
@@ -527,8 +534,9 @@ mock.module('../../services/cleanup-service', () => ({
   getWorktreeStatusBreakdown: mockGetWorktreeStatusBreakdown,
 }));
 mock.module('../../services/cleanup/run-lock', () => ({
-  getUseBlocker: mockGetUseBlocker,
-  useBlockerLogFields: () => ({}),
+  listRemoteTips: mock(),
+  sweepRemoteTips: mock(),
+  checkOnRemoteRemoval: mock(),
   getCleanupRunLock: mock(),
   toUnpushedLock: mock(),
   countUnpushedCommits: mock(),
@@ -608,9 +616,9 @@ export function clearAllMocks(): void {
   // Isolation-environments db mocks
   mockIsolationEnvDbCreate.mockClear();
   mockIsolationEnvDbGet.mockClear();
-  mockMarkWorktreeDestroyed.mockClear();
-  mockGetUseBlocker.mockReset();
-  mockGetUseBlocker.mockResolvedValue(null);
+  mockMarkDestroyed.mockClear();
+  mockReadCheckoutHolders.mockReset();
+  mockReadCheckoutHolders.mockResolvedValue({ holder: null, releasedRun: null });
   // Cleanup service mocks
   mockCleanupMergedWorktrees.mockClear();
   mockCleanupStaleWorktrees.mockClear();

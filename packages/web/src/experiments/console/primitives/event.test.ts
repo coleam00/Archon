@@ -352,24 +352,7 @@ describe('toRunEvent — inconclusive credential check (#5185)', () => {
   });
 });
 
-describe('toRunEvent — error & workflow lifecycle', () => {
-  test('error prefers the `error` key over `message`', () => {
-    const e = toRunEvent(
-      raw({ event_type: 'error', data: { error: 'boom', message: 'ignored', recoverable: true } })
-    );
-    expect(e.kind).toBe('error');
-    if (e.kind !== 'error') throw new Error('unreachable');
-    expect(e.message).toBe('boom');
-    expect(e.recoverable).toBe(true);
-  });
-
-  test('error falls back to `message` when `error` is absent', () => {
-    const e = toRunEvent(raw({ event_type: 'error', data: { message: 'fallback' } }));
-    if (e.kind !== 'error') throw new Error('unreachable');
-    expect(e.message).toBe('fallback');
-    expect(e.recoverable).toBe(false);
-  });
-
+describe('toRunEvent — workflow lifecycle', () => {
   test('workflow_completed → a system event with a label', () => {
     const e = toRunEvent(raw({ event_type: 'workflow_completed', data: { name: 'deploy' } }));
     expect(e.kind).toBe('system');
@@ -772,9 +755,10 @@ describe('toRunEvent — container lifecycle (DB rows)', () => {
 });
 
 test.each([
-  { baseline: false, label: 'Attention notice sent' },
-  { baseline: true, label: 'Attention baseline recorded' },
-])('attention audit rows stay out of agent text ($label)', ({ baseline, label }) => {
+  { row: {}, label: 'Attention notice sent' },
+  { row: { baseline: true }, label: 'Attention baseline recorded' },
+  { row: { baseline: true, delivered: true }, label: 'Attention notice sent' },
+])('attention audit rows stay out of agent text ($row: $label)', ({ row, label }) => {
   expect(
     toRunEvent(
       raw({
@@ -782,7 +766,7 @@ test.each([
         data: {
           destination: 'web-push',
           key: 'review:pause-1',
-          ...(baseline ? { baseline: true } : {}),
+          ...row,
         },
       })
     )

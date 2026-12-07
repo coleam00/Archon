@@ -82,6 +82,8 @@ export const serializedNodeDataSchema = z.object({
   session_source_node_id: z.string().optional(),
   session_fork_requested: z.boolean().optional(),
   session_forked: z.boolean().optional(),
+  session_forked_node_id: z.string().optional(),
+  session_dropped_branches: z.array(z.string()).optional(),
   background_tasks_incomplete: z.array(z.string()).optional(),
   child_run_id: z.string().optional(),
   child_usage: z.array(childUsageSchema).optional(),
@@ -392,6 +394,12 @@ function sessionDiagnosticFields(d: ExecutionDiagnostics): SerializedNodeData {
       ? { session_fork_requested: d.sessionForkRequested }
       : {}),
     ...(d.sessionForked !== undefined ? { session_forked: d.sessionForked } : {}),
+    ...(d.sessionForkedNodeId !== undefined
+      ? { session_forked_node_id: d.sessionForkedNodeId }
+      : {}),
+    ...(d.sessionDroppedBranches !== undefined
+      ? { session_dropped_branches: d.sessionDroppedBranches }
+      : {}),
     ...(d.backgroundTasksIncomplete !== undefined
       ? { background_tasks_incomplete: d.backgroundTasksIncomplete }
       : {}),

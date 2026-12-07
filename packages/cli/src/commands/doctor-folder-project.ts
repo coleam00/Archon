@@ -1,4 +1,4 @@
-import { canonicalizeProjectPath } from '@archon/paths';
+import { canonicalPath } from '@archon/paths/canonical-path';
 import type { Codebase } from '@archon/core';
 import { doctorLog, type CheckResult } from './doctor-check';
 
@@ -40,7 +40,7 @@ export async function checkFolderProject(
   // Same canonicalizer as the CLI gate and as registration, so doctor reports
   // the project the rest of the CLI will actually resolve here — a raw cwd
   // misses a symlinked or Windows short-name root that is registered (#2927).
-  const canonicalCwd = await canonicalizeProjectPath(cwd);
+  const canonicalCwd = await canonicalPath(cwd);
   let codebase: FolderCodebase | null;
   try {
     codebase =

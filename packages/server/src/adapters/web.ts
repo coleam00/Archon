@@ -62,13 +62,6 @@ export class WebAdapter implements IPlatformAdapter {
     }
   }
 
-  /**
-   * Map a platform conversation ID to its database UUID for message persistence.
-   */
-  setConversationDbId(platformConversationId: string, dbId: string): void {
-    this.persistence.setConversationDbId(platformConversationId, dbId);
-  }
-
   async sendMessage(
     conversationId: string,
     message: string,
@@ -105,6 +98,15 @@ export class WebAdapter implements IPlatformAdapter {
         getLog().error({ conversationId, err: e }, 'workflow_result_flush_failed');
       });
     }
+  }
+
+  /**
+   * Send a message that belongs to no chat turn, so no lock release saves it: save it now, and
+   * keep it apart from the text of a turn that is running.
+   */
+  async sendNotice(conversationId: string, message: string): Promise<void> {
+    await this.sendMessage(conversationId, message, { segment: 'new' });
+    await this.persistence.flush(conversationId);
   }
 
   async sendStructuredEvent(conversationId: string, chunk: PlatformStructuredEvent): Promise<void> {
@@ -325,8 +327,7 @@ export class WebAdapter implements IPlatformAdapter {
   async prepareBackgroundConversation(
     context: Parameters<NonNullable<IPlatformAdapter['prepareBackgroundConversation']>>[0]
   ): Promise<() => Promise<void>> {
-    const { workerConversationId, parentConversationId, conversationDbId } = context;
-    this.setConversationDbId(workerConversationId, conversationDbId);
+    const { workerConversationId, parentConversationId } = context;
     // Worker workflow events are forwarded to the parent conversation's stream.
     const unsubscribe = this.workflowBridge.bridgeWorkerEvents(
       workerConversationId,

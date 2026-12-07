@@ -1,6 +1,7 @@
 import {
   mockFindConversationByPlatformId,
   mockHandleMessage,
+  startsRun,
   mockWorkflowStartRefusal,
   mockGetWorkflowRun,
   mockFindWorkflowRunsByIdPrefix,
@@ -33,6 +34,7 @@ describe('POST /api/conversations/:id/message multipart files', () => {
     mockFindConversationByPlatformId.mockReset();
     mockFindConversationByPlatformId.mockResolvedValue(MOCK_CONV);
     mockHandleMessage.mockReset();
+    mockHandleMessage.mockImplementation(startsRun);
     mockAddMessage.mockReset();
   });
 
@@ -50,7 +52,7 @@ describe('POST /api/conversations/:id/message multipart files', () => {
         if (kind === 'file then text') form.append('files', file);
         form.append('files', kind === 'empty text' ? '' : 'request.txt');
         if (kind === 'text then file') form.append('files', file);
-        const { app, mockWebAdapter } = makeApp();
+        const { app } = makeApp();
         const response = await app.request('/api/conversations/web-test-abc/message', {
           method: 'POST',
           body: form,
@@ -60,7 +62,6 @@ describe('POST /api/conversations/:id/message multipart files', () => {
         expect(write).not.toHaveBeenCalled();
         expect(await fsPromises.readdir(home)).toEqual([]);
         expect(mockAddMessage).not.toHaveBeenCalled();
-        expect(mockWebAdapter.setConversationDbId).not.toHaveBeenCalled();
         expect(mockHandleMessage).not.toHaveBeenCalled();
       } finally {
         write.mockRestore();
@@ -84,7 +85,7 @@ describe('POST /api/conversations/:id/message multipart files', () => {
           new File([`details ${index}`], `request-${index}.txt`, { type: 'text/plain' })
         );
       }
-      const { app, mockWebAdapter } = makeApp();
+      const { app } = makeApp();
       const response = await app.request('/api/conversations/web-test-abc/message', {
         method: 'POST',
         body: form,
@@ -94,7 +95,6 @@ describe('POST /api/conversations/:id/message multipart files', () => {
       expect(write).not.toHaveBeenCalled();
       expect(await fsPromises.readdir(home)).toEqual([]);
       expect(mockAddMessage).not.toHaveBeenCalled();
-      expect(mockWebAdapter.setConversationDbId).not.toHaveBeenCalled();
       expect(mockHandleMessage).not.toHaveBeenCalled();
     } finally {
       write.mockRestore();
@@ -109,6 +109,7 @@ describe('POST /api/conversations/:id/message multipart files', () => {
     setMockArchonHome(home);
     const received: { name: string; content: string }[] = [];
     mockHandleMessage.mockImplementation(async (_adapter, _id, _message, context) => {
+      context.onLaunchOutcome?.({ started: true, runId: 'run-started' });
       for (const file of context.attachedFiles ?? []) {
         received.push({ name: file.name, content: await fsPromises.readFile(file.path, 'utf8') });
       }
@@ -152,6 +153,7 @@ describe('POST /api/workflows/:name/run', () => {
     mockFindWorkflowRunsByIdPrefix.mockResolvedValue([]);
     mockFindConversationByPlatformId.mockReset();
     mockHandleMessage.mockReset();
+    mockHandleMessage.mockImplementation(startsRun);
     mockWorkflowStartRefusal.mockReset();
     mockWorkflowStartRefusal.mockResolvedValue(undefined);
     mockAddMessage.mockReset();
@@ -258,9 +260,10 @@ describe('POST /api/workflows/:name/run', () => {
     expect(resolve(config.properties?.env).additionalProperties).toEqual({ type: 'string' });
     expect(config.not).toEqual({ required: ['assistant', 'defaultAssistant'] });
     expect(json.not).toEqual({ required: ['adopt_run_id', 'supersedes_run_id'] });
+    expect(form.not).toEqual({ required: ['adopt_run_id', 'supersedes_run_id'] });
     for (const field of ['adopt_run_id', 'supersedes_run_id']) {
       expect(resolve(json.properties?.[field]).minLength).toBe(1);
-      expect(form.properties).not.toHaveProperty(field);
+      expect(resolve(form.properties?.[field]).minLength).toBe(1);
     }
     const files = resolve(form.properties?.files);
     expect(files.type).toBe('array');
@@ -277,7 +280,7 @@ describe('POST /api/workflows/:name/run', () => {
     "'tis the season",
   ])('hands the orchestrator the message verbatim: %j', async message => {
     mockFindConversationByPlatformId.mockImplementationOnce(async () => null);
-    mockHandleMessage.mockImplementationOnce(async () => {});
+    mockHandleMessage.mockImplementationOnce(startsRun);
 
     const { app } = makeApp();
     const response = await app.request('/api/workflows/test-suite/run', {
@@ -327,7 +330,7 @@ describe('POST /api/workflows/:name/run', () => {
       metadata: '{}',
       created_at: NOW,
     }));
-    mockHandleMessage.mockImplementationOnce(async () => {});
+    mockHandleMessage.mockImplementationOnce(startsRun);
 
     const { app } = makeApp();
     const response = await app.request('/api/workflows/triage%2Freview/run', {
@@ -355,7 +358,7 @@ describe('POST /api/workflows/:name/run', () => {
       metadata: '{}',
       created_at: NOW,
     }));
-    mockHandleMessage.mockImplementationOnce(async () => {});
+    mockHandleMessage.mockImplementationOnce(startsRun);
 
     const { app } = makeApp();
     await app.request('/api/workflows/deploy/run', {
@@ -406,7 +409,8 @@ describe('POST /api/workflows/:name/run', () => {
         return originalWriteFile(...args);
       });
       mockFindConversationByPlatformId.mockResolvedValue(MOCK_CONV);
-      mockHandleMessage.mockImplementation(async (_adapter, _id, message) => {
+      mockHandleMessage.mockImplementation(async (_adapter, _id, message, context) => {
+        context.onLaunchOutcome?.({ started: true, runId: 'run-started' });
         if (message === 'first') await releaseFirst.promise;
       });
       try {
@@ -449,6 +453,7 @@ describe('POST /api/workflows/:name/run', () => {
     const received: { name: string; content: string }[] = [];
     mockFindConversationByPlatformId.mockResolvedValue(null);
     mockHandleMessage.mockImplementationOnce(async (_adapter, _id, _message, context) => {
+      context.onLaunchOutcome?.({ started: true, runId: 'run-started' });
       for (const file of context.attachedFiles ?? []) {
         received.push({ name: file.name, content: await fsPromises.readFile(file.path, 'utf8') });
       }
@@ -482,7 +487,7 @@ describe('POST /api/workflows/:name/run', () => {
   test('refuses launch when the chat request cannot be persisted', async () => {
     mockFindConversationByPlatformId.mockResolvedValueOnce(MOCK_CONV);
     mockAddMessage.mockRejectedValueOnce(new Error('history database unavailable'));
-    const { app, mockWebAdapter } = makeApp();
+    const { app } = makeApp();
     const response = await app.request('/api/workflows/deploy/run', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -492,7 +497,6 @@ describe('POST /api/workflows/:name/run', () => {
     expect(await response.json()).toEqual({ error: 'Failed to save workflow request to history' });
     expect(mockHandleMessage).not.toHaveBeenCalled();
     expect(mockGenerateAndSetTitle).not.toHaveBeenCalled();
-    expect(mockWebAdapter.setConversationDbId).not.toHaveBeenCalled();
   });
 
   test.each(['message', 'workflow'])(
@@ -558,6 +562,7 @@ describe('POST /api/workflows/:name/run', () => {
         const paths: string[] = [];
         mockFindConversationByPlatformId.mockResolvedValue(MOCK_CONV);
         mockHandleMessage.mockImplementation(async (_adapter, _id, message, context) => {
+          context.onLaunchOutcome?.({ started: true, runId: 'run-started' });
           const file = context.attachedFiles?.[0];
           if (!file) throw new Error('Expected an attachment');
           paths.push(file.path);
@@ -627,7 +632,7 @@ describe('POST /api/workflows/:name/run', () => {
       metadata: '{}',
       created_at: NOW,
     }));
-    mockHandleMessage.mockImplementationOnce(async () => {});
+    mockHandleMessage.mockImplementationOnce(startsRun);
 
     const { app } = makeApp();
     await app.request('/api/workflows/deploy/run', {
@@ -680,14 +685,14 @@ describe('POST /api/workflows/:name/run', () => {
         ...MOCK_CONV,
         title: null,
       }));
-      mockHandleMessage.mockImplementationOnce(async () => {});
+      mockHandleMessage.mockImplementationOnce(startsRun);
       const fields = { conversationId: 'web-test-abc', message: '' };
       const inputs = { issue: '5608' };
       const form = new FormData();
       for (const [key, value] of Object.entries(fields)) form.append(key, value);
       form.append('inputs', JSON.stringify(inputs));
 
-      const { app, mockWebAdapter } = makeApp();
+      const { app } = makeApp();
       const response = await app.request(
         '/api/workflows/fix-issue/run',
         transport === 'json'
@@ -709,7 +714,6 @@ describe('POST /api/workflows/:name/run', () => {
       await new Promise(resolve => setTimeout(resolve, 0));
       expect(mockAddMessage).not.toHaveBeenCalled();
       expect(mockGenerateAndSetTitle).not.toHaveBeenCalled();
-      expect(mockWebAdapter.setConversationDbId).toHaveBeenCalledWith('web-test-abc', MOCK_CONV.id);
     }
   );
 
@@ -730,7 +734,7 @@ describe('POST /api/workflows/:name/run', () => {
         form.append('inputs', JSON.stringify(inputs));
         form.append('files', new File(['details'], 'request.txt', { type: 'text/plain' }));
 
-        const { app, mockWebAdapter } = makeApp();
+        const { app } = makeApp();
         const response = await app.request(
           '/api/workflows/fix-issue/run',
           transport === 'json'
@@ -755,7 +759,6 @@ describe('POST /api/workflows/:name/run', () => {
         expect(mockHandleMessage).not.toHaveBeenCalled();
         expect(mockAddMessage).not.toHaveBeenCalled();
         expect(mockGenerateAndSetTitle).not.toHaveBeenCalled();
-        expect(mockWebAdapter.setConversationDbId).not.toHaveBeenCalled();
         expect(await fsPromises.readdir(home)).toEqual([]);
       } finally {
         setMockArchonHome(originalHome);
@@ -787,9 +790,9 @@ describe('POST /api/workflows/:name/run', () => {
           ? reason
           : undefined
       );
-      mockHandleMessage.mockImplementationOnce(async () => {});
+      mockHandleMessage.mockImplementationOnce(startsRun);
 
-      const { app, mockWebAdapter } = makeApp();
+      const { app } = makeApp();
       const response = await app.request('/api/workflows/fix-issue/run', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -800,14 +803,13 @@ describe('POST /api/workflows/:name/run', () => {
       expect(await response.json()).toEqual({ error: reason });
       expect(mockHandleMessage).not.toHaveBeenCalled();
       expect(mockAddMessage).not.toHaveBeenCalled();
-      expect(mockWebAdapter.setConversationDbId).not.toHaveBeenCalled();
     }
   );
 
   // The route has no start rule of its own: the engine admits this start, so it is dispatched.
   test('dispatches a run with neither a message nor inputs', async () => {
     mockFindConversationByPlatformId.mockImplementationOnce(async () => MOCK_CONV);
-    mockHandleMessage.mockImplementationOnce(async () => {});
+    mockHandleMessage.mockImplementationOnce(startsRun);
 
     const { app } = makeApp();
     const response = await app.request('/api/workflows/nightly/run', {
@@ -894,7 +896,7 @@ describe('POST /api/workflows/:name/run', () => {
       metadata: '{}',
       created_at: NOW,
     }));
-    mockHandleMessage.mockImplementationOnce(async () => {});
+    mockHandleMessage.mockImplementationOnce(startsRun);
 
     const { app } = makeApp();
     const response = await app.request('/api/workflows/review-block/run', {
@@ -928,7 +930,7 @@ describe('POST /api/workflows/:name/run', () => {
       metadata: '{}',
       created_at: NOW,
     }));
-    mockHandleMessage.mockImplementationOnce(async () => {});
+    mockHandleMessage.mockImplementationOnce(startsRun);
 
     const { app } = makeApp();
     await app.request('/api/workflows/deploy/run', {
@@ -972,7 +974,7 @@ describe('POST /api/workflows/:name/run', () => {
       metadata: '{}',
       created_at: NOW,
     }));
-    mockHandleMessage.mockImplementationOnce(async () => {});
+    mockHandleMessage.mockImplementationOnce(startsRun);
 
     const { app } = makeApp();
     const response = await app.request('/api/workflows/deploy/run', {
@@ -996,7 +998,7 @@ describe('POST /api/workflows/:name/run', () => {
       metadata: '{}',
       created_at: NOW,
     }));
-    mockHandleMessage.mockImplementationOnce(async () => {});
+    mockHandleMessage.mockImplementationOnce(startsRun);
 
     const form = new FormData();
     form.append('conversationId', 'web-test-abc');
@@ -1038,7 +1040,7 @@ describe('POST /api/workflows/:name/run', () => {
 
   test('forwards sparse JSON tier and alias bindings as structured context', async () => {
     mockFindConversationByPlatformId.mockImplementationOnce(async () => MOCK_CONV);
-    mockHandleMessage.mockImplementationOnce(async () => {});
+    mockHandleMessage.mockImplementationOnce(startsRun);
     const { app } = makeApp();
     const response = await app.request('/api/workflows/bench/run', {
       method: 'POST',
@@ -1067,7 +1069,7 @@ describe('POST /api/workflows/:name/run', () => {
 
   test('accepts multipart tier and alias maps as JSON object fields', async () => {
     mockFindConversationByPlatformId.mockImplementationOnce(async () => MOCK_CONV);
-    mockHandleMessage.mockImplementationOnce(async () => {});
+    mockHandleMessage.mockImplementationOnce(startsRun);
     const form = new FormData();
     form.append('conversationId', 'web-test-abc');
     form.append('message', 'Go');
@@ -1111,7 +1113,7 @@ describe('POST /api/workflows/:name/run', () => {
       `forwards schema-valid %s config using ${assistantField}`,
       async transport => {
         mockFindConversationByPlatformId.mockResolvedValue(null);
-        mockHandleMessage.mockResolvedValue(undefined);
+        mockHandleMessage.mockImplementation(startsRun);
         const config = {
           [assistantField]: 'pi',
           assistants: { pi: {} },
@@ -1258,7 +1260,7 @@ describe('POST /api/workflows/:name/run', () => {
     mockFindWorkflowRunsByIdPrefix.mockImplementation(async ref => [
       { ...MOCK_COMPLETED_RUN, id: ref + '-full' },
     ]);
-    mockHandleMessage.mockImplementation(async () => {});
+    mockHandleMessage.mockImplementation(startsRun);
     const { app } = makeApp();
     const run = async (extra: Record<string, unknown>): Promise<Response> =>
       app.request('/api/workflows/deploy/run', {
@@ -1405,5 +1407,133 @@ describe('POST /api/workflows/:name/run', () => {
     } finally {
       release.resolve();
     }
+  });
+
+  test('accepts adopt_run_id in multipart form-data and surfaces synchronous adoption refusals as 400', async () => {
+    const originalHome = mockArchonHome;
+    const home = await mkdtemp(join(tmpdir(), 'archon-multipart-adoption-'));
+    setMockArchonHome(home);
+    const write = spyOn(fsPromises, 'writeFile');
+    mockFindConversationByPlatformId.mockResolvedValue({ ...MOCK_CONV, codebase_id: 'cb-uuid-1' });
+    mockFindWorkflowRunsByIdPrefix.mockImplementation(async ref => [
+      { ...MOCK_COMPLETED_RUN, id: `${ref}-full` },
+    ]);
+    const { app } = makeApp();
+
+    try {
+      const form = new FormData();
+      form.set('conversationId', 'web-test-abc');
+      form.set('message', 'Decision note: option A');
+      form.set('adopt_run_id', 'run-1');
+      const okRes = await app.request('/api/workflows/deploy/run', { method: 'POST', body: form });
+      expect(okRes.status).toBe(200);
+      expect(mockHandleMessage.mock.calls[0]?.[3]).toMatchObject({
+        workflowAdoptRunId: 'run-1-full',
+      });
+
+      // A supersession rides the same multipart field and never reaches the adoption
+      // branch of admission.
+      const supersedeForm = new FormData();
+      supersedeForm.set('conversationId', 'web-test-abc');
+      supersedeForm.set('message', 'Fresh lane');
+      supersedeForm.set('supersedes_run_id', 'run-2');
+      const supersedeRes = await app.request('/api/workflows/deploy/run', {
+        method: 'POST',
+        body: supersedeForm,
+      });
+      expect(supersedeRes.status).toBe(200);
+      expect(mockHandleMessage.mock.calls[1]?.[3]).toMatchObject({
+        workflowSupersedesRunId: 'run-2-full',
+      });
+      expect(mockWorkflowStartRefusal).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          declaredContinuation: expect.objectContaining({ stamp: { mode: 'supersede' } }),
+        })
+      );
+
+      mockHandleMessage.mockClear();
+      mockAddMessage.mockClear();
+      // Refuses only the resolved full id, so a form whose adoption never reaches admission
+      // is admitted and fails this test.
+      mockWorkflowStartRefusal.mockImplementationOnce(async start =>
+        start.declaredContinuation?.stamp.mode === 'adopt' &&
+        start.declaredContinuation.run.id === 'run-1-full'
+          ? "Cannot adopt run 'run-1-full': neither its worktree nor its branch 'feat/x' still exists."
+          : undefined
+      );
+      const refusedForm = new FormData();
+      refusedForm.set('conversationId', 'web-test-abc');
+      refusedForm.set('message', 'Decision note');
+      refusedForm.set('adopt_run_id', 'run-1');
+      refusedForm.set('files', new File(['details'], 'request.txt', { type: 'text/plain' }));
+      const refusedRes = await app.request('/api/workflows/deploy/run', {
+        method: 'POST',
+        body: refusedForm,
+      });
+      expect(refusedRes.status).toBe(400);
+      expect(await refusedRes.json()).toEqual({
+        error:
+          "Cannot adopt run 'run-1-full': neither its worktree nor its branch 'feat/x' still exists.",
+      });
+      expect(mockHandleMessage).not.toHaveBeenCalled();
+      expect(mockAddMessage).not.toHaveBeenCalled();
+      expect(write).not.toHaveBeenCalled();
+      expect(await fsPromises.readdir(home)).toEqual([]);
+    } finally {
+      write.mockRestore();
+      setMockArchonHome(originalHome);
+      await removeTempTree(home);
+    }
+  });
+
+  describe('answers with what the dispatch did before any node runs', () => {
+    const launch = async (dispatch: typeof startsRun): Promise<Response> => {
+      mockFindConversationByPlatformId.mockResolvedValue(MOCK_CONV);
+      mockHandleMessage.mockImplementationOnce(dispatch);
+      const { app } = makeApp();
+      return app.request('/api/workflows/deploy/run', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ conversationId: 'web-test-abc', message: 'Go' }),
+      });
+    };
+
+    test('the run it created', async () => {
+      const response = await launch(startsRun);
+      expect(response.status).toBe(200);
+      expect(await response.json()).toMatchObject({ status: 'started', runId: 'run-started' });
+    });
+
+    test.each([
+      ['gate_refused', 400],
+      ['resume_offered', 409],
+      ['source_unavailable', 500],
+    ] as const)('a %s refusal answers %i with its kind', async (kind, status) => {
+      const response = await launch(async (_platform, _id, _message, context) => {
+        context.onLaunchOutcome?.({ started: false, refusal: { kind, message: 'Not now.' } });
+      });
+      expect(response.status).toBe(status);
+      expect(await response.json()).toEqual({ error: 'Not now.', refusal: { kind } });
+    });
+
+    // A run that starts and then fails before the turn ends was still started.
+    test('the first outcome', async () => {
+      const response = await launch(async (_platform, _id, _message, context) => {
+        context.onLaunchOutcome?.({ started: true, runId: 'run-1' });
+        context.onLaunchOutcome?.({
+          started: false,
+          refusal: { kind: 'start_failed', message: 'Later failure.' },
+        });
+      });
+      expect(response.status).toBe(200);
+      expect(await response.json()).toMatchObject({ runId: 'run-1' });
+    });
+
+    // Never a success the dispatch did not report.
+    test('a turn that ends without an outcome answers that nothing started', async () => {
+      const response = await launch(async () => {});
+      expect(response.status).toBe(500);
+      expect(await response.json()).toMatchObject({ refusal: { kind: 'start_failed' } });
+    });
   });
 });

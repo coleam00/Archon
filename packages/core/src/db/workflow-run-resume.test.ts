@@ -20,6 +20,20 @@ mock.module('./connection', () => ({
   getDatabaseType: () => 'postgresql' as const,
 }));
 
+// The checkout check is its own module's, proved on SQLite and PostgreSQL in the
+// removal-claim and live-run integration tests; here the checkout is never released.
+const shared = await import('./workflow-run-shared');
+mock.module('./workflow-run-shared', () => ({
+  ...shared,
+  runCheckoutReleased: mock(async () => false),
+}));
+// Likewise who holds the checkout: the store conformance suites prove it; here nobody does.
+const checkoutClaim = await import('./checkout-claim');
+mock.module('./checkout-claim', () => ({
+  ...checkoutClaim,
+  claimCheckout: mock(async () => ({})),
+}));
+
 import { currentExecutionOwner, WorkflowNotResumableError } from '@archon/workflows/store';
 import { testRunOwnerLease } from '@archon/workflows/store-conformance';
 import { listResumableRunsByParentConversation, resumeWorkflowRun } from './workflow-run-resume';
@@ -82,11 +96,12 @@ describe('workflow run resume', () => {
       expect(updateQuery).toContain("status = 'running'");
       expect(updateQuery).toContain('completed_at = NULL');
       expect(updateQuery).toContain('metadata = (metadata || $2::jsonb');
-      expect(updateParams).toEqual(['workflow-run-123', expect.any(String)]);
+      expect(updateParams).toEqual(['workflow-run-123', expect.any(String), null]);
       expect(JSON.parse(String(updateParams[1]))).toEqual({
         tool_call_attention: null,
         error: null,
         stop_reason: null,
+        observer_failed: null,
         continuation_given_up: null,
         continuation_retry_at: null,
         capacity_wait: null,
@@ -149,9 +164,9 @@ describe('workflow run resume', () => {
 
       const [updateQuery, updateParams] = mockQuery.mock.calls[1] as [string, unknown[]];
       expect(updateQuery).toContain("AND status = 'running' AND");
-      expect(updateQuery).toContain("->>'execution_claim' = $3");
+      expect(updateQuery).toContain("->>'execution_claim' = $4");
       expect(updateQuery).not.toContain("status IN ('failed', 'paused')");
-      expect(updateParams).toEqual(['workflow-run-123', expect.any(String), 'claim-1']);
+      expect(updateParams).toEqual(['workflow-run-123', expect.any(String), null, 'claim-1']);
     });
 
     test('preserves the cleared error as a workflow_resumed event (CAS winner only)', async () => {

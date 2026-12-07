@@ -8,7 +8,7 @@ import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { WorkflowEventRow } from '@archon/core/schemas/workflow-event';
 import { mockCreateWorkflowEvent, mockPersistWorkflowEvent } from './workflow-harness-core';
 import {
-  mockIsRunOwnerAnswering,
+  mockProbeRunOwner,
   mockReclaimContainerEnv,
   mockRequestDetachedRunStop,
 } from './workflow-harness-run-owner';
@@ -92,7 +92,7 @@ mock.module('@archon/core/workflows/sql-host', () => ({
       },
       requestDetachedRunStop: mockRequestDetachedRunStop,
       isRunOwnedByThisProcess: () => false,
-      isRunOwnerAnswering: mockIsRunOwnerAnswering,
+      probeRunOwner: mockProbeRunOwner,
       reclaimRunWorktree: async () => ({ warnings: [] }),
       reclaimContainerEnv: mockReclaimContainerEnv,
     }),
@@ -105,6 +105,7 @@ export function createTestWorkflowHost(): import('@archon/core/workflows/host-st
   const host = createSqlWorkflowHost();
   host.deps.store.pruneStateRevisions = mock(async () => ({ count: 0 }));
   host.deps.store.getInstallHold = async () => null;
+  host.deps.store.readCheckoutRefusal = async () => undefined;
   host.deps.store.createWorkflowEvent = mockCreateWorkflowEvent;
   host.deps.store.persistWorkflowEvent = mockPersistWorkflowEvent;
   host.deps.store.getWorkflowEventHead = async () => testFeedCursor(committedTestEvents.length);

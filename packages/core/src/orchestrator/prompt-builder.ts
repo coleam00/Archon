@@ -26,6 +26,7 @@ import {
 } from '@archon/workflows/deps';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import { getArchonWorkspacesPath } from '@archon/paths';
+import { maskRemoteCredentials } from '@archon/paths/git-remote';
 import { isRejectableUnreadableGate } from '../operations/workflow-operations';
 
 type PromptWorkflow = Pick<WorkflowDefinition, 'name' | 'description' | 'deprecated' | 'inputs'> & {
@@ -45,7 +46,7 @@ export function formatProjectSection(
 ): string {
   let section = `### ${codebase.name}\n`;
   if (codebase.repository_url) {
-    section += `- Repository: ${codebase.repository_url}\n`;
+    section += `- Repository: ${maskRemoteCredentials(codebase.repository_url)}\n`;
   }
   section += `- Directory: ${codebase.default_cwd}\n`;
   if (assistant) section += `- AI Provider: ${assistant}\n`;
@@ -431,7 +432,7 @@ Response: "Adding dark mode would involve... [answer the question]. If you'd lik
 When a user asks to register an existing local directory, call the \`register_project\` tool with ${REGISTER_PROJECT_SCHEMA.required.map(name => `\`${name}\``).join(' and ')}.
 Pass \`folder: true\` when the user wants Archon to run in place without managing git.
 A folder project may itself be a git repository. Git belongs to the user and agent.
-Without \`folder\`, git paths are repo projects and non-git paths are folder projects.
+Without \`folder\`, a path registers its git repository's root, and a path in no git repository is refused; pass \`folder: true\` for it.
 
 When a user asks to clone a new repository:
 1. Following the path guidance below, choose an unoccupied source path under ${workspaces}/:
@@ -463,7 +464,7 @@ Ask the user to submit an explicit command:
    /register-project {project-name} "{path}"
 For in-place execution without Archon-managed git:
    /register-project --folder {project-name} "{path}"
-A folder project may itself be a git repository. Without --folder, git paths are repo projects and non-git paths are folder projects.
+A folder project may itself be a git repository. Without --folder, a path registers its git repository's root, and a path in no git repository is refused; it needs --folder.
 Displaying a command does not execute it. After registration, ask the user to submit /setproject <name> in this conversation.
 
 When asked to clone a repository, choose an unoccupied source path following the guidance below:

@@ -40,8 +40,9 @@ import {
 } from '@archon/workflows/workflow-source';
 import { readWorkflowSourceState, type WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import { readFile } from 'node:fs/promises';
+import { parseConfigMapping } from '../config/config-file';
 import { loadRepoConfig } from '../config/config-loader';
-import { isConfigRecord } from '../config/config-validation';
+import { ConfigParseError, isConfigRecord } from '../config/config-validation';
 import { selectStartedWorkflow } from './binding-workflow';
 import type { Codebase } from '../schemas/codebase';
 
@@ -209,18 +210,28 @@ export function baseRefName(base: { remote?: string; branch: string }): string {
 }
 
 /**
- * The `commands.folder` a project config names, read without validating anything else:
- * it only widens which files are read, and the composed config is validated on its own.
- * A missing or unparsable file names no folder.
+ * The `commands.folder` one copy of the project config names, before composition. Values
+ * are checked on the composed config, so a committed fault an uncommitted copy repairs does
+ * not refuse the run. A copy that is not valid YAML names no folder here, and only here: if
+ * the run composes that copy, `refuseInvalidConfig` refuses the run, naming it; if the
+ * other copy replaces it, that copy's folder is the one read. Any other read error throws.
  */
 async function readCommandFolder(root: string): Promise<string | undefined> {
-  let raw: unknown;
+  const path = join(root, PROJECT_CONFIG);
+  let content: string;
   try {
-    raw = Bun.YAML.parse(await readFile(join(root, PROJECT_CONFIG), 'utf8'));
-  } catch {
-    return undefined;
+    content = await readFile(path, 'utf8');
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+    throw error;
   }
-  const commands = isConfigRecord(raw) ? raw.commands : undefined;
+  let commands: unknown;
+  try {
+    commands = parseConfigMapping(content, path, 'repo').commands;
+  } catch (error) {
+    if (error instanceof ConfigParseError) return undefined;
+    throw error;
+  }
   const folder = isConfigRecord(commands) ? commands.folder : undefined;
   return typeof folder === 'string' ? folder : undefined;
 }
@@ -493,26 +504,61 @@ export async function discoverBindingWorkflows(
   const plan = bindingDefinitionsPlan(launch, launch.cwd, project, undefined);
   if (plan.kind === 'directory') return { discovered: await discoverOnce(plan.root) };
   const capture = launchRun ? await launchCapture(launchRun) : undefined;
-  if (capture) return { discovered: await discover(launch.cwd, capture) };
+  const fromBase = async (): Promise<{ discovered: WorkflowLoadResult }> => ({
+    discovered: capture
+      ? await discover(launch.cwd, capture)
+      : await readOnce(shared, `base:${JSON.stringify(plan.input)}`, () =>
+          withLayeredDefinitions(plan.input, composed => discover(composed.root))
+        ),
+  });
   try {
-    return {
-      discovered: await readOnce(shared, `base:${JSON.stringify(plan.input)}`, () =>
-        withLayeredDefinitions(plan.input, composed => discover(composed.root))
-      ),
-    };
+    return await readBindingDefinitions(launch, fromBase, async () => ({
+      discovered: await discoverOnce(launch.cwd),
+    }));
   } catch (error) {
     if (!(error instanceof DefinitionSourceError)) throw error;
-    const live = await discoverOnce(launch.cwd);
-    if (startsPinnedInPlace(launch, live)) return { discovered: live };
     return { refused: error.message };
   }
 }
 
 /**
- * Whether the workflow a binding starts, as `discovered` holds it, pins itself in place.
- * Read only when the base cannot be composed: an in-place workflow reads its checkout as
- * it is, so neither its start nor its check needs the base.
+ * Which definitions a binding start on the base branch reads, the one rule its start and its
+ * check share: the base's (`fromBase`), unless the workflow it starts pins itself in place
+ * there, or the base cannot be composed and the checkout's copy pins itself in place. An
+ * in-place run's checkout is its one commit, so then it reads the checkout as it is
+ * (`fromCheckout`). A checkout copy that would get a worktree after the base's pinned itself
+ * in place is refused: its isolation is decided from that copy, and a worktree run must not
+ * read checkout-only definitions. A read not returned is handed to `dispose`.
  */
+export async function readBindingDefinitions<T extends { discovered: WorkflowLoadResult }>(
+  launch: Pick<ResourceStartBindingIntent['launch'], 'workflowName' | 'discoveryCwd'>,
+  fromBase: () => Promise<T>,
+  fromCheckout: () => Promise<T>,
+  dispose: (read: T) => Promise<void> = async () => undefined
+): Promise<T> {
+  let base: T;
+  try {
+    base = await fromBase();
+  } catch (error) {
+    if (!(error instanceof DefinitionSourceError)) throw error;
+    const live = await fromCheckout();
+    if (startsPinnedInPlace(launch, live.discovered)) return live;
+    await dispose(live);
+    throw error;
+  }
+  if (!startsPinnedInPlace(launch, base.discovered)) return base;
+  await dispose(base);
+  const live = await fromCheckout();
+  if (startsPinnedInPlace(launch, live.discovered)) return live;
+  await dispose(live);
+  throw new DefinitionSourceError(
+    `Workflow '${launch.workflowName}' runs in place on the base branch, but the checkout's copy ` +
+      'does not; its start is refused. Bring the checkout up to date with the base branch, or ' +
+      'name a source with launch.discoveryCwd.'
+  );
+}
+
+/** Whether the workflow a binding starts, as `discovered` holds it, pins itself in place. */
 export function startsPinnedInPlace(
   launch: Pick<ResourceStartBindingIntent['launch'], 'workflowName'>,
   discovered: WorkflowLoadResult

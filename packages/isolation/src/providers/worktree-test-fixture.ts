@@ -97,6 +97,16 @@ export const errno = (code: string, message = code): NodeJS.ErrnoException =>
 /** The argument lists of every git command run so far. */
 export const gitCalls = (): string[][] => execSpy.mock.calls.map(([, args]) => args);
 export const ranGit = (token: string): boolean => gitCalls().some(args => args.includes(token));
+/**
+ * Whether a git call with `token` named `path` or a directory holding it, so concurrent
+ * creates of different worktrees do not see each other's checkout.
+ */
+export const ranGitOn = (token: string, path: string): boolean =>
+  gitCalls().some(
+    args =>
+      args.includes(token) &&
+      args.some(arg => path === arg || path.startsWith(`${arg}/`) || path.startsWith(`${arg}\\`))
+  );
 
 export const syncResult = (
   branch = 'main',
@@ -118,6 +128,11 @@ export const issueRequest: IsolationRequest = {
   workflowType: 'issue',
   identifier: '42',
 };
+/** The head a fork PR request carries; the repository already has it unless a test says otherwise. */
+export const FORK_HEAD = { commit: 'abc123', ref: 'refs/pull/42/head' };
+/** Git's answer to "is the fork head here", for a mock that answers other commands itself. */
+export const forkHeadPresent = (args: string[]): boolean =>
+  args.includes(`${FORK_HEAD.commit}^{commit}`);
 export const prRequest = (
   isForkPR: boolean,
   extra: Partial<PRIsolationRequest> = {}
@@ -128,6 +143,7 @@ export const prRequest = (
   identifier: '42',
   prBranch: git.toBranchName('feature/auth'),
   isForkPR,
+  ...(isForkPR ? { head: FORK_HEAD } : {}),
   ...extra,
 });
 
@@ -139,13 +155,14 @@ export const holdSetupLockFromAdd = (): void => {
   });
 };
 
-// Worktree paths are absent until this test's `worktree add` and gone again after its `remove`.
+// A worktree path is absent until its own `worktree add` and gone again after its `remove`.
 const defaultAccess = async (path: unknown): Promise<void> => {
-  const normalizedPath = typeof path === 'string' ? path.replace(/\\/g, '/') : '';
+  const target = typeof path === 'string' ? path : '';
+  const normalizedPath = target.replace(/\\/g, '/');
   if (
     normalizedPath.endsWith('.gitmodules') ||
     ((normalizedPath.includes('/worktrees/') || normalizedPath.includes('/.worktrees/')) &&
-      (!ranGit('add') || ranGit('remove')))
+      (!ranGitOn('add', target) || ranGitOn('remove', target)))
   ) {
     throw errno('ENOENT');
   }
@@ -187,7 +204,10 @@ export function resetWorktreeMocks(): void {
   mockRm.mockResolvedValue(undefined);
 
   addSafeDirectorySpy.mockResolvedValue(false);
-  execSpy.mockResolvedValue({ stdout: '', stderr: '' });
+  execSpy.mockImplementation(async (_cmd, args) => ({
+    stdout: forkHeadPresent(args) ? `${FORK_HEAD.commit}\n` : '',
+    stderr: '',
+  }));
   mkdirSpy.mockResolvedValue(undefined);
   worktreeExistsSpy.mockResolvedValue(false);
   listWorktreesSpy.mockResolvedValue([]);

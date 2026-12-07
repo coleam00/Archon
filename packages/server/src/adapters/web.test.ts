@@ -25,6 +25,8 @@ import { WebAdapter } from './web';
 import { SSETransport, type SSEWriter } from './web/transport';
 import { MessagePersistence } from './web/persistence';
 import type { WorkflowEventBridge } from './web/workflow-bridge';
+import type { Conversation } from '@archon/core';
+import * as conversationDb from '@archon/core/db/conversations';
 
 const mockAddMessage = mock<
   (...args: Parameters<typeof import('@archon/core/db/messages')['addMessage']>) => Promise<void>
@@ -124,9 +126,11 @@ test('structured events retain their wire bytes and emission order', async () =>
 });
 
 test('structured tool calls and results survive the persistence flush', async () => {
+  using _row = spyOn(conversationDb, 'getConversationByPlatformId').mockResolvedValue({
+    id: 'db-1',
+  } as Conversation);
   const persistence = new MessagePersistence(async () => {});
   const { adapter } = makeAdapter(persistence);
-  adapter.setConversationDbId('conv-1', 'db-1');
   await adapter.sendStructuredEvent('conv-1', {
     type: 'tool_call',
     toolCallId: 'a',
@@ -294,12 +298,9 @@ describe('WebAdapter.sendMessage — text event category', () => {
   });
 });
 
-test('background preparation maps persistence and releases the bridge before awaited lock flush', async () => {
+test('background preparation bridges the worker and releases the bridge before awaited lock flush', async () => {
   const { adapter, bridge: workflowBridge } = makeAdapter();
   const calls: string[] = [];
-  const mapping = spyOn(adapter, 'setConversationDbId').mockImplementation(() => {
-    calls.push('mapping');
-  });
   const bridge = spyOn(workflowBridge, 'bridgeWorkerEvents').mockImplementation(() => () => {
     calls.push('unsubscribe');
   });
@@ -313,16 +314,14 @@ test('background preparation maps persistence and releases the bridge before awa
   const finish = await adapter.prepareBackgroundConversation({
     workerConversationId: 'worker',
     parentConversationId: 'parent',
-    conversationDbId: 'db',
   });
-  expect(mapping).toHaveBeenCalledWith('worker', 'db');
   expect(bridge).toHaveBeenCalledWith('worker', 'parent');
   const finished = finish();
-  expect(calls).toEqual(['mapping', 'unsubscribe']);
+  expect(calls).toEqual(['unsubscribe']);
   expect(lock).toHaveBeenCalledWith('worker', false);
   release();
   await finished;
-  expect(calls).toEqual(['mapping', 'unsubscribe', 'lock']);
+  expect(calls).toEqual(['unsubscribe', 'lock']);
 });
 
 describe('WebAdapter.removeStream — tool tracking', () => {

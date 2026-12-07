@@ -368,7 +368,7 @@ export async function executeFanOutWorkflowNode(
   //    child fails still runs every remaining child. The workflow `budget:` does not cover
   //    fan-out yet; a budgeted workflow rejects it at load (#2815).
   const spawn = async (i: number): Promise<ChildWorkflowOutcome> => {
-    // A rolled-back cancellation has not released the child's working-path lock.
+    // A rolled-back cancellation has not released the child's checkout.
     // Let claimed siblings settle, but do not start another child against that lock.
     if (childCancellationFailure) throw childCancellationFailure;
     const item = items[i];

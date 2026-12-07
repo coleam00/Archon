@@ -42,6 +42,7 @@ import type {
   ProviderDefaultsMap,
   ProviderCapabilities,
 } from '@archon/provider-contract';
+import type { UserAiPrefsLayer } from './base-ai-profile';
 import type { RawAliasesConfig, RawTiersConfig } from './model-validation';
 import type {
   WorkflowRunConfigLayer,
@@ -145,6 +146,15 @@ export type WorkflowCommandSurface = Pick<IWorkflowPlatform, 'formatWorkflowComm
 export function spellWorkflowCommand(surface: WorkflowCommandSurface, command: string): string {
   return surface.formatWorkflowCommand?.(command) ?? `/workflow ${command}`;
 }
+
+/**
+ * How an operator types a workflow command in the CLI. The CLI's platform adapter, its
+ * renderers, and every other surface that prints a CLI command (the attention text the
+ * server serves) share this one spelling rather than each restating it.
+ */
+export const CLI_WORKFLOW_SURFACE: Required<WorkflowCommandSurface> = {
+  formatWorkflowCommand: command => `archon workflow ${command}`,
+};
 
 /**
  * The notice for a run released because this host could not read its source (#4209).
@@ -380,9 +390,10 @@ export interface WorkflowDeps {
    */
   githubApp?: {
     /**
-     * Resolve an installation token for (owner, repo), refreshed transparently
-     * from the cache. Injected as GH_TOKEN/GITHUB_TOKEN so `gh` and `git push`
-     * inside worktrees authenticate. Must throw on resolution failure so
+     * Resolve an installation token for (owner, repo), limited to the repositories the
+     * install config lets that project reach, refreshed transparently from the cache.
+     * Injected as GH_TOKEN/GITHUB_TOKEN so `gh` and `git push` inside worktrees
+     * authenticate. Must throw on resolution failure so
      * execution fails before a node can use another credential.
      */
     resolveInstallationToken: (owner: string, repo: string) => Promise<string>;
@@ -451,12 +462,8 @@ export interface WorkflowDeps {
    * seams (executor + chat orchestrator) — the deep execution path only ever
    * sees the resolved profile.
    *
-   * Must never throw — return `{}` on any failure so model resolution falls
-   * back to install-wide config exactly as before.
+   * Throws when they cannot be read or are not valid. A start that resolves a model
+   * through them is then refused, never run on install-wide config.
    */
-  getUserAiPrefs?: (userId: string) => Promise<{
-    tiers?: RawTiersConfig;
-    aliases?: RawAliasesConfig;
-    defaultProvider?: string;
-  }>;
+  getUserAiPrefs?: (userId: string) => Promise<UserAiPrefsLayer>;
 }

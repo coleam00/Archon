@@ -46,6 +46,7 @@ function read(key: string, partOf: string | null = null): ItemRead {
     skipped: [],
     hold: null,
     held: [],
+    preparing: [],
     runLimit: null,
     startLimits: [],
     waits: [],
@@ -73,10 +74,12 @@ function read(key: string, partOf: string | null = null): ItemRead {
 }
 
 function seed(asks: ItemAsk[], reads: ItemRead[] = []): void {
-  set(K.runsAttention, {
+  // The project's list, as the server selects it for `?project=web`.
+  set(K.projectAttention('web'), {
     runs: [],
-    ownerLost: [],
+    stuck: [],
     asks,
+    entries: [],
     answerRefusals: {},
     itemIds: new Set<string>(),
     refs: new Set<string>(),
@@ -115,13 +118,13 @@ test('a filter shows only that item under a bar naming it, with Show all back to
   const doc = render('/console/p/web/needs-you?item=198');
   expect(rowsIn(doc)).toEqual(['issue-198']);
   const bar = doc.querySelector('[data-filter-bar]');
-  expect(bar?.textContent).toContain('Showing asks for');
+  expect(bar?.textContent).toContain('Showing what needs you on');
   expect(bar?.querySelector('[data-item-filter="198"]')?.textContent).toContain('#198');
   expect(bar?.textContent).toContain('Asks show in full');
   expect(bar?.querySelector('[data-filter-clear]')?.getAttribute('href')).toBe(
     '/console/p/web/needs-you'
   );
-  expect(doc.querySelector('[role="status"]')?.textContent).toBe('2 open asks');
+  expect(doc.querySelector('[role="status"]')?.textContent).toMatch(/^2\b/);
 });
 
 test('Show all keeps the params other than the filter', () => {
@@ -162,7 +165,7 @@ function seedPending(reads: ItemRead[] = []): void {
 test('while the asks are read the tab says so and makes no claim about what needs you (#222)', () => {
   seedPending();
   const doc = render('/console/p/web/needs-you');
-  expect(doc.querySelector('[role="status"]')?.textContent).toBe('Reading asks…');
+  expect(doc.querySelector('[role="status"]')?.textContent).not.toMatch(/\d/);
   expect(doc.body.textContent).not.toContain('Nothing needs you');
   expect(doc.querySelector('[data-needs-loading]')).not.toBeNull();
   expect(doc.querySelector('[data-needs-row]')).toBeNull();
@@ -172,7 +175,7 @@ test('while the asks are read a filtered tab names the item and its title (#222)
   seedPending([read('issue-198')]);
   set(K.forgeTitles('web', [198]), TITLE_198);
   const doc = render('/console/p/web/needs-you?item=198');
-  expect(doc.querySelector('[role="status"]')?.textContent).toBe('Reading asks…');
+  expect(doc.querySelector('[role="status"]')?.textContent).not.toMatch(/\d/);
   expect(doc.body.textContent).not.toContain('Nothing needs you');
   expect(doc.querySelector('[data-needs-loading]')).not.toBeNull();
   const bar = doc.querySelector('[data-filter-bar]');

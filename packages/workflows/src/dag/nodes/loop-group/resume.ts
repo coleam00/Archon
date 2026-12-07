@@ -1,7 +1,6 @@
 import { attemptSpend } from '../../../run-budget';
 import { ParentStatusReadError } from '../../../parent-status-read';
 import { BASE_COMPLETION_CHANNELS } from '../../../schemas/loop';
-import { resolveBashPath } from '@archon/git';
 import { executeWaitNode } from '../wait/wait';
 import { snapshotBodySessionCursorAncestry } from '../../pause';
 import { nodeInvocationKey, parseNodeInvocationKey } from '../../../node-record-reader';
@@ -24,19 +23,18 @@ import {
   definedOutputPaths,
   isWorkflowWaitContext,
   isApprovalContext,
-  isNodeContextResume,
+  isLoopGroupNode,
   isNodeContextSame,
 } from '../../../schemas';
-import { writeInvocationListings } from '../../../invocation-listings';
-import { substituteWorkflowVariables } from '../../../workflow-variables';
 import { detectCompletionSignal, stripCompletionTags } from '../../../executor-shared';
 import { safeSendMessage } from '../../../platform-messages';
+import type { RunLayersContext, SequentialSessionCursor } from '../../run-context';
 import {
+  exportableSources,
+  exportedSessionKey,
   ownsBodySessionCursor,
-  type RunLayersContext,
-  type SequentialSessionCursor,
-} from '../../run-context';
-import { nodeTemplateReferences } from '../../references';
+  sourcesResumedWithin,
+} from '../../resume-lineage';
 import {
   findLoopGroupTerminalSuspendNode,
   ownsTerminalWait,
@@ -48,7 +46,8 @@ import {
   type LoopGroupRun,
   type LoopGroupState,
 } from './loop-group-state';
-import { runGroupUntilBash } from './until-bash';
+import { groupUntilBash } from './until-bash';
+import { signaledCompletion } from '../../loop-completion';
 import { restorePreviousIteration } from './previous-iteration';
 
 interface ResumeShape {
@@ -316,9 +315,10 @@ function enclosingPauseFrameOf(
 
 /**
  * Restore the owner sessions of body nodes that resume an enclosing source or declare
- * `context: same`, from the pause this run resumes or an enclosing group's pause frame.
- * A `same` node with no restored cursor starts its first round. Undefined when no body
- * node resumes or continues a session context; a group whose consumers all resume same-body sources still
+ * `context: same`, and the exports of direct nested groups, from the pause this run
+ * resumes or an enclosing group's pause frame. A `same` node with no restored cursor
+ * starts its first round. Undefined when nothing in the body resumes or continues a
+ * session context; a group whose consumers all resume same-body sources still
  * returns an (empty) map so a nested pause resumes inside the paused iteration.
  */
 function restoreBodySessionCursors(
@@ -329,12 +329,16 @@ function restoreBodySessionCursors(
     enclosingPauseFrame: { iteration: number } | undefined;
   }
 ): Map<string, SessionCursor> | undefined {
-  if (!bodyNodes.some(n => isNodeContextResume(n.context) || isNodeContextSame(n.context)))
+  if (sourcesResumedWithin(node).size === 0 && !bodyNodes.some(n => isNodeContextSame(n.context)))
     return undefined;
   const bodyNodeIds = new Set(bodyNodes.map(n => n.id));
-  const ownerIds = new Set(
-    bodyNodes.filter(n => ownsBodySessionCursor(n, bodyNodeIds)).map(n => n.id)
-  );
+  // Owner cursors, and the exports of direct nested groups, which a pause carries with them.
+  const ownerIds = new Set([
+    ...bodyNodes.filter(n => ownsBodySessionCursor(n, bodyNodeIds)).map(n => n.id),
+    ...bodyNodes.flatMap(n =>
+      isLoopGroupNode(n) ? exportableSources(n).map(s => exportedSessionKey(n.id, s)) : []
+    ),
+  ]);
   const bodySessionCursors = new Map<string, SessionCursor>();
   if (shape.rawLoopWait && !shape.isEscalatedWaitResume) {
     throw new Error(
@@ -374,35 +378,28 @@ function pausedBodySessionCursors(shape: ResumeShape & { isLoopResume: boolean }
 }
 
 /**
- * Finalize-on-approve (#2074): mirrors executeLoopNode — a completion-bearing gate
- * resumed WITHOUT feedback completes the group from the persisted output instead
- * of re-running the body. Undefined when the resume is not one.
+ * Finalize-on-approve (#2074), shared with `loop`. The group records the result through
+ * its own execution like any other completion, and its body sessions are published by
+ * the caller on every completion, so there is no group session to checkpoint here.
  */
 export async function finalizeGroupOnBareApprove(
   run: LoopGroupRun
 ): Promise<LoopGroupBodyResult | undefined> {
-  const { ctx, node, resume } = run;
-  const gate = resume.loopGateMeta;
-  if (!resume.isLoopResume || gate?.completionSignaled !== true || resume.feedbackGiven) {
-    return undefined;
-  }
-  const finalizeOutput = gate.signaledOutput ?? '';
-  // The signaled iteration's structured payload (#2637): attaching it keeps this
-  // route's `$group.output.field` tier IDENTICAL to natural completion (tier-2
-  // lenient) — without it the same absent optional field would throw here and
-  // resolve to '' there. null/absent (pre-#2637 gates) → text-only, as before.
-  const finalizeStructured = gate.signaledStructuredOutput ?? null;
-  await safeSendMessage(
-    ctx.platform,
-    ctx.conversationId,
-    `Loop-group node '${node.id}' accepted after a completion condition was met (no re-run)`,
-    { workflowId: ctx.workflowRun.id, nodeName: node.id }
+  const { resume } = run;
+  const signaled = await signaledCompletion(
+    run.ctx,
+    run.node,
+    resume.isLoopResume ? resume.loopGateMeta : undefined,
+    resume.feedbackGiven
   );
+  if (signaled === undefined) return undefined;
   return {
     state: 'completed',
-    output: finalizeOutput,
+    output: signaled.output,
     ...run.progress.usage,
-    ...(finalizeStructured !== null ? { structuredOutput: finalizeStructured } : {}),
+    ...(signaled.structuredOutput !== undefined
+      ? { structuredOutput: signaled.structuredOutput }
+      : {}),
   };
 }
 
@@ -586,63 +583,33 @@ async function completeResumedIteration(
   };
 }
 
-async function resumedUntilBash(
+function resumedUntilBash(
   run: LoopGroupRun,
   untilBash: string,
   currentBodyOutputs: Map<string, NodeOutput>,
   previousBodyOutputs: Map<string, NodeOutput>
 ): Promise<boolean | LoopGroupBodyResult> {
   const { ctx, node } = run;
-  const { workflowRun, artifactsDir } = ctx;
-  // Fresh observation for this resumed iteration's condition.
-  const listings = await writeInvocationListings(ctx);
-  const resumedScope = new Map([...ctx.nodeOutputs, ...currentBodyOutputs]);
-  const { prompt: resumedSubstitutedBash } = substituteWorkflowVariables(
-    untilBash,
-    workflowRun.id,
-    workflowRun.user_message,
-    artifactsDir,
-    ctx.baseBranch,
-    ctx.docsDir,
-    ctx.issueContext,
-    undefined,
-    undefined,
-    undefined,
-    {
-      shellSafe: true,
-      stateDir: ctx.stateDir,
-      ...listings,
-      references: nodeTemplateReferences(
-        untilBash,
+  return groupUntilBash(run, untilBash, run.resume.resumeIteration, {
+    references: {
+      nodeOutputs: new Map([...ctx.nodeOutputs, ...currentBodyOutputs]),
+      loopBodyScopes: [
+        ...ctx.loopBodyScopes,
         {
-          nodeOutputs: resumedScope,
-          loopBodyScopes: [
-            ...ctx.loopBodyScopes,
-            {
-              loopPrevOutputs: previousBodyOutputs,
-              outputFileDir: artifactsDir,
-              knownBodyIds: run.directBodyIds,
-              directBodyIds: run.directBodyIds,
-            },
-          ],
+          loopPrevOutputs: previousBodyOutputs,
+          outputFileDir: ctx.artifactsDir,
+          knownBodyIds: run.directBodyIds,
+          directBodyIds: run.directBodyIds,
         },
-        'shell',
-        {
-          artifactsDir,
-          requiredContext: { consumerId: node.id, field: 'loop_group.until_bash' },
-        }
-      ),
-    }
-  );
-  return runGroupUntilBash(run, run.resume.resumeIteration, {
-    path: resolveBashPath(),
-    script: () => resumedSubstitutedBash,
+      ],
+    },
+    // Only the legacy interactive gate carries a user input, and it applies to the
+    // iteration after the paused one; this check re-runs the paused one.
     loopUserInput: '',
     loopPrevOutput: stripCompletionTags(
       loopGroupIterationOutput(run.bodyNodes, previousBodyOutputs)?.output ?? '',
       node.loop_group.until
     ),
-    listings,
   });
 }
 

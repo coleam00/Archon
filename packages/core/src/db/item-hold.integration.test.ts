@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { readItem } from '@archon/workflows/item-read';
 import { listAttentionQueue, readAttentionQueueItem } from '@archon/workflows/attention-queue';
+import { isAttentionDegraded } from '@archon/workflows/schemas/attention-degraded';
 import { executeWorkflow } from '@archon/workflows/executor';
 import type { IWorkflowPlatform, WorkflowDeps } from '@archon/workflows/deps';
 import { makeTestResolvedWorkflow } from '@archon/workflows/test-utils';
@@ -160,7 +161,7 @@ const source = () =>
 /** The item reads of a later start of `build` on issue-1 and the attention list. */
 async function readsOfHeldItem() {
   const [first] = (await store.listUnfinishedRuns()).filter(
-    run => 'type' in run || run.status !== 'pending'
+    run => 'type' in run || (run.status !== 'pending' && run.parent_run_id === null)
   );
   if (first === undefined || 'type' in first) throw new Error('no readable holder');
   const holder = first;
@@ -369,7 +370,7 @@ describe('one run of a workflow per item', () => {
       store.admitPendingRun({ resource: 'builds', capacity: 3, launch: launch(id, 'build') });
     expect(await admit(first)).toBeNull();
     // Admitted but not yet claimed, the first run already holds the item.
-    expect(await admit(second)).toEqual({ kind: 'run', id: first });
+    expect(await admit(second)).toEqual({ kind: 'run', id: first, holds: 'item' });
     expect(await admit(await pending('build', 'issue-2'))).toBeNull();
     expect((await claimPendingWorkflowRun(first))?.status).toBe('running');
     await end(first);
@@ -507,6 +508,19 @@ describe('one run of a workflow per item', () => {
     expect(single).toMatchObject({ kind: 'owner_lost', ref: holder });
   });
 
+  test('a run whose owner is gone stands stopped on its item, with the owner_lost question attention lists', async () => {
+    const holder = await pending('build', 'issue-1');
+    await claimPendingWorkflowRun(holder);
+    const [lost] = await listAttentionQueue(source());
+    if (lost === undefined || isAttentionDegraded(lost))
+      throw new Error('Expected a readable item');
+    expect(lost).toMatchObject({ kind: 'owner_lost', ref: holder, observedStatus: 'running' });
+    const item = await store.getItem(String((await getWorkflowRun(holder))?.item_id));
+    const read = await readItem(source(), String(item?.projectKey), 'issue-1');
+    expect(read?.standing).toEqual({ runId: holder, state: 'stopped', pack: null });
+    expect(read?.questions).toEqual([lost]);
+  });
+
   test('a run on no item whose owner is gone is listed too, since it still holds its resource slot', async () => {
     const run = await pending('build');
     await claimPendingWorkflowRun(run);
@@ -542,7 +556,7 @@ describe('one run of a workflow per item', () => {
     ]);
   });
 
-  test('a paused parent whose sub-run lost its owner reads as a lost owner, not as waiting', async () => {
+  test('a start behind a paused parent whose sub-run lost its owner says so, and attention names the sub-run', async () => {
     const parent = await pending('build', 'issue-1');
     await claimPendingWorkflowRun(parent);
     const child = await createWorkflowRun({
@@ -572,7 +586,12 @@ describe('one run of a workflow per item', () => {
       owner: 'unreachable',
     });
     expect(queue).toEqual([
-      expect.objectContaining({ kind: 'owner_lost', observedStatus: 'paused' }),
+      expect.objectContaining({
+        kind: 'owner_lost',
+        observedStatus: 'running',
+        item: expect.objectContaining({ key: 'issue-1' }),
+        run: expect.objectContaining({ id: child.id, parentRunId: parent }),
+      }),
     ]);
   });
 

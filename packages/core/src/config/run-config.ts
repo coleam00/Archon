@@ -81,6 +81,10 @@ const keyClassifications = {
     kind: 'unavailable',
     reason: 'the item tracker is install-scoped and has no per-run consumer',
   },
+  githubApp: {
+    kind: 'unavailable',
+    reason: 'GitHub App token scope is install-scoped and applied when a token is minted',
+  },
   retention: {
     kind: 'unavailable',
     reason: 'run-file retention is install-scoped and has no per-run consumer',
@@ -92,6 +96,14 @@ const keyClassifications = {
   recommendedWorkflows: {
     kind: 'unavailable',
     reason: 'recommended workflows are listing-only and have no run consumer',
+  },
+  chat: {
+    kind: 'unavailable',
+    reason: 'chat plugins are install-scoped and loaded when the server starts',
+  },
+  forge: {
+    kind: 'unavailable',
+    reason: 'forge plugins are install-scoped and found before a run starts',
   },
 } as const satisfies Record<ConfigKey, KeyClassification>;
 

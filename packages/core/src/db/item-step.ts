@@ -23,12 +23,26 @@ import {
   startCause,
   type StartCause,
 } from '@archon/workflows/schemas/resource-start';
-import { getDialect } from './connection';
+import { getDatabaseType, getDialect } from './connection';
 import type { TransactionQuery } from './resource-slots';
 
-/** SQL true when run `alias` is a step of its item, not a run that observes it. */
+/**
+ * SQL true when run `alias` is a step of its item, not a run that observes it. On SQLite the
+ * metadata is text that may not parse: such a run reads as a step, as it does to a binary
+ * that knows no `observes_item`, instead of failing the read. `idx_workflow_runs_item_steps`
+ * has this term as its predicate (`sqlite-migrations.ts`, `000_combined.sql`), so a read that
+ * states it seeks an item's steps by that index.
+ */
 export function stepRun(alias: string): string {
-  return `${getDialect().jsonText(`${alias}.metadata`, OBSERVES_ITEM_METADATA_KEY)} IS NULL`;
+  return `${recordedText(`${alias}.metadata`, OBSERVES_ITEM_METADATA_KEY)} IS NULL`;
+}
+
+/** SQL for a metadata key's value as text, or NULL when the metadata does not parse (SQLite). */
+export function recordedText(column: string, key: string): string {
+  const value = getDialect().jsonText(column, key);
+  return getDatabaseType() === 'sqlite'
+    ? `CASE WHEN json_valid(${column}) THEN ${value} END`
+    : value;
 }
 
 /**

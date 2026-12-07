@@ -1,11 +1,12 @@
 import type { ResolvedRunContinuation } from '../../operations/workflow-continuation';
+import type { LaunchReporter } from '../../operations/workflow/launch-outcome';
 import * as sqlIsolation from '@archon/core/db/isolation-environments';
 import type { RunModelOverrides } from '@archon/workflows/model-validation';
 import type { prepareRunAiConfiguration } from '@archon/workflows/run-preflight';
 import type { CapturedSourceOwner, PreparedWorkflowSource } from '@archon/workflows/run-source';
 import type { WorkflowRunConfigInput } from '@archon/workflows/schemas/run-config';
 import type { ResolvedWorkflow, WorkflowSource } from '@archon/workflows/schemas/workflow';
-import type { RunActor } from '../../operations/run-authorization';
+import { executionUserIdOf, type StartActor } from '../../operations/run-authorization';
 import type {
   resolveRegisteredWorktree,
   resolveWorkflowAdoption,
@@ -34,6 +35,8 @@ export interface WorkflowDispatchOptions {
   /** Between-run continuation (#2747): adopt/supersede target, if declared. */
   adoptRunId?: string;
   supersedesRunId?: string;
+  /** The run route's `HandleMessageContext.onLaunchOutcome`. */
+  reportLaunch?: LaunchReporter;
 }
 
 /** The values one dispatch reads everywhere and nothing reassigns. */
@@ -44,7 +47,7 @@ export interface DispatchScope {
   readonly conversationId: string;
   readonly conversation: Conversation;
   readonly codebase: Codebase;
-  readonly actor: RunActor;
+  readonly actor: StartActor;
   readonly userId: string | undefined;
   readonly isolationHints: HandleMessageContext['isolationHints'] | undefined;
   readonly source: WorkflowSource | undefined;
@@ -72,7 +75,7 @@ export interface DispatchTarget {
   conversation: Conversation;
   codebase: Codebase;
   request: WorkflowRequest;
-  actor: RunActor;
+  actor: StartActor;
   isolationHints?: HandleMessageContext['isolationHints'];
   /**
    * Discovery source of the workflow — telemetry only (bundled workflows
@@ -85,7 +88,7 @@ export interface DispatchTarget {
 
 export function createDispatchScope(target: DispatchTarget): DispatchScope {
   const { owner, platform, conversationId, conversation, codebase, request, actor } = target;
-  const userId = actor.kind === 'user' ? actor.userId : undefined;
+  const userId = executionUserIdOf(actor);
   // The codebase's stored default branch — the $BASE_BRANCH fallback for every
   // executeWorkflow dispatch (repo config worktree.baseBranch still wins).
   const codebaseBaseBranch = codebase.default_branch?.trim() || undefined;

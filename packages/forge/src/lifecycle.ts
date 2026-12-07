@@ -386,6 +386,24 @@ export const prThreadResolveRequestSchema = requestBase.extend({
   ref: prRefSchema,
   thread: text,
 });
+/**
+ * The commit at a pull request's head, and a ref that brings it into a clone of `ref.repo`.
+ *
+ * `ref` names a ref in the pull request's own repository that the forge keeps at the
+ * head, wherever the head branch lives (a fork included), so fetching it from that
+ * repository's remote gets the head. A plugin whose forge keeps no such ref does not
+ * advertise `pr.head`, and the host refuses the request as `unsupported_op`. A pull
+ * request the forge does not have is a `not_found` error, never an answer.
+ */
+export const prHeadRequestSchema = requestBase.extend({
+  op: z.literal('pr.head'),
+  ref: prRefSchema,
+});
+export const prHeadSchema = z.object({
+  pr: prRefSchema,
+  revision: gitObjectIdSchema,
+  ref: z.string().regex(/^refs\/\S+$/, 'ref must be a full ref name under refs/'),
+});
 /** Every file a pull request changes, read in full: a partial list could hide a changed test. */
 export const prFilesRequestSchema = requestBase.extend({
   op: z.literal('pr.files'),
@@ -518,6 +536,7 @@ export const lifecycleReadRequestSchemas = [
   workItemSearchRequestSchema,
   workItemCommentsRequestSchema,
   prMergeStateRequestSchema,
+  prHeadRequestSchema,
   prFilesRequestSchema,
   repoFileRequestSchema,
   actorSelfRequestSchema,
@@ -720,6 +739,7 @@ export const lifecycleReadResultSchemas = [
   z.object({ op: workItemSearchRequestSchema.shape.op, value: workItemSearchSchema }),
   z.object({ op: workItemCommentsRequestSchema.shape.op, value: workItemCommentsSchema }),
   z.object({ op: prMergeStateRequestSchema.shape.op, value: prMergeStateSchema }),
+  z.object({ op: prHeadRequestSchema.shape.op, value: prHeadSchema }),
   z.object({ op: prFilesRequestSchema.shape.op, value: prFilesSchema }),
   z.object({ op: repoFileRequestSchema.shape.op, value: repoFileSchema }),
   z.object({ op: actorSelfRequestSchema.shape.op, value: actorSelfSchema }),

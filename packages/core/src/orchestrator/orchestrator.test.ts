@@ -34,6 +34,7 @@ import type * as ConfigLoader from '../config/config-loader';
 import type * as WorkflowDiscovery from '@archon/workflows/workflow-discovery';
 import type * as WorkflowExecutor from '@archon/workflows/executor';
 import type * as WorkflowRouter from '@archon/workflows/router';
+import { quoteCommandArg } from '../utils/command-args';
 import type * as WorkflowSourceRoot from '../utils/workflow-source-root';
 import type * as IsolationResolver from './dispatch/isolation-resolver';
 import type * as BackgroundDispatch from './dispatch/background';
@@ -55,9 +56,13 @@ async function canonicalizeForTest(p: string): Promise<string> {
   return await realpath(absolute).catch(() => absolute);
 }
 const { getProjectStoragePaths, resolveProjectStorageKey } = await import('@archon/paths');
-const mockCanonicalizeProjectPath = mock(canonicalizeForTest);
+const mockCanonicalPath = mock(canonicalizeForTest);
+const realCanonicalPath = await import('@archon/paths/canonical-path');
+mock.module('@archon/paths/canonical-path', () => ({
+  ...realCanonicalPath,
+  canonicalPath: mockCanonicalPath,
+}));
 mock.module('@archon/paths', () => ({
-  canonicalizeProjectPath: mockCanonicalizeProjectPath,
   getProjectStoragePaths,
   resolveProjectStorageKey,
   captureApprovalResolved: () => undefined,
@@ -127,6 +132,7 @@ const mockRepairCodebaseRegistration = mock<typeof CodebaseDb.repairCodebaseRegi
 );
 const mockUpdateCodebase = mock<typeof CodebaseDb.updateCodebase>(() => Promise.resolve());
 
+const mockFindCodebaseByDefaultCwd = mock(async (_cwd: string): Promise<Codebase | null> => null);
 mock.module('../db/codebases', () => ({
   getCodebase: mockGetCodebase,
   listCodebases: mockListCodebases,
@@ -140,6 +146,7 @@ mock.module('../db/codebases', () => ({
   createCodebase: mockCreateCodebase,
   updateCodebase: mockUpdateCodebase,
   repairCodebaseRegistration: mockRepairCodebaseRegistration,
+  findCodebaseByDefaultCwd: (cwd: string) => mockFindCodebaseByDefaultCwd(cwd),
 }));
 
 // Registration itself is covered in ../handlers; these tests cover how chat routes to it.
@@ -159,6 +166,21 @@ const mockRegisterRepository = mock(async (path: string, options: { name?: strin
 mock.module('../handlers/sql-registration', () => ({
   registerFolder: mockRegisterFolder,
   registerRepository: mockRegisterRepository,
+}));
+// Chat registers through the one local-path rule, which calls these two.
+const realClone = await import('../handlers/clone');
+mock.module('../handlers/clone', () => ({
+  ...realClone,
+  registerFolder: (_codebases: unknown, path: string, name?: string) =>
+    mockRegisterFolder(path, name),
+  registerRepository: (_codebases: unknown, path: string, options?: { name?: string }) =>
+    mockRegisterRepository(path, options),
+}));
+// No project holds these tests' checkouts through Git; ../db tests prove that lookup.
+const realResolver = await import('../services/codebase-checkout-resolver');
+mock.module('../services/codebase-checkout-resolver', () => ({
+  ...realResolver,
+  findRegisteredCheckout: async () => null,
 }));
 
 const mockGetActiveSession = mock<typeof SessionDb.getActiveSession>(() => Promise.resolve(null));
@@ -285,7 +307,12 @@ const mockPiEnvVars: Record<string, readonly string[]> = {
   openai: ['OPENAI_API_KEY'],
 };
 
+const { processScopedProviderSettings } = await import(
+  '../../../providers/src/maintained-descriptors'
+);
+
 mock.module('@archon/providers', () => ({
+  processScopedProviderSettings,
   providerRegistry,
   getRegistration: () => ({
     parseConfig: (raw: Record<string, unknown>) => raw,
@@ -699,8 +726,8 @@ function clearAllMocks(): void {
   // Reset, not clear: a `mockImplementationOnce` that its test never reached
   // (because the handler returned early) would otherwise be consumed by the
   // next test and report a second, misleading failure.
-  mockCanonicalizeProjectPath.mockReset();
-  mockCanonicalizeProjectPath.mockImplementation(canonicalizeForTest);
+  mockCanonicalPath.mockReset();
+  mockCanonicalPath.mockImplementation(canonicalizeForTest);
   mockGenerateAndSetTitle.mockClear();
   mockClient.sendQuery.mockClear();
   mockClient.getType.mockClear();
@@ -1167,17 +1194,22 @@ describe('orchestrator-agent handleMessage', () => {
       expect(sentMessage).toContain('Final summary');
     });
 
-    test('filters emoji tool indicators from batch response', async () => {
+    test('leaves tool calls out of the batch response by their event type, not their text', async () => {
       mockClient.sendQuery.mockImplementation(async function* () {
-        yield { type: 'agent_message_chunk', text: '🔧 BASH\nnpm test\n\nClean summary here' };
+        yield {
+          type: 'tool_call',
+          toolCallId: 'call-1',
+          name: 'Bash',
+          rawInput: { command: 'npm test' },
+        };
+        yield { type: 'agent_message_chunk', text: '🔍 Findings\n\nClean summary here' };
         yield { type: 'result', sessionId: 'session-id' };
       });
 
       await handleMessage(platform, 'chat-456', 'run tests', { actor: operator });
 
-      const sentMessage = platform.sendMessage.mock.calls[0][1] as string;
-      expect(sentMessage).not.toContain('🔧');
-      expect(sentMessage).toContain('Clean summary');
+      expect(platform.sendMessage).toHaveBeenCalledTimes(1);
+      expect(platform.sendMessage.mock.calls[0][1]).toBe('🔍 Findings\n\nClean summary here');
     });
 
     test('sends nothing when AI returns empty response', async () => {
@@ -1510,7 +1542,8 @@ describe('orchestrator-agent handleMessage', () => {
               kind: kind === 'repo' ? 'folder' : 'repo',
             },
           ]);
-          await handleMessage(platform, 'chat-456', '/register-project my-app /new/path', {
+          const folder = kind === 'folder' ? '--folder ' : '';
+          await handleMessage(platform, 'chat-456', `/register-project ${folder}my-app /new/path`, {
             actor: operator,
           });
           expect(mockRepairCodebaseRegistration).toHaveBeenCalledWith(mockCodebase.id, {
@@ -1538,9 +1571,9 @@ describe('orchestrator-agent handleMessage', () => {
       'GIT_TRACE2_PERF',
       'GIT_TRACE_SETUP',
     ]) {
-      test(`/register-project on a real non-git dir creates a folder project with ${trace || 'no tracing'}`, async () => {
+      test(`/register-project refuses a real non-git dir without --folder with ${trace || 'no tracing'}`, async () => {
         const projectPath = await mkdtemp(join(tmpdir(), 'archon-register-folder-'));
-        const canonicalPath = await mockCanonicalizeProjectPath(projectPath);
+        const canonicalPath = await mockCanonicalPath(projectPath);
         const previousTrace = trace ? process.env[trace] : undefined;
         if (trace) process.env[trace] = '1';
         try {
@@ -1551,10 +1584,11 @@ describe('orchestrator-agent handleMessage', () => {
             actor: operator,
           });
 
-          expect(mockRegisterFolder).toHaveBeenCalledWith(canonicalPath, 'my-app');
+          expect(mockRegisterFolder).not.toHaveBeenCalled();
+          expect(mockRegisterRepository).not.toHaveBeenCalled();
           expect(platform.sendMessage).toHaveBeenCalledWith(
             'chat-456',
-            expect.stringContaining('registered successfully')
+            `Not a git repository: ${canonicalPath}\nTo register it as a folder project, run /register-project --folder "my-app" ${quoteCommandArg(canonicalPath)}`
           );
         } finally {
           if (trace) {
@@ -1568,7 +1602,7 @@ describe('orchestrator-agent handleMessage', () => {
 
     for (const target of ['normalTarget', 'eventTarget', 'perfTarget']) {
       for (const destination of [1, 2]) {
-        test(`/register-project registers a non-git folder with global trace2.${target}=${destination}`, async () => {
+        test(`/register-project refuses a non-git dir with global trace2.${target}=${destination}`, async () => {
           const projectPath = await mkdtemp(join(tmpdir(), 'archon-global-trace-'));
           const configPath = join(projectPath, 'gitconfig');
           const previousConfig = process.env.GIT_CONFIG_GLOBAL;
@@ -1580,13 +1614,10 @@ describe('orchestrator-agent handleMessage', () => {
             await handleMessage(platform, 'chat-456', `/register-project my-app ${projectPath}`, {
               actor: operator,
             });
-            expect(mockRegisterFolder).toHaveBeenCalledWith(
-              await mockCanonicalizeProjectPath(projectPath),
-              'my-app'
-            );
+            expect(mockRegisterFolder).not.toHaveBeenCalled();
             expect(platform.sendMessage).toHaveBeenCalledWith(
               'chat-456',
-              expect.stringContaining('registered successfully')
+              expect.stringContaining('Not a git repository')
             );
           } finally {
             if (previousConfig === undefined) delete process.env.GIT_CONFIG_GLOBAL;
@@ -1601,7 +1632,7 @@ describe('orchestrator-agent handleMessage', () => {
       const projectPath = await mkdtemp(join(tmpdir(), 'archon-register-project-'));
       // handleRegisterProject canonicalizes before storing (macOS tmpdir lives
       // under /var → /private/var), so the stored default_cwd is canonical.
-      const canonicalPath = await mockCanonicalizeProjectPath(projectPath);
+      const canonicalPath = await mockCanonicalPath(projectPath);
       const repoSpy = spyOn(git, 'findRepoRoot').mockResolvedValue(git.toRepoPath(canonicalPath));
       try {
         mockExistsSync.mockReturnValue(true);
@@ -1615,6 +1646,66 @@ describe('orchestrator-agent handleMessage', () => {
       } finally {
         repoSpy.mockRestore();
         await removeTempTree(projectPath);
+      }
+    });
+
+    test('/register-project persists the git root under the requested name', async () => {
+      const root = await canonicalizeForTest('/work/app');
+      const repoSpy = spyOn(git, 'findRepoRoot').mockResolvedValue(git.toRepoPath(root));
+      try {
+        mockExistsSync.mockReturnValue(true);
+        mockListCodebases.mockResolvedValue([]);
+        await handleMessage(platform, 'chat-456', '/register-project my-app /work/app/pkg', {
+          actor: operator,
+        });
+        expect(mockRegisterRepository).toHaveBeenCalledWith(root, { name: 'my-app' });
+        expect(mockRegisterFolder).not.toHaveBeenCalled();
+      } finally {
+        repoSpy.mockRestore();
+      }
+    });
+
+    test('/register-project repairs a legacy row from a subdirectory to the git root', async () => {
+      const root = await canonicalizeForTest('/work/app');
+      const repoSpy = spyOn(git, 'findRepoRoot').mockResolvedValue(git.toRepoPath(root));
+      try {
+        mockExistsSync.mockReturnValue(true);
+        mockListCodebases.mockResolvedValue([
+          { ...mockCodebase, name: 'my-app', default_cwd: 'legacy/path', kind: 'repo' },
+        ]);
+        await handleMessage(platform, 'chat-456', '/register-project my-app /work/app/pkg', {
+          actor: operator,
+        });
+        expect(mockRepairCodebaseRegistration).toHaveBeenCalledWith(mockCodebase.id, {
+          default_cwd: root,
+          kind: 'repo',
+        });
+        expect(mockCreateCodebase).not.toHaveBeenCalled();
+      } finally {
+        repoSpy.mockRestore();
+      }
+    });
+
+    test('/register-project answers a registered path whose directory is gone', async () => {
+      mockExistsSync.mockReturnValue(false);
+      mockListCodebases.mockResolvedValue([]);
+      const gone = await canonicalizeForTest('/gone/app');
+      mockFindCodebaseByDefaultCwd.mockResolvedValueOnce({
+        ...mockCodebase,
+        name: 'my-app',
+        default_cwd: gone,
+      });
+      try {
+        await handleMessage(platform, 'chat-456', '/register-project my-app /gone/app', {
+          actor: operator,
+        });
+        expect(platform.sendMessage).toHaveBeenCalledWith(
+          'chat-456',
+          expect.stringContaining('is already registered')
+        );
+        expect(mockRegisterRepository).not.toHaveBeenCalled();
+      } finally {
+        mockExistsSync.mockReturnValue(true);
       }
     });
 
@@ -1650,15 +1741,20 @@ describe('orchestrator-agent handleMessage', () => {
     // exposed the split.
     test('/register-project stores exactly the shared canonicalizer output', async () => {
       const suppliedPath = await mkdtemp(join(tmpdir(), 'archon-register-supplied-'));
-      const canonicalPath = await mkdtemp(join(tmpdir(), 'archon-register-canonical-'));
-      mockCanonicalizeProjectPath.mockImplementationOnce(() => Promise.resolve(canonicalPath));
+      const canonicalPath = await realpath(
+        await mkdtemp(join(tmpdir(), 'archon-register-canonical-'))
+      );
+      mockCanonicalPath.mockImplementationOnce(() => Promise.resolve(canonicalPath));
       try {
         mockExistsSync.mockReturnValue(true);
         mockListCodebases.mockResolvedValue([]);
 
-        await handleMessage(platform, 'chat-456', `/register-project my-app ${suppliedPath}`, {
-          actor: operator,
-        });
+        await handleMessage(
+          platform,
+          'chat-456',
+          `/register-project --folder my-app ${suppliedPath}`,
+          { actor: operator }
+        );
 
         expect(mockRegisterFolder).toHaveBeenCalledWith(canonicalPath, 'my-app');
       } finally {
@@ -1672,16 +1768,21 @@ describe('orchestrator-agent handleMessage', () => {
     // rejected a path that exists — and validated a different string than the one
     // it would have stored.
     test('/register-project validates the canonical path, not the raw argument', async () => {
-      const realPath = await mkdtemp(join(tmpdir(), 'archon-register-tilde-'));
-      mockCanonicalizeProjectPath.mockImplementationOnce(() => Promise.resolve(realPath));
+      const realPath = await realpath(await mkdtemp(join(tmpdir(), 'archon-register-tilde-')));
+      mockCanonicalPath.mockImplementationOnce(() => Promise.resolve(realPath));
       // Only the canonical path exists; the literal argument does not.
       mockExistsSync.mockImplementation(p => p.toString() === realPath);
       try {
         mockListCodebases.mockResolvedValue([]);
 
-        await handleMessage(platform, 'chat-456', '/register-project my-app ~/some-project', {
-          actor: operator,
-        });
+        await handleMessage(
+          platform,
+          'chat-456',
+          '/register-project --folder my-app ~/some-project',
+          {
+            actor: operator,
+          }
+        );
 
         expect(mockRegisterFolder).toHaveBeenCalledWith(realPath, 'my-app');
       } finally {
@@ -1693,7 +1794,7 @@ describe('orchestrator-agent handleMessage', () => {
     test('/update-project stores exactly the shared canonicalizer output', async () => {
       const suppliedPath = await mkdtemp(join(tmpdir(), 'archon-update-supplied-'));
       const canonicalPath = await mkdtemp(join(tmpdir(), 'archon-update-canonical-'));
-      mockCanonicalizeProjectPath.mockImplementationOnce(() => Promise.resolve(canonicalPath));
+      mockCanonicalPath.mockImplementationOnce(() => Promise.resolve(canonicalPath));
       try {
         mockExistsSync.mockReturnValue(true);
         mockListCodebases.mockResolvedValue([mockCodebase]);

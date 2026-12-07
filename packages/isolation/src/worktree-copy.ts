@@ -1,8 +1,8 @@
 /**
  * Worktree file copy utility
  *
- * Copies git-ignored files from the canonical repo to a new worktree
- * based on configuration in .archon/config.yaml
+ * Copies the files listed under `worktree.copyFiles` in .archon/config.yaml from
+ * the canonical repo to a new worktree
  */
 
 import { copyFile, cp, stat, mkdir } from 'fs/promises';
@@ -19,24 +19,6 @@ function getLog(): ReturnType<typeof createLogger> {
 export interface CopyFileEntry {
   source: string;
   destination: string;
-}
-
-/**
- * Parse a copy file entry from config.
- * Each entry is a path to a git-ignored file or directory to copy into worktrees.
- *
- * @param entry - Config entry like ".env" or "data/fixtures/"
- * @returns Parsed source and destination (always identical)
- * @throws Error if entry is empty
- */
-export function parseCopyFileEntry(entry: string): CopyFileEntry {
-  const trimmed = entry.trim();
-
-  if (!trimmed) {
-    throw new Error('Copy entry cannot be empty');
-  }
-
-  return { source: trimmed, destination: trimmed };
 }
 
 /**
@@ -161,18 +143,9 @@ export async function copyWorktreeFiles(
 ): Promise<CopyFileEntry[]> {
   const copied: CopyFileEntry[] = [];
 
-  for (const fileConfig of copyFiles) {
-    try {
-      const entry = parseCopyFileEntry(fileConfig);
-      const success = await copyWorktreeFile(canonicalRepoPath, worktreePath, entry);
-      if (success) {
-        copied.push(entry);
-      }
-    } catch (parseError) {
-      // Invalid config entry - log and continue with other entries
-      const err = parseError as Error;
-      getLog().error({ entry: fileConfig, err }, 'invalid_config_entry');
-    }
+  for (const path of copyFiles) {
+    const entry = { source: path, destination: path };
+    if (await copyWorktreeFile(canonicalRepoPath, worktreePath, entry)) copied.push(entry);
   }
 
   return copied;

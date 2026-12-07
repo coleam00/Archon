@@ -3,6 +3,7 @@ import {
   type ProviderRegistry,
   type PreparedStrictSchemaIssue,
   findPreparedStrictSchemaIssues,
+  requireProvider,
 } from '@archon/provider-contract';
 import {
   type AgentNode,
@@ -13,10 +14,17 @@ import {
   type LoopNode,
   type ResolvedWorkflow,
   isOutputFormatEnforced,
+  sessionCapabilityProblem,
 } from '../schemas';
 import type { ResolvedAiProfile } from '../model-validation';
-import { resolveNodeModel, resolveNodeModelScope } from '../node-model-resolution';
+import {
+  type WorkflowModelScope,
+  loopGroupBodyModelScope,
+  resolveNodeModel,
+  resolveNodeModelScope,
+} from '../node-model-resolution';
 import { gateReworkNode } from '../gate-rework';
+import { readComposedFanOutBody } from '../compiled-command';
 import {
   type ScopedCapability,
   scopedCapabilityMismatchMessage,
@@ -33,6 +41,8 @@ export type ProviderInvocation =
   | { kind: 'invokes'; node: AgentNode | LoopNode }
   | { kind: 'group'; node: LoopGroupNode }
   | { kind: 'gate_rework'; node: GateNode; rework: AgentNode }
+  /** A composed fan-out: each instance runs `body` in the fan-out's own scope. */
+  | { kind: 'composed'; body: readonly DagNode[] }
   | { kind: 'none' };
 
 /**
@@ -53,20 +63,126 @@ export function providerInvocation(node: DagNode | IncludeDirective): ProviderIn
         ? { kind: 'gate_rework', node, rework: gateReworkNode(node, rework.prompt) }
         : { kind: 'none' };
     }
+    case 'compose_fan_out': {
+      const body = readComposedFanOutBody(node);
+      return body ? { kind: 'composed', body } : { kind: 'none' };
+    }
     case 'exec':
     case 'halt':
     case 'wait':
     case 'workflow':
-    case 'compose_fan_out':
     case 'include':
       return { kind: 'none' };
   }
 }
 
+/** One node that can reach a provider, and what resolving its provider gave. */
+export interface ProviderInvokingNode {
+  /** The authored node: an agent, loop, loop_group, or a gate with a rework turn. */
+  node: DagNode;
+  /** The node the provider runs: `node` itself, or a gate's rework turn. */
+  invoked: DagNode;
+  /**
+   * The `persist_sessions` default the node runs with: the workflow's at top level and
+   * in a composed fan-out body, false inside a loop_group body, which the executor runs
+   * without it.
+   */
+  persistSessionsDefault: boolean;
+  /**
+   * The run's own resolution of `invoked`; a group's body inherits its scope. Only a group
+   * resolves without a provider: any other node then fails with `NoDefaultProviderError`.
+   */
+  resolved:
+    | { ok: true; resolution: ReturnType<typeof resolveNodeModelScope> }
+    | { ok: false; error: unknown };
+}
+
+/** Where a provider walk starts: the run's workflow-level scope and defaults. */
+export interface ProviderWalkStart {
+  scope: WorkflowModelScope;
+  assistantModels: Readonly<Record<string, string | undefined>>;
+  aiProfile: ResolvedAiProfile | undefined;
+  /**
+   * Given, a node whose provider is not installed fails to resolve, as a run refuses it. A
+   * group is exempt: it calls no provider itself.
+   */
+  providers?: ProviderRegistry;
+  /** The workflow-level `persist_sessions` default. */
+  persistSessions: boolean;
+}
+
 /**
- * Walk every node (including loop_group bodies) that can invoke a provider, as
- * {@link providerInvocation} classifies it. For each visited node the resolved provider
- * is passed to `visit`; a gate is visited with its rework turn's provider.
+ * Walk every node that can invoke a provider, as {@link providerInvocation} classifies
+ * it, resolving each with the chain the run dispatches with. A loop_group body inherits
+ * the group's resolved provider, model and preset, as `executeLoopGroupNode` gives it,
+ * and no `persist_sessions` default; a group that fails to resolve leaves its body on
+ * the enclosing scope. A composed fan-out body runs in the fan-out's own scope, as each
+ * instance does. Resolution failures are handed to `visit`, not thrown, so a caller
+ * that reports every problem can keep walking.
+ */
+export function walkProviderInvokingNodes(
+  nodes: readonly (DagNode | IncludeDirective)[],
+  start: ProviderWalkStart,
+  visit: (entry: ProviderInvokingNode) => void
+): void {
+  const { scope, persistSessions } = start;
+  for (const node of nodes) {
+    const invocation = providerInvocation(node);
+    if (invocation.kind === 'none') continue;
+    if (invocation.kind === 'composed') {
+      walkProviderInvokingNodes(invocation.body, start, visit);
+      continue;
+    }
+    const invoked = invocation.kind === 'gate_rework' ? invocation.rework : invocation.node;
+    const resolved = resolveInvoked(invoked, invocation.kind === 'group', start);
+    visit({ node: invocation.node, invoked, resolved, persistSessionsDefault: persistSessions });
+    if (invocation.kind !== 'group') continue;
+    walkProviderInvokingNodes(
+      invocation.node.loop_group.nodes,
+      {
+        ...start,
+        scope: resolved.ok ? loopGroupBodyModelScope(scope, resolved.resolution) : scope,
+        persistSessions: false,
+      },
+      visit
+    );
+  }
+}
+
+function resolveInvoked(
+  invoked: DagNode,
+  isGroup: boolean,
+  { scope, assistantModels, aiProfile, providers }: ProviderWalkStart
+): ProviderInvokingNode['resolved'] {
+  try {
+    if (isGroup) {
+      const resolution = resolveNodeModelScope(invoked, scope, assistantModels, aiProfile);
+      return { ok: true, resolution };
+    }
+    const resolution = resolveNodeModel(invoked, scope, assistantModels, aiProfile);
+    if (providers) requireProvider(providers, resolution.provider);
+    return { ok: true, resolution };
+  } catch (error) {
+    return { ok: false, error };
+  }
+}
+
+/** The scope a preflight walk starts from: only the provider is known. */
+function workflowProviderScope(workflowProvider: string | undefined): WorkflowModelScope {
+  return {
+    provider: workflowProvider,
+    providerOrigin: 'workflow',
+    model: undefined,
+    preset: undefined,
+    tier: undefined,
+    effort: undefined,
+  };
+}
+
+/**
+ * Visit every provider-invoking node with its resolved provider, throwing as the run
+ * would: on a model ref that does not resolve, and on a node with no provider at all.
+ * A loop_group without one is skipped; its body nodes then fail on their own.
  * Unknown providers are passed through — the caller decides how to handle them.
  */
 export function visitProviderInvokingNodes(
@@ -75,52 +191,20 @@ export function visitProviderInvokingNodes(
   aiProfile: ResolvedAiProfile | undefined,
   visit: (node: DagNode, provider: string) => void
 ): void {
-  const resolve = (node: DagNode): string =>
-    resolveNodeModel(
-      node,
-      {
-        provider: workflowProvider,
-        providerOrigin: 'workflow',
-        model: undefined,
-        preset: undefined,
-        tier: undefined,
-        effort: undefined,
-      },
-      {},
-      aiProfile
-    ).provider;
-  for (const node of nodes) {
-    const invocation = providerInvocation(node);
-    switch (invocation.kind) {
-      case 'none':
-        break;
-      case 'invokes':
-        visit(invocation.node, resolve(invocation.node));
-        break;
-      case 'gate_rework':
-        visit(invocation.node, resolve(invocation.rework));
-        break;
-      case 'group': {
-        const group = invocation.node;
-        const groupProvider = resolveNodeModelScope(
-          group,
-          {
-            provider: workflowProvider,
-            providerOrigin: 'workflow',
-            model: undefined,
-            preset: undefined,
-            tier: undefined,
-            effort: undefined,
-          },
-          {},
-          aiProfile
-        ).provider;
-        if (groupProvider !== undefined) visit(group, groupProvider);
-        visitProviderInvokingNodes(group.loop_group.nodes, groupProvider, aiProfile, visit);
-        break;
-      }
+  walkProviderInvokingNodes(
+    nodes,
+    {
+      scope: workflowProviderScope(workflowProvider),
+      assistantModels: {},
+      aiProfile,
+      persistSessions: false,
+    },
+    ({ node, resolved }) => {
+      if (!resolved.ok) throw resolved.error;
+      const { provider } = resolved.resolution;
+      if (provider !== undefined) visit(node, provider);
     }
-  }
+  );
 }
 
 /**
@@ -218,15 +302,16 @@ export function collectStrictSchemaViolations(
 /**
  * Refuse a run before ANY node runs, so no node spends (and no container work starts) in
  * a run that a later node would fail: a node whose MCP servers, skills or plugins cannot
- * load, a container run whose AI nodes resolve to a provider that cannot spawn in-container
- * (no silent downgrade to the host: the user asked for isolation and must get it or a
+ * load, a `context: same` or `persist_session` node whose provider cannot resume a
+ * session, a container run whose AI nodes resolve to a provider that cannot spawn
+ * in-container (no silent downgrade to the host: the user asked for isolation and must get it or a
  * clear error), or an AI node whose `output_format` a strict provider rejects at its first
  * turn (OpenAI/Codex requires explicit object properties and complete required coverage;
  * this applies on the host too).
  */
 export function assertRunCapabilities(
   providers: ProviderRegistry,
-  workflow: Pick<ResolvedWorkflow, 'name' | 'nodes'>,
+  workflow: Pick<ResolvedWorkflow, 'name' | 'nodes' | 'persist_sessions'>,
   workflowProvider: string | undefined,
   aiProfile: ResolvedAiProfile | undefined,
   execContext: ExecutionContext
@@ -240,6 +325,28 @@ export function assertRunCapabilities(
   if (capabilityMismatches.length > 0) {
     throw new Error(scopedCapabilityMismatchMessage(capabilityMismatches));
   }
+
+  walkProviderInvokingNodes(
+    workflow.nodes,
+    {
+      scope: workflowProviderScope(workflowProvider),
+      assistantModels: {},
+      aiProfile,
+      persistSessions: workflow.persist_sessions === true,
+    },
+    ({ node, resolved, persistSessionsDefault }) => {
+      const provider = resolved.ok ? resolved.resolution.provider : undefined;
+      const descriptor = provider === undefined ? undefined : providers.get(provider);
+      if (provider === undefined || !descriptor) return;
+      const problem = sessionCapabilityProblem(
+        node,
+        persistSessionsDefault,
+        provider,
+        descriptor.capabilities
+      );
+      if (problem?.level === 'error') throw new Error(problem.message);
+    }
+  );
 
   if (execContext.kind === 'container') {
     const incompatible = collectContainerIncompatibleProviders(

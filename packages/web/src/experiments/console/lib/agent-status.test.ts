@@ -41,10 +41,10 @@ describe('agentReadiness', () => {
     // dynamic agent, the catalog kind must win.
     const r = agentReadiness(
       agent({
-        id: 'opencode',
+        id: 'dynamic-agent',
         catalog: 'dynamic',
         ready: true,
-        credentials: [cred({ vendor: 'opencode', connected: 'api_key' })],
+        credentials: [cred({ vendor: 'some-backend', connected: 'api_key' })],
       })
     );
     expect(r.state).toBe('dynamic');
@@ -70,7 +70,7 @@ describe('agentReadiness', () => {
     expect(
       agentReadiness(
         agent({
-          id: 'copilot',
+          id: 'subscription-agent',
           ready: true,
           credentials: [
             cred({
@@ -160,7 +160,7 @@ describe('providerOptionHint', () => {
       ready: true,
       credentials: [cred({ vendor: 'anthropic', connected: 'api_key' })],
     }),
-    agent({ id: 'opencode', catalog: 'dynamic' }),
+    agent({ id: 'dynamic-agent', catalog: 'dynamic' }),
   ];
 
   test('multi-backend ready agent gets a backend count suffix', () => {
@@ -176,7 +176,7 @@ describe('providerOptionHint', () => {
   });
 
   test('dynamic agents and unknown ids get no suffix', () => {
-    expect(providerOptionHint(agents, 'opencode')).toBe('');
+    expect(providerOptionHint(agents, 'dynamic-agent')).toBe('');
     expect(providerOptionHint(agents, 'nope')).toBe('');
   });
 

@@ -50,7 +50,7 @@ import type {
   MessageChunk,
   ProviderCapabilities,
 } from '../types';
-import { sessionPreview, truncateToolOutput } from '@archon/provider-contract';
+import { sessionPreview, systemPromptText, truncateToolOutput } from '@archon/provider-contract';
 import { parseClaudeConfig, resolveSettingSources } from './config';
 import { CLAUDE_CAPABILITIES } from './capabilities';
 import { buildContainerSpawn } from './container-spawn';
@@ -161,14 +161,21 @@ export function buildRequestSubprocessEnv(
  * brings its own `systemPrompt`, and a chat turn's append lists the codebases
  * and workflows as they are now.
  */
-export function withPerRequestSystemPrompt(
-  systemPrompt: Options['systemPrompt']
-): Options['systemPrompt'] {
-  if (systemPrompt === undefined) return undefined;
-  if (typeof systemPrompt === 'string' || Array.isArray(systemPrompt)) {
-    return { type: 'custom', prompt: systemPrompt, snapshot: false };
+function claudeSystemPrompt(requestOptions: SendQueryOptions | undefined): Options['systemPrompt'] {
+  if (requestOptions?.systemPrompt !== undefined) {
+    return {
+      type: 'custom',
+      prompt: systemPromptText(requestOptions.systemPrompt),
+      snapshot: false,
+    };
   }
-  return { ...systemPrompt, snapshot: false };
+  const { appendSystemPrompt } = requestOptions ?? {};
+  return {
+    type: 'preset',
+    preset: 'claude_code',
+    ...(appendSystemPrompt !== undefined ? { append: appendSystemPrompt } : {}),
+    snapshot: false,
+  };
 }
 
 function getFirstEventTimeoutMs(): number {
@@ -361,13 +368,7 @@ function buildBaseClaudeOptions(
       : {}),
     permissionMode: 'bypassPermissions',
     allowDangerouslySkipPermissions: true,
-    systemPrompt: requestOptions?.systemPrompt ?? {
-      type: 'preset',
-      preset: 'claude_code',
-      ...(requestOptions?.appendSystemPrompt !== undefined
-        ? { append: requestOptions.appendSystemPrompt }
-        : {}),
-    },
+    systemPrompt: claudeSystemPrompt(requestOptions),
     settingSources,
     // Opt into the SDK's hook lifecycle frames so that tool-scoped hooks
     // (PreToolUse / PostToolUse / Stop / etc.) reach the workflow audit
@@ -557,7 +558,6 @@ async function* buildQueryOptions(
       apiKeyHelper: '',
     };
   }
-  options.systemPrompt = withPerRequestSystemPrompt(options.systemPrompt);
 
   const mcpNames = Object.keys(options.mcpServers ?? {});
   if (requestOptions?.nativeTools && requestOptions.nativeTools.length > 0) {

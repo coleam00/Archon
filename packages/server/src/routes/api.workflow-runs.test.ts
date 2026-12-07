@@ -44,6 +44,7 @@ import {
   startNodeExecution,
 } from '@archon/workflows/node-execution';
 import { serializeNodeStateRecord } from '@archon/workflows/node-record-serialization';
+import { runUsageReportSchema } from '@archon/workflows/schemas/run-usage-report';
 import { RUN_PROGRESS_MESSAGE_LENGTH } from '@archon/workflows/schemas/run-progress';
 import { describe, test, expect, beforeEach } from 'bun:test';
 import { dirname, join, sep } from 'path';
@@ -118,6 +119,132 @@ describe('workflow run API cost metadata', () => {
 });
 
 describe('workflow run API wait metadata', () => {
+  // Each case drives the two history reads itself, so every case starts from the empty
+  // history rather than from whatever the previous one left queued.
+  beforeEach(() => {
+    mockListWorkflowEvents.mockReset();
+    mockListWorkflowEvents.mockImplementation(async () => [] as MockWorkflowEvent[]);
+    mockListEventsForRuns.mockReset();
+    mockListEventsForRuns.mockImplementation(
+      async (runIds: readonly string[]) =>
+        new Map<string, MockWorkflowEvent[]>(runIds.map(id => [id, []]))
+    );
+  });
+
+  test.each([false, true])(
+    'run detail reports actual usage coverage beside unchanged metadata, partial=%s',
+    async partial => {
+      const run = {
+        ...MOCK_COMPLETED_RUN,
+        metadata: { total_cost_usd: partial ? 0.25 : 0.5, total_tokens_in: 8, total_tokens_out: 4 },
+      };
+      const events = ['build', 'review'].map((path, index) => {
+        const start = startNodeExecution({
+          runId: run.id,
+          path,
+          node: { id: path, kind: 'agent', source: { kind: 'inline', prompt: 'PRIVATE_PROMPT' } },
+          invocation: newNodeInvocation(),
+          provider: partial && index === 1 ? 'codex' : 'claude',
+        });
+        const end = finishNodeExecution(
+          start,
+          { status: 'completed' },
+          {
+            costUsd: partial && index === 1 ? undefined : 0.25,
+            tokens: { input: 4, output: 2 },
+            output: { text: 'PRIVATE_OUTPUT' },
+          }
+        );
+        if (partial && index === 1)
+          end.spend.costUsd = { source: 'unavailable', reason: 'unsupported' };
+        return {
+          ...serializeNodeStateRecord(end),
+          id: path,
+          created_at: '2026-11-25T00:00:00Z',
+          step_index: index,
+        };
+      });
+      mockGetWorkflowRun.mockImplementationOnce(async () => run);
+      mockListWorkflowEvents.mockImplementationOnce(async () => events);
+      mockListEventsForRuns.mockImplementationOnce(async () => new Map([[run.id, events]]));
+      const { app } = makeApp();
+      const response = await app.request(`/api/workflows/runs/${run.id}`);
+      expect(response.status).toBe(200);
+      const raw = (await response.json()) as { run: { usage: unknown } };
+      // Read on the raw payload: parsing drops what the schema does not declare, so an
+      // assertion made after it cannot fail.
+      expect(JSON.stringify(raw.run.usage)).not.toContain('PRIVATE_OUTPUT');
+      const body = workflowRunDetailSchema.parse(raw);
+      const usage = runUsageReportSchema.parse(body.run.usage);
+      expect(body.run.metadata).toEqual(run.metadata);
+      expect(usage.totals).toEqual({ usd: partial ? 0.25 : 0.5, inputTokens: 8, outputTokens: 4 });
+      expect(usage.coverage.usd).toMatchObject({
+        state: partial ? 'partial' : 'complete',
+        recordedNodes: partial ? 1 : 2,
+        expectedNodes: 2,
+      });
+      expect(usage.coverage.inputTokens.state).toBe('complete');
+      if (partial)
+        expect(usage.coverage.usd.gaps).toContainEqual(
+          expect.objectContaining({ path: 'review', reason: 'unsupported' })
+        );
+    }
+  );
+
+  test('a malformed root event answers 200 with unknown coverage, not a failed detail read', async () => {
+    const run = { ...MOCK_COMPLETED_RUN, metadata: {} };
+    mockGetWorkflowRun.mockImplementationOnce(async () => run);
+    // The strict read rejects a row whose data is not JSON, by a fixed name that carries no
+    // event text.
+    const unreadableRow = (): Error =>
+      Object.assign(new Error('Event evt-1 of run run-1 holds data that is not JSON'), {
+        name: 'UnreadableEventDataError',
+      });
+    mockListWorkflowEvents.mockImplementationOnce(async () => {
+      throw unreadableRow();
+    });
+    // The reader reads the batch, then retries the run alone; both reads fail.
+    const unreadable = async (): Promise<never> => {
+      throw unreadableRow();
+    };
+    mockListEventsForRuns.mockImplementationOnce(unreadable);
+    mockListEventsForRuns.mockImplementationOnce(unreadable);
+    const { app } = makeApp();
+    const response = await app.request(`/api/workflows/runs/${run.id}`);
+    expect(response.status).toBe(200);
+    const usage = runUsageReportSchema.parse(
+      workflowRunDetailSchema.parse(await response.json()).run.usage
+    );
+    // Nothing recorded: null, never a zero invented for a history that could not be read.
+    expect(usage.totals).toEqual({ usd: null, inputTokens: null, outputTokens: null });
+    for (const metric of ['usd', 'inputTokens', 'outputTokens'] as const) {
+      expect(usage.coverage[metric].state).toBe('unknown');
+      expect(usage.coverage[metric].gaps).toContainEqual(
+        expect.objectContaining({ reason: 'history_unavailable' })
+      );
+    }
+  });
+
+  test('an empty usage history reads as history_absent, not as an unreadable one', async () => {
+    const run = { ...MOCK_COMPLETED_RUN, metadata: {} };
+    mockGetWorkflowRun.mockImplementationOnce(async () => run);
+    const { app } = makeApp();
+    const response = await app.request(`/api/workflows/runs/${run.id}`);
+    expect(response.status).toBe(200);
+    const usage = runUsageReportSchema.parse(
+      workflowRunDetailSchema.parse(await response.json()).run.usage
+    );
+    expect(usage.totals).toEqual({ usd: null, inputTokens: null, outputTokens: null });
+    for (const metric of ['usd', 'inputTokens', 'outputTokens'] as const) {
+      expect(usage.coverage[metric].gaps).toContainEqual(
+        expect.objectContaining({ reason: 'history_absent' })
+      );
+      expect(usage.coverage[metric].gaps).not.toContainEqual(
+        expect.objectContaining({ reason: 'history_unavailable' })
+      );
+    }
+  });
+
   const attentionWait = {
     owner: 'loop_group' as const,
     nodeId: 'recover-ci',
@@ -146,6 +273,27 @@ describe('workflow run API wait metadata', () => {
     expect(apiWorkflowRunSchema.shape.metadata.parse({ custom: { nested: true } })).toEqual({
       custom: { nested: true },
     });
+  });
+});
+
+describe('workflow run API cancel node metadata', () => {
+  test('a run ended by its own cancel node keeps the node and its reason in both serializers', () => {
+    const cancelledByNode = { node_id: 'stop', reason: 'nothing to ship' };
+    const run = {
+      ...MOCK_RUNNING_RUN,
+      status: 'cancelled' as const,
+      metadata: { cancelled_by_node: cancelledByNode },
+    };
+    for (const [wire, schema] of [
+      [toApiWorkflowRun(run), apiWorkflowRunSchema],
+      [
+        toApiDashboardWorkflowRun(makeDashboardWorkflowRun(run), null, null),
+        apiDashboardWorkflowRunSchema,
+      ],
+    ] as const) {
+      expect(schema.safeParse(wire).success).toBe(true);
+      expect(wire.metadata.cancelled_by_node).toEqual(cancelledByNode);
+    }
   });
 });
 
@@ -380,7 +528,8 @@ describe('GET /api/workflows/runs/:runId/provider-events', () => {
     event: {
       type: 'tool_call_update',
       toolCallId: 'call-1',
-      status: 'completed',
+      status: 'failed',
+      refused: true,
       output: 'x'.repeat(16_384),
       outputTruncated: true,
     },
@@ -439,6 +588,7 @@ describe('GET /api/workflows/runs/:runId/provider-events', () => {
 describe('GET /api/workflows/runs/:runId', () => {
   beforeEach(() => {
     mockGetWorkflowRun.mockReset();
+    mockGetWorkflowRun.mockImplementation(async () => null);
     mockListWorkflowEvents.mockReset();
     mockGetConversationById.mockReset();
   });
@@ -473,7 +623,7 @@ describe('GET /api/workflows/runs/:runId', () => {
   );
 
   test('returns run with events for a known runId', async () => {
-    mockGetWorkflowRun.mockImplementationOnce(async () => MOCK_RUNNING_RUN);
+    mockGetWorkflowRun.mockImplementation(async () => MOCK_RUNNING_RUN);
     mockListWorkflowEvents.mockImplementationOnce(async () => MOCK_EVENTS);
     mockGetConversationById.mockImplementationOnce(async () => ({
       id: 'conv-uuid-1',
@@ -1442,5 +1592,170 @@ describe('GET /api/workflows/runs/by-worker/:platformId', () => {
     const { app } = makeApp();
     const response = await app.request('/api/workflows/runs/by-worker/unknown-id');
     expect(response.status).toBe(404);
+  });
+});
+
+describe('GET /api/workflows/runs/:runId adoption lineage', () => {
+  beforeEach(() => {
+    mockGetWorkflowRun.mockReset();
+    mockGetWorkflowRun.mockImplementation(async () => null);
+  });
+
+  test('includes adopted_by forward links oldest-first when later runs adopted this run', async () => {
+    const { mockFindAdoptingRuns } = await import('../test/api-workflow-runs-harness');
+    mockGetWorkflowRun.mockResolvedValueOnce({
+      ...MOCK_COMPLETED_RUN,
+      id: 'run-plan-1',
+      adopted_from_run_id: null,
+    });
+    mockListWorkflowEvents.mockResolvedValueOnce([]);
+    const olderStart = new Date('2026-11-28T10:00:00.000Z');
+    const newerStart = new Date('2026-11-28T11:00:00.000Z');
+    // findAdoptingRuns returns newest-first; route must project documented oldest-first order.
+    mockFindAdoptingRuns.mockResolvedValueOnce([
+      {
+        ...MOCK_COMPLETED_RUN,
+        id: 'run-plan-3',
+        workflow_name: 'archon-plan',
+        status: 'running',
+        started_at: newerStart,
+      },
+      {
+        ...MOCK_COMPLETED_RUN,
+        id: 'run-plan-2',
+        workflow_name: 'archon-plan',
+        status: 'completed',
+        started_at: olderStart,
+      },
+    ]);
+
+    const { app } = makeApp();
+    const response = await app.request('/api/workflows/runs/run-plan-1');
+    expect(response.status).toBe(200);
+    const body = (await response.json()) as {
+      run: { adopted_from_run_id: string | null; adopted_by: string[] };
+    };
+    expect(body.run.adopted_from_run_id).toBeNull();
+    expect(body.run.adopted_by).toEqual(['run-plan-2', 'run-plan-3']);
+  });
+
+  test('keeps supersessions and other projects out of adoption links', async () => {
+    const { mockFindAdoptingRuns } = await import('../test/api-workflow-runs-harness');
+    mockGetWorkflowRun.mockResolvedValueOnce(MOCK_COMPLETED_RUN);
+    mockListWorkflowEvents.mockResolvedValueOnce([]);
+    mockFindAdoptingRuns.mockResolvedValueOnce([
+      {
+        ...MOCK_COMPLETED_RUN,
+        id: 'run-adopted',
+        metadata: { continuation: { mode: 'adopt' } },
+      },
+      {
+        ...MOCK_COMPLETED_RUN,
+        id: 'run-superseded',
+        metadata: { continuation: { mode: 'supersede' } },
+      },
+      {
+        ...MOCK_COMPLETED_RUN,
+        id: 'run-other-project',
+        codebase_id: 'other-project',
+        metadata: { continuation: { mode: 'adopt' } },
+      },
+    ]);
+
+    const { app } = makeApp();
+    const response = await app.request('/api/workflows/runs/run-1');
+    expect(response.status).toBe(200);
+    const body = (await response.json()) as { run: { adopted_by: string[] } };
+    expect(body.run.adopted_by).toEqual(['run-adopted']);
+  });
+
+  test('projects a same-project adoption predecessor as continued_from_run_id', async () => {
+    const { mockFindAdoptingRuns } = await import('../test/api-workflow-runs-harness');
+    const current = {
+      ...MOCK_COMPLETED_RUN,
+      id: 'run-child',
+      codebase_id: 'project-1',
+      adopted_from_run_id: 'run-parent',
+      metadata: { continuation: { mode: 'adopt' } },
+    };
+    mockGetWorkflowRun.mockImplementation(async id =>
+      id === 'run-child'
+        ? current
+        : { ...MOCK_COMPLETED_RUN, id: 'run-parent', codebase_id: 'project-1' }
+    );
+    mockListWorkflowEvents.mockResolvedValueOnce([]);
+    mockFindAdoptingRuns.mockResolvedValueOnce([]);
+
+    const { app } = makeApp();
+    const response = await app.request('/api/workflows/runs/run-child');
+    expect(response.status).toBe(200);
+    const body = (await response.json()) as { run: { continued_from_run_id: string | null } };
+    expect(body.run.continued_from_run_id).toBe('run-parent');
+  });
+
+  test.each(['supersede', 'other-project'] as const)(
+    'does not project %s as a same-project adoption predecessor',
+    async kind => {
+      const { mockFindAdoptingRuns } = await import('../test/api-workflow-runs-harness');
+      const current = {
+        ...MOCK_COMPLETED_RUN,
+        id: 'run-child',
+        codebase_id: 'project-1',
+        adopted_from_run_id: 'run-parent',
+        metadata: { continuation: { mode: kind === 'supersede' ? 'supersede' : 'adopt' } },
+      };
+      mockGetWorkflowRun.mockImplementation(async id =>
+        id === 'run-child'
+          ? current
+          : { ...MOCK_COMPLETED_RUN, id: 'run-parent', codebase_id: 'project-2' }
+      );
+      mockListWorkflowEvents.mockResolvedValueOnce([]);
+      mockFindAdoptingRuns.mockResolvedValueOnce([]);
+      mockGetWorkflowRun.mockClear();
+
+      const { app } = makeApp();
+      const response = await app.request('/api/workflows/runs/run-child');
+      expect(response.status).toBe(200);
+      const body = (await response.json()) as { run: { continued_from_run_id: string | null } };
+      expect(body.run.continued_from_run_id).toBeNull();
+      if (kind === 'supersede') {
+        expect(mockGetWorkflowRun).toHaveBeenCalledWith('run-child');
+        expect(mockGetWorkflowRun).not.toHaveBeenCalledWith('run-parent');
+      }
+    }
+  );
+
+  test('returns no lineage when the run has no project', async () => {
+    const { mockFindAdoptingRuns } = await import('../test/api-workflow-runs-harness');
+    const current = {
+      ...MOCK_COMPLETED_RUN,
+      id: 'run-child',
+      codebase_id: null,
+      adopted_from_run_id: 'run-parent',
+      metadata: { continuation: { mode: 'adopt' } },
+    };
+    mockGetWorkflowRun.mockImplementation(async id =>
+      id === 'run-child' ? current : { ...MOCK_COMPLETED_RUN, id: 'run-parent', codebase_id: null }
+    );
+    mockListWorkflowEvents.mockResolvedValueOnce([]);
+    mockFindAdoptingRuns.mockResolvedValueOnce([
+      {
+        ...MOCK_COMPLETED_RUN,
+        id: 'run-adopter',
+        codebase_id: null,
+        metadata: { continuation: { mode: 'adopt' } },
+      },
+    ]);
+
+    const { app } = makeApp();
+    const response = await app.request('/api/workflows/runs/run-child');
+    expect(response.status).toBe(200);
+    const body = (await response.json()) as {
+      run: { continued_from_run_id: string | null; adopted_by: string[] };
+    };
+    expect(body.run.continued_from_run_id).toBeNull();
+    expect(body.run.adopted_by).toEqual([]);
+    // The predecessor is never read: a null project proves no lineage by itself.
+    expect(mockGetWorkflowRun).not.toHaveBeenCalledWith('run-parent');
   });
 });

@@ -106,13 +106,12 @@ mock.module('../db/codebases', () => ({
 const mockLogger = createMockLogger();
 let managedSourceOverride: string | undefined;
 
-mock.module('@archon/paths', () => ({
-  createLogger: mock(() => mockLogger),
-  expandTilde: mock((p: string) => p.replace(/^~/, '/home/test')),
-  // Mirrors the real canonicalizer's contract (resolve, then realpath, falling
-  // back to the resolved path) and reads `fsPromises.realpath` at call time so
-  // the symlink test's spy still drives it.
-  canonicalizeProjectPath: mock(async (p: string) => {
+const realCanonicalPath = await import('@archon/paths/canonical-path');
+mock.module('@archon/paths/canonical-path', () => ({
+  ...realCanonicalPath,
+  // Resolves, then reads `fsPromises.realpath` at call time so the symlink test's spy still
+  // drives it; the fixture's paths are fake, so a path that does not resolve keeps its form.
+  canonicalPath: mock(async (p: string) => {
     const absolute = resolve(p.replace(/^~/, '/home/test'));
     try {
       return await fsPromises.realpath(absolute);
@@ -120,6 +119,10 @@ mock.module('@archon/paths', () => ({
       return absolute;
     }
   }),
+}));
+mock.module('@archon/paths', () => ({
+  createLogger: mock(() => mockLogger),
+  expandTilde: mock((p: string) => p.replace(/^~/, '/home/test')),
   getCommandFolderSearchPaths: mock(() => ['.archon/commands']),
   ensureProjectStructure: mockEnsureProjectStructure,
   getProjectSourcePath: mock(
@@ -490,6 +493,27 @@ describe('cloneRepository', () => {
       expect(mockEnsureProjectStructure).not.toHaveBeenCalled();
     });
 
+    test('does not name a project after the login of an unreadable clone URL', async () => {
+      const error = await cloneRepository('ssh://git:synthetic-secret@bad=host/repo').catch(
+        (reason: unknown) => reason
+      );
+      expect(String(error)).toContain('cannot derive an owner and repository directory');
+      expect(String(error)).not.toContain('synthetic-secret');
+      expect(mockCreateCodebase).not.toHaveBeenCalled();
+    });
+
+    test('does not log a password embedded in an SSH clone URL', async () => {
+      await cloneRepository('ssh://git:synthetic-secret@git.example.com/owner/repo');
+      const logged = [mockLogger.info, mockLogger.debug, mockLogger.warn, mockLogger.error];
+      expect(mockLogger.info).toHaveBeenCalled();
+      expect(
+        Bun.inspect(
+          logged.map(log => log.mock.calls),
+          { depth: 10 }
+        )
+      ).not.toContain('synthetic-secret');
+    });
+
     test('restricts App credentials and helper setup to the exact GitHub host', async () => {
       await cloneRepository('https://github.com/owner/repo', options);
       await cloneRepository('https://github.com.attacker.test/owner/repo', options);
@@ -532,13 +556,16 @@ describe('cloneRepository', () => {
 
     test('fixed installation preserves missing-installation guidance for clone and inspection', async () => {
       appRequest.mockClear();
-      const provider = createGitHubAppAuthProvider({
-        appId: '123',
-        privateKey: 'synthetic-key',
-        slug: 'archon',
-        defaultInstallationId: 555,
-        apiBaseUrl: 'https://api.github.com',
-      });
+      const provider = createGitHubAppAuthProvider(
+        {
+          appId: '123',
+          privateKey: 'synthetic-key',
+          slug: 'archon',
+          defaultInstallationId: 555,
+          apiBaseUrl: 'https://api.github.com',
+        },
+        async () => []
+      );
       const fixedOptions = { githubAppAuth: provider };
       const url = 'https://github.com/missing/repo';
       await expect(cloneRepository(url, fixedOptions)).rejects.toThrow('not installed');
@@ -2174,7 +2201,7 @@ describe('remote registration identity', () => {
         return Promise.resolve({ stdout: 'https://github.com/owner/repo', stderr: '' });
       return Promise.resolve({ stdout: '', stderr: '' });
     });
-    mockListCodebaseClaims.mockResolvedValueOnce([existingCodebase]);
+    mockListCodebaseClaims.mockResolvedValue([existingCodebase]);
 
     const error = await registerRepository('/home/user/repo').then(
       () => undefined,
@@ -2205,7 +2232,7 @@ describe('remote registration identity', () => {
         return Promise.resolve({ stdout: 'https://github.com/owner/repo', stderr: '' });
       return Promise.resolve({ stdout: '', stderr: '' });
     });
-    mockListCodebaseClaims.mockResolvedValueOnce([existingCodebase]);
+    mockListCodebaseClaims.mockResolvedValue([existingCodebase]);
     const lookalike = '/mnt/backup/.archon/workspaces/owner/repo/source';
 
     const error = await registerRepository(lookalike).then(
@@ -2233,7 +2260,7 @@ describe('remote registration identity', () => {
         return Promise.resolve({ stdout: 'https://github.com/owner/repo', stderr: '' });
       return Promise.resolve({ stdout: '', stderr: '' });
     });
-    mockListCodebaseClaims.mockResolvedValueOnce([existingCodebase]);
+    mockListCodebaseClaims.mockResolvedValue([existingCodebase]);
 
     const error = await registerRepository('/home/user/we"ird').then(
       () => undefined,
@@ -2255,7 +2282,7 @@ describe('remote registration identity', () => {
     });
     spyFsAccess.mockResolvedValue(undefined);
     // A matching remote reuses the registered checkout before cloning.
-    mockListCodebaseClaims.mockResolvedValueOnce([existingCodebase]);
+    mockListCodebaseClaims.mockResolvedValue([existingCodebase]);
     mockCreateCodebase.mockResolvedValueOnce(makeCodebase() as ReturnType<typeof makeCodebase>);
 
     const result = await cloneRepository('https://github.com/owner/repo');
@@ -2317,5 +2344,177 @@ describe('RegisterResult shape', () => {
       commandCount: 0,
       alreadyExisted: false,
     });
+  });
+});
+
+// ────────────────────────────────────────────────────────────────────────────
+// The project name is stored as codebases.name and the clone target is a path on
+// disk, so a remote that named a project before must keep naming it the same way.
+describe('project names and clone targets from remotes', () => {
+  beforeEach(() => {
+    clearMocks();
+    restoreSpies();
+    setupSpies();
+    delete process.env.GITHUB_TOKEN;
+    delete process.env.GH_TOKEN;
+  });
+
+  const registeredName = async (remote: string): Promise<string> => {
+    spyExecFileAsync.mockImplementation((_cmd: string, args: string[]) => {
+      if (args.includes('rev-parse')) return Promise.resolve({ stdout: '.git', stderr: '' });
+      if (args.at(-1) === 'remote') return Promise.resolve({ stdout: 'origin', stderr: '' });
+      if (args.includes('get-url')) return Promise.resolve({ stdout: remote, stderr: '' });
+      return Promise.resolve({ stdout: '', stderr: '' });
+    });
+    mockCreateCodebase.mockResolvedValueOnce(makeCodebase() as ReturnType<typeof makeCodebase>);
+    await registerRepository('/home/user/checkout');
+    return (mockCreateCodebase.mock.calls[0]?.[0] as { name: string }).name;
+  };
+
+  const cloned = async (
+    url: string
+  ): Promise<{ name: string; repositoryUrl: string; targetPath: string }> => {
+    mockCreateCodebase.mockResolvedValueOnce(makeCodebase() as ReturnType<typeof makeCodebase>);
+    await cloneRepository(url);
+    const created = mockCreateCodebase.mock.calls[0]?.[0] as {
+      name: string;
+      repository_url: string;
+    };
+    return {
+      name: created.name,
+      repositoryUrl: created.repository_url,
+      targetPath: getGitCloneCall()?.[1] ?? '',
+    };
+  };
+
+  test.each([
+    ['https://github.com/acme/app', 'acme/app'],
+    ['https://github.com/acme/app.git', 'acme/app'],
+    ['https://github.com/acme/app/', 'acme/app'],
+    ['git@github.com:acme/app.git', 'acme/app'],
+    ['git@github.com:acme/app', 'acme/app'],
+    ['git@gh-work:acme/app.git', 'acme/app'],
+    ['https://gitlab.com/group/sub/app.git', 'sub/app'],
+    ['git@gitlab.com:group/sub/app.git', 'sub/app'],
+    ['ssh://git@git.example.com:2222/acme/app.git', 'acme/app'],
+    ['https://git.example.com:8443/acme/app.git', 'acme/app'],
+    ['https://git.example.com/app.git', 'git.example.com/app'],
+  ])('a checkout with remote %s registers as %s', async (remote, name) => {
+    expect(await registeredName(remote)).toBe(name);
+  });
+
+  test.each([
+    ['https://github.com/acme/app', 'acme/app', 'https://github.com/acme/app'],
+    ['https://github.com/acme/app.git', 'acme/app', 'https://github.com/acme/app.git'],
+    ['https://github.com/acme/app/', 'acme/app', 'https://github.com/acme/app'],
+    ['github.com/acme/app', 'acme/app', 'https://github.com/acme/app'],
+    ['git@github.com:acme/app.git', 'acme/app', 'https://github.com/acme/app.git'],
+    ['git@GitHub.com:acme/app.git', 'acme/app', 'https://github.com/acme/app.git'],
+    ['https://gitlab.com/group/sub/app.git', 'sub/app', 'https://gitlab.com/group/sub/app.git'],
+    ['git@gitlab.com:group/sub/app.git', 'sub/app', 'https://gitlab.com/group/sub/app.git'],
+    [
+      'ssh://git@git.example.com:2222/acme/app.git',
+      'acme/app',
+      'ssh://git@git.example.com:2222/acme/app.git',
+    ],
+    [
+      'https://git.example.com:8443/acme/app.git',
+      'acme/app',
+      'https://git.example.com:8443/acme/app.git',
+    ],
+  ])('cloning %s registers %s at %s', async (url, name, repositoryUrl) => {
+    const [owner, repo] = name.split('/');
+    expect(await cloned(url)).toEqual({
+      name,
+      repositoryUrl,
+      targetPath: `/home/test/.archon/workspaces/${owner}/${repo}/source`,
+    });
+  });
+
+  test.each([
+    ['deploy@github.com:acme/app.git', 'acme/app'],
+    ['ssh://deploy@git.example.com/app.git', 'git.example.com/app'],
+    ['https://git.example.com:8443/app.git', 'git.example.com/app'],
+  ])(
+    'a checkout with remote %s registers as %s, not under the raw remote',
+    async (remote, name) => {
+      expect(await registeredName(remote)).toBe(name);
+    }
+  );
+
+  test('cloning an scp remote as a user other than git hands git that remote and names the repository', async () => {
+    expect(await cloned('deploy@github.com:acme/app.git')).toEqual({
+      name: 'acme/app',
+      repositoryUrl: 'deploy@github.com:acme/app.git',
+      targetPath: '/home/test/.archon/workspaces/acme/app/source',
+    });
+    expect(getGitCloneCall()?.[0]).toBe('deploy@github.com:acme/app.git');
+  });
+
+  test.each([
+    [
+      'https://git.example.com:8443/app.git',
+      'https://git.example.com:8443/app.git',
+      'git.example.com:8443/app',
+    ],
+    ['https://git.example.com/app.git', 'https://git.example.com/app.git', 'git.example.com/app'],
+    [
+      'ssh://Git.Example.com:2222/app.git',
+      'ssh://Git.Example.com:2222/app.git',
+      'Git.Example.com:2222/app',
+    ],
+    [
+      'ssh://git@git.example.com:2222/team/app#staging.git',
+      'ssh://git@git.example.com:2222/team/app#staging.git',
+      'team/app#staging',
+    ],
+    [
+      'git://git.example.com/team/app?v2.git',
+      'git://git.example.com/team/app?v2.git',
+      'team/app?v2',
+    ],
+    [
+      'ssh://git@git.example.com:02222/app.git',
+      'ssh://git@git.example.com:02222/app.git',
+      'git.example.com:02222/app',
+    ],
+    [
+      'ssh://git.example.com:2222/app.git',
+      'ssh://git.example.com:2222/app.git',
+      'git.example.com:2222/app',
+    ],
+    [
+      'git@git.example.com:acme/my app.git',
+      'https://git.example.com/acme/my%20app.git',
+      'acme/my%20app',
+    ],
+  ])('cloning %s hands git %s and clones into %s', async (url, source, directory) => {
+    expect((await cloned(url)).targetPath).toBe(
+      `/home/test/.archon/workspaces/${directory}/source`
+    );
+    expect(getGitCloneCall()?.[0]).toBe(source);
+  });
+
+  test.each(['foo', 'deploy@github.com:acme/..'])(
+    'refuses to clone %s, which names no directory inside the workspace',
+    async url => {
+      await expect(cloneRepository(url)).rejects.toThrow('Failed to clone repository');
+      expect(getGitCloneCall()).toBeUndefined();
+    }
+  );
+
+  test.each([
+    ['git@git.example.com:acme/my app.git', 'acme/my app'],
+    ['https://github.com/acme/app?tab=readme', 'acme/app'],
+    ['ssh://git@git.example.com:2222/team/app#staging.git', 'team/app#staging'],
+    ['git+ssh://git@git.example.com/team/app?v2.git', 'team/app?v2'],
+    ['git@git.example.com:team/app#staging.git', 'team/app#staging'],
+    ['git+ssh://git@github.com/acme/app.git', 'acme/app'],
+    ['ssh+git://git@github.com/acme/app.git', 'acme/app'],
+    ['git://github.com/acme/app.git', 'acme/app'],
+    ['ftp://git.example.com/acme/app.git', 'acme/app'],
+    ['ftps://git.example.com/acme/app.git', 'acme/app'],
+  ])('a checkout with remote %s registers as %s', async (remote, name) => {
+    expect(await registeredName(remote)).toBe(name);
   });
 });

@@ -1,4 +1,4 @@
-import { providerInvocation } from './dag/capability-preflight';
+import { walkProviderInvokingNodes } from './dag/capability-preflight';
 import {
   type ExecutionContext,
   type ProviderRegistry,
@@ -17,17 +17,20 @@ import {
 import type { RunAiConfigurationSnapshot } from './schemas/run-ai-configuration';
 import type { CredentialSource, CredentialStatus } from '@archon/provider-contract';
 import type { StoredProviderCredential, WorkflowConfig, WorkflowDeps } from './deps';
-import type { ResolvedWorkflow, WorkflowRun, DagNode } from './schemas';
-import { resolvedBodyNodes } from './graph-plan';
+import type { DagNode, IncludeDirective, ResolvedWorkflow, WorkflowRun } from './schemas';
+import {
+  buildBaseAiProfile,
+  readUserAiPrefs,
+  UserAiPrefsError,
+  type UserAiPrefsLayer,
+} from './base-ai-profile';
+import { readComposedFanOutBody } from './compiled-command';
 import {
   assistantModelDefaults,
-  resolveNodeModel,
-  resolveNodeModelScope,
   resolveWorkflowModelScope,
   type WorkflowModelScope,
 } from './node-model-resolution';
 import {
-  buildAiProfile,
   applyResolvedRunModelOverrides,
   createRunModelBindingsMetadata,
   readRunModelBindingsMetadata,
@@ -50,7 +53,6 @@ import { createLogger } from '@archon/paths';
 export { assistantModelDefaults, resolveWorkflowModelScope } from './node-model-resolution';
 
 const log = createLogger('workflow.run-preflight');
-type UserAiPrefsLayer = Awaited<ReturnType<NonNullable<WorkflowDeps['getUserAiPrefs']>>>;
 
 export interface RunAiConfigurationOptions {
   codebaseId?: string;
@@ -70,8 +72,6 @@ export interface RunAiConfigurationOptions {
   configRoot?: string;
 }
 
-// The resolvers that throw NoDefaultProviderError are pure and shared with the executor
-// and validator, which hold no registry. Preflight does, so it adds the install hint here.
 /**
  * Managed database values still in effect: a value a later layer replaced is no longer
  * delivered, so it is not protected. Preflight and the executor both apply this rule,
@@ -110,10 +110,14 @@ export async function prepareRunAiConfiguration(
   try {
     return await prepareAiConfiguration(...args);
   } catch (error) {
-    if (error instanceof NoDefaultProviderError)
-      throw new NoDefaultProviderError(args[0].providers);
-    throw error;
+    throw withInstallHint(args[0].providers, error);
   }
+}
+
+// The resolvers that throw NoDefaultProviderError are pure and shared with the executor,
+// which holds no registry. Preflight does, so it adds the install hint here.
+function withInstallHint(providers: ProviderRegistry, error: unknown): unknown {
+  return error instanceof NoDefaultProviderError ? new NoDefaultProviderError(providers) : error;
 }
 
 type PreflightDeps = Pick<
@@ -150,7 +154,11 @@ async function prepareAiConfiguration(
   if (snapshot) restoreRunAiConfigurationDefaults(deps.providers, config, snapshot);
   const baseAiProfile = snapshot
     ? snapshot.baseAiProfile
-    : await buildBaseAiProfile(deps, executionUserId, fileConfig, effectiveRunConfig);
+    : buildBaseAiProfile(
+        await loadUserAiPrefs(deps, executionUserId),
+        fileConfig,
+        effectiveRunConfig?.layer
+      );
   const resolvedModelOverrides = resolveModelOverrides(
     deps.providers,
     options,
@@ -159,18 +167,9 @@ async function prepareAiConfiguration(
   );
   const aiProfile = applyResolvedRunModelOverrides(baseAiProfile, resolvedModelOverrides);
   const modelBindingsMetadata = createRunModelBindingsMetadata(resolvedModelOverrides, aiProfile);
-  const initialScope = resolveWorkflowModelScope(
-    workflow,
-    config.assistant,
-    assistantModelDefaults(config),
-    aiProfile
+  const unresolved = resolveRunModels(deps.providers, workflow, config, aiProfile).filter(
+    r => r.model === undefined
   );
-  if (initialScope.provider !== undefined) requireProvider(deps.providers, initialScope.provider);
-  const unresolved = collectRunCredentialRequirements(deps.providers, workflow, {
-    config,
-    aiProfile,
-    scope: initialScope,
-  }).filter(r => r.model === undefined);
   if (!snapshot) await resolveCredentialModels(deps, cwd, config, unresolved);
   const aiConfigurationSnapshot =
     snapshot ??
@@ -266,56 +265,114 @@ function overridesAiConfiguration(options: RunAiConfigurationOptions): boolean {
   );
 }
 
-/** The run's AI profile from its run config, the user's stored preferences and the file config. */
-async function buildBaseAiProfile(
-  deps: Pick<WorkflowDeps, 'getUserAiPrefs'>,
-  executionUserId: string | undefined,
-  fileConfig: WorkflowConfig,
-  effectiveRunConfig: WorkflowRunConfigInput | undefined
-): Promise<ResolvedAiProfile> {
-  const userAiPrefs = await loadUserAiPrefs(deps, executionUserId);
-  const runLayer = effectiveRunConfig?.layer;
-  try {
-    return buildAiProfile(
-      runLayer?.assistant ?? userAiPrefs.defaultProvider ?? fileConfig.assistant,
-      {
-        repoTiers: fileConfig.tiers,
-        repoAliases: fileConfig.aliases,
-        userTiers: userAiPrefs.tiers,
-        userAliases: userAiPrefs.aliases,
-        runTiers: runLayer?.tiers,
-        runAliases: runLayer?.aliases,
-      }
-    );
-  } catch (error) {
-    // Corrupt stored preferences degrade to config-only. Invalid file or run
-    // configuration still fails when rebuilt without the stored preferences.
-    log.error(
-      { err: error as Error, userId: executionUserId },
-      'workflow.user_ai_prefs_profile_invalid'
-    );
-    return buildAiProfile(runLayer?.assistant ?? fileConfig.assistant, {
-      repoTiers: fileConfig.tiers,
-      repoAliases: fileConfig.aliases,
-      runTiers: runLayer?.tiers,
-      runAliases: runLayer?.aliases,
-    });
-  }
+/** The preferences of the user a run executes as; none without a user or a database. */
+export async function loadUserAiPrefs<Prefs extends UserAiPrefsLayer>(
+  deps: { getUserAiPrefs?: (userId: string) => Promise<Prefs> },
+  executionUserId: string | undefined
+): Promise<Partial<Prefs> | UserAiPrefsError> {
+  const { getUserAiPrefs } = deps;
+  return getUserAiPrefs && executionUserId
+    ? readUserAiPrefs(() => getUserAiPrefs(executionUserId))
+    : {};
 }
 
-async function loadUserAiPrefs(
-  deps: Pick<WorkflowDeps, 'getUserAiPrefs'>,
-  executionUserId: string | undefined
-): Promise<UserAiPrefsLayer> {
-  if (!executionUserId || !deps.getUserAiPrefs) return {};
+/**
+ * Why the recorded profile would miss names the user's preferences decide. An unusable tier
+ * or alias is recorded as stored, so only a tier left to an unusable default is missing.
+ */
+function incompleteProfileError(profile: ResolvedAiProfile): UserAiPrefsError | undefined {
+  if (profile.userPrefsError) return profile.userPrefsError;
+  return Object.entries(profile.unusableUserBindings ?? {}).find(
+    ([name]) => !Object.hasOwn(profile.aliases, name)
+  )?.[1];
+}
+
+/**
+ * The nodes that start a child run. A child resolves its models against this run's recorded
+ * profile, so these need that profile complete whatever the child's own models are.
+ */
+function childRunNodes(nodes: readonly (DagNode | IncludeDirective)[]): DagNode[] {
+  return nodes.flatMap(node => {
+    if (node.kind === 'workflow') return [node];
+    if (node.kind === 'loop_group') return childRunNodes(node.loop_group.nodes);
+    return childRunNodes(readComposedFanOutBody(node) ?? []);
+  });
+}
+
+/**
+ * The nodes a run would refuse because the user's preferences cannot be used, and why, for
+ * the callers that report problems and prepare no run. `workflow` is collapsed, as a run's
+ * is: a workflow-level model no node uses needs nothing.
+ */
+export function userAiPrefsRefusals(
+  workflow: Parameters<typeof resolveWorkflowModelScope>[0] & {
+    readonly nodes: readonly (DagNode | IncludeDirective)[];
+  },
+  config: Pick<WorkflowConfig, 'assistant'> & Parameters<typeof assistantModelDefaults>[0],
+  aiProfile: ResolvedAiProfile
+): { nodeId: string; error: UserAiPrefsError }[] {
+  if (!aiProfile.userPrefsError && !aiProfile.unusableUserBindings) return [];
+  const error = incompleteProfileError(aiProfile);
+  const refusals = error
+    ? childRunNodes(workflow.nodes).map(node => ({ nodeId: node.id, error }))
+    : [];
+  const assistantModels = assistantModelDefaults(config);
+  walkProviderInvokingNodes(
+    workflow.nodes,
+    {
+      scope: resolveWorkflowModelScope(workflow, config.assistant, assistantModels, aiProfile),
+      assistantModels,
+      aiProfile,
+      persistSessions: false,
+    },
+    ({ invoked, resolved }) => {
+      if (!resolved.ok && resolved.error instanceof UserAiPrefsError) {
+        refusals.push({ nodeId: invoked.id, error: resolved.error });
+      }
+    }
+  );
+  return refusals;
+}
+
+/**
+ * The providers and models a start needs, or the refusal of the first binding it cannot use.
+ * Every AI node counts, also one a `when:` may skip: that is only known once the run spends.
+ */
+function resolveRunModels(
+  providers: ProviderRegistry,
+  workflow: ResolvedWorkflow,
+  config: WorkflowConfig,
+  aiProfile: ResolvedAiProfile
+): RunCredentialRequirement[] {
+  const incomplete = incompleteProfileError(aiProfile);
+  if (incomplete && childRunNodes(workflow.nodes).length > 0) throw incomplete;
+  const scope = resolveWorkflowModelScope(
+    workflow,
+    config.assistant,
+    assistantModelDefaults(config),
+    aiProfile
+  );
+  if (scope.provider !== undefined) requireProvider(providers, scope.provider);
+  return collectRunCredentialRequirements(providers, workflow, { config, aiProfile, scope });
+}
+
+/** The AI profile a run would resolve with; throws what the run's preparation throws. */
+export function resolveDryRunAiProfile(
+  providers: ProviderRegistry,
+  workflow: ResolvedWorkflow,
+  config: WorkflowConfig,
+  baseAiProfile: ResolvedAiProfile,
+  modelOverrides: RunModelOverrides | undefined
+): ResolvedAiProfile {
   try {
-    return await deps.getUserAiPrefs(executionUserId);
-  } catch (error) {
-    log.warn(
-      { err: error as Error, userId: executionUserId },
-      'workflow.user_ai_prefs_resolve_failed'
+    const aiProfile = applyResolvedRunModelOverrides(
+      baseAiProfile,
+      resolveRunModelOverrides(providers, baseAiProfile, modelOverrides)
     );
-    return {};
+    resolveRunModels(providers, workflow, config, aiProfile);
+    return aiProfile;
+  } catch (error) {
+    throw withInstallHint(providers, error);
   }
 }
 
@@ -392,25 +449,20 @@ export function collectRunCredentialRequirements(
 ): RunCredentialRequirement[] {
   const requirements = new Map<string, RunCredentialRequirement>();
   const models = assistantModelDefaults(prepared.config);
-  const visit = (nodes: readonly DagNode[], scope: WorkflowModelScope): void => {
-    for (const node of nodes) {
-      const invocation = providerInvocation(node);
-      if (invocation.kind === 'none') continue;
-      if (invocation.kind === 'group') {
-        const group = invocation.node;
-        const resolved = resolveNodeModelScope(group, scope, models, prepared.aiProfile);
-        visit(resolvedBodyNodes(group.loop_group), {
-          ...scope,
-          provider: resolved.provider,
-          model: resolved.model,
-          preset: resolved.preset,
-          tier: resolved.tier,
-          providerOrigin: resolved.providerOrigin,
-        });
-        continue;
-      }
-      const invoked = invocation.kind === 'gate_rework' ? invocation.rework : invocation.node;
-      const { provider, model } = resolveNodeModel(invoked, scope, models, prepared.aiProfile);
+  walkProviderInvokingNodes(
+    workflow.nodes,
+    {
+      scope: prepared.scope,
+      assistantModels: models,
+      aiProfile: prepared.aiProfile,
+      providers,
+      persistSessions: false,
+    },
+    ({ invoked, resolved }) => {
+      if (!resolved.ok) throw resolved.error;
+      const { provider, model } = resolved.resolution;
+      // A group calls no provider itself, and only a group resolves without one.
+      if (invoked.kind === 'loop_group' || provider === undefined) return;
       requirements.set(JSON.stringify([provider, model, invoked.settingSources]), {
         provider,
         model,
@@ -418,8 +470,7 @@ export function collectRunCredentialRequirements(
         vendor: requireProvider(providers, provider).credentials.vendorFor(model),
       });
     }
-  };
-  visit(workflow.nodes, prepared.scope);
+  );
   return [...requirements.values()];
 }
 

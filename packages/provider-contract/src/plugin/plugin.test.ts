@@ -471,7 +471,7 @@ test('optional undefined config fields are omitted before wire validation', asyn
     expect(
       await collect(
         client.sendQuery('turn', '/workspace', undefined, {
-          nodeConfig: { skills: undefined, systemPrompt: undefined },
+          nodeConfig: { skills: undefined, effort: undefined },
           assistantConfig: { model: undefined, nested: { unset: undefined, enabled: true } },
         })
       )

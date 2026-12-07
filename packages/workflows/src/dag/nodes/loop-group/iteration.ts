@@ -1,7 +1,6 @@
 import { ParentStatusReadError } from '../../../parent-status-read';
 import { BASE_COMPLETION_CHANNELS, type BaseCompletionChannel } from '../../../schemas/loop';
 import { loopBodyAdmission } from '../../../interaction-admission';
-import { resolveBashPath } from '@archon/git';
 import { buildHonestGateMessage, type LoopCompletionCheck } from '../../loop-completion';
 import {
   runOrStagePause,
@@ -18,7 +17,6 @@ import type { ApprovalContext, GateNode, NodeOutput, WaitNode } from '../../../s
 import { canSuspend, isGateNode } from '../../../schemas';
 import { planGraph } from '../../../graph-plan';
 import { getWorkflowEventEmitter } from '../../../event-emitter';
-import { writeInvocationListings } from '../../../invocation-listings';
 import {
   aggregateProviderFailure,
   describeUnmetCompletion,
@@ -26,13 +24,12 @@ import {
   detectCompletionSignal,
   stripCompletionTags,
 } from '../../../executor-shared';
-import { substituteWorkflowVariables } from '../../../workflow-variables';
 import { safeSendMessage } from '../../../platform-messages';
 import { getLog } from '../../log';
 import { runLayers } from '../../run-layers';
 import { sumTokenUsage } from '../../usage';
 import type { RunLayersContext } from '../../run-context';
-import { nodeTemplateReferences } from '../../references';
+import { bodySessionContext } from './sessions';
 import { loopBodyScope, type LoopBodyScope } from '../../loop-scope';
 import { shouldContinueStreamingForStatus } from '../../run-control';
 import {
@@ -45,7 +42,7 @@ import {
   type LoopGroupRun,
   type LoopGroupState,
 } from './loop-group-state';
-import { runGroupUntilBash } from './until-bash';
+import { groupUntilBash } from './until-bash';
 
 /** One iteration's body run: its scoped outputs and the context it ran in. */
 interface BodyRun {
@@ -316,10 +313,7 @@ function bodyIteration(run: LoopGroupRun, state: LoopGroupState, i: number): Bod
     // session forward so a body AI node resumes the prior iteration's conversation.
     // Gate on the literal i === 1 (not startIteration): on interactive resume the
     // first processed iteration must continue the restored pre-pause session.
-    nodeSessionHandles: new Map(ctx.nodeSessionHandles),
-    namedResumeSourceIds: ctx.namedResumeSourceIds,
-    bodySessionCursors: resume.bodySessionCursors,
-    bodySessionCursorAncestry: resume.bodySessionCursorAncestry,
+    ...bodySessionContext(ctx, node, resume),
     lastSequentialSession: group.fresh_context || i === 1 ? undefined : state.lastSequentialSession,
     getReportedBoundaryErrors: ctx.getReportedBoundaryErrors,
     warnedProviderConflicts: ctx.warnedProviderConflicts,
@@ -553,21 +547,13 @@ async function checkCompletion(
   return completionChecks;
 }
 
-async function iterationUntilBash(
+function iterationUntilBash(
   run: LoopGroupRun,
   i: number,
   untilBash: string,
   iteration: { body: BodyRun; prevIterationOutput: string }
 ): Promise<boolean | LoopGroupBodyResult> {
-  const { ctx, node, resume } = run;
-  const { workflowRun, artifactsDir } = ctx;
-  // Resolve outside the try so ARCHON_BASH_PATH validation errors bubble up
-  // to the caller instead of being swallowed by the per-iteration catch.
-  const groupBashPath = resolveBashPath();
-  // Observed after the body ran, so the condition sees the typed artifacts and node
-  // outcomes this iteration recorded. Outside the try: a materialization fault is a
-  // provisioning error, not an unreachable bash binary.
-  const listings = await writeInvocationListings(ctx);
+  const { ctx, resume } = run;
   // Resolve this group's own cross-iteration refs against the snapshot captured
   // before its body ran. `loopPrevOutputs` now contains the CURRENT iteration, so
   // using it here would collapse `$LOOP_PREV` into `$node.output` semantics. Only
@@ -576,46 +562,17 @@ async function iterationUntilBash(
   // present in this group's per-iteration output map.
   const ownScope: LoopBodyScope = {
     loopPrevOutputs: iteration.body.prevSnapshot,
-    outputFileDir: artifactsDir,
+    outputFileDir: ctx.artifactsDir,
     knownBodyIds: run.directBodyIds,
     directBodyIds: run.directBodyIds,
   };
-  const substitute = (): string =>
-    substituteWorkflowVariables(
-      untilBash,
-      workflowRun.id,
-      workflowRun.user_message,
-      artifactsDir,
-      ctx.baseBranch,
-      ctx.docsDir,
-      ctx.issueContext,
-      undefined,
-      undefined,
-      undefined,
-      {
-        shellSafe: true,
-        stateDir: ctx.stateDir,
-        ...listings,
-        references: nodeTemplateReferences(
-          untilBash,
-          {
-            nodeOutputs: iteration.body.scopedNodeOutputs,
-            loopBodyScopes: [...ctx.loopBodyScopes, ownScope],
-          },
-          'shell',
-          {
-            artifactsDir,
-            requiredContext: { consumerId: node.id, field: 'loop_group.until_bash' },
-          }
-        ),
-      }
-    ).prompt;
-  return runGroupUntilBash(run, i, {
-    path: groupBashPath,
-    script: substitute,
+  return groupUntilBash(run, untilBash, i, {
+    references: {
+      nodeOutputs: iteration.body.scopedNodeOutputs,
+      loopBodyScopes: [...ctx.loopBodyScopes, ownScope],
+    },
     loopUserInput: i === resume.startIteration ? resume.loopUserInput : '',
     loopPrevOutput: iteration.prevIterationOutput,
-    listings,
   });
 }
 

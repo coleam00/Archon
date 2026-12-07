@@ -14,7 +14,9 @@ import { itemWaitSubjectSchema } from './item-wait';
 import { startOverridesField } from './start-overrides';
 import { handoffRefusalSchema } from './run-metadata';
 import { attentionOptionSchema } from './wait-node';
-import { ITEM_KEY_MAX_LENGTH, itemKeySchema, workflowRunOriginSchema } from './workflow-run';
+import { ITEM_KEY_MAX_LENGTH, itemKeySchema } from './workflow-run';
+import { preparedWorkflowLaunchSchema } from './prepared-launch';
+import { checkoutHandoffSchema, checkoutPrSchema, type CheckoutHandoff } from './start-checkout';
 import {
   DEFAULT_RESOURCE_CAPACITY,
   declaredCapacitySchema,
@@ -27,97 +29,13 @@ export {
   resourceNameSchema,
 } from './resource-name';
 
-const jsonObjectSchema = z.record(z.string(), jsonValueSchema);
-/**
- * The launch keeps keys it does not know, so the in-place lane names the worktree lane's
- * keys to refuse them: an in-place launch with a branch is wrong, not newer.
- */
-const absent = z.never().optional();
-const preparedIsolationSchema = z.discriminatedUnion('kind', [
-  z.looseObject({
-    kind: z.literal('in-place'),
-    branch: absent,
-    fromBranch: absent,
-    baseOverride: absent,
-  }),
-  z.looseObject({
-    kind: z.literal('worktree'),
-    branch: z.string().min(1).optional(),
-    fromBranch: z.string().min(1).optional(),
-    baseOverride: z.string().min(1).optional(),
-  }),
-]);
-
-const preparedRunShape = {
-  id: z.string().uuid(),
-  workflow_name: z.string().min(1),
-  codebase_id: z.string().min(1),
-  user_message: z.string(),
-  metadata: jsonObjectSchema,
-  // Absent for a worktree lane: the checkout exists only once execution starts.
-  working_path: z.string().min(1).optional(),
-};
-// Only what the run row cannot carry: the origin, inputs and sealed run configuration
-// already live on `run`.
-const preparedExecutionSchema = z.looseObject({
-  cwd: z.string().min(1),
-  conversationId: z.string().min(1),
-  isolation: preparedIsolationSchema,
-});
-
-const preparedWorkflowLaunchV2Schema = z.looseObject({
-  version: z.literal(2),
-  run: z.looseObject({ ...preparedRunShape, origin: workflowRunOriginSchema.loose().optional() }),
-  execution: preparedExecutionSchema,
-});
-
-/**
- * Launches written before runs could omit provenance. A queued one stays readable, and
- * its conversation and acting user become the run's origin when it is read.
- */
-const preparedWorkflowLaunchV1Schema = z
-  .object({
-    version: z.literal(1),
-    run: z.object({
-      ...preparedRunShape,
-      conversation_id: z.string().min(1),
-      user_id: z.string().min(1),
-    }),
-    execution: preparedExecutionSchema,
-  })
-  .transform(
-    ({ run: { conversation_id, user_id, ...run }, execution }): PreparedWorkflowLaunch => ({
-      version: 2,
-      run: { ...run, origin: { conversationId: conversation_id, userId: user_id } },
-      execution,
-    })
-  );
-
-/** Reads either stored version; every reader receives version 2. */
-export const preparedWorkflowLaunchSchema = z.union([
-  preparedWorkflowLaunchV2Schema,
-  preparedWorkflowLaunchV1Schema,
-]);
-export type PreparedWorkflowLaunch = z.infer<typeof preparedWorkflowLaunchV2Schema>;
-
-export const ADMISSION_CHECKOUT_GUARD_METADATA_KEY = 'admission_checkout_guard';
-
-export class AdmissionCheckoutGuardError extends Error {
-  constructor(readonly requestId: string) {
-    super(
-      `Invalid ${ADMISSION_CHECKOUT_GUARD_METADATA_KEY} for request '${requestId}': expected a boolean`
-    );
-    this.name = 'AdmissionCheckoutGuardError';
-  }
-}
-
-/** Older writers did not record the declaration, so their launches remain guarded. */
-export function readAdmissionCheckoutGuard(launch: PreparedWorkflowLaunch): boolean {
-  const value = launch.run.metadata[ADMISSION_CHECKOUT_GUARD_METADATA_KEY];
-  if (value === undefined) return true;
-  if (typeof value !== 'boolean') throw new AdmissionCheckoutGuardError(launch.run.id);
-  return value;
-}
+export {
+  preparedWorkflowLaunchSchema,
+  type PreparedWorkflowLaunch,
+  ADMISSION_CHECKOUT_GUARD_METADATA_KEY,
+  AdmissionCheckoutGuardError,
+  readAdmissionCheckoutGuard,
+} from './prepared-launch';
 
 /** Run metadata key naming the receipt binding that requested a resource start. */
 export const RESOURCE_START_METADATA_KEY = 'resource_start';
@@ -362,102 +280,26 @@ export function mappedItemKey(
   return { ok: true, key };
 }
 
-/**
- * A checkout one run hands the next: `branch` at `commit`, kept in the estate of run
- * `runId`. That is the ended run, or, when the ended run worked on a copy, the run the
- * copy was taken from, so a check's end hands on the build's branch and not its own.
- */
-export const checkoutHandoffSchema = z.object({
-  runId: z.string().min(1),
-  branch: z.string().min(1),
-  commit: z.string().regex(/^[0-9a-f]{40,64}$/, 'Expected a full commit id'),
-});
-export type CheckoutHandoff = z.infer<typeof checkoutHandoffSchema>;
-
-/** The checkout a run left when it ended, read for a binding that takes it: the hand-off, or why there is none. */
-export const endedCheckoutSchema = z.union([
-  z.object({ handoff: checkoutHandoffSchema }).strict(),
-  z.object({ refused: z.string().min(1) }).strict(),
-]);
-export type EndedCheckout = z.infer<typeof endedCheckoutSchema>;
-
-/**
- * Run metadata key of a run started on a hand-off, and the lane it got: `continue` works
- * on the hand-off's branch (a stage that mutates its checkout), `copy` works in a checkout
- * of its own cut at the hand-off's commit (a stage with `mutates_checkout: false`).
- */
-export const CHECKOUT_HANDOFF_METADATA_KEY = 'checkout_handoff';
-export const checkoutHandoffRunMetadataSchema = checkoutHandoffSchema.extend({
-  lane: z.enum(['continue', 'copy']),
-});
-export type CheckoutHandoffRunMetadata = z.infer<typeof checkoutHandoffRunMetadataSchema>;
-
-/**
- * The hand-off a run was started on, or undefined when it was not. A value that does not
- * parse throws: reading it as no hand-off would start the run somewhere it was not given.
- */
-export function readCheckoutHandoff(run: {
-  id: string;
-  metadata: Readonly<Record<string, unknown>> | null | undefined;
-}): CheckoutHandoffRunMetadata | undefined {
-  const value = run.metadata?.[CHECKOUT_HANDOFF_METADATA_KEY];
-  if (value === undefined) return undefined;
-  const parsed = checkoutHandoffRunMetadataSchema.safeParse(value);
-  if (!parsed.success)
-    throw new Error(`Run '${run.id}' has an invalid ${CHECKOUT_HANDOFF_METADATA_KEY}`);
-  return parsed.data;
-}
-
-/**
- * Run metadata key of the checkout a run left for the start that follows it later: a run
- * that completed leaving asks while an asks-settled binding with `checkout: "asking-run"`
- * matched it, or any run that completed leaving waits, which a wake binding with
- * `checkout: "waiting-run"` may hand on (the name predates waits). It holds the checkout
- * read at completion and the worktree that holds it (the run's own, or for a run that
- * worked on a copy, the one its source left). The settling or waking transaction, and for
- * asks the started run's execution, refuse the hand-off when that worktree is gone, so the
- * checkout is never recreated.
- */
-export const ASKS_CHECKOUT_METADATA_KEY = 'asks_checkout';
-
-/**
- * A record that carries `refused` is a refusal, whatever else it carries: its hand-off is
- * never read, and a refusal without a valid reason does not parse.
- */
-export const asksCheckoutSchema = z.preprocess(
-  value =>
-    typeof value === 'object' && value !== null && 'refused' in value
-      ? { refused: value.refused }
-      : value,
-  z.union([
-    z.object({ refused: z.string().min(1) }),
-    z.object({ handoff: checkoutHandoffSchema, worktree: z.string().min(1) }),
-  ])
-);
-export type AsksCheckout = z.infer<typeof asksCheckoutSchema>;
-
-/** The metadata that records an asking run's checkout. */
-export function asksCheckoutMetadata(checkout: AsksCheckout): Record<string, AsksCheckout> {
-  return { [ASKS_CHECKOUT_METADATA_KEY]: checkout };
-}
-
-/**
- * The checkout an asking or waiting run recorded, or undefined when it recorded none. A
- * value that does not parse reads as a refusal, not a throw: this runs inside the
- * transaction that closes an ask or accepts a receipt, and a throw there would refuse the
- * operator's answer or the event.
- */
-export function readAsksCheckout(run: {
-  id: string;
-  metadata: Readonly<Record<string, unknown>>;
-}): AsksCheckout | undefined {
-  const value = run.metadata[ASKS_CHECKOUT_METADATA_KEY];
-  if (value === undefined) return undefined;
-  const parsed = asksCheckoutSchema.safeParse(value);
-  return parsed.success
-    ? parsed.data
-    : { refused: `run '${run.id}' has an invalid recorded ${ASKS_CHECKOUT_METADATA_KEY}` };
-}
+export {
+  checkoutHandoffSchema,
+  type CheckoutHandoff,
+  endedCheckoutSchema,
+  type EndedCheckout,
+  CHECKOUT_HANDOFF_METADATA_KEY,
+  checkoutHandoffRunMetadataSchema,
+  type CheckoutHandoffRunMetadata,
+  readCheckoutHandoff,
+  checkoutPrSchema,
+  PR_HEAD_METADATA_KEY,
+  prHeadRunMetadataSchema,
+  type PrHeadRunMetadata,
+  readPrHead,
+  ASKS_CHECKOUT_METADATA_KEY,
+  asksCheckoutSchema,
+  type AsksCheckout,
+  asksCheckoutMetadata,
+  readAsksCheckout,
+} from './start-checkout';
 
 /** See `wake` on `resourceStartBindingIntentSchema`. */
 export const bindingWakeSchema = z
@@ -548,6 +390,13 @@ export const resourceStartBindingIntentSchema = z
      * `storableIntent` in core's start-receipt-writes.
      */
     checkoutFrom: checkoutHandoffSchema.optional(),
+    /**
+     * The pull request a source plugin's `checkout: pr-head` binding starts on, from its
+     * event. Preparation reads the head through the forge's `pr.head` and records it as the
+     * run's `pr_head`; a forge that cannot answer refuses the start. Operator configs omit
+     * this field, and the SQL store keeps it out of the `intent` column (`checkout_pr`).
+     */
+    checkoutPr: checkoutPrSchema.optional(),
     /**
      * A source plugin's binding that wakes waiting work: the open wait `wait` a run of
      * `workflowName` left, on an item of the project this binding launches in, whose `about`
@@ -652,6 +501,11 @@ const sourceReceiptAcceptanceBaseSchema = z
             refused: handoffRefusalSchema.optional(),
             /** The item the binding maps the event to, when it got that far before refusing. */
             itemKey: z.string().min(1).optional(),
+            /**
+             * The start a rejected binding would have made, without the inputs that did not
+             * map: kept so its refusal names its workflow and is placed in its project.
+             */
+            intent: resourceStartBindingIntentSchema.optional(),
           })
           .strict()
       )
@@ -841,6 +695,7 @@ export const triggerConfigSchema = z
     binding: resourceStartBindingIntentSchema.omit({
       eventInputs: true,
       checkoutFrom: true,
+      checkoutPr: true,
       itemKey: true,
       wake: true,
       // A binding file cannot choose the config and models of its starts.

@@ -1,9 +1,9 @@
 /**
- * Tests for resolveUserId — the server-level helper that wraps
+ * Tests for resolveChatActor — the server-level helper that wraps
  * userDb.findOrCreateUserByPlatformIdentity with a never-throws guarantee.
  *
  * The never-throws contract is load-bearing for Slack/Telegram/Discord
- * message handling: if resolveUserId ever rethrows, the entire conversation
+ * message handling: if resolveChatActor ever rethrows, the entire conversation
  * silently stops being processed. Regressions here are catastrophic.
  */
 import { mock, describe, test, expect, beforeEach } from 'bun:test';
@@ -42,46 +42,32 @@ mock.module('@archon/core/db/users', () => ({
   findOrCreateUserByPlatformIdentity: findOrCreate,
 }));
 
-import { resolveUserId } from './chat-host/inbound';
+import { resolveChatActor } from './chat-host/inbound';
 
-describe('resolveUserId', () => {
+describe('resolveChatActor', () => {
   beforeEach(() => {
     findOrCreate.mockClear();
   });
 
-  test('returns user id when resolution succeeds', async () => {
-    const result = await resolveUserId('slack', 'U123', 'Alice');
-    expect(result).toBe('user-uuid');
+  test('names the user when resolution succeeds', async () => {
+    const sender = { platformUserId: 'U123', displayName: 'Alice' };
+    expect(await resolveChatActor('slack', sender)).toEqual({ kind: 'user', userId: 'user-uuid' });
     expect(findOrCreate).toHaveBeenCalledWith('slack', 'U123', 'Alice');
   });
 
-  test('coerces numeric platform ids to string (telegram)', async () => {
-    await resolveUserId('telegram', 7654321, 'Bob');
-    expect(findOrCreate).toHaveBeenCalledWith('telegram', '7654321', 'Bob');
-  });
-
-  test('returns undefined for undefined platform user id WITHOUT calling DB', async () => {
-    const result = await resolveUserId('discord', undefined, undefined);
-    expect(result).toBeUndefined();
+  test('a message without a sender id is unidentified, without calling the DB', async () => {
+    expect(await resolveChatActor('slack', { platformUserId: '' })).toEqual({
+      kind: 'unidentified',
+    });
     expect(findOrCreate).not.toHaveBeenCalled();
   });
 
-  test('returns undefined for empty-string platform user id WITHOUT calling DB', async () => {
-    const result = await resolveUserId('slack', '', undefined);
-    expect(result).toBeUndefined();
-    expect(findOrCreate).not.toHaveBeenCalled();
-  });
-
-  test('NEVER throws when DB resolution fails (load-bearing invariant)', async () => {
-    findOrCreate.mockRejectedValueOnce(new Error('db pool exhausted'));
-    let thrown: unknown;
-    let returned: string | undefined;
-    try {
-      returned = await resolveUserId('slack', 'U_FAIL', 'X');
-    } catch (err) {
-      thrown = err;
-    }
-    expect(thrown).toBeUndefined();
-    expect(returned).toBeUndefined();
+  test('a failed lookup never throws and is not an absent sender', async () => {
+    const error = new Error('db pool exhausted');
+    findOrCreate.mockRejectedValueOnce(error);
+    expect(await resolveChatActor('slack', { platformUserId: 'U_FAIL' })).toEqual({
+      kind: 'unresolved',
+      error,
+    });
   });
 });

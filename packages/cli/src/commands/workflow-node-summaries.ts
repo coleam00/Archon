@@ -26,10 +26,9 @@ import type { WorkflowEventRow } from '@archon/workflows/schemas/workflow-event'
 import { skipCauseSchema, runAttention } from '@archon/workflows/schemas/workflow-run';
 import type { WorkflowRun, RunAttention, SkipCause } from '@archon/workflows/schemas/workflow-run';
 import { RUN_GRAPH_METADATA_KEY, runGraphSchema } from '@archon/workflows/schemas/terminal-record';
-import { spellWorkflowCommand } from '@archon/workflows/deps';
+import { CLI_WORKFLOW_SURFACE, spellWorkflowCommand } from '@archon/workflows/deps';
 import { buildLoopRounds } from '@archon/workflows/terminal-record';
 import type { LoopRoundNode } from '@archon/workflows/schemas/loop-rounds';
-import { CLI_WORKFLOW_SURFACE } from '../utils/workflow-surface';
 import { getLog } from './workflow-shared';
 
 export interface NodeSummary {

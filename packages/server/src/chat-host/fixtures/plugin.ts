@@ -3,7 +3,7 @@ import { appendFileSync } from 'node:fs';
 import { Readable, Writable } from 'node:stream';
 import { serveChat, ChatStartError } from '@archon/chat-contract';
 import { PluginRpc } from '@archon/provider-contract/plugin';
-import { descriptor } from './descriptor';
+import { descriptor, stallDescriptor } from './descriptor';
 
 const [mode, file] = process.argv.slice(2);
 if (file) appendFileSync(file, `${String(process.pid)}\n`);
@@ -21,19 +21,25 @@ if (mode === 'protocol') {
 }
 if (mode === 'slow-bootstrap') await new Promise(resolve => setTimeout(resolve, 600));
 await serveChat({
-  descriptor: mode === 'mismatch' ? { ...descriptor, version: '2' } : descriptor,
+  descriptor:
+    mode === 'mismatch'
+      ? { ...descriptor, version: '2' }
+      : mode === 'stalls'
+        ? stallDescriptor
+        : descriptor,
   async start(ctx) {
     if (mode === 'traffic') {
-      await ctx.inbound({
+      const message = await ctx.inbound({
         conversationId: 'thread',
         text: 'hello',
         sender: { platformUserId: 'starter' },
       });
-      await ctx.runAction({
+      const action = await ctx.runAction({
         runId: 'run',
         action: 'cancel',
         sender: { platformUserId: 'starter' },
       });
+      if (file) appendFileSync(file, `${JSON.stringify({ message, action })}\n`);
     }
     console.error('SECRET_TOKEN USER_MESSAGE');
     if (mode === 'nonretry') throw new ChatStartError('SECRET_TOKEN USER_MESSAGE', false);
@@ -58,7 +64,8 @@ await serveChat({
     return undefined;
   },
   async attentionNotice(params) {
-    if (mode === 'attention') appendFileSync(file, `${JSON.stringify(params)}\n`);
+    if (mode === 'attention' || mode === 'stalls')
+      appendFileSync(file, `${JSON.stringify(params)}\n`);
     return { conversationId: `thread-${String(++notices)}` };
   },
 });

@@ -2,36 +2,21 @@ import type { FanOutConfig, WorkflowNode } from '../../../schemas';
 import type { FanOutOutcome } from '../../../schemas/fan-out-outcome';
 import type { NodeFailureKind } from '../../../schemas/node-execution';
 import type { JsonValue } from '../../../output-ref';
-import { fanOutFailureMarker } from '../fan-out-shared';
+import {
+  fanOutFailureMarker,
+  fanOutJoinElement,
+  firstForgedFailureMarker,
+  forgedFailureMarkerError,
+} from '../fan-out-shared';
 import { getLog } from '../../log';
 import type { ChildWorkflowOutcome } from '../../child-run';
 
 /**
- * The child's terminal LOGICAL value as a fan-out aggregate element: prefer the typed
- * `structuredOutput` (#2637); fall back to parsing the text summary, and keep non-JSON
- * text as the raw string, since a string IS what the child returned.
- */
-function subrunLogicalValue(outcome: ChildWorkflowOutcome): unknown {
-  if (outcome.structuredOutput !== undefined) return outcome.structuredOutput;
-  try {
-    return JSON.parse(outcome.output ?? '') as unknown;
-  } catch {
-    return outcome.output ?? '';
-  }
-}
-
-/**
- * A completed child's aggregate ELEMENT (#2637): its terminal LOGICAL value via
- * {@link subrunLogicalValue}, so a structured child lands single-encoded
- * (`[{"v":1}]`, never `["{\"v\":1}"]`), a text-only child whose summary happens
- * to be JSON lands parsed, and any other child stays the exact string it always was.
- * Each child certified its own element against its own `returns:` contract (#2453);
- * the aggregate is engine-owned and asserts nothing further.
- * I3: parity with the 1:1 asCompleted path — a completed child with no terminal
- * output is indistinguishable downstream from an intentional empty result, so
- * leave a trace before falling back to ''. A structured child always has text too
- * (the canonical serialization), so this warn still covers every genuinely empty
- * completion.
+ * A completed child's aggregate element, built by {@link fanOutJoinElement}. Each child
+ * certified its own value against its own `returns:` contract (#2453); the aggregate is
+ * engine-owned and asserts nothing further. A completed child with no terminal output
+ * reads as '' downstream, indistinguishable from an intentional empty result, so leave a
+ * trace first, as the 1:1 path does.
  */
 function childElement(
   o: ChildWorkflowOutcome,
@@ -39,15 +24,13 @@ function childElement(
   parentRunId: string,
   nodeId: string
 ): JsonValue {
-  if (o.status === 'completed' && o.output === undefined) {
+  if (o.output === undefined) {
     getLog().warn(
       { parentRunId, nodeId, childRunId: o.childRunId, childIndex: index },
       'workflow.subrun_completed_without_output'
     );
   }
-  return o.structuredOutput !== undefined
-    ? (o.structuredOutput as JsonValue)
-    : (subrunLogicalValue(o) as JsonValue);
+  return fanOutJoinElement(o);
 }
 
 /** A fan-out join's verdict over every child's terminal outcome, in item order. */
@@ -79,6 +62,9 @@ export function joinFanOutOutcomes(
       failureKind: 'child_failed',
     };
   }
+
+  const forged = refuseForgedMarker(node, 'all_done', outcomes);
+  if (forged) return forged;
 
   // join: all_done — node succeeds once all children are terminal; a failed/cancelled
   // entry is represented as a failure-marker object in the aggregate array (so a
@@ -119,10 +105,34 @@ export function joinAllSuccess(
       failureKind: 'child_failed',
     };
   }
+  const forged = refuseForgedMarker(node, 'all_success', outcomes);
+  if (forged) return forged;
   // All completed → aggregate the child results in item order: a LOGICAL array
   // (#2637), serialized once for the text channel.
   return {
     status: 'completed',
     elements: outcomes.map((o, i) => childElement(o, i, parentRunId, node.id)),
+  };
+}
+
+/**
+ * Fail the node when a completed child's structured output forges the reserved failure
+ * marker. The children keep their own terminal states; only the aggregate is refused.
+ */
+function refuseForgedMarker(
+  node: WorkflowNode,
+  join: FanOutConfig['join'],
+  outcomes: readonly ChildWorkflowOutcome[]
+): FanOutJoinResult | undefined {
+  const index = firstForgedFailureMarker(outcomes);
+  if (index === -1) return undefined;
+  const runId = outcomes[index].childRunId;
+  const ref = runId ? ` (run ${runId.slice(0, 8)})` : '';
+  const error = `fan_out node '${node.id}' (join: ${join}): ${forgedFailureMarkerError(`child ${String(index)}${ref}`)}`;
+  return {
+    status: 'failed',
+    error,
+    notice: `❌ **Fan-out failed** (node \`${node.id}\`): ${error}`,
+    failureKind: 'output_contract',
   };
 }

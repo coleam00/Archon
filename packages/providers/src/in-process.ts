@@ -1,52 +1,26 @@
-import { singleVendorCatalog } from './credential-catalog';
 import { createProvider as createClaudeProvider, descriptor as claudeDescriptor } from './claude';
 import { createProvider as createCodexProvider, descriptor as codexDescriptor } from './codex';
-import { parseClaudeConfigStrict } from './claude/config';
-import { parseCodexConfigStrict } from './codex/config';
-import { registerCopilotProvider } from './community/copilot/registration';
-import { registerOpencodeProvider } from './community/opencode/registration';
 import { registerPiProvider } from './community/pi/registration';
-import type { ProviderRegistration } from './types';
+import { descriptorRegistration } from './descriptor-registration';
 import { registerProvider, isRegisteredProvider } from './registry';
 /**
- * Register built-in providers (Claude, Codex). Idempotent — skips already-registered IDs.
- * Must be called at process entrypoints (server, CLI) before any provider lookups.
+ * Register Claude and Codex as in-process SDK providers. Idempotent: skips registered IDs.
+ * Tests and repository scripts use this; the host registers providers as processes
+ * (`registerHostProviders` in core). Both build the registration from the same descriptor,
+ * so config is parsed the same way.
  */
 export function registerBuiltinProviders(): void {
-  const builtins: ProviderRegistration[] = [
-    {
-      id: claudeDescriptor.id,
-      displayName: claudeDescriptor.displayName,
-      factory: createClaudeProvider,
-      capabilities: claudeDescriptor.capabilities,
-      skillDiscovery: claudeDescriptor.skillDiscovery,
-      builtIn: true,
-      parseConfig: parseClaudeConfigStrict,
-      credentials: singleVendorCatalog(claudeDescriptor.credentials.specs[0]),
-    },
-    {
-      id: codexDescriptor.id,
-      displayName: codexDescriptor.displayName,
-      factory: createCodexProvider,
-      capabilities: codexDescriptor.capabilities,
-      builtIn: true,
-      parseConfig: parseCodexConfigStrict,
-      credentials: singleVendorCatalog(codexDescriptor.credentials.specs[0]),
-    },
-  ];
-
-  for (const entry of builtins) {
-    if (!isRegisteredProvider(entry.id)) {
-      registerProvider(entry);
-    }
+  for (const registration of [
+    descriptorRegistration(claudeDescriptor, () => createClaudeProvider()),
+    descriptorRegistration(codexDescriptor, () => createCodexProvider()),
+  ]) {
+    if (!isRegisteredProvider(registration.id)) registerProvider(registration);
   }
 }
 
 /** Register the remaining bundled providers; new community providers install as plugins. */
 export function registerCommunityProviders(): void {
-  registerOpencodeProvider();
   registerPiProvider();
-  registerCopilotProvider();
 }
 
 export function registerInProcessProviders(): void {
@@ -54,8 +28,6 @@ export function registerInProcessProviders(): void {
   registerCommunityProviders();
 }
 export { registerPiProvider } from './community/pi/registration';
-export { registerOpencodeProvider, introspectOpencodeCredentials } from './community/opencode';
-export { registerCopilotProvider } from './community/copilot';
 export { claimPiExtensionProcessError, listPiModels } from './community/pi';
 export { registerProvider } from './registry';
 export { ClaudeProvider } from './claude/provider';

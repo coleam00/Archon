@@ -110,6 +110,15 @@ interface Fixture {
   ) => Promise<Response>;
 }
 
+// Every start loads its workflows twice. These tests start only their own, so the bundled ones
+// are left out: loading them on a Windows runner has outlasted `until`'s deadline.
+async function writeProjectConfig(settings = ''): Promise<void> {
+  await writeFile(
+    join(root, 'project', '.archon', 'config.yaml'),
+    `defaults:\n  loadDefaultWorkflows: false\n${settings}`
+  );
+}
+
 async function fixture(
   autoDrain = true,
   isolation:
@@ -130,6 +139,7 @@ async function fixture(
       (mutatesCheckout === undefined ? '' : `mutates_checkout: ${String(mutatesCheckout)}\n`) +
       'nodes:\n  - id: one\n    bash: echo one\n'
   );
+  await writeProjectConfig();
   if (initGit) expect(await Bun.spawn(['git', 'init', '-q'], { cwd: project }).exited).toBe(0);
   if (isolation.kind === 'worktree') {
     // A worktree syncs from the remote's base branch, so give the project a local one.
@@ -363,7 +373,7 @@ describe('server resource-start host', () => {
   test('a webhook receipt is prepared, admitted and started through the engine port', async () => {
     const { deliver, engine } = await fixture();
     await writeFile(join(root, 'home', 'config.yaml'), 'defaultAssistant: pi\n');
-    await writeFile(join(root, 'project', '.archon', 'config.yaml'), 'assistant: codex\n');
+    await writeProjectConfig('assistant: codex\n');
     expect((await deliver('first', 'queue')).status).toBe(200);
 
     // Nothing but the route's post-commit hook drains this host.
@@ -475,8 +485,7 @@ describe('server resource-start host', () => {
     'worktree provisioning is durable before engine submission (failure: %s)',
     async fails => {
       const { deliver, engine } = await fixture(false, { kind: 'worktree' });
-      await writeFile(
-        join(root, 'project', '.archon', 'config.yaml'),
+      await writeProjectConfig(
         `worktree:\n  postCreate:\n    - echo setup-evidence; ${fails ? 'echo valuable > installer-output; exit 7' : 'true'}\n`
       );
       expect((await deliver('setup', 'queue')).status).toBe(200);
@@ -676,11 +685,7 @@ describe('server resource-start host', () => {
 
   test('a queued receipt retains its prepared AI policy when config changes before admission', async () => {
     const { deliver, engine, host } = await fixture();
-    const configPath = join(root, 'project', '.archon', 'config.yaml');
-    await writeFile(
-      configPath,
-      'assistant: codex\nassistants:\n  codex:\n    model: launch-model\n'
-    );
+    await writeProjectConfig('assistant: codex\nassistants:\n  codex:\n    model: launch-model\n');
     expect((await deliver('first', 'queue')).status).toBe(200);
     const firstRun = (await until(() => engine.submitted[0])).options?.preCreatedRun?.id;
     await until(() => (engine.claimed.length === 1 ? true : undefined));
@@ -696,8 +701,7 @@ describe('server resource-start host', () => {
     });
     await host.requestDrain();
     expect(engine.submitted).toHaveLength(1);
-    await writeFile(
-      configPath,
+    await writeProjectConfig(
       'assistant: claude\nassistants:\n  codex:\n    model: changed-model\n'
     );
 

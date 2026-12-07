@@ -1,16 +1,24 @@
 // @archon-test-isolated
 import { describe, test, expect, beforeEach } from 'bun:test';
+import { chmodSync } from 'node:fs';
 import { hostname } from 'node:os';
-import { startRunLiveOwner } from '../../services/run-live-owner';
+import {
+  probeRunOwnerEndpoint,
+  runLiveOwnerPath,
+  startRunLiveOwner,
+} from '../../services/run-live-owner';
+import { unprovenOwnerAdvice } from '../../services/run-owner-endpoint';
+import { createWorkflowOperations } from '../workflow-operations';
 import {
   operator,
+  operationsDeps,
   mockGetWorkflowRun,
   EMPTY_COUNTS,
   mockListWorkflowRuns,
   mockDeleteWorkflowNodeSessions,
   makePausedRun,
   makeDashboardRun,
-  mockGetRunAncestry,
+  mockFindChildRuns,
   ResumeRefusedError,
   getWorkflowStatus,
   resumeWorkflow,
@@ -145,7 +153,7 @@ describe('resumeWorkflow', () => {
 
     expect(error).toBeInstanceOf(ResumeRefusedError);
     const refusal = error as InstanceType<typeof ResumeRefusedError>;
-    expect(refusal.reason).toBe('not_resumable');
+    expect(refusal.refusal.kind).toBe('not_resumable');
     // Only the run id: nothing in the line needs quoting in any shell.
     expect(refusal.message).toEndWith(
       'Start it again with: archon workflow run --supersedes run-1'
@@ -158,7 +166,11 @@ describe('resumeWorkflow', () => {
     const top = (await resumeWorkflow('run-1', operator).catch((e: unknown) => e)) as InstanceType<
       typeof ResumeRefusedError
     >;
-    expect(top.restartCommand).toBe('archon workflow run --supersedes run-1');
+    expect(top.refusal).toEqual({
+      kind: 'not_resumable',
+      message: expect.any(String),
+      restartCommand: 'archon workflow run --supersedes run-1',
+    });
     expect(top.message).toEndWith('with: archon workflow run --supersedes run-1');
 
     // Deleting the parent clears parent_run_id; the spawning node's id stays.
@@ -173,7 +185,7 @@ describe('resumeWorkflow', () => {
       (e: unknown) => e
     )) as InstanceType<typeof ResumeRefusedError>;
     expect(orphan).toBeInstanceOf(ResumeRefusedError);
-    expect(orphan.restartCommand).toBeUndefined();
+    expect('restartCommand' in orphan.refusal).toBe(false);
     expect(orphan.message).not.toContain('--supersedes');
   });
 
@@ -188,10 +200,13 @@ describe('resumeWorkflow', () => {
     )) as InstanceType<typeof ResumeRefusedError>;
 
     expect(error).toBeInstanceOf(ResumeRefusedError);
-    expect(error.reason).toBe('not_resumable');
+    expect(error.refusal.kind).toBe('not_resumable');
     expect(error.message).toContain('retention');
-    expect(error.restartCommand).toBe('archon workflow run --supersedes run-1');
-    expect(error.message).toContain(error.restartCommand ?? '');
+    expect(error.refusal).toEqual({
+      kind: 'not_resumable',
+      message: expect.stringContaining('archon workflow run --supersedes run-1'),
+      restartCommand: 'archon workflow run --supersedes run-1',
+    });
   });
 
   test('throws wrapped message when DB throws', async () => {
@@ -206,8 +221,6 @@ describe('resumeWorkflow', () => {
 describe('resumeWorkflow on a running run', () => {
   beforeEach(() => {
     mockGetWorkflowRun.mockClear();
-    mockGetRunAncestry.mockReset();
-    mockGetRunAncestry.mockImplementation(() => Promise.resolve([]));
   });
 
   const thisOwner = { host: hostname(), pid: 4242, uid: process.getuid?.() };
@@ -240,14 +253,14 @@ describe('resumeWorkflow on a running run', () => {
     try {
       mockGetWorkflowRun.mockResolvedValueOnce(run);
       const error = await refusal(run.id);
-      expect(error.reason).toBe('live_owner');
+      expect(error.refusal.kind).toBe('live_owner');
       expect(error.message).toContain(`host ${thisOwner.host}, pid 4242`);
     } finally {
       await owner.close();
     }
   });
 
-  // A sub-run runs in the process driving any of its ancestors: the root, or an
+  // A sub-run can run in the process driving any of its ancestors: the root, or an
   // intermediate sub-run resumed on its own after the root's process died.
   for (const live of ['parent', 'root'] as const) {
     test(`refuses a sub-run whose ${live} run's owner answers`, async () => {
@@ -257,13 +270,12 @@ describe('resumeWorkflow on a running run', () => {
       const liveOwner = await startRunLiveOwner(liveRunId);
       try {
         const run = runningRun({ parent_run_id: parentRunId });
-        mockGetRunAncestry.mockResolvedValueOnce([
-          makePausedRun({ id: parentRunId, status: 'running', parent_run_id: rootRunId }),
-          makePausedRun({ id: rootRunId, status: 'running' }),
-        ]);
-        mockGetWorkflowRun.mockResolvedValueOnce(run);
+        mockGetWorkflowRun
+          .mockResolvedValueOnce(run)
+          .mockResolvedValueOnce(runningRun({ id: parentRunId, parent_run_id: rootRunId }))
+          .mockResolvedValueOnce(runningRun({ id: rootRunId }));
         const error = await refusal(run.id);
-        expect(error.reason).toBe('live_owner');
+        expect(error.refusal.kind).toBe('live_owner');
         expect(error.message).toContain(liveRunId);
       } finally {
         await liveOwner.close();
@@ -271,11 +283,77 @@ describe('resumeWorkflow on a running run', () => {
     });
   }
 
+  test("returns a sub-run whose own process is gone while its parent's answers", async () => {
+    const parent = runningRun({ metadata: { execution_owner: { ...thisOwner, pid: 4343 } } });
+    const run = runningRun({ parent_run_id: parent.id });
+    const owner = await startRunLiveOwner(parent.id);
+    try {
+      mockGetWorkflowRun.mockResolvedValueOnce(run).mockResolvedValueOnce(parent);
+      expect(await resumeWorkflow(run.id, operator)).toBe(run);
+    } finally {
+      await owner.close();
+    }
+  });
+
+  // The process answered a sub-run, finished it and went on with the parent, so its one
+  // endpoint is the finished sub-run's. Resuming the parent would execute it twice.
+  test('refuses a parent its finished sub-run continued', async () => {
+    const run = runningRun();
+    const child = runningRun({ parent_run_id: run.id, status: 'completed' });
+    const owner = await startRunLiveOwner(child.id);
+    try {
+      mockGetWorkflowRun.mockResolvedValueOnce(run);
+      mockFindChildRuns.mockResolvedValueOnce([child]);
+      const error = await refusal(run.id);
+      expect(error.refusal.kind).toBe('live_owner');
+      expect(error.message).toContain(child.id);
+    } finally {
+      await owner.close();
+    }
+  });
+
+  // A socket this user may not open is a live listener that cannot be asked, like one too busy
+  // to answer in time: neither proves the process gone. Root bypasses the permission check.
+  test.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+    'refuses a running run whose owner could not be asked, naming the process to stop',
+    async () => {
+      const run = runningRun();
+      const owner = await startRunLiveOwner(run.id);
+      chmodSync(runLiveOwnerPath(run.id), 0o000);
+      try {
+        mockGetWorkflowRun.mockResolvedValueOnce(run);
+        // Not this process's own endpoint, as the operator's command sees it.
+        const error = await createWorkflowOperations({
+          ...operationsDeps,
+          probeRunOwner: probeRunOwnerEndpoint,
+        })
+          .resumeWorkflow(run.id, operator)
+          .catch((rejection: unknown) => rejection);
+        expect(error).toBeInstanceOf(ResumeRefusedError);
+        const refused = error as InstanceType<typeof ResumeRefusedError>;
+        expect(refused.refusal.kind).toBe('owner_unreachable');
+        expect(refused.message).toContain('pid 4242');
+        expect(refused.message).toContain(unprovenOwnerAdvice(run.id));
+      } finally {
+        await owner.close();
+      }
+    }
+  );
+
+  test('refuses a run with no record of its own whose parent ran on another host', async () => {
+    const parent = runningRun({ metadata: { execution_owner: { host: 'build-box', pid: 7 } } });
+    const run = runningRun({ parent_run_id: parent.id, metadata: {} });
+    mockGetWorkflowRun.mockResolvedValueOnce(run).mockResolvedValueOnce(parent);
+    const error = await refusal(run.id);
+    expect(error.refusal.kind).toBe('owner_unreachable');
+    expect(error.message).toContain('build-box');
+  });
+
   test('refuses a running run whose recorded owner is on another host', async () => {
     const run = runningRun({ metadata: { execution_owner: { host: 'build-box', pid: 7 } } });
     mockGetWorkflowRun.mockResolvedValueOnce(run);
     const error = await refusal(run.id);
-    expect(error.reason).toBe('owner_unreachable');
+    expect(error.refusal.kind).toBe('owner_unreachable');
     expect(error.message).toContain('build-box');
   });
 
@@ -285,7 +363,7 @@ describe('resumeWorkflow on a running run', () => {
       const uid = (process.getuid?.() ?? 0) + 1;
       const run = runningRun({ metadata: { execution_owner: { ...thisOwner, uid } } });
       mockGetWorkflowRun.mockResolvedValueOnce(run);
-      expect((await refusal(run.id)).reason).toBe('owner_unreachable');
+      expect((await refusal(run.id)).refusal.kind).toBe('owner_unreachable');
     }
   );
 });

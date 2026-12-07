@@ -9,6 +9,7 @@ import { type RunPhase } from './executor-shared';
 import { validateRunBudgetShape, validateWorkflowResultContract } from './loader/contracts';
 import { hasRunModelOverrides, runOverrideAppliesToRef, selectModelRef } from './model-validation';
 import { RUN_AI_CONFIGURATION_METADATA_KEY } from './run-ai-configuration';
+import { providerConflictMessage } from './node-model-resolution';
 import { isFolderCodebase } from './run-paths';
 import { prepareRunAiConfiguration, type PreparedRunAiConfiguration } from './run-preflight';
 import { runProjectConfigRoot } from './workflow-source/load';
@@ -405,7 +406,7 @@ async function resolveBaseBranch(
   if (await isFolderCodebase(deps, opts.codebaseId)) return '';
   try {
     const repoPath = toRepoPath(cwd);
-    const remote = config.remote?.trim() || (await getDefaultRemote(repoPath));
+    const remote = config.remote ?? (await getDefaultRemote(repoPath));
     // No remote to detect from is the normal state of a local repository. A CLI or trigger
     // worktree run already has its base from creation (`resolvedBaseBranch` above);
     // otherwise, like a folder project, $BASE_BRANCH stays unresolved.
@@ -456,7 +457,7 @@ async function resolveWorkflowProvider(
   // or model: composition collapses them onto its own nodes and removes the layer (#1764),
   // so this normally resolves to `config.assistant`. It still has to behave correctly for
   // a programmatic caller that hands over an unexpanded definition.
-  const { provider: resolvedProvider, model: resolvedModel, preset: workflowPreset } = scope;
+  const { provider: resolvedProvider, model: resolvedModel } = scope;
   const workflowRef = selectModelRef(workflow.model, aiProfile);
   const providerSource = runOverrideAppliesToRef(resolvedModelOverrides, workflowRef)
     ? 'run-override'
@@ -466,20 +467,21 @@ async function resolveWorkflowProvider(
         ? 'workflow definition'
         : 'config';
 
-  if (workflow.provider && workflowPreset && workflow.provider !== workflowPreset.provider) {
+  if (scope.providerConflict) {
+    const conflict = scope.providerConflict;
     getLog().warn(
       {
         workflowName: workflow.name,
-        configuredProvider: workflow.provider,
-        resolvedProvider: workflowPreset.provider,
-        modelRef: workflowRef,
+        configuredProvider: conflict.declared,
+        resolvedProvider: conflict.resolved,
+        modelRef: conflict.modelRef,
       },
       'workflow.model_provider_conflict'
     );
     const delivered = await safeSendMessage(
       platform,
       conversationId,
-      `Warning: Workflow '${workflow.name}' sets provider '${workflow.provider}' but model '${workflowRef ?? ''}' resolves to provider '${workflowPreset.provider}' — using '${workflowPreset.provider}'.`
+      `Warning: ${providerConflictMessage(`Workflow '${workflow.name}'`, conflict)}`
     );
     if (!delivered) {
       getLog().error(

@@ -217,6 +217,14 @@ export const DISPOSABLE_PROVIDER_EVENT_TYPES = [
   'heartbeat',
 ] as const satisfies readonly ProviderEvent['type'][];
 
+/**
+ * Narrow a stored or received type to one this Archon writes. A row an older Archon wrote may
+ * carry a type that has since left the list; the caller handles that case on purpose.
+ */
+export function isWorkflowEventType(value: string): value is WorkflowEventType {
+  return WORKFLOW_EVENT_TYPES.some(eventType => eventType === value);
+}
+
 export function isDurableWorkflowEventType(
   value: WorkflowEventType
 ): value is DurableWorkflowEventType {

@@ -5,12 +5,14 @@
 
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { canonicalPath } from '@archon/paths/canonical-path';
 
 import {
   execFileAsync,
   GitFailure,
   addSafeDirectory,
   getGitCheckoutIdentity,
+  hasIndexHidingChanges,
   readWorktreeLock,
   readWorktreeRegistration,
   toRepoPath,
@@ -30,11 +32,9 @@ import {
   setupAttemptOf,
 } from './shared';
 
+/** `git worktree add` itself failed, as opposed to the checks and cleanup around it. */
 export class WorktreeAddError extends Error {
-  constructor(
-    cause: Error,
-    readonly canAdoptConcurrentCheckout: boolean
-  ) {
+  constructor(cause: Error) {
     super(cause.message, { cause });
   }
 }
@@ -63,7 +63,11 @@ export async function addLockedWorktree(
     );
   }
   // Before the add: git's post-checkout hook runs in the new checkout without GIT_DIR.
-  const addedSafeDirectory = await addSafeDirectory(toRepoPath(worktreePath), toRepoPath(repoPath));
+  // Under the canonical path (`canonicalPath`), the form destroy removes it by.
+  const addedSafeDirectory = await addSafeDirectory(
+    toRepoPath(await canonicalPath(worktreePath)),
+    toRepoPath(repoPath)
+  );
   const hookExists = await postCheckoutHookExists(repoPath);
   await rollBackOnFailure(
     toRepoPath(repoPath),
@@ -77,19 +81,7 @@ export async function addLockedWorktree(
           { timeout: GIT_OPERATION_TIMEOUT_MS }
         );
       } catch (error) {
-        const cause = error instanceof Error ? error : new Error(String(error));
-        let canAdoptConcurrentCheckout = false;
-        try {
-          const registration = await readWorktreeRegistration(toRepoPath(repoPath), worktreePath);
-          canAdoptConcurrentCheckout =
-            registration === null && !(await directoryExists(worktreePath));
-        } catch (ownershipError) {
-          getLog().warn(
-            { repoPath, worktreePath, err: ownershipError },
-            'worktree.failed_add_ownership_unknown'
-          );
-        }
-        throw new WorktreeAddError(cause, canAdoptConcurrentCheckout);
+        throw new WorktreeAddError(error instanceof Error ? error : new Error(String(error)));
       }
       if (addedSafeDirectory) {
         const { gitDir } = await getGitCheckoutIdentity(worktreePath);
@@ -393,10 +385,14 @@ async function removeLockedCheckout(
   });
 }
 
-/** Enough for a checkout's full `status` and `ls-files` output: tens of MB at worst. */
+/** Enough for a checkout's full `status` output: tens of MB at worst. */
 const SCAN_MAX_BUFFER = 64 * 1024 * 1024;
 
-/** Why the checkout may hold work that a forced removal would discard, or null. */
+/**
+ * Why the checkout may hold work that a forced removal would discard, or null.
+ * Stays strict about `worktree.copyFiles` copies, unlike merged cleanup: the setup
+ * being rolled back may have failed before it recorded them.
+ */
 export async function findUnsafeContent(
   worktreePath: string,
   allowMissingIndex = false
@@ -421,12 +417,9 @@ export async function findUnsafeContent(
   if (stdout.split('\0').some(isUnsafeStatusEntry)) return CHANGES_REASON;
   // Parent status omits ignored/uninitialized submodule contents and index-hidden edits.
   // Preserve these checkouts rather than double-force past Git's remaining safeguards.
-  const { stdout: index } = await execFileAsync(
-    'git',
-    ['-C', worktreePath, 'ls-files', '-v', '--stage', '-z'],
-    { timeout: GIT_OPERATION_TIMEOUT_MS, maxBuffer: SCAN_MAX_BUFFER }
-  );
-  return index.split('\0').some(isUnsafeIndexEntry) ? INDEX_HIDDEN_CHANGES_REASON : null;
+  return (await hasIndexHidingChanges(toWorktreePath(worktreePath)))
+    ? INDEX_HIDDEN_CHANGES_REASON
+    : null;
 }
 
 const CHANGES_REASON =
@@ -446,15 +439,6 @@ async function hasCheckoutIndex(worktreePath: string): Promise<boolean> {
  */
 export function isUnsafeStatusEntry(entry: string): boolean {
   return entry.length > 0 && !entry.startsWith(' D ');
-}
-
-/**
- * Whether one `ls-files -v --stage -z` record can hide changes from a plain
- * status: a submodule (mode `160000`), skip-worktree (`S`), or an assume-unchanged
- * flag (a lowercase flag letter). The mode begins after the flag and a space.
- */
-export function isUnsafeIndexEntry(entry: string): boolean {
-  return entry.startsWith('160000 ', 2) || entry.startsWith('S ') || /^[a-z] /.test(entry);
 }
 
 async function forceRemoveWorktree(repoPath: RepoPath, worktreePath: string): Promise<void> {

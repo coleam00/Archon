@@ -1,20 +1,16 @@
-import type { IWorkflowStore } from '@archon/workflows/store';
 import { ISOLATION_ENV_ID_METADATA_KEY } from '@archon/workflows/schemas/run-metadata';
 import type { AttentionRead } from '@archon/workflows/schemas/attention-degraded';
-import {
-  STALE_PENDING_AGE_MS,
-  WORKFLOW_PATH_LOCK_STATUSES,
-} from '@archon/workflows/workflow-path-lock';
 /**
- * Point reads of workflow runs: lookups by id, conversation, path, parent and
+ * Point reads of workflow runs: lookups by id, conversation, parent and
  * worker platform id. Re-exported from the `./workflows` entry.
  */
 import type { WorkflowRun, WorkflowRunStatus } from '@archon/workflows/schemas/workflow-run';
 import {
+  LIVE_WORKFLOW_STATUSES,
   RESUMABLE_WORKFLOW_STATUSES,
   TERMINAL_WORKFLOW_STATUSES,
 } from '@archon/workflows/schemas/workflow-run';
-import { getDatabaseType, getDialect, pool } from './connection';
+import { getDialect, pool } from './connection';
 import type { TransactionQuery } from './resource-slots';
 import { notOriginAnchor } from './workflow-origin-anchor';
 import { normalizeWorkflowRun, type WorkflowRunRow } from './workflow-run-normalization';
@@ -63,6 +59,33 @@ export async function getWorkflowRunsByIds(ids: readonly string[]): Promise<Work
   }
 }
 
+/**
+ * The items the runs with these ids belong to, each once: each run's root's item, as
+ * `readRunItemId` reads it, so a `workflow:` child names its parent's item. Only the ids and
+ * `item_id` are read, so a run whose row does not normalize (an unreadable origin, say) still
+ * names its item.
+ */
+export async function getWorkflowRunItemIds(ids: readonly string[]): Promise<string[]> {
+  const unique = [...new Set(ids)];
+  const items = new Set<string>();
+  for (let start = 0; start < unique.length; start += RUN_ID_CHUNK) {
+    const chunk = unique.slice(start, start + RUN_ID_CHUNK);
+    const placeholders = chunk.map((_, index) => `$${String(index + 1)}`).join(', ');
+    const result = await pool.query<{ item_id: string }>(
+      `WITH RECURSIVE up(id, parent_run_id, item_id) AS (
+         SELECT id, parent_run_id, item_id FROM remote_agent_workflow_runs
+          WHERE id IN (${placeholders})
+         UNION
+         SELECT p.id, p.parent_run_id, p.item_id FROM remote_agent_workflow_runs p
+           JOIN up u ON p.id = u.parent_run_id)
+       SELECT DISTINCT item_id FROM up WHERE parent_run_id IS NULL AND item_id IS NOT NULL`,
+      chunk
+    );
+    for (const row of result.rows) items.add(String(row.item_id));
+  }
+  return [...items];
+}
+
 export async function getWorkflowRunForAttention(
   id: string
 ): Promise<AttentionRead<WorkflowRun> | null> {
@@ -83,8 +106,8 @@ export async function getWorkflowRunForAttention(
 
 /**
  * Find the newest run with `metadata.isolation_env_id === envId` for container
- * listing. A null result only means no metadata match; cleanup uses
- * `getLiveRunOwningEnv` to check wider ownership before removing an environment.
+ * listing. A null result only means no metadata match; cleanup reads the checkout's
+ * holders (`readCheckoutHolders`) before removing an environment.
  */
 export async function getRunByIsolationEnvId(envId: string): Promise<WorkflowRun | null> {
   const extract = getDialect().jsonText('metadata', ISOLATION_ENV_ID_METADATA_KEY);
@@ -202,100 +225,19 @@ export async function getPausedWorkflowRun(
   }
 }
 
-export { STALE_PENDING_AGE_MS } from '@archon/workflows/workflow-path-lock';
-
-export function activeWorkflowPathHolderCondition(): string {
-  const cutoff =
-    getDatabaseType() === 'postgresql'
-      ? `NOW() - INTERVAL '${String(STALE_PENDING_AGE_MS)} milliseconds'`
-      : `datetime('now', '-${String(Math.floor(STALE_PENDING_AGE_MS / 1000))} seconds')`;
-  const statuses = WORKFLOW_PATH_LOCK_STATUSES.map(status => `'${status}'`).join(', ');
-  return `(status IN (${statuses}) OR (status = 'pending' AND started_at > ${cutoff}))`;
-}
-
 /**
- * Find the workflow run currently holding the lock on `workingPath`.
- *
- * The lock is held by any row in `(running, paused)` or `pending` younger
- * than `STALE_PENDING_AGE_MS` (orphaned pre-creates beyond that window are
- * ignored — they're from crashed or resume-replaced dispatches).
- *
- * When called from a dispatch that already pre-created its own row, pass
- * `self` (`id` + `startedAt`) so:
- *   1. Self is never returned.
- *   2. If two dispatches both have rows, the deterministic older-wins
- *      tiebreaker `(effective phase time, id)` ensures both agree on which is "first."
- *      The newer dispatch sees the older row and aborts; the older dispatch
- *      sees nothing.
- *
- * `self.excludeRunIds` (#2121 Phase 2) additionally excludes the caller's
- * ancestor run-id chain: a `workflow:` sub-run shares its parent's checkout, so
- * the parent's own running/paused row must not count as a lock against the child.
- *
- * Returns the holding row, or null if the path is free.
+ * The term that keeps a run read to live runs: `status IN (<LIVE_WORKFLOW_STATUSES>)`, on
+ * `alias.status` when given. Every writer holds `status` to `workflowRunStatusSchema`, so it
+ * selects the same rows as `NOT IN (<terminal statuses>)`.
+ * It is stated positively for both planners. Postgres estimates a `NOT IN` it has no statistics
+ * for as nearly every row, and so scans a restored or bulk-loaded history until it is analyzed.
+ * It is the predicate of the live-run partial indexes (`idx_workflow_runs_live`,
+ * `idx_workflow_runs_live_path`), and SQLite uses a partial index only when the query repeats
+ * its terms as written, list order included.
  */
-export async function getActiveWorkflowRunByPath(
-  workingPath: string,
-  self?: Parameters<IWorkflowStore['getActiveWorkflowRunByPath']>[1]
-): Promise<WorkflowRun | null> {
-  const isPostgres = getDatabaseType() === 'postgresql';
-  const priority = isPostgres
-    ? 'GREATEST(started_at, COALESCE(active_phase_started_at, started_at))'
-    : 'MAX(julianday(started_at), julianday(COALESCE(active_phase_started_at, started_at)))';
-  // Build params + clauses dynamically. Self exclusion + tiebreaker travel
-  // together — the tiebreaker references both ids and timestamps.
-  const params: unknown[] = [workingPath];
-  const clauses: string[] = ['working_path = $1', activeWorkflowPathHolderCondition()];
-  let selfIdParam: string | undefined;
-  if (self !== undefined) {
-    params.push(self.id);
-    // Captured at push time — the tiebreaker below must reference THIS
-    // placeholder, and excludeRunIds params may land in between.
-    selfIdParam = `$${String(params.length)}`;
-    clauses.push(`id != ${selfIdParam}`);
-  }
-  // Exclude the caller's ancestor chain (#2121 Phase 2): a `workflow:` sub-run
-  // shares the parent's checkout, so the parent's own running/paused row on this
-  // path must NOT count as a lock against the child. Each id is a separate
-  // placeholder so both dialects bind positionally (no array binding).
-  if (self?.excludeRunIds && self.excludeRunIds.length > 0) {
-    const placeholders = self.excludeRunIds.map(id => {
-      params.push(id);
-      return `$${String(params.length)}`;
-    });
-    clauses.push(`id NOT IN (${placeholders.join(', ')})`);
-  }
-  if (self !== undefined) {
-    // Julian days preserve subsecond ordering across SQLite's ISO and UTC text formats.
-    params.push(self.startedAt.toISOString());
-    const startedAtParam = `$${String(params.length)}`;
-    // NOT params.length - 1: excludeRunIds placeholders may sit between the self
-    // id and startedAt — a positional back-reference here once pointed the id
-    // tiebreak at an ancestor id instead of self (caught by the SQL-shape test).
-    // selfIdParam is always set when `self` is (same guard above).
-    const idParam = selfIdParam ?? '$2';
-    const colExpr = priority;
-    // Read self in SQL to retain PostgreSQL microseconds lost during Date hydration.
-    const paramExpr = isPostgres
-      ? `COALESCE((SELECT ${priority} FROM remote_agent_workflow_runs WHERE id = ${idParam}), ${startedAtParam}::timestamptz)`
-      : `julianday(${startedAtParam})`;
-    clauses.push(`(${colExpr} < ${paramExpr} OR (${colExpr} = ${paramExpr} AND id < ${idParam}))`);
-  }
-
-  try {
-    const result = await pool.query<WorkflowRunRow>(
-      `SELECT *, CAST(origin AS TEXT) AS origin FROM remote_agent_workflow_runs
-       WHERE ${clauses.join(' AND ')}
-       ORDER BY ${priority} ASC, id ASC LIMIT 1`,
-      params
-    );
-    const row = result.rows[0];
-    return row ? normalizeWorkflowRun(row) : null;
-  } catch (error) {
-    const err = error as Error;
-    getLog().error({ err, workingPath }, 'db.workflow_run_get_active_by_path_failed');
-    throw new Error(`Failed to get active workflow run by path: ${err.message}`);
-  }
+export function liveRunCondition(alias?: string): string {
+  const statuses = LIVE_WORKFLOW_STATUSES.map(status => `'${status}'`).join(', ');
+  return `${alias === undefined ? '' : `${alias}.`}status IN (${statuses})`;
 }
 
 /**
@@ -330,8 +272,7 @@ const MAX_RUN_ANCESTRY_DEPTH = 32;
 /**
  * Walk `parent_run_id` from `runId` up to the root, returning ancestors nearest
  * first (the immediate parent at index 0). Depth-capped and cycle-safe (a
- * repeated id stops the walk). Used by the runtime cycle guard and to build the
- * path-lock exclusion set for a shared-checkout sub-run.
+ * repeated id stops the walk). Used by the runtime cycle guard.
  */
 export async function getRunAncestry(runId: string): Promise<WorkflowRun[]> {
   const ancestors: WorkflowRun[] = [];

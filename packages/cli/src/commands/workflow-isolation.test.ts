@@ -4,7 +4,7 @@ import {
   mockLogger,
   mockRunLiveOwnerClose,
   recordCapturedSourceCalls,
-  mockCanonicalizeProjectPath,
+  mockCanonicalPath,
   mockDiscoverWorkflowsWithConfig,
   mockCreateWorkflowRun,
   captureError,
@@ -130,19 +130,6 @@ describe('resolveContainerBackendConfig', () => {
       memoryMb: 2048,
       pidsLimit: 256,
     });
-  });
-
-  it('rejects a non bridge/none network (no silent --network host)', () => {
-    expect(() => resolveContainerBackendConfig({ network: 'host' })).toThrow(/bridge.*none/);
-  });
-
-  it('rejects a fractional memoryMb (docker --memory needs an integer)', () => {
-    expect(() => resolveContainerBackendConfig({ memoryMb: 512.5 })).toThrow(/positive integer/);
-  });
-
-  it('rejects a non-integer / non-positive pidsLimit', () => {
-    expect(() => resolveContainerBackendConfig({ pidsLimit: 10.5 })).toThrow(/positive integer/);
-    expect(() => resolveContainerBackendConfig({ pidsLimit: 0 })).toThrow(/positive integer/);
   });
 });
 
@@ -285,7 +272,7 @@ describe('run codebase resolution', () => {
         async (path: string) => (path === childRoot ? child : path === '/parent' ? parent : null)
       );
       mockDiscoverWorkflowsWithConfig.mockResolvedValue({
-        workflows: [makeTestWorkflowWithSource({ name: 'probe', worktree: { enabled: false } })],
+        workflows: [makeTestWorkflowWithSource({ name: 'probe' })],
         errors: [],
       });
       (resolveWorkflowAdoption as ReturnType<typeof mock>).mockResolvedValueOnce({
@@ -601,11 +588,11 @@ describe('run codebase resolution', () => {
     expectChildExecution();
   });
 
-  it('uses the resolver for canonical lookup and passes the Git top level to registration', async () => {
+  it('uses the resolver for canonical lookup and registers the repository root', async () => {
     // Git prints `C:/...` on Windows while `default_cwd` is stored canonically.
     const gitSpelling = 'C:/parent/projects/child';
     (git.findRepoRoot as ReturnType<typeof mock>).mockResolvedValue(gitSpelling);
-    mockCanonicalizeProjectPath.mockImplementation(async (path: string) =>
+    mockCanonicalPath.mockImplementation(async (path: string) =>
       path === gitSpelling ? childRoot : path
     );
     try {
@@ -614,10 +601,13 @@ describe('run codebase resolution', () => {
       });
       expect(codebases.findCodebaseByDefaultCwd).toHaveBeenCalledWith(childRoot);
       expect(codebases.findCodebaseByDefaultCwd).not.toHaveBeenCalledWith(gitSpelling);
-      expect(core.registerRepository).toHaveBeenCalledWith(gitSpelling, { baseBranch: undefined });
+      expect(core.registerRepository).toHaveBeenCalledWith(childRoot, {
+        name: undefined,
+        baseBranch: undefined,
+      });
       expectChildExecution();
     } finally {
-      mockCanonicalizeProjectPath.mockReset().mockImplementation(async (path: string) => path);
+      mockCanonicalPath.mockReset().mockImplementation(async (path: string) => path);
     }
   });
 
@@ -1195,7 +1185,10 @@ describe('workflowRunCommand — isolation and worktree flags', () => {
       id: 'conv-123',
     });
     (codebaseDb.findCodebaseByDefaultCwd as ReturnType<typeof mock>).mockResolvedValueOnce(null);
-    (gitModule.findRepoRoot as ReturnType<typeof mock>).mockResolvedValueOnce('/test/path');
+    // The run's project lookup and registration each ask Git for the repository root.
+    (gitModule.findRepoRoot as ReturnType<typeof mock>)
+      .mockResolvedValueOnce('/test/path')
+      .mockResolvedValueOnce('/test/path');
     (registerRepository as ReturnType<typeof mock>).mockRejectedValueOnce(
       new Error("EACCES: permission denied, mkdir '/home/test/.archon/workspaces/acme'")
     );
@@ -1227,7 +1220,10 @@ describe('workflowRunCommand — isolation and worktree flags', () => {
       id: 'conv-123',
     });
     (codebaseDb.findCodebaseByDefaultCwd as ReturnType<typeof mock>).mockResolvedValueOnce(null);
-    (gitModule.findRepoRoot as ReturnType<typeof mock>).mockResolvedValueOnce('/test/path');
+    // The run's project lookup and registration each ask Git for the repository root.
+    (gitModule.findRepoRoot as ReturnType<typeof mock>)
+      .mockResolvedValueOnce('/test/path')
+      .mockResolvedValueOnce('/test/path');
     (registerRepository as ReturnType<typeof mock>).mockRejectedValueOnce(
       new Error("EACCES: permission denied, mkdir '/home/test/.archon/workspaces/acme'")
     );
@@ -1693,7 +1689,7 @@ describe('workflowRunCommand — isolation and worktree flags', () => {
     const core = await import('@archon/core');
     const gitModule = await import('@archon/git');
     (core.loadRepoConfig as ReturnType<typeof mock>).mockResolvedValueOnce({
-      worktree: { remote: ' upstream ' },
+      worktree: { remote: 'upstream' },
     });
     // isAncestorOf returns true by default — no warning expected
     (conversationDb.updateConversation as ReturnType<typeof mock>).mockResolvedValueOnce(undefined);

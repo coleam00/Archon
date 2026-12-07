@@ -380,6 +380,30 @@ describe('GitHubAdapter', () => {
       else process.env.GITHUB_ALLOWED_USERS = originalAllowedUsers;
     });
 
+    /** An issue comment that mentions the bot, so only the allowlist can stop its dispatch. */
+    function ordinaryComment(login: string): WebhookEvent {
+      return {
+        action: 'created',
+        issue: {
+          number: 42,
+          title: 'Test issue',
+          body: 'Description',
+          user: { login },
+          labels: [],
+          state: 'open',
+        },
+        comment: { body: '@archon help', user: { login } },
+        repository: {
+          owner: { login: 'testuser' },
+          name: 'testrepo',
+          full_name: 'testuser/testrepo',
+          html_url: 'https://github.com/testuser/testrepo',
+          default_branch: 'main',
+        },
+        sender: { login },
+      };
+    }
+
     async function receive(eventName: string, event: unknown): Promise<void> {
       const body = JSON.stringify(event);
       const signature =
@@ -442,6 +466,28 @@ describe('GitHubAdapter', () => {
       expect(handleMessageSpy).not.toHaveBeenCalled();
     });
 
+    test('an allowlist that names no valid user rejects every sender and warns once', async () => {
+      const value = ' ,  , ';
+      process.env.GITHUB_ALLOWED_USERS = value;
+      mockLogger.warn.mockClear();
+      adapter = new GitHubAdapter(
+        { kind: 'pat', token: 'fake-token-for-testing' },
+        'fake-webhook-secret',
+        mockLockManager,
+        'archon'
+      );
+      installOctokitStubs(adapter);
+      await receive('issue_comment', ordinaryComment('user123'));
+      expect(mockGetOrCreateConversation).not.toHaveBeenCalled();
+      expect(handleMessageSpy).not.toHaveBeenCalled();
+      const calls = mockLogger.warn.mock.calls as unknown[][];
+      const warnings = calls.filter(call => call[1] === 'github.allowlist_no_valid_entry');
+      expect(warnings).toEqual([
+        [{ envVar: 'GITHUB_ALLOWED_USERS' }, 'github.allowlist_no_valid_entry'],
+      ]);
+      expect(JSON.stringify(calls)).not.toContain(value);
+    });
+
     test('rejects invalid signatures before parsing or checking repository shape', async () => {
       expect(
         await adapter.receiveWebhook('invalid json', 'sha256=invalid', 'id', 'installation')
@@ -451,27 +497,8 @@ describe('GitHubAdapter', () => {
       expect(handleMessageSpy).not.toHaveBeenCalled();
     });
 
-    test('processes an ordinary issue comment', async () => {
-      await receive('issue_comment', {
-        action: 'created',
-        issue: {
-          number: 42,
-          title: 'Test issue',
-          body: 'Description',
-          user: { login: 'user123' },
-          labels: [],
-          state: 'open',
-        },
-        comment: { body: '@archon help', user: { login: 'user123' } },
-        repository: {
-          owner: { login: 'testuser' },
-          name: 'testrepo',
-          full_name: 'testuser/testrepo',
-          html_url: 'https://github.com/testuser/testrepo',
-          default_branch: 'main',
-        },
-        sender: { login: 'user123' },
-      } satisfies WebhookEvent);
+    test('processes an ordinary issue comment, matching the sender case-insensitively', async () => {
+      await receive('issue_comment', ordinaryComment('USER123'));
       expect(mockGetOrCreateConversation).toHaveBeenCalledWith(
         'github',
         'testuser/testrepo#42',
@@ -901,19 +928,6 @@ describe('GitHubAdapter', () => {
       expect(calls[0]).toEqual(['github', 'reviewer-alice', 'reviewer-alice']);
     });
 
-    test('handleWebhook never throws when identity resolution fails', async () => {
-      const adapter = createSelfFilterAdapter();
-      mockFindOrCreateUserByPlatformIdentity.mockRejectedValueOnce(new Error('db down'));
-      const payload = createCommentPayload('@archon help', 'user123');
-
-      // Deliberately NOT wrapped in try/catch: "never throws" is the assertion.
-      await adapter.handleWebhook(payload, 'mock-signature');
-
-      // The user-resolution failure was caught and warn-logged; the webhook
-      // handler proceeded past it (DB write for the conversation still happened).
-      expect(mockGetOrCreateConversation).toHaveBeenCalled();
-    });
-
     test('should ignore comments from the bot itself', async () => {
       const adapter = createSelfFilterAdapter();
       const payload = createCommentPayload('@archon fix this', 'archon');
@@ -1230,7 +1244,10 @@ describe('GitHubAdapter', () => {
         'testuser/testrepo#42',
         expect.anything(),
         expect.objectContaining({
-          isolationHints: expect.objectContaining({ isForkPR: expected }),
+          isolationHints: expect.objectContaining({
+            isForkPR: expected,
+            prHead: { commit: 'abc123def456', ref: 'refs/pull/42/head' },
+          }),
         })
       );
     }
@@ -1349,7 +1366,6 @@ describe('GitHubAdapter', () => {
         return {
           slug: opts.slug ?? 'archon-test',
           getInstallationToken: getToken,
-          getInstallationTokenById: mock(async () => 'ghs_by_id'),
           getOctokitForInstallation: getOctokit,
           resolveInstallationId: resolveId,
           primeInstallationLookup: prime,
@@ -1370,7 +1386,9 @@ describe('GitHubAdapter', () => {
       };
     }
 
-    function createAppModeAdapter(opts: { slug?: string } = {}): {
+    function createAppModeAdapter(
+      opts: { slug?: string; getUserToken?: () => Promise<string> } = {}
+    ): {
       adapter: GitHubAdapter;
       provider: ReturnType<typeof makeMockProvider>;
     } {
@@ -1379,7 +1397,8 @@ describe('GitHubAdapter', () => {
         { kind: 'app', provider: provider.provider },
         'fake-webhook-secret',
         mockLockManager,
-        'archon'
+        'archon',
+        { getUserToken: opts.getUserToken }
       );
       // @ts-expect-error - mock signature verification
       adapter.verifySignature = mock(() => true);
@@ -1395,6 +1414,60 @@ describe('GitHubAdapter', () => {
       mockCreateCodebase.mockClear();
       mockFindOrCreateUserByPlatformIdentity.mockClear();
       installCredentialHelperSpy.mockClear();
+    });
+
+    test('a reply goes out as the bot when the latest sender is not a known user', async () => {
+      const { adapter, provider } = createAppModeAdapter({
+        getUserToken: async () => 'user-token',
+      });
+      const { createComment } = (await provider.getOctokit('alpha', 'repo')).rest.issues;
+      const postedAsUser = spyOn(globalThis, 'fetch').mockImplementation((async () =>
+        Response.json({ id: 1 }, { status: 201 })) as unknown as typeof fetch);
+      const comment = (login?: string) => {
+        const user = login === undefined ? undefined : { login };
+        const payload = {
+          action: 'created',
+          issue: {
+            number: 1,
+            title: 't',
+            body: '',
+            user: { login: 'a' },
+            labels: [],
+            state: 'open',
+          },
+          comment: { body: '@archon help', user },
+          repository: {
+            owner: { login: 'alpha' },
+            name: 'repo',
+            full_name: 'alpha/repo',
+            html_url: 'https://github.com/alpha/repo',
+            default_branch: 'main',
+          },
+          sender: user,
+        };
+        return adapter.handleWebhook(JSON.stringify(payload), 'mock-signature');
+      };
+      const knownUserReply = async () => {
+        await comment('known');
+        await adapter.sendMessage('alpha/repo#1', 'reply');
+      };
+      try {
+        await knownUserReply();
+        expect(postedAsUser).toHaveBeenCalledTimes(1);
+        expect(createComment).not.toHaveBeenCalled();
+
+        mockFindOrCreateUserByPlatformIdentity.mockRejectedValueOnce(new Error('db down'));
+        await comment('unknown');
+        expect(createComment).toHaveBeenCalledTimes(1);
+
+        await knownUserReply();
+        await comment();
+        await adapter.sendMessage('alpha/repo#1', 'reply');
+        expect(createComment).toHaveBeenCalledTimes(2);
+        expect(postedAsUser).toHaveBeenCalledTimes(2);
+      } finally {
+        postedAsUser.mockRestore();
+      }
     });
 
     test('multi-install routing — different (owner, repo) get different installations', async () => {

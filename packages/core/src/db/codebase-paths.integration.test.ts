@@ -3,14 +3,12 @@ import { test, mock, expect, beforeEach, afterAll } from 'bun:test';
 import { mkdtemp, mkdir, realpath, writeFile, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
+import { execFileSync } from 'node:child_process';
 import { WorktreeProvider } from '@archon/isolation';
 import { registerBuiltinProviders, registerCommunityProviders } from '@archon/providers/in-process';
 import { setPlatformPolicies } from '../platforms/registry';
-import {
-  canonicalizeProjectPath,
-  getProjectStoragePaths,
-  resolveProjectStorageKey,
-} from '@archon/paths';
+import { getProjectStoragePaths, resolveProjectStorageKey } from '@archon/paths';
+import { canonicalPath } from '@archon/paths/canonical-path';
 import { getWorktreeBase, toRepoPath } from '@archon/git';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { createMockPlatform } from '../test/mocks/platform';
@@ -39,6 +37,8 @@ mock.module('./connection', () => ({
 
 beforeEach(async () => {
   const codebases = await import('./codebases');
+  // A test's worktree registrations are rows only; retire them so its project can go.
+  await db.query("UPDATE remote_agent_isolation_environments SET status = 'destroyed'", []);
   for (const { id } of await codebases.listCodebaseRegistrations())
     await codebases.deleteCodebase(id);
 });
@@ -71,7 +71,10 @@ test('SQLite rejects legacy paths and preserves registration identity on explici
     { id: project.id, name: project.name, kind: 'folder', stored_default_cwd: 'projects/repo' },
   ]);
   platform.sendMessage.mockClear();
-  const repoPath = await canonicalizeProjectPath(import.meta.dir);
+  // A repository root named like the legacy path, so a repair keeps its storage.
+  const repoPath = await canonicalPath(join(root, 'checkouts', 'db'));
+  await mkdir(repoPath, { recursive: true });
+  execFileSync('git', ['-C', repoPath, 'init', '-q']);
   const folderPath = join(root, 'plain-folder');
   await mkdir(folderPath);
   const { resolveProjectPaths } = await import('@archon/workflows/run-paths');
@@ -89,7 +92,7 @@ test('SQLite rejects legacy paths and preserves registration identity on explici
     await handleMessage(
       platform,
       'legacy-repair',
-      `/register-project ${quoteCommandArg(project.name)} ${quoteCommandArg(kind === 'folder' ? repoPath : folderPath)}`,
+      `/register-project ${kind === 'folder' ? '' : '--folder '}${quoteCommandArg(project.name)} ${quoteCommandArg(kind === 'folder' ? repoPath : folderPath)}`,
       { actor: { kind: 'operator' } }
     );
     expect(platform.sendMessage.mock.calls[0]?.[1]).toContain('would move its Archon storage');
@@ -101,7 +104,7 @@ test('SQLite rejects legacy paths and preserves registration identity on explici
     await handleMessage(
       platform,
       'legacy-repair',
-      `/register-project ${quoteCommandArg(project.name)} ${quoteCommandArg(sameKindPath)}`,
+      `/register-project ${kind === 'folder' ? '--folder ' : ''}${quoteCommandArg(project.name)} ${quoteCommandArg(sameKindPath)}`,
       { actor: { kind: 'operator' } }
     );
     expect(platform.sendMessage.mock.calls[0]?.[1]).toContain('re-registered successfully');
@@ -188,6 +191,81 @@ test('SQLite rejects legacy paths and preserves registration identity on explici
   expect(
     (await conversations.getConversationByPlatformId('mock', 'legacy-repair'))?.codebase_id
   ).toBe(project.id);
+});
+
+test('SQLite repairs a legacy repository row from a subdirectory to its root and keeps its storage', async () => {
+  await verifyCodebasePathContract(db);
+  const codebases = await import('./codebases');
+  const conversations = await import('./conversations');
+  const { handleMessage } = await import('../orchestrator/orchestrator-agent');
+  const { resolveProjectPaths } = await import('@archon/workflows/run-paths');
+  const project = await codebases.findCodebaseByName('Client "Ops"');
+  if (!project) throw new Error('Missing contract project');
+  const conversation = await conversations.getOrCreateConversation('mock', 'subdir-repair');
+  await conversations.updateConversation(conversation.id, { codebase_id: project.id });
+  // A repository root named like the legacy path, so the repair keeps its storage.
+  const repoPath = await canonicalPath(join(root, 'subdir-repair', 'db'));
+  await mkdir(join(repoPath, 'pkg'), { recursive: true });
+  execFileSync('git', ['-C', repoPath, 'init', '-q']);
+  await db.query('UPDATE remote_agent_codebases SET kind = $1, default_cwd = $2 WHERE id = $3', [
+    'repo',
+    'projects/db',
+    project.id,
+  ]);
+  const legacy = { ...project, kind: 'repo' as const, default_cwd: 'projects/db' };
+  const storage = getProjectStoragePaths(resolveProjectStorageKey(legacy, legacy.default_cwd));
+  await mkdir(storage.stateRoot, { recursive: true });
+  await writeFile(join(storage.stateRoot, 'saved.txt'), 'kept');
+  const platform = createMockPlatform();
+  await handleMessage(
+    platform,
+    'subdir-repair',
+    `/register-project ${quoteCommandArg(project.name)} ${quoteCommandArg(join(repoPath, 'pkg'))}`,
+    { actor: { kind: 'operator' } }
+  );
+  expect(platform.sendMessage.mock.calls[0]?.[1]).toContain('re-registered successfully');
+  expect(await codebases.listCodebaseRegistrations()).toEqual([
+    { id: project.id, name: project.name, kind: 'repo', stored_default_cwd: repoPath },
+  ]);
+  const nextRun = await resolveProjectPaths(
+    { store: { getCodebase: codebases.getCodebase } },
+    repoPath,
+    'next-subdir',
+    project.id
+  );
+  expect(nextRun.stateDir).toBe(storage.stateRoot);
+  expect(await readFile(join(nextRun.stateDir, 'saved.txt'), 'utf8')).toBe('kept');
+});
+
+test('SQLite repair refuses a checkout another project already holds', async () => {
+  await verifyCodebasePathContract(db);
+  const codebases = await import('./codebases');
+  const { handleMessage } = await import('../orchestrator/orchestrator-agent');
+  const project = await codebases.findCodebaseByName('Client "Ops"');
+  if (!project) throw new Error('Missing contract project');
+  const repoPath = await canonicalPath(join(root, 'held-repair', 'db'));
+  await mkdir(join(repoPath, 'pkg'), { recursive: true });
+  execFileSync('git', ['-C', repoPath, 'init', '-q']);
+  const holder = await codebases.createCodebase({
+    name: 'holder',
+    default_cwd: repoPath,
+    kind: 'folder',
+  });
+  await db.query('UPDATE remote_agent_codebases SET kind = $1, default_cwd = $2 WHERE id = $3', [
+    'repo',
+    'projects/db',
+    project.id,
+  ]);
+  const before = await codebases.listCodebaseRegistrations();
+  const platform = createMockPlatform();
+  await handleMessage(
+    platform,
+    'held-repair',
+    `/register-project ${quoteCommandArg(project.name)} ${quoteCommandArg(join(repoPath, 'pkg'))}`,
+    { actor: { kind: 'operator' } }
+  );
+  expect(platform.sendMessage.mock.calls[0]?.[1]).toContain(`"${holder.name}"`);
+  expect(await codebases.listCodebaseRegistrations()).toEqual(before);
 });
 
 afterAll(async () => {

@@ -3,10 +3,9 @@ import { homedir, tmpdir } from 'os';
 import { basename, dirname, join, resolve } from 'path';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'fs';
-import { mkdir, writeFile, lstat, readlink, symlink as fsSymlink } from 'fs/promises';
+import { mkdir, writeFile, lstat, readlink } from 'fs/promises';
 import { removeTempTree, usePathEnvSnapshot } from './test-utils';
 import {
-  canonicalizeProjectPath,
   toSafeNameSegment,
   parseOwnerRepo,
   resolveRepoProjectIdentity,
@@ -35,49 +34,6 @@ const cwdDigest = (cwd: string): string => createHash('sha256').update(resolve(c
 
 describe('project-paths', () => {
   usePathEnvSnapshot();
-
-  describe('canonicalizeProjectPath', () => {
-    let canonRoot: string;
-
-    beforeEach(async () => {
-      canonRoot = join(tmpdir(), `archon-canon-${String(Date.now())}-${String(Math.random())}`);
-      await mkdir(canonRoot, { recursive: true });
-    });
-
-    afterEach(async () => {
-      await removeTempTree(canonRoot);
-    });
-
-    test('collapses two spellings of one directory to a single string', async () => {
-      // This is the whole job: exact-string lookups only find a row when the
-      // path the reader holds and the path the writer held canonicalize alike.
-      // `'junction'` is ignored on POSIX and is the Windows link type that
-      // needs no elevated privileges.
-      const target = join(canonRoot, 'project');
-      const link = join(canonRoot, 'project-link');
-      await mkdir(target);
-      await fsSymlink(target, link, 'junction');
-
-      expect(await canonicalizeProjectPath(link)).toBe(await canonicalizeProjectPath(target));
-    });
-
-    test('is idempotent', async () => {
-      const once = await canonicalizeProjectPath(canonRoot);
-      expect(await canonicalizeProjectPath(once)).toBe(once);
-    });
-
-    test('expands ~ and makes the result absolute', async () => {
-      expect(await canonicalizeProjectPath('~')).toBe(await canonicalizeProjectPath(homedir()));
-    });
-
-    test('falls back to the absolute path instead of throwing when it cannot resolve', async () => {
-      // Callers rely on always getting a string back: a reader needs a value to
-      // miss its lookup with, and `registerFolder` reports the real errno from
-      // its own `stat` rather than from here.
-      const missing = join(canonRoot, 'no-such-dir');
-      expect(await canonicalizeProjectPath(missing)).toBe(missing);
-    });
-  });
 
   describe('parseOwnerRepo', () => {
     test('parses owner/repo format', () => {

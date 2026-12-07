@@ -60,7 +60,7 @@ import {
   getDecryptedProviderCredential,
   getStoredCredentialStatus,
 } from './user-provider-key-store';
-import type { UserProviderKeyRow } from '../schemas/user-provider-key-row';
+import type { UserProviderKeyRow } from './user-provider-key-store';
 import { checkCredentialStatuses } from '@archon/provider-contract/conformance';
 
 function apiKeyRow(overrides: Partial<UserProviderKeyRow> = {}): UserProviderKeyRow {

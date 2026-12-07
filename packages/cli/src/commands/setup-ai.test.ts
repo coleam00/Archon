@@ -7,9 +7,12 @@ import { join } from 'path';
 import { tmpdir } from 'os';
 import * as prompts from '@clack/prompts';
 import { removeTempTree } from '@archon/paths/test-utils';
+import { TIER_SETTINGS_PATH } from '@archon/workflows/model-validation';
 import {
   buildDefaultModelChoices,
+  confirmModelTiers,
   readInstallDefaultModel,
+  readInstallTiersConfigured,
   selectSetupProviders,
   writeInstallDefaults,
 } from './setup-ai';
@@ -145,9 +148,19 @@ describe('readInstallDefaultModel (#1999)', () => {
     ).toBeUndefined();
   });
 
-  it('returns undefined (not a throw) on malformed YAML', () => {
-    // Best-effort hint read: a hand-edited broken config must not break setup.
-    expect(readInstallDefaultModel('claude', configAt(':: not yaml ::\n\t{ nope'))).toBeUndefined();
+  it.each([
+    ':: not yaml ::\n\t{ nope',
+    'store: postgres\nassistants:\n  claude:\n    model: opus\n',
+  ])('reports a file that does not load, naming it, and shows no saved value: %j', content => {
+    const warning = spyOn(prompts.log, 'warning').mockImplementation(() => undefined);
+    const path = configAt(content);
+    try {
+      expect(readInstallDefaultModel('claude', path)).toBeUndefined();
+      expect(readInstallTiersConfigured(path)).toBe(false);
+      expect(warning).toHaveBeenCalledWith(expect.stringContaining(path));
+    } finally {
+      warning.mockRestore();
+    }
   });
 });
 
@@ -197,5 +210,35 @@ describe('setup provider selection', () => {
     );
     expect(install).not.toHaveBeenCalled();
     await expect(selectSetupProviders(['codex'], install)).rejects.toThrow('download failed');
+  });
+});
+
+describe('confirmModelTiers', () => {
+  let home: string;
+  let prevHome: string | undefined;
+  beforeEach(() => {
+    home = mkdtempSync(join(tmpdir(), 'archon-setup-tiers-'));
+    prevHome = process.env.ARCHON_HOME;
+    process.env.ARCHON_HOME = home;
+  });
+  afterEach(() => {
+    if (prevHome === undefined) delete process.env.ARCHON_HOME;
+    else process.env.ARCHON_HOME = prevHome;
+    removeTempTree(home);
+  });
+
+  it('for a provider without built-in tiers, names the tiers chat and titles use, that one tier is enough, and where to set it', async () => {
+    const warning = spyOn(prompts.log, 'warning').mockImplementation(() => undefined);
+    try {
+      await confirmModelTiers('pi');
+      const text = warning.mock.calls.flat().join('');
+      expect(text).toContain("chat uses the 'large' tier");
+      expect(text).toContain("conversation titles the 'small' tier");
+      expect(text).toContain('one tier is enough');
+      expect(text).toContain(TIER_SETTINGS_PATH);
+      expect(text).toContain('archon ai tier set <tier> pi <model>');
+    } finally {
+      warning.mockRestore();
+    }
   });
 });

@@ -8,6 +8,7 @@ import { createLogger } from '@archon/paths';
 import { execFileAsync } from './exec';
 import { waitOutGitLocks } from './lock-wait';
 import { getDefaultBranch } from './branch';
+import { isMaskedRemote, maskRemoteCredentials, parseGitRemote } from '@archon/paths/git-remote';
 import type {
   RepoPath,
   BranchName,
@@ -158,13 +159,18 @@ export async function getDefaultRemote(repoPath: RepoPath): Promise<string | nul
 export async function syncWorkspace(
   workspacePath: RepoPath,
   baseBranch?: BranchName,
-  options?: { mode?: WorkspaceSyncMode; remote?: string }
+  options?: {
+    mode?: WorkspaceSyncMode;
+    remote?: string;
+    /** What the fetch authenticates with; this process's env when unset. */
+    env?: NodeJS.ProcessEnv;
+  }
 ): Promise<WorkspaceSyncResult> {
   const mode = options?.mode ?? 'fast-forward';
   const remote = options?.remote ?? 'origin';
   const branchToSync = baseBranch ?? (await getDefaultBranch(workspacePath, remote));
 
-  await fetchWorkspaceBranch(workspacePath, branchToSync, remote, baseBranch);
+  await fetchWorkspaceBranch(workspacePath, branchToSync, remote, baseBranch, options?.env);
 
   const previousHead = await readShortSha(workspacePath, 'HEAD');
 
@@ -233,7 +239,8 @@ async function fetchWorkspaceBranch(
   workspacePath: RepoPath,
   branchToSync: BranchName,
   remote: string,
-  baseBranch: BranchName | undefined
+  baseBranch: BranchName | undefined,
+  env: NodeJS.ProcessEnv | undefined
 ): Promise<void> {
   try {
     // Name the destination: a bare branch updates `<remote>/<branch>` only when the remote's
@@ -241,7 +248,7 @@ async function fetchWorkspaceBranch(
     await fetchWithRetry(
       workspacePath,
       [remote, `+refs/heads/${branchToSync}:refs/remotes/${remote}/${branchToSync}`],
-      { timeout: 60000 }
+      { timeout: 60000, env }
     );
   } catch (error) {
     const err = error as Error;
@@ -250,6 +257,7 @@ async function fetchWorkspaceBranch(
         kind: 'local',
         repoPath: workspacePath,
         remote,
+        env,
       }).catch((inspectionError: unknown) => {
         getLog().warn(
           { err: inspectionError, workspacePath, remote },
@@ -403,8 +411,17 @@ export interface CloneRepositoryOptions {
 function normalizeCloneSource(url: string): string {
   if (url.startsWith('/') || url.startsWith('~') || url.startsWith('.')) return url;
 
-  const scpStyle = /^git@([^:]+):(.+)$/.exec(url);
-  if (scpStyle) return `https://${scpStyle[1]}/${scpStyle[2]}`;
+  // A `git@` remote is cloned over HTTPS, where forge credentials apply. Any other
+  // SSH user is a deliberate login, so that remote stays SSH.
+  const parsed = parseGitRemote(url);
+  if (
+    parsed.kind === 'git' &&
+    parsed.remote.form === 'scp' &&
+    parsed.remote.sshUser !== undefined
+  ) {
+    const { sshUser, host, path } = parsed.remote;
+    return sshUser === 'git' ? `https://${host}/${path}` : url;
+  }
 
   const firstSlash = url.indexOf('/');
   if (firstSlash <= 0 || url.includes('://')) return url;
@@ -421,6 +438,12 @@ function normalizeCloneSource(url: string): string {
 export function validateCloneUrl(
   url: string
 ): { ok: true; url: string; httpUrl: URL | null } | { ok: false; error: string } {
+  if (isMaskedRemote(url)) {
+    return {
+      ok: false,
+      error: 'Repository URL has its credentials hidden as ***. Enter the original URL',
+    };
+  }
   const cloneSource = normalizeCloneSource(url);
   if (!/^\s*https?:/i.test(cloneSource)) {
     return { ok: true, url: cloneSource, httpUrl: null };
@@ -508,8 +531,9 @@ export async function cloneRepository(
     return { ok: true, value: undefined };
   } catch (error) {
     const sanitizedMessage = sanitizeGitError(error, options?.credentials);
+    const shownUrl = maskRemoteCredentials(cloneUrl);
     getLog().error(
-      { url: cloneUrl, targetPath, errorMessage: sanitizedMessage },
+      { url: shownUrl, targetPath, errorMessage: sanitizedMessage },
       'clone_repository_failed'
     );
     // GitHub over SSH prints this before the generic "Could not read from remote
@@ -518,9 +542,9 @@ export async function cloneRepository(
     const cause = /^ERROR: Repository not found\.\r?$/m.test(stderrOf(error))
       ? 'missing'
       : reportedCause(error);
-    if (cause === 'missing') return { ok: false, error: { code: 'not_a_repo', path: cloneUrl } };
+    if (cause === 'missing') return { ok: false, error: { code: 'not_a_repo', path: shownUrl } };
     if (cause === 'denied')
-      return { ok: false, error: { code: 'permission_denied', path: cloneUrl } };
+      return { ok: false, error: { code: 'permission_denied', path: shownUrl } };
     if (cause === 'no_space') return { ok: false, error: { code: 'no_space', path: targetPath } };
     return { ok: false, error: { code: 'unknown', message: sanitizedMessage } };
   }

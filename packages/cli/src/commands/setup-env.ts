@@ -17,6 +17,9 @@ import {
   migrateCodexSetupEnv,
   readCodexSetupEnv,
 } from '@archon/providers/codex/setup-env';
+import { hasInstallCredentialEnv } from '@archon/provider-contract';
+import { descriptor as claudeDescriptor } from '@archon/providers/claude/descriptor';
+import { descriptor as codexDescriptor } from '@archon/providers/codex/descriptor';
 import {
   getArchonEnvPath as pathsGetArchonEnvPath,
   getRepoArchonEnvPath as pathsGetRepoArchonEnvPath,
@@ -76,10 +79,11 @@ export function checkExistingConfig(envPath: string): ExistingConfig | null {
 
   return {
     hasClaude:
-      hasEnvValue(content, 'CLAUDE_API_KEY') ||
-      hasEnvValue(content, 'CLAUDE_CODE_OAUTH_TOKEN') ||
+      hasInstallCredentialEnv(claudeDescriptor.credentials.specs[0], env) ||
       hasEnvValue(content, 'CLAUDE_USE_GLOBAL_AUTH'),
-    hasCodex: Boolean(codex.idToken && codex.accessToken && codex.refreshToken && codex.accountId),
+    hasCodex:
+      hasInstallCredentialEnv(codexDescriptor.credentials.specs[0], env) ||
+      Boolean(codex.idToken && codex.accessToken && codex.refreshToken && codex.accountId),
     // Detection is intentionally API-key-only (no DEFAULT_AI_ASSISTANT=pi check)
     // so that re-runs after partial configs still surface Pi. Doctor checks only
     // the configured default assistant, so Claude users who share the same key
@@ -87,7 +91,6 @@ export function checkExistingConfig(envPath: string): ExistingConfig | null {
     hasPi: PI_BACKENDS.some(b => hasEnvValue(content, piBackendEnvVar(b.id))),
     platforms: {
       github: (githubMode === 'app' || githubMode === 'pat') && githubMode === nonblankGitHubMode,
-      telegram: hasEnvValue(content, 'TELEGRAM_BOT_TOKEN'),
       slack: hasEnvValue(content, 'SLACK_BOT_TOKEN') && hasEnvValue(content, 'SLACK_APP_TOKEN'),
     },
   };
@@ -170,16 +173,6 @@ export function generateEnvContent(config: SetupConfig): string {
       if (config.github.botMention) {
         lines.push(['GITHUB_BOT_MENTION', config.github.botMention]);
       }
-      lines.push('');
-    },
-    telegram: () => {
-      if (!config.telegram) return;
-      lines.push('# Telegram');
-      lines.push(['TELEGRAM_BOT_TOKEN', config.telegram.botToken]);
-      if (config.telegram.allowedUserIds) {
-        lines.push(['TELEGRAM_ALLOWED_USER_IDS', config.telegram.allowedUserIds]);
-      }
-      lines.push(['TELEGRAM_STREAMING_MODE', 'stream']);
       lines.push('');
     },
     slack: () => {

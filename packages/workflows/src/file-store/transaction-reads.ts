@@ -1,9 +1,10 @@
-import { holdsWorkflowPath, workflowPathPriorityTime } from '../workflow-path-lock';
 import {
   answeredPauseContinuation,
   isAttentionQueueRow,
   isContainerRun,
   isScheduledWorkflowResume,
+  LIVE_WORKFLOW_STATUSES,
+  pendingScheduledResume,
   pendingWorkflowWaitDeadline,
   readSourceRelease,
   workflowRunStatusSchema,
@@ -17,12 +18,14 @@ import { foldDagResumeSnapshot } from '../dag-resume-snapshot';
 import { readProviderEventRows } from '../provider-event-reader';
 import type { TransactionView } from './transaction-view';
 import { isOutcomeUnknownRun } from '../unknown-outcome';
+import { readContinuationGiveUp } from '../schemas/continuation-give-up';
 
 type TransactionReads = Pick<
   TransactionView,
   | 'listDueWorkflowContinuations'
   | 'getWorkflowRun'
   | 'getWorkflowRunsByIds'
+  | 'getWorkflowRunItemIds'
   | 'getWorkflowRunForAttention'
   | 'getWorkflowRunStatus'
   | 'listWorkflowEvents'
@@ -33,7 +36,6 @@ type TransactionReads = Pick<
   | 'getDagResumeSnapshot'
   | 'findChildRuns'
   | 'getRunAncestry'
-  | 'getActiveWorkflowRunByPath'
   | 'findWorkflowRunsByIdPrefix'
   | 'findAdoptingRuns'
   | 'listAttentionQueueRows'
@@ -109,18 +111,14 @@ export function createTransactionReads(
           .filter(run => {
             const retry = run.metadata.continuation_retry_at;
             if (typeof retry === 'string' && Date.parse(retry) > now.getTime()) return false;
+            if (readContinuationGiveUp(run.metadata)?.reason === 'checkout_gone') return false;
             const wait = pendingWorkflowWaitDeadline(run);
             if (wait) return workflowWaitDue(wait, now.getTime());
             if (answeredPauseContinuation(run)) return true;
             if (run.status === 'paused' && readSourceRelease(run.metadata) && !isContainerRun(run))
               return true;
-            const scheduled = run.metadata.scheduled_resume;
-            return (
-              run.status === 'failed' &&
-              isScheduledWorkflowResume(scheduled) &&
-              !scheduled.triggeredAt &&
-              Date.parse(scheduled.resumeAt) <= now.getTime()
-            );
+            const scheduled = pendingScheduledResume(run);
+            return scheduled !== undefined && Date.parse(scheduled.resumeAt) <= now.getTime();
           })
           .sort((a, b) => {
             const [x, y] = [continuationTime(a), continuationTime(b)];
@@ -131,6 +129,8 @@ export function createTransactionReads(
     getWorkflowRun: async id => structuredClone(runs.get(id) ?? null),
     getWorkflowRunsByIds: async ids =>
       structuredClone([...new Set(ids)].flatMap(id => runs.get(id) ?? [])),
+    // This store holds no items, so no run belongs to one.
+    getWorkflowRunItemIds: async () => [],
     getWorkflowRunForAttention: async id => structuredClone(runs.get(id) ?? null),
     getWorkflowRunStatus: async id => runs.get(id)?.status ?? null,
     listWorkflowEvents: async (id, options) =>
@@ -224,26 +224,6 @@ export function createTransactionReads(
       }
       return ancestors;
     },
-    getActiveWorkflowRunByPath: async (path, self) =>
-      structuredClone(
-        [...runs.values()]
-          .filter(
-            run =>
-              run.working_path === path &&
-              run.id !== self?.id &&
-              !self?.excludeRunIds?.includes(run.id) &&
-              holdsWorkflowPath(run) &&
-              (!self ||
-                workflowPathPriorityTime(run) < self.startedAt ||
-                (workflowPathPriorityTime(run).getTime() === self.startedAt.getTime() &&
-                  run.id < self.id))
-          )
-          .sort(
-            (a, b) =>
-              workflowPathPriorityTime(a).getTime() - workflowPathPriorityTime(b).getTime() ||
-              (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
-          )[0] ?? null
-      ),
     findWorkflowRunsByIdPrefix: async (prefix, codebaseId) =>
       structuredClone(
         prefix.length > 0 && /^[0-9a-f-]+$/i.test(prefix)
@@ -263,20 +243,21 @@ export function createTransactionReads(
     listUnfinishedRuns: async () =>
       structuredClone(
         newestFirst(
-          [...runs.values()].filter(
-            run =>
-              run.parent_run_id === null &&
-              (run.status === 'pending' || run.status === 'running' || run.status === 'paused')
-          )
+          [...runs.values()].filter(run => LIVE_WORKFLOW_STATUSES.includes(run.status))
         ).reverse()
       ),
     // This store holds no items, so the only runs that stop one are those whose outcome is
-    // unknown, which are listed with no item until resumed or abandoned.
-    listStoppedItemRuns: async () =>
+    // unknown, which are listed with no item until resumed or abandoned; a scope names them
+    // by id, and has no item, and no dependency, whose last step it could add.
+    listStoppedItemRuns: async scope =>
       structuredClone(
         [...runs.values()]
-          .filter(isOutcomeUnknownRun)
-          .sort((a, b) => a.started_at.getTime() - b.started_at.getTime())
+          .filter(run => isOutcomeUnknownRun(run) && (scope?.runs.includes(run.id) ?? true))
+          // The id breaks a tie, so a scoped read, which loads runs in the scope's order,
+          // orders them as the whole read does.
+          .sort(
+            (a, b) => a.started_at.getTime() - b.started_at.getTime() || a.id.localeCompare(b.id)
+          )
       ),
     findOpenWorkRuns: async options => {
       const candidates = newestFirst(

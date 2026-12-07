@@ -12,6 +12,7 @@
  * (`claimTrackerPass`); a pass that finds the destination held can ask the holder for one
  * more instead.
  */
+import { readForgeBlock } from '@archon/core/config/config-file';
 import { randomUUID } from 'node:crypto';
 import { createLogger } from '@archon/paths';
 import { currentProcessOwner, type ProcessOwner } from '@archon/paths/process-owner';
@@ -24,7 +25,7 @@ import {
   type RepoRef,
 } from '@archon/forge';
 import { checkForgeAccess, dispatchForge, type ForgeAccessCheck } from '@archon/forge/dispatch';
-import { hostForgeDiscovery } from '@archon/forge/host-plugins';
+import { ForgeConfigError, hostForgeDiscovery } from '@archon/forge/host-plugins';
 import type { ItemTrackerConfig, TrackedProject } from '@archon/core/config/config-types';
 import { listItemAsks } from '@archon/core/db/item-asks';
 import { listItemRulings } from '@archon/core/db/item-rulings';
@@ -85,7 +86,9 @@ export interface ItemTrackerForge {
 export function hostItemTrackerForge(env: NodeJS.ProcessEnv = process.env): ItemTrackerForge {
   let options: Promise<Parameters<typeof dispatchForge>[1]> | undefined;
   const discovery = (): Promise<Parameters<typeof dispatchForge>[1]> => {
-    options ??= hostForgeDiscovery(env).then(found => ({ ...found, credentialEnv: env }));
+    options ??= hostForgeDiscovery(env, {
+      readConfig: readForgeBlock,
+    }).then(found => ({ ...found, credentialEnv: env }));
     return options;
   };
   return {
@@ -101,6 +104,8 @@ export type TrackerState = 'active' | 'misconfigured';
 export interface TrackerProblem {
   errorKind: string;
   unsupported?: string[];
+  /** Why Archon refuses the forge config, when that is the problem. */
+  message?: string;
 }
 
 /** One comment a pass wrote, by the item's key and the comment's marker. */
@@ -202,7 +207,13 @@ export class ItemTracker {
       check = await this.forge.check({ host: repo.data.host, operations: [UPSERT_OPERATION] });
     } catch (err) {
       this.log.error({ err, project: project.project }, 'item_tracker.check_failed');
-      return { problem: { errorKind: 'check_failed' } };
+      // Only a config refusal is known to hold no secret or forge text; the log has any other cause.
+      return {
+        problem: {
+          errorKind: 'check_failed',
+          ...(err instanceof ForgeConfigError ? { message: err.message } : {}),
+        },
+      };
     }
     if (check.ok) return { repo: repo.data };
     return {

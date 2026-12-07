@@ -23,7 +23,7 @@ import { captureWorkflowSource, capturedSourceRoots } from '../workflow-source';
 import { WorkflowSourceUnavailableError } from '../workflow-source';
 import * as sourceLoader from '../workflow-source/load';
 import { pendingWorkflowWaitDeadline, type DagNode, type WorkflowRun } from '../schemas';
-import { WorkflowNotResumableError, deadlineWaitCursor } from '../store';
+import { ResumeOutcomeUnknownError, WorkflowNotResumableError, deadlineWaitCursor } from '../store';
 import { composeInstanceIdentity } from '../fan-out-identity';
 import type { WorkflowDeps } from '../deps';
 import type { IWorkflowStore } from '../store';
@@ -274,7 +274,7 @@ describe('a failure whose outcome is unknown', () => {
       event_type: 'node_failed',
       data: { failure_kind: 'outcome_unknown' },
     });
-    expect(await claimWait(store, paused)).toBeInstanceOf(WorkflowNotResumableError);
+    expect(await claimWait(store, paused)).toBeInstanceOf(ResumeOutcomeUnknownError);
   });
 
   it('refuses the automatic claim of a parallel wait, before the run fails and after', async () => {
@@ -298,9 +298,10 @@ describe('a failure whose outcome is unknown', () => {
       },
     });
     expect(claims).toHaveLength(1);
-    expect(claims[0]).toBeInstanceOf(WorkflowNotResumableError);
+    expect(claims[0]).toBeInstanceOf(ResumeOutcomeUnknownError);
     await expectEnded(store, runId);
     if (paused === undefined) throw new Error('the wait never paused the run');
+    // Once failed, the run is refused for its status.
     expect(await claimWait(store, paused)).toBeInstanceOf(WorkflowNotResumableError);
     expect((await store.getWorkflowRun(runId))?.status).toBe('failed');
   });

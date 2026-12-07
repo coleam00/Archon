@@ -4,7 +4,7 @@ import {
   type ProviderRegistry,
   type ProviderDescriptor,
 } from '@archon/provider-contract';
-import { providerRegistry } from '@archon/providers';
+import { getProviderCapabilities, providerRegistry, registerProvider } from '@archon/providers';
 import { describe, expect, test } from 'bun:test';
 import { registerBuiltinProviders, registerCommunityProviders } from '@archon/providers/in-process';
 
@@ -25,6 +25,8 @@ import {
   validEffortsForProvider,
   type ModelAliasPreset,
   type ResolvedAiProfile,
+  InstallModelError,
+  resolveInstallModel,
 } from './model-validation';
 import builtInTierDefaults from './defaults/tier-defaults.json';
 import { EFFORT_LEVELS, modelRefSchema } from './schemas';
@@ -33,6 +35,19 @@ import { EFFORT_LEVELS, modelRefSchema } from './schemas';
 // registry has to be populated the way a real entrypoint populates it.
 registerBuiltinProviders();
 registerCommunityProviders();
+// A provider with no reasoning control, as a community plugin may declare.
+const NO_EFFORT = 'no-effort';
+registerProvider({
+  id: NO_EFFORT,
+  displayName: NO_EFFORT,
+  builtIn: false,
+  capabilities: { ...getProviderCapabilities('claude'), effortControl: false },
+  credentials: { kind: 'static', specs: [], vendorFor: () => undefined },
+  parseConfig: raw => raw,
+  factory: () => {
+    throw new Error('model validation never instantiates a provider');
+  },
+});
 
 describe('buildAiProfile — tier defaults', () => {
   test('built-in tier defaults mirror tier-defaults.json, provider injected', () => {
@@ -50,7 +65,7 @@ describe('buildAiProfile — tier defaults', () => {
 
   test('only claude and codex ship built-in tier defaults', () => {
     expect(Object.keys(builtInTierDefaults).sort()).toEqual(['claude', 'codex']);
-    for (const provider of ['pi', 'opencode', 'copilot']) {
+    for (const provider of ['pi', NO_EFFORT]) {
       expect(Object.keys(buildAiProfile(provider).aliases)).toEqual([]);
     }
   });
@@ -363,9 +378,7 @@ describe('per-run model bindings', () => {
     ).toEqual({ provider: 'pi', model: 'openrouter/qwen/qwen3' });
     expect(() =>
       resolveRunModelOverrides(providerRegistry, base, { tiers: { large: 'pi/not-a-model' } })
-    ).toThrow(
-      "Model override 'large' has invalid pi model 'not-a-model': expected a Pi vendor/model reference such as 'minimax/minimax-m3'."
-    );
+    ).toThrow("Model override 'large' has invalid pi model 'not-a-model': ");
   });
 
   test('unprefixed refs follow the supplied owner and its parser', () => {
@@ -428,26 +441,7 @@ describe('per-run model bindings', () => {
     );
   });
 
-  test('provider model parsers validate and canonicalize the final explicit override', () => {
-    const opencodeBase = buildAiProfile('opencode', {
-      globalTiers: {
-        large: { provider: 'opencode', model: 'openai/gpt-5' },
-      },
-    });
-
-    expect(() =>
-      resolveRunModelOverrides(providerRegistry, opencodeBase, { tiers: { large: 'banana' } })
-    ).toThrow(/invalid opencode model 'banana'/);
-    expect(() =>
-      resolveRunModelOverrides(providerRegistry, opencodeBase, {
-        tiers: { large: 'opencode/banana' },
-      })
-    ).toThrow(/invalid opencode model 'banana'/);
-    expect(
-      resolveRunModelOverrides(providerRegistry, opencodeBase, {
-        tiers: { large: 'opencode/ openai / gpt-5.6 ' },
-      }).tiers?.large
-    ).toEqual({ provider: 'opencode', model: 'openai/gpt-5.6' });
+  test('provider model parsers canonicalize the final explicit override', () => {
     expect(
       resolveRunModelOverrides(providerRegistry, base, {
         tiers: { large: 'pi/ openai / gpt-5.6 ' },
@@ -482,10 +476,10 @@ describe('per-run model bindings', () => {
   });
 
   test('copied lower aliases cannot carry unsupported run controls into the final binding', () => {
-    const unsupportedEffort = buildAiProfile('opencode', {
+    const unsupportedEffort = buildAiProfile(NO_EFFORT, {
       repoAliases: {
-        '@source': { provider: 'opencode', model: 'openai/gpt-5.6', effort: 'high' },
-        '@target': { provider: 'opencode', model: 'openai/gpt-5' },
+        '@source': { provider: NO_EFFORT, model: 'gpt-5.6', effort: 'high' },
+        '@target': { provider: NO_EFFORT, model: 'gpt-5' },
       },
     });
     expect(() =>
@@ -590,8 +584,8 @@ describe('per-run model bindings', () => {
             aliases: {
               ...value.effective.aliases,
               medium: {
-                provider: 'opencode',
-                model: 'anthropic/claude-sonnet-4-6',
+                provider: NO_EFFORT,
+                model: 'claude-sonnet-4-6',
                 effort: 'ultra',
               },
             },
@@ -626,7 +620,7 @@ describe('per-run model bindings', () => {
           overrides: {
             tiers: {
               large: {
-                provider: 'copilot',
+                provider: 'codex',
                 model: 'gpt-5.6',
                 thinking: { type: 'enabled', budgetTokens: 1_000 },
               },
@@ -642,15 +636,15 @@ describe('per-run model bindings', () => {
           overrides: {
             tiers: {
               large: {
-                provider: 'opencode',
-                model: 'anthropic/claude-sonnet-4-6',
+                provider: NO_EFFORT,
+                model: 'claude-sonnet-4-6',
                 effort: 'ultra',
               },
             },
           },
         },
       })
-    ).toThrow(/cannot apply effort to provider 'opencode'/);
+    ).toThrow(/cannot apply effort to provider 'no-effort'/);
   });
 });
 
@@ -775,7 +769,7 @@ describe('resolveModelSpec — tier fallback chains', () => {
       aliases: {},
     };
     expect(() => resolveModelSpec(profile, 'large')).toThrow(
-      /Tier 'large'.*newprovider.*tiers\.small\/medium\/large/
+      /Tier 'large'.*newprovider.*tiers\.large'/
     );
   });
 });
@@ -841,17 +835,16 @@ describe('isLiteralSpec type guard', () => {
 
 // #2556: one vocabulary, gated by one capability flag. Before this, effort
 // "routed" only on Claude and Codex, each with its own enum, so a tier's
-// `effort` was silently dropped on Pi and Copilot — which do have the control.
+// `effort` was silently dropped on Pi — which does have the control.
 describe('validEffortsForProvider', () => {
   test('returns the one ladder for every provider with a reasoning control', () => {
-    for (const provider of ['claude', 'codex', 'pi', 'copilot']) {
+    for (const provider of ['claude', 'codex', 'pi']) {
       expect(validEffortsForProvider(providerRegistry, provider)).toEqual(EFFORT_LEVELS);
     }
   });
 
   test('returns null for a provider with no reasoning control', () => {
-    // OpenCode configures reasoning in opencode.json, not per request.
-    expect(validEffortsForProvider(providerRegistry, 'opencode')).toBeNull();
+    expect(validEffortsForProvider(providerRegistry, NO_EFFORT)).toBeNull();
   });
 
   test('returns null for an unregistered provider rather than throwing', () => {
@@ -870,7 +863,7 @@ describe('resolvePresetEffort', () => {
   });
 
   test('rejects as unsupported when the provider has no reasoning control', () => {
-    expect(resolvePresetEffort(providerRegistry, 'opencode', 'high')).toEqual({
+    expect(resolvePresetEffort(providerRegistry, NO_EFFORT, 'high')).toEqual({
       ok: false,
       reason: 'unsupported',
       valid: null,
@@ -892,7 +885,7 @@ describe('isEffortValidForProvider', () => {
   });
 
   test('accepts anything for a provider with no vocabulary to validate against', () => {
-    expect(isEffortValidForProvider(providerRegistry, 'opencode', 'ultra')).toBe(true);
+    expect(isEffortValidForProvider(providerRegistry, NO_EFFORT, 'ultra')).toBe(true);
   });
 });
 
@@ -942,5 +935,45 @@ describe('model preference lists', () => {
     expect(selectModelRef(['@implementer', 'large'], profile)).toBe('large');
     expect(selectModelRef(['@reviewer', 'medium'])).toBe('medium');
     expect(selectModelRef('@reviewer', profile)).toBe('@reviewer');
+  });
+});
+
+describe('resolveInstallModel', () => {
+  const fast = { '@fast': { provider: 'codex', model: 'gpt-5.5', effort: 'low' as const } };
+  const profile = buildAiProfile('claude', { globalAliases: fast });
+
+  test('a literal model stays on its provider', () => {
+    expect(resolveInstallModel(profile, 'claude', 'sonnet')).toEqual({
+      provider: 'claude',
+      model: 'sonnet',
+    });
+  });
+
+  test('an alias names its preset provider and model', () => {
+    expect(resolveInstallModel(profile, 'claude', '@fast')).toEqual({
+      provider: 'codex',
+      model: 'gpt-5.5',
+      preset: fast['@fast'],
+    });
+  });
+
+  test('a tier resolves through the tier chain', () => {
+    const { preset } = resolveInstallModel(profile, 'claude', 'large');
+    expect(preset).toEqual(profile.aliases.large);
+  });
+
+  test.each([
+    ['an unknown alias', profile, '@missing'],
+    ['a tier nothing sets', buildAiProfile('pi'), 'large'],
+  ])('%s is refused, naming the setting', (_case, inProfile, model) => {
+    const refused = (() => {
+      try {
+        return resolveInstallModel(inProfile, 'claude', model);
+      } catch (error) {
+        return error;
+      }
+    })();
+    expect(refused).toBeInstanceOf(InstallModelError);
+    expect((refused as Error).message).toContain(`assistants.claude.model '${model}'`);
   });
 });

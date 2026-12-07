@@ -35,6 +35,7 @@ export class ConversationNotFoundError extends Error {
 }
 
 import type { RunActor } from '../operations/run-authorization';
+import type { LaunchReporter } from '../operations/workflow/launch-outcome';
 export type { RunActor } from '../operations/run-authorization';
 
 import type { IsolationHints } from '@archon/isolation';
@@ -86,6 +87,11 @@ export interface HandleMessageContext {
    * chat turn's provider call reads it; a workflow the turn dispatches is not stopped by it.
    */
   readonly abortSignal?: AbortSignal;
+  /**
+   * Set ONLY by the run route: told the run the start created or continued, or why it
+   * created none, before any node runs (`launch-outcome.ts`).
+   */
+  readonly onLaunchOutcome?: LaunchReporter;
 }
 
 export type WorkflowRequest =
@@ -122,7 +128,6 @@ export interface IPlatformAdapter {
   prepareBackgroundConversation?(context: {
     workerConversationId: string;
     parentConversationId: string;
-    conversationDbId: string;
   }): Promise<() => Promise<void>>;
 
   /**
@@ -135,7 +140,7 @@ export interface IPlatformAdapter {
    * Returns the thread's conversation ID to use for subsequent messages.
    *
    * @param originalConversationId - The conversation ID from the triggering message
-   * @param messageContext - Platform-specific context (e.g., Discord Message, Slack event)
+   * @param messageContext - Platform-specific context (e.g., a Slack event)
    * @returns Thread conversation ID (may be same as original if already in thread)
    */
   ensureThread(originalConversationId: string, messageContext?: unknown): Promise<string>;
@@ -146,7 +151,7 @@ export interface IPlatformAdapter {
   getStreamingMode(): 'stream' | 'batch';
 
   /**
-   * Get the platform type identifier (e.g., 'telegram', 'github', 'slack')
+   * Get the platform type identifier (e.g., 'web', 'github', 'slack')
    */
   getPlatformType(): string;
 
@@ -163,7 +168,7 @@ export interface IPlatformAdapter {
   /**
    * Optional: Send a structured event (a tool call, a result, a status line or a dispatch) to the platform.
    * Only implemented by adapters that can display rich structured data (e.g., Web UI).
-   * Other adapters (Telegram, Slack) continue using sendMessage() for formatted text.
+   * Other adapters (Slack) continue using sendMessage() for formatted text.
    */
   sendStructuredEvent?(conversationId: string, event: PlatformStructuredEvent): Promise<void>;
 

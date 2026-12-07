@@ -689,7 +689,7 @@ function graphStage(
   stage: Stage,
   started: ReadonlySet<string>,
   startedOnItem: ReadonlySet<string>,
-  flow: { entries: ReadonlySet<string>; arrows: readonly PackGraphArrow[] }
+  flow: { entries: ReadonlySet<string>; inFlow: ReadonlySet<string> }
 ): PackGraph['stages'][number] {
   const declared = declaredOutcome(stage);
   let outcome: PackGraph['stages'][number]['outcome'] = null;
@@ -715,9 +715,7 @@ function graphStage(
     workflow: stage.pack?.workflow ?? stage.name,
     entry: flow.entries.has(stage.name),
     roles: stageRoles(stage.nodes),
-    inFlow:
-      flow.entries.has(stage.name) ||
-      flow.arrows.some(arrow => arrow.from.stage === stage.name || arrow.to === stage.name),
+    inFlow: flow.inFlow.has(stage.name),
     returns: stage.returns ?? null,
     outcome,
     observes: observesItem(stage),
@@ -796,7 +794,10 @@ export function buildPackGraph(
   const startedOnItem = itemStepStarts(
     input.installed.filter(entry => entry.problems.length === 0)
   );
-  const flow = { entries: new Set(entryStages(input)), arrows };
+  const entries = entryStages(input);
+  // Work reaches a stage as an entry or along an arrow.
+  const inFlow = new Set([...entries, ...arrows.flatMap(arrow => [arrow.from.stage, arrow.to])]);
+  const flow = { entries: new Set(entries), inFlow };
   const staged = inFlowOrder(input, arrows).map(stage =>
     graphStage(stage, started, startedOnItem, flow)
   );

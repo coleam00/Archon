@@ -11,10 +11,10 @@ import {
 import { chatAttentionNotice } from './attention-destination';
 
 test('wire copies of engine vocabularies match the engine', () => {
-  const [gate, attention, terminal] = chatAttentionNoticeSchema.options;
-  expect([gate.shape.type.value, attention.shape.type.value, terminal.shape.type.value]).toEqual(
-    attentionNoticeKindSchema.options
-  );
+  const [gate, attention, terminal, stalled] = chatAttentionNoticeSchema.options;
+  expect(
+    [gate, attention, terminal, stalled].map((option): string => option.shape.type.value)
+  ).toEqual(attentionNoticeKindSchema.options);
   expect(attention.shape.form.options).toEqual(attentionFormSchema.options);
   expect(gate.shape.gateType.options).toEqual(
     suspendReasonSchema.options.filter(
@@ -25,7 +25,7 @@ test('wire copies of engine vocabularies match the engine', () => {
 });
 
 function notice(
-  kind: AttentionNotice['kind'],
+  kind: Exclude<AttentionNotice['kind'], 'stalled'>,
   status: WorkflowRun['status'],
   metadata: Record<string, unknown>,
   outcomes: Pick<WorkflowRun, 'outcome' | 'completed_outcome'> = {

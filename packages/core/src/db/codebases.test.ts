@@ -11,7 +11,7 @@ import { getArchonWorkspacesPath } from '@archon/paths';
 
 const mockQuery = createMockQuery();
 let transactionOpen = false;
-// SQLite can replay a transaction body after COMMIT; a test sets this to replay it.
+// PostgreSQL can rerun a transaction body after a conflict; a test sets this to rerun it.
 let transactionRuns = 1;
 // Rejects the transaction after its body ran, like a failed COMMIT.
 let transactionFailure: Error | undefined;
@@ -752,26 +752,27 @@ describe('codebases', () => {
   describe('deleteCodebase', () => {
     test('should unlink sessions, conversations, and delete codebase', async () => {
       mockQuery.mockResolvedValueOnce(createQueryResult([{ id: 'codebase-123' }]));
-      mockQuery.mockResolvedValueOnce(createQueryResult([]));
+      mockQuery.mockResolvedValueOnce(createQueryResult([])); // active containers
+      mockQuery.mockResolvedValueOnce(createQueryResult([])); // active worktrees
       mockQuery.mockResolvedValueOnce(createQueryResult([], 2));
       mockQuery.mockResolvedValueOnce(createQueryResult([], 1));
       mockQuery.mockResolvedValueOnce(createQueryResult([], 1));
 
       await deleteCodebase('codebase-123');
 
-      expect(mockQuery).toHaveBeenCalledTimes(5);
+      expect(mockQuery).toHaveBeenCalledTimes(6);
       expect(mockQuery).toHaveBeenNthCalledWith(
-        3,
+        4,
         'UPDATE remote_agent_sessions SET codebase_id = NULL WHERE codebase_id = $1',
         ['codebase-123']
       );
       expect(mockQuery).toHaveBeenNthCalledWith(
-        4,
+        5,
         'UPDATE remote_agent_conversations SET codebase_id = NULL WHERE codebase_id = $1',
         ['codebase-123']
       );
       expect(mockQuery).toHaveBeenNthCalledWith(
-        5,
+        6,
         'DELETE FROM remote_agent_codebases WHERE id = $1',
         ['codebase-123']
       );

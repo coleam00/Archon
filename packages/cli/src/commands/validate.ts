@@ -42,7 +42,7 @@ import type { PluginDiscovery } from '@archon/forge/discovery';
 import type { WorkflowPack } from '@archon/workflows/schemas/pack-settings';
 import { manifestBindingRefusals, rootPackDirs } from '@archon/workflows/pack-binding-rule';
 import { PACK_DECLARATION_PATH } from '@archon/workflows/pack-settings';
-import { canonicalizeProjectPath } from '@archon/paths';
+import { canonicalPath } from '@archon/paths/canonical-path';
 import { discoverInstalledForgePlugins } from './forge';
 import {
   checkGroups,
@@ -138,9 +138,10 @@ export async function validateWorkflowsCommand(
   json?: boolean,
   forgeTrustedEnv: NodeJS.ProcessEnv = process.env,
   pluginRoot: string = cwd,
-  source?: string
+  source?: string,
+  userAiPrefs?: ValidationConfig['userAiPrefs']
 ): Promise<number> {
-  const config = await buildValidationConfig(source ?? cwd);
+  const config = { ...(await buildValidationConfig(source ?? cwd)), userAiPrefs };
   const { results, workflowEntries } = await collectWorkflowResults(
     cwd,
     source,
@@ -230,7 +231,6 @@ async function collectWorkflowResults(
   workflowEntries: readonly WorkflowWithSource[];
 }> {
   const mergedConfig = await loadConfig(cwd);
-  const defaultProvider = mergedConfig.assistant;
   const { workflowEntries, loadErrors } = await discoverForValidation(cwd, workflowSource);
 
   const results: WorkflowValidationResult[] = [];
@@ -238,30 +238,25 @@ async function collectWorkflowResults(
   let forgePlugins: Promise<PluginDiscovery | Error> | undefined;
 
   for (const loadError of loadErrors) {
-    results.push(
-      makeWorkflowResult(
-        workflowLoadErrorName(loadError),
-        [{ level: 'error', field: loadError.errorType, message: loadError.error }],
-        loadError.filename
-      )
+    const located = (loadError.problems ?? []).flatMap(({ nodeId, field, message }) =>
+      field === undefined ? [] : [{ level: 'error' as const, nodeId, field, message }]
     );
+    const issues: ValidationIssue[] =
+      located.length > 0
+        ? located
+        : [{ level: 'error', field: loadError.errorType, message: loadError.error }];
+    results.push(makeWorkflowResult(workflowLoadErrorName(loadError), issues, loadError.filename));
   }
 
   const stops = stopIssues(workflowEntries);
   const wakeInputs = wakeInputIssues(workflowEntries);
   for (const { workflow, source, parseWarnings } of workflowEntries) {
-    const issues = await validateWorkflowResources(
-      workflow,
-      cwd,
-      providerRegistry,
-      {
-        ...workflowValidationConfig(mergedConfig, config),
-        // Undefined without a source: the validator then reads commands and scripts from cwd.
-        sourceRoot: workflowSource,
-        workflowSource: source,
-      },
-      defaultProvider
-    );
+    const issues = await validateWorkflowResources(workflow, cwd, providerRegistry, {
+      ...workflowValidationConfig(mergedConfig, config),
+      // Undefined without a source: the validator then reads commands and scripts from cwd.
+      sourceRoot: workflowSource,
+      workflowSource: source,
+    });
 
     issues.push(...(await packSettingsIssues(cwd, workflow)));
 
@@ -537,8 +532,7 @@ async function packBindingResults(
   pluginRoot: string | undefined
 ): Promise<WorkflowValidationResult[]> {
   const dirs = new Map<string, string | undefined>();
-  for (const { dir, key } of await rootPackDirs(root))
-    dirs.set(await canonicalizeProjectPath(dir), key);
+  for (const { dir, key } of await rootPackDirs(root)) dirs.set(await canonicalPath(dir), key);
   const located = pluginRoot === undefined ? undefined : await nearestManifestDir(pluginRoot, root);
   if (located !== undefined && !dirs.has(located)) dirs.set(located, undefined);
   const results: WorkflowValidationResult[] = [];
@@ -571,8 +565,8 @@ function refusalResult(key: string, messages: readonly string[]): WorkflowValida
  * only `from` itself when it lies outside `root`. Canonical, as the root from git is.
  */
 async function nearestManifestDir(from: string, root: string): Promise<string | undefined> {
-  const top = await canonicalizeProjectPath(root);
-  let dir = await canonicalizeProjectPath(from);
+  const top = await canonicalPath(root);
+  let dir = await canonicalPath(from);
   const inside = !relative(top, dir).startsWith('..');
   for (;;) {
     const present = await stat(join(dir, PLUGIN_MANIFEST_FILE)).then(

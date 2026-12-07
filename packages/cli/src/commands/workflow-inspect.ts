@@ -1,3 +1,4 @@
+import { formatAge, formatDuration } from '@archon/paths/duration';
 import type { RunThroughput } from '@archon/workflows/throughput';
 import { printRunThroughput } from './workflow-throughput';
 import { printItemLine } from './workflow-run-items';
@@ -33,10 +34,9 @@ import type {
   ExecutionOwnerRecord,
   WorkflowWaitContext,
 } from '@archon/workflows/schemas/workflow-run';
-import { attentionAnswerLines } from '@archon/workflows/deps';
-import { CLI_WORKFLOW_SURFACE } from '../utils/workflow-surface';
+import { CLI_WORKFLOW_SURFACE, attentionAnswerLines } from '@archon/workflows/deps';
 import { writeJsonLine, writeStderr } from '../utils/stdout';
-import { formatAge, getLog } from './workflow-shared';
+import { getLog } from './workflow-shared';
 import type { LatestWorkflowNotice } from '@archon/workflows/workflow-notice';
 import { formatUsageReport } from '@archon/workflows/run-usage-format';
 import type { RunUsageReport } from '@archon/workflows/schemas/run-usage-report';
@@ -85,7 +85,6 @@ export async function printStatusRun(
   notice?: LatestWorkflowNotice,
   owner?: RunOwnerObservation | null
 ): Promise<void> {
-  const age = formatAge(run.started_at);
   console.log(`  ID:     ${run.id}`);
   console.log(`  Name:   ${run.workflow_name}`);
   printItemLine(run.item_key);
@@ -103,7 +102,7 @@ export async function printStatusRun(
   const outcome = displayedRunOutcome(run);
   if (outcome !== null) console.log(`  Authored outcome: ${outcome}`);
   printDefinitions(run);
-  console.log(`  Age:    ${age}`);
+  console.log(runTimeLine(run));
   if (notice !== undefined) {
     // The run's own latest account of what it is doing or did.
     const labels = Object.entries(notice.labels).map(([key, value]) => `${key}=${value}`);
@@ -525,6 +524,19 @@ export function readParseWarningEvents(events: readonly WorkflowEventRow[]): str
 
 type TerminalRecord = ReturnType<typeof getTerminalRecord>;
 
+/**
+ * How long a run has been going, or for an ended run when it ended and how long it ran: an
+ * age that keeps growing after the end reads as a run still at work.
+ */
+export function runTimeLine(run: {
+  started_at: Date | string;
+  completed_at: Date | string | null;
+}): string {
+  if (run.completed_at === null) return `  Age:    ${formatAge(run.started_at)}`;
+  const ran = new Date(run.completed_at).getTime() - new Date(run.started_at).getTime();
+  return `  Ended:  ${formatAge(run.completed_at)} ago (ran ${formatDuration(ran)})`;
+}
+
 /** The text view of `workflow get`, in its fixed line order. */
 export function printRunDetail(
   run: WorkflowRun,
@@ -552,7 +564,7 @@ export function printRunDetail(
   if (outcome !== null) console.log(`  Authored outcome: ${outcome}`);
   printRefusedStart(run);
   printReason(terminalRecord);
-  console.log(`  Age:    ${formatAge(run.started_at)}`);
+  console.log(runTimeLine(run));
   for (const line of formatUsageReport(detail.usage)) console.log(line);
   printRunThroughput(detail.throughput);
   printRunPauseLines(run);

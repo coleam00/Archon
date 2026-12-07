@@ -38,11 +38,8 @@ import type {
 import type { AttentionAnswer } from './schemas/run-wait';
 import type { ItemWait, ItemWaitsWithdrawResult, StoredItemWait } from './schemas/item-wait';
 import type { AttentionAnswerWrite, AttentionLabelWrite } from './store/attention-writes';
-import type {
-  PauseCursor,
-  ResumeClaimCursor,
-  WorkflowResumeCursor,
-} from './store/continuation-cursors';
+import type { CheckoutClaimedRun, CheckoutUse } from './store/checkout-claim';
+import type { WorkflowResumeCursor } from './store/continuation-cursors';
 import type { IWorkflowEventFeed } from './store/event-feed';
 import type {
   GatePauseEventInput,
@@ -52,7 +49,9 @@ import type {
   WorkflowEventInput,
   WorkflowEventType,
 } from './store/event-types';
+import type { IRunResumeStore } from './store/resume-store';
 import type { DagResumeSnapshot } from './store/resume-snapshot';
+import type { StoppedItemRunsScope } from './store/stopped-items';
 import type { WorkflowRunFailureOptions } from './workflow-run-failure';
 import type {
   DeletedWorkflowRun,
@@ -63,18 +62,21 @@ import type {
   OperatorPauseRequest,
   SourceReleaseWrite,
   WorkflowCancellationEventDetails,
+  WorkflowCancellationOptions,
   WorkflowWaitCompletion,
   WorkflowWaitPause,
 } from './store/run-writes';
 
 export type { WorkflowNodeSession, WorkflowRunNodeSession } from './schemas';
 export * from './store/attention-writes';
+export * from './store/checkout-claim';
 export * from './store/continuation-cursors';
 export * from './store/errors';
 export * from './store/event-feed';
 export * from './store/event-types';
 export * from './store/resume-snapshot';
 export * from './store/run-writes';
+export * from './store/stopped-items';
 export type { WorkflowRunFailureOptions } from './workflow-run-failure';
 
 /** Composite primary key identifying a single persisted node session row. */
@@ -105,8 +107,7 @@ export interface IRunTreeStore {
   /**
    * Walk the `parent_run_id` chain from `runId` UP to the root, returning the
    * ancestors (nearest parent first), depth-capped. Used by the runtime cycle
-   * guard (reject a child whose target name is already an ancestor) and to build
-   * the path-lock exclusion set.
+   * guard (reject a child whose target name is already an ancestor).
    */
   getRunAncestry(runId: string): Promise<WorkflowRun[]>;
 }
@@ -166,6 +167,7 @@ export interface IWorkflowRunNodeSessionStore {
 
 export interface IWorkflowStore
   extends IRunTreeStore,
+    IRunResumeStore,
     IMetricRecordStore,
     IWorkflowRunNodeSessionStore,
     IResourceStartStore,
@@ -345,10 +347,14 @@ export interface IWorkflowStore
     input: import('./schemas/item-priority').ItemPriorityTarget
   ): Promise<{ priority: import('./schemas/item-priority').ItemPriority | null } | null>;
   /**
-   * Every link from or to an item, ended ones included, in recording order. A row that does
-   * not read is reported as unreadable in its place, not thrown.
+   * Every link from or to an item, ended ones included, in recording order; with `active`,
+   * only those not ended. A row that does not read is reported as unreadable in its place,
+   * not thrown.
    */
-  listItemLinks(itemId: string): Promise<import('./schemas/item-link').ItemLinkRead[]>;
+  listItemLinks(
+    itemId: string,
+    filter?: { active: true }
+  ): Promise<import('./schemas/item-link').ItemLinkRead[]>;
   /**
    * Record a link between the items two keys name in a project, writing each on first use.
    * An active link of the same kind and direction is returned with `created: false`.
@@ -411,10 +417,20 @@ export interface IWorkflowStore
   withdrawItemWaits(runId: string): Promise<ItemWaitsWithdrawResult>;
   /**
    * Steps (not `observes: true` runs) that stopped their item while its last step, and every
-   * run that failed with stop reason `outcome_unknown` until resumed or abandoned.
+   * run that failed with stop reason `outcome_unknown` until resumed or abandoned. With
+   * `scope`, only those the whole read would return that it covers, in the whole read's
+   * order; a scope that covers nothing returns none without reading.
    */
-  listStoppedItemRuns(): Promise<AttentionRead<WorkflowRun>[]>;
-  /** Top-level `pending`, `running` or `paused` runs, oldest first; see `OwnerObserver`. */
+  listStoppedItemRuns(scope?: StoppedItemRunsScope): Promise<AttentionRead<WorkflowRun>[]>;
+  /**
+   * The failed top-level runs that observe their item and recorded so when they failed
+   * (`observerFailedMetadata`), oldest first, while no later run of the same workflow exists on
+   * the item and no resume is scheduled. A run whose outcome is unknown is a stop
+   * (`listStoppedItemRuns`) and not listed here. With `runIds`, only those among them. A store
+   * without items has none.
+   */
+  listFailedObserverRuns(runIds?: readonly string[]): Promise<AttentionRead<WorkflowRun>[]>;
+  /** `pending`, `running` or `paused` runs, sub-runs included, oldest first; see `OwnerObserver`. */
   listUnfinishedRuns(): Promise<AttentionRead<WorkflowRun>[]>;
   deleteOldWorkflowRuns(olderThanDays: number): Promise<{ runs: DeletedWorkflowRun[] }>;
   /**
@@ -494,14 +510,20 @@ export interface IWorkflowStore
   }): Promise<WorkflowRun>;
   /**
    * Fresh execution must win this pending-to-running CAS before doing any work.
-   * `workingPath` is the checkout the run will use; the claim stamps it on a row
-   * created without one. The claim records the calling process as the run's execution
+   * `workingPath` is the checkout the run will use; the claim decides it for a row created
+   * without one and records it (`CheckoutUse`). The claim records the calling process as the run's execution
    * owner (`currentExecutionOwner`). A store with items throws `WorkflowItemHeldError`,
    * writing nothing, while another run of the run's workflow holds its item (`holdsItem`).
    * A store with the install hold throws `InstallHeldError`, writing nothing, while the hold
-   * is set and nothing admitted the run (a top-level run with no start request).
+   * is set and nothing admitted the run (a top-level run with no start request). It throws
+   * `CheckoutHeldError`, writing nothing, while another run holds the checkout
+   * (`decideCheckout`); an admitted run already holds the one it recorded.
    */
-  claimPendingWorkflowRun(id: string, workingPath?: string): Promise<WorkflowRun | null>;
+  claimPendingWorkflowRun(
+    id: string,
+    workingPath?: string,
+    use?: CheckoutUse
+  ): Promise<CheckoutClaimedRun | null>;
   /**
    * Record the run's checkout baseline (#3305). Write-once in the store: the first value
    * sticks and a later call returns it unchanged. Returns the persisted baseline.
@@ -514,31 +536,10 @@ export interface IWorkflowStore
   /** The runs with these ids, in no particular order; an id with no run is absent. */
   getWorkflowRunsByIds(ids: readonly string[]): Promise<WorkflowRun[]>;
   /**
-   * Find the workflow run currently holding the lock on `workingPath`.
-   *
-   * Pass `self` from the calling dispatch so:
-   *   1. Self is never returned (excluded by `id != self.id`).
-   *   2. Two near-simultaneous dispatches deterministically agree on which
-   *      is "first" via the `(effective phase time, id)` tiebreaker — newer aborts.
-   *
-   * `startedAt` is the effective path priority from `workflowPathPriorityTime`.
-   * `id` and `startedAt` must travel together — the tiebreaker requires
-   * both. Bundling them as a single optional struct makes the
-   * paired-or-nothing invariant structural rather than a doc-only contract.
-   *
-   * Stale `pending` rows (older than ~5 minutes) are treated as orphaned
-   * and ignored, so leaks from crashed dispatches don't permanently block
-   * a path.
-   *
-   * `excludeRunIds` additionally drops those run ids from the active set. A
-   * `workflow:` sub-run shares its parent's checkout (#2121 Phase 2), so the
-   * child's path-lock must exclude its ancestor chain — otherwise the child
-   * self-blocks against the parent's own `running`/`paused` row on that path.
+   * The items the runs with these ids belong to (each one's root's `item_id`), each once. Only
+   * the association is read, so a run whose row does not otherwise read still names its item.
    */
-  getActiveWorkflowRunByPath(
-    workingPath: string,
-    self?: { id: string; startedAt: Date; excludeRunIds?: string[] }
-  ): Promise<WorkflowRun | null>;
+  getWorkflowRunItemIds(ids: readonly string[]): Promise<string[]>;
   /**
    * Return at most `limit` due continuations, defaulting to 25: time waits past their
    * deadline, signaled event waits, due quota resumes, and answered gates and attention
@@ -595,35 +596,6 @@ export interface IWorkflowStore
     wait: Extract<WorkflowWaitContext, { kind: 'event' }>,
     payload?: unknown
   ): Promise<{ signaled: boolean }>;
-  /**
-   * Flip a resumable run to `running`, mint a new execution claim and record the calling
-   * process as its execution owner in the same update (`currentExecutionOwner`), or throw
-   * `WorkflowNotResumableError`. A failed or paused run resumes with or without a
-   * `cursor`. A `running` run resumes only with an `ownerless` cursor whose claim still
-   * matches; the caller has checked that no owner answers for it, and an admitted one
-   * keeps the resource slot it already holds. That cursor must carry the caller's held
-   * live-owner lease for this run, or the store throws before it changes anything
-   * (`requireOwnerlessLease`).
-   *
-   * A resume of a failed or paused run admitted through a resource start takes a slot or throws
-   * `WorkflowResourceBusyError` (`resourceResumeBlocker`). A paused run refused while ready
-   * to continue (answered, due or signaled, or claimed with a `cursor`) records its first
-   * refusal (`CAPACITY_WAIT_METADATA_KEY`) before the error is thrown, so it keeps its place
-   * while the host retries (`resumeRefusal`).
-   *
-   * A failed run on an item resumes only while no other run of its workflow holds that
-   * item; otherwise it stays failed and `WorkflowItemHeldError` is thrown.
-   */
-  resumeWorkflowRun(id: string, cursor?: ResumeClaimCursor): Promise<WorkflowRun>;
-  /**
-   * Give back the resource slot of a run admitted through a resource start, while it is
-   * still paused at exactly `cursor`, and clear any capacity wait it carries. Called once
-   * nothing of the run executes any more. `released` is false when the run moved on, never
-   * held a slot, or already gave it back; a capacity wait then stays, keeping its place.
-   */
-  releasePausedRunSlot(id: string, cursor: PauseCursor): Promise<{ released: boolean }>;
-  /** Claim an engine-cancelled fan-out child for immediate in-process recovery. */
-  recoverCancelledFanOutRun(id: string): Promise<WorkflowRun>;
   /**
    * `metadata.parent_node_id` is creation-only: all later metadata writes ignore it,
    * preserving child provenance after parent deletion. A child created without a
@@ -813,16 +785,15 @@ export interface IWorkflowStore
    */
   releaseWritebackClaim(id: string): Promise<void>;
   /**
-   * Atomically cancel the run and persist its matching lifecycle event.
-   * `pendingOnly` cancels only a run still pending, so a caller that has not claimed the
-   * run never cancels one another process claimed meanwhile; a mismatch writes nothing.
-   * Reports terminal telemetry after a won commit (see completeWorkflowRun).
+   * Atomically cancel the run and persist its matching lifecycle event. A won `halt_node` cancel on
+   * a run that has not failed writes `cancelled_by_node`, commits `options.nodeEvent` before the
+   * event and returns it. Reports terminal telemetry after a won commit (see completeWorkflowRun).
    */
   cancelWorkflowRun(
     id: string,
     event?: WorkflowCancellationEventDetails,
-    options?: { pendingOnly?: true }
-  ): Promise<{ cancelled: boolean }>;
+    options?: WorkflowCancellationOptions
+  ): Promise<{ cancelled: boolean; nodeEvent?: NodeStateEventInput }>;
   /**
    * Atomically identify and cancel a fan-out child owned by the engine.
    * Reports terminal telemetry after a won commit (see completeWorkflowRun).
