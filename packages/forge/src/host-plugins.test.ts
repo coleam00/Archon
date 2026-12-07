@@ -47,6 +47,8 @@ test.each([
 test.each([
   ['the key alone', 'https://me:s3cret@forge.example/a/b', 'x'],
   ['a key after a space', ' https://me:s3cret@forge.example/a/b', 'x'],
+  ['a password with reserved characters', 'https://me:p/?#\\@s3cret@forge.example/a/b', 'x'],
+  ['a token in the query', 'https://forge.example/a/b?token=s3cret', 'x'],
   [
     'another mistake in its entry',
     'https://me:s3cret@forge.example/a/b',

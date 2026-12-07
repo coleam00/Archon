@@ -1,7 +1,6 @@
 import { validateCommand } from '@archon/paths/plugin-process';
 import { z } from 'zod';
 import { forgePluginNameSchema } from './operations';
-import { remoteWithoutCredentials } from './remote-url';
 
 // The same command-path rule, and message, the spawn path applies. It does not check that the file exists.
 const commandSchema = z.string().superRefine((command, ctx) => {
@@ -56,7 +55,7 @@ export type ForgePluginConfig = z.input<typeof forgePluginConfigSchema>;
  * config came from one, and each refused key path with what was expected, never the value.
  */
 export class ForgeConfigError extends Error {
-  constructor(issues: readonly z.core.$ZodIssue[], configPath?: string) {
+  constructor(configPath: string | undefined, issues: readonly z.core.$ZodIssue[]) {
     const detail = leafIssues(issues)
       .map(issue => `${['forge', ...issue.path.map(shownKey)].join('.')}: ${issue.message}`)
       .join('; ');
@@ -67,9 +66,15 @@ export class ForgeConfigError extends Error {
   }
 }
 
-/** A clone URL pasted as a host key can carry a token, which no message may repeat. */
+/**
+ * A clone URL pasted as a host key can carry a token, which no message may repeat. A raw
+ * password can hold any character, so everything before the last `@` goes, and any query.
+ */
 function shownKey(key: PropertyKey): string {
-  return remoteWithoutCredentials(String(key).trim());
+  return String(key)
+    .trim()
+    .replace(/^([a-z][a-z\d+.-]*:\/\/)?.*@/is, '$1')
+    .replace(/[?#].*$/s, '');
 }
 
 /**
@@ -100,7 +105,7 @@ export function parseForgePluginConfig(
   configPath?: string
 ): z.output<typeof forgePluginConfigSchema> {
   const parsed = forgePluginConfigSchema.safeParse(config);
-  if (!parsed.success) throw new ForgeConfigError(parsed.error.issues, configPath);
+  if (!parsed.success) throw new ForgeConfigError(configPath, parsed.error.issues);
   return parsed.data;
 }
 
