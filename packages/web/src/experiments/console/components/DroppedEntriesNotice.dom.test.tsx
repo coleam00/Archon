@@ -11,8 +11,8 @@ const { dom, mount, settle } = await installDom();
 
 const opus = { provider: 'claude', model: 'opus' };
 let prefs: UserAiPrefs;
-/** What a PATCH returns when it differs from what a read still returns. */
-let saved: UserAiPrefs | undefined;
+/** Holds reads of the preferences until it resolves. */
+let readGate: Promise<void> | undefined;
 let unmount: (() => Promise<void>) | undefined;
 let dropped: UpdatedUserAiPrefs['dropped'];
 let patches: { path: string; body: unknown }[];
@@ -25,7 +25,10 @@ const reads: Record<string, () => unknown> = {
   '/api/providers': () => ({
     providers: [{ id: 'claude', displayName: 'Claude', effortLevels: ['low', 'high'] }],
   }),
-  '/api/auth/me/ai-prefs': () => prefs,
+  '/api/auth/me/ai-prefs': async () => {
+    await readGate;
+    return prefs;
+  },
   '/api/auth/providers': () => ({ connections: [], agents: [] }),
   '/api/providers/pi/models': () => ({ models: [] }),
 };
@@ -35,11 +38,11 @@ globalThis.fetch = Object.assign(
     const path = String(input);
     if (init?.method === 'PATCH') {
       patches.push({ path, body: JSON.parse(String(init.body)) });
-      return Response.json({ ...(saved ?? prefs), dropped });
+      return Response.json({ ...prefs, dropped });
     }
     const read = reads[path];
     if (!read) throw new Error(`the test fetched ${path}`);
-    return Response.json(read());
+    return Response.json(await read());
   },
   { preconnect: globalThis.fetch.preconnect }
 );
@@ -53,7 +56,7 @@ function clearCache(): void {
 beforeEach(() => {
   patches = [];
   dropped = undefined;
-  saved = undefined;
+  readGate = undefined;
   clearCache();
 });
 afterEach(async () => {
@@ -113,15 +116,19 @@ test('a tiers save leaves tiers it did not load to the server and names the remo
   expect(notice(container)).toBeUndefined();
 });
 
-test('a tier the last save returned can be unset without another read', async () => {
+test('a tier the last save returned can be unset before the next read lands', async () => {
   prefs = { tiers: { large: opus } };
-  saved = { tiers: { small: opus, large: opus } };
   const container = await open(<ModelTiersPanel />);
+  const gate = Promise.withResolvers<void>();
+  readGate = gate.promise;
+  prefs = { tiers: { small: opus, large: opus } };
   await click(container, 'Just me');
   await choose(container, 'select[aria-label="large effort"]', 'high');
   await click(container, 'Save changes');
   await choose(container, 'select', ''); // the first row's provider: `small` back to "Default"
   await click(container, 'Save changes');
+  gate.resolve();
+  await settle();
   expect(patches[1]?.body).toEqual({ tiers: { small: null, large: opus } });
 });
 

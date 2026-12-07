@@ -137,6 +137,7 @@ export function ModelTiersPanel(): ReactElement {
         const saved = await skill.updateUserTiers(skill.buildTiersUpdate(form, loaded));
         // Re-seed from the response, so the next save can unset what this one stored.
         await reload(K.userAiPrefs, () => Promise.resolve(saved));
+        invalidate(K.userAiPrefs); // the other panel's save may be newer than this response
         if (cancelledRef.current) return;
         setDropped(saved.dropped);
       } else {
