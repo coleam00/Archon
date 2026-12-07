@@ -1,3 +1,4 @@
+import { useStuckRun } from '../lib/use-stuck-run';
 import type { ReactElement, ReactNode } from 'react';
 import { StartWaitNote } from './StartWaitNote';
 import { Link, useNavigate } from 'react-router';
@@ -97,7 +98,8 @@ function RunCardMeta({
   showProject: boolean;
   isLive: boolean;
 }): ReactElement {
-  const status = runStatusLabel(run);
+  const stuck = useStuckRun(run);
+  const status = stuck?.label ?? runStatusLabel(run);
   return (
     <div className="mt-1.25 flex min-h-5.5 flex-wrap items-center gap-x-2 gap-y-1 text-console-12 text-text-secondary">
       <span
@@ -109,7 +111,7 @@ function RunCardMeta({
       {/* The dot already says a run is running; the label is for every other state. */}
       {status !== statusLabel.running ? (
         <span
-          className={`shrink-0 text-console-10 font-semibold uppercase tracking-console-label ${statusTextClass[runTone(run)]}`}
+          className={`shrink-0 text-console-10 font-semibold uppercase tracking-console-label ${statusTextClass[stuck === undefined ? runTone(run) : 'failed']}`}
         >
           {status}
         </span>

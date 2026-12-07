@@ -1,3 +1,4 @@
+import { useStuckRun } from '../lib/use-stuck-run';
 import type { ReactElement, ReactNode } from 'react';
 import { useNavigate } from 'react-router';
 import { RunAttention } from './RunAttention';
@@ -137,11 +138,19 @@ function RowActivity({
   run: Run;
   activity: ReturnType<typeof runActivity>;
 }): ReactElement {
-  if (run.status === 'running' && !isStalled(run) && run.waitingToStart !== true)
+  const stuck = useStuckRun(run);
+  if (
+    stuck === undefined &&
+    run.status === 'running' &&
+    !isStalled(run) &&
+    run.waitingToStart !== true
+  )
     return <RunActivityText activity={activity} />;
   return (
     <span className="flex min-w-0 flex-col">
-      <span className={statusTextClass[runTone(run)]}>{runStatusLabel(run)}</span>
+      <span className={statusTextClass[stuck === undefined ? runTone(run) : 'failed']}>
+        {stuck?.label ?? runStatusLabel(run)}
+      </span>
       <StartWaitNote run={run} />
     </span>
   );

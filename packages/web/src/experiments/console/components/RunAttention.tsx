@@ -8,6 +8,8 @@ import { ToolCallAttentionSection } from './ToolCallAttentionSection';
 import type { Run } from '../primitives/run';
 import { useRunActions, type RunActions } from '../lib/use-run-actions';
 import { ActionFeedback } from './RunActionButtons';
+import { StuckRunActions, StuckRunReason } from './StuckRunActions';
+import { useStuckRun } from '../lib/use-stuck-run';
 
 type RunWait = NonNullable<Run['wait']>;
 type AttentionWait = Extract<NonNullable<Run['attention']>, { kind: 'attention' }>;
@@ -169,6 +171,16 @@ function PausedRunSection({ run, actions }: { run: Run; actions: RunActions }): 
  */
 export function RunAttention({ run }: { run: Run }): ReactElement {
   const attentionActions = useRunActions(run);
+  // A run nothing moves says why and offers what does, as on Needs you; its stored wait would
+  // promise a resume that will not come.
+  const stuck = useStuckRun(run);
+  if (stuck !== undefined)
+    return (
+      <div className="mt-2 flex flex-col gap-2">
+        <StuckRunReason stuck={stuck} />
+        <StuckRunActions stuck={stuck} />
+      </div>
+    );
   return (
     <>
       <OwnerObservationHint run={run} className="mt-1" />
