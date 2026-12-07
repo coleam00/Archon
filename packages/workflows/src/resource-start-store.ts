@@ -2,7 +2,7 @@ import { requestingRun } from './schemas/resource-start';
 import type { ItemStart } from './schemas/item-role';
 import type { HeldItemStart, ItemNamingHeldStart } from './schemas/item-held-start';
 export type { HeldItemStart } from './schemas/item-held-start';
-import { launchCheckout, type ReusableCheckout } from './checkout-keys';
+import { checkoutHolder, type ReusableCheckout } from './checkout-keys';
 export { checkoutKeys, heldCheckouts, type ReusableCheckout } from './checkout-keys';
 import { workflowNoticeDataSchema, WORKFLOW_NOTICE_LIMITS } from './workflow-notice';
 import { createLogger } from '@archon/paths';
@@ -365,6 +365,11 @@ export function compareCodeUnits(a: string, b: string): number {
 }
 
 export type ResourceBlocker = Extract<ResourceStartDisposition, { status: 'queued' }>['blocker'];
+/**
+ * A blocker with what it keeps from the start: its item, its turn in the queue, its checkout or
+ * a slot. Told to a waiting hand start and never stored.
+ */
+export type StartBlocker = ResourceBlocker & { holds: 'item' | 'turn' | 'checkout' | 'slot' };
 
 /**
  * A paused admitted run that gave back its slot and whose continuation was then refused
@@ -456,26 +461,6 @@ export function queuedItemHolder(
   });
 }
 
-/** The run that holds the checkout `launch` locks, other than its own run. */
-export function checkoutHolder(
-  slot: Pick<
-    ResourceSlotOccupancy,
-    'heldCheckouts' | 'foreignHeldCheckouts' | 'unknownForeignCheckoutHolder'
-  >,
-  launch: PreparedWorkflowLaunch
-): string | undefined {
-  const checkout = launchCheckout(launch);
-  if (checkout === undefined) return undefined;
-  const holders = [
-    slot.heldCheckouts.get(checkout),
-    ...(readAdmissionCheckoutGuard(launch)
-      ? [slot.foreignHeldCheckouts.get(checkout), slot.unknownForeignCheckoutHolder]
-      : []),
-  ];
-  // A direct start's run row exists before its admission and holds its own checkout.
-  return holders.find(holder => holder !== undefined && holder !== launch.run.id);
-}
-
 /** The queued starts whose admission guard reads; a corrupt one is logged and passed over. */
 export function validQueuedStarts(slot: ResourceSlotOccupancy): QueuedStart[] {
   return slot.queue.filter(start => {
@@ -521,32 +506,40 @@ function runnableQueue(slot: ResourceSlotOccupancy): QueuedStart[] {
  * delay queued work.
  *
  * A live run of the same workflow on the start's item blocks it whatever the capacity or
- * queue: one item is worked by one run of a workflow at a time. The blocker is that run, so a reader
- * tells an item hold from a capacity hold by the blocker run's workflow and item.
+ * queue: one item is worked by one run of a workflow at a time. A stored blocker is only that run, so
+ * its reader tells an item hold from a capacity hold by the blocker run's workflow and item.
  */
-export function resourceStartBlocker(
+export function startBlocker(
   slot: ResourceSlotOccupancy,
   launch: PreparedWorkflowLaunch,
   hostId: string,
   itemId: string | null
-): ResourceBlocker | null {
+): StartBlocker | null {
   readAdmissionCheckoutGuard(launch);
   if (slot.queueError) throw slot.queueError;
   // The item check comes first: a refused (skipped) start records this blocker, and the
   // item read names the holder only when it is the run on the same item.
   const itemRun = queuedItemHolder(slot.heldItems, { launch, itemId });
-  if (itemRun !== undefined) return { kind: 'run', id: itemRun };
+  if (itemRun !== undefined) return { kind: 'run', id: itemRun, holds: 'item' };
   const priority = hasPriority(slot, itemId);
   const older = runnableQueue(slot).find(
     start => start.hostId === hostId && (!priority || hasPriority(slot, start.itemId))
   );
-  if (older) return { kind: 'request', id: older.id };
+  if (older) return { kind: 'request', id: older.id, holds: 'turn' };
   const holder = checkoutHolder(slot, launch);
-  if (holder !== undefined) return { kind: 'run', id: holder };
+  if (holder !== undefined) return { kind: 'run', id: holder, holds: 'checkout' };
   const first = slot.holders[0] ?? slot.waiters[0];
   return first && slot.holders.length + slot.waiters.length >= slot.capacity
-    ? { kind: 'run', id: first.id }
+    ? { kind: 'run', id: first.id, holds: 'slot' }
     : null;
+}
+
+/** `startBlocker` as a queued or skipped request stores it. */
+export function resourceStartBlocker(
+  ...start: Parameters<typeof startBlocker>
+): ResourceBlocker | null {
+  const blocker = startBlocker(...start);
+  return blocker && { kind: blocker.kind, id: blocker.id };
 }
 
 /**
@@ -661,7 +654,7 @@ export interface IResourceStartStore {
     resource: string;
     capacity: number;
     launch: PreparedWorkflowLaunch;
-  }): Promise<ResourceBlocker | null>;
+  }): Promise<StartBlocker | null>;
   /**
    * Whether `admitPendingRun` would certainly find `resource` full now. A read that may be stale
    * and never admits, so a waiting start takes no write lock between tries; core's implementation

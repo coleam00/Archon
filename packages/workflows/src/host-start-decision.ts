@@ -3,9 +3,9 @@
  * from it, a new start of the host is ordered behind it, and the run-limit report reads its
  * reasons from it, so what is reported waiting is what the next drain holds.
  */
+import { checkoutHolder } from './checkout-keys';
 import { itemHoldKey } from './item-hold';
 import {
-  checkoutHolder,
   checkoutKeys,
   queuedItemHolder,
   validQueuedStarts,

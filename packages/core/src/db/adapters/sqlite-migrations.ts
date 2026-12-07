@@ -338,7 +338,7 @@ function addWorkflowRunColumns(db: Database): void {
   db.run(
     'CREATE INDEX IF NOT EXISTS idx_workflow_runs_codebase_status ON remote_agent_workflow_runs(codebase_id, status)'
   );
-  // Live runs only, so admission's reads inside its write transaction and the path lock's
+  // Live runs only, so admission's reads inside its write transaction and the checkout rule's
   // lookup never read terminal history. SQLite uses a partial index only when the query states
   // its predicate as written: it is `liveRunCondition()` in workflow-run-reads.ts.
   db.run(

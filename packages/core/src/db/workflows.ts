@@ -25,8 +25,6 @@ export {
   WorkflowStatusReadError,
   getActiveWorkflowRun,
   getPausedWorkflowRun,
-  STALE_PENDING_AGE_MS,
-  getActiveWorkflowRunByPath,
   findChildRuns,
   getRunAncestry,
   isRunTranscriptConversation,

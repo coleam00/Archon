@@ -48,7 +48,7 @@ export function makeRun(overrides: Partial<WorkflowRun> = {}): WorkflowRun {
     started_at: new Date(),
     completed_at: null,
     last_activity_at: null,
-    working_path: null,
+    working_path: '/tmp/ops',
     user_id: null,
     parent_run_id: null,
     output_root: null,
@@ -95,7 +95,6 @@ export function makeStore(overrides: Partial<IWorkflowStore> = {}): IWorkflowSto
       throw new Error('Unsupported state documents');
     },
     pruneStateRevisions: async () => ({ count: 0 }),
-    getActiveWorkflowRunByPath: async () => null,
     findChildRuns: async () => [],
     getRunAncestry: async () => [],
     createWorkflowRun: async () => makeRun(),
