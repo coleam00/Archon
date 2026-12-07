@@ -276,10 +276,6 @@
       "@archon/git",
       "@archon/paths"
     ],
-    "packages/core/src/platforms/inspect-chat-plugin.test.ts": [
-      "@archon/paths/plugin-process",
-      "node:child_process"
-    ],
     "packages/core/src/services/cleanup/run-worktree-policy.integration.test.ts": [
       "../../db/connection"
     ],

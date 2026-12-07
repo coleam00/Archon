@@ -1,10 +1,12 @@
 // @archon-test-isolated
-import { afterEach, expect, mock, spyOn, test } from 'bun:test';
+import { afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test';
+import * as childProcess from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
 import type { ChatPluginDescriptor } from '@archon/chat-contract/descriptor';
-import { validateCommand } from '@archon/paths/plugin-process';
+import * as pluginProcess from '@archon/paths/plugin-process';
 import { PluginProtocolMismatchError } from '@archon/provider-contract/plugin';
+import { inspectChatPlugin } from './inspect-chat-plugin';
 
 const descriptor: ChatPluginDescriptor = {
   protocol: 'archon-chat/1',
@@ -22,81 +24,79 @@ let closing: Promise<void>;
 let beginClose: () => void = () => undefined;
 const nativeSetTimeout = setTimeout;
 const command = process.platform === 'win32' ? 'C:\\fixture.exe' : '/fixture';
-mock.module('node:child_process', () => ({
-  spawn(
-    _executable: string,
-    _args: string[],
-    options: { stdio: string[]; detached: boolean; windowsHide: boolean }
-  ) {
-    expect(options.stdio).toEqual(['pipe', 'pipe', 'ignore']);
-    expect(options.detached).toBe(process.platform !== 'win32');
-    expect(options.windowsHide).toBe(true);
-    if (mode === 'spawn-throw') throw new Error(sentinel);
-    stopped = false;
-    closing = new Promise(resolve => {
-      beginClose = resolve;
-    });
-    child = Object.assign(new EventEmitter(), {
-      pid: 42,
-      stdin: new PassThrough(),
-      stdout: new PassThrough(),
-    });
+function fakeSpawn(
+  _executable: string,
+  _args: string[],
+  options: { stdio: string[]; detached: boolean; windowsHide: boolean }
+): ReturnType<typeof childProcess.spawn> {
+  expect(options.stdio).toEqual(['pipe', 'pipe', 'ignore']);
+  expect(options.detached).toBe(process.platform !== 'win32');
+  expect(options.windowsHide).toBe(true);
+  if (mode === 'spawn-throw') throw new Error(sentinel);
+  stopped = false;
+  closing = new Promise(resolve => {
+    beginClose = resolve;
+  });
+  child = Object.assign(new EventEmitter(), {
+    pid: 42,
+    stdin: new PassThrough(),
+    stdout: new PassThrough(),
+  });
+  child.stdin.on('data', data => {
+    const request = JSON.parse(String(data));
+    expect(request.method).toBe('initialize');
+    if (mode === 'timeout' || mode === 'close-timeout') return;
+    if (mode === 'eof') {
+      child.stdout.end();
+      return;
+    }
+    if (mode === 'spawn-error') {
+      child.emit('error', new Error(sentinel));
+      return;
+    }
+    if (mode === 'stdin-error') {
+      child.stdin.emit('error', new Error(sentinel));
+      return;
+    }
+    const reply =
+      mode === 'remote-error'
+        ? { error: { code: -32000, message: sentinel, data: sentinel } }
+        : {
+            result:
+              mode === 'invalid'
+                ? { ...descriptor, protocol: sentinel }
+                : mode === 'protocol'
+                  ? { ...descriptor, protocol: 'archon-chat/2' }
+                  : descriptor,
+          };
+    child.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: request.id, ...reply }) + '\n');
+  });
+  if (mode === 'close-timeout') {
+    child.stdin.end = (() => {
+      beginClose();
+      return child.stdin;
+    }) as typeof child.stdin.end;
+    // Complete initialize, then keep writer.close pending until the install deadline.
+    child.stdin.removeAllListeners('data');
     child.stdin.on('data', data => {
       const request = JSON.parse(String(data));
-      expect(request.method).toBe('initialize');
-      if (mode === 'timeout' || mode === 'close-timeout') return;
-      if (mode === 'eof') {
-        child.stdout.end();
-        return;
-      }
-      if (mode === 'spawn-error') {
-        child.emit('error', new Error(sentinel));
-        return;
-      }
-      if (mode === 'stdin-error') {
-        child.stdin.emit('error', new Error(sentinel));
-        return;
-      }
-      const reply =
-        mode === 'remote-error'
-          ? { error: { code: -32000, message: sentinel, data: sentinel } }
-          : {
-              result:
-                mode === 'invalid'
-                  ? { ...descriptor, protocol: sentinel }
-                  : mode === 'protocol'
-                    ? { ...descriptor, protocol: 'archon-chat/2' }
-                    : descriptor,
-            };
-      child.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: request.id, ...reply }) + '\n');
+      child.stdout.write(
+        JSON.stringify({ jsonrpc: '2.0', id: request.id, result: descriptor }) + '\n'
+      );
     });
-    if (mode === 'close-timeout') {
-      child.stdin.end = (() => {
-        beginClose();
-        return child.stdin;
-      }) as typeof child.stdin.end;
-      // Complete initialize, then keep writer.close pending until the install deadline.
-      child.stdin.removeAllListeners('data');
-      child.stdin.on('data', data => {
-        const request = JSON.parse(String(data));
-        child.stdout.write(
-          JSON.stringify({ jsonrpc: '2.0', id: request.id, result: descriptor }) + '\n'
-        );
-      });
-    }
-    return child;
-  },
-}));
-mock.module('@archon/paths/plugin-process', () => ({
-  validateCommand,
-  async terminateTree(pid: number) {
+  }
+  return child as unknown as ReturnType<typeof childProcess.spawn>;
+}
+
+beforeEach(() => {
+  spyOn(childProcess, 'spawn').mockImplementation(fakeSpawn as typeof childProcess.spawn);
+  spyOn(pluginProcess, 'terminateTree').mockImplementation(async pid => {
     expect(pid).toBe(42);
     if (mode === 'cleanup-error') throw new Error(sentinel);
     stopped = true;
     child.emit('close');
-  },
-}));
-const { inspectChatPlugin } = await import('./inspect-chat-plugin');
+  });
+});
 afterEach(() => {
   mock.restore();
 });
