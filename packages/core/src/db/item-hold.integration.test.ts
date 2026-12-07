@@ -161,7 +161,7 @@ const source = () =>
 /** The item reads of a later start of `build` on issue-1 and the attention list. */
 async function readsOfHeldItem() {
   const [first] = (await store.listUnfinishedRuns()).filter(
-    run => 'type' in run || run.status !== 'pending'
+    run => 'type' in run || (run.status !== 'pending' && run.parent_run_id === null)
   );
   if (first === undefined || 'type' in first) throw new Error('no readable holder');
   const holder = first;
@@ -556,7 +556,7 @@ describe('one run of a workflow per item', () => {
     ]);
   });
 
-  test('a paused parent whose sub-run lost its owner reads as a lost owner, not as waiting', async () => {
+  test('a start behind a paused parent whose sub-run lost its owner says so, and attention names the sub-run', async () => {
     const parent = await pending('build', 'issue-1');
     await claimPendingWorkflowRun(parent);
     const child = await createWorkflowRun({
@@ -586,7 +586,12 @@ describe('one run of a workflow per item', () => {
       owner: 'unreachable',
     });
     expect(queue).toEqual([
-      expect.objectContaining({ kind: 'owner_lost', observedStatus: 'paused' }),
+      expect.objectContaining({
+        kind: 'owner_lost',
+        observedStatus: 'running',
+        item: expect.objectContaining({ key: 'issue-1' }),
+        run: expect.objectContaining({ id: child.id, parentRunId: parent }),
+      }),
     ]);
   });
 
