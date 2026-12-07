@@ -1,10 +1,12 @@
 import { PROVIDER_PLUGIN_PROTOCOL } from '@archon/provider-contract/plugin/wire';
+import { z } from 'zod';
 import { BUNDLED_VERSION } from '@archon/paths';
 import { providerPluginDescriptorSchema } from '@archon/provider-contract/plugin/wire';
-import { configJsonSchema } from '@archon/provider-contract';
 import { CLAUDE_CAPABILITIES, CLAUDE_SKILL_DISCOVERY } from './capabilities';
 import { configSchemas } from './config';
 import { singleVendorCatalog } from '../credential-catalog';
+
+const installSchema = z.toJSONSchema(configSchemas.install, { io: 'input' });
 
 export const descriptor = providerPluginDescriptorSchema.parse({
   protocol: PROVIDER_PLUGIN_PROTOCOL,
@@ -28,11 +30,11 @@ export const descriptor = providerPluginDescriptorSchema.parse({
       ],
     }).specs,
   },
-  configSchema: configJsonSchema(configSchemas.install),
+  configSchema: installSchema,
   config: {
-    install: configJsonSchema(configSchemas.install),
-    run: configJsonSchema(configSchemas.run),
-    snapshot: configJsonSchema(configSchemas.snapshot),
+    install: installSchema,
+    run: z.toJSONSchema(configSchemas.run, { io: 'input' }),
+    snapshot: z.toJSONSchema(configSchemas.snapshot, { io: 'input' }),
     stripUnknownKeys: true,
   },
 });

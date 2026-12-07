@@ -284,50 +284,45 @@ export function scopedConfigSchema(
     .transform(value => project(value, schema, true, true));
 }
 
-/** The schema nodes that validate the value under `key` of a value `node` validates. */
+/** The schemas that validate the value under `key` of a value `node` validates. */
 function childNodes(node: z.core.JSONSchema.BaseSchema, key: PropertyKey): JsonSchema[] {
   if (typeof key === 'number') {
-    const item = node.prefixItems?.[key] ?? (Array.isArray(node.items) ? undefined : node.items);
-    return item === undefined ? [] : [item];
+    const item = node.prefixItems?.[key] ?? node.items;
+    return item === undefined || Array.isArray(item) ? [] : [item];
   }
   const name = String(key);
   const properties = node.properties ?? {};
-  const patterns = Object.entries(node.patternProperties ?? {})
-    .filter(([pattern]) => new RegExp(pattern).test(name))
-    .map(([, child]) => child);
-  const additional =
-    typeof node.additionalProperties === 'object' ? [node.additionalProperties] : [];
-  return [
+  const declared = [
     ...(Object.hasOwn(properties, name) ? [properties[name]] : []),
-    ...patterns,
-    ...additional,
+    ...Object.entries(node.patternProperties ?? {})
+      .filter(([pattern]) => new RegExp(pattern).test(name))
+      .map(([, child]) => child),
   ];
+  if (declared.length > 0) return declared;
+  return node.additionalProperties === undefined ? [] : [node.additionalProperties];
 }
 
 /**
- * The authored message (`CONFIG_ERROR_MESSAGE_KEY`) on the schema node that validates `path`,
- * following references and every composition keyword. Undefined when that node declares none.
+ * The message (`CONFIG_ERROR_MESSAGE_KEY`) declared for the field at `path`, when exactly one
+ * schema validates that field. Where several could have refused the value (a composition keyword,
+ * or overlapping property rules) this returns undefined, because a hint from a rule that did not
+ * fail is worse than the generic message.
  */
 export function configErrorMessageAt(
   schema: z.core.JSONSchema.BaseSchema,
   path: readonly PropertyKey[]
 ): string | undefined {
-  const visit = (unresolved: JsonSchema, rest: readonly PropertyKey[]): string | undefined => {
-    const node = resolveConfigSchema(unresolved, schema);
+  const visit = (node: JsonSchema, rest: readonly PropertyKey[]): string | undefined => {
     if (typeof node !== 'object') return undefined;
-    const [key, ...tail] = rest;
-    const own = node[CONFIG_ERROR_MESSAGE_KEY];
-    if (key === undefined && typeof own === 'string') return own;
+    const message = node[CONFIG_ERROR_MESSAGE_KEY];
+    if (rest.length === 0 && typeof message === 'string') return message;
     const { conjuncts, alternatives } = applicators(node, schema);
-    const candidates: (readonly [JsonSchema, readonly PropertyKey[]])[] = [
-      ...(key === undefined ? [] : childNodes(node, key).map(child => [child, tail] as const)),
-      ...[...conjuncts, ...alternatives.flat()].map(related => [related, rest] as const),
-    ];
-    for (const [candidate, remaining] of candidates) {
-      const message = visit(candidate, remaining);
-      if (message !== undefined) return message;
-    }
-    return undefined;
+    const applied = conjuncts.length + alternatives.length;
+    if (node.$ref && applied === 1) return visit(conjuncts[0], rest);
+    if (applied > 0 || rest.length === 0) return undefined;
+    const [key, ...tail] = rest;
+    const children = childNodes(node, key);
+    return children.length === 1 ? visit(children[0], tail) : undefined;
   };
   return visit(schema, path);
 }

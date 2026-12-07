@@ -1,4 +1,8 @@
-import { snapshotConfigSchema, type PiExtensionPosture } from '@archon/provider-contract';
+import {
+  snapshotConfigSchema,
+  withConfigError,
+  type PiExtensionPosture,
+} from '@archon/provider-contract';
 import { z } from 'zod';
 import { parseConfigLenient } from '../../shared/run-config';
 import { piModelRefSchema } from './model-ref';
@@ -102,18 +106,14 @@ export const configSchemas = {
   install: z.strictObject({ ...portableFields, ...processFields }),
   run: z.strictObject({
     ...portableFields,
-    env: z
-      .never({
-        error:
-          'Pi extension environment mutates process.env and is process-scoped; set assistants.pi.env in ~/.archon/config.yaml',
-      })
-      .optional(),
-    maxConcurrent: z
-      .never({
-        error:
-          'Pi concurrency is an install-wide cap that provider admission enforces across processes; set assistants.pi.maxConcurrent in ~/.archon/config.yaml',
-      })
-      .optional(),
+    env: withConfigError(
+      'Pi extension environment mutates process.env and is process-scoped; set assistants.pi.env in ~/.archon/config.yaml',
+      error => z.never({ error })
+    ).optional(),
+    maxConcurrent: withConfigError(
+      'Pi concurrency is an install-wide cap that provider admission enforces across processes; set assistants.pi.maxConcurrent in ~/.archon/config.yaml',
+      error => z.never({ error })
+    ).optional(),
   }),
   snapshot: snapshotConfigSchema(portableFields, processFields),
 };

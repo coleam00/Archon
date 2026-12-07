@@ -66,24 +66,93 @@ describe('the host reports the message a provider schema declares', () => {
     });
   });
 
-  test('a message never repeats the value that was refused', () => {
+  test('a refused value is not repeated, with or without a declared message', () => {
     const secret = 'sk-ant-not-a-real-key';
-    expect(hostError(pi, { model: secret }, 'run').message).not.toContain(secret);
-    expect(hostError(claude, { settingSources: [secret] }, 'install').message).not.toContain(
-      secret
+    for (const [descriptor, raw, fieldPath] of [
+      [pi, { model: secret }, 'model'],
+      [claude, { settingSources: [secret] }, 'settingSources.0'],
+      [codex, { webSearchMode: secret }, 'webSearchMode'],
+    ] as const) {
+      const error = hostError(descriptor, raw, 'install');
+      expect(error.fieldPath).toBe(fieldPath);
+      expect(error.message).not.toContain(secret);
+    }
+  });
+});
+
+describe('a hand-written descriptor', () => {
+  const declared = 'declared message';
+  const annotated = { type: 'string', minLength: 3, 'x-archon-error': declared };
+  const plain = { type: 'string', minLength: 3 };
+  const errorFor = (schema: ProviderPluginDescriptor['configSchema'], raw = { model: 'x' }) =>
+    hostError(
+      { ...claude, config: { install: schema, run: schema, snapshot: schema } },
+      raw,
+      'run'
     );
+
+  test.each([
+    ['a pattern property', { patternProperties: { '^mod': annotated } }],
+    [
+      'a reference target',
+      { properties: { model: { $ref: '#/$defs/m' } }, $defs: { m: annotated } },
+    ],
+    [
+      'an annotation beside a reference',
+      {
+        properties: { model: { $ref: '#/$defs/m', 'x-archon-error': declared } },
+        $defs: { m: plain },
+      },
+    ],
+    [
+      'an annotation on a composed field',
+      { properties: { model: { anyOf: [plain, { type: 'null' }], 'x-archon-error': declared } } },
+    ],
+  ])('reports the message of %s', (_label, schema) => {
+    expect(errorFor({ type: 'object', ...schema })).toEqual({
+      fieldPath: 'model',
+      message: declared,
+    });
   });
 
-  test('a hand-written descriptor carries a message through a reference', () => {
-    const schema = {
-      type: 'object',
-      properties: { model: { $ref: '#/$defs/model' } },
-      $defs: { model: { type: 'string', minLength: 3, 'x-archon-error': 'expected a model id' } },
-    };
-    const handWritten = { ...claude, config: { install: schema, run: schema, snapshot: schema } };
-    expect(hostError(handWritten, { model: 'x' }, 'run')).toEqual({
-      fieldPath: 'model',
-      message: 'expected a model id',
-    });
+  test.each([
+    [
+      'another conjunct refused the value',
+      {
+        properties: { model: { allOf: [{ type: 'string', 'x-archon-error': declared }, plain] } },
+      },
+    ],
+    [
+      'an overlapping pattern refused the value',
+      {
+        properties: { model: { type: 'string', 'x-archon-error': declared } },
+        patternProperties: { '^mod': plain },
+      },
+    ],
+    [
+      'the message belongs to undeclared keys',
+      { properties: { model: plain }, additionalProperties: annotated },
+    ],
+    [
+      'the message belongs to one union branch',
+      { properties: { model: { anyOf: [annotated, { type: 'number' }] } } },
+    ],
+  ])('keeps the generic message when %s', (_label, schema) => {
+    const error = errorFor({ type: 'object', ...schema });
+    expect(error.fieldPath).toBe('model');
+    expect(error.message).not.toBe(declared);
+  });
+
+  test('keeps the generic message when the key was refused, not its value', () => {
+    const error = errorFor(
+      {
+        type: 'object',
+        propertyNames: { type: 'string', maxLength: 2 },
+        additionalProperties: annotated,
+      },
+      { model: 'long enough' }
+    );
+    expect(error.fieldPath).toBe('model');
+    expect(error.message).not.toBe(declared);
   });
 });
