@@ -1,7 +1,7 @@
 // @archon-test-isolated
 import { describe, test, expect, mock, afterAll } from 'bun:test';
 import { OpenAPIHono } from '@hono/zod-openapi';
-import type { ConversationLockManager } from '@archon/core';
+import type { ConversationLockManager, HandleMessageContext } from '@archon/core';
 import type { WebAdapter } from '../adapters/web';
 import { validationErrorHook } from './openapi-defaults';
 import { mockAllWorkflowModules } from '../test/workflow-mock-factories';
@@ -31,7 +31,12 @@ mock.module('@archon/core/operations/workflow-start-admission', () => ({
   workflowStartRefusal: mock(async () => undefined),
 }));
 mock.module('@archon/core', () => ({
-  handleMessage: mock(async () => {}),
+  // A dispatch that starts its run, so a workflow launch gets its answer.
+  handleMessage: mock(
+    async (_platform: unknown, _id: string, _message: string, context: HandleMessageContext) => {
+      context.onLaunchOutcome?.({ started: true, runId: 'run-started' });
+    }
+  ),
   getDatabaseType: () => 'sqlite',
   loadConfig: mock(async () => ({})),
   getWorkflowFolderSearchPaths: mock(() => ['.archon/workflows']),

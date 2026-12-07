@@ -1,4 +1,5 @@
 import { expect, mock, spyOn, test } from 'bun:test';
+import type { LaunchReporter } from '../../operations/workflow/launch-outcome';
 import {
   capturedSourceOwnerCalls,
   makeCodebase,
@@ -95,16 +96,21 @@ export function registerLaunchInputTests(fixture: ReturnType<typeof setupRouting
       Promise.resolve(fixture.makeWorkflowResult({ inputs: { diff: { required: true } } }))
     );
 
+    const onLaunchOutcome = mock<LaunchReporter>(() => {});
     await handleMessage(makePlatform(), 'conv-1', '/workflow run test-workflow', {
       actor: operator,
       workflowInputs: { diff: 'D1' },
+      onLaunchOutcome,
     });
 
     expect(mockDispatchBackgroundWorkflow).toHaveBeenCalled();
     const ctx = mockDispatchBackgroundWorkflow.mock.calls[0][0] as {
       inputs?: Record<string, string>;
+      reportLaunch?: LaunchReporter;
     };
     expect(ctx.inputs).toEqual({ diff: 'D1' });
+    // The background path reports the run it creates to the waiting route.
+    expect(ctx.reportLaunch).toBe(onLaunchOutcome);
   });
 
   test('a fresh run reads launch AI config from the registered checkout, not the conversation worktree', async () => {
@@ -196,13 +202,18 @@ export function registerLaunchInputTests(fixture: ReturnType<typeof setupRouting
     mockGetOrCreateConversation.mockReturnValueOnce(Promise.resolve(makeDispatchConversation()));
     mockGetCodebase.mockReturnValueOnce(Promise.resolve(makeCodebase()));
     mockHandleCommand.mockReturnValueOnce(Promise.resolve(fixture.makeWorkflowResult()));
+    const onLaunchOutcome = mock<LaunchReporter>(() => {});
     try {
       await handleMessage(platform, 'conv-1', '/workflow run test-workflow', {
         actor: { kind: 'user', userId: 'origin' },
+        onLaunchOutcome,
       });
       expect(platform.sendMessage.mock.calls.map(c => String(c[1])).join('\n')).toContain(
         'credential cannot be used: cannot read'
       );
+      expect(onLaunchOutcome.mock.calls.map(([outcome]) => outcome)).toEqual([
+        { started: false, refusal: { kind: 'access_refused', message: expect.any(String) } },
+      ]);
       expect(mockExecuteWorkflow).not.toHaveBeenCalled();
       expect(mockValidateAndResolveIsolation).not.toHaveBeenCalled();
     } finally {
@@ -346,12 +357,29 @@ export function registerLaunchInputTests(fixture: ReturnType<typeof setupRouting
     );
 
     const platform = makePlatform();
-    await handleMessage(platform, 'conv-1', '', { actor: operator, workflowName: 'test-workflow' });
+    const onLaunchOutcome = mock<LaunchReporter>(() => {});
+    await handleMessage(platform, 'conv-1', '', {
+      actor: operator,
+      workflowName: 'test-workflow',
+      onLaunchOutcome,
+    });
 
     expect(mockExecuteWorkflow).not.toHaveBeenCalled();
     expect(mockDispatchBackgroundWorkflow).not.toHaveBeenCalled();
     const sent = platform.sendMessage.mock.calls.map(c => String(c[1])).join('\n');
     expect(sent).toContain("requires input 'issue'");
+    // The route answers with the same refusal, typed.
+    expect(onLaunchOutcome.mock.calls).toEqual([
+      [
+        {
+          started: false,
+          refusal: {
+            kind: 'gate_refused',
+            message: expect.stringContaining("requires input 'issue'"),
+          },
+        },
+      ],
+    ]);
   });
 
   test('hands the capture to a fresh foreground run', async () => {

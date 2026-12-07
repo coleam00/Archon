@@ -48,6 +48,7 @@ import type { ResolvedWorkflow, WorkflowWithSource } from '@archon/workflows/sch
 import { loadConfig } from '../config/config-loader';
 import { reportUnpushedWorkInSource } from './post-message-reminder';
 import { getLog } from './agent-log';
+import { startFailureKind } from '../operations/workflow/launch-outcome';
 import {
   type ChatTurn,
   type ChatTurnInput,
@@ -315,6 +316,10 @@ export async function handleMessage(
     } catch (sendError) {
       getLog().error({ err: toError(sendError), conversationId }, 'error_notification_failed');
     }
+    received.onLaunchOutcome?.({
+      started: false,
+      refusal: { kind: startFailureKind(err), message: userMessage },
+    });
   }
 }
 
@@ -496,7 +501,13 @@ async function handleDeterministicCommand(
   const { actor, isolationHints, workflowName } = context;
   const deliverCommandResult = async (result: CommandResult): Promise<void> => {
     await platform.sendMessage(conversationId, result.message);
-    if (!result.workflow) return;
+    if (!result.workflow) {
+      context.onLaunchOutcome?.({
+        started: false,
+        refusal: { kind: 'workflow_unavailable', message: result.message },
+      });
+      return;
+    }
     await handleWorkflowRunCommand(
       platform,
       conversationId,
@@ -513,6 +524,7 @@ async function handleDeterministicCommand(
         // Between-run continuation (#2747), same channel.
         adoptRunId: context.workflowAdoptRunId,
         supersedesRunId: context.workflowSupersedesRunId,
+        reportLaunch: context.onLaunchOutcome,
       }
     );
   };
