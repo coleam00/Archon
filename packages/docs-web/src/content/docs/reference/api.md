@@ -788,7 +788,7 @@ Each user can override the install-wide model config with **personal** tiers, `@
 
 | Method | Path | Description |
 |--------|------|-------------|
-| GET | `/api/auth/me/ai-prefs` | The current user's stored prefs (raw layer, not merged) |
+| GET | `/api/auth/me/ai-prefs` | The current user's stored prefs (raw layer, not merged), and `problems` when any cannot be used |
 | PATCH | `/api/auth/me/ai-prefs/tiers` | Update personal tier presets (per-key merge; `null` unsets) |
 | PATCH | `/api/auth/me/ai-prefs/aliases` | Update personal `@custom` aliases (per-key merge; `null` unsets) |
 | PATCH | `/api/auth/me/ai-prefs/default` | Set (or clear with `null`) the personal default assistant + default chat model (`{ provider, model? }` — written atomically; an omitted `model` clears any pin, and `model` without a `provider` is rejected) |
@@ -800,6 +800,8 @@ curl -X PATCH http://localhost:3090/api/auth/me/ai-prefs/tiers \
   -H "Content-Type: application/json" \
   -d '{"tiers": {"large": {"provider": "claude", "model": "opus"}}}'
 ```
+
+`problems` lists each stored preference a run would be refused for, such as a tier whose provider is not installed. Each has a `part` (`tiers`, `aliases` or `default`), the sentence `archon doctor` prints as `problem`, and a `name` when one tier or alias is at fault. Writing that part again or removing the entry clears it. Only the GET returns the field, and it is absent when everything can be used. AI Settings shows the same list.
 
 All writes validate the provider (registered), effort (provider vocabulary), and alias names (`@` prefix, not a reserved tier keyword), and return the updated prefs. The console exposes the same scopes as the **"This install / Just me"** toggle on AI Settings; the CLI as `archon ai … --scope user`.
 

@@ -303,6 +303,7 @@ export {
   type UserAliasesPatch,
 } from './db/user-ai-prefs-store';
 export type { DroppedUserAiPrefs } from './schemas/dropped-user-ai-prefs';
+export type { StoredAiPrefProblem } from './schemas/stored-ai-pref-problem';
 
 // Port allocation
 export { getPort } from './utils/port-allocation';

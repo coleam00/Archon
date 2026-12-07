@@ -13,8 +13,13 @@ import { K } from '../store/keys';
 import { effortOptionsForAgent } from '../lib/model-options';
 import { useCancelledRef } from '../lib/use-cancelled-ref';
 import { errorDetail } from '../lib/http';
+import { UnusablePrefsNotice } from './UnusablePrefsNotice';
 import { SettingsSection } from './SettingsSection';
-import { SELECT_CLASS_COMPACT, SelectShell } from './SettingsFormPrimitives';
+import {
+  SELECT_CLASS_COMPACT,
+  SelectShell,
+  UninstalledProviderOption,
+} from './SettingsFormPrimitives';
 import { ModelPickerField } from './ModelPickerField';
 import { UserPrefsLoadFailed, userScopeStatus } from './ScopeToggle';
 
@@ -89,14 +94,13 @@ export function AssistantConfigPanel(): ReactElement {
   }, [userPrefs]);
   const userDirty = userDraft !== null && JSON.stringify(userDraft) !== userBaselineRef.current;
 
-  const onUserDefaultSave = async (): Promise<void> => {
-    if (userDraft === null) return;
+  const saveUserDefault = async (provider: string, model: string): Promise<void> => {
     setSavingUserDefault(true);
     setUserDefaultError(null);
     try {
       await skill.updateUserDefault(
-        userDraft.provider === '' ? null : userDraft.provider,
-        userDraft.provider === '' || userDraft.model === '' ? null : userDraft.model
+        provider === '' ? null : provider,
+        provider === '' || model === '' ? null : model
       );
       if (cancelledRef.current) return;
       invalidate(K.userAiPrefs); // refetch re-seeds the draft and clears dirty
@@ -165,6 +169,14 @@ export function AssistantConfigPanel(): ReactElement {
           <UserPrefsLoadFailed error={userScope.error} />
         </div>
       ) : null}
+      <UnusablePrefsNotice
+        part="default"
+        status={userScope}
+        prefs={userPrefs}
+        scope="user"
+        disabled={savingUserDefault}
+        onRemove={() => void saveUserDefault('', '')}
+      />
       {userScope.kind === 'available' && userDraft !== null ? (
         <div className="mb-5 flex flex-wrap items-center gap-4.5">
           <span className="w-37.5 shrink-0 text-console-14 font-semibold text-text-secondary">
@@ -187,6 +199,7 @@ export function AssistantConfigPanel(): ReactElement {
               className={`${SELECT_CLASS_COMPACT} py-2.75 pl-3.5 text-console-14`}
             >
               <option value="">Inherit (this install)</option>
+              <UninstalledProviderOption provider={userDraft.provider} providers={providers} />
               {providers.map(p => (
                 <option key={p.id} value={p.id}>
                   {p.displayName}
@@ -213,7 +226,7 @@ export function AssistantConfigPanel(): ReactElement {
           {userDirty ? (
             <button
               type="button"
-              onClick={() => void onUserDefaultSave()}
+              onClick={() => void saveUserDefault(userDraft.provider, userDraft.model)}
               disabled={savingUserDefault}
               className="rounded-lg border border-border px-3.5 py-2 text-console-13 font-bold text-text-primary transition-colors hover:bg-surface-elevated disabled:opacity-40"
             >

@@ -522,13 +522,13 @@ export interface paths {
       };
       requestBody?: never;
       responses: {
-        /** @description The user’s stored prefs (raw per-user layer, not merged with config) */
+        /** @description The user’s stored prefs (raw per-user layer, not merged with config), and each one that cannot be used */
         200: {
           headers: {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['UserAiPrefs'];
+            'application/json': components['schemas']['UserAiPrefsWithProblems'];
           };
         };
         /** @description Web auth required */
@@ -6341,13 +6341,14 @@ export interface components {
       sessionId: string;
       code?: string;
     };
-    UserAiPrefs: {
+    UserAiPrefsWithProblems: {
       tiers?: components['schemas']['UserTiersConfig'];
       aliases?: {
         [key: string]: components['schemas']['TierEntry'];
       };
       defaultProvider?: string;
       defaultModel?: string;
+      problems?: components['schemas']['UserAiPrefProblem'][];
     };
     UserTiersConfig: {
       small?: components['schemas']['TierEntry'];
@@ -6359,6 +6360,12 @@ export interface components {
       model: string;
       /** @enum {string} */
       effort?: 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max' | 'ultra' | 'persistent';
+    };
+    UserAiPrefProblem: {
+      /** @enum {string} */
+      part: 'tiers' | 'aliases' | 'default';
+      name?: string;
+      problem: string;
     };
     UpdatedUserAiPrefs: {
       tiers?: components['schemas']['UserTiersConfig'];
@@ -6409,6 +6416,14 @@ export interface components {
           effort?: 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max' | 'ultra' | 'persistent';
         } | null;
       };
+    };
+    UserAiPrefs: {
+      tiers?: components['schemas']['UserTiersConfig'];
+      aliases?: {
+        [key: string]: components['schemas']['TierEntry'];
+      };
+      defaultProvider?: string;
+      defaultModel?: string;
     };
     UpdateUserDefaultBody: {
       provider: string | null;

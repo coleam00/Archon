@@ -7,19 +7,25 @@ import type {
   ProviderKeyList,
   SafeConfigAliases,
   SettingsScope,
-  UpdatedUserAiPrefs,
+  UpdateAliasesBody,
+  UserAiPrefProblem,
   UserAiPrefs,
 } from '../skills';
-import { useEntity, invalidate, reload } from '../store/cache';
+import { useEntity } from '../store/cache';
 import { K } from '../store/keys';
 import { providerOptionHint } from '../lib/agent-status';
 import { effortOptionsForAgent, normalizeEffortForAgent } from '../lib/model-options';
-import { useCancelledRef } from '../lib/use-cancelled-ref';
-import { errorDetail } from '../lib/http';
+import { changedEntries, useSettingsSave } from '../lib/use-settings-save';
 import { DroppedEntriesNotice } from './DroppedEntriesNotice';
+import { UnusablePrefsNotice } from './UnusablePrefsNotice';
 import { SettingsSection } from './SettingsSection';
 import { UserScopeSlot, userScopeStatus } from './ScopeToggle';
-import { INPUT_CLASS, SELECT_CLASS, SelectShell } from './SettingsFormPrimitives';
+import {
+  INPUT_CLASS,
+  SELECT_CLASS,
+  SelectShell,
+  UninstalledProviderOption,
+} from './SettingsFormPrimitives';
 import { ModelPickerField } from './ModelPickerField';
 
 /**
@@ -70,12 +76,10 @@ export function AliasesPanel(): ReactElement {
     baselineNamesRef.current = Object.keys(map ?? {});
   }, [config, userPrefs, scope]);
 
-  const [saving, setSaving] = useState(false);
-  const [saveError, setSaveError] = useState<string | null>(null);
-  const [dropped, setDropped] = useState<UpdatedUserAiPrefs['dropped']>();
-
-  // Guard async setState after unmount (mirrors AgentsPanel's cards).
-  const cancelledRef = useCancelledRef();
+  const { saving, saveError, dropped, saveInstall, saveUser } = useSettingsSave(
+    userPrefs,
+    'Failed to save aliases.'
+  );
 
   const loadError = configError ?? providersError;
   if (loadError !== undefined) {
@@ -109,30 +113,24 @@ export function AliasesPanel(): ReactElement {
     );
   };
 
-  const onSave = async (): Promise<void> => {
-    setSaving(true);
-    setSaveError(null);
-    setDropped(undefined);
-    try {
-      const body = skill.buildAliasesUpdate(rows, baselineNamesRef.current);
-      if (scope === 'user') {
-        const saved = await skill.updateUserAliases(body);
-        // Re-seed from the response, so the next save can unset what this one stored.
-        await reload(K.userAiPrefs, () => Promise.resolve(saved));
-        invalidate(K.userAiPrefs); // the other panel's save may be newer than this response
-        if (cancelledRef.current) return;
-        setDropped(saved.dropped);
-      } else {
-        await skill.updateAliases(body);
-        if (cancelledRef.current) return;
-        invalidate(K.config);
-      }
-    } catch (e: unknown) {
-      if (cancelledRef.current) return;
-      setSaveError(e instanceof Error ? errorDetail(e) : 'Failed to save aliases.');
-    } finally {
-      if (!cancelledRef.current) setSaving(false);
+  const onSave = (): void => {
+    // Built inside the save, which reports a name the form rejects.
+    const build = (): UpdateAliasesBody => skill.buildAliasesUpdate(rows, baselineNamesRef.current);
+    if (scope === 'install') {
+      void saveInstall(async () => skill.updateAliases(build()));
+      return;
     }
+    void saveUser(async () =>
+      skill.updateUserAliases({ aliases: changedEntries(build().aliases, userPrefs?.aliases) })
+    );
+  };
+
+  // A write that names no alias still removes the stored ones that are not valid.
+  const onRemove = ({ name }: UserAiPrefProblem): void => {
+    setScope('user');
+    void saveUser(() =>
+      skill.updateUserAliases({ aliases: name === undefined ? {} : { [name]: null } })
+    );
   };
 
   return (
@@ -146,6 +144,19 @@ export function AliasesPanel(): ReactElement {
         </p>
         <UserScopeSlot status={userScope} scope={scope} onChange={setScope} />
       </div>
+
+      <UnusablePrefsNotice
+        part="aliases"
+        status={userScope}
+        prefs={userPrefs}
+        scope={scope}
+        // Both actions load the rows again, which would discard an unsaved edit.
+        disabled={dirty || saving}
+        onEdit={() => {
+          setScope('user');
+        }}
+        onRemove={onRemove}
+      />
 
       {rows.length === 0 ? (
         <p className="mb-3 font-mono text-console-11 text-text-tertiary">
@@ -186,6 +197,7 @@ export function AliasesPanel(): ReactElement {
                     aria-label="Provider"
                     className={SELECT_CLASS}
                   >
+                    <UninstalledProviderOption provider={row.provider} providers={providers} />
                     {providers.map(p => (
                       <option key={p.id} value={p.id}>
                         {p.displayName}
@@ -262,7 +274,7 @@ export function AliasesPanel(): ReactElement {
           ) : null}
           <button
             type="button"
-            onClick={() => void onSave()}
+            onClick={onSave}
             disabled={!dirty || saving}
             className="brand-bar rounded-lg px-4.5 py-2.5 text-console-13 font-bold text-white shadow-[0_8px_22px_-10px_color-mix(in_oklch,var(--brand-magenta),transparent_20%)] transition-all hover:-translate-y-px hover:brightness-110 disabled:translate-y-0 disabled:opacity-40 disabled:shadow-none"
           >

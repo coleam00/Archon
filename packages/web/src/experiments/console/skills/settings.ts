@@ -128,7 +128,9 @@ export function updateAliases(body: UpdateAliasesBody): Promise<ConfigResponse> 
  * with config). Reads 401 when no web identity resolves — panels use that to
  * hide the "Just me" scope.
  */
-export type UserAiPrefs = components['schemas']['UserAiPrefs'];
+export type UserAiPrefs = components['schemas']['UserAiPrefsWithProblems'];
+/** A stored preference that cannot be used. */
+export type UserAiPrefProblem = components['schemas']['UserAiPrefProblem'];
 /** What a tiers or aliases write returns: the prefs, and the stored entries it removed. */
 export type UpdatedUserAiPrefs = components['schemas']['UpdatedUserAiPrefs'];
 
@@ -152,7 +154,7 @@ export function updateUserAliases(body: UpdateUserAliasesBody): Promise<UpdatedU
 export function updateUserDefault(
   provider: string | null,
   model: string | null
-): Promise<UserAiPrefs> {
+): Promise<components['schemas']['UserAiPrefs']> {
   return requestJson('/api/auth/me/ai-prefs/default', 'patch', { body: { provider, model } });
 }
 
