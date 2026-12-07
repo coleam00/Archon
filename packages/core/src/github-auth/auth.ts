@@ -216,11 +216,16 @@ export function createGitHubAppAuthProvider(
   async function getInstallationToken(owner: string, repo: string): Promise<string> {
     const installationId = await lookupInstallationId(owner, repo);
     const reach = await tokenReach(owner, repo);
-    if (reach === 'installation') return mintInstallationToken(installationId, undefined);
-    // The token request names repositories without an owner: one installation belongs to
-    // one account. A listed repository in another installation is served by its own token.
+    // An App has one installation per account, so `owner/*` for this repository's owner is
+    // this whole installation; for another owner it is another installation's token.
+    const ownOwner = owner.toLowerCase();
+    if (reach.some(entry => entry.kind === 'owner' && entry.owner.toLowerCase() === ownOwner))
+      return mintInstallationToken(installationId, undefined);
+    // The token request names repositories without an owner, which the installation's
+    // account supplies. A listed repository in another installation has its own token.
     const names = new Map([[repo.toLowerCase(), repo]]);
     for (const other of reach) {
+      if (other.kind !== 'repository') continue;
       if ((await lookupInstallationId(other.owner, other.repo)) === installationId)
         names.set(other.repo.toLowerCase(), other.repo);
     }

@@ -665,7 +665,7 @@ test('a run token reaches its own repository unless the install config widens it
   mkdirSync(f.home, { recursive: true });
   writeFileSync(
     join(f.home, 'config.yaml'),
-    'githubApp:\n  tokenRepositories:\n    Fixture-Owner/fixture-repo: installation\n'
+    'githubApp:\n  tokenRepositories:\n    Fixture-Owner/fixture-repo: [fixture-owner/*]\n'
   );
   const { clearConfigCache } = await import('@archon/core/config/config-loader');
   // The loaded global config is process-wide; later tests use their own homes.

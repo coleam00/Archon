@@ -192,13 +192,19 @@ describe('config file schema', () => {
     ],
     [
       'global',
-      'githubApp:\n  tokenRepositories:\n    acme/factory: all\n',
+      'githubApp:\n  tokenRepositories:\n    acme/factory: installation\n',
       'githubApp.tokenRepositories.acme/factory',
       'global',
     ],
     [
       'global',
-      'githubApp:\n  tokenRepositories:\n    acme/factory: installation\n    Acme/Factory: []\n',
+      'githubApp:\n  tokenRepositories:\n    acme/*: [acme/widgets]\n',
+      'githubApp.tokenRepositories.acme/*',
+      'global',
+    ],
+    [
+      'global',
+      'githubApp:\n  tokenRepositories:\n    acme/factory: [acme/*]\n    Acme/Factory: []\n',
       'githubApp.tokenRepositories.Acme/Factory',
       'global',
     ],

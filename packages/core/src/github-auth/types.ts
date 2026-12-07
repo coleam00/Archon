@@ -32,13 +32,17 @@ export interface GitHubRepositoryRef {
   repo: string;
 }
 
+/** One repository, or every repository an owner's installation can reach (`owner/*`). */
+export type TokenReachEntry =
+  | ({ kind: 'repository' } & GitHubRepositoryRef)
+  | { kind: 'owner'; owner: string };
+
 /**
- * What a repository's installation token may reach besides the repository itself: the
- * other repositories listed for it, or `installation` for every repository the
- * installation can reach. Listed repositories in another installation are left out of the
- * token; git reaches them through the credential helper, which asks per repository.
+ * What a repository's installation token may reach besides the repository itself. Entries
+ * in another installation are left out of the token; git reaches them through the
+ * credential helper, which asks per repository.
  */
-export type TokenReach = 'installation' | readonly GitHubRepositoryRef[];
+export type TokenReach = readonly TokenReachEntry[];
 
 /** Resolves the {@link TokenReach} configured for a repository; read on every mint. */
 export type TokenReachResolver = (owner: string, repo: string) => Promise<TokenReach>;

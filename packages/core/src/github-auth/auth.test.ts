@@ -219,10 +219,11 @@ describe('token reach', () => {
   test('adds the listed repositories of the same installation, once each and sorted', async () => {
     const provider = makeProvider({
       reach: async () => [
-        { owner: 'acme', repo: 'widgets' },
-        { owner: 'acme', repo: 'Docs' },
-        { owner: 'other', repo: 'elsewhere' },
-        { owner: 'acme', repo: 'factory' },
+        { kind: 'repository', owner: 'acme', repo: 'widgets' },
+        { kind: 'repository', owner: 'acme', repo: 'Docs' },
+        { kind: 'repository', owner: 'other', repo: 'elsewhere' },
+        { kind: 'owner', owner: 'other' },
+        { kind: 'repository', owner: 'acme', repo: 'factory' },
       ],
     });
     provider.primeInstallationLookup('acme', 'factory', 7);
@@ -237,8 +238,8 @@ describe('token reach', () => {
     ]);
   });
 
-  test('installation reach mints a token for the whole installation', async () => {
-    const provider = makeProvider({ reach: async () => 'installation' });
+  test("the project owner's owner/* mints a token for the whole installation", async () => {
+    const provider = makeProvider({ reach: async () => [{ kind: 'owner', owner: 'ACME' }] });
     provider.primeInstallationLookup('acme', 'tools', 7);
     mockRequest.mockResolvedValueOnce(tokenResponse('ghs_all', 3600));
 
@@ -255,12 +256,14 @@ describe('token reach', () => {
       .mockResolvedValueOnce(tokenResponse('ghs_all', 3600));
 
     expect(await provider.getInstallationToken('acme', 'factory')).toBe('ghs_own');
-    reach = 'installation';
+    reach = [{ kind: 'owner', owner: 'acme' }];
     expect(await provider.getInstallationToken('acme', 'factory')).toBe('ghs_all');
   });
 
   test('a listed repository the App cannot reach fails the token', async () => {
-    const provider = makeProvider({ reach: async () => [{ owner: 'acme', repo: 'gone' }] });
+    const provider = makeProvider({
+      reach: async () => [{ kind: 'repository', owner: 'acme', repo: 'gone' }],
+    });
     provider.primeInstallationLookup('acme', 'factory', 7);
     mockRequest.mockRejectedValueOnce(Object.assign(new Error('Not Found'), { status: 404 }));
 

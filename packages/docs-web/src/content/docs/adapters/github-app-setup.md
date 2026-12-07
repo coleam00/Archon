@@ -117,12 +117,12 @@ A token Archon mints for a repository covers that repository only, not every rep
 githubApp:
   tokenRepositories:
     acme/factory: [acme/widgets, acme/docs]  # runs of acme/factory may also reach these
-    acme/tools: installation                 # every repository the installation can reach
+    acme/tools: [acme/*, partner/api]        # every acme repository the App can reach, and partner/api
 ```
 
-Each key is a repository project's `owner/repo`, as `archon project list` shows it. Its value lists other `owner/repo` repositories, or is the word `installation`, which gives the project's tokens the whole installation, as before this setting existed. Names are matched without regard to case. The setting is read only from `~/.archon/config.yaml`: a repository's own `.archon/config.yaml` cannot widen its credential, and a `githubApp` block there is ignored with a warning. A key or entry that is not `owner/repo` stops the config load. Folder projects cannot be listed yet.
+Each key is a repository project's `owner/repo`, as `archon project list` shows it. Its value lists other repositories as `owner/repo`, or `owner/*` for every repository the App's installation on that owner can reach. `acme/*` in the entry of an `acme` project gives its tokens the whole installation, as before this setting existed. Names are matched without regard to case. The setting is read only from `~/.archon/config.yaml`: a repository's own `.archon/config.yaml` cannot widen its credential, and a `githubApp` block there is ignored with a warning. A key that is not `owner/repo`, or an entry that is not `owner/repo` or `owner/*`, stops the config load. Folder projects cannot be listed yet.
 
-A listed repository may belong to another owner or installation. The run's `GH_TOKEN` covers the listed repositories in the project's own installation. Git reaches the others through the credential helper, which asks for each repository by its path and gets a token for that repository's installation. `gh` has no such route: a `gh` call against a repository in another installation fails until it is given a token. If the App is not installed on a listed repository, the token for the project fails and the run stops before any node executes.
+A listed repository may belong to another owner, and so to another installation. The run's `GH_TOKEN` covers the listed repositories of the project's own owner. Git reaches the others through the credential helper, which asks for each repository by its path and gets a token for that repository's installation. `gh` has no such route: a `gh` call against another owner's repository fails until it is given a token. If the App is not installed on a listed repository of the project's own owner, the project's token fails and the run stops before any node executes.
 
 ### Inline private key (alternative)
 
