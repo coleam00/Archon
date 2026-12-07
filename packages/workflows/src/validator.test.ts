@@ -27,7 +27,7 @@ import {
   validateCommand,
   discoverAvailableCommands,
 } from './validator';
-import type { WorkflowDefinition, DagNode } from './schemas';
+import type { WorkflowDefinition, AgentNode, DagNode } from './schemas';
 import { dagNodeSchema } from './schemas';
 import { discoverWorkflows } from './workflow-discovery';
 import { assertRunCapabilities } from './dag/capability-preflight';
@@ -1275,13 +1275,12 @@ describe('validateWorkflowResources — agents capability', () => {
 // =============================================================================
 
 describe('validateWorkflowResources — tool restrictions capability', () => {
-  const nodeWith = (fields: Record<string, unknown>): DagNode =>
-    ({
-      id: 'step1',
-      kind: 'agent',
-      source: { kind: 'inline', prompt: 'p' },
-      ...fields,
-    }) as unknown as DagNode;
+  const nodeWith = (fields: Pick<AgentNode, 'allowed_tools' | 'denied_tools'>): AgentNode => ({
+    id: 'step1',
+    kind: 'agent',
+    source: { kind: 'inline', prompt: 'p' },
+    ...fields,
+  });
 
   test('fails when the provider cannot apply a tool restriction (codex)', async () => {
     const workflow = makeWorkflow('test', [nodeWith({ allowed_tools: ['Read'] })], 'codex');
