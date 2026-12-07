@@ -108,6 +108,19 @@ test('an unreadable terminal record fails the reader instead of reading as no re
   expect(fixture.rows().map(row => row.status)).toEqual(['completed', 'failed']);
 });
 
+test('an unreadable terminal record in a history window fails the reader instead of reading as a null result', async () => {
+  const fixture = await makeFixture(track, 'unreadable-window');
+  await fixture.cli(route.run, run('stage-a', 'tag=r1'));
+  const [written] = fixture.rows();
+  fixture.corruptTerminalEvent(String(written?.id), '{not json');
+  const failed = await fixture.attempt(route.run, run('stage-d'));
+  expect(failed.exitCode).not.toBe(0);
+  expect(`${failed.stdout}${failed.stderr}`).toContain(
+    'Unable to read the earlier runs its item inputs name'
+  );
+  expect(fixture.rows().map(row => row.status)).toEqual(['completed', 'failed']);
+});
+
 test('a damaged record of a run that is only ordered does not stop a reader', async () => {
   const fixture = await makeFixture(track, 'damaged-older');
   await fixture.cli(route.run, run('stage-a', 'tag=r1'));
