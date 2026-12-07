@@ -1,6 +1,5 @@
 // @archon-test-isolated
-import { describe, test, expect, beforeEach, afterAll, spyOn } from 'bun:test';
-import * as git from '@archon/git';
+import { describe, test, expect, beforeEach, afterAll } from 'bun:test';
 import {
   MissingProjectDirectoryError,
   WorktreeRegistrationChangedError,
