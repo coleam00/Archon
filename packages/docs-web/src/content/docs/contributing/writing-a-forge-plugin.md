@@ -97,7 +97,7 @@ export const metadata = {
 - `name` must match the executable: `archon-forge-example` must report `example`.
 - `forge` names the product. Two plugins for the same product can share it.
 - `hosts` lists the hosts every user of this forge has, such as a public service. Leave it empty for a product that is only self-hosted. The operator then maps each server under [`forge.hosts`](/reference/forge/#plugin-configuration). Two plugins that claim one host fail discovery.
-- `capabilities` lists the operations you implement, and nothing else. [`forgeRequestSchema`](https://github.com/coleam00/Archon/blob/dev/packages/forge/src/operations.ts) defines every operation, and `archon forge <operation> --help` prints one operation's request. Start with `resolve`, and add `pr.view` early: `archon forge check` uses it to test whether the forge accepts the credential.
+- `capabilities` lists the operations you implement, and nothing else. [`forgeRequestSchema`](https://github.com/coleam00/Archon/blob/dev/packages/forge/src/operations.ts) defines every operation, and `archon forge <operation> --help` prints one operation's request. Start with `resolve`, and add `pr.view` early: with it, `archon forge check` for a `repo` or `remote` also tests whether the forge accepts the credential.
 - `token_env` names the variables that can hold the credential, in the order the host tries them.
 
 `pluginMetadataSchema` in the same file describes the optional fields.
@@ -113,7 +113,8 @@ export interface Pull {
   url: string;
   state: 'open' | 'closed' | 'merged';
   draft: boolean;
-  head: { branch: string; sha: string };
+  /** `repo` is the fork a pull request comes from, or null when it was deleted. */
+  head: { branch: string; sha: string; repo: string | null };
   base: { branch: string; sha: string };
 }
 export interface Check {
@@ -149,16 +150,25 @@ export class Api {
     private readonly fetchImpl: Fetch = fetch
   ) {}
 
-  pull = (ref: PrRef) => this.request<Pull>(ref, `pulls/${ref.number}`);
+  pull = (ref: PrRef) => this.read<Pull>(ref, `pulls/${ref.number}`);
   checks = (ref: PrRef, sha: string) =>
-    this.request<Check[]>(ref, `commits/${encodeURIComponent(sha)}/checks`);
+    this.read<Check[]>(ref, `commits/${encodeURIComponent(sha)}/checks`);
   closePull = (ref: PrRef) =>
-    this.request<Pull>(ref, `pulls/${ref.number}`, {
+    this.send(ref, `pulls/${ref.number}`, {
       method: 'PATCH',
       body: JSON.stringify({ state: 'closed' }),
     });
 
-  private async request<T>(ref: PrRef, path: string, init: RequestInit = {}): Promise<T> {
+  private async read<T>(ref: PrRef, path: string): Promise<T> {
+    const response = await this.send(ref, path);
+    try {
+      return (await response.json()) as T;
+    } catch {
+      throw new ApiError({ kind: 'forge_error', message: 'The forge sent invalid JSON' }, false);
+    }
+  }
+
+  private async send(ref: PrRef, path: string, init: RequestInit = {}): Promise<Response> {
     const repo = ref.repo.path.split('/').map(encodeURIComponent).join('/');
     let response: Response;
     try {
@@ -175,7 +185,7 @@ export class Api {
         { kind: errorKind(status), message: `The forge answered ${status}`, status },
         status < 500
       );
-    return (await response.json()) as T;
+    return response;
   }
 }
 ```
@@ -238,7 +248,7 @@ function prRecord(ref: PrRef, pull: Pull): ForgePrRecord {
     base: pull.base.branch,
     is_draft: pull.draft,
     state: pull.state,
-    head_repo: ref.repo,
+    head_repo: pull.head.repo === null ? null : { host: ref.repo.host, path: pull.head.repo },
     head_revision: pull.head.sha,
     base_revision: pull.base.sha,
     maintainer_can_modify: null,
@@ -477,11 +487,13 @@ function fakeForge(): Fetch {
       // Number 6 accepts the write and does not apply it.
       if (number !== 6) states.set(number, 'closed');
     }
+    // Number 7 applies the write, then answers the read-back with a broken body.
+    if (number === 7 && states.has(7)) return new Response('{');
     return Response.json({
       url: `https://forge.example.com/team/app/pulls/${number}`,
       state: states.get(number) ?? 'open',
       draft: false,
-      head: { branch: 'feature', sha: 'head-sha' },
+      head: { branch: 'feature', sha: 'head-sha', repo: 'team/app' },
       base: { branch: 'main', sha: 'base-sha' },
     } satisfies Pull);
   };
@@ -530,6 +542,7 @@ test('writes conform', async () => {
         { name: 'missing', request: close(404), expectedOutcome: 'refused' },
         { name: 'answer lost', request: close(5), expectedOutcome: 'outcome_unknown' },
         { name: 'not applied', request: close(6), expectedOutcome: 'verification_failed' },
+        { name: 'unreadable', request: close(7), expectedOutcome: 'verification_failed' },
       ]
     )
   ).toEqual([]);
@@ -567,7 +580,7 @@ EXAMPLE_FORGE_TOKEN=placeholder archon forge check --json \
   --data '{"host":"forge.example.com","operations":["checks.state","pr.close"]}'
 ```
 
-`resolve` answers `"kind": "resolved"`. `check` answers `"ok": true` with `"credentialSource": "EXAMPLE_FORGE_TOKEN"`. Without the variable it answers `no_credential` and names it. A `host` check does not contact the forge, so the placeholder passes.
+`resolve` answers `"kind": "resolved"`. `check` answers `"ok": true` with `"credentialSource": "EXAMPLE_FORGE_TOKEN"`. Without the variable it answers `no_credential` and names it. A `host` check does not contact the forge, so the placeholder passes. It proves that a credential was found, not that it works.
 
 ## Publish it
 
@@ -592,11 +605,11 @@ bun build --compile --no-compile-autoload-dotenv --no-compile-autoload-bunfig \
 
 The two `--no-compile-autoload` flags stop the executable from reading `.env` and `bunfig.toml` in whatever directory it starts in. The asset name is `<executable>-<os>-<arch>`, with `.exe` on Windows.
 
-Collect the executables in `dist/`, write the checksums and create the release:
+Commit and push the source, `vendor/` and the manifest, but not `node_modules/` or `dist/`: `archon plugin add` reads `archon-plugin.json` from the tagged commit. Then collect the executables in `dist/`, write the checksums and create the release from that commit:
 
 ```sh
 (cd dist && sha256sum archon-* > checksums.txt)
-gh release create v0.1.0 dist/*
+gh release create v0.1.0 --target "$(git rev-parse HEAD)" dist/*
 ```
 
 Remove the `forge.plugins` entry before you install the release. Archon refuses two plugins with the same name.

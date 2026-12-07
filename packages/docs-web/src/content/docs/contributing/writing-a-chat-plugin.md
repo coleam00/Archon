@@ -20,7 +20,7 @@ The host is the Archon server that runs your plugin. Do not repeat these decisio
 | Who may act on a run | The host allows the run's starter or an admin. |
 | Message order in a conversation | The host handles one message at a time for each conversation. |
 | History and sessions | The host stores them. The plugin stores no messages. |
-| Restarts | The host restarts a plugin that exits, waiting longer after each failure. |
+| Restarts | The host restarts a plugin that exits or reports a retryable start failure, waiting longer after each failure. |
 
 The contract package also gives you `splitMessage`, for replies longer than your platform accepts.
 
@@ -434,17 +434,17 @@ bun build --compile --no-compile-autoload-dotenv --no-compile-autoload-bunfig \
 
 The two `--no-compile-autoload` flags stop the executable from reading `.env` and `bunfig.toml` in whatever directory it starts in. The asset name is `<executable>-<os>-<arch>`, with `.exe` on Windows.
 
-Collect the executables in `dist/`, write the checksums and create the release:
-
-```sh
-(cd dist && sha256sum archon-* > checksums.txt)
-gh release create v0.1.0 dist/*
-```
-
-Run the suite against the executable for the runner's own platform before you release it:
+Run the suite against the executable for the runner's own platform:
 
 ```sh
 PLUGIN_BINARY="$PWD/dist/archon-chat-example-linux-x64" bun test ./conformance.test.ts
+```
+
+Commit and push the source, `vendor/` and the manifest, but not `node_modules/` or `dist/`: `archon plugin add` reads `archon-plugin.json` from the tagged commit. Then collect the executables in `dist/`, write the checksums and create the release from that commit:
+
+```sh
+(cd dist && sha256sum archon-* > checksums.txt)
+gh release create v0.1.0 --target "$(git rev-parse HEAD)" dist/*
 ```
 
 ## Load it into Archon
