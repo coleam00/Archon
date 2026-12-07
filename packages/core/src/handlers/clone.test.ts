@@ -494,7 +494,12 @@ describe('cloneRepository', () => {
       await cloneRepository('ssh://git:synthetic-secret@git.example.com/owner/repo');
       const logged = [mockLogger.info, mockLogger.debug, mockLogger.warn, mockLogger.error];
       expect(mockLogger.info).toHaveBeenCalled();
-      expect(JSON.stringify(logged.map(log => log.mock.calls))).not.toContain('synthetic-secret');
+      expect(
+        Bun.inspect(
+          logged.map(log => log.mock.calls),
+          { depth: 10 }
+        )
+      ).not.toContain('synthetic-secret');
     });
 
     test('restricts App credentials and helper setup to the exact GitHub host', async () => {

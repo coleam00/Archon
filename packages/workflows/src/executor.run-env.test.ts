@@ -9,7 +9,7 @@ import {
   makeStore,
   makeWorkflow,
   mockExecuteDagWorkflow,
-  mockLogger,
+  mockLogFn,
   recordedEvents,
   resetExecutorMocks,
   resumeOf,
@@ -363,8 +363,9 @@ describe('GitHub credentials', () => {
         origin: { conversationId: 'db-c1' },
         options: { codebaseId: 'codebase-1' },
       });
-      const logged = Object.values(mockLogger).flatMap(log => log.mock.calls);
-      expect(JSON.stringify([result, logged])).not.toContain('synthetic-secret');
+      expect(Bun.inspect([result, mockLogFn.mock.calls], { depth: 10 })).not.toContain(
+        'synthetic-secret'
+      );
 
       if (expected === 'fail') {
         // A github.com remote without a resolvable owner/repo must not run on whatever
