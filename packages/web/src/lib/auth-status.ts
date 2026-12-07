@@ -15,7 +15,11 @@ export async function getAuthStatus(): Promise<AuthStatus> {
   return response.json() as Promise<AuthStatus>;
 }
 
-/** Whether web auth is on. Read once per page load: it changes only when the server restarts. */
+/**
+ * Whether web auth is on. A successful read is reused until the page reloads, since the
+ * answer changes only when the server restarts. A failed read has no timed retry: `refetch`
+ * or the next mount reads again.
+ */
 export function useAuthStatus(): EntityView<AuthStatus> {
   return useEntity(AUTH_STATUS_KEY, getAuthStatus);
 }

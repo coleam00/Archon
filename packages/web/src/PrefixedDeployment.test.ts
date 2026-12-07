@@ -192,6 +192,8 @@ describe('the app under a base path', () => {
     await settle(() => location.pathname.endsWith('/login'));
     expect(location.pathname).toBe('/tools/archon/login');
     expect(requested.some(url => url.includes('/api/auth/get-session'))).toBe(true);
+    // The gate and the login page share one status read.
+    expect(requested.filter(url => url.endsWith('/api/auth/status'))).toHaveLength(1);
     expect(requested.filter(url => !underBasePath(url))).toEqual([]);
     unmount();
   });
