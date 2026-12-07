@@ -200,7 +200,7 @@ test('a hand start waits while its resource is full and --no-wait refuses it', a
 
   const refused = await run('quick', '--no-wait');
   expect(refused.code, refused.output + refused.error).not.toBe(0);
-  expect(refused.output + refused.error).toContain("Resource 'build'");
+  expect(refused.output + refused.error).toContain("resource 'build'");
   expect(existsSync(join(f.project, 'quick-ran'))).toBe(false);
 
   const waiting = run('quick');
@@ -210,7 +210,7 @@ test('a hand start waits while its resource is full and --no-wait refuses it', a
   expect(await held).toMatchObject({ code: 0 });
   const waited = await waiting;
   expect(waited, waited.output + waited.error).toMatchObject({ code: 0 });
-  expect(waited.output + waited.error).toContain("Waiting for resource 'build'");
+  expect(waited.output + waited.error).toContain('Waiting for this checkout');
   expect(readFileSync(join(f.project, 'quick-ran'), 'utf8')).toBe('ran\n');
 }, 60000);
 // Windows has no SIGINT or SIGTERM delivery to a child: kill() ends it at once, so no
@@ -235,7 +235,7 @@ test.skipIf(process.platform === 'win32')(
     waiting.child.kill('SIGINT');
     const interrupted = await waiting.result;
     expect(interrupted.code).not.toBe(0);
-    expect(interrupted.output + interrupted.error).toContain("Waiting for resource 'build'");
+    expect(interrupted.output + interrupted.error).toContain('Waiting for this checkout');
     writeFileSync(join(f.project, 'release'), '');
     expect(await held).toMatchObject({ code: 0 });
 

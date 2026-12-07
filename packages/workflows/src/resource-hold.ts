@@ -133,8 +133,8 @@ async function resourceHold(
   }
   if (holder?.working_path === cwd)
     return {
-      waiting: `resource '${resource}' (run ${holder.id} ('${holder.workflow_name}') holds this checkout). The run starts once that run ends and a slot is free.`,
-      refusal: `Resource '${resource}' gives no slot while run ${holder.id} ('${holder.workflow_name}') holds this checkout; the start does not wait.`,
+      waiting: `this checkout, held by run ${holder.id} ('${holder.workflow_name}'). The run starts once that run ends and resource '${resource}' has a free slot.`,
+      refusal: `This checkout is held by run ${holder.id} ('${holder.workflow_name}'), so resource '${resource}' gives no slot; the start does not wait.`,
       log: { resource, blocker },
     };
   const held = `${blocker.kind === 'run' ? 'held by run' : 'behind queued start'} ${blocker.id}`;
