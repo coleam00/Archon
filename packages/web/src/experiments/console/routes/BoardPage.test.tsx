@@ -203,7 +203,7 @@ test('each open item is under the stage it stands at, in the order the pack grap
   set(K.packGraph('web', 'flow'), graph);
   set(K.projectAttention('web'), {
     runs: [],
-    ownerLost: [],
+    stuck: [],
     entries: [],
     asks: [ask],
     answerRefusals: {},
@@ -283,7 +283,7 @@ test("a column header's chips count its cards: needs you by their buttons, the r
   set(K.packGraph('web', 'flow'), graph);
   set(K.projectAttention('web'), {
     runs: [],
-    ownerLost: [],
+    stuck: [],
     entries: [],
     // issue-a holds two asks: the header counts cards with a button (2), not asks (3).
     asks: [askOn('issue-a'), { ...askOn('issue-a'), ref: 'ask:issue-a-2' }, askOn('issue-c')],
@@ -585,7 +585,7 @@ test("the Needs you tab counts the project's open asks, not another project's (#
   set(K.projects, [project('web', ['flow'])]);
   const attention = (asks: ItemAsk[]) => ({
     runs: [],
-    ownerLost: [],
+    stuck: [],
     asks,
     entries: [],
     answerRefusals: {},
@@ -616,7 +616,7 @@ function seedBoard(reads: ItemRead[]): void {
   set(K.boardOrders('web'), reads);
   const none = {
     runs: [],
-    ownerLost: [],
+    stuck: [],
     asks: [],
     entries: [],
     answerRefusals: {},
@@ -1241,7 +1241,7 @@ test('a failed re-read of the asks keeps the asks read before, with no alert (#2
   set(K.packGraph('web', 'flow'), graph);
   const read = {
     runs: [],
-    ownerLost: [],
+    stuck: [],
     asks: [askOn('issue-2')],
     entries: [],
     answerRefusals: {},

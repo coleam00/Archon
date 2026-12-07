@@ -98,7 +98,7 @@ test('the Overview shows what waits as the one count link with the number of its
   set(K.boardOrders('p1'), [merged]);
   const listed = {
     runs: [],
-    ownerLost: [
+    stuck: [
       {
         runId: 'lost-1',
         workflow: 'build',

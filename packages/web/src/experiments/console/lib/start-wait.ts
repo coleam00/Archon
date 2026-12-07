@@ -8,6 +8,7 @@
  */
 import type { ItemRead } from '../skills/items';
 import { shortRunId } from './format';
+import { refusalCause } from './stop-reason';
 
 /** Why a start waits, and the run that holds it when one does. */
 export interface StartWait {
@@ -85,10 +86,7 @@ export function refusedStartWords(start: RefusedStart): StartWait | null {
     return {
       text: `it reached start limit '${limit.name}' (${limit.used} of ${limit.starts + limit.granted} starts used)`,
     };
-  if (fileSetting !== undefined)
-    return {
-      text: `pack file setting '${fileSetting.setting}' names ${fileSetting.path}, which is not a file`,
-    };
+  if (fileSetting !== undefined) return { text: refusalCause(start) };
   return checkoutHeld === undefined ? null : checkoutHeldWords(checkoutHeld);
 }
 

@@ -7,6 +7,7 @@
 import type {
   McpServerStatus,
   SDKAPIRetryMessage,
+  SDKAssistantMessage,
   SDKAssistantMessageError,
   SDKBackgroundTasksChangedMessage,
   SDKPermissionDeniedMessage,
@@ -50,8 +51,12 @@ interface ContentBlock {
   id?: string;
 }
 
+/** The model the SDK names on an assistant message it wrote itself. */
+const SYNTHETIC_MODEL = '<synthetic>';
+
 interface AssistantMessage {
   message: { content: ContentBlock[]; model?: string };
+  parent_tool_use_id: SDKAssistantMessage['parent_tool_use_id'];
   error?: SDKAssistantMessageError;
 }
 
@@ -108,6 +113,10 @@ interface StreamState extends ResultSpendState {
   // field on a '<synthetic>' assistant message, then `is_error: true` on the
   // result.
   pendingSdkError: SyntheticError | undefined;
+  // The model of the main conversation's last message since the previous result. The
+  // result's own per-model totals cannot name it: they mix in subagents and the CLI's
+  // helper calls, which can write more than a short answer.
+  answeringModel: string | undefined;
   // The last subscription-window report; a failure reads it to tell an exhausted
   // window (`status: 'rejected'`) from load shedding.
   lastRateLimit: SDKRateLimitInfo | undefined;
@@ -146,6 +155,7 @@ export async function* streamClaudeMessages(
     closeInput,
     spendBaseline,
     pendingSdkError: undefined,
+    answeringModel: undefined,
     lastRateLimit: undefined,
     resultSeen: false,
     sessionAnnounced: false,
@@ -208,7 +218,10 @@ function* streamEvent(state: StreamState, msg: unknown): Generator<MessageChunk,
 // ─── Assistant and user messages ─────────────────────────────────────────
 
 function* streamAssistant(state: StreamState, message: AssistantMessage): Generator<MessageChunk> {
-  const content = message.message.content;
+  const { content, model } = message.message;
+  if (message.parent_tool_use_id === null && model !== SYNTHETIC_MODEL) {
+    state.answeringModel = model;
+  }
 
   // API-level failure surfaced as text (#1797): the SDK writes the error
   // prose into a synthesized assistant message instead of throwing. Both
@@ -216,7 +229,7 @@ function* streamAssistant(state: StreamState, message: AssistantMessage): Genera
   // too (e.g. 'max_output_tokens' on truncated output) and its content
   // must flow through untouched; only '<synthetic>' content is
   // SDK-generated error prose, never model output.
-  if (message.error !== undefined && message.message.model === '<synthetic>') {
+  if (message.error !== undefined && model === SYNTHETIC_MODEL) {
     const text = content
       .filter(b => b.type === 'text' && b.text)
       .map(b => b.text)
@@ -597,7 +610,8 @@ function* streamResult(
   logResultVerdict(resultMsg, syntheticError, verdict);
   state.resultSeen = true;
   state.resultReported = true;
-  yield resultChunk(resultMsg, usage, verdict, state.queryTokensUnknown);
+  yield resultChunk(resultMsg, usage, verdict, state.queryTokensUnknown, state.answeringModel);
+  state.answeringModel = undefined;
   // A failed turn is over: nothing after it belongs to this query.
   return verdict.failure === undefined ? 'next' : 'stop';
 }

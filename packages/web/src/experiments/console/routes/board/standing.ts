@@ -4,9 +4,10 @@
  * column headings. Whether an item has open asks is not read here (`factory/lib/item-asks.ts`).
  */
 import { itemStartWait, refusedStartWords, type StartWait } from '../../lib/start-wait';
+import { refusalCause, stopReason } from '../../lib/stop-reason';
 import type { ItemRead } from '../../skills/items';
 
-export type Chip = ItemRead['standing']['state'] | 'needs_you';
+export type Chip = ItemRead['standing']['state'] | 'needs_you' | 'preparing';
 
 /** The states of an item that is on a stage: something runs, is queued or waits on it. */
 export const MOVING = ['running', 'waiting', 'queued'] as const;
@@ -25,6 +26,7 @@ export const CHIP: Record<Chip, { label: string; tone: string }> = {
   running: { label: 'Running', tone: 'bg-[color:var(--running-soft)] text-[color:var(--running)]' },
   waiting: { label: 'Waiting', tone: 'bg-surface-inset text-text-tertiary' },
   queued: { label: 'Queued', tone: 'bg-surface-inset text-text-tertiary' },
+  preparing: { label: 'Preparing', tone: 'bg-surface-inset text-text-tertiary' },
   failed: { label: 'Failed', tone: 'bg-[color:var(--error-soft)] text-error' },
   stopped: { label: 'Stopped', tone: 'bg-[color:var(--error-soft)] text-error' },
   done: { label: 'Done', tone: 'bg-[color:var(--success-soft)] text-success' },
@@ -33,6 +35,20 @@ export const CHIP: Record<Chip, { label: string; tone: string }> = {
     tone: 'bg-surface-inset text-text-secondary ring-1 ring-inset ring-border',
   },
 };
+
+/**
+ * The chip of the item's own state: the engine's standing, but Preparing for a queued item whose
+ * only start is being prepared, so waits for nothing but that.
+ */
+export function stateChip(read: ItemRead): Exclude<Chip, 'needs_you'> {
+  const { state } = read.standing;
+  if (state !== 'queued' || read.preparing.length === 0) return state;
+  const waits =
+    read.queued.length > 0 ||
+    read.held.length > 0 ||
+    read.runs.some(run => run.status === 'pending');
+  return waits ? state : 'preparing';
+}
 
 /** The run the engine says the item stands at. */
 export function standingRun(read: ItemRead): ItemRead['runs'][number] | undefined {
@@ -145,6 +161,10 @@ export function decisionReason(
   if (read.standing.state === 'failed') return `${failedStage(read, stageOf) ?? stage} failed`;
   const gone = ownerGoneReason(read, stage);
   if (gone !== undefined) return gone;
+  const [givenUp] = read.questions.flatMap(question =>
+    question.kind === 'unreadable' && question.reason === 'continuation_given_up' ? [question] : []
+  );
+  if (givenUp !== undefined) return `${stage} cannot continue: ${givenUp.detail}`;
   const [stop] = read.questions.flatMap(question =>
     question.kind === 'stopped' ? [question] : []
   );
@@ -161,7 +181,7 @@ export function decisionReason(
     if (refused !== undefined) {
       const why = refusedStartWords(refused.start);
       const what = `The start of ${refused.start.workflow ?? 'its next stage'} was refused`;
-      return why === null ? `${what} (${refused.start.reason})` : `${what}: ${why.text}`;
+      return why === null ? `${what} (${refusalCause(refused.start)})` : `${what}: ${why.text}`;
     }
     return `${stage} ended ${how(run, run?.outcome)} and nothing followed`;
   }
@@ -170,8 +190,7 @@ export function decisionReason(
     workflow: stop.stoppedIn.workflow,
     pack: null,
   };
-  const ended = `${stage} ended ${how(stopped, stop.stoppedIn.outcome)} and nothing followed`;
-  return stop.summary === null ? ended : `${ended}: ${stop.summary}`;
+  return stopReason(stop, `${stage} ended ${how(stopped, stop.stoppedIn.outcome)}`);
 }
 
 /**

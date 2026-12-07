@@ -77,7 +77,7 @@ function seed(asks: ItemAsk[], reads: ItemRead[] = []): void {
   // The project's list, as the server selects it for `?project=web`.
   set(K.projectAttention('web'), {
     runs: [],
-    ownerLost: [],
+    stuck: [],
     asks,
     entries: [],
     answerRefusals: {},

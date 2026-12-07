@@ -1,0 +1,56 @@
+/** The buttons and feedback of the actions `useRunActions` runs, wherever they are offered. */
+import type { ReactElement } from 'react';
+import type { RunAction } from '../lib/use-run-actions';
+
+interface ActionButtonProps {
+  busy: RunAction | null;
+  onClick: () => void;
+}
+
+export function ResumeButton({ busy, onClick }: ActionButtonProps): ReactElement {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      disabled={busy !== null}
+      className="brand-bar rounded-lg px-5 py-2.5 text-console-13 font-bold text-white shadow-[0_6px_18px_-8px_color-mix(in_oklch,var(--brand-magenta),transparent_20%)] transition-all hover:-translate-y-px hover:brightness-110 disabled:translate-y-0 disabled:opacity-50 disabled:shadow-none"
+    >
+      {busy === 'resume' ? 'Resuming…' : 'Resume'}
+    </button>
+  );
+}
+
+export function AbandonButton({ busy, onClick }: ActionButtonProps): ReactElement {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      disabled={busy !== null}
+      className="rounded-lg border bg-surface-elevated px-4.5 py-2.5 text-console-13 font-semibold text-text-secondary transition-colors hover:bg-surface-hover hover:text-text-primary disabled:opacity-50"
+      // Inline because the console scope's wildcard border-color rule
+      // repaints Tailwind border utilities (see theme.css).
+      style={{ borderColor: 'var(--border-bright)' }}
+    >
+      {busy === 'abandon' ? 'Abandoning…' : 'Abandon'}
+    </button>
+  );
+}
+
+export function ActionFeedback({
+  notice,
+  error,
+}: {
+  notice: string | null;
+  error: string | null;
+}): ReactElement | null {
+  if (error !== null) {
+    return (
+      <span className="ml-2 whitespace-pre-line font-mono text-console-11 text-error">{error}</span>
+    );
+  }
+  return notice !== null ? (
+    <span role="status" className="ml-2 font-mono text-console-11 text-text-secondary">
+      {notice}
+    </span>
+  ) : null;
+}
