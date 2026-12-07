@@ -210,12 +210,9 @@ function PausedRunSection({
  */
 export function RunAttention({
   run,
-  now,
   inputPromoted,
 }: {
   run: Run;
-  /** The owning card's or row's `useStallClock` sample, shared with its status label. */
-  now: number;
   /**
    * The banner above the feed holds this run's actions, so the card does not repeat them.
    * Dismissing the banner restores the inline controls.
@@ -227,7 +224,7 @@ export function RunAttention({
     <>
       <OwnerObservationHint run={run} className="mt-1" />
       <OperatorPauseHint run={run} className="mt-1" />
-      <ToolCallAttentionSection run={run} now={now} />
+      <ToolCallAttentionSection run={run} />
       <PausedRunSection run={run} inputPromoted={inputPromoted} actions={attentionActions} />
     </>
   );
