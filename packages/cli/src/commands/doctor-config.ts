@@ -79,7 +79,7 @@ async function checkConfiguredPlugins(
     'problem' in entry ? [`${entry.source}: ${entry.problem}`] : []
   );
   const named = entries.flatMap(entry =>
-    'plugin' in entry ? [`${entry.plugin} (${entry.source})`] : []
+    'plugin' in entry ? [`${entry.plugin} (${entry.source}, command ${entry.command})`] : []
   );
   const listed = named.length > 0 ? `; plugins from config, not started: ${named.join(', ')}` : '';
   return problems.length > 0

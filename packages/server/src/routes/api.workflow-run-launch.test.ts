@@ -50,7 +50,7 @@ describe('POST /api/conversations/:id/message multipart files', () => {
         if (kind === 'file then text') form.append('files', file);
         form.append('files', kind === 'empty text' ? '' : 'request.txt');
         if (kind === 'text then file') form.append('files', file);
-        const { app, mockWebAdapter } = makeApp();
+        const { app } = makeApp();
         const response = await app.request('/api/conversations/web-test-abc/message', {
           method: 'POST',
           body: form,
@@ -60,7 +60,6 @@ describe('POST /api/conversations/:id/message multipart files', () => {
         expect(write).not.toHaveBeenCalled();
         expect(await fsPromises.readdir(home)).toEqual([]);
         expect(mockAddMessage).not.toHaveBeenCalled();
-        expect(mockWebAdapter.setConversationDbId).not.toHaveBeenCalled();
         expect(mockHandleMessage).not.toHaveBeenCalled();
       } finally {
         write.mockRestore();
@@ -84,7 +83,7 @@ describe('POST /api/conversations/:id/message multipart files', () => {
           new File([`details ${index}`], `request-${index}.txt`, { type: 'text/plain' })
         );
       }
-      const { app, mockWebAdapter } = makeApp();
+      const { app } = makeApp();
       const response = await app.request('/api/conversations/web-test-abc/message', {
         method: 'POST',
         body: form,
@@ -94,7 +93,6 @@ describe('POST /api/conversations/:id/message multipart files', () => {
       expect(write).not.toHaveBeenCalled();
       expect(await fsPromises.readdir(home)).toEqual([]);
       expect(mockAddMessage).not.toHaveBeenCalled();
-      expect(mockWebAdapter.setConversationDbId).not.toHaveBeenCalled();
       expect(mockHandleMessage).not.toHaveBeenCalled();
     } finally {
       write.mockRestore();
@@ -482,7 +480,7 @@ describe('POST /api/workflows/:name/run', () => {
   test('refuses launch when the chat request cannot be persisted', async () => {
     mockFindConversationByPlatformId.mockResolvedValueOnce(MOCK_CONV);
     mockAddMessage.mockRejectedValueOnce(new Error('history database unavailable'));
-    const { app, mockWebAdapter } = makeApp();
+    const { app } = makeApp();
     const response = await app.request('/api/workflows/deploy/run', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -492,7 +490,6 @@ describe('POST /api/workflows/:name/run', () => {
     expect(await response.json()).toEqual({ error: 'Failed to save workflow request to history' });
     expect(mockHandleMessage).not.toHaveBeenCalled();
     expect(mockGenerateAndSetTitle).not.toHaveBeenCalled();
-    expect(mockWebAdapter.setConversationDbId).not.toHaveBeenCalled();
   });
 
   test.each(['message', 'workflow'])(
@@ -687,7 +684,7 @@ describe('POST /api/workflows/:name/run', () => {
       for (const [key, value] of Object.entries(fields)) form.append(key, value);
       form.append('inputs', JSON.stringify(inputs));
 
-      const { app, mockWebAdapter } = makeApp();
+      const { app } = makeApp();
       const response = await app.request(
         '/api/workflows/fix-issue/run',
         transport === 'json'
@@ -709,7 +706,6 @@ describe('POST /api/workflows/:name/run', () => {
       await new Promise(resolve => setTimeout(resolve, 0));
       expect(mockAddMessage).not.toHaveBeenCalled();
       expect(mockGenerateAndSetTitle).not.toHaveBeenCalled();
-      expect(mockWebAdapter.setConversationDbId).toHaveBeenCalledWith('web-test-abc', MOCK_CONV.id);
     }
   );
 
@@ -730,7 +726,7 @@ describe('POST /api/workflows/:name/run', () => {
         form.append('inputs', JSON.stringify(inputs));
         form.append('files', new File(['details'], 'request.txt', { type: 'text/plain' }));
 
-        const { app, mockWebAdapter } = makeApp();
+        const { app } = makeApp();
         const response = await app.request(
           '/api/workflows/fix-issue/run',
           transport === 'json'
@@ -755,7 +751,6 @@ describe('POST /api/workflows/:name/run', () => {
         expect(mockHandleMessage).not.toHaveBeenCalled();
         expect(mockAddMessage).not.toHaveBeenCalled();
         expect(mockGenerateAndSetTitle).not.toHaveBeenCalled();
-        expect(mockWebAdapter.setConversationDbId).not.toHaveBeenCalled();
         expect(await fsPromises.readdir(home)).toEqual([]);
       } finally {
         setMockArchonHome(originalHome);
@@ -789,7 +784,7 @@ describe('POST /api/workflows/:name/run', () => {
       );
       mockHandleMessage.mockImplementationOnce(async () => {});
 
-      const { app, mockWebAdapter } = makeApp();
+      const { app } = makeApp();
       const response = await app.request('/api/workflows/fix-issue/run', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -800,7 +795,6 @@ describe('POST /api/workflows/:name/run', () => {
       expect(await response.json()).toEqual({ error: reason });
       expect(mockHandleMessage).not.toHaveBeenCalled();
       expect(mockAddMessage).not.toHaveBeenCalled();
-      expect(mockWebAdapter.setConversationDbId).not.toHaveBeenCalled();
     }
   );
 

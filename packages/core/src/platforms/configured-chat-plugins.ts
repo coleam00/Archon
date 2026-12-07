@@ -2,10 +2,8 @@
 import { createLogger } from '@archon/paths';
 import { pluginCommandSchema } from '@archon/paths/plugin-command';
 import { identityPlatformSchema, RESERVED_CHAT_PLATFORMS } from '@archon/chat-contract/descriptor';
-import { isChatReceipt } from '@archon/plugin-manifest';
-import { scanReceipts } from '@archon/plugin-manifest/store';
 import { readChatPluginEntries } from '../config/config-file';
-import type { LoadedChatPlugin } from './chat-plugins';
+import type { InstalledChatPlugin, LoadedChatPlugin } from './chat-plugins';
 import { inspectChatPlugin } from './inspect-chat-plugin';
 
 // Strict, so a setting only a forge entry has, such as `token_env`, is refused and not ignored.
@@ -21,14 +19,12 @@ export type ConfiguredChatPlugin = { source: string } & (
 
 export async function readConfiguredChatPlugins(
   configPath: string,
-  pluginsDir: string
+  installed: readonly InstalledChatPlugin[]
 ): Promise<ConfiguredChatPlugin[]> {
-  const entries = await readChatPluginEntries(configPath);
-  if (entries.length === 0) return [];
   const owners = new Map(RESERVED_CHAT_PLATFORMS);
-  for (const receipt of (await scanReceipts(pluginsDir)).receipts.filter(isChatReceipt))
-    owners.set(receipt.descriptor.id, `installed plugin ${receipt.id}`);
-  return entries.map((raw, index) => {
+  for (const { descriptor, receiptId } of installed)
+    owners.set(descriptor.id, `installed plugin ${receiptId}`);
+  return (await readChatPluginEntries(configPath)).map((raw, index) => {
     const key = `chat.plugins.${index}`;
     const source = `${key} in '${configPath}'`;
     const parsed = chatPluginEntrySchema.safeParse(raw);
@@ -54,7 +50,7 @@ export async function readConfiguredChatPlugins(
  */
 export async function loadConfiguredChatPlugins(
   configPath: string,
-  pluginsDir: string
+  installed: readonly InstalledChatPlugin[]
 ): Promise<LoadedChatPlugin[]> {
   const load = async (configured: ConfiguredChatPlugin): Promise<LoadedChatPlugin> => {
     if (configured.kind === 'refused') throw new Error(configured.reason);
@@ -62,10 +58,10 @@ export async function loadConfiguredChatPlugins(
     const descriptor = await inspectChatPlugin(...argv);
     if (descriptor.id !== plugin)
       throw new Error(`the entry names ${plugin}, but the plugin's own id is ${descriptor.id}`);
-    return { descriptor, argv };
+    return { descriptor, argv, configSource: configured.source };
   };
   const loaded = await Promise.all(
-    (await readConfiguredChatPlugins(configPath, pluginsDir)).map(configured =>
+    (await readConfiguredChatPlugins(configPath, installed)).map(configured =>
       load(configured).catch((error: unknown) => {
         const { source } = configured;
         const reason = (error as Error).message;

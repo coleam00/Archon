@@ -121,10 +121,13 @@ export class ChatSupervisor implements ChatConnection {
   }
 
   private async run(): Promise<void> {
-    const { descriptor, argv } = this.plugin;
+    const { descriptor, argv, configSource } = this.plugin;
     const invalid = validateCommand(argv[0]);
     if (invalid) {
-      this.log.error({ plugin: descriptor.id, reason: invalid }, 'chat.plugin.failed');
+      this.log.error(
+        { plugin: descriptor.id, configSource, reason: invalid },
+        'chat.plugin.failed'
+      );
       this.onState('failed');
       return;
     }
@@ -151,7 +154,7 @@ export class ChatSupervisor implements ChatConnection {
   }
 
   private async runAttempt(): Promise<{ retryable: boolean; sustained: boolean }> {
-    const { descriptor, argv } = this.plugin;
+    const { descriptor, argv, configSource } = this.plugin;
     let retryable = true;
     let sustained = false;
     const child = spawn(argv[0], argv.slice(1), {
@@ -243,6 +246,7 @@ export class ChatSupervisor implements ChatConnection {
       this.log.error(
         {
           plugin: descriptor.id,
+          configSource,
           retryable,
           ...(error instanceof PluginProtocolMismatchError
             ? { hostProtocol: error.hostProtocol, pluginProtocol: error.pluginProtocol }

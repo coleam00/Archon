@@ -8,11 +8,16 @@ export type ConfiguredPlugin = { source: string } & (
 
 /** `forge.plugins`, and the `forge.hosts` entries with their own command. Throws on an invalid `forge:` block. */
 export async function configuredForgePlugins(configPath: string): Promise<ConfiguredPlugin[]> {
-  const [{ parseForgePluginConfig, shownKey }, { readForgeBlock }] = await Promise.all([
+  const [{ hostForgeDiscovery }, { shownKey }, { readForgeBlock }] = await Promise.all([
+    import('@archon/forge/host-plugins'),
     import('@archon/forge/plugin-config'),
     import('@archon/core/config/config-file'),
   ]);
-  const { plugins, hosts } = parseForgePluginConfig(await readForgeBlock(configPath), configPath);
+  const { config } = await hostForgeDiscovery(process.env, {
+    readConfig: readForgeBlock,
+    configPath,
+  });
+  const { plugins = [], hosts = {} } = config;
   return [
     ...plugins.map(({ plugin, command }, index) => ({
       source: `forge.plugins.${index} in '${configPath}'`,
@@ -38,12 +43,14 @@ export async function configuredChatPlugins(
   configPath: string,
   pluginsDir: string
 ): Promise<ConfiguredPlugin[]> {
-  const { readConfiguredChatPlugins } = await import(
-    '@archon/core/platforms/configured-chat-plugins'
-  );
-  return (await readConfiguredChatPlugins(configPath, pluginsDir)).map(configured =>
-    configured.kind === 'usable'
-      ? { source: configured.source, plugin: configured.plugin, command: configured.argv[0] }
-      : { source: configured.source, problem: configured.reason }
+  const [{ readConfiguredChatPlugins }, { loadChatPlugins }] = await Promise.all([
+    import('@archon/core/platforms/configured-chat-plugins'),
+    import('@archon/core/platforms/chat-plugins'),
+  ]);
+  return (await readConfiguredChatPlugins(configPath, await loadChatPlugins(pluginsDir))).map(
+    configured =>
+      configured.kind === 'usable'
+        ? { source: configured.source, plugin: configured.plugin, command: configured.argv[0] }
+        : { source: configured.source, problem: configured.reason }
   );
 }

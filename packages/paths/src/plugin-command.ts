@@ -8,9 +8,8 @@ export const pluginCommandPathSchema = z.string().superRefine((command, ctx) => 
   if (invalid) ctx.addIssue({ code: 'custom', message: invalid });
 });
 
-/** Each kind replaces `plugin` with its own name rule and adds only the fields it needs. */
+/** Each kind adds `plugin`, with its own name rule, and only the other fields it needs. */
 export const pluginCommandSchema = z.object({
-  plugin: z.string().min(1),
   command: pluginCommandPathSchema,
   args: z.array(z.string()).default([]),
 });

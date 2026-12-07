@@ -40,7 +40,7 @@ import { defaultPlatformPolicies } from '@archon/adapters/platform-policies';
 import { removedAdapterNotices, retiredAdapterNotices } from '@archon/adapters/retired-adapters';
 import {
   loadChatPlugins,
-  loadPlatformPolicies,
+  platformPolicies,
   type LoadedChatPlugin,
 } from '@archon/core/platforms/chat-plugins';
 import { loadConfiguredChatPlugins } from '@archon/core/platforms/configured-chat-plugins';
@@ -156,17 +156,15 @@ export async function startServer(opts: ServerOptions = {}): Promise<void> {
   // that run's node trees, and each node's watcher ends its tree if the server dies.
   // The server never ends every tree at once, so the handle is not kept.
   recordNodeProcessTrees();
-  const pluginsDir = getPluginsPath();
+  const installedChat = await loadChatPlugins(getPluginsPath());
   const configuredChat = opts.skipPlatformAdapters
     ? []
-    : await loadConfiguredChatPlugins(getArchonConfigPath(), pluginsDir);
-  setPlatformPolicies(
-    await loadPlatformPolicies(pluginsDir, defaultPlatformPolicies, configuredChat)
-  );
+    : await loadConfiguredChatPlugins(getArchonConfigPath(), installedChat);
+  const knownChat = [...installedChat, ...configuredChat];
+  setPlatformPolicies(platformPolicies(defaultPlatformPolicies, knownChat));
+  // Cleanup needs the installed plugins' policies even when this server hosts no chat.
+  const chatPlugins = opts.skipPlatformAdapters ? [] : knownChat;
   getLog().info('server_starting');
-  const chatPlugins = opts.skipPlatformAdapters
-    ? []
-    : [...(await loadChatPlugins(pluginsDir)), ...configuredChat];
   reportDeploymentShape(chatPlugins);
 
   // Phase 2: validate the encryption key the moment per-user provider keys are
