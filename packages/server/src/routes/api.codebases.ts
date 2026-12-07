@@ -4,8 +4,6 @@ import {
   type CloneOptions,
   inspectProjectBaseBranch,
   ProjectRegistrationError,
-  registerFolder,
-  registerRepository,
 } from '@archon/core';
 import {
   ActiveContainerEnvironmentsError,
@@ -26,9 +24,13 @@ import {
   ProjectWorktreeCleanupError,
 } from '@archon/core/operations/project-delete';
 import { remoteIdentity } from '@archon/core/services/project-registration-identity';
-import { detectProjectKind, ProjectKindDetectionError } from '@archon/core/services/project-kind';
+import {
+  inspectLocalProject,
+  ProjectKindDetectionError,
+  registerLocalProject,
+  type LocalProjectRegistration,
+} from '@archon/core/handlers/register-local-project';
 import { ConfiguredBaseBranchNotFoundError } from '@archon/git';
-import { canonicalizeProjectPath } from '@archon/paths';
 import { projectKeyForCodebase } from '@archon/paths/archon-paths';
 import {
   apiError,
@@ -128,6 +130,7 @@ const addCodebaseRoute = createRoute({
       description: 'Codebase created',
     },
     400: jsonError('Bad request'),
+    422: jsonError('The path is in no git repository and the request did not set "folder": true'),
     500: jsonError('Server error'),
   },
 });
@@ -246,23 +249,15 @@ const getCodebaseEnvironmentsRoute = createRoute({
 async function registerRequestedProject(
   body: z.infer<typeof addCodebaseBodySchema>,
   registration: Pick<CloneOptions, 'githubAppAuth'>
-): ReturnType<typeof cloneRepository> {
+): Promise<LocalProjectRegistration> {
+  const baseBranch = body.base_branch ?? undefined;
   if ('url' in body) {
-    return cloneRepository(body.url, {
-      ...registration,
-      baseBranch: body.base_branch ?? undefined,
-    });
+    return {
+      status: 'registered',
+      result: await cloneRepository(body.url, { ...registration, baseBranch }),
+    };
   }
-  if (body.folder === true) {
-    return registerFolder(body.path, undefined, {
-      baseBranch: body.base_branch ?? undefined,
-    });
-  }
-  const localPath = await canonicalizeProjectPath(body.path);
-  const kind = await detectProjectKind(localPath);
-  return kind === 'repo'
-    ? registerRepository(localPath, { baseBranch: body.base_branch ?? undefined })
-    : registerFolder(localPath, undefined, { baseBranch: body.base_branch ?? undefined });
+  return registerLocalProject(codebaseDb, { path: body.path, folder: body.folder, baseBranch });
 }
 
 export function registerCodebaseRoutes(
@@ -345,7 +340,11 @@ export function registerCodebaseRoutes(
   registerOpenApiRoute(inspectBaseBranchRoute, async c => {
     const body = getValidatedBody(c, inspectBaseBranchBodySchema);
     try {
-      return c.json(await inspectProjectBaseBranch(body, registration), 200);
+      const inspection =
+        'path' in body && body.path !== undefined
+          ? await inspectLocalProject(codebaseDb, body.path, registration)
+          : await inspectProjectBaseBranch(body, registration);
+      return c.json(inspection, 200);
     } catch (error) {
       if (error instanceof ProjectRegistrationError) return apiError(c, 400, error.message);
       getLog().error({ err: error }, 'inspect_base_branch_failed');
@@ -358,7 +357,16 @@ export function registerCodebaseRoutes(
     const body = getValidatedBody(c, addCodebaseBodySchema);
 
     try {
-      const result = await registerRequestedProject(body, registration);
+      const registered = await registerRequestedProject(body, registration);
+      if (registered.status === 'not_a_repository') {
+        return apiError(
+          c,
+          422,
+          `Not a git repository: ${registered.path}`,
+          'Send "folder": true to register it as a folder project.'
+        );
+      }
+      const { result } = registered;
 
       // Fetch the full codebase record for a consistent response
       const codebase = await codebaseDb.getCodebase(result.codebaseId);

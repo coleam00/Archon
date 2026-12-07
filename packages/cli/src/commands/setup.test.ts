@@ -177,6 +177,18 @@ describe('setup command', () => {
       }
     });
 
+    it('refuses an edit that would change another value, leaving the file as it was', async () => {
+      const { path } = bootstrapProjectConfig(TEST_DIR);
+      // YAML 1.1 reads 1:20 as a sexagesimal number; re-serialized, it reads as another value.
+      const existing = '%YAML 1.1\n---\nenv:\n  START_TIME: 1:20\n';
+      writeFileSync(path, existing);
+
+      await configureDocsPath(TEST_DIR);
+
+      expect(readFileSync(path, 'utf-8')).toBe(existing);
+      expect(prompts.note).toHaveBeenCalledWith(expect.any(String), 'Docs path not written');
+    });
+
     it('reports malformed YAML without changing the file', async () => {
       const { path } = bootstrapProjectConfig(TEST_DIR);
       const existing = 'assistants: [\n';

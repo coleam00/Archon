@@ -116,6 +116,7 @@ export {
   MAINTAINED_PROVIDER_IDS,
   isMaintainedProvider,
   missingProviderMessage,
+  knownMissingProviderMessage,
   noDefaultProviderMessage,
   NO_DEFAULT_PROVIDER_MESSAGE,
   NoDefaultProviderError,

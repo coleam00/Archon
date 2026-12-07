@@ -19,7 +19,7 @@ import {
 import { resolveGitHubHost, type GitHubHost } from '@archon/git';
 import * as db from '@archon/core/db/conversations';
 import * as userDb from '@archon/core/db/users';
-import { parseAllowedUsers as parseGitHubAllowedUsers, isGitHubUserAuthorized } from './auth';
+import { parseAllowlist, type Allowlist } from '@archon/core/utils/allowlist';
 import { isCheckRunCompletedEvent, type WebhookEvent } from './types';
 import type { GitHubAdapterAuth, GitHubApi, GitHubApiCall } from './types';
 import { getLog } from './log';
@@ -56,7 +56,7 @@ export class GitHubAdapter implements IPlatformAdapter {
   private readonly auth: GitHubAdapterAuth;
   private readonly github: GitHubHost;
   private webhookSecret: string;
-  private allowedUsers: string[];
+  private allowlist: Allowlist;
   private botMention: string;
   private lockManager: ConversationLocker;
   /**
@@ -89,12 +89,10 @@ export class GitHubAdapter implements IPlatformAdapter {
     this.lockManager = lockManager;
     this.botMention = botMention ?? 'Archon';
 
-    // Parse GitHub user whitelist (optional - empty = open access)
-    this.allowedUsers = parseGitHubAllowedUsers(process.env.GITHUB_ALLOWED_USERS);
-    if (this.allowedUsers.length > 0) {
-      getLog().info({ userCount: this.allowedUsers.length }, 'github.whitelist_enabled');
-    } else {
-      getLog().info('github.whitelist_disabled');
+    // GitHub logins are case-insensitive.
+    this.allowlist = parseAllowlist(process.env.GITHUB_ALLOWED_USERS, login => login.toLowerCase());
+    if (this.allowlist.misconfigured) {
+      getLog().warn({ envVar: 'GITHUB_ALLOWED_USERS' }, 'github.allowlist_no_valid_entry');
     }
 
     this.comments = new CommentDelivery({
@@ -347,7 +345,7 @@ export class GitHubAdapter implements IPlatformAdapter {
     }
     const event = decoded as WebhookEvent;
 
-    if (!isGitHubUserAuthorized(event.sender?.login, this.allowedUsers)) {
+    if (!this.allowlist.allows(event.sender?.login)) {
       getLog().info({ platform: githubPolicy.id }, 'github.unauthorized_webhook');
       return; // Silent rejection - no error response
     }

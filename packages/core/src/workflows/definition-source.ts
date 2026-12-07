@@ -40,8 +40,9 @@ import {
 } from '@archon/workflows/workflow-source';
 import { readWorkflowSourceState, type WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import { readFile } from 'node:fs/promises';
+import { parseConfigMapping } from '../config/config-file';
 import { loadRepoConfig } from '../config/config-loader';
-import { isConfigRecord } from '../config/config-validation';
+import { ConfigParseError, isConfigRecord } from '../config/config-validation';
 import { selectStartedWorkflow } from './binding-workflow';
 import type { Codebase } from '../schemas/codebase';
 
@@ -209,18 +210,28 @@ export function baseRefName(base: { remote?: string; branch: string }): string {
 }
 
 /**
- * The `commands.folder` a project config names, read without validating anything else:
- * it only widens which files are read, and the composed config is validated on its own.
- * A missing or unparsable file names no folder.
+ * The `commands.folder` one copy of the project config names, before composition. Values
+ * are checked on the composed config, so a committed fault an uncommitted copy repairs does
+ * not refuse the run. A copy that is not valid YAML names no folder here, and only here: if
+ * the run composes that copy, `refuseInvalidConfig` refuses the run, naming it; if the
+ * other copy replaces it, that copy's folder is the one read. Any other read error throws.
  */
 async function readCommandFolder(root: string): Promise<string | undefined> {
-  let raw: unknown;
+  const path = join(root, PROJECT_CONFIG);
+  let content: string;
   try {
-    raw = Bun.YAML.parse(await readFile(join(root, PROJECT_CONFIG), 'utf8'));
-  } catch {
-    return undefined;
+    content = await readFile(path, 'utf8');
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+    throw error;
   }
-  const commands = isConfigRecord(raw) ? raw.commands : undefined;
+  let commands: unknown;
+  try {
+    commands = parseConfigMapping(content, path, 'repo').commands;
+  } catch (error) {
+    if (error instanceof ConfigParseError) return undefined;
+    throw error;
+  }
   const folder = isConfigRecord(commands) ? commands.folder : undefined;
   return typeof folder === 'string' ? folder : undefined;
 }

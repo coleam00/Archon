@@ -39,7 +39,6 @@
       "src/forge/github/project-assistant.integration.test.ts"
     ],
     [
-      "src/forge/github/auth.test.ts",
       "src/forge/github/comment-delivery.test.ts",
       "src/forge/github/webhook-intake.test.ts",
       "src/test/no-archon-home-writes.test.ts"

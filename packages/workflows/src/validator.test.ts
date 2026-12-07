@@ -1081,6 +1081,62 @@ describe('validateWorkflowResources — script nodes', () => {
     ]);
   });
 
+  const toolFor = (script: string) => ({
+    description: 'Check',
+    script,
+    input_schema: { type: 'object', properties: {}, additionalProperties: false },
+    output_schema: { type: 'object', properties: {} },
+  });
+
+  test('a duplicate name the node does not select is not an issue, as at run', async () => {
+    const scriptsDir = join(tmpDir, '.archon', 'scripts');
+    await mkdir(scriptsDir, { recursive: true });
+    await writeFile(join(scriptsDir, 'check.ts'), 'console.log("ok")');
+    await writeFile(join(scriptsDir, 'unrelated.ts'), '');
+    await writeFile(join(scriptsDir, 'unrelated.py'), '');
+    const workflow = makeTestWorkflow({
+      name: 'test',
+      nodes: [
+        { id: 'run', script: 'check', runtime: 'bun' },
+        { id: 'ask', prompt: 'Use check', provider: 'claude', tools: { check: toolFor('check') } },
+      ],
+    });
+    const issues = await validateWorkflowResources(workflow, tmpDir, providerRegistry);
+    expect(issues.filter(i => i.level === 'error')).toEqual([]);
+  });
+
+  test.each([
+    ['script node', { id: 'run', script: 'check', runtime: 'bun' }],
+    [
+      'agent tool',
+      { id: 'ask', prompt: 'Use check', provider: 'claude', tools: { check: toolFor('check') } },
+    ],
+  ])('a duplicate of the selected name fails validation (%s)', async (_kind, node) => {
+    const scriptsDir = join(tmpDir, '.archon', 'scripts');
+    await mkdir(scriptsDir, { recursive: true });
+    await writeFile(join(scriptsDir, 'check.ts'), '');
+    await writeFile(join(scriptsDir, 'check.py'), '');
+    const workflow = makeTestWorkflow({ name: 'test', nodes: [node] });
+    await expect(validateWorkflowResources(workflow, tmpDir, providerRegistry)).rejects.toThrow();
+  });
+
+  test('an agent tool whose script does not exist is an error', async () => {
+    const scriptsDir = join(tmpDir, '.archon', 'scripts');
+    await mkdir(scriptsDir, { recursive: true });
+    await writeFile(join(scriptsDir, 'check.ts'), '');
+    const workflow = makeTestWorkflow({
+      name: 'test',
+      nodes: [
+        { id: 'run', script: 'check', runtime: 'bun' },
+        { id: 'ask', prompt: 'Use it', provider: 'claude', tools: { gone: toolFor('missing') } },
+      ],
+    });
+    const issues = await validateWorkflowResources(workflow, tmpDir, providerRegistry);
+    expect(issues.filter(i => i.level === 'error')).toEqual([
+      expect.objectContaining({ nodeId: 'ask', field: 'tools.gone.script' }),
+    ]);
+  });
+
   test('no error when named bun script file exists', async () => {
     const scriptsDir = join(tmpDir, '.archon', 'scripts');
     await mkdir(scriptsDir, { recursive: true });

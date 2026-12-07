@@ -8,68 +8,40 @@
  * the file, the key and what each caller refuses: a limit that silently disappeared would let
  * an operator's limit fail open.
  */
-import { readFile } from 'fs/promises';
-import { z } from 'zod';
 import { getArchonConfigPath } from '@archon/paths/archon-paths';
 import { ConcurrencyConfigError } from '@archon/workflows/store';
+import { logConfigWarnings, readConfigFileAt } from './config-file';
+import type { GlobalConfig } from './config-types';
+import { ConfigParseError, InvalidConfigError } from './config-validation';
 
 export { ConcurrencyConfigError };
 
 /**
- * The config file checked against `schema`, or `{}` when there is none. Only the
- * concurrency paths a schema names are strict; every other key belongs to the ordinary
- * config loader. `refused` names what the caller refuses while the file is broken.
+ * The install config through its schema, or `{}` when there is none. `refused` names what
+ * the caller refuses while the file is broken.
  */
-export async function readConcurrencyConfig<S extends z.ZodType>(
-  schema: S,
-  refused: string
-): Promise<z.output<S>> {
+export async function readConcurrencyConfig(refused: string): Promise<GlobalConfig> {
   const configPath = getArchonConfigPath();
-  const fail = (detail: string): ConcurrencyConfigError =>
-    new ConcurrencyConfigError(configPath, detail, refused);
-  let content: string | undefined;
   try {
-    content = await readFile(configPath, 'utf-8');
+    const read = await readConfigFileAt(configPath, 'global');
+    if (read) logConfigWarnings(configPath, 'global', read.warnings);
+    return read?.config ?? {};
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw fail((error as Error).message);
+    const detail =
+      error instanceof InvalidConfigError || error instanceof ConfigParseError
+        ? error.summary
+        : (error as Error).message;
+    throw new ConcurrencyConfigError(configPath, detail, refused);
   }
-  let parsed: unknown;
-  try {
-    parsed = content === undefined ? {} : Bun.YAML.parse(content);
-  } catch (error) {
-    throw fail((error as Error).message);
-  }
-  const result = schema.safeParse(parsed ?? {});
-  if (!result.success) {
-    throw fail(
-      result.error.issues
-        .map(issue => `${issue.path.join('.') || '<root>'}: ${issue.message}`)
-        .join('; ')
-    );
-  }
-  return result.data;
 }
-
-// `.nullish()`: YAML reads an empty `concurrency:` or `resources:` key as null, which
-// means no numbers, not an invalid config.
-const resourcesSchema = z.looseObject({
-  concurrency: z
-    .looseObject({ resources: z.record(z.string(), z.number().int().min(1)).nullish() })
-    .nullish(),
-});
 
 /** Resource capacities keyed by resource name. They win over any capacity a start declares. */
 export async function loadResourceCapacities(): Promise<ReadonlyMap<string, number>> {
-  const config = await readConcurrencyConfig(resourcesSchema, 'Resource admissions');
+  const config = await readConcurrencyConfig('Resource admissions');
   return new Map(Object.entries(config.concurrency?.resources ?? {}));
 }
 
-const runsSchema = z.looseObject({
-  concurrency: z.looseObject({ runs: z.number().int().min(1).nullish() }).nullish(),
-});
-
 /** How many run trees the install executes at once; undefined when no limit is set. */
 export async function loadRunLimit(): Promise<number | undefined> {
-  const config = await readConcurrencyConfig(runsSchema, 'Run admissions');
-  return config.concurrency?.runs ?? undefined;
+  return (await readConcurrencyConfig('Run admissions')).concurrency?.runs;
 }

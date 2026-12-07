@@ -163,6 +163,7 @@ for (const source of [
       deps: {
         store: {
           getWorkflowRun: getRun,
+          readCheckoutRefusal: async () => undefined,
           listDueWorkflowContinuations: async () => [run],
           deferWorkflowContinuation: defer,
         },

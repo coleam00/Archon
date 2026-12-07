@@ -142,7 +142,15 @@ export function decisionReason(
     outcome: string | null | undefined
   ): string =>
     of === undefined || outcome == null ? 'with no outcome' : `(${outcomeOf(of, outcome)})`;
-  if (stop === undefined) return `${stage} ended ${how(run, run?.outcome)} and nothing followed`;
+  if (stop === undefined) {
+    // A start refused on the item stops it with no run of its own to name.
+    const [refused] = read.questions.flatMap(question =>
+      question.kind === 'refused_start' ? [question] : []
+    );
+    if (refused !== undefined)
+      return `The start of ${refused.start.workflow ?? 'its next stage'} was refused (${refused.start.reason})`;
+    return `${stage} ended ${how(run, run?.outcome)} and nothing followed`;
+  }
   // The words are keyed on the run that stopped, which the question names.
   const stopped = read.runs.find(entry => entry.id === stop.stoppedIn.runId) ?? {
     workflow: stop.stoppedIn.workflow,
