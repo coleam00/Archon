@@ -153,6 +153,7 @@ mock.module('@archon/core/db/codebases', () => ({
 }));
 
 import { registerApiRoutes } from './api';
+import { getLog } from './api-route-kit';
 
 describe('GET /api/workflows', () => {
   test('returns a flat workflows array from discoverWorkflows result', async () => {
@@ -2119,14 +2120,30 @@ describe('DELETE /api/workflows/:name', () => {
     const twinFiles = ['twin-a.yaml', 'twin-b.yaml'].map(file => join(nestedCopy, file));
     const twin = 'name: twin\ndescription: Twin\nnodes:\n  - id: run\n    bash: echo twin\n';
     for (const file of twinFiles) await writeFile(file, twin);
+    const errorSpy = spyOn(getLog(), 'error');
     try {
       const app = createTestApp();
       registerApiRoutes(app, {} as WebAdapter, {} as ConversationLockManager);
       mockListCodebases.mockImplementation(async () => [{ default_cwd: testDir }]);
 
       for (const name of ['one', 'root-only', 'nested-only']) {
+        errorSpy.mockClear();
         const fetched = await app.request(`/api/workflows/${name}?cwd=${testDir}`);
         expect(fetched.status).toBe(500);
+        // The log gets the refusal's own error type; the response names neither it nor the pack.
+        expect(errorSpy).toHaveBeenCalledWith(
+          {
+            err: expect.objectContaining({
+              name: 'AmbiguousSourcePackError',
+              packName: 'demo-pack',
+            }),
+            name,
+          },
+          'workflow.fetch_failed'
+        );
+        const body = await fetched.text();
+        expect(body).not.toContain('AmbiguousSourcePackError');
+        expect(body).not.toContain('demo-pack');
       }
       for (const name of ['root-broken', 'nested-broken']) {
         const fetched = await app.request(`/api/workflows/${name}?cwd=${testDir}`);
@@ -2182,6 +2199,7 @@ describe('DELETE /api/workflows/:name', () => {
       expect(savedInCopy.status).toBe(500);
       await expect(access(join(nestedCopy, 'new.yaml'))).rejects.toThrow();
     } finally {
+      errorSpy.mockRestore();
       mockListCodebases.mockImplementation(async () => [{ default_cwd: '/tmp/project' }]);
       await removeTempTree(testDir);
     }
@@ -2282,35 +2300,41 @@ describe('DELETE /api/workflows/:name', () => {
   });
 
   test("a malformed root manifest leaves the project's other workflows reachable", async () => {
-    const testDir = join(tmpdir(), `wf-pack-folder-malformed-${Date.now()}`);
-    const flatFile = join(testDir, '.archon', 'workflows', 'other.yaml');
-    await mkdir(join(testDir, '.archon', 'workflows'), { recursive: true });
-    await writeFile(join(testDir, 'archon-plugin.json'), '{ not json');
-    await writeFile(flatFile, 'name: other\ndescription: Before\nnodes: []\n');
-    try {
-      const app = createTestApp();
-      registerApiRoutes(app, {} as WebAdapter, {} as ConversationLockManager);
-      mockListCodebases.mockImplementation(async () => [{ default_cwd: testDir }]);
+    // A manifest that is not JSON, and one that does not read as a file.
+    for (const [index, writeManifest] of [
+      (file: string) => writeFile(file, '{ not json'),
+      (file: string) => mkdir(file),
+    ].entries()) {
+      const testDir = join(tmpdir(), `wf-pack-folder-malformed-${Date.now()}-${index}`);
+      const flatFile = join(testDir, '.archon', 'workflows', 'other.yaml');
+      await mkdir(join(testDir, '.archon', 'workflows'), { recursive: true });
+      await writeManifest(join(testDir, 'archon-plugin.json'));
+      await writeFile(flatFile, 'name: other\ndescription: Before\nnodes: []\n');
+      try {
+        const app = createTestApp();
+        registerApiRoutes(app, {} as WebAdapter, {} as ConversationLockManager);
+        mockListCodebases.mockImplementation(async () => [{ default_cwd: testDir }]);
 
-      const fetched = await app.request(`/api/workflows/other?cwd=${testDir}`);
-      expect(fetched.status).toBe(200);
+        const fetched = await app.request(`/api/workflows/other?cwd=${testDir}`);
+        expect(fetched.status).toBe(200);
 
-      const saved = await app.request(`/api/workflows/other?cwd=${testDir}`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ definition: { name: 'other', description: 'After', nodes: [] } }),
-      });
-      expect(saved.status).toBe(200);
-      expect(await readFile(flatFile, 'utf-8')).toContain('description: After');
+        const saved = await app.request(`/api/workflows/other?cwd=${testDir}`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ definition: { name: 'other', description: 'After', nodes: [] } }),
+        });
+        expect(saved.status).toBe(200);
+        expect(await readFile(flatFile, 'utf-8')).toContain('description: After');
 
-      const deleted = await app.request(`/api/workflows/other?cwd=${testDir}`, {
-        method: 'DELETE',
-      });
-      expect(deleted.status).toBe(200);
-      await expect(access(flatFile)).rejects.toThrow();
-    } finally {
-      mockListCodebases.mockImplementation(async () => [{ default_cwd: '/tmp/project' }]);
-      await removeTempTree(testDir);
+        const deleted = await app.request(`/api/workflows/other?cwd=${testDir}`, {
+          method: 'DELETE',
+        });
+        expect(deleted.status).toBe(200);
+        await expect(access(flatFile)).rejects.toThrow();
+      } finally {
+        mockListCodebases.mockImplementation(async () => [{ default_cwd: '/tmp/project' }]);
+        await removeTempTree(testDir);
+      }
     }
   });
 
