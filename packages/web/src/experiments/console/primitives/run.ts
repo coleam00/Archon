@@ -68,6 +68,12 @@ export interface Run {
    */
   waitingToStart?: boolean;
   /**
+   * What a run waiting to start records it waits for (`metadata.start_wait`). Null for a run
+   * that is not pending, as a cancelled or failed start may keep the record, and for a pending
+   * one that has recorded none; absent for a run this client assembled.
+   */
+  startWait?: components['schemas']['StartWait'] | null;
+  /**
    * What the server observes about a running run's execution owner. Null or absent when it
    * makes no claim: the run is not running, or the payload carries no observation.
    */
@@ -344,6 +350,7 @@ export function toRun(raw: RawWorkflowRun): Run {
     progress: raw.progress ?? null,
     status: normalizeStatus(raw.status),
     waitingToStart: raw.status === 'pending',
+    startWait: raw.status === 'pending' ? (raw.metadata?.start_wait ?? null) : null,
     ownerObservation: raw.owner_observation,
     attention: raw.attention ?? null,
     operatorPause: raw.operator_pause ?? null,

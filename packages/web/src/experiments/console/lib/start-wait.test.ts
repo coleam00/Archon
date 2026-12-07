@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import type { ItemRead } from '../skills/items';
-import { itemStartWait, refusedStartWords, runStartWait } from './start-wait';
+import { itemStartWait, recordedStartWait, refusedStartWords, runStartWait } from './start-wait';
 
 const HOLDER = '11111111-2222-3333-4444-555555555555';
 
@@ -99,4 +99,18 @@ test('a refused start names its limit, file setting or checkout holder, else the
       limit: { name: 'rounds', starts: 2, granted: 1, used: 3 },
     } as never).text
   ).toBe("it reached start limit 'rounds' (3 of 3 starts used)");
+});
+
+test('a recorded wait says what holds the start, and links the run when one does', () => {
+  const since = '2026-12-07T00:00:00.000Z';
+  expect(recordedStartWait({ kind: 'checkout', heldBy: HOLDER, since })).toEqual({
+    text: 'Waits for run 11111111 to end, which holds its checkout',
+    holderRunId: HOLDER,
+  });
+  expect(recordedStartWait({ kind: 'resource', since })).toEqual({
+    text: 'Waits for a slot on its resource, behind a queued start',
+  });
+  expect(recordedStartWait({ kind: 'install_hold', since }).text).toBe(
+    'Waits for the install hold to be lifted'
+  );
 });

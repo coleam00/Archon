@@ -8023,6 +8023,7 @@ export interface components {
       wait?: components['schemas']['WorkflowWaitContext'];
       stop_reason?: components['schemas']['RunStopReason'];
       cancelled_by_node?: components['schemas']['CancelledByNodeMetadata'];
+      start_wait?: components['schemas']['StartWait'];
       total_cost_usd?: number;
     } & {
       [key: string]: unknown;
@@ -8332,6 +8333,14 @@ export interface components {
     CancelledByNodeMetadata: {
       node_id: string;
       reason: string;
+    };
+    /** @description What a pending run waits for (`kind`), the run that holds it when one does (`heldBy`), and since when. Read it only on a pending run: a cancelled or failed start may keep it. */
+    StartWait: {
+      /** @enum {string} */
+      kind: 'checkout' | 'resource' | 'item' | 'install_hold' | 'run_limit';
+      heldBy?: string;
+      /** Format: date-time */
+      since: string;
     };
     /** @description What an active run is doing: its steps, when it last recorded anything (the later of its heartbeat and its newest event), its last agent message and its branch. */
     RunProgress: {

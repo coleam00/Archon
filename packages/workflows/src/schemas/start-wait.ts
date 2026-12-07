@@ -20,7 +20,7 @@ export const startWaitKinds = [
 ] as const;
 
 // Not strict: a newer binary may add a field, and a kind this build does not know reads as none.
-const startWaitSchema = z.object({
+export const startWaitSchema = z.object({
   kind: z.enum(startWaitKinds),
   heldBy: z.string().min(1).optional(),
   since: z.string().datetime(),
