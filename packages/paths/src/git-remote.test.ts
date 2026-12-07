@@ -1,20 +1,20 @@
 import { describe, expect, test } from 'bun:test';
-import { parseGitRemote, type GitRemote } from './git-remote';
+import { parseGitRemote, type GitRemote, type RemoteLocation } from './git-remote';
 
 describe('parseGitRemote', () => {
   test.each<[string, Partial<GitRemote>]>([
     [
       'https://github.com/acme/app.git',
-      { form: 'https', host: 'github.com', port: undefined, segments: ['acme', 'app'] },
+      { form: 'https', host: 'github.com', endpoint: 'github.com', segments: ['acme', 'app'] },
     ],
     [
       'http://Git.Example.com:8080/acme/app/',
-      { form: 'http', host: 'git.example.com', port: 8080 },
+      { form: 'http', host: 'git.example.com', endpoint: 'git.example.com:8080' },
     ],
-    ['https://github.com:443/acme/app', { host: 'github.com', port: 443 }],
+    ['https://github.com:443/acme/app', { endpoint: 'github.com', authority: 'github.com:443' }],
     [
       'ssh://git@Git.Example.com:02222/app.git',
-      { host: 'git.example.com', port: 2222, authority: 'Git.Example.com:02222' },
+      { endpoint: 'git.example.com:2222', authority: 'Git.Example.com:02222' },
     ],
     [
       'git@github.com:acme/app.git',
@@ -30,13 +30,16 @@ describe('parseGitRemote', () => {
       {
         form: 'ssh',
         sshUser: 'deploy',
-        port: 2222,
+        endpoint: 'git.example.com:2222',
         authority: 'git.example.com:2222',
         segments: ['group', 'sub', 'app'],
       },
     ],
     ['git://git.example.com/acme/app.git', { form: 'git', sshUser: undefined }],
     ['https://user:token@github.com/acme/app', { sshUser: undefined, path: 'acme/app' }],
+    ['ssh://git@github.com:22/acme/app', { endpoint: 'github.com' }],
+    ['https://me@corp.example:token@github.com/acme/app', { host: 'github.com', path: 'acme/app' }],
+    ['git@h:/srv/git/app.git', { host: 'h', repository: '/srv/git/app' }],
     ['git@[::1]:acme/app', { host: '[::1]', segments: ['acme', 'app'] }],
     ['git@host:acme/my app.git', { path: 'acme/my app.git', segments: ['acme', 'my app'] }],
     ['https://github.com/acme/app?tab=readme', { path: 'acme/app', segments: ['acme', 'app'] }],
@@ -64,14 +67,25 @@ describe('parseGitRemote', () => {
       'https://github.com/acme/%61pp.git#x',
       { path: 'acme/%61pp.git', segments: ['acme', '%61pp'] },
     ],
-    ['https://localhost:8443/app', { host: 'localhost', port: 8443, segments: ['app'] }],
+    ['https://localhost:8443/app', { endpoint: 'localhost:8443', segments: ['app'] }],
     ['file:///srv/git/app.git', { form: 'file', host: '', segments: ['srv', 'git', 'app'] }],
   ])('reads %s', (remote, expected) => {
     const parsed = parseGitRemote(remote);
-    if (!parsed.ok) throw new Error(`${remote} was not recognized`);
+    if (parsed.kind !== 'git') throw new Error(`${remote} was not recognized`);
     expect(parsed.remote).toMatchObject(expected);
     expect(JSON.stringify(parsed.remote)).not.toContain('secret');
     expect(JSON.stringify(parsed.remote)).not.toContain('token');
+  });
+
+  test.each<[string, Partial<RemoteLocation>]>([
+    ['s3://key:secret@bucket/app?sig=token', { host: 'bucket', repository: 'app' }],
+    ['svn://github.com:3690/acme/app', { endpoint: 'github.com:3690', segments: ['acme', 'app'] }],
+    ['git@github.com:', { host: 'github.com', segments: [] }],
+  ])('reads where %s points without calling it a Git remote', (remote, expected) => {
+    const parsed = parseGitRemote(remote);
+    if (parsed.kind !== 'other') throw new Error(`${remote} was read as ${parsed.kind}`);
+    expect(parsed.remote).toMatchObject(expected);
+    expect(JSON.stringify(parsed.remote)).not.toMatch(/secret|token/);
   });
 
   test.each([
@@ -79,12 +93,13 @@ describe('parseGitRemote', () => {
     './app',
     '~/app',
     'https:///acme/app',
+    'https://github%2Ecom/acme/app',
     'C:/repos/app',
     'C:\\repos\\app',
     'app',
     '',
   ])('does not guess at %s', remote => {
-    expect(parseGitRemote(remote)).toEqual({ ok: false });
+    expect(parseGitRemote(remote)).toEqual({ kind: 'unrecognized' });
   });
 });
 
@@ -118,7 +133,7 @@ describe('every remote spelling Git accepts', () => {
   ])('%s', (remote, expected) => {
     const parsed = parseGitRemote(remote);
     expect(
-      parsed.ok
+      parsed.kind === 'git'
         ? {
             host: parsed.remote.host,
             repo: parsed.remote.segments.slice(-2).join('/'),

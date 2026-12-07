@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { getProjectSourcePath } from '@archon/paths';
 import { trackTempRoots } from '@archon/paths/test-utils';
+import { remoteIdentity } from './project-registration-identity';
 import {
   assertCheckoutRemote,
   assertSavedCheckoutRemote,
@@ -177,4 +178,27 @@ test('accepts requested and already-expanded URLs with one-pass checkout-local r
     if (previousNoSystem === undefined) delete process.env.GIT_CONFIG_NOSYSTEM;
     else process.env.GIT_CONFIG_NOSYSTEM = previousNoSystem;
   }
+});
+
+test.each([
+  ['https://github.com/acme/app', 'ssh://git@github.com:22/Acme/App.git'],
+  ['https://github.com/acme/app', 'https://me@corp.example:synthetic-secret@github.com/acme/app'],
+  ['https://ghe.example/acme/app', 'git@ghe.example:acme/app.git'],
+  ['https://ghe.example/acme/app', 'https://ghe.example:443/acme/app.git?x=1'],
+  ['https://ghe.example/acme/app', 'https://ghe.example/acme/app.git#x'],
+  ['ssh://git@[::1]/acme/app', 'git@[::1]:acme/app.git'],
+  ['s3://bucket/app', 's3://key:synthetic-secret@bucket/app.git'],
+])('%s and %s are one project', async (a, b) => {
+  expect(await remoteIdentity(b)).toBe(await remoteIdentity(a));
+});
+
+test.each([
+  ['https://ghe.example/acme/app', 'ssh://git@ghe.example:2222/acme/app'],
+  ['ssh://git@ghe.example:2222/acme/app', 'ssh://git@ghe.example:2223/acme/app'],
+  ['ssh://git@ghe.example/acme/app#staging.git', 'ssh://git@ghe.example/acme/app#prod.git'],
+  ['https://u:a#synthetic-secret@ghe.example/acme/app', 'https://u:b#x@ghe.example/acme/app'],
+])('%s and %s are separate projects', async (a, b) => {
+  const identity = await remoteIdentity(a);
+  expect(identity).not.toBe(await remoteIdentity(b));
+  expect(identity).not.toContain('synthetic-secret');
 });
