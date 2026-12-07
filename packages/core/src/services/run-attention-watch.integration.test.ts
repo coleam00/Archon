@@ -302,6 +302,25 @@ interface TreeRun {
   state?: 'pending' | 'completed' | 'cancelled' | { pausedOn: string[] };
 }
 
+/** Bring a claimed run to `state`; a pending or running one stays as it is. */
+async function leaveIn(
+  files: IWorkflowStore,
+  runId: string,
+  state: TreeRun['state'],
+  id: (name: string) => string
+): Promise<void> {
+  if (state === 'completed') await files.completeWorkflowRun(runId, { duration_ms: 1 }, undefined);
+  else if (state === 'cancelled') await files.cancelWorkflowRun(runId);
+  else if (typeof state === 'object')
+    await files.pauseWorkflowRun(runId, {
+      nodeId: 'work',
+      message: '',
+      ...(state.pausedOn.length === 1
+        ? { type: 'child_workflow', childRunId: id(state.pausedOn[0] ?? '') }
+        : { type: 'fan_out', childRunIds: state.pausedOn.map(id) }),
+    });
+}
+
 /** Create `tree` in `files`; the runs' ids and names, each from the other. */
 async function createTree(files: IWorkflowStore, tree: Record<string, TreeRun>) {
   const ids = new Map<string, string>();
@@ -324,19 +343,7 @@ async function createTree(files: IWorkflowStore, tree: Record<string, TreeRun>) 
     });
     if (run.stalled) await files.setToolCallAttention(created.id, 'stream', [stall]);
   }
-  for (const [name, { state }] of Object.entries(tree)) {
-    if (state === 'completed')
-      await files.completeWorkflowRun(id(name), { duration_ms: 1 }, undefined);
-    else if (state === 'cancelled') await files.cancelWorkflowRun(id(name));
-    else if (typeof state === 'object')
-      await files.pauseWorkflowRun(id(name), {
-        nodeId: 'work',
-        message: '',
-        ...(state.pausedOn.length === 1
-          ? { type: 'child_workflow', childRunId: id(state.pausedOn[0] ?? '') }
-          : { type: 'fan_out', childRunIds: state.pausedOn.map(id) }),
-      });
-  }
+  for (const [name, { state }] of Object.entries(tree)) await leaveIn(files, id(name), state, id);
   return { id, nameOf };
 }
 

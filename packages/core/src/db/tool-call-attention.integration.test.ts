@@ -26,7 +26,9 @@ mock.module('./connection', () => ({
   getDbNotificationListener: () => null,
 }));
 const workflows = await import('./workflows');
+const realRunLiveOwner = { ...(await import('../services/run-live-owner')) };
 mock.module('../services/run-live-owner', () => ({
+  ...realRunLiveOwner,
   isRunOwnedByThisProcess: () => false,
   watchRunLiveOwner: async () => ({ kind: 'attached', handle: { unsubscribe() {} } }),
 }));

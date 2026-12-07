@@ -87,8 +87,7 @@ export function isTerminalRunStatus(status: WorkflowRunStatus): status is RunTer
  * added to the schema is live or terminal, never neither.
  */
 export const LIVE_WORKFLOW_STATUSES: readonly [WorkflowRunStatus, ...WorkflowRunStatus[]] = z
-  .array(workflowRunStatusSchema)
-  .nonempty()
+  .tuple([workflowRunStatusSchema], workflowRunStatusSchema)
   .parse(workflowRunStatusSchema.exclude(TERMINAL_STATUS_TUPLE).options);
 
 /** Cancellation leaves these statuses untouched; failed runs remain cancellable because they can resume. */

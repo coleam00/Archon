@@ -100,7 +100,9 @@ const mockStartRunLiveOwner = mock<typeof RunLiveOwnerModule.startRunLiveOwner>(
     registerTerminationPreparation: () => () => undefined,
   });
 });
+const realRunLiveOwner = { ...(await import('../../services/run-live-owner')) };
 mock.module('../../services/run-live-owner', () => ({
+  ...realRunLiveOwner,
   startRunLiveOwner: mockStartRunLiveOwner,
 }));
 

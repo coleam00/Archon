@@ -45,7 +45,9 @@ export function noOwnerAnswers(): Promise<never> {
 
 /** What a probe of a sub-run's root owner proves; cancel asks when the sub-run's own is silent. */
 export const mockProbeRunOwner = mock<typeof probeRunOwner>(async () => 'absent');
+const realRunLiveOwner = { ...(await import('@archon/core/services/run-live-owner')) };
 mock.module('@archon/core/services/run-live-owner', () => ({
+  ...realRunLiveOwner,
   startRunLiveOwner: mockStartRunLiveOwner,
   // The CLI never executes the run it cancels: cancel is a separate process.
   isRunOwnedByThisProcess: () => false,

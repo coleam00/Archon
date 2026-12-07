@@ -167,7 +167,6 @@ export {
   watchRunLiveOwner,
   requestRunLiveOwnerStop,
   runLiveOwnerPath,
-  probeRunOwner,
   RunLiveOwnerStopUnavailableError,
   RUN_LIVE_OWNER_IPC_TIMEOUT_MS,
 } from './services/run-live-owner';
@@ -178,7 +177,6 @@ export type {
   RunLiveOwnerWatch,
   RunLiveOwnerWatchEvent,
   RunLiveOwnerWatchResult,
-  RunOwnerProbe,
 } from './services/run-live-owner';
 
 // =============================================================================

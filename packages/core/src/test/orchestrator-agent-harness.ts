@@ -1,5 +1,4 @@
 import type * as WorkflowRunSource from '@archon/workflows/run-source';
-import { testRunOwnerLease } from '@archon/workflows/store-conformance';
 /** Shared handleMessage mocks and fixtures; importing registers the suites' module mocks. */
 import type { RunActor } from '../operations/run-authorization';
 import type { ProviderRegistry } from '@archon/provider-contract';
@@ -77,7 +76,12 @@ import type * as WorkflowSourceRoot from '../utils/workflow-source-root';
 import type * as TitleGenerator from '../services/title-generator';
 import type * as Paths from '@archon/paths';
 import type * as UserProviderKeyStore from '../db/user-provider-key-store';
-import type * as RunLiveOwnerModule from '../services/run-live-owner';
+export * from './run-live-owner-mock';
+import {
+  mockCloseRunLiveOwner,
+  mockStartRunLiveOwner,
+  mockWithRunLiveOwner,
+} from './run-live-owner-mock';
 
 mock.module('../workflows/branch-launch-source', () => ({
   withBranchLaunchSource: async (
@@ -135,24 +139,6 @@ export const mockLoadConfig = mock<typeof ConfigLoader.loadConfig>(() =>
 );
 
 export const mockLogger = createMockLogger();
-export const mockCloseRunLiveOwner = mock(() => Promise.resolve());
-const mockRunLiveOwner = (runId: string): RunLiveOwnerModule.RunLiveOwner => ({
-  lease: testRunOwnerLease(runId),
-  close: mockCloseRunLiveOwner,
-  isStopRequested: () => false,
-  registerTerminationPreparation: () => () => undefined,
-});
-export const mockStartRunLiveOwner = mock<typeof RunLiveOwnerModule.startRunLiveOwner>(runId =>
-  Promise.resolve(mockRunLiveOwner(runId))
-);
-export const mockWithRunLiveOwner = mock<typeof RunLiveOwnerModule.withRunLiveOwner>(
-  async (runId, _options, body) => body(mockRunLiveOwner(runId))
-);
-mock.module('../services/run-live-owner', () => ({
-  startRunLiveOwner: mockStartRunLiveOwner,
-  withRunLiveOwner: mockWithRunLiveOwner,
-}));
-
 export const mockEnsureArchonWorkspacesPath = mock(() =>
   Promise.resolve('/home/test/.archon/workspaces')
 );
