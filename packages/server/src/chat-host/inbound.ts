@@ -13,6 +13,7 @@ import {
   type ConversationLockManager,
 } from '@archon/core';
 import * as userDb from '@archon/core/db/users';
+import { parseAllowlist, type Allowlist } from '@archon/core/utils/allowlist';
 import * as workflowDb from '@archon/core/db/workflows';
 import { RunActionForbiddenError } from '@archon/core/operations/run-authorization';
 import {
@@ -77,21 +78,33 @@ export function createMessageErrorHandler(
   };
 }
 
+/**
+ * A plugin's allowlist, read once when the host starts, so an allowlist that names no user
+ * is reported once per plugin whether or not the plugin ever connects. Never logs the value.
+ */
+export function readChatAllowlist(
+  descriptor: ChatPluginDescriptor,
+  log: Pick<ReturnType<typeof createLogger>, 'warn'> = getLog()
+): Allowlist {
+  const allowlist = parseAllowlist(
+    descriptor.allowlist ? process.env[descriptor.allowlist.envVar] : undefined
+  );
+  if (allowlist.misconfigured)
+    log.warn(
+      { plugin: descriptor.id, envVar: descriptor.allowlist?.envVar },
+      'chat.allowlist_no_valid_entry'
+    );
+  return allowlist;
+}
+
 export function registerChatInbound(
   connection: ConnectedChat,
   descriptor: ChatPluginDescriptor,
+  allowlist: Allowlist,
   platform: IPlatformAdapter,
   lockManager: ConversationLockManager,
   platforms: ReadonlyMap<string, IWorkflowPlatform>
 ): void {
-  const configured = descriptor.allowlist ? process.env[descriptor.allowlist.envVar] : undefined;
-  const allowed = new Set(
-    configured
-      ?.split(',')
-      .map(id => id.trim())
-      .filter(Boolean)
-  );
-  const isAllowed = (id: string): boolean => allowed.size === 0 || allowed.has(id);
   const actorFor = async (sender: {
     platformUserId: string;
     displayName?: string;
@@ -100,7 +113,7 @@ export function registerChatInbound(
     return userId ? { kind: 'user', userId } : { kind: 'unidentified' };
   };
   connection.onInbound(async message => {
-    if (!isAllowed(message.sender.platformUserId))
+    if (!allowlist.allows(message.sender.platformUserId))
       return { status: 'rejected', reason: 'not_allowed' };
     const actor = await actorFor(message.sender);
     void lockManager
@@ -261,7 +274,7 @@ export function registerChatInbound(
     return { status: 'refused', message: 'The run action failed. Check the server diagnostics.' };
   };
   connection.onRunAction(async (action): Promise<ChatRunActionResponse> => {
-    if (!isAllowed(action.sender.platformUserId))
+    if (!allowlist.allows(action.sender.platformUserId))
       return { status: 'rejected', reason: 'not_allowed' };
     const actor = await actorFor(action.sender);
     try {

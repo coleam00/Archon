@@ -11,6 +11,7 @@ import {
   toSafeConfig,
   updateGlobalConfig,
 } from './config-loader';
+import { clearLoggedConfigWarnings } from './config-file';
 import { InvalidConfigError } from './config-validation';
 import { loadProviderConcurrencyCaps } from './provider-concurrency';
 import {
@@ -280,6 +281,7 @@ workflows:
     });
 
     test('parses deprecated quota settings at the persisted timestamp bound, with a warning', async () => {
+      clearLoggedConfigWarnings();
       mockFsReadFile.mockResolvedValue(`
 workflows:
   quotaFallbackDelayMs: 31536000000000
@@ -294,11 +296,13 @@ workflows:
       });
       expect(mockLogger.warn).toHaveBeenCalledWith(
         expect.objectContaining({
-          warning: expect.stringContaining(
-            'workflows.quotaFallbackDelayMs, workflows.quotaDeadlineMs are deprecated and have no effect'
-          ),
+          details: [
+            expect.stringContaining(
+              'workflows.quotaFallbackDelayMs, workflows.quotaDeadlineMs are deprecated and have no effect'
+            ),
+          ],
         }),
-        'config.workflows_quota_keys_deprecated'
+        'config.keys_ignored'
       );
     });
 
@@ -504,28 +508,17 @@ recommendedWorkflows:
       expect(config.recommendedWorkflows).toBeUndefined();
     });
 
-    test('trims entries and drops non-strings / empties without throwing', async () => {
-      mockFsReadFile.mockResolvedValue(`
-recommendedWorkflows:
-  - "  archon-plan  "
-  - ""
-  - 42
-  - archon-ship
-`);
-
-      const config = await loadRepoConfig('/test/repo');
-
-      expect(config.recommendedWorkflows).toEqual(['archon-plan', 'archon-ship']);
-    });
-
-    test('coerces non-array recommendedWorkflows to undefined without throwing', async () => {
-      mockFsReadFile.mockResolvedValue(`
-recommendedWorkflows: "archon-plan"
-`);
-
-      const config = await loadRepoConfig('/test/repo');
-
-      expect(config.recommendedWorkflows).toBeUndefined();
+    test('trims entries, and refuses a list that is not of names', async () => {
+      mockFsReadFile.mockResolvedValue('recommendedWorkflows:\n  - "  archon-plan  "\n');
+      expect((await loadRepoConfig('/test/repo')).recommendedWorkflows).toEqual(['archon-plan']);
+      for (const bad of [
+        'recommendedWorkflows: "archon-plan"',
+        'recommendedWorkflows: [42]',
+        'recommendedWorkflows: [""]',
+      ]) {
+        mockFsReadFile.mockResolvedValue(bad);
+        await expect(loadRepoConfig('/test/repo')).rejects.toThrow(/recommendedWorkflows/);
+      }
     });
   });
 
@@ -943,8 +936,9 @@ concurrency:
         updateGlobalConfig({ concurrency: { providers: { codex: 2 } } })
       ).rejects.toThrow(/concurrency\.providers\.claude/);
       expect(mockFsWriteFile).not.toHaveBeenCalled();
-      // Loading stays permissive: only admission and writes refuse a bad cap.
-      await expect(loadGlobalConfig()).resolves.toMatchObject({ botName: 'MyBot' });
+      // A cap that is not a positive whole number refuses the load too; a provider that is
+      // not registered is host state, which only admission and writes check.
+      await expect(loadGlobalConfig()).rejects.toThrow(/concurrency\.providers\.claude/);
     });
 
     test('a patch that repairs the provider caps keeps the valid cap and every unrelated key, and admission reads it', async () => {

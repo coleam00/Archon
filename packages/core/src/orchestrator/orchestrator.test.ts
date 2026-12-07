@@ -34,6 +34,7 @@ import type * as ConfigLoader from '../config/config-loader';
 import type * as WorkflowDiscovery from '@archon/workflows/workflow-discovery';
 import type * as WorkflowExecutor from '@archon/workflows/executor';
 import type * as WorkflowRouter from '@archon/workflows/router';
+import { quoteCommandArg } from '../utils/command-args';
 import type * as WorkflowSourceRoot from '../utils/workflow-source-root';
 import type * as IsolationResolver from './dispatch/isolation-resolver';
 import type * as BackgroundDispatch from './dispatch/background';
@@ -1583,7 +1584,7 @@ describe('orchestrator-agent handleMessage', () => {
           expect(mockRegisterRepository).not.toHaveBeenCalled();
           expect(platform.sendMessage).toHaveBeenCalledWith(
             'chat-456',
-            `Not a git repository: ${canonicalPath}\nTo register it as a folder project, run /register-project --folder "my-app" "${canonicalPath}"`
+            `Not a git repository: ${canonicalPath}\nTo register it as a folder project, run /register-project --folder "my-app" ${quoteCommandArg(canonicalPath)}`
           );
         } finally {
           if (trace) {

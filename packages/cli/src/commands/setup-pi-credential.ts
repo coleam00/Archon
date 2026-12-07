@@ -13,7 +13,11 @@ import { existsSync, readFileSync } from 'fs';
 import { join } from 'path';
 import { cancel, confirm, isCancel, log, note, select } from '@clack/prompts';
 import { parse as parseDotenv } from 'dotenv';
-import { parse as parseYaml } from 'yaml';
+import {
+  type ConfigFileScope,
+  logConfigWarnings,
+  readConfigFileAtSync,
+} from '@archon/core/config/config-file';
 import { getArchonHome } from '@archon/paths';
 import { resolveScopedEnvPath } from './setup-env';
 import { cancelSetup, exitSetup, type SetupConfig } from './setup-shared';
@@ -30,13 +34,19 @@ function readEnvFile(path: string): Record<string, string> {
   return existsSync(path) ? parseDotenv(readFileSync(path, 'utf8')) : {};
 }
 
-/** A parsed YAML file, or undefined when it is missing or unparseable; the latter is reported. */
-function readYamlFile(path: string): unknown {
-  if (!existsSync(path)) return undefined;
+/**
+ * A config file read through the config file schema, or undefined when it is missing or
+ * does not load; the latter is reported.
+ */
+function readConfigFile(path: string, scope: ConfigFileScope): unknown {
   try {
-    return parseYaml(readFileSync(path, 'utf8'));
-  } catch {
-    log.warning(`Could not parse ${path}, so setup could not check it for a key.`);
+    const read = readConfigFileAtSync(path, scope);
+    if (read) logConfigWarnings(path, scope, read.warnings);
+    return read?.config;
+  } catch (error) {
+    log.warning(
+      `Could not load ${path} (${(error as Error).message}), so setup could not check it for a key.`
+    );
     return undefined;
   }
 }
@@ -76,9 +86,9 @@ function keyPlaces(target: PiCredentialTarget, inheritedEnv: NodeJS.ProcessEnv):
   );
   const otherEnv = otherEnvPath === target.targetEnvPath ? {} : readEnvFile(otherEnvPath);
   const homeConfigPath = join(getArchonHome(), 'config.yaml');
-  const homeConfig = readYamlFile(homeConfigPath);
+  const homeConfig = readConfigFile(homeConfigPath, 'global');
   const repoConfigPath = join(target.repoPath, '.archon', 'config.yaml');
-  const repoConfig = readYamlFile(repoConfigPath);
+  const repoConfig = readConfigFile(repoConfigPath, 'repo');
   return [
     { place: 'your shell environment', keyOf: name => inheritedEnv[name] },
     { place: target.targetEnvPath, keyOf: name => saved[name] },

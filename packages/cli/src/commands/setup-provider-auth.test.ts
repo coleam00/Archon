@@ -175,6 +175,15 @@ describe('writeHomePiModelConfig', () => {
     });
   });
 
+  it.each(['concurrency:\n  maxConversations: wrong\n', 'concurrency:\n  runs: 0\n'])(
+    'saves the model when a concurrency setting it does not affect is invalid: %j',
+    async original => {
+      writeFileSync(configPath(), original);
+      await writeHomePiModelConfig('xai/grok-4.7');
+      expect(piModel()).toBe('xai/grok-4.7');
+    }
+  );
+
   it.each(['assistants: null\n', 'assistants:\n  pi: null\n'])(
     'creates a mapping for null defaults in %j',
     async original => {

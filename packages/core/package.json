@@ -35,7 +35,9 @@
     "./handlers/register-local-project": "./src/handlers/register-local-project.ts",
     "./config/config-loader": "./src/config/config-loader.ts",
     "./config/store-selection": "./src/config/store-selection.ts",
-    "./config/retention-config": "./src/config/retention-config.ts"
+    "./config/retention-config": "./src/config/retention-config.ts",
+    "./config/config-file": "./src/config/config-file.ts",
+    "./config/config-inspect": "./src/config/config-inspect.ts"
   },
   "scripts": {
     "test": "bun run ../../scripts/package-tests.ts",

@@ -93,6 +93,10 @@ const keyClassifications = {
     kind: 'unavailable',
     reason: 'recommended workflows are listing-only and have no run consumer',
   },
+  forge: {
+    kind: 'unavailable',
+    reason: 'forge plugins are install-scoped and found before a run starts',
+  },
 } as const satisfies Record<ConfigKey, KeyClassification>;
 
 export const workflowRunConfigKeys = Object.entries(keyClassifications)

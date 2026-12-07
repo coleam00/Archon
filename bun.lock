@@ -153,6 +153,7 @@
         "@archon/paths": "workspace:*",
         "@archon/provider-contract": "workspace:*",
         "@archon/workflows": "workspace:*",
+        "zod": "^4.4.3",
       },
       "peerDependencies": {
         "typescript": "^5.0.0",

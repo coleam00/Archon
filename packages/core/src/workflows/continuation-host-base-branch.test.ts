@@ -106,7 +106,12 @@ async function resumeAndResolveChild(
   await resumeWorkflowContinuation(
     {
       engine,
-      deps: { store: { getWorkflowRun: async () => resumedRun } },
+      deps: {
+        store: {
+          getWorkflowRun: async () => resumedRun,
+          readCheckoutRefusal: async () => undefined,
+        },
+      },
       records: {
         codebases: {
           getCodebase: async () => ({
