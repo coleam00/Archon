@@ -174,6 +174,8 @@ function AskRow({
   startOpen: boolean;
 }): ReactElement {
   const [open, setOpen] = useState(startOpen);
+  // Once opened the child stays mounted, hidden while closed, so an answer being written is kept.
+  const [opened, setOpened] = useState(startOpen);
   const anchor = itemAsksAnchor(row.key);
   const childId = `${anchor}-child`;
   return (
@@ -181,7 +183,7 @@ function AskRow({
       data-needs-row={row.key}
       data-item-key={row.newest.item?.key}
       // The opened ask section carries the anchor itself; one id on the page.
-      id={open ? undefined : anchor}
+      id={opened ? undefined : anchor}
       className="relative overflow-hidden rounded-console-12 border border-border bg-surface"
     >
       {/* The open row's marker is a filled bar, not a border colour: the console theme sets
@@ -196,12 +198,14 @@ function AskRow({
         open={open}
         childId={childId}
         onToggle={() => {
-          setOpen(value => !value);
+          setOpen(!open);
+          setOpened(true);
         }}
       />
-      {open ? (
+      {opened ? (
         <div
           id={childId}
+          hidden={!open}
           data-needs-child
           className="border-t border-border bg-surface-inset py-3 pl-11 pr-3"
         >

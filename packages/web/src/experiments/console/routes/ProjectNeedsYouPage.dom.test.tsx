@@ -100,7 +100,12 @@ test('a row header opens its ask section as the row child, and closes it again',
 
   await press(header);
   expect(header?.getAttribute('aria-expanded')).toBe('false');
-  expect(row?.querySelector('[data-needs-child]')).toBeNull();
+  // Hidden, not removed: an answer being written in it is still there when the row reopens.
+  expect(child?.isConnected).toBe(true);
+  expect(child?.hasAttribute('hidden')).toBe(true);
+  await press(header);
+  expect(child?.isConnected).toBe(true);
+  expect(child?.hasAttribute('hidden')).toBe(false);
 });
 
 test('Show all takes the filter away: every item shows and the bar goes', async () => {

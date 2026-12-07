@@ -162,6 +162,8 @@ export function OverviewPage(): ReactElement {
       : waiting.error === undefined
         ? 'reading'
         : 'failed';
+  const unread =
+    asks === 'failed' ? attentionError : needYou === 'failed' ? waiting.error : undefined;
   return (
     <section className="flex h-full min-h-0 flex-col">
       <header className="flex flex-col gap-3 border-b border-border px-4 py-4 md:px-6">
@@ -197,8 +199,14 @@ export function OverviewPage(): ReactElement {
           >
             {/* The count is the project's, so it is drawn once, under the first pack's tiles,
                 and so is the word that it could not be read. */}
-            {index !== 0 ? null : asks === 'failed' && attentionError !== undefined ? (
-              <AsksUnread error={attentionError} retry={refetchAttention} />
+            {index !== 0 ? null : unread !== undefined ? (
+              <AsksUnread
+                error={unread}
+                retry={() => {
+                  refetchAttention();
+                  waiting.refetch();
+                }}
+              />
             ) : (
               <NeedsYouLine
                 projectId={projectId}

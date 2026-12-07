@@ -93,6 +93,14 @@ test('an Overview whose asks could not be read says so once, and its need-you ti
   expect(page.querySelector('[data-pack-map]')).not.toBeNull();
 });
 
+test('an Overview whose project list alone could not be read says so, with a retry', async () => {
+  seedPack();
+  noAsks();
+  const page = await mountOverview();
+  expect(page.querySelector('[data-number="need-you"] [data-value-unread]')).not.toBeNull();
+  expect(page.querySelectorAll('[data-asks-unread] button').length).toBe(1);
+});
+
 test('a failed re-read of the asks keeps the asks read before on the Overview, with no alert (#258)', async () => {
   seedPack();
   const ask: ItemAsk = {

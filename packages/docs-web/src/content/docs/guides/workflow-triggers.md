@@ -26,7 +26,7 @@ The console's **Needs you** page lists everything that waits on you across the i
 
 If stored run data cannot be read, the console shows a separate repair advisory without answer or abandon controls. These runs receive no browser or chat attention notice. Operator logs identify the unreadable runs without exposing stored origin contents; repair the data and read again. See [incomplete attention reads](/getting-started/operate/#the-queue-contract).
 
-Keep the console open to receive live updates from runs started by another process. **Dismiss**, in the banner only, hides an occurrence for this browser session; reloading or a new pause brings it back. Resuming still requires the server to have access to the run's working path.
+Keep the console open to receive live updates from runs started by another process. **Dismiss** on a paused run, in the banner only, hides that occurrence for this browser session; reloading or a new pause brings it back. Resuming still requires the server to have access to the run's working path.
 
 ## Get notified with the console closed
 
