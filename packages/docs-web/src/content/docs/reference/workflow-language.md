@@ -95,10 +95,10 @@ A node without `depends_on` starts in the first layer. A node starts when every 
 
 | Field | Type | Description |
 |-------|------|-------------|
-| `command` | string | Command name. Packaged workflows resolve it only from their own `commands/`; legacy workflows use shared repo → home → bundled lookup. Optional `with:` binds upstream values by name into the file's `$INPUTS.<name>` surface. See [Binding values into command and script nodes](#binding-values-into-command-and-script-nodes) |
+| `command` | string | Command name. Packaged workflows resolve it from their own `commands/`, then the pack's `.shared/commands/` when their own file is absent; legacy workflows use shared repo → home → bundled lookup. A command file that is empty or only whitespace fails the workflow when it loads: `Node '<id>' field 'command': Command file is empty: <file>`, or `field 'loop.command'` for a loop. A command inside an included block is reported on its flattened node id, such as `inc__plan`. One inside a loop group or a fanned-out block is reported on its path from the top level, with ids joined by `/`, such as `a__fan/fan__ask`. `archon validate` reports `Command file is empty: <file>` on that node and field. A run admitted before the file was emptied fails at that node instead. Optional `with:` binds upstream values by name into the file's `$INPUTS.<name>` surface. See [Binding values into command and script nodes](#binding-values-into-command-and-script-nodes) |
 | `prompt` | string | Inline prompt string |
 | `bash` | string | Shell script (no AI). Stdout captured as `$nodeId.output`; successful stdout is also stored in `node_completed.data.node_output` as an audit preview capped at 32 KiB (UTF-8 bytes). Optional `timeout` (ms; without one the node runs until it exits); `on_timeout: skip` makes a timeout skipped instead of failed |
-| `script` | string | TypeScript/JavaScript (via `bun`) or Python (via `uv`): inline code or named reference. Packaged workflows resolve named scripts from their own `scripts/`, then the pack's `.shared/scripts/`; legacy workflows use shared script directories. Stdout captured as `$nodeId.output`. Requires `runtime: bun` or `runtime: uv`. Optional `deps` (uv only) and `timeout` (ms; without one the node runs until it exits); `on_timeout: skip` makes a timeout skipped instead of failed; optional `with:` binds upstream values by name into `INPUTS_<UPPER_SNAKE>` env vars. See [Binding values into command and script nodes](#binding-values-into-command-and-script-nodes). See [Script Nodes](/guides/script-nodes/) |
+| `script` | string | TypeScript/JavaScript (via `bun`) or Python (via `uv`): inline code or named reference. Packaged workflows resolve named scripts from their own `scripts/`, then the pack's `.shared/scripts/`; legacy workflows use shared script directories. Stdout captured as `$nodeId.output`. Requires `runtime: bun` or `runtime: uv`; for a named script the runtime must be the one its file's extension implies (`.ts`/`.js` for `bun`, `.py` for `uv`), or the workflow fails to load with an error naming the node, the file, and both runtimes (a name produced by a substitution is checked when the node runs, with the same error). Optional `deps` (uv only) and `timeout` (ms; without one the node runs until it exits); `on_timeout: skip` makes a timeout skipped instead of failed; optional `with:` binds upstream values by name into `INPUTS_<UPPER_SNAKE>` env vars. See [Binding values into command and script nodes](#binding-values-into-command-and-script-nodes). See [Script Nodes](/guides/script-nodes/) |
 | `loop` | object | Iterative AI prompt until a declared completion condition is met. Reaching `max_iterations` unmet fails the node, or completes it with the last output under `on_exhausted: complete`. See [Loop Nodes](/guides/loop-nodes/) |
 | `loop_group` | object | Multi-node sub-DAG body repeated per iteration until a declared completion condition is met. Takes `on_exhausted` like `loop`. See [Cross-Node Loops](/guides/loop-nodes/#cross-node-loops-with-loop_group) |
 | `approval` | object | **Deprecated.** Use `wait: { attention: <message>, form: approval }` instead. See [Migrating from approval gates](/guides/approval-nodes/#migrating-from-approval-gates) |
@@ -306,7 +306,7 @@ The session is the node's own:
 
 Every round writes its session under the item, so a later run, or a [failure resume](/guides/loop-nodes/#resume) that restarts mid-loop, continues the newest round. A pause inside the loop (an attention wait, a durable wait, an approval) keeps the cursor, and the next round continues it.
 
-A recorded session that ran on another provider or model than the node now resolves to is not continued. The node starts fresh, the run records a `node_session_not_continued` event with `reason: provider_changed` or `model_changed` and both pairs, and posts a notice naming them. A provider without `sessionFork` continues between rounds but starts fresh across runs, with `reason: no_fork`. Sessions are kept one per provider, and a store may record their time to the second, so two providers' sessions can tie as the newest; neither is then provably the last, and the node starts fresh with `reason: ambiguous`. A provider without `sessionResume` cannot use `same`: the workflow fails to load when the provider is written in the file, and the node fails when it runs otherwise. A failed lookup runs the node fresh and posts a notice.
+A recorded session that ran on another provider or model than the node now resolves to is not continued. The node starts fresh, the run records a `node_session_not_continued` event with `reason: provider_changed` or `model_changed` and both pairs, and posts a notice naming them. A provider without `sessionFork` continues between rounds but starts fresh across runs, with `reason: no_fork`. Sessions are kept one per provider, and a store may record their time to the second, so two providers' sessions can tie as the newest; neither is then provably the last, and the node starts fresh with `reason: ambiguous`. A provider without `sessionResume` cannot use `same`: `archon validate workflows` reports it as an error for the provider the node resolves to, and a run refuses to start before any node runs. A failed lookup runs the node fresh and posts a notice.
 
 `same` is a different thing from `shared` and from `persist_session`. `shared` continues the previous sequential node's session in this run. `persist_session` continues a node across runs launched from one conversation; `same` continues it across runs on one item, which a CLI or trigger run has too. A node cannot declare both.
 
@@ -534,6 +534,7 @@ there is no prior output, so it resolves to `''` and the non-empty equality abov
   (the loader rejects it), so `$INPUTS.x` always means an input.
 - A reference-resolution error in a condition fails the node. For an include gate, it fails the entry node with the include name and reference diagnostic; descendants are skipped with `when_condition_parse_error`, retaining the include and expression in the cause. Real runs report the descendant skips once per boundary; dry runs show the same failure and skip diagnostics.
 - Invalid or unsupported expression syntax is rejected when workflows load and by `archon validate workflows`.
+- A quoted right-hand side is a literal, even when it looks like a reference: `$a.output.status == '$ghost.x'` compares the field to the text `$ghost.x`, and `ghost` does not have to be a node. Only the left-hand side of a comparison references a node or input. Inlining a block with `include:` renames the node ids on left-hand sides and leaves quoted literals as written; `$INPUTS.<name>` inside a literal is still the include-time input macro (see [`$INPUTS` in `when:` conditions](#inputs-in-when-conditions)).
 - A numeric operator (`<`, `>`, `<=`, `>=`) needs a number on the right-hand side, quoted or bare; any other literal is rejected at load. If the left-hand value is not a number at run time, the node is skipped (fail-closed).
 - Grouping parentheses are not supported. Use AND/OR precedence or compute a decision in a `script:` node and gate on its scalar output.
 - Skipped nodes propagate their skipped state to dependants
@@ -1261,7 +1262,7 @@ Two runs of the same workflow in the same scope can run at the same time. Neithe
 
 - When a run starts, it reads the scope's persisted sessions once. Each `persist_session` node continues from that copy, not from a session another run saved after this run started.
 - The node continues the saved session only when its provider can **fork** it (declares `sessionFork: true`). The fork is a new session with the saved history, so the saved one stays unchanged. Claude, Codex and Pi fork.
-- A provider that cannot fork would resume the saved session in place, so two runs could append to one conversation. Instead, the node does not continue it. The run records a `node_session_not_continued` workflow event naming the session it skipped (an 8-character preview) and posts a notice in the conversation. `archon validate workflows` also warns before any run, but only for a node whose provider is written in the workflow file itself; a node from an included block, or one whose provider comes from config defaults or a `model:` alias, is checked only when it runs. A `persist_session` node on such a provider does not carry context between runs; pass state between runs through artifacts instead.
+- A provider that cannot fork would resume the saved session in place, so two runs could append to one conversation. Instead, the node does not continue it. The run records a `node_session_not_continued` workflow event naming the session it skipped (an 8-character preview) and posts a notice in the conversation. `archon validate workflows` also warns before any run, for the provider the node resolves to, including one from config defaults or a `model:` tier or alias. A `persist_session` node on such a provider does not carry context between runs; pass state between runs through artifacts instead.
 - When a node finishes with a session, that session becomes the saved one. With overlapping runs, the run whose node finished last wins. A node that finishes without a session id leaves the saved session as it was.
 
 ### Workflow-level default
@@ -1275,7 +1276,7 @@ nodes:
 
 ### Capability requirement
 
-The resolved provider must declare `sessionResume: true` in its capabilities. The loader rejects workflows that set `persist_session: true` against a non-resume-capable provider at the explicit-provider level; the executor catches the implicit-default-provider case at runtime. Continuing a session across runs also needs `sessionFork: true`; see [Concurrent runs](#concurrent-runs).
+The resolved provider must declare `sessionResume: true` in its capabilities, and so must the provider of a `context: same` node. The check uses the provider the node resolves to, so a `model:` tier or alias counts: `archon validate workflows` reports a provider without it as an error, and a run refuses to start before any node runs. The workflow still loads, because loading does not know the install's config defaults, tiers or aliases. Continuing a session across runs also needs `sessionFork: true`; see [Concurrent runs](#concurrent-runs).
 
 ### Supported node types
 
@@ -3924,7 +3925,7 @@ Consequences worth planning for:
 
 | `join` | The node succeeds when… | `$<id>.output` |
 |--------|------------------------|----------------|
-| `all_done` (default) | every child reached a terminal state and at least one child run was created (or the item list was empty) | JSON array in item order: each element is the child's **result value** (a structured child's terminal payload lands as the object itself, single-encoded; a text child's output stays the raw string), with each failed/cancelled child represented as `{ archon_failed: true, error, status }` in its slot |
+| `all_done` (default) | every child reached a terminal state and at least one child run was created (or the item list was empty) | JSON array in item order: each element is the child's **result value** (a structured child's terminal payload lands as the object itself, single-encoded; a text child's output stays the raw string, even when it looks like JSON), with each failed/cancelled child represented as `{ archon_failed: true, error, status }` in its slot |
 | `all_success` | every child completed | same array; any failed or cancelled child fails the node instead |
 | `first_success` | never (load error) | Racing: **rejected**, not deferred. See below. Rejected at load rather than silently treated as another join |
 
@@ -4219,7 +4220,9 @@ What you get, compared with the `workflow:` fan-out above:
   aggregate value, and `$INPUTS` binding follows the block's declared `inputs:`. The item
   binding named by `fan_out.as` is required; there is no implicit `$ARGUMENTS` fallback.
 - **Ordered aggregate.** `$<id>.output` is a JSON array of the instances' terminal outputs
-  **in item order**, not completion order; under `join: all_done` a failed instance
+  **in item order**, not completion order. Elements are built as on a `workflow:` fan-out:
+  an instance's structured output lands as the value itself, and a text-only instance's
+  output stays a string, even when it looks like JSON; under `join: all_done` a failed instance
   contributes the `{ archon_failed: true, error, status }` marker. An empty item list
   completes immediately with `[]`. Under `join: all_success` any failed instance fails the
   node.
@@ -4552,7 +4555,7 @@ nodes:
 
 A list is how a bundled workflow names the concern each node serves without requiring you to configure it. Set the alias persistently with `archon ai alias set @reviewer codex gpt-6.1-sol`, or for one run with `archon workflow run ... --model @reviewer=codex/gpt-6.1-sol`. A run binding of an alias that no config defines must name its provider.
 
-Tier and alias refs resolve to a provider, model and optional `effort`. If a workflow or node sets `provider:` and a model ref that resolves to a different provider, Archon warns and uses the provider from the resolved preset. Literal model strings keep the normal provider chain (`node.provider ?? workflow.provider ?? config.assistant`).
+Tier and alias refs resolve to a provider, model and optional `effort`. If a workflow or node sets `provider:` and a model ref that resolves to a different provider, Archon warns and uses the provider from the resolved preset; `archon validate workflows` reports the same warning. A conflict set at workflow level is reported once for the workflow, not for each node that inherits it. Literal model strings keep the normal provider chain (`node.provider ?? workflow.provider ?? config.assistant`).
 
 Archon keeps no allow-list of literal model ids. The provider's API decides at request time, and a rejected id fails the node with the SDK's error. Pair a provider-specific literal with an explicit `provider:` on the workflow or node, and use tiers for cross-provider defaults. Claude accepts family aliases such as `sonnet`, full model ids, context-window forms such as `opus[1m]`, and `inherit` to reuse the previous session's model. Pi model refs take the form `<backend>/<model-id>`, such as `google/gemini-2.5-pro`.
 

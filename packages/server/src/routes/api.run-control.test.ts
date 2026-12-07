@@ -18,6 +18,7 @@ import {
   mockFindChildRuns,
   mockSignalWorkflowWait,
   mockResolveRunWorkflow,
+  realResolveRunWorkflow,
   mockReclaimContainerEnv,
   mockRequestDetachedRunStop,
   mockHydrateResumableRun,
@@ -30,7 +31,8 @@ import {
   MOCK_PAUSED_RUN,
 } from '../test/api-workflow-runs-harness';
 import { RUN_ACTIONS } from '@archon/core/operations/run-authorization';
-import { describe, test, expect, beforeEach, afterEach, spyOn } from 'bun:test';
+import { describe, test, expect, beforeEach, afterEach, spyOn, type Mock } from 'bun:test';
+import { discoverWorkflowsWithConfig } from '@archon/workflows/workflow-discovery';
 import { WorkflowRunDeleteRefusedError } from '@archon/workflows/store';
 import type { RunActor } from '@archon/core';
 import * as sqlHost from '@archon/core/workflows/sql-host';
@@ -484,15 +486,175 @@ describe('POST /api/workflows/runs/:runId/resume', () => {
       parent_conversation_id: null,
       working_path: '/tmp/worktrees/run-released',
     });
-    const released = new ResumeCheckoutReleasedError('run-released');
+    const released = new ResumeCheckoutReleasedError('run-released', 'failed', true, null);
     mockHydrateResumableRun.mockRejectedValueOnce(released);
     const { app } = makeApp();
     const response = await app.request('/api/workflows/runs/run-released/resume', {
       method: 'POST',
     });
     expect(response.status).toBe(409);
+    expect(await response.json()).toEqual({ error: released.message });
+    expect(mockExecuteWorkflow).not.toHaveBeenCalled();
+  });
+
+  test("returns 409 with the holder when another run holds the run's item", async () => {
+    const { WorkflowItemHeldError } = await import('@archon/workflows/store');
+    mockGetWorkflowRun.mockResolvedValue({
+      ...MOCK_FAILED_RUN,
+      origin: null,
+      conversation_id: null,
+      parent_conversation_id: null,
+      working_path: '/tmp/worktrees/run-held',
+    });
+    const held = new WorkflowItemHeldError('run-held', 'holder-run', 'fix-issue', 'issue-7');
+    mockHydrateResumableRun.mockRejectedValueOnce(held);
+    const { app } = makeApp();
+    const response = await app.request('/api/workflows/runs/run-held/resume', { method: 'POST' });
+    expect(response.status).toBe(409);
     const body = (await response.json()) as { error: string };
-    expect(body.error).toBe(released.message);
+    expect(body.error).toContain('holder-run');
+    expect(body.error).not.toContain('outside the web UI');
+    expect(mockExecuteWorkflow).not.toHaveBeenCalled();
+  });
+
+  test('an unexpected failure while resuming is a server error, not a refusal', async () => {
+    mockGetWorkflowRun.mockResolvedValue({
+      ...MOCK_FAILED_RUN,
+      origin: null,
+      conversation_id: null,
+      parent_conversation_id: null,
+      working_path: '/tmp/worktrees/run-db-down',
+    });
+    mockHydrateResumableRun.mockRejectedValueOnce(new Error('connection refused'));
+    const { app } = makeApp();
+    const response = await app.request('/api/workflows/runs/run-db-down/resume', {
+      method: 'POST',
+    });
+    expect(response.status).toBe(500);
+    const body = (await response.json()) as { error: string };
+    expect(body.error).not.toContain('archon workflow resume');
+  });
+
+  const headlessFailedRun = (id: string) => ({
+    ...MOCK_FAILED_RUN,
+    id,
+    origin: null,
+    conversation_id: null,
+    parent_conversation_id: null,
+    working_path: `/tmp/worktrees/${id}`,
+  });
+
+  test.each([
+    [
+      'retired run files',
+      400,
+      async () => {
+        const { RunFilesRetiredError } = await import('@archon/workflows/schemas/workflow-run');
+        return new RunFilesRetiredError('Run-file retention retired run run-x.');
+      },
+    ],
+    [
+      'a claim lost to a running owner',
+      409,
+      async () => {
+        const { WorkflowNotResumableError } = await import('@archon/workflows/store');
+        return new WorkflowNotResumableError('run-x', 'running');
+      },
+    ],
+    [
+      'a full run limit',
+      409,
+      async () => {
+        const { RunLimitError } = await import('@archon/workflows/store');
+        return new RunLimitError({ limit: 1, live: 1 });
+      },
+    ],
+  ] as const)(
+    'a resume refused for %s after the precheck answers %i with the reason',
+    async (_name, status, makeError) => {
+      const thrown = await makeError();
+      mockGetWorkflowRun.mockResolvedValue(headlessFailedRun('run-x'));
+      mockHydrateResumableRun.mockRejectedValueOnce(thrown);
+      const { app } = makeApp();
+      const response = await app.request('/api/workflows/runs/run-x/resume', { method: 'POST' });
+      expect(response.status).toBe(status);
+      const body = (await response.json()) as { error: string };
+      expect(body.error).not.toContain('outside the web UI');
+      expect(body.error.length).toBeGreaterThan(0);
+      expect(mockExecuteWorkflow).not.toHaveBeenCalled();
+    }
+  );
+
+  test('a precheck refusal answers 400 and neither dispatches nor executes', async () => {
+    const answerWait = {
+      ...MOCK_PAUSED_RUN,
+      id: 'run-awaiting',
+      parent_conversation_id: null,
+      working_path: '/tmp/worktrees/run-awaiting',
+      metadata: {
+        wait: {
+          owner: 'node',
+          nodeId: 'ask',
+          kind: 'attention',
+          waitingSince: '2026-10-14T10:00:00.000Z',
+          message: 'Which base?',
+          pauseId: 'pause-1',
+          form: 'select',
+          options: [{ id: 'main' }],
+        },
+      },
+    };
+    const unreachable = {
+      ...MOCK_RUNNING_RUN,
+      id: 'run-unreachable',
+      parent_conversation_id: null,
+      metadata: { execution_owner: { host: 'build-box', pid: 4242 } },
+    };
+    const liveId = `run-live-${crypto.randomUUID()}`;
+    const owner = await startRunLiveOwner(liveId);
+    try {
+      for (const run of [
+        answerWait,
+        unreachable,
+        { ...MOCK_RUNNING_RUN, id: liveId, parent_conversation_id: null },
+      ]) {
+        mockGetWorkflowRun.mockResolvedValue(run);
+        const { app } = makeApp();
+        const response = await app.request(`/api/workflows/runs/${run.id}/resume`, {
+          method: 'POST',
+        });
+        expect(response.status).toBe(400);
+        // The precheck refuses before the headless path looks up any conversation.
+        expect(mockGetConversationById).not.toHaveBeenCalled();
+      }
+    } finally {
+      await owner.close();
+    }
+    expect(mockHandleMessage).not.toHaveBeenCalled();
+    expect(mockHydrateResumableRun).not.toHaveBeenCalled();
+    expect(mockExecuteWorkflow).not.toHaveBeenCalled();
+  });
+
+  test('a workflow discovery failure is a server error, not the CLI hint', async () => {
+    mockGetWorkflowRun.mockResolvedValue({
+      ...MOCK_FAILED_RUN,
+      origin: null,
+      conversation_id: null,
+      parent_conversation_id: null,
+      working_path: '/tmp/worktrees/run-config-eio',
+    });
+    // The real resolver runs; only discovery (mocked by the harness) fails, as a config read would.
+    mockResolveRunWorkflow.mockImplementationOnce(realResolveRunWorkflow);
+    (discoverWorkflowsWithConfig as Mock<typeof discoverWorkflowsWithConfig>).mockRejectedValueOnce(
+      Object.assign(new Error('EIO: i/o error, read'), { code: 'EIO' })
+    );
+    const { app } = makeApp();
+    const response = await app.request('/api/workflows/runs/run-config-eio/resume', {
+      method: 'POST',
+    });
+    expect(response.status).toBe(500);
+    const body = (await response.json()) as { error: string };
+    expect(body.error).not.toContain('archon workflow resume');
     expect(mockExecuteWorkflow).not.toHaveBeenCalled();
   });
 
@@ -535,6 +697,7 @@ describe('POST /api/workflows/runs/:runId/resume', () => {
     });
     expect(response.status).toBe(400);
     const body = (await response.json()) as { error: string };
+    expect(body.error).toContain('workflow deleted');
     expect(body.error).toContain('archon workflow resume run-uuid-4');
     expect(mockHandleMessage).not.toHaveBeenCalled();
     expect(mockResolveRunWorkflow).toHaveBeenCalledTimes(1);

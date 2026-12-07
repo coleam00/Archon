@@ -55,6 +55,13 @@ export {
   WorktreeRegistrationChangedError,
   WorktreeRemovalInProgressError,
 } from './types';
+export type {
+  CheckoutHolder,
+  CheckoutRemoval,
+  CheckoutRemovalLease,
+  FailedRunRelease,
+  WaitingHandoff,
+} from './types';
 
 // --- Backend seam (folder projects) ---
 export { resolveFolderBackend } from './backend-router';

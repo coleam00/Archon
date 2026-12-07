@@ -57,7 +57,11 @@ import {
   validateWorkflowResultContract,
 } from './loader/contracts';
 import { resolveWorkflow } from './graph-plan';
-import { attachForwardedFanOutWith, type IncludeCommandContent } from './compiled-command';
+import {
+  attachComposedFanOutBody,
+  attachForwardedFanOutWith,
+  type IncludeCommandContent,
+} from './compiled-command';
 import { IncludeExpansionError } from './include/expansion-error';
 import {
   boundaryIdComponent,
@@ -400,7 +404,7 @@ function expandComposeFanOut(
   // Exercise the exact ordinary-include instantiation once at load time. Width is
   // still deferred, but the block's input contract and packaged command resources
   // are static and must fail before upstream nodes can spend.
-  const { forwardedSettings } = instantiateResolvedInclude(
+  const { forwardedSettings, namespaced } = instantiateResolvedInclude(
     {
       id: node.id,
       kind: 'include',
@@ -420,6 +424,7 @@ function expandComposeFanOut(
   // supply, and each runtime item receives what it supplied. A forward still standing at
   // run time is left to each item's own same-pack instantiation (planComposeInstances).
   if (forwardedSettings.length === 0) {
+    attachComposedFanOutBody(node, namespaced);
     list.expandedNodes.push(node);
     return;
   }
@@ -431,6 +436,7 @@ function expandComposeFanOut(
     },
   };
   attachForwardedFanOutWith(forwarding, forwardedSettings);
+  attachComposedFanOutBody(forwarding, namespaced);
   list.expandedNodes.push(forwarding);
 }
 

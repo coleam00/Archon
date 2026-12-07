@@ -1426,6 +1426,15 @@ export interface paths {
             'application/json': components['schemas']['Error'];
           };
         };
+        /** @description The path is in no git repository and the request did not set "folder": true */
+        422: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
         /** @description Server error */
         500: {
           headers: {
@@ -1496,7 +1505,10 @@ export interface paths {
     /** Delete a codebase and clean up associated resources */
     delete: {
       parameters: {
-        query?: never;
+        query?: {
+          /** @description `true` removes the project and its checkouts even while a run, a waiting start, or open asks or waits hold a worktree, a run works in the managed clone, or the clone holds another registered project or worktree (removed with it). It skips only those checks: active containers and a worktree Git will not remove still keep the project. Without it such a request is refused with 409 and nothing is removed. */
+          force?: 'true' | 'false';
+        };
         header?: never;
         path: {
           id: string;
@@ -1514,6 +1526,15 @@ export interface paths {
             'application/json': components['schemas']['DeleteCodebaseResponse'];
           };
         };
+        /** @description Invalid force value: only "true" or "false" is accepted */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
         /** @description Not found */
         404: {
           headers: {
@@ -1523,7 +1544,7 @@ export interface paths {
             'application/json': components['schemas']['Error'];
           };
         };
-        /** @description Active container environments or newly registered worktrees require cleanup */
+        /** @description Nothing is removed when: a run, a waiting start, or open asks or waits hold one of its worktrees, or one of its runs works in the managed clone (retry with force=true to remove them anyway); the managed clone holds another registered project or another project's worktree (force=true removes the clone with them), or a path that check must resolve cannot be read; or active container environments remain. Also returned when a worktree was re-registered during cleanup */
         409: {
           headers: {
             [name: string]: unknown;
@@ -2960,7 +2981,7 @@ export interface paths {
             'application/json': components['schemas']['Error'];
           };
         };
-        /** @description Resource busy; the run keeps its state */
+        /** @description The run conflicts with other work and keeps its state: a busy resource, held item, full run limit or lost claim clears on retry; a removed checkout means restart the run from its record, and one still being removed clears only if that removal fails */
         409: {
           headers: {
             [name: string]: unknown;
@@ -6032,6 +6053,79 @@ export interface components {
             workflow: string;
           };
         };
+    /** @enum {string} */
+    WorkflowEventType:
+      | 'run_attention_changed'
+      | 'attention_notice_sent'
+      | 'workflow_started'
+      | 'workflow_completed'
+      | 'workflow_failed'
+      | 'workflow_cancelled'
+      | 'workflow_resumed'
+      | 'workflow_unpaused'
+      | 'workflow.run_adopted'
+      | 'workflow.checkout_shared'
+      | 'node_started'
+      | 'node_suspended'
+      | 'node_completed'
+      | 'node_failed'
+      | 'node_skipped'
+      | 'node_skipped_prior_success'
+      | 'node_prior_cache_invalidated'
+      | 'node_always_run_reset'
+      | 'worktree_setup_started'
+      | 'worktree_setup_completed'
+      | 'worktree_setup_failed'
+      | 'node_deferred_usage'
+      | 'run_budget_work_unit'
+      | 'node_retry_scheduled'
+      | 'script_tool_call'
+      | 'loop_iteration_started'
+      | 'loop_iteration_completed'
+      | 'loop_iteration_failed'
+      | 'provider_event'
+      | 'ralph_story_started'
+      | 'ralph_story_completed'
+      | 'approval_requested'
+      | 'approval_received'
+      | 'pause_notice_undelivered'
+      | 'wait_started'
+      | 'wait_continued'
+      | 'wait_signaled'
+      | 'wait_answered'
+      | 'attention_labeled'
+      | 'ask_answered'
+      | 'ask_withdrawn'
+      | 'asks_settled'
+      | 'wait_completed'
+      | 'wait_expired'
+      | 'quota_resume_scheduled'
+      | 'quota_resume_triggered'
+      | 'quota_resume_exhausted'
+      | 'quota_resume_skipped'
+      | 'source_released'
+      | 'operator_paused'
+      | 'workflow_artifact'
+      | 'integration_operation'
+      | 'item_merge_observed'
+      | 'node_session_resumed'
+      | 'node_session_not_continued'
+      | 'container_created'
+      | 'container_stopped'
+      | 'container_resumed'
+      | 'container_destroyed'
+      | 'writeback_requested'
+      | 'writeback_applied'
+      | 'writeback_discarded'
+      | 'evidence_validation_failed'
+      | 'run_budget_refused'
+      | 'workflow_parse_warnings'
+      | 'credential_check_inconclusive'
+      | 'workflow_cleanup_warning'
+      | 'workflow_deprecation_notice'
+      | 'workflow_notice'
+      | 'stall_message'
+      | 'fan_out_instances';
     WebPushPayload: {
       runId: string;
       workflowName: string;
@@ -6159,6 +6253,7 @@ export interface components {
     };
     Error: {
       error: string;
+      detail?: string;
     };
     GithubDevicePollResponse: {
       /** @enum {string} */
@@ -6394,6 +6489,10 @@ export interface components {
       updated_at: string;
     };
     InspectBaseBranchResponse:
+      | {
+          /** @enum {string} */
+          kind: 'registered';
+        }
       | {
           /** @enum {string} */
           kind: 'folder';
@@ -8589,6 +8688,10 @@ export interface components {
               /** @enum {string} */
               origin: 'supplied' | 'project' | 'workflow_default' | 'pack_default';
             };
+            causedBy?: {
+              runId: string;
+              workflow: string;
+            };
           };
         }
       | {
@@ -9146,6 +9249,10 @@ export interface components {
                 /** @enum {string} */
                 origin: 'supplied' | 'project' | 'workflow_default' | 'pack_default';
               };
+              causedBy?: {
+                runId: string;
+                workflow: string;
+              };
             };
           }
         | {
@@ -9438,6 +9545,14 @@ export interface components {
         hostId: string | null;
         workflow: string | null;
         receivedAt: string;
+      }[];
+      preparing: {
+        receiptId: string;
+        bindingId: string;
+        hostId: string | null;
+        workflow: string | null;
+        ownerId: string;
+        claimedAt: string;
       }[];
       runLimit: {
         limit: number;
@@ -9877,6 +9992,10 @@ export interface components {
                 path: string;
                 /** @enum {string} */
                 origin: 'supplied' | 'project' | 'workflow_default' | 'pack_default';
+              };
+              causedBy?: {
+                runId: string;
+                workflow: string;
               };
             };
           }
@@ -10517,6 +10636,14 @@ export interface components {
           workflow: string | null;
           receivedAt: string;
         }[];
+        preparing: {
+          receiptId: string;
+          bindingId: string;
+          hostId: string | null;
+          workflow: string | null;
+          ownerId: string;
+          claimedAt: string;
+        }[];
         runLimit: {
           limit: number;
           live: number;
@@ -10961,6 +11088,10 @@ export interface components {
                   path: string;
                   /** @enum {string} */
                   origin: 'supplied' | 'project' | 'workflow_default' | 'pack_default';
+                };
+                causedBy?: {
+                  runId: string;
+                  workflow: string;
                 };
               };
             }
@@ -11940,6 +12071,10 @@ export interface components {
                     path: string;
                     /** @enum {string} */
                     origin: 'supplied' | 'project' | 'workflow_default' | 'pack_default';
+                  };
+                  causedBy?: {
+                    runId: string;
+                    workflow: string;
                   };
                 };
               }

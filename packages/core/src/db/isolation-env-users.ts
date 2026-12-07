@@ -1,12 +1,13 @@
 /**
- * Who still uses an isolation environment: a run that can still claim it, a start a
- * run's end handed its checkout that has not been admitted yet, or an ended run's open
- * asks or waits that will hand its checkout to the start that follows them. Cleanup
- * reads all of them in one statement (getEnvUse), because ownership moves between them
- * in single transactions: a run's completion records its hand-off, closing the last ask
- * or meeting a wait writes the start it hands the checkout to, and admission turns a
- * queued request into a pending run. Separate reads, in any order, can miss one of
- * those moves and see a used checkout as unused.
+ * The checkout lease's holder read on the database (see checkout-lease.ts in
+ * @archon/isolation): a run that can still claim the checkout, a start a run's end handed
+ * it that has not been admitted yet, or an ended run's open asks or waits that will hand
+ * it to the start that follows them. All of them come from one statement
+ * (readCheckoutHolders), because ownership moves between them in single transactions: a
+ * run's completion records its hand-off, closing the last ask or meeting a wait writes
+ * the start it hands the checkout to, and admission turns a queued request into a pending
+ * run. Separate reads, in any order, can miss one of those moves and see a held checkout
+ * as free.
  */
 import {
   resourceStartRequestStatusSchema,
@@ -19,6 +20,13 @@ import {
   type WorkflowRunStatus,
 } from '@archon/workflows/schemas/workflow-run';
 import type { z } from 'zod';
+import {
+  handoffHolder,
+  runHolder,
+  type CheckoutHolder,
+  type FailedRunRelease,
+  type WaitingHandoff,
+} from '@archon/isolation/types';
 import { getDatabaseType, getDialect, pool } from './connection';
 import { readWorkflowRunStatus } from './workflow-run-status';
 
@@ -27,7 +35,7 @@ import { readWorkflowRunStatus } from './workflow-run-status';
  * environment `$1`: through its metadata, its creation proof, its conversation, or a
  * same-codebase checkout path. It says nothing about the run's status.
  */
-export function runOwnsEnvSql(run: string, conversation: string): string {
+function runOwnsEnvSql(run: string, conversation: string): string {
   const postgres = getDatabaseType() === 'postgresql';
   const dialect = getDialect();
   // UUID identifiers must compare as text so $1 has one type across metadata,
@@ -58,14 +66,6 @@ export const SETTLEABLE_WORKFLOW_STATUSES = TERMINAL_WORKFLOW_STATUSES.filter(st
   RESUMABLE_WORKFLOW_STATUSES.includes(status)
 );
 
-/**
- * When a cleanup sweep stops counting a failed run as a lock: once its outcome is
- * settled by Git integration or an eligible PR covering its local tips, or once
- * the run has been inactive longer than the sweep's stale window.
- * The run row itself is never touched.
- */
-export type FailedRunRelease = { kind: 'settled' } | { kind: 'stale'; staleDays: number };
-
 /** Builds a statement's placeholders in `params`, whose `$1` is the environment id. */
 function placeholders(params: unknown[], values: readonly unknown[]): string {
   return values.map(value => `$${String(params.push(value))}`).join(', ');
@@ -88,7 +88,7 @@ function placeholders(params: unknown[], values: readonly unknown[]): string {
  * environment owns it too: between admission and the lane's layout it records no
  * environment of its own yet.
  */
-export function liveRunOwnerSql(
+function liveRunOwnerSql(
   params: unknown[],
   release?: FailedRunRelease,
   excludeRunId?: string
@@ -132,25 +132,6 @@ export function liveRunOwnerSql(
      ORDER BY r.started_at DESC
      LIMIT 1`;
 }
-
-/**
- * Environment `$1`'s checkout promised to a start that has not been admitted yet: a
- * start already handed it, or the open asks or waits of the run that recorded it
- * (`asks_checkout`), which hand it over once they settle or are met.
- */
-export type WaitingHandoff =
-  | ({
-      receiptId: string;
-      bindingId: string;
-      /** The run whose estate holds the handed checkout (`checkout_from.runId`). */
-      fromRunId: string;
-    } & (
-      | { waitingFor: 'preparation' }
-      // Prepared and queued for a resource slot; `archon trigger withdraw` takes `requestId`.
-      | { waitingFor: 'capacity'; requestId: string }
-    ))
-  // No start exists yet: the run's asks are open, or its waits are.
-  | { waitingFor: 'asks' | 'waits'; fromRunId: string; itemKey: string };
 
 const PREPARING_BINDING_STATUSES = startBindingPreparationStatusSchema.extract([
   'pending',
@@ -220,24 +201,29 @@ function openAsksHoldSql(): string {
 
 type OwnerRun = { id: string; status: WorkflowRunStatus };
 
-/** Everything that still uses an environment, read in one statement. */
-export interface EnvUse {
-  /** The newest run that still owns the environment. */
-  owner: OwnerRun | null;
-  /** With `release`, the newest owner left once that release applies. */
-  releasedOwner: OwnerRun | null;
-  handoff: WaitingHandoff | null;
+/** Who holds a checkout, read in one statement. */
+export interface CheckoutHolders {
+  /** The newest run that holds it, else the start or asks it is promised to. */
+  holder: CheckoutHolder | null;
+  /** With `release`, the failed run that would hold it had the release not applied. */
+  releasedRun: OwnerRun | null;
 }
 
 /**
- * The runs and waiting starts that use environment `envId`, from one statement and so
- * one snapshot (see the module comment). `release` is the cleanup sweep's settlement of
- * a failed owner; without it `releasedOwner` is null.
+ * Who holds environment `envId`'s checkout, from one statement and so one snapshot (see
+ * the module comment). Every arm is always read; a caller cannot ask for runs only.
+ * `release` is a caller's settlement of a failed run (FailedRunRelease); `excludeRunId`
+ * leaves out a run still deciding about its own checkout. `handoffOnly` reports as the
+ * holder only the start or asks the checkout is promised to, even when a run also holds it.
  */
-export async function getEnvUse(envId: string, release?: FailedRunRelease): Promise<EnvUse> {
+export async function readCheckoutHolders(
+  envId: string,
+  options: { release?: FailedRunRelease; excludeRunId?: string; handoffOnly?: boolean } = {}
+): Promise<CheckoutHolders> {
+  const { release, excludeRunId, handoffOnly = false } = options;
   const params: unknown[] = [envId];
-  const owner = liveRunOwnerSql(params);
-  const released = release ? liveRunOwnerSql(params, release) : undefined;
+  const owner = liveRunOwnerSql(params, undefined, excludeRunId);
+  const released = release ? liveRunOwnerSql(params, release, excludeRunId) : undefined;
   const handoff = waitingHandoffSql(params);
   const hold = openAsksHoldSql();
   const result = await pool.query<{
@@ -270,22 +256,50 @@ export async function getEnvUse(envId: string, release?: FailedRunRelease): Prom
     id === null || id === undefined
       ? null
       : { id: String(id), status: readWorkflowRunStatus(String(id), status ?? '') };
+  const newestOwner = run(row?.owner_id, row?.owner_status);
+  // A release only drops settleable runs, so a newest owner it keeps is also the newest
+  // owner left once it applies.
+  const holdingRun = release ? run(row?.released_id, row?.released_status) : newestOwner;
+  // A start already handed the checkout comes later in the same hand-off than the asks
+  // or waits that lead to it, so it is the one reported.
+  const handoffRow: WaitingHandoff | null =
+    row?.receipt_id && row.binding_id && row.from_run_id
+      ? toWaitingHandoff(row)
+      : row?.asking_run_id && row.asking_item_key && row.held_by
+        ? {
+            waitingFor: row.held_by,
+            fromRunId: String(row.asking_run_id),
+            itemKey: String(row.asking_item_key),
+          }
+        : null;
+  const promised = handoffRow ? handoffHolder(handoffRow) : null;
   return {
-    owner: run(row?.owner_id, row?.owner_status),
-    releasedOwner: run(row?.released_id, row?.released_status),
-    // A start already handed the checkout comes later in the same hand-off than the asks
-    // or waits that lead to it, so it is the one reported.
-    handoff:
-      row?.receipt_id && row.binding_id && row.from_run_id
-        ? toWaitingHandoff(row)
-        : row?.asking_run_id && row.asking_item_key && row.held_by
-          ? {
-              waitingFor: row.held_by,
-              fromRunId: String(row.asking_run_id),
-              itemKey: String(row.asking_item_key),
-            }
-          : null,
+    holder: handoffOnly ? promised : holdingRun ? runHolder(holdingRun) : promised,
+    releasedRun: holdingRun ? null : newestOwner,
   };
+}
+
+/**
+ * Every run, of any project, that can still act on the checkout it records, newest first,
+ * with that path. A caller that removes a directory tree whole (a project's clone) matches
+ * the paths with the host's path rules (isPathInside), which SQL cannot do portably.
+ */
+export async function readClaimableRunPaths(): Promise<{ holder: CheckoutHolder; path: string }[]> {
+  const params: unknown[] = [];
+  const unclaimable = placeholders(params, UNCLAIMABLE_WORKFLOW_STATUSES);
+  const result = await pool.query<{ id: string; status: string; working_path: string }>(
+    `SELECT id, status, working_path FROM remote_agent_workflow_runs
+     WHERE working_path IS NOT NULL AND status NOT IN (${unclaimable})
+     ORDER BY started_at DESC`,
+    params
+  );
+  return result.rows.map(row => ({
+    holder: runHolder({
+      id: String(row.id),
+      status: readWorkflowRunStatus(String(row.id), row.status),
+    }),
+    path: row.working_path,
+  }));
 }
 
 function toWaitingHandoff(row: {

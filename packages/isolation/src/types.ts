@@ -1,3 +1,5 @@
+import type { z } from 'zod';
+import type { worktreeConfigSchema } from './worktree-config';
 /**
  * Isolation Provider Abstraction Types
  *
@@ -79,7 +81,24 @@ interface IsolationRequestBase {
    */
   baseOverride?: BranchName;
 
+  /**
+   * A fresh cut from the landing branch of the item the run is on. Its branch outranks
+   * `baseOverride`; see `WorktreeLanding`.
+   */
+  landing?: WorktreeLanding;
+
   description?: string;
+}
+
+/**
+ * The landing branch of the item a fresh run is on, with the env the landing check read
+ * the remote with (the launching user's credential, or its scrub). Every remote read and
+ * fetch of the cut uses that env. An Archon-managed clone's own checkout is only fetched
+ * for it, never reset onto it: the branch belongs to one item, not to the clone.
+ */
+export interface WorktreeLanding {
+  branch: BranchName;
+  remoteEnv: NodeJS.ProcessEnv;
 }
 
 export interface IssueIsolationRequest extends IsolationRequestBase {
@@ -352,6 +371,12 @@ export interface IsolationHints {
   /** Expected base branch for this workflow. When set, reused worktrees are validated with merge-base. */
   baseBranch?: BranchName;
 
+  /**
+   * A new worktree is cut from this landing branch (`IsolationRequest.landing`). Only a
+   * new worktree takes it, so a caller that sets it asks for a checkout of its own.
+   */
+  landing?: WorktreeLanding;
+
   // Cross-reference hints
   linkedIssues?: number[];
   linkedPRs?: number[];
@@ -413,6 +438,67 @@ export class WorktreeRemovalInProgressError extends WorktreeRegistrationChangedE
   }
 }
 
+/**
+ * Metadata that reads as {} may have been stored as {}, JSON null, SQL NULL, an array or a
+ * scalar. A store that reads such a row records the stored value, parsed, on the metadata
+ * object under this non-enumerable key: JSON, `Object.keys` and equality checks do not see
+ * it, and a spread copy of the row shares the same metadata object, so it keeps it.
+ */
+const STORED_METADATA = Symbol('archon.storedMetadata');
+
+/**
+ * A fresh {} carrying the parsed value it was read from, for a row whose metadata reads as
+ * {}. SQL NULL is recorded as JSON null. A store records nothing for text it cannot parse,
+ * so such a row is never proven unchanged.
+ */
+export function emptyMetadataStoredAs(stored: unknown): Record<string, unknown> {
+  const metadata: Record<string, unknown> = {};
+  Object.defineProperty(metadata, STORED_METADATA, { value: { stored } });
+  return metadata;
+}
+
+/**
+ * A row's metadata as it was stored, parsed: the recorded value for a row that reads as
+ * {}, otherwise the metadata itself. Undefined for a row that reads as {} with nothing
+ * recorded (built, deep-copied, or unparseable when read), which proves nothing.
+ */
+function storedMetadata(row: IsolationEnvironmentRow): { stored: unknown } | undefined {
+  const recorded = (row.metadata as Record<symbol, unknown>)[STORED_METADATA];
+  if (recorded !== undefined) return recorded as { stored: unknown };
+  return Object.keys(row.metadata).length > 0 ? { stored: row.metadata } : undefined;
+}
+
+/**
+ * The one definition of unchanged metadata for a tokenless registration: both stored values
+ * are known and are the same parsed JSON value; a row with a recorded value never matches
+ * one without. So `{}` equals `{ }`, `[1]` equals
+ * `[ 1.0 ]`, SQL NULL equals JSON null, and `[1]` differs from `7`. A store's write fence
+ * compares the same way in SQL, using `observedMetadataJson`.
+ */
+function sameStoredMetadata(a: IsolationEnvironmentRow, b: IsolationEnvironmentRow): boolean {
+  const aStored = storedMetadata(a);
+  const bStored = storedMetadata(b);
+  // Neither recorded anything: rows from a store that keeps objects, compared as read.
+  if (aStored === undefined && bStored === undefined) {
+    return isDeepStrictEqual(a.metadata, b.metadata);
+  }
+  return (
+    aStored !== undefined &&
+    bStored !== undefined &&
+    isDeepStrictEqual(aStored.stored, bStored.stored)
+  );
+}
+
+/**
+ * The observed registration's stored metadata as JSON text for a store's fence, which
+ * compares it with the stored column as parsed JSON (`sameStoredMetadata`'s rule).
+ * Undefined when nothing proves what was stored; the fence then refuses.
+ */
+export function observedMetadataJson(observed: IsolationEnvironmentRow): string | undefined {
+  const stored = storedMetadata(observed);
+  return stored === undefined ? undefined : JSON.stringify(stored.stored);
+}
+
 export function sameWorktreeRegistration(
   current: IsolationEnvironmentRow,
   observed: IsolationEnvironmentRow
@@ -423,8 +509,13 @@ export function sameWorktreeRegistration(
     ? current.id === observed.id &&
         current.working_path === observed.working_path &&
         current.metadata[WORKTREE_REGISTRATION_ID] === token
-    : isDeepStrictEqual({ ...current, status: observed.status }, observed);
+    : isDeepStrictEqual(
+        { ...current, status: observed.status, metadata: undefined },
+        { ...observed, metadata: undefined }
+      ) && sameStoredMetadata(current, observed);
 }
+
+export * from './checkout-lease';
 
 // --- Config Injection ---
 
@@ -438,56 +529,8 @@ export interface WorktreeSetupInput {
 
 export type WorktreeSetupExecutor = (input: WorktreeSetupInput) => Promise<void>;
 
-export interface WorktreeCreateConfig {
-  postCreate?: string[];
-  /** Per-command timeout in milliseconds; defaults to 300000. */
-  postCreateTimeout?: number;
-  baseBranch?: string;
-  copyFiles?: string[];
-  /**
-   * Repo-relative git-ignored paths that each new worktree gets as a symlink to
-   * the same path in the canonical repo, instead of a copy. Every worktree and
-   * the canonical checkout share the linked content. A missing entry is created
-   * in the canonical repo as an empty directory first.
-   */
-  linkFiles?: string[];
-  /**
-   * Initialize git submodules in the worktree. Defaults to enabled — a worktree
-   * with uninitialized submodules is a silent broken state for monorepos.
-   * Set to `false` to opt out. No-op when `.gitmodules` is absent.
-   */
-  initSubmodules?: boolean;
-  /**
-   * Per-project relative path (from repo root) where worktrees should be created.
-   * When set, worktrees live at `<repoRoot>/<path>/<branch>` with `repo-local` layout.
-   * Highest priority in path resolution — overrides project-scoped and global defaults.
-   *
-   * Must be a safe relative path: no leading `/`, no `..` segments, non-empty after trim.
-   * Validation is enforced in `WorktreeProvider.getWorktreePath()` (fails fast with a
-   * clear error rather than silently falling back).
-   *
-   * Sourced from `.archon/config.yaml > worktree.path` in the repo.
-   * @example '.worktrees'
-   */
-  path?: string;
-  /**
-   * Git remote name to use for fetch/push operations.
-   *
-   * When set, all git operations (fetch, push, branch tracking) use this
-   * remote instead of 'origin'. Useful for repos with multiple remotes or
-   * non-standard naming conventions.
-   *
-   * When omitted, auto-detected via `getDefaultRemote()`:
-   *   1. 'origin' if it exists
-   *   2. The sole remote if only one is configured
-   *   3. null when ambiguous — worktree creation then fails with an
-   *      actionable error listing the available remotes
-   *
-   * Sourced from `.archon/config.yaml > worktree.remote` in the repo.
-   * @example 'upstream'
-   */
-  remote?: string;
-}
+/** A repository's `worktree:` settings; the shape is `worktreeConfigSchema`'s. */
+export type WorktreeCreateConfig = z.output<typeof worktreeConfigSchema>;
 
 export type RepoConfigLoader = (repoPath: string) => Promise<WorktreeCreateConfig | null>;
 

@@ -293,4 +293,30 @@ describe('projectAddCommand', () => {
     });
     expect(lines[1]).toMatchObject({ registered: true, project: { kind: 'folder' } });
   });
+
+  it('answers a registered path with its row even after the directory is gone', async () => {
+    const dir = trackTempRoot(realpathSync(mkdtempSync(join(tmpdir(), 'archon-add-moved-'))));
+    const notes = join(dir, 'notes');
+    mkdirSync(notes);
+    const lines = await withStore(async add => {
+      expect(await add(notes, true)).toBe(0);
+      rmSync(notes, { recursive: true });
+      expect(await add(notes)).toBe(0);
+    });
+    expect(lines[1]).toMatchObject({
+      registered: false,
+      project: { id: (lines[0] as { project: { id: string } }).project.id },
+    });
+  });
+
+  it('refuses a non-git child of a registered folder rather than returning the folder', async () => {
+    const dir = trackTempRoot(mkdtempSync(join(tmpdir(), 'archon-add-folder-')));
+    mkdirSync(join(dir, 'child'));
+    const lines = await withStore(async add => {
+      expect(await add(dir, true)).toBe(0);
+      expect(await add(join(dir, 'child'))).toBe(1);
+    });
+    expect(lines[1]).toMatchObject({ ok: false });
+    expect(String(lines[1]?.error)).toContain('Not in a git repository');
+  });
 });

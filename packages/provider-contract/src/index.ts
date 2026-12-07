@@ -94,6 +94,7 @@ export {
   agentDefinitionSchema,
   executionContextSchema,
   systemPromptInputSchema,
+  systemPromptText,
   type AgentDefinition,
   CONTAINER_ENV_DENYLIST,
   defineNativeToolInputSchema,
@@ -115,6 +116,7 @@ export {
   MAINTAINED_PROVIDER_IDS,
   isMaintainedProvider,
   missingProviderMessage,
+  knownMissingProviderMessage,
   noDefaultProviderMessage,
   NO_DEFAULT_PROVIDER_MESSAGE,
   NoDefaultProviderError,
@@ -133,6 +135,7 @@ export {
   type ProviderCredentialCatalog,
   type StoredCredentialKind,
   consumesStoredCredential,
+  hasInstallCredentialEnv,
   unconsumedStoredCredentialReason,
   type ProviderRegistration,
   type ProviderDescriptor,
@@ -151,7 +154,12 @@ export {
 
 export { buildProviderSubprocessEnv } from './agent-provider';
 
-export { mcpServerMap, type McpServerMap } from './mcp-config';
+export {
+  mcpServerMap,
+  parseMcpConfigText,
+  type CheckedMcpServer,
+  type McpServerMap,
+} from './mcp-config';
 
 export {
   providerDiagnosticsSchema,

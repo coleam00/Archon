@@ -16,6 +16,7 @@
     "build:github-source-plugin": "bun build ./src/forge/github/source-plugin.ts --target=bun --outfile=dist/github-source-plugin.mjs"
   },
   "dependencies": {
+    "@archon/chat-contract": "workspace:*",
     "@archon/core": "workspace:*",
     "@archon/forge": "workspace:*",
     "@archon/git": "workspace:*",
@@ -38,11 +39,9 @@
       "src/forge/github/project-assistant.integration.test.ts"
     ],
     [
-      "src/forge/github/auth.test.ts",
       "src/forge/github/comment-delivery.test.ts",
       "src/forge/github/webhook-intake.test.ts",
-      "src/test/no-archon-home-writes.test.ts",
-      "src/utils/"
+      "src/test/no-archon-home-writes.test.ts"
     ],
     [
       "src/forge/github/adapter.test.ts"

@@ -169,24 +169,6 @@ streaming:
       expect(config.assistant).toBe('claude');
     });
 
-    test('throws on unknown defaultAssistant in global config', async () => {
-      mockFsReadFile.mockResolvedValue('defaultAssistant: nonexistent-provider');
-
-      await expect(loadConfig()).rejects.toThrow(/Unknown provider:/);
-    });
-
-    test('throws on unknown assistant in repo config', async () => {
-      mockFsReadFile.mockImplementation(async (path: string) => {
-        const normalized = path.replace(/\\/g, '/');
-        if (normalized.includes('/tmp/test-repo/.archon/config.yaml')) {
-          return 'assistant: nonexistent-provider';
-        }
-        return '';
-      });
-
-      await expect(loadConfig('/tmp/test-repo')).rejects.toThrow(/Unknown provider:/);
-    });
-
     test('repo config overrides global config', async () => {
       // Helper to check path in cross-platform way (handles both / and \ separators)
       const pathMatches = (path: string, pattern: string): boolean => {

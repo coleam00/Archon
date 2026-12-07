@@ -2,6 +2,7 @@
 import { describe, test, expect } from 'bun:test';
 import { join } from 'path';
 import { loadGlobalConfig, loadRepoConfig, updateGlobalConfig } from './config-loader';
+import { InvalidConfigError } from './config-validation';
 import { loadRetentionDays } from './retention-config';
 import { archonHome, mockFsReadFile, mockFsWriteFile, useConfigTestEnv } from './test-harness';
 
@@ -44,7 +45,7 @@ assistants:
 `);
 
       await expect(loadGlobalConfig()).rejects.toThrow(
-        /assistants\.codex\.modelReasoningEffort.*minimal, low, medium, high, xhigh, max/
+        /assistants\.codex\.modelReasoningEffort.*"minimal"\|"low"\|"medium"\|"high"/
       );
       await expect(loadGlobalConfig()).rejects.toThrow(join(archonHome, 'config.yaml'));
     });
@@ -57,7 +58,7 @@ assistants:
 `);
 
       await expect(loadRepoConfig('/test/repo')).rejects.toThrow(
-        /assistants\.claude\.modle.*unknown provider setting/
+        /assistants\.claude\.modle.*Unrecognized key/
       );
     });
 
@@ -70,24 +71,72 @@ assistants:
 `);
 
       await expect(loadRepoConfig('/test/repo')).rejects.toThrow(
-        /assistants\.claude\.settingSources\.0.*'project' or 'user'/
+        /assistants\.claude\.settingSources\.0.*"project"\|"user"/
       );
     });
 
-    test('keeps process-scoped Pi defaults loadable from config.yaml', async () => {
+    test.each([
+      ['maxConcurrent', 4],
+      ['env', { PLANNOTATOR_REMOTE: '1' }],
+    ] as const)(
+      'repo config refuses process-scoped Pi %s with a global-config remedy',
+      async (key, value) => {
+        mockFsReadFile.mockResolvedValue(
+          Bun.YAML.stringify({ assistants: { pi: { [key]: value } } })
+        );
+
+        const loading = loadRepoConfig('/test/repo');
+        await expect(loading).rejects.toThrow(InvalidConfigError);
+        await expect(loading).rejects.toThrow(join('/test/repo', '.archon', 'config.yaml'));
+        await expect(loading).rejects.toThrow(`assistants.pi.${key}`);
+        await expect(loading).rejects.toThrow('~/.archon/config.yaml');
+      }
+    );
+
+    test('repo config accepts portable Pi model and extension defaults', async () => {
+      const defaults = {
+        model: 'google/gemini-2.5-pro',
+        enableExtensions: true,
+        interactive: false,
+        extensionFlags: { plan: false, profile: 'Default' },
+        nodes: {
+          plan: { interactive: true, extensionFlags: { plan: true } },
+          implement: { enableExtensions: false },
+        },
+      };
+      mockFsReadFile.mockResolvedValue(Bun.YAML.stringify({ assistants: { pi: defaults } }));
+
+      expect((await loadRepoConfig('/test/repo')).assistants?.pi).toEqual(defaults);
+    });
+
+    test('keeps process-scoped Pi defaults loadable and writable in global config', async () => {
       mockFsReadFile.mockResolvedValue(`
 assistants:
   pi:
     env:
       PLANNOTATOR_REMOTE: '1'
+      KEEP_ME: 'yes'
     maxConcurrent: 4
 `);
 
       const config = await loadGlobalConfig();
       expect(config.assistants?.pi).toEqual({
-        env: { PLANNOTATOR_REMOTE: '1' },
+        env: { PLANNOTATOR_REMOTE: '1', KEEP_ME: 'yes' },
         maxConcurrent: 4,
       });
+
+      await updateGlobalConfig({ assistants: { pi: { maxConcurrent: 2 } } });
+      await updateGlobalConfig({ assistants: { pi: { env: { PLANNOTATOR_REMOTE: '0' } } } });
+      expect(
+        mockFsWriteFile.mock.calls.map(([, content]) => Bun.YAML.parse(content))
+      ).toMatchObject([
+        {
+          assistants: {
+            pi: { env: { PLANNOTATOR_REMOTE: '1', KEEP_ME: 'yes' }, maxConcurrent: 2 },
+          },
+        },
+        { assistants: { pi: { env: { PLANNOTATOR_REMOTE: '0' }, maxConcurrent: 4 } } },
+      ]);
     });
 
     test.each([
@@ -118,7 +167,7 @@ assistants:
 
       const misspelled: Record<string, unknown> = { modelReasoningEfort: 'high' };
       await expect(updateGlobalConfig({ assistants: { codex: misspelled } })).rejects.toThrow(
-        /assistants\.codex\.modelReasoningEfort.*unknown provider setting/
+        /assistants\.codex\.modelReasoningEfort.*Unrecognized key/
       );
       expect(mockFsWriteFile).not.toHaveBeenCalled();
     });

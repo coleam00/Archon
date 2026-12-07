@@ -34,7 +34,7 @@ import {
   assertAuthoredOutput,
   authoredOutputReferences,
 } from '../output-provenance';
-import { executeCodeNode } from './exec';
+import { executeCodeNode, scriptRuntimeMismatch } from './exec';
 
 /** An agent or exec node: resolve its text, then hydrate a stub or, with `--exec-code`, run the code. */
 export async function simulateAgentOrExec(
@@ -48,6 +48,13 @@ export async function simulateAgentOrExec(
   const named = isAgentNode(node) ? startNamedResume(node, outputs, ctx) : undefined;
   if (named !== undefined && 'error' in named) {
     recordFailed(node, outputs, ctx, named.error, resolvedText, iteration);
+    return;
+  }
+  const mismatch = isExecNode(node)
+    ? await scriptRuntimeMismatch(node, resolvedText, ctx)
+    : undefined;
+  if (mismatch !== undefined) {
+    recordFailed(node, outputs, ctx, mismatch, resolvedText, iteration);
     return;
   }
   const stub = stubFor(node, ctx, iteration);

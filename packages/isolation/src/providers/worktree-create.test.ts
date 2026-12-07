@@ -79,10 +79,10 @@ const failingStore = (message: string): IIsolationStore => ({
   },
   updateStatus: async () => undefined,
   updateMetadata: async () => undefined,
-  withWorktreeRegistration: async () => {
+  readCheckoutHolder: async () => null,
+  withCheckoutRemoval: async () => {
     throw new Error('Unexpected worktree removal');
   },
-  markWorktreeDestroyed: async () => undefined,
   countActiveByCodebase: async () => 0,
 });
 // `.gitmodules` exists; worktree paths exist only between this test's add and remove.

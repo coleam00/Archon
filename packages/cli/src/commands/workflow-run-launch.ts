@@ -630,6 +630,7 @@ async function provisionWorktree(
   configureWorktreeIsolation();
 
   const existingEnv = await reusedBranchWorktree(
+    host.records.isolation,
     launch.existingBranchEnv,
     codebase,
     branchIdentifier,

@@ -153,7 +153,7 @@ export async function failedStream(
   // detection / until_bash / the interactive gate run against a truncated
   // iteration — mirrors both the AI-node 'Cancelled by user' return and
   // this loop's own between-iteration stop path.
-  if (attempt.abort.signal.aborted && !attempt.cutOff) {
+  if (attempt.aborted && !attempt.cutOff) {
     return failed(await stoppedDuringStream(run, state, i, attempt));
   }
   // Before a result, the structured gate owns an output_format timeout, naming the
@@ -241,7 +241,7 @@ function unsettledFailure(
   const { node } = run;
   const unsettledError = unsettledTurnError(
     attempt.cutOff,
-    attempt.providerEvents.liveSubtaskIds(),
+    attempt.liveSubtaskIds,
     run.workflowProvider,
     attempt.awaitingSettlement
   );
@@ -269,10 +269,7 @@ export async function gateStructuredAttempt(
   // An idle timeout, operator cutoff or user abort is a genuine failure, not a validation
   // miss — never spend a reask on it (mirrors the agent node's canReask).
   const canReask =
-    reask.attempt < maxReasks &&
-    hasSessionToCorrect &&
-    !attempt.cutOff &&
-    !attempt.abort.signal.aborted;
+    reask.attempt < maxReasks && hasSessionToCorrect && !attempt.cutOff && !attempt.aborted;
 
   if (attempt.structured !== undefined) {
     return gateStructuredPayload(

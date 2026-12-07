@@ -436,10 +436,12 @@ export async function listCodebases(): Promise<readonly Codebase[]> {
   return (await listCodebaseClaims()).map(validateCodebase);
 }
 
-export async function deleteCodebase(
-  id: string,
-  options: { requireWorktreeCleanup?: boolean } = {}
-): Promise<void> {
+/**
+ * Delete a project row. Refuses while any container or worktree environment of it is
+ * active: their cleanup (deleteProject) comes first, so no checkout is left with nothing
+ * pointing at it.
+ */
+export async function deleteCodebase(id: string): Promise<void> {
   getLog().debug({ codebaseId: id }, 'db.codebase_delete_cascade_started');
   await getDatabase().withTransaction(async query => {
     // PostgreSQL FK inserts take a key-share lock on the parent. FOR UPDATE
@@ -458,16 +460,14 @@ export async function deleteCodebase(
     if (containers.rows.length > 0) {
       throw new ActiveContainerEnvironmentsError(containers.rows.map(env => env.id));
     }
-    if (options.requireWorktreeCleanup) {
-      const worktrees = await query<{ id: string }>(
-        `SELECT id FROM remote_agent_isolation_environments
-         WHERE codebase_id = $1 AND provider = 'worktree' AND status = 'active'
-         ORDER BY id`,
-        [id]
-      );
-      if (worktrees.rows.length > 0) {
-        throw new ActiveWorktreeEnvironmentsError(worktrees.rows.map(env => env.id));
-      }
+    const worktrees = await query<{ id: string }>(
+      `SELECT id FROM remote_agent_isolation_environments
+       WHERE codebase_id = $1 AND provider = 'worktree' AND status = 'active'
+       ORDER BY id`,
+      [id]
+    );
+    if (worktrees.rows.length > 0) {
+      throw new ActiveWorktreeEnvironmentsError(worktrees.rows.map(env => env.id));
     }
     await query('UPDATE remote_agent_sessions SET codebase_id = NULL WHERE codebase_id = $1', [id]);
     await query('UPDATE remote_agent_conversations SET codebase_id = NULL WHERE codebase_id = $1', [

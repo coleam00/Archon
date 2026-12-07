@@ -17,18 +17,14 @@ import { z } from 'zod';
 import {
   getRunArtifactsDirForRoot,
   getRunLogPathForRoot,
-  isInsideArchonWorkspaces,
-  projectKeyForStorageRoot,
   resolveRunStorageRoot,
 } from '@archon/paths/archon-paths';
 import { artifactPointerSchema } from './schemas/artifact-pointer';
 import {
   attentionFormSchema,
-  attentionLabelKeySchema,
   attentionLabelsSchema,
   attentionOptionSchema,
   attentionRecommendationSchema,
-  type AttentionLabels,
 } from './schemas/wait-node';
 import {
   attentionLabels,
@@ -46,30 +42,16 @@ import {
 import { readRunItemId } from './item-of-run';
 import { workflowRunStatusSchema } from './schemas/run-status';
 import { stoppedLimitSchema, stoppedRefusalSchema } from './schemas/run-metadata';
-import { bindingRefusalSchema } from './schemas/binding-refusal';
+import { bindingRefusalSchema, refusalCauseSchema } from './schemas/binding-refusal';
 import { observeLostOwners, type LostOwner, type OwnerObserver } from './owner-observation';
 import { resolveRunAttention } from './run-attention-resolution';
 import { givenUpAttention } from './given-up-attention';
-import { stateProjectKeySchema } from './state-document-store';
-import type { AttentionQueueCounts } from './attention-counts';
+import { projectRefForRun, projectRefSchema, type ProjectRef } from './project-ref';
 import type { IWorkflowStore } from './store';
+import type { PreparingStart } from './resource-start-store';
 import type { AttentionScope } from './attention-scope';
 import { isItemWithoutRunRef } from './attention-item-refs';
 import { limitFailureProvider } from './node-record-reader';
-
-/**
- * A project as the engine identifies it. `key` is the identity: the project storage key
- * state documents scope by, so `archon state --project <key>` reaches the same project.
- * `codebaseId` is null when the project has no codebase row, such as a run in an
- * unregistered directory (`@cwd/<basename>-<digest>`). `name` is the codebase's name, or otherwise
- * the key's last segment.
- */
-export const projectRefSchema = z.object({
-  key: stateProjectKeySchema,
-  codebaseId: z.string().nullable(),
-  name: z.string().min(1),
-});
-export type ProjectRef = z.infer<typeof projectRefSchema>;
 
 /** Where a fan-out child sits in its parent: the parent run, the fan-out node, the item index. */
 export const fanOutPositionSchema = z.object({
@@ -238,10 +220,11 @@ export const attentionQueueItemSchema = z.discriminatedUnion('kind', [
     kind: z.literal('refused_start'),
     ...itemBase,
     /**
-     * A binding start that no run caused (a fire, a schedule, a webhook or a label), refused
-     * as its binding row records it (`bindingRefusalSchema`). `pausedAt` is when it was
-     * refused. It takes no answer; a run on the item, or a later start of the same binding
-     * on it, closes it.
+     * A binding start refused as its binding row records it (`bindingRefusalSchema`) that no
+     * run caused (a fire, a schedule, a webhook or a label), or that a run on another item
+     * caused (`causedBy`, a linked start; that run's stop shows it too). `pausedAt` is when
+     * it was refused. It takes no answer; a run on the item, or a later start of the same
+     * binding on it, closes it.
      */
     start: z.object({
       receiptId: z.string(),
@@ -250,6 +233,7 @@ export const attentionQueueItemSchema = z.discriminatedUnion('kind', [
       workflow: z.string().nullable(),
       itemKey: z.string(),
       ...bindingRefusalSchema.shape,
+      causedBy: refusalCauseSchema.optional(),
     }),
   }),
   z.object({
@@ -389,39 +373,6 @@ export interface AttentionQueueItemSources {
   limitProvider?: string;
 }
 
-/**
- * The project key of a storage root, or null when the root has none: it is outside the
- * workspaces directory, or does not name a project there.
- */
-function projectKeyOf(root: string): string | null {
-  if (!isInsideArchonWorkspaces(root)) return null;
-  const key = stateProjectKeySchema.safeParse(projectKeyForStorageRoot(root));
-  return key.success ? key.data : null;
-}
-
-/** The project a key names: the codebase's, or one with no codebase row, named by the key. */
-export function projectRef(
-  key: string,
-  codebase: Pick<NonNullable<AttentionQueueItemSources['codebase']>, 'id' | 'name'> | null
-): ProjectRef {
-  const parsed = stateProjectKeySchema.parse(key);
-  return {
-    key: parsed,
-    codebaseId: codebase?.id ?? null,
-    name: codebase?.name ?? parsed.slice(parsed.lastIndexOf('/') + 1),
-  };
-}
-
-/** The project a run belongs to, from its trusted storage root (`resolveRunStorageRoot`). */
-export function projectRefForRun(
-  run: Pick<WorkflowRun, 'output_root'>,
-  codebase: AttentionQueueItemSources['codebase']
-): ProjectRef | null {
-  const root = resolveRunStorageRoot(run, codebase);
-  const key = root === null ? null : projectKeyOf(root);
-  return key === null ? null : projectRef(key, codebase);
-}
-
 /** The fan-out position a child run records at spawn, or null when it is not a fan-out child. */
 export function fanOutPosition(
   run: Pick<WorkflowRun, 'parent_run_id' | 'metadata'>
@@ -533,9 +484,12 @@ export interface AttentionQueueSource {
    * `queue-items-without-run.ts`), which a host sets here. It is where a source of such items joins the one reader. An entry
    * that does not read is reported in its place. With `scope`, stopped items only for the
    * stops it covers (`AttentionScope`); a stopped item outside it is absent, open or not.
+   * With `reads`, the host uses the reads a caller already made instead of reading again, so
+   * an item read and its questions see one snapshot (`readInstallFacts`).
    */
   itemsWithoutRun?(
-    scope?: AttentionScope
+    scope?: AttentionScope,
+    reads?: { preparing: readonly PreparingStart[] }
   ): Promise<readonly AttentionRead<AttentionQueueItemWithoutRun>[]>;
   /** Without it the queue lists no `owner_lost` items and an item read observes no owners. */
   ownerLost?: OwnerObserver;
@@ -833,171 +787,4 @@ export async function readAttentionQueueItemByRef(
   if (item === undefined) return { kind: 'unknown' };
   if (item === null) return { kind: 'none' };
   return { kind: item.ref === ref ? 'found' : 'moved', item };
-}
-
-/** Which items a query covers: one project, or the whole install. */
-export type AttentionQueueScope = { kind: 'all' } | { kind: 'project'; project: ProjectRef };
-
-/**
- * True when an item's project is in `scope`. Codebase ids decide when both sides have
- * one, so a renamed codebase's older runs, whose frozen storage root keeps the old key,
- * stay in scope. Otherwise keys decide, which is how unregistered projects match.
- */
-export function isInAttentionScope(
-  project: ProjectRef | null,
-  scope: AttentionQueueScope
-): boolean {
-  if (scope.kind === 'all') return true;
-  if (project === null) return false;
-  return project.codebaseId !== null && scope.project.codebaseId !== null
-    ? project.codebaseId === scope.project.codebaseId
-    : project.key === scope.project.key;
-}
-
-/** Ordering for a list: oldest pause first, or by one label's value as a plain string. */
-export type AttentionQueueOrder = { by: 'age' } | { by: 'label'; key: string };
-
-/** What a count groups by: project, one label's value, or who answered. */
-export type AttentionQueueCountBy = {
-  [Counts in AttentionQueueCounts as Counts['by']]: Omit<Counts, 'counts'>;
-}[AttentionQueueCounts['by']];
-
-export interface AttentionQueueQuery {
-  scope: AttentionQueueScope;
-  /** Exact label matches; every one must hold. */
-  labels: Readonly<AttentionLabels>;
-}
-
-const LABEL_PREFIX = 'label:';
-
-function parseLabelSelector(text: string, flag: string): string {
-  const key = attentionLabelKeySchema.safeParse(text.slice(LABEL_PREFIX.length));
-  if (!key.success) throw new Error(`${flag} '${text}' names an invalid label key`);
-  return key.data;
-}
-
-/** Parse `--sort`: `age` or `label:<key>`. */
-export function parseAttentionQueueOrder(text: string): AttentionQueueOrder {
-  if (text === 'age') return { by: 'age' };
-  if (text.startsWith(LABEL_PREFIX)) return { by: 'label', key: parseLabelSelector(text, 'sort') };
-  throw new Error(`sort must be 'age' or 'label:<key>', got '${text}'`);
-}
-
-/** Parse `--count-by`: `project`, `label:<key>` or `answerer`. */
-export function parseAttentionQueueCountBy(text: string): AttentionQueueCountBy {
-  if (text === 'project') return { by: 'project' };
-  if (text === 'answerer') return { by: 'answerer' };
-  if (text.startsWith(LABEL_PREFIX))
-    return { by: 'label', key: parseLabelSelector(text, 'count-by') };
-  throw new Error(`count-by must be 'project', 'label:<key>' or 'answerer', got '${text}'`);
-}
-
-/**
- * Parse `k=v` label assignments, for filters and label writes alike. The key ends at the
- * first `=`; the value is the rest, and may be empty. A key given twice is refused.
- */
-export function parseAttentionLabelPairs(pairs: readonly string[]): AttentionLabels {
-  const labels: AttentionLabels = {};
-  for (const pair of pairs) {
-    const separator = pair.indexOf('=');
-    const key = attentionLabelKeySchema.safeParse(separator < 0 ? '' : pair.slice(0, separator));
-    if (!key.success) {
-      const reason = key.error.issues[0]?.message ?? 'invalid key';
-      throw new Error(`Expected a label as key=value, got '${pair}' (${reason})`);
-    }
-    if (Object.hasOwn(labels, key.data)) throw new Error(`Label '${key.data}' is given twice`);
-    labels[key.data] = pair.slice(separator + 1);
-  }
-  return labels;
-}
-
-/** A list or count request as a host receives it, before the host resolves scope. */
-export interface AttentionQueueRequestText {
-  project?: string;
-  all?: boolean;
-  labels: readonly string[];
-  sort?: string;
-  countBy?: string;
-  /** Set when the count reads started waits from events, not the items open now. */
-  since?: string;
-}
-
-/**
- * Parse a list or count request, refusing contradictory parameters. Scope stays with the
- * host: a CLI defaults to its working directory's project, a server to the whole install.
- */
-export function parseAttentionQueueRequest(request: AttentionQueueRequestText): {
-  labels: AttentionLabels;
-  order: AttentionQueueOrder;
-  countBy: AttentionQueueCountBy | undefined;
-} {
-  if (request.project !== undefined && request.all === true)
-    throw new Error('Use project or all, not both');
-  if (request.sort !== undefined && request.countBy !== undefined)
-    throw new Error('Use sort or count-by, not both');
-  // An open item has no answer yet, so only a count of started waits can group by it.
-  if (request.countBy === 'answerer' && request.since === undefined)
-    throw new Error("count-by 'answerer' counts answered waits from events and needs since");
-  return {
-    labels: parseAttentionLabelPairs(request.labels),
-    order: parseAttentionQueueOrder(request.sort ?? 'age'),
-    countBy:
-      request.countBy === undefined ? undefined : parseAttentionQueueCountBy(request.countBy),
-  };
-}
-
-/** True when the item carries every one of `labels`, each with exactly that value. */
-export function matchesAttentionLabels(
-  item: Pick<AttentionQueueItem, 'labels'>,
-  labels: Readonly<AttentionLabels>
-): boolean {
-  return Object.entries(labels).every(
-    ([key, value]) => Object.hasOwn(item.labels, key) && item.labels[key] === value
-  );
-}
-
-/** True when an item is in the query's scope (`no_waker`: every one) and carries its labels. */
-export function inQuery(
-  item: Pick<AttentionQueueItem, 'project' | 'labels'> & { kind?: AttentionQueueItem['kind'] },
-  query: AttentionQueueQuery
-): boolean {
-  return (
-    (item.kind === 'no_waker' || isInAttentionScope(item.project, query.scope)) &&
-    matchesAttentionLabels(item, query.labels)
-  );
-}
-
-export function compareStrings(a: string, b: string): number {
-  return a < b ? -1 : a > b ? 1 : 0;
-}
-
-/** Oldest pause first; a pause that records no time after every timed one. */
-export function compareAge(a: AttentionQueueItem, b: AttentionQueueItem): number {
-  if (a.pausedAt !== b.pausedAt) {
-    if (a.pausedAt === null) return 1;
-    if (b.pausedAt === null) return -1;
-    return Date.parse(a.pausedAt) - Date.parse(b.pausedAt);
-  }
-  return compareStrings(a.ref, b.ref);
-}
-
-/** The items `query` selects, in `order`. Items without the sort label come last. */
-export function selectAttentionQueue(
-  items: readonly AttentionQueueItem[],
-  query: AttentionQueueQuery & { order: AttentionQueueOrder }
-): AttentionQueueItem[] {
-  const selected = items.filter(item => inQuery(item, query));
-  const { order } = query;
-  if (order.by === 'age') return selected.sort(compareAge);
-  const labelOf = (item: AttentionQueueItem): string | undefined =>
-    Object.hasOwn(item.labels, order.key) ? item.labels[order.key] : undefined;
-  return selected.sort((a, b) => {
-    const [x, y] = [labelOf(a), labelOf(b)];
-    if (x !== y) {
-      if (x === undefined) return 1;
-      if (y === undefined) return -1;
-      return compareStrings(x, y);
-    }
-    return compareAge(a, b);
-  });
 }

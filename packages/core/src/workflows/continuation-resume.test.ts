@@ -3,7 +3,7 @@ import { beforeEach, expect, mock, test } from 'bun:test';
 import { getArchonWorkspacesPath } from '@archon/paths';
 import type { IWorkflowEngine, WorkflowResumeInput } from '@archon/workflows/engine-port';
 import type { WorkflowDeps } from '@archon/workflows/deps';
-import { WorkflowNotResumableError } from '@archon/workflows/store';
+import { ResumeCheckoutReleasedError, WorkflowNotResumableError } from '@archon/workflows/store';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import { HeadlessPlatform } from './headless-platform';
 
@@ -48,13 +48,14 @@ beforeEach(() => {
   resolveRunWorkflow.mockClear();
 });
 
-function headlessHost(run: WorkflowRun) {
+function headlessHost(run: WorkflowRun, released?: ResumeCheckoutReleasedError) {
   const resume = mock<IWorkflowEngine['resume']>(async () => ({
     runId: run.id,
     settled: Promise.resolve({ success: true, workflowRunId: run.id }),
   }));
   const engine = { resume } as unknown as IWorkflowEngine;
-  const deps = { store: { getWorkflowRun: async () => run } } as unknown as WorkflowDeps;
+  const store = { getWorkflowRun: async () => run, readCheckoutRefusal: async () => released };
+  const deps = { store } as unknown as WorkflowDeps;
   return { host: { deps, engine }, resume };
 }
 const headlessContext = async () =>
@@ -70,16 +71,26 @@ test('a codebase run without a project resolver stays unresolved and is never re
   expect(resume).not.toHaveBeenCalled();
 });
 
-test('a run whose files retention removed is unavailable, naming retention, before its source is read', async () => {
+test('a run whose files retention removed is refused, naming retention, before its source is read', async () => {
   const retired = { ...pausedRun, status: 'failed' as const, files_retired_at: new Date(0) };
   const { host, resume } = headlessHost(retired);
   const admission = await resumeRunContinuation(host, retired.id, headlessContext);
   expect(admission).toEqual({
-    kind: 'unavailable',
-    reason: expect.stringMatching(/run-file retention/i),
+    kind: 'refused',
+    refusal: { kind: 'run_files_retired', message: expect.stringMatching(/run-file retention/i) },
   });
   expect(resolveRunWorkflow).not.toHaveBeenCalled();
   expect(resume).not.toHaveBeenCalled();
+});
+
+test('a gone checkout is refused as gone even when this host cannot read the run source', async () => {
+  const unreadable = { ...pausedRun, files_retired_at: new Date(0) };
+  const gone = new ResumeCheckoutReleasedError(pausedRun.id, 'paused', true, null);
+  const { host } = headlessHost(unreadable, gone);
+  expect(await resumeRunContinuation(host, pausedRun.id, headlessContext)).toMatchObject({
+    kind: 'refused',
+    refusal: { kind: 'checkout_released', gone: true },
+  });
 });
 
 test('a codebase-less paused run resumes from the workspaces path without host records', async () => {
@@ -99,7 +110,7 @@ test('a codebase-less paused run resumes from the workspaces path without host r
   expect(close).toHaveBeenCalledTimes(1);
 });
 
-test('a lost claim closes its live owner before returning not-accepted', async () => {
+test('a lost claim closes its live owner before returning the refusal', async () => {
   const { host, resume } = headlessHost(pausedRun);
   resume.mockRejectedValueOnce(new WorkflowNotResumableError(pausedRun.id, 'running'));
   let closed = false;
@@ -111,7 +122,14 @@ test('a lost claim closes its live owner before returning not-accepted', async (
   const admission = await resumeRunContinuation(host, pausedRun.id, headlessContext);
 
   expect(resume).toHaveBeenCalledTimes(1);
-  expect(admission).toEqual({ kind: 'not-accepted' });
+  expect(admission).toEqual({
+    kind: 'refused',
+    refusal: {
+      kind: 'already_continuing',
+      message: `Run ${pausedRun.id} is already continuing in another process.`,
+    },
+    error: expect.any(WorkflowNotResumableError),
+  });
   expect(close).toHaveBeenCalledTimes(1);
   expect(closed).toBe(true);
 });

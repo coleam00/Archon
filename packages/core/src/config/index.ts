@@ -4,6 +4,11 @@
 
 export * from './config-types';
 export * from './config-loader';
+export {
+  type ConfigWarning,
+  describeConfigWarning,
+  readConfigFileAt,
+} from './config-file';
 export { toSafeProjectConfig } from './safe-project-config';
 export {
   ConfigParseError,
