@@ -1,11 +1,11 @@
 import { storedBindingRefusal } from '@archon/workflows/schemas/binding-refusal';
+import { skippedFireNotice } from '@archon/workflows/skipped-fire-notice';
 import { WORKFLOW_NOTICE_LIMITS } from '@archon/workflows/workflow-notice';
 import { insertWorkflowEvent } from './workflow-events';
 import { z } from 'zod';
 import {
   DIRECT_START_HOST_ID,
   preparedBindingStart,
-  skippedFireNotice,
   resourceStartBlocker,
   startBlocker,
 } from '@archon/workflows/resource-start-store';
@@ -15,6 +15,7 @@ import type {
   RefusedPreparation,
   StartBlocker,
   ResourceStartRequestInspection,
+  ReturnedQueuedStart,
   QueuedResourceStartInspection,
   SkippedItemStart,
 } from '@archon/workflows/resource-start-store';
@@ -34,6 +35,7 @@ import type {
 import {
   sourceReceiptInputSchema,
   preparedWorkflowLaunchSchema,
+  readResourceStartOrigin,
 } from '@archon/workflows/schemas/resource-start';
 import { countStartLimits, type StartLimitColumns } from './start-limits';
 export { readItemStartLimits } from './start-limits';
@@ -53,6 +55,8 @@ import {
 } from './resource-slots';
 import { checkoutSharers } from './checkout-claim';
 import { drainAdmits, runLimitBlocker } from './run-room';
+import { PromisedCheckoutError } from '@archon/isolation/types';
+import { promisedBranch } from './promised-checkout';
 import {
   isQueuedAhead,
   PRIORITY_ITEMS_CTE,
@@ -259,20 +263,32 @@ export async function admitPendingRun(input: {
   });
 }
 
-/** Admit this host's queued requests that fit the slot and the run limit; none under the hold. */
+/**
+ * Admit this host's queued requests that fit the slot and the run limit; none under the hold.
+ * One whose named branch was promised to another start while it waited goes back to
+ * preparation, whose own admission refuses it on its receipt (`promisedBranch`).
+ */
 export async function drainResourceStarts(options: {
   resource: string;
   hostId: string;
-}): Promise<ResourceStartDisposition[]> {
+}): Promise<(ResourceStartDisposition | ReturnedQueuedStart)[]> {
   return getDatabase().withTransaction(async query => {
     await lockAdmission(query);
     const { capacity } = await lockResourceSlotForAdmission(query, options.resource);
     if (await readInstallHold(query)) return [];
     const slot = await resourceStartOccupancy(query, options.resource, capacity);
-    const admitted: ResourceStartDisposition[] = [];
-    for (const start of await drainAdmits(query, options.hostId, options.resource, slot))
-      admitted.push(await admitExisting(query, options.resource, start));
-    return admitted;
+    const decided: (ResourceStartDisposition | ReturnedQueuedStart)[] = [];
+    for (const start of await drainAdmits(query, options.hostId, options.resource, slot)) {
+      if (await promisedBranch(query, start.launch)) {
+        const origin = readResourceStartOrigin(start.launch.run.metadata);
+        const launch =
+          origin && (await returnToPreparation(query, { requestId: start.id, ...origin }));
+        if (launch) decided.push({ status: 'returned', requestId: start.id, launch });
+        continue;
+      }
+      decided.push(await admitExisting(query, options.resource, start));
+    }
+    return decided;
   });
 }
 
@@ -486,6 +502,9 @@ export async function completeStartBindingPreparation(
       await resetStartBindingPreparation(input, query);
       return { status: 'held', hold };
     }
+    // Thrown, so nothing is written here; the host records the refusal on the binding.
+    const promised = await promisedBranch(query, input.launch);
+    if (promised) throw new PromisedCheckoutError(promised);
     const persisted = readStoredIntent(row);
     const { item, sourceInstanceId } = await namedItem(query, input, row.item_key);
     const counted = await countStartLimits(query, item, persisted.limit, persisted.grants, {
@@ -584,41 +603,48 @@ export async function replaceStartBindingIntent(input: {
 }
 
 /** See `IResourceStartStore.returnQueuedStartToPreparation`. */
-export async function returnQueuedStartToPreparation(input: {
-  requestId: string;
-  receiptId: string;
-  bindingId: string;
-}): Promise<PreparedWorkflowLaunch | null> {
+export async function returnQueuedStartToPreparation(
+  input: QueuedBindingStart
+): Promise<PreparedWorkflowLaunch | null> {
   return getDatabase().withTransaction(async query => {
     await lockAdmission(query);
-    const selected = await query<{ launch: unknown }>(
-      `SELECT launch FROM remote_agent_resource_start_requests
-        WHERE id = $1 AND status = 'queued' AND receipt_id = $2 AND binding_id = $3${getDialect().rowLock()}`,
-      [input.requestId, input.receiptId, input.bindingId]
-    );
-    const launch = selected.rows[0] && readableLaunch(selected.rows[0].launch);
-    if (!launch) return null;
-    // Withdrawn, so `trigger inspect <request>` still finds it, and detached from its
-    // binding: a binding's requests are joined on its receipt and binding, and the request
-    // its next preparation writes is its one disposition.
-    await query(
-      `UPDATE remote_agent_resource_start_requests SET status = 'withdrawn', receipt_id = NULL, binding_id = NULL
-        WHERE id = $1 AND status = 'queued'`,
-      [input.requestId]
-    );
-    const reset = await query(
-      `UPDATE remote_agent_start_receipt_bindings SET preparation_status = 'pending', preparation_owner = NULL, preparation_process = NULL, updated_at = ${getDialect().now()}
-        WHERE receipt_id = $1 AND binding_id = $2 AND preparation_status = 'complete'`,
-      [input.receiptId, input.bindingId]
-    );
-    // Thrown, so the request stays queued rather than vanish beside a binding that cannot
-    // be prepared again.
-    if (reset.rowCount !== 1)
-      throw new Error(
-        `Binding '${input.bindingId}' of receipt '${input.receiptId}' is not complete; request '${input.requestId}' stays queued`
-      );
-    return launch;
+    return returnToPreparation(query, input);
   });
+}
+
+type QueuedBindingStart = { requestId: string; receiptId: string; bindingId: string };
+
+async function returnToPreparation(
+  query: Query,
+  input: QueuedBindingStart
+): Promise<PreparedWorkflowLaunch | null> {
+  const selected = await query<{ launch: unknown }>(
+    `SELECT launch FROM remote_agent_resource_start_requests
+      WHERE id = $1 AND status = 'queued' AND receipt_id = $2 AND binding_id = $3${getDialect().rowLock()}`,
+    [input.requestId, input.receiptId, input.bindingId]
+  );
+  const launch = selected.rows[0] && readableLaunch(selected.rows[0].launch);
+  if (!launch) return null;
+  // Withdrawn, so `trigger inspect <request>` still finds it, and detached from its
+  // binding: a binding's requests are joined on its receipt and binding, and the request
+  // its next preparation writes is its one disposition.
+  await query(
+    `UPDATE remote_agent_resource_start_requests SET status = 'withdrawn', receipt_id = NULL, binding_id = NULL
+      WHERE id = $1 AND status = 'queued'`,
+    [input.requestId]
+  );
+  const reset = await query(
+    `UPDATE remote_agent_start_receipt_bindings SET preparation_status = 'pending', preparation_owner = NULL, preparation_process = NULL, updated_at = ${getDialect().now()}
+      WHERE receipt_id = $1 AND binding_id = $2 AND preparation_status = 'complete'`,
+    [input.receiptId, input.bindingId]
+  );
+  // Thrown, so the request stays queued rather than vanish beside a binding that cannot
+  // be prepared again.
+  if (reset.rowCount !== 1)
+    throw new Error(
+      `Binding '${input.bindingId}' of receipt '${input.receiptId}' is not complete; request '${input.requestId}' stays queued`
+    );
+  return launch;
 }
 
 export async function resetStartBindingPreparation(

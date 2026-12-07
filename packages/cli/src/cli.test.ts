@@ -8,6 +8,7 @@
  * build, the default home derived from HOME, telemetry left on, or the raw exit code
  * of one representative per contract.
  */
+import { NO_DEFAULT_PROVIDER_MESSAGE } from '@archon/provider-contract';
 import { receiptPath } from '@archon/plugin-manifest/store';
 import { RUN_GITHUB_IDENTITY_KEYS } from '@archon/workflows/utils/github-token-policy';
 import { assertRunForgeAccess, ForgeRequirementError } from '@archon/workflows/run-forge-access';
@@ -3033,6 +3034,61 @@ it('validate workflows --workflow-source reports the source and only its workflo
 
     const refused = await cli(['validate', 'commands']);
     expect(refused.status, refused.stdout + refused.stderr).toBe(1);
+  } finally {
+    await removeTempTree(root);
+  }
+});
+
+// A personal default does not reach a node that names no provider: the install's default
+// decides, and without one every surface refuses what the run refuses.
+it('a node without a provider uses the install default in validate, dry run and run', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'archon-install-default-'));
+  const repo = join(root, 'repo');
+  const home = join(root, 'home');
+  mkdirSync(join(repo, '.archon', 'workflows'), { recursive: true });
+  mkdirSync(home);
+  const configure = (assistant: string) =>
+    writeFileSync(
+      join(repo, '.archon', 'config.yaml'),
+      `${assistant}defaults:\n  loadDefaultCommands: false\n  loadDefaultWorkflows: false\n`
+    );
+  writeFileSync(
+    join(repo, '.archon', 'workflows', 'bare.yaml'),
+    'name: bare\ndescription: Probe\nnodes:\n  - id: ask\n    prompt: hi\n'
+  );
+  configure('');
+  for (const args of [
+    ['init', '-q'],
+    ['add', '.'],
+    ['-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'workflows'],
+  ])
+    expect(spawnSync('git', args, { cwd: repo }).status).toBe(0);
+  const cli = (...args: string[]) =>
+    captureCli([...args, '--cwd', repo], {
+      ARCHON_HOME: home,
+      ARCHON_USER_ID: 'default-user',
+      DATABASE_URL: '',
+      DEFAULT_AI_ASSISTANT: '',
+    });
+  const validate = () => cli('validate', 'workflows', 'bare', '--json');
+  const dryRun = () =>
+    cli('workflow', 'run', 'bare', 'hi', '--dry-run', '--default-stubs', '--json');
+  const expectRefused = ({ status, stdout, stderr }: Awaited<ReturnType<typeof cli>>) => {
+    expect(status, stdout + stderr).toBe(1);
+    expect(stdout + stderr).toContain(NO_DEFAULT_PROVIDER_MESSAGE);
+  };
+  try {
+    expectRefused(await dryRun());
+    expect((await cli('ai', 'default', 'codex', '--scope', 'user')).status).toBe(0);
+    expectRefused(await validate());
+    expectRefused(await dryRun());
+    expectRefused(await cli('workflow', 'run', 'bare', 'hi', '--no-worktree'));
+
+    configure('assistant: claude\n');
+    expect((await validate()).status).toBe(0);
+    const traced = await dryRun();
+    expect(traced.status, traced.stderr).toBe(0);
+    expect(JSON.parse(traced.stdout).trace[0].resolution.provider).toBe('claude');
   } finally {
     await removeTempTree(root);
   }

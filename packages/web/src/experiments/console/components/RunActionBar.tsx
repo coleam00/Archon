@@ -1,11 +1,12 @@
 import type { ReactElement } from 'react';
 import { useNavigate } from 'react-router';
-import { rerunPath } from '../lib/rerun';
+import { continuePath, rerunPath } from '../lib/rerun';
 import { workflowEnding } from '../lib/run-status';
 import { useRunActions } from '../lib/use-run-actions';
 import type { Run } from '../primitives/run';
 import { isLegacyAttention } from './AttentionAnswerPanel';
 import { AbandonButton, ActionFeedback, ResumeButton } from './RunActionButtons';
+import { extractStructuredReturnEntries } from './RunReturnDetails';
 
 interface RunActionBarProps {
   run: Run;
@@ -81,6 +82,38 @@ function offersResume(run: Run): boolean {
   );
 }
 
+function isContinueEligible(run: Run): run is Run & { projectId: string } {
+  return (
+    run.projectId !== null &&
+    run.workflow !== '' &&
+    !run.id.startsWith('demo-') &&
+    (run.status === 'completed' || run.status === 'failed')
+  );
+}
+
+function ContinueActionButton({ run }: { run: Run }): ReactElement | null {
+  const navigate = useNavigate();
+  if (!isContinueEligible(run)) return null;
+  const emphasize =
+    run.status === 'failed' ||
+    run.outcome === 'failed' ||
+    extractStructuredReturnEntries(run.terminalRecord).length > 0;
+  return (
+    <button
+      type="button"
+      onClick={() => navigate(continuePath(run))}
+      className={
+        emphasize
+          ? 'brand-bar rounded-lg px-5 py-2.5 text-console-13 font-bold text-white shadow-[0_6px_18px_-8px_color-mix(in_oklch,var(--brand-magenta),transparent_20%)] transition-all hover:-translate-y-px hover:brightness-110'
+          : 'rounded-lg border bg-surface-elevated px-4.5 py-2.5 text-console-13 font-semibold text-text-secondary transition-colors hover:bg-surface-hover hover:text-text-primary'
+      }
+      style={emphasize ? undefined : { borderColor: 'var(--border-bright)' }}
+    >
+      Continue with note
+    </button>
+  );
+}
+
 function RerunAction({ run }: RunActionBarProps): ReactElement | null {
   const navigate = useNavigate();
   const isDemo = run.id.startsWith('demo-');
@@ -97,14 +130,17 @@ function RerunAction({ run }: RunActionBarProps): ReactElement | null {
   };
 
   return canRerun ? (
-    <button
-      type="button"
-      onClick={onRerun}
-      className="rounded-lg border bg-surface-elevated px-4.5 py-2.5 text-console-13 font-semibold text-text-secondary transition-colors hover:bg-surface-hover hover:text-text-primary"
-      style={{ borderColor: 'var(--border-bright)' }}
-    >
-      Re-run
-    </button>
+    <>
+      <ContinueActionButton run={run} />
+      <button
+        type="button"
+        onClick={onRerun}
+        className="rounded-lg border bg-surface-elevated px-4.5 py-2.5 text-console-13 font-semibold text-text-secondary transition-colors hover:bg-surface-hover hover:text-text-primary"
+        style={{ borderColor: 'var(--border-bright)' }}
+      >
+        Re-run
+      </button>
+    </>
   ) : run.status === 'completed' || run.status === 'cancelled' ? (
     <span className="text-console-12 text-text-tertiary">
       This run {workflowEnding(run) === null ? `is ${run.status}` : 'was ended by the workflow'}.

@@ -24,15 +24,15 @@ export type RunAttentionReadStore = Pick<IWorkflowStore, 'getWorkflowRun'>;
 // sub-run tree walk visits, and the parent walk toward the process-entry ancestor.
 const MAX_CHAIN_RUNS = 500;
 
+/** What finding the process that executes a run reads. */
+export type RunExecutorReadStore = Pick<IWorkflowStore, 'getWorkflowRun' | 'findChildRuns'>;
+
 export type RunResolution =
   | { kind: 'attention'; attention: RunAttention }
   | {
       kind: 'owner_required';
-      activeRun: WorkflowRun;
-      /** Endpoints to try: the active child first, then toward the process-entry ancestor. */
-      ownerCandidateIds: readonly string[];
-      /** Nearest stamp in candidate order; an unclaimed child runs in its parent's process. */
-      recordedOwner: ExecutionOwnerRecord | undefined;
+      /** The runs whose process moves the tree on: one, or every finished child that released it. */
+      activeRuns: readonly WorkflowRun[];
     }
   | { kind: 'ownerless' };
 
@@ -58,33 +58,100 @@ export function isOwnerEndpointLocal(owner: ExecutionOwnerRecord | undefined): b
   return uid === undefined || owner.uid === uid;
 }
 
-async function ownerRequired(
-  store: RunAttentionReadStore,
-  activeRun: WorkflowRun,
-  executionChain: readonly WorkflowRun[]
-): Promise<OwnerRequired> {
-  const newestFirst = [...executionChain].reverse();
-  const ownerCandidateIds = newestFirst.map(candidate => candidate.id);
-  let recordedOwner = newestFirst
-    .map(candidate => readExecutionOwner(candidate.metadata))
-    .find(owner => owner !== undefined);
-  const seen = new Set(ownerCandidateIds);
-  let current = activeRun;
-  let steps = 0;
-  while (current.parent_run_id) {
-    steps += 1;
-    if (steps > MAX_CHAIN_RUNS) break;
-    const parentId = current.parent_run_id;
-    if (!seen.has(parentId)) {
-      seen.add(parentId);
-      ownerCandidateIds.push(parentId);
-    }
-    const parent = await store.getWorkflowRun(parentId);
+/**
+ * Whether two records name one process. The host is left out: it can be renamed while the
+ * process runs, and an endpoint that answers here is on this host anyway.
+ */
+function isSameExecutor(a: ExecutionOwnerRecord, b: ExecutionOwnerRecord): boolean {
+  return a.pid === b.pid && a.uid === b.uid;
+}
+
+/** The process that executes a run: its record, and the runs whose endpoint it may answer at. */
+export interface RunExecutor {
+  /** The run's own record, or its nearest ancestor's: an unclaimed child runs in its parent's process. */
+  recordedOwner: ExecutionOwnerRecord | undefined;
+  /** The run first, then its ancestors, then the finished sub-runs under them, read only when reached. */
+  endpointRunIds(): AsyncIterable<string>;
+}
+
+/**
+ * Find the process that executes `run`: the one rule attention, `workflow wait` and
+ * `workflow resume` judge an owner by. A process publishes one endpoint, for the run it was
+ * started on, and executes other runs of the tree without one: the sub-runs it starts, and,
+ * once the sub-run it was started on has ended, the parent it continues with that parent's
+ * later sub-runs. So the endpoint of an ancestor, or of a finished sub-run, answers for `run`
+ * when both record the same process. An unfinished sub-run's endpoint answers for that
+ * sub-run alone. An ancestor with no record cannot be told apart, so it counts. For a finished
+ * sub-run the question is who continues its parent, which the parent's own process can do too
+ * (`continueReleasedFanOutParent`), so the parent counts whatever it records.
+ */
+export async function runExecutor(
+  store: RunExecutorReadStore,
+  run: WorkflowRun
+): Promise<RunExecutor> {
+  const chain = [run];
+  for (let current = run; current.parent_run_id && chain.length <= MAX_CHAIN_RUNS; ) {
+    const parent = await store.getWorkflowRun(current.parent_run_id);
     if (!parent) break;
-    recordedOwner ??= readExecutionOwner(parent.metadata);
+    chain.push(parent);
     current = parent;
   }
-  return { kind: 'owner_required', activeRun, ownerCandidateIds, recordedOwner };
+  const owners = chain.map(({ metadata }) => readExecutionOwner(metadata));
+  const recordedOwner = owners.find(owner => owner !== undefined);
+  const executes = (owner: ExecutionOwnerRecord | undefined): boolean =>
+    owner !== undefined && recordedOwner !== undefined && isSameExecutor(owner, recordedOwner);
+  return {
+    recordedOwner,
+    async *endpointRunIds(): AsyncGenerator<string> {
+      const own = isTerminalRunStatus(run.status) ? 1 : 0;
+      const ids = new Set(
+        chain
+          .filter(
+            (_, index) => index <= own || owners[index] === undefined || executes(owners[index])
+          )
+          .map(({ id }) => id)
+      );
+      yield* ids;
+      // No sub-run can match a process nobody recorded.
+      if (recordedOwner === undefined) return;
+      // Grows while it is walked: a finished sub-run's own finished sub-runs count too. Every
+      // one is asked, however many there are: stopping early would read a live owner as gone.
+      for (const parentId of ids)
+        for (const child of await store.findChildRuns(parentId))
+          if (
+            !ids.has(child.id) &&
+            isTerminalRunStatus(child.status) &&
+            executes(readExecutionOwner(child.metadata))
+          ) {
+            ids.add(child.id);
+            yield child.id;
+          }
+    },
+  };
+}
+
+/**
+ * Whether `run` itself waits on a process, so that a lost owner is reported under its id: the
+ * run a resume or abandon moves. A running run does, and so does a pending one. A paused
+ * parent does only once its children released it and one of their processes has to continue
+ * it. While a child is unfinished the child is the one reported: resuming the parent would
+ * only pause it on that child again.
+ */
+export async function needsOwnProcess(
+  store: RunAttentionReadStore,
+  run: WorkflowRun
+): Promise<boolean> {
+  if (run.status !== 'paused') return !isTerminalRunStatus(run.status);
+  const attention = runAttention(run);
+  if (attention?.kind !== 'blocked_on_child' && attention?.kind !== 'blocked_on_children')
+    return false;
+  const resolution = await resolveRunAttention(store, run);
+  return (
+    resolution.kind === 'owner_required' &&
+    resolution.activeRuns.every(
+      active => active.parent_run_id === run.id && isTerminalRunStatus(active.status)
+    )
+  );
 }
 
 /**
@@ -98,27 +165,31 @@ export async function resolveRunAttention(
   store: RunAttentionReadStore,
   run: WorkflowRun
 ): Promise<RunResolution> {
-  return resolveFrom(store, run, [run], new Set([run.id]));
+  return resolveFrom(store, run, run.id, new Set([run.id]));
 }
 
 async function resolveFrom(
   store: RunAttentionReadStore,
   current: WorkflowRun,
-  executionChain: readonly WorkflowRun[],
+  rootId: string,
   visited: Set<string>
 ): Promise<RunResolution> {
   const attention = runAttention(current);
   if (attention?.kind === 'blocked_on_child' || attention?.kind === 'blocked_on_children') {
-    return resolveBlockedRun(store, current, attention, executionChain, visited);
+    return resolveBlockedRun(store, current, attention, rootId, visited);
   }
-  const isRoot = executionChain.length === 1;
+  const isRoot = current.id === rootId;
   // A terminal child's hook is expected to continue its parent, in the child's process.
   if (attention?.kind === 'terminal' && !isRoot) {
-    return ownerRequired(store, current, executionChain);
+    return { kind: 'owner_required', activeRuns: [current] };
   }
   if (attention) return { kind: 'attention', attention };
-  if (current.status === 'running' || (!isRoot && current.status === 'pending')) {
-    return ownerRequired(store, current, executionChain);
+  // A pending top-level run waits for its start; a pending sub-run for the process that made it.
+  if (
+    current.status === 'running' ||
+    (current.status === 'pending' && (!isRoot || current.parent_run_id !== null))
+  ) {
+    return { kind: 'owner_required', activeRuns: [current] };
   }
   return { kind: 'ownerless' };
 }
@@ -127,17 +198,17 @@ async function resolveBlockedRun(
   store: RunAttentionReadStore,
   current: WorkflowRun,
   attention: BlockedAttention,
-  executionChain: readonly WorkflowRun[],
+  rootId: string,
   visited: Set<string>
 ): Promise<RunResolution> {
-  const read = await readBlockingChildren(store, attention, executionChain, visited);
+  const read = await readBlockingChildren(store, attention, rootId, visited);
   if (read.kind === 'attention') return read;
   const { children } = read;
   const released = isBlockReleased(current, attention, children);
   const ownerNeeded: OwnerRequired[] = [];
   for (const child of children) {
     if (!released && isTerminalRunStatus(child.status)) continue;
-    const resolution = await resolveFrom(store, child, [...executionChain, child], visited);
+    const resolution = await resolveFrom(store, child, rootId, visited);
     if (resolution.kind === 'attention') return resolution;
     if (resolution.kind === 'owner_required') ownerNeeded.push(resolution);
   }
@@ -147,7 +218,7 @@ async function resolveBlockedRun(
 async function readBlockingChildren(
   store: RunAttentionReadStore,
   attention: BlockedAttention,
-  executionChain: readonly WorkflowRun[],
+  rootId: string,
   visited: Set<string>
 ): Promise<{ kind: 'children'; children: WorkflowRun[] } | AttentionResolution> {
   const childRunIds =
@@ -160,7 +231,7 @@ async function readBlockingChildren(
       return {
         kind: 'attention',
         attention: unreadable(
-          executionChain[0].id,
+          rootId,
           'child_chain_too_deep',
           `sub-run tree is larger than ${String(MAX_CHAIN_RUNS)} runs or revisits a run`
         ),
@@ -206,11 +277,7 @@ function mergeOwnerNeeded(ownerNeeded: readonly OwnerRequired[], released: boole
   // Once released, whichever child finished last continues the parent and the rows do
   // not record which one that is, so any of their owners proves the parent owned, and
   // the parent is proven lost only when every recorded owner is checkable from here.
-  if (!released || ownerNeeded.length === 1) return first;
-  return {
-    ...first,
-    ownerCandidateIds: [...new Set(ownerNeeded.flatMap(r => r.ownerCandidateIds))],
-    recordedOwner: (ownerNeeded.find(r => !isOwnerEndpointLocal(r.recordedOwner)) ?? first)
-      .recordedOwner,
-  };
+  return released
+    ? { kind: 'owner_required', activeRuns: ownerNeeded.flatMap(needed => needed.activeRuns) }
+    : first;
 }

@@ -71,7 +71,7 @@ async function createHost(): Promise<WorkflowHost> {
       hostStore: records,
       requestDetachedRunStop: unused,
       isRunOwnedByThisProcess: () => false,
-      isRunOwnerAnswering: async () => false,
+      probeRunOwner: async () => 'absent',
       reclaimRunWorktree: unused,
       reclaimContainerEnv: unused,
     }),

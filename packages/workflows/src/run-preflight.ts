@@ -312,22 +312,25 @@ function childRunNodes(nodes: readonly (DagNode | IncludeDirective)[]): DagNode[
   });
 }
 
-/**
- * The nodes a run would refuse because the user's preferences cannot be used, and why, for
- * the callers that prepare no run. `workflow` is collapsed, as a run's is: a workflow-level
- * model no node uses needs nothing.
- */
-export function userAiPrefsRefusals(
+type ModelRefusalInput = [
   workflow: Parameters<typeof resolveWorkflowModelScope>[0] & {
     readonly nodes: readonly (DagNode | IncludeDirective)[];
   },
   config: Pick<WorkflowConfig, 'assistant'> & Parameters<typeof assistantModelDefaults>[0],
-  aiProfile: ResolvedAiProfile
-): { nodeId: string; error: UserAiPrefsError }[] {
-  if (!aiProfile.userPrefsError && !aiProfile.unusableUserBindings) return [];
-  const error = incompleteProfileError(aiProfile);
-  const refusals = error
-    ? childRunNodes(workflow.nodes).map(node => ({ nodeId: node.id, error }))
+  aiProfile: ResolvedAiProfile,
+];
+
+/**
+ * Each node whose provider and model a run could not resolve, and why, in the order a run
+ * meets them. `workflow` is collapsed, as a run's is: a workflow-level model no node uses
+ * needs nothing.
+ */
+function modelRefusals(
+  ...[workflow, config, aiProfile]: ModelRefusalInput
+): { nodeId: string; error: unknown }[] {
+  const incomplete = incompleteProfileError(aiProfile);
+  const refusals: { nodeId: string; error: unknown }[] = incomplete
+    ? childRunNodes(workflow.nodes).map(node => ({ nodeId: node.id, error: incomplete }))
     : [];
   const assistantModels = assistantModelDefaults(config);
   walkProviderInvokingNodes(
@@ -339,12 +342,36 @@ export function userAiPrefsRefusals(
       persistSessions: false,
     },
     ({ invoked, resolved }) => {
-      if (!resolved.ok && resolved.error instanceof UserAiPrefsError) {
-        refusals.push({ nodeId: invoked.id, error: resolved.error });
-      }
+      if (!resolved.ok) refusals.push({ nodeId: invoked.id, error: resolved.error });
     }
   );
   return refusals;
+}
+
+/**
+ * The nodes a run would refuse because the user's preferences cannot be used, and why, for
+ * the callers that report problems and prepare no run.
+ */
+export function userAiPrefsRefusals(
+  ...input: ModelRefusalInput
+): { nodeId: string; error: UserAiPrefsError }[] {
+  const [, , aiProfile] = input;
+  if (!aiProfile.userPrefsError && !aiProfile.unusableUserBindings) return [];
+  return modelRefusals(...input).flatMap(({ nodeId, error }) =>
+    error instanceof UserAiPrefsError ? [{ nodeId, error }] : []
+  );
+}
+
+/**
+ * Throw what a run's preparation throws when the user's preferences cannot be used or a node
+ * has no provider, for a dry run. Not for a provider that is not installed or a ref that does
+ * not resolve: a dry run contacts no provider, and reports such a ref where it reaches it.
+ */
+export function assertDryRunModels(providers: ProviderRegistry, ...input: ModelRefusalInput): void {
+  for (const { error } of modelRefusals(...input)) {
+    if (error instanceof UserAiPrefsError) throw error;
+    if (error instanceof NoDefaultProviderError) throw new NoDefaultProviderError(providers);
+  }
 }
 
 /** Recorded overrides win, then a continuation's persisted bindings, then this dispatch's. */
@@ -430,9 +457,9 @@ export function collectRunCredentialRequirements(
     },
     ({ invoked, resolved }) => {
       if (!resolved.ok) throw resolved.error;
-      if (invoked.kind === 'loop_group') return;
       const { provider, model } = resolved.resolution;
-      if (provider === undefined) throw new NoDefaultProviderError();
+      // A group calls no provider itself, and only a group resolves without one.
+      if (invoked.kind === 'loop_group' || provider === undefined) return;
       requirements.set(JSON.stringify([provider, model, invoked.settingSources]), {
         provider,
         model,

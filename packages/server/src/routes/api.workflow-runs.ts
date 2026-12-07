@@ -5,13 +5,17 @@ import * as codebaseDb from '@archon/core/db/codebases';
 import * as conversationDb from '@archon/core/db/conversations';
 import * as workflowDb from '@archon/core/db/workflows';
 import * as workflowEventDb from '@archon/core/db/workflow-events';
+import { attentionQueueSource } from '@archon/core/operations/attention-queue';
 import { readOpenWorkRuns } from '@archon/core/operations/open-work';
 import { observeRunOwner } from '@archon/core/services/run-attention-watch';
+import { createWorkflowHostStore } from '@archon/core/workflows/sql-host';
 import { createWorkflowStore } from '@archon/core/workflows/store-adapter';
+import { readItemOfRun } from '@archon/workflows/item-read';
+import { CONTINUATION_MODES, readContinuationMode } from '@archon/workflows/schemas/run-metadata';
+import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import { readRunUsageReport } from '@archon/workflows/run-usage-read';
 import { nodeCostScope } from '@archon/workflows/node-record-serialization';
 import { readWorkflowSourceState } from '@archon/workflows/schemas/run-metadata';
-import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import {
   buildLoopRounds,
   buildRunNodeStates,
@@ -196,6 +200,17 @@ export function registerDashboardRunsRoute(app: OpenAPIHono): void {
   });
 }
 
+async function readContinuedFromRunId(run: WorkflowRun): Promise<string | null> {
+  if (
+    run.codebase_id === null ||
+    run.adopted_from_run_id === null ||
+    readContinuationMode(run.metadata) === CONTINUATION_MODES.supersede
+  )
+    return null;
+  const predecessor = await workflowDb.getWorkflowRun(run.adopted_from_run_id);
+  return predecessor?.codebase_id === run.codebase_id ? predecessor.id : null;
+}
+
 export function registerWorkflowRunReadRoutes(app: OpenAPIHono): void {
   const registerOpenApiRoute = openApiRouteRegistrar(app);
 
@@ -311,6 +326,20 @@ export function registerWorkflowRunReadRoutes(app: OpenAPIHono): void {
       const terminalRecord = getTerminalRecord(run.status, events);
       const loopRounds = buildLoopRounds(run, events);
       const store = createWorkflowStore();
+      const adoptingRuns = await workflowDb.findAdoptingRuns(runId);
+      const currentItem = await readItemOfRun(
+        attentionQueueSource(createWorkflowStore(), createWorkflowHostStore().isolation),
+        run.id
+      );
+      const adoptedBy = adoptingRuns
+        .filter(
+          adopter =>
+            run.codebase_id !== null &&
+            adopter.codebase_id === run.codebase_id &&
+            readContinuationMode(adopter.metadata) !== CONTINUATION_MODES.supersede
+        )
+        .sort((left, right) => left.started_at.getTime() - right.started_at.getTime())
+        .map(adopter => adopter.id);
       return c.json({
         run: {
           ...toApiWorkflowRun(run),
@@ -320,6 +349,25 @@ export function registerWorkflowRunReadRoutes(app: OpenAPIHono): void {
           conversation_platform_id: conversationPlatformId ?? null,
           owner_observation: await observeRunOwner(store, run),
           terminal_record: terminalRecord,
+          continued_from_run_id: await readContinuedFromRunId(run),
+          current_item:
+            currentItem === null
+              ? null
+              : {
+                  questions: currentItem.questions.flatMap(question =>
+                    question.kind === 'attention' || question.kind === 'awaiting_response'
+                      ? [{ message: question.message }]
+                      : []
+                  ),
+                  waits: currentItem.waits.map(wait => ({
+                    event: wait.event,
+                    about: wait.about,
+                    workflow: wait.workflow,
+                    deadline: wait.deadline,
+                    overdue: wait.overdue,
+                  })),
+                },
+          adopted_by: adoptedBy,
           usage: await readRunUsageReport(store, run),
           // The console reads node state from here and keeps no fold of its own.
           nodes: terminalRecord?.nodes ?? buildRunNodeStates(run, events),

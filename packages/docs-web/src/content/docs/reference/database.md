@@ -314,7 +314,7 @@ The tables defined in `migrations/000_combined.sql` are prefixed with `remote_ag
 
 - **`remote_agent_user_ai_prefs`** - Per-user AI preferences (personal model tiers, `@custom` aliases, default assistant + default chat model)
   - NON-encrypted (model names aren't secrets); one row per user (`UNIQUE(user_id)`), cascades on user deletion
-  - `tiers` / `aliases` are JSON-as-TEXT; folded into model resolution as the highest-precedence layer. `default_model` pins the user's direct-chat model (written atomically with `default_provider`; applied only when the effective chat provider matches — workflows still resolve the `large` tier). Resolution follows the **acting user**: workflow runs use the run starter; chat turns use the message **sender** (the conversation creator's row is only a fallback when no sender identity resolves)
+  - `tiers` / `aliases` are JSON-as-TEXT; folded into model resolution above the install and repo config. `default_provider` covers chat and, for `claude` and `codex`, the tiers nobody has set; a workflow node uses the install or repo default when it, its workflow and the run's config give no provider. `default_model` pins the user's direct-chat model (written atomically with `default_provider`; applied only when the effective chat provider matches, and never to workflow nodes). Resolution follows the **acting user**: workflow runs use the run starter; chat turns use the message **sender** (the conversation creator's row is only a fallback when no sender identity resolves)
   - Editable via the console "Just me" scope, `archon ai … --scope user`, or `/api/auth/me/ai-prefs*`
 
 - **`remote_agent_web_push_subscriptions`** - Browsers opted in to run-attention Web Push

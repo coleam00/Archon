@@ -90,7 +90,9 @@ const mockWorkflowDeps = {
 mock.module('@archon/core/workflows/resolve-run-workflow', () => ({
   resolveRunWorkflow: mockResolveRunWorkflow,
 }));
+const realRunLiveOwner = { ...(await import('@archon/core/services/run-live-owner')) };
 mock.module('@archon/core/services/run-live-owner', () => ({
+  ...realRunLiveOwner,
   startRunLiveOwner: mockStartRunLiveOwner,
   RunLiveOwnerAlreadyOwnedError: class extends Error {},
 }));
@@ -1012,9 +1014,115 @@ describe('workflow continuation scanner', () => {
     expect(platform.sendMessage).toHaveBeenCalledWith('visible-web-conv', 'done', {
       category: 'workflow_result',
       segment: 'new',
-      workflowResult: { workflowName: 'deliver', runId: 'run-1' },
+      workflowResult: { workflowName: 'deliver', runId: paused.id },
     });
   });
+
+  test.each(['accepted', 'refused'] as const)(
+    'an %s resume follows the worker in its parent conversation only while the run executes',
+    async outcome => {
+      const failed = run('follow-web', 'failed', {});
+      mockResumeWorkflow.mockResolvedValueOnce(failed);
+      mockResolveRunWorkflow.mockResolvedValueOnce({
+        ok: true,
+        workflow: makeTestResolvedWorkflow({ name: 'deliver' }),
+      });
+      if (outcome === 'refused')
+        mockHydrateResumableRun.mockRejectedValueOnce(
+          new WorkflowResourceBusyError(failed.id, { kind: 'run', id: 'holder' })
+        );
+      else
+        mockHydrateResumableRun.mockResolvedValueOnce({
+          preCreatedRun: { ...failed, status: 'running' },
+          priorCompletedNodes: new Map(),
+          priorFailedNodes: new Map(),
+          resumeCause: 'retry_failed',
+          claimedByHand: true,
+          priorUsage: { costUsd: 0 },
+          priorNodeSessions: [],
+        });
+      const order: string[] = [];
+      if (outcome === 'accepted')
+        mockExecuteWorkflow.mockImplementationOnce(async () => {
+          order.push('execute');
+          return { success: true, workflowRunId: failed.id, summary: 'done' };
+        });
+      const platform = {
+        sendMessage: async (conversationId: string) => {
+          order.push(`result to ${conversationId}`);
+        },
+        getStreamingMode: () => 'batch' as const,
+        getPlatformType: () => 'web',
+        prepareBackgroundConversation: async (context: {
+          workerConversationId: string;
+          parentConversationId: string;
+        }) => {
+          order.push(`follow ${context.workerConversationId} in ${context.parentConversationId}`);
+          return async () => {
+            order.push('stop following');
+          };
+        },
+      };
+      const result = await resumeWorkflowRunFromServer(host, failed, undefined, {
+        kind: 'platform',
+        destination: { platform, conversationId: 'worker', resultConversationId: 'origin' },
+      });
+      await new Promise(resolve => setTimeout(resolve, 0));
+      if (outcome === 'refused') {
+        expect(result).toMatchObject({ kind: 'refused', refusal: { kind: 'resource_busy' } });
+        expect(order).toEqual([]);
+      } else {
+        expect(result).toEqual({ kind: 'resumed' });
+        expect(order).toEqual([
+          'follow worker in origin',
+          'execute',
+          'result to origin',
+          'stop following',
+        ]);
+      }
+    }
+  );
+
+  test.each([
+    ['worker', 'succeeds without a summary', ['Workflow **deliver** finished.']],
+    ['origin', 'succeeds without a summary', []],
+    ['worker', 'throws', ['Workflow **deliver** failed: disk is full']],
+  ] as const)(
+    'a resumed run that executes in the %s conversation and %s tells its origin %j',
+    async (conversationId, end, expected) => {
+      const failed = run('end-web', 'failed', {});
+      mockResumeWorkflow.mockResolvedValueOnce(failed);
+      mockResolveRunWorkflow.mockResolvedValueOnce({
+        ok: true,
+        workflow: makeTestResolvedWorkflow({ name: 'deliver' }),
+      });
+      mockHydrateResumableRun.mockResolvedValueOnce({
+        preCreatedRun: { ...failed, status: 'running' },
+        priorCompletedNodes: new Map(),
+        priorFailedNodes: new Map(),
+        resumeCause: 'retry_failed',
+        claimedByHand: true,
+        priorUsage: { costUsd: 0 },
+        priorNodeSessions: [],
+      });
+      if (end === 'throws') mockExecuteWorkflow.mockRejectedValueOnce(new Error('disk is full'));
+      else mockExecuteWorkflow.mockResolvedValueOnce({ success: true, workflowRunId: failed.id });
+      const told: string[] = [];
+      const platform: IWorkflowPlatform = {
+        sendMessage: async (_conversationId, message) => {
+          told.push(message);
+        },
+        getStreamingMode: () => 'batch',
+        getPlatformType: () => 'web',
+      };
+      await resumeWorkflowRunFromServer(host, failed, undefined, {
+        kind: 'platform',
+        destination: { platform, conversationId, resultConversationId: 'origin' },
+      });
+      await new Promise(resolve => setTimeout(resolve, 0));
+      expect(told).toEqual([...expected]);
+    }
+  );
 
   test('does not claim a continuation when its recorded destination is unavailable', async () => {
     const paused = run('wait-unavailable', 'paused', {});

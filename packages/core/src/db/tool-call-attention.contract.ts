@@ -100,6 +100,7 @@ export function toolCallAttentionContract(
     expect(run.metadata).toEqual({
       keep: 'value',
       execution_claim: expect.any(String),
+      execution_owner: currentExecutionOwner(),
     });
   });
 }

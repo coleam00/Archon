@@ -738,6 +738,36 @@ describe('GET /api/codebases/:id', () => {
   });
 });
 
+test('every response with a project hides the credential in its address', async () => {
+  const stored = {
+    ...MOCK_CODEBASE,
+    repository_url: 'https://user:synthetic-secret@git.example/acme/app',
+  };
+  mockListCodebaseClaims.mockResolvedValueOnce([stored]);
+  mockGetCodebase.mockResolvedValueOnce(stored).mockResolvedValueOnce(stored);
+  mockCloneRepository.mockResolvedValueOnce({ codebaseId: stored.id, alreadyExisted: false });
+  mockRenameCodebase.mockResolvedValueOnce(stored);
+  const app = makeApp();
+  const send = (path: string, method = 'GET', body?: unknown) =>
+    app.request(path, {
+      method,
+      headers: { 'Content-Type': 'application/json' },
+      ...(body ? { body: JSON.stringify(body) } : {}),
+    });
+  const one = `/api/codebases/${stored.id}`;
+  for (const response of [
+    await send('/api/codebases'),
+    await send(one),
+    await send('/api/codebases', 'POST', { url: 'https://git.example/acme/app' }),
+    await send(one, 'PATCH', { name: 'app' }),
+  ]) {
+    expect(response.ok).toBe(true);
+    const body = await response.text();
+    expect(body).toContain('"repository_url":"https://***@git.example/acme/app"');
+    expect(body).not.toContain('synthetic-secret');
+  }
+});
+
 // ---------------------------------------------------------------------------
 // Tests: PATCH /api/codebases/:id
 // ---------------------------------------------------------------------------

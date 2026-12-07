@@ -163,7 +163,7 @@ export function registerApiRoutes(
   );
   registerDashboardRunsRoute(app);
   registerConversationProcessingRoute(app, { lockManager });
-  registerRunControlRoutes(app, { operations, dispatchToOrchestrator });
+  registerRunControlRoutes(app, { operations, webAdapter });
   registerRunGateRoutes(app, operations);
   registerRunCleanupRoutes(app, operations);
   registerWorkflowRunReadRoutes(app);

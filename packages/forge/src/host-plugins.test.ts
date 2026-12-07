@@ -48,6 +48,7 @@ test.each([
   ['the key alone', 'https://me:s3cret@forge.example/a/b', 'x'],
   ['a key after a space', ' https://me:s3cret@forge.example/a/b', 'x'],
   ['a password with reserved characters', 'https://me:p/?#\\@s3cret@forge.example/a/b', 'x'],
+  ['a login without a scheme', 's3cret@forge.example/a/b', 'x'],
   ['a token in the query', 'https://forge.example/a/b?token=s3cret', 'x'],
   ['a query with an @', 'https://x.example/?user=me@forge.example/a/b&token=s3cret', 'x'],
   [
@@ -61,7 +62,7 @@ test.each([
     sourcePlugins: [],
   }).catch((caught: unknown) => caught);
   expect(error).toBeInstanceOf(ForgeConfigError);
-  expect((error as Error).message).toContain('forge.hosts.https://forge.example/a/b');
+  expect((error as Error).message).toMatch(/forge\.hosts\.\S*\*{3}/);
   expect((error as Error).message).not.toContain('s3cret');
 });
 

@@ -376,6 +376,7 @@ mock.module('@archon/core/db/codebases', () => ({
 export const mockFindLatestEnvironment = mock(
   async (): Promise<{ branch_name: string } | null> => null
 );
+const { createIsolationStore } = await import('@archon/core/db/isolation-environments');
 export const mockGetIsolationEnvironment = mock(
   async (_id: string): Promise<{ branch_name: string } | null> => null
 );
@@ -385,6 +386,7 @@ mock.module('@archon/core/db/isolation-environments', () => ({
   listByCodebase: mock(async () => []),
   updateStatus: mock(async () => {}),
   findLatestByCodebaseAndWorkingPath: mockFindLatestEnvironment,
+  createIsolationStore,
 }));
 export const mockDeleteWorkflowRun = mock(async (_id: string) => {});
 export const mockUpdateWorkflowRun = mock(async (_id: string, _update: unknown) => {});
@@ -400,6 +402,7 @@ export const mockResolveAndCancelApprovalGate = mock<
   typeof import('@archon/core/db/workflows')['resolveAndCancelApprovalGate']
 >(async () => ({ resolved: true }));
 export const mockFindChildRuns = mock(async (_parentRunId: string): Promise<unknown[]> => []);
+export const mockFindAdoptingRuns = mock(async (_runId: string): Promise<WorkflowRun[]> => []);
 export const mockSignalWorkflowWait = mock(
   async (_id: string, _wait: unknown, _payload?: unknown) => ({
     signaled: true,
@@ -425,6 +428,7 @@ mock.module('@archon/core/db/workflows', () => ({
   getWorkflowRunForAttention: mockGetWorkflowRun,
   updateWorkflowRunMetadataIfRunning: mockUpdateWorkflowRunMetadataIfRunning,
   findChildRuns: mockFindChildRuns,
+  findAdoptingRuns: mockFindAdoptingRuns,
   cancelWorkflowRun: mockCancelWorkflowRun,
   deleteWorkflowRun: mockDeleteWorkflowRun,
   updateWorkflowRun: mockUpdateWorkflowRun,
@@ -665,6 +669,9 @@ export function makeApp(lockManager?: ConversationLockManager): {
   const mockWebAdapter = {
     emitSSE: mock(async () => {}),
     emitLockEvent: mock(async () => {}),
+    sendMessage: mock(async () => {}),
+    sendNotice: mock(async () => {}),
+    getPlatformType: () => 'web',
   } as unknown as WebAdapter;
   const mockLockManager = {
     acquireLock: mock(async (_id: string, fn: () => Promise<void>) => {

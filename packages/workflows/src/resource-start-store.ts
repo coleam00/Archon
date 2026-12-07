@@ -1,10 +1,8 @@
-import { requestingRun } from './schemas/resource-start';
 import type { ItemStart } from './schemas/item-role';
 import type { HeldItemStart, ItemNamingHeldStart } from './schemas/item-held-start';
 export type { HeldItemStart } from './schemas/item-held-start';
 import { checkoutHolder, type ReusableCheckout } from './checkout-keys';
 export { checkoutKeys, heldCheckouts, type ReusableCheckout } from './checkout-keys';
-import { workflowNoticeDataSchema, WORKFLOW_NOTICE_LIMITS } from './workflow-notice';
 import { createLogger } from '@archon/paths';
 import {
   AdmissionCheckoutGuardError,
@@ -14,7 +12,7 @@ import {
 import type { RunLimitState } from './schemas/run-limit';
 import type { StartRefusalReason } from './schemas/run-metadata';
 import type { FileSettingRefusal } from './schemas/pack-settings';
-import type { BindingRefusal, RefusalCause } from './schemas/binding-refusal';
+import type { BindingRefusal, CheckoutHeld, RefusalCause } from './schemas/binding-refusal';
 import type { z } from 'zod';
 import type { AwaitingExecution, StartExecutorObservation } from './schemas/start-executor';
 import type {
@@ -46,48 +44,6 @@ import { itemHolder } from './item-hold';
 import type { StartLimitStanding } from './start-limit';
 
 export type { AwaitingExecution, StartExecutorObservation } from './schemas/start-executor';
-
-export function skippedFireNotice(
-  receipt: Pick<SourceReceiptInput, 'deliveryId' | 'sourceActor'>,
-  binding: Pick<ResourceStartIntent, 'resource' | 'overlap'> & { bindingId: string },
-  disposition: ResourceStartDisposition
-) {
-  const source = requestingRun(receipt.sourceActor);
-  if (receipt.deliveryId === null || source === null || disposition.status !== 'skipped')
-    return null;
-  const label = (value: string): string => {
-    const parts = Array.from(value, char =>
-      /[\u0000-\u001f\u007f-\u009f]/u.test(char)
-        ? `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`
-        : char
-    );
-    const printable = parts.join('');
-    const max = WORKFLOW_NOTICE_LIMITS.labelValueLength;
-    if (printable.length <= max) return printable;
-    let prefix = '';
-    for (const part of parts) {
-      if (prefix.length + part.length >= max) break;
-      prefix += part;
-    }
-    return `${prefix}…`;
-  };
-  return {
-    runId: source.runId,
-    data: workflowNoticeDataSchema.parse({
-      text: 'Trigger fire dropped, not queued (overlap=skip).',
-      node: null,
-      labels: {
-        kind: 'trigger_fire_skipped',
-        binding: label(binding.bindingId),
-        resource: label(binding.resource),
-        overlap: binding.overlap,
-        blocker_kind: disposition.blocker.kind,
-        blocker: label(disposition.blocker.id),
-        delivery: label(receipt.deliveryId),
-      },
-    }),
-  };
-}
 
 export class SourceReceiptDigestConflictError extends Error {}
 
@@ -266,6 +222,17 @@ export interface UnreadableQueuedStart {
   queuedAt: string;
   /** How many requests are queued behind it on its resource and host. */
   behind: number;
+}
+
+/**
+ * A queued start its drain put back to preparation instead of admitting, as
+ * `returnQueuedStartToPreparation` does: the worktree its branch names was promised to another
+ * start while it waited. The caller releases the source `launch` captured.
+ */
+export interface ReturnedQueuedStart {
+  status: 'returned';
+  requestId: string;
+  launch: PreparedWorkflowLaunch;
 }
 
 /** A binding preparation the install hold turned back: the binding is pending again. */
@@ -669,7 +636,7 @@ export interface IResourceStartStore {
   drainResourceStarts(options: {
     resource: string;
     hostId: string;
-  }): Promise<ResourceStartDisposition[]>;
+  }): Promise<(ResourceStartDisposition | ReturnedQueuedStart)[]>;
   /**
    * Whether this source already holds a receipt for the delivery. Only a gate for checks that
    * belong to a first acceptance; `acceptStartReceipt` still decides replay versus conflict.
@@ -759,6 +726,8 @@ export interface IResourceStartStore {
     refusal?: StartRefusalReason;
     /** The setting a `file_setting_missing` refusal is about, recorded with it on the binding and the stop. */
     fileSetting?: FileSettingRefusal;
+    /** Who held the checkout of a `checkout_refused` start, recorded with it on the binding. */
+    checkoutHeld?: CheckoutHeld;
   }): Promise<boolean>;
   resetStartBindingPreparation(input: {
     receiptId: string;

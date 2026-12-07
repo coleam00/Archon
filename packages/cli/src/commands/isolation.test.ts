@@ -1330,7 +1330,12 @@ describe('isolationCleanupMergedCommand', () => {
     mockListEnvironments.mockResolvedValueOnce({
       codebases: [
         { codebaseId: 'gone', defaultCwd: '/tmp/gone-repo', repositoryUrl: null, environments: [] },
-        { codebaseId: 'live', defaultCwd: '/test/repo', repositoryUrl: null, environments: [] },
+        {
+          codebaseId: 'live',
+          defaultCwd: '/test/repo',
+          repositoryUrl: 'https://user:synthetic-secret@git.example/acme/app',
+          environments: [],
+        },
       ],
       totalEnvironments: 0,
       ghostsReconciled: 0,
@@ -1383,7 +1388,7 @@ describe('isolationCleanupMergedCommand', () => {
         { codebaseId: 'gone', repositoryUrl: null, path: '/tmp/gone-repo', ...goneOutcome },
         {
           codebaseId: 'live',
-          repositoryUrl: null,
+          repositoryUrl: 'https://***@git.example/acme/app',
           path: '/test/repo',
           ...swept({ errors: [{ branchName: 'broken', error: 'merge check failed: exit 128' }] }),
         },

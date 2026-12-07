@@ -9,7 +9,6 @@ import {
   listAttentionQueue,
   readAttentionQueueItem,
 } from '@archon/workflows/attention-queue';
-import { emitWorkflowNotice } from '@archon/workflows/workflow-notice';
 import { watchAttentionQueue, type AttentionStreamLine } from '@archon/workflows/attention-watch';
 import { executionClaim, type IWorkflowStore } from '@archon/workflows/store';
 import { trackTempRoots, testTimeout } from '@archon/paths/test-utils';
@@ -21,11 +20,14 @@ import { attentionQueueSource } from '../operations/attention-queue';
 import {
   RUN_LIVE_OWNER_IPC_TIMEOUT_MS,
   runLiveOwnerPath,
-  withRunLiveOwner,
+  startRunLiveOwner,
 } from './run-live-owner';
 
 const rows = new Map<string, WorkflowRun>();
-const store = { getWorkflowRun: async (id: string) => rows.get(id) ?? null };
+const store = {
+  getWorkflowRun: async (id: string) => rows.get(id) ?? null,
+  findChildRuns: async (id: string) => [...rows.values()].filter(run => run.parent_run_id === id),
+};
 const { waitForRunAttention, runOwnerLossWatch } = await import('./run-attention-watch');
 
 const localUid = process.getuid?.();
@@ -201,6 +203,18 @@ describe('attention wait with a real owner endpoint', () => {
 
 const roots = trackTempRoots();
 
+const stall = {
+  streamId: 'stream',
+  nodeId: 'inspect',
+  provider: 'codex',
+  toolCallId: 'call',
+  name: 'shell',
+  startedAt: '2026-12-07T02:30:00.000Z',
+  lastProgressAt: '2026-12-07T02:36:00.000Z',
+  raisedAt: '2026-12-07T03:06:00.000Z',
+  thresholdMs: 1_800_000,
+};
+
 test.each([1, 2])(
   'a resume before owner read %s cannot report the new loss under the old claim',
   async heldRead => {
@@ -226,6 +240,7 @@ test.each([1, 2])(
         ? Promise.resolve({ events: [], next: cursor })
         : files.readWorkflowEventsAfter(cursor, options);
     const ownerLoss = runOwnerLossWatch({
+      findChildRuns: id => files.findChildRuns(id),
       getWorkflowRun: async id => {
         if (++reads === heldRead) {
           reading.resolve();
@@ -275,102 +290,255 @@ test.each([1, 2])(
   }
 );
 
-test.each([
-  { parent: 'paused', lostFirst: true },
-  { parent: 'paused', lostFirst: false },
-  { parent: 'running', lostFirst: true },
-])(
-  "in a mixed fan-out only the live child's stall is listed and watched: parent $parent, lost child first $lostFirst",
-  async ({ parent: parentState, lostFirst }) => {
-    const files = await createFileWorkflowStore({
-      root: roots(await mkdtemp(join(tmpdir(), 'archon-mixed-fan-out-'))),
-    });
-    const start = async (parentId?: string): Promise<string> => {
-      const { id } = await files.createWorkflowRun({
-        workflow_name: 'wf',
-        user_message: '',
-        parent_run_id: parentId,
-      });
-      await files.claimPendingWorkflowRun(id);
-      await files.updateWorkflowRun(id, { metadata: localOwner });
-      return id;
-    };
-    const parent = await start();
-    const children = [await start(parent), await start(parent)];
-    const [lost, live] = (lostFirst ? children : [...children].reverse()) as [string, string];
-    if (parentState === 'paused')
-      await files.pauseWorkflowRun(parent, {
-        nodeId: 'work',
-        message: '',
-        type: 'fan_out',
-        childRunIds: children,
-      });
-    for (const id of children)
-      await files.setToolCallAttention(id, 'stream', [
-        {
-          streamId: 'stream',
-          nodeId: 'inspect',
-          provider: 'codex',
-          toolCallId: 'call',
-          name: 'shell',
-          startedAt: '2026-12-07T02:30:00.000Z',
-          lastProgressAt: '2026-12-07T02:36:00.000Z',
-          raisedAt: '2026-12-07T03:06:00.000Z',
-          thresholdMs: 1_800_000,
-        },
-      ]);
-    const source = attentionQueueSource(files, {
-      findLatestByCodebaseAndWorkingPath: async () => null,
-    });
-    const lines: AttentionStreamLine[] = [];
-    const until = async (found: () => boolean): Promise<void> => {
-      const deadline = Date.now() + testTimeout(8000);
-      while (!found()) {
-        if (Date.now() > deadline) throw new Error(`no such line in ${JSON.stringify(lines)}`);
-        await Bun.sleep(5);
-      }
-    };
-    /** The runs whose stall the stream holds open after the lines so far. */
-    const openStalls = (): string[] => {
-      const open = new Map<string, string>();
-      for (const line of lines)
-        if (line.type === 'attention' && line.item.kind === 'stalled')
-          open.set(line.item.ref, line.item.run.id);
-        else if (line.type === 'resolved') open.delete(line.ref);
-      return [...open.values()];
-    };
+/** A run of one tree: its parent, its recorded process, and whether an endpoint answers for it. */
+interface TreeRun {
+  parent?: string;
+  /** Runs with the same number record the same process. */
+  process: number;
+  host?: string;
+  answers?: true;
+  stalled?: true;
+  /** Left `running` without it. */
+  state?: 'pending' | 'completed' | 'cancelled' | { pausedOn: string[] };
+}
 
-    // Only the live child has an owner endpoint.
-    await withRunLiveOwner(live, {}, async () => {
-      const listed = (await listAttentionQueue(source)).flatMap(item =>
-        'kind' in item && isHeldByRun(item) && item.kind === 'stalled' ? [item.run.id] : []
+/** Bring a claimed run to `state`; a pending or running one stays as it is. */
+async function leaveIn(
+  files: IWorkflowStore,
+  runId: string,
+  state: TreeRun['state'],
+  id: (name: string) => string
+): Promise<void> {
+  if (state === 'completed') await files.completeWorkflowRun(runId, { duration_ms: 1 }, undefined);
+  else if (state === 'cancelled') await files.cancelWorkflowRun(runId);
+  else if (typeof state === 'object')
+    await files.pauseWorkflowRun(runId, {
+      nodeId: 'work',
+      message: '',
+      ...(state.pausedOn.length === 1
+        ? { type: 'child_workflow', childRunId: id(state.pausedOn[0] ?? '') }
+        : { type: 'fan_out', childRunIds: state.pausedOn.map(id) }),
+    });
+}
+
+/** Create `tree` in `files`; the runs' ids and names, each from the other. */
+async function createTree(files: IWorkflowStore, tree: Record<string, TreeRun>) {
+  const ids = new Map<string, string>();
+  const id = (name: string): string => ids.get(name) ?? '';
+  const nameOf = (runId: string): string =>
+    [...ids].find(([, value]) => value === runId)?.[0] ?? runId;
+  for (const [name, run] of Object.entries(tree)) {
+    const created = await files.createWorkflowRun({
+      workflow_name: 'wf',
+      user_message: '',
+      ...(run.parent === undefined ? {} : { parent_run_id: id(run.parent) }),
+    });
+    ids.set(name, created.id);
+    if (run.state !== 'pending') await files.claimPendingWorkflowRun(created.id);
+    const { execution_owner: owner } = localOwner;
+    await files.updateWorkflowRun(created.id, {
+      metadata: {
+        execution_owner: { ...owner, pid: run.process, host: run.host ?? owner.host },
+      },
+    });
+    if (run.stalled) await files.setToolCallAttention(created.id, 'stream', [stall]);
+  }
+  for (const [name, { state }] of Object.entries(tree)) await leaveIn(files, id(name), state, id);
+  return { id, nameOf };
+}
+
+/** The runs whose stall the stream holds open after `lines`. */
+function openStalls(lines: readonly AttentionStreamLine[]): string[] {
+  const open = new Map<string, string>();
+  for (const line of lines)
+    if (line.type === 'attention' && line.item.kind === 'stalled')
+      open.set(line.item.ref, line.item.run.id);
+    else if (line.type === 'resolved') open.delete(line.ref);
+  return [...open.values()];
+}
+
+describe('the list, the single read and the watch name the same runs for a gone owner', () => {
+  test.each<{ name: string; tree: Record<string, TreeRun>; lost: string[]; stalled: string[] }>([
+    {
+      name: 'a parent paused on a sub-run whose process is gone: the sub-run',
+      tree: {
+        parent: { process: 1, state: { pausedOn: ['child'] } },
+        child: { parent: 'parent', process: 2 },
+      },
+      lost: ['child'],
+      stalled: [],
+    },
+    {
+      name: 'a paused fan-out whose later child is gone: that child',
+      tree: {
+        parent: { process: 1, state: { pausedOn: ['first', 'later'] } },
+        first: { parent: 'parent', process: 2, answers: true, stalled: true },
+        later: { parent: 'parent', process: 3, stalled: true },
+      },
+      lost: ['later'],
+      stalled: ['first'],
+    },
+    {
+      name: 'a paused fan-out whose first child is gone: that child',
+      tree: {
+        parent: { process: 1, state: { pausedOn: ['first', 'later'] } },
+        first: { parent: 'parent', process: 2, stalled: true },
+        later: { parent: 'parent', process: 3, answers: true, stalled: true },
+      },
+      lost: ['first'],
+      stalled: ['later'],
+    },
+    {
+      name: 'a live parent and a sub-run whose own process is gone: the sub-run',
+      tree: {
+        parent: { process: 1, answers: true },
+        child: { parent: 'parent', process: 2, stalled: true },
+      },
+      lost: ['child'],
+      stalled: [],
+    },
+    {
+      name: "a sub-run in its live parent's process: none",
+      tree: {
+        parent: { process: 1, answers: true },
+        child: { parent: 'parent', process: 1, stalled: true },
+      },
+      lost: [],
+      stalled: ['child'],
+    },
+    {
+      name: 'a parent continued by the process of its finished sub-run, and its next sub-run: none',
+      tree: {
+        parent: { process: 2 },
+        done: { parent: 'parent', process: 2, answers: true, state: 'completed' },
+        next: { parent: 'parent', process: 2 },
+      },
+      lost: [],
+      stalled: [],
+    },
+    {
+      name: 'a paused parent whose finished sub-run never continued it: the parent',
+      tree: {
+        parent: { process: 1, state: { pausedOn: ['done'] } },
+        done: { parent: 'parent', process: 2, state: 'completed' },
+      },
+      lost: ['parent'],
+      stalled: [],
+    },
+    {
+      name: 'a paused parent whose own live process continues it after its sub-runs finished: none',
+      tree: {
+        parent: { process: 1, answers: true, state: { pausedOn: ['first', 'later'] } },
+        first: { parent: 'parent', process: 2, state: 'completed' },
+        later: { parent: 'parent', process: 3, state: 'completed' },
+      },
+      lost: [],
+      stalled: [],
+    },
+    {
+      name: 'a paused parent whose only open sub-run was abandoned: the parent',
+      tree: {
+        parent: { process: 1, state: { pausedOn: ['done', 'abandoned'] } },
+        done: { parent: 'parent', process: 2, state: 'completed' },
+        abandoned: { parent: 'parent', process: 3, state: 'cancelled' },
+      },
+      lost: ['parent'],
+      stalled: [],
+    },
+    {
+      name: 'a pending sub-run under a live parent whose process did not make it: the sub-run',
+      tree: {
+        parent: { process: 1, answers: true },
+        child: { parent: 'parent', process: 2, state: 'pending' },
+      },
+      lost: ['child'],
+      stalled: [],
+    },
+    {
+      name: 'a running parent and sub-run in one gone process: both, as each is resumed',
+      tree: { parent: { process: 1 }, child: { parent: 'parent', process: 1 } },
+      lost: ['child', 'parent'],
+      stalled: [],
+    },
+    {
+      name: 'a sub-run owned on another host: none, and its stall stays',
+      tree: {
+        parent: { process: 1, answers: true },
+        child: { parent: 'parent', process: 2, host: 'other-host.invalid', stalled: true },
+      },
+      lost: [],
+      stalled: ['child'],
+    },
+  ])(
+    '$name',
+    async ({ tree, lost, stalled }) => {
+      const files = await createFileWorkflowStore({
+        root: roots(await mkdtemp(join(tmpdir(), 'archon-gone-owner-'))),
+      });
+      const { id, nameOf } = await createTree(files, tree);
+      const source = attentionQueueSource(files, {
+        findLatestByCodebaseAndWorkingPath: async () => null,
+      });
+      const listed = async (kind: 'owner_lost' | 'stalled'): Promise<string[]> =>
+        (await listAttentionQueue(source))
+          .flatMap(item =>
+            'kind' in item && item.kind === kind && isHeldByRun(item) ? [nameOf(item.run.id)] : []
+          )
+          .sort();
+
+      const owners = await Promise.all(
+        Object.entries(tree).flatMap(([name, run]) =>
+          run.answers ? [startRunLiveOwner(id(name))] : []
+        )
       );
-      expect(listed).toEqual([live]);
-      expect(await readAttentionQueueItem(source, live)).toMatchObject({
-        kind: 'stalled',
-        run: { id: live },
-      });
-      expect((await readAttentionQueueItem(source, lost))?.kind).not.toBe('stalled');
-
+      const lines: AttentionStreamLine[] = [];
+      let caughtUp = 0;
       const stream = await watchAttentionQueue(
         files,
         { branchOf: async () => null, ownerLoss: runOwnerLossWatch(files) },
         line => {
           lines.push(line);
+          if (line.type === 'bookmark') caughtUp++;
         },
-        { scope: { kind: 'all' }, pollIntervalMs: 5 }
+        { scope: { kind: 'all' }, pollIntervalMs: 5, bookmarkIntervalMs: 0 }
       );
+      const watchedLost = (): string[] =>
+        lines.flatMap(line => (line.type === 'owner_lost' ? [nameOf(line.runId)] : [])).sort();
+      const watchedStalls = (): string[] => openStalls(lines).map(nameOf).sort();
       try {
-        await until(() => lines.some(line => line.type === 'resolved'));
-        for (const runId of children) {
-          await emitWorkflowNotice(files, { runId, node: 'inspect', text: runId, labels: {} });
-          await until(() => lines.some(line => line.type === 'notice' && line.runId === runId));
+        expect(await listed('owner_lost')).toEqual(lost);
+        expect(await listed('stalled')).toEqual(stalled);
+        for (const name of lost)
+          expect(await readAttentionQueueItem(source, id(name))).toMatchObject({
+            kind: 'owner_lost',
+            run: { id: id(name) },
+          });
+        for (const name of stalled)
+          expect(await readAttentionQueueItem(source, id(name))).toMatchObject({
+            kind: 'stalled',
+            run: { id: id(name) },
+          });
+        // A paused parent stands for the item of a sub-run it waits on.
+        if (typeof tree.parent?.state === 'object' && lost.length + stalled.length > 0)
+          expect([...lost, ...stalled]).toContain(
+            nameOf((await readAttentionQueueItem(source, id('parent')))?.run.id ?? '')
+          );
+
+        const deadline = Date.now() + testTimeout(8000);
+        while (watchedLost().length < lost.length || watchedStalls().length > stalled.length) {
+          if (Date.now() > deadline) throw new Error(`no such lines in ${JSON.stringify(lines)}`);
+          await Bun.sleep(5);
         }
-        expect(openStalls()).toEqual([live]);
+        // Further passes report nothing more.
+        const settled = caughtUp + 10;
+        while (caughtUp < settled) await Bun.sleep(5);
+        expect(watchedLost()).toEqual(lost);
+        expect(watchedStalls()).toEqual(stalled);
       } finally {
         await stream.close();
+        for (const owner of owners) await owner.close();
       }
-    });
-  },
-  testTimeout(20_000)
-);
+    },
+    testTimeout(20_000)
+  );
+});

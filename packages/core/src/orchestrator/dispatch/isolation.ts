@@ -117,12 +117,16 @@ async function resolveNewIsolation(
   }: ForegroundIsolationInput
 ): Promise<ForegroundIsolation | undefined> {
   const { platform, conversationId, conversation, codebase, userId } = scope;
-  const ownCheckout = adoptionLane?.kind === 'checkout-branch' || landing !== undefined;
+  const ownCheckout =
+    adoptionLane?.kind === 'checkout-branch' ||
+    adoptionLane?.kind === 'fresh-worktree' ||
+    landing !== undefined;
   try {
     const result = await validateAndResolveIsolation(
       // The resolver short-circuits on `existingEnvId` before hints are read (R7), so the
-      // conversation's existing env would win over a checkout of its own. Null it out —
-      // same shape the `stale_cleaned` retry sees.
+      // conversation's existing env would win over a checkout of its own — a checkout-branch
+      // or fresh-worktree adoption, or a landing start. Null it out — same shape the
+      // `stale_cleaned` retry sees.
       {
         ...conversation,
         codebase_id: codebase.id,
@@ -178,10 +182,11 @@ async function resolveNewIsolation(
 }
 
 /**
- * A checkout-branch adoption and a start cut from its item's landing branch need a
- * checkout of their own: a worktree an earlier run in this conversation holds was cut from
- * another base. A landing also drops the platform's reuse hints (linked issues, a PR
- * branch), each of which could hand back such a worktree, and fetches as the launching user.
+ * A checkout-branch or fresh-worktree adoption and a start cut from its item's landing
+ * branch need a checkout of their own: a worktree an earlier run in this conversation holds
+ * was cut from another base. A landing also drops the platform's reuse hints (linked issues,
+ * a PR branch), each of which could hand back such a worktree, and fetches as the launching
+ * user.
  */
 function ownCheckoutHints(
   isolationHints: DispatchScope['isolationHints'],
