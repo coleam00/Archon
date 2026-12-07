@@ -77,9 +77,16 @@ export async function checkoutHold(
   const cancel = formatRunCommand(platform, 'cancel', workflowRun.id);
   return {
     waiting: `this checkout, held by ${by}. The run starts when that run ends. To stop waiting: \`${cancel}\`; a start with --no-wait is refused instead.`,
-    refusal: holder
-      ? `Workflow already active on this path (${holder.status}): ${holder.workflow_name}`
-      : `This checkout is held by run ${holderRunId}.`,
+    refusal: `${
+      holder
+        ? `Workflow already active on this path (${holder.status}): ${holder.workflow_name}, run ${holderRunId}`
+        : `This checkout is held by run ${holderRunId}`
+    }. Start again once it ends, or stop it: \`${formatRunCommand(
+      platform,
+      // Cancel stops live work; a pending or paused run has none, so it is abandoned.
+      holder?.status === 'running' ? 'cancel' : 'abandon',
+      holderRunId
+    )}\``,
     ...(holder ? { message: checkoutInUseMessage(platform, holder) } : {}),
     wait: { kind: 'checkout', heldBy: holderRunId },
     log: { holderRunId },

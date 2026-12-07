@@ -1160,7 +1160,8 @@ describe('a start on a held checkout', () => {
     });
     expect(result).toMatchObject({
       success: false,
-      error: 'Workflow already active on this path (running): holding',
+      error:
+        'Workflow already active on this path (running): holding, run holder-run. Start again once it ends, or stop it: `/workflow cancel holder-run`',
     });
     expect(sleeps).toEqual([]);
     expect(messages[0]).toContain('This worktree is in use');
