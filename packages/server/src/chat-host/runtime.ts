@@ -4,7 +4,7 @@ import type { IWorkflowPlatform } from '@archon/workflows/deps';
 import { ChatSupervisor, type ChatPluginState, type InstalledChatPlugin } from './supervisor';
 import { ChatAttentionDestination } from './attention-destination';
 import { ChatPluginPlatform } from './platform';
-import { registerChatInbound } from './inbound';
+import { readChatAllowlist, registerChatInbound } from './inbound';
 import { subscribeChatRunEvents } from './run-events';
 
 export function createChatHost(
@@ -28,10 +28,11 @@ export function createChatHost(
     const { descriptor } = plugin;
     const healthName = `Chat: ${descriptor.id}`;
     let listed: string | undefined;
+    const allowlist = readChatAllowlist(descriptor);
     const supervisor = new ChatSupervisor(
       plugin,
       connection => {
-        registerChatInbound(connection, descriptor, platform, locks, platforms);
+        registerChatInbound(connection, descriptor, allowlist, platform, locks, platforms);
       },
       state => {
         states.set(descriptor.id, state);
