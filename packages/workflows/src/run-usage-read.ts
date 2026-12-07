@@ -23,6 +23,7 @@ import {
   type RunUsageReport,
   type UsageLimitation,
 } from './schemas/run-usage-report';
+import { readRunStopReason } from './schemas/run-metadata';
 import type { WorkflowEventRow } from './schemas/workflow-event';
 import type { WorkflowRun } from './schemas/workflow-run';
 import { NODE_STATE_EVENT_TYPES, type IWorkflowStore } from './store';
@@ -254,13 +255,16 @@ export async function readRunUsageReports(
 
 /**
  * Whether a run's start never executed, so no AI node ran and no metric applies to it. Only a
- * row that has not begun, or one cancelled before it ran (a start refused for the item), can
- * be one, and the reader proves it from a history that read and holds nothing: no total, no
- * recorded node, and no gap but the absent history and the total never recorded. A record the
- * read could not decode, or a figure the row did record, keeps the run's own report.
+ * row that has not begun, one cancelled before it ran (a start refused for the item), or one
+ * that failed at launch (a trigger start whose checkout another run holds) can be one, and the
+ * reader proves it from a history that read and holds nothing: no total, no recorded node, and
+ * no gap but the absent history and the total never recorded. A record the read could not
+ * decode, or a figure the row did record, keeps the run's own report.
  */
 function neverStarted(run: WorkflowRun, report: RunUsageReport): boolean {
-  if (run.status !== 'pending' && run.status !== 'cancelled') return false;
+  const failedAtLaunch =
+    run.status === 'failed' && readRunStopReason(run.metadata)?.reason === 'launch_failed';
+  if (run.status !== 'pending' && run.status !== 'cancelled' && !failedAtLaunch) return false;
   if (Object.values(report.totals).some(amount => amount !== null)) return false;
   return USAGE_METRICS.every(metric => {
     const coverage = report.coverage[metric];

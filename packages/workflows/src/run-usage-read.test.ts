@@ -664,6 +664,19 @@ describe('item usage', () => {
     expect(withRefused.aggregate).toEqual(without.aggregate);
   });
 
+  it('counts a start that failed at launch as not started, but not any other failed run without history', async () => {
+    const recorded = run('recorded');
+    const failed = (reason: string) => ({
+      ...run('failed', { stop_reason: { reason } }),
+      status: 'failed' as const,
+    });
+    const fixture = source([recorded], [agentEvent('recorded')]);
+    const usdWith = async (other: WorkflowRun) =>
+      (await readItemUsage(fixture.store, [recorded, other], [])).aggregate.coverage.usd.state;
+    expect(await usdWith(failed('launch_failed'))).toBe('complete');
+    expect(await usdWith(failed('node_error'))).toBe('partial');
+  });
+
   it('keeps what a cancelled run recorded instead of calling it not started', async () => {
     const cancelled = { ...run('cancelled'), status: 'cancelled' as const };
     const fixture = source([cancelled], [agentEvent('cancelled')]);
