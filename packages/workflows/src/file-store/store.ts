@@ -283,7 +283,12 @@ export async function createFileWorkflowStore(
             throw new PendingClaimRefusedError(id, 'admission_revoked');
           const checkout = await checkoutOf(admission, run, { ...use, workingPath: path });
           if (checkout.heldBy)
-            throw new CheckoutHeldError(id, checkout.heldBy.runId, checkout.heldBy.path);
+            throw new CheckoutHeldError(
+              id,
+              checkout.heldBy.runId,
+              checkout.heldBy.path,
+              checkout.heldBy.heldByCaller
+            );
           ({ checkoutShared } = checkout);
         }
         const claimed = await view.claimPendingWorkflowRun(id, path);

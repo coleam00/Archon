@@ -49,6 +49,38 @@ export function describeCheckoutConformance(getHarness: () => WorkflowStoreHarne
     expect([await status(winner), await status(loser)]).toEqual(['running', 'pending']);
   });
 
+  test("a claim says when its checkout is held by its caller's own run or an ancestor of it", async () => {
+    const { store } = getHarness();
+    const holder = await running('/checkout/caller');
+    const child = await create('/checkout/caller-elsewhere', { parent_run_id: holder.id });
+    const grandchild = await create('/checkout/caller-elsewhere', { parent_run_id: child.id });
+    const unrelated = await create('/checkout/caller-other');
+    const start = await create('/checkout/caller');
+    for (const [callerRunId, heldByCaller] of [
+      [holder.id, true],
+      [grandchild.id, true],
+      [unrelated.id, false],
+    ] as const)
+      await expect(
+        store.claimPendingWorkflowRun(start.id, undefined, { callerRunId })
+      ).rejects.toMatchObject({ name: 'CheckoutHeldError', holderRunId: holder.id, heldByCaller });
+    expect(await status(start)).toBe('pending');
+  });
+
+  test('the claim removes what the start recorded it waited for', async () => {
+    const { store } = getHarness();
+    const run = await create('/checkout/start-wait');
+    const startWait = { kind: 'checkout', heldBy: 'holder', since: new Date().toISOString() };
+    expect(await store.updateWorkflowRunMetadataIfPending(run.id, { start_wait: startWait })).toBe(
+      true
+    );
+    expect((await store.getWorkflowRun(run.id))?.metadata).toMatchObject({ start_wait: startWait });
+    expect((await store.claimPendingWorkflowRun(run.id))?.metadata).not.toHaveProperty(
+      'start_wait'
+    );
+    expect((await store.getWorkflowRun(run.id))?.metadata).not.toHaveProperty('start_wait');
+  });
+
   test('an admitted start holds its checkout at any age, and an unadmitted one never does', async () => {
     const { store, backdate } = getHarness();
     const abandoned = await create('/checkout/age');

@@ -49,17 +49,20 @@ export function checkoutHolderIds(
 /** What the rule reads of a run and its ancestors to tell whether two runs share by design. */
 export type CheckoutRun = Pick<WorkflowRun, 'id' | 'parent_run_id' | 'working_path' | 'metadata'>;
 
-/** Another run holds the checkout, or the run may have it. */
+/**
+ * Another run holds the checkout, or the run may have it. `heldByCaller`: the holder is the
+ * run that started this one from a node, or one of its ancestors, so waiting would never end.
+ */
 export type CheckoutDecision =
-  | { heldBy: string }
+  | { heldBy: string; heldByCaller: boolean }
   /** `shared`: a run it shares its checkout with works there too, or can again. */
   | { heldBy?: undefined; shared: boolean };
 
 /**
  * Whether run `id` may work at `path` beside `holders` (`checkoutHolderIds`). `runs` has the
- * run, the holders and all their ancestors. A run that `alreadyHolds` its checkout (it is
- * paused, or was admitted with it recorded) is not decided again: a run that joined it there declared
- * `mutates_checkout: false`.
+ * run, the holders, `callerRunId` and all their ancestors. A run that `alreadyHolds` its
+ * checkout (it is paused, or was admitted with it recorded) is not decided again: a run that
+ * joined it there declared `mutates_checkout: false`.
  */
 export function decideCheckout(input: {
   id: string;
@@ -67,12 +70,17 @@ export function decideCheckout(input: {
   holders: readonly string[];
   runs: ReadonlyMap<string, CheckoutRun>;
   alreadyHolds: boolean;
+  /** The run whose node started this one in the foreground (`CheckoutUse.callerRunId`). */
+  callerRunId?: string;
 }): CheckoutDecision {
   const { id, path, runs } = input;
   const others = input.holders.filter(holder => holder !== id);
   if (!input.alreadyHolds) {
     const heldBy = others.find(holder => !sharesCheckout(id, holder, path, runs));
-    if (heldBy !== undefined) return { heldBy };
+    if (heldBy !== undefined) {
+      const caller = input.callerRunId === undefined ? [] : lineage(input.callerRunId, runs);
+      return { heldBy, heldByCaller: caller.some(run => run.id === heldBy) };
+    }
   }
   const ancestors = lineage(id, runs).slice(1);
   return {

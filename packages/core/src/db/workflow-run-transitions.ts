@@ -11,6 +11,7 @@ import {
   mutableRunMetadata,
   SUBRUN_METADATA_KEYS,
 } from '@archon/workflows/schemas/run-metadata';
+import { START_WAIT_METADATA_KEY } from '@archon/workflows/schemas/start-wait';
 import { type IWorkflowStore, cancelledByNodeMetadata } from '@archon/workflows/store';
 import {
   claimedFailureStatuses,
@@ -273,7 +274,7 @@ export async function claimPendingWorkflowRun(
     const claimed = await query(
       `UPDATE remote_agent_workflow_runs
           SET status = 'running', last_activity_at = ${getDialect().now()},
-              metadata = ${getDialect().jsonMerge('metadata', 3)}
+              metadata = ${getDialect().jsonMerge(getDialect().jsonRemove('metadata', START_WAIT_METADATA_KEY), 3)}
         WHERE id = $1 AND status = 'pending'
           AND NOT ${checkoutReleased}
           AND ${admissionHeld}`,

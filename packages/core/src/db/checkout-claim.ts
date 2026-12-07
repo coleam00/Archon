@@ -21,7 +21,7 @@ import { normalizeMetadata } from './workflow-run-normalization';
 
 /** The run that holds the checkout, or what the claimed run records of sharing it. */
 export type CheckoutClaim =
-  | { heldBy: { runId: string; path: string } }
+  | { heldBy: { runId: string; path: string; heldByCaller: boolean } }
   | ({ heldBy?: undefined } & Pick<CheckoutClaimedRun, 'checkoutShared'>);
 
 /**
@@ -50,7 +50,8 @@ export async function claimCheckout(
   const path = run?.working_path ?? use.workingPath;
   if (!run || !path) return {};
   const holders = await readStartHolders(query, path);
-  const runs = await withAncestors(query, [id, ...holders]);
+  const caller = use.callerRunId === undefined ? [] : [use.callerRunId];
+  const runs = await withAncestors(query, [id, ...holders, ...caller]);
   const own = runs.get(id);
   if (own) runs.set(id, { ...own, working_path: path });
   const decision = decideCheckout({
@@ -61,10 +62,11 @@ export async function claimCheckout(
     alreadyHolds:
       run.working_path !== null &&
       holdsCheckout({ status: from, admitted: run.request_id !== null }),
+    ...(use.callerRunId === undefined ? {} : { callerRunId: use.callerRunId }),
   });
   return decision.heldBy === undefined
     ? { checkoutShared: decision.shared }
-    : { heldBy: { runId: decision.heldBy, path } };
+    : { heldBy: { runId: decision.heldBy, path, heldByCaller: decision.heldByCaller } };
 }
 
 /**
@@ -83,7 +85,7 @@ export async function placeClaimedRun(
     ...use,
     workingPath,
   });
-  if (heldBy) throw new CheckoutHeldError(run.id, heldBy.runId, heldBy.path);
+  if (heldBy) throw new CheckoutHeldError(run.id, heldBy.runId, heldBy.path, heldBy.heldByCaller);
   if (run.working_path !== null || workingPath === undefined) return { ...run, ...checkout };
   await query('UPDATE remote_agent_workflow_runs SET working_path = $2 WHERE id = $1', [
     run.id,
