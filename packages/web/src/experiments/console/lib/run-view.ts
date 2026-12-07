@@ -1,5 +1,6 @@
 import type { Run } from '../primitives/run';
 import { lastActivityLabel, quietMinutes, runQuietMs } from './run-activity';
+import { isRunLive } from './run-status';
 import { runsOnlyCommands } from './step-model';
 
 /**
@@ -8,7 +9,7 @@ import { runsOnlyCommands } from './step-model';
  * reported active.
  */
 export type RunPosition =
-  /** The run has begun and no step has left `pending`. */
+  /** The run is live (`isRunLive`) and no step has left `pending`. */
   | { kind: 'starting' }
   /** One step is running; `index` is its 1-based place among `total` steps. */
   | { kind: 'step'; index: number; total: number; name: string }
@@ -20,16 +21,16 @@ export type RunPosition =
   | { kind: 'nodes'; names: string[] };
 
 export function runPosition(
-  run: Pick<Run, 'status' | 'waitingToStart' | 'progress' | 'activeNodes'>
+  run: Pick<Run, 'status' | 'waitingToStart' | 'ownerObservation' | 'progress' | 'activeNodes'>
 ): RunPosition | null {
   const steps = run.progress?.steps;
   if (steps === undefined) {
     return run.activeNodes.length > 0 ? { kind: 'nodes', names: run.activeNodes } : null;
   }
-  // Only a run that has begun is starting. A paused run, or one still waiting to start (a
-  // queued or admitted start), says where it is elsewhere: its status, its wait, why it waits.
+  // Only a live run is starting. A paused run, one still waiting to start, or one whose owner is
+  // gone says where it is elsewhere: its status, its wait, why it has not started or stopped.
   if (steps.every(step => step.state === 'pending'))
-    return run.status === 'running' && run.waitingToStart !== true ? { kind: 'starting' } : null;
+    return isRunLive(run) ? { kind: 'starting' } : null;
   const running = steps.filter(step => step.state === 'running');
   const [only] = running;
   if (running.length === 1 && only !== undefined) {
