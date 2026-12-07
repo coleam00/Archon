@@ -4,7 +4,9 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import { trackTempRoots } from '@archon/paths/test-utils';
-import type { CheckResult } from './doctor-check';
+import { captureCommand } from '../test-support/command';
+import { doctorCommand } from './doctor';
+import { listPlugins } from './plugin-installed';
 import {
   checkChatConfig,
   checkConfigFiles,
@@ -106,28 +108,43 @@ describe('checkForgeConfig', () => {
   });
 });
 
-describe('checkChatConfig', () => {
+describe('plugins the config runs, in doctor and plugin list', () => {
   const roots = trackTempRoots();
-  async function check(plugins: unknown[]): Promise<CheckResult> {
-    const dir = roots(mkdtempSync(join(tmpdir(), 'doctor-chat-home-')));
-    writeFileSync(join(dir, 'config.yaml'), JSON.stringify({ chat: { plugins } }));
-    return checkChatConfig({ ARCHON_HOME: dir });
-  }
 
-  it('names an entry as coming from config', async () => {
-    const result = await check([{ plugin: 'matrix', command: process.execPath }]);
-    expect(result.status).toBe('pass');
-    expect(result.message).toContain('matrix (chat.plugins.0 in ');
-  });
-
-  it('fails with the entry the server would refuse and still names the others', async () => {
-    const result = await check([
-      { plugin: 'bad', command: 'bin/bad' },
-      { plugin: 'matrix', command: process.execPath },
-    ]);
-    expect(result.status).toBe('fail');
-    expect(result.message).toContain('chat.plugins.0 in ');
-    expect(result.message).toContain('matrix (chat.plugins.1 in ');
+  it('are named with their command, and their arguments are never printed', async () => {
+    const home = roots(mkdtempSync(join(tmpdir(), 'doctor-configured-plugins-')));
+    const marker = 'marker-6956-s3cret';
+    const command = process.execPath;
+    const args = [`--token=${marker}`];
+    writeFileSync(
+      join(home, 'config.yaml'),
+      JSON.stringify({
+        forge: {
+          plugins: [{ plugin: 'gitea', command, args }],
+          hosts: { [`me:${marker}@b.example`]: { plugin: 'other', command, args } },
+        },
+        chat: {
+          plugins: [
+            { plugin: 'matrix', command, args },
+            { plugin: 'bad', command: 'x' },
+          ],
+        },
+      })
+    );
+    const env = { ARCHON_HOME: home };
+    const results = [
+      await captureCommand(env, () =>
+        doctorCommand([() => checkForgeConfig(env), () => checkChatConfig(env)])
+      ),
+      await captureCommand(env, () =>
+        listPlugins({ configPath: join(home, 'config.yaml'), pluginsDir: join(home, 'plugins') })
+      ),
+    ];
+    for (const { stdout, output } of results) {
+      for (const identity of ['gitea', 'other', 'matrix', 'chat.plugins.1', command])
+        expect(stdout).toContain(identity);
+      expect(output).not.toContain(marker);
+    }
   });
 });
 
