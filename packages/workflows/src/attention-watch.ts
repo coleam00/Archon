@@ -87,8 +87,8 @@ export type RunOwnerLossWatch = (
 
 /** What a host gives the watch beyond the store. */
 export interface AttentionWatchHost
-  extends Pick<AttentionQueueSource, 'branchOf' | 'itemsWithoutRun' | 'ownerLost'> {
-  /** Reports lost owners as lines; `ownerLost` decides which stalls they replace. Without it the stream reports no `owner_lost`. */
+  extends Pick<AttentionQueueSource, 'branchOf' | 'itemsWithoutRun'> {
+  /** Without it the stream reports no `owner_lost` and closes no stall for one. */
   ownerLoss?: RunOwnerLossWatch;
   doorbell?: WorkflowEventDoorbell;
 }
@@ -190,7 +190,6 @@ export async function watchAttentionQueue(
     store,
     branchOf: host.branchOf,
     ...(host.itemsWithoutRun === undefined ? {} : { itemsWithoutRun: host.itemsWithoutRun }),
-    ...(host.ownerLost === undefined ? {} : { ownerLost: host.ownerLost }),
   };
   const bookmarkIntervalMs = options.bookmarkIntervalMs ?? DEFAULT_BOOKMARK_INTERVAL_MS;
   const pollIntervalMs = options.pollIntervalMs ?? DEFAULT_POLL_INTERVAL_MS;
@@ -250,6 +249,9 @@ export async function watchAttentionQueue(
     waiters.get(runId)?.controller.abort();
     waiters.delete(runId);
   };
+  /** The owner watches are this stream's evidence, so no read of the feed waits on an owner. */
+  const isOwnerLost = (run: WorkflowRun): boolean =>
+    lost.has(run.id) && lost.get(run.id) === executionClaim(run.metadata);
   const isWatched = (run: WorkflowRun, claim = executionClaim(run.metadata)): boolean =>
     waiters.get(run.id)?.claim === claim || lost.get(run.id) === claim;
   const arm = (run: WorkflowRun, project: ProjectRef | null): void => {
@@ -315,9 +317,7 @@ export async function watchAttentionQueue(
 
   // 1. Refill the open set on every connect, reporting rows we cannot read.
   const { values, degraded } = splitAttentionRead(await listAttentionQueue(source));
-  // A lost owner is a line of its own here, never an open item.
-  const items = values.filter(item => item.kind !== 'owner_lost');
-  const snapshot = selectAttentionQueue(items, {
+  const snapshot = selectAttentionQueue(values, {
     scope,
     labels,
     order: { by: 'age' },
@@ -379,7 +379,7 @@ export async function watchAttentionQueue(
   ): Promise<RunView | null> => {
     const run = await store.getWorkflowRun(runId);
     if (run === null) return null;
-    const items = await attentionQueueItemsForRun(source, run, cache);
+    const items = await attentionQueueItemsForRun(source, run, cache, isOwnerLost);
     return { run, items, project: await runProject(source, run, cache) };
   };
   const viewOf = (runId: string): Promise<RunView | null> => {
@@ -536,32 +536,31 @@ export async function watchAttentionQueue(
   };
 
   /**
-   * Read the runs with an open stall again. A dead owner commits no event that would reconcile
-   * its tree's runs, so this runs each time the tail reaches the head. The runs are read
-   * together, so one slow owner does not add to another's wait, and one that cannot be read
-   * keeps its items until a later pass.
+   * Close the stalls of runs whose own owner this stream reported gone. A dead owner commits no
+   * event that would reconcile its run, so this runs each time the tail reaches the head. A run
+   * that cannot be read keeps its stalls until a later pass.
    */
-  const reconcileStalls = async (): Promise<void> => {
-    const stalled = [...open.values()].flatMap(item =>
-      item.kind === 'stalled' ? [item.run.id] : []
+  const closeLostStalls = async (): Promise<void> => {
+    const runIds = [...open.values()].flatMap(item =>
+      item.kind === 'stalled' && lost.has(item.run.id) ? [item.run.id] : []
     );
-    const views = await Promise.all(
-      [...new Set(stalled)].map(async runId => {
-        try {
-          return { runId, view: await projectRun(runId) };
-        } catch (error) {
-          getLog().warn(
-            { err: error as Error, runId },
-            'workflow.attention_watch_stalled_run_read_failed'
-          );
-          return { runId, view: null };
-        }
-      })
-    );
-    for (const { runId, view } of views) {
-      // An event still to be delivered owns any other change to the run.
-      if (view?.run.status === 'running' && view.items.length === 0)
-        await reconcile(runId, view, position());
+    for (const runId of new Set(runIds)) {
+      let run: WorkflowRun | null;
+      let items: RunAttentionQueueItem[];
+      try {
+        run = await store.getWorkflowRun(runId);
+        // An event still to be delivered owns any other change to the run.
+        if (run?.status !== 'running') continue;
+        items = await attentionQueueItemsForRun(source, run, new Map(), isOwnerLost);
+      } catch (error) {
+        getLog().warn(
+          { err: error as Error, runId },
+          'workflow.attention_watch_stalled_run_read_failed'
+        );
+        continue;
+      }
+      if (items.length > 0) continue;
+      for (const item of heldBy(runId)) await resolve(item, position(), run);
     }
   };
 
@@ -740,7 +739,7 @@ export async function watchAttentionQueue(
             reconcileItemsWithoutRun
           );
           await refreshPriorities();
-          await reconcileStalls();
+          await closeLostStalls();
         } finally {
           await armRunning(true);
         }
