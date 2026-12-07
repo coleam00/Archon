@@ -26,6 +26,7 @@ import {
 } from '@archon/workflows/deps';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import { getArchonWorkspacesPath } from '@archon/paths';
+import { maskRemoteCredentials } from '@archon/paths/git-remote';
 import { isRejectableUnreadableGate } from '../operations/workflow-operations';
 
 type PromptWorkflow = Pick<WorkflowDefinition, 'name' | 'description' | 'deprecated' | 'inputs'> & {
@@ -45,7 +46,7 @@ export function formatProjectSection(
 ): string {
   let section = `### ${codebase.name}\n`;
   if (codebase.repository_url) {
-    section += `- Repository: ${codebase.repository_url}\n`;
+    section += `- Repository: ${maskRemoteCredentials(codebase.repository_url)}\n`;
   }
   section += `- Directory: ${codebase.default_cwd}\n`;
   if (assistant) section += `- AI Provider: ${assistant}\n`;

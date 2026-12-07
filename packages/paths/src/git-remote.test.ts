@@ -1,5 +1,11 @@
 import { describe, expect, test } from 'bun:test';
-import { parseGitRemote, type GitRemote, type RemoteLocation } from './git-remote';
+import {
+  maskRemoteCredentials,
+  maskRemoteCredentialsInText,
+  parseGitRemote,
+  type GitRemote,
+  type RemoteLocation,
+} from './git-remote';
 
 describe('parseGitRemote', () => {
   test.each<[string, Partial<GitRemote>]>([
@@ -141,5 +147,67 @@ describe('every remote spelling Git accepts', () => {
           }
         : null
     ).toEqual(expected);
+  });
+});
+
+describe('maskRemoteCredentials', () => {
+  test.each([
+    ['https://user:secret@git.example/acme/app', 'https://***@git.example/acme/app'],
+    ['https://user:se/cr@et@git.example/acme/app', 'https://***@git.example/acme/app'],
+    ['https://user:a#secret@git.example/acme/app', 'https://***'],
+    ['https://git.example/acme/app?token=a@secret', 'https://***'],
+    ['ssh://secret@git.example:2222/acme/app', 'ssh://***@git.example:2222/acme/app'],
+    ['user:secret@git.example:acme/app', '***@git.example:acme/app'],
+    ['git@git.example:acme/app?token=secret', 'git@git.example:acme/app?***'],
+    ['codecommit::eu-west-1://secret@app', 'codecommit::eu-west-1://***@app'],
+  ])('masks %s', (address, expected) => {
+    expect(maskRemoteCredentials(address)).toBe(expected);
+  });
+
+  test.each([
+    'https://github.com/acme/app.git',
+    'git@github.com:acme/app.git',
+    'ssh://git@github.com/acme/app',
+    'gh-work:acme/app',
+    '/srv/python@3/app#1',
+    '../python@3/app',
+    'C:\\repos\\app@2',
+    'file:///srv/python@3/app',
+  ])('leaves %s as written', address => {
+    expect(maskRemoteCredentials(address)).toBe(address);
+  });
+});
+
+describe('maskRemoteCredentialsInText', () => {
+  test.each([
+    ["fatal: unable to access 'https://secret@git.example/a/b/': 403"],
+    ['user:secret@git.example: Permission denied (publickey,password).'],
+    ['Cloning...\nsecret@git.example: Permission denied (publickey).'],
+    ["error: failed to push some refs to 'git.example:a/b?secret'"],
+  ])('masks the address in %s', text => {
+    const masked = maskRemoteCredentialsInText(text);
+    expect(masked).not.toContain('secret');
+    expect(masked).toContain('git.example');
+  });
+
+  test('masks the parts of a known address wherever they appear', () => {
+    const address = 'ssh://user:top%2Fsecret@git.example/a/b?query-secret';
+    const text = "user 'top/secret' refused, query-secret unknown, password top%2Fsecret";
+    expect(maskRemoteCredentialsInText(text, [address])).toBe(
+      "user '***' refused, *** unknown, password ***"
+    );
+  });
+
+  test('masks a known address whose credential holds spaces and quotes', () => {
+    const address = "https://user:my 'secret' word@git.example/a/b";
+    expect(maskRemoteCredentialsInText(`git clone ${address} /target`, [address])).toBe(
+      'git clone https://***@git.example/a/b /target'
+    );
+  });
+
+  test('leaves ordinary git output as written', () => {
+    const text =
+      "git@github.com: Permission denied\nfatal: path 'a@b' not found\nsee https://docs.example/git#https-urls";
+    expect(maskRemoteCredentialsInText(text)).toBe(text);
   });
 });
