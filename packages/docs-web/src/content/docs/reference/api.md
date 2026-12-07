@@ -565,8 +565,11 @@ readable parent instead. Read again after repair; warnings offer no run action a
 Healthy responses omit `degraded`.
 
 Queue items include answerable pauses, `usage_limit` waits that continue automatically
-when a provider usage limit resets or a rate limit's wait ends (its reported reset, else a backoff), and `unreadable` pauses needing inspection. Branch on `kind` before acting:
-only `attention` and `awaiting_response` accept answers. Outside answerers can submit an
+when a provider usage limit resets or a rate limit's wait ends (its reported reset, else a backoff), `stalled` running runs whose open tool calls made no
+progress, and `unreadable` pauses needing inspection. Branch on `kind` before acting:
+only `attention` and `awaiting_response` accept answers. A `stalled` item names the node
+(`run.node`), `quietSince` and the open `calls`; its run is running, so it is not in `runs`,
+and its text is in `lines`. Outside answerers can submit an
 answer through `/api/workflows/runs/{runId}/answer`. Answers and label writes that name a stale occurrence return `409`.
 
 ---

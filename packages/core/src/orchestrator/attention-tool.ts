@@ -3,6 +3,7 @@ import { createLogger } from '@archon/paths';
 import { listAttentionQueue, type AttentionQueueItem } from '@archon/workflows/attention-queue';
 import { selectAttentionQueue, type AttentionQueueScope } from '@archon/workflows/attention-query';
 import { type ProjectRef } from '@archon/workflows/project-ref';
+import { stalledLines } from '@archon/workflows/attention-text';
 import { splitAttentionRead } from '@archon/workflows/schemas/attention-degraded';
 import { z } from 'zod';
 import {
@@ -105,7 +106,7 @@ export function buildAttentionTool(ctx: AttentionToolContext): NativeTool {
   return {
     name: 'attention',
     description:
-      'The attention queue: runs paused for a person, across projects. action=list shows each item with what it asks, its options and recommendation; action=answer answers one: the answer is recorded at once and cannot be taken back, so answer only the item the user means. One instruction from the user answers one item, unless they name several.',
+      'The attention queue: runs paused for a person or stalled, across projects. action=list shows each item with what it asks, its options and recommendation; action=answer answers one: the answer is recorded at once and cannot be taken back, so answer only the item the user means. One instruction from the user answers one item, unless they name several.',
     inputSchema: INPUT_SCHEMA,
     handler: async (input): Promise<string> => {
       const action = typeof input.action === 'string' ? input.action : '';
@@ -172,6 +173,7 @@ const HOW_TO_ANSWER = [
   '- kind attention: choose=<JSON array of option ids> (one id, several only for form multi_select), or recommended=true; form message takes text only.',
   '- kind awaiting_response: choose=<JSON array with one decision id>, e.g. ["approve"] or ["reject"].',
   '- kind usage_limit continues by itself at resetAt; kind unreadable needs someone to look at the run. Neither takes an answer.',
+  '- kind stalled is a running run whose open calls (calls) made no progress since quietSince. It takes no answer: tell the user what is open; they stop that one process, end the turn with archon workflow end-turn <run.id>, which discards its unfinished work, or keep waiting.',
   '- kind no_waker lists due continuations (paused runs ready to continue) that nothing on this install resumes. It takes no answer: tell the user to start a waker with one of wakeWith; it closes once one passes.',
   '- kind stopped is an item whose last step (stoppedIn) left nothing to move it: an outcome no step followed, with no ask (summary says why), or a start its end or settled asks caused that was refused (limit, refused). It takes no answer: a new step on the item moves it on; a run of a workflow that observes the item (observes: true) does not. One whose failed.outcomeUnknown is set (any failed run, on an item or not, whose named nodes may or may not have done their write) is different: check what they did, then resume or abandon that run; a new run or ending the item does not clear it.',
 ].join('\n');
@@ -262,6 +264,8 @@ function notAnswered(
       switch (result.item.kind) {
         case 'usage_limit':
           return `attention: item '${ref}' waits for a usage limit and continues by itself at ${result.item.resetAt}. It takes no answer.`;
+        case 'stalled':
+          return `attention: item '${ref}' is a stalled run and takes no answer. ${stalledLines(result.item).join('. ')}.`;
         case 'unreadable':
           return `attention: item '${ref}' cannot be read (${result.item.reason}: ${result.item.detail}). Someone has to look at its run; it takes no answer.`;
         case 'owner_lost':

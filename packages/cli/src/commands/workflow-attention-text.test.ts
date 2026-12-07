@@ -525,3 +525,31 @@ test('a missing file setting points the fix at whoever owns the value', () => {
   expect(refused('supplied')).not.toContain('.archon/packs');
   expect(refused('project')).toContain('.archon/packs');
 });
+
+test('a stall names its node, how long it was quiet, each open call and both actions', () => {
+  const ago = (minutes: number): string => new Date(Date.now() - minutes * 60_000).toISOString();
+  const block = opened({
+    ...base,
+    labels: {},
+    kind: 'stalled',
+    ref: 'run-1:stream',
+    pausedAt: ago(5),
+    run: { ...held, node: 'inspect' },
+    provider: 'codex',
+    quietSince: ago(200),
+    calls: [
+      {
+        toolCallId: 'call-1',
+        name: 'shell',
+        title: 'find /\n-name zod',
+        startedAt: ago(210),
+        lastProgressAt: ago(200),
+      },
+    ],
+  });
+  expect(block).toContain('stalled, noticed 5m ago');
+  expect(block).toContain('inspect: no progress on its open calls for 3h 20m');
+  expect(block).toContain('open call: shell: find / -name zod (running 3h 30m)');
+  expect(block).toContain('discards their unfinished work: archon workflow end-turn run-1;');
+  expect(block).toContain('or keep waiting');
+});

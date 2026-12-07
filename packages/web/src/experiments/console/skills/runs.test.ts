@@ -316,6 +316,40 @@ describe('an entry no run holds that is not an ask', () => {
     ]);
   });
 
+  test('a stalled run is an entry that names its run', async () => {
+    const held = { artifactsDir: null, transcript: null, workingPath: null, branch: null };
+    const ref = 'run-3:stream';
+    respond({
+      runs: [],
+      items: [
+        {
+          kind: 'stalled',
+          ref,
+          project: null,
+          priority: false,
+          revision: 1,
+          labels: {},
+          pausedAt: '2026-12-07T03:06:00.000Z',
+          run: {
+            id: 'run-3',
+            workflow: 'review',
+            parentRunId: null,
+            fanOut: null,
+            context: held,
+            node: 'inspect',
+          },
+          quietSince: '2026-12-07T02:36:00.000Z',
+          calls: [],
+        },
+      ],
+      answerRefusals: {},
+      lines: { [ref]: ['inspect: quiet'] },
+    });
+    expect((await listRunsNeedingAttention()).entries).toMatchObject([
+      { ref, kind: 'stalled', run: { id: 'run-3', workflow: 'review' }, lines: ['inspect: quiet'] },
+    ]);
+  });
+
   test('without its text it fails the read rather than vanish from the page', async () => {
     respond({ runs: [], items: [stopped], answerRefusals: {}, lines: {} });
     await expect(listRunsNeedingAttention()).rejects.toThrow(

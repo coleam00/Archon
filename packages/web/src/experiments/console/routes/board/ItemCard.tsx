@@ -148,9 +148,13 @@ function CardActions({
   projectId: string;
   progress: CardProgress;
 }): ReactElement | null {
-  // A run whose owner is gone waits for no answer: resume, abandon or execute moves it.
+  // A run whose owner is gone waits for no answer: resume, abandon or execute moves it. Nor does
+  // a stalled run, which is still running.
   const [heldByRun] = read.questions.flatMap(question =>
-    question.kind !== 'owner_lost' && 'run' in question && question.run !== undefined
+    question.kind !== 'owner_lost' &&
+    question.kind !== 'stalled' &&
+    'run' in question &&
+    question.run !== undefined
       ? [question.run]
       : []
   );

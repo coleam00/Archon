@@ -14,15 +14,19 @@ import {
   type RunAttentionQueueItem,
 } from '@archon/workflows/attention-queue';
 import { type AttentionQueueScope } from '@archon/workflows/attention-query';
-import { attentionItemWithoutRunLines, offerLines } from '@archon/workflows/attention-text';
+import {
+  attentionItemWithoutRunLines,
+  offerLines,
+  stalledLines,
+} from '@archon/workflows/attention-text';
 import type { AttentionStreamLine } from '@archon/workflows/attention-watch';
+import { formatAge } from '@archon/paths/duration';
 import { CLI_WORKFLOW_SURFACE, spellWorkflowCommand } from '@archon/workflows/deps';
 import {
   legacyOccurrenceStep,
   type AttentionAnswerer,
 } from '@archon/workflows/schemas/workflow-run';
 import type { WorkflowNotice } from '@archon/workflows/workflow-notice';
-import { formatAge } from './workflow-shared';
 
 /**
  * How much of a paused run's item its text carries. The list and the watch print a `brief`:
@@ -87,7 +91,7 @@ function askLines(ask: RunAsk, detail: AttentionItemDetail): string[] {
   return lines;
 }
 
-/** What an item a paused run holds says under its heading line. */
+/** What an item a run holds says under its heading line. */
 function itemBody(item: RunAttentionQueueItem, detail: AttentionItemDetail): string[] {
   const { run } = item;
   switch (item.kind) {
@@ -104,6 +108,8 @@ function itemBody(item: RunAttentionQueueItem, detail: AttentionItemDetail): str
         `${item.run.node}: ${limitName(item)} reached; tries again by itself at ${item.resetAt}`,
         `retry sooner: ${command(`resume ${run.id}`)}, or stop it: ${command(`abandon ${run.id}`)}`,
       ];
+    case 'stalled':
+      return stalledLines(item);
     case 'unreadable':
       return [
         `needs a look: ${item.detail}`,
@@ -126,7 +132,7 @@ function itemBody(item: RunAttentionQueueItem, detail: AttentionItemDetail): str
 }
 
 /**
- * The line that heads an item: the paused run that holds it, or, for an item no run
+ * The line that heads an item: the run that holds it, or, for an item no run
  * holds, its ref as an open ask with the item it belongs to and when it opened.
  */
 function headingLine(item: AttentionQueueItem): string {
@@ -139,7 +145,7 @@ function headingLine(item: AttentionQueueItem): string {
         ? 'owner gone'
         : item.pausedAt === null
           ? 'pause time not recorded'
-          : `paused ${formatAge(item.pausedAt)} ago`;
+          : `${item.kind === 'stalled' ? 'stalled, noticed' : 'paused'} ${formatAge(item.pausedAt)} ago`;
     return `  ${item.run.id}  ${item.run.workflow}  ${project}  ${paused}${mark}`;
   }
   const key = item.item === undefined ? '' : `  item ${item.item.key}`;
@@ -296,7 +302,10 @@ function closedText(line: Extract<AttentionStreamLine, { type: 'resolved' }>): s
     case 'answered':
       return `was answered${line.answeredVia === null ? '' : ` via ${line.answeredVia}`}${answererText(line.answeredBy)}${line.answeredFromRun === null ? '' : ` from run ${line.answeredFromRun.runId} (node ${line.answeredFromRun.nodePath})`}.`;
     case 'withdrawn':
-      return 'no longer needs attention.';
+      // A run can hold another item still: a second stall, or the owner that was lost.
+      return line.runId === undefined
+        ? 'no longer needs attention.'
+        : 'had an attention item close without an answer.';
     case 'replaced':
       return `was replaced by the asks of run ${line.replacedByRunId}.`;
     case 'no_longer_listed':

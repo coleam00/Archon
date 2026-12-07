@@ -16,6 +16,8 @@ import {
   type AttentionQueueItemWithoutRun,
   heldRunOf,
 } from './attention-queue';
+import { emitWorkflowNotice } from './workflow-notice';
+import { stalledCall } from './store-conformance/fixtures';
 import type { AttentionScope } from './attention-scope';
 import {
   attentionStreamLineSchema,
@@ -1437,6 +1439,64 @@ describe('watchAttentionQueue', () => {
     await portless.next(ofRun(healthy, 'terminal'));
     await portless.close();
     expect(portless.lines.filter(line => line.type === 'owner_lost')).toEqual([]);
+  });
+
+  test('each stalled stream opens once and closes when it progresses or the run ends', async () => {
+    const store = await makeStore();
+    const runId = await running(store);
+    const stream = await watch(store);
+    const stalls = (): string[] =>
+      stream.lines.flatMap(line =>
+        line.type === 'attention' && line.item.kind === 'stalled'
+          ? [`open ${line.item.run.node}`]
+          : line.type === 'resolved'
+            ? [`${line.reason} ${line.ref === refs[0] ? 'one' : 'two'}`]
+            : []
+      );
+    const refs: string[] = [];
+    try {
+      for (const node of ['one', 'two']) {
+        await store.setToolCallAttention(runId, node, [stalledCall(node, { nodeId: node })]);
+        const line = await stream.next(
+          each =>
+            each.type === 'attention' && each.item.kind === 'stalled' && each.item.run.node === node
+        );
+        if (line.type === 'attention') refs.push(line.item.ref);
+      }
+      // Another event of the run changes neither stall, so neither is sent again.
+      await store.persistWorkflowEvent({
+        workflow_run_id: runId,
+        event_type: 'node_started',
+        step_name: 'other',
+      });
+      await store.setToolCallAttention(runId, 'one', []);
+      await stream.next(line => line.type === 'resolved' && line.ref === refs[0]);
+      await store.completeWorkflowRun(runId, { duration_ms: 1 });
+      await stream.next(ofRun(runId, 'terminal'));
+    } finally {
+      await stream.close();
+    }
+    expect(stalls()).toEqual(['open one', 'open two', 'withdrawn one', 'withdrawn two']);
+  });
+
+  test('a stall closes once its owner is lost, and no later event reopens it', async () => {
+    const store = await makeStore();
+    const runId = await running(store);
+    await store.setToolCallAttention(runId, 'stream', [stalledCall('stream')]);
+    const stream = await watch(
+      store,
+      {},
+      { ...host, ownerLoss: async () => ({ observedStatus: 'running' }) }
+    );
+    try {
+      await stream.next(ofRun(runId, 'owner_lost'));
+      await stream.next(ofRun(runId, 'resolved'));
+      await emitWorkflowNotice(store, { runId, node: 'inspect', text: 'late', labels: {} });
+      await stream.next(ofRun(runId, 'notice'));
+    } finally {
+      await stream.close();
+    }
+    expect(stream.lines.filter(line => line.type === 'attention')).toHaveLength(1);
   });
 
   test('a run claimed after ready, before its first event, is still watched for owner loss', async () => {

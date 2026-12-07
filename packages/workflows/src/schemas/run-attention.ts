@@ -413,20 +413,20 @@ function childrenBlockAttention(runId: string, gate: ApprovalContext): RunAttent
 /** The run-attention of a run the attention queue lists. */
 export type QueuedRunAttention = Extract<
   RunAttention,
-  { kind: 'attention' | 'awaiting_response' | 'usage_limit' | 'unreadable' }
+  { kind: 'attention' | 'awaiting_response' | 'usage_limit' | 'unreadable' | 'stalled_tool_calls' }
 >;
 
 /**
  * The run-attention that puts `run` in the attention queue, if any: a paused run with a
  * pause someone must answer, a paused run waiting for a provider usage or rate limit,
- * which an operator may want to see or cancel, or a paused run nothing can read or will
- * continue, which
- * needs someone to look. The queue's list and single read both build items by this one rule.
+ * which an operator may want to see or cancel, a paused run nothing can read or will
+ * continue, which needs someone to look, or a running run with stalled tool calls. The queue's list and single read both build items by this one rule.
  */
 export function queuedRunAttention(
   run: RunAttentionInput,
   attention: RunAttention | null = runAttention(run)
 ): QueuedRunAttention | undefined {
+  if (attention?.kind === 'stalled_tool_calls') return attention;
   if (run.status !== 'paused' || attention === null) return undefined;
   switch (attention.kind) {
     case 'attention':

@@ -107,6 +107,42 @@ describe('the attention queue over HTTP', () => {
   const other = attentionRun('run-other', { ci: 'other' });
   const pr = attentionRun('run-pr', { ci: 'pr' });
 
+  test('a stalled run is an item with its text, and no paused row to answer', async () => {
+    const stalled: WorkflowRun = {
+      ...MOCK_RUNNING_RUN,
+      id: 'run-stalled',
+      metadata: {
+        tool_call_attention: [
+          {
+            streamId: 'stream',
+            nodeId: 'inspect',
+            provider: 'codex',
+            toolCallId: 'call-1',
+            name: 'shell',
+            title: 'find / -name zod',
+            startedAt: '2026-12-07T02:30:00.000Z',
+            lastProgressAt: '2026-12-07T02:36:00.000Z',
+            raisedAt: '2026-12-07T03:06:00.000Z',
+            thresholdMs: 1_800_000,
+          },
+        ],
+      },
+    };
+    mockListAttentionQueueRows.mockImplementationOnce(async () => [
+      makeDashboardWorkflowRun(stalled),
+    ]);
+    const { app } = makeApp();
+    const list = await app.request('/api/runs/attention');
+    const body = runsNeedingAttentionResponseSchema.parse(await list.json());
+    expect(body.items).toMatchObject([
+      { kind: 'stalled', run: { id: 'run-stalled', node: 'inspect' }, calls: [{ name: 'shell' }] },
+    ]);
+    expect(body.runs).toEqual([]);
+    expect(body.lines[body.items[0]?.ref ?? '']?.join('\n')).toContain(
+      'archon workflow end-turn run-stalled'
+    );
+  });
+
   test('lists typed items with the console rows, filtered by label, and counts by label', async () => {
     mockListAttentionQueueRows.mockImplementation(async () => [
       makeDashboardWorkflowRun(other),
