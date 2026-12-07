@@ -7,6 +7,7 @@ import { toRun, type Run, type StuckRun } from '../primitives/run';
 import { invalidate, set } from '../store/cache';
 import { K } from '../store/keys';
 import { ActiveRunRows } from './ActiveRunRows';
+import { AbandonButton, ResumeButton } from './RunActionButtons';
 import { ActiveRunCard } from './ActiveRunCard';
 import { activeRuns, minutesAgo, progressOf, running, visible } from './run-views.test-fixtures';
 
@@ -459,4 +460,17 @@ test('a run no host continues reads as Needs you reads it, in a card and a row, 
   } finally {
     invalidate(K.railAttention);
   }
+});
+
+test.each([
+  ['Resume', ResumeButton],
+  ['Abandon', AbandonButton],
+] as const)('%s on a card acts without the click opening the run', (_, Button) => {
+  let acted = 0;
+  let stopped = 0;
+  const button = Button({ busy: null, onClick: () => (acted += 1) }) as ReactElement<{
+    onClick: (event: { stopPropagation: () => void }) => void;
+  }>;
+  button.props.onClick({ stopPropagation: () => (stopped += 1) });
+  expect([acted, stopped]).toEqual([1, 1]);
 });
