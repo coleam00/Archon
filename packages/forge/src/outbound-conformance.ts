@@ -1,4 +1,5 @@
 import { matchesForgeOperationResponse } from './response-match';
+import type { DispatchHosts } from './discovery';
 import {
   forgeResponseSchema,
   mutationTarget,
@@ -12,6 +13,11 @@ import {
   type PluginMetadata,
   type RepoOverview,
 } from './operations';
+
+/** A repository-addressed fixture names its own host as both the identity and the claim. */
+function repositoryHosts(host: string): DispatchHosts {
+  return { repository: host, selected: host, aliased: false };
+}
 
 export interface ForgeReadConformanceCase {
   name: string;
@@ -104,7 +110,7 @@ export async function runForgeMutationConformance(
     if (
       !parsed.success ||
       parsed.data.operationId !== fixture.request.operationId ||
-      !matchesForgeOperationResponse(fixture.request, parsed.data, metadata, host)
+      !matchesForgeOperationResponse(fixture.request, parsed.data, metadata, repositoryHosts(host))
     ) {
       failures.push(`${fixture.name}: invalid mutation correlation, target or read-back evidence`);
       continue;
@@ -154,7 +160,12 @@ export async function runForgeOverviewConformance(
       !parsed.data.ok ||
       parsed.data.result.op !== 'repo.overview' ||
       parsed.data.operationId !== request.operationId ||
-      !matchesForgeOperationResponse(request, parsed.data, metadata, request.repo.host)
+      !matchesForgeOperationResponse(
+        request,
+        parsed.data,
+        metadata,
+        repositoryHosts(request.repo.host)
+      )
     ) {
       failures.push(`${fixture.name}: no valid overview of the requested repository`);
       continue;
@@ -221,7 +232,12 @@ export async function runForgePrHeadConformance(
       !parsed.data.ok ||
       parsed.data.result.op !== 'pr.head' ||
       parsed.data.operationId !== request.operationId ||
-      !matchesForgeOperationResponse(request, parsed.data, metadata, request.ref.repo.host)
+      !matchesForgeOperationResponse(
+        request,
+        parsed.data,
+        metadata,
+        repositoryHosts(request.ref.repo.host)
+      )
     ) {
       failures.push(`${fixture.name}: no valid head of the requested pull request`);
       continue;

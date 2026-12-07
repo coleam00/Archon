@@ -16,8 +16,9 @@ import {
   type SelectedCheck,
 } from './operations';
 import type { ForgeSubjectRef, PrRef, RepoRef } from './identity';
+import type { DispatchHosts } from './discovery';
 import { normalizeHost } from './plugin-config';
-import { parseRemoteUrl } from './remote-url';
+import { httpsDefaultPortRemoteHost } from './remote-url';
 
 type ForgeOp = ForgeRequest['op'];
 type OpRequest<Op extends ForgeOp> = Extract<ForgeRequest, { op: Op }>;
@@ -25,7 +26,7 @@ type ForgeResult = Extract<ForgeResponse, { ok: true }>['result'];
 type OpValue<Op extends ForgeOp> = Extract<ForgeResult, { op: Op }>['value'];
 interface MatchContext {
   metadata: PluginMetadata;
-  host: string;
+  hosts: DispatchHosts;
 }
 type ResultMatcher<Op extends ForgeOp> = (
   request: OpRequest<Op>,
@@ -88,36 +89,19 @@ function newerAttempt(observed: SelectedCheck, selected: SelectedCheck): boolean
 function matchesResolvedHost(
   request: ForgeRequest,
   observed: string,
-  host: string,
-  metadata: PluginMetadata
+  hosts: DispatchHosts
 ): boolean {
-  const canonical = Object.entries(metadata.remoteAliases ?? {}).find(
-    ([alias]) => normalizeHost(alias) === host
-  )?.[1];
-  if (canonical !== undefined) return normalizeHost(observed) === normalizeHost(canonical);
-  // Released resolvers normalize HTTPS :443 through WHATWG URL.host.
-  return (
-    normalizeHost(observed) === host || normalizeHost(observed) === httpsDefaultPortHost(request)
-  );
+  const answer = normalizeHost(observed);
+  if (answer === hosts.repository) return true;
+  // Released resolvers normalize HTTPS :443 through WHATWG URL.host. An alias's answer is its
+  // canonical host, which no default-port normalization of the remote's authority produces.
+  return !hosts.aliased && answer === httpsDefaultPortHost(request);
 }
 
 /** The bare host an HTTPS remote on the default port names, or undefined for any other remote. */
-export function httpsDefaultPortHost(request: ForgeRequest): string | undefined {
+function httpsDefaultPortHost(request: ForgeRequest): string | undefined {
   if (request.op !== 'resolve' || !request.remote) return undefined;
   return httpsDefaultPortRemoteHost(request.remote);
-}
-
-export function httpsDefaultPortRemoteHost(remote: string): string | undefined {
-  try {
-    const { url, host } = parseRemoteUrl(remote.trim());
-    // HTTPS :443 used to select bare-host claims before explicit ports were preserved.
-    if (url.protocol === 'https:' && host === `${url.hostname}:443`) {
-      return normalizeHost(url.hostname);
-    }
-  } catch {
-    return undefined;
-  }
-  return undefined;
 }
 
 function matchesMergeEvidence(
@@ -386,11 +370,11 @@ function createAnswersLabels(
 
 /** One matcher per operation: each checks a successful result against the request that asked for it. */
 const resultMatchers: { [Op in ForgeOp]: ResultMatcher<Op> } = {
-  resolve: (request, value, { metadata, host }) =>
+  resolve: (request, value, { metadata, hosts }) =>
     value.kind === 'none' ||
     // A resolved issue or pull request URL is only an answer when it names the subject.
     ((request.web !== true || value.subject !== undefined) &&
-      matchesResolvedHost(request, value.repo.host, host, metadata) &&
+      matchesResolvedHost(request, value.repo.host, hosts) &&
       value.forge === metadata.forge &&
       value.plugin.name === metadata.name &&
       value.plugin.version === metadata.version),
@@ -570,8 +554,8 @@ export function matchesForgeOperationResponse(
   request: ForgeRequest,
   response: ForgeResponse,
   metadata: PluginMetadata,
-  host: string
+  hosts: DispatchHosts
 ): boolean {
   if (!response.ok) return matchesFailure(request, response);
-  return matchesResult(request, response.result, { metadata, host });
+  return matchesResult(request, response.result, { metadata, hosts });
 }

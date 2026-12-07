@@ -1,7 +1,7 @@
 import { describe, expect, spyOn, test } from 'bun:test';
 import { resolve } from 'node:path';
 import { discoverPlugins } from '@archon/forge/discovery';
-import { dispatchForge, FORGE_PLUGIN_TIMEOUT_MS } from '@archon/forge/dispatch';
+import { checkForgeAccess, dispatchForge, FORGE_PLUGIN_TIMEOUT_MS } from '@archon/forge/dispatch';
 import type { ForgeRequest } from '@archon/forge/operations';
 import { githubPluginMetadata, handleGithubOperation } from './operations';
 import { readRequiredContexts } from './required-checks';
@@ -1500,6 +1500,78 @@ test('dispatch resolves only claimed GitHub remotes and preserves parser validat
       result: { op: 'resolve', value: { kind: 'none', forge: 'none' } },
     });
   }
+});
+
+test("an exact host claim wins plugin and credential selection over the plugin's own alias", async () => {
+  const discovery = await discoverPlugins({
+    config: {
+      plugins: [
+        {
+          plugin: 'github',
+          command: process.execPath,
+          args: [resolve(import.meta.dir, 'plugin.ts')],
+        },
+      ],
+      hosts: {
+        'ssh.github.com:443': { plugin: 'github', token_env: 'SSH_TOKEN' },
+        'github.com': { plugin: 'github', token_env: 'GH_TOKEN' },
+      },
+      scanPath: false,
+    },
+    env: {},
+  });
+  const repo = { host: 'github.com', path: 'owner/repo' };
+  for (const [request, subject] of [
+    [
+      {
+        operationId: 'alias-ssh',
+        op: 'resolve',
+        remote: 'ssh://git@ssh.github.com:443/owner/repo.git',
+      },
+      undefined,
+    ],
+    [
+      {
+        operationId: 'alias-web',
+        op: 'resolve',
+        remote: 'https://ssh.github.com:443/owner/repo/pull/42',
+        web: true,
+      },
+      { kind: 'pr', number: 42 },
+    ],
+  ] as const) {
+    const resolved = await dispatchForge(request, { discovery, env: {} });
+    expect(resolved.plugin).toEqual({ name: 'github', version: '1' });
+    expect(resolved.response).toMatchObject({
+      ok: true,
+      result: {
+        op: 'resolve',
+        value: { kind: 'resolved', forge: 'github', repo, ...(subject ? { subject } : {}) },
+      },
+    });
+    // No credential is set, so the preflight refuses before the plugin runs and names the
+    // variable the exact claim configures.
+    expect(
+      await checkForgeAccess(
+        { remote: request.remote, operations: ['repo.labels.list'] },
+        { discovery, env: {} }
+      )
+    ).toMatchObject({
+      ok: false,
+      error: { kind: 'no_credential' },
+      remedy: expect.stringContaining('SSH_TOKEN'),
+    });
+  }
+  expect(
+    await checkForgeAccess(
+      { remote: 'git@github.com:owner/repo.git', operations: ['repo.labels.list'] },
+      { discovery, env: {} }
+    )
+  ).toMatchObject({
+    ok: false,
+    error: { kind: 'no_credential' },
+    remedy: expect.stringContaining('GH_TOKEN'),
+  });
 });
 
 describe('temporary failures are told apart by status, header or error type', () => {

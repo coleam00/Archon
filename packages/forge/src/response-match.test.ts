@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { expect, test } from 'bun:test';
+import { remoteDispatchHosts, type DispatchHosts, type PluginDiscovery } from './discovery';
 import { summarizeChecks } from './operations';
 import { matchesForgeOperationResponse } from './response-match';
 
@@ -13,6 +14,24 @@ const metadata = {
   token_env: [],
 };
 
+const discovery: PluginDiscovery = {
+  plugins: [],
+  unavailable: [],
+  byHost: new Map(),
+  remoteAliases: new Map([
+    ['ssh.forge.example', 'forge.example'],
+    ['ssh.forge.example:443', 'forge.example'],
+  ]),
+  hostConfig: new Map(),
+  pluginTokenEnv: new Map(),
+};
+
+const forgeHosts: DispatchHosts = {
+  repository: 'forge.example',
+  selected: 'forge.example',
+  aliased: false,
+};
+
 test.each([
   ['SSH.FORGE.EXAMPLE', 'FORGE.EXAMPLE', true],
   ['ssh.forge.example:443', 'forge.example', true],
@@ -21,9 +40,10 @@ test.each([
   ['undeclared.example', 'forge.example', false],
   ['ssh.forge.example:8443', 'forge.example', false],
 ] as const)('an alias %s accepts only its declared canonical host %s', (host, observed, valid) => {
+  const remote = `ssh://git@${host}/team/repo.git`;
   expect(
     matchesForgeOperationResponse(
-      { operationId: 'alias', op: 'resolve', remote: `ssh://git@${host}/team/repo.git` },
+      { operationId: 'alias', op: 'resolve', remote },
       {
         operationId: 'alias',
         ok: true,
@@ -37,14 +57,8 @@ test.each([
           },
         },
       },
-      {
-        ...metadata,
-        remoteAliases: {
-          'SSH.Forge.Example': 'Forge.Example',
-          'ssh.forge.example:443': 'forge.example',
-        },
-      },
-      host.toLowerCase()
+      metadata,
+      remoteDispatchHosts(discovery, remote, host.toLowerCase())
     )
   ).toBe(valid);
 });
@@ -82,7 +96,7 @@ test.each([
         },
       },
       metadata,
-      requestedHost
+      remoteDispatchHosts(discovery, remote, requestedHost)
     )
   ).toBe(valid);
 });
@@ -109,7 +123,7 @@ test('a resolved answer to an issue or pull request URL must name its subject', 
     web: true as const,
   };
   const matches = (response: ReturnType<typeof resolved>) =>
-    matchesForgeOperationResponse(request, response, metadata, 'forge.example');
+    matchesForgeOperationResponse(request, response, metadata, forgeHosts);
   expect(matches(resolved({ kind: 'pr', number: 1 }))).toBe(true);
   expect(matches(resolved())).toBe(false);
 });
@@ -157,7 +171,7 @@ test('an applied review answers the request only when it echoes its commit, key 
         },
       },
       metadata,
-      'forge.example'
+      forgeHosts
     );
   expect(answer()).toBe(true);
   expect(answer({ commit: 'commit-b' })).toBe(false);
@@ -188,12 +202,7 @@ test('a checks observation answers a revision request only at that revision', ()
     },
   });
   const matches = (requested: string | undefined, answered: string) =>
-    matchesForgeOperationResponse(
-      request(requested),
-      observation(answered),
-      metadata,
-      'forge.example'
-    );
+    matchesForgeOperationResponse(request(requested), observation(answered), metadata, forgeHosts);
   expect(matches('pinned', 'pinned')).toBe(true);
   expect(matches('pinned', 'head')).toBe(false);
   expect(matches(undefined, 'head')).toBe(true);
@@ -234,7 +243,7 @@ test('a stored attachment answers the request only when its digest, size and typ
         },
       },
       metadata,
-      'forge.example'
+      forgeHosts
     );
   expect(answer()).toBe(true);
   expect(answer({ digest: 'f'.repeat(64) })).toBe(false);
@@ -280,11 +289,9 @@ test('a merge refusal answers only for the requested pull request, with a merge 
       },
     },
   });
-  expect(matchesForgeOperationResponse(request, refusal(51), metadata, 'forge.example')).toBe(true);
-  expect(matchesForgeOperationResponse(request, refusal(52), metadata, 'forge.example')).toBe(
+  expect(matchesForgeOperationResponse(request, refusal(51), metadata, forgeHosts)).toBe(true);
+  expect(matchesForgeOperationResponse(request, refusal(52), metadata, forgeHosts)).toBe(false);
+  expect(matchesForgeOperationResponse(request, refusal(51, 'closed'), metadata, forgeHosts)).toBe(
     false
   );
-  expect(
-    matchesForgeOperationResponse(request, refusal(51, 'closed'), metadata, 'forge.example')
-  ).toBe(false);
 });

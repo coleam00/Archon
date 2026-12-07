@@ -1,3 +1,5 @@
+import { normalizeHost } from './plugin-config';
+
 /** Preserve remote identity before WHATWG URL normalization drops default ports and dot segments. */
 export function parseRemoteUrl(value: string): { url: URL; host: string; pathname: string } {
   const url = new URL(value);
@@ -6,6 +8,20 @@ export function parseRemoteUrl(value: string): { url: URL; host: string; pathnam
   const port = /:(\d+)$/.exec(parts[1]);
   const host = port ? `${url.hostname}:${Number(port[1])}` : url.host;
   return { url, host: host.toLowerCase(), pathname: parts[2] };
+}
+
+/** The bare host an HTTPS remote on the default port names, or undefined for any other remote. */
+export function httpsDefaultPortRemoteHost(remote: string): string | undefined {
+  try {
+    const { url, host } = parseRemoteUrl(remote.trim());
+    // HTTPS :443 used to select bare-host claims before explicit ports were preserved.
+    if (url.protocol === 'https:' && host === `${url.hostname}:443`) {
+      return normalizeHost(url.hostname);
+    }
+  } catch {
+    return undefined;
+  }
+  return undefined;
 }
 
 /**

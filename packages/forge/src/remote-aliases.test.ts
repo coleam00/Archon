@@ -138,7 +138,7 @@ test('an alias may target a configured host served by the same plugin', async ()
   expect(discovery.byHost.has('ssh.forge.example')).toBe(false);
 });
 
-test('alias resolution retains canonical identity and canonical credentials for reads and preflight', async () => {
+test('alias resolution retains canonical identity, and the claim an authority holds selects its credential', async () => {
   const discovery = await discoverPlugins({
     config: config([metadata], {
       'forge.example': { plugin: 'test', token_env: 'CANONICAL_TOKEN' },
@@ -148,10 +148,10 @@ test('alias resolution retains canonical identity and canonical credentials for 
   });
   const env = { CANONICAL_TOKEN: 'canonical-secret', ALIAS_TOKEN: 'alias-secret' };
   const repo = { host: 'forge.example', path: 'team/repo' };
-  for (const remote of [
-    'git@SSH.Forge.Example:team/repo.git',
-    'ssh://git@ssh.forge.example:443/team/repo.git',
-  ]) {
+  for (const [remote, claim, token] of [
+    ['git@SSH.Forge.Example:team/repo.git', 'ssh.forge.example', 'ALIAS_TOKEN'],
+    ['ssh://git@ssh.forge.example:443/team/repo.git', 'forge.example', 'CANONICAL_TOKEN'],
+  ] as const) {
     const resolved = await dispatchForge(
       { operationId: 'alias', op: 'resolve', remote },
       { discovery, env }
@@ -185,12 +185,66 @@ test('alias resolution retains canonical identity and canonical credentials for 
     );
     expect(checked).toEqual({
       ok: true,
-      host: 'forge.example',
+      host: claim,
       plugin: { name: 'test', version: '1' },
-      credentialSource: 'CANONICAL_TOKEN',
+      credentialSource: token,
     });
   }
   expect(repoCredentialSource(repo, discovery)?.names).toEqual(['CANONICAL_TOKEN']);
+});
+
+test('an exact claim on an aliased authority keeps its credential while identity stays canonical', async () => {
+  const discovery = await discoverPlugins({
+    config: config(
+      [
+        {
+          ...metadata,
+          hosts: ['github.com'],
+          remoteAliases: { 'ssh.github.com': 'github.com', 'ssh.github.com:443': 'github.com' },
+          token_env: ['GH_TOKEN'],
+        },
+      ],
+      {
+        'github.com': { plugin: 'test', token_env: 'GH_TOKEN' },
+        'ssh.github.com:443': { plugin: 'test', token_env: 'SSH_TOKEN' },
+      }
+    ),
+    env: {},
+  });
+  const env = { GH_TOKEN: 'canonical-secret', SSH_TOKEN: 'canonical-secret' };
+  const repo = { host: 'github.com', path: 'team/repo' };
+  const remote = 'ssh://git@ssh.github.com:443/team/repo.git';
+  const resolved = await dispatchForge(
+    { operationId: 'exact-alias', op: 'resolve', remote },
+    { discovery, env }
+  );
+  expect(resolved.plugin).toEqual({ name: 'test', version: '1' });
+  expect(resolved.response).toMatchObject({
+    ok: true,
+    result: { op: 'resolve', value: { kind: 'resolved', repo } },
+  });
+  if (
+    !resolved.response.ok ||
+    resolved.response.result.op !== 'resolve' ||
+    resolved.response.result.value.kind !== 'resolved'
+  ) {
+    throw new Error('Expected a resolved repository');
+  }
+  expect(resolved.response.result.value.repo).toEqual(repo);
+  expect(
+    await checkForgeAccess({ remote, operations: ['repo.labels.list'] }, { discovery, env })
+  ).toEqual({
+    ok: true,
+    host: 'ssh.github.com:443',
+    plugin: { name: 'test', version: '1' },
+    credentialSource: 'SSH_TOKEN',
+  });
+  const read = await dispatchForge(
+    { operationId: 'canonical-read', op: 'repo.labels.list', repo },
+    { discovery, env }
+  );
+  expect(read.response.ok).toBe(true);
+  expect(read.credentialSource).toBe('GH_TOKEN');
 });
 
 test('an alias to an exact port claim cannot retain a different authorizing host claim', async () => {
