@@ -23,13 +23,25 @@ import {
   spyOn,
 } from 'bun:test';
 import { existsSync } from 'node:fs';
-import { cp, mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises';
+import {
+  chmod,
+  cp,
+  mkdir,
+  mkdtemp,
+  readFile,
+  readdir,
+  realpath,
+  rm,
+  symlink,
+  writeFile,
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
 import {
   execFileAsync,
   hasUncommittedChangesStrict,
+  readUncommittedWork,
   resolveBashPath,
   toBranchName,
   toRepoPath,
@@ -455,6 +467,108 @@ describe('WorktreeProvider against real git', () => {
     expect(error).toBeInstanceOf(ExistingBranchDivergedError);
     expect(await registeredWorktrees()).toEqual([resolve(repoPath)]);
     expect((await git(repoPath, 'rev-parse', `refs/heads/${TASK_BRANCH}`)).trim()).toBe(localTip);
+  });
+
+  describe('a worktree holding an untracked copyFiles copy', () => {
+    /** Create an owned worktree that copies the main checkout's untracked `settings.json`. */
+    const createWithCopy = async () => {
+      await git(repoPath, 'remote', 'add', 'origin', repoPath);
+      await writeFile(join(repoPath, 'settings.json'), '{"a":1}\n');
+      provider = new WorktreeProvider(async () => ({ copyFiles: ['settings.json'] }));
+      const created = await provider.create(ownedRequest('owned'));
+      if (created.metadata.provenance !== 'created') throw new Error('Expected fresh creation');
+      const options = {
+        canonicalRepoPath: request.canonicalRepoPath,
+        creationId: created.metadata.creationId,
+        branchName: created.branchName,
+        removeUntouchedCopies: true,
+      };
+      return { created, options };
+    };
+
+    test('records the copy beside the creation marker', async () => {
+      const { created } = await createWithCopy();
+      const gitDir = (await git(created.workingPath, 'rev-parse', '--absolute-git-dir')).trim();
+      expect(existsSync(join(gitDir, 'archon-creation-id'))).toBe(true);
+      expect(existsSync(join(gitDir, 'archon-copied-files.json'))).toBe(true);
+      expect(await readUncommittedWork(toWorktreePath(created.workingPath))).toBe(
+        'untouched-copies'
+      );
+    });
+
+    test('removal takes untouched copies only when the caller allows them', async () => {
+      const { created, options } = await createWithCopy();
+
+      await expect(
+        provider.destroy(created.workingPath, { ...options, removeUntouchedCopies: false })
+      ).rejects.toBeInstanceOf(WorktreeUncommittedChangesError);
+      const result = await provider.destroy(created.workingPath, options);
+
+      expect(result.worktreeRemoved).toBe(true);
+      expect(existsSync(created.workingPath)).toBe(false);
+    });
+
+    // POSIX permissions: Windows has no mode that makes a file unreadable this way.
+    test.skipIf(process.platform === 'win32')(
+      'without the opt-in, removal never opens a copy: an unreadable one is still just work',
+      async () => {
+        const { created, options } = await createWithCopy();
+        await chmod(join(created.workingPath, 'settings.json'), 0o000);
+
+        await expect(
+          provider.destroy(created.workingPath, { ...options, removeUntouchedCopies: false })
+        ).rejects.toBeInstanceOf(WorktreeUncommittedChangesError);
+      }
+    );
+
+    test('an edited copy is work, even when untouched copies may go', async () => {
+      const { created, options } = await createWithCopy();
+      await writeFile(join(created.workingPath, 'settings.json'), '{"a":2}\n');
+
+      await expect(provider.destroy(created.workingPath, options)).rejects.toBeInstanceOf(
+        WorktreeUncommittedChangesError
+      );
+      expect(await readFile(join(created.workingPath, 'settings.json'), 'utf8')).toBe('{"a":2}\n');
+    });
+
+    test('Git refuses a locked worktree and the copy stays', async () => {
+      const { created, options } = await createWithCopy();
+      await git(repoPath, 'worktree', 'lock', created.workingPath);
+
+      await expect(provider.destroy(created.workingPath, options)).rejects.toThrow('locked');
+
+      expect(await readFile(join(created.workingPath, 'settings.json'), 'utf8')).toBe('{"a":1}\n');
+      expect(await registeredWorktrees()).toContain(resolve(created.workingPath));
+    });
+
+    test('a copy made through a symlinked source is recorded', async () => {
+      await writeFile(join(repoPath, 'settings.real.json'), '{"real":1}\n');
+      await symlink(join(repoPath, 'settings.real.json'), join(repoPath, 'linked.json'));
+      provider = new WorktreeProvider(async () => ({ copyFiles: ['linked.json'] }));
+      const created = await provider.create(ownedRequest('linked'));
+      const copy = join(created.workingPath, 'linked.json');
+
+      expect(await readFile(copy, 'utf8')).toBe('{"real":1}\n');
+      expect(await readUncommittedWork(toWorktreePath(created.workingPath))).toBe(
+        'untouched-copies'
+      );
+      await writeFile(copy, '{"real":2}\n');
+      expect(await readUncommittedWork(toWorktreePath(created.workingPath))).toBe('work');
+    });
+
+    test('a record that cannot be written fails the creation', async () => {
+      const failure = spyOn(gitModule, 'recordUntrackedCopies').mockRejectedValue(
+        new Error('record write failed')
+      );
+      try {
+        await expect(createWithCopy()).rejects.toThrow('record write failed');
+        // Rollback keeps a checkout holding an untracked file, still marked unfinished.
+        const path = provider.getWorktreePath(ownedRequest('owned'), 'owned');
+        expect(await lockReasonOf(path)).toMatch(/^archon: worktree setup in progress: .+/);
+      } finally {
+        failure.mockRestore();
+      }
+    });
   });
 
   describe('ordinary destruction', () => {

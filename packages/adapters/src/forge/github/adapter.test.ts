@@ -927,19 +927,6 @@ describe('GitHubAdapter', () => {
       expect(calls[0]).toEqual(['github', 'reviewer-alice', 'reviewer-alice']);
     });
 
-    test('handleWebhook never throws when identity resolution fails', async () => {
-      const adapter = createSelfFilterAdapter();
-      mockFindOrCreateUserByPlatformIdentity.mockRejectedValueOnce(new Error('db down'));
-      const payload = createCommentPayload('@archon help', 'user123');
-
-      // Deliberately NOT wrapped in try/catch: "never throws" is the assertion.
-      await adapter.handleWebhook(payload, 'mock-signature');
-
-      // The user-resolution failure was caught and warn-logged; the webhook
-      // handler proceeded past it (DB write for the conversation still happened).
-      expect(mockGetOrCreateConversation).toHaveBeenCalled();
-    });
-
     test('should ignore comments from the bot itself', async () => {
       const adapter = createSelfFilterAdapter();
       const payload = createCommentPayload('@archon fix this', 'archon');
@@ -1399,7 +1386,9 @@ describe('GitHubAdapter', () => {
       };
     }
 
-    function createAppModeAdapter(opts: { slug?: string } = {}): {
+    function createAppModeAdapter(
+      opts: { slug?: string; getUserToken?: () => Promise<string> } = {}
+    ): {
       adapter: GitHubAdapter;
       provider: ReturnType<typeof makeMockProvider>;
     } {
@@ -1408,7 +1397,8 @@ describe('GitHubAdapter', () => {
         { kind: 'app', provider: provider.provider },
         'fake-webhook-secret',
         mockLockManager,
-        'archon'
+        'archon',
+        { getUserToken: opts.getUserToken }
       );
       // @ts-expect-error - mock signature verification
       adapter.verifySignature = mock(() => true);
@@ -1424,6 +1414,60 @@ describe('GitHubAdapter', () => {
       mockCreateCodebase.mockClear();
       mockFindOrCreateUserByPlatformIdentity.mockClear();
       installCredentialHelperSpy.mockClear();
+    });
+
+    test('a reply goes out as the bot when the latest sender is not a known user', async () => {
+      const { adapter, provider } = createAppModeAdapter({
+        getUserToken: async () => 'user-token',
+      });
+      const { createComment } = (await provider.getOctokit('alpha', 'repo')).rest.issues;
+      const postedAsUser = spyOn(globalThis, 'fetch').mockImplementation((async () =>
+        Response.json({ id: 1 }, { status: 201 })) as unknown as typeof fetch);
+      const comment = (login?: string) => {
+        const user = login === undefined ? undefined : { login };
+        const payload = {
+          action: 'created',
+          issue: {
+            number: 1,
+            title: 't',
+            body: '',
+            user: { login: 'a' },
+            labels: [],
+            state: 'open',
+          },
+          comment: { body: '@archon help', user },
+          repository: {
+            owner: { login: 'alpha' },
+            name: 'repo',
+            full_name: 'alpha/repo',
+            html_url: 'https://github.com/alpha/repo',
+            default_branch: 'main',
+          },
+          sender: user,
+        };
+        return adapter.handleWebhook(JSON.stringify(payload), 'mock-signature');
+      };
+      const knownUserReply = async () => {
+        await comment('known');
+        await adapter.sendMessage('alpha/repo#1', 'reply');
+      };
+      try {
+        await knownUserReply();
+        expect(postedAsUser).toHaveBeenCalledTimes(1);
+        expect(createComment).not.toHaveBeenCalled();
+
+        mockFindOrCreateUserByPlatformIdentity.mockRejectedValueOnce(new Error('db down'));
+        await comment('unknown');
+        expect(createComment).toHaveBeenCalledTimes(1);
+
+        await knownUserReply();
+        await comment();
+        await adapter.sendMessage('alpha/repo#1', 'reply');
+        expect(createComment).toHaveBeenCalledTimes(2);
+        expect(postedAsUser).toHaveBeenCalledTimes(2);
+      } finally {
+        postedAsUser.mockRestore();
+      }
     });
 
     test('multi-install routing — different (owner, repo) get different installations', async () => {

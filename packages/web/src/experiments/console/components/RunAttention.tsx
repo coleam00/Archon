@@ -1,4 +1,4 @@
-import { useState, type ReactElement } from 'react';
+import type { ReactElement } from 'react';
 import { ApprovalContext } from './ApprovalContext';
 import { ApprovalPanel } from './ApprovalPanel';
 import { AttentionAnswerPanel, isLegacyAttention } from './AttentionAnswerPanel';
@@ -6,61 +6,28 @@ import { OperatorPauseHint } from './OperatorPauseHint';
 import { OwnerObservationHint } from './OwnerObservationHint';
 import { ToolCallAttentionSection } from './ToolCallAttentionSection';
 import type { Run } from '../primitives/run';
-import * as skill from '../skills';
-import { invalidate } from '../store/cache';
-import { K } from '../store/keys';
+import { useRunActions, type RunActions } from '../lib/use-run-actions';
+import { ActionFeedback } from './RunActionButtons';
 
-type AttentionAction = 'resume' | 'abandon';
 type RunWait = NonNullable<Run['wait']>;
 type AttentionWait = Extract<NonNullable<Run['attention']>, { kind: 'attention' }>;
-
-interface AttentionActions {
-  busy: AttentionAction | null;
-  error: string | null;
-  resolve: (action: AttentionAction) => Promise<void>;
-}
-
-/** Card-lifetime state for the inline resume/abandon buttons of an attention wait. */
-function useAttentionActions(runId: string): AttentionActions {
-  const [busy, setBusy] = useState<AttentionAction | null>(null);
-  const [error, setError] = useState<string | null>(null);
-
-  const resolve = async (action: AttentionAction): Promise<void> => {
-    setBusy(action);
-    setError(null);
-    try {
-      if (!runId.startsWith('demo-')) {
-        if (action === 'resume') await skill.resumeRun(runId);
-        else await skill.abandonRun(runId);
-      }
-      invalidate('runs');
-      invalidate(K.run(runId));
-    } catch (error: unknown) {
-      setError(error instanceof Error ? error.message : 'Action failed.');
-    } finally {
-      setBusy(null);
-    }
-  };
-
-  return { busy, error, resolve };
-}
 
 function AttentionActionButtons({
   attention,
   actions,
 }: {
   attention: AttentionWait;
-  actions: AttentionActions;
+  actions: RunActions;
 }): ReactElement {
-  const { busy, error, resolve } = actions;
+  const { busy, error, notice, resumeRefused, call } = actions;
   return (
     <span className="flex flex-wrap items-center gap-2">
-      {isLegacyAttention(attention) ? (
+      {isLegacyAttention(attention) && resumeRefused?.closed !== true ? (
         <button
           type="button"
           onClick={event => {
             event.stopPropagation();
-            void resolve('resume');
+            void call('resume');
           }}
           disabled={busy !== null}
           className="rounded bg-warning/15 px-2 py-1 font-semibold text-warning hover:bg-warning/25 disabled:opacity-50"
@@ -72,14 +39,14 @@ function AttentionActionButtons({
         type="button"
         onClick={event => {
           event.stopPropagation();
-          void resolve('abandon');
+          void call('abandon');
         }}
         disabled={busy !== null}
         className="rounded px-2 py-1 text-text-secondary hover:bg-surface-hover hover:text-text-primary disabled:opacity-50"
       >
         {busy === 'abandon' ? 'Abandoning…' : 'Abandon'}
       </button>
-      {error !== null ? <span className="font-mono text-error">{error}</span> : null}
+      <ActionFeedback notice={notice} error={error} resumeRefused={resumeRefused} />
     </span>
   );
 }
@@ -91,7 +58,7 @@ function AttentionRows({
 }: {
   run: Run;
   attention: AttentionWait;
-  actions: AttentionActions;
+  actions: RunActions;
 }): ReactElement {
   return (
     <>
@@ -126,7 +93,7 @@ function WaitPanel({
 }: {
   run: Run;
   wait: RunWait;
-  actions: AttentionActions;
+  actions: RunActions;
 }): ReactElement {
   return (
     <div className="mt-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 rounded border border-warning/25 bg-warning/[0.05] px-3 py-2 text-console-12">
@@ -172,7 +139,7 @@ function GateResolvedHint({
 }
 
 /** Paused-run surfaces: the wait cursor, the approval gate, or the resolved-gate hint. */
-function PausedRunSection({ run, actions }: { run: Run; actions: AttentionActions }): ReactElement {
+function PausedRunSection({ run, actions }: { run: Run; actions: RunActions }): ReactElement {
   const paused = run.status === 'paused';
   return (
     <>
@@ -201,7 +168,7 @@ function PausedRunSection({ run, actions }: { run: Run; actions: AttentionAction
  * run's wait or gate. Each part renders nothing when it does not apply.
  */
 export function RunAttention({ run }: { run: Run }): ReactElement {
-  const attentionActions = useAttentionActions(run.id);
+  const attentionActions = useRunActions(run);
   return (
     <>
       <OwnerObservationHint run={run} className="mt-1" />

@@ -57,8 +57,6 @@ const log = createLogger('workflow.run-preflight');
 export interface RunAiConfigurationOptions {
   codebaseId?: string;
   userId?: string;
-  /** Why the starting user's record could not be read; their preferences are then unknown. */
-  userLookupError?: Error;
   continuationRun?: WorkflowRun;
   aiConfigurationRun?: WorkflowRun;
   inheritAiConfiguration?: boolean;
@@ -155,7 +153,7 @@ async function prepareAiConfiguration(
   const baseAiProfile = snapshot
     ? snapshot.baseAiProfile
     : buildBaseAiProfile(
-        await loadUserAiPrefs(deps, executionUserId, options.userLookupError),
+        await loadUserAiPrefs(deps, executionUserId),
         fileConfig,
         effectiveRunConfig?.layer
       );
@@ -280,13 +278,12 @@ function overridesAiConfiguration(options: RunAiConfigurationOptions): boolean {
 /** The preferences of the user a run executes as; none without a user or a database. */
 export async function loadUserAiPrefs<Prefs extends UserAiPrefsLayer>(
   deps: { getUserAiPrefs?: (userId: string) => Promise<Prefs> },
-  executionUserId: string | undefined,
-  userLookupError: Error | undefined
+  executionUserId: string | undefined
 ): Promise<Partial<Prefs> | UserAiPrefsError> {
   const { getUserAiPrefs } = deps;
-  if (!getUserAiPrefs) return {};
-  if (userLookupError) return readUserAiPrefs(() => Promise.reject(userLookupError));
-  return executionUserId ? readUserAiPrefs(() => getUserAiPrefs(executionUserId)) : {};
+  return getUserAiPrefs && executionUserId
+    ? readUserAiPrefs(() => getUserAiPrefs(executionUserId))
+    : {};
 }
 
 /**

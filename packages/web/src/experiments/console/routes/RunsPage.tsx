@@ -391,14 +391,14 @@ function RunsHeader({
  * same `waitingCount`. A paused run is still answered on its own card below.
  */
 function WaitingLink(): ReactElement {
-  const { data } = useEntity<skill.RunsAttention>(K.railAttention, () =>
+  const { data, error } = useEntity<skill.RunsAttention>(K.railAttention, () =>
     skill.listRunsNeedingAttention()
   );
-  // A read that could not cover every run is never an all-clear; Needs you says what is missing.
+  // A read that failed or could not cover every run is never an all-clear: the list kept from
+  // before may be stale. Needs you says what is missing.
+  const unsure = error !== undefined || (data?.degraded.length ?? 0) > 0;
   const count =
-    data === undefined || (data.degraded.length > 0 && waitingCount(data) === 0)
-      ? null
-      : waitingCount(data);
+    data === undefined || (unsure && waitingCount(data) === 0) ? null : waitingCount(data);
   return (
     <Link
       to="/console/needs-you"

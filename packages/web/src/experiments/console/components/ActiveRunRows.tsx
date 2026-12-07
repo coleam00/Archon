@@ -21,6 +21,7 @@ import { runDetailPath, type Run } from '../primitives/run';
 import { runActivity } from '../lib/run-view';
 import { isRunLive, isStalled, runStatusLabel, runTone, statusTextClass } from '../lib/run-status';
 import { useNow } from '../lib/use-now';
+import { StartWaitNote } from './StartWaitNote';
 
 /**
  * One grid template for the header and every row, so the columns line up: dot | Item |
@@ -128,7 +129,7 @@ function RunRowDetails({
   );
 }
 
-/** A moving run's last activity; any other run's state, a stall included. */
+/** A moving run's last activity; any other run's state, a stall or a wait to start included. */
 function RowActivity({
   run,
   activity,
@@ -136,10 +137,13 @@ function RowActivity({
   run: Run;
   activity: ReturnType<typeof runActivity>;
 }): ReactElement {
-  return run.status === 'running' && !isStalled(run) ? (
-    <RunActivityText activity={activity} />
-  ) : (
-    <span className={statusTextClass[runTone(run)]}>{runStatusLabel(run)}</span>
+  if (run.status === 'running' && !isStalled(run) && run.waitingToStart !== true)
+    return <RunActivityText activity={activity} />;
+  return (
+    <span className="flex min-w-0 flex-col">
+      <span className={statusTextClass[runTone(run)]}>{runStatusLabel(run)}</span>
+      <StartWaitNote run={run} />
+    </span>
   );
 }
 

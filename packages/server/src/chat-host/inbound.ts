@@ -46,7 +46,7 @@ function getLog(): ReturnType<typeof createLogger> {
   return (cachedLog ??= createLogger('server'));
 }
 
-/** A failed identity lookup preserves message delivery, with an unresolved actor. */
+/** A failed identity lookup still delivers the message; core refuses it. */
 export async function resolveChatActor(
   platform: IdentityPlatform,
   sender: { platformUserId: string; displayName?: string }

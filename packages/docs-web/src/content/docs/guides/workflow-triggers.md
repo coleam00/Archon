@@ -42,7 +42,7 @@ Archon generates VAPID keys once in `ARCHON_HOME/web-push-vapid.json`, with owne
 
 ## Get notified in chat
 
-An installed chat plugin that declares the `attentionNotices` capability can post to a
+A chat plugin that declares the `attentionNotices` capability can post to a
 channel when a run needs attention. Add a route to `~/.archon/config.yaml`; repository
 config cannot carry routes:
 

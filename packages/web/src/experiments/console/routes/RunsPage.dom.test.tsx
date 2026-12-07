@@ -9,7 +9,7 @@ import { MemoryRouter, Route, Routes } from 'react-router';
 import { installDom } from '../factory/test-dom.test-helpers';
 import { activeRuns } from '../components/run-views.test-fixtures';
 import { toRun } from '../primitives/run';
-import { invalidate, set } from '../store/cache';
+import { invalidate, reload, set } from '../store/cache';
 import { K } from '../store/keys';
 
 const { titledRun } = activeRuns();
@@ -225,6 +225,13 @@ test('an incomplete attention read with nothing in it does not read as nothing n
   );
   unmount = mounted.unmount;
   expect(mounted.container.querySelector('[data-waiting-link]')?.textContent).toBe('Needs you');
+});
+
+test('an empty list kept after a failed refresh does not read as nothing needing you', async () => {
+  const mounted = await mount();
+  expect(mounted.querySelector('[data-waiting-link]')?.textContent).toBe('Nothing needs you');
+  await act(() => reload(K.railAttention, () => Promise.reject(new Error('offline'))));
+  expect(mounted.querySelector('[data-waiting-link]')?.textContent).toBe('Needs you');
 });
 
 test.each(['all', 'web'])(

@@ -1,4 +1,5 @@
 import type { ReactElement, ReactNode } from 'react';
+import { StartWaitNote } from './StartWaitNote';
 import { Link, useNavigate } from 'react-router';
 import { CircleDollarSign, Cpu, GitBranch, type LucideIcon } from 'lucide-react';
 import { RunAttention } from './RunAttention';
@@ -113,6 +114,7 @@ function RunCardMeta({
           {status}
         </span>
       ) : null}
+      <StartWaitNote run={run} />
       <RunOutcomeBadge outcome={run.outcome} />
       <RunPositionText run={run} isLive={isLive} />
       <RunModels steps={run.progress?.steps ?? []} variant="chips" />

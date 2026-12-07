@@ -27,6 +27,7 @@ import {
   statusTextClass,
 } from '../lib/run-status';
 import { RunOutcomeBadge } from './RunOutcomeBadge';
+import { StartWaitNote } from './StartWaitNote';
 
 interface RunDetailHeaderProps {
   run: Run;
@@ -93,6 +94,7 @@ export function RunDetailHeader({
       <div className="mx-1 h-4 w-px bg-border" aria-hidden />
 
       <RunStatusPill run={run} stuck={stuck} live={isLive} />
+      <StartWaitNote run={run} />
 
       <ToolCallAttentionSection run={run} />
       {/* Kept mounted when the stall clears, so the answer to a request stays readable. */}

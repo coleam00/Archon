@@ -25,14 +25,17 @@ export const SSE_BASE_URL = import.meta.env.DEV
 
 type ApiErrorBody = components['schemas']['Error'];
 
-/** The API's error shape (`apiError`), or undefined for any other body. */
-function apiErrorBody(body: string): ApiErrorBody | undefined {
-  let parsed: unknown;
+/** The body as JSON, or undefined when it is not JSON. */
+function jsonBody(body: string): unknown {
   try {
-    parsed = JSON.parse(body);
+    return JSON.parse(body) as unknown;
   } catch {
     return undefined; // A proxy page, an empty body: the snippet carries it.
   }
+}
+
+/** The API's error shape (`apiError`), or undefined for any other body. */
+function apiErrorBody(parsed: unknown): ApiErrorBody | undefined {
   if (typeof parsed !== 'object' || parsed === null) return undefined;
   if (!('error' in parsed) || typeof parsed.error !== 'string') return undefined;
   const detail =
@@ -57,9 +60,12 @@ export class HttpError extends Error {
   readonly serverError: string | undefined;
   /** The API error's full optional `detail`. */
   readonly serverDetail: string | undefined;
+  /** The whole body parsed as JSON, for a route whose errors carry more than `error`. */
+  readonly serverBody: unknown;
   constructor(status: number, path: string, body: string) {
     const bodySnippet = body.length > SNIPPET_MAX ? `${body.slice(0, SNIPPET_MAX)}...` : body;
-    const apiError = apiErrorBody(body);
+    const serverBody = jsonBody(body);
+    const apiError = apiErrorBody(serverBody);
     super(
       apiError?.error
         ? apiError.detail
@@ -73,6 +79,7 @@ export class HttpError extends Error {
     this.bodySnippet = bodySnippet;
     this.serverError = apiError?.error;
     this.serverDetail = apiError?.detail;
+    this.serverBody = serverBody;
   }
 }
 
