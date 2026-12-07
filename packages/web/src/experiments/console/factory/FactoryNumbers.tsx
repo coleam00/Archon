@@ -2,7 +2,7 @@
  * A pack's number tiles on the Overview (v1's `FactoryNumbers.tsx`): in flight, need you,
  * merged today, "N of M" merged and the median time to merged. Every figure but "need you" is
  * `packBoard`'s, the function the Board's columns and Merged column count with, so the two
- * pages cannot disagree. "Need you" is the project's open asks, the same count the project's
+ * pages cannot disagree. "Need you" is what waits in the project, the same count the project's
  * Needs you tab badge and the Overview's Needs you line show. When the asks could not be read
  * its tile shows "?", and the page says why once (`AsksUnread`).
  */
@@ -19,8 +19,8 @@ import type { BoardNumbers } from './lib/board-numbers';
 import { durationWords } from './lib/duration';
 
 /**
- * The project's open asks: `reading` until the attention list first answers, `failed` when it
- * could not be read and nothing was read before (`askReadOf`).
+ * What waits in the project: `reading` until the attention list first answers, `failed` when it
+ * could not be read and nothing was read before.
  */
 export type NeedYou = number | 'reading' | 'failed';
 

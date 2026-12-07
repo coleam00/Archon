@@ -1,15 +1,13 @@
 import type { ReactElement, ReactNode } from 'react';
 import { Link } from 'react-router';
-import { askReadOf } from '../factory/lib/item-asks';
-import { useProjectAttention } from '../lib/pending-input';
+import { useProjectAttention, waitingCount } from '../lib/pending-input';
 import { forgeOverview, useProjectForge } from '../lib/project-forge';
 import * as skill from '../skills';
 import type { ProjectForge } from '../skills/forge';
 import { useEntity } from '../store/cache';
-import { ALL_SCOPE, K } from '../store/keys';
+import { K } from '../store/keys';
 import type { Project } from '../primitives/project';
 import { ForgeIcon } from './ForgeIcon';
-import { useItemAsks } from './ItemAsksSection';
 
 type ProjectView = 'runs' | 'overview' | 'board' | 'needs-you' | 'chat' | 'metrics' | 'forge';
 
@@ -108,16 +106,13 @@ function RepoLink({ forge }: { forge: ProjectForge | undefined }): ReactElement 
  * project list the rail already holds, so a project without one costs no request.
  *
  * The Needs you badge counts what that tab draws, from the same read: the project's attention
- * list as the server selects it (`useProjectAttention`), its open asks by `askReadOf` plus its
- * other entries (stopped items, refused starts and the like). It shows "?" when the read failed,
+ * list as the server selects it (`useProjectAttention`), by `waitingCount`. It shows "?" when the read failed,
  * so a failed read never looks like none (#263).
  */
 export function ProjectViewTabs({ projectId, active }: ProjectViewTabsProps): ReactElement {
   const { data: projects } = useEntity<Project[]>(K.projects, () => skill.listProjects());
   const { data: attention, error: attentionError } = useProjectAttention(projectId);
-  const asks = askReadOf(attention, attentionError, useItemAsks(attention, ALL_SCOPE));
-  const needsYou =
-    typeof asks === 'string' ? 0 : asks.asks.length + (attention?.entries.length ?? 0);
+  const needsYou = attention === undefined ? 0 : waitingCount(attention);
   const hasBoard = (projects?.find(project => project.id === projectId)?.itemPacks.length ?? 0) > 0;
   const { data: forge } = useProjectForge(projectId);
   const tabs = [
@@ -141,11 +136,11 @@ export function ProjectViewTabs({ projectId, active }: ProjectViewTabsProps): Re
               }`}
             >
               {label}
-              {key === 'needs-you' && asks === 'failed' && attentionError !== undefined ? (
+              {key === 'needs-you' && attention === undefined && attentionError !== undefined ? (
                 <span
                   data-needs-count
                   className="ml-1 text-text-tertiary"
-                  title={`The asks could not be read: ${attentionError.message}`}
+                  title={`What needs you could not be read: ${attentionError.message}`}
                 >
                   ?
                 </span>
