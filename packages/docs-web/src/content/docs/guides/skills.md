@@ -287,11 +287,22 @@ skill. Direct Codex chat and other non-workflow calls keep their normal Codex be
   [Optional skills](#optional-skills)).
 - **`agents:` and tool restrictions fail the run on Codex** — Codex cannot start a
   declared role or apply `allowed_tools`/`denied_tools`, so a node naming either on
-  Codex fails the run before any node starts, naming the field. A node kind that
-  never applies the field (a `loop_group:`, an approval gate) warns at load instead.
-  Codex's own multi-agent tools keep working; use `fan_out:` for independent
-  isolation. For a read-only scout, run it on a provider whose `toolRestrictions`
-  capability is true.
+  Codex is refused by the run's preflight, naming the field, before any node starts.
+  The exception is a composed `include:` with `fan_out:` whose body file does not exist
+  yet when the run starts: that body is refused at its own dispatch, after earlier
+  nodes have run. A node kind that never applies the field (a `loop_group:`, an
+  approval gate) warns at load instead.
+- **Codex's own multi-agent tools** keep working, except on a node that uses
+  `output_format` with a model listed in `toolFreeStructuredOutputModels`, where Archon
+  turns multi-agent off at thread start; a catalog entry with `multi_agent_version: v2`
+  keeps its collaboration tools anyway.
+- **Two kinds of fan-out** — `include:` with `fan_out:` runs each instance inside the
+  parent run, while a `workflow:` node with `fan_out:` starts independent child runs
+  that share the checkout unless the child writes `isolation: worktree`.
+- **A read-only scout needs an explicit `allowed_tools`** — `toolRestrictions` only says
+  the provider can apply these fields. On Pi a node that declares neither keeps `bash`,
+  `edit` and `write`, and `denied_tools` alone subtracts from that full set, so list the
+  read-only tools in `allowed_tools`.
 - **Omission and `skills: []`** — both keep the automatic catalog off on Codex
   workflow nodes. Exact-loading providers interpret `[]` as an empty declared set.
 - **SKILL.md format** — Codex parses the same `name`/`description` frontmatter
