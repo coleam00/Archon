@@ -388,16 +388,24 @@ type StuckItem = Extract<AttentionQueueItem, { kind: 'owner_lost' | 'unreadable'
 /** What the console calls a paused run it cannot describe. */
 export const REPAIR_LABEL = 'Repair needed';
 
+/** What every surface calls a run nothing moves. */
+export function stuckLabel(
+  entry: { kind: 'owner_lost' } | { kind: 'unreadable'; reason: string }
+): string {
+  if (entry.kind === 'owner_lost') return 'Owner gone';
+  return entry.reason === 'continuation_given_up' ? 'Cannot continue' : REPAIR_LABEL;
+}
+
 function stuckWords(item: StuckItem): Pick<StuckRun, 'label' | 'reason' | 'command' | 'resumable'> {
+  const label = stuckLabel(item);
   if (item.kind === 'unreadable')
     return {
-      label: item.reason === 'continuation_given_up' ? 'Cannot continue' : REPAIR_LABEL,
+      label,
       reason: item.detail,
       command: null,
       // The detail names the resume that can still work, if one can.
       resumable: false,
     };
-  const label = 'Owner gone';
   if (item.start !== undefined)
     return {
       label,

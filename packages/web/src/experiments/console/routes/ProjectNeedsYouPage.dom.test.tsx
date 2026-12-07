@@ -306,6 +306,13 @@ const refused = stopped('run-2', 'issue-300', {
       reason: 'launch_preparation_failed',
       refusedAt: '2026-12-01T10:00:00.000Z',
     },
+    {
+      receiptId: 'receipt-1',
+      bindingId: 'b-3',
+      workflow: 'notify',
+      reason: 'checkout_refused',
+      refusedAt: '2026-12-01T10:00:00.000Z',
+    },
   ],
 });
 const unfollowed = stopped('run-3', 'issue-301', { workflow: 'split', outcome: 'waiting' });

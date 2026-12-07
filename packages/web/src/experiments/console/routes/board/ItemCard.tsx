@@ -21,7 +21,7 @@ import {
 import { NeedsYouLink } from '../../factory/NeedsYouLink';
 import { StalledLink } from '../../factory/StalledLink';
 import { relativeTime } from '../../lib/format';
-import { REPAIR_LABEL } from '../../primitives/run';
+import { stuckLabel } from '../../primitives/run';
 import type { ItemRead } from '../../skills/items';
 import {
   CHIP,
@@ -139,7 +139,7 @@ export function ItemCard({
 
 /**
  * The card's actions, a row of buttons at its bottom: the PR, "Needs you · N" for open asks,
- * a run that waits for an answer, one that needs repair, and a stalled run. Nothing when it has
+ * a run that waits for an answer, each run nothing moves, and a stalled run. Nothing when it has
  * none. Keyed on the asks, not the state: an item can wait with an open ask its standing
  * names no question for. Each button sits above the card-wide link on its own, so the row's gaps
  * still open the run log.
@@ -154,10 +154,11 @@ function CardActions({
   progress: CardProgress;
 }): ReactElement | null {
   // A run whose owner is gone, or that nothing can read or continue, waits for no answer: its
-  // page offers what moves it. Nor does a stalled run, which is still running.
-  const [repairRun] = read.questions.flatMap(question =>
-    question.kind === 'unreadable' && question.reason !== 'continuation_given_up'
-      ? [question.run.id]
+  // page offers what moves it, and for a sub-run that is not the page the card opens. Nor does a
+  // stalled run, which is still running.
+  const stuckRuns = read.questions.flatMap(question =>
+    question.kind === 'unreadable' || question.kind === 'owner_lost'
+      ? [{ id: question.run.id, label: stuckLabel(question) }]
       : []
   );
   const [heldByRun] = read.questions.flatMap(question =>
@@ -174,7 +175,7 @@ function CardActions({
     progress.pr === null &&
     progress.needsYou === null &&
     heldByRun === undefined &&
-    repairRun === undefined &&
+    stuckRuns.length === 0 &&
     stalledRun === undefined
   )
     return null;
@@ -189,11 +190,11 @@ function CardActions({
           Its run waits for an answer
         </Link>
       )}
-      {repairRun === undefined ? null : (
-        <Link to={runPath(projectId, repairRun)} className={CARD_BUTTON}>
-          {REPAIR_LABEL} · open its run
+      {stuckRuns.map(({ id, label }) => (
+        <Link key={id} to={runPath(projectId, id)} className={CARD_BUTTON}>
+          {label} · open its run
         </Link>
-      )}
+      ))}
       {stalledRun === undefined ? null : <StalledLink projectId={projectId} runId={stalledRun} />}
     </div>
   );

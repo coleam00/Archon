@@ -313,21 +313,30 @@ test('a live stalled sub-run still shows on a card whose run lost its owner', as
   }
 });
 
-test('a card whose paused run cannot be read links to it for repair and offers no answer', async () => {
+test('a card links to each run nothing moves, a sub-run too, and offers no answer', async () => {
   const base = READS[0]!;
   const read: ItemRead = {
     ...base,
     item: { ...base.item, id: 'id-issue-13', key: 'issue-13' },
     standing: { runId: 'broken', state: 'waiting', pack: base.standing.pack },
-    questions: [{ kind: 'unreadable', reason: 'malformed_gate', run: { id: 'broken' } }],
+    questions: [
+      { kind: 'unreadable', reason: 'malformed_gate', run: { id: 'broken' } },
+      { kind: 'unreadable', reason: 'continuation_given_up', run: { id: 'given-up-child' } },
+      { kind: 'owner_lost', run: { id: 'lost-child' }, observedStatus: 'running' },
+    ],
   } as unknown as ItemRead;
   const view = await mount([read]);
   try {
     const actions = view.container.querySelector('[data-item="issue-13"] [data-card-actions]');
     expect(actions?.textContent).not.toContain('answer');
-    expect(actions?.querySelector('a[href="/console/p/web/r/broken"]')?.textContent).toContain(
-      'Repair needed'
-    );
+    for (const [run, label] of [
+      ['broken', 'Repair needed'],
+      ['given-up-child', 'Cannot continue'],
+      ['lost-child', 'Owner gone'],
+    ])
+      expect(actions?.querySelector(`a[href="/console/p/web/r/${run}"]`)?.textContent).toContain(
+        label
+      );
   } finally {
     await view.unmount();
   }

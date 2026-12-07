@@ -217,6 +217,7 @@ function useRunDetailData(runId: string | undefined) {
     if (status !== 'running' && status !== 'paused') return;
     const id = setInterval(() => {
       invalidate(K.run(runId));
+      invalidate(K.railAttention);
       if (conversationPlatformId !== null) {
         invalidate(K.messages(conversationPlatformId));
       }
@@ -236,12 +237,14 @@ function useRunDetailData(runId: string | undefined) {
   );
 
   // What Needs you says about this run when nothing moves it. The rail keeps this list on every
-  // page; while it is unread or unreadable, the page says what the run's own row says.
-  const { data: attention } = useEntity<skill.RunsAttention>(K.railAttention, () =>
-    skill.listRunsNeedingAttention()
+  // page. While its last read failed, the page says what the run's own row says: the list kept
+  // from before can name a run that has since moved on, and would hide the question it now asks.
+  const { data: attention, error: attentionError } = useEntity<skill.RunsAttention>(
+    K.railAttention,
+    () => skill.listRunsNeedingAttention()
   );
   const stuck =
-    status === 'running' || status === 'paused'
+    attentionError === undefined && (status === 'running' || status === 'paused')
       ? attention?.stuck.find(candidate => candidate.runId === runId)
       : undefined;
 

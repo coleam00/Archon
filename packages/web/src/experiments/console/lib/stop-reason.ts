@@ -4,11 +4,11 @@ import type { StoppedEntry } from '../primitives/run';
 type Stop = StoppedEntry['stop'];
 type Refusal = Pick<NonNullable<Stop['refused']>[number], 'fileSetting'> & { reason: string };
 
-/** Why a start was refused before launch: the missing file it names, else the recorded reason. */
+/** Why a start was refused before launch: the file it cannot use, else the recorded reason. */
 export function refusalCause({ reason, fileSetting }: Refusal): string {
   return fileSetting === undefined
     ? reason.replaceAll('_', ' ')
-    : `setting '${fileSetting.setting}' names ${fileSetting.path}, which is missing`;
+    : `setting '${fileSetting.setting}' names ${fileSetting.path}, which does not exist or is not a file`;
 }
 
 /** `ended` says how the run that stopped the item ended, in the surface's own names. */
@@ -54,9 +54,13 @@ export function stopSteps({ stop, item }: Pick<StoppedEntry, 'stop' | 'item'>): 
         ]
       : [];
   }
-  const steps = refused.map(start => ({
-    does: `See why the start of ${start.workflow} was refused`,
-    command: `archon trigger inspect ${start.receiptId}`,
+  // Several bindings of one receipt can be refused, and its inspect shows them all.
+  const steps = [...new Set(refused.map(start => start.receiptId))].map(receiptId => ({
+    does: `See why ${refused
+      .filter(start => start.receiptId === receiptId)
+      .map(start => `the start of ${start.workflow}`)
+      .join(' and ')} was refused`,
+    command: `archon trigger inspect ${receiptId}`,
   }));
   if (item === undefined) return steps;
   // Not a refused start's workflow: run by hand, it lacks the inputs its binding would pass.

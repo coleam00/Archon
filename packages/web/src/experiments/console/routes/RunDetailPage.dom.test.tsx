@@ -1,8 +1,9 @@
 import { afterEach, expect, test } from 'bun:test';
+import { act } from 'react';
 import { MemoryRouter, Route, Routes } from 'react-router';
 import { installDom } from '../factory/test-dom.test-helpers';
 import { toRun, type RunsAttention, type StuckRun } from '../primitives/run';
-import { invalidate, set } from '../store/cache';
+import { invalidate, reload, set } from '../store/cache';
 import { K } from '../store/keys';
 
 const { mount } = await installDom();
@@ -109,4 +110,25 @@ test('a pause the server cannot read opens, and asks for repair instead of an ap
   expect(root.querySelector('header')?.textContent).toContain('Repair needed');
   expect(root.textContent).not.toContain('Waiting for approval');
   expect(actions(root)).toEqual([]);
+});
+
+test('a list that could not be read again does not hide the question the run asks now', async () => {
+  const root = await page(
+    {
+      status: 'paused',
+      attention: {
+        kind: 'awaiting_response',
+        runId: 'run-1',
+        respondTo: { runId: 'run-1', nodeId: 'review' },
+        message: 'Ship it?',
+        occurrence: 'p2',
+      },
+      metadata: { approval: { nodeId: 'review', message: 'Ship it?', pauseId: 'p2' } },
+    },
+    [stuck({})]
+  );
+  expect(root.textContent).not.toContain('Ship it?');
+  await act(() => reload(K.railAttention, () => Promise.reject(new Error('offline'))));
+  expect(root.querySelector('header')?.textContent).not.toContain('Owner gone');
+  expect(root.textContent).toContain('Ship it?');
 });
