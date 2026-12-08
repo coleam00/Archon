@@ -2936,6 +2936,10 @@ Before any evidence counts, merged cleanup asks the forge about the branch and e
 local tip. An open PR on any of them keeps the environment as active review (`PR is
 open (active review)`), whatever Git integration or a merged PR shows, and a lookup
 that fails keeps it too (`PR state lookup failed`): it cannot rule an open PR out.
+A tip already on the remote default branch is integrated work that survives on the
+remote, so an open PR on another branch that contains it, such as a promotion PR into a
+release branch, does not keep the environment. GitHub lists only the merged PR that
+introduced such a commit.
 
 Merged cleanup accepts ancestry into the configured base branch or patch equivalence
 through `git cherry`. Patch equivalence cannot cover a tip with merge commits outside
@@ -3258,7 +3262,8 @@ Completion also refuses while a pull request is open, using the same check as `i
 cleanup`: it asks the configured `worktree.remote` (else `origin`) for an open PR on the
 branch or one containing its local tips. If that lookup cannot run, for example because
 `gh` is missing or not logged in, completion refuses rather than skipping the check. A
-remote that is not on GitHub has no PRs to find and passes.
+remote that is not on GitHub has no PRs to find and passes. As in cleanup, an open PR on
+another branch does not block a tip that is already on the remote default branch.
 
 Use this after a PR is merged and you no longer need the worktree or branches. If GitHub
 has deleted a squash-merged branch, first prune its remote-tracking ref so the local clone

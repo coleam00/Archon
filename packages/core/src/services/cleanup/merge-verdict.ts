@@ -140,6 +140,13 @@ interface BranchPrEvidenceInput {
  * need the checkout. A lookup that cannot run keeps it too: it cannot rule an open PR out.
  * Cleanup's verdict and `archon complete` both apply this rule. A tip that cannot be
  * resolved throws.
+ *
+ * Boundary: for a tip already on GitHub's default branch, the commit lookup lists only the
+ * merged PR that introduced it, so an open PR on another branch containing it (a promotion
+ * PR into a release branch, say) is not seen. That is accepted on purpose: such a tip is
+ * integrated work that survives on the remote, so removing the local checkout loses nothing
+ * that PR needs. A search-based lookup was rejected: its index lags, it is rate-limited, and
+ * a standing promotion PR would keep every merged branch.
  */
 export async function readBranchPrEvidence(
   input: BranchPrEvidenceInput,
