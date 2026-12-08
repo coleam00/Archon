@@ -1,6 +1,6 @@
 // @archon-test-isolated
 import { afterAll, describe, expect, it, spyOn } from 'bun:test';
-import { removeTempTree } from '@archon/paths/test-utils';
+import { captureStubLogOutput, removeTempTree } from '@archon/paths/test-utils';
 import * as paths from '@archon/paths';
 import { readItemUsage, readRunUsageReport, type RunUsageReadStore } from './run-usage-read';
 import { finishNodeExecution, newNodeInvocation, startNodeExecution } from './node-execution';
@@ -14,18 +14,16 @@ import type { WorkflowEventRow } from './schemas/workflow-event';
 import { USAGE_METRICS } from './schemas/run-usage-report';
 
 /**
- * Every warning the reader logs. The reader caches its logger on first use, so this file runs in
+ * Everything the reader logs, as the production serializer writes it, so a raw error's message
+ * or stack would show up here. The reader caches its logger on first use, so this file runs in
  * its own process (`@archon-test-isolated`): a shared process would either hand the reader the
  * real logger first or leak this `createLogger` spy into other tests.
  */
-const loggedWarnings: Record<string, unknown>[] = [];
-{
+const logged = (() => {
   const logger = paths.createLogger('test');
   spyOn(paths, 'createLogger').mockReturnValue(logger);
-  spyOn(logger, 'warn').mockImplementation((...args: Parameters<typeof logger.warn>) => {
-    loggedWarnings.push(args[0] as Record<string, unknown>);
-  });
-}
+  return captureStubLogOutput(logger).output;
+})();
 
 function run(
   id: string,
@@ -180,7 +178,7 @@ describe('strict usage history reads', () => {
     const malformed = agentEvent('bad');
     malformed.data = { ...malformed.data, invocation: { invalid: true } };
     const fixture = source([run('bad'), run('good')], [malformed, agentEvent('good')]);
-    const before = loggedWarnings.length;
+    const before = logged().length;
     const bad = await readRunUsageReport(fixture.store, run('bad'));
     const good = await readRunUsageReport(fixture.store, run('good'));
     expect(bad.coverage.usd.gaps).toContainEqual({
@@ -188,7 +186,7 @@ describe('strict usage history reads', () => {
       reason: 'record_unreadable',
     });
     expect(good.coverage.usd.state).toBe('complete');
-    expect(loggedWarnings.length).toBeGreaterThan(before);
+    expect(logged().length).toBeGreaterThan(before);
   });
 
   it('keeps the text a store read error quotes out of its warnings', async () => {
@@ -199,14 +197,14 @@ describe('strict usage history reads', () => {
         'Failed to list events for runs: JSON Parse error: Unexpected identifier "PRIVATE_ROW"'
       );
     };
-    const before = loggedWarnings.length;
+    const before = logged().length;
     const report = await readRunUsageReport(fixture.store, root);
     expect(report.coverage.usd.gaps).toContainEqual({
       reason: 'history_unavailable',
     });
-    const warnings = loggedWarnings.slice(before);
-    expect(warnings.length).toBeGreaterThan(0);
-    expect(JSON.stringify(warnings)).not.toContain('PRIVATE_ROW');
+    const lines = logged().slice(before);
+    expect(lines).toContain('"level":40'); // a warning was logged
+    expect(lines).not.toContain('PRIVATE_ROW');
   });
 
   it('keeps the text a child row error quotes out of its warnings', async () => {
@@ -216,11 +214,11 @@ describe('strict usage history reads', () => {
         'Failed to get workflow runs by id: JSON Parse error: Unexpected identifier "PRIVATE_ROW"'
       );
     };
-    const before = loggedWarnings.length;
+    const before = logged().length;
     await readRunUsageReport(fixture.store, run('parent'));
-    const warnings = loggedWarnings.slice(before);
-    expect(warnings.length).toBeGreaterThan(0);
-    expect(JSON.stringify(warnings)).not.toContain('PRIVATE_ROW');
+    const lines = logged().slice(before);
+    expect(lines).toContain('"level":40'); // a warning was logged
+    expect(lines).not.toContain('PRIVATE_ROW');
   });
 
   it.each([null, ''])('names a node usage row whose path is %s', async stepName => {
