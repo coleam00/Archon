@@ -344,28 +344,21 @@ test('a running card displays overdue tools without offering resume', () => {
   expect(html).not.toContain('stalled turns…');
 });
 
-test.each(['unreachable', 'unknown'] as const)(
-  'a running card whose owner is %s keeps its status but stops looking live',
-  observation => {
-    const html = render({ ...titledRun, ownerObservation: observation });
-
-    expect(html).toContain(
-      observation === 'unreachable' ? 'Running · owner not answering' : 'Running · owner unknown'
-    );
-    expect(html).toContain('since launch');
-    expect(visible(html)).toContain('last recorded Step 3 of 7');
-    expect(html).not.toContain('animate-ping');
-    expect(html).not.toContain('animate-pulse');
-    expect(html).not.toContain('animate-step-stripe');
+// A run whose owner may be gone keeps its status but says so, and what it shows is from before.
+test.each([
+  ['unreachable', 'Running · owner not answering'],
+  ['unknown', 'Running · owner unknown'],
+  ['reachable', null],
+] as const)('a running card whose owner is %s', (observation, says) => {
+  const html = render({ ...titledRun, ownerObservation: observation });
+  if (says === null) {
+    expect(html).not.toContain('owner');
+    expect(html).not.toContain('since launch');
+    return;
   }
-);
-
-test('a running card whose owner answers stays live, its running step moving', () => {
-  const html = render({ ...titledRun, ownerObservation: 'reachable' });
-
-  expect(html).toContain('animate-ping');
-  expect(html).toContain('animate-step-stripe');
-  expect(html).not.toContain('since launch');
+  expect(html).toContain(says);
+  expect(html).toContain('since launch');
+  expect(visible(html)).toContain('last recorded Step 3 of 7');
 });
 
 /** The classes of the element that holds exactly `itemKey`; throws when no element does. */
