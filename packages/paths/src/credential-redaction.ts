@@ -88,7 +88,7 @@ function secretValues(extra: readonly string[], minEnvLength: number): string[] 
  * the server's `/internal/git-credential` endpoint, so the token is minted in another
  * process and reaches this one only in the output it then redacts.
  */
-const GITHUB_INSTALLATION_TOKEN = /\bghs_[A-Za-z0-9]{20,}/g;
+const GITHUB_INSTALLATION_TOKEN = /\bghs_[A-Za-z0-9]{6,}/g;
 
 function replaceSecrets(text: string, values: readonly string[]): string {
   let result = text;

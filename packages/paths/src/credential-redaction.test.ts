@@ -73,7 +73,7 @@ describe('redactCredentialText', () => {
     process.env.GH_ENTERPRISE_TOKEN = 'entsecret123';
     expect(
       redactCredentialText(
-        'failed with entsecret123 and ghs_ABCDEFGHIJKLMNOPQRSTUV at https://tok123@github.com/o/r.git'
+        'failed with entsecret123 and ghs_ABCDEF at https://tok123@github.com/o/r.git'
       )
     ).toBe('failed with [REDACTED] and [REDACTED] at https://***@github.com/o/r.git');
   });

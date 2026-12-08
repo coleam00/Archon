@@ -170,9 +170,7 @@ describe('oauth-bridge', () => {
       loginImpl = async cb => {
         cb.onAuth({ url: 'https://auth.example/login' });
         await cb.onManualCodeInput!();
-        throw new Error(
-          'failed with entsecret123 and ghs_ABCDEFGHIJKLMNOPQRSTUV https://tok@github.com/o/r.git'
-        );
+        throw new Error('failed with entsecret123 and ghs_ABCDEF https://tok@github.com/o/r.git');
       };
       const start = await startOAuth('u1', 'claude');
       pollOAuth(start.sessionId, 'u1', 'CODE');

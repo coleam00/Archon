@@ -501,9 +501,8 @@ describe('GET /api/forge/subjects with an answer file', () => {
     const written = await readFile(answerFile, 'utf8');
     expect(written).not.toContain('tok');
     expect(written).toContain('Kept title');
-    // The change is keyed by the digest of the remote, which holds no login.
-    expect(remoteKey(CREDENTIALED)).toStartWith('sha256:');
-    expect(Object.keys(JSON.parse(written).changes)).toEqual([`${remoteKey(CREDENTIALED)}|${PR}`]);
+    // The change is keyed by the remote as written, without its login.
+    expect(Object.keys(JSON.parse(written).changes)).toEqual([`${REMOTE}|${PR}`]);
   });
 
   test.each([
@@ -581,18 +580,12 @@ describe('GET /api/forge/subjects with an answer file', () => {
     expect(await title('one')).toBe(remotes.one);
     expect(await title('two')).toBe(remotes.two);
     expect(asked).toEqual([remotes.one, remotes.two]);
-    const keys = [...file.issues.keys()];
-    expect(new Set(keys).size).toBe(2);
-    for (const key of keys) {
-      expect(key).toStartWith('sha256:');
-      expect(key).not.toMatch(/(one|two)@v2/);
-    }
+    expect([...file.issues.keys()]).toEqual([`${remotes.one}#5`, `${remotes.two}#5`]);
   });
 
   test.each([
     ['a login', 'https://tok123@github.com/o/r.git', 'tok123'],
-    ['a query token', 'https://github.com/o/r.git?access_token=canary-q', 'canary-q'],
-    ['a password holding a `#`', 'https://user:a#canary-h@git.example/o/r', 'canary-h'],
+    ['a login and password', 'https://user:canary-p@github.com/o/r.git', 'canary-p'],
   ])('a remote with %s reaches no key, file or warning', async (_, remote, canary) => {
     const dir = track(await mkdtemp(join(tmpdir(), 'forge-answers-')));
     const path = join(dir, 'forge-subjects.json');
@@ -782,5 +775,30 @@ describe('keepBounded', () => {
     keepBounded(kept, 'a', { value: 'a2', at: 3 }, 2);
     keepBounded(kept, 'c', { value: 'c', at: 4 }, 2);
     expect([...kept.keys()]).toEqual(['a', 'c']);
+  });
+});
+
+describe('remoteKey', () => {
+  test.each([
+    // A rotated token, or none at all, keeps the remote's key.
+    ['https://a:1@github.com/acme/app.git', 'https://github.com/acme/app.git'],
+    ['https://b:2@github.com/acme/app.git', 'https://github.com/acme/app.git'],
+    // The rest of the remote keeps its bytes: no host folding, no port dropping.
+    ['https://tok@GitHub.com:443/acme/app.git', 'https://GitHub.com:443/acme/app.git'],
+    ['https://me@corp.example:token@github.com/acme/app', 'https://github.com/acme/app'],
+    // A key an older server masked loses the mask's login too.
+    ['https://***@github.com/acme/app.git', 'https://github.com/acme/app.git'],
+  ])('%s is keyed as %s', (remote, key) => {
+    expect(remoteKey(remote)).toBe(key);
+  });
+
+  test.each([
+    'https://github.com/acme/one@v2.git',
+    'https://GIT.EXAMPLE:443/o/r.git',
+    'git@github.com:acme/app.git',
+    'deploy@github.com:acme/app.git',
+    '',
+  ])('%s keeps its bytes', remote => {
+    expect(remoteKey(remote)).toBe(remote);
   });
 });

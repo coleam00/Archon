@@ -14,12 +14,10 @@
  * is unknown) is kept too, with its time: a restarted server shows it at once and asks again in
  * the background once its shorter life is over, instead of holding a read for a first lookup.
  */
-import { createHash } from 'node:crypto';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { z } from '@hono/zod-openapi';
 import type { ChangeMergeState, WorkItemAnswer } from '@archon/adapters/forge-host';
-import { maskRemoteCredentials } from '@archon/paths/git-remote';
 import { getLog } from './api-route-kit';
 
 /** One kept answer and when it settled, as the route's caches hold it. */
@@ -29,18 +27,29 @@ export interface Kept<T> {
 }
 
 /**
- * A project remote as the cache keys hold it. The key is exact: two remotes that differ anywhere
- * get different keys. It never holds what the display mask would hide, because it is written to
- * the answer file and to warnings. So a remote `maskRemoteCredentials` leaves alone keeps its
- * bytes, and keys an earlier server stored for it still match; any other remote is keyed by the
- * digest of its exact bytes. No URL is parsed here: the mask alone decides what may be shown.
- * A `sha256:` key is itself left alone by the mask, so rebuilding a stored key is idempotent.
+ * A project remote as the cache keys hold it: the remote as written, without the username and
+ * password the WHATWG URL parser reads in it. This is cache identity, not the display mask: a
+ * credential-free remote keeps its bytes (an `@` in its path included), so keys stored for it
+ * still match; a rotated token keeps its remote's key; and two remotes that differ anywhere else
+ * keep apart. A remote the parser does not read as a URL, such as an scp-style one, is kept as
+ * written.
  */
 export function remoteKey(remote: string): string {
-  return maskRemoteCredentials(remote) === remote
-    ? remote
-    : `sha256:${createHash('sha256').update(remote).digest('hex')}`;
+  const url = URL.canParse(remote) ? new URL(remote) : null;
+  if (!url || !hasLogin(url)) return remote;
+  // The login the parser read is cut from the written bytes: it runs from the scheme's slashes
+  // to the last `@` before the authority ends at `/`, `\`, `?` or `#`, as the parser reads it.
+  const login = /^(\s*[^:]*:[/\\]*)[^/\\?#]*@/.exec(remote);
+  const cut = login ? login[1] + remote.slice(login[0].length) : '';
+  if (URL.canParse(cut) && !hasLogin(new URL(cut))) return cut;
+  // Intentional: should the cut ever disagree with the parser, the parser's own form of the
+  // remote without its login is the key, so a credential is never kept.
+  url.username = '';
+  url.password = '';
+  return url.href;
 }
+
+const hasLogin = (url: URL): boolean => url.username !== '' || url.password !== '';
 
 /** An issue's cache key: its project's remote as `remoteKey` holds it, and its number. */
 export const issueKey = (remote: string | null, number: number | string): string =>
@@ -170,11 +179,9 @@ export function forgeAnswerFile(where: () => string): ForgeAnswerFile {
     }
     // An answer a request already settled is newer than the file's.
     // An issue's stored key is rebuilt through `issueKey`, as the route builds it. A key an
-    // older server kept with raw credentials (before #286) becomes the digest key, so the
-    // answer is kept and the credentials are never written back; a digest key or a
-    // credential-free remote comes back unchanged. A masked key (`https://***@...`) matches
-    // nothing, since masked keys could collide across projects; it ages out under ISSUES_KEPT.
-    // Change keys load as stored.
+    // older server kept with raw credentials (before #286), or masked as `https://***@...`,
+    // loses its login, so the answer is kept and the credentials are never written back; a
+    // credential-free remote comes back unchanged. Change keys load as stored.
     for (const [stored, entry] of entries(parsed.issues, issueEntry)) {
       const number = stored.lastIndexOf('#');
       if (number < 0) continue;
