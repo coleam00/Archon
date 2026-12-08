@@ -17,7 +17,7 @@ import type { WorkflowEventRow } from '@archon/workflows/schemas/workflow-event'
 import { WORKFLOW_EVENT_TYPES, type WorkflowEventType } from '@archon/workflows/store';
 import { readNodeRecordEvent } from '@archon/workflows/node-record-reader';
 import { composedOrigin } from '@archon/workflows/schemas/node-execution';
-import { DASHBOARD_STREAM, type SSETransport } from './transport';
+import type { SSETransport } from './transport';
 import type { DagNodeSseEvent } from './workflow-event.schemas';
 
 /** Lazy-initialized logger (deferred so test mocks can intercept createLogger) */
@@ -295,8 +295,10 @@ export const DASHBOARD_SOURCE_EVENT_TYPES: readonly WorkflowEventType[] =
 
 /**
  * Map a persisted workflow_events DB row to a dashboard SSE event string (or null
- * to skip). Used by the DashboardEventPoller to replay events written by ANY
- * process (incl. out-of-process CLI runs) to `__dashboard__`.
+ * to skip). This is the only mapping from a workflow event to a `__dashboard__`
+ * frame: the DashboardEventPoller applies it to rows written by ANY process, this
+ * server's runs and out-of-process CLI runs alike, so each event reaches the
+ * dashboard once and in one shape.
  *
  * Only emits the event types the dashboard reacts to — `workflow_status` and
  * `dag_node` (the client `invalidate('runs')` + refetches on those). Every other
@@ -397,25 +399,17 @@ export class WorkflowEventBridge {
   }
 
   /**
-   * Subscribe to WorkflowEventEmitter and forward events to SSE streams.
+   * Subscribe to WorkflowEventEmitter and forward each event to its run's conversation
+   * stream. The dashboard stream is not fed from here: `DashboardEventPoller` maps
+   * stored rows for every run, this server's included.
    */
   start(): void {
     const emitter = getWorkflowEventEmitter();
     this.unsubscribeWorkflowEvents = emitter.subscribe((event: WorkflowEmitterEvent) => {
       const conversationId = emitter.getConversationId(event.runId);
+      if (!conversationId) return;
       const sseEvent = mapWorkflowEvent(event);
-      if (sseEvent) {
-        // Emit to per-conversation stream (existing behavior)
-        if (conversationId) {
-          this.transport.emitWorkflowEvent(conversationId, sseEvent);
-        }
-        // Fan-out to dashboard connections.
-        // Provider events stay on the run's own stream: the dashboard reads lifecycle
-        // only, and a run streams thousands of them, tool output included.
-        if (event.type !== 'provider_event') {
-          this.transport.emitWorkflowEvent(DASHBOARD_STREAM, sseEvent);
-        }
-      }
+      if (sseEvent) this.transport.emitWorkflowEvent(conversationId, sseEvent);
     });
   }
 

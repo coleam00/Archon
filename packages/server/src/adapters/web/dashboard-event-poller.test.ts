@@ -1,6 +1,7 @@
 import { describe, test, expect, mock, beforeEach, spyOn } from 'bun:test';
 import { TERMINAL_RUN_EVENT_TYPE } from '@archon/workflows/schemas/workflow-run';
 import type { WorkflowEventRow } from '@archon/workflows/schemas/workflow-event';
+import type { WorkflowEmitterEvent } from '@archon/workflows/event-emitter';
 import {
   WORKFLOW_EVENT_TYPES,
   type WorkflowEventCursor,
@@ -15,7 +16,7 @@ const mockLog = {
 const realPaths = await import('@archon/paths');
 mock.module('@archon/paths', () => ({ ...realPaths, createLogger: () => mockLog }));
 
-const { DashboardEventPoller } = await import('./dashboard-event-poller');
+const { DashboardEventPoller, wakeOnLocalEvents } = await import('./dashboard-event-poller');
 const { DASHBOARD_SOURCE_EVENT_TYPES, mapWorkflowEventRow } = await import('./workflow-bridge');
 import type { DashboardEventFeed, DashboardTransport } from './dashboard-event-poller';
 
@@ -257,7 +258,8 @@ describe('mapWorkflowEventRow', () => {
         row({ event_type: 'loop_iteration_started', step_name: 'impl' })
       ) as string
     );
-    expect(e).toMatchObject({ type: 'dag_node', status: 'running' });
+    // The only frame a loop iteration produces on the dashboard, whichever process ran it.
+    expect(e).toMatchObject({ type: 'dag_node', status: 'running', nodeId: 'impl', name: 'impl' });
   });
 
   test('node_skipped_prior_success → dag_node completed (hit on every resume)', () => {
@@ -462,5 +464,45 @@ describe('DashboardEventPoller', () => {
 
     // An empty feed takes one read per pass: the initial pass + ONE trailing pass.
     expect(feed.reads).toBe(2);
+  });
+});
+
+describe('wakeOnLocalEvents', () => {
+  test('wakes one drain per lifecycle event on the next tick, none for provider events or after unsubscribe', async () => {
+    let listener: ((event: WorkflowEmitterEvent) => void) | undefined;
+    const emitter = {
+      subscribe: (l: (event: WorkflowEmitterEvent) => void): (() => void) => {
+        listener = l;
+        return () => {
+          listener = undefined;
+        };
+      },
+    };
+    let drains = 0;
+    const tick = (): Promise<void> => new Promise(resolve => setImmediate(resolve));
+    const emit = (event: WorkflowEmitterEvent): void => listener?.(event);
+    const stop = wakeOnLocalEvents({ drainNow: async () => void (drains += 1) }, emitter);
+
+    emit({ type: 'node_started', runId: 'r1', nodeId: 'build', nodeName: 'build' });
+    expect(drains).toBe(0);
+    await tick();
+    expect(drains).toBe(1);
+
+    emit({
+      type: 'provider_event',
+      runId: 'r1',
+      stepName: 'build',
+      attemptId: 'a1',
+      seq: 1,
+      observedAt: '2026-12-08T00:00:00.000Z',
+      event: { type: 'tool_call_update', toolCallId: 'call-1', status: 'completed' },
+    });
+    await tick();
+    expect(drains).toBe(1);
+
+    stop();
+    emit({ type: 'node_started', runId: 'r1', nodeId: 'build', nodeName: 'build' });
+    await tick();
+    expect(drains).toBe(1);
   });
 });

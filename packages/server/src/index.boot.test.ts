@@ -288,6 +288,7 @@ mock.module('./adapters/web/workflow-bridge', () => ({
 }));
 mock.module('./adapters/web/dashboard-event-poller', () => ({
   DashboardEventPoller: MockDashboardEventPoller,
+  wakeOnLocalEvents: () => () => undefined,
 }));
 mock.module('./adapters/web/pg-notify-listener', () => ({
   PgNotifyListener: MockPgNotifyListener,

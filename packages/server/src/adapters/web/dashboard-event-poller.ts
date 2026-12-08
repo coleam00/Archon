@@ -1,17 +1,21 @@
 /**
- * Dashboard event poller — streams workflow runs started in ANY process to the
- * `__dashboard__` SSE stream so the web console's Workflow dock updates live.
+ * Dashboard event poller — the one source of `__dashboard__` frames, for workflow
+ * runs started in ANY process, so the web console's Workflow dock updates live.
  *
- * The in-process `WorkflowEventBridge` only sees runs executed inside the server.
- * Runs started by a separate process — the `archon` CLI, especially
- * `archon workflow run --detach` — commit their events to the store but never
- * reach the server's emitter. This poller follows the store's commit-ordered
- * event feed and replays new dashboard-relevant rows to `__dashboard__`, covering
- * every process that writes events to the store.
+ * It follows the store's commit-ordered event feed and maps each new
+ * dashboard-relevant row once, through `mapWorkflowEventRow`. Runs this server
+ * executes and runs a separate process writes (the `archon` CLI, especially
+ * `archon workflow run --detach`) take the same path, so each event reaches the
+ * dashboard once, in one shape, whichever process owns the run.
+ *
+ * Three things wake a drain: this process's own workflow events
+ * (`wakeOnLocalEvents`), a Postgres NOTIFY (`PgNotifyListener`), and the interval,
+ * which is the backstop for any wake that lands before its row is readable.
  */
 import { createLogger } from '@archon/paths';
 import type { IWorkflowStore, WorkflowEventCursor } from '@archon/workflows/store';
 import type { WorkflowEventRow } from '@archon/workflows/schemas/workflow-event';
+import type { getWorkflowEventEmitter } from '@archon/workflows/event-emitter';
 import { mapWorkflowEventRow, DASHBOARD_SOURCE_EVENT_TYPES } from './workflow-bridge';
 import { DASHBOARD_STREAM } from './transport';
 
@@ -166,4 +170,28 @@ export class DashboardEventPoller {
       this.cursor = page.next;
     }
   }
+}
+
+/**
+ * Wake the poller on this process's own workflow events, so the server's runs reach
+ * the dashboard without waiting for the interval. Returns the unsubscribe.
+ *
+ * The wake is deferred to the next event-loop tick: the executor emits an event
+ * before it issues the event's row write, and that write queues behind the run's
+ * earlier writes and the database adapter, all settled in microtasks on SQLite. A
+ * drain started inside the emit would read before the row exists. A write still
+ * pending after that tick (one waiting behind an open transaction, or a Postgres
+ * round trip) is read by the next wake, NOTIFY, or interval drain. `provider_event`s
+ * have no dashboard row and arrive by the thousand, so they wake nothing.
+ */
+export function wakeOnLocalEvents(
+  poller: Pick<DashboardEventPoller, 'drainNow'>,
+  emitter: Pick<ReturnType<typeof getWorkflowEventEmitter>, 'subscribe'>
+): () => void {
+  return emitter.subscribe(event => {
+    if (event.type === 'provider_event') return;
+    setImmediate(() => {
+      void poller.drainNow();
+    });
+  });
 }

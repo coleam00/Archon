@@ -298,7 +298,7 @@ describe('provider events on the live stream', () => {
     });
   });
 
-  test("reach only the run's own stream, never the dashboard or a parent conversation", () => {
+  test("reach only the run's own stream, never a parent conversation", () => {
     const emitted: Array<[string, string]> = [];
     const transport = {
       emitWorkflowEvent: (conversationId: string, event: string) => {
@@ -313,6 +313,9 @@ describe('provider events on the live stream', () => {
     try {
       emitter.emit(providerEvent);
       emitter.emit({ type: 'workflow_cancelled', runId: 'run-1', nodeId: 'n', reason: 'x' });
+      // A run with no conversation has no stream here: its frames reach the dashboard
+      // only from its stored rows, through DashboardEventPoller.
+      emitter.emit({ type: 'workflow_cancelled', runId: 'run-2', nodeId: 'n', reason: 'x' });
     } finally {
       unbridge();
       bridge.stop();
@@ -322,13 +325,14 @@ describe('provider events on the live stream', () => {
     expect(emitted.filter(([, type]) => type === 'workflow_provider_event')).toEqual([
       ['worker-conv', 'workflow_provider_event'],
     ]);
-    // Lifecycle frames still fan out everywhere.
+    // Lifecycle frames reach the run's conversation and its parent; the bridge never
+    // writes the dashboard stream, which the poller alone feeds from stored rows.
     expect(
       emitted
         .filter(([, type]) => type === 'workflow_status')
         .map(([c]) => c)
         .sort()
-    ).toEqual(['__dashboard__', 'parent-conv', 'worker-conv']);
+    ).toEqual(['parent-conv', 'worker-conv']);
   });
 });
 
