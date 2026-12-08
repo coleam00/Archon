@@ -16,7 +16,7 @@ import {
 } from '@archon/workflows/schemas/resource-start';
 import type { RunLimit } from '@archon/workflows/schemas/run-limit';
 import { itemHolders, type ItemRunRow } from '@archon/workflows/item-hold';
-import { toHydratedTimestamp } from './timestamps';
+import { toIsoTimestamp } from './timestamps';
 import { PRIORITY_ITEMS_CTE, queueOrderSql, readPriorityItems } from './item-priorities';
 /**
  * Keyed resource slots: a durable counting lock with typed holders.
@@ -130,7 +130,7 @@ export async function readInstallHold(query: TransactionQuery): Promise<InstallH
       [INSTALL_HOLD_ID]
     )
   ).rows[0];
-  return row ? { setBy: row.set_by, setAt: toHydratedTimestamp(row.set_at).toISOString() } : null;
+  return row ? { setBy: row.set_by, setAt: toIsoTimestamp(row.set_at) } : null;
 }
 
 /**

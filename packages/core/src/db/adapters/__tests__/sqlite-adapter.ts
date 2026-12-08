@@ -682,7 +682,14 @@ export function registerAdapterTests(shared: ReturnType<typeof setupSqliteTests>
         expect(info).not.toBeNull();
         expect(info?.createdAppVersion).toBe(APP_VERSION);
         expect(info?.appVersion).toBe(APP_VERSION);
-        expect(info?.appliedAt).toBeTruthy();
+        // The row holds datetime('now') text; the reader names the same UTC instant in ISO form.
+        const [raw] = raw_query(
+          shared.currentDbPath,
+          'SELECT created_at, applied_at FROM remote_agent_schema_version'
+        ) as { created_at: string; applied_at: string }[];
+        expect(raw?.applied_at).toMatch(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/);
+        expect(info?.appliedAt).toBe(`${raw?.applied_at.replace(' ', 'T')}.000Z`);
+        expect(info?.createdAt).toBe(`${raw?.created_at.replace(' ', 'T')}.000Z`);
       });
     });
 
