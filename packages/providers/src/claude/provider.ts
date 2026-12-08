@@ -388,23 +388,8 @@ function buildBaseClaudeOptions(
       const output = data.trim();
       if (!output) return;
       stderrLines.push(output);
-
-      const isError =
-        output.toLowerCase().includes('error') ||
-        output.toLowerCase().includes('fatal') ||
-        output.toLowerCase().includes('failed') ||
-        output.toLowerCase().includes('exception') ||
-        output.includes('at ') ||
-        output.includes('Error:');
-
-      const isInfoMessage =
-        output.includes('Spawning Claude Code') ||
-        output.includes('--output-format') ||
-        output.includes('--permission-mode');
-
-      if (isError && !isInfoMessage) {
-        getLog().error({ stderr: output }, 'subprocess_error');
-      }
+      // One fixed level: stderr is prose, and a failed turn already carries it as evidence.
+      getLog().debug({ stderr: output }, 'subprocess_stderr');
     },
   };
 }
