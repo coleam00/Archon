@@ -39,13 +39,14 @@ import { writeJsonLine, writeStderr } from '../utils/stdout';
  * fails the check with its error), and `counts` counts the `on` bindings by kind. When none is
  * registered, one plain line on stderr says so, telling a missing directory from an empty one.
  * That passes, since an install may have none on purpose; `requireBindings` makes it fail with
- * that line as the error instead.
+ * that line as its failure instead. A failing check returns 1 after its report; it throws only
+ * when it cannot report at all.
  */
 export async function checkTriggers(
   host: WorkflowHost,
   schedules: NativeScheduleOptions,
   options: { requireBindings: boolean }
-): Promise<void> {
+): Promise<number> {
   const triggersPath = getTriggersPath();
   const directory = await readOnBindingsDirectory(triggersPath);
   const bindings = directory.exists ? directory.bindings : [];
@@ -128,8 +129,9 @@ export async function checkTriggers(
     ...checked.asksSettled,
     ...checked.bindings,
   ].filter(entry => entry.problems.length > 0).length;
-  // One error naming every reason the check fails, so a broken fire-only file does not hide
-  // that no `on` binding is registered.
+  // One line naming every reason the check fails, so a broken fire-only file does not hide
+  // that no `on` binding is registered. The report is already printed, so the check returns
+  // its status rather than throwing: a thrown error would add a second document under --json.
   const failures = [
     ...(broken > 0
       ? [`${String(broken)} trigger binding(s) have problems; see "problems" above.`]
@@ -138,5 +140,7 @@ export async function checkTriggers(
       ? [`${none} --require-bindings asks for at least one.`]
       : []),
   ];
-  if (failures.length > 0) throw new Error(failures.join(' '));
+  if (failures.length === 0) return 0;
+  await writeStderr(`${failures.join(' ')}\n`);
+  return 1;
 }

@@ -158,26 +158,23 @@ async function fixture() {
   ): Promise<{
     bindings: CheckedBinding[];
     observing?: Record<string, unknown>;
-    error: unknown;
+    exitCode: number;
     stderr: string;
   }> => {
-    let error: unknown;
+    let exitCode = 0;
+    // A failing check reports and returns 1; a throw means it could not report, so it propagates.
     const { stdout, stderr } = await captureStreams(async () => {
-      try {
-        await triggerCommand(await hostForTest(), 'check', [], options, { schedules });
-      } catch (caught) {
-        error = caught;
-      }
+      exitCode =
+        (await triggerCommand(await hostForTest(), 'check', [], options, { schedules })) ?? 0;
     });
     // The check prints one pretty JSON document; log lines are single-line.
     const start = stdout.lastIndexOf('\n{\n');
-    if (start === -1 && !stdout.startsWith('{\n')) throw error;
     return {
       ...(JSON.parse(stdout.slice(start + 1)) as {
         bindings: CheckedBinding[];
         observing?: Record<string, unknown>;
       }),
-      error,
+      exitCode,
       stderr,
     };
   };
@@ -215,7 +212,7 @@ test.each(['--config', '--binding'])(
     ];
     const before = await listing();
 
-    const { bindings, error } = await check();
+    const { bindings, exitCode } = await check();
 
     expect(bindings).toEqual([
       expect.objectContaining({
@@ -227,7 +224,7 @@ test.each(['--config', '--binding'])(
         ],
       }),
     ]);
-    expect(error).toBeInstanceOf(Error);
+    expect(exitCode).toBe(1);
     // Reading only: no scheduler command, no file written.
     expect(scheduled).toEqual([]);
     expect(await listing()).toEqual(before);
@@ -268,33 +265,34 @@ describe('tells a missing triggers directory, an empty one and registered bindin
       join(archonHome, 'triggers')
     );
     expect(checked.stderr).toContain(`No trigger directory at ${join(archonHome, 'triggers')}`);
-    expect(checked.error).toBeUndefined();
+    expect(checked.exitCode).toBe(0);
     expect(await listing(root)).toEqual(before);
-    // With the flag, the line is the error and is not also written on its own.
+    // With the flag, the line is the failure and is written once.
     const required = await check({ requireBindings: true });
-    expect((required.error as Error).message).toContain('No trigger directory at');
-    expect(required.stderr).toBe('');
+    expect(required.exitCode).toBe(1);
+    expect(required.stderr.match(/No trigger directory at/g)).toHaveLength(1);
   });
 
-  test('`--require-bindings` on the command line reaches the check', async () => {
+  test('`--json --require-bindings` on the command line prints one report and exits 1', async () => {
     const { archonHome } = await fixture();
-    await rm(join(archonHome, 'triggers'), { recursive: true });
     const run = (args: string[]) =>
       captureCli(['trigger', 'check', ...args], {
         ARCHON_HOME: archonHome,
         ARCHON_WEBHOOK_SOURCES: '',
       });
 
-    expect((await run([])).status).toBe(0);
-    // The report on stdout shows the check ran: a flag the parser refused would also exit 1.
-    const required = await run(['--require-bindings']);
-    expect(required.status).toBe(1);
-    expect(JSON.parse(required.stdout.slice(required.stdout.indexOf('{\n')))).toMatchObject({
-      directoryExists: false,
-    });
+    expect((await run(['--json'])).status).toBe(0);
+    // Empty, then missing. The whole of stdout is the one report, so the check ran (a flag
+    // the parser refused would also exit 1) and no error document follows it.
+    for (const directoryExists of [true, false]) {
+      if (!directoryExists) await rm(join(archonHome, 'triggers'), { recursive: true });
+      const required = await run(['--json', '--require-bindings']);
+      expect(required.status).toBe(1);
+      expect(JSON.parse(required.stdout)).toMatchObject({ directoryExists });
+    }
   });
 
-  test('with --require-bindings, a broken fire-only file and no `on` binding fail with one error naming both', async () => {
+  test('with --require-bindings, a broken fire-only file and no `on` binding fail with one line naming both', async () => {
     const { archonHome, config, check } = await fixture();
     delete process.env.ARCHON_WEBHOOK_SOURCES;
     // Undeclared input `b`: a problem on a fire-only file, which registers no `on` binding.
@@ -305,10 +303,10 @@ describe('tells a missing triggers directory, an empty one and registered bindin
 
     const required = await check({ requireBindings: true });
 
-    const message = (required.error as Error).message;
-    expect(message).toContain('have problems');
-    expect(message).toContain('(0 of each)');
-    expect(required.stderr).toBe('');
+    expect(required.exitCode).toBe(1);
+    expect(required.stderr.trimEnd().split('\n')).toEqual([
+      expect.stringMatching(/have problems.*\(0 of each\)/),
+    ]);
   });
 
   test('an empty directory passes with zero of each kind; --require-bindings fails', async () => {
@@ -323,10 +321,10 @@ describe('tells a missing triggers directory, an empty one and registered bindin
     });
     expect(checked.stderr).toContain('(0 of each)');
     expect(checked.stderr).not.toContain('No trigger directory');
-    expect(checked.error).toBeUndefined();
+    expect(checked.exitCode).toBe(0);
     const required = await check({ requireBindings: true });
-    expect((required.error as Error).message).toContain('(0 of each)');
-    expect(required.stderr).toBe('');
+    expect(required.exitCode).toBe(1);
+    expect(required.stderr.match(/\(0 of each\)/g)).toHaveLength(1);
   });
 
   test('registered bindings without problems pass, with or without --require-bindings', async () => {
@@ -377,8 +375,8 @@ describe('tells a missing triggers directory, an empty one and registered bindin
       )
     ).toEqual([]);
     expect(checked.stderr).toBe('');
-    expect(checked.error).toBeUndefined();
-    expect((await check({ requireBindings: true })).error).toBeUndefined();
+    expect(checked.exitCode).toBe(0);
+    expect((await check({ requireBindings: true })).exitCode).toBe(0);
   });
 });
 
@@ -437,7 +435,7 @@ test('a fire-only file may leave a required input to --inputs, but not pass an u
   await writeFile(path, JSON.stringify(config({}, false)));
   const clean = await check();
   expect(clean.bindings).toEqual([expect.objectContaining({ file: path, problems: [] })]);
-  expect(clean.error).toBeUndefined();
+  expect(clean.exitCode).toBe(0);
 
   await writeFile(path, JSON.stringify(config({ b: 1 }, false)));
   expect((await check()).bindings[0]?.problems).toEqual([
@@ -523,7 +521,7 @@ test('names the observing sources nothing watches with the fix, and the watcher 
     fix: expect.stringContaining('Run archon workflow wake schedule install.'),
   });
   // A report, not a binding problem: the check still passes.
-  expect(unwatched.error).toBeUndefined();
+  expect(unwatched.exitCode).toBe(0);
 
   await installNativeSchedule(workflowWakeScheduleConfig(), schedules);
   const watched = await check();
@@ -532,7 +530,7 @@ test('names the observing sources nothing watches with the fix, and the watcher 
     watcher: { installed: true, registered: true },
     unwatched: false,
   });
-  expect(watched.error).toBeUndefined();
+  expect(watched.exitCode).toBe(0);
 
   // The job discards the watcher's output; a failed last pass is reported, still not an error.
   const lastPass = wakeLastPassPath();
@@ -558,7 +556,7 @@ test('names the observing sources nothing watches with the fix, and the watcher 
     problem:
       "The wake watcher runs, but its last pass, at 2026-11-23T21:30:00.000Z, failed: Webhook source 'github' resolved an unknown run-as user.",
   });
-  expect(failing.error).toBeUndefined();
+  expect(failing.exitCode).toBe(0);
 
   // The watcher passes now, but one before it exited with a failure: check names that exit.
   const lastExit = {
@@ -581,7 +579,7 @@ test('names the observing sources nothing watches with the fix, and the watcher 
     unwatched: false,
     problem: expect.stringContaining(`its last-pass record ${lastPass} could not be read`),
   });
-  expect(unreadable.error).toBeUndefined();
+  expect(unreadable.exitCode).toBe(0);
 
   // With the sources file only in the job (passed with --sources), check reads the file the
   // job's watcher recorded.
@@ -705,7 +703,7 @@ test('warns of a settled-check wake on a source that does not observe, and only 
     const checked = (await check()) as unknown as {
       unobservedWakes?: unknown;
       observing?: { sources: { source: string }[] };
-      error: unknown;
+      exitCode: number;
     };
     // Only the settled wake on the source that does not observe; a report, so the check
     // still passes.
@@ -713,7 +711,7 @@ test('warns of a settled-check wake on a source that does not observe, and only 
       { source: 'github', bindingId: 'settled', reason: expect.stringContaining('observe') },
     ]);
     expect(checked.observing?.sources.map(source => source.source)).toEqual(['polling']);
-    expect(checked.error).toBeUndefined();
+    expect(checked.exitCode).toBe(0);
   } finally {
     delete process.env.ARCHON_WEBHOOK_SOURCES;
   }
