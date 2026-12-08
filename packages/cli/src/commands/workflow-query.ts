@@ -11,13 +11,14 @@ import {
 } from '@archon/core/operations/attention-queue';
 import { readOpenWorkRuns } from '@archon/core/operations/open-work';
 import { readItem, readItemOfRun } from '@archon/workflows/item-read';
-import { itemReadLines } from './workflow-item-text';
+import { itemReadLines, startOriginText } from './workflow-item-text';
 import { attentionItemLines } from './workflow-attention-text';
 import { refusedStartItems } from '@archon/workflows/queue-items-without-run';
 import { servedHosts } from '../utils/install-hosts';
 import {
   activeNodeLabels,
   type DashboardWorkflowRun,
+  type ListedWorkflowRun,
 } from '@archon/workflows/schemas/workflow-run-listing';
 import { describeInstallHold } from '@archon/workflows/schemas/resource-start';
 import { heldStartLine, readHeldStarts } from './workflow-held-starts';
@@ -479,12 +480,25 @@ async function listRecentRuns(
     const activeNodes =
       run.active_nodes.length > 0 ? ` · active node(s): ${activeNodeLabels(run).join(', ')}` : '';
     console.log(
-      `  ${run.id.slice(0, 8)}  ${run.status.padEnd(9)}  ${items.cell(run.id)}${run.workflow_name}${activeNodes}${operatorPauseMark(run)}${authoredOutcome(run)}  (${formatAge(run.started_at)})`
+      `  ${run.id.slice(0, 8)}  ${run.status.padEnd(9)}  ${items.cell(run.id)}${run.workflow_name}${runSubject(run)}${activeNodes}${operatorPauseMark(run)}${authoredOutcome(run)}  (${formatAge(run.started_at)})`
     );
   }
   printModelThroughput(report?.throughput);
   console.log('');
   return 0;
+}
+
+const SUBJECT_MAX_LENGTH = 60;
+
+/**
+ * What a listed run is about: the first line of its message, or, for a run a binding
+ * started with none, why it started. Empty for a run with neither.
+ */
+function runSubject(run: Pick<ListedWorkflowRun, 'user_message' | 'start_origin'>): string {
+  const line = run.user_message.trim().split('\n', 1)[0]?.trim() ?? '';
+  if (line !== '')
+    return ` · "${line.length > SUBJECT_MAX_LENGTH ? `${line.slice(0, SUBJECT_MAX_LENGTH - 1)}…` : line}"`;
+  return run.start_origin === null ? '' : ` · ${startOriginText(run.start_origin)}`;
 }
 
 function operatorPauseMark(run: Pick<WorkflowRun, 'status' | 'metadata'>): string {

@@ -9,7 +9,7 @@ import { hostname } from 'node:os';
 import { join } from 'node:path';
 import { getRunArtifactsDirForRoot, getRunScratchDir } from '@archon/paths/archon-paths';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
-import type { DashboardWorkflowRun } from '../../schemas/workflow-run';
+import type { ListedWorkflowRun } from '../../schemas/workflow-run';
 import type { IWorkflowStore } from '@archon/workflows/store';
 import type { WorkflowOperationsDeps } from '../workflow-operations';
 import type { IIsolationStore } from '@archon/isolation';
@@ -245,14 +245,13 @@ export function makeRunWithScratch(
   return { run, checkout };
 }
 
-export function makeDashboardRun(
-  overrides: Partial<DashboardWorkflowRun> = {}
-): DashboardWorkflowRun {
+export function makeDashboardRun(overrides: Partial<ListedWorkflowRun> = {}): ListedWorkflowRun {
   return {
     ...makePausedRun(),
     codebase_name: 'Archon',
     item_key: null,
     item_title: null,
+    start_origin: null,
     platform_type: 'cli',
     worker_platform_id: null,
     parent_platform_id: null,

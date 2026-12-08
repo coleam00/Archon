@@ -6216,6 +6216,36 @@ export interface components {
           /** Format: date-time */
           at: string | null;
         };
+    StartCause:
+      | {
+          /** @enum {string} */
+          kind: 'run_ended';
+          runId: string;
+          sourceInstanceId: string;
+        }
+      | {
+          /** @enum {string} */
+          kind: 'run_failed';
+          runId: string;
+          sourceInstanceId: string;
+        }
+      | {
+          /** @enum {string} */
+          kind: 'asks_settled';
+          runId: string;
+        }
+      | {
+          /** @enum {string} */
+          kind: 'run_fired';
+          runId: string;
+          node: string | null;
+        }
+      | {
+          /** @enum {string} */
+          kind: 'receipt';
+          receiptId: string;
+          sourceInstanceId: string;
+        };
     AuthStatusResponse: {
       enabled: boolean;
       /** @enum {string} */
@@ -13101,7 +13131,7 @@ export interface components {
       needs: 'answer' | 'look' | 'nothing';
     };
     DashboardRunsResponse: {
-      runs: components['schemas']['DashboardWorkflowRun'][];
+      runs: components['schemas']['ListedWorkflowRun'][];
       total: number;
       counts: {
         all: number;
@@ -13113,6 +13143,13 @@ export interface components {
         paused: number;
       };
     };
+    ListedWorkflowRun: components['schemas']['DashboardWorkflowRun'] & {
+      start_origin: components['schemas']['RunStartOrigin'];
+    };
+    RunStartOrigin: {
+      bindingId: string;
+      cause: components['schemas']['StartCause'] | (never | null);
+    } | null;
     ConversationProcessingResponse: {
       active: number;
       maxConcurrent: number;

@@ -655,6 +655,13 @@ a link from it, and the title is served as it was recorded. A `workflow:` child 
 item of its own, so both fields are `null` on it even though it works on its root run's item;
 read them from the root run.
 
+Each run of `GET /api/dashboard/runs` also includes `start_origin`, why a trigger binding
+started it: `{ bindingId, cause }`, where `cause` is the cause its start receipt records (a
+`StartCause`: the trigger that fired, or the run it followed), or `null` when that receipt is
+gone. It is `null` for a run no binding started, and is read for display only: the console
+shows it where the message would be when the run has none. The `runs` of
+`GET /api/runs/attention` do not carry it.
+
 A running or paused run carries `progress`; it is `null` for any other run, for the `runs` of
 `GET /api/runs/attention`, and for a run whose node records could not be read. `progress.steps`
 lists one entry per top-level node of the run's recorded graph, in authored order, with its
