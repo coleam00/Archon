@@ -89,10 +89,12 @@ mock.module('@archon/core', () => ({
 }));
 
 const mockRemoveEnvironment = mock<typeof RemoveEnvironment.removeEnvironment>(() =>
-  Promise.resolve({ worktreeRemoved: true, branchDeleted: true, warnings: [] })
-);
-const { incompleteRemovalReason } = await import(
-  '@archon/core/services/cleanup/remove-environment'
+  Promise.resolve({
+    outcome: { kind: 'removed' },
+    worktreeRemoved: true,
+    branchDeleted: true,
+    warnings: [],
+  })
 );
 const mockCleanupContainerEnvironments = mock<typeof CleanupService.cleanupContainerEnvironments>(
   () => Promise.resolve({ removed: [], skipped: [], errors: [] })
@@ -140,7 +142,6 @@ mock.module('@archon/core/services/cleanup/containers', () => ({
 }));
 mock.module('@archon/core/services/cleanup/remove-environment', () => ({
   removeEnvironment: mockRemoveEnvironment,
-  incompleteRemovalReason,
 }));
 mock.module('@archon/core/services/cleanup/run-lock', () => ({
   listRemoteTips: mock(),
@@ -387,6 +388,7 @@ describe('isolationCompleteCommand', () => {
       .mockRejectedValueOnce(new Error('database unavailable'))
       .mockResolvedValueOnce([mockEnv]);
     mockRemoveEnvironment.mockResolvedValueOnce({
+      outcome: { kind: 'removed' },
       worktreeRemoved: true,
       branchDeleted: true,
       warnings: [],
@@ -440,6 +442,7 @@ describe('isolationCompleteCommand', () => {
     const { codebase_default_cwd, codebase_name, ...row } = hydrated;
     mockListActive.mockResolvedValueOnce([row]);
     mockRemoveEnvironment.mockResolvedValueOnce({
+      outcome: { kind: 'removed' },
       worktreeRemoved: true,
       branchDeleted: true,
       warnings: [],
@@ -539,6 +542,7 @@ describe('isolationCompleteCommand', () => {
     expect(mockIsPatchEquivalent).not.toHaveBeenCalled();
 
     mockRemoveEnvironment.mockResolvedValueOnce({
+      outcome: { kind: 'removed' },
       worktreeRemoved: true,
       branchDeleted: true,
       warnings: [],
@@ -560,7 +564,12 @@ describe('isolationCompleteCommand', () => {
       started.resolve();
       await removalHeld.promise;
       firstRemoved = true;
-      return { worktreeRemoved: true, branchDeleted: true, warnings: [] };
+      return {
+        outcome: { kind: 'removed' },
+        worktreeRemoved: true,
+        branchDeleted: true,
+        warnings: [],
+      };
     });
 
     const completion = isolationCompleteCommand(['first', 'last'], {}).then(
@@ -604,6 +613,7 @@ describe('isolationCompleteCommand', () => {
 
   it('completes a branch when env is found and all checks pass', async () => {
     mockRemoveEnvironment.mockResolvedValueOnce({
+      outcome: { kind: 'removed' },
       worktreeRemoved: true,
       branchDeleted: true,
       warnings: [],
@@ -630,6 +640,7 @@ describe('isolationCompleteCommand', () => {
   it('does not query status for an absent checkout', async () => {
     mockWorktreeExists.mockResolvedValueOnce(false);
     mockRemoveEnvironment.mockResolvedValueOnce({
+      outcome: { kind: 'removed' },
       worktreeRemoved: true,
       branchDeleted: true,
       warnings: [],
@@ -720,6 +731,7 @@ describe('isolationCompleteCommand', () => {
 
   it('uses the configured remote for the completion commit checks', async () => {
     mockRemoveEnvironment.mockResolvedValueOnce({
+      outcome: { kind: 'removed' },
       worktreeRemoved: true,
       branchDeleted: true,
       warnings: [],
@@ -782,6 +794,7 @@ describe('isolationCompleteCommand', () => {
       Promise.resolve(baseRef === 'origin/dev')
     );
     mockRemoveEnvironment.mockResolvedValueOnce({
+      outcome: { kind: 'removed' },
       worktreeRemoved: true,
       branchDeleted: true,
       warnings: [],
@@ -888,6 +901,7 @@ describe('isolationCompleteCommand', () => {
     // without --force.
     mockGetUniqueCommitCount.mockResolvedValueOnce(0);
     mockRemoveEnvironment.mockResolvedValueOnce({
+      outcome: { kind: 'removed' },
       worktreeRemoved: true,
       branchDeleted: true,
       warnings: [],
@@ -945,6 +959,7 @@ describe('isolationCompleteCommand', () => {
         .mockResolvedValueOnce([makeEnvironment(), later])
         .mockResolvedValueOnce([later]);
       mockRemoveEnvironment.mockResolvedValue({
+        outcome: { kind: 'removed' },
         worktreeRemoved: true,
         branchDeleted: true,
         warnings: [],
@@ -998,6 +1013,7 @@ describe('isolationCompleteCommand', () => {
       releasedRun: null,
     });
     mockRemoveEnvironment.mockResolvedValueOnce({
+      outcome: { kind: 'removed' },
       worktreeRemoved: true,
       branchDeleted: true,
       warnings: [],
@@ -1022,38 +1038,35 @@ describe('isolationCompleteCommand', () => {
     ).rejects.toThrow('Failed to complete');
   });
 
-  it('counts as failed when removeEnvironment returns skippedReason (ghost worktree)', async () => {
-    const env = makeEnvironment({ branch_name: 'ghost-branch' });
-    mockListActive.mockResolvedValueOnce([env]);
-    mockRemoveEnvironment.mockResolvedValueOnce({
-      worktreeRemoved: false,
-      branchDeleted: false,
-      skippedReason: 'has uncommitted changes',
-      warnings: [],
-    });
+  it.each([
+    { outcome: { kind: 'refused', reason: 'has uncommitted changes' } as const, hint: true },
+    {
+      outcome: { kind: 'held', reason: 'run run-live is running; checkout kept' } as const,
+      hint: false,
+    },
+  ])(
+    'reports a kept checkout as Blocked and counts it failed ($outcome.kind)',
+    async ({ outcome, hint }) => {
+      const env = makeEnvironment({ branch_name: 'kept-branch' });
+      mockListActive.mockResolvedValueOnce([env]);
+      mockRemoveEnvironment.mockResolvedValueOnce({
+        outcome,
+        worktreeRemoved: false,
+        branchDeleted: false,
+        warnings: [],
+      });
 
-    await expect(
-      isolationCompleteCommand(['ghost-branch'], { force: true, deleteRemote: true })
-    ).rejects.toThrow('Failed to complete');
-  });
-
-  it('counts as failed when removeEnvironment returns partial (worktree not removed, branch deleted)', async () => {
-    const env = makeEnvironment({ branch_name: 'partial-branch' });
-    mockListActive.mockResolvedValueOnce([env]);
-    mockRemoveEnvironment.mockResolvedValueOnce({
-      worktreeRemoved: false,
-      branchDeleted: true,
-      warnings: ['Some warning'],
-      skippedReason: undefined,
-    });
-
-    await expect(
-      isolationCompleteCommand(['partial-branch'], { force: true, deleteRemote: true })
-    ).rejects.toThrow('Failed to complete');
-  });
+      await expect(
+        isolationCompleteCommand(['kept-branch'], { force: false, deleteRemote: true })
+      ).rejects.toThrow('Failed to complete');
+      expect(consoleErrorSpy).toHaveBeenCalledWith(`  Blocked: kept-branch — ${outcome.reason}`);
+      expect(consoleErrorSpy.mock.calls.flat().includes('    Use --force to override.')).toBe(hint);
+    }
+  );
 
   it('surfaces warnings from removeEnvironment result', async () => {
     mockRemoveEnvironment.mockResolvedValueOnce({
+      outcome: { kind: 'removed' },
       worktreeRemoved: true,
       branchDeleted: false,
       warnings: ["Cannot delete branch 'feature-branch': checked out elsewhere"],
@@ -1241,6 +1254,7 @@ describe('isolationCleanupCommand', () => {
     mockCheckRemoval.mockResolvedValue(freeRemoval);
     mockRemoveEnvironment.mockReset();
     mockRemoveEnvironment.mockResolvedValue({
+      outcome: { kind: 'removed' },
       worktreeRemoved: true,
       branchDeleted: true,
       warnings: [],
@@ -1338,10 +1352,10 @@ describe('isolationCleanupCommand', () => {
   it('skips a worktree whose edits appeared after the check and exits 0', async () => {
     mockFindStaleEnvironments.mockResolvedValueOnce([mockEnv]);
     mockRemoveEnvironment.mockResolvedValueOnce({
+      outcome: { kind: 'refused', reason: 'has uncommitted changes' },
       worktreeRemoved: false,
       branchDeleted: false,
       warnings: [],
-      skippedReason: 'has uncommitted changes',
     });
 
     expect(await cleanupRoute()).toBe(0);
@@ -1388,6 +1402,7 @@ describe('isolationCleanupCommand', () => {
     mockFindStaleEnvironments.mockResolvedValueOnce([mockEnv]);
     const warning = "Cannot delete branch 'feature-branch': checked out elsewhere";
     mockRemoveEnvironment.mockResolvedValueOnce({
+      outcome: { kind: 'removed' },
       worktreeRemoved: true,
       branchDeleted: false,
       warnings: [warning],
@@ -1402,10 +1417,13 @@ describe('isolationCleanupCommand', () => {
   it('reports an incomplete removal as failed', async () => {
     mockFindStaleEnvironments.mockResolvedValueOnce([mockEnv]);
     mockRemoveEnvironment.mockResolvedValueOnce({
+      outcome: {
+        kind: 'incomplete',
+        reason: 'filesystem removal incomplete; environment remains active',
+      },
       worktreeRemoved: false,
       branchDeleted: false,
       warnings: ['Retained directory'],
-      skippedReason: 'filesystem removal incomplete; environment remains active',
     });
 
     expect(await cleanupRoute()).toBe(1);

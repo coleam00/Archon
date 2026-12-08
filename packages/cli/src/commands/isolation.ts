@@ -618,22 +618,11 @@ function reportCompletionResult(
     console.warn(`  Warning: ${warning}`);
   }
 
-  if (result.skippedReason) {
-    console.error(`  Blocked: ${branch} — ${result.skippedReason}`);
-    if (result.skippedReason === 'has uncommitted changes') {
+  const { outcome } = result;
+  if (outcome.kind !== 'removed') {
+    console.error(`  Blocked: ${branch} — ${outcome.reason}`);
+    if (outcome.reason === 'has uncommitted changes') {
       console.error('    Use --force to override.');
-    }
-    return 'failed';
-  }
-  if (!result.worktreeRemoved) {
-    const parts: string[] = [];
-    if (result.branchDeleted) parts.push('branch deleted');
-    parts.push('DB updated');
-    console.error(
-      `  Partial: ${branch} — worktree was not removed from disk (${parts.join(', ')})`
-    );
-    for (const warning of result.warnings) {
-      console.error(`    ⚠ ${warning}`);
     }
     return 'failed';
   }

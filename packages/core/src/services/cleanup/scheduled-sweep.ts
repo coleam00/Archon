@@ -32,11 +32,7 @@ import {
   type RemoteTipsReader,
   type RemovalBlocker,
 } from './run-lock';
-import {
-  incompleteRemovalReason,
-  removeEnvironment,
-  type RemoveEnvironmentResult,
-} from './remove-environment';
+import { removeEnvironment, type RemoveEnvironmentResult } from './remove-environment';
 import { getLog } from './log';
 
 export interface CleanupReport {
@@ -73,17 +69,22 @@ function recordRemoval(
   reason: RemovalTrigger,
   released: ReleasedFailedRun | null = null
 ): void {
-  const error = incompleteRemovalReason(removal);
-  if (error) {
-    report.errors.push({ id: envId, error });
-  } else if (removal.skippedReason) {
-    report.skipped.push({ id: envId, reason: removal.skippedReason });
-  } else {
-    report.removed.push(`${envId} (${reason})`);
-    if (released) {
-      report.releasedFailedRuns.push({ id: envId, ...released });
-      getLog().info({ envId, ...released }, 'failed_run_lock_released');
-    }
+  const { outcome } = removal;
+  switch (outcome.kind) {
+    case 'removed':
+      report.removed.push(`${envId} (${reason})`);
+      if (released) {
+        report.releasedFailedRuns.push({ id: envId, ...released });
+        getLog().info({ envId, ...released }, 'failed_run_lock_released');
+      }
+      return;
+    case 'refused':
+    case 'held':
+      report.skipped.push({ id: envId, reason: outcome.reason });
+      return;
+    case 'incomplete':
+      report.errors.push({ id: envId, error: outcome.reason });
+      return;
   }
 }
 

@@ -1151,7 +1151,7 @@ test.each(['worktreeRemoved', 'directoryClean'] as const)(
     });
     try {
       const result = await removeEnvironment(env, { deleteRemoteBranch: true });
-      expect(result.skippedReason).toContain('filesystem removal incomplete');
+      expect(result.outcome.kind).toBe('incomplete');
       expect(await status()).toBe('active');
       expect(await git(repo, 'ls-remote', 'origin', ref)).toBe(published);
     } finally {
