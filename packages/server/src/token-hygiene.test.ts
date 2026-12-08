@@ -35,7 +35,7 @@
  */
 import { afterAll, beforeAll, describe, spyOn, test } from 'bun:test';
 import { generateKeyPairSync } from 'node:crypto';
-import { chmodSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
 import type { Fetch } from '@archon/adapters/forge/github/api';
@@ -129,27 +129,42 @@ function fakeGitHub(request: Request): Response {
 }
 
 /**
- * `git` for the fake host. A clone or `ls-remote` of a fake-host URL fails as the git-mode
- * file says: denied with git's 403 message, or with a protocol error echoing the password
- * git was handed (Archon passes it in ARCHON_GIT_PASSWORD to its credential helper). In `ok`
- * mode it runs against the bare fixture repository instead, and a clone keeps the fake-host
- * URL as its origin. Every other call is the real git.
+ * `git` for the fixture host. A clone or `ls-remote` of a fixture-host URL first asks real
+ * `git credential fill`, with the `-c` configuration Archon passed, for the credential git
+ * would send. When it is not the token the case supplied (the `git-expected` file), the stub
+ * marks `git-credential-mismatch`, which fails the case, and refuses without printing either
+ * value. Otherwise it answers as the git-mode file says: denied with git's 403 message, a
+ * protocol error echoing the password it resolved, or, in `ok` mode, the clone or read run
+ * against the bare fixture repository, a clone keeping the fixture-host URL as its origin.
+ * Every other call is the real git.
  */
-const gitScript = (realGit: string, dir: string): string => `#!/bin/sh
+const gitScript = (realGit: string, dir: string): string => `#!/bin/bash
 real='${realGit}'
 dir='${dir}'
 url=''
 op=''
-for a in "$@"; do
+config=()
+args=("$@")
+for ((i = 0; i < ${'$'}{#args[@]}; i++)); do
+  a="${'$'}{args[i]}"
   case "$a" in
+    -c) config+=(-c "${'$'}{args[i + 1]}"); i=$((i + 1)) ;;
     clone|ls-remote) [ -z "$op" ] && op="$a" ;;
     '${webUrl}'/*) url="$a" ;;
   esac
 done
 [ -n "$url" ] && [ -n "$op" ] || exec "$real" "$@"
+password=$(printf 'url=%s\n\n' "$url" |
+  GIT_TERMINAL_PROMPT=0 "$real" "${'$'}{config[@]}" credential fill 2>/dev/null |
+  sed -n 's/^password=//p')
+if [ -z "$password" ] || [ "$password" != "$(cat "$dir/git-expected" 2>/dev/null)" ]; then
+  touch "$dir/git-credential-mismatch"
+  echo "fatal: Authentication failed for '$url/'" >&2
+  exit 128
+fi
 case "$(cat "$dir/git-mode")" in
   deny) echo "fatal: unable to access '$url/': The requested URL returned error: 403" >&2; exit 128 ;;
-  echo) echo "fatal: remote error: credential $ARCHON_GIT_PASSWORD rejected" >&2; exit 128 ;;
+  echo) echo "fatal: remote error: credential $password rejected" >&2; exit 128 ;;
 esac
 target=''
 for a in "$@"; do
@@ -338,6 +353,8 @@ function appEnv(): void {
 function supply(form: GitHubTokenForm, token: string): void {
   if (form === 'GH_TOKEN' || form === 'GITHUB_TOKEN') process.env[form] = token;
   else fake.appToken = token;
+  // The credential the `git` stub requires a fixture-host clone or read to carry.
+  setMode('git-expected', token);
 }
 
 function appProvider() {
@@ -513,7 +530,13 @@ async function failingRewrite(
 }
 
 function setMode(
-  name: 'plugin-mode' | 'gh-mode' | 'git-mode' | 'credential-mode' | 'credential-token',
+  name:
+    | 'plugin-mode'
+    | 'gh-mode'
+    | 'git-mode'
+    | 'git-expected'
+    | 'credential-mode'
+    | 'credential-token',
   mode: string
 ): void {
   writeFileSync(join(fixtureDir, name), mode);
@@ -1034,11 +1057,15 @@ const CASES = PATHS.flatMap(path =>
 );
 
 describe('no GitHub token path prints a token', () => {
+  /** Written by the `git` stub when a fixture-host call carried no token or another one. */
+  const mismatch = (): string => join(fixtureDir, 'git-credential-mismatch');
   test.each(CASES)('$where', async ({ where, form, run }) => {
     const home = mkdtempSync(join(root, 'home-'));
     caseEnv(home);
     Object.assign(fake, { appToken: '', mint: 'ok', api: 'ok' });
     setMode('git-mode', 'ok');
+    rmSync(join(fixtureDir, 'git-expected'), { force: true });
+    rmSync(mismatch(), { force: true });
     registerGitHubAppAuthProvider(null);
     const token = githubTokenSentinel(form, where);
     const others: string[] = [];
@@ -1060,6 +1087,10 @@ describe('no GitHub token path prints a token', () => {
       restoreEnv();
     }
     for (const value of [token, ...others]) assertTokenAbsent(captured, value, where);
+    // A fixture-host git call that did not carry the case's token proves nothing about it.
+    if (existsSync(mismatch())) {
+      throw new Error(`git on ${where} was not handed the case's token`);
+    }
     // The token is not in the failure: the check above would have thrown first.
     if (failure) throw failure;
   });

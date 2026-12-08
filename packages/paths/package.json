@@ -57,9 +57,6 @@
   "testGroups": [
     [
       "src/"
-    ],
-    [
-      "src/test-utils.test.ts"
     ]
   ]
 }
