@@ -18,6 +18,7 @@ import { nodeFailureKindSchema, type NodeDescriptor } from './schemas/node-execu
 import { runCancelReasonSchema, runExitReasonSchema } from './schemas/run-terminal-reason';
 import type { WorkflowSource } from './schemas/workflow';
 import { nodeTypeName } from './node-type-name';
+import { dryRunTraceEntrySchema } from './dry-run/schemas';
 
 type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;
 const workflowSourcesMatch: Same<WorkflowSource, WorkflowTelemetrySource> = true;
@@ -65,5 +66,11 @@ describe('telemetry vocabulary conformance with @archon/paths', () => {
     // `nodeTypeName`'s `never` default already refuses an unnamed kind at compile
     // time; this covers the other direction: no name in the list is unreachable.
     expect([...produced].sort()).toEqual([...WORKFLOW_NODE_TYPES].sort());
+  });
+
+  test('the dry-run trace accepts exactly the node type names', () => {
+    for (const entry of dryRunTraceEntrySchema.options) {
+      expect(entry.shape.nodeType.options).toEqual([...WORKFLOW_NODE_TYPES]);
+    }
   });
 });
