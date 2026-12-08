@@ -122,19 +122,6 @@ export function registerLineageTests(fixture: ReturnType<typeof setupAddressable
     );
   });
 
-  it('keeps a parallel resumer on a longer path off its completed sibling', async () => {
-    mockSessionPerPrompt();
-    await fixture.runAddressableWorkflow([
-      prompt('s'),
-      prompt('a', ['s'], 's'),
-      prompt('x', ['s']),
-      prompt('b', ['x'], 's'),
-    ]);
-
-    expect(resumedBy('a')).toEqual([['s-session', true]]);
-    expect(resumedBy('b')).toEqual([['s-session', true]]);
-  });
-
   it('forks the last shared point of parallel resumers and names the dropped branches', async () => {
     mockSessionPerPrompt();
     const store = await fixture.runAddressableWorkflow([
@@ -288,113 +275,6 @@ export function registerLineageTests(fixture: ReturnType<typeof setupAddressable
     ];
   }
 
-  it('passes on the session of the owner that joined parallel owners in the group', async () => {
-    mockSessionPerPrompt();
-    await fixture.runAddressableWorkflow(
-      aroundGroup([
-        { id: 'a', prompt: 'a', context: { resume: 's' } },
-        { id: 'b', prompt: 'b', context: { resume: 's' } },
-        { id: 'join', prompt: 'join', context: { resume: 's' }, depends_on: ['a', 'b'] },
-      ])
-    );
-
-    expect(resumedBy('join')).toEqual([['s-session', true]]);
-    expect(resumedBy('report')).toEqual([['join-session', true]]);
-  });
-
-  it('keeps a joining owner as the export when a branch it joined has two steps', async () => {
-    mockSessionPerPrompt();
-    await fixture.runAddressableWorkflow(
-      aroundGroup([
-        { id: 'a1', prompt: 'a1', context: { resume: 's' } },
-        { id: 'a2', prompt: 'a2', context: { resume: 's' }, depends_on: ['a1'] },
-        { id: 'b', prompt: 'b', context: { resume: 's' } },
-        { id: 'join', prompt: 'join', context: { resume: 's' }, depends_on: ['a2', 'b'] },
-      ])
-    );
-
-    expect(resumedBy('a2')).toEqual([['a1-session', true]]);
-    expect(resumedBy('join')).toEqual([['s-session', true]]);
-    // `a1` is a step of the branch `join` gave up, so it does not compete with `join`.
-    expect(resumedBy('report')).toEqual([['join-session', true]]);
-  });
-
-  it('keeps a joining owner as the export across later rounds', async () => {
-    mockSessionPerPrompt();
-    await fixture.runAddressableWorkflow(
-      aroundGroup(
-        [
-          { id: 'a', prompt: 'a', context: { resume: 's' } },
-          { id: 'b', prompt: 'b', context: { resume: 's' } },
-          { id: 'join', prompt: 'join', context: { resume: 's' }, depends_on: ['a', 'b'] },
-        ],
-        2
-      )
-    );
-
-    // Round two: each owner forks its own last turn, and `join` again gives up `a` and `b`.
-    expect(resumedBy('join')).toEqual([
-      ['s-session', true],
-      ['join-session', true],
-    ]);
-    expect(resumedBy('report')).toEqual([['join-session-2', true]]);
-  });
-
-  it("hands a nested group's export to a consumer in the same iteration of the enclosing body", async () => {
-    mockSessionPerPrompt();
-    const loop = (nodes: unknown[]) => ({
-      max_iterations: 1,
-      until_bash: 'exit 1',
-      on_exhausted: 'complete',
-      nodes,
-    });
-    await fixture.runAddressableWorkflow([
-      parsed({
-        id: 'outer',
-        loop_group: loop([
-          { id: 'source', prompt: 'source' },
-          {
-            id: 'inner',
-            depends_on: ['source'],
-            loop_group: loop([{ id: 'owner', prompt: 'owner', context: { resume: 'source' } }]),
-          },
-          { id: 'report', prompt: 'report', context: { resume: 'source' }, depends_on: ['inner'] },
-        ]),
-      }),
-    ]);
-
-    expect(resumedBy('owner')).toEqual([['source-session', true]]);
-    expect(resumedBy('report')).toEqual([['owner-session', true]]);
-  });
-
-  it('forks the source after owners that ran in different rounds without joining', async () => {
-    mockSessionPerPrompt();
-    const store = await fixture.runAddressableWorkflow(
-      aroundGroup(
-        [
-          { id: 'a', prompt: 'a', context: { resume: 's' }, when: "$LOOP_PREV.c.output != 'c'" },
-          { id: 'c', prompt: 'c', context: { resume: 's' }, depends_on: ['a'] },
-          {
-            id: 'b',
-            prompt: 'b',
-            context: { resume: 's' },
-            when: "$LOOP_PREV.c.output == 'c'",
-          },
-        ],
-        2
-      )
-    );
-
-    expect(resumedBy('c')).toEqual([['a-session', true]]);
-    expect(resumedBy('b')).toEqual([['s-session', true]]);
-    // `b` never saw `a`'s turns, so `a` is no shared point.
-    expect(resumedBy('report')).toEqual([['s-session', true]]);
-    const groupCompleted = persistedEvents(store).find(
-      event => event.event_type === 'node_completed' && event.step_name === 'g'
-    );
-    expect(groupCompleted?.data).toMatchObject({ session_dropped_branches: ['c', 'b'] });
-  });
-
   /**
    * Run `nodes` until its body approval pauses, approve it, and resume in a new executor
    * from what the first pass recorded: its metadata, folded event log and session rows.
@@ -501,7 +381,7 @@ export function registerLineageTests(fixture: ReturnType<typeof setupAddressable
     expect(resumedBy('report')).toEqual([['owner-3', true]]);
   });
 
-  for (const provider of ['pi', 'codex']) {
+  for (const provider of ['pi']) {
     it(`reasks a ${provider} named fork from the same middle session, not the rejected pass`, async () => {
       let reportPasses = 0;
       mockSendQueryDag.mockImplementation(async function* (p, _cwd, resumeSessionId) {

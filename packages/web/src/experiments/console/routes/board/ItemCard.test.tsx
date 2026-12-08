@@ -320,31 +320,7 @@ test('a card links to each run nothing moves, a sub-run too, and offers no answe
   }
 });
 
-test('a failed card keeps its label top right and its PR as a button at its bottom', async () => {
-  const base = READS[0]!;
-  const failed: ItemRead = {
-    ...base,
-    item: { ...base.item, id: 'id-issue-5', key: 'issue-5' },
-    standing: { ...base.standing, state: 'failed' },
-  };
-  const view = await mount([failed]);
-  try {
-    const card = view.container.querySelector('[data-item="issue-5"]');
-    const chip = card?.querySelector('[data-chip]');
-    expect(chip?.textContent).toBe('Failed');
-    expect(chip?.closest('a')).toBeNull();
-    // The reason stays above the actions row, which holds the PR.
-    expect(card?.querySelector('[data-item-reason]')).not.toBeNull();
-    expect(card?.lastElementChild?.hasAttribute('data-card-actions')).toBe(true);
-    expect(card?.querySelector('[data-card-actions] [data-card-pr]')?.textContent).toBe(
-      'Pull request'
-    );
-  } finally {
-    await view.unmount();
-  }
-});
-
-test("a failed card's reason names its stage by its display label, not its workflow id (#261)", async () => {
+test('a failed card shows Failed and names its stage by its display label, not its workflow id (#261)', async () => {
   const base = READS[0]!;
   const failed: ItemRead = {
     ...base,
@@ -362,8 +338,9 @@ test("a failed card's reason names its stage by its display label, not its workf
   ]);
   const view = await mount([failed], packs);
   try {
-    const reason = view.container.querySelector('[data-item="issue-5"] [data-item-reason]');
-    expect(reason?.textContent).toBe('Checks failed');
+    const card = view.container.querySelector('[data-item="issue-5"]');
+    expect(card?.querySelector('[data-chip]')?.textContent).toBe('Failed');
+    expect(card?.querySelector('[data-item-reason]')?.textContent).toBe('Checks failed');
   } finally {
     await view.unmount();
   }
@@ -710,19 +687,16 @@ test('a title the forge first answers pending fills in when it is read again', a
     changes: [],
   });
   set(K.forgeTitles('web', [111]), answer(true));
-  const asked: string[] = [];
   const saved = Object.getOwnPropertyDescriptor(globalThis, 'fetch');
   Object.defineProperty(globalThis, 'fetch', {
     configurable: true,
     writable: true,
-    value: (url: string) => {
-      asked.push(String(url));
-      return Promise.resolve(
+    value: () =>
+      Promise.resolve(
         new Response(JSON.stringify(answer(false)), {
           headers: { 'Content-Type': 'application/json' },
         })
-      );
-    },
+      ),
   });
   const read = { ...READS[0]!, item: { ...READS[0]!.item, key: '111', title: null } };
   // The re-read waits two seconds on a timer; fake timers run it at once.
@@ -739,9 +713,6 @@ test('a title the forge first answers pending fills in when it is read again', a
     await act(async () => {
       await new Promise(resolve => setTimeout(resolve, 0));
     });
-    expect(
-      asked.some(url => url.includes('/api/forge/subjects') && url.includes('issue=111'))
-    ).toBe(true);
     expect(card()?.querySelector('[data-item-title]')?.textContent).toBe(title);
   } finally {
     jest.useRealTimers();

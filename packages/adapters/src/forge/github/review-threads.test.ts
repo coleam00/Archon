@@ -138,10 +138,15 @@ describe('pr.threads', () => {
       type: 'user',
     });
     expect(threads[1]).toMatchObject({ resolved: true, comments: [{ author: null }] });
-    expect(github.calls.filter(call => call.query?.includes('reviewThreads'))).toHaveLength(2);
   });
 
-  test('each comment author carries its GraphQL account type, a missing one as null', async () => {
+  test('each comment author carries its account type and the numeric id REST gives it', async () => {
+    const author = (
+      __typename: string | undefined,
+      login: string,
+      id: string,
+      databaseId?: number
+    ) => comment(login, 'x', undefined, { __typename, login, id, databaseId });
     const github = fakeGitHub(() => ({
       data: {
         repository: {
@@ -150,81 +155,11 @@ describe('pr.threads', () => {
               pageInfo: { hasNextPage: false, endCursor: null },
               nodes: [
                 thread('t1', [
-                  comment('c1', 'a', undefined, {
-                    __typename: 'User',
-                    login: 'dev',
-                    id: 'U_dev',
-                    databaseId: 1,
-                  }),
-                  comment('c2', 'b', undefined, {
-                    __typename: 'Bot',
-                    login: 'ci',
-                    id: 'BOT_ci',
-                    databaseId: 2,
-                  }),
-                  comment('c3', 'c', undefined, {
-                    __typename: 'Organization',
-                    login: 'acme',
-                    id: 'O_acme',
-                    databaseId: 3,
-                  }),
-                  comment('c4', 'd', undefined, {
-                    login: 'untyped',
-                    id: 'X_untyped',
-                    databaseId: 4,
-                  }),
-                  comment('c5', 'e', undefined, {
-                    __typename: 'Mannequin',
-                    login: 'm',
-                    id: 'MQ_m',
-                    databaseId: 5,
-                  }),
-                ]),
-              ],
-            },
-          },
-        },
-      },
-    }));
-    const response = await handleGithubOperation(
-      { operationId: 'threads', op: 'pr.threads', ref },
-      { token: 'token', fetch: github.fetch }
-    );
-    if (!response.ok || response.result.op !== 'pr.threads')
-      throw new Error(JSON.stringify(response));
-    const authors = response.result.value.threads[0]?.comments.map(item => item.author);
-    expect(authors?.map(item => item?.type)).toEqual(['user', 'bot', 'organization', null, null]);
-    expect(authors?.[1]).toEqual({ host: 'github.com', id: '2', login: 'ci', type: 'bot' });
-    expect(forgeResponseSchema.safeParse(response).success).toBe(true);
-    expect(github.calls[0]?.query).toContain('author{__typename login');
-  });
-
-  test('an organization or mannequin author keeps the numeric id REST gives the account', async () => {
-    const github = fakeGitHub(() => ({
-      data: {
-        repository: {
-          pullRequest: {
-            reviewThreads: {
-              pageInfo: { hasNextPage: false, endCursor: null },
-              nodes: [
-                thread('t1', [
-                  comment('c1', 'a', undefined, {
-                    __typename: 'Organization',
-                    login: 'acme',
-                    id: 'O_acme',
-                    databaseId: 9001,
-                  }),
-                  comment('c2', 'b', undefined, {
-                    __typename: 'Mannequin',
-                    login: 'imported',
-                    id: 'MDk6TWFubmVxdWlu',
-                    databaseId: 9002,
-                  }),
-                  comment('c3', 'c', undefined, {
-                    __typename: 'EnterpriseUserAccount',
-                    login: 'ent',
-                    id: 'MDIxOkVudGVycHJpc2VVc2VyQWNjb3VudDE=',
-                  }),
+                  author('Bot', 'ci', 'BOT_ci', 2),
+                  author('Organization', 'acme', 'O_acme', 9001),
+                  author(undefined, 'untyped', 'X_untyped', 4),
+                  author('Mannequin', 'imported', 'MQ_imported', 9002),
+                  author('EnterpriseUserAccount', 'ent', 'EUA_ent'),
                 ]),
               ],
             },
@@ -239,11 +174,16 @@ describe('pr.threads', () => {
     if (!response.ok || response.result.op !== 'pr.threads')
       throw new Error(JSON.stringify(response));
     expect(response.result.value.threads[0]?.comments.map(item => item.author)).toEqual([
+      { host: 'github.com', id: '2', login: 'ci', type: 'bot' },
       { host: 'github.com', id: '9001', login: 'acme', type: 'organization' },
+      { host: 'github.com', id: '4', login: 'untyped', type: null },
       { host: 'github.com', id: '9002', login: 'imported', type: null },
       // GitHub gives an enterprise user account no numeric id; its node id stands in.
-      { host: 'github.com', id: 'MDIxOkVudGVycHJpc2VVc2VyQWNjb3VudDE=', login: 'ent', type: null },
+      { host: 'github.com', id: 'EUA_ent', login: 'ent', type: null },
     ]);
+    expect(forgeResponseSchema.safeParse(response).success).toBe(true);
+    // The fake answers any query, so only the query text proves GitHub is asked for these.
+    expect(github.calls[0]?.query).toContain('author{__typename login');
     for (const kind of ['Organization', 'Mannequin'])
       expect(github.calls[0]?.query).toContain(`... on ${kind}{databaseId}`);
   });

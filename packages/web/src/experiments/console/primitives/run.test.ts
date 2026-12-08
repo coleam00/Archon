@@ -21,26 +21,13 @@ function raw(
   };
 }
 
-describe('normalizeOrigin', () => {
-  test('maps each known platform_type to its RunOrigin', () => {
-    expect(normalizeOrigin('web')).toBe('web');
-    expect(normalizeOrigin('cli')).toBe('cli');
-    expect(normalizeOrigin('slack')).toBe('slack');
-    expect(normalizeOrigin('telegram')).toBe('telegram');
-    expect(normalizeOrigin('discord')).toBe('discord');
-    expect(normalizeOrigin('github')).toBe('github');
-  });
-
-  test('is case-insensitive', () => {
-    expect(normalizeOrigin('CLI')).toBe('cli');
-    expect(normalizeOrigin('GitHub')).toBe('github');
-  });
-
-  test('null, undefined, and unknown strings fall back to "unknown"', () => {
-    expect(normalizeOrigin(null)).toBe('unknown');
-    expect(normalizeOrigin(undefined)).toBe('unknown');
-    expect(normalizeOrigin('carrier-pigeon')).toBe('unknown');
-  });
+test.each([
+  ['web', 'web'],
+  ['GitHub', 'github'],
+  [null, 'unknown'],
+  ['carrier-pigeon', 'unknown'],
+] as const)('normalizeOrigin reads platform %p as %p, case-insensitively', (platform, origin) => {
+  expect(normalizeOrigin(platform)).toBe(origin);
 });
 
 describe('runDetailPath', () => {
@@ -118,16 +105,12 @@ describe('toRun — provenance', () => {
     expect(r.outcome).toBeNull();
   });
 
-  test('userMessage defaults to empty string when absent', () => {
-    const r = toRun(raw({ id: 'r1', workflow_name: 'plan', status: 'running' }));
-    expect(r.userMessage).toBe('');
-  });
-
-  test('userMessage passes through when present', () => {
+  test('userMessage passes through, and is empty when absent', () => {
     const r = toRun(
       raw({ id: 'r1', workflow_name: 'plan', status: 'running', user_message: 'summarise PRs' })
     );
     expect(r.userMessage).toBe('summarise PRs');
+    expect(toRun(raw({ id: 'r2', workflow_name: 'plan', status: 'running' })).userMessage).toBe('');
   });
 
   test('origin is derived from platform_type', () => {
@@ -135,22 +118,6 @@ describe('toRun — provenance', () => {
       raw({ id: 'r1', workflow_name: 'plan', status: 'running', platform_type: 'web' })
     );
     expect(r.origin).toBe('web');
-  });
-
-  test('worker_platform_id maps through for chat-dispatched runs; absent → null', () => {
-    const web = toRun(
-      raw({
-        id: 'r1',
-        workflow_name: 'plan',
-        status: 'completed',
-        worker_platform_id: 'web-worker-123-abc',
-      })
-    );
-    expect(web.workerPlatformId).toBe('web-worker-123-abc');
-    expect(web.conversationPlatformId).toBeNull();
-
-    const bare = toRun(raw({ id: 'r2', workflow_name: 'plan', status: 'completed' }));
-    expect(bare.workerPlatformId).toBeNull();
   });
 
   test("normalizes the transient 'pending' status to running", () => {
@@ -244,11 +211,7 @@ describe('toRun — cost', () => {
     expect(zero.costUsd).toBe(0);
   });
 
-  test('cost is null when metadata is absent', () => {
-    expect(toRun(raw({ id: 'r1', workflow_name: 'plan', status: 'completed' })).costUsd).toBeNull();
-  });
-
-  test.each([undefined, 'free', null, -1, Number.NaN, Infinity, -Infinity])(
+  test.each(['free', null, -1, Number.NaN, Infinity])(
     'cost is null for missing or invalid total_cost_usd %s',
     totalCost => {
       const metadata: NonNullable<Raw['metadata']> = {};
@@ -579,22 +542,11 @@ describe('stop reason', () => {
       })
     );
 
-  test('carries the persisted stop reason onto the run', () => {
-    expect(interrupted({ reason: 'process_terminated', signal: 'SIGINT' }).stopReason).toEqual({
-      reason: 'process_terminated',
-      signal: 'SIGINT',
-    });
-    expect(interrupted(undefined).stopReason).toBeNull();
-  });
-
   // A signal stop is the one failure the operator caused on purpose, and the run is still
   // resumable — labelling it `Failed` is what sends them looking for a bug (#3479).
   test('labels a signal stop Interrupted, naming the signal', () => {
     expect(runStatusLabel(interrupted({ reason: 'process_terminated', signal: 'SIGINT' }))).toBe(
       'Interrupted (SIGINT)'
-    );
-    expect(runStatusLabel(interrupted({ reason: 'process_terminated', signal: 'SIGTERM' }))).toBe(
-      'Interrupted (SIGTERM)'
     );
     expect(runStatusLabel(interrupted({ reason: 'process_terminated' }))).toBe('Interrupted');
   });

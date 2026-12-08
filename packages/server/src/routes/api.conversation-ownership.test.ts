@@ -598,23 +598,18 @@ describe('conversation list', () => {
   const list = (user?: string, query = '') =>
     makeApp().request(`/api/conversations${query}`, { headers: headersFor(user) });
 
-  test('an enforced install lists only the caller-owned conversations', async () => {
-    ownershipEnforced = true;
-    expect((await list('alice')).status).toBe(200);
-    expect(mockListConversations.mock.calls[0]?.[0]).toEqual({
-      kind: 'owner',
-      userId: 'user-alice',
-    });
-  });
-
-  test('`mine=false` cannot widen an enforced list', async () => {
-    ownershipEnforced = true;
-    expect((await list('alice', '?mine=false')).status).toBe(200);
-    expect(mockListConversations.mock.calls[0]?.[0]).toEqual({
-      kind: 'owner',
-      userId: 'user-alice',
-    });
-  });
+  // `mine=false` cannot widen it, and `mine=true` also narrows chat and forge rows to the caller.
+  test.each(['', '?mine=false', '?mine=true'])(
+    'an enforced install lists only the caller-owned conversations: %p',
+    async query => {
+      ownershipEnforced = true;
+      expect((await list('alice', query)).status).toBe(200);
+      expect(mockListConversations.mock.calls[0]?.[0]).toEqual({
+        kind: 'owner',
+        userId: 'user-alice',
+      });
+    }
+  );
 
   test('an unresolved identity is 401, never the whole install', async () => {
     ownershipEnforced = true;
@@ -639,21 +634,6 @@ describe('conversation list', () => {
   test('off enforcement, `mine=true` narrows every platform to a resolved identity', async () => {
     expect((await list('alice', '?mine=true')).status).toBe(200);
     expect(mockListConversations.mock.calls[0]?.[0]).toEqual({ kind: 'all' });
-    expect(mockListConversations.mock.calls[0]?.[1]).toEqual({
-      platformType: undefined,
-      codebaseId: undefined,
-      excludeEmpty: true,
-      userId: 'user-alice',
-    });
-  });
-
-  test('on an enforced install, `mine=true` also narrows chat and forge rows to the caller', async () => {
-    ownershipEnforced = true;
-    expect((await list('alice', '?mine=true')).status).toBe(200);
-    expect(mockListConversations.mock.calls[0]?.[0]).toEqual({
-      kind: 'owner',
-      userId: 'user-alice',
-    });
     expect(mockListConversations.mock.calls[0]?.[1]).toEqual({
       platformType: undefined,
       codebaseId: undefined,

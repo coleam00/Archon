@@ -250,7 +250,6 @@ mock.module('@archon/isolation', () => ({
   refuseUnappliedStartPoint: mock(async () => undefined),
   VerificationImageInventoryError,
   VERIFICATION_IMAGE_RUN_LABEL,
-  dockerCli: mock(async () => ({ stdout: '', stderr: '' })),
   releaseRunVerificationImages: mockReleaseVerificationImages,
   ISOLATION_PROVIDER_TYPES,
   ISOLATION_WORKFLOW_TYPES,

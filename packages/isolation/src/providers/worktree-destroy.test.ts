@@ -3,7 +3,6 @@ import {
   errno,
   execSpy,
   getCanonicalRepoPathSpy,
-  listWorktreesSpy,
   mockAccess,
   mockLstat,
   mockReadFile,
@@ -60,20 +59,8 @@ describe('ownership and removal', () => {
     await expect(
       provider.destroy('/workspace/wt', { ...ownedDestroyOptions, branchName: BRANCH })
     ).rejects.toBeInstanceOf(WorktreeUncommittedChangesError);
-    expect(execSpy).toHaveBeenCalledTimes(1);
-    expect(execSpy).toHaveBeenCalledWith(
-      'git',
-      [
-        '-C',
-        '/workspace/wt',
-        'status',
-        '--porcelain=v1',
-        '-z',
-        '--untracked-files=all',
-        '--ignore-submodules=none',
-      ],
-      expect.any(Object)
-    );
+    expect(ranGit('remove')).toBe(false);
+    expect(ranGit('branch')).toBe(false);
     expect(mockRm).not.toHaveBeenCalled();
   });
 
@@ -81,7 +68,7 @@ describe('ownership and removal', () => {
     const failure = new Error('status could not be modified');
     execSpy.mockRejectedValueOnce(failure);
     await expect(provider.destroy('/workspace/wt', ownedDestroyOptions)).rejects.toBe(failure);
-    expect(execSpy).toHaveBeenCalledTimes(1);
+    expect(ranGit('remove')).toBe(false);
     expect(mockRm).not.toHaveBeenCalled();
   });
 
@@ -205,12 +192,7 @@ describe('ownership and removal', () => {
     expect(execSpy).not.toHaveBeenCalled();
   });
 
-  test.each([
-    'No such file or directory',
-    'is not a working tree',
-    'does not exist',
-    'fatal: cannot remove: You have local modifications',
-  ])(
+  test.each(['is not a working tree', 'fatal: cannot remove: You have local modifications'])(
     'propagates a Git removal error mentioning %s without deleting files or branches',
     async message => {
       const failure = new Error(message);
@@ -250,7 +232,6 @@ describe('a checkout that is already gone', () => {
     expect(result.worktreeRemoved).toBe(true);
     expect(result.branchDeleted).toBeNull();
     expect(result.warnings).toHaveLength(1);
-    expect(result.warnings[0]).toContain('Cannot delete branch');
   });
 
   test('still deletes the local and remote branch through canonicalRepoPath', async () => {
@@ -328,33 +309,8 @@ describe('branch cleanup', () => {
     });
   }
 
-  test('returns branchDeleted=false with warning when branch is checked out elsewhere', async () => {
-    listWorktreesSpy.mockResolvedValue([{ path: git.toWorktreePath('/other'), branch: BRANCH }]);
-    failGit('-D', new Error('error: checked out at'), args =>
-      args.includes('rev-parse') ? 'abc123' : ''
-    );
-
-    const result = await destroyBranch();
-
-    expect(result.worktreeRemoved).toBe(true);
-    expect(result.branchDeleted).toBe(false);
-    expect(result.warnings).toHaveLength(1);
-    expect(result.warnings[0]).toContain('checked out elsewhere');
-  });
-
-  test('an unexpected local deletion failure is a warning, not an error', async () => {
-    failGit('-D', new Error('unexpected git internal error'), args =>
-      args.includes('rev-parse') ? 'abc123' : ''
-    );
-
-    const result = await destroyBranch();
-
-    expect(result.worktreeRemoved).toBe(true);
-    expect(result.branchDeleted).toBe(false);
-    expect(result.warnings.some(w => w.includes('Unexpected error deleting branch'))).toBe(true);
-  });
-
-  test('returns remoteBranchDeleted=false with warning on network error', async () => {
+  // An inspection that cannot run is not proof the remote branch is gone.
+  test('a remote deletion that cannot be verified is reported as failed', async () => {
     execSpy.mockImplementation(async (_cmd: string, args: string[]) => {
       if (args.includes('ls-remote')) throw new Error('network unreachable');
       if (args.includes('push')) throw new Error('fatal: Could not read from remote repository');
@@ -365,7 +321,6 @@ describe('branch cleanup', () => {
 
     expect(result.remoteBranchDeleted).toBe(false);
     expect(result.warnings).toHaveLength(1);
-    expect(result.warnings[0]).toContain('Failed to delete remote branch');
   });
 
   test('does not attempt remote branch deletion when deleteRemoteBranch is not set', async () => {

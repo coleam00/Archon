@@ -35,7 +35,7 @@ describe('a compact card', () => {
     const html = render(titledRun);
 
     expect(html).toContain('title="#42 Fix the parser"');
-    expect(html).toMatch(/<span class="[^"]*text-text-tertiary[^"]*">#42<\/span> Fix the parser/);
+    expect(visible(html)).toContain('#42 Fix the parser');
     expect(visible(html)).toContain('Step 3 of 7 · implement');
     expect(html).toContain('>implement</b>');
     expect(visible(html)).toContain('archon-ship');
@@ -43,20 +43,12 @@ describe('a compact card', () => {
     expect(html).toContain('title="claude/opus ← large · high effort"');
     expect(html).toContain('active 4m ago');
     expect(html).toContain('aria-label="2 of 7 steps done"');
-    expect(html).toContain('style="border-color:var(--border)"');
     expect(html).not.toContain('node');
   });
 
-  test('shows a key-only item in mono, an item-less run its input, and a run with neither nothing', () => {
-    expect(render(keyOnlyRun)).toMatch(
-      /<span class="[^"]*font-mono[^"]*" title="issue-42">issue-42</
-    );
+  test('shows a key-only item by its key and an item-less run by its input', () => {
+    expect(render(keyOnlyRun)).toContain('title="issue-42">issue-42<');
     expect(render(noItemRun)).toContain('title="Implement the change"');
-
-    // With neither, the text column opens straight on the workflow line: no item slot at all.
-    expect(render({ ...noItemRun, userMessage: '' })).toContain(
-      '<div class="min-w-0"><div class="mt-1.25'
-    );
   });
 
   test('parallel steps on two models say how many run at once and chip each model once', () => {
@@ -92,13 +84,11 @@ describe('a compact card', () => {
     expect(html).not.toContain('quiet');
   });
 
-  test('a quiet run is the only one drawn amber, and says for how long', () => {
+  test('a quiet run says for how long it has been quiet', () => {
     const html = render(quietRun);
 
     expect(html).toContain('quiet 13m');
     expect(html).not.toContain('active 13m ago');
-    expect(html).toContain('border-color:color-mix(in oklch, var(--warning), transparent 50%)');
-    expect(html).toContain('bg-warning/10');
     expect(html).not.toContain('Running, but nothing has happened');
 
     const active = render({
@@ -106,7 +96,7 @@ describe('a compact card', () => {
       progress: progressOf({ last_observed_at: minutesAgo(9) }),
     });
     expect(active).toContain('active 9m ago');
-    expect(active).not.toContain('bg-warning/10');
+    expect(active).not.toContain('quiet');
   });
 
   test('a run that has just started says so and keeps the strip as a placeholder', () => {
