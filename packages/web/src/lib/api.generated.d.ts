@@ -1101,7 +1101,8 @@ export interface paths {
     get: {
       parameters: {
         query?: {
-          limit?: string;
+          /** @description Page size, 1 to 500, default 200. */
+          limit?: number;
         };
         header?: never;
         path: {
@@ -1832,8 +1833,9 @@ export interface paths {
     /** List available workflows */
     get: {
       parameters: {
-        query?: {
-          cwd?: string;
+        query: {
+          /** @description A path inside a registered project. The route acts on that project's root. */
+          cwd: string;
         };
         header?: never;
         path?: never;
@@ -2769,13 +2771,14 @@ export interface paths {
     get: {
       parameters: {
         query?: {
-          status?: string;
+          status?: components['schemas']['WorkflowRunStatus'];
           codebaseId?: string;
           search?: string;
           after?: string;
           before?: string;
-          limit?: string;
-          offset?: string;
+          /** @description Page size, 1 to 200, default 50. */
+          limit?: number;
+          offset?: number | null;
         };
         header?: never;
         path?: never;
@@ -3855,9 +3858,10 @@ export interface paths {
       parameters: {
         query?: {
           conversationId?: string;
-          status?: string;
+          status?: components['schemas']['WorkflowRunStatus'];
           codebaseId?: string;
-          limit?: string;
+          /** @description Page size, 1 to 200, default 50. */
+          limit?: number;
           mine?: 'true' | 'false';
           open?: 'true' | 'false';
         };
@@ -4432,8 +4436,9 @@ export interface paths {
     /** Validate a workflow definition without saving */
     post: {
       parameters: {
-        query?: {
-          cwd?: string;
+        query: {
+          /** @description A path inside a registered project. The route acts on that project's root. */
+          cwd: string;
         };
         header?: never;
         path?: never;
@@ -4490,8 +4495,9 @@ export interface paths {
     /** Fetch a single workflow definition */
     get: {
       parameters: {
-        query?: {
-          cwd?: string;
+        query: {
+          /** @description A path inside a registered project. The route acts on that project's root. */
+          cwd: string;
         };
         header?: never;
         path: {
@@ -4543,6 +4549,7 @@ export interface paths {
     put: {
       parameters: {
         query?: {
+          /** @description A path inside a registered project; the route acts on that project's root. Required unless source=global. */
           cwd?: string;
           source?: 'project' | 'global';
         };
@@ -4592,6 +4599,7 @@ export interface paths {
     delete: {
       parameters: {
         query?: {
+          /** @description A path inside a registered project; the route acts on that project's root. Required unless source=global. */
           cwd?: string;
           source?: 'project' | 'global';
         };
@@ -4656,8 +4664,9 @@ export interface paths {
     /** List available command names for the workflow node palette */
     get: {
       parameters: {
-        query?: {
-          cwd?: string;
+        query: {
+          /** @description A path inside a registered project. The route acts on that project's root. */
+          cwd: string;
         };
         header?: never;
         path?: never;
@@ -13128,6 +13137,8 @@ export interface components {
         paused: number;
       };
     };
+    /** @enum {string} */
+    WorkflowRunStatus: 'pending' | 'running' | 'completed' | 'failed' | 'cancelled' | 'paused';
     ConversationProcessingResponse: {
       active: number;
       maxConcurrent: number;

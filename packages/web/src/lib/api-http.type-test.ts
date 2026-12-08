@@ -19,7 +19,7 @@ export function apiHttpTypeChecks(): void {
     params: { id: 'web-1' },
     body: new FormData(),
   });
-  requestJson('/api/dashboard/runs', 'get', { query: { limit: '5', codebaseId: 'p1' } });
+  requestJson('/api/dashboard/runs', 'get', { query: { limit: 5, codebaseId: 'p1' } });
   // @ts-expect-error unknown route
   requestJson('/api/nope', 'get');
   // @ts-expect-error unsupported method

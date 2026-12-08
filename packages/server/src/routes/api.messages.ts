@@ -24,6 +24,7 @@ import {
   apiError,
   getLog,
   getValidatedBody,
+  getValidatedQuery,
   jsonError,
   openApiRouteRegistrar,
 } from './api-route-kit';
@@ -139,7 +140,7 @@ export function registerMessageRoutes(
   // GET /api/conversations/:id/messages - Message history
   registerOpenApiRoute(listMessagesRoute, async c => {
     const platformConversationId = c.req.param('id') ?? '';
-    const limit = Math.min(Number(c.req.query('limit') ?? '200'), 500);
+    const { limit } = getValidatedQuery(c, listMessagesQuerySchema);
     try {
       const access = await authorizeConversation(c, { platformId: platformConversationId }, 'read');
       if ('error' in access) return access.error;

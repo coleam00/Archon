@@ -65,7 +65,7 @@ describe('getWorkflowGraph', () => {
         )
       )) as typeof fetch;
 
-    await expect(getWorkflowGraph('await-checks')).resolves.toEqual([
+    await expect(getWorkflowGraph('await-checks', '/repo')).resolves.toEqual([
       { id: 'checks', dependsOn: [], kind: 'wait' },
     ]);
   });

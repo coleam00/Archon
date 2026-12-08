@@ -146,8 +146,7 @@ curl http://localhost:3090/api/conversations/{id}/messages
 ```
 
 Query parameters:
-- `limit` (optional) -- Number of messages to return
-- `before` (optional) -- Cursor for pagination
+- `limit` (optional) -- Number of messages to return: a whole number from 1 to 500, 200 when omitted. Any other value is **400**.
 
 ### Update a Conversation
 
@@ -282,13 +281,13 @@ Returns the active isolation environments (worktrees and containers) associated 
 #### List Workflows
 
 ```bash
-curl http://localhost:3090/api/workflows
+curl 'http://localhost:3090/api/workflows?cwd=/path/to/project'
 ```
 
 Query parameters:
-- `cwd` (optional) -- Working directory to discover project-specific workflows
+- `cwd` (required) -- A path inside a registered project. The route acts on that project's root, so a subdirectory or a linked worktree of the project lists the same workflows as its root.
 
-When `cwd` is omitted, Archon returns bundled default workflows and any from `~/.archon/workflows/` (home-scoped). Project-specific workflows require either the `cwd` query param or a registered codebase, so the endpoint is useful on first launch before any project is registered.
+The list, get, validate and commands routes answer **400** `Invalid cwd: not inside a registered project` for a `cwd` that does not exist or is in no registered project, the way Archon resolves a path everywhere else (symlinks resolved), and **400** when `cwd` is missing.
 
 Returns `{ workflows: [...], recommended: [...], errors?: [...] }`.
 
@@ -299,51 +298,51 @@ Returns `{ workflows: [...], recommended: [...], errors?: [...] }`.
 #### Get a Workflow
 
 ```bash
-curl http://localhost:3090/api/workflows/archon-investigate
+curl 'http://localhost:3090/api/workflows/archon-investigate?cwd=/path/to/project'
 ```
 
 Query parameters:
-- `cwd` (optional) -- Working directory for project-specific lookup
+- `cwd` (required) -- A path inside a registered project; the lookup reads that project's root
 
 Returns `{ workflow, filename, source: "project" | "global" | "bundled" }`. The endpoint auto-discovers across all three scopes in order (project → home-scoped → bundled). `source: "global"` is returned when the workflow comes from `~/.archon/workflows/`.
 
 #### Validate a Workflow
 
 ```bash
-curl -X POST http://localhost:3090/api/workflows/validate \
+curl -X POST 'http://localhost:3090/api/workflows/validate?cwd=/path/to/project' \
   -H "Content-Type: application/json" \
   -d '{"definition": {"name": "my-wf", "description": "Test", "nodes": [{"id": "a", "prompt": "hello"}]}}'
 ```
 
 Query parameters:
-- `cwd` (optional) -- A registered project to check the workflow's resources against
+- `cwd` (required) -- A path inside a registered project to check the workflow's resources against
 
-Returns `{ valid, issues, errors? }` and saves nothing. `issues[]` holds each finding as `{ level: "error" | "warning", nodeId?, field, message, hint? }`, as `archon validate workflows` reports it. A definition that does not load gives its load error, one issue per failing node when the engine knows the node, and `errors` repeats that load error as one string. A definition that loads gives its parse warnings. With `cwd`, it also gives the resource checks against that project (commands, scripts, MCP configs, skills and models), and `valid` is false when any issue is an error. Without `cwd`, `valid` is false only when the definition does not load. Models resolve with the requesting user's [AI preferences](#per-user-ai-preferences); when those are needed and cannot be used, each affected node gets an error issue whose `hint` names the fix.
+Returns `{ valid, issues, errors? }` and saves nothing. `issues[]` holds each finding as `{ level: "error" | "warning", nodeId?, field, message, hint? }`, as `archon validate workflows` reports it. A definition that does not load gives its load error, one issue per failing node when the engine knows the node, and `errors` repeats that load error as one string. A definition that loads gives its parse warnings and the resource checks against the project (commands, scripts, MCP configs, skills and models), and `valid` is false when any issue is an error. Models resolve with the requesting user's [AI preferences](#per-user-ai-preferences); when those are needed and cannot be used, each affected node gets an error issue whose `hint` names the fix.
 
 Workflow names follow one rule in GET, PUT and DELETE: a name may sit one folder deep, such as `triage/review`, sent percent-encoded (`triage%2Freview`).
 
 #### Save a Workflow
 
 ```bash
-curl -X PUT http://localhost:3090/api/workflows/my-workflow \
+curl -X PUT 'http://localhost:3090/api/workflows/my-workflow?cwd=/path/to/project' \
   -H "Content-Type: application/json" \
   -d '{"definition": {"name": "my-workflow", "description": "My custom workflow", "nodes": [{"id": "plan", "prompt": "Plan the feature"}]}}'
 ```
 
 Query parameters:
-- `cwd` (optional) -- Target directory (must have `.archon/workflows/`)
-- `source` (optional, enum: `project` \| `global`) -- Scope to write the workflow to. Defaults to `project` (writes to `<cwd>/.archon/workflows/`). Pass `source=global` to write to the home-scoped location (`~/.archon/workflows/`). Returns `400 "Invalid workflow source"` if any other value is supplied.
+- `cwd` (required unless `source=global`) -- A path inside a registered project. The workflow is saved to that project's root, in `<project root>/.archon/workflows/`.
+- `source` (optional, enum: `project` \| `global`) -- Scope to write the workflow to. Defaults to `project`. Pass `source=global` to write to the home-scoped location (`~/.archon/workflows/`). Returns `400 "Invalid workflow source"` if any other value is supplied.
 
-Validates the definition before saving. Returns the saved workflow.
+Validates the definition before saving. Returns the saved workflow. A missing `cwd` without `source=global`, or a `cwd` in no registered project, is **400** and writes nothing.
 
 #### Delete a Workflow
 
 ```bash
-curl -X DELETE http://localhost:3090/api/workflows/my-workflow
+curl -X DELETE 'http://localhost:3090/api/workflows/my-workflow?cwd=/path/to/project'
 ```
 
 Query parameters:
-- `cwd` (optional) -- Target directory (must have `.archon/workflows/`)
+- `cwd` (required unless `source=global`) -- A path inside a registered project; deletes from that project's root
 - `source` (optional, enum: `project` \| `global`) -- Scope to delete from. Defaults to `project`. Pass `source=global` to delete from `~/.archon/workflows/`. Returns `400 "Invalid workflow source"` if any other value is supplied.
 
 Only user-defined workflows can be deleted. Bundled defaults cannot be removed.
@@ -388,10 +387,9 @@ The inbox leaves the stored run and its history unchanged. An ordinary listing r
 for a run with a malformed `started_at` and serializes it as `started_at: null`; its HTTP 500
 described above applies only to unsupported persisted statuses.
 
-For `open=true`, `limit` follows the ordinary listing's parsing, fallback and clamping:
-an omitted or unreadable value uses 50, values below 1 become 1, and values above 200 are
-capped at 200. After that shared parse and clamp, the inbox truncates a fractional cap toward
-zero, so `limit=1.5` returns at most one run. The inbox does not add a separate HTTP 400 rule.
+`limit` is a whole number from 1 to 200, 50 when omitted, with or without `open=true`. Any
+other value, or a `status` that is not a run status, is **400**. `GET /api/dashboard/runs` reads
+`limit` and `status` the same way, and `offset` as a whole number of 0 or more, 0 when omitted.
 
 Run responses expose `status` and `outcome` as separate fields. `status` is the execution
 lifecycle. `outcome` is the workflow-authored verdict (`"succeeded"`, `"failed"`, or `null`) and
@@ -634,11 +632,11 @@ answer through `/api/workflows/runs/{runId}/answer`. Answers and label writes th
 | GET | `/api/commands` | List available command names |
 
 ```bash
-curl http://localhost:3090/api/commands
+curl 'http://localhost:3090/api/commands?cwd=/path/to/project'
 ```
 
 Query parameters:
-- `cwd` (optional) -- Working directory for project-specific commands
+- `cwd` (required) -- A path inside a registered project; its root's commands are listed
 
 Returns `{ commands: [{ name, source: "bundled" | "project" }] }`.
 
@@ -651,7 +649,7 @@ Returns `{ commands: [{ name, source: "bundled" | "project" }] }`.
 | GET | `/api/dashboard/runs` | List enriched workflow runs for the dashboard |
 | GET | `/api/dashboard/conversations` | Active and queued conversation processing in this server process, with acquisition and enqueue times |
 
-Query parameters include status filters, date ranges, and pagination. Used by the Command Center UI.
+Query parameters include status filters, date ranges, and pagination: `limit` and `status` as for [`GET /api/workflows/runs`](#runs), and `offset`. Used by the Command Center UI.
 
 `GET /api/dashboard/runs` rejects the entire result if a returned row or a status-count group
 contains an unsupported persisted status. Counts cover the filtered set before the status
