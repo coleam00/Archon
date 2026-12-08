@@ -515,7 +515,9 @@ async function joinSettledChildren(
   const completed = await writers.complete(joined.elements, fanOutOutcome);
   // The node completed by its join; the qualification goes out only after that durable
   // write, through a notifier that never throws, so delivery cannot fail completed work.
-  if (joined.unfinished > 0) {
+  // Gate on the durable tally that writes the text, not the join's in-memory count: a child
+  // whose read-back failed after it completed is a failed outcome but a completed slot.
+  if (tally.completed < tally.total) {
     getLog().warn(
       { parentRunId, nodeId: node.id, ...tally },
       'workflow.fan_out_completed_with_unfinished_children'
