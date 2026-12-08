@@ -230,11 +230,21 @@ test('mutation conformance accepts a merge refused as rate-limited, with and wit
     capabilities: ['pr.merge'],
     mutationConditions: { 'pr.merge': ['head'] },
   } satisfies PluginMetadata;
-  // An older plugin sends no reset time; it stays conformant.
-  for (const retryAt of ['2026-12-08T13:00:00Z', undefined])
-    expect(
-      await runForgeMutationConformance(async () => refusal(retryAt), metadata, [
-        { name: 'rate limited', request: merge, expectedOutcome: 'refused' },
-      ])
-    ).toEqual([]);
+  const conformance = (answer: ForgeResponse, retryAt: string | undefined) =>
+    runForgeMutationConformance(async () => answer, metadata, [
+      {
+        name: 'rate limited',
+        request: merge,
+        expectedOutcome: 'refused',
+        expectedError: { kind: 'rate_limited', retryAt },
+      },
+    ]);
+  const resetAt = '2026-12-08T13:00:00Z';
+  // The reset survives validation; an older plugin that sends none stays conformant.
+  expect(await conformance(refusal(resetAt), resetAt)).toEqual([]);
+  expect(await conformance(refusal(), undefined)).toEqual([]);
+  // A boundary that drops the reset the fixture set up is reported.
+  expect(await conformance(refusal(), resetAt)).toEqual([
+    `rate limited: expected error rate_limited until ${resetAt}, received rate_limited until undefined`,
+  ]);
 });

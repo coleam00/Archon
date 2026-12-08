@@ -332,7 +332,7 @@ The authoritative Zod schemas and derived TypeScript types are exported by `@arc
 
 `@archon/forge/conformance` exports `runForgeReadConformance` for controlled repository fixtures. Pass the plugin operation function and cases naming the expected revision, state and exact unit identities. The kit validates the response schema, correlation, qualified target, counts and summary.
 
-It also exports `runForgeMutationConformance` for write fixtures. Pass the plugin operation function, its metadata, and cases naming the request and the outcome the fixture sets up. The kit validates the response schema, correlation, qualified target, the applied result against the request that asked for it, and that the reported outcome is the expected one.
+It also exports `runForgeMutationConformance` for write fixtures. Pass the plugin operation function, its metadata, and cases naming the request and the outcome the fixture sets up. The kit validates the response schema, correlation, qualified target, the applied result against the request that asked for it, and that the reported outcome is the expected one. A case may also name `expectedError`, the `kind` and `retryAt` a failed answer must keep after validation; a rate-limit fixture uses it to check that the reset it set up reaches the host, and one whose forge sends no reset names `retryAt` as absent.
 
 `runForgeOverviewConformance` covers `repo.overview`. Pass the plugin operation function, its metadata, and cases naming the request and what the fixture's repository holds: the expected count of each stat, the stats that must be absent, and each list's item numbers in order. A stat the fixture lists as absent fails the case when the plugin reports it, even as zero.
 

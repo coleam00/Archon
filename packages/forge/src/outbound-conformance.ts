@@ -5,6 +5,7 @@ import {
   type ChecksState,
   type CheckObservation,
   type ChecksObservation,
+  type ForgeError,
   type ForgeMutationFailure,
   type ForgeMutationRequest,
   type ForgeRequest,
@@ -84,6 +85,11 @@ export interface ForgeMutationConformanceCase {
   name: string;
   request: ForgeMutationRequest;
   expectedOutcome: 'applied' | ForgeMutationFailure['outcome'];
+  /**
+   * The error a failed answer must carry after validation: its `kind`, and its `retryAt`
+   * exactly, absent included. A rate-limit fixture that knows when the limit ends names it.
+   */
+  expectedError?: Pick<ForgeError, 'kind' | 'retryAt'>;
 }
 
 /**
@@ -113,6 +119,12 @@ export async function runForgeMutationConformance(
     if (outcome !== fixture.expectedOutcome)
       failures.push(
         `${fixture.name}: expected ${fixture.expectedOutcome}, received ${String(outcome)}`
+      );
+    const error = parsed.data.ok ? undefined : parsed.data.error;
+    const expected = fixture.expectedError;
+    if (expected && (error?.kind !== expected.kind || error.retryAt !== expected.retryAt))
+      failures.push(
+        `${fixture.name}: expected error ${expected.kind} until ${String(expected.retryAt)}, received ${String(error?.kind)} until ${String(error?.retryAt)}`
       );
   }
   return failures;
