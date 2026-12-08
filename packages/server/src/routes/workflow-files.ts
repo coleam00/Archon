@@ -100,9 +100,13 @@ async function readPackagedFile(
  * letting GET report why the named workflow is broken.
  */
 function answersToName(file: RawWorkflowFile, name: string, workflowFolder?: string): boolean {
-  const declared = file.parsed.workflow?.name ?? file.parsed.error?.workflowName;
+  const declared = declaredName(file);
   if (declared !== undefined) return declared === name;
   return yamlStem(basename(file.absolutePath)) === name || workflowFolder === name;
+}
+
+function declaredName(file: RawWorkflowFile): string | undefined {
+  return file.parsed.workflow?.name ?? file.parsed.error?.workflowName;
 }
 
 export function yamlStem(filename: string): string {
@@ -197,10 +201,23 @@ async function projectPackFolder(
   }
 }
 
+/** A loose YAML file of the nested copy's folder, read; null when it is a folder or vanished. */
+async function readLooseFile(absolutePath: string): Promise<string | null> {
+  try {
+    if ((await stat(absolutePath)).isDirectory()) return null;
+    return await readFile(absolutePath, 'utf-8');
+  } catch (error) {
+    // A dangling link, or a file removed since the listing, cannot hold the name.
+    if (isMissingPathError(error)) return null;
+    throw error;
+  }
+}
+
 /**
  * A YAML file directly under the nested copy's folder that answers to `name`. Without a
  * manifest that folder is also a grouping folder, and discovery lists those files as flat
- * workflows by the names they declare; with one, it reads the folder only as a pack.
+ * workflows by the names they declare; with one, it reads the folder only as a pack. A file
+ * that declares no name answers by its stem only when no other file there declares `name`.
  */
 async function findLooseInNestedCopy(
   workflowsRoot: string,
@@ -209,15 +226,19 @@ async function findLooseInNestedCopy(
 ): Promise<RawWorkflowFile | null> {
   const folder = join(workflowsRoot, pack);
   if (await isPackDirectory(folder)) return null;
-  const files: RawWorkflowFile[] = [];
+  const declaring: RawWorkflowFile[] = [];
+  const unnamed: RawWorkflowFile[] = [];
   for (const entry of await readdir(folder)) {
     const absolutePath = join(folder, entry);
-    if (!isYamlFile(entry) || (await stat(absolutePath)).isDirectory()) continue;
-    const content = await readFile(absolutePath, 'utf-8');
+    if (!isYamlFile(entry)) continue;
+    const content = await readLooseFile(absolutePath);
+    if (content === null) continue;
     const parsed = parseWorkflow(content, entry, providerRegistry);
     const file = { absolutePath, filename: `${pack}/${entry}`, packaged: false, parsed, content };
-    if (answersToName(file, name)) files.push(file);
+    if (!answersToName(file, name)) continue;
+    (declaredName(file) === undefined ? unnamed : declaring).push(file);
   }
+  const files = declaring.length > 0 ? declaring : unnamed;
   if (files.length > 1) throw new Error(`Multiple workflows declare the name '${name}'`);
   return files[0] ?? null;
 }

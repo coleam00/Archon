@@ -1544,6 +1544,52 @@ describe('DELETE /api/workflows/:name', () => {
     );
   });
 
+  test("a loose workflow of the nested copy's folder resolves beside a dangling link and a broken file of the same name", async () => {
+    // Discovery lists `release` from `definition.yaml` and reports the dangling `gone.yaml` and
+    // the broken `release.yaml`, which declares no name.
+    const nestedCopy = '.archon/workflows/demo-pack';
+    const parse = mockParseWorkflow.getMockImplementation();
+    if (!parse) throw new Error('missing parser fixture');
+    mockParseWorkflow.mockImplementation((content, filename, ...rest) =>
+      filename === 'release.yaml'
+        ? {
+            workflow: null,
+            error: { filename, error: 'unexpected token', errorType: 'parse_error' },
+          }
+        : parse(content, filename, ...rest)
+    );
+    try {
+      await withProject(
+        {
+          'archon-plugin.json': PACK_MANIFEST,
+          'one/one.yaml': 'name: one\nnodes: []\n',
+          [`${nestedCopy}/one/one.yaml`]: 'name: one\nnodes: []\n',
+          [`${nestedCopy}/definition.yaml`]: 'name: release\nnodes: []\n',
+          [`${nestedCopy}/release.yaml`]: 'name: [release\n',
+        },
+        async (dir, app) => {
+          await fsSymlink(
+            join(dir, nestedCopy, 'missing.yaml'),
+            join(dir, nestedCopy, 'gone.yaml')
+          );
+          const response = await app.request(`/api/workflows/release?cwd=${dir}`);
+          expect(response.status).toBe(200);
+          expect(((await response.json()) as { filename: string }).filename).toBe(
+            'demo-pack/definition.yaml'
+          );
+
+          // Once no file declares the name, the GET reaches the broken file, which reports its error.
+          await writeFile(join(dir, nestedCopy, 'definition.yaml'), 'name: other\nnodes: []\n');
+          const broken = await app.request(`/api/workflows/release?cwd=${dir}`);
+          expect(broken.status).toBe(500);
+          expect(await broken.text()).toContain('unexpected token');
+        }
+      );
+    } finally {
+      mockParseWorkflow.mockImplementation(parse);
+    }
+  });
+
   test("a malformed root manifest leaves the project's other workflows reachable", async () => {
     const flat = '.archon/workflows/other.yaml';
     // A manifest that is not JSON, and one that does not read as a file.
