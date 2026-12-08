@@ -617,13 +617,18 @@ export function describeAdmissionConformance(getHarness: () => WorkflowStoreHarn
         });
       for (const intent of [first, second, third])
         expect(await store.getWorkflowRun(intent.launch.run.id)).toBeNull();
+      // The report says which starts are held, by request; its order promises nothing.
       expect(
-        (await store.listUsageLimitedStarts()).map(held => [held.requestId, held.usageLimit])
+        new Map(
+          (await store.listUsageLimitedStarts()).map(held => [held.requestId, held.usageLimit])
+        )
       ).toEqual(
-        [first, second, third].map(intent => [
-          intent.launch.run.id,
-          { provider: 'claude', runId: id, resumeAt: limit.resumeAt },
-        ])
+        new Map(
+          [first, second, third].map(intent => [
+            intent.launch.run.id,
+            { provider: 'claude', runId: id, resumeAt: limit.resumeAt },
+          ])
+        )
       );
       // Another provider, or none recorded, is admitted at once, past the held starts of its host.
       expect(await store.admitResourceStart(on('codex'))).toMatchObject({ status: 'admitted' });

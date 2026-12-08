@@ -5,10 +5,11 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { registerBuiltinProviders } from '@archon/providers/in-process';
-import { InstallHeldError } from '@archon/workflows/store';
-import type {
-  PreparedWorkflowLaunch,
-  ResourceStartBindingIntent,
+import { InstallHeldError, deadlineWaitCursor } from '@archon/workflows/store';
+import {
+  START_PROVIDERS_METADATA_KEY,
+  type PreparedWorkflowLaunch,
+  type ResourceStartBindingIntent,
 } from '@archon/workflows/schemas/resource-start';
 import { closeDatabase, getDatabase, resetDatabase } from './connection';
 import { createWorkflowStore } from '../workflows/store-adapter';
@@ -258,6 +259,60 @@ describe('install hold', () => {
     await store.liftInstallHold();
     expect(await store.drainResourceStarts({ resource: 'pool', hostId: 'host' })).toEqual([
       { status: 'admitted', requestId: queued.run.id, runId: queued.run.id },
+    ]);
+  });
+
+  test('a start a usage limit holds is not reported held by the limit while the hold is set', async () => {
+    const store = createWorkflowStore();
+    // A run on its own resource, paused on claude's usage limit, its slot given back.
+    const paused = launch();
+    await store.admitResourceStart({
+      resource: 'elsewhere',
+      capacity: 1,
+      hostId: 'host',
+      overlap: 'queue',
+      launch: paused,
+    });
+    await store.claimPendingWorkflowRun(paused.run.id);
+    await store.persistWorkflowEvent({
+      workflow_run_id: paused.run.id,
+      event_type: 'node_failed',
+      step_name: 'implement',
+      data: { provider: 'claude' },
+    });
+    const limit = {
+      owner: 'node' as const,
+      nodeId: 'implement',
+      kind: 'quota' as const,
+      pauseId: 'limit',
+      waitingSince: new Date().toISOString(),
+      resumeAt: new Date(Date.now() + 3_600_000).toISOString(),
+    };
+    await store.pauseWorkflowRunForWait(paused.run.id, limit, {
+      kind: 'started',
+      stepName: 'implement',
+    });
+    await store.releasePausedRunSlot(paused.run.id, deadlineWaitCursor(limit));
+    const held = launch();
+    held.run.metadata[START_PROVIDERS_METADATA_KEY] = ['claude'];
+    expect(
+      await store.admitResourceStart({
+        resource: 'pool',
+        capacity: 1,
+        hostId: 'host',
+        overlap: 'queue',
+        launch: held,
+      })
+    ).toMatchObject({ status: 'queued' });
+    expect((await store.listUsageLimitedStarts()).map(start => start.requestId)).toEqual([
+      held.run.id,
+    ]);
+    // The drain admits nothing under the hold, so the report names the hold's start, not the limit.
+    await store.setInstallHold({ setBy: 'operator' });
+    expect(await store.listUsageLimitedStarts()).toEqual([]);
+    await store.liftInstallHold();
+    expect((await store.listUsageLimitedStarts()).map(start => start.requestId)).toEqual([
+      held.run.id,
     ]);
   });
 

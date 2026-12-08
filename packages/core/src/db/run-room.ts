@@ -21,6 +21,7 @@ import type { RunLimit } from '@archon/workflows/schemas/run-limit';
 import {
   lockResourceSlotForAdmission,
   readResourceSlotForAdmission,
+  readInstallHold,
   readRunLimit,
   resourceStartOccupancy,
   type TransactionQuery,
@@ -106,12 +107,14 @@ export async function readRunLimitWaiting(
 
 /**
  * The queued starts a provider's usage limit holds now (`usageLimitedStarts`), each host read
- * as its next drain reads it, in the run limit's room when one is set.
+ * as its next drain reads it, in the run limit's room when one is set. None under the install
+ * hold: a drain admits nothing then, so the hold, not a provider's reset, is what holds them.
  */
 export async function readUsageLimitedStarts(
   query: TransactionQuery,
   { readOnly = false }: { readOnly?: boolean } = {}
 ): Promise<UsageLimitedStart[]> {
+  if (await readInstallHold(query)) return [];
   const runLimit = await readRunLimit(query);
   const room = runLimit ? Math.max(0, runLimit.limit - runLimit.live) : Infinity;
   const held = usageLimitedStarts(await queuedVerdicts(query, room, readOnly));

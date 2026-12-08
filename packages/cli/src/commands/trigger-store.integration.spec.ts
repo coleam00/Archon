@@ -2126,14 +2126,20 @@ test('a start held for a usage limit shows in inspect and attention as admission
     usageLimit: { provider: 'claude', resetAt, runId: id },
     run: { id, status: 'paused' },
   });
+  // The project's own view: the start names no item, so its launch's codebase places it.
   const attention = await printedJson(() =>
-    workflowAttentionCommand(host, '/portable', undefined, { json: true, all: true, labels: [] })
+    workflowAttentionCommand(host, '/portable', undefined, {
+      json: true,
+      project: 'portable',
+      labels: [],
+    })
   );
   expect(
     (attention.items as { kind: string }[]).filter(item => item.kind === 'usage_limited_start')
   ).toMatchObject([
     {
       start: { requestId: held.requestId, resource: 'build', workflow: 'portable' },
+      project: { codebaseId: codebase.id },
       provider: 'claude',
       resetAt,
       heldBy: id,

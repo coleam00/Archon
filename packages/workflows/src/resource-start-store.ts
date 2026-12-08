@@ -226,6 +226,8 @@ export interface UsageLimitedStart {
   resource: string;
   hostId: string;
   workflow: string;
+  /** The codebase its launch runs in: the start's project when it names no item. */
+  codebaseId: string;
   itemId: string | null;
   queuedAt: string | null;
   usageLimit: UsageLimit;
@@ -633,7 +635,11 @@ export interface IResourceStartStore {
   withdrawQueuedResourceStart(
     id: string
   ): Promise<{ launch: PreparedWorkflowLaunch | null } | null>;
-  /** Every queued start a provider's usage limit holds now (`UsageLimitedStart`). */
+  /**
+   * Every queued start a provider's usage limit holds now (`UsageLimitedStart`), as the next
+   * drain decides it: none while the install hold is set, since the drain admits nothing then.
+   * In no particular order.
+   */
   listUsageLimitedStarts(): Promise<UsageLimitedStart[]>;
   /**
    * The queued requests whose stored launch does not read, oldest first. Admission keeps
