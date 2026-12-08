@@ -23,17 +23,10 @@ import {
   type StartBindingInspection,
 } from '@archon/workflows/resource-start-store';
 import {
-  readUsageLimits,
-  usageLimitHolder,
-  type UsageLimit,
-} from '@archon/workflows/provider-usage-limits';
-import {
-  AdmissionMetadataError,
   describeInstallHold,
   mappedItemKey,
   RUN_SOURCE_ACTOR,
   requestingRun,
-  type PreparedWorkflowLaunch,
   type SourceReceiptInput,
   type TriggerConfig,
 } from '@archon/workflows/schemas/resource-start';
@@ -597,7 +590,7 @@ async function triggerInspect(host: WorkflowHost, args: string[]): Promise<void>
   await writeJsonLine({
     ...value,
     requestedBy: await requestedBy(host, value.launch.run.metadata),
-    usageLimit: value.status === 'admitted' ? null : await heldForUsageLimit(host, value.launch),
+    usageLimit: value.status === 'queued' ? await heldForUsageLimit(host, value.id) : null,
     run: runId
       ? {
           ...(value.status === 'admitted' ? await inspectedRun(host, runId) : {}),
@@ -631,22 +624,19 @@ async function triggerInspect(host: WorkflowHost, args: string[]): Promise<void>
 }
 
 /**
- * The provider usage limit that holds a start not admitted, as admission reads it now
- * (`usageLimitHolder`), or null. A launch whose providers do not read is passed over by every
- * drain, so no usage limit holds it.
+ * The provider usage limit that holds a queued start now, as the next drain of its host decides
+ * it (`listUsageLimitedStarts`), or null. `runId` is the paused run that waits for the limit.
  */
 async function heldForUsageLimit(
   host: WorkflowHost,
-  launch: PreparedWorkflowLaunch
+  requestId: string
 ): Promise<{ provider: string; resetAt: string; runId: string } | null> {
-  let limit: UsageLimit | undefined;
-  try {
-    limit = usageLimitHolder(await readUsageLimits(host.deps.store), launch);
-  } catch (error) {
-    if (error instanceof AdmissionMetadataError) return null;
-    throw error;
-  }
-  return limit ? { provider: limit.provider, resetAt: limit.resumeAt, runId: limit.runId } : null;
+  const held = (await host.deps.store.listUsageLimitedStarts()).find(
+    start => start.requestId === requestId
+  );
+  if (!held) return null;
+  const { provider, resumeAt, runId } = held.usageLimit;
+  return { provider, resetAt: resumeAt, runId };
 }
 
 async function recoverTriggerPreparation(

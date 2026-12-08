@@ -10,7 +10,11 @@ import {
   readAdmissionCheckoutGuard,
   readStartProviders,
 } from './schemas/resource-start';
-import { usageLimitHolder, type ProviderUsageLimits } from './provider-usage-limits';
+import {
+  usageLimitHolder,
+  type ProviderUsageLimits,
+  type UsageLimit,
+} from './provider-usage-limits';
 import type { RunLimitState } from './schemas/run-limit';
 import type { StartRefusalReason } from './schemas/run-metadata';
 import type { FileSettingRefusal } from './schemas/pack-settings';
@@ -210,6 +214,21 @@ export interface PreparingStart {
   codebase: { id: string; name: string; default_cwd: string } | null;
   item: WorkflowItem | null;
   claimedAt: string;
+}
+
+/**
+ * A queued start that a provider's usage limit holds now, as the next drain of its host
+ * decides it (`decideHostStarts`), with that limit. `queuedAt` is null where the store records
+ * no time.
+ */
+export interface UsageLimitedStart {
+  requestId: string;
+  resource: string;
+  hostId: string;
+  workflow: string;
+  itemId: string | null;
+  queuedAt: string | null;
+  usageLimit: UsageLimit;
 }
 
 /** A queued request whose stored launch does not read, and what it holds behind it. */
@@ -614,6 +633,8 @@ export interface IResourceStartStore {
   withdrawQueuedResourceStart(
     id: string
   ): Promise<{ launch: PreparedWorkflowLaunch | null } | null>;
+  /** Every queued start a provider's usage limit holds now (`UsageLimitedStart`). */
+  listUsageLimitedStarts(): Promise<UsageLimitedStart[]>;
   /**
    * The queued requests whose stored launch does not read, oldest first. Admission keeps
    * queue order, so each holds every request queued behind it on its resource and host until

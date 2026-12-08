@@ -23,7 +23,9 @@ import {
   refusedStartItems,
   type RefusedStartItemStore,
   unreadableStartItems,
+  usageLimitedStartItems,
   type UnreadableStartItemStore,
+  type UsageLimitedStartItemStore,
 } from '@archon/workflows/queue-items-without-run';
 import { stateProjectKeySchema } from '@archon/workflows/state-document-store';
 import type { Codebase } from '../schemas/codebase';
@@ -65,6 +67,7 @@ export function attentionQueueSource<
     PreparingItemStore &
     RefusedStartItemStore &
     UnreadableStartItemStore &
+    UsageLimitedStartItemStore &
     Pick<IWorkflowStore, 'listUnfinishedRuns' | 'getResourceStartRequest' | 'findChildRuns'>,
 >(
   store: Store,
@@ -84,6 +87,7 @@ export function attentionQueueSource<
       ...(await refusedStartItems(store)),
       ...(await preparationLostItems(store, reads?.preparing)),
       ...(await unreadableStartItems(store)),
+      ...(await usageLimitedStartItems(store)),
     ],
     branchOf: async run =>
       run.codebase_id === null || run.working_path === null

@@ -2080,21 +2080,22 @@ test('launch diagnostics retain all lines in both inspect forms and workflow get
   }
 });
 
-test('inspect names the provider usage limit that holds a start, its reset and the run waiting for it', async () => {
+test('a start held for a usage limit shows in inspect and attention as admission decides it', async () => {
   const host = await hostForTest();
   const store = host.deps.store;
   const codebase = await host.records.codebases.createCodebase({
     name: 'portable',
     default_cwd: '/portable',
   });
-  const on = (provider: string, overlap: 'queue' | 'skip' = 'skip') => {
+  const on = (provider: string, overlap: 'queue' | 'skip', resource = 'build') => {
     const prepared = launch(codebase.id);
-    // Each start works in a checkout of its own, so only the usage limit can hold it.
+    // Each start works in a checkout of its own, so only the slot or the limit can hold it.
     prepared.execution.cwd = `/portable/${prepared.run.id}`;
     prepared.run.metadata[START_PROVIDERS_METADATA_KEY] = [provider];
-    return { resource: 'build', capacity: 2, hostId: 'host', overlap, launch: prepared };
+    return { resource, capacity: 1, hostId: 'host', overlap, launch: prepared };
   };
-  const paused = on('claude');
+  // The paused run waits on a resource of its own: the limit holds starts on every resource.
+  const paused = on('claude', 'queue', 'other');
   const id = paused.launch.run.id;
   await store.admitResourceStart(paused);
   await store.claimPendingWorkflowRun(id);
@@ -2116,15 +2117,36 @@ test('inspect names the provider usage limit that holds a start, its reset and t
   await store.pauseWorkflowRunForWait(id, limit, { kind: 'started', stepName: 'route' });
   await store.releasePausedRunSlot(id, deadlineWaitCursor(limit));
 
-  const held = await store.admitResourceStart(on('claude'));
-  const other = await store.admitResourceStart(on('codex'));
   const inspect = (requestId: string) =>
     printedJson(() => triggerCommand(host, 'inspect', [requestId], {}));
+  // A skip binding held only by the limit keeps its place in the queue.
+  const held = await store.admitResourceStart(on('claude', 'skip'));
   expect(await inspect(held.requestId)).toMatchObject({
-    status: 'skipped',
+    status: 'queued',
     usageLimit: { provider: 'claude', resetAt, runId: id },
     run: { id, status: 'paused' },
   });
-  expect(other).toMatchObject({ status: 'admitted' });
-  expect(await inspect(other.requestId)).toMatchObject({ usageLimit: null });
+  const attention = await printedJson(() =>
+    workflowAttentionCommand(host, '/portable', undefined, { json: true, all: true, labels: [] })
+  );
+  expect(
+    (attention.items as { kind: string }[]).filter(item => item.kind === 'usage_limited_start')
+  ).toMatchObject([
+    {
+      start: { requestId: held.requestId, resource: 'build', workflow: 'portable' },
+      provider: 'claude',
+      resetAt,
+      heldBy: id,
+    },
+  ]);
+
+  // Another provider is admitted at once and fills the slot. A start the full slot holds is
+  // reported held by the slot, as admission decided, not by the limit.
+  expect(await store.admitResourceStart(on('codex', 'queue'))).toMatchObject({
+    status: 'admitted',
+  });
+  const full = await store.admitResourceStart(on('claude', 'queue'));
+  expect(full).toMatchObject({ status: 'queued', blocker: { kind: 'run' } });
+  expect(full.status === 'queued' && full.blocker.id).not.toBe(id);
+  expect(await inspect(full.requestId)).toMatchObject({ status: 'queued', usageLimit: null });
 });

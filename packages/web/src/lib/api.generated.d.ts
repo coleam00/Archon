@@ -8935,6 +8935,39 @@ export interface components {
         }
       | {
           /** @enum {string} */
+          kind: 'usage_limited_start';
+          ref: string;
+          project: {
+            key: string;
+            codebaseId: string | null;
+            name: string;
+          } | null;
+          item?: {
+            id: string;
+            projectKey: string;
+            key: string;
+            title?: string | null;
+          };
+          priority: boolean;
+          revision: number;
+          labels: {
+            [key: string]: string;
+          };
+          /** Format: date-time */
+          pausedAt: string | null;
+          start: {
+            requestId: string;
+            resource: string;
+            hostId: string;
+            workflow: string;
+          };
+          provider: string;
+          /** Format: date-time */
+          resetAt: string;
+          heldBy: string;
+        }
+      | {
+          /** @enum {string} */
           kind: 'no_waker';
           ref: string;
           project: {
@@ -9581,6 +9614,39 @@ export interface components {
               hostId: string;
               behind: number;
             };
+          }
+        | {
+            /** @enum {string} */
+            kind: 'usage_limited_start';
+            ref: string;
+            project: {
+              key: string;
+              codebaseId: string | null;
+              name: string;
+            } | null;
+            item?: {
+              id: string;
+              projectKey: string;
+              key: string;
+              title?: string | null;
+            };
+            priority: boolean;
+            revision: number;
+            labels: {
+              [key: string]: string;
+            };
+            /** Format: date-time */
+            pausedAt: string | null;
+            start: {
+              requestId: string;
+              resource: string;
+              hostId: string;
+              workflow: string;
+            };
+            provider: string;
+            /** Format: date-time */
+            resetAt: string;
+            heldBy: string;
           }
         | {
             /** @enum {string} */
@@ -10511,6 +10577,39 @@ export interface components {
               hostId: string;
               behind: number;
             };
+          }
+        | {
+            /** @enum {string} */
+            kind: 'usage_limited_start';
+            ref: string;
+            project: {
+              key: string;
+              codebaseId: string | null;
+              name: string;
+            } | null;
+            item?: {
+              id: string;
+              projectKey: string;
+              key: string;
+              title?: string | null;
+            };
+            priority: boolean;
+            revision: number;
+            labels: {
+              [key: string]: string;
+            };
+            /** Format: date-time */
+            pausedAt: string | null;
+            start: {
+              requestId: string;
+              resource: string;
+              hostId: string;
+              workflow: string;
+            };
+            provider: string;
+            /** Format: date-time */
+            resetAt: string;
+            heldBy: string;
           }
         | {
             /** @enum {string} */
@@ -11807,6 +11906,39 @@ export interface components {
           }
         | {
             /** @enum {string} */
+            kind: 'usage_limited_start';
+            ref: string;
+            project: {
+              key: string;
+              codebaseId: string | null;
+              name: string;
+            } | null;
+            item?: {
+              id: string;
+              projectKey: string;
+              key: string;
+              title?: string | null;
+            };
+            priority: boolean;
+            revision: number;
+            labels: {
+              [key: string]: string;
+            };
+            /** Format: date-time */
+            pausedAt: string | null;
+            start: {
+              requestId: string;
+              resource: string;
+              hostId: string;
+              workflow: string;
+            };
+            provider: string;
+            /** Format: date-time */
+            resetAt: string;
+            heldBy: string;
+          }
+        | {
+            /** @enum {string} */
             kind: 'no_waker';
             ref: string;
             project: {
@@ -12864,6 +12996,39 @@ export interface components {
                   hostId: string;
                   behind: number;
                 };
+              }
+            | {
+                /** @enum {string} */
+                kind: 'usage_limited_start';
+                ref: string;
+                project: {
+                  key: string;
+                  codebaseId: string | null;
+                  name: string;
+                } | null;
+                item?: {
+                  id: string;
+                  projectKey: string;
+                  key: string;
+                  title?: string | null;
+                };
+                priority: boolean;
+                revision: number;
+                labels: {
+                  [key: string]: string;
+                };
+                /** Format: date-time */
+                pausedAt: string | null;
+                start: {
+                  requestId: string;
+                  resource: string;
+                  hostId: string;
+                  workflow: string;
+                };
+                provider: string;
+                /** Format: date-time */
+                resetAt: string;
+                heldBy: string;
               }
             | {
                 /** @enum {string} */

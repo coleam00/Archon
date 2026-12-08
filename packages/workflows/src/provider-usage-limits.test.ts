@@ -25,7 +25,10 @@ function limited(id: string, resumeAt: string, status: WorkflowRun['status'] = '
   } satisfies Pick<WorkflowRun, 'id' | 'status' | 'metadata'>;
 }
 
-/** Each run's waiting node failed on the provider `providers` names for it, or on none. */
+/**
+ * Each run's waiting node failed on the provider `providers` names for it. A failure that names
+ * none still says in its text which provider limited it: only the recorded provider counts.
+ */
 const failures =
   (providers: Record<string, string | undefined>) => async (ids: readonly string[]) =>
     new Map(
@@ -33,7 +36,12 @@ const failures =
         const provider = providers[id];
         return [
           id,
-          [{ step_name: 'implement', data: provider === undefined ? {} : { provider } }],
+          [
+            {
+              step_name: 'implement',
+              data: provider === undefined ? { error: 'Claude usage limit reached' } : { provider },
+            },
+          ],
         ] as const;
       })
     );

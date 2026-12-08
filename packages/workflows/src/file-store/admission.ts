@@ -15,7 +15,7 @@ import {
   preparedWorkflowLaunchSchema,
   type ResourceStartDisposition,
 } from '../schemas/resource-start';
-import { drainableStarts } from '../host-start-decision';
+import { decideHostStarts, drainableStarts, usageLimitedStarts } from '../host-start-decision';
 import {
   compareCodeUnits,
   type ReusableCheckout,
@@ -23,6 +23,7 @@ import {
   type IResourceStartStore,
   type ResourceStartRequestInspection,
   type QueuedResourceStartInspection,
+  type UsageLimitedStart,
 } from '../resource-start-store';
 import { commit, readJson, readSnapshot, recoverBeforeRead } from './commit';
 import { createAdmissionTransaction, documentPaths } from './admission-transaction';
@@ -147,6 +148,33 @@ export function createFileAdmissionStore(
     listRefusedStarts: async () => [],
     // The file store keeps no run limit: `assertFileStoreConfiguration` refuses the key.
     getRunLimit: async () => null,
+    // Each resource drains on its own here (`drainableStarts`), so each is decided alone. The
+    // file store records no time a request was queued.
+    listUsageLimitedStarts: () =>
+      query(async tx => {
+        const resources = new Set<string>();
+        for (const path of await documentPaths(root, 'requests')) {
+          const row = await queueCandidate(path, requestSchema);
+          // An unreadable request is reported by the reads that list it, not here.
+          if ('data' in row && row.data.status === 'queued') resources.add(row.data.resource);
+        }
+        const held: UsageLimitedStart[] = [];
+        for (const resource of resources) {
+          const slot = await tx.occupancy(resource);
+          const order = slot.queue.map(start => start.id);
+          for (const hostId of new Set(slot.queue.map(start => start.hostId)))
+            for (const start of usageLimitedStarts(
+              decideHostStarts({
+                hostId,
+                slots: new Map([[resource, slot]]),
+                order,
+                room: Infinity,
+              })
+            ))
+              held.push({ ...start, queuedAt: null });
+        }
+        return held;
+      }),
     admitResourceStart: intent => write((tx, runs) => tx.admit(intent, runs)),
     admitPendingRun: ({ resource, capacity, launch }) =>
       write(tx => tx.admitPending(resource, capacity, preparedWorkflowLaunchSchema.parse(launch))),

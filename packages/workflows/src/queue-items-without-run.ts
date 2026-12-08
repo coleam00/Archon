@@ -25,6 +25,7 @@ import {
   refusedStartRef,
   stoppedItemRef,
   unreadableStartRef,
+  usageLimitedStartRef,
   waitItemRef,
 } from './attention-item-refs';
 import { refusalText } from './attention-text';
@@ -43,6 +44,7 @@ import {
   type RefusedStartQueueItem,
   type StoppedQueueItem,
   type UnreadableStartQueueItem,
+  type UsageLimitedStartQueueItem,
 } from './attention-queue';
 import { projectRef, projectRefForRun } from './project-ref';
 import type { AttentionQueueItemSources } from './run-queue-items';
@@ -551,6 +553,47 @@ export async function unreadableStartItems(
         hostId: start.hostId,
         behind: start.behind,
       },
+    });
+  }
+  return items;
+}
+
+/** The store reads a usage-limited start's queue item needs. */
+export type UsageLimitedStartItemStore = Pick<
+  IWorkflowStore,
+  'listUsageLimitedStarts' | 'getItem' | 'getItemPriority'
+>;
+
+/**
+ * The queued starts a provider's usage limit holds (`listUsageLimitedStarts`), as queue items,
+ * for `AttentionQueueSource.itemsWithoutRun`: each names its request, the provider, the reset
+ * and the paused run that waits for it. On its item, and in that item's project, when its item
+ * reads.
+ */
+export async function usageLimitedStartItems(
+  store: UsageLimitedStartItemStore
+): Promise<UsageLimitedStartQueueItem[]> {
+  const items: UsageLimitedStartQueueItem[] = [];
+  for (const start of await store.listUsageLimitedStarts()) {
+    const { item, priority } = await queueItemOf(store, start.itemId);
+    items.push({
+      kind: 'usage_limited_start',
+      ref: usageLimitedStartRef(start.requestId),
+      project: item === null ? null : projectRef(item.projectKey, null),
+      ...(item === null ? {} : { item }),
+      priority,
+      revision: 1,
+      labels: {},
+      pausedAt: start.queuedAt,
+      start: {
+        requestId: start.requestId,
+        resource: start.resource,
+        hostId: start.hostId,
+        workflow: start.workflow,
+      },
+      provider: start.usageLimit.provider,
+      resetAt: start.usageLimit.resumeAt,
+      heldBy: start.usageLimit.runId,
     });
   }
   return items;

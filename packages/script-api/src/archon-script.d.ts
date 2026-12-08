@@ -3171,6 +3171,33 @@ declare module 'archon:script' {
         readonly behind: number;
       };
     } | {
+      readonly kind: 'usage_limited_start';
+      readonly ref: string;
+      readonly project: {
+        readonly key: string;
+        readonly codebaseId: string | null;
+        readonly name: string;
+      } | null;
+      readonly item?: {
+        readonly id: string;
+        readonly projectKey: string;
+        readonly key: string;
+        readonly title?: string | null;
+      };
+      readonly priority: boolean;
+      readonly revision: number;
+      readonly labels: Readonly<Record<string, string>>;
+      readonly pausedAt: string | null;
+      readonly start: {
+        readonly requestId: string;
+        readonly resource: string;
+        readonly hostId: string;
+        readonly workflow: string;
+      };
+      readonly provider: string;
+      readonly resetAt: string;
+      readonly heldBy: string;
+    } | {
       readonly kind: 'no_waker';
       readonly ref: string;
       readonly project: {
@@ -4156,6 +4183,33 @@ declare module 'archon:script' {
           readonly hostId: string;
           readonly behind: number;
         };
+      } | {
+        readonly kind: 'usage_limited_start';
+        readonly ref: string;
+        readonly project: {
+          readonly key: string;
+          readonly codebaseId: string | null;
+          readonly name: string;
+        } | null;
+        readonly item?: {
+          readonly id: string;
+          readonly projectKey: string;
+          readonly key: string;
+          readonly title?: string | null;
+        };
+        readonly priority: boolean;
+        readonly revision: number;
+        readonly labels: Readonly<Record<string, string>>;
+        readonly pausedAt: string | null;
+        readonly start: {
+          readonly requestId: string;
+          readonly resource: string;
+          readonly hostId: string;
+          readonly workflow: string;
+        };
+        readonly provider: string;
+        readonly resetAt: string;
+        readonly heldBy: string;
       } | {
         readonly kind: 'no_waker';
         readonly ref: string;

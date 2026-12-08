@@ -36,6 +36,7 @@ const KIND_LABELS: Record<AttentionEntry['kind'], string> = {
   overdue_wait: 'Overdue wait',
   preparation_lost: 'Preparer gone',
   unreadable_start: 'Unreadable start',
+  usage_limited_start: 'Held for a usage limit',
   no_waker: 'No waker',
 };
 

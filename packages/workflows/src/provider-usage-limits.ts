@@ -12,8 +12,6 @@ import { limitFailureProvider } from './node-record-reader';
 import { readStartProviders, type PreparedWorkflowLaunch } from './schemas/prepared-launch';
 import { pausedUsageLimitWait } from './schemas/run-wait';
 import type { WorkflowRun } from './schemas/workflow-run';
-import { splitAttentionRead } from './schemas/attention-degraded';
-import type { IWorkflowStore } from './store';
 
 /** A provider's live usage limit: the paused run that waits for it and when it resets. */
 export interface UsageLimit {
@@ -61,16 +59,6 @@ export async function liveUsageLimits(
       limits.set(provider, { provider, runId, resumeAt });
   }
   return limits;
-}
-
-/** The install's live usage limits read through the store's run and event reads. */
-export async function readUsageLimits(
-  store: Pick<IWorkflowStore, 'listUnfinishedRuns' | 'listEventsForRuns'>,
-  now = Date.now()
-): Promise<ProviderUsageLimits> {
-  // A row that does not read records no wait this read could trust.
-  const runs = splitAttentionRead(await store.listUnfinishedRuns()).values;
-  return liveUsageLimits(runs, now, ids => store.listEventsForRuns(ids, ['node_failed']));
 }
 
 /**

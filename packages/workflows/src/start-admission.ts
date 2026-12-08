@@ -28,6 +28,7 @@ import {
   readAdmissionCheckoutGuard,
   readStartProviders,
   type InstallHold,
+  type ResourceStartIntent,
 } from './schemas/resource-start';
 import type { RunLimit } from './schemas/run-limit';
 import { readCapacityWait, type WorkflowRun } from './schemas/workflow-run';
@@ -213,4 +214,17 @@ export function storedBlocker(held: StartHeldBy | null): ResourceBlocker | null 
   if (held.holds === 'install') throw new Error('An install hold is not a stored blocker');
   if (held.holds === 'usage-limit') return { kind: 'run', id: held.usageLimit.runId };
   return held.holds === 'run-limit' ? held.blocker : { kind: held.kind, id: held.id };
+}
+
+/**
+ * The status a held binding start's request records under its binding's `overlap`. `skip`
+ * refuses the start, except when a provider's usage limit is what holds it: that clears by
+ * itself at a recorded reset, so the request queues in its place and the first drain after the
+ * reset admits it, rather than waiting for a fire that may not come.
+ */
+export function heldRequestStatus(
+  held: StartHeldBy,
+  overlap: ResourceStartIntent['overlap']
+): 'queued' | 'skipped' {
+  return overlap === 'skip' && held.holds !== 'usage-limit' ? 'skipped' : 'queued';
 }

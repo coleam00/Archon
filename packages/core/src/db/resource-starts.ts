@@ -4,7 +4,7 @@ import { WORKFLOW_NOTICE_LIMITS } from '@archon/workflows/workflow-notice';
 import { insertWorkflowEvent } from './workflow-events';
 import { z } from 'zod';
 import { DIRECT_START_HOST_ID, preparedBindingStart } from '@archon/workflows/resource-start-store';
-import { decideStart, storedBlocker } from '@archon/workflows/start-admission';
+import { decideStart, heldRequestStatus, storedBlocker } from '@archon/workflows/start-admission';
 import type {
   HeldPreparation,
   PreparedBindingInput,
@@ -118,19 +118,20 @@ async function admitResourceStartWithQuery(
 
   const launch = preparedWorkflowLaunchSchema.parse(intent.launch);
   const slot = await resourceStartOccupancy(query, intent.resource, capacity);
-  // The binding's caller checked the hold. `overlap` acts on whichever blocker holds the start.
+  // The binding's caller checked the hold. `overlap` acts on whichever blocker holds the start,
+  // except a usage limit (`heldRequestStatus`).
   // The run limit is read only when nothing else holds the start, as it decides only then:
   // its `ahead` reads the host's queue on every resource, which a burst of starts onto a busy
   // resource would otherwise pay once each. Unreadable, it is reported only then too.
   const resource = { slot, launch, hostId: intent.hostId, itemId };
-  const blocker = storedBlocker(
+  const held =
     decideStart({ resource }) ??
-      decideStart({
-        resource,
-        runLimit: await newStartRunLimitFact(query, intent.hostId, intent.resource),
-      })
-  );
-  const status = blocker && intent.overlap === 'skip' ? 'skipped' : 'queued';
+    decideStart({
+      resource,
+      runLimit: await newStartRunLimitFact(query, intent.hostId, intent.resource),
+    });
+  const blocker = storedBlocker(held);
+  const status = held && blocker ? heldRequestStatus(held, intent.overlap) : 'queued';
   await query(
     `INSERT INTO remote_agent_resource_start_requests
        (id, resource_key, host_id, overlap_policy, status, blocker_run_id, blocker_kind, launch, receipt_id, binding_id, item_id, start_limit, grants_limit)

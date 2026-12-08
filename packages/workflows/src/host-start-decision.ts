@@ -9,17 +9,20 @@ import {
   validQueuedStarts,
   type QueuedStart,
   type ResourceSlotOccupancy,
+  type UsageLimitedStart,
 } from './resource-start-store';
+import type { UsageLimit } from './provider-usage-limits';
 import { decideStart } from './start-admission';
 
 /**
  * One queued start of the host and what its drain does with it: admit it, or hold it, for
- * the run limit's room (`run-limit`), a provider's usage limit (`usage-limit`), or for its
- * resource's capacity, a checkout or its item (`resource`).
+ * the run limit's room (`run-limit`), a provider's usage limit (`usage-limit`, with the limit
+ * that holds it), or for its resource's capacity, a checkout or its item (`resource`).
  */
 export type HostStartVerdict = { start: QueuedStart; resource: string } & (
   | { verdict: 'admit' }
-  | { verdict: 'held'; by: 'run-limit' | 'usage-limit' | 'resource' }
+  | { verdict: 'held'; by: 'run-limit' | 'resource' }
+  | { verdict: 'held'; by: 'usage-limit'; usageLimit: UsageLimit }
 );
 
 /** One resource as the walk leaves it: its admitted starts hold a unit and their checkouts. */
@@ -72,9 +75,9 @@ export function decideHostStarts(input: {
     if (found === undefined) continue;
     const { entry, state } = found;
     // The room as a limit of that many more starts, of which the walk took `admitted`.
-    const by = heldBy(state, heldItems, entry.start, { limit: input.room, live: admitted });
-    if (by) {
-      verdicts.push({ ...entry, verdict: 'held', by });
+    const held = heldBy(state, heldItems, entry.start, { limit: input.room, live: admitted });
+    if (held) {
+      verdicts.push({ ...entry, verdict: 'held', ...held });
       continue;
     }
     admitted += 1;
@@ -90,7 +93,7 @@ function heldBy(
   heldItems: ReadonlyMap<string, string>,
   start: QueuedStart,
   runLimit: { limit: number; live: number }
-): 'run-limit' | 'usage-limit' | 'resource' | null {
+): { by: 'run-limit' | 'resource' } | { by: 'usage-limit'; usageLimit: UsageLimit } | null {
   const blocker = decideStart({
     resource: {
       slot: {
@@ -108,9 +111,8 @@ function heldBy(
     runLimit,
   });
   if (!blocker) return null;
-  return blocker.holds === 'run-limit' || blocker.holds === 'usage-limit'
-    ? blocker.holds
-    : 'resource';
+  if (blocker.holds === 'usage-limit') return { by: 'usage-limit', usageLimit: blocker.usageLimit };
+  return { by: blocker.holds === 'run-limit' ? 'run-limit' : 'resource' };
 }
 
 /**
@@ -150,4 +152,27 @@ export function drainableStarts(slot: ResourceSlotOccupancy, hostId: string): Qu
     order: slot.queue.map(start => start.id),
     room: Infinity,
   }).flatMap(verdict => (verdict.verdict === 'admit' ? [verdict.start] : []));
+}
+
+/**
+ * The starts `verdicts` hold for a provider's usage limit, each with that limit: what a report
+ * of usage-limited starts lists, as the next drain decides them. The store adds `queuedAt`.
+ */
+export function usageLimitedStarts(
+  verdicts: readonly HostStartVerdict[]
+): Omit<UsageLimitedStart, 'queuedAt'>[] {
+  return verdicts.flatMap(verdict =>
+    verdict.verdict === 'held' && verdict.by === 'usage-limit'
+      ? [
+          {
+            requestId: verdict.start.id,
+            resource: verdict.resource,
+            hostId: verdict.start.hostId,
+            workflow: verdict.start.launch.run.workflow_name,
+            itemId: verdict.start.itemId,
+            usageLimit: verdict.usageLimit,
+          },
+        ]
+      : []
+  );
 }

@@ -328,6 +328,7 @@ export function createWorkflowStore(): IWorkflowStore {
     listRefusedStarts,
     listCheckoutPaths,
     getRunLimit: installHold.getRunLimit,
+    listUsageLimitedStarts: installHold.listUsageLimitedStarts,
     admitResourceStart: resourceStarts.admitResourceStart,
     admitPendingRun: resourceStarts.admitPendingRun,
     pendingRunSlotFull,

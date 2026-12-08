@@ -1,13 +1,22 @@
 /**
  * The run limit's (`concurrency.runs`) part in admitting queued starts. A host's queued starts
  * are decided by one walk (`decideHostStarts`); the drain admits from it, a new start of the
- * host is ordered behind it, and the report of starts waiting for the limit reads it. So a
- * start is reported waiting for the limit only when the next drain holds it for that.
- * Without a limit, nothing here reads another resource or takes `lockAdmission`.
+ * host is ordered behind it, and the reports of starts waiting for the limit or for a
+ * provider's usage limit read it. So a start is reported waiting for either only when the next
+ * drain holds it for that. Without a limit, a drain here reads no other resource and takes no
+ * `lockAdmission`.
  */
-import { decideHostStarts, drainableStarts } from '@archon/workflows/host-start-decision';
+import {
+  decideHostStarts,
+  drainableStarts,
+  usageLimitedStarts,
+} from '@archon/workflows/host-start-decision';
 import type { HostStartVerdict } from '@archon/workflows/host-start-decision';
-import type { QueuedStart, ResourceSlotOccupancy } from '@archon/workflows/resource-start-store';
+import type {
+  QueuedStart,
+  ResourceSlotOccupancy,
+  UsageLimitedStart,
+} from '@archon/workflows/resource-start-store';
 import type { RunLimit } from '@archon/workflows/schemas/run-limit';
 import {
   lockResourceSlotForAdmission,
@@ -17,6 +26,7 @@ import {
   type TransactionQuery,
 } from './resource-slots';
 import { PRIORITY_ITEMS_CTE, queueOrderSql } from './item-priorities';
+import { toHydratedTimestamp } from './timestamps';
 
 /**
  * The decision for every queued start of `hostId`, in its queue order (`queueOrderSql`), with
@@ -88,13 +98,47 @@ export async function readRunLimitWaiting(
   const runLimit = await readRunLimit(query);
   if (!runLimit) return null;
   const room = Math.max(0, runLimit.limit - runLimit.live);
+  const waiting = (await queuedVerdicts(query, room, readOnly)).flatMap(verdict =>
+    verdict.verdict === 'held' && verdict.by === 'run-limit' ? [verdict.start.id] : []
+  );
+  return { limit: runLimit.limit, live: runLimit.live, waiting };
+}
+
+/**
+ * The queued starts a provider's usage limit holds now (`usageLimitedStarts`), each host read
+ * as its next drain reads it, in the run limit's room when one is set.
+ */
+export async function readUsageLimitedStarts(
+  query: TransactionQuery,
+  { readOnly = false }: { readOnly?: boolean } = {}
+): Promise<UsageLimitedStart[]> {
+  const runLimit = await readRunLimit(query);
+  const room = runLimit ? Math.max(0, runLimit.limit - runLimit.live) : Infinity;
+  const held = usageLimitedStarts(await queuedVerdicts(query, room, readOnly));
+  if (held.length === 0) return [];
+  const queued = await query<{ id: string; created_at: string | Date }>(
+    `SELECT id, created_at FROM remote_agent_resource_start_requests
+      WHERE id IN (${held.map((_, index) => `$${String(index + 1)}`).join(', ')})`,
+    held.map(start => start.requestId)
+  );
+  const queuedAt = new Map(
+    queued.rows.map(row => [String(row.id), toHydratedTimestamp(row.created_at).toISOString()])
+  );
+  return held.map(start => ({ ...start, queuedAt: queuedAt.get(start.requestId) ?? null }));
+}
+
+/** Every host's decision for its queued starts (`readHostDecision`), hosts in id order. */
+async function queuedVerdicts(
+  query: TransactionQuery,
+  room: number,
+  readOnly: boolean
+): Promise<HostStartVerdict[]> {
   const hosts = await query<{ host_id: string }>(
     `SELECT DISTINCT host_id FROM remote_agent_resource_start_requests
       WHERE status = 'queued' ORDER BY host_id`
   );
-  const waiting: string[] = [];
+  const verdicts: HostStartVerdict[] = [];
   for (const { host_id: hostId } of hosts.rows)
-    for (const verdict of await readHostDecision(query, hostId, room, undefined, readOnly))
-      if (verdict.verdict === 'held' && verdict.by === 'run-limit') waiting.push(verdict.start.id);
-  return { limit: runLimit.limit, live: runLimit.live, waiting };
+    verdicts.push(...(await readHostDecision(query, hostId, room, undefined, readOnly)));
+  return verdicts;
 }
