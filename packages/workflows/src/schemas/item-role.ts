@@ -6,6 +6,7 @@
  * run yet carries the role its prepared launch records, or none before preparation (`ItemStart`).
  */
 import type { StartCause } from './resource-start';
+import type { RunExitReason } from './run-terminal-reason';
 import { z } from 'zod';
 
 /**
@@ -44,25 +45,28 @@ export function observesItemRecorded(metadata: unknown): boolean {
 }
 
 /**
- * Set in the write that marks a top-level run failed when its failure stops no item: a run
- * that observes its item, or one on no item. Attention lists the run by it (`runFailedItems`),
- * since no stop shows it. A step's failure stops its item and is listed as that stop; a child
- * run's failure is its parent's. A resume removes the key, and so does the creation of a later
- * run that closes it. A run that failed before this key existed has none and is never listed.
+ * Set in the write that marks a top-level run failed when no stop shows its failure: a run
+ * that observes its item, one on no item, or one that failed at launch (`launch_failed`).
+ * Attention lists the run by it (`runFailedItems`), and closes it only by its own restart,
+ * resume or abandon. A step's ordinary failure stops its item and is listed as that stop, which
+ * any later step closes; a launch failure ran no node, so a later unrelated step must not hide
+ * it. A child run's failure is its parent's. A resume removes the key, and so does the creation
+ * of a later run that closes it. A run that failed before this key existed has none and is never
+ * listed here; a step's launch failure from before then is still listed as its item's stop.
  */
 export const RUN_FAILED_METADATA_KEY = 'run_failed';
 
 /** What a failing run's write adds to its metadata: the fact above, or nothing. */
-export function runFailedMetadata(run: {
-  item_id: string | null;
-  parent_run_id: string | null;
-  metadata: unknown;
-}): { [RUN_FAILED_METADATA_KEY]?: true } {
-  const stopsNoItem = run.item_id === null || observesItemRecorded(run.metadata);
-  return run.parent_run_id === null && stopsNoItem ? { [RUN_FAILED_METADATA_KEY]: true } : {};
+export function runFailedMetadata(
+  run: { item_id: string | null; parent_run_id: string | null; metadata: unknown },
+  exitReason: RunExitReason | undefined
+): { [RUN_FAILED_METADATA_KEY]?: true } {
+  const noStopShowsIt =
+    run.item_id === null || observesItemRecorded(run.metadata) || exitReason === 'launch_failed';
+  return run.parent_run_id === null && noStopShowsIt ? { [RUN_FAILED_METADATA_KEY]: true } : {};
 }
 
-/** Whether run metadata records a failure that stopped no item (`runFailedMetadata`). */
+/** Whether run metadata records a failure no stop shows (`runFailedMetadata`). */
 export function runFailedRecorded(metadata: Record<string, unknown>): boolean {
   return metadata[RUN_FAILED_METADATA_KEY] === true;
 }

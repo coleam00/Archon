@@ -546,7 +546,7 @@ export async function failWorkflowRun(
           id,
           JSON.stringify({
             error,
-            ...(locked && runFailedMetadata(locked)),
+            ...(locked && runFailedMetadata(locked, exitReason)),
             ...(changeSize !== undefined ? { [CHANGE_SIZE_METADATA_KEY]: changeSize } : {}),
             ...(exitReason !== undefined
               ? {

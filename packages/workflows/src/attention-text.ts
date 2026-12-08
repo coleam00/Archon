@@ -241,8 +241,9 @@ function failedLines(
 }
 
 /**
- * A failed run that stopped no item, one that observes its item or one on no item: its error,
- * why nothing else shows it, and the three ways to clear the entry. No step on an item clears it.
+ * A failed run no stop shows, one that observes its item, one on no item or one that failed at
+ * launch: its error, why nothing else shows it, and the three ways to clear the entry. No other
+ * step on an item clears it.
  */
 export function runFailedLines({
   failedIn: { runId, workflow },
@@ -253,7 +254,7 @@ export function runFailedLines({
     `${workflow} failed${error === null ? '' : `: ${oneLine(error)}`}`,
     item === undefined
       ? 'it ran on no item, so nothing else shows this failure'
-      : 'it only observes the item, so the item did not stop',
+      : 'no stop on the item shows this failure, and no other step on it clears it',
     `to clear this, start it again from its record: ${command(`run --supersedes ${runId}`)}`,
     `or resume it: ${command(`resume ${runId}`)}, or abandon it: ${command(`abandon ${runId}`)}`,
     `show the run: ${command(`get ${runId}`)}`,

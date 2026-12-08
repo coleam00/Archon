@@ -389,7 +389,7 @@ test('a failed run that observes its item says why, offers resume and abandon, a
   expect(card?.textContent).toContain(
     "inspect failed: Bash node 'review' failed: the provider refused the request"
   );
-  expect(card?.textContent).toContain('the item did not stop');
+  expect(card?.textContent).toContain('No stop on the item shows this failure');
   expect([...(card?.querySelectorAll('button') ?? [])].map(button => button.textContent)).toEqual([
     'Resume',
     'Abandon',
@@ -422,7 +422,7 @@ test('a failed run on no item says nothing else shows it', async () => {
   const card = root.querySelector('[data-attention-entry="run-failed:run-5"]');
   expect(card?.textContent).toContain("nightly failed: Script node 'sync' failed: exit 1");
   expect(card?.textContent).toContain('It ran on no item');
-  expect(card?.textContent).not.toContain('the item did not stop');
+  expect(card?.textContent).not.toContain('No stop on the item');
 });
 
 test('the item filter applies to stopped items, and a stop alone is not nothing open', async () => {

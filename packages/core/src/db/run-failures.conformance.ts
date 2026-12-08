@@ -12,6 +12,7 @@ import {
 } from '@archon/workflows/attention-queue';
 import { watchAttentionQueue, type AttentionStreamLine } from '@archon/workflows/attention-watch';
 import { readItemOfRun } from '@archon/workflows/item-read';
+import { runFailedLines } from '@archon/workflows/attention-text';
 import { LAUNCH_FAILED_REASON } from '@archon/workflows/schemas/run-terminal-reason';
 import { answerAttentionItem } from '../operations/attention-items';
 import { watchSource } from '../operations/attention-queue';
@@ -175,7 +176,7 @@ export function describeSqlRunFailureConformance(makeHarness: () => Promise<Harn
   });
 
   withHarness(
-    'a launch failure on a done item is listed once until a later run or an end closes it',
+    'a launch failure is listed once whatever its item, until its own restart or abandon',
     async harness => {
       const { store } = harness;
       // As a bound start's launch fails: the pending run, with its error and stop reason.
@@ -187,11 +188,10 @@ export function describeSqlRunFailureConformance(makeHarness: () => Promise<Harn
         });
         return id;
       };
-      const itemOf = async (runId: string) => (await store.getWorkflowRun(runId))?.item_id ?? '';
       const observer = await launchFailed('landed', 'pr-7', true);
       const step = await launchFailed('discoveries', 'pr-7', false);
       const onEnded = await launchFailed('landed', 'pr-8', true);
-      const dismissed = await launchFailed('discoveries', 'pr-9', false);
+      const onOpen = await launchFailed('discoveries', 'pr-9', false);
       await failOnItem(harness, 'build', 'pr-10');
       const projectKey =
         (await readItemOfRun(itemDeps(harness).queue, observer))?.item.projectKey ?? '';
@@ -205,15 +205,14 @@ export function describeSqlRunFailureConformance(makeHarness: () => Promise<Harn
           via: 'cli',
           fromRun: null,
         });
-      for (const runId of [onEnded, dismissed])
-        await store.recordItemEnd({
-          itemId: await itemOf(runId),
-          key: runId === onEnded ? 'pr-8' : 'pr-9',
-          reason: 'Not needed.',
-          via: 'cli',
-          by: { declared: 'maintainer' },
-          fromRun: null,
-        });
+      await store.recordItemEnd({
+        itemId: (await store.getWorkflowRun(onEnded))?.item_id ?? '',
+        key: 'pr-8',
+        reason: 'Not needed.',
+        via: 'cli',
+        by: { declared: 'maintainer' },
+        fromRun: null,
+      });
       const failedByRef = async () =>
         Object.fromEntries(
           (await listed(harness)).map(item => [
@@ -221,17 +220,31 @@ export function describeSqlRunFailureConformance(makeHarness: () => Promise<Harn
             item.kind === 'run_failed' || item.kind === 'stopped' ? item.failed : item.kind,
           ])
         );
-      // Each once, by its fixed reason. An end that holds after a step dismisses its stop; the
-      // ordinary failure on a merged item stays hidden.
+      // Each once, as run_failed, by its fixed reason; the ordinary failure on a merged item
+      // stays hidden.
       const masked = { error: LAUNCH_FAILED_REASON };
       expect(await failedByRef()).toEqual({
         [`run-failed:${observer}`]: masked,
-        [`stopped:${step}`]: masked,
+        [`run-failed:${step}`]: masked,
         [`run-failed:${onEnded}`]: masked,
+        [`run-failed:${onOpen}`]: masked,
       });
-      // `run --supersedes` starts a later run of the same workflow on the item.
+      // A step's launch failure names its restart and its dismissal.
+      const [stepEntry] = (await listed(harness)).filter(item => item.ref === `run-failed:${step}`);
+      if (stepEntry?.kind !== 'run_failed') throw new Error('Expected the step as run_failed');
+      const lines = runFailedLines(stepEntry).join('\n');
+      expect(lines).toContain(`run --supersedes ${step}`);
+      expect(lines).toContain(`abandon ${step}`);
+      // A step of another workflow on the item closes neither.
+      await createOnItem(harness, 'audit', 'pr-7');
+      await createOnItem(harness, 'audit', 'pr-9');
+      expect(Object.keys(await failedByRef()).sort()).toEqual(
+        [observer, step, onEnded, onOpen].map(id => `run-failed:${id}`).sort()
+      );
+      // `run --supersedes` starts a later run of the same workflow on the item; abandon cancels.
       await createOnItem(harness, 'landed', 'pr-7', true);
       await createOnItem(harness, 'discoveries', 'pr-7');
+      await store.cancelWorkflowRun(onOpen);
       expect(await failedByRef()).toEqual({ [`run-failed:${onEnded}`]: masked });
     }
   );

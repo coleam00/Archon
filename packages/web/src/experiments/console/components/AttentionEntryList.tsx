@@ -117,7 +117,7 @@ function RunFailedBody({
       <p className="whitespace-pre-wrap break-words">{failedReason(failedIn.workflow, failed)}</p>
       <p>
         {onItem
-          ? 'It only observes the item, so the item did not stop.'
+          ? 'No stop on the item shows this failure, and no other step on it clears it.'
           : 'It ran on no item, so nothing else shows this failure.'}
       </p>
       <StuckRunActions

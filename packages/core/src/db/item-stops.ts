@@ -160,10 +160,10 @@ export function stoppedItemRunsSql(scope?: { runs: number; items: number }): str
 }
 
 /**
- * The failed runs attention still tells of that stopped no item (`IWorkflowStore.listRunFailures`):
- * a run that observes its item, or a top-level run on no item (`runFailedMetadata`). Kept apart
- * from the stops above: no step on an item closes one, only a later run of its own workflow
- * (`laterRunOfSameWork`), its resume or its abandon.
+ * The failed runs attention still tells of that no stop shows (`IWorkflowStore.listRunFailures`):
+ * a run that observes its item, a top-level run on no item, or one that failed at launch
+ * (`runFailedMetadata`). Kept apart from the stops above: no step on an item closes one, only
+ * a later run of its own workflow (`laterRunOfSameWork`), its resume or its abandon.
  */
 export async function listRunFailures(
   runIds?: readonly string[]
