@@ -220,6 +220,20 @@ describe('an expanded card', () => {
     expect(html).not.toContain('Cancel');
   });
 
+  test('a run from a plugin platform shows the platform it was recorded with', () => {
+    const run = toRun({
+      id: 'plugin-run',
+      workflow_name: 'review',
+      codebase_id: null,
+      status: 'running',
+      started_at: '2026-12-07T00:00:00.000Z',
+      platform_type: 'matrix',
+    });
+    const html = render(run, true);
+    expect(html).toContain('title="Origin: matrix"');
+    expect(html).toContain('>matrix</span>');
+  });
+
   test('a run whose origin is not known shows no origin badge', () => {
     expect(render({ ...titledRun, origin: null }, true)).not.toContain('Origin:');
   });
