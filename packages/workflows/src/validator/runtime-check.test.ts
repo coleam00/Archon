@@ -36,6 +36,7 @@ mock.module('../defaults/bundled-defaults', () => ({
 
 mock.module('../command-validation', () => ({
   isValidCommandName: () => true,
+  WORKFLOW_NAME_RULE: 'mock workflow name rule',
 }));
 
 import { checkRuntimeAvailable, clearRuntimeCache } from './scripts';

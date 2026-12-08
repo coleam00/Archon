@@ -381,6 +381,86 @@ describe('loop configuration failure accounting', () => {
   }
 });
 
+describe('a failed attempt followed by a scheduled retry', () => {
+  const agent = { id: 'agent', kind: 'agent', source: { kind: 'inline', prompt: 'p' } } as const;
+  const start = startNodeExecution({
+    runId: 'run',
+    path: 'agent',
+    node: agent,
+    invocation: newNodeInvocation(),
+    provider: 'claude',
+  });
+  const failed = (record = start) =>
+    serializeNodeStateRecord(
+      finishNodeExecution(
+        record,
+        { status: 'failed', error: 'reset', failureKind: 'transient' },
+        { costUsd: 0.1 }
+      )
+    );
+  const retry: DagResumeEvent = {
+    step_name: 'agent',
+    event_type: 'node_retry_scheduled',
+    // A field this build does not know, as a newer writer may add: the row still reads.
+    data: {
+      nodeId: 'agent',
+      retry_class: 'transient',
+      retry_attempt: 1,
+      delay_ms: 1000,
+      written_by_newer_archon: { reason: 'x' },
+    },
+  };
+
+  it('is unresolved, with the attempt charged once', async () => {
+    const snapshot = await foldDagResumeSnapshot(
+      [serializeNodeStateRecord(start), failed(), retry],
+      'run'
+    );
+    expect(snapshot.failedNodes.has('agent')).toBe(false);
+    expect(snapshot.unresolvedNodeStarts).toEqual(new Set(['agent']));
+    expect(snapshot.budget.spendUsd).toBeCloseTo(0.1);
+    expect([...(snapshot.unfinishedInvocations?.values() ?? [])].map(m => m.invocation.id)).toEqual(
+      [start.invocation.id]
+    );
+  });
+
+  it('is failed once the last attempt fails with no retry after it', async () => {
+    const second = startNodeExecution({
+      runId: 'run',
+      path: 'agent',
+      node: agent,
+      invocation: start.invocation,
+      provider: 'claude',
+    });
+    const snapshot = await foldDagResumeSnapshot(
+      [
+        serializeNodeStateRecord(start),
+        failed(),
+        retry,
+        serializeNodeStateRecord(second),
+        failed(second),
+      ],
+      'run'
+    );
+    expect(snapshot.failedNodes.get('agent')).toEqual({ error: 'reset', failureKind: 'transient' });
+    expect(snapshot.unresolvedNodeStarts.size).toBe(0);
+  });
+
+  it('folds a node row whose data is not JSON by its type', async () => {
+    const snapshot = await foldDagResumeSnapshot(
+      [
+        { step_name: 'agent', event_type: 'node_completed', data: { node_output: 'ok' } },
+        { step_name: 'agent', event_type: 'node_failed', data: '{not json' },
+      ],
+      'run'
+    );
+    expect(snapshot.completedNodeOutputs.size).toBe(0);
+    expect(snapshot.failedNodes.get('agent')).toEqual({
+      error: 'the node failed in an earlier pass',
+    });
+  });
+});
+
 describe('rows the resume fold does not own', () => {
   for (const eventType of WORKTREE_SETUP_EVENT_TYPES) {
     it(`a ${eventType} row with a step name leaves a completed node completed`, async () => {

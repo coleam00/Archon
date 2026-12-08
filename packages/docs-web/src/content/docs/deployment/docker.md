@@ -142,7 +142,7 @@ CLAUDE_CODE_OAUTH_TOKEN=sk-ant-oat01-xxxxx
 # ARCHON_CODEX_ACCOUNT_ID=6a6a7ba6-...
 ```
 
-`.env.example` sets `CLAUDE_USE_GLOBAL_AUTH=true`. That flag only satisfies the server's startup check: it tells Archon to rely on a `claude /login` session, and a fresh container has none. Set a token or key. When one is set, Archon uses it whatever the flag says. See [AI Assistants](/getting-started/ai-assistants/) for every provider.
+With no token or key set, Claude falls back to a `claude /login` session, and a fresh container has none. Set a token or key. See [AI Assistants](/getting-started/ai-assistants/) for every provider.
 
 ### Server, domain and database
 
@@ -386,9 +386,9 @@ Use the same profiles you deployed with. The app applies schema changes on start
 
 ## Troubleshooting
 
-### App exits with `no_ai_credentials`
+### Startup logs `agent_credential_not_checked`
 
-The server found no Claude credential and no Codex credential. The log's `checked` field lists the env names it accepts for each provider. Set one of them; the Codex setup alternative needs two values, `ARCHON_CODEX_ID_TOKEN` and `ARCHON_CODEX_ACCESS_TOKEN`. See [AI credentials](#ai-credentials).
+The server sees no key or token in its env for that agent. It still starts; the warning's `checked` field lists the env names the agent reads. The agent may still authenticate through its own login, which the server does not check at startup: the four `ARCHON_CODEX_*` values become a Codex login when the container starts, so Codex warns here and still runs. A run whose agent cannot authenticate is refused before it starts. To check an agent's login, use **Check** on its card in **Settings**. See [AI credentials](#ai-credentials).
 
 ### Caddy fails with "not a directory"
 

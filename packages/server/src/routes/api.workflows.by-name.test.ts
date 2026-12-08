@@ -364,6 +364,26 @@ describe('a name discovery reports as a load error', () => {
   });
 });
 
+// The loader refuses `v1..2` but names it, so the project file is not `review`, and the
+// home workflow discovery lists under that name is the one GET returns.
+test('a project file refused under another declared name does not hide the home workflow', async () => {
+  await writeTree(home, {
+    'workflows/review.yaml':
+      'name: review\ndescription: Home review\nnodes:\n  - id: a\n    bash: echo a\n',
+  });
+  const dir = await project({
+    '.archon/workflows/review.yaml':
+      'name: "v1..2"\ndescription: Refused\nnodes:\n  - id: a\n    bash: echo a\n',
+  });
+  const response = await makeApp().request(`/api/workflows/review?cwd=${dir}`);
+  expect(response.status).toBe(200);
+  expect(await response.json()).toMatchObject({
+    source: 'global',
+    filename: 'review.yaml',
+    authored: { description: 'Home review' },
+  });
+});
+
 test('source=global saves and deletes the home file, even when a project file shadows it', async () => {
   await writeTree(home, { 'workflows/home-flow.yml': DEPLOY.replace('deploy', 'home-flow') });
   await project({ '.archon/workflows/home-flow.yaml': DEPLOY.replace('deploy', 'home-flow') });

@@ -243,7 +243,7 @@ export interface paths {
       };
       requestBody?: never;
       responses: {
-        /** @description Connections (metadata only) + connectable provider catalog */
+        /** @description Connections (metadata only) + connectable provider catalog. On a solo install a request without an identity gets install-level status with no connections. */
         200: {
           headers: {
             [name: string]: unknown;
@@ -322,15 +322,6 @@ export interface paths {
             'application/json': components['schemas']['Error'];
           };
         };
-        /** @description Per-user provider keys not enabled on this install */
-        404: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
       };
     };
     post?: never;
@@ -357,15 +348,6 @@ export interface paths {
         };
         /** @description Web auth required (X-Archon-User header missing) */
         401: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-        /** @description Per-user provider keys not enabled on this install */
-        404: {
           headers: {
             [name: string]: unknown;
           };
@@ -428,15 +410,6 @@ export interface paths {
             'application/json': components['schemas']['Error'];
           };
         };
-        /** @description Per-user provider keys not enabled on this install */
-        404: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
       };
     };
     delete?: never;
@@ -481,15 +454,6 @@ export interface paths {
         };
         /** @description Web auth required (X-Archon-User header missing) */
         401: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-        /** @description Per-user provider keys not enabled on this install */
-        404: {
           headers: {
             [name: string]: unknown;
           };
@@ -5215,6 +5179,56 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/providers/{id}/credential-check': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Check an agent's own login on this machine
+     * @description Runs the provider's native credential check (its CLI login, auth file or environment), which can start the provider process. GET /api/auth/providers never runs it, and reports an agent with no credential Archon can see as `not_checked`.
+     */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path: {
+          id: string;
+        };
+        cookie?: never;
+      };
+      requestBody?: never;
+      responses: {
+        /** @description The provider's answer; never a credential value */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['CredentialStatus'];
+          };
+        };
+        /** @description No registered provider has this id */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/api/codebases/{id}/environments': {
     parameters: {
       query?: never;
@@ -6091,12 +6105,12 @@ export interface components {
       | 'node_skipped_prior_success'
       | 'node_prior_cache_invalidated'
       | 'node_always_run_reset'
+      | 'node_retry_scheduled'
       | 'worktree_setup_started'
       | 'worktree_setup_completed'
       | 'worktree_setup_failed'
       | 'node_deferred_usage'
       | 'run_budget_work_unit'
-      | 'node_retry_scheduled'
       | 'provider_slot_wait'
       | 'script_tool_call'
       | 'loop_iteration_started'
@@ -6312,14 +6326,23 @@ export interface components {
       kind: 'api_key' | 'oauth';
       label: string | null;
     };
-    AgentCredentials: {
-      id: string;
-      displayName: string;
-      /** @enum {string} */
-      catalog: 'static' | 'dynamic';
-      ready: boolean;
-      credentials: components['schemas']['AgentCredentialStatus'][];
-    };
+    AgentCredentials:
+      | {
+          id: string;
+          displayName: string;
+          /** @enum {string} */
+          catalog: 'static';
+          /** @enum {string} */
+          readiness: 'ready' | 'not_checked';
+          credentials: components['schemas']['AgentCredentialStatus'][];
+        }
+      | {
+          id: string;
+          displayName: string;
+          /** @enum {string} */
+          catalog: 'dynamic';
+          credentials: components['schemas']['AgentCredentialStatus'][];
+        };
     AgentCredentialStatus: {
       vendor: string;
       displayName: string;
@@ -7402,13 +7425,6 @@ export interface components {
         node_id: string;
         provider: string;
       }[];
-      current_step_name: string | null;
-      total_steps: number | null;
-      /** @enum {string|null} */
-      current_step_status: 'running' | 'completed' | 'failed' | null;
-      agents_completed: number | null;
-      agents_failed: number | null;
-      agents_total: number | null;
       /** @description The inputs the run was invoked with (`--input`, the run route's `inputs`, a parent's `with:`), as text by name: not the pack settings and declared defaults `metadata.inputs` also holds. What re-running the run supplies again. Empty for a run started before runs recorded it. */
       supplied_inputs: {
         [key: string]: string;
@@ -13891,7 +13907,7 @@ export interface components {
             };
           };
         };
-        /** @description The engine's node states: the terminal record's when present, otherwise the engine fold over the events recorded so far. A loop body node holds its latest round. */
+        /** @description The engine's node states: the engine fold over the run's recorded events, also once the run has ended, so a terminal record saved under an older rule does not override it. A loop body node holds its latest round. */
         nodes: {
           node_id: string;
           /** @enum {string} */
@@ -15250,6 +15266,39 @@ export interface components {
       };
       contextWindow: number;
     };
+    CredentialStatus:
+      | {
+          /** @enum {string} */
+          state: 'usable';
+          /** @enum {string} */
+          source: 'archon' | 'native';
+        }
+      | {
+          /** @enum {string} */
+          state: 'not_connected';
+          /** @enum {string} */
+          source: 'archon' | 'native';
+        }
+      | {
+          /** @enum {string} */
+          state: 'unusable';
+          /** @enum {string} */
+          source: 'archon' | 'native';
+          evidence: string;
+        }
+      | {
+          /** @enum {string} */
+          state: 'check_failed';
+          /** @enum {string} */
+          source: 'archon' | 'native';
+          evidence: string;
+        }
+      | {
+          /** @enum {string} */
+          state: 'not_checked';
+          /** @enum {string} */
+          source: 'archon' | 'native';
+        };
     CodebaseEnvironmentsResponse: {
       environments: components['schemas']['IsolationEnvironment'][];
     };

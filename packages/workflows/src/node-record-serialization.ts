@@ -76,6 +76,13 @@ export const serializedNodeDataSchema = z.object({
   invalidating_deps: z.array(z.string()).optional(),
   aggregate: z.boolean().optional(),
   iteration: z.number().optional(),
+  /** `node_retry_scheduled`: the authored node id, the retry class, the one-based retry
+   * attempt, the effective retry budget and the backoff before the next attempt. */
+  nodeId: z.string().optional(),
+  retry_class: z.string().optional(),
+  retry_attempt: z.number().optional(),
+  max_retries: z.number().optional(),
+  delay_ms: z.number().optional(),
   output_type: z.string().optional(),
   status: z.string().optional(),
   maxIterations: z.number().optional(),
@@ -132,10 +139,22 @@ export function isReplayEvent(eventType: string): eventType is NodeReplayEventTy
   return nodeReplayEventTypes.has(eventType);
 }
 
+const nodeExecutionEventTypes = new Set<string>(Object.values(NODE_EXECUTION_EVENT_TYPES));
+/** Whether a row of this type records an execution of its own, with invocation lineage. */
+export function isExecutionEvent(eventType: string): eventType is NodeExecutionEventType {
+  return nodeExecutionEventTypes.has(eventType);
+}
+
+/**
+ * An attempt failed and the retry loop scheduled another. Neither an execution nor a
+ * replay: it carries no lineage, and it leaves its node running (`nodeStateOfEvent`).
+ */
+export const NODE_RETRY_SCHEDULED_EVENT_TYPE = 'node_retry_scheduled';
+
 export interface SerializedNodeEvent {
   workflow_run_id: string;
   step_name: string;
-  event_type: NodeExecutionEventType | NodeReplayEventType;
+  event_type: NodeExecutionEventType | NodeReplayEventType | typeof NODE_RETRY_SCHEDULED_EVENT_TYPE;
   data: SerializedNodeData;
 }
 

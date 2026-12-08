@@ -37,10 +37,12 @@ const NO_PR: PrLookup = { state: 'NONE' };
 const UNAVAILABLE: PrLookup = { state: 'UNAVAILABLE' };
 
 /**
- * Look up the most recent PR for a branch in the GitHub remote.
+ * Look up the PR for a branch in the GitHub remote: an open one when there is one, else the
+ * most recent.
  *
  * Returns:
- *   - MERGED / CLOSED / OPEN with the PR's head commit if a PR exists with that head branch
+ *   - OPEN with the PR's head commit if an open PR exists with that head branch
+ *   - else MERGED / CLOSED with the head commit of the most recent PR with that head branch
  *   - NONE if no PR exists or the remote is not GitHub
  *   - UNAVAILABLE if remote inspection or gh failed, or its output could not be read
  *
@@ -86,7 +88,21 @@ export async function getPrState(
   }
   const { selector } = target;
 
-  let result: PrLookup = NO_PR;
+  // An open PR is asked for on its own: the newest PR for a head name can be a closed one
+  // that hides an older open PR, and an open PR is what keeps a checkout.
+  let result = await queryBranchPr(selector, branch, 'open', repoPath);
+  if (result.state === 'NONE') result = await queryBranchPr(selector, branch, 'all', repoPath);
+  cache?.set(cacheKey, result);
+  return result;
+}
+
+/** The newest PR with head `branch` in `state` on the repository `selector` names. */
+async function queryBranchPr(
+  selector: string,
+  branch: BranchName,
+  state: 'open' | 'all',
+  repoPath: RepoPath
+): Promise<PrLookup> {
   try {
     const { stdout } = await execFileAsync(
       'gh',
@@ -98,7 +114,7 @@ export async function getPrState(
         '--head',
         branch,
         '--state',
-        'all',
+        state,
         '--json',
         'state,headRefOid',
         '--limit',
@@ -109,29 +125,24 @@ export async function getPrState(
     const parsed: unknown = JSON.parse(stdout);
     if (!Array.isArray(parsed)) throw new Error('Invalid branch PR response');
     const first: unknown = parsed[0];
-    if (parsed.length === 0) {
-      result = NO_PR;
-    } else if (
+    if (parsed.length === 0) return NO_PR;
+    if (
       isRecord(first) &&
       (first.state === 'MERGED' || first.state === 'CLOSED' || first.state === 'OPEN') &&
       typeof first.headRefOid === 'string' &&
       first.headRefOid.length > 0
     ) {
-      result = { state: first.state, headSha: first.headRefOid };
-    } else {
-      getLog().warn({ branch, repoPath }, 'isolation.pr_state_unreadable');
-      result = UNAVAILABLE;
+      return { state: first.state, headSha: first.headRefOid };
     }
+    getLog().warn({ branch, repoPath }, 'isolation.pr_state_unreadable');
+    return UNAVAILABLE;
   } catch (error) {
     getLog().warn(
       { branch, repoPath, stage: 'query', code: errorCode(error) },
       'isolation.pr_state_lookup_failed'
     );
-    result = UNAVAILABLE;
+    return UNAVAILABLE;
   }
-
-  cache?.set(cacheKey, result);
-  return result;
 }
 
 export type CommitPrLookup =

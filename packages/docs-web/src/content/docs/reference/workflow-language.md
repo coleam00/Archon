@@ -64,7 +64,7 @@ The same tree works under `~/.archon/workflows/` for home-scoped workflows. Exis
 
 | Field | Description |
 |-------|-------------|
-| `name` | Required. The name you run the workflow by. |
+| `name` | Required. The name you run the workflow by, in the CLI and over the HTTP API. It is one name, or one folder and a name joined by `/` (`review`, `triage/review`); no part may be empty, start with `.`, or contain `..` or `\`. A workflow whose name breaks this rule does not load: it is reported as a load error. An installed pack's workflow is run as `owner/pack:<entrypoint>`, so the rule does not apply to its `name:`. |
 | `description` | Required. Shown by `archon workflow list` and read by the chat assistant when it picks a workflow, so say what the workflow does, when to use it and when not to. |
 | `nodes` | Required. The node list; see [Node fields](#node-fields). |
 | `provider`, `model` | Default provider and model for AI nodes. See [Model configuration](#model-configuration). |
@@ -266,7 +266,7 @@ Every fork is immutable: the source and each resumer's session stay exactly as t
 
 - Source and consumer must resolve to the same provider.
 - Claude, Codex and Pi support immutable forks. A provider that omits the fork capability does not.
-- Both rules use the providers the nodes resolve to, so a `model:` tier or alias counts: `archon validate workflows` reports a mismatch, or a consumer provider without `sessionFork`, as an error on the consumer, and a run refuses to start before any node runs. The workflow still loads, because loading does not know the install's config defaults, tiers or aliases.
+- Both rules use the providers the nodes resolve to, so a `model:` tier or alias counts: `archon validate workflows` reports a mismatch, or a consumer provider without `sessionFork`, as an error on the consumer, and a run refuses to start before any node runs. A resumed run judges only the consumers it may run again, and a source it may reuse also on the provider its session was recorded on. The workflow still loads, because loading does not know the install's config defaults, tiers or aliases.
 - A missing handle for the node to fork, unavailable prior context, missing branch handle, or provider that reuses the source session fails the node. Named resume never falls back to a fresh session.
 - Two parallel consumers may name the same source; each receives its own branch while the source remains unchanged.
 - Run resume restores these private handles for completed nodes, every completed resumer and a completed group's owner sessions included, so a pause or process restart does not lose declared ancestry. Each node's full session ID is recorded on its node record; transcripts and logs carry at most an eight-character preview.
@@ -1038,7 +1038,7 @@ A `quota_exhausted` failure is never retried in the same window, but when the pr
 
 Capacity failures (`overloaded`) get at least five retries: six provider attempts with delay centers of 45, 90, 180, 300 and 300 seconds. Each delay has ±50% jitter; the 300-second cap applies before jitter, so a wait can reach 450 seconds. The nominal total wait is 15 minutes 15 seconds, excluding provider execution time. Node `delay_ms` does not change this schedule, including a loop policy with zero delay. The larger budget applies only while the current failure is capacity; ordinary transient failures keep their own budget. Rate limits keep their existing five-retry minimum and flat 45-second delay with ±50% jitter; once a rate limit occurs, that larger budget remains for the rest of the iteration or node attempt sequence. A rate limit that still refuses the node after those retries does not fail the run: the run pauses on the provider-limit wait (attention queue kind [`usage_limit`](/getting-started/operate/)) and continues from that node by itself.
 
-Each retry wait is logged and recorded as `node_retry_scheduled`, with the node path, class, one-based retry attempt, effective budget and delay; loop retries also record the iteration. Exhaustion preserves the provider failure and message. These are retry delays, not a deadline that ends a run.
+Each retry wait is logged and recorded as `node_retry_scheduled`, with the node path, class, one-based retry attempt, effective budget and delay; loop retries also record the iteration. The failed attempt keeps its own record (`node_failed`, or `loop_iteration_failed` for a loop iteration), but the scheduled retry after it leaves the node running, not failed: a run cancelled or interrupted during the wait shows the node as running, and resuming an interrupted run runs it again. Exhaustion preserves the provider failure and message. These are retry delays, not a deadline that ends a run.
 
 Claude's typed `overloaded` code and Codex's `serverOverloaded` map to `overloaded`. Generic server errors and HTTP 503 do not establish capacity: Pi classifies a 503 as `transient` like any other 5xx, and capacity-looking prose stays `unknown`.
 
@@ -2427,8 +2427,8 @@ underscores, or hyphens. Values may be any JSON value (string, number, boolean, 
 object) and are inserted verbatim into prompt text during load-time expansion: they are
 **never expressions**: nothing is evaluated, computed, or interpreted. A string value is
 spliced in as text exactly as written; a non-string value keeps its logical type wherever the channel
-is typed (a nested `with:` value position, `INPUTS_*` env delivery) and splices as its
-canonical JSON text into text surfaces. An inserted `$node.output` reference
+is typed (a nested `with:` value position) and arrives as its canonical JSON text on text
+surfaces, including `INPUTS_*` environment variables and a script's `input()`. An inserted `$node.output` reference
 remains a reference and resolves through the normal runtime output substitution. A missing
 input referenced by the block is a load error. Whether **extra** caller keys are allowed
 depends on whether the block declares `inputs:` (see

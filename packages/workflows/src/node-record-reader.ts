@@ -12,7 +12,7 @@ import {
 import {
   DEFERRED_NODE_USAGE_EVENT_TYPE,
   isPersistedExecType,
-  isReplayEvent,
+  isExecutionEvent,
   type NodeExecutionEventType,
   serializedDeferredNodeUsageDataSchema,
   serializedNodeDataSchema,
@@ -26,7 +26,7 @@ export interface NodeRecordEventEnvelope {
   workflow_run_id: string;
   step_name?: string | null;
   event_type: string;
-  data: unknown;
+  data?: unknown;
 }
 
 export interface ReadNodeRecordEvent {
@@ -139,6 +139,36 @@ export function readNodeRecordData(value: unknown): Record<string, unknown> {
   return eventDataSchema.parse(typeof value === 'string' ? JSON.parse(value) : (value ?? {}));
 }
 
+/**
+ * A stored row's data, or undefined after a warning when it is not JSON. Every fold of a
+ * run's node rows treats such a row the same way: unreadable, so it folds by its type only
+ * and the rows after it still count. A JSON.parse error message quotes the rejected input,
+ * which may hold user text, so the warning carries the error's name and the data's length,
+ * never the error or the data.
+ */
+export function readNodeRowData(
+  runId: string,
+  row: { step_name?: string | null; data?: unknown }
+): Record<string, unknown> | undefined {
+  if (typeof row.data !== 'string') return readNodeRecordData(row.data);
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(row.data);
+  } catch (parseErr) {
+    getLog().warn(
+      {
+        errorName: (parseErr as Error).name,
+        dataLength: row.data.length,
+        runId,
+        stepName: row.step_name,
+      },
+      'db.workflow_dag_node_output_parse_failed'
+    );
+    return undefined;
+  }
+  return readNodeRecordData(parsed);
+}
+
 function projectSerializedData(raw: Record<string, unknown>): SerializedNodeData {
   const projected: Record<string, unknown> = {};
   for (const [key, schema] of Object.entries(serializedNodeDataSchema.shape)) {
@@ -210,11 +240,9 @@ export function readNodeRecordEvent(
     path: envelope.step_name,
   });
   const data = projectSerializedData(raw);
-  // A replay row carries no execution of its own, so its metadata keys are never read.
-  const hasMetadata =
-    !isReplayEvent(eventType) && metadataKeys.some(key => Object.hasOwn(raw, key));
+  // A replay or retry row carries no execution of its own, so its metadata keys are never read.
   let metadata: NodeExecutionMetadata | undefined;
-  if (hasMetadata) {
+  if (isExecutionEvent(eventType) && metadataKeys.some(key => Object.hasOwn(raw, key))) {
     if (requiredMetadataKeys.some(key => !Object.hasOwn(raw, key)))
       throw new Error('Node execution metadata is incomplete');
     const lifecycle = lifecycleFor(eventType, data);

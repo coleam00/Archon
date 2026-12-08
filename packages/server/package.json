@@ -155,8 +155,6 @@
       "src/index.boot.test.ts"
     ],
     [
-      "src/boot/claude-auth-posture.test.ts",
-      "src/boot/codex-auth-posture.test.ts",
       "src/boot/cleanup-env.test.ts"
     ],
     [

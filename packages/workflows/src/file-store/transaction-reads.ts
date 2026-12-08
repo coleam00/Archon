@@ -330,12 +330,6 @@ export function createTransactionReads(
           parent_platform_id: null,
           active_nodes: [],
           queued_nodes: [],
-          current_step_name: null,
-          current_step_status: null,
-          total_steps: null,
-          agents_completed: null,
-          agents_failed: null,
-          agents_total: null,
         });
       }
       return { runs: listed, total: filtered.length, counts };
