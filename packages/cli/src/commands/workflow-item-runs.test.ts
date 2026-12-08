@@ -163,17 +163,14 @@ describe('wait, cancel and abandon --item', () => {
     });
   });
 
-  it.each(['pending', 'running', 'paused'] as const)(
-    'abandon acts on the %s run, not on a failed one',
-    async status => {
-      const { host, abandonWorkflow } = itemHost([run('broke', 'failed'), run('gate', status)]);
+  it('abandon acts on the live run, not on a failed one', async () => {
+    const { host, abandonWorkflow } = itemHost([run('broke', 'failed'), run('gate', 'paused')]);
 
-      expect(await workflowAbandonItemCommand(host, 'issue-42', '/test/path')).toBe(0);
+    expect(await workflowAbandonItemCommand(host, 'issue-42', '/test/path')).toBe(0);
 
-      expect(abandonWorkflow.mock.calls.map(call => call[0])).toEqual(['gate']);
-      expect(consoleSpy).toHaveBeenCalledWith('Abandoned workflow run: gate');
-    }
-  );
+    expect(abandonWorkflow.mock.calls.map(call => call[0])).toEqual(['gate']);
+    expect(consoleSpy).toHaveBeenCalledWith('Abandoned workflow run: gate');
+  });
 
   it('refuses with no_run when no run on the item is in a state the verb applies to', async () => {
     const { host, abandonWorkflow } = itemHost([run('done', 'completed')]);

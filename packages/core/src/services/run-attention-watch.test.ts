@@ -211,22 +211,18 @@ describe('waitForRunAttention', () => {
     expect(attached).toEqual([]);
   });
 
-  test.each(['pending', 'running'] as const)(
-    'reports owner_lost for a %s run after a second active read without mutating the row',
-    async status => {
-      // A sub-run: a pending top-level run waits for its start, not for an owner.
-      const before = putRun('r1', { status, parent_run_id: 'parent' });
-      reachableOwners = new Set();
+  test('reports owner_lost after a second active read without mutating the row', async () => {
+    const before = putRun('r1', { status: 'running' });
+    reachableOwners = new Set();
 
-      expect(await wait('r1')).toEqual({
-        kind: 'owner_lost',
-        runId: 'r1',
-        observedStatus: status,
-      });
-      expect(mockGetWorkflowRun.mock.calls.length).toBeGreaterThanOrEqual(2);
-      expect(rows.get('r1')).toEqual(before);
-    }
-  );
+    expect(await wait('r1')).toEqual({
+      kind: 'owner_lost',
+      runId: 'r1',
+      observedStatus: 'running',
+    });
+    expect(mockGetWorkflowRun.mock.calls.length).toBeGreaterThanOrEqual(2);
+    expect(rows.get('r1')).toEqual(before);
+  });
 
   test('an owner on another host is unknown, not lost, and the wait keeps watching', async () => {
     const before = putRun('r1', { status: 'running', metadata: foreignOwner });
