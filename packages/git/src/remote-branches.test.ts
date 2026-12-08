@@ -95,7 +95,8 @@ describe('remote branch reads', () => {
     const stall = join(root, 'stall.sh');
     writeFileSync(stall, '#!/bin/sh\nexec sleep 3 2>/dev/null\n');
     chmodSync(stall, 0o755);
-    git(local, 'config', 'remote.origin.uploadpack', stall);
+    // Git runs this value through a shell, so a path with a space must be quoted.
+    git(local, 'config', 'remote.origin.uploadpack', `'${stall}'`);
     const started = performance.now();
     const read = await inspectRemoteBranch(target(local), 'main', { timeoutMs: 300 });
     expect(performance.now() - started).toBeLessThan(2500);

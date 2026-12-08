@@ -134,6 +134,9 @@ describe('git utilities', () => {
       if (read.status !== 'unavailable') return;
       expect(read.evidence).toContain('timed out after 10s');
       expect(read.evidence).not.toContain('exited with code');
+      // The 10 s the evidence names is the deadline the read actually ran under.
+      const lsRemote = execSpy.mock.calls.find(([, args]) => args.includes('ls-remote'));
+      expect(lsRemote?.[2]?.timeout).toBe(10_000);
       expect(read.evidence).not.toContain('private-token');
     });
     test('remote inspection scopes credentials, sanitizes failures, and leaves native helpers available without credentials', async () => {
@@ -178,11 +181,11 @@ describe('git utilities', () => {
     test.each(['a*', 'a?b', 'a[b', '-x'])(
       'refuses branch name %j before the remote is read',
       async name => {
-        // The spy calls through, so git's own check-ref-format judges the name.
         await expect(
           git.inspectRemoteBranch({ kind: 'url', url: 'https://git.example.com/repo' }, name)
         ).rejects.toBeInstanceOf(git.InvalidBaseBranchError);
-        expect(execSpy.mock.calls.some(([, args]) => args.includes('ls-remote'))).toBe(false);
+        // Refused before any git runs, not by git's own check-ref-format.
+        expect(execSpy).not.toHaveBeenCalled();
       }
     );
     test('local failures propagate before querying a remote', async () => {

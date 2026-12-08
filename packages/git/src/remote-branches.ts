@@ -37,8 +37,13 @@ export class InvalidBaseBranchError extends Error {
   }
 }
 
+/**
+ * Refuse a name git would not accept as a branch. An option (`-x`) or a glob (`*`, `?`,
+ * `[`, which would match other refs as a pattern) is refused before any git runs;
+ * `check-ref-format` judges the rest.
+ */
 export async function validateBranchName(branch: string): Promise<void> {
-  if (!branch.trim() || branch !== branch.trim() || branch.startsWith('-'))
+  if (!branch.trim() || branch !== branch.trim() || branch.startsWith('-') || /[*?[]/.test(branch))
     throw new InvalidBaseBranchError(branch);
   try {
     const { stdout } = await execFileAsync('git', ['check-ref-format', '--branch', branch], {
@@ -86,9 +91,10 @@ export async function inspectRemoteDefaultBranch(
 
 /**
  * Whether the remote has branch `name`. The name is validated first, so it cannot become
- * an option or a glob. The server sends its branches only, not pull refs or tags; a
- * pattern matches the tail of a ref (`refs/heads/foo` also returns
- * `refs/heads/x/refs/heads/foo`), so only an exact match counts.
+ * an option or a glob. Over protocol v2 the server sends its branches only, not pull refs
+ * or tags; over v0 it sends everything and only the output is filtered. A pattern matches
+ * the tail of a ref (`refs/heads/foo` also returns `refs/heads/x/refs/heads/foo`), so
+ * only an exact match counts.
  */
 export async function inspectRemoteBranch(
   target: RemoteBranchTarget,
@@ -97,9 +103,10 @@ export async function inspectRemoteBranch(
 ): Promise<RemoteBranchPresence> {
   await validateBranchName(name);
   const ref = `refs/heads/${name}`;
-  // A positional pattern only filters what git prints. `--heads` is what makes git send
-  // `ref-prefix refs/heads/`, so the server leaves out everything else. (`--branches` is
-  // its newer name, from git 2.46; `--heads` also runs on the git the image ships.)
+  // A positional pattern only filters what git prints. Over protocol v2, `--heads` is what
+  // makes git send `ref-prefix refs/heads/`, so the server leaves out everything else; v0
+  // has no ref-prefix and still sends every ref. (`--branches` is its newer name, from
+  // git 2.46; `--heads` also runs on the git the image ships.)
   const read = await lsRemote(
     target,
     source => ['--heads', '--quiet', '--', source, ref],
