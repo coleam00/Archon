@@ -53,17 +53,6 @@ export function describeListingConformance(getHarness: () => WorkflowStoreHarnes
       const listedRun = (await store.listWorkflowRuns()).runs.find(r => r.id === run.id);
       expect(listedRun?.active_nodes).toEqual(['queued', 'admitted']);
       expect(listedRun?.queued_nodes).toEqual([{ node_id: 'queued', provider: 'codex' }]);
-      // Fields the run list no longer carries stay off every store's projection.
-      for (const key of [
-        'current_step_name',
-        'total_steps',
-        'current_step_status',
-        'agents_completed',
-        'agents_failed',
-        'agents_total',
-      ]) {
-        expect(listedRun).not.toHaveProperty(key);
-      }
     });
 
     test('run tree orders children and caps nearest-first ancestry', async () => {

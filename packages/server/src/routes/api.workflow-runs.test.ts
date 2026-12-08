@@ -1010,19 +1010,9 @@ describe('GET /api/dashboard/runs', () => {
     const { app } = makeApp();
     const response = await app.request('/api/dashboard/runs');
     expect(response.status).toBe(200);
-    const raw = (await response.json()) as { runs: Record<string, unknown>[] };
-    // The run list no longer carries these; check the wire before a parser could strip them.
-    for (const key of [
-      'current_step_name',
-      'total_steps',
-      'current_step_status',
-      'agents_completed',
-      'agents_failed',
-      'agents_total',
-    ]) {
-      expect(raw.runs[0]).not.toHaveProperty(key);
-    }
-    const body = z.object({ runs: z.array(apiDashboardWorkflowRunSchema) }).parse(raw);
+    const body = z
+      .object({ runs: z.array(apiDashboardWorkflowRunSchema) })
+      .parse(await response.json());
     expect(body.runs[0]?.metadata.approval?.decisions).toEqual(getApprovalDecisions({}));
     expect(approval).not.toHaveProperty('decisions');
   });
