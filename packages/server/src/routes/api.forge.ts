@@ -13,6 +13,7 @@ import {
   prRefFromAudits,
   type WorkItemAnswer,
 } from '@archon/adapters/forge-host';
+import { redactCredentialText } from '@archon/paths/credential-redaction';
 import { maskRemoteCredentials } from '@archon/paths/git-remote';
 import type { IWorkflowStore } from '@archon/workflows/store';
 import { splitAttentionRead } from '@archon/workflows/schemas/attention-degraded';
@@ -28,12 +29,20 @@ import {
   CHANGES_KEPT,
   type ForgeAnswerFile,
   ISSUES_KEPT,
+  changeKey,
   issueKey,
   type Kept,
   keepBounded,
-  remoteKey,
-  RUN_KEY_PREFIX,
 } from './forge-answer-file';
+
+/**
+ * A forge's failure text as it may be kept, logged and returned: it can echo the remote or the
+ * change URL it was asked with, credentials included.
+ */
+const redactReason = (reason: string, ...addresses: (string | null)[]): string =>
+  redactCredentialText(reason, {
+    addresses: addresses.filter((address): address is string => !!address),
+  });
 
 /** The most issues, and the most changes, one request asks about. */
 const SUBJECTS_MAX = 100;
@@ -270,7 +279,7 @@ type ShownAnswer = Omit<ChangeAnswer, 'run'>;
  * lookup in flight per change, a merged answer kept, any other for `CHANGE_TTL_MS` and served
  * stale while it refreshes. A cold lookup slower than the wait answers `pending` for that
  * request only; a lookup that failed answers `unknown` and is cached like any other. A change
- * at a URL is keyed by its project's remote as `remoteKey` holds it and the URL, so an answer
+ * at a URL is keyed by its project's remote and the URL as `changeKey` holds them, so an answer
  * kept for one project is never served to another, whose lookup is scoped to its own
  * repository; a run that named no URL is keyed by that run, so two such items never share an
  * answer. The URL is the run's, else the forge's (the record's, when recorded); the
@@ -289,9 +298,7 @@ export function changeStateCache(
   const waitMs = deps.waitMs ?? WAIT_MS;
   const lookups = limiter(CHANGE_LOOKUPS);
   const keyOf = (change: Change, remote: string | null): string =>
-    change.kind === 'url'
-      ? `${remoteKey(remote ?? '')}|${change.url}`
-      : `${RUN_KEY_PREFIX}${change.run}`;
+    change.kind === 'url' ? changeKey(remote, change.url) : `run:${change.run}`;
   const answers = keyedOnce(
     (
       _key: string,
@@ -311,16 +318,22 @@ export function changeStateCache(
             reason: (error as Error).message,
           })
         )
-        .then(answer => {
-          if (answer.merged === 'unknown')
-            getLog().warn(
-              {
-                remote: maskRemoteCredentials(remote ?? ''),
-                change: change.kind === 'url' ? change.url : `${RUN_KEY_PREFIX}${change.run}`,
-                reason: answer.reason,
-              },
-              'forge_change_state_unknown'
-            );
+        .then(found => {
+          if (found.merged !== 'unknown') return found;
+          const url = change.kind === 'url' ? change.url : null;
+          const answer =
+            found.reason === undefined
+              ? found
+              : { ...found, reason: redactReason(found.reason, remote, url) };
+          getLog().warn(
+            {
+              remote: maskRemoteCredentials(remote ?? ''),
+              change:
+                change.kind === 'url' ? maskRemoteCredentials(change.url) : `run:${change.run}`,
+              reason: answer.reason,
+            },
+            'forge_change_state_unknown'
+          );
           return answer;
         });
     },
@@ -410,12 +423,13 @@ function issueCache(
       remote: string | null,
       stale: boolean
     ): Promise<WorkItemAnswer> =>
-      (stale ? refreshes : lookups)(() => deps.viewWorkItem(number, remote)).then(answer => {
-        if ('unknown' in answer)
-          getLog().warn(
-            { remote: maskRemoteCredentials(remote ?? ''), issue: number, reason: answer.unknown },
-            'forge_issue_unknown'
-          );
+      (stale ? refreshes : lookups)(() => deps.viewWorkItem(number, remote)).then(found => {
+        if (!('unknown' in found)) return found;
+        const answer = { ...found, unknown: redactReason(found.unknown, remote) };
+        getLog().warn(
+          { remote: maskRemoteCredentials(remote ?? ''), issue: number, reason: answer.unknown },
+          'forge_issue_unknown'
+        );
         return answer;
       }),
     now,
