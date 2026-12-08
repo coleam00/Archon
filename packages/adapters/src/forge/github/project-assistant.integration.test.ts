@@ -1,5 +1,4 @@
 import { afterAll, expect, mock, test } from 'bun:test';
-import { createHmac } from 'node:crypto';
 import { mkdir, mkdtemp, realpath, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -55,8 +54,7 @@ expect(
   ]).exited
 ).toBe(0);
 const registration = await registerRepository(repository);
-const secret = 'test-secret';
-const adapter = new GitHubAdapter({ kind: 'pat', token: 'unused' }, secret, {
+const adapter = new GitHubAdapter({ kind: 'pat', token: 'unused' }, 'test-secret', {
   acquireLock: async () => ({ status: 'started' as const, turnId: 'turn-1' }),
 });
 
@@ -72,7 +70,7 @@ afterAll(async () => {
 });
 
 async function deliver(number: number): Promise<void> {
-  const payload = JSON.stringify({
+  const event = {
     action: 'created',
     repository: {
       name: 'repo',
@@ -91,9 +89,8 @@ async function deliver(number: number): Promise<void> {
     },
     comment: { body: '@Archon run it', user: { login: 'operator' } },
     sender: { login: 'operator' },
-  } satisfies WebhookEvent);
-  const signature = `sha256=${createHmac('sha256', secret).update(payload).digest('hex')}`;
-  await adapter.handleWebhook(payload, signature, `delivery-${String(number)}`, 'issue_comment');
+  } satisfies WebhookEvent;
+  await adapter.handleWebhook(event, `delivery-${String(number)}`, 'issue_comment');
 }
 
 test('a new forge conversation resolves repository configuration before persisting its provider', async () => {
