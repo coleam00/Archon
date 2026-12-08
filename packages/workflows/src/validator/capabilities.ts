@@ -55,6 +55,26 @@ function ignoredFieldHint({ field, source }: IgnoredField): string {
 }
 
 /**
+ * A workflow-level field a provider ignores is the workflow's finding, reported once per
+ * provider that ignores it, however many of its nodes run there.
+ */
+function pushWorkflowIgnoredField(
+  validation: ResourceValidation,
+  field: string,
+  provider: string
+): void {
+  const message = `Workflow-level ${field} is ignored where the workflow runs on ${provider}, which doesn't support it.`;
+  if (validation.issues.some(issue => issue.nodeId === undefined && issue.message === message))
+    return;
+  validation.issues.push({
+    level: 'warning',
+    field,
+    message,
+    hint: ignoredFieldHint({ field, source: 'workflow' }),
+  });
+}
+
+/**
  * What the run decides about the node's provider, reported before it runs: named
  * capabilities the provider cannot load fail the run, and fields it does not support
  * are ignored with a warning. Both come from the run's own decisions.
@@ -98,6 +118,10 @@ export function validateProviderCapabilities(
     envVars: validation.config?.env,
   });
   for (const entry of ignored) {
+    if (entry.source === 'workflow') {
+      pushWorkflowIgnoredField(validation, entry.field, invocation.provider);
+      continue;
+    }
     issues.push({
       level: 'warning',
       nodeId,

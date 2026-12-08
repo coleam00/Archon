@@ -1,6 +1,6 @@
 import { userAiPrefsRefusals } from '../run-preflight';
 import type { DagNode } from '../schemas';
-import { isWorkflowScoped } from '../compiled-command';
+import { isWorkflowScoped, readComposedMeta } from '../compiled-command';
 import { readAuthoredWorkflowModel } from '../node-model-resolution';
 import { buildBaseAiProfile, UserAiPrefsError } from '../base-ai-profile';
 import { isAliasRef, resolveModelRef } from '../model-validation';
@@ -98,9 +98,14 @@ export function validateWorkflowModel(
   if (model) validateModelRef(validation, model);
 }
 
-/** Check a node's own model ref; one pushed from the workflow is checked at workflow level. */
+/**
+ * Check a node's model ref. One this workflow's own scope pushed is checked once at
+ * workflow level; one an included workflow's scope pushed is checked on the node, since
+ * this workflow's authored `model:` is not that ref.
+ */
 export function validateNodeModel(validation: ResourceValidation, node: DagNode): void {
-  if (!('model' in node) || !node.model || isWorkflowScoped(node, 'model')) return;
+  if (!('model' in node) || !node.model) return;
+  if (isWorkflowScoped(node, 'model') && readComposedMeta(node) === undefined) return;
   if (validation.requiresPortableModelRefs && isAliasRef(node.model)) {
     validation.issues.push({
       level: 'error',

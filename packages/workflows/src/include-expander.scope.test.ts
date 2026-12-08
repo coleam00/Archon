@@ -5,7 +5,12 @@ import type { DagNode } from './schemas';
 import { wf, mapOf, nodeById } from './include-expander.fixtures';
 import { readWorkflowScopedFields } from './compiled-command';
 import { collapseWorkflowScope } from './include/workflow-scope';
-import { readAuthoredWorkflowModel } from './node-model-resolution';
+import {
+  readAuthoredWorkflowModel,
+  resolveNodeModel,
+  resolveWorkflowModelScope,
+} from './node-model-resolution';
+import { buildAiProfile } from './model-validation';
 
 describe('expandWorkflowIncludes — where a workflow-level model: travels (#1764)', () => {
   const collapse = (w: WorkflowDefinition): DagNode[] =>
@@ -151,5 +156,30 @@ describe('which nodes the workflow scope reaches, and the record of what it push
       );
     }
     expect(readAuthoredWorkflowModel(again)).toEqual({ provider: 'codex', model: 'gpt-5' });
+  });
+
+  test('a loop node takes an AI turn, so it inherits the workflow model and its provider', () => {
+    // The bash node is the negative control: it reaches no provider and inherits nothing.
+    const aiProfile = buildAiProfile('claude', {
+      repoAliases: { '@x': { provider: 'codex', model: 'gpt-5' } },
+    });
+    const expanded = expandWorkflowIncludes(
+      mapOf({
+        ...wf('loops', [
+          { id: 'iterate', loop: { prompt: 'Work', until: 'DONE', max_iterations: 1 } },
+          { id: 'shell', bash: 'echo hi' },
+        ]),
+        model: '@x',
+      })
+    ).workflows.get('loops')!;
+    const scope = resolveWorkflowModelScope(expanded, 'claude', {}, aiProfile);
+
+    const loop = nodeById(expanded, 'iterate')!;
+    expect(loop.model).toBe('@x');
+    expect(resolveNodeModel(loop, scope, {}, aiProfile)).toMatchObject({
+      provider: 'codex',
+      model: 'gpt-5',
+    });
+    expect(nodeById(expanded, 'shell')?.model).toBeUndefined();
   });
 });
