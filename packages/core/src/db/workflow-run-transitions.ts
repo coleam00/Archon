@@ -62,7 +62,6 @@ import {
   lockRunCheckout,
   getLog,
   lockedRunRow,
-  normalizeMetadata,
 } from './workflow-run-shared';
 import {
   insertTerminalWorkflowEvent,
@@ -547,12 +546,7 @@ export async function failWorkflowRun(
           id,
           JSON.stringify({
             error,
-            ...(locked === undefined
-              ? {}
-              : runFailedMetadata({
-                  ...locked,
-                  metadata: normalizeMetadata(locked.metadata, { workflowRunId: id }),
-                })),
+            ...(locked && runFailedMetadata(locked)),
             ...(changeSize !== undefined ? { [CHANGE_SIZE_METADATA_KEY]: changeSize } : {}),
             ...(exitReason !== undefined
               ? {
@@ -742,11 +736,7 @@ export async function requestOperatorPause(
     return await getDatabase().withTransaction(async query => {
       const row = await lockedRunRow(query, id);
       const write =
-        row &&
-        operatorPauseRequestWrite(
-          { status: row.status, metadata: normalizeMetadata(row.metadata, { workflowRunId: id }) },
-          requested
-        );
+        row && operatorPauseRequestWrite({ status: row.status, metadata: row.metadata }, requested);
       if (write?.metadata) {
         await query(
           `UPDATE remote_agent_workflow_runs
@@ -779,7 +769,7 @@ export async function pauseWorkflowRunForOperator(
           {
             id,
             status: row.status,
-            metadata: normalizeMetadata(row.metadata, { workflowRunId: id }),
+            metadata: row.metadata,
           },
           claimId,
           new Date().toISOString()

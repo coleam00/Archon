@@ -8,7 +8,8 @@ import type { WorkflowRunStatus } from '@archon/workflows/schemas/workflow-run';
 import { ResumeCheckoutReleasedError } from '@archon/workflows/store';
 import { getDatabaseType, getDialect } from './connection';
 import type { TransactionQuery } from './resource-slots';
-export { normalizeMetadata } from './workflow-run-normalization';
+import { normalizeMetadata } from './workflow-run-normalization';
+export { normalizeMetadata };
 import { readWorkflowRunStatus } from './workflow-run-status';
 
 /** Lazy-initialized logger (deferred so test mocks can intercept createLogger) */
@@ -19,8 +20,8 @@ export function getLog(): ReturnType<typeof createLogger> {
 }
 
 /**
- * Read one run row for a read-merge-write of its metadata. SQLite holds its write lock
- * from BEGIN, so the merge acts on the row it read.
+ * Read one run row for a read-merge-write of its metadata, normalized as a run read
+ * normalizes it. SQLite holds its write lock from BEGIN, so the merge acts on the row it read.
  */
 export async function lockedRunRow(
   query: TransactionQuery,
@@ -28,7 +29,7 @@ export async function lockedRunRow(
 ): Promise<
   | {
       status: WorkflowRunStatus;
-      metadata: unknown;
+      metadata: Record<string, unknown>;
       item_id: string | null;
       parent_run_id: string | null;
     }
@@ -44,7 +45,13 @@ export async function lockedRunRow(
     [id]
   );
   const row = result.rows[0];
-  return row ? { ...row, status: readWorkflowRunStatus(id, row.status) } : undefined;
+  return row
+    ? {
+        ...row,
+        status: readWorkflowRunStatus(id, row.status),
+        metadata: normalizeMetadata(row.metadata, { workflowRunId: id }),
+      }
+    : undefined;
 }
 
 /**

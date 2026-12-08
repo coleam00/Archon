@@ -35,7 +35,7 @@ import { insertWorkflowEvent } from './workflow-events';
 import { stepRun } from './item-step';
 import { closeRunFailuresBefore } from './item-stops';
 import { getWorkflowRun } from './workflow-run-reads';
-import { getLog, lockedRunRow, normalizeMetadata } from './workflow-run-shared';
+import { getLog, lockedRunRow } from './workflow-run-shared';
 
 /**
  * Write-once run checkout baseline (#3305). The `IS NULL` guard makes the first value
@@ -71,7 +71,7 @@ export async function setToolCallAttention(
   const changed = await getDatabase().withTransaction(async query => {
     const row = await lockedRunRow(query, runId);
     if (row?.status !== 'running') return false;
-    const metadata = normalizeMetadata(row.metadata, { workflowRunId: runId });
+    const metadata = row.metadata;
     const combined = replaceStreamToolCallAttention(
       metadata[TOOL_CALL_ATTENTION_METADATA_KEY],
       streamId,
