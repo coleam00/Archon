@@ -779,7 +779,7 @@ describe('a body the forge stored differently', () => {
   });
 
   test('a write that is not a body write carries no verdict', async () => {
-    expect((await dispatch(ready, 'normalizing')).audit).not.toHaveProperty('bodyStored');
+    expect((await dispatch(ready, 'normalizing')).audit.bodyStored).toBeUndefined();
   });
 
   test.each(writes.filter(request => request.op.endsWith('comment.upsert')))(

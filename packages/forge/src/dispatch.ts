@@ -786,7 +786,6 @@ function finish(
   retries: number,
   started: number
 ): ForgeDispatchResult {
-  const bodyStored = storedBody(request, response);
   const audit = forgeOperationAuditSchema.parse({
     operationId: request.operationId,
     operation: request.op,
@@ -795,7 +794,7 @@ function finish(
     result: forgeAuditResponse(response),
     retries,
     durationMs: Math.max(0, performance.now() - started),
-    ...(bodyStored ? { bodyStored } : {}),
+    bodyStored: storedBody(request, response),
   });
   return { response, plugin, audit };
 }

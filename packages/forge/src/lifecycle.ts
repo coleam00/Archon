@@ -12,6 +12,7 @@
 
 import { z } from 'zod';
 import {
+  contentDigestSchema as digest,
   forgeSubjectRefSchema,
   gitObjectIdSchema,
   prRefSchema,
@@ -23,12 +24,6 @@ import {
 import { checkSelectionSchema, selectedChecksSchema } from './checks';
 
 const text = z.string().min(1);
-/**
- * A sha256 hex digest, as every digest field of a write receipt is. The host no longer
- * compares every one with a digest of its own, so the shape is what keeps a plugin that
- * puts text in one from carrying it into the run's audit.
- */
-const digest = z.string().regex(/^[0-9a-f]{64}$/, 'must be a sha256 hex digest');
 
 /** Branch names and object IDs stay separate facts for every consumer. */
 export const forgePrRecordSchema = prRefSchema.extend({
@@ -678,11 +673,6 @@ export const workItemCommentsSchema = z.object({
   workitem: subjectRecordSchema,
   comments: z.array(workItemCommentSchema),
 });
-/**
- * `bodyDigest` in every write receipt is the sha256 of the body the forge stored, as read
- * back. It may differ from the request's when the forge rewrites Markdown; the host accepts
- * the write and records that it was stored differently.
- */
 export const commentRecordSchema = z.object({
   ref: prRefSchema,
   id: text,
@@ -690,6 +680,8 @@ export const commentRecordSchema = z.object({
   bodyDigest: digest,
 });
 export type ForgeCommentRecord = z.infer<typeof commentRecordSchema>;
+// Receipt `bodyDigest`s are of the stored body; `markerDigest` proves the upsert (upsertProvesMarker).
+const upsertReceipt = { comment: commentRecordSchema, markerDigest: digest.optional() };
 
 /** The repository or item addressed by a mutation. */
 export const mutationTargetSchema = z.union([prRefSchema, repoRefSchema]);
@@ -761,7 +753,6 @@ export const mutationResultSchemas = [
       workitem: workItemRecordSchema,
       markerDigest: digest,
       titleDigest: digest,
-      // The stored body's digest, as on every write receipt (see commentRecordSchema).
       bodyDigest: digest,
       // The item's labels as read back, fresh or recovered. Must hold every name the request
       // named; a plugin that predates the field then fails the response check rather than
@@ -823,26 +814,15 @@ export const mutationResultSchemas = [
   z.object({ op: prCreateRequestSchema.shape.op, value: appliedPrSchema }),
   z.object({
     op: prEditBodyRequestSchema.shape.op,
-    // `bodyDigest` is the stored body's, as read back (see commentRecordSchema).
     value: appliedSchema.extend({ pr: forgePrRecordSchema, bodyDigest: digest }),
   }),
   z.object({ op: prReadyRequestSchema.shape.op, value: appliedPrSchema }),
   z.object({ op: prDraftRequestSchema.shape.op, value: appliedPrSchema }),
   z.object({ op: prCloseRequestSchema.shape.op, value: appliedPrSchema }),
-  // `markerDigest` is the digest of the stored comment's first line: what proves the comment
-  // is the request's marked one. The host requires it; it is optional only so audit records
-  // written before it still parse.
-  z.object({
-    op: commentUpsertRequestSchema.shape.op,
-    value: appliedSchema.extend({ comment: commentRecordSchema, markerDigest: digest.optional() }),
-  }),
+  z.object({ op: commentUpsertRequestSchema.shape.op, value: appliedSchema.extend(upsertReceipt) }),
   z.object({
     op: workItemCommentUpsertRequestSchema.shape.op,
-    value: appliedSchema.extend({
-      workitem: subjectRecordSchema,
-      comment: commentRecordSchema,
-      markerDigest: digest.optional(),
-    }),
+    value: appliedSchema.extend({ workitem: subjectRecordSchema, ...upsertReceipt }),
   }),
   // `reason` is the close reason as read back after the write.
   z.object({
@@ -882,7 +862,6 @@ export const mutationResultSchemas = [
   }),
   z.object({
     op: workItemEditBodyRequestSchema.shape.op,
-    // `bodyDigest` is the stored body's, as read back (see commentRecordSchema).
     value: appliedSchema.extend({ workitem: workItemRecordSchema, bodyDigest: digest }),
   }),
   // `digest` is the sha256 hex of the stored bytes; `changed: false` means the forge
