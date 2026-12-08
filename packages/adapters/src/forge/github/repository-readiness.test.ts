@@ -21,7 +21,7 @@ import { randomUUID } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { access, mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { removeTempTree } from '@archon/paths/test-utils';
+import { captureStubLogOutput, removeTempTree } from '@archon/paths/test-utils';
 
 const mockLogger = {
   fatal: mock(() => undefined),
@@ -201,6 +201,7 @@ describe('ensureRepoReady', () => {
       GH_TOKEN: process.env.GH_TOKEN,
       GITHUB_TOKEN: process.env.GITHUB_TOKEN,
     };
+    const logOutput = captureStubLogOutput(mockLogger);
     try {
       for (const key of ['GH_TOKEN', 'GITHUB_TOKEN'] as const) {
         if (env[key] === undefined) delete process.env[key];
@@ -216,7 +217,9 @@ describe('ensureRepoReady', () => {
           ? { credentials: { username: 'x-access-token', password: env.expected } }
           : undefined
       );
+      expect(logOutput.output()).not.toBe('');
     } finally {
+      logOutput.restore();
       for (const key of ['GH_TOKEN', 'GITHUB_TOKEN'] as const) {
         if (savedTokens[key] === undefined) delete process.env[key];
         else process.env[key] = savedTokens[key];

@@ -2,7 +2,15 @@ import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, readdir, writeFile, unlink } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { hostname, tmpdir } from 'node:os';
-import { captureStubLogOutput, removeTempTree, trackTempRoots } from '@archon/paths/test-utils';
+import {
+  assertTokenAbsent,
+  captureOutput,
+  captureStubLogOutput,
+  errorText,
+  githubTokenSentinel,
+  removeTempTree,
+  trackTempRoots,
+} from '@archon/paths/test-utils';
 import {
   clearPlatformPolicies,
   retainsWorkspace,
@@ -651,6 +659,58 @@ describe('server ARCHON_BASE_PATH', () => {
       delete process.env.ARCHON_BASE_PATH;
       if (webUiDev !== undefined) process.env.WEB_UI_DEV = webUiDev;
     }
+  });
+});
+
+/**
+ * Token hygiene of server boot: the `server boot` path of `token-hygiene.test.ts`, kept here
+ * because `startServer` runs on this file's stubs for the rest of startup. Each case boots with
+ * the PATs it names set to distinctive values and fails, naming the case, when either value
+ * is in a log line, a console or stream write, or the boot error.
+ */
+describe('token hygiene: server boot', () => {
+  const PAT_SETS = [['GH_TOKEN'], ['GITHUB_TOKEN'], ['GH_TOKEN', 'GITHUB_TOKEN']] as const;
+  const app = {
+    GITHUB_APP_ID: '123',
+    GITHUB_APP_PRIVATE_KEY: 'test-key',
+    WEBHOOK_SECRET: 'test-webhook',
+  };
+  const CASES = [
+    ...PAT_SETS.map(keys => ({
+      branch: 'PAT start',
+      keys,
+      env: { WEBHOOK_SECRET: 'test-webhook' },
+    })),
+    ...PAT_SETS.map(keys => ({ branch: 'App and PAT refusal', keys, env: app })),
+    { branch: 'PAT without a webhook secret', keys: ['GH_TOKEN'] as const, env: {} },
+  ].map(entry => ({ ...entry, where: `server boot [${entry.keys.join(' + ')}, ${entry.branch}]` }));
+
+  test.each(CASES)('$where', async ({ where, keys, env }) => {
+    const tokens = keys.map(key => githubTokenSentinel(key, where));
+    const set = { ...env, ...Object.fromEntries(keys.map((key, index) => [key, tokens[index]])) };
+    Object.assign(process.env, set);
+    const captured = captureOutput();
+    const logOutput = captureStubLogOutput(logger);
+    const serveSpy = stubServe();
+    let failure: unknown;
+    try {
+      const { startServer } = await import('./index');
+      await startServer({ port: 12345 });
+    } catch (error) {
+      captured.record(errorText(error));
+      failure = error;
+    } finally {
+      serveSpy.mockRestore();
+      logOutput.restore();
+      captured.restore();
+      for (const key of Object.keys(set)) delete process.env[key];
+    }
+    for (const token of tokens) assertTokenAbsent(captured, token, where);
+    const refused = env === app;
+    // The token is not in the failure: the checks above would have thrown first.
+    if (refused !== (failure !== undefined)) throw failure ?? new Error('expected a refusal');
+    if (refused && !errorText(failure).includes(`PAT mode (${keys[0]})`))
+      throw new Error('expected the refusal to name the key');
   });
 });
 

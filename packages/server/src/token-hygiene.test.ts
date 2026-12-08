@@ -5,8 +5,11 @@
  * GITHUB_TOKEN or as an App installation token, on a success, refusal or failure branch.
  * It captures every log line (after the logger's redaction), every `console` and stream
  * write, and the text the path returns or throws, and fails naming the path when the token
- * is in any of them, whole or as URL userinfo. The CLI's paths are in the CLI package's
- * `token-hygiene.test.ts`, on the same harness from `@archon/paths/test-utils`.
+ * is in any of them, whole or as URL userinfo. Two groups of cases live elsewhere on the same
+ * harness from `@archon/paths/test-utils`: the CLI's paths in the CLI package's
+ * `token-hygiene.test.ts` (the server does not depend on the CLI), and server boot through
+ * `startServer` in `index.boot.test.ts`, whose `mock.module` stubs for the rest of startup
+ * would replace the real modules every case here runs.
  *
  * A new token source registers with the redactor (`registerSecret`) and gets a case here.
  * It gets no token-absence assertion of its own.
@@ -59,7 +62,7 @@ const { ConversationLockManager, createGitHubAppAuthProvider, getLinkedIssueNumb
   await import('@archon/core');
 const { registerGitHubAppAuthProvider } = await import('@archon/core/workflows/store-adapter');
 const clone = await import('@archon/core/handlers/clone');
-const { installCredentialHelper } = await import(
+const { installCredentialHelper, installCredentialHelperScript } = await import(
   '@archon/core/github-auth/credential-helper-install'
 );
 const git = await import('@archon/git');
@@ -89,8 +92,15 @@ let barePath: string;
 const fake = {
   /** The token the App installation-token endpoint mints. */
   appToken: '',
+  /** `refuse` answers the installation-token request with GitHub's 403. */
+  mint: 'ok' as 'ok' | 'refuse',
   git: 'ok' as 'ok' | 'deny' | 'echo',
   api: 'ok' as 'ok' | 'refuse',
+  /**
+   * What `/internal/git-credential` answers the installed credential helper: the token, a
+   * 500 whose body names it, or a 200 that names it without the `token` field.
+   */
+  credential: 'ok' as 'ok' | 'fail' | 'shapeless',
 };
 
 const pkt = (line: string): string => (line.length + 4).toString(16).padStart(4, '0') + line;
@@ -107,10 +117,22 @@ function presented(request: Request): string {
 function fakeGitHub(request: Request): Response | Promise<Response> {
   const url = new URL(request.url);
   const path = url.pathname;
+  if (path === '/internal/git-credential') {
+    if (fake.credential === 'ok') return Response.json({ token: fake.appToken });
+    if (fake.credential === 'fail')
+      return new Response(`no token: ${fake.appToken} expired`, { status: 500 });
+    return Response.json({ tok: fake.appToken });
+  }
   if (path.startsWith('/api/v3/')) {
     const api = path.slice('/api/v3'.length);
     if (/^\/repos\/[^/]+\/[^/]+\/installation$/.test(api)) return Response.json({ id: 1 });
     if (api === '/app/installations/1/access_tokens') {
+      if (fake.mint === 'refuse') {
+        return Response.json(
+          { message: 'Resource not accessible by integration' },
+          { status: 403 }
+        );
+      }
       const expires = new Date(Date.now() + 3_600_000).toISOString();
       return Response.json({ token: fake.appToken, expires_at: expires }, { status: 201 });
     }
@@ -327,8 +349,17 @@ async function rejection(captured: CapturedOutput, promise: Promise<unknown>): P
 
 interface Branch {
   forms: readonly GitHubTokenForm[];
-  /** Drive the path; record whatever it returns or throws that a caller could print. */
-  run(token: string, form: GitHubTokenForm, captured: CapturedOutput): Promise<void>;
+  /**
+   * Drive the path; record whatever it returns or throws that a caller could print.
+   * `another` gives a further token of a form, checked for absence like `token`, for a
+   * branch that holds two at once.
+   */
+  run(
+    token: string,
+    form: GitHubTokenForm,
+    captured: CapturedOutput,
+    another: (form: GitHubTokenForm) => string
+  ): Promise<void>;
 }
 
 interface TokenPath {
@@ -419,6 +450,46 @@ function prView(host: string) {
   };
 }
 
+/** The App dependency a run's credential resolution takes, minting from the fake host. */
+function appInstallations(provider = appProvider()) {
+  return {
+    resolveInstallationToken: (owner: string, repo: string) =>
+      provider.getInstallationToken(owner, repo),
+    installCliShim: () => binDir,
+  };
+}
+
+/**
+ * Run `installCredentialHelper` on `repoPath` with git's `failAt`-th config write failing the
+ * way git does, repeating the command line with the credential URL in it.
+ */
+async function failingRewrite(
+  failAt: number,
+  repoPath: string,
+  captured: CapturedOutput
+): Promise<void> {
+  const exec = git.execFileAsync;
+  let writes = 0;
+  const spy = spyOn(git, 'execFileAsync').mockImplementation(async (file, args, options) => {
+    if ((args.includes('--replace-all') || args.includes('--add')) && ++writes === failAt) {
+      throw Object.assign(new Error(`Command failed: git ${args.join(' ')}`), {
+        code: 128,
+        cmd: args.join(' '),
+        stderr: args.join(' '),
+      });
+    }
+    return exec(file, args, options);
+  });
+  try {
+    const result = await installCredentialHelper(repoPath);
+    must(result.kind === 'failed', 'a failed rewrite');
+    captured.record(JSON.stringify(result));
+    if (result.kind === 'failed') captured.record(errorText(result.error));
+  } finally {
+    spy.mockRestore();
+  }
+}
+
 function setMode(name: 'plugin-mode' | 'gh-mode', mode: 'ok' | 'fail'): void {
   writeFileSync(join(fixtureDir, name), mode);
 }
@@ -500,29 +571,6 @@ const PATHS: TokenPath[] = [
         ],
       ])
     ),
-  },
-  {
-    name: 'server boot',
-    branches: {
-      'App and PAT refusal': {
-        forms: PAT_FORMS,
-        run: async (token, form, captured) => {
-          appEnv();
-          process.env[form] = token;
-          const error = await rejection(captured, startPlatformAdapters(platformContext()));
-          must(errorText(error).includes(`PAT mode (${form})`), 'the refusal to name the key');
-        },
-      },
-      'PAT without a webhook secret starts no adapter': {
-        forms: PAT_FORMS,
-        run: async (token, form, captured) => {
-          process.env[form] = token;
-          const adapters = await startPlatformAdapters(platformContext());
-          must(adapters.github === null, 'no adapter');
-          captured.record(JSON.stringify(adapters));
-        },
-      },
-    },
   },
   {
     name: 'GitHub adapter startup',
@@ -741,6 +789,16 @@ const PATHS: TokenPath[] = [
           captured.record('minted');
         },
       },
+      'mint refused after an earlier token': {
+        forms: ['app'],
+        run: async (token, _form, captured) => {
+          fake.appToken = token;
+          const provider = appProvider();
+          must((await provider.getInstallationToken('acme', 'widget')) === token, 'a mint');
+          fake.mint = 'refuse';
+          await rejection(captured, provider.getInstallationToken('acme', 'other'));
+        },
+      },
       'git-credential endpoint answers and refuses': {
         forms: ['app'],
         run: async (token, _form, captured) => {
@@ -780,7 +838,7 @@ const PATHS: TokenPath[] = [
         },
       },
       'credential helper strips a token from the remote': {
-        forms: ['app'],
+        forms: ['GH_TOKEN', 'app'],
         run: async token => {
           const repoPath = join(process.env.ARCHON_HOME ?? '', 'helper-repo');
           await run(['init', '-q', repoPath]);
@@ -791,37 +849,67 @@ const PATHS: TokenPath[] = [
           must((await installCredentialHelper(repoPath)).kind === 'installed', 'an install');
         },
       },
-      'credential helper rewrite fails': {
-        forms: ['app'],
-        run: async (token, _form, captured) => {
-          const repoPath = join(process.env.ARCHON_HOME ?? '', 'helper-repo');
-          await run(['init', '-q', repoPath]);
-          await run(
-            ['remote', 'add', 'origin', `http://x-access-token:${token}@${ghe}/acme/widget.git`],
-            repoPath
-          );
-          const exec = git.execFileAsync;
-          // Git's failure message repeats the command line, credential and all.
-          const spy = spyOn(git, 'execFileAsync').mockImplementation(
-            async (file, args, options) => {
-              if (args.includes('--replace-all')) {
-                throw Object.assign(new Error(`Command failed: git ${args.join(' ')}`), {
-                  stderr: args.join(' '),
-                });
-              }
-              return exec(file, args, options);
-            }
-          );
-          try {
-            const result = await installCredentialHelper(repoPath);
-            must(result.kind === 'failed', 'a failed rewrite');
-            captured.record(JSON.stringify(result));
-            if (result.kind === 'failed') captured.record(errorText(result.error));
-          } finally {
-            spy.mockRestore();
-          }
-        },
-      },
+      ...Object.fromEntries(
+        (['remote.origin.url', 'remote.origin.pushurl'] as const).flatMap(key =>
+          [1, 2].map(failAt => [
+            `credential helper rewrite ${String(failAt)} of ${key} fails`,
+            {
+              forms: ['GH_TOKEN', 'app'] as const,
+              run: async (
+                token: string,
+                _form: GitHubTokenForm,
+                captured: CapturedOutput,
+                another: (form: GitHubTokenForm) => string
+              ) => {
+                const repoPath = join(process.env.ARCHON_HOME ?? '', 'helper-repo');
+                await run(['init', '-q', repoPath]);
+                const urls = [
+                  'https://user:other-forge-secret@gitlab.com/acme/mirror.git',
+                  `http://x-access-token:${token}@${ghe}/acme/one.git`,
+                  `http://x-access-token:${another('GITHUB_TOKEN')}@${ghe}/acme/two.git`,
+                ];
+                for (const url of urls) {
+                  await run(['config', '--local', '--add', key, url], repoPath);
+                }
+                await failingRewrite(failAt, repoPath, captured);
+              },
+            },
+          ])
+        )
+      ),
+      ...Object.fromEntries(
+        (['ok', 'fail', 'shapeless'] as const).map(mode => [
+          `installed git-credential-archon helper ${{ ok: 'answers', fail: 'server error names the token', shapeless: 'answer without a token field' }[mode]}`,
+          {
+            forms: ['app'] as const,
+            run: async (token: string, _form: GitHubTokenForm, captured: CapturedOutput) => {
+              fake.appToken = token;
+              fake.credential = mode;
+              const helper = Bun.spawn(['sh', installCredentialHelperScript(), 'get'], {
+                stdin: new TextEncoder().encode(
+                  `protocol=http\nhost=${ghe}\npath=acme/widget.git\n\n`
+                ),
+                stdout: 'pipe',
+                stderr: 'pipe',
+                env: {
+                  PATH: process.env.PATH,
+                  ARCHON_PORT: String(server.port),
+                  ARCHON_GIT_CREDENTIAL: formatGitCredential(newGitCredential('engine')),
+                },
+              });
+              const [stdout, stderr] = await Promise.all([
+                new Response(helper.stdout).text(),
+                new Response(helper.stderr).text(),
+                helper.exited,
+              ]);
+              captured.record(stderr);
+              // The answer on stdout is the token handed to git: output only when it is not one.
+              if (mode === 'ok') must(stdout.includes(`password=${token}`), 'an answer for git');
+              else captured.record(stdout);
+            },
+          },
+        ])
+      ),
     },
   },
   {
@@ -834,11 +922,7 @@ const PATHS: TokenPath[] = [
           const provider = appProvider();
           const environment = await resolveWorkflowGithubEnvironment(
             {
-              githubApp: {
-                resolveInstallationToken: (owner, repo) =>
-                  provider.getInstallationToken(owner, repo),
-                installCliShim: () => binDir,
-              },
+              githubApp: appInstallations(provider),
               store: { getCodebase: async () => null },
             },
             { repository_url: `${webUrl}/acme/widget.git` },
@@ -851,19 +935,42 @@ const PATHS: TokenPath[] = [
       },
       'user token injected over the bot token': {
         forms: ['user'],
-        run: async (token, _form, captured) => {
+        run: async (token, _form, captured, another) => {
+          const bot = another('app');
+          fake.appToken = bot;
           const environment = await resolveWorkflowGithubEnvironment(
             {
+              githubApp: appInstallations(),
               isPerUserGitHubEnabled: () => true,
               getUserGithubToken: async () => token,
               store: { getCodebase: async () => null },
             },
-            undefined,
+            { repository_url: `${webUrl}/acme/widget.git` },
             'user-1',
             { envVars: {} }
           );
-          must(environment.envVars?.GH_TOKEN === token, 'the user token in the run env');
+          must(environment.envVars?.GH_TOKEN === token, 'the user token over the bot token');
           captured.record(JSON.stringify(environment.protectedEnvKeys));
+        },
+      },
+      'bot token mint refused beside a user token': {
+        forms: ['user'],
+        run: async (token, _form, captured) => {
+          fake.mint = 'refuse';
+          await rejection(
+            captured,
+            resolveWorkflowGithubEnvironment(
+              {
+                githubApp: appInstallations(),
+                isPerUserGitHubEnabled: () => true,
+                getUserGithubToken: async () => token,
+                store: { getCodebase: async () => null },
+              },
+              { repository_url: `${webUrl}/acme/widget.git` },
+              'user-1',
+              { envVars: {} }
+            )
+          );
         },
       },
       'user token lookup fails and scrubs the bot token': {
@@ -873,11 +980,7 @@ const PATHS: TokenPath[] = [
           const provider = appProvider();
           const environment = await resolveWorkflowGithubEnvironment(
             {
-              githubApp: {
-                resolveInstallationToken: (owner, repo) =>
-                  provider.getInstallationToken(owner, repo),
-                installCliShim: () => binDir,
-              },
+              githubApp: appInstallations(provider),
               isPerUserGitHubEnabled: () => true,
               getUserGithubToken: async () => {
                 throw new Error('token store unavailable');
@@ -906,13 +1009,19 @@ describe('no GitHub token path prints a token', () => {
   test.each(CASES)('$where', async ({ where, form, run }) => {
     const home = mkdtempSync(join(root, 'home-'));
     caseEnv(home);
-    Object.assign(fake, { appToken: '', git: 'ok', api: 'ok' });
+    Object.assign(fake, { appToken: '', mint: 'ok', git: 'ok', api: 'ok', credential: 'ok' });
     registerGitHubAppAuthProvider(null);
     const token = githubTokenSentinel(form, where);
+    const others: string[] = [];
+    const another = (other: GitHubTokenForm): string => {
+      const value = githubTokenSentinel(other, `${where} ${String(others.length)}`);
+      others.push(value);
+      return value;
+    };
     const captured = captureOutput();
     let failure: unknown;
     try {
-      await run(token, form, captured);
+      await run(token, form, captured, another);
     } catch (error) {
       captured.record(errorText(error));
       failure = error;
@@ -921,7 +1030,7 @@ describe('no GitHub token path prints a token', () => {
       registerGitHubAppAuthProvider(null);
       restoreEnv();
     }
-    assertTokenAbsent(captured, token, where);
+    for (const value of [token, ...others]) assertTokenAbsent(captured, value, where);
     // The token is not in the failure: the check above would have thrown first.
     if (failure) throw failure;
   });

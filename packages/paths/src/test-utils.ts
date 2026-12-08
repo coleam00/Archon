@@ -170,7 +170,11 @@ export function captureStubLogOutput(
   logger: Record<(typeof STUB_LOG_LEVELS)[number], (...args: never[]) => unknown>
 ): { output(): string; restore(): void } {
   const lines: string[] = [];
-  setLogSink(line => lines.push(line));
+  // Lines still reach the sink this one replaces, so an enclosing `captureOutput` sees them.
+  const previousSink = setLogSink(line => {
+    lines.push(line);
+    previousSink?.(line);
+  });
   const realLog = rootLogger.child({}, { level: 'trace' });
   const spies = STUB_LOG_LEVELS.map(level =>
     spyOn(logger, level).mockImplementation(((...args: unknown[]) => {
@@ -181,7 +185,7 @@ export function captureStubLogOutput(
     output: (): string => lines.join(''),
     restore: (): void => {
       for (const spy of spies) spy.mockRestore();
-      setLogSink(undefined);
+      setLogSink(previousSink);
     },
   };
 }
@@ -201,9 +205,14 @@ export type OutputChannel =
 
 const CONSOLE_METHODS = ['log', 'info', 'warn', 'error', 'debug'] as const;
 
+type CapturedEntry = { channel: OutputChannel; text: string };
+
+/** The entries of every capture not yet restored; each write goes to all of them. */
+const openCaptures = new Set<CapturedEntry[]>();
+
 export interface CapturedOutput {
   /** Each capture in write order. */
-  readonly entries: readonly { channel: OutputChannel; text: string }[];
+  readonly entries: readonly CapturedEntry[];
   /** Add text the process did not print but hands back: an error, a result, a response body. */
   record(text: string): void;
   /** The text of `channels` in write order, or of every channel. */
@@ -216,17 +225,19 @@ export interface CapturedOutput {
  * redaction), every `console` method, and `process.stdout` and `process.stderr` writes.
  * Nothing reaches the terminal until `restore`.
  *
- * Everything is put back as it was on restore, so captures nest: an inner capture takes the
- * output while it runs, and the outer one gets the rest. Methods are replaced by hand rather
- * than with `spyOn` so a capture also nests inside a test's own spy.
+ * Captures nest: every capture open at the time of a write records it, so a test that wraps a
+ * helper which captures for itself (`captureCommand`) still sees everything printed inside it.
+ * Everything is put back as it was on restore. Methods are replaced by hand rather than with
+ * `spyOn` so a capture also nests inside a test's own spy.
  *
  * A function that kept its own reference to a console method before the capture started
  * (Octokit binds `console.warn` when it loads) still prints past it.
  */
 export function captureOutput(): CapturedOutput {
-  const entries: { channel: OutputChannel; text: string }[] = [];
+  const entries: CapturedEntry[] = [];
+  openCaptures.add(entries);
   const keep = (channel: OutputChannel, text: string): void => {
-    entries.push({ channel, text });
+    for (const open of openCaptures) open.push({ channel, text });
   };
   const savedSink = setLogSink(line => keep('log', line));
   const savedConsole = CONSOLE_METHODS.map(method => [method, console[method]] as const);
@@ -262,6 +273,7 @@ export function captureOutput(): CapturedOutput {
         .map(entry => entry.text)
         .join(''),
     restore: (): void => {
+      openCaptures.delete(entries);
       setLogSink(savedSink);
       for (const [method, original] of savedConsole) console[method] = original;
       streams.forEach(([, stream], index) => {
@@ -305,12 +317,14 @@ export function githubTokenSentinel(form: GitHubTokenForm, label: string): strin
 }
 
 /**
- * Throw when `token` appears in any captured channel, naming `where` and the channel. The
+ * Throw when `token` appears in any captured channel, naming `where` and the channel. Each
+ * channel is searched as one text, so a token split across two writes is found too. The
  * message shows the surrounding text with the token replaced, never the token, so a failure
  * report cannot itself leak it (Bun's `expect(...).not.toContain` prints both operands).
  */
 export function assertTokenAbsent(captured: CapturedOutput, token: string, where: string): void {
-  for (const { channel, text } of captured.entries) {
+  for (const channel of new Set(captured.entries.map(entry => entry.channel))) {
+    const text = captured.text([channel]);
     const at = text.indexOf(token);
     if (at < 0) continue;
     const excerpt = text

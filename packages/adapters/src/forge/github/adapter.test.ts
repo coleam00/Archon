@@ -325,6 +325,10 @@ describe('GitHubAdapter', () => {
     );
   });
 
+  test('initialization logs', () => {
+    expect(mockLogger.info).toHaveBeenCalled();
+  });
+
   test('the PAT client calls api.github.com, or the GITHUB_URL Enterprise API root', () => {
     // @ts-expect-error - reading the private Octokit client
     expect(adapter.octokit.request.endpoint.DEFAULTS.baseUrl).toBe('https://api.github.com');

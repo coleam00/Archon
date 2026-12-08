@@ -12,7 +12,7 @@ import { describe, test, expect, mock, beforeEach, afterAll, afterEach, spyOn } 
 import { join, resolve } from 'path';
 import { execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
-import { removeTempTree } from '@archon/paths/test-utils';
+import { captureStubLogOutput, removeTempTree } from '@archon/paths/test-utils';
 import * as fsPromises from 'fs/promises';
 import * as gitUtils from '@archon/git';
 import * as registrationRemote from '../services/registration-remote';
@@ -926,13 +926,19 @@ describe('cloneRepository', () => {
       process.env.GITHUB_TOKEN = 'ghp_other_identity';
       mockCreateCodebase.mockResolvedValueOnce(makeCodebase() as ReturnType<typeof makeCodebase>);
 
-      await cloneRepository('https://github.com/owner/private-repo');
+      const logOutput = captureStubLogOutput(mockLogger);
+      try {
+        await cloneRepository('https://github.com/owner/private-repo');
+      } finally {
+        logOutput.restore();
+      }
 
       const cloneCall = getGitCloneCall();
       expect(cloneCall?.[0]).toBe('https://github.com/owner/private-repo');
       expect(cloneCall?.[2]).toEqual({
         credentials: { username: 'x-access-token', password: 'ghp_testtoken123' },
       });
+      expect(logOutput.output()).not.toBe('');
     });
 
     test('does NOT inject GH_TOKEN into non-github URLs when no forge token set', async () => {
