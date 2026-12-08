@@ -32,6 +32,9 @@ import { RunSourceUnreadableError } from '../../node-source';
 import type { UnknownOutcome } from '../../../unknown-outcome';
 import { sumReportedCost, sumFanOutTokens } from '../../usage';
 import { type RunLayersContext } from '../../run-context';
+import type { LoopBodyScope } from '../../loop-scope';
+import { resolveRunInputs } from '../../references';
+import { planReplay } from '../../replay-plan';
 import { expandComposeInstance } from './compose-fan-out-expansion';
 
 type InstanceUsage = Pick<
@@ -177,6 +180,12 @@ function instanceRunContext(
   threaded: ReturnType<typeof threadCompletedInnerNodes>
 ): RunLayersContext {
   const { ctx, resumeSnapshot } = instance.scope;
+  // Runtime cardinality changes only the deterministic instance prefix; the body
+  // was fully resolved and validated before any parent node ran.
+  const layers = planGraph(nodes).layers;
+  // A composed instance is its own workflow: its prompts never took the enclosing
+  // loop's substitution pass, so its command bodies don't either.
+  const loopBodyScopes: LoopBodyScope[] = [];
   return {
     providerLimitDeadline: ctx.providerLimitDeadline,
     toolAttention: ctx.toolAttention,
@@ -211,9 +220,14 @@ function instanceRunContext(
     itemScope: ctx.itemScope,
     workflowPersistSessions: ctx.workflowPersistSessions,
     scopeArtifactsDir: undefined,
-    // Runtime cardinality changes only the deterministic instance prefix; the body
-    // was fully resolved and validated before any parent node ran.
-    layers: planGraph(nodes).layers,
+    layers,
+    replayPlan: planReplay(layers, {
+      completedNodes: threaded.priorNodes,
+      replayedFailures: undefined,
+      nodeOutputs: threaded.nodeOutputs,
+      inputs: resolveRunInputs(ctx.workflowRun),
+      loopBodyScopes,
+    }),
     nodeOutputs: threaded.nodeOutputs,
     priorCompletedNodes: threaded.priorNodes,
     claimedWorkPausePolicy: 'finish_through_parent_pause',
@@ -229,9 +243,7 @@ function instanceRunContext(
       ...ctx.fanOutPath,
       { scope: instance.scope.fanOutScopeName, identity: instance.snapshot.identity },
     ],
-    // A composed instance is its own workflow: its prompts never took the enclosing
-    // loop's substitution pass, so its command bodies don't either.
-    loopBodyScopes: [],
+    loopBodyScopes,
   };
 }
 

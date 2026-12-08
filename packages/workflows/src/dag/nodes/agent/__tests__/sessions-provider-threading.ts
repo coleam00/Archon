@@ -579,6 +579,18 @@ export function registerProviderThreadingTests() {
       expect(store.failWorkflowRun).not.toHaveBeenCalled();
     });
 
+    it('continues a run whose completed Claude source names skills, though config now moves it to Codex', async () => {
+      const store = await runPair(
+        { model: 'large', skills: ['review'] },
+        {},
+        'codex',
+        priorPass({ a: 'claude' })
+      );
+
+      expect(providerCalls()).toEqual({ b: { resumed: 'session-a-prior', fork: true } });
+      expect(store.failWorkflowRun).not.toHaveBeenCalled();
+    });
+
     it.each([
       ['a pending consumer', {}, { a: 'codex' }],
       ['a completed always_run consumer', { always_run: true }, { a: 'codex', b: 'codex' }],
