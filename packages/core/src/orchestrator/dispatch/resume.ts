@@ -79,7 +79,7 @@ export async function continueResume(scope: DispatchScope, input: ResumeInput): 
       closeOwner: () => resumeOwner.close(),
     });
     detached = true;
-    scope.options?.onRunDetached?.({ runId: resumableRun.id, settled });
+    scope.options?.onRunDetached?.({ kind: 'continued', runId: resumableRun.id, settled });
   } finally {
     if (!detached) await resumeOwner.close();
   }

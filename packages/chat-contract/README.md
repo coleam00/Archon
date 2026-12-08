@@ -58,9 +58,10 @@ terminal event carries the kind of the node it failed at. The value is a display
 read from the stored record, never derived from the error text; a plugin shows it as
 given, including kinds added after it was built.
 The host routes events only to the plugin owning the run's conversation.
-An inbound message may carry the platform's `messageId`; a run that message starts or
-continues, by a typed command or through the assistant, carries it back as `triggerMessageId` on its `workflow_started` event, so a plugin can
-mark the message that started each run. The host keeps that link in memory only, so a
+An inbound message may carry the platform's `messageId`; a run that message starts, by a
+typed command or through the assistant, carries it back as `triggerMessageId` on its first `workflow_started` event, so a plugin
+can mark the message that started each run. A message that continues a run is not its
+trigger: a later `workflow_started` of the same run carries none. The host keeps that link in memory only, so a
 run whose start event follows a host restart has none.
 
 `ChatAttentionNotice` goes to an install-level route the operator configured, not to

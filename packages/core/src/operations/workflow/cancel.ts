@@ -171,7 +171,7 @@ export async function cancelWorkflow(
  * prepares a checkout; the engine's claim then fences execution. Cancel takes the same
  * lock around its pending-only write, so either a starter holds it and cancel refuses,
  * or cancel wins and every later starter sees the run cancelled. A start that is waiting
- * for its turn (`start_wait`) has finished preparing, so cancel withdraws it without the lock.
+ * for its turn (`start_wait`) is not preparing, so cancel withdraws it without the lock.
  *
  * The lock and endpoint are host-local. A starter on another machine sharing the store
  * holds its own lock there, which this cannot see; that limit is documented, and closing
@@ -198,9 +198,11 @@ async function cancelPendingRun(
     }
   }
 
-  // A start that waits for its turn records that on its row, after its checkout was prepared,
-  // and reads its own status at every turn: the pending-only write withdraws it, and the
-  // claim it would make next finds it cancelled. Only a start still preparing needs the lock.
+  // A start that waits for its turn records that on its row (admission's waits, and a thread's
+  // start queued behind another start's checkout setup) and reads its own status when its turn
+  // comes: the pending-only write withdraws it, and the claim it would make next finds it
+  // cancelled. Only a start still preparing needs the lock. A queued thread start keeps its
+  // record while it then prepares; cancel withdraws it there too, and the claim stops it.
   let owner: RunLiveOwner | undefined;
   if (readStartWait(run) === undefined) {
     try {

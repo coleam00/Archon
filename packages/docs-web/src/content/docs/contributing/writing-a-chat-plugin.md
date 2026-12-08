@@ -208,7 +208,7 @@ Throw `ChatStartError(message, retryable)` when you cannot start. Pass `false` f
 
 `inbound` returns when the host accepts the message. The reply comes later through `send`.
 
-Pass the platform's id for the message as `messageId` when you render run events against it, such as a reaction on the message that started a run. A run the message starts or continues, by a typed command or through the assistant, carries it back as `triggerMessageId` on its `workflow_started` event; without it, that event has none.
+Pass the platform's id for the message as `messageId` when you render run events against it, such as a reaction on the message that started a run. A run the message starts, by a typed command or through the assistant, carries it back as `triggerMessageId` on its first `workflow_started` event. A message that continues a run, such as a typed answer, is not its trigger, and a `workflow_started` event without the field keeps the trigger you already have for that run.
 
 Pass the text on whole. Archon's agent reads what the user means, so do not look for commands or intent in it.
 

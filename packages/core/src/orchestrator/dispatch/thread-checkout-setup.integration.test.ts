@@ -1,0 +1,119 @@
+// @archon-test-isolated
+/**
+ * A thread's runs share its worktree, and its first start creates it detached: a second start
+ * typed while that worktree is still being set up waits for the setup, says so, and can be
+ * cancelled while it waits. Real git, SQLite and engine.
+ */
+import { expect, test } from 'bun:test';
+import { existsSync } from 'node:fs';
+import { writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { getDatabase } from '../../db/connection';
+import { createWorkflowDeps } from '../../workflows/store-adapter';
+import {
+  GATED,
+  NEXT,
+  type Thread,
+  openThread,
+  paused,
+  postedInThread,
+  runOf,
+  status,
+  threadRunPaths,
+  useThreadRunFixture,
+  waitFor,
+} from '../../test/thread-run-harness';
+
+useThreadRunFixture();
+
+/**
+ * Make the project a git repository whose `gated-wt` and `next-wt` use the thread's worktree,
+ * created with a setup step that runs until the test releases it.
+ */
+async function coldThreadCheckout(): Promise<{
+  setupStarted: string;
+  releaseSetup: () => Promise<void>;
+}> {
+  const { root, project } = threadRunPaths();
+  for (const args of [
+    ['init', '-q', '--initial-branch=main'],
+    ['add', '-A'],
+    ['commit', '-q', '-m', 'base'],
+  ]) {
+    const git = Bun.spawnSync(['git', '-c', 'user.name=t', '-c', 'user.email=t@t', ...args], {
+      cwd: project,
+    });
+    expect(git.exitCode, git.stderr.toString()).toBe(0);
+  }
+  const setupStarted = join(root, 'setup-started');
+  const setupReleased = join(root, 'setup-released');
+  await writeFile(
+    join(project, '.archon', 'config.yaml'),
+    `worktree:\n  postCreate:\n    - touch ${setupStarted} && while [ ! -f ${setupReleased} ]; do sleep 0.05; done\n`
+  );
+  for (const [name, body] of [
+    ['gated-wt', GATED.replace('name: gated', 'name: gated-wt')],
+    ['next-wt', NEXT.replace('name: next', 'name: next-wt')],
+  ])
+    await writeFile(
+      join(project, '.archon', 'workflows', `${name}.yaml`),
+      body.replace('worktree:\n  enabled: false\n', '')
+    );
+  return { setupStarted, releaseSetup: () => writeFile(setupReleased, '') };
+}
+
+/** Start `gated-wt`, then `next-wt` while the first start is still setting up the worktree. */
+async function startDuringSetup(thread: Thread): Promise<{ holder: string; queued: string }> {
+  const { setupStarted, releaseSetup } = await coldThreadCheckout();
+  await thread.type('/workflow run gated-wt');
+  const holder = (await runOf('gated-wt')).id;
+  await waitFor(() => existsSync(setupStarted), 'the worktree setup to start');
+  await thread.type('/workflow run next-wt');
+  const queued = (await runOf('next-wt')).id;
+  // The second start says what it waits for, and waits for it without preparing anything.
+  expect((await postedInThread(thread, 'being prepared by run')).text).toContain(holder);
+  expect(await status(queued)).toBe('pending');
+  const row = await createWorkflowDeps().store.getWorkflowRun(queued);
+  expect(row?.metadata.start_wait).toMatchObject({ kind: 'checkout', heldBy: holder });
+  pendingRelease = releaseSetup;
+  return { holder, queued };
+}
+let pendingRelease: (() => Promise<void>) | undefined;
+
+test("a start that arrives while the thread's new worktree is still being set up waits for that setup, then for its holder", async () => {
+  const thread = await openThread();
+  const { holder, queued } = await startDuringSetup(thread);
+  await pendingRelease?.();
+
+  await paused(holder, 'review');
+  await postedInThread(thread, `Waiting for this checkout, held by run ${holder}`);
+  expect(await status(queued)).toBe('pending');
+  await thread.type(`/workflow approve ${holder} go`);
+  await paused(holder, 'ask');
+  await thread.type(`/workflow approve ${holder} done`);
+  await waitFor(async () => (await status(queued)) === 'completed', 'the waiting start');
+  await thread.settled();
+  expect(await status(holder)).toBe('completed');
+}, 60_000);
+
+test("a start waiting for the thread's worktree setup is cancelled by a typed cancel, and never runs", async () => {
+  const thread = await openThread();
+  const { holder, queued } = await startDuringSetup(thread);
+  await thread.type(`/workflow cancel ${queued}`);
+  expect(await status(queued)).toBe('cancelled');
+
+  await pendingRelease?.();
+  await paused(holder, 'review');
+  await thread.settled();
+  expect(await status(queued)).toBe('cancelled');
+  const { rows } = await getDatabase().query<{ event_type: string }>(
+    'SELECT event_type FROM remote_agent_workflow_events WHERE workflow_run_id = $1',
+    [queued]
+  );
+  expect(rows.map(row => row.event_type)).not.toContain('workflow_started');
+  expect(
+    thread.sent
+      .filter(message => message.metadata?.workflowResult?.runId === queued)
+      .map(card => card.text.split('\n')[0])
+  ).toEqual([expect.stringContaining('was cancelled')]);
+}, 60_000);

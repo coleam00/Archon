@@ -48,6 +48,8 @@ export interface AttachedFile {
 
 /** A run a message started or continued, as it detaches from the message's turn. */
 export interface DetachedRunHandle {
+  /** Whether the message started the run (a fresh launch) or continued a paused one. */
+  readonly kind: 'started' | 'continued';
   readonly runId: string;
   /** Settles once the run settled and its result was reported; never rejects. */
   readonly settled: Promise<void>;

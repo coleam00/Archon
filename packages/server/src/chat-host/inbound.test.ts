@@ -170,10 +170,11 @@ test('only allowlisted traffic resolves identity and dispatches through the conv
     actor: { kind: 'user', userId },
     onRunDetached: expect.any(Function),
   });
-  // A run the message starts or continues, by command or through the assistant, is recorded
-  // as started by it.
+  // A run the message starts, by command or through the assistant, is recorded as started by
+  // it; a later message that continues the run, such as a typed answer, does not replace that.
   const context = handleMessage.mock.calls[0]?.[3] as HandleMessageContext | undefined;
-  context?.onRunDetached?.({ runId: 'run-1', settled: Promise.resolve() });
+  context?.onRunDetached?.({ kind: 'started', runId: 'run-1', settled: Promise.resolve() });
+  context?.onRunDetached?.({ kind: 'continued', runId: 'run-1', settled: Promise.resolve() });
   expect(triggers.take('run-1')).toBe('message-1');
 });
 

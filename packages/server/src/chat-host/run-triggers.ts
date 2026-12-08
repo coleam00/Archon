@@ -2,8 +2,8 @@
 const MAX_HELD = 1000;
 
 /**
- * Which inbound message last started or continued each run (`ChatInbound.messageId`), held
- * until the run's next `workflow_started` event names it (`triggerMessageId`). A plugin marks that
+ * Which inbound message started each run (`ChatInbound.messageId`), held from the start until
+ * the run's first `workflow_started` event names it (`triggerMessageId`). A plugin marks that
  * message with the run's progress, so one thread can have several runs from several messages.
  * Host-local: after a restart a run's event names no trigger.
  */

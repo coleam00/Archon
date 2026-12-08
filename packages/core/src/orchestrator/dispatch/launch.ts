@@ -8,6 +8,7 @@ import { InProcessWorkflowEngine } from '@archon/workflows/in-process-engine';
 import { WORKFLOW_RUN_CONFIG_METADATA_KEY } from '@archon/workflows/run-config';
 import { RUN_AI_CONFIGURATION_METADATA_KEY } from '@archon/workflows/run-ai-configuration';
 import { observesItemMetadata } from '@archon/workflows/schemas/item-role';
+import { START_WAIT_METADATA_KEY, type StartWait } from '@archon/workflows/schemas/start-wait';
 import type { ResolvedWorkflow, WorkflowExecutionResult } from '@archon/workflows/schemas/workflow';
 import {
   CONTINUATION_METADATA_KEY,
@@ -119,7 +120,7 @@ export async function launchRun(scope: DispatchScope, launch: RunLaunch): Promis
       closeOwner,
     });
     detached = true;
-    scope.options?.onRunDetached?.({ runId: run.id, settled });
+    scope.options?.onRunDetached?.({ kind: 'started', runId: run.id, settled });
   } catch (error) {
     await failLaunch(deps, run, error);
     throw error;
@@ -138,36 +139,84 @@ async function failLaunch(deps: WorkflowDeps, run: WorkflowRun, error: unknown):
   );
 }
 
-/** The checkout preparation in flight for each thread, by the thread's conversation id. */
-const threadCheckoutTurns = new Map<string, Promise<void>>();
+/** The last start to queue for each thread's checkout, by the thread's conversation id. */
+const threadCheckoutTurns = new Map<string, { runId: string; turn: Promise<void> }>();
 
 /**
- * Run `prepare` once the thread's earlier starts have prepared their checkout. A thread's runs
- * share its checkout, and its first start creates it detached: a second start resolving it
- * meanwhile would find a worktree still under setup, which the provider refuses to adopt. Once
- * the first is ready, the second resolves it and run admission makes it wait for its holder.
- * A worker's checkout is its own, so it takes no turn.
+ * Run `prepare` once the thread's earlier starts have prepared their checkout; `undefined`
+ * when the run was withdrawn while it waited for its turn. A thread's runs share its
+ * checkout, and its first start creates it detached: a second start resolving it meanwhile
+ * would find a worktree still under setup, which the provider refuses to adopt. Once the first
+ * is ready, the second resolves it and run admission makes it wait for its holder. A worker's
+ * checkout is its own, so it takes no turn.
+ *
+ * A start that queues records the wait on its row, as admission does (`start_wait`), so the
+ * thread is told and cancel withdraws it as it withdraws any waiting start. Its turn then
+ * prepares only a run that is still pending.
  */
-async function inThreadCheckoutTurn<T>(estate: RunEstate, prepare: () => Promise<T>): Promise<T> {
+async function inThreadCheckoutTurn<T>(
+  deps: WorkflowDeps,
+  scope: DispatchScope,
+  estate: RunEstate,
+  run: WorkflowRun,
+  prepare: () => Promise<T>
+): Promise<T | undefined> {
   if (estate.kind !== 'thread') return prepare();
   const key = estate.conversation.id;
-  const earlier = threadCheckoutTurns.get(key) ?? Promise.resolve();
-  const prepared = earlier.then(prepare);
-  const turn = prepared.then(
-    () => undefined,
-    () => undefined
-  );
-  threadCheckoutTurns.set(key, turn);
-  void turn.then(() => {
-    if (threadCheckoutTurns.get(key) === turn) threadCheckoutTurns.delete(key);
+  const earlier = threadCheckoutTurns.get(key);
+  let release = (): void => undefined;
+  const turn = new Promise<void>(resolve => {
+    release = resolve;
   });
-  return prepared;
+  threadCheckoutTurns.set(key, { runId: run.id, turn });
+  try {
+    if (earlier) {
+      await waitForCheckoutTurn(deps, scope, run, earlier.runId);
+      await earlier.turn;
+      if ((await deps.store.getWorkflowRunStatus(run.id)) !== 'pending') return undefined;
+    }
+    return await prepare();
+  } finally {
+    release();
+    if (threadCheckoutTurns.get(key)?.turn === turn) threadCheckoutTurns.delete(key);
+  }
+}
+
+/** Record and announce that `run` waits for `preparingRunId` to prepare the thread's checkout. */
+async function waitForCheckoutTurn(
+  deps: WorkflowDeps,
+  { platform, conversationId }: DispatchScope,
+  run: WorkflowRun,
+  preparingRunId: string
+): Promise<void> {
+  const wait: StartWait = {
+    kind: 'checkout',
+    heldBy: preparingRunId,
+    since: new Date().toISOString(),
+  };
+  // As admission's waits: an unrecorded wait or an unsent notice is logged, and the wait goes on.
+  await deps.store
+    .updateWorkflowRunMetadataIfPending(run.id, { [START_WAIT_METADATA_KEY]: wait })
+    .catch((error: unknown) => {
+      getLog().warn(
+        { err: toError(error), workflowRunId: run.id },
+        'workflow.start_wait_unrecorded'
+      );
+    });
+  await platform
+    .sendMessage(
+      conversationId,
+      `⏳ Waiting for this checkout, being prepared by run ${preparingRunId}.`
+    )
+    .catch((error: unknown) => {
+      getLog().warn({ err: toError(error), workflowRunId: run.id }, 'workflow.start_wait_unsent');
+    });
 }
 
 /**
  * Prepare the run's checkout, then hand the run to the engine. A checkout that cannot be
  * prepared, a blocked one included, fails the run before it executes; the detached half
- * reports the failure.
+ * reports the failure. A run withdrawn while it waited for its turn ends without either.
  */
 async function provisionAndSubmit(
   deps: WorkflowDeps,
@@ -177,13 +226,13 @@ async function provisionAndSubmit(
   run: WorkflowRun,
   retainedSource: CapturedSource['preparedSource']
 ): Promise<WorkflowExecutionResult> {
-  let checkout: RunCheckout;
+  let checkout: RunCheckout | undefined;
   let preparedSource = retainedSource;
   try {
-    checkout = await inThreadCheckoutTurn(estate, () =>
+    checkout = await inThreadCheckoutTurn(deps, scope, estate, run, () =>
       resolveRunCheckout(scope, estate, { ...launch, deps, run })
     );
-    if (launch.adoptionLane?.kind === 'checkout-branch') {
+    if (checkout && launch.adoptionLane?.kind === 'checkout-branch') {
       preparedSource = { ...preparedSource, origin: checkout.cwd };
       await recordSetupRunSource(deps, run, preparedSource);
     }
@@ -191,6 +240,8 @@ async function provisionAndSubmit(
     await failLaunch(deps, run, error);
     throw error;
   }
+  if (!checkout)
+    return { success: false, workflowRunId: run.id, error: 'Workflow run is no longer pending' };
   return submitRun(
     new InProcessWorkflowEngine(deps),
     scope,
