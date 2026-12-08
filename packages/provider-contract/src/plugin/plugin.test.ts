@@ -167,6 +167,7 @@ test('serializable options and container environment survive', async () => {
     outputFormat: { type: 'json_schema', schema: { type: 'object' } },
     protectedEnvKeys: ['KEY'],
     userCredentialEnvKeys: ['KEY'],
+    userCredentials: [{ vendor: 'openai', kind: 'oauth', grant: { refresh: 'grant-refresh' } }],
     maxBudgetUsd: 2,
     fallbackModel: 'fallback',
     forkSession: true,
@@ -199,6 +200,7 @@ test('serializable options and container environment survive', async () => {
   const { env: _env, onAdmission: _admission, ...data } = options;
   const { env, abortSignal: _signal, onAdmission: _observer, ...actual } = received?.options ?? {};
   expect(actual).toEqual(data);
+  // Request data, never env: the provider's env is exactly the container env sent.
   expect(env).toEqual(options.env);
   expect(received?.options?.abortSignal).toBeInstanceOf(AbortSignal);
   expect(received?.options?.onAdmission).toBeUndefined();

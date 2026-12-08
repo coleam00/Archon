@@ -26,11 +26,9 @@ import {
   type TierName,
 } from '@archon/workflows/model-validation';
 import type { IPlatformAdapter, Conversation, Codebase } from '../types';
-import { deliverCredential } from '../credentials/delivery';
-import {
-  ConnectedCredentialUnavailableError,
-  type CredentialFailure,
-} from '../credentials/unavailable-error';
+import { consumesStoredCredential } from '@archon/provider-contract';
+import { deliverUserCredentials, type CredentialDelivery } from '../credentials/delivery';
+import { ConnectedCredentialUnavailableError } from '../credentials/unavailable-error';
 import {
   resolveUserProviderCredentials,
   type UserProviderCredential,
@@ -264,46 +262,58 @@ export async function resolveTitleRequest(
   }
 }
 
+const NO_CREDENTIAL: CredentialDelivery = { env: {}, requestCredentials: {}, protectedValues: [] };
+
 /**
- * Resolve the per-user AI-provider credential env for a direct-chat turn
- * (Phase 2). Every usable connected credential is delivered as env, the ChatGPT
- * subscription included, so chat and workflows authenticate the same way.
+ * Deliver the user's credential for the turn's own vendor, by the rule workflow preflight
+ * uses: the vendor is the provider's `vendorFor(model)`, and a stored credential the
+ * provider does not consume is not delivered. With nothing delivered the turn runs on
+ * the host's login, as a workflow node does. Other vendors' credentials are never
+ * delivered, so one of them being broken cannot stop the turn.
  *
- * A connected credential that cannot be used is returned in `failed`, keyed by
- * vendor, with a reason that is safe to show. The caller refuses a turn whose own
- * vendor failed: running it would authenticate with the host's login instead of
- * the user's. Throws when the user's credentials cannot be listed, for the same
- * reason.
+ * Throws `ConnectedCredentialUnavailableError` when the turn's vendor has a connected
+ * credential that cannot be used: running it would authenticate with the host's login
+ * instead of the user's.
  */
-export async function resolveUserProviderEnvForChat(userId: string): Promise<{
-  env: Record<string, string>;
-  failed: Map<string, CredentialFailure>;
-  credentials: UserProviderCredential[];
-}> {
-  const env: Record<string, string> = {};
-  const failed = new Map<string, CredentialFailure>();
-  const credentials = await resolveUserProviderCredentials(userId);
-  for (const { provider, vendor, stored } of credentials) {
-    if (stored.state === 'usable') {
-      try {
-        Object.assign(env, deliverCredential(provider, stored.credential).env);
-      } catch (err) {
-        getLog().error(
-          { err: err as Error, userId, provider },
-          'orchestrator.provider_creds_deliver_failed'
-        );
-        failed.set(vendor, { reason: (err as Error).message, retryable: false });
-      }
-    } else if (stored.state !== 'not_connected') {
-      // `not_connected` here means the row was deleted after the listing: the user has
-      // no credential for this vendor, so the host login is theirs to use, as before.
-      failed.set(vendor, {
-        reason: stored.evidence,
-        retryable: stored.state === 'check_failed',
-      });
-    }
+function deliverChatCredential(
+  userId: string,
+  credentials: readonly UserProviderCredential[],
+  provider: string,
+  model: string | undefined
+): CredentialDelivery {
+  // An unregistered provider fails where it is used; the credential check must not mask it.
+  if (!isRegisteredProvider(provider)) return NO_CREDENTIAL;
+  const spec = getRegistration(provider).credentials;
+  // A dynamic catalog or an unparsed Pi model has no static vendor and consumes no
+  // stored credential, as in workflow preflight.
+  const vendor = spec.vendorFor(model);
+  if (vendor === undefined) return NO_CREDENTIAL;
+  const record = credentials.find(entry => entry.vendor === vendor);
+  // `not_connected` here means the row was deleted after the listing.
+  if (!record || record.stored.state === 'not_connected') return NO_CREDENTIAL;
+  const { stored } = record;
+  if (stored.state !== 'usable') {
+    throw new ConnectedCredentialUnavailableError(vendor, {
+      reason: stored.evidence,
+      retryable: stored.state === 'check_failed',
+    });
   }
-  return { env, failed, credentials };
+  if (!consumesStoredCredential(spec, vendor, stored.credential.kind)) return NO_CREDENTIAL;
+  try {
+    return deliverUserCredentials(
+      [{ provider: record.provider, cred: stored.credential }],
+      [provider]
+    );
+  } catch (err) {
+    getLog().error(
+      { err: err as Error, userId, provider: record.provider },
+      'orchestrator.provider_creds_deliver_failed'
+    );
+    throw new ConnectedCredentialUnavailableError(vendor, {
+      reason: (err as Error).message,
+      retryable: false,
+    });
+  }
 }
 
 /**
@@ -375,19 +385,20 @@ export async function prepareChatTurnRequest(
   await reportTierFallback(platform, conversationId, conversation.id, chatRequest);
   const providerKey = chatRequest.provider;
   const dbEnvVars = await loadChatCodebaseEnv(conversation.codebase_id);
-  // Per-user AI-provider credentials (Phase 2), delivered as env. Merged LAST
-  // so a connected user's keys win over file/db env. No-op when no execution
-  // identity resolved (sender, else creator).
-  //
-  // A request whose vendor has a connected credential that failed must not run: it
-  // would authenticate with the host's login. A provider whose credentials have no
-  // static vendor for the model (a dynamic catalog, an unparsed Pi model) consumes no stored
-  // credential, so it is not checked, as in workflow preflight.
-  const delivery = executionUserId
-    ? await resolveUserProviderEnvForChat(executionUserId)
-    : { env: {}, failed: new Map<string, CredentialFailure>(), credentials: undefined };
-  refuseFailedChatCredential(providerKey, chatRequest.model, delivery.failed);
-  const userProviderEnv: Record<string, string> = delivery.env;
+  // Per-user AI-provider credentials (Phase 2): env for Claude and Codex, merged LAST so
+  // a connected user's keys win over file/db env, and request data for Pi. No-op when no execution
+  // identity resolved (sender, else creator). The full list also feeds the
+  // title call, which selects its own vendor. Throws when the list cannot be read:
+  // without it the turn cannot tell whether the user has a credential of their own.
+  const credentials = executionUserId
+    ? await resolveUserProviderCredentials(executionUserId)
+    : undefined;
+  const delivery =
+    credentials && executionUserId
+      ? deliverChatCredential(executionUserId, credentials, providerKey, chatRequest.model)
+      : NO_CREDENTIAL;
+  const userProviderEnv = delivery.env;
+  const userCredentials = delivery.requestCredentials[providerKey];
   const protectedEnvKeys = Object.keys(userProviderEnv);
   const effectiveEnv = { ...(config.envVars ?? {}), ...dbEnvVars, ...userProviderEnv };
 
@@ -413,6 +424,7 @@ export async function prepareChatTurnRequest(
     env: Object.keys(effectiveEnv).length > 0 ? effectiveEnv : undefined,
     protectedEnvKeys: protectedEnvKeys.length > 0 ? protectedEnvKeys : undefined,
     userCredentialEnvKeys: Object.keys(userProviderEnv),
+    ...(userCredentials ? { userCredentials } : {}),
     model: chatRequest.model,
     appendSystemPrompt: systemAppend,
     abortSignal: input.abortSignal,
@@ -436,7 +448,7 @@ export async function prepareChatTurnRequest(
       cwd,
       executionUserId,
       undefined,
-      delivery.credentials
+      credentials
     );
   }
   return { providerKey, requestOptions, caps };
@@ -546,18 +558,4 @@ async function loadChatCodebaseEnv(codebaseId: string | null): Promise<Record<st
     }
   }
   return dbEnvVars;
-}
-
-function refuseFailedChatCredential(
-  provider: string,
-  model: string | undefined,
-  failed: ReadonlyMap<string, CredentialFailure>
-): void {
-  // An unregistered provider fails where it is used; the credential check must not mask it.
-  if (failed.size === 0 || !isRegisteredProvider(provider)) return;
-  const vendor = getRegistration(provider).credentials.vendorFor(model);
-  const failure = vendor !== undefined ? failed.get(vendor) : undefined;
-  if (vendor !== undefined && failure !== undefined) {
-    throw new ConnectedCredentialUnavailableError(vendor, failure);
-  }
 }

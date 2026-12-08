@@ -271,7 +271,6 @@ mock.module('@earendil-works/pi-coding-agent', () => ({
     create: mockModelRuntimeCreate,
   },
 
-  readStoredCredential: (providerId: string) => fileCreds[providerId],
   ModelRegistry: mockModelRegistryConstruct,
   SessionManager: {
     create: mockSessionCreate,
@@ -371,7 +370,6 @@ beforeEach(() => {
   delete process.env.GEMINI_API_KEY;
   delete process.env.ANTHROPIC_API_KEY;
   delete process.env.ANTHROPIC_OAUTH_TOKEN;
-  delete process.env.ARCHON_PI_AUTH_PATH;
 
   resetReloadedExtensionLoaderCache();
 });

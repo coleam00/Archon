@@ -1078,7 +1078,7 @@
       "properties": {
         "protocol": {
           "type": "number",
-          "const": 5
+          "const": 6
         },
         "id": {
           "type": "string",
@@ -1286,6 +1286,65 @@
             "type": "string"
           }
         },
+        "userCredentials": {
+          "readOnly": true,
+          "type": "array",
+          "items": {
+            "oneOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "vendor": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "kind": {
+                    "type": "string",
+                    "const": "api_key"
+                  },
+                  "key": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                },
+                "required": [
+                  "vendor",
+                  "kind",
+                  "key"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "vendor": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "kind": {
+                    "type": "string",
+                    "const": "oauth"
+                  },
+                  "grant": {
+                    "type": "object",
+                    "propertyNames": {
+                      "type": "string"
+                    },
+                    "additionalProperties": {
+                      "$ref": "#/$defs/schema10"
+                    }
+                  }
+                },
+                "required": [
+                  "vendor",
+                  "kind",
+                  "grant"
+                ],
+                "additionalProperties": false
+              }
+            ]
+          }
+        },
         "maxBudgetUsd": {
           "type": "number"
         },
@@ -1460,7 +1519,7 @@
                           "type": "string"
                         },
                         "additionalProperties": {
-                          "$ref": "#/$defs/schema10"
+                          "$ref": "#/$defs/schema11"
                         }
                       }
                     },
@@ -1533,7 +1592,7 @@
                   "properties": {
                     "protocol": {
                       "type": "number",
-                      "const": 5
+                      "const": 6
                     }
                   },
                   "required": [
@@ -1757,7 +1816,7 @@
             "type": "string"
           },
           "additionalProperties": {
-            "$ref": "#/$defs/schema11"
+            "$ref": "#/$defs/schema12"
           }
         },
         "providerCallId": {
@@ -1805,7 +1864,7 @@
             "type": "string"
           },
           "additionalProperties": {
-            "$ref": "#/$defs/schema12"
+            "$ref": "#/$defs/schema13"
           }
         }
       },
@@ -2563,6 +2622,37 @@
           },
           "additionalProperties": {
             "$ref": "#/$defs/schema12"
+          }
+        }
+      ]
+    },
+    "schema13": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "number"
+        },
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "null"
+        },
+        {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/schema13"
+          }
+        },
+        {
+          "type": "object",
+          "propertyNames": {
+            "type": "string"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/schema13"
           }
         }
       ]

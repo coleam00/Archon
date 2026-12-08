@@ -11,11 +11,8 @@ import {
   resetScript,
   scriptedAgentEnd,
 } from './provider-test-fixture';
-import { mkdtempSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
-import { tmpdir } from 'node:os';
 import { describe, expect, test } from 'bun:test';
-import { removeTempTree } from '@archon/paths/test-utils';
+import type { UserCredential } from '@archon/provider-contract';
 import { PiProvider } from './provider';
 describe('PiProvider auth', () => {
   test('logs credential hint when Pi provider id is unknown AND no creds available', async () => {
@@ -60,91 +57,105 @@ describe('PiProvider auth', () => {
     expect(mockModelRegistryConstruct).toHaveBeenCalledWith(runtimeInstance);
   });
 
-  test('ModelRuntime.create reads ARCHON_PI_AUTH_PATH from requestOptions.env (per-user channel)', async () => {
-    // The executor delivers per-user credentials — including the per-run
-    // auth.json PATH — on the per-call requestOptions.env channel, which it
-    // deliberately keeps OUT of process.env (subprocess-isolation). Pi runs
-    // in-process, so it must read the path from requestOptions.env or per-user
-    // subscription delivery silently no-ops (the auth.json is written but never
-    // loaded). Regression for the VPS smoke finding where a claude→anthropic
-    // subscription failed with "no credentials for provider 'anthropic'".
+  const anthropicKey: UserCredential = { vendor: 'anthropic', kind: 'api_key', key: 'user-key' };
+  const chatGptGrant = {
+    access: 'user-access',
+    refresh: 'user-refresh',
+    expires: 4_102_444_800_000,
+    accountId: 'acct',
+  };
+
+  test('delivered credentials authenticate Pi from an in-memory store, never a file or env', async () => {
     fileCreds.anthropic = { type: 'oauth' };
     resetScript(scriptedAgentEnd());
-    const perRunAuthPath = '/run/abc123/pi-home/auth.json';
 
     await consume(
       new PiProvider().sendQuery('hi', '/tmp', undefined, {
         model: 'anthropic/claude-haiku-4-5',
-        env: { ARCHON_PI_AUTH_PATH: perRunAuthPath },
+        userCredentials: [anthropicKey],
       })
     );
 
-    expect(mockModelRuntimeCreate).toHaveBeenCalledWith({ authPath: perRunAuthPath });
+    const options = mockModelRuntimeCreate.mock.calls[0]?.[0];
+    expect(Object.keys(options ?? {})).toEqual(['credentials']);
+    expect(await options?.credentials?.read('anthropic')).toEqual({
+      type: 'api_key',
+      key: 'user-key',
+    });
   });
 
-  test('a delivered auth file outranks competing host and request API keys', async () => {
+  test("a ChatGPT subscription runs on Pi's openai-codex backend", async () => {
+    resetScript(scriptedAgentEnd());
+    await consume(
+      new PiProvider().sendQuery('hi', '/tmp', undefined, {
+        model: 'openai-codex/gpt-5.5',
+        userCredentials: [{ vendor: 'openai', kind: 'oauth', grant: chatGptGrant }],
+      })
+    );
+    const credentials = mockModelRuntimeCreate.mock.calls[0]?.[0]?.credentials;
+    expect(await credentials?.read('openai-codex')).toEqual({ type: 'oauth', ...chatGptGrant });
+    expect(await credentials?.read('openai')).toBeUndefined();
+  });
+
+  test('a Copilot subscription and a backend key land under their vendor ids', async () => {
+    resetScript(scriptedAgentEnd());
+    await consume(
+      new PiProvider().sendQuery('hi', '/tmp', undefined, {
+        model: 'github-copilot/gpt-5',
+        userCredentials: [
+          { vendor: 'github-copilot', kind: 'oauth', grant: { access: 'cop', refresh: 'gh' } },
+          { vendor: 'openrouter', kind: 'api_key', key: 'or-key' },
+        ],
+      })
+    );
+    const credentials = mockModelRuntimeCreate.mock.calls[0]?.[0]?.credentials;
+    expect(await credentials?.list()).toEqual([
+      { providerId: 'github-copilot', type: 'oauth' },
+      { providerId: 'openrouter', type: 'api_key' },
+    ]);
+  });
+
+  test('a turn on a backend its delivered subscription does not serve is refused, not run on the host login', async () => {
+    fileCreds.openai = { type: 'oauth' };
+    resetScript(scriptedAgentEnd());
+    const { failure } = await consume(
+      new PiProvider().sendQuery('hi', '/tmp', undefined, {
+        model: 'openai/gpt-5.5',
+        userCredentials: [{ vendor: 'openai', kind: 'oauth', grant: chatGptGrant }],
+      })
+    );
+    expect(failure?.class).toBe('misconfigured');
+    expect(failure?.evidence).toContain('openai-codex');
+    expect(JSON.stringify(failure)).not.toContain('user-access');
+    expect(JSON.stringify(failure)).not.toContain('user-refresh');
+    expect(mockModelRuntimeCreate).not.toHaveBeenCalled();
+  });
+
+  test('delivered credentials outrank competing host and request API keys', async () => {
     fileCreds.anthropic = { type: 'oauth' };
     process.env.ANTHROPIC_API_KEY = 'host-key';
     resetScript(scriptedAgentEnd());
     await consume(
       new PiProvider().sendQuery('hi', '/tmp', undefined, {
         model: 'anthropic/claude-haiku-4-5',
-        env: { ARCHON_PI_AUTH_PATH: '/run/user/auth.json', ANTHROPIC_API_KEY: 'project-key' },
-        protectedEnvKeys: ['ARCHON_PI_AUTH_PATH'],
-        userCredentialEnvKeys: ['ARCHON_PI_AUTH_PATH'],
+        env: { ANTHROPIC_API_KEY: 'project-key' },
+        userCredentials: [anthropicKey],
       })
     );
-    expect(mockModelRuntimeCreate).toHaveBeenCalledWith({ authPath: '/run/user/auth.json' });
+    expect(mockModelRuntimeCreate.mock.calls[0]?.[0]?.credentials).toBeDefined();
     expect(mockSetRuntimeApiKey).not.toHaveBeenCalled();
   });
 
-  for (const protectedKey of ['ARCHON_PI_AUTH_PATH', 'ANTHROPIC_API_KEY']) {
-    test(`protected native ${protectedKey} keeps native configuration precedence`, async () => {
-      const dir = mkdtempSync(join(tmpdir(), 'pi-native-protected-'));
-      const previousAgentDir = process.env.PI_CODING_AGENT_DIR;
-      process.env.PI_CODING_AGENT_DIR = dir;
-      try {
-        writeFileSync(
-          join(dir, 'models.json'),
-          JSON.stringify({
-            providers: {
-              anthropic: { headers: { Authorization: 'Bearer native-config' } },
-            },
-          })
-        );
-        fileCreds.anthropic = { type: 'oauth' };
-        resetScript(scriptedAgentEnd());
-        await consume(
-          new PiProvider().sendQuery('hi', '/tmp', undefined, {
-            model: 'anthropic/claude-haiku-4-5',
-            env: { ARCHON_PI_AUTH_PATH: '/run/native/auth.json', ANTHROPIC_API_KEY: 'native-key' },
-            protectedEnvKeys: [protectedKey],
-          })
-        );
-        expect(mockSetRuntimeApiKey).toHaveBeenCalledWith('anthropic', 'native-key');
-        expect(mockModelRuntimeCreate).toHaveBeenCalledWith({ authPath: '/run/native/auth.json' });
-      } finally {
-        if (previousAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
-        else process.env.PI_CODING_AGENT_DIR = previousAgentDir;
-        await removeTempTree(dir);
-      }
-    });
-  }
-
-  test('ModelRuntime.create falls back to process.env.ARCHON_PI_AUTH_PATH (shell override)', async () => {
-    // A shell-level ARCHON_PI_AUTH_PATH still applies when no per-call value is
-    // present, preserving the local-dev / manual override path.
+  test("credentials for another backend leave Pi on the user's own auth.json", async () => {
     fileCreds.anthropic = { type: 'oauth' };
     resetScript(scriptedAgentEnd());
-    process.env.ARCHON_PI_AUTH_PATH = '/shell/override/auth.json';
-
     await consume(
       new PiProvider().sendQuery('hi', '/tmp', undefined, {
         model: 'anthropic/claude-haiku-4-5',
+        userCredentials: [{ vendor: 'openrouter', kind: 'api_key', key: 'other' }],
       })
     );
-
-    expect(mockModelRuntimeCreate).toHaveBeenCalledWith({ authPath: '/shell/override/auth.json' });
+    expect(mockModelRuntimeCreate).toHaveBeenCalledWith({});
   });
 
   test('ModelRuntime.create() throwing surfaces a contextualized error', async () => {

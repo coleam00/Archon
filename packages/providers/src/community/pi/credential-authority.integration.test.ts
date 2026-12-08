@@ -1,10 +1,10 @@
-import { afterAll, expect, test } from 'bun:test';
-import { mkdtemp, writeFile } from 'node:fs/promises';
+import { afterAll, expect, spyOn, test } from 'bun:test';
+import { mkdtemp, readdir, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
-import { pathToFileURL, fileURLToPath } from 'node:url';
-import type * as Pi from '@earendil-works/pi-coding-agent';
+import { join } from 'node:path';
+import type { Credential } from '@earendil-works/pi-ai';
 import { removeTempTree } from '@archon/paths/test-utils';
+import { createPiModelRuntime, deliveredCredentialStore, piAuthEnv } from './auth';
 import { createRequestModelRuntime } from './request-auth';
 
 const root = await mkdtemp(join(tmpdir(), 'pi-auth-boundary-'));
@@ -15,19 +15,11 @@ afterAll(async () => {
   else process.env.PI_CODING_AGENT_DIR = previous;
   await removeTempTree(root);
 });
-const { ModelRuntime } = (await import(
-  pathToFileURL(
-    join(
-      dirname(fileURLToPath(import.meta.resolve('@earendil-works/pi-coding-agent'))),
-      'core/model-runtime.js'
-    )
-  ).href
-)) as { ModelRuntime: typeof Pi.ModelRuntime };
+const piCodingAgent = await import('@earendil-works/pi-coding-agent');
+const { ModelRuntime } = piCodingAgent;
 
 for (const authoritative of [false, true]) {
   test(`real Pi auth preserves ${authoritative ? 'delivered identity' : 'native configuration'} and non-auth headers`, async () => {
-    const authPath = join(root, 'auth.json');
-    await writeFile(authPath, JSON.stringify({ anthropic: { type: 'api_key', key: 'user-key' } }));
     await writeFile(
       join(root, 'models.json'),
       `\uFEFF// native JSONC configuration\n${JSON.stringify(
@@ -64,18 +56,21 @@ for (const authoritative of [false, true]) {
         2
       ).replace(/\n(\s*[}\]])/g, ',\n$1')}`
     );
-    const { runtime, release } = await createRequestModelRuntime(
-      options => ModelRuntime.create({ ...options, refreshOnCreate: false }),
-      authPath,
-      authoritative
-        ? {
-            provider: 'anthropic',
-            env: {},
-            protectedEnvKeys: ['ARCHON_PI_AUTH_PATH'],
-            authoritativeCredential: true,
-          }
-        : undefined
-    );
+    // The delivered case enters as a request does: `userCredentials` read by `piAuthEnv`
+    // and resolved by `createPiModelRuntime` on the real SDK.
+    const { runtime, release } = authoritative
+      ? await createPiModelRuntime(
+          piCodingAgent,
+          'anthropic',
+          piAuthEnv(undefined, undefined, undefined, [
+            { vendor: 'anthropic', kind: 'api_key', key: 'user-key' },
+          ])
+        )
+      : await createRequestModelRuntime(
+          options => ModelRuntime.create({ ...options, refreshOnCreate: false }),
+          deliveredCredentialStore({ anthropic: { type: 'api_key', key: 'user-key' } }),
+          undefined
+        );
     try {
       await runtime.refresh({ allowNetwork: false });
       for (const modelId of ['claude-sonnet-4-5', 'custom-model']) {
@@ -99,6 +94,127 @@ for (const authoritative of [false, true]) {
     }
   });
 }
+
+test('a delivered OAuth grant resolves from memory, refreshes nothing and writes no file', async () => {
+  await writeFile(join(root, 'models.json'), '{}');
+  const grant: Credential = {
+    type: 'oauth',
+    access: 'user-access',
+    refresh: 'r',
+    expires: Date.now() + 3_600_000,
+  };
+  const delivered = deliveredCredentialStore({ anthropic: grant });
+  const { runtime, release } = await createRequestModelRuntime(
+    options => ModelRuntime.create({ ...options, refreshOnCreate: false }),
+    delivered,
+    undefined
+  );
+  try {
+    expect(await runtime.checkAuth('anthropic')).toMatchObject({ type: 'oauth' });
+    const model = runtime.getModel('anthropic', 'claude-sonnet-4-5');
+    if (!model) throw new Error('missing model');
+    expect((await runtime.getAuth(model))?.auth.apiKey).toBe('user-access');
+    expect(await delivered.read('anthropic')).toEqual(grant);
+    expect(await readdir(root)).not.toContain('auth.json');
+  } finally {
+    release();
+  }
+});
+
+/** A ChatGPT access token: Pi reads the account id from its claim. */
+function chatGptAccess(label: string): string {
+  const claim = { 'https://api.openai.com/auth': { chatgpt_account_id: 'acct-1' }, label };
+  return `h.${btoa(JSON.stringify(claim))}.s`;
+}
+
+test("a delivered ChatGPT subscription refreshes through Pi's openai-codex flow with Archon's client", async () => {
+  await writeFile(join(root, 'models.json'), '{}');
+  const refreshes: URLSearchParams[] = [];
+  const fetchSpy = spyOn(globalThis, 'fetch').mockImplementation((async (input, init) => {
+    if (String(input) !== 'https://auth.openai.com/oauth/token')
+      throw new Error(`unexpected request to ${String(input)}`);
+    const body = new URLSearchParams(String(init?.body));
+    refreshes.push(body);
+    return Response.json({
+      access_token: chatGptAccess(`refreshed-${String(refreshes.length)}`),
+      refresh_token: `rotated-refresh-${String(refreshes.length)}`,
+      // Already expired, so the next read refreshes again with the rotated token.
+      expires_in: 0,
+    });
+  }) as typeof fetch);
+  const { runtime, release } = await createPiModelRuntime(
+    piCodingAgent,
+    'openai-codex',
+    piAuthEnv(undefined, undefined, undefined, [
+      {
+        vendor: 'openai',
+        kind: 'oauth',
+        // Archon's stored shape: an expired grant from its own ChatGPT login.
+        grant: {
+          access: chatGptAccess('stored'),
+          refresh: 'stored-refresh',
+          id_token: 'id',
+          expires: 1,
+          accountId: 'acct-1',
+        },
+      },
+    ])
+  );
+  try {
+    // Any catalogued Codex-backend model: the bundled catalog's ids change with Pi releases.
+    const model = runtime.getModels().find(candidate => candidate.provider === 'openai-codex');
+    if (!model) throw new Error('missing model');
+    expect((await runtime.getAuth(model))?.auth.apiKey).toBe(chatGptAccess('refreshed-1'));
+    expect((await runtime.getAuth(model))?.auth.apiKey).toBe(chatGptAccess('refreshed-2'));
+    expect(refreshes.map(body => [body.get('client_id'), body.get('refresh_token')])).toEqual([
+      ['app_EMoamEEZ73f0CkXaXp7hrann', 'stored-refresh'],
+      ['app_EMoamEEZ73f0CkXaXp7hrann', 'rotated-refresh-1'],
+    ]);
+    expect(await readdir(root)).not.toContain('auth.json');
+  } finally {
+    release();
+    fetchSpy.mockRestore();
+  }
+});
+
+test("a delivered Copilot subscription refreshes its session token from Archon's stored grant", async () => {
+  await writeFile(join(root, 'models.json'), '{}');
+  let modelId = '';
+  const sessionRequests: string[] = [];
+  const fetchSpy = spyOn(globalThis, 'fetch').mockImplementation((async (input, init) => {
+    const url = String(input);
+    if (url === 'https://api.github.com/copilot_internal/v2/token') {
+      sessionRequests.push(new Headers(init?.headers).get('Authorization') ?? '');
+      return Response.json({ token: 'fresh-session', expires_at: Date.now() / 1000 + 3600 });
+    }
+    if (url === 'https://api.individual.githubcopilot.com/models')
+      return Response.json({ data: [{ id: modelId, model_picker_enabled: true }] });
+    throw new Error(`unexpected request to ${url}`);
+  }) as typeof fetch);
+  const { runtime, release } = await createPiModelRuntime(
+    piCodingAgent,
+    'github-copilot',
+    piAuthEnv(undefined, undefined, undefined, [
+      {
+        vendor: 'github-copilot',
+        kind: 'oauth',
+        grant: { access: 'expired-session', refresh: 'gh-oauth-token', expires: 1 },
+      },
+    ])
+  );
+  try {
+    // Any catalogued Copilot model: the bundled catalog's ids change with Pi releases.
+    const model = runtime.getModels().find(candidate => candidate.provider === 'github-copilot');
+    if (!model) throw new Error('missing model');
+    modelId = model.id;
+    expect((await runtime.getAuth(model))?.auth.apiKey).toBe('fresh-session');
+    expect(sessionRequests).toEqual(['Bearer gh-oauth-token']);
+    expect(await readdir(root)).not.toContain('auth.json');
+  } finally {
+    release();
+    fetchSpy.mockRestore();
+  }
+});
 
 test('delivered credentials do not make native-invalid block comments valid', async () => {
   await writeFile(

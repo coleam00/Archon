@@ -8,6 +8,7 @@ import { delimiter, join } from 'path';
 import { installArchonCliShim, publishArchonCliCommand } from '@archon/paths/cli-command';
 import { envPath } from '@archon/paths/env-path';
 import { tmpdir } from 'os';
+import type { SendQueryOptions } from '@archon/provider-contract';
 import * as git from '@archon/git';
 import {
   createMockStore,
@@ -661,6 +662,81 @@ describe('executeDagWorkflow -- env var injection', () => {
       'GIT_AUTHOR_NAME',
       'GIT_AUTHOR_EMAIL',
     ]);
+  });
+
+  it("gives a Pi node the user's credentials as request data, and other nodes none of them", async () => {
+    const mockDeps = createMockDeps();
+    const grant = {
+      vendor: 'openai',
+      kind: 'oauth',
+      grant: { access: 'pi-grant-access', refresh: 'pi-grant-refresh' },
+    } as const;
+
+    await executeDagWorkflow(
+      dagOptions({
+        deps: mockDeps,
+        platform: createMockPlatform(),
+        cwd: testDir,
+        workflow: {
+          name: 'dag-provider-env-test',
+          nodes: [
+            {
+              id: 'task',
+              kind: 'agent',
+              provider: 'pi',
+              model: 'openai-codex/gpt-5.5',
+              source: { kind: 'command', name: 'my-cmd' },
+            },
+            {
+              id: 'claude-task',
+              kind: 'agent',
+              provider: 'claude',
+              depends_on: ['task'],
+              source: { kind: 'command', name: 'my-cmd' },
+            },
+            {
+              id: 'codex-task',
+              kind: 'agent',
+              provider: 'codex',
+              depends_on: ['claude-task'],
+              source: { kind: 'command', name: 'my-cmd' },
+            },
+            {
+              id: 'shell',
+              kind: 'exec',
+              runtime: 'sh',
+              script: 'printf "%s|%s" "$(env | grep -c pi-grant)" "$MY_SECRET"',
+            },
+          ],
+        },
+        workflowRun: makeWorkflowRun(),
+        config: {
+          ...minimalConfig,
+          envVars: { MY_SECRET: 'abc123' },
+          providerCredentials: { pi: [grant] },
+        },
+      })
+    );
+
+    // `depends_on` orders the three requests: Pi, then Claude, then Codex.
+    for (const provider of ['pi', 'claude', 'codex']) {
+      expect(mockGetAgentProviderDag).toHaveBeenCalledWith(provider);
+    }
+    expect(mockSendQueryDag.mock.calls).toHaveLength(3);
+    const [pi, claude, codex] = mockSendQueryDag.mock.calls.map(
+      call => call[3] as SendQueryOptions
+    );
+    expect(pi?.userCredentials).toEqual([grant]);
+    for (const options of [pi, claude, codex]) {
+      expect(options?.env).toMatchObject({ MY_SECRET: 'abc123' });
+      expect(JSON.stringify(options?.env)).not.toContain('pi-grant');
+    }
+    expect(claude?.userCredentials).toBeUndefined();
+    expect(codex?.userCredentials).toBeUndefined();
+    const shell = persistedEvents(mockDeps.store).find(
+      event => event.event_type === 'node_completed' && event.step_name === 'shell'
+    );
+    expect(shell?.data?.node_output).toBe('0|abc123');
   });
 
   describe('run identity', () => {

@@ -4,9 +4,9 @@ import { createLogger, resolveProjectStorageKey } from '@archon/paths';
 import { GH_ENTERPRISE_TOKEN_KEYS, ghTokenKeysForHost } from '@archon/paths/github-token-env';
 import { maskRemoteCredentials, parseGitRemote } from '@archon/paths/git-remote';
 import { delimiter, join } from 'path';
-import { removeArtifactFile, writeArtifactFile } from './artifact-writes';
+import { removeArtifactFile } from './artifact-writes';
 import {
-  MANAGED_PROVIDER_CREDENTIAL_RELATIVE_PATHS,
+  LEGACY_PROVIDER_CREDENTIAL_RELATIVE_PATHS,
   type WorkflowDeps,
   type WorkflowEnvironment,
 } from './deps';
@@ -302,16 +302,12 @@ async function resolveUserGithubEnvForWorkflow(
 }
 
 /**
- * Remove file-delivered credentials left by an earlier invocation of this run.
- * A resume must not keep a readable credential after it has been disconnected
- * or after fresh credential resolution fails.
+ * Remove credential files an older build wrote into this run's artifacts dir. Delivery
+ * no longer writes any, but a run that build started can be resumed here, and its
+ * agents' shells must not find a readable grant.
  */
 export async function clearManagedProviderCredentialFiles(artifactsDir: string): Promise<void> {
-  await removeEach(managedCredentialPaths(artifactsDir));
-}
-
-function managedCredentialPaths(artifactsDir: string): string[] {
-  return MANAGED_PROVIDER_CREDENTIAL_RELATIVE_PATHS.map(path => join(artifactsDir, path));
+  await removeEach(LEGACY_PROVIDER_CREDENTIAL_RELATIVE_PATHS.map(path => join(artifactsDir, path)));
 }
 
 /** Remove every path even when one is refused, then throw the first failure. */
@@ -328,31 +324,28 @@ async function removeEach(paths: readonly string[]): Promise<void> {
 }
 
 /**
- * Resolve per-user AI-provider credential env (Phase 2) for a run, and write
- * any file-based deliveries (Pi's `auth.json`) under the run's artifacts
- * directory. Returns the env bag to merge LAST into
- * `config.envVars` so a connected user's keys win over file/db/bot-github
- * env, plus exact credential values for failure-path redaction. Returns empty
- * bags when no userId is present, the deps adapter is absent, or preflight
- * connected no vendor. Delivery and file-write failures stop execution rather
- * than falling back to ambient credentials.
+ * Resolve per-user AI-provider credentials (Phase 2) for a run's AI-node providers.
+ * Returns the env bag to merge LAST into `config.envVars` so a connected user's keys win
+ * over file/db/bot-github env, the credentials each provider receives as request data
+ * (Pi's), and exact credential values for failure-path redaction. Nothing is written to
+ * disk. Returns empty bags when no userId is present, the deps adapter is
+ * absent, or preflight connected no vendor. Delivery failures stop
+ * execution rather than falling back to ambient credentials.
  */
 export async function resolveUserProviderEnvForWorkflow(
   deps: Pick<WorkflowDeps, 'getUserProviderEnv'>,
   userId: string | undefined,
-  artifactsDir: string,
   requirements: readonly RunCredentialRequirement[],
   connectedVendors: ReadonlySet<string>
-): Promise<{ env: Record<string, string>; protectedValues: string[] }> {
-  if (!userId || !deps.getUserProviderEnv) {
-    return { env: {}, protectedValues: [] };
-  }
+): Promise<UserProviderDelivery> {
+  if (!userId || !deps.getUserProviderEnv) return NO_DELIVERY;
   // Preflight selects only consumed credentials; delivery must not resolve other vendors.
   const vendors = [...connectedVendors];
-  if (vendors.length === 0) return { env: {}, protectedValues: [] };
-  let resolved: Awaited<ReturnType<NonNullable<WorkflowDeps['getUserProviderEnv']>>>;
+  if (vendors.length === 0) return NO_DELIVERY;
+  let resolved: UserProviderDelivery;
   try {
-    resolved = await deps.getUserProviderEnv(userId, artifactsDir, vendors, vendors);
+    const destinations = [...new Set(requirements.map(requirement => requirement.provider))];
+    resolved = await deps.getUserProviderEnv(userId, destinations, vendors, vendors);
   } catch (error) {
     if (error instanceof StoredCredentialDeliveryError) {
       const requirement = requirements.find(r => r.vendor === error.vendor);
@@ -362,42 +355,31 @@ export async function resolveUserProviderEnvForWorkflow(
     throw new Error('Could not safely deliver required provider credentials');
   }
 
-  const { env, files, protectedValues } = resolved;
-  const written: string[] = [];
-  try {
-    for (const f of files) {
-      written.push(f.path);
-      await writeArtifactFile(f.path, f.contents, { mode: 0o600 });
-    }
-  } catch (error) {
-    // The error names paths, never contents; the thrown message carries neither.
-    getLog().error({ err: error as Error }, 'workflow.provider_credential_write_failed');
-    try {
-      await removeEach([...written.reverse(), ...managedCredentialPaths(artifactsDir)]);
-    } catch (cleanupError) {
-      getLog().error({ err: cleanupError as Error }, 'workflow.provider_credential_cleanup_failed');
-    }
-    throw new Error('Could not safely write provider credential files');
+  const keys = Object.keys(resolved.env);
+  const requestVendors = Object.values(resolved.requestCredentials).flatMap(credentials =>
+    credentials.map(credential => credential.vendor)
+  );
+  if (keys.length > 0 || requestVendors.length > 0) {
+    getLog().debug({ userId, keys, requestVendors }, 'workflow.user_provider_env_injected');
   }
-
-  const envKeys = Object.keys(env);
-  if (envKeys.length > 0) {
-    getLog().debug({ userId, keys: envKeys }, 'workflow.user_provider_env_injected');
-  }
-  return { env, protectedValues };
+  return resolved;
 }
+
+type UserProviderDelivery = Awaited<ReturnType<NonNullable<WorkflowDeps['getUserProviderEnv']>>>;
+const NO_DELIVERY: UserProviderDelivery = { env: {}, requestCredentials: {}, protectedValues: [] };
 
 /**
  * Layer the run's GitHub and per-user AI-provider credentials onto its prepared config.
  * The environment stays fixed for this execution; resumed segments resolve again through
  * the provider's refresh cache. Runs inside the run's failure boundary, after the
- * artifacts directory exists, because file-based deliveries (Pi's `auth.json`) live under
- * it. Files from an earlier invocation are cleared first, including the Codex `auth.json`
- * older builds wrote: a disconnected credential or failed refresh must not leave stale
- * secrets readable on resume.
+ * artifacts directory exists: credential files older builds wrote there (Pi's and Codex's
+ * `auth.json`) are cleared first, so a run resumed by this build leaves no stale secret
+ * readable.
  *
  * Provider env is merged LAST into `config.envVars`, so the originating user's keys win
  * over file/db/bot-github env; the no-key path leaves the config byte-for-byte unchanged.
+ * Request credentials (Pi's) go to `config.providerCredentials`, never to any env, so only
+ * that provider's AI-node requests receive them.
  *
  * A credential check that could not decide does not stop the run; it is recorded as a
  * `credential_check_inconclusive` event carrying the check's evidence.
@@ -421,7 +403,11 @@ export async function layerRunCredentials(
     protectedEnvKeys.add(GIT_CREDENTIAL_ENV_KEY);
   }
 
-  const { env: userProviderEnv, protectedValues } = await withArtifactWrites(async () => {
+  const {
+    env: userProviderEnv,
+    requestCredentials,
+    protectedValues,
+  } = await withArtifactWrites(async () => {
     await clearManagedProviderCredentialFiles(run.artifactsDir);
     const inconclusive = await assertRunCredentials(deps, prepared, {
       cwd: run.cwd,
@@ -430,7 +416,6 @@ export async function layerRunCredentials(
     const delivered = await resolveUserProviderEnvForWorkflow(
       deps,
       executionUserId,
-      run.artifactsDir,
       prepared.requirements,
       prepared.connectedVendors
     );
@@ -439,8 +424,9 @@ export async function layerRunCredentials(
     return delivered;
   });
   config.envVars = { ...config.envVars, ...userProviderEnv };
+  if (Object.keys(requestCredentials).length > 0) config.providerCredentials = requestCredentials;
   config.userCredentialEnvKeys = Object.keys(userProviderEnv);
-  for (const key of Object.keys(userProviderEnv)) {
+  for (const key of config.userCredentialEnvKeys) {
     protectedEnvKeys.add(key);
   }
   if (protectedEnvKeys.size > 0) {

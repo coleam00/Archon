@@ -1,10 +1,7 @@
-import { mkdtemp, writeFile, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { createLogger } from '@archon/paths';
 import { consumesStoredCredential } from '@archon/provider-contract';
 import { getRegistration, isRegisteredProvider } from '@archon/providers';
-import { buildPiAuthJson, deliverCredential, PI_AUTH_PATH_ENV } from '../credentials/delivery';
+import { deliverUserCredentials } from '../credentials/delivery';
 import {
   resolveUserProviderCredentials,
   type UserProviderCredential,
@@ -22,7 +19,7 @@ type UsableCredential = Extract<
 type TitleCredential =
   | { kind: 'skip'; reason: string }
   | { kind: 'ambient' }
-  | { kind: 'user'; record: UserProviderCredential; vendor: string; credential: UsableCredential };
+  | { kind: 'user'; record: UserProviderCredential; credential: UsableCredential };
 
 const AMBIENT: TitleCredential = { kind: 'ambient' };
 
@@ -54,26 +51,7 @@ async function resolveTitleCredential(
   if (!consumesStoredCredential(spec, vendor, credential.kind)) {
     return skipTitle('incompatible_credential');
   }
-  return { kind: 'user', record, vendor, credential };
-}
-
-/**
- * The env that delivers the user's credential to the title provider; null when Pi cannot
- * consume it. Pi reads an auth file, written into a temp dir recorded on `scratch` so the
- * caller removes it whatever happens next.
- */
-async function titleCredentialEnv(
-  provider: string,
-  { record, vendor, credential }: Extract<TitleCredential, { kind: 'user' }>,
-  scratch: { tempDir?: string }
-): Promise<Record<string, string> | null> {
-  if (provider !== 'pi') return deliverCredential(record.provider, credential).env;
-  const auth = buildPiAuthJson([{ provider: vendor, cred: credential }]);
-  if (auth === null) return null;
-  scratch.tempDir = await mkdtemp(join(tmpdir(), 'archon-title-auth-'));
-  const path = join(scratch.tempDir, 'auth.json');
-  await writeFile(path, auth, { mode: 0o600 });
-  return { [PI_AUTH_PATH_ENV]: path };
+  return { kind: 'user', record, credential };
 }
 
 export async function generateTitleForUser(
@@ -85,7 +63,6 @@ export async function generateTitleForUser(
   workflowName?: string,
   credentials?: readonly UserProviderCredential[]
 ): Promise<void> {
-  const scratch: { tempDir?: string } = {};
   const log = createLogger('service.user-title-generator');
   const skip = (reason: string): void => {
     log.warn({ conversationDbId, provider: request.provider, reason }, 'title.credential_skipped');
@@ -105,11 +82,16 @@ export async function generateTitleForUser(
     );
     if (resolved.kind === 'skip') return skip(resolved.reason);
     if (resolved.kind === 'user') {
-      const env = await titleCredentialEnv(request.provider, resolved, scratch);
-      if (env === null) return skip('incompatible_credential');
+      const delivery = deliverUserCredentials(
+        [{ provider: resolved.record.provider, cred: resolved.credential }],
+        [request.provider]
+      );
+      const { env } = delivery;
+      const userCredentials = delivery.requestCredentials[request.provider];
       options.env = { ...options.env, ...env };
       options.userCredentialEnvKeys = Object.keys(env);
       options.protectedEnvKeys = [...(options.protectedEnvKeys ?? []), ...Object.keys(env)];
+      if (userCredentials) options.userCredentials = userCredentials;
     }
     await generateAndSetTitle(
       conversationDbId,
@@ -123,13 +105,5 @@ export async function generateTitleForUser(
   } catch {
     // Credential errors can contain vendor responses; never log them with message text or secrets.
     skip('preparation_failed');
-  } finally {
-    if (scratch.tempDir) {
-      try {
-        await rm(scratch.tempDir, { recursive: true, force: true });
-      } catch {
-        log.warn({ conversationDbId }, 'title.credential_cleanup_failed');
-      }
-    }
   }
 }

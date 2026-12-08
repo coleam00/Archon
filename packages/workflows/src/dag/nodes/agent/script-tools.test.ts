@@ -59,7 +59,8 @@ const writeLookup = (body: string) =>
 /** Run the node with a provider that makes one tool call and then answers. */
 async function runWithCall(
   input: Record<string, unknown>,
-  provider = 'claude'
+  provider = 'claude',
+  credentials: Pick<typeof minimalConfig, 'providerCredentials'> = {}
 ): Promise<{ returned?: string; error?: Error }> {
   const call: { returned?: string; error?: Error } = {};
   mockSendQueryDag.mockImplementation(async function* (_prompt, _cwd, _resume, options) {
@@ -80,7 +81,7 @@ async function runWithCall(
       workflowRun: makeWorkflowRun(),
       workflowProvider: provider,
       workflow: { name: 'tools', nodes: [agent] },
-      config: { ...minimalConfig, protectedCredentialValues: [SECRET] },
+      config: { ...minimalConfig, ...credentials, protectedCredentialValues: [SECRET] },
     })
   );
   return call;
@@ -113,6 +114,20 @@ test('a declared tool runs its script on the call input and returns the output t
     input: { pr: 7 },
     output: { green: true },
   });
+});
+
+test("a Pi node's script tool runs without the user's delivered subscription in its env", async () => {
+  await writeLookup(
+    'console.log(JSON.stringify({ green: !JSON.stringify(process.env).includes("pi-grant") }));'
+  );
+  const grant = { access: 'pi-grant-access', refresh: 'pi-grant-refresh' };
+  const call = await runWithCall({ pr: 7 }, 'pi', {
+    providerCredentials: { pi: [{ vendor: 'openai', kind: 'oauth', grant }] },
+  });
+
+  // The Pi request carried the grant as data; the tool's process never saw it.
+  expect(mockSendQueryDag.mock.calls[0]?.[3]?.userCredentials).toHaveLength(1);
+  expect(call.returned).toBe('{"green":true}');
 });
 
 test('a Python-backed tool runs with uv, which its file implies, and returns its result', async () => {

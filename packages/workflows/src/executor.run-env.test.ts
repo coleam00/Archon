@@ -17,8 +17,7 @@ import {
 } from './executor/test-utils';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { beforeEach, describe, expect, it, mock, spyOn } from 'bun:test';
-import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'path';
 import type { StoredProviderCredential, WorkflowDeps } from './deps';
 import { StoredCredentialDeliveryError } from './run-preflight';
@@ -38,7 +37,7 @@ const repositoryOnlyApp = {
   installCredentialHelper: (): string => '/archon/bin/git-credential-archon',
 };
 const providerEnv = (env: Record<string, string>, protectedValues = Object.values(env)) =>
-  mock(async () => ({ env, files: [], protectedValues }));
+  mock(async () => ({ env, requestCredentials: {}, protectedValues }));
 const withProviderEnv = (
   getUserProviderEnv: WorkflowDeps['getUserProviderEnv'],
   deps = makeDeps()
@@ -129,16 +128,17 @@ describe('user provider env injection', () => {
       origin: { conversationId: 'db-c1', userId: 'transient-resumer' },
       options: { preCreatedRun: makeRun({ user_id: 'persisted-user' }) },
     });
+    // The run's AI-node providers are the destinations; nothing goes to a file.
     expect(getUserProviderEnv).toHaveBeenCalledWith(
       'persisted-user',
-      expect.any(String),
+      ['claude'],
       ['anthropic'],
       ['anthropic']
     );
     expect(dagCall()?.config.protectedCredentialValues).toEqual(['persisted-user-token']);
   });
 
-  it('removes stale credential files before a credential refresh failure', async () => {
+  it('removes credential files an older build left before a credential refresh failure', async () => {
     const artifactsDir = cwdPath('/tmp', 'artifacts', 'runs', 'run-123');
     const authPaths = ['codex-home', 'pi-home'].map(home => join(artifactsDir, home, 'auth.json'));
     for (const path of authPaths) {
@@ -157,33 +157,6 @@ describe('user provider env injection', () => {
       for (const path of authPaths) await expect(readFile(path, 'utf8')).rejects.toThrow();
     } finally {
       for (const path of authPaths) await removeTempTree(dirname(path));
-    }
-  });
-
-  it('blocks DAG entry and cleans partial delivery when a later file write fails', async () => {
-    const credentialValue = 'oauth-partial-write-secret';
-    const deliveryRoot = await mkdtemp(join(tmpdir(), 'archon-provider-delivery-'));
-    const firstFile = join(deliveryRoot, 'codex-auth.json');
-    const deps = withProviderEnv(
-      mock(async () => ({
-        env: { CODEX_HOME: deliveryRoot },
-        files: [
-          { path: firstFile, contents: credentialValue },
-          // A path under a file cannot be written.
-          { path: join(firstFile, 'pi-auth.json'), contents: credentialValue },
-        ],
-        protectedValues: [credentialValue],
-      }))
-    );
-    try {
-      const result = await startWorkflow({ deps, origin: asUser });
-      expect(mockExecuteDagWorkflow).not.toHaveBeenCalled();
-      if (result.success) throw new Error('Expected delivery failure');
-      expect(result.error).toBe('Could not safely write provider credential files');
-      expect(result.error).not.toContain(credentialValue);
-      await expect(readFile(firstFile, 'utf8')).rejects.toThrow();
-    } finally {
-      await removeTempTree(deliveryRoot);
     }
   });
 });
@@ -591,6 +564,41 @@ describe('credential preflight lifecycle', () => {
     expect(storedStatus).not.toHaveBeenCalled();
     expect(getUserProviderEnv).not.toHaveBeenCalled();
     expect(mockExecuteDagWorkflow).toHaveBeenCalledTimes(1);
+  });
+
+  it("a Pi node on a connected subscription gets the user's grant as request data, never env", async () => {
+    const grant = {
+      vendor: 'openai',
+      kind: 'oauth',
+      grant: { access: 'pi-grant-access', refresh: 'pi-grant-refresh' },
+    } as const;
+    const getUserProviderEnv = mock<NonNullable<WorkflowDeps['getUserProviderEnv']>>(async () => ({
+      env: {},
+      requestCredentials: { pi: [grant] },
+      protectedValues: ['pi-grant-access', 'pi-grant-refresh'],
+    }));
+    const result = await startWorkflow({
+      deps: {
+        ...withProviderEnv(getUserProviderEnv),
+        getUserProviderCredential: mock(
+          async (): Promise<StoredProviderCredential> => ({
+            kind: 'oauth',
+            getStatus: async () => ({ state: 'usable', source: 'archon' }),
+          })
+        ),
+        getAgentProvider: nativeAuth('unusable').getAgentProvider,
+      },
+      workflow: makeWorkflow({ provider: 'pi', model: 'openai-codex/gpt-5.5' }),
+      origin: { conversationId: 'db', userId: 'origin' },
+    });
+    expect(result.success).toBe(true);
+    expect(getUserProviderEnv).toHaveBeenCalledWith('origin', ['pi'], ['openai'], ['openai']);
+    const config = dagCall()?.config;
+    // Shells, scripts and every provider read envVars; only Pi's requests read its credentials.
+    expect(JSON.stringify(config?.envVars ?? {})).not.toContain('pi-grant');
+    expect(config?.userCredentialEnvKeys).toEqual([]);
+    expect(config?.providerCredentials).toEqual({ pi: [grant] });
+    expect(config?.protectedCredentialValues).toContain('pi-grant-refresh');
   });
 
   it('checks native authentication in the run checkout and container before DAG entry', async () => {

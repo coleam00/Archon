@@ -11,17 +11,21 @@ import {
   redactCredentialValues,
 } from '@archon/paths/credential-redaction';
 import { createLogger } from '@archon/paths';
-import type { CredentialStatus } from '@archon/provider-contract';
-import type { ModelsErrorCode } from '@earendil-works/pi-ai';
+import {
+  userCredentialSecretValues,
+  type CredentialStatus,
+  type UserCredential,
+} from '@archon/provider-contract';
+import type { Credential, CredentialStore, ModelsErrorCode } from '@earendil-works/pi-ai';
 import type { ModelRuntime } from '@earendil-works/pi-coding-agent';
 import { ClassifiedProviderError } from '../../shared/failure';
-import { PI_AUTH_PATH_ENV } from './auth-path-env';
+import { normalizeCredentialVendor } from '../../credential-catalog';
 import { parsePiModelRef } from './model-ref';
 // Pi provider id → env var name used by pi-ai's getEnvApiKey(). Generated
 // from the installed pi-ai SDK (full backend coverage) — see
 // scripts/generate-pi-vendor-map.ts; `bun run check:pi-vendor-map` guards drift.
 import { piEnvVarNames } from './env-vars';
-import { PI_PROVIDER_ENV_VARS } from './pi-vendor-map.generated';
+import { PI_PROVIDER_ENV_VARS, PI_SUBSCRIPTION_BACKENDS } from './pi-vendor-map.generated';
 import { createRequestModelRuntime, type RequestModelRuntime } from './request-auth';
 
 let cachedLog: ReturnType<typeof createLogger> | undefined;
@@ -169,25 +173,61 @@ export async function resolvePiTurnAuth(
 }
 
 /**
- * The env a Pi turn authenticates with; the login check builds it here too, so both read
- * the same keys. `credentialEnv` layers request env over process.env over assistant config
- * env (a turn copies config env into process.env only where a key is unset). It supplies
- * the env key that overrides a stored credential, the per-run auth path, and the values a
- * models.json `${VAR}` reference is substituted with, and lists the values to redact from
- * Pi's errors.
+ * The env and delivered credentials a Pi turn authenticates with; the login check builds
+ * it here too, so both read the same keys. `credentialEnv` layers request env over
+ * process.env over assistant config env (a turn copies config env into process.env only
+ * where a key is unset). It supplies the env key that overrides a stored credential and
+ * the values a models.json `${VAR}` reference is substituted with. `credentialValues`
+ * lists the values to redact from Pi's errors. `delivered` holds the user's connected
+ * credentials from the request (`userCredentials`), never from env: Pi receives no user
+ * credential as env, so neither Pi nor its tools can read one there.
  */
 export interface PiAuthEnv {
   credentialEnv: Readonly<Record<string, string>>;
   credentialValues: readonly string[];
   protectedEnvKeys: readonly string[] | undefined;
-  deliveredEnvKeys: readonly string[];
+  delivered: DeliveredPiCredentials | undefined;
+}
+
+/**
+ * The user's delivered credentials in Pi's terms: `entries` keyed by the Pi backend each
+ * one serves, and `backends` from each credential's vendor to that backend.
+ */
+interface DeliveredPiCredentials {
+  entries: Readonly<Record<string, Credential>>;
+  backends: ReadonlyMap<string, string>;
+}
+
+/**
+ * Archon's credentials in Pi's `Credential` shape. A subscription runs on the backend its
+ * vendor's subscription serves (`openai` on `openai-codex`, whose refresh uses the same
+ * OAuth client Archon's ChatGPT login does); anything else runs on the vendor's own id.
+ */
+function deliveredPiCredentials(
+  credentials: readonly UserCredential[] | undefined
+): DeliveredPiCredentials | undefined {
+  if (!credentials?.length) return undefined;
+  const entries: Record<string, Credential> = {};
+  const backends = new Map<string, string>();
+  for (const credential of credentials) {
+    const vendor = normalizeCredentialVendor(credential.vendor);
+    const backend =
+      credential.kind === 'oauth' ? (PI_SUBSCRIPTION_BACKENDS[vendor] ?? vendor) : vendor;
+    entries[backend] =
+      credential.kind === 'api_key'
+        ? { type: 'api_key', key: credential.key }
+        : // Core's OAuth flows store Pi's grant fields (access, refresh, expires, accountId).
+          ({ ...credential.grant, type: 'oauth' } as Credential);
+    backends.set(vendor, backend);
+  }
+  return { entries, backends };
 }
 
 export function piAuthEnv(
   configEnv: Readonly<Record<string, string>> | undefined,
   requestEnv: Readonly<Record<string, string>> | undefined,
   protectedEnvKeys?: readonly string[],
-  userCredentialEnvKeys?: readonly string[]
+  userCredentials?: readonly UserCredential[]
 ): PiAuthEnv {
   const credentialEnv: Record<string, string> = { ...configEnv };
   for (const [key, value] of Object.entries(process.env)) {
@@ -201,9 +241,12 @@ export function piAuthEnv(
   }
   return {
     credentialEnv,
-    credentialValues: collectCredentialValues(credentialEnv, protectedEnvKeys),
+    credentialValues: [
+      ...collectCredentialValues(credentialEnv, protectedEnvKeys),
+      ...userCredentialSecretValues(userCredentials ?? []),
+    ],
     protectedEnvKeys,
-    deliveredEnvKeys: (userCredentialEnvKeys ?? []).filter(key => Boolean(requestEnv?.[key])),
+    delivered: deliveredPiCredentials(userCredentials),
   };
 }
 
@@ -211,9 +254,10 @@ export async function applyPiEnvOverride(
   runtime: Pick<ModelRuntime, 'setRuntimeApiKey'>,
   providerId: string,
   authEnv: PiAuthEnv,
-  authPath: string | undefined
+  usesDeliveredStore: boolean
 ): Promise<void> {
-  if (authPath && authEnv.deliveredEnvKeys.includes(PI_AUTH_PATH_ENV)) return;
+  // A delivered credential is authoritative: no env key overrides it.
+  if (usesDeliveredStore) return;
   const env = authEnv.credentialEnv;
   // The first of pi-ai's names that carries a value: a delivered key lands on the first,
   // a hand-set fallback on a later one.
@@ -245,28 +289,41 @@ export function piNotConnectedMessage(providerId: string): string {
 }
 
 /**
- * The auth store a Pi call for `provider` reads: Archon's per-run file when it holds a
- * delivered credential for that provider, otherwise none (Pi's own auth.json).
- *
- * Pi reads exactly one store, and the per-run file holds only Archon's deliveries, so
- * using it for every provider would hide the user's `pi /login` for the others. Core
- * keys the file by Pi provider id (vendor ids are Pi provider ids), the same key Pi
- * reads, so an exact lookup is the whole test.
+ * Pi's credential store over Archon's delivered entries, held only in memory. Pi's SDK
+ * exports the `CredentialStore` contract but no in-memory implementation, so this is one:
+ * `modify` and `delete` run one at a time, as the contract requires, because Pi refreshes
+ * an OAuth grant inside `modify`. It holds a copy, so a refresh never touches the caller's
+ * entries, and nothing is persisted: core refreshes the stored grant on its own.
  */
-function deliveredAuthPathFor(
-  provider: string,
-  deliveredAuthPath: string | undefined,
-  readStoredCredential: (providerId: string, authPath: string) => unknown
-): string | undefined {
-  return deliveredAuthPath !== undefined &&
-    readStoredCredential(provider, deliveredAuthPath) !== undefined
-    ? deliveredAuthPath
-    : undefined;
+export function deliveredCredentialStore(
+  entries: Readonly<Record<string, Credential>>
+): CredentialStore {
+  const data = new Map(Object.entries(structuredClone({ ...entries })));
+  let writes: Promise<unknown> = Promise.resolve();
+  const serialized = <T>(write: () => Promise<T>): Promise<T> => {
+    const result = writes.then(write);
+    writes = result.catch(() => undefined);
+    return result;
+  };
+  return {
+    read: async providerId => data.get(providerId),
+    list: async () => [...data].map(([providerId, { type }]) => ({ providerId, type })),
+    modify: (providerId, fn) =>
+      serialized(async () => {
+        const next = await fn(data.get(providerId));
+        if (next !== undefined) data.set(providerId, next);
+        return data.get(providerId);
+      }),
+    delete: providerId =>
+      serialized(async () => {
+        data.delete(providerId);
+      }),
+  };
 }
 
 /**
  * The ModelRuntime a Pi turn authenticates with. The login check builds the same one, so
- * both read the same auth file and models config and see the same model catalog.
+ * both read the same auth store and models config and see the same model catalog.
  *
  * Creating it refreshes the runtime, as Pi itself does. The refresh restores Pi's persisted
  * model catalog (models newer than the bundled one), which decides whether a model is
@@ -275,13 +332,15 @@ function deliveredAuthPathFor(
  * `!command` key, not only the selected provider's. Pi caches a stored command's output for
  * the life of the process. A models.json key command is not run here.
  *
- * Archon delivers per-user credentials (API keys + subscriptions) as a per-run auth.json
- * and points at it via ARCHON_PI_AUTH_PATH, an explicit authPath (not PI_CODING_AGENT_DIR)
- * so the user's models.json / settings.json at ~/.pi/agent/ are untouched. The file is
- * used only for a provider it holds an entry for; any other provider reads the user's own
- * auth.json, so the login check and the turn pick the same store. The path rides
- * the per-call env (the executor's per-user injection never writes to process.env), which
- * `piAuthEnv` layers over process.env for a shell-level override.
+ * Archon delivers per-user credentials (API keys + subscriptions) as request data
+ * (`userCredentials`), and the runtime reads them from an in-memory store: nothing is
+ * written to disk or placed in env, and the user's ~/.pi/agent/ files are untouched. Pi
+ * reads exactly one store, so the delivered one is used only for a provider it holds an
+ * entry for; any other provider reads the user's own auth.json, with its own locking and
+ * refresh write-back, so a `pi /login` for that backend keeps working. A provider whose
+ * vendor has a delivered credential that serves another backend is refused rather than run
+ * on the user's own login. A token Pi refreshes in the delivered store lives as long as the
+ * runtime; core refreshes the stored grant itself.
  *
  * For a provider with no Archon env mapping, `${VAR}` references in the user's models.json
  * are substituted from `credentialEnv` into a per-call models.json. The SDK resolves them
@@ -295,25 +354,23 @@ export async function createPiModelRuntime(
   provider: string,
   authEnv: PiAuthEnv,
   signal?: AbortSignal
-): Promise<RequestModelRuntime & { authPath?: string }> {
-  // Pi reads exactly one auth store. The per-run file holds only Archon's delivered
-  // credentials, so it is used only when it holds one for this provider; otherwise Pi
-  // reads the user's own auth.json, with its own locking and refresh write-back, so a
-  // `pi /login` for this backend keeps working beside a credential delivered for another.
-  const authPath = deliveredAuthPathFor(
-    provider,
-    authEnv.credentialEnv[PI_AUTH_PATH_ENV]?.trim() || undefined,
-    piCodingAgent.readStoredCredential
-  );
-  const authoritativeCredential = Boolean(
-    (authPath && authEnv.deliveredEnvKeys.includes(PI_AUTH_PATH_ENV)) ||
-      piEnvVarNames(provider).some(
-        name => authEnv.deliveredEnvKeys.includes(name) && Boolean(authEnv.credentialEnv[name])
-      )
-  );
+): Promise<RequestModelRuntime & { usesDeliveredStore: boolean }> {
+  const { delivered } = authEnv;
+  const holdsProvider = delivered?.entries[provider] !== undefined;
+  const vendor = normalizeCredentialVendor(provider);
+  const backend = delivered?.backends.get(vendor);
+  if (!holdsProvider && backend !== undefined) {
+    throw new ClassifiedProviderError(
+      'misconfigured',
+      `The connected ${vendor} credential runs on Pi's ${backend} backend, not ${provider}: ` +
+        `use ${backend}/<model>, or connect a ${vendor} credential that ${provider} accepts.`
+    );
+  }
+  const credentials = holdsProvider ? deliveredCredentialStore(delivered.entries) : undefined;
+  const authoritativeCredential = credentials !== undefined;
   const requestRuntime = await createRequestModelRuntime(
     options => piCodingAgent.ModelRuntime.create({ ...options, ...(signal ? { signal } : {}) }),
-    authPath,
+    credentials,
     authoritativeCredential || piEnvVarNames(provider).length === 0
       ? {
           provider,
@@ -323,7 +380,7 @@ export async function createPiModelRuntime(
         }
       : undefined
   );
-  return { ...requestRuntime, authPath };
+  return { ...requestRuntime, usesDeliveredStore: credentials !== undefined };
 }
 
 /** createPiModelRuntime for a turn, whose failure names the auth files to check. */
@@ -331,10 +388,12 @@ export async function openTurnModelRuntime(
   piCodingAgent: typeof import('@earendil-works/pi-coding-agent'),
   provider: string,
   authEnv: PiAuthEnv
-): Promise<RequestModelRuntime & { authPath?: string }> {
+): Promise<RequestModelRuntime & { usesDeliveredStore: boolean }> {
   try {
     return await createPiModelRuntime(piCodingAgent, provider, authEnv);
   } catch (err) {
+    // A refused delivered credential is already classified and names no auth file.
+    if (err instanceof ClassifiedProviderError) throw err;
     const e = err as Error;
     getLog().error({ err: e, piProvider: provider }, 'pi.auth_storage_init_failed');
     // Unclassified: this step both reads the operator's files and writes a per-call
@@ -353,14 +412,14 @@ export async function openTurnModelRuntime(
  * auth.json disk write, unlike AuthStorage.set).
  */
 export async function authorizePiTurn(
-  requestModelRuntime: RequestModelRuntime & { authPath?: string },
+  requestModelRuntime: RequestModelRuntime & { usesDeliveredStore: boolean },
   provider: string,
   catalogued: boolean,
   authEnv: PiAuthEnv,
   signal: AbortSignal | undefined
 ): Promise<void> {
   const modelRuntime = requestModelRuntime.runtime;
-  await applyPiEnvOverride(modelRuntime, provider, authEnv, requestModelRuntime.authPath);
+  await applyPiEnvOverride(modelRuntime, provider, authEnv, requestModelRuntime.usesDeliveredStore);
   const { status: authStatus, apiKey } = await resolvePiTurnAuth(
     modelRuntime,
     provider,

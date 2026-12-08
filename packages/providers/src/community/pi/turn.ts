@@ -107,7 +107,7 @@ export async function* streamPiTurn(
     piConfig.env,
     requestOptions?.env,
     requestOptions?.protectedEnvKeys,
-    requestOptions?.userCredentialEnvKeys
+    requestOptions?.userCredentials
   );
   const requestModelRuntime = await openTurnModelRuntime(modules.pi, parsed.provider, authEnv);
 

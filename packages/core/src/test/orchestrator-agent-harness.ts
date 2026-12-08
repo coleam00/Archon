@@ -413,6 +413,14 @@ const mockPiEnvVars: Record<string, readonly string[]> = {
 const { processScopedProviderSettings } = await import(
   '../../../providers/src/maintained-descriptors'
 );
+const { CODEX_CREDENTIAL_ENV } = await import('../../../providers/src/codex/credential-env');
+const { descriptorRegistration } = await import('../../../providers/src/descriptor-registration');
+const { descriptor: piDescriptor } = await import('../../../providers/src/community/pi/descriptor');
+// The real Pi registration, so a `pi` turn resolves its vendor from the model and checks
+// the stored kind against Pi's own credential spec. It never builds a provider.
+const piRegistration = descriptorRegistration(piDescriptor, () => {
+  throw new Error('the harness never instantiates Pi');
+});
 
 mock.module('@archon/providers', () => ({
   processScopedProviderSettings,
@@ -420,6 +428,7 @@ mock.module('@archon/providers', () => ({
   getRegistration: (provider: string) => {
     // The real registry throws for an unknown id.
     if (!mockIsRegisteredProvider(provider)) throw new Error(`Unknown provider: ${provider}`);
+    if (provider === piRegistration.id) return piRegistration;
     return {
       parseConfig: (raw: Record<string, unknown>) => raw,
       credentials: {
@@ -443,6 +452,7 @@ mock.module('@archon/providers', () => ({
   getRegisteredProviders: mock(() => []),
   // Vendor → env-var names consumed by credentials/delivery (#1955). A realistic subset
   // of the generated map (the chat inject tests deliver through it).
+  CODEX_CREDENTIAL_ENV,
   PI_PROVIDER_ENV_VARS: mockPiEnvVars,
   piEnvVarNames: (vendor: string): readonly string[] => mockPiEnvVars[vendor] ?? [],
   primaryPiEnvVar: (vendor: string): string | undefined => mockPiEnvVars[vendor]?.[0],
@@ -652,13 +662,16 @@ mock.module('@archon/git', () => ({
 // conversation-cwd guard in handleMessage). Default: everything exists.
 export const mockExistsSync = mock((_path: string) => true);
 
+// Taken before the mock below replaces the module.
+const { writeFileSync } = await import('node:fs');
 mock.module('fs', () => ({
   existsSync: mockExistsSync,
   // token-crypto.ts imports these from node:fs for the auto-provisioned credential
-  // key. readFileSync returns a valid 64-hex key so getEncryptionKey() resolves
-  // without any real disk write when the per-user credential path is exercised.
+  // key. readFileSync returns a valid 64-hex key, so getEncryptionKey() finds a key
+  // and never creates one on disk when the per-user credential path is exercised.
   readFileSync: mock(() => 'a'.repeat(64)),
-  writeFileSync: mock(() => undefined),
+  // Real, so a test that checks what a turn persists sees a synchronous write too.
+  writeFileSync,
   mkdirSync: mock(() => undefined),
   chmodSync: mock(() => undefined),
 }));

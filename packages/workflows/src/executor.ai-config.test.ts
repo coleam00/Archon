@@ -653,7 +653,7 @@ describe('run-scoped config layer (#2482)', () => {
       })),
       getUserProviderEnv: mock(async () => ({
         env: { PROTECTED_TOKEN: 'credential-wins' },
-        files: [],
+        requestCredentials: {},
         protectedValues: ['credential-wins'],
       })),
     };
