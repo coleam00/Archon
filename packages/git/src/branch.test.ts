@@ -129,7 +129,7 @@ describe('git utilities', () => {
           url: 'https://git.example.com/repo',
           credentials: { username: 'oauth2', password: 'private-token' },
         })
-      ).toEqual({ status: 'unavailable', evidence: '*** denied' });
+      ).toEqual({ status: 'unavailable', evidence: '[REDACTED] denied' });
       expect(process.env.ARCHON_GIT_PASSWORD).toBeUndefined();
       expect(
         await git.inspectRemoteBranches({ kind: 'url', url: 'https://git.example.com/repo' })

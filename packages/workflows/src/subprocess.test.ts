@@ -10,6 +10,7 @@ import * as git from '@archon/git';
 import * as processTools from '@archon/paths/plugin-process';
 import { dockerExecPrefix } from '@archon/provider-contract';
 import { bashInvocation } from './bash-invocation';
+import { registerSecret } from '@archon/paths/credential-redaction';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import {
   buildSubprocessDockerArgs,
@@ -474,6 +475,36 @@ posixOnly('an owned group keeps output of exactly the limit whole', async () => 
   );
   expect(result.stdout).toBe('x'.repeat(TEST_OUTPUT_LIMIT));
 });
+
+posixOnly(
+  'evidence masks a token Archon registered, with no per-run credential values',
+  async () => {
+    // No `ghs_` prefix and an empty env: only the process-wide registration can mask it.
+    const token = 'registered-installation-token-4711';
+    registerSecret(token);
+    const logDir = join(trackTempRoot(mkdtempSync(join(tmpdir(), 'archon-registered-'))), 'logs');
+    const failure = (await runSubprocess(
+      { kind: 'host' },
+      '/bin/bash',
+      ['-c', `printf 'auth failed with %s' '${token}' >&2; exit 1`],
+      {
+        cwd: import.meta.dir,
+        timeout: 5000,
+        env: {},
+        retention: { logDir, workflowRunId: 'run-1', nodeId: 'node-1', label: 'bash' },
+      }
+    ).catch((error: unknown) => error)) as RawSubprocessRejection;
+
+    expect(failure.stderr).toBe('auth failed with [REDACTED]');
+    expect(failure.message.includes(token)).toBe(false);
+    const retained = readdirSync(logDir, { recursive: true, withFileTypes: true })
+      .filter(entry => entry.isFile())
+      .map(entry => readFileSync(join(entry.parentPath, entry.name), 'utf8'))
+      .join('\n');
+    expect(retained).toContain('auth failed with [REDACTED]');
+    expect(retained.includes(token)).toBe(false);
+  }
+);
 
 posixOnly('evidence keeps no GitHub App token a command obtained after it started', async () => {
   // Stands in for the App-mode gh shim: the token is minted inside the child, so it is

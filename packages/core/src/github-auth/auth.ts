@@ -32,6 +32,7 @@
 import { Octokit } from '@octokit/rest';
 import { createAppAuth } from '@octokit/auth-app';
 import { createLogger } from '@archon/paths';
+import { registerSecret } from '@archon/paths/credential-redaction';
 import type {
   GitHubAppConfig,
   IGitHubAppAuthProvider,
@@ -193,6 +194,7 @@ export function createGitHubAppAuthProvider(
         })
       );
       const token = res.data.token;
+      registerSecret(token);
       const expiresAtMs = new Date(res.data.expires_at).getTime();
       if (!byScope) {
         byScope = new Map();
