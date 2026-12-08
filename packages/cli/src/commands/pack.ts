@@ -412,22 +412,18 @@ async function findPack(
   const discovered = await loadWorkflows(cwd);
   const workflows = packWorkflows(discovered, packKey, cwd);
   const copies = await packCopies(discovered, liveSourceRoots(cwd), packKey);
-  // A binding under --workflow-source refuses an installed workflow. When the key names
-  // only the installed copy and the source is that pack's own folder, every binding would
-  // be refused one by one; name the folder's key once instead. The manifest decides what
-  // the folder is, so this holds when the folder's workflows fail to load too, and their
-  // load errors stay in the refusal.
+  // A binding under --workflow-source refuses an installed workflow. When the key names only
+  // the installed copy and the source is that pack's folder (by its manifest, so also when its
+  // workflows fail to load), name the folder's key once, with any load errors.
   if (explicitSource && copies.loaded.every(copy => copy.source === 'installed')) {
     const folder = await sourcePackFolder(cwd);
-    if (folder !== null && folder.name === splitInstalledPackKey(packKey)?.name) {
-      const errors = [...new Set(discovered.errors.map(e => `  ${e.filename}: ${e.error}`))];
+    if (folder !== null && folder.name === splitInstalledPackKey(packKey)?.name)
       throw new Error(
         [
           `--workflow-source ${cwd} is the folder of pack '${folder.name}'; '${packKey}' names the installed copy. To bind the folder's copy, name '${folder.name}'. To bind the installed copy, drop --workflow-source.`,
-          ...(errors.length > 0 ? ['Discovery reported these load errors:', ...errors] : []),
+          ...new Set(discovered.errors.map(e => `  ${e.filename}: ${e.error}`)),
         ].join('\n')
       );
-    }
   }
   const scope = await packBindingScope(liveSourceRoots(cwd), workflows);
   if (scope === undefined)
