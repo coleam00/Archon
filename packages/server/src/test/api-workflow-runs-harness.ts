@@ -312,8 +312,6 @@ mock.module('@archon/paths', () => ({
   getBundledWorkflowsPath: mock(() => '/tmp/.archon-test-nonexistent/workflows'),
   getArchonWorkspacesPath: () => wsRoot(),
   getArchonHome: () => mockArchonHome,
-  getRunArtifactsPath: (owner: string, repo: string, runId: string): string =>
-    join(wsRoot(), owner, repo, 'artifacts', 'runs', runId),
   // Mirrors the real parseOwnerRepo semantics (exactly owner/repo, no
   // traversal segments, GitHub-safe characters only).
   parseOwnerRepo: parseOwnerRepoFake,
@@ -335,8 +333,6 @@ mock.module('@archon/paths', () => ({
       : null;
   },
   getStoragePathsForRoot: storagePathsForRootFake,
-  getRunArtifactsDirForKey: (key: realStorage.ProjectStorageKey, runId: string): string =>
-    join(storageRootFake(key), 'artifacts', 'runs', runId),
   getRunArtifactsDirForRoot: realStorage.getRunArtifactsDirForRoot,
 }));
 
