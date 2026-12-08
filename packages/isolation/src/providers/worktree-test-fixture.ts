@@ -11,10 +11,6 @@ import { join, relative } from 'node:path';
 import * as git from '@archon/git';
 import type { IsolationRequest, PRIsolationRequest } from '../types';
 
-export const mockWarn = mock<(...args: unknown[]) => void>(() => undefined);
-export const adoptionWarnings = (): unknown[][] =>
-  mockWarn.mock.calls.filter(([, event]) => event === 'worktree_adopted');
-
 // Fixed test home — path assertions use this constant; no duplication of production isDocker() logic.
 export const TEST_ARCHON_HOME = '/test/.archon';
 
@@ -31,7 +27,7 @@ mock.module('@archon/paths', () => ({
   createLogger: () => ({
     fatal: () => undefined,
     error: () => undefined,
-    warn: mockWarn,
+    warn: () => undefined,
     info: () => undefined,
     debug: () => undefined,
     trace: () => undefined,
@@ -170,7 +166,6 @@ const defaultAccess = async (path: unknown): Promise<void> => {
 
 export function resetWorktreeMocks(): void {
   for (const fn of [
-    mockWarn,
     mockAccess,
     mockLstat,
     mockReadFile,
