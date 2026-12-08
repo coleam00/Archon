@@ -175,43 +175,64 @@ export function describeSqlRunFailureConformance(makeHarness: () => Promise<Harn
   });
 
   withHarness(
-    'a launch failure on a done item stays listed until a later run closes it',
+    'a launch failure on a done item is listed once until a later run or an end closes it',
     async harness => {
       const { store } = harness;
-      const launchFailed = (key: string) =>
-        createOnItem(harness, 'landed', key, true).then(id =>
-          failObserving(harness, id, { exitReason: 'launch_failed' })
-        );
-      const merged = await launchFailed('pr-7');
-      const ended = await launchFailed('pr-8');
+      // As a bound start's launch fails: the pending run, with its error and stop reason.
+      const launchFailed = async (workflow: string, key: string, observes: boolean) => {
+        const id = await createOnItem(harness, workflow, key, observes);
+        await store.failWorkflowRun(id, 'remote could not be read: /private/path', {
+          pendingOnly: true,
+          exitReason: 'launch_failed',
+        });
+        return id;
+      };
+      const itemOf = async (runId: string) => (await store.getWorkflowRun(runId))?.item_id ?? '';
+      const observer = await launchFailed('landed', 'pr-7', true);
+      const step = await launchFailed('discoveries', 'pr-7', false);
+      const onEnded = await launchFailed('landed', 'pr-8', true);
+      const dismissed = await launchFailed('discoveries', 'pr-9', false);
+      await failOnItem(harness, 'build', 'pr-10');
       const projectKey =
-        (await readItemOfRun(itemDeps(harness).queue, merged))?.item.projectKey ?? '';
-      await store.recordItemMerge({
-        projectKey,
-        key: 'pr-7',
-        change: 'https://example.test/pull/7',
-        commit: null,
-        at: new Date().toISOString(),
-        via: 'cli',
-        fromRun: null,
+        (await readItemOfRun(itemDeps(harness).queue, observer))?.item.projectKey ?? '';
+      for (const key of ['pr-7', 'pr-10'])
+        await store.recordItemMerge({
+          projectKey,
+          key,
+          change: `https://example.test/pull/${key}`,
+          commit: null,
+          at: new Date().toISOString(),
+          via: 'cli',
+          fromRun: null,
+        });
+      for (const runId of [onEnded, dismissed])
+        await store.recordItemEnd({
+          itemId: await itemOf(runId),
+          key: runId === onEnded ? 'pr-8' : 'pr-9',
+          reason: 'Not needed.',
+          via: 'cli',
+          by: { declared: 'maintainer' },
+          fromRun: null,
+        });
+      const failedByRef = async () =>
+        Object.fromEntries(
+          (await listed(harness)).map(item => [
+            item.ref,
+            item.kind === 'run_failed' || item.kind === 'stopped' ? item.failed : item.kind,
+          ])
+        );
+      // Each once, by its fixed reason. An end that holds after a step dismisses its stop; the
+      // ordinary failure on a merged item stays hidden.
+      const masked = { error: LAUNCH_FAILED_REASON };
+      expect(await failedByRef()).toEqual({
+        [`run-failed:${observer}`]: masked,
+        [`stopped:${step}`]: masked,
+        [`run-failed:${onEnded}`]: masked,
       });
-      await store.recordItemEnd({
-        itemId: (await store.getWorkflowRun(ended))?.item_id ?? '',
-        key: 'pr-8',
-        reason: 'Not needed.',
-        via: 'cli',
-        by: { declared: 'maintainer' },
-        fromRun: null,
-      });
-      expect(
-        (await listed(harness)).flatMap(item => (item.kind === 'run_failed' ? [item] : []))
-      ).toMatchObject([
-        { failedIn: { runId: merged }, failed: { error: LAUNCH_FAILED_REASON } },
-        { failedIn: { runId: ended }, failed: { error: LAUNCH_FAILED_REASON } },
-      ]);
       // `run --supersedes` starts a later run of the same workflow on the item.
       await createOnItem(harness, 'landed', 'pr-7', true);
-      expect(await failures(harness)).toEqual([ended]);
+      await createOnItem(harness, 'discoveries', 'pr-7');
+      expect(await failedByRef()).toEqual({ [`run-failed:${onEnded}`]: masked });
     }
   );
 

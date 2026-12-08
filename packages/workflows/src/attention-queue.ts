@@ -136,8 +136,8 @@ const startCheckoutSchema = z.string().nullable();
  * open past their deadline, which the awaited event, another run of the waiting workflow
  * on the item, or a withdrawal closes; `stopped`, which takes no answer, is an item whose newest
  * step (not an `observes: true` run) failed, or completed starting no step, asking nothing and
- * ending nothing, until a newer step, its end or its merge; or a failed run whose outcome is
- * unknown, until it is resumed or abandoned;
+ * ending nothing, until a newer step, its end or, unless it failed at launch, its merge; or a
+ * failed run whose outcome is unknown, until it is resumed or abandoned;
  * `run_failed`, which takes no answer, is a failed top-level run that stopped no item: one
  * that observes its item (`observes: true`), until a later run of its workflow on the item, its
  * resume or abandon, or, unless it failed at launch, the item's end or merge; or one on no item,

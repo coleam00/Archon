@@ -6,9 +6,9 @@
  * nothing; the set stays open until an event meets it, a newer run of its workflow replaces
  * it, or it is withdrawn by its `wait:` ref. A completed step that stopped its item (see
  * `readItemStopped`), or a failed top-level step, is listed while it is the newest step on
- * the item (a run that observes it is no step), the item's end does not hold (`item-end.ts`) and no merge is recorded on it
- * (`getItemMerge`); a completed quiet stop is also left out while the item depends on an open
- * item (`item-depends-on.ts`). It takes no answer. Asks and waits on an item whose end holds
+ * the item (a run that observes it is no step), the item's end does not hold (`item-end.ts`)
+ * and no merge is recorded on it (`getItemMerge`), unless it failed at launch; a completed
+ * quiet stop is also left out while the item depends on an open item (`item-depends-on.ts`). It takes no answer. Asks and waits on an item whose end holds
  * are left out too: an item at rest asks nothing. A failed run that stopped no item, one that
  * observes its item or one on no item, is listed apart from the stops (`runFailedItems`); one
  * that failed at launch is listed whatever its item's state.
@@ -313,13 +313,16 @@ async function runCodebase(
  * terminal record. A run whose record is missing or unreadable falls back to the error the
  * run recorded (`metadata.error`), which `workflow get` shows too; null when it has neither.
  * A run that failed with stop reason `outcome_unknown` also names its live unknown outcomes
- * (`liveUnknownOutcomes`): an instance's or loop body's own step path.
+ * (`liveUnknownOutcomes`): an instance's or loop body's own step path. A launch failure's error
+ * can carry setup output and local paths, and attention reaches watchers, so it reads only as
+ * its fixed reason; `workflow get` keeps the full error.
  */
 function failedStop(
   run: WorkflowRun,
   events: readonly WorkflowEventRow[],
   unknownNodes: readonly string[]
 ): NonNullable<StoppedQueueItem['failed']> {
+  if (isLaunchFailure(run)) return { error: LAUNCH_FAILED_REASON };
   let record: TerminalRecord | null = null;
   try {
     record = getTerminalRecord('failed', events);
@@ -343,9 +346,9 @@ function failedStop(
 /**
  * The items runs stopped, for `AttentionQueueSource.itemsWithoutRun`, but for an item whose
  * end holds (`readHoldingItemEnd`), where an operator said nothing more happens on it, or
- * whose merge is recorded (`getItemMerge`), where its change landed. Neither compares times:
- * a run that failed after the merge leaves the item done. With `scope`, only the stops it covers
- * (`AttentionScope`).
+ * whose merge is recorded (`getItemMerge`), where its change landed, but for a launch failure,
+ * which a merge does not hide (`isStopHidden`). Neither compares times: a run that failed after
+ * the merge leaves the item done. With `scope`, only the stops it covers (`AttentionScope`).
  */
 export async function stoppedItems(
   store: StoppedItemStore,
@@ -376,8 +379,7 @@ export async function stoppedItems(
       items.push(run);
       continue;
     }
-    // A run whose outcome is unknown stays until resumed or abandoned, even past an item end.
-    if (!isOutcomeUnknownRun(run) && (await isItemDone(store, run.item_id))) continue;
+    if (await isStopHidden(store, run)) continue;
     if (await waitsOnOpenItem(store, run)) continue;
     const unknownNodes = isOutcomeUnknownRun(run)
       ? liveUnknownOutcomes(run, unknownEvents.get(run.id) ?? [])
@@ -392,6 +394,24 @@ export async function stoppedItems(
     if (item !== null) items.push(item);
   }
   return items;
+}
+
+/**
+ * Whether its item's close hides the stop `run` left. A run whose outcome is unknown stays until
+ * resumed or abandoned, even past an item end. A launch failure ran no node, and a stage that runs
+ * after a merge fails on an item nothing else watches, so the merge does not hide it. An end that
+ * holds does: a step reopens an end, so one that holds was recorded after it, as its dismissal.
+ */
+async function isStopHidden(store: StoppedItemStore, run: WorkflowRun): Promise<boolean> {
+  if (isOutcomeUnknownRun(run) || run.item_id === null) return false;
+  if (!isLaunchFailure(run)) return isItemDone(store, run.item_id);
+  const end = await readHoldingItemEnd(store, run.item_id);
+  return end !== null && !('type' in end);
+}
+
+/** Whether `run` failed at launch, before its first node (`failWorkflowRun`'s `launch_failed`). */
+function isLaunchFailure(run: WorkflowRun): boolean {
+  return readRunStopReason(run.metadata)?.reason === 'launch_failed';
 }
 
 /**
@@ -451,9 +471,8 @@ export async function runFailedItems(
       continue;
     }
     // A launch failure ran no node. A stage that runs after a merge or an end fails on an item
-    // nothing else watches, so the item's state must not hide it.
-    const launchFailed = readRunStopReason(run.metadata)?.reason === 'launch_failed';
-    if (!launchFailed && (await isItemDone(store, run.item_id))) continue;
+    // nothing else watches, so the item's state must not hide it; its abandon dismisses it.
+    if (!isLaunchFailure(run) && (await isItemDone(store, run.item_id))) continue;
     const { item, priority } = await queueItemOf(store, run.item_id);
     const codebase = await runCodebase(store, run, codebases);
     items.push({
@@ -466,11 +485,7 @@ export async function runFailedItems(
       labels: {},
       pausedAt: run.completed_at?.toISOString() ?? null,
       failedIn: { runId: run.id, workflow: run.workflow_name },
-      // A launch failure's error can carry setup output and local paths, and this entry reaches
-      // attention watchers, which show such a run only by its fixed reason.
-      failed: launchFailed
-        ? { error: LAUNCH_FAILED_REASON }
-        : failedStop(run, events.get(run.id) ?? [], []),
+      failed: failedStop(run, events.get(run.id) ?? [], []),
       checkout: codebase?.default_cwd ?? null,
     });
   }
