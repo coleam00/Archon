@@ -265,15 +265,19 @@ posixOnly('a node whose root exited stays endable while its job holds the output
   }
 });
 
-function lifelineWatches(pgid: number): boolean {
-  const ps = Bun.spawnSync(['/bin/ps', '-A', '-o', 'args=']);
+/** Whether a keeper still holds the group `pgid`: its argv0 and the group it holds. */
+function keeperHolds(pgid: number): boolean {
+  const ps = Bun.spawnSync(['/bin/ps', '-A', '-o', 'pgid=,args=']);
   return ps.stdout
     .toString()
     .split('\n')
-    .some(args => args.trim().endsWith(`archon-node-lifeline ${String(pgid)}`));
+    .some(line => {
+      const [group] = line.trim().split(/\s+/);
+      return Number(group) === pgid && line.includes('archon-keeper');
+    });
 }
 
-posixOnly('a node that completes disarms its owner-death watcher', async () => {
+posixOnly('a node that completes releases its tree and leaves its job running', async () => {
   const dir = trackTempRoot(mkdtempSync(join(tmpdir(), 'archon-node-tree-')));
   const pidFile = join(dir, 'pid');
   const jobFile = join(dir, 'job');
@@ -292,12 +296,12 @@ posixOnly('a node that completes disarms its owner-death watcher', async () => {
     );
     const root = Number(readFileSync(pidFile, 'utf8'));
     job = Number(readFileSync(jobFile, 'utf8'));
-    expect(lifelineWatches(root)).toBe(true);
+    expect(keeperHolds(root)).toBe(true);
 
     writeFileSync(release, '');
     await node;
 
-    await waitUntil('the watcher to exit', () => !lifelineWatches(root));
+    await waitUntil('the keeper to exit', () => !keeperHolds(root));
     expect(processExists(job)).toBe(true);
   } finally {
     trees.release();
@@ -406,7 +410,7 @@ test('owned process groups are rejected before container execution', async () =>
 });
 
 test.skipIf(process.platform === 'win32')(
-  'the setup lifeline works when project PATH contains no external utilities',
+  'an owned setup command works when project PATH contains no external utilities',
   async () => {
     const result = await runSubprocess(
       { kind: 'host' },
