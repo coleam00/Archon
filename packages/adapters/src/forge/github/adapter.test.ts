@@ -33,8 +33,11 @@ import type { Mock } from 'bun:test';
 import type { Codebase } from '@archon/core';
 import type { Octokit } from '@octokit/rest';
 import { createHmac, randomUUID } from 'node:crypto';
+import { existsSync, rmSync } from 'node:fs';
+import { mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
+import { removeTempTree } from '@archon/paths/test-utils';
 import type { WorkflowEventSignalCandidate } from '@archon/core/db/workflows';
 
 // Mock logger to suppress noisy output during tests
@@ -146,7 +149,10 @@ const mockAddSafeDirectory = mock(async () => undefined);
 // Nothing in this file asserts against it: installCredentialHelper, its only
 // caller on this path, is stubbed at file scope (see below), and its use of
 // execFileAsync is covered in @archon/core instead.
-const mockExecFileAsync = mock(async () => ({ stdout: '', stderr: '' }));
+const mockExecFileAsync = mock(async (_cmd: string, _args: string[]) => ({
+  stdout: '',
+  stderr: '',
+}));
 
 mock.module('@archon/git', () => ({
   removeSafeDirectory: mock(async () => undefined),
@@ -1140,6 +1146,30 @@ describe('GitHubAdapter', () => {
   });
 
   describe('PR comment isolation hints', () => {
+    // No GitHub call in the PR webhook path may use the server's ambient `gh`
+    // login. A recording `gh` first on PATH catches a spawn; this file's
+    // child_process and @archon/git mocks catch an exec.
+    let ghBin = '';
+    let ghMarker = '';
+    let originalPath: string | undefined;
+    beforeAll(async () => {
+      ghBin = await mkdtemp(join(tmpdir(), 'archon-no-gh-'));
+      ghMarker = join(ghBin, 'gh-was-run');
+      await writeFile(join(ghBin, 'gh'), `#!/bin/sh\ntouch "${ghMarker}"\nexit 1\n`, {
+        mode: 0o755,
+      });
+      await writeFile(
+        join(ghBin, 'gh.cmd'),
+        `@echo off\r\ntype nul > "${ghMarker}"\r\nexit /b 1\r\n`
+      );
+      originalPath = process.env.PATH;
+      process.env.PATH = `${ghBin}${delimiter}${originalPath ?? ''}`;
+    });
+    afterAll(async () => {
+      process.env.PATH = originalPath;
+      await removeTempTree(ghBin);
+    });
+
     function createPullRequestCommentPayload(): string {
       const event = {
         action: 'created',
@@ -1182,8 +1212,14 @@ describe('GitHubAdapter', () => {
           base: { repo: { full_name: 'testuser/testrepo' } },
         },
       });
+      rmSync(ghMarker, { force: true });
+      mockExecFile.mockClear();
+      mockExecFileAsync.mockClear();
       await adapter.handleWebhook(JSON.parse(createPullRequestCommentPayload()));
 
+      expect(existsSync(ghMarker)).toBe(false);
+      expect(mockExecFile.mock.calls.map(([cmd]) => cmd)).not.toContain('gh');
+      expect(mockExecFileAsync.mock.calls.map(([cmd]) => cmd)).not.toContain('gh');
       expect(handleMessageSpy).toHaveBeenCalledWith(
         expect.anything(),
         'testuser/testrepo#42',

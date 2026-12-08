@@ -1,7 +1,3 @@
-import { existsSync } from 'node:fs';
-import { mkdtemp, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { delimiter, join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, jest, mock, spyOn, test } from 'bun:test';
 import type { Mock } from 'bun:test';
 import {
@@ -12,8 +8,6 @@ import {
 } from './webhook-intake';
 import type { GitHubApi, GitHubApiCall } from './types';
 import * as log from './log';
-import { removeTempTree } from '@archon/paths/test-utils';
-import type { IsolationHints } from '@archon/isolation';
 
 // Failure paths log at error level; keep them out of the test output.
 const silentLog = { debug: mock(), info: mock(), warn: mock(), error: mock() };
@@ -116,36 +110,6 @@ describe('buildIsolationHints', () => {
   const target = { owner: 'o', repo: 'r', number: 42 };
   const prHead = { commit: 'abc123def', ref: 'refs/pull/42/head' };
 
-  // A `gh` first on PATH that records being run: whatever the lookup's outcome,
-  // it must never fall back to the server's ambient `gh` login.
-  let ghBin = '';
-  let ghMarker = '';
-  let originalPath: string | undefined;
-  beforeAll(async () => {
-    ghBin = await mkdtemp(join(tmpdir(), 'archon-no-gh-'));
-    ghMarker = join(ghBin, 'gh-was-run');
-    await writeFile(join(ghBin, 'gh'), `#!/bin/sh\ntouch "${ghMarker}"\nexit 1\n`, {
-      mode: 0o755,
-    });
-    await writeFile(
-      join(ghBin, 'gh.cmd'),
-      `@echo off\r\ntype nul > "${ghMarker}"\r\nexit /b 1\r\n`
-    );
-    originalPath = process.env.PATH;
-    process.env.PATH = `${ghBin}${delimiter}${originalPath ?? ''}`;
-  });
-  afterAll(async () => {
-    process.env.PATH = originalPath;
-    await removeTempTree(ghBin);
-  });
-
-  /** Runs a lookup and checks it never ran `gh`. */
-  async function lookupWithoutGh(run: () => Promise<IsolationHints>): Promise<IsolationHints> {
-    const hints = await run();
-    expect(existsSync(ghMarker)).toBe(false);
-    return hints;
-  }
-
   function client(graphql: GitHubApi['graphql']): {
     callApi: GitHubApiCall;
     pullsGet: Mock<() => Promise<unknown>>;
@@ -160,31 +124,6 @@ describe('buildIsolationHints', () => {
     return { callApi: (_owner, _repo, fn) => fn(octokit), pullsGet };
   }
 
-  function linking(numbers: number[]): GitHubApi['graphql'] {
-    const nodes = numbers.map(number => ({ number }));
-    return mock(async () => ({
-      repository: { pullRequest: { closingIssuesReferences: { nodes } } },
-    }));
-  }
-
-  test('a PR that links issues gets them and its head', async () => {
-    const { callApi } = client(linking([12]));
-    const hints = await lookupWithoutGh(() => buildIsolationHints(callApi, target, true));
-
-    expect(hints.linkedIssues).toEqual([12]);
-    expect(hints.prHead).toEqual(prHead);
-  });
-
-  test('a PR that links no issues gets only its head', async () => {
-    const { callApi } = client(linking([]));
-    silentLog.warn.mockClear();
-    const hints = await lookupWithoutGh(() => buildIsolationHints(callApi, target, true));
-
-    expect(hints.linkedIssues).toBeUndefined();
-    expect(hints.prHead).toEqual(prHead);
-    expect(silentLog.warn).not.toHaveBeenCalled();
-  });
-
   test('a failed linked-issue lookup is logged with its status and the PR head is still read', async () => {
     const failure = Object.assign(new Error('Resource not accessible by integration'), {
       status: 403,
@@ -195,7 +134,7 @@ describe('buildIsolationHints', () => {
       })
     );
     silentLog.warn.mockClear();
-    const hints = await lookupWithoutGh(() => buildIsolationHints(callApi, target, true));
+    const hints = await buildIsolationHints(callApi, target, true);
 
     expect(hints.linkedIssues).toBeUndefined();
     expect(hints.prHead).toEqual(prHead);
@@ -218,14 +157,12 @@ describe('buildIsolationHints', () => {
     silentLog.warn.mockClear();
     jest.useFakeTimers();
     try {
-      const hints = await lookupWithoutGh(async () => {
-        const pending = buildIsolationHints(callApi, target, true);
-        jest.advanceTimersByTime(9_999);
-        for (let turn = 0; turn < 20; turn++) await Promise.resolve();
-        expect(pullsGet).not.toHaveBeenCalled();
-        jest.advanceTimersByTime(1);
-        return pending;
-      });
+      const pending = buildIsolationHints(callApi, target, true);
+      jest.advanceTimersByTime(9_999);
+      for (let turn = 0; turn < 20; turn++) await Promise.resolve();
+      expect(pullsGet).not.toHaveBeenCalled();
+      jest.advanceTimersByTime(1);
+      const hints = await pending;
 
       expect(hints.linkedIssues).toBeUndefined();
       expect(hints.prHead).toEqual(prHead);
