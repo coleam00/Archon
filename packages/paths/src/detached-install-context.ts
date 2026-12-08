@@ -1,12 +1,12 @@
-/** Environment inputs that determine the install key and Archon home. */
+import { ARCHON_HOME_INPUT_KEYS } from './home-paths';
+
+/**
+ * Environment inputs that determine the install key and Archon home: the home inputs
+ * plus TOKEN_ENCRYPTION_KEY, which with the home decides the install key.
+ */
 export const DETACHED_INSTALL_CONTEXT_KEYS = [
   'TOKEN_ENCRYPTION_KEY',
-  'ARCHON_HOME',
-  'ARCHON_DOCKER',
-  'WORKSPACE_PATH',
-  'HOME',
-  // homedir() reads USERPROFILE on Windows, so it derives the home there as HOME does.
-  'USERPROFILE',
+  ...ARCHON_HOME_INPUT_KEYS,
 ] as const;
 
 export type DetachedInstallContextKey = (typeof DETACHED_INSTALL_CONTEXT_KEYS)[number];
@@ -16,14 +16,10 @@ export type DetachedInstallContext = Record<DetachedInstallContextKey, string>;
 export function captureDetachedInstallContext(
   env: NodeJS.ProcessEnv = process.env
 ): DetachedInstallContext {
-  return {
-    TOKEN_ENCRYPTION_KEY: env.TOKEN_ENCRYPTION_KEY ?? '',
-    ARCHON_HOME: env.ARCHON_HOME ?? '',
-    ARCHON_DOCKER: env.ARCHON_DOCKER ?? '',
-    WORKSPACE_PATH: env.WORKSPACE_PATH ?? '',
-    HOME: env.HOME ?? '',
-    USERPROFILE: env.USERPROFILE ?? '',
-  };
+  // Every key is assigned below, so the partial is complete when returned.
+  const context: Partial<DetachedInstallContext> = {};
+  for (const key of DETACHED_INSTALL_CONTEXT_KEYS) context[key] = env[key] ?? '';
+  return context as DetachedInstallContext;
 }
 
 /** Restore the semantic snapshot; empty wire sentinels become absent variables again. */
