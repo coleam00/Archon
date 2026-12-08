@@ -1223,6 +1223,19 @@ describe('archon pack: a pack folder as the workflow source', () => {
     expect(refused).not.toContain("is not in the binding's workflow source");
   });
 
+  it('keeps the per-binding refusal when the folder declares another owner than the installed key', async () => {
+    const source = await writeRunEndedPackFolder();
+    await installCopy(source);
+    const manifestFile = join(source, 'archon-plugin.json');
+    const manifest = JSON.parse(await readFile(manifestFile, 'utf8'));
+    await writeFile(manifestFile, JSON.stringify({ ...manifest, owner: 'other' }));
+
+    const refused = await bindInstalledKey(source);
+
+    expect(refused).toContain("is not in the binding's workflow source");
+    expect(refused).not.toContain('is the folder of pack');
+  });
+
   it('keeps the per-binding refusal when the source is not a pack folder', async () => {
     await installCopy(await writeRunEndedPackFolder());
     const source = join(root, 'plain-source');
