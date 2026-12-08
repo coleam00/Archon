@@ -211,16 +211,8 @@ export class PiProvider implements IAgentProvider {
         streamPiTurn(prompt, cwd, resumeSessionId, requestOptions),
         { resultEndsTurn: true }
       )) {
-        if (chunk.type !== 'result') {
-          yield chunk;
-          continue;
-        }
-        resultReported = true;
-        // A backend's error text can echo the credential it was sent.
-        if (chunk.failure) {
-          const evidence = redactCredentialValues(chunk.failure.evidence);
-          yield { ...chunk, errors: [evidence], failure: { ...chunk.failure, evidence } };
-        } else yield chunk;
+        if (chunk.type === 'result') resultReported = true;
+        yield chunk;
       }
     } catch (error) {
       if (requestOptions?.abortSignal?.aborted === true) throw error;
@@ -231,7 +223,7 @@ export class PiProvider implements IAgentProvider {
         yield failureResult(
           failureClassOfThrown(err),
           'pi_query_failed',
-          redactCredentialValues(piExtensionFailureEvidence(err) ?? err.message)
+          piExtensionFailureEvidence(err) ?? err.message
         );
     }
     // The bridge ends when `prompt()` resolves, after every run of Pi's agent loop

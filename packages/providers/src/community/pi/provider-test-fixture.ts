@@ -157,6 +157,7 @@ export type MockModelRuntime = Pick<
   | 'hasConfiguredAuth'
   | 'getProviderAuthStatus'
   | 'listCredentials'
+  | 'streamSimple'
 >;
 function makeMockRegistry(runtime: MockModelRuntime): MockModelRegistry {
   return {
@@ -191,6 +192,12 @@ export const mockModelRegistryConstruct = mock(
   MockModelRegistryCtorImpl as unknown as (...args: unknown[]) => unknown
 );
 
+// The backend call. A scripted session only reaches it when a test's prompt calls it.
+function noBackend(): never {
+  throw new Error('this scripted session does not call the backend');
+}
+export const mockStreamSimple = mock<ModelRuntime['streamSimple']>(noBackend);
+
 export const mockModelRuntimeCreate = mock(
   async (..._args: Parameters<typeof ModelRuntime.create>): Promise<MockModelRuntime> => ({
     checkAuth: mockCheckAuth,
@@ -200,6 +207,7 @@ export const mockModelRuntimeCreate = mock(
     hasConfiguredAuth: mockHasConfiguredAuth,
     getProviderAuthStatus: () => ({ configured: false }),
     listCredentials: async () => [],
+    streamSimple: mockStreamSimple,
   })
 );
 
@@ -356,6 +364,7 @@ export function scriptedAgentEnd(): FakeEvent[] {
 beforeEach(() => {
   mock.clearAllMocks();
   mockLoaderRuntime.pendingProviderRegistrations = [];
+  mockStreamSimple.mockImplementation(noBackend);
   mockSessionList.mockImplementation(async () => []);
   mockSettingsManagerDrainErrors.mockReset();
   mockSettingsManagerDrainErrors.mockImplementation(() => []);

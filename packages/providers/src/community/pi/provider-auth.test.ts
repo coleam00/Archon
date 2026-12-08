@@ -10,10 +10,16 @@ import {
   consume,
   resetScript,
   scriptedAgentEnd,
+  mockStreamSimple,
+  mockPrompt,
+  capturedListener,
+  createMockSessionResult,
+  createMockModel,
 } from './provider-test-fixture';
+import { createAssistantMessageEventStream, type AssistantMessage } from '@earendil-works/pi-ai';
+import type { ModelRuntime } from '@earendil-works/pi-coding-agent';
 import { describe, expect, test } from 'bun:test';
 import type { UserCredential } from '@archon/provider-contract';
-import { redactCredentialValues } from '@archon/paths/credential-redaction';
 import { PiProvider } from './provider';
 describe('PiProvider auth', () => {
   test('logs credential hint when Pi provider id is unknown AND no creds available', async () => {
@@ -147,25 +153,68 @@ describe('PiProvider auth', () => {
     expect(mockSetRuntimeApiKey).not.toHaveBeenCalled();
   });
 
-  test("a backend error that echoes a delivered key reaches neither the turn's failure nor a log", async () => {
+  test('a backend error that echoes a delivered key is masked before Pi sees it', async () => {
     const secret = 'sk-delivered-echo-5d1e';
-    const events = scriptedAgentEnd();
-    const end = events[0] as { messages: Record<string, unknown>[] };
-    Object.assign(end.messages[0] as object, {
-      stopReason: 'error',
-      errorMessage: `401: invalid key ${secret}`,
+    // The backend answers both attempts with an error that quotes the key it was sent.
+    mockStreamSimple.mockImplementation(model => {
+      const stream = createAssistantMessageEventStream();
+      const error: AssistantMessage = {
+        ...(scriptedAgentEnd()[0] as { messages: AssistantMessage[] }).messages[0],
+        api: model.api,
+        provider: model.provider,
+        model: model.id,
+        stopReason: 'error',
+        errorMessage: `503 service unavailable: key ${secret} is throttled`,
+      };
+      stream.push({ type: 'error', reason: 'error', error });
+      return stream;
+    });
+    // Pi's session calls the backend through the runtime it was given: once for an
+    // attempt it retries, once for the attempt that ends the turn.
+    let runtime: ModelRuntime | undefined;
+    mockCreateAgentSession.mockImplementationOnce(async options => {
+      runtime = options?.modelRuntime;
+      return createMockSessionResult();
+    });
+    mockPrompt.mockImplementationOnce(async () => {
+      const call = async (): Promise<AssistantMessage> =>
+        (runtime as ModelRuntime)
+          .streamSimple(createMockModel('anthropic', 'claude-haiku-4-5'), { messages: [] })
+          .result();
+      const retried = await call();
+      capturedListener?.({
+        type: 'auto_retry_start',
+        attempt: 1,
+        maxAttempts: 1,
+        delayMs: 0,
+        errorMessage: retried.errorMessage ?? '',
+      });
+      const final = await call();
+      capturedListener?.({ type: 'agent_end', willRetry: false, messages: [final] });
     });
     fileCreds.anthropic = { type: 'api_key' };
-    resetScript(events);
-    const { failure } = await consume(
+    const { chunks, failure } = await consume(
       new PiProvider().sendQuery('hi', '/tmp', undefined, {
         model: 'anthropic/claude-haiku-4-5',
         userCredentials: [{ vendor: 'anthropic', kind: 'api_key', key: secret }],
       })
     );
-    expect(failure?.evidence).toBe('401: invalid key [REDACTED]');
-    // Registered process-wide: the logger masks it in every line it writes.
-    expect(redactCredentialValues(`logged ${secret}`)).toBe('logged [REDACTED]');
+    expect(mockStreamSimple).toHaveBeenCalledTimes(2);
+    expect(chunks).toContainEqual({
+      type: 'warning',
+      code: 'pi.auto_retry',
+      message: 'retry 1/1: 503 service unavailable: key [REDACTED] is throttled',
+    });
+    // The failure keeps the status text its class is read from.
+    expect(failure).toEqual({
+      class: 'transient',
+      evidence: '503 service unavailable: key [REDACTED] is throttled',
+    });
+    expect(chunks.find(chunk => (chunk as { type: string }).type === 'result')).toMatchObject({
+      errors: ['503 service unavailable: key [REDACTED] is throttled'],
+    });
+    expect(JSON.stringify(chunks)).not.toContain(secret);
+    expect(JSON.stringify(mockLogger.error.mock.calls)).not.toContain(secret);
   });
 
   test('a thrown SDK error that echoes a delivered key is redacted in the failure', async () => {

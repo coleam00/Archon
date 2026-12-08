@@ -155,20 +155,23 @@ export type UserCredentialKinds = AssertNever<
 // Its other fields are public provider metadata.
 const OAUTH_SECRET_FIELDS = ['access', 'refresh', 'id_token'] as const;
 
+/** The secret values in one OAuth grant: its access and refresh tokens and OIDC token. */
+export function oauthGrantSecretValues(grant: Readonly<Record<string, unknown>>): string[] {
+  return OAUTH_SECRET_FIELDS.flatMap(field => {
+    const value = grant[field];
+    return typeof value === 'string' && value.length > 0 ? [value] : [];
+  });
+}
+
 /** The exact secret values in `credentials`, for scrubbing output that echoes one. */
 export function userCredentialSecretValues(credentials: readonly UserCredential[]): string[] {
-  const values = new Set<string>();
-  for (const credential of credentials) {
-    if (credential.kind === 'api_key') {
-      values.add(credential.key);
-      continue;
-    }
-    for (const field of OAUTH_SECRET_FIELDS) {
-      const value = credential.grant[field];
-      if (typeof value === 'string' && value.length > 0) values.add(value);
-    }
-  }
-  return [...values];
+  return [
+    ...new Set(
+      credentials.flatMap(credential =>
+        credential.kind === 'api_key' ? [credential.key] : oauthGrantSecretValues(credential.grant)
+      )
+    ),
+  ];
 }
 
 /**

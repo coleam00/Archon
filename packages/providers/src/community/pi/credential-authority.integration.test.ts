@@ -6,6 +6,7 @@ import type { Credential } from '@earendil-works/pi-ai';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { CHATGPT_OAUTH_CLIENT_ID } from '../../codex/credential-env';
 import { createPiModelRuntime, deliveredCredentialStore, piAuthEnv } from './auth';
+import { redactBackendErrors } from './backend-errors';
 import { createRequestModelRuntime } from './request-auth';
 
 const root = await mkdtemp(join(tmpdir(), 'pi-auth-boundary-'));
@@ -174,6 +175,54 @@ test("a delivered ChatGPT subscription refreshes through Pi's openai-codex flow 
     expect(await readdir(root)).not.toContain('auth.json');
   } finally {
     release();
+    fetchSpy.mockRestore();
+  }
+});
+
+test('a backend error that echoes a token Pi rotated mid-turn is masked before Pi reads it', async () => {
+  await writeFile(join(root, 'models.json'), '{}');
+  const rotatedAccess = chatGptAccess('rotated-access');
+  const fetchSpy = spyOn(globalThis, 'fetch').mockImplementation((async input => {
+    if (String(input) === 'https://auth.openai.com/oauth/token')
+      return Response.json({
+        access_token: rotatedAccess,
+        refresh_token: 'rotated-refresh-token',
+        expires_in: 3600,
+      });
+    // The backend rejects the refreshed token and quotes both tokens back.
+    return new Response(
+      JSON.stringify({
+        error: { message: `token ${rotatedAccess} rejected (refresh rotated-refresh-token)` },
+      }),
+      { status: 401, headers: { 'content-type': 'application/json' } }
+    );
+  }) as typeof fetch);
+  const piRuntime = await createPiModelRuntime(
+    piCodingAgent,
+    'openai-codex',
+    piAuthEnv(undefined, undefined, undefined, [
+      {
+        vendor: 'openai',
+        kind: 'oauth',
+        grant: { access: chatGptAccess('stored'), refresh: 'stored-refresh', expires: 1 },
+      },
+    ])
+  );
+  try {
+    redactBackendErrors(piRuntime.runtime, piRuntime.secretValues);
+    const model = piRuntime.runtime
+      .getModels()
+      .find(candidate => candidate.provider === 'openai-codex');
+    if (!model) throw new Error('missing model');
+    const message = await piRuntime.runtime
+      .streamSimple(model, { messages: [{ role: 'user', content: 'hi', timestamp: 0 }] })
+      .result();
+    expect(message.stopReason).toBe('error');
+    expect(message.errorMessage).toContain('[REDACTED]');
+    expect(message.errorMessage).not.toContain(rotatedAccess);
+    expect(message.errorMessage).not.toContain('rotated-refresh-token');
+  } finally {
+    piRuntime.release();
     fetchSpy.mockRestore();
   }
 });

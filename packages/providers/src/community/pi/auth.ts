@@ -9,10 +9,10 @@
 import {
   collectCredentialValues,
   redactCredentialValues,
-  registerSecret,
 } from '@archon/paths/credential-redaction';
 import { createLogger } from '@archon/paths';
 import {
+  oauthGrantSecretValues,
   userCredentialSecretValues,
   type CredentialStatus,
   type UserCredential,
@@ -179,8 +179,7 @@ export async function resolvePiTurnAuth(
  * process.env over assistant config env (a turn copies config env into process.env only
  * where a key is unset). It supplies the env key that overrides a stored credential and
  * the values a models.json `${VAR}` reference is substituted with. `credentialValues`
- * lists the env values to redact from Pi's errors; delivered secrets are registered
- * process-wide instead (`registerSecret`), so the redaction covers them too. `delivered` holds the user's connected
+ * lists the values to redact from Pi's errors, delivered secrets included. `delivered` holds the user's connected
  * credentials from the request (`userCredentials`), never from env: Pi receives no user
  * credential as env, so neither Pi nor its tools can read one there.
  */
@@ -241,12 +240,13 @@ export function piAuthEnv(
   for (const [key, value] of Object.entries(requestEnv ?? {})) {
     if (value) credentialEnv[key] = value;
   }
-  // Registered for the life of the process, so every log line and every redacted error or
-  // failure evidence masks a delivered secret that Pi or a backend echoes.
-  for (const value of userCredentialSecretValues(userCredentials ?? [])) registerSecret(value);
   return {
     credentialEnv,
-    credentialValues: collectCredentialValues(credentialEnv, protectedEnvKeys),
+    credentialValues: collectCredentialValues(
+      credentialEnv,
+      protectedEnvKeys,
+      userCredentialSecretValues(userCredentials ?? [])
+    ),
     protectedEnvKeys,
     delivered: deliveredPiCredentials(userCredentials),
   };
@@ -299,8 +299,17 @@ export function piNotConnectedMessage(providerId: string): string {
  */
 export function deliveredCredentialStore(
   entries: Readonly<Record<string, Credential>>
-): CredentialStore {
+): DeliveredCredentialStore {
   const data = new Map(Object.entries(structuredClone({ ...entries })));
+  // Every secret the store has held, rotated tokens included: a backend can echo a token
+  // Pi refreshed into the store mid-turn as well as the one Archon delivered.
+  const held = new Set<string>();
+  const hold = (credential: Credential): void => {
+    const values =
+      credential.type === 'api_key' ? [credential.key] : oauthGrantSecretValues(credential);
+    for (const value of values) if (value) held.add(value);
+  };
+  for (const credential of data.values()) hold(credential);
   let writes: Promise<unknown> = Promise.resolve();
   const serialized = <T>(write: () => Promise<T>): Promise<T> => {
     const result = writes.then(write);
@@ -313,15 +322,32 @@ export function deliveredCredentialStore(
     modify: (providerId, fn) =>
       serialized(async () => {
         const next = await fn(data.get(providerId));
-        if (next !== undefined) data.set(providerId, next);
+        if (next !== undefined) {
+          hold(next);
+          data.set(providerId, next);
+        }
         return data.get(providerId);
       }),
     delete: providerId =>
       serialized(async () => {
         data.delete(providerId);
       }),
+    heldSecrets: () => [...held],
   };
 }
+
+/** The delivered store, which also reports every secret it has held. */
+export type DeliveredCredentialStore = CredentialStore & { heldSecrets(): readonly string[] };
+
+/**
+ * The runtime a Pi call authenticates with. `secretValues` is every value to mask from a
+ * backend's error text, read when an error arrives: the call's credential values and every
+ * secret the delivered store has held, so a token Pi rotated mid-turn is covered.
+ */
+export type PiModelRuntime = RequestModelRuntime & {
+  usesDeliveredStore: boolean;
+  secretValues(): readonly string[];
+};
 
 /**
  * The ModelRuntime a Pi turn authenticates with. The login check builds the same one, so
@@ -356,7 +382,7 @@ export async function createPiModelRuntime(
   provider: string,
   authEnv: PiAuthEnv,
   signal?: AbortSignal
-): Promise<RequestModelRuntime & { usesDeliveredStore: boolean }> {
+): Promise<PiModelRuntime> {
   const { delivered } = authEnv;
   const holdsProvider = delivered?.entries[provider] !== undefined;
   const vendor = normalizeCredentialVendor(provider);
@@ -382,7 +408,11 @@ export async function createPiModelRuntime(
         }
       : undefined
   );
-  return { ...requestRuntime, usesDeliveredStore: credentials !== undefined };
+  return {
+    ...requestRuntime,
+    usesDeliveredStore: credentials !== undefined,
+    secretValues: () => [...authEnv.credentialValues, ...(credentials?.heldSecrets() ?? [])],
+  };
 }
 
 /** createPiModelRuntime for a turn, whose failure names the auth files to check. */
@@ -390,18 +420,18 @@ export async function openTurnModelRuntime(
   piCodingAgent: typeof import('@earendil-works/pi-coding-agent'),
   provider: string,
   authEnv: PiAuthEnv
-): Promise<RequestModelRuntime & { usesDeliveredStore: boolean }> {
+): Promise<PiModelRuntime> {
   try {
     return await createPiModelRuntime(piCodingAgent, provider, authEnv);
   } catch (err) {
     // A refused delivered credential is already classified and names no auth file.
     if (err instanceof ClassifiedProviderError) throw err;
-    const e = err as Error;
-    getLog().error({ err: e, piProvider: provider }, 'pi.auth_storage_init_failed');
+    const message = redactCredentialValues((err as Error).message, authEnv.credentialValues);
+    getLog().error({ message, piProvider: provider }, 'pi.auth_storage_init_failed');
     // Unclassified: this step both reads the operator's files and writes a per-call
     // temp file, and this catch does not tell those failures apart.
     throw new Error(
-      `Pi auth storage init failed: ${e.message}. Check that ~/.pi/agent/auth.json ` +
+      `Pi auth storage init failed: ${message}. Check that ~/.pi/agent/auth.json ` +
         '(or $PI_CODING_AGENT_DIR/auth.json) is valid JSON and readable.'
     );
   }
@@ -414,7 +444,7 @@ export async function openTurnModelRuntime(
  * auth.json disk write, unlike AuthStorage.set).
  */
 export async function authorizePiTurn(
-  requestModelRuntime: RequestModelRuntime & { usesDeliveredStore: boolean },
+  requestModelRuntime: PiModelRuntime,
   provider: string,
   catalogued: boolean,
   authEnv: PiAuthEnv,

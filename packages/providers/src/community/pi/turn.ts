@@ -65,6 +65,7 @@ async function loadPiTurnModules() {
     sessionSetup,
     nativeTools,
     structuredOutputTool,
+    backendErrors,
   ] = await Promise.all([
     import('@earendil-works/pi-coding-agent'),
     import('./event-bridge'),
@@ -73,6 +74,7 @@ async function loadPiTurnModules() {
     import('./session-setup'),
     import('./native-tools'),
     import('./structured-output-tool'),
+    import('./backend-errors'),
   ]);
 
   // Ensure both registrations are in place before any session work — the SDK
@@ -88,6 +90,7 @@ async function loadPiTurnModules() {
     sessionSetup,
     nativeTools,
     structuredOutputTool,
+    backendErrors,
   };
 }
 
@@ -110,6 +113,10 @@ export async function* streamPiTurn(
     requestOptions?.userCredentials
   );
   const requestModelRuntime = await openTurnModelRuntime(modules.pi, parsed.provider, authEnv);
+  modules.backendErrors.redactBackendErrors(
+    requestModelRuntime.runtime,
+    requestModelRuntime.secretValues
+  );
 
   // Everything below uses the runtime, so this `finally` runs on every exit:
   // completion, a setup or lookup throw, and a consumer that stops reading.

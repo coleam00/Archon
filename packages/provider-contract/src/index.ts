@@ -110,6 +110,7 @@ export {
   type AgentRequestOptions,
   type UserCredential,
   userCredentialSchema,
+  oauthGrantSecretValues,
   userCredentialSecretValues,
   type NativeToolProperty,
   type NativeToolInputSchema,
