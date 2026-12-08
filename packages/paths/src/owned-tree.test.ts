@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, spyOn, test } from 'bun:test';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { confirmProcessGroupsGone } from './plugin-process';
@@ -130,6 +130,55 @@ describe.skipIf(process.platform === 'win32')('spawnOwnedTree on POSIX', () => {
       await expect(tree.stop()).rejects.toThrow('no longer owned');
       expect(alive(leftover)).toBe(true);
     } finally {
+      killIfAlive(leftover);
+    }
+  });
+
+  /** The keeper of the group `leader` leads, found by its group and its fixed argv0. */
+  function keeperOf(leader: number): number {
+    const listing = Bun.spawnSync(['/bin/ps', '-A', '-o', 'pid=,pgid=,args=']).stdout.toString();
+    for (const line of listing.split('\n')) {
+      const [pid, pgid] = line.trim().split(/\s+/).map(Number);
+      if (pgid === leader && line.includes('archon-keeper')) return pid;
+    }
+    throw new Error(`no keeper in group ${String(leader)}`);
+  }
+
+  test('with its keeper killed, a running command is still stopped through its own group', async () => {
+    const tree = shell('sleep 30 >/dev/null 2>&1 & echo $!; sleep 30');
+    let leftover: number | undefined;
+    try {
+      leftover = await firstPid(tree);
+      process.kill(keeperOf(tree.child.pid!), 'SIGKILL');
+      await once(tree.child.stdio[3]!, 'end');
+      const exited = once(tree.child, 'exit');
+      expect(await tree.stop('SIGKILL')).toBe(true);
+      expect(await exited).toEqual([null, 'SIGKILL']);
+      await until('the leftover to end', () => !alive(leftover!));
+    } finally {
+      killIfAlive(leftover);
+      if (alive(tree.child.pid!)) process.kill(-tree.child.pid!, 'SIGKILL');
+    }
+  });
+
+  test('with its keeper killed and the command exited, a stop signals nothing', async () => {
+    // The group id may already belong to another process once the command was reaped.
+    const tree = shell('sleep 30 >/dev/null 2>&1 & echo $!; read -r _');
+    let leftover: number | undefined;
+    const kill = spyOn(process, 'kill');
+    try {
+      leftover = await firstPid(tree);
+      process.kill(keeperOf(tree.child.pid!), 'SIGKILL');
+      await once(tree.child.stdio[3]!, 'end');
+      const exited = once(tree.child, 'exit');
+      tree.child.stdin?.end();
+      await exited;
+      kill.mockClear();
+      await expect(tree.stop()).rejects.toThrow('can no longer be reached');
+      expect(kill.mock.calls.filter(([pid]) => pid < 0)).toEqual([]);
+      expect(alive(leftover)).toBe(true);
+    } finally {
+      kill.mockRestore();
       killIfAlive(leftover);
     }
   });

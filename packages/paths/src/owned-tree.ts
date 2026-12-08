@@ -23,7 +23,8 @@ export interface OwnedTree {
   /**
    * Signal every process in the tree. SIGTERM is one pass; SIGKILL repeats until nothing but
    * the keeper is left, resolves only then, and ends ownership. Resolves false when the tree
-   * cannot be reached: on Windows after the command exited.
+   * cannot be reached: on Windows after the command exited. If the keeper was killed, the
+   * group is signalled only while the command is unreaped, and rejects once it exited.
    */
   stop(signal?: 'SIGTERM' | 'SIGKILL'): Promise<boolean>;
   /** End ownership after a normal end. Processes still in the tree keep running. */
@@ -80,10 +81,13 @@ done
 end_all`;
 
 // The leader starts the keeper in its own group, then becomes the command. fd 3 is the
-// keeper's control channel; the command never inherits it.
+// keeper's control channel; the command never inherits it. It is closed by a bare
+// `exec 3>&-` first: bash keeps a saved copy of fd 3 open across `exec "$@" 3>&-`, and a
+// command holding it would hide the keeper's death from Archon.
 const LEADER = `k=$1; shift
 sh -c "$k" archon-keeper "$$" <&3 >&3 2>/dev/null &
-exec "$@" 3>&-`;
+exec 3>&-
+exec "$@"`;
 
 /** Whether `command` names an executable `spawn` would find, so a missing one fails natively. */
 function findable(command: string, options: OwnedTreeOptions): boolean {
@@ -171,6 +175,15 @@ export function spawnOwnedTree(
   return {
     child,
     stop: async (signal = 'SIGKILL') => {
+      if (keeperGone && !ended) {
+        // Something killed the keeper. The group id is ours again only while the command is
+        // unreaped; once it exited, nothing is signalled and its leftovers are out of reach.
+        if (child.exitCode !== null || child.signalCode !== null)
+          throw new Error('process tree keeper exited; the tree can no longer be reached');
+        if (child.pid !== undefined) await terminateTree(child.pid, signal);
+        if (signal === 'SIGKILL') ended = true;
+        return true;
+      }
       const answer = await ask(signal === 'SIGKILL' ? 'KILL' : 'TERM');
       if (signal === 'SIGKILL') ended = true;
       if (answer === undefined) throw new Error('process tree keeper exited during a stop');
