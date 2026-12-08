@@ -33,6 +33,7 @@
     "./platforms/registry": "./src/platforms/registry.ts",
     "./platforms/types": "./src/platforms/types.ts",
     "./github-auth/config": "./src/github-auth/config.ts",
+    "./github-auth/errors": "./src/github-auth/errors.ts",
     "./handlers/clone": "./src/handlers/clone.ts",
     "./handlers/register-local-project": "./src/handlers/register-local-project.ts",
     "./config/config-loader": "./src/config/config-loader.ts",

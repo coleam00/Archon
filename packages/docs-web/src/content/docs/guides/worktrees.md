@@ -31,6 +31,16 @@ With `--branch`, Archon first reuses a healthy active task worktree registered i
 
 A workflow can also start a child run with its own worktree by writing `isolation: worktree` on a `workflow:` node; see [Launching a separate governed run](/reference/workflow-language/#launching-a-separate-governed-run-with-workflow). Those branches have generated names such as `archon/task-3f9a1c2b-...-child-0`. A paused or failed child run resumes in its original worktree, so leave child worktrees alone until the whole run has finished.
 
+### Ports on the host
+
+Runs on the host share the machine's port space. A worktree separates checkouts only: it gives a run no network of its own, and Archon reserves no port for a run. A workflow that starts a server on a fixed port, such as a dev server on 3000, collides with a parallel run doing the same. The second server fails with `EADDRINUSE`, reported as that tool's own error.
+
+If a workflow starts a server, do one of these:
+
+- Use a distinct port per run. Pass the port to the command that starts the server, so parallel runs never pick the same one.
+- Run such work one at a time.
+- Use [container isolation](/guides/container-isolation/), which runs a folder project in its own container, so its ports don't meet the host's or another run's. Repo projects can't run in a container yet; repo worktrees in containers come with the isolation contract ([issue 4640](https://github.com/coleam00/Archon/issues/4640)).
+
 ## Provision new worktrees
 
 Prepare dependencies and generated files before agents start, in the repository's `.archon/config.yaml`:

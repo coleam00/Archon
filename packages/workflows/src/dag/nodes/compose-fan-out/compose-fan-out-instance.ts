@@ -32,6 +32,7 @@ import { RunSourceUnreadableError } from '../../node-source';
 import type { UnknownOutcome } from '../../../unknown-outcome';
 import { sumReportedCost, sumFanOutTokens } from '../../usage';
 import { type RunLayersContext } from '../../run-context';
+import { planReplay } from '../../replay-plan';
 import { expandComposeInstance } from './compose-fan-out-expansion';
 
 type InstanceUsage = Pick<
@@ -214,6 +215,11 @@ function instanceRunContext(
     // Runtime cardinality changes only the deterministic instance prefix; the body
     // was fully resolved and validated before any parent node ran.
     layers: planGraph(nodes).layers,
+    replayPlan: planReplay(planGraph(nodes).layers, {
+      completedNodes: threaded.priorNodes,
+      replayedFailures: undefined,
+      nodeOutputs: threaded.nodeOutputs,
+    }),
     nodeOutputs: threaded.nodeOutputs,
     priorCompletedNodes: threaded.priorNodes,
     claimedWorkPausePolicy: 'finish_through_parent_pause',

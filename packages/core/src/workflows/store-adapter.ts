@@ -9,6 +9,7 @@ import { createRunResourceRelease } from '../services/cleanup/run-verification-i
 import { createSqlStateDocumentStore } from '../db/state-documents';
 import { getDatabase } from '../db/connection';
 import { providerRegistry } from '@archon/providers';
+import { readRecordedRunDefaults } from '@archon/providers/recorded-config';
 import type { StoredCredentialKind } from '@archon/provider-contract';
 import {
   WorkflowEventCursorError,
@@ -98,9 +99,9 @@ import type { IGitHubAppAuthProvider } from '../github-auth/types';
 import { createGitHubAppAuthProvider } from '../github-auth/auth';
 import { installGitHubCliShim } from '../github-auth/gh-shim-install';
 import { loadGitHubAppConfig, isPerUserGitHubEnabled } from '../github-auth/config';
-import { tokenReachFor } from '../github-auth/token-reach';
+import { tokenProjectKey, tokenReachFor } from '../github-auth/token-reach';
+import { installCredentialHelperScript } from '../github-auth/credential-helper-install';
 import { getDecryptedAccessToken, getUserGithubAuthor } from '../db/user-github-token-store';
-import { isPerUserProviderKeysEnabled } from '../credentials/config';
 import { join } from 'node:path';
 import {
   deliverCredential,
@@ -507,8 +508,8 @@ export function initializeWorkflowGitHubAppAuth(
   const config = loadGitHubAppConfig(env);
   if (!config) return null;
   // Looked up on every mint in the process's loaded global config.
-  const provider = createGitHubAppAuthProvider(config, async (owner, repo) =>
-    tokenReachFor((await loadGlobalConfig()).githubApp, owner, repo)
+  const provider = createGitHubAppAuthProvider(config, async projectKey =>
+    tokenReachFor((await loadGlobalConfig()).githubApp, projectKey)
   );
   registerGitHubAppAuthProvider(provider);
   return provider;
@@ -612,6 +613,7 @@ export function createWorkflowDeps(
     loadConfig: loadMergedConfig,
     sealRunConfig: sealWorkflowRunConfig,
     unsealRunConfig: unsealWorkflowRunConfig,
+    readRecordedProviderDefaults: readRecordedRunDefaults,
     // App mode: resolve fresh installation tokens for subprocess env. PAT mode:
     // undefined → engine falls back to env inheritance, preserving legacy
     // behaviour for solo installs.
@@ -620,6 +622,12 @@ export function createWorkflowDeps(
           resolveInstallationToken: (owner, repo): Promise<string> =>
             provider.getInstallationToken(owner, repo),
           installCliShim: installGitHubCliShim,
+          folderHasTokenReach: async (slug): Promise<boolean> =>
+            tokenReachFor(
+              (await loadGlobalConfig()).githubApp,
+              tokenProjectKey({ kind: 'folder', slug })
+            ).length > 0,
+          installCredentialHelper: installCredentialHelperScript,
         }
       : undefined,
     // Per-user token policy: when per-user mode is on, route a run's
@@ -646,7 +654,6 @@ export function createWorkflowDeps(
           // Exact decrypted values travel
           // beside that bag only so the workflow subprocess boundary can scrub echoed
           // file-delivered credentials without knowing provider-specific file shapes.
-          isPerUserProviderKeysEnabled: () => isPerUserProviderKeysEnabled(),
           getUserProviderCredential: async (userId, vendor) => {
             const [row] = await requiredCredentialRows(userId, [vendor]);
             return row
@@ -706,6 +713,6 @@ export function createWorkflowDeps(
           getUserAiPrefs: requireUserAiPrefs,
         }
       : // Files hold no stored credentials; providers authenticate through native configuration.
-        { isPerUserProviderKeysEnabled: () => isPerUserProviderKeysEnabled() }),
+        {}),
   };
 }

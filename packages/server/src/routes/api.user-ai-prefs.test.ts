@@ -46,6 +46,7 @@ const mockFindOrCreateUser = mock(async (_platform: string, platformUserId: stri
   updated_at: new Date(),
 }));
 mock.module('@archon/core/db/users', () => ({
+  findUserByPlatformIdentity: mock(async () => null),
   findOrCreateUserByPlatformIdentity: mockFindOrCreateUser,
 }));
 
@@ -127,7 +128,6 @@ mock.module('@archon/core', () => ({
   isPerUserGitHubEnabled: () => false,
   getArchonWorkspacesPath: () => '/tmp/.archon/workspaces',
   createLogger: noopLogger,
-  isPerUserProviderKeysEnabled: () => false,
   persistProviderApiKey: mock(async () => ({})),
   InvalidProviderKeyError: class InvalidProviderKeyError extends Error {},
   listUserProviderKeys: mock(async () => []),
@@ -166,8 +166,6 @@ mock.module('@archon/paths', () => ({
   getBundledWorkflowsPath: mock(() => '/tmp/.archon-test-nonexistent/workflows'),
   getArchonWorkspacesPath: () => '/tmp/.archon/workspaces',
   getArchonHome: () => '/tmp/.archon',
-  getRunArtifactsPath: (owner: string, repo: string, runId: string): string =>
-    `/tmp/.archon/workspaces/${owner}/${repo}/artifacts/runs/${runId}`,
 }));
 
 mockAllWorkflowModules();

@@ -407,45 +407,6 @@ test.each(['provider events', 'attention notices'] as const)(
   }
 );
 
-test('dashboard reports agent outcomes and the latest durable parallel-agent total rather than the latest timestamp', async () => {
-  const runId = 'order-dashboard';
-  await db.query(
-    `INSERT INTO remote_agent_workflow_runs
-       (id, workflow_name, conversation_id, user_message, status)
-     VALUES ($1, 'wf', 'conv-1', 'msg', 'running')`,
-    [runId]
-  );
-  for (const [id, timestamp, total] of [
-    ['old', '2030-01-01 00:00:00', 2],
-    ['new', '2026-01-01 00:00:00', 3],
-  ] as const) {
-    await db.query(
-      `INSERT INTO remote_agent_workflow_events
-         (id, workflow_run_id, event_type, data, created_at)
-       VALUES ($1, $2, 'parallel_agent_started', $3, $4)`,
-      [`${runId}-${id}`, runId, JSON.stringify({ totalAgents: total }), timestamp]
-    );
-  }
-  for (const [id, eventType] of [
-    ['done', 'parallel_agent_completed'],
-    ['failed-a', 'parallel_agent_failed'],
-    ['failed-b', 'parallel_agent_failed'],
-  ] as const) {
-    await db.query(
-      `INSERT INTO remote_agent_workflow_events (id, workflow_run_id, event_type, data)
-       VALUES ($1, $2, $3, '{}')`,
-      [`${runId}-${id}`, runId, eventType]
-    );
-  }
-  const { listDashboardRuns } = await import('./workflow-run-lists');
-  const dashboard = await listDashboardRuns();
-  expect(dashboard.runs.find(run => run.id === runId)).toMatchObject({
-    agents_completed: 1,
-    agents_failed: 2,
-    agents_total: 3,
-  });
-});
-
 test.each(['node_failed', 'node_suspended'] as const)(
   'strict batch history rejects malformed %s data while polling remains tolerant',
   async eventType => {

@@ -11,8 +11,9 @@ import {
 } from './schemas/node-execution';
 import {
   DEFERRED_NODE_USAGE_EVENT_TYPE,
-  NODE_EXECUTION_EVENT_TYPES,
   isPersistedExecType,
+  isExecutionEvent,
+  type NodeExecutionEventType,
   serializedDeferredNodeUsageDataSchema,
   serializedNodeDataSchema,
   type SerializedNodeData,
@@ -25,7 +26,7 @@ export interface NodeRecordEventEnvelope {
   workflow_run_id: string;
   step_name?: string | null;
   event_type: string;
-  data: unknown;
+  data?: unknown;
 }
 
 export interface ReadNodeRecordEvent {
@@ -46,7 +47,6 @@ export function isExecNodeRecord(record: ReadNodeRecordEvent): boolean {
 
 const eventDataSchema = z.record(z.string(), z.unknown());
 const eventTypes = new Set<string>(NODE_STATE_EVENT_TYPES);
-const executionEventTypes = new Set<string>(Object.values(NODE_EXECUTION_EVENT_TYPES));
 const metadataKeys = Object.keys(nodeExecutionMetadataPayloadSchema.shape);
 const requiredMetadataKeys = Object.entries(nodeExecutionMetadataPayloadSchema.shape)
   .filter(([, schema]) => !schema.isOptional())
@@ -189,6 +189,31 @@ function readRecordData(data: unknown): Record<string, unknown> | undefined {
   throw decoded.error;
 }
 
+/**
+ * A stored row's data (`decodeEventData`), or undefined after a warning when it is not JSON.
+ * Every fold of a run's node rows treats such a row the same way: unreadable, so it folds by
+ * its type only and the rows after it still count. The warning carries the error's name and
+ * the data's length, never the data. Data that decodes to something other than a record fails.
+ */
+export function readNodeRowData(
+  runId: string,
+  row: { step_name?: string | null; data?: unknown }
+): Record<string, unknown> | undefined {
+  const decoded = decodeEventData(row.data);
+  if (decoded.readable) return decoded.data;
+  if (decoded.failure === 'not_record') throw decoded.error;
+  getLog().warn(
+    {
+      errorName: decoded.error.name,
+      dataLength: typeof row.data === 'string' ? row.data.length : undefined,
+      runId,
+      stepName: row.step_name,
+    },
+    'db.workflow_dag_node_output_parse_failed'
+  );
+  return undefined;
+}
+
 function projectSerializedData(raw: Record<string, unknown>): SerializedNodeData {
   const projected: Record<string, unknown> = {};
   for (const [key, schema] of Object.entries(serializedNodeDataSchema.shape)) {
@@ -224,7 +249,7 @@ function failedLifecycle(
 }
 
 function lifecycleFor(
-  eventType: SerializedNodeEvent['event_type'],
+  eventType: NodeExecutionEventType,
   data: SerializedNodeData
 ): NodeExecutionMetadata['lifecycle'] | undefined {
   switch (eventType) {
@@ -246,10 +271,6 @@ function lifecycleFor(
       );
       return point.success ? { status: 'suspended', point: point.data } : undefined;
     }
-    case 'node_skipped_prior_success':
-    case 'node_always_run_reset':
-    case 'node_prior_cache_invalidated':
-      return undefined;
   }
   return eventType satisfies never;
 }
@@ -266,10 +287,9 @@ export function readNodeRecordEvent(
     path: envelope.step_name,
   });
   const data = projectSerializedData(raw);
-  const isExecutionEvent = executionEventTypes.has(eventType);
-  const hasMetadata = isExecutionEvent && metadataKeys.some(key => Object.hasOwn(raw, key));
+  // A replay or retry row carries no execution of its own, so its metadata keys are never read.
   let metadata: NodeExecutionMetadata | undefined;
-  if (hasMetadata) {
+  if (isExecutionEvent(eventType) && metadataKeys.some(key => Object.hasOwn(raw, key))) {
     if (requiredMetadataKeys.some(key => !Object.hasOwn(raw, key)))
       throw new Error('Node execution metadata is incomplete');
     const lifecycle = lifecycleFor(eventType, data);

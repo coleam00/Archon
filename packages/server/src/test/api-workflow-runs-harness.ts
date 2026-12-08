@@ -75,6 +75,7 @@ export const mockFindOrCreateUser = mock(
 export const realGetUserById = (await import('@archon/core/db/users')).getUserById;
 export const mockGetUserById = mock(async (id: string): Promise<User | null> => makeUser(id));
 mock.module('@archon/core/db/users', () => ({
+  findUserByPlatformIdentity: mock(async () => null),
   findOrCreateUserByPlatformIdentity: mockFindOrCreateUser,
   getUserById: mockGetUserById,
 }));
@@ -311,8 +312,6 @@ mock.module('@archon/paths', () => ({
   getBundledWorkflowsPath: mock(() => '/tmp/.archon-test-nonexistent/workflows'),
   getArchonWorkspacesPath: () => wsRoot(),
   getArchonHome: () => mockArchonHome,
-  getRunArtifactsPath: (owner: string, repo: string, runId: string): string =>
-    join(wsRoot(), owner, repo, 'artifacts', 'runs', runId),
   // Mirrors the real parseOwnerRepo semantics (exactly owner/repo, no
   // traversal segments, GitHub-safe characters only).
   parseOwnerRepo: parseOwnerRepoFake,
@@ -334,8 +333,6 @@ mock.module('@archon/paths', () => ({
       : null;
   },
   getStoragePathsForRoot: storagePathsForRootFake,
-  getRunArtifactsDirForKey: (key: realStorage.ProjectStorageKey, runId: string): string =>
-    join(storageRootFake(key), 'artifacts', 'runs', runId),
   getRunArtifactsDirForRoot: realStorage.getRunArtifactsDirForRoot,
 }));
 

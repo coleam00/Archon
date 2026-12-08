@@ -64,10 +64,12 @@ const CLI_ENTRY = join(import.meta.dir, 'cli.ts');
 // .archon/workflows/ directory so an unknown workflow name fails deterministically.
 const repoRoot = join(import.meta.dir, '..', '..', '..');
 
-it('plugin rejection guidance lists only public commands', async () => {
+it('plugin install is refused with the usage line naming add', async () => {
   const root = mkdtempSync(join(tmpdir(), 'archon-plugin-cli-reject-'));
   try {
-    const result = await captureCli(['plugin', 'bogus', '--cwd', root], { ARCHON_HOME: root });
+    const result = await captureCli(['plugin', 'install', 'owner/repo', '--cwd', root], {
+      ARCHON_HOME: root,
+    });
     expect(result.status).toBe(1);
     expect(result.stderr.trim()).toBe(
       'Usage: archon plugin add <owner/repo[/path][@tag]> | update <id>[@tag] | remove <id> | copy <id> | list'

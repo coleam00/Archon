@@ -379,9 +379,26 @@ describe('workflow-events', () => {
         cacheRead: 50,
         cacheWrite: 5,
       });
-      expect(mockQuery).toHaveBeenCalledWith(
-        expect.stringContaining('event_type IN'),
-        expect.arrayContaining(['run-123', 'node_completed'])
+      // Exactly the rows the fold owns, spelled out here rather than read from the list
+      // under test: a worktree row (or any other) fetched and then discarded fails this.
+      const [sql, params] = mockQuery.mock.calls[0] as [string, string[]];
+      expect(sql).toContain('event_type IN');
+      expect(params[0]).toBe('run-123');
+      expect(params.slice(1).sort()).toEqual(
+        [
+          'node_started',
+          'node_suspended',
+          'node_completed',
+          'node_failed',
+          'node_skipped',
+          'node_skipped_prior_success',
+          'node_prior_cache_invalidated',
+          'node_always_run_reset',
+          'node_retry_scheduled',
+          'node_deferred_usage',
+          'run_budget_work_unit',
+          'fan_out_instances',
+        ].sort()
       );
     });
 
@@ -1204,6 +1221,7 @@ describe('workflow-events', () => {
           node_skipped_prior_success: { cached: true, active: false },
           node_prior_cache_invalidated: { cached: false, active: false },
           node_always_run_reset: { cached: false, active: false },
+          node_retry_scheduled: { cached: false, active: true },
         } satisfies Record<NodeStateEventType, { cached: boolean; active: boolean }>;
         const rows = [
           {
@@ -1212,6 +1230,10 @@ describe('workflow-events', () => {
             data: { node_output: 'old', tokens: { input: 10, output: 1 }, cost_usd: 2 },
           },
           { step_name: 'consumer', event_type: 'node_started', data: {} },
+          // A retry follows its attempt's failure; without it the failure would be the latest state.
+          ...(eventType === 'node_retry_scheduled'
+            ? [{ step_name: 'consumer', event_type: 'node_failed', data: { error: 'reset' } }]
+            : []),
           { step_name: 'consumer', event_type: eventType, data: { node_output: 'latest' } },
         ];
         // Model the real SQL selection: returning every mocked row would miss an omitted kind.
@@ -1225,6 +1247,7 @@ describe('workflow-events', () => {
           expected[eventType].cached ? { output: 'latest' } : undefined
         );
         expect(snapshot.unresolvedNodeStarts.has('consumer')).toBe(expected[eventType].active);
+        expect(snapshot.failedNodes.has('consumer')).toBe(eventType === 'node_failed');
         expect(snapshot.tokens).toEqual({ input: 10, output: 1 });
         expect(snapshot.costUsd).toBe(2);
       }

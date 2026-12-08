@@ -115,10 +115,10 @@ export class WorkflowMissingInputsError extends Error {
  * @throws WorkflowInputContractError when a supplied key is not declared, or a pack
  *   setting's value does not fit its type.
  */
-export function resolveTopLevelInputs(
+export function resolveTopLevelInputs<V extends JsonValue>(
   workflow: InputBearingWorkflow,
-  supplied: Readonly<Record<string, string>> | undefined
-): Record<string, string> | undefined {
+  supplied: Readonly<Record<string, V>> | undefined
+): Record<string, V> | undefined {
   const suppliedMap = { ...supplied };
   try {
     resolveInvocationInputs(workflow, suppliedMap);

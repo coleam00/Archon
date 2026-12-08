@@ -3,6 +3,10 @@ import {
   ActiveWorktreeEnvironmentsError,
   WorktreeRegistrationChangedError,
 } from '@archon/core/db/codebase-delete-error';
+import {
+  ProjectCloneHoldsOtherCheckoutsError,
+  ProjectClonePathUnreadableError,
+} from '@archon/core/operations/project-delete';
 import { mkdtemp, writeFile, unlink, stat, rm as realRm } from 'fs/promises';
 import { tmpdir } from 'os';
 import { projectKeyForCodebase } from '@archon/paths/archon-paths';
@@ -1519,8 +1523,10 @@ describe('DELETE /api/codebases/:id', () => {
   for (const failure of [
     new ActiveContainerEnvironmentsError(['new-container']),
     new ActiveWorktreeEnvironmentsError(['new-worktree']),
+    new ProjectCloneHoldsOtherCheckoutsError(['project other at /other']),
+    new ProjectClonePathUnreadableError('/other', new Error('EACCES')),
   ]) {
-    test(`returns the transactional refusal: ${failure.name}`, async () => {
+    test(`returns 409 for the refusal: ${failure.name}`, async () => {
       mockGetCodebase.mockResolvedValueOnce(MOCK_CODEBASE);
       mockListByCodebase.mockResolvedValueOnce([]);
       mockDeleteCodebase.mockRejectedValueOnce(failure);
@@ -1541,11 +1547,14 @@ describe('DELETE /api/codebases/:id', () => {
   test('returns 500 when DB delete throws', async () => {
     mockGetCodebase.mockResolvedValueOnce(MOCK_CODEBASE);
     mockListByCodebase.mockResolvedValueOnce([]);
-    mockDeleteCodebase.mockRejectedValueOnce(new Error('FK constraint violation'));
+    mockDeleteCodebase.mockRejectedValueOnce(new Error('internal: FK constraint violation'));
     const response = await makeApp().request('/api/codebases/codebase-uuid-1', {
       method: 'DELETE',
     });
     expect(response.status).toBe(500);
+    const text = await response.text();
+    expect(JSON.parse(text)).toEqual({ error: 'Failed to delete codebase' });
+    expect(text).not.toContain('FK constraint violation');
   });
 });
 

@@ -140,6 +140,7 @@ mock.module('../../../core/src/db/user-provider-key-store', () => ({
 }));
 const findUser = mock(async () => ({ id: 'requesting-user', role: 'member' }));
 mock.module('@archon/core/db/users', () => ({
+  findUserByPlatformIdentity: mock(async () => null),
   findOrCreateUserByPlatformIdentity: findUser,
 }));
 const send = mock(async function* () {

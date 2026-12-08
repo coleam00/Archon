@@ -51,6 +51,14 @@ await serveChat({
       appendFileSync(file, `child:${String(child.pid)}\n`);
       setInterval(() => undefined, 1000);
     }
+    if (mode === 'leaves-descendant') {
+      // The plugin still exits when its stdin ends; the child outlives it.
+      const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], {
+        stdio: 'ignore',
+      });
+      child.unref();
+      appendFileSync(file, `child:${String(child.pid)}\n`);
+    }
   },
   async send() {
     if (mode === 'crash') process.exit(1);
