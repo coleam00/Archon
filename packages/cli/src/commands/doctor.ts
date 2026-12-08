@@ -14,7 +14,11 @@ import {
   checkCwdEnvIsolation,
   checkForgeConfig,
 } from './doctor-config';
-import { checkInstalledProviders, checkProviderDiagnostics } from './doctor-providers';
+import {
+  checkInstalledProviders,
+  checkProviderDiagnostics,
+  unusedProviderDiagnostics,
+} from './doctor-providers';
 import { checkAssistantLogin } from './doctor-assistant-login';
 import { checkDatabase } from './doctor-database';
 import { checkFolderProject } from './doctor-folder-project';
@@ -36,7 +40,14 @@ async function runDefaultChecks(env: NodeJS.ProcessEnv): Promise<CheckOutcome[]>
     Promise.resolve(workflows.files),
     Promise.resolve(workflows.providers),
     checkInstalledProviders(undefined, undefined, workflows.allowEmptyProviderInventory),
-    ...providerRegistry.list().map(provider => checkProviderDiagnostics(provider.id)),
+    // When doctor cannot tell what is selected, every provider is diagnosed.
+    ...providerRegistry
+      .list()
+      .map(({ id }) =>
+        workflows.selectedProviders === undefined || workflows.selectedProviders.has(id)
+          ? checkProviderDiagnostics(id)
+          : Promise.resolve(unusedProviderDiagnostics(id))
+      ),
     checkGitHubApp(env),
     checkAssistantLogin(env),
     checkDatabase(),
