@@ -2,6 +2,7 @@ import { readdir, rm } from 'fs/promises';
 import { resolve } from 'path';
 import type { IGitHubAppAuthProvider } from '@archon/core';
 import { repositoryCredentials, setupAppRepository } from '@archon/core/handlers/clone';
+import { findGitHubPatKey, GITHUB_PAT_KEYS } from '@archon/core/utils/github-auth-mode';
 import { ensureProjectStructure, resolveRepoProjectIdentity } from '@archon/paths';
 import {
   addSafeDirectory,
@@ -148,10 +149,11 @@ function cloneFailure(auth: ReadinessAuth, owner: string, repo: string, error: G
     );
   }
   if (error.code === 'permission_denied') {
+    // In PAT mode, name the key resolveGitHubTokenFromEnv took the clone token from.
     const authHint =
       auth.kind === 'app'
         ? 'Check that the Archon GitHub App is installed on the org and has the Contents:Read permission.'
-        : 'Check GITHUB_TOKEN permissions.';
+        : `Check ${findGitHubPatKey(process.env) ?? GITHUB_PAT_KEYS.join(' or ')} permissions.`;
     return new Error(`Authentication failed for ${owner}/${repo}. ${authHint}`);
   }
   return new Error(`Failed to clone ${owner}/${repo}: ${gitErrorDetail(error)}`);
