@@ -616,6 +616,7 @@ describe('server platform composition', () => {
       process.env.GITHUB_APP_PRIVATE_KEY = 'test-key';
       process.env.WEBHOOK_SECRET = 'test-webhook';
       process.env[tokenKey] = 'stray-token-value';
+      const logOutput = captureStubLogOutput(logger);
       const serveSpy = stubServe();
       try {
         const { startServer } = await import('./index');
@@ -625,7 +626,9 @@ describe('server platform composition', () => {
         );
         expect(message).toContain(`PAT mode (${tokenKey})`);
         expect(message).not.toContain('stray-token-value');
+        expect(logOutput.output()).not.toContain('stray-token-value');
       } finally {
+        logOutput.restore();
         serveSpy.mockRestore();
         delete process.env.GITHUB_APP_ID;
         delete process.env.GITHUB_APP_PRIVATE_KEY;
