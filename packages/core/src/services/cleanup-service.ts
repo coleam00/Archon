@@ -119,8 +119,10 @@ export async function onConversationClosed(
   const result = await removeEnvironment(env, {
     deleteRemoteBranch: options?.merged,
   });
-  if (result.skippedReason && result.skippedReason !== 'already destroyed') {
-    throw new Error(`Conversation cleanup retained environment ${envId}: ${result.skippedReason}`);
+  const { outcome } = result;
+  // Already destroyed is the end state this cleanup wants; anything else kept the checkout.
+  if (outcome.kind !== 'removed' && outcome.reason !== 'already destroyed') {
+    throw new Error(`Conversation cleanup retained environment ${envId}: ${outcome.reason}`);
   }
 
   // Clear this conversation's reference (best-effort - conversation may be deleted).

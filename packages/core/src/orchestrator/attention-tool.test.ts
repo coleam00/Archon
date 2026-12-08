@@ -245,6 +245,13 @@ describe('attention tool', () => {
     ).toEqual(['run-api']);
   });
 
+  test('a padded project selector reaches the resolver as typed and selects nothing', async () => {
+    const { tool } = harness([webAsk, apiAsk], WEB.id);
+    const out = await tool.handler({ action: 'list', project: ` ${API.id} ` });
+    expect(out).toContain(`No project matches ' ${API.id} '`);
+    expect(out).not.toContain('run-api');
+  });
+
   test('a list shows a user only the items they may answer, and counts the rest', async () => {
     const mine = { ...webAsk, user_id: 'user-1' };
     const theirs = { ...apiAsk, user_id: 'user-2' };
