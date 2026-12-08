@@ -512,6 +512,7 @@ describe('executeDagWorkflow -- node-level mutates_checkout: false (#2771)', () 
   it('a write in a parallel layer of guarded agents fails only the writer, in its own copy', async () => {
     await writeFile(join(testDir, 'a.txt'), 'clean\n');
     await initRepo(testDir);
+    await writeFile(join(testDir, 'a.txt'), 'dirty\n');
     // Every node starts before the write and ends after it, so the write lands inside all
     // three windows: in one shared checkout it would fail all three.
     let started = 0;
@@ -529,7 +530,11 @@ describe('executeDagWorkflow -- node-level mutates_checkout: false (#2771)', () 
         written();
       }
       await wrote;
-      yield { type: 'agent_message_chunk', text: 'Review complete.' };
+      // The writer claims it changed nothing: the guard reads the tree, not the message.
+      yield {
+        type: 'agent_message_chunk',
+        text: prompt === 'write' ? 'No files changed.' : prompt,
+      };
       yield { type: 'result', sessionId: 'dag-session-id' };
     });
     const agent = (id: string, prompt: string): DagNode => ({
@@ -548,22 +553,93 @@ describe('executeDagWorkflow -- node-level mutates_checkout: false (#2771)', () 
         cwd: testDir,
         workflow: {
           name: 'guarded-agents',
-          nodes: [agent('writer', 'write'), agent('first', 'read'), agent('second', 'read')],
+          nodes: [
+            agent('writer', 'write'),
+            agent('first', 'one'),
+            agent('second', 'two'),
+            {
+              id: 'joined',
+              kind: 'exec',
+              runtime: 'sh',
+              depends_on: ['first', 'second'],
+              script:
+                'a=$first.output; b=$second.output; mkdir -p "$ARTIFACTS_DIR" && ' +
+                'printf "%s|%s" "$a" "$b" > "$ARTIFACTS_DIR/joined.txt"',
+            },
+          ],
         },
       })
     );
     expect(cwds).toHaveLength(3);
     expect(cwds).not.toContain(testDir);
-    expect(nodeFailedError(deps, 'writer')).toBe(
-      'Node `writer` declared `mutates_checkout: false` but modified the working tree: a.txt'
-    );
+    const writerError = nodeFailedError(deps, 'writer');
+    expect(writerError).toContain('a.txt');
+    expect(writerError).not.toContain('first');
+    expect(writerError).not.toContain('second');
     expect(nodeFailedError(deps, 'first')).toBeUndefined();
     expect(nodeFailedError(deps, 'second')).toBeUndefined();
-    expect(await readFile(join(testDir, 'a.txt'), 'utf-8')).toBe('clean\n');
+    // The readers' own results reach the node after the layer.
+    expect(await readFile(join(testDir, 'artifacts', 'joined.txt'), 'utf-8')).toBe('one|two');
+    // The real checkout keeps its own bytes of the already-dirty file.
+    expect(await readFile(join(testDir, 'a.txt'), 'utf-8')).toBe('dirty\n');
     const { stdout } = await git.execFileAsync('git', ['worktree', 'list', '--porcelain'], {
       cwd: testDir,
     });
     expect(stdout.match(/^worktree /gm)).toHaveLength(1);
+  });
+
+  it('a write through a workspace link in ignored data stays in the copy', async () => {
+    await writeFile(join(testDir, '.gitignore'), 'node_modules/\nartifacts/\nstate/\nlogs/\n');
+    await mkdir(join(testDir, 'packages', 'lib'), { recursive: true });
+    await writeFile(join(testDir, 'packages', 'lib', 'index.js'), 'source\n');
+    await initRepo(testDir);
+    // A workspace package as Bun and npm install it: a relative link under node_modules.
+    await mkdir(join(testDir, 'node_modules', '@scope'), { recursive: true });
+    await symlink('../../packages/lib', join(testDir, 'node_modules', '@scope', 'lib'));
+    await writeFile(join(testDir, 'node_modules', 'dep.js'), 'dep\n');
+    const deps = await runGuardedLayer({
+      writer:
+        'i=0; while [ ! -f "$ARTIFACTS_DIR/reader" ]; do i=$((i+1)); ' +
+        '[ $i -gt 40 ] && exit 1; sleep 0.1; done; ' +
+        'echo x >> node_modules/@scope/lib/index.js && touch "$ARTIFACTS_DIR/wrote"',
+      reader:
+        'mkdir -p "$ARTIFACTS_DIR" && touch "$ARTIFACTS_DIR/reader" && i=0; ' +
+        'while [ ! -f "$ARTIFACTS_DIR/wrote" ]; do i=$((i+1)); [ $i -gt 40 ] && exit 1; sleep 0.1; done; ' +
+        'cat node_modules/dep.js > "$ARTIFACTS_DIR/dep.txt"',
+    });
+    const writerError = nodeFailedError(deps, 'writer');
+    expect(writerError).toContain('packages/lib/index.js');
+    expect(writerError).not.toContain('reader');
+    expect(nodeFailedError(deps, 'reader')).toBeUndefined();
+    expect(await readFile(join(testDir, 'artifacts', 'dep.txt'), 'utf-8')).toBe('dep\n');
+    expect(await readFile(join(testDir, 'packages', 'lib', 'index.js'), 'utf-8')).toBe('source\n');
+  });
+
+  it('a checkout with a checked-out submodule keeps one shared checkout', async () => {
+    const sub = `${testDir}-sub`;
+    await mkdir(sub);
+    try {
+      await writeFile(join(sub, 'lib.txt'), 'in submodule\n');
+      await initRepo(sub);
+      await initRepo(testDir);
+      await git.execFileAsync(
+        'git',
+        ['-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', sub, 'sub'],
+        { cwd: testDir }
+      );
+      const read = 'mkdir -p "$ARTIFACTS_DIR" && cat sub/lib.txt > "$ARTIFACTS_DIR/$1.txt"';
+      const deps = await runGuardedLayer({
+        first: read.replaceAll('$1', 'first'),
+        second: read.replaceAll('$1', 'second'),
+      });
+      expect(nodeFailedError(deps, 'first')).toBeUndefined();
+      expect(nodeFailedError(deps, 'second')).toBeUndefined();
+      expect(await readFile(join(testDir, 'artifacts', 'first.txt'), 'utf-8')).toBe(
+        'in submodule\n'
+      );
+    } finally {
+      await removeTempTree(sub);
+    }
   });
 
   it("a copied node sees the checkout's index, working tree and ignored files", async () => {
@@ -578,6 +654,10 @@ describe('executeDagWorkflow -- node-level mutates_checkout: false (#2771)', () 
     await writeFile(join(testDir, 'untracked.txt'), 'new\n');
     await mkdir(join(testDir, 'node_modules', 'pkg'), { recursive: true });
     await writeFile(join(testDir, 'node_modules', 'pkg', 'i.js'), 'dep\n');
+    // A directory that ignores itself, as husky installs `.husky/_`.
+    await mkdir(join(testDir, 'hooks', '_'), { recursive: true });
+    await writeFile(join(testDir, 'hooks', '_', '.gitignore'), '*\n');
+    await writeFile(join(testDir, 'hooks', '_', 'h'), 'hook\n');
     const status = async (cwd: string): Promise<string> =>
       (await git.execFileAsync('git', ['status', '--porcelain'], { cwd })).stdout;
     const before = await status(testDir);

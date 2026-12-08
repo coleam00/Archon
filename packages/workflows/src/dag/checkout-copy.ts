@@ -3,9 +3,10 @@
  * `mutates_checkout: false` nodes each node works in its own copy, so a write fails
  * only the node that made it.
  */
-import { cp, mkdir, readdir, rm, symlink } from 'node:fs/promises';
-import { dirname, join, relative, resolve as resolvePath } from 'path';
+import { cp, lstat, mkdir, readdir, readlink, rm, symlink } from 'node:fs/promises';
+import { basename, dirname, join, relative, resolve as resolvePath } from 'path';
 import { execFileAsync } from '@archon/git';
+import { isPathInside } from '@archon/paths';
 import { getNodeScratchDir } from '@archon/paths/archon-paths';
 import {
   changedPaths,
@@ -14,13 +15,15 @@ import {
   snapshotCheckout,
 } from './checkout-guard';
 import type { RunLayersContext } from './run-context';
+import { getLog } from './log';
 
 /**
  * The context a guarded node in a copied layer dispatches with: `cwd` is its copy under
- * `$NODE_SCRATCH_DIR/checkout`, released with the node's scratch. A checkout the guard
- * cannot observe (not a Git repository) is not copied: the guard skips it, so nothing
- * there fails a sibling. A copy that cannot be built throws, failing the node, rather
- * than falling back to the shared checkout.
+ * `$NODE_SCRATCH_DIR/checkout`, released with the node's scratch. Two checkouts are not
+ * copied and the node works in the shared checkout as before: one the guard cannot
+ * observe (not a Git repository), where nothing fails a sibling, and one with checked-out
+ * submodules, whose working trees a worktree cannot carry. A copy that cannot be built
+ * throws, failing the node, rather than falling back to the shared checkout.
  */
 export async function inCheckoutCopy(
   ctx: RunLayersContext,
@@ -38,8 +41,8 @@ const git: Git = (cwd, args) => execFileAsync('git', args, { cwd, timeout: 60_00
 /**
  * Build `dest` as a copy of the repository holding `checkout`: a detached worktree at its
  * HEAD with its index, its dirty and untracked files, and links to its ignored files.
- * Returns the copy's counterpart of `checkout`, or `undefined` when Git cannot observe
- * `checkout`. Paths inside `excludeDirs` (the engine's own roots) are left out.
+ * Returns the copy's counterpart of `checkout`, or `undefined` when it is not copied.
+ * Paths inside `excludeDirs` (the engine's own roots) are left out.
  */
 async function copyCheckout(
   checkout: string,
@@ -53,6 +56,12 @@ async function copyCheckout(
   const root = resolvePath(checkout, cdup.replace(/\r?\n$/, ''));
   const head = await readHead(root);
   if (head === undefined) throw new Error(`Cannot copy the checkout ${root}: it has no commit.`);
+  // Git iterates only checked-out submodules here; their contents would be missing.
+  const { stdout: submodules } = await git(root, ['submodule', 'foreach', '--quiet', 'pwd']);
+  if (submodules.trim() !== '') {
+    getLog().warn({ checkout: root }, 'dag_checkout_copy_skipped_submodules');
+    return undefined;
+  }
 
   await git(root, ['worktree', 'add', '--detach', '--no-checkout', dest, head]);
   // The checkout's index, staged changes included. Copied as a file rather than written
@@ -92,8 +101,15 @@ async function indexPath(cwd: string): Promise<string> {
 
 /**
  * Ignored files stay the checkout's own (dependencies, local provider configuration):
- * linked, not copied. A directory is a real directory of linked children, since a link
- * in its place would not match a directory-only pattern such as `node_modules/`.
+ * linked, not copied, so a write into one reaches the checkout as it would without the
+ * copy. A directory is a real directory of linked children, since a link in its place
+ * would not match a directory-only pattern such as `node_modules/`.
+ *
+ * A link inside ignored data that leads back into the project's own files, such as a
+ * workspace package under `node_modules`, is the exception: it is recreated to lead into
+ * the copy, and the directories above it are mirrored rather than linked, so a write
+ * through it lands in the copy instead of a tracked file of the checkout. A `.gitignore`
+ * in ignored data is copied, with its directories mirrored, for Git to keep reading it.
  */
 async function linkIgnored(
   root: string,
@@ -101,22 +117,95 @@ async function linkIgnored(
   excludeDirs: readonly string[]
 ): Promise<void> {
   const { stdout } = await git(root, ['status', '--porcelain=v1', '-z', '--ignored=traditional']);
-  for (const record of stdout.split('\0')) {
-    if (!record.startsWith('!! ')) continue;
-    const path = record.slice(3);
-    const absolute = resolvePath(root, path);
-    if (isInsideAny(absolute, excludeDirs)) continue;
-    const target = join(dest, path);
-    await mkdir(dirname(target), { recursive: true });
+  const ignored = stdout
+    .split('\0')
+    .filter(record => record.startsWith('!! '))
+    .map(record => record.slice(3))
+    .filter(path => !isInsideAny(resolvePath(root, path), excludeDirs));
+  const outside = [
+    ...ignored.map(path => resolvePath(root, path)),
+    ...excludeDirs,
+    join(root, '.git'),
+  ];
+  // The project file a link in ignored data leads to, if it leads into the project.
+  const projectTarget = async (link: string): Promise<string | undefined> => {
+    const target = resolvePath(dirname(link), await readlink(link));
+    const inProject =
+      isPathInside(root, target, { lexical: true }) && !isInsideAny(target, outside);
+    return inProject ? target : undefined;
+  };
+  const place = async (source: string, at: string, isLink: boolean): Promise<void> => {
+    // Git does not read a `.gitignore` through a link, so one in ignored data (a directory
+    // that ignores itself, such as husky's `.husky/_`) is copied to keep it ignored.
+    if (!isLink && basename(source) === '.gitignore') return cp(source, at);
+    const target = isLink ? await projectTarget(source) : undefined;
+    await symlink(
+      target === undefined ? source : relative(dirname(at), join(dest, relative(root, target))),
+      at
+    );
+  };
+  for (const path of ignored) {
+    const source = resolvePath(root, path);
+    const at = join(dest, path);
+    await mkdir(dirname(at), { recursive: true });
     if (!path.endsWith('/')) {
-      await symlink(absolute, target);
+      await place(source, at, (await lstat(source)).isSymbolicLink());
       continue;
     }
-    await mkdir(target, { recursive: true });
-    for (const child of await readdir(absolute)) {
-      await symlink(join(absolute, child), join(target, child));
+    const mirrored = await mirroredDirs(source, projectTarget, excludeDirs);
+    const mirror = async (from: string, to: string): Promise<void> => {
+      await mkdir(to, { recursive: true });
+      for (const child of await readdir(from, { withFileTypes: true })) {
+        const childFrom = join(from, child.name);
+        if (isInsideAny(childFrom, excludeDirs)) continue;
+        if (mirrored.has(childFrom)) await mirror(childFrom, join(to, child.name));
+        else await place(childFrom, join(to, child.name), child.isSymbolicLink());
+      }
+    };
+    await mirror(source, at);
+  }
+}
+
+/**
+ * The directories under `dir` that are mirrored into the copy instead of linked: those
+ * holding, at any depth, a link leading into the project or a `.gitignore`, which Git
+ * would not read through a linked directory.
+ */
+async function mirroredDirs(
+  dir: string,
+  projectTarget: (link: string) => Promise<string | undefined>,
+  excludeDirs: readonly string[]
+): Promise<Set<string>> {
+  const { links, gitignores } = await walk(dir, excludeDirs);
+  const held = [...gitignores];
+  for (const link of links) if ((await projectTarget(link)) !== undefined) held.push(link);
+  const mirrored = new Set<string>();
+  for (const path of held) {
+    for (let up = dirname(path); up !== dir && !mirrored.has(up); up = dirname(up)) {
+      mirrored.add(up);
     }
   }
+  return mirrored;
+}
+
+/** The links and `.gitignore` files at any depth under `dir`, outside the engine's roots. */
+async function walk(
+  dir: string,
+  excludeDirs: readonly string[]
+): Promise<{ links: string[]; gitignores: string[] }> {
+  const found = { links: [] as string[], gitignores: [] as string[] };
+  const pending = [dir];
+  for (let next = pending.pop(); next !== undefined; next = pending.pop()) {
+    for (const child of await readdir(next, { withFileTypes: true })) {
+      const path = join(next, child.name);
+      if (isInsideAny(path, excludeDirs)) continue;
+      // Links are not followed.
+      if (child.isDirectory()) pending.push(path);
+      else if (child.isSymbolicLink()) found.links.push(path);
+      else if (child.name === '.gitignore') found.gitignores.push(path);
+    }
+  }
+  return found;
 }
 
 /**
