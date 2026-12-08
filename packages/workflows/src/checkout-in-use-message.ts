@@ -2,7 +2,12 @@ import { formatDuration } from '@archon/paths/duration';
 import type { IWorkflowPlatform } from './deps';
 import { attentionAnswerLines, spellWorkflowCommand } from './deps';
 import type { WorkflowRun } from './schemas';
-import { pendingWorkflowWaitDeadline, runAttention } from './schemas';
+import {
+  pendingWorkflowWaitDeadline,
+  runAttention,
+  usageLimitPhrase,
+  usageLimitSource,
+} from './schemas';
 import { describeOperatorPause, operatorPause } from './schemas/operator-pause';
 
 /** Spell a workflow action the way the surface rendering the message accepts it. */
@@ -76,7 +81,7 @@ function pausedCheckoutState(
       wait.kind === 'event'
         ? `for event \`${wait.event}\` until`
         : wait.kind === 'quota'
-          ? 'on a provider usage or rate limit, trying again at'
+          ? `on ${usageLimitPhrase(usageLimitSource(wait))}, trying again at`
           : 'until';
     stateLine = `paused waiting ${waitingFor} ${wait.resumeAt} (${duration} since phase began, run \`${shortId}\`)`;
     actionLines =

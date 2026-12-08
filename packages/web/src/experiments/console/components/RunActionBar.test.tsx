@@ -89,31 +89,38 @@ test('the Resume action on a waiting card dispatches one resume request and no g
   }
 });
 
-test('a provider-limit wait in the list shows its reset, Resume and Abandon, and no gate controls', () => {
-  const resumeAt = '2026-10-12T05:00:00.000Z';
-  const run = toRun({
-    id: 'limited',
-    workflow_name: 'rotate',
-    codebase_id: null,
-    status: 'paused',
-    started_at: '2026-10-12T00:00:00.000Z',
-    attention: { kind: 'usage_limit', runId: 'limited', nodeId: 'implement', resumeAt },
-  });
-  const html = renderToStaticMarkup(
-    <MemoryRouter>
-      <PendingInputList
-        waiting={{ runs: [run], stuck: [], entries: [] }}
-        showProject={false}
-        itemAsks={NO_ITEM_ASKS}
-      />
-    </MemoryRouter>
-  );
-  expect(html).toContain('implement');
-  expect(html).toContain(new Date(resumeAt).toLocaleString());
-  expect(html).toContain('Abandon');
-  expect(html).toContain('Resume');
-  expect(html).not.toContain('Continue');
-});
+test.each([
+  ['provider', 'a provider usage or rate limit'],
+  ['forge', 'a forge rate limit'],
+] as const)(
+  'a %s-limit wait in the list names it and shows its reset, Resume and Abandon, and no gate controls',
+  (source, phrase) => {
+    const resumeAt = '2026-10-12T05:00:00.000Z';
+    const run = toRun({
+      id: 'limited',
+      workflow_name: 'rotate',
+      codebase_id: null,
+      status: 'paused',
+      started_at: '2026-10-12T00:00:00.000Z',
+      attention: { kind: 'usage_limit', runId: 'limited', nodeId: 'implement', resumeAt, source },
+    });
+    const html = renderToStaticMarkup(
+      <MemoryRouter>
+        <PendingInputList
+          waiting={{ runs: [run], stuck: [], entries: [] }}
+          showProject={false}
+          itemAsks={NO_ITEM_ASKS}
+        />
+      </MemoryRouter>
+    );
+    expect(html).toContain('implement');
+    expect(html).toContain(phrase);
+    expect(html).toContain(new Date(resumeAt).toLocaleString());
+    expect(html).toContain('Abandon');
+    expect(html).toContain('Resume');
+    expect(html).not.toContain('Continue');
+  }
+);
 
 test.each([
   ['unreachable', true],
@@ -159,6 +166,7 @@ test.each([
               runId: 'abandon-run',
               nodeId: 'implement',
               resumeAt: '2026-10-12T05:00:00.000Z',
+              source: 'provider',
             },
           }
         : {}),

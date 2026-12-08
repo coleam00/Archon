@@ -6,6 +6,7 @@ import {
   legacyOccurrenceStep,
   pausedAttentionWait,
   runAttention,
+  usageLimitPhrase,
   workflowWaitStepName,
 } from '@archon/workflows/schemas/workflow-run';
 import type {
@@ -227,8 +228,8 @@ export function usageLimitNotAGateMessage(
   attention: Extract<RunAttention, { kind: 'usage_limit' }>
 ): string {
   return (
-    `Run ${run.id} is not at a gate: it hit a provider usage or rate limit and tries again ` +
-    `by itself at ${attention.resumeAt}. Resume it to try sooner, or cancel or abandon it ` +
+    `Run ${run.id} is not at a gate: it hit ${usageLimitPhrase(attention.source)} and tries ` +
+    `again by itself at ${attention.resumeAt}. Resume it to try sooner, or cancel or abandon it ` +
     'to stop it.'
   );
 }

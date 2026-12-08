@@ -29,6 +29,24 @@ export function readCallingNode(runId: string, env: NodeJS.ProcessEnv): CallingN
 }
 
 /**
+ * The node attempt a call made from inside a workflow node comes from, or undefined for a
+ * call outside a node: no `WORKFLOW_ID`, or a run-level call such as the end-of-run merge
+ * read, which sets `WORKFLOW_ID` with an empty `ARCHON_NODE_EXECUTION`. An identity that
+ * names another run is refused, as {@link readCallingNode} refuses it. `attemptId` is
+ * absent only for an identity without an attempt, which the engine never writes.
+ */
+export function callingAttemptIfAny(
+  env: NodeJS.ProcessEnv
+): (CallingNode & { attemptId?: string }) | undefined {
+  if (!env.WORKFLOW_ID || !env.ARCHON_NODE_EXECUTION) return undefined;
+  const node = readCallingNode(env.WORKFLOW_ID, env);
+  const attempt = nodeExecutionMetadataSchema
+    .pick({ attempt: true })
+    .safeParse(JSON.parse(env.ARCHON_NODE_EXECUTION));
+  return attempt.success ? { ...node, attemptId: attempt.data.attempt.id } : node;
+}
+
+/**
  * The run whose node made this foreground start, so a start that would wait for that run, or
  * one of its ancestors, is refused (`ExecuteWorkflowOptions.callerRunId`). A detached child
  * inherits the node's environment from the shell that launched it, but it waits for its caller

@@ -3,6 +3,7 @@ import { providerFailureSchema } from '@archon/provider-contract';
 import { declaredOutputPathsSchema } from '../output-ref';
 import { nodeExecutionMetadataSchema, nodeFailureKindSchema } from './node-execution';
 import { skipCauseSchema, type NodeState } from './node-state';
+import { forgeLimitSchema } from './forge-limit';
 
 /**
  * Captured output from a completed DAG node.
@@ -55,6 +56,8 @@ export const nodeOutputSchema = z.discriminatedUnion('state', [
     failureKind: nodeFailureKindSchema.optional(),
     /** The provider's own typed failure, unchanged, when a provider reported one. */
     providerFailure: providerFailureSchema.optional(),
+    /** The forge call refused as rate-limited that the failed node waits on (`forgeLimitOfAttempt`). */
+    forgeLimit: forgeLimitSchema.optional(),
   }),
   z.object({
     execution: nodeExecutionMetadataSchema.optional(),

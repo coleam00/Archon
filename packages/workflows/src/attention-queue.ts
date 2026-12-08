@@ -33,6 +33,7 @@ import {
 } from './schemas/workflow-run';
 import { readRootRun } from './item-of-run';
 import { workflowRunStatusSchema } from './schemas/run-status';
+import { usageLimitSourceSchema } from './schemas/run-wait';
 import { stoppedLimitSchema, stoppedRefusalSchema } from './schemas/run-metadata';
 import { bindingRefusalSchema, refusalCauseSchema } from './schemas/binding-refusal';
 import { observeLostOwners, type LostOwner, type OwnerObserver } from './owner-observation';
@@ -119,9 +120,10 @@ const startCheckoutSchema = z.string().nullable();
 /**
  * One queue item. `kind` says what it asks: `attention` is a question, answered with
  * `answer`; `awaiting_response` is a gate, answered with `approve`, `reject` or `respond`;
- * `usage_limit` is a run waiting for a provider usage limit, or a rate limit that outlasted
- * its retries, that tries again by itself at `resetAt` (the provider's reported reset, or a
- * computed backoff for a rate limit) and needs no answer; `stalled`, which takes no answer,
+ * `usage_limit` is a run waiting for a provider usage limit, a provider rate limit that
+ * outlasted its retries, or a forge call refused as rate-limited (`source`), that tries
+ * again by itself at `resetAt` (the reported reset, or a computed backoff for a rate limit)
+ * and needs no answer; `stalled`, which takes no answer,
  * is one provider stream of a running run whose open tool calls or background work made no
  * progress past the configured threshold: the work goes on, and nothing ends it by itself,
  * so someone ends the turn, stops the named call, or keeps waiting; `unreadable` is a paused run
@@ -185,6 +187,8 @@ export const attentionQueueItemSchema = z.discriminatedUnion('kind', [
     ...itemBase,
     run: z.object({ ...heldRunFields, node: z.string() }),
     resetAt: z.string().datetime(),
+    source: usageLimitSourceSchema,
+    /** For a provider limit, the provider its node's failure record names, when it names one. */
     provider: z.string().optional(),
   }),
   z.object({
@@ -519,7 +523,7 @@ async function itemsFor(
       (await readRootRun(readableRuns(source.store), run))?.item_id ?? null
     )),
     // The wait stores no provider, so a binary that reads it strictly still reads it.
-    ...(attention.kind === 'usage_limit'
+    ...(attention.kind === 'usage_limit' && attention.source === 'provider'
       ? {
           limitProvider: limitFailureProvider(
             await source.store.listEventsForRuns([run.id], ['node_failed']),

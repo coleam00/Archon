@@ -77,6 +77,7 @@ const web: RunsAttention = {
       runId: 'limit',
       nodeId: 'review',
       resumeAt: '2026-12-02T00:00:00.000Z',
+      source: 'provider',
     }),
   ],
   stuck: [

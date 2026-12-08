@@ -39,15 +39,24 @@ const workflowWaitEventFields = {
   signaledAt: z.string().datetime().optional(),
   payload: z.unknown().optional(),
 } as const;
+/** Whose limit a quota wait waits on: an agent provider's, or the forge's. */
+export const usageLimitSourceSchema = z.enum(['provider', 'forge']);
+export type UsageLimitSource = z.infer<typeof usageLimitSourceSchema>;
+
 /**
- * A run whose failed nodes all hit a provider usage limit with a reported reset, or a rate
- * limit that outlasted its retries, waits until the latest of their deadlines
- * (`usageLimitWait` in the DAG executor). The resume claim clears it, and the nodes run
- * again; a repeat limit pauses on a new wait.
+ * A run whose failed nodes all hit a provider usage limit with a reported reset, a provider
+ * rate limit that outlasted its retries, or a forge call refused as rate-limited, waits
+ * until the latest of their deadlines (`usageLimitWait` in the DAG executor). The resume
+ * claim clears it, and the nodes run again; a repeat limit pauses on a new wait.
  */
 const workflowWaitQuotaFields = {
   pauseId: z.string().min(1),
   kind: z.literal('quota'),
+  /**
+   * Whose limit the run waits on. Absent on waits written before forge limits paused runs,
+   * all of which were provider limits; read it through {@link usageLimitSource}.
+   */
+  source: usageLimitSourceSchema.optional(),
   waitingSince: z.string().datetime(),
   resumeAt: z.string().datetime(),
 } as const;
@@ -219,6 +228,11 @@ export function pausedAttentionWait(
   if (run.status !== 'paused' || pauseContextsAreHistory(run)) return undefined;
   const wait = readWorkflowWaitContext(run.metadata.wait);
   return wait?.kind === 'attention' ? wait : undefined;
+}
+
+/** Whose limit a quota wait waits on; a wait from before forge limits paused runs was a provider's. */
+export function usageLimitSource(wait: WorkflowUsageLimitWaitContext): UsageLimitSource {
+  return wait.source ?? 'provider';
 }
 
 /** The usage-limit wait a paused run sits at, if it sits at one. */

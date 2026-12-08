@@ -173,6 +173,7 @@ function pausedRunItem(
         ...base,
         run: { ...held, node: attention.nodeId },
         resetAt: attention.resumeAt,
+        source: attention.source,
         provider: sources.limitProvider,
       };
     case 'unreadable':

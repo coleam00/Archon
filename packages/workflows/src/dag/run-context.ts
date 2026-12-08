@@ -1,4 +1,4 @@
-import type { createProviderLimitDeadlineResolver } from '../executor-shared';
+import type { createLimitDeadlineResolver } from '../executor-shared';
 import { nodeInvocationKey } from '../node-record-reader';
 import type { ContainerPauseBoundary } from './pause';
 import type { InteractionAdmission } from '../interaction-admission';
@@ -139,7 +139,7 @@ export interface RunInputs {
 
 /** Run-level values derived exactly once at the DAG boundary, never supplied by callers. */
 export interface RunDerived {
-  providerLimitDeadline: ReturnType<typeof createProviderLimitDeadlineResolver>;
+  limitDeadline: ReturnType<typeof createLimitDeadlineResolver>;
   containerPause?: ContainerPauseBoundary;
   toolAttention: ReturnType<typeof createRunToolCallAttention>;
   /**

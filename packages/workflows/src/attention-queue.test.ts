@@ -142,11 +142,26 @@ describe('a usage-limit wait', () => {
       item_id: null,
     };
     const attention = queuedRunAttention(run);
+    // A wait written before forge limits paused runs names no source: it was a provider's.
     expect(attention).toEqual({
       kind: 'usage_limit',
       runId: 'limited',
       nodeId: 'implement',
       resumeAt: '2026-10-15T14:00:00.000Z',
+      source: 'provider',
+    });
+    const forgeWait = {
+      owner: 'node',
+      nodeId: 'implement',
+      kind: 'quota',
+      source: 'forge',
+      pauseId: 'limit-2',
+      waitingSince: '2026-10-15T09:00:00.000Z',
+      resumeAt: '2026-10-15T14:00:00.000Z',
+    };
+    expect(queuedRunAttention({ ...run, metadata: { wait: forgeWait } })).toMatchObject({
+      kind: 'usage_limit',
+      source: 'forge',
     });
     // The provider is the one the waiting node's latest failure record was bound to.
     const failed = (stepName: string, provider?: string) => ({

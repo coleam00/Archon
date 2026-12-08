@@ -33,7 +33,12 @@ import {
 } from './schemas/approval-context';
 import { describeOperatorPause, operatorPause } from './schemas/operator-pause';
 import type { FileSettingRefusal } from './schemas/pack-settings';
-import { runAttention, type RunAttention, type RunAttentionInput } from './schemas/run-attention';
+import {
+  runAttention,
+  usageLimitPhrase,
+  type RunAttention,
+  type RunAttentionInput,
+} from './schemas/run-attention';
 import type { StoppedRefusal } from './schemas/run-metadata';
 import { describeAttentionRecommendation } from './schemas/workflow-run';
 import { shellWord } from './shell-word';
@@ -424,7 +429,7 @@ export function runAttentionLines(
     case 'usage_limit':
       return [
         ...lines,
-        `Waiting out a provider usage or rate limit at '${attention.nodeId}'; tries again by itself at ${attention.resumeAt}`,
+        `Waiting out ${usageLimitPhrase(attention.source)} at '${attention.nodeId}'; tries again by itself at ${attention.resumeAt}`,
         `Retry sooner: ${cmd(`resume ${run.id}`)}`,
         `Stop it: ${cmd(`abandon ${run.id}`)}`,
       ];

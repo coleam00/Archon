@@ -158,6 +158,43 @@ test("a body the forge stored differently is said on the envelope and in the run
   ]);
 });
 
+test('a call from a node names its node and attempt to the audit; an identity of another run is refused before dispatch', async () => {
+  const node = (runId: string): string =>
+    JSON.stringify({
+      runId,
+      path: 'land',
+      attempt: { id: 'attempt-1', startedAt: '2026-12-08T12:00:00.000Z' },
+    });
+  const callers: unknown[] = [];
+  const dispatches: unknown[] = [];
+  const call = (env: NodeJS.ProcessEnv) =>
+    forgeCommand(
+      'resolve',
+      { data: '{"remote":null}' },
+      {
+        readConfig: async () => ({}),
+        env,
+        dispatch: async request => {
+          dispatches.push(request);
+          return resolvedNone(request);
+        },
+        audit: async (_audit, _runId, caller) => {
+          callers.push(caller);
+        },
+        write: async () => undefined,
+      }
+    );
+  expect(await call({ WORKFLOW_ID: 'run-1', ARCHON_NODE_EXECUTION: node('run-1') })).toBe(0);
+  // A run-level call, such as the end-of-run merge read, names no node.
+  expect(await call({ WORKFLOW_ID: 'run-1', ARCHON_NODE_EXECUTION: '' })).toBe(0);
+  expect(callers).toEqual([
+    { runId: 'run-1', nodePath: 'land', attemptId: 'attempt-1' },
+    undefined,
+  ]);
+  expect(await call({ WORKFLOW_ID: 'run-1', ARCHON_NODE_EXECUTION: node('run-2') })).toBe(1);
+  expect(dispatches).toHaveLength(2);
+});
+
 test('audit failure retains the known result and returns a distinct nonzero exit', async () => {
   const output: unknown[] = [];
   const code = await forgeCommand(

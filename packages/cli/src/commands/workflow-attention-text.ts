@@ -208,11 +208,21 @@ export function attentionItemLines(
 
 type UsageLimitItem = Extract<AttentionQueueItem, { kind: 'usage_limit' }>;
 
-/** The limit a usage-limit item waits on, by its provider when the wait recorded one. */
+/** The limit a usage-limit item waits on: the forge's, or its provider's when recorded. */
 const limitName = (item: UsageLimitItem): string =>
-  item.provider === undefined
-    ? 'usage or rate limit (provider not recorded)'
-    : `${item.provider} usage or rate limit`;
+  item.source === 'forge'
+    ? 'forge rate limit'
+    : item.provider === undefined
+      ? 'usage or rate limit (provider not recorded)'
+      : `${item.provider} usage or rate limit`;
+
+/** The entry a usage-limit item joins: the forge's, its provider's, or none of its own. */
+const limitKey = (item: UsageLimitItem): string | undefined =>
+  item.source === 'forge'
+    ? 'forge'
+    : item.provider === undefined
+      ? undefined
+      : `provider:${item.provider}`;
 
 /** The usage-limit items one entry of the list holds, from the first of them. */
 type LimitGroup = [UsageLimitItem, ...UsageLimitItem[]];
@@ -220,10 +230,11 @@ type LimitGroup = [UsageLimitItem, ...UsageLimitItem[]];
 /**
  * The list as text blocks, one per entry. The usage-limit items of one provider are one
  * entry, at the place of the first of them, naming each run it holds: one limit is one
- * thing to act on. Every other item is its own entry, and so is a usage-limit item whose
- * wait recorded no provider, since nothing says which limit holds it. The provider is the
- * whole key: the engine cannot tell two credentials of one provider apart, and each run
- * keeps its own retry time.
+ * thing to act on. So are the items waiting on a forge rate limit: the install's forge
+ * token is shared, so one exhausted quota holds them all. Every other item is its own
+ * entry, and so is a provider-limit item whose wait recorded no provider, since nothing
+ * says which limit holds it. The provider is the whole key: the engine cannot tell two
+ * credentials of one provider apart, and each run keeps its own retry time.
  */
 export function attentionListBlocks(items: readonly AttentionQueueItem[]): string[][] {
   const limits = new Map<string, LimitGroup>();
@@ -233,13 +244,14 @@ export function attentionListBlocks(items: readonly AttentionQueueItem[]): strin
       entries.push(item);
       continue;
     }
-    const held = item.provider === undefined ? undefined : limits.get(item.provider);
+    const key = limitKey(item);
+    const held = key === undefined ? undefined : limits.get(key);
     if (held !== undefined) {
       held.push(item);
       continue;
     }
     const group: LimitGroup = [item];
-    if (item.provider !== undefined) limits.set(item.provider, group);
+    if (key !== undefined) limits.set(key, group);
     entries.push(group);
   }
   return entries.map(entry =>

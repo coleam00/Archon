@@ -218,6 +218,8 @@ export {
   readWorkflowWaitContext,
   pendingWorkflowWaitDeadline,
   pausedUsageLimitWait,
+  usageLimitPhrase,
+  usageLimitSource,
   workflowWaitStepName,
   isScheduledWorkflowResume,
   readSourceRelease,

@@ -28,17 +28,36 @@ import {
   type CliForgeResponse,
 } from '@archon/forge';
 import { z } from '@hono/zod-openapi';
+import { forgeOperationEventSchema } from '@archon/workflows/forge-limit';
+import { callingAttemptIfAny } from '../utils/calling-node';
 import { writeJsonLine } from '../utils/stdout';
 import type { recordRunChange, recordRunMerge, RunMergeFacts } from './forge-merge-record';
 
-async function persistAudit(audit: ForgeOperationAudit, runId: string): Promise<void> {
+/** The node attempt that made a forge call, when a node made it. */
+type ForgeCaller = ReturnType<typeof callingAttemptIfAny>;
+
+/**
+ * The run's audit of one forge call. A call from a node names the node (`step_name`) and
+ * the attempt, so the engine can tell which attempt's forge call was refused as
+ * rate-limited (`forgeLimitOfAttempt`).
+ */
+async function persistAudit(
+  audit: ForgeOperationAudit,
+  runId: string,
+  caller: ForgeCaller
+): Promise<void> {
   const { persistWorkflowEvent } = await import('@archon/core/db/workflow-events');
   const { closeDatabase } = await import('@archon/core/db/connection');
   try {
     await persistWorkflowEvent({
       workflow_run_id: runId,
       event_type: 'integration_operation',
-      data: { integration: 'forge', ...audit },
+      ...(caller ? { step_name: caller.nodePath } : {}),
+      data: forgeOperationEventSchema.parse({
+        integration: 'forge',
+        ...audit,
+        ...(caller?.attemptId !== undefined ? { attemptId: caller.attemptId } : {}),
+      }),
     });
   } finally {
     await closeDatabase();
@@ -77,6 +96,8 @@ interface ForgeCommandContext {
   write: (value: CliForgeResponse) => Promise<void>;
   dependencies: ForgeCommandDependencies;
   attempt: ForgeAttempt;
+  /** The node attempt this call comes from, read before dispatch. */
+  caller?: ForgeCaller;
 }
 
 type ForgeDispatchResult = Awaited<ReturnType<typeof dispatchForge>>;
@@ -108,6 +129,8 @@ export async function forgeCommand(
     const input = await readForgeInput(subcommand, options, context);
     if (input.op === 'metadata') return await answerMetadata(input, context);
     if (input.op === 'check') return await answerCheck(input, context);
+    // Before dispatch, so an identity that names another run is refused before the forge is called.
+    context.caller = callingAttemptIfAny(env);
     const result = await dispatchRequest(input, context);
     response = result.response;
     if (result.audit.bodyStored && response.ok)
@@ -276,7 +299,7 @@ async function recordRunFacts(
 ): Promise<RunRecord> {
   const record: RunRecord = { stderr: [], failed: false };
   try {
-    await (context.dependencies.audit ?? persistAudit)(audit, runId);
+    await (context.dependencies.audit ?? persistAudit)(audit, runId, context.caller);
   } catch {
     record.failed = true;
     record.stderr.push(

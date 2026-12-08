@@ -8,6 +8,7 @@ import type { TokenUsage } from '@archon/provider-contract';
 import { providerFailureSchema } from '@archon/provider-contract';
 import type { NodeOutput } from './schemas/workflow-run';
 import { fanOutOutcomeSchema } from './schemas/fan-out-outcome';
+import { forgeLimitSchema } from './schemas/forge-limit';
 import { nodeSkipReasonSchema, skipCauseSchema } from './schemas/node-state';
 import {
   childUsageSchema,
@@ -57,6 +58,7 @@ export const serializedNodeDataSchema = z.object({
   retryable: z.literal(false).optional(),
   failure_kind: nodeFailureKindSchema.optional(),
   provider_failure: providerFailureSchema.optional(),
+  forge_limit: forgeLimitSchema.optional(),
   reason: z.union([nodeSkipReasonSchema, z.literal('stale_dependency')]).optional(),
   cause: skipCauseSchema.optional(),
   expr: z.string().optional(),
@@ -392,6 +394,7 @@ function lifecycleFields(lifecycle: NodeExecutionRecord['lifecycle']): Serialize
         ...(lifecycle.providerFailure !== undefined
           ? { provider_failure: lifecycle.providerFailure }
           : {}),
+        ...(lifecycle.forgeLimit !== undefined ? { forge_limit: lifecycle.forgeLimit } : {}),
       };
     case 'skipped':
       return { reason: lifecycle.reason, cause: lifecycle.cause };
@@ -486,6 +489,7 @@ export function serializeNodeOutput(
         ...(lifecycle.providerFailure !== undefined
           ? { providerFailure: lifecycle.providerFailure }
           : {}),
+        ...(lifecycle.forgeLimit !== undefined ? { forgeLimit: lifecycle.forgeLimit } : {}),
       };
     case 'skipped':
       return { ...common, state: 'skipped', cause: lifecycle.cause };

@@ -16,7 +16,6 @@ import {
 } from '../../../node-record-serialization';
 import { type NodeExecutionRecord } from '../../../schemas/node-execution';
 import { NodeEventWriteError } from '../../../node-event-write';
-import { type ProviderFailure } from '@archon/provider-contract';
 import type { ComposeFanOutNode, DagNode, NodeOutput, ResolvedWorkflow } from '../../../schemas';
 import { planGraph } from '../../../graph-plan';
 import type { DagResumeSnapshot, PersistedNodeOutput } from '../../../store';
@@ -25,7 +24,11 @@ import { TerminalStatusWriteError } from '../../../terminal-status-write';
 import { readComposedMeta, type IncludeCommandContent } from '../../../compiled-command';
 import type { FanOutInstanceSnapshot } from '../../../fan-out-identity';
 import { logWorkflowEvent } from '../../../logger';
-import { aggregateProviderFailure, rootFailures } from '../../../executor-shared';
+import {
+  aggregateFailureLimit,
+  rootFailures,
+  type FailureLimitFields,
+} from '../../../executor-shared';
 import { getLog } from '../../log';
 import { runLayers } from '../../run-layers';
 import { RunSourceUnreadableError } from '../../node-source';
@@ -40,14 +43,15 @@ type InstanceUsage = Pick<
   'costUsd' | 'costPartial' | 'tokens' | 'tokensUnknown'
 >;
 
-/** One composed fan-out instance's execution outcome, reduced into the aggregate (#2512). */
-export interface ComposeInstanceOutcome extends InstanceUsage {
+/**
+ * One composed fan-out instance's execution outcome, reduced into the aggregate (#2512). A
+ * failed instance's typed limit fields come from `aggregateFailureLimit`.
+ */
+export interface ComposeInstanceOutcome extends InstanceUsage, FailureLimitFields {
   status: 'completed' | 'failed' | 'cancelled' | 'ambiguous';
   output: string;
   structuredOutput?: unknown;
   error?: string;
-  /** The failed instance's typed provider failure, from {@link aggregateProviderFailure}. */
-  providerFailure?: ProviderFailure;
 }
 
 /** What every instance of one composed fan-out pass shares. */
@@ -179,7 +183,7 @@ function instanceRunContext(
 ): RunLayersContext {
   const { ctx, resumeSnapshot } = instance.scope;
   return {
-    providerLimitDeadline: ctx.providerLimitDeadline,
+    limitDeadline: ctx.limitDeadline,
     toolAttention: ctx.toolAttention,
     unfinishedInvocations: resumeSnapshot.unfinishedInvocations,
     loopUsageBaselines: resumeSnapshot.loopUsageBaselines,
@@ -400,18 +404,16 @@ async function settleInstance(
   };
   const failed = [...instanceCtx.nodeOutputs.values()].filter(o => o.state === 'failed');
   if (failed.length > 0) {
-    const providerFailure = aggregateProviderFailure(
-      rootFailures(instanceCtx.layers.flat(), instanceCtx.nodeOutputs).map(
-        ({ output }) => output.providerFailure
-      ),
+    const limit = aggregateFailureLimit(
+      rootFailures(instanceCtx.layers.flat(), instanceCtx.nodeOutputs).map(({ output }) => output),
       Date.now(),
-      instanceCtx.providerLimitDeadline
+      instanceCtx.limitDeadline
     );
     const outcome: ComposeInstanceOutcome = {
       status: 'failed',
       output: '',
       error: failed[0].error ?? 'composed instance node failed',
-      ...(providerFailure !== undefined ? { providerFailure } : {}),
+      ...limit,
       ...instanceUsage,
     };
     return recordInstanceTerminal(
@@ -421,7 +423,7 @@ async function settleInstance(
         status: 'failed',
         error: outcome.error ?? 'composed instance node failed',
         failureKind: 'child_failed',
-        ...(providerFailure !== undefined ? { providerFailure } : {}),
+        ...limit,
       },
       'failed and its terminal state could not be stored'
     );

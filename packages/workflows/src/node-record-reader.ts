@@ -199,6 +199,7 @@ function failedLifecycle(
         ...(data.retryable === false ? { retryable: false } : {}),
         ...(data.failure_kind !== undefined ? { failureKind: data.failure_kind } : {}),
         ...(data.provider_failure !== undefined ? { providerFailure: data.provider_failure } : {}),
+        ...(data.forge_limit !== undefined ? { forgeLimit: data.forge_limit } : {}),
       }
     : undefined;
 }

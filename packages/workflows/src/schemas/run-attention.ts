@@ -21,7 +21,10 @@ import {
   attentionForm,
   attentionOptions,
   isWorkflowWaitContext,
+  usageLimitSource,
+  usageLimitSourceSchema,
   workflowWaitStepName,
+  type UsageLimitSource,
   type WorkflowAttentionWaitContext,
 } from './run-wait';
 import {
@@ -140,6 +143,7 @@ const nonTerminalRunAttentionSchemas = [
     runId: z.string(),
     nodeId: z.string(),
     resumeAt: z.string().datetime(),
+    source: usageLimitSourceSchema,
   }),
   z.object({
     kind: z.literal('blocked_on_child'),
@@ -177,14 +181,21 @@ export function createRunAttentionSchema<T extends z.ZodDate | z.ZodString>(
 }
 
 export const runAttentionSchema = createRunAttentionSchema(z.date());
+
+/** The limit a `usage_limit` run waits on, as every surface names it in prose. */
+export function usageLimitPhrase(source: UsageLimitSource): string {
+  return source === 'forge' ? 'a forge rate limit' : 'a provider usage or rate limit';
+}
 /**
  * Terminal and gate attention, or advisory attention for overdue live tools.
  *
  * `runAttention` returns null for ordinary progress without an advisory, including
  * a resolved gate awaiting auto-resume, a `wait:` node whose timer or event has not fired,
  * and a run an operator paused.
- * `usage_limit` is a run paused on a provider usage limit, or on a rate limit that
- * outlasted its retries: it needs no answer and tries again by itself at `resumeAt`, but an operator may still resume it sooner, cancel it or abandon it.
+ * `usage_limit` is a run paused on a provider usage limit, a provider rate limit that
+ * outlasted its retries, or a forge call refused as rate-limited (`source` says whose): it
+ * needs no answer and tries again by itself at `resumeAt`, but an operator may still resume
+ * it sooner, cancel it or abandon it.
  *
  * `blocked_on_child` is deliberately NOT an answer to "does someone need to respond".
  * A parent pauses blocked on a child whether that child is sitting on its own gate
@@ -310,7 +321,13 @@ function pausedAttention(run: RunAttentionInput): RunAttention | null {
 
   const wait = run.metadata?.wait;
   if (isWorkflowWaitContext(wait) && wait.kind === 'quota') {
-    return { kind: 'usage_limit', runId: run.id, nodeId: wait.nodeId, resumeAt: wait.resumeAt };
+    return {
+      kind: 'usage_limit',
+      runId: run.id,
+      nodeId: wait.nodeId,
+      resumeAt: wait.resumeAt,
+      source: usageLimitSource(wait),
+    };
   }
   if (isWorkflowWaitContext(wait) && wait.kind === 'attention') {
     // Answered: like a resolved gate, it waits on the machine, not on an answer.
@@ -418,7 +435,7 @@ export type QueuedRunAttention = Extract<
 
 /**
  * The run-attention that puts `run` in the attention queue, if any: a paused run with a
- * pause someone must answer, a paused run waiting for a provider usage or rate limit,
+ * pause someone must answer, a paused run waiting for a provider or forge limit,
  * which an operator may want to see or cancel, a paused run nothing can read or will
  * continue, which needs someone to look, or a running run with stalled tool calls. The queue's list and single read both build items by this one rule.
  */

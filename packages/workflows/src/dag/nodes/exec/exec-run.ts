@@ -14,6 +14,8 @@ import {
 import { finishNodeExecution } from '../../../node-execution';
 import { type NodeExecutionResult } from '../../../node-record-serialization';
 import { type NodeExecutionRecord } from '../../../schemas/node-execution';
+import type { ForgeLimit } from '../../../schemas/forge-limit';
+import { forgeLimitOfAttempt } from '../../../forge-limit';
 import { recordNodeState } from '../../../node-event-write';
 import type { ExecNode } from '../../../schemas';
 import {
@@ -194,6 +196,8 @@ async function recordExecFailure(
   );
 
   const failureKind = execFailureKind(err, contractFailure, isTimeout);
+  const forgeLimit =
+    failureKind === 'exec_failed' ? await attemptForgeLimit(ctx, execution) : undefined;
 
   return recordNodeState(
     { store: ctx.deps.store, logDir: ctx.logDir },
@@ -207,6 +211,9 @@ async function recordExecFailure(
         exitCode: failureKind === 'exec_failed' ? formatted.exitCode : undefined,
         failureKind,
         ...(contractFailure ? { retryable: false as const } : {}),
+        // The kind stays `exec_failed`, so node retries are unchanged; the run's
+        // provider-limit wait reads the limit once the node's retries are spent.
+        ...(forgeLimit !== undefined ? { forgeLimit } : {}),
       },
       formatted.capturedOutput ? { output: formatted.capturedOutput } : {}
     )
@@ -225,6 +232,26 @@ function execFailureMessage(
   if (err.treeSurvived) return `${label} failed: ${err.message}`;
   if (err.cancelled) return `${label} cancelled`;
   return facts.spawnMessage;
+}
+
+/**
+ * The forge rate limit a failed attempt waits on (`forgeLimitOfAttempt`). A store that
+ * cannot be read leaves none, so the node fails as any failure does; the read error is
+ * logged, never swallowed silently.
+ */
+async function attemptForgeLimit(
+  ctx: RunLayersContext,
+  execution: NodeExecutionRecord
+): Promise<ForgeLimit | undefined> {
+  try {
+    return await forgeLimitOfAttempt(ctx.deps.store, ctx.workflowRun.id, execution.attempt.id);
+  } catch (err) {
+    getLog().error(
+      { err, workflowRunId: ctx.workflowRun.id, nodeId: execution.node.id },
+      'dag.exec_forge_limit_read_failed'
+    );
+    return undefined;
+  }
 }
 
 function execFailureKind(

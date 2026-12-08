@@ -9,7 +9,7 @@
  */
 
 import { createBoundaryErrorHistory } from './dag/skip-node';
-import { createProviderLimitDeadlineResolver } from './executor-shared';
+import { createLimitDeadlineResolver } from './executor-shared';
 import { serializeRunUsage } from './schemas/run-usage';
 import { readInterruptedRunUsage } from './dag/interrupted-usage';
 import { createRunToolCallAttention } from './tool-call-attention';
@@ -624,7 +624,7 @@ async function createRunContext(
   return {
     getReportedBoundaryErrors: createBoundaryErrorHistory(deps.store, workflowRun.id),
     containerPause: execContext.kind === 'container' && containerCtx ? {} : undefined,
-    providerLimitDeadline: createProviderLimitDeadlineResolver(),
+    limitDeadline: createLimitDeadlineResolver(),
     toolAttention: createRunToolCallAttention({ store: deps.store, runId: workflowRun.id }),
     unfinishedInvocations,
     loopUsageBaselines:

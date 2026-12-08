@@ -21,11 +21,7 @@ import type { ApprovalContext, GateNode, NodeOutput, WaitNode } from '../../../s
 import { canSuspend, isGateNode } from '../../../schemas';
 import { planGraph } from '../../../graph-plan';
 import { getWorkflowEventEmitter } from '../../../event-emitter';
-import {
-  aggregateProviderFailure,
-  rootFailures,
-  stripCompletionTags,
-} from '../../../executor-shared';
+import { aggregateFailureLimit, rootFailures, stripCompletionTags } from '../../../executor-shared';
 import { safeSendMessage } from '../../../platform-messages';
 import { getLog } from '../../log';
 import { runLayers } from '../../run-layers';
@@ -237,7 +233,7 @@ function bodyIteration(run: LoopGroupRun, state: LoopGroupState, i: number): Bod
 
   const terminalSuspendNode = findLoopGroupTerminalSuspendNode(bodyNodes);
   const iterCtx: RunLayersContext = {
-    providerLimitDeadline: ctx.providerLimitDeadline,
+    limitDeadline: ctx.limitDeadline,
     toolAttention: ctx.toolAttention,
     containerPause: ctx.containerPause,
     bodyGateOwner:
@@ -365,10 +361,10 @@ async function failedBody(
   });
   if (failedBodyOutputs.length === 0) return undefined;
   const failedBodyNodes = failedBodyOutputs.map(({ id, output }) => `'${id}': ${output.error}`);
-  const providerFailure = aggregateProviderFailure(
-    rootFailures(run.bodyNodes, body.scopedNodeOutputs).map(({ output }) => output.providerFailure),
+  const limit = aggregateFailureLimit(
+    rootFailures(run.bodyNodes, body.scopedNodeOutputs).map(({ output }) => output),
     Date.now(),
-    ctx.providerLimitDeadline
+    ctx.limitDeadline
   );
   const errorMsg = `Loop-group node '${node.id}' failed at iteration ${String(i)}: ${failedBodyNodes.join('; ')}`;
   getLog().warn(
@@ -381,7 +377,7 @@ async function failedBody(
     output: state.lastOutput,
     error: errorMsg,
     failureKind: 'child_failed',
-    ...(providerFailure !== undefined ? { providerFailure } : {}),
+    ...limit,
     ...run.progress.usage,
     loopIterations: i,
   };

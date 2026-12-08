@@ -140,6 +140,7 @@ describe('node record serializers', () => {
       retryable: false,
       failureKind: 'exec_failed',
       providerFailure: { class: 'rate_limited', evidence: 'slow down' },
+      forgeLimit: { operation: 'pr.merge', operationId: 'op-1', retryAt: '2099-01-01T00:00:00Z' },
     };
     // A field added to the failed variant but not populated above fails here, not in review.
     const failedShape = executionLifecycleSchema.options.find(

@@ -263,6 +263,7 @@ export function registerQuotaWaitTests(fixture: ReturnType<typeof setupCreditExh
         owner: 'node',
         nodeId: 'investigate',
         kind: 'quota',
+        source: 'provider',
         pauseId: expect.any(String),
         waitingSince: expect.any(String),
         resumeAt: resetAt,

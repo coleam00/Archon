@@ -74,7 +74,10 @@ function pausedStatusLabel(run: Run): string {
   // neither ask the operator to act nor claim an answer was recorded.
   if (run.wait.kind === 'attention')
     return run.wait.answer === undefined ? 'Paused' : 'Answered, continuing';
-  if (run.wait.kind === 'quota') return 'Waiting for provider limit';
+  if (run.wait.kind === 'quota')
+    return run.attention?.kind === 'usage_limit' && run.attention.source === 'forge'
+      ? 'Waiting for forge rate limit'
+      : 'Waiting for provider limit';
   return run.wait.kind === 'event' ? 'Waiting for event' : 'Waiting until scheduled time';
 }
 

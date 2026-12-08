@@ -18,6 +18,7 @@ import {
   isApprovalContext,
   isContainerRun,
   runAttention,
+  usageLimitPhrase,
   type RunAttention,
 } from '@archon/workflows/schemas/workflow-run';
 import {
@@ -212,7 +213,7 @@ export function formatPausedGateSection(gate: PausedGateContext): string {
   if (attention.kind === 'usage_limit') {
     return (
       PAUSED_GATE_HEADER +
-      `Run \`${runId}\` (**${workflowName}**) is paused on a provider usage or rate limit and ` +
+      `Run \`${runId}\` (**${workflowName}**) is paused on ${usageLimitPhrase(attention.source)} and ` +
       `tries again on its own at ${attention.resumeAt}; if the limit persists, it pauses ` +
       `again. It has no gate you can resolve. Resume it only if the user wants to try sooner: \`${cmd(`resume ${runId}`)}\`. ` +
       `Abandon it only if the user wants it stopped: \`${cmd(`abandon ${runId}`)}\`.`

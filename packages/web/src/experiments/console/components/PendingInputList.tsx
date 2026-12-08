@@ -117,9 +117,11 @@ function PendingInputCard({ run, showProject }: PendingInputCardProps): ReactEle
         ) : run.attention?.kind === 'usage_limit' ? (
           <>
             <p className="mt-3 text-sm text-text-primary">
-              Node <span className="font-mono">{run.attention.nodeId}</span> hit a provider usage or
-              rate limit. The run continues by itself at{' '}
-              {new Date(run.attention.resumeAt).toLocaleString()}.
+              Node <span className="font-mono">{run.attention.nodeId}</span> hit{' '}
+              {run.attention.source === 'forge'
+                ? 'a forge rate limit'
+                : 'a provider usage or rate limit'}
+              . The run continues by itself at {new Date(run.attention.resumeAt).toLocaleString()}.
             </p>
             <RunActionBar run={run} />
           </>

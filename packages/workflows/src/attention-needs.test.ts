@@ -51,6 +51,7 @@ test('every line type has a needs, and each level shows its lines and the close 
       ref: 'r',
       run: held,
       resetAt: '2026-01-01T00:00:00.000Z',
+      source: 'provider',
     },
   };
   const unreadable: AttentionStreamLine = {

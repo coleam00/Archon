@@ -613,7 +613,7 @@ readable parent instead. Read again after repair; warnings offer no run action a
 Healthy responses omit `degraded`.
 
 Queue items include answerable pauses, `usage_limit` waits that continue automatically
-when a provider usage limit resets or a rate limit's wait ends (its reported reset, else a backoff), `stalled` running runs whose open tool calls made no
+when a provider usage limit resets or a provider or forge rate limit's wait ends (its reported reset, else a backoff; `source` says whose), `stalled` running runs whose open tool calls made no
 progress, and `unreadable` pauses needing inspection. Branch on `kind` before acting:
 only `attention` and `awaiting_response` accept answers. A `stalled` item names the node
 (`run.node`), `quietSince` and the open `calls`; its run is running, so it is not in `runs`,

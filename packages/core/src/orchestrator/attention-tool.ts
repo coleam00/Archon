@@ -5,6 +5,7 @@ import { selectAttentionQueue, type AttentionQueueScope } from '@archon/workflow
 import { type ProjectRef } from '@archon/workflows/project-ref';
 import { endItemCommand, runFailedLines, stalledLines } from '@archon/workflows/attention-text';
 import { splitAttentionRead } from '@archon/workflows/schemas/attention-degraded';
+import { usageLimitPhrase } from '@archon/workflows/schemas/run-attention';
 import { z } from 'zod';
 import {
   answerAttentionItem,
@@ -273,7 +274,7 @@ function notAnswered(
     case 'takes_no_answer':
       switch (result.item.kind) {
         case 'usage_limit':
-          return `attention: item '${ref}' waits for a usage limit and continues by itself at ${result.item.resetAt}. It takes no answer.`;
+          return `attention: item '${ref}' waits for ${usageLimitPhrase(result.item.source)} and continues by itself at ${result.item.resetAt}. It takes no answer.`;
         case 'stalled':
           return `attention: item '${ref}' is a stalled run and takes no answer. ${stalledLines(result.item).join('. ')}.`;
         case 'unreadable':

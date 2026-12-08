@@ -5948,6 +5948,12 @@ export interface components {
                 resetAt?: string;
                 evidence: string;
               };
+              forgeLimit?: {
+                operation: string;
+                operationId: string;
+                /** Format: date-time */
+                retryAt?: string;
+              };
               exitCode?: number;
             }
           | {
@@ -6224,6 +6230,8 @@ export interface components {
           nodeId: string;
           /** Format: date-time */
           resumeAt: string;
+          /** @enum {string} */
+          source: 'provider' | 'forge';
         }
       | {
           /** @enum {string} */
@@ -7621,6 +7629,12 @@ export interface components {
                   resetAt?: string;
                   evidence: string;
                 };
+                forgeLimit?: {
+                  operation: string;
+                  operationId: string;
+                  /** Format: date-time */
+                  retryAt?: string;
+                };
                 exitCode?: number;
               }
             | {
@@ -7807,6 +7821,8 @@ export interface components {
           pauseId: string;
           /** @enum {string} */
           kind: 'quota';
+          /** @enum {string} */
+          source?: 'provider' | 'forge';
           /** Format: date-time */
           waitingSince: string;
           /** Format: date-time */
@@ -8213,6 +8229,8 @@ export interface components {
           };
           /** Format: date-time */
           resetAt: string;
+          /** @enum {string} */
+          source: 'provider' | 'forge';
           provider?: string;
         }
       | {
@@ -8867,6 +8885,8 @@ export interface components {
             };
             /** Format: date-time */
             resetAt: string;
+            /** @enum {string} */
+            source: 'provider' | 'forge';
             provider?: string;
           }
         | {
@@ -9824,6 +9844,8 @@ export interface components {
             };
             /** Format: date-time */
             resetAt: string;
+            /** @enum {string} */
+            source: 'provider' | 'forge';
             provider?: string;
           }
         | {
@@ -11222,6 +11244,8 @@ export interface components {
             };
             /** Format: date-time */
             resetAt: string;
+            /** @enum {string} */
+            source: 'provider' | 'forge';
             provider?: string;
           }
         | {
@@ -12281,6 +12305,8 @@ export interface components {
                 };
                 /** Format: date-time */
                 resetAt: string;
+                /** @enum {string} */
+                source: 'provider' | 'forge';
                 provider?: string;
               }
             | {

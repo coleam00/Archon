@@ -21,6 +21,7 @@
     "./run-result-document": "./src/run-result-document.ts",
     "./resume-transition": "./src/resume-transition.ts",
     "./unknown-outcome": "./src/unknown-outcome.ts",
+    "./forge-limit": "./src/forge-limit.ts",
     "./run-resume": "./src/run-resume.ts",
     "./stale-resume": "./src/stale-resume.ts",
     "./executor": "./src/executor.ts",

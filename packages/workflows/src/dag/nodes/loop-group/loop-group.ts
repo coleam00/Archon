@@ -130,6 +130,7 @@ async function recordGroupResult(
         ...(result.providerFailure !== undefined
           ? { providerFailure: result.providerFailure }
           : {}),
+        ...(result.forgeLimit !== undefined ? { forgeLimit: result.forgeLimit } : {}),
       };
       break;
     case 'skipped':

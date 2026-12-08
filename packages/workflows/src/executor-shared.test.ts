@@ -1,5 +1,5 @@
 // @archon-test-isolated
-import { providerFailureClassSchema } from '@archon/provider-contract';
+import { providerFailureClassSchema, type ProviderFailure } from '@archon/provider-contract';
 import { describe, it, expect } from 'bun:test';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -19,8 +19,9 @@ import {
   RATE_LIMIT_RETRY_DELAY_MS,
   RATE_LIMIT_PAUSE_DELAY_MS,
   rateLimitResumeAt,
-  aggregateProviderFailure,
-  createProviderLimitDeadlineResolver,
+  aggregateFailureLimit,
+  createLimitDeadlineResolver,
+  type FailureLimitFields,
   rootFailures,
   nodeFailureKindOf,
   retryClassOf,
@@ -456,22 +457,19 @@ describe('getRetryDelayMs', () => {
 describe('rateLimitResumeAt', () => {
   const now = Date.parse('2026-10-16T12:00:00.000Z');
 
-  it("waits for the provider's reported reset while it is still ahead", () => {
+  it('waits for the reported reset while it is still ahead', () => {
     const resetAt = '2026-10-16T12:30:00.000Z';
-    expect(rateLimitResumeAt({ class: 'rate_limited', evidence: '429', resetAt }, now)).toBe(
-      Date.parse(resetAt)
-    );
+    expect(rateLimitResumeAt(resetAt, now)).toBe(Date.parse(resetAt));
   });
 
   it('backs off 5 to 15 minutes without a reset, or once the reported one has passed', () => {
     const random = Math.random;
     try {
       for (const resetAt of [undefined, '2026-10-16T11:59:00.000Z']) {
-        const failure = { class: 'rate_limited' as const, evidence: '429', resetAt };
         Math.random = () => 0;
-        expect(rateLimitResumeAt(failure, now)).toBe(now + RATE_LIMIT_PAUSE_DELAY_MS / 2);
+        expect(rateLimitResumeAt(resetAt, now)).toBe(now + RATE_LIMIT_PAUSE_DELAY_MS / 2);
         Math.random = () => 0.999999;
-        expect(rateLimitResumeAt(failure, now)).toBe(
+        expect(rateLimitResumeAt(resetAt, now)).toBe(
           now + Math.round(RATE_LIMIT_PAUSE_DELAY_MS * 1.499999)
         );
       }
@@ -481,7 +479,7 @@ describe('rateLimitResumeAt', () => {
   });
 });
 
-describe('aggregateProviderFailure', () => {
+describe('aggregateFailureLimit', () => {
   const now = Date.parse('2026-10-16T12:00:00Z');
   const sooner = {
     class: 'rate_limited' as const,
@@ -493,18 +491,33 @@ describe('aggregateProviderFailure', () => {
     evidence: 'session limit',
     resetAt: '2026-10-16T13:00:00Z',
   };
+  const aggregate = (
+    failures: FailureLimitFields[],
+    at = now,
+    resolve = createLimitDeadlineResolver()
+  ): FailureLimitFields => aggregateFailureLimit(failures, at, resolve);
+  const provider = (providerFailure?: ProviderFailure): FailureLimitFields =>
+    providerFailure === undefined ? {} : { providerFailure };
 
   it('reuses the selected deadline across nested aggregates within a pass only', () => {
     const noReset = { class: 'rate_limited' as const, evidence: '429' };
-    const resolve = createProviderLimitDeadlineResolver();
+    const resolve = createLimitDeadlineResolver();
     const realRandom = Math.random;
     try {
       Math.random = () => 0.7;
-      expect(aggregateProviderFailure([sooner, noReset], now, resolve)).toBe(noReset);
+      expect(aggregate([provider(sooner), provider(noReset)], now, resolve)).toEqual(
+        provider(noReset)
+      );
       Math.random = () => 0.1;
-      expect(aggregateProviderFailure([noReset, sooner], now + 60_000, resolve)).toBe(noReset);
-      expect(resolve(noReset, now + 60_000)).toBe(now + 12 * 60_000);
-      expect(createProviderLimitDeadlineResolver()(noReset, now)).toBe(now + 6 * 60_000);
+      expect(
+        aggregate([provider(noReset), provider(sooner)], now + 60_000, resolve).providerFailure
+      ).toBe(noReset);
+      expect(resolve({ source: 'provider', failure: noReset }, now + 60_000)).toBe(
+        now + 12 * 60_000
+      );
+      expect(createLimitDeadlineResolver()({ source: 'provider', failure: noReset }, now)).toBe(
+        now + 6 * 60_000
+      );
     } finally {
       Math.random = realRandom;
     }
@@ -512,34 +525,32 @@ describe('aggregateProviderFailure', () => {
 
   it('reports a lone failed descendant unchanged, whatever its class', () => {
     const auth = { class: 'auth' as const, evidence: 'bad key' };
-    expect(aggregateProviderFailure([auth], now, createProviderLimitDeadlineResolver())).toBe(auth);
-    expect(
-      aggregateProviderFailure([undefined], now, createProviderLimitDeadlineResolver())
-    ).toBeUndefined();
+    expect(aggregate([provider(auth)]).providerFailure).toBe(auth);
+    expect(aggregate([{}])).toEqual({});
   });
 
-  it('reports nothing when a provider limit sits beside any other failure', () => {
+  it('reports nothing when a limit sits beside any other failure', () => {
+    expect(aggregate([provider(sooner), {}])).toEqual({});
     expect(
-      aggregateProviderFailure([sooner, undefined], now, createProviderLimitDeadlineResolver())
-    ).toBeUndefined();
-    expect(
-      aggregateProviderFailure(
-        [later, { class: 'transient', evidence: 'socket hang up' }],
-        now,
-        createProviderLimitDeadlineResolver()
-      )
-    ).toBeUndefined();
+      aggregate([provider(later), provider({ class: 'transient', evidence: 'socket hang up' })])
+    ).toEqual({});
+    expect(aggregate([{ forgeLimit: { operation: 'pr.view', operationId: 'o' } }, {}])).toEqual({});
   });
 
   it('reports the latest resume deadline among several limits, and a resetless usage limit over any', () => {
     const noReset = { class: 'rate_limited' as const, evidence: '429' };
-    expect(
-      aggregateProviderFailure([noReset, sooner, later], now, createProviderLimitDeadlineResolver())
-    ).toBe(later);
+    expect(aggregate([provider(noReset), provider(sooner), provider(later)]).providerFailure).toBe(
+      later
+    );
     const unwaitable = { class: 'quota_exhausted' as const, evidence: 'session limit' };
-    expect(
-      aggregateProviderFailure([later, unwaitable], now, createProviderLimitDeadlineResolver())
-    ).toBe(unwaitable);
+    expect(aggregate([provider(later), provider(unwaitable)]).providerFailure).toBe(unwaitable);
+  });
+
+  it('weighs a forge limit by its reported reset beside provider limits', () => {
+    const forgeLimit = { operation: 'pr.merge', operationId: 'o', retryAt: '2026-10-16T14:00:00Z' };
+    expect(aggregate([provider(later), { forgeLimit }]).forgeLimit).toBe(forgeLimit);
+    const unwaitable = { class: 'quota_exhausted' as const, evidence: 'session limit' };
+    expect(aggregate([{ forgeLimit }, provider(unwaitable)])).toEqual(provider(unwaitable));
   });
 
   it('ranks a resetless rate limit by its backoff, so an expired usage limit beside it still waits', () => {
@@ -549,12 +560,8 @@ describe('aggregateProviderFailure', () => {
       evidence: 'session limit',
       resetAt: '2026-10-16T11:00:00Z',
     };
-    expect(
-      aggregateProviderFailure([expired, noReset], now, createProviderLimitDeadlineResolver())
-    ).toBe(noReset);
-    expect(
-      aggregateProviderFailure([noReset, expired], now, createProviderLimitDeadlineResolver())
-    ).toBe(noReset);
+    expect(aggregate([provider(expired), provider(noReset)]).providerFailure).toBe(noReset);
+    expect(aggregate([provider(noReset), provider(expired)]).providerFailure).toBe(noReset);
   });
 });
 

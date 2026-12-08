@@ -24,6 +24,7 @@ import {
   readRunStopReason,
   readWorkflowSourceState,
   runAttention,
+  usageLimitPhrase,
 } from '@archon/workflows/schemas/workflow-run';
 import { operatorPause } from '@archon/workflows/schemas/operator-pause';
 import {
@@ -238,8 +239,8 @@ export function formatWaitOutcome(watchedRunId: string, result: RunWaitResult): 
       return `Run ${watchedRunId} is blocked on sub-runs ${attention.childRunIds.join(', ')}.`;
     case 'usage_limit':
       return (
-        `Run ${watchedRunId} hit a provider usage or rate limit and tries again by itself at ` +
-        `${attention.resumeAt}.`
+        `Run ${watchedRunId} hit ${usageLimitPhrase(attention.source)} and tries again by ` +
+        `itself at ${attention.resumeAt}.`
       );
     case 'unreadable':
       return `Run ${watchedRunId} needs a look: ${attention.detail}.`;

@@ -296,6 +296,11 @@ export const forgeErrorSchema = z.object({
   message: z.string().min(1),
   status: z.number().int().optional(),
   exitCode: z.number().int().nullable().optional(),
+  /**
+   * When a `rate_limited` limit ends, as the forge reported it. Absent when it reported
+   * none. Readers act on it only with `kind: 'rate_limited'`.
+   */
+  retryAt: z.iso.datetime({ offset: true }).optional(),
 });
 export type ForgeError = z.infer<typeof forgeErrorSchema>;
 const responseBase = z.object({ operationId: z.string().min(1) });

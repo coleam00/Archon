@@ -7,6 +7,7 @@ import { escapeRegExp } from '@archon/paths/regexp';
 import type { ExecNode, DagNode, NodeOutput, WorkflowExecutionResult } from './schemas';
 import type { ProviderFailure } from '@archon/provider-contract';
 import type { ExecutionOutput, NodeFailureKind } from './schemas/node-execution';
+import type { ForgeLimit } from './schemas/forge-limit';
 import { transitiveDepsLookup } from './depends-on';
 import type { hostSpawnFailure, RawSubprocessRejection } from './subprocess';
 
@@ -29,15 +30,15 @@ export const RATE_LIMIT_RETRY_DELAY_MS = 45_000;
 export const RATE_LIMIT_PAUSE_DELAY_MS = 10 * 60_000;
 
 /**
- * When a run paused by a rate limit that outlasted its retries tries again, in epoch ms:
- * the provider's reported reset while it is still ahead, otherwise a jittered backoff so
- * runs limited together do not wake in lockstep. A seconds-scale `retryAfterMs` hint is
+ * When a run paused by a rate limit tries again, in epoch ms: the reset the provider or the
+ * forge reported while it is still ahead, otherwise a jittered backoff so runs limited
+ * together do not wake in lockstep. A provider's seconds-scale `retryAfterMs` hint is
  * deliberately not a deadline here: it would wake the run straight into another full retry
  * cycle.
  */
-export function rateLimitResumeAt(failure: ProviderFailure, now: number): number {
-  const reportedReset = failure.resetAt === undefined ? Number.NaN : Date.parse(failure.resetAt);
-  if (reportedReset > now) return reportedReset;
+export function rateLimitResumeAt(reportedReset: string | undefined, now: number): number {
+  const reset = reportedReset === undefined ? Number.NaN : Date.parse(reportedReset);
+  if (reset > now) return reset;
   return now + Math.round(RATE_LIMIT_PAUSE_DELAY_MS * (0.5 + Math.random()));
 }
 
@@ -50,33 +51,57 @@ export function isProviderLimit(
   return failure?.class === 'rate_limited' || failure?.class === 'quota_exhausted';
 }
 
+/** The typed limit fields a failed node output, or an aggregate over failed ones, carries. */
+export type FailureLimitFields = Pick<
+  Extract<NodeOutput, { state: 'failed' }>,
+  'providerFailure' | 'forgeLimit'
+>;
+
+/** A limit the provider-limit wait can pause a run on, and whose it is. */
+export type RunLimit =
+  | { source: 'provider'; failure: ProviderLimitFailure }
+  | { source: 'forge'; failure: ForgeLimit };
+
+/**
+ * The waitable limit a failed output carries, or undefined. A provider limit wins when
+ * both are set, which no producer does: only an exec node records a forge limit, and it
+ * records no provider failure.
+ */
+export function runLimitOf(output: FailureLimitFields): RunLimit | undefined {
+  if (isProviderLimit(output.providerFailure))
+    return { source: 'provider', failure: output.providerFailure };
+  if (output.forgeLimit !== undefined) return { source: 'forge', failure: output.forgeLimit };
+  return undefined;
+}
+
 /**
  * When the provider-limit wait would try a failed limit again, in epoch ms: a rate limit's
  * {@link rateLimitResumeAt}, a usage limit's reported reset. Undefined for a usage limit
- * without a reported reset, which the run cannot wait on.
+ * without a reported reset, which the run cannot wait on. A forge limit is always a rate
+ * limit, so it always has a deadline.
  */
-export function providerLimitResumeAt(
-  failure: ProviderLimitFailure,
-  now: number
-): number | undefined {
-  if (failure.class === 'rate_limited') return rateLimitResumeAt(failure, now);
+export function limitResumeAt(limit: RunLimit, now: number): number | undefined {
+  if (limit.source === 'forge') return rateLimitResumeAt(limit.failure.retryAt, now);
+  const failure = limit.failure;
+  if (failure.class === 'rate_limited') return rateLimitResumeAt(failure.resetAt, now);
   return failure.resetAt === undefined ? undefined : Date.parse(failure.resetAt);
 }
 
 /**
  * Aggregates forward the original failure object. Share this resolver across one execution
- * pass so each selected deadline survives enclosing aggregates and the final wait.
+ * pass so each selected deadline, jitter included, survives enclosing aggregates and the
+ * final wait.
  */
-export function createProviderLimitDeadlineResolver(): (
-  failure: ProviderLimitFailure,
+export function createLimitDeadlineResolver(): (
+  limit: RunLimit,
   now: number
 ) => number | undefined {
-  const deadlines = new WeakMap<ProviderLimitFailure, number>();
-  return (failure, now) => {
-    const cached = deadlines.get(failure);
+  const deadlines = new WeakMap<RunLimit['failure'], number>();
+  return (limit, now) => {
+    const cached = deadlines.get(limit.failure);
     if (cached !== undefined) return cached;
-    const deadline = providerLimitResumeAt(failure, now);
-    if (deadline !== undefined) deadlines.set(failure, deadline);
+    const deadline = limitResumeAt(limit, now);
+    if (deadline !== undefined) deadlines.set(limit.failure, deadline);
     return deadline;
   };
 }
@@ -105,32 +130,48 @@ export function rootFailures(
 }
 
 /**
- * The typed provider failure an aggregate node (a loop group, a composed fan-out instance,
- * the fan-out itself) reports for its failed descendants; the provider-limit wait reads only
+ * The typed limit fields an aggregate node (a loop group, a composed fan-out instance, the
+ * fan-out itself) reports for its failed descendants; the provider-limit wait reads only
  * the aggregate's. Callers pass the {@link rootFailures} of a scope, or the fan-out's sibling
  * instances. A lone failure is the aggregate's, unchanged. Several are reported only when
- * every one is a provider limit, so the wait never pauses a run beside an unrelated root
- * failure that each continuation would repeat. Among limits, a usage limit without a reported
- * reset wins because the run cannot wait on it; otherwise the latest
- * deadline wins. The pass-owned resolver preserves that sample for enclosing aggregates
- * and the final wait.
+ * every one is a provider or forge limit, so the wait never pauses a run beside an unrelated
+ * root failure that each continuation would repeat. Among limits, a usage limit without a
+ * reported reset wins because the run cannot wait on it; otherwise the latest deadline
+ * wins. The pass-owned resolver preserves that sample for enclosing aggregates and the
+ * final wait.
  */
-export function aggregateProviderFailure(
-  failures: readonly (ProviderFailure | undefined)[],
+export function aggregateFailureLimit(
+  failures: readonly FailureLimitFields[],
   now: number,
-  providerLimitDeadline: ReturnType<typeof createProviderLimitDeadlineResolver>
-): ProviderFailure | undefined {
-  if (failures.length <= 1) return failures[0];
-  const limits: { failure: ProviderLimitFailure; resumeAt: number | undefined }[] = [];
+  limitDeadline: ReturnType<typeof createLimitDeadlineResolver>
+): FailureLimitFields {
+  if (failures.length === 0) return {};
+  if (failures.length === 1) return limitFields(failures[0]);
+  const limits: { limit: RunLimit; resumeAt: number | undefined }[] = [];
   for (const failure of failures) {
-    if (!isProviderLimit(failure)) return undefined;
-    limits.push({ failure, resumeAt: providerLimitDeadline(failure, now) });
+    const limit = runLimitOf(failure);
+    if (limit === undefined) return {};
+    limits.push({ limit, resumeAt: limitDeadline(limit, now) });
   }
-  const unwaitable = limits.find(limit => limit.resumeAt === undefined);
-  if (unwaitable !== undefined) return unwaitable.failure;
-  return limits.reduce((latest, limit) =>
-    (limit.resumeAt ?? 0) > (latest.resumeAt ?? 0) ? limit : latest
-  ).failure;
+  const chosen =
+    limits.find(limit => limit.resumeAt === undefined) ??
+    limits.reduce((latest, limit) =>
+      (limit.resumeAt ?? 0) > (latest.resumeAt ?? 0) ? limit : latest
+    );
+  return chosen.limit.source === 'provider'
+    ? { providerFailure: chosen.limit.failure }
+    : { forgeLimit: chosen.limit.failure };
+}
+
+/** The limit fields of one output, unchanged, without the keys it leaves unset. */
+export function limitFields({
+  providerFailure,
+  forgeLimit,
+}: FailureLimitFields): FailureLimitFields {
+  return {
+    ...(providerFailure !== undefined ? { providerFailure } : {}),
+    ...(forgeLimit !== undefined ? { forgeLimit } : {}),
+  };
 }
 
 export function effectiveRetryMaxRetries(

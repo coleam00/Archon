@@ -78,10 +78,11 @@ test.each([
   expect(opened({ ...unadvised, form })).toContain(answer);
 });
 
-test('the list shows one entry per provider limit, naming each run it holds and how to retry it', () => {
+test('the list shows one entry per provider limit and one for the forge, naming each run it holds and how to retry it', () => {
   const limited = (
     id: string,
-    provider: string | undefined
+    provider: string | undefined,
+    source: 'provider' | 'forge' = 'provider'
   ): Extract<AttentionQueueItem, { kind: 'usage_limit' }> => ({
     ...base,
     labels: {},
@@ -89,6 +90,7 @@ test('the list shows one entry per provider limit, naming each run it holds and 
     ref: id,
     run: { ...held, id, node: `node-${id}` },
     resetAt: `2026-11-27T10:00:00.000Z`,
+    source,
     ...(provider === undefined ? {} : { provider }),
   });
   const blocks = attentionListBlocks([
@@ -98,11 +100,16 @@ test('the list shows one entry per provider limit, naming each run it holds and 
     limited('c', 'claude'),
     limited('d', undefined),
     limited('e', undefined),
+    limited('f', undefined, 'forge'),
+    limited('g', undefined, 'forge'),
   ]).map(block => block.join('\n'));
   // Each provider's limit is one entry, at its first run's place; other items stay their own,
   // and so does each wait that recorded no provider, since nothing says they share a limit.
-  expect(blocks).toHaveLength(5);
-  const [claude, asked, codex, unrecorded, alsoUnrecorded] = blocks;
+  // The forge's rate limit is one entry: the install's runs share its token.
+  expect(blocks).toHaveLength(6);
+  const [claude, asked, codex, unrecorded, alsoUnrecorded, forge] = blocks;
+  expect(forge).toContain('forge rate limit, holding 2 runs');
+  expect(forge).toContain('archon workflow resume g');
   expect(asked).toContain('Merge pull request 42?');
   expect(claude).toContain('claude usage or rate limit, holding 2 runs');
   for (const id of ['a', 'c']) {
@@ -121,6 +128,9 @@ test('the list shows one entry per provider limit, naming each run it holds and 
   // The single read names the provider too.
   expect(attentionItemLines(limited('a', 'claude'), 'full').join('\n')).toContain(
     'node-a: claude usage or rate limit reached'
+  );
+  expect(attentionItemLines(limited('f', undefined, 'forge'), 'full').join('\n')).toContain(
+    'node-f: forge rate limit reached; tries again by itself at 2026-11-27T10:00:00.000Z'
   );
 });
 

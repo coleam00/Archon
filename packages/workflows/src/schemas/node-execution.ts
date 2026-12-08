@@ -20,6 +20,7 @@ import { effortLevelSchema } from './effort';
 import { tierNameSchema } from './model-binding';
 import { nodeSkipReasonSchema, skipCauseSchema, suspendReasonSchema } from './node-state';
 import { checkoutObservationSchema } from './checkout-observation';
+import { forgeLimitSchema } from './forge-limit';
 
 export const unavailableMeasurementSchema = z.object({
   source: z.literal('unavailable'),
@@ -187,6 +188,8 @@ export const executionLifecycleSchema = z.discriminatedUnion('status', [
     failureKind: nodeFailureKindSchema.optional(),
     /** The provider's own typed failure, unchanged, when a provider reported one. */
     providerFailure: providerFailureSchema.optional(),
+    /** The forge call refused as rate-limited that the failed attempt waits on (`forgeLimitOfAttempt`). */
+    forgeLimit: forgeLimitSchema.optional(),
     /** Numeric exit code from the subprocess, when one was available. Absent for spawn failures, timeouts, and cancellations. */
     exitCode: z.number().optional(),
   }),

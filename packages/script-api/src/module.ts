@@ -183,11 +183,14 @@ function withJsonFile<T>(value: unknown, use: (path: string) => T): T {
 /**
  * The host answered that a forge operation failed. `kind` is the typed reason. `mutation`
  * is set for a write and says whether it was refused, applied but unverified, or left
- * with an unknown outcome; never retry a write past an unknown outcome.
+ * with an unknown outcome; never retry a write past an unknown outcome. `retryAt` is when
+ * a `rate_limited` limit ends, when the forge reported it. A node that fails on a
+ * rate-limited call, as its last forge call, pauses the run until then (see `forge`).
  */
 export class ForgeError extends Error {
   readonly kind: ForgeFailure['error']['kind'];
   readonly mutation: ForgeFailure['mutation'];
+  readonly retryAt: ForgeFailure['error']['retryAt'];
   constructor(
     readonly op: keyof ForgeOperations,
     readonly failure: ForgeFailure
@@ -196,6 +199,7 @@ export class ForgeError extends Error {
     this.name = 'ForgeError';
     this.kind = failure.error.kind;
     this.mutation = failure.mutation;
+    this.retryAt = failure.error.retryAt;
   }
 }
 
@@ -205,6 +209,11 @@ export class ForgeError extends Error {
  * Throws {@link ForgeError} when the host answers with a failure, and
  * {@link HostCommandError} when it gives no answer, in which case a write may or may not
  * have happened. The host validates the request and the result against the forge contract.
+ *
+ * When the node fails and its last forge call was refused as `rate_limited` (a read, or a
+ * write whose outcome is `refused`), the run pauses until the limit ends and reruns the
+ * node. A script that catches the error and makes another forge call, or completes, is
+ * not paused.
  */
 export function forge<Op extends keyof ForgeOperations>(
   op: Op,

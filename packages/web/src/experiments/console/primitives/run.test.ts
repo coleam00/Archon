@@ -520,6 +520,28 @@ describe('toRun — durable wait', () => {
       label: 'Waiting for provider limit',
     },
     {
+      name: 'node forge rate limit',
+      wait: {
+        owner: 'node',
+        nodeId: 'land',
+        kind: 'quota',
+        source: 'forge',
+        pauseId: 'limit-2',
+        waitingSince,
+        resumeAt,
+      },
+      expected: {
+        nodeId: 'land',
+        kind: 'quota',
+        source: 'forge',
+        pauseId: 'limit-2',
+        waitingSince,
+        resumeAt,
+      },
+      attention: { kind: 'usage_limit', runId: 'r1', nodeId: 'land', resumeAt, source: 'forge' },
+      label: 'Waiting for forge rate limit',
+    },
+    {
       name: 'loop-group attention',
       wait: {
         owner: 'loop_group',
