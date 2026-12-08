@@ -58,6 +58,7 @@ mock.module('../utils/install-user-ai-prefs', () => ({
 }));
 const { checkWorkflows } = await import('./doctor-workflow-providers');
 const { doctorCommand } = await import('./doctor');
+const { diagnoseWithSelectedModels } = await import('./setup-ai');
 
 const savedEnv = { ...process.env };
 const savedCwd = process.cwd();
@@ -460,6 +461,19 @@ test.each([
     expect(exit).toBe(1);
   }
 );
+
+test("setup's diagnostics check the model doctor resolves for the provider", async () => {
+  registerFixtureProvider();
+  registerPiLikeProvider();
+  await homeConfig('fixture');
+  await writeFile(
+    join(project, '.archon/config.yaml'),
+    `${configText}tiers:\n  large:\n    provider: fixture-pi\n    model: x\n`
+  );
+  expect(await diagnoseWithSelectedModels()('fixture-pi')).toEqual([
+    { label: 'fixture-pi: backend credentials', status: 'pass', message: 'usable for x' },
+  ]);
+});
 
 test('a provider nothing selects is listed as unused and not diagnosed', async () => {
   registerFixtureProvider();

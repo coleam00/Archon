@@ -311,4 +311,11 @@ describe('PiProvider contract', () => {
     expect(diagnostics.checks.map(check => check.status)).toEqual(['ok', 'ok']);
     expect(await overStreams(createProvider, descriptor).diagnose!(request)).toEqual(diagnostics);
   });
+
+  test('Pi diagnostics fail with a remedy when no model resolves anywhere', async () => {
+    const { checks } = await createProvider().diagnose({ signal: new AbortController().signal });
+    const credentials = checks.find(check => check.id === 'pi-credentials');
+    expect(credentials?.status).toBe('fail');
+    expect(credentials?.remedy).toBeDefined();
+  });
 });
