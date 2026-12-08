@@ -1,4 +1,4 @@
-import { awaitingTurnSettlement } from '@archon/provider-contract';
+import { awaitingTurnSettlement, reportedCostUsd } from '@archon/provider-contract';
 import { DEFAULT_TOOL_CALL_ATTENTION_MS } from '../../../schemas/run-config';
 import type {
   IAgentProvider,
@@ -510,11 +510,11 @@ function recordResultUsage(pc: AgentPassContext, state: AgentAttemptState, msg: 
     );
   }
   state.passSawResult = true;
-  const costValid = msg.cost !== undefined && Number.isFinite(msg.cost) && msg.cost >= 0;
-  if (!costValid) state.costReportMissing = true;
+  const cost = reportedCostUsd(msg.cost);
+  if (cost === undefined) state.costReportMissing = true;
   if (msg.cost === undefined) return;
-  if (costValid) {
-    state.costUsd = (state.costUsd ?? 0) + msg.cost;
+  if (cost !== undefined) {
+    state.costUsd = (state.costUsd ?? 0) + cost;
   } else {
     getLog().warn({ ...turnLog(pc), costUsd: msg.cost }, 'dag_node.usage_cost_invalid_ignored');
   }

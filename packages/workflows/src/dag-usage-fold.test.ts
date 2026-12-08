@@ -294,6 +294,24 @@ describe('shared usage selection', () => {
     expect(snapshot.completedNodeOutputs.get('build')?.output).toBe('private-output');
   });
 
+  it('drops and warns about a negative node cost', () => {
+    const before = loggedWarnings.length;
+    const fold = foldDagUsage(
+      [
+        {
+          step_name: 'build',
+          event_type: 'node_completed',
+          data: { type: 'agent', cost_usd: -0.5, tokens: { input: 2, output: 1 } },
+        },
+      ],
+      'run'
+    );
+    expect(countedUsage(fold).costUsd).toBeUndefined();
+    expect(loggedWarnings.slice(before)).toEqual([
+      expect.objectContaining({ stepName: 'build', costType: 'number' }),
+    ]);
+  });
+
   it('skips a node row whose data is not JSON, as the resume snapshot does', async () => {
     const measured = serializeNodeStateRecord(
       finishNodeExecution(

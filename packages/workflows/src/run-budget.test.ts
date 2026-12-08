@@ -102,6 +102,14 @@ describe('settleRunBudgetAttempt', () => {
     expect(ledger.usage).toEqual({ workUnits: 0, spendUsd: 0 });
   });
 
+  it('records an invalid provider cost as unavailable and a zero cost as known', () => {
+    expect(agentAttempt({ costUsd: -0.5 }).spend.costUsd).toEqual({
+      source: 'unavailable',
+      reason: 'invalid',
+    });
+    expect(agentAttempt({ costUsd: 0 }).spend.costUsd).toEqual({ source: 'provider', value: 0 });
+  });
+
   it.each([
     ['unreported', agentAttempt({}), 'unknown'],
     ['unsupported', unsupportedCostAttempt(), 'unsupported'],

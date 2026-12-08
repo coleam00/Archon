@@ -48,6 +48,29 @@ describe('retry usage completeness', () => {
     }
   );
 
+  it.each([
+    [-0.5, 0.03],
+    [0, 0.03],
+  ])('adds an attempt cost of %p as its valid value only', async (first, total) => {
+    const run = mock(
+      async (): Promise<NodeExecutionResult> =>
+        run.mock.calls.length === 1
+          ? { ...unpriced, costPartial: undefined, costUsd: first }
+          : { state: 'completed', output: 'Done', costUsd: 0.03 }
+    );
+    const result = await runNodeRetryLoop(
+      node,
+      createMockPlatform(),
+      'conv',
+      makeWorkflowRun('retry'),
+      createMockStore(),
+      node.id,
+      { maxRetries: 1, delayMs: 0, onError: 'all' },
+      run
+    );
+    expect(result.costUsd).toBe(total);
+  });
+
   it('keeps an unpriced attempt when stopped between retries', async () => {
     const store = createMockStore();
     store.getWorkflowRunStatus.mockResolvedValue('cancelled');

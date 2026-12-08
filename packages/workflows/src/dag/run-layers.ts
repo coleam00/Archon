@@ -25,6 +25,7 @@ import { TerminalStatusWriteError } from '../terminal-status-write';
 import { evaluateCondition } from '../condition-evaluator';
 import { writeNodeArtifact } from '../artifacts-index';
 import { safeSendMessage } from '../platform-messages';
+import { reportedCostUsd } from '@archon/provider-contract';
 import { getLog } from './log';
 import { incrementalLoopUsage, sumTokenUsage } from './usage';
 import { RunSourceUnreadableError, settleSequentially, settledValuesOrThrow } from './node-source';
@@ -629,16 +630,12 @@ function addNodeUsage(ctx: RunLayersContext, { nodeId, output }: LayerNodeResult
   const usage = incrementalLoopUsage(output, prior);
   ctx.totalCostPartial ||= output.costPartial;
   if (usage.costUsd !== undefined) {
-    // Same guard as tokens below, and for the same reason: cost comes from
-    // providers (incl. community ones), and one NaN poisons the run total for
-    // every other node — NaN > 0 is false, so the cost is dropped from the run
-    // row with no trace. Exactly the silent loss #2469 exists to
-    // remove. Guarded here, at the single aggregation point, so one bad node
-    // costs only its own contribution.
-    if (Number.isFinite(usage.costUsd)) {
-      ctx.totalCostUsd = (ctx.totalCostUsd ?? 0) + usage.costUsd;
+    // Checked at the single aggregation point, so one bad node costs only its own contribution.
+    const cost = reportedCostUsd(usage.costUsd);
+    if (cost !== undefined) {
+      ctx.totalCostUsd = (ctx.totalCostUsd ?? 0) + cost;
     } else {
-      getLog().warn({ nodeId, costUsd: output.costUsd }, 'dag.usage_cost_non_finite_ignored');
+      getLog().warn({ nodeId, costUsd: output.costUsd }, 'dag.usage_cost_invalid_ignored');
     }
   }
   ctx.totalTokensUnknown ||= output.tokensUnknown === true;

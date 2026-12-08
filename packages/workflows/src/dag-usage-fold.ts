@@ -1,5 +1,10 @@
 import { createLogger } from '@archon/paths';
-import { mergeTokenUsage, modelCallUsageSchema, type TokenUsage } from '@archon/provider-contract';
+import {
+  mergeTokenUsage,
+  modelCallUsageSchema,
+  reportedCostUsd,
+  type TokenUsage,
+} from '@archon/provider-contract';
 import { sumFanOutTokens, sumReportedCost } from './dag/usage';
 import {
   readDeferredNodeUsageEvent,
@@ -273,10 +278,10 @@ function readTokens(runId: string, stepName: string, tokens: unknown): TokenUsag
 }
 
 function readCost(runId: string, stepName: string, costUsd: unknown): number | undefined {
-  // Same guard shape as tokens: a non-finite value from a provider must not
-  // silently poison the total (NaN > 0 is false, which would drop the run's
-  // cost from the persisted metadata with no trace).
-  if (typeof costUsd === 'number' && Number.isFinite(costUsd)) return costUsd;
+  // An invalid cost (negative, non-finite, not a number) is dropped with a warn, so it
+  // cannot poison the total or vanish without a trace.
+  const cost = reportedCostUsd(costUsd);
+  if (cost !== undefined) return cost;
   getLog().warn(
     { runId, stepName, costType: typeOf(costUsd) },
     'db.workflow_dag_node_cost_invalid_ignored'
