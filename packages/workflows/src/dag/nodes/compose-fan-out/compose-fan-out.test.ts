@@ -1466,7 +1466,7 @@ ${
     expect(String(failed?.data.error)).toContain('all_success');
   });
 
-  it('represents a partial failure as archon_failed markers under the default all_done join', async () => {
+  it('represents a partial failure as archon_failed markers under all_done and says so in chat', async () => {
     await writeBlock(
       [
         'name: compose-blk',
@@ -1493,7 +1493,7 @@ ${
               id: 'list',
               kind: 'exec',
               runtime: 'sh',
-              script: `echo '${JSON.stringify(['keep', 'drop'])}'`,
+              script: `echo '${JSON.stringify(['keep', 'drop', 'keep'])}'`,
             },
             {
               id: 'fan',
@@ -1515,6 +1515,12 @@ ${
     const aggregate = JSON.parse(String(wrapper?.data.node_output)) as Array<unknown>;
     expect(aggregate[0]).toBe('ok');
     expect((aggregate[1] as { archon_failed?: boolean })?.archon_failed).toBe(true);
+    expect(aggregate[2]).toBe('ok');
+    const unfinished = deliveredMessages(platform).filter(message =>
+      message.includes('completed with unfinished instances')
+    );
+    expect(unfinished).toHaveLength(1);
+    expect(unfinished[0]).toContain('1 of 3 instances did not complete');
   });
 
   it('resolves a nested deferred compose_fan_out inside the target block (#2512 instance expansion)', async () => {

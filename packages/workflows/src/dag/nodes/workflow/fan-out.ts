@@ -32,7 +32,11 @@ import { sumReportedCost, sumFanOutTokens } from '../../usage';
 import { type ChildWorkflowOutcome, type RunChildWorkflowFn } from '../../child-run';
 import { RunSourceUnreadableError, settledValuesOrThrow } from '../../node-source';
 import { type RunLayersContext } from '../../run-context';
-import { resolveFanOutItems, resolveFanOutStaticInputs } from '../fan-out-shared';
+import {
+  resolveFanOutItems,
+  resolveFanOutStaticInputs,
+  unfinishedFanOutNotice,
+} from '../fan-out-shared';
 import {
   classifyExistingChildren,
   fanOutItemInput,
@@ -511,15 +515,18 @@ async function joinSettledChildren(
   const completed = await writers.complete(joined.elements, fanOutOutcome);
   // The node completed by its join; the qualification goes out only after that durable
   // write, through a notifier that never throws, so delivery cannot fail completed work.
-  if (tally.completed < tally.total) {
+  if (joined.unfinished > 0) {
     getLog().warn(
       { parentRunId, nodeId: node.id, ...tally },
       'workflow.fan_out_completed_with_unfinished_children'
     );
     await writers.notify(
-      `⚠️ **Fan-out completed with unfinished children** (node \`${node.id}\`): ` +
-        `${describeUnfinishedFanOut(tally)}. ` +
-        `Each slot's outcome is in the console run view and \`archon workflow get ${parentRunId}\`.`
+      unfinishedFanOutNotice(
+        { title: 'Fan-out', nodeId: node.id },
+        'children',
+        describeUnfinishedFanOut(tally),
+        parentRunId
+      )
     );
   }
   return completed;
