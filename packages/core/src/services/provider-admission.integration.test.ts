@@ -561,6 +561,12 @@ describe('attempt holder liveness', () => {
     );
     const [listed] = await listProviderAttemptHolders();
     expect(listed).toMatchObject({ attemptId: holder, acquiredAt: '2026-01-01T00:00:00.000Z' });
+    // Read side only: the stored text is not rewritten.
+    const stored = await getDatabase().query<{ acquired_at: string }>(
+      'SELECT acquired_at FROM remote_agent_resource_slot_holders WHERE holder_id = $1',
+      [holder]
+    );
+    expect(stored.rows[0]?.acquired_at).toBe('2026-01-01 00:00:00');
   });
 
   test.each([-999999, 1.5])(

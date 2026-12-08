@@ -15508,6 +15508,7 @@ export interface components {
       schema?: {
         createdAppVersion: string | null;
         appVersion: string;
+        createdAt: string | null;
         appliedAt: string | null;
       };
     };

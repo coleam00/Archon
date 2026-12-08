@@ -19,7 +19,6 @@ import {
   type WorkflowStoreKind,
 } from '@archon/workflows/store';
 import type { WorkflowConfig, WorkflowDeps } from '@archon/workflows/deps';
-import type { WorkflowEventRow } from '@archon/workflows/schemas/workflow-event';
 import { existsSync } from 'node:fs';
 import { projectKeyForCodebase } from '@archon/paths/archon-paths';
 import type {
@@ -58,7 +57,6 @@ import { readCheckoutRefusal } from '../db/workflow-run-resume';
 import * as installHold from '../db/install-hold';
 import { queuedItemStarts } from '../db/item-step';
 import { isOutcomeUnknownRun } from '@archon/workflows/unknown-outcome';
-import { toIsoTimestamp } from '../db/timestamps';
 import * as workflowEventDb from '../db/workflow-events';
 import { listMetricRecords } from '../db/workflow-metrics';
 import { listAttentionWaitStarts, listWorkflowNoticeRows } from '../db/attention-wait-starts';
@@ -115,10 +113,6 @@ import {
 } from '../db/user-provider-key-store';
 import { normalizeCredentialVendor } from '@archon/providers';
 import { StoredCredentialDeliveryError } from '@archon/workflows/run-preflight';
-
-function hydrateWorkflowEventRow(row: WorkflowEventRow): WorkflowEventRow {
-  return { ...row, created_at: toIsoTimestamp(row.created_at) };
-}
 
 function sqlCursor(order: string | number): WorkflowEventCursor {
   return `sql:${String(order)}` as WorkflowEventCursor;
@@ -407,7 +401,7 @@ export function createWorkflowStore(): IWorkflowStore {
         throw new WorkflowEventCursorError();
       const deliveries = rows.map(event => {
         if (event.event_order == null) throw new Error('Feed row has no event order');
-        return { cursor: sqlCursor(event.event_order), event: hydrateWorkflowEventRow(event) };
+        return { cursor: sqlCursor(event.event_order), event };
       });
       return {
         events: deliveries.filter(
@@ -417,15 +411,8 @@ export function createWorkflowStore(): IWorkflowStore {
         next: deliveries.at(-1)?.cursor ?? after,
       };
     },
-    listWorkflowEvents: async (...args) =>
-      (await workflowEventDb.listWorkflowEvents(...args)).map(hydrateWorkflowEventRow),
-    listEventsForRuns: async (...args) =>
-      new Map(
-        [...(await workflowEventDb.listEventsForRuns(...args))].map(([id, rows]) => [
-          id,
-          rows.map(hydrateWorkflowEventRow),
-        ])
-      ),
+    listWorkflowEvents: workflowEventDb.listWorkflowEvents,
+    listEventsForRuns: workflowEventDb.listEventsForRuns,
     listMetricRecords,
     findWorkflowRunsByIdPrefix: workflowDb.findWorkflowRunsByIdPrefix,
     createWorkflowRun: workflowDb.createWorkflowRun,

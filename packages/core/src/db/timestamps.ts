@@ -6,8 +6,7 @@
  * "YYYY-MM-DD HH:MM:SS", no zone marker — which JavaScript parses as LOCAL
  * time, so re-anchor it to UTC before converting. Postgres rows arrive as real
  * Date objects, which pass through untouched so a reader that only knows a
- * column as `Date | string` (workflow event rows are not hydrated on read) can
- * call this without branching on dialect. The regex trusts an already-zoned
+ * column as `Date | string` can call this without branching on dialect. The regex trusts an already-zoned
  * string and leaves its offset intact.
  *
  * A constant local offset cancels out of `end - start`, so the local-time
