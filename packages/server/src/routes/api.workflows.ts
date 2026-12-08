@@ -18,7 +18,7 @@ import {
 } from '@archon/paths';
 import { providerRegistry } from '@archon/providers';
 import { discoverWorkflowsWithConfig } from '@archon/workflows/workflow-discovery';
-import { parseWorkflow } from '@archon/workflows/loader';
+import { parseWorkflow, type ParseResult } from '@archon/workflows/loader';
 import { resolveWorkflowName } from '@archon/workflows/router';
 import { isValidWorkflowName } from '@archon/workflows/command-validation';
 import { validateWorkflowResources, type ValidationIssue } from '@archon/workflows/validator';
@@ -52,6 +52,7 @@ import {
   validateWorkflowResponseSchema,
   getWorkflowResponseSchema,
   saveWorkflowBodySchema,
+  saveWorkflowResponseSchema,
   deleteWorkflowResponseSchema,
   commandListResponseSchema,
   workflowSourceSchema,
@@ -134,7 +135,7 @@ const saveWorkflowRoute = createRoute({
   },
   responses: {
     200: {
-      content: { 'application/json': { schema: getWorkflowResponseSchema } },
+      content: { 'application/json': { schema: saveWorkflowResponseSchema } },
       description: 'Saved workflow',
     },
     400: jsonError('Bad request'),
@@ -411,11 +412,50 @@ async function getWorkflowDefinition(
   return apiError(c, 404, `Workflow not found: ${name}`);
 }
 
+/**
+ * The findings `archon validate workflows` reports on a loaded workflow: with a project,
+ * its resource checks against that project, then its parse warnings.
+ */
+async function loadedWorkflowIssues(
+  c: Context,
+  parsed: Extract<ParseResult, { error: null }>,
+  projectRoot: string | undefined
+): Promise<Pick<ValidationIssue, 'level' | 'nodeId' | 'field' | 'message' | 'hint'>[]> {
+  const issues: ValidationIssue[] = [];
+  if (projectRoot !== undefined) {
+    const config = await loadConfig(projectRoot);
+    const userAiPrefs = await readActorAiPrefs(
+      { getUserAiPrefs: requireUserAiPrefs },
+      await resolveRunActor(c)
+    );
+    issues.push(
+      ...(await validateWorkflowResources(
+        parsed.workflow,
+        projectRoot,
+        providerRegistry,
+        { ...workflowValidationConfig(config), userAiPrefs },
+        config.assistant
+      ))
+    );
+  }
+  for (const warning of parsed.warnings) {
+    issues.push({ level: 'warning', field: 'parse_warning', message: warning });
+  }
+  return issues.map(({ level, nodeId, field, message, hint }) => ({
+    level,
+    nodeId,
+    field,
+    message,
+    hint,
+  }));
+}
+
 async function saveWorkflowFile(
   c: Context,
   name: string,
   target: WorkflowTarget,
-  definition: z.infer<typeof saveWorkflowBodySchema>['definition']
+  definition: z.infer<typeof saveWorkflowBodySchema>['definition'],
+  projectRoot: string | undefined
 ): Promise<Response> {
   const existing = await findTargetWorkflow(target, name);
   if (existing?.packaged === true && isBundledWorkflowsRoot(target.dir)) {
@@ -447,6 +487,10 @@ async function saveWorkflowFile(
     return apiError(c, 400, 'Workflow definition is invalid', parsed.error.error);
   }
 
+  // Findings never block a save: a workflow may be saved before, say, its provider is
+  // installed, and the run refuses what cannot run. They are gathered before writing, so
+  // a check that throws leaves the file as it was.
+  const issues = await loadedWorkflowIssues(c, parsed, projectRoot);
   if (yamlContent !== existing?.content) {
     await mkdir(dirname(filePath), { recursive: true });
     await writeFile(filePath, yamlContent, 'utf-8');
@@ -455,6 +499,7 @@ async function saveWorkflowFile(
     workflow: parsed.workflow,
     filename: existing?.filename ?? `${name}.yaml`,
     source: target.source,
+    issues,
   });
 }
 
@@ -583,42 +628,16 @@ export function registerWorkflowDefinitionRoutes(app: OpenAPIHono): void {
         });
       }
 
-      // With a project, the same checks `archon validate workflows` runs on a loaded
-      // workflow: its resources, then its parse warnings.
-      const issues: ValidationIssue[] = [];
+      let projectRoot: string | undefined;
       if (cwd !== undefined) {
         const workingDir = await resolveWorkingDir(cwd);
         if (!workingDir.valid || workingDir.path === undefined) {
           return apiError(c, 400, INVALID_CWD);
         }
-        const config = await loadConfig(workingDir.path);
-        const userAiPrefs = await readActorAiPrefs(
-          { getUserAiPrefs: requireUserAiPrefs },
-          await resolveRunActor(c)
-        );
-        issues.push(
-          ...(await validateWorkflowResources(
-            result.workflow,
-            workingDir.path,
-            providerRegistry,
-            { ...workflowValidationConfig(config), userAiPrefs },
-            config.assistant
-          ))
-        );
+        projectRoot = workingDir.path;
       }
-      for (const warning of result.warnings) {
-        issues.push({ level: 'warning', field: 'parse_warning', message: warning });
-      }
-      return c.json({
-        valid: !issues.some(issue => issue.level === 'error'),
-        issues: issues.map(({ level, nodeId, field, message, hint }) => ({
-          level,
-          nodeId,
-          field,
-          message,
-          hint,
-        })),
-      });
+      const issues = await loadedWorkflowIssues(c, result, projectRoot);
+      return c.json({ valid: !issues.some(issue => issue.level === 'error'), issues });
     } catch (error) {
       const err = error instanceof Error ? error : new Error(String(error));
       getLog().error({ err }, 'workflow.validate_failed');
@@ -651,12 +670,22 @@ export function registerWorkflowDefinitionRoutes(app: OpenAPIHono): void {
       return apiError(c, 400, 'Invalid workflow name');
     }
 
-    const target = await resolveWorkflowTarget(getValidatedQuery(c, workflowTargetQuerySchema));
+    const query = getValidatedQuery(c, workflowTargetQuerySchema);
+    const target = await resolveWorkflowTarget(query);
     if ('error' in target) return apiError(c, 400, target.error);
+
+    // A global save is checked against the project the request resolves to, as a project
+    // save is; with none, only its parse warnings are reported.
+    let projectRoot = target.projectRoot;
+    if (projectRoot === undefined) {
+      const workingDir = await resolveWorkingDir(query.cwd);
+      if (!workingDir.valid) return apiError(c, 400, INVALID_CWD);
+      projectRoot = workingDir.path;
+    }
 
     const { definition } = getValidatedBody(c, saveWorkflowBodySchema);
     try {
-      return await saveWorkflowFile(c, name, target, definition);
+      return await saveWorkflowFile(c, name, target, definition, projectRoot);
     } catch (error) {
       if (error instanceof PackagedWorkflowFolderError) {
         return apiError(c, 500, 'Failed to save workflow', error.message);

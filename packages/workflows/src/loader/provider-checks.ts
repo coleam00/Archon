@@ -39,8 +39,8 @@ function collectSessionNodes(
 }
 
 /**
- * The error for the first `context.resume` whose source runs on a different known provider,
- * or whose known provider cannot fork a session.
+ * The error for the first `context.resume` whose source runs on a different installed
+ * provider, or whose installed provider cannot fork a session.
  */
 export function sessionResumeProviderError(
   dagNodes: readonly (DagNode | IncludeDirective)[],
@@ -66,11 +66,15 @@ function sessionConsumerError(
   // workflow's to set, so only the consumer's own provider is known here.
   const sourceEntry = sources.get(node.context.resume);
   const sourceProvider = sourceEntry?.provider;
+  // Only installed providers are compared: an uninstalled one is the validator's warning
+  // and the run's refusal, as it is when a tier or alias names it.
   if (
     sourceEntry !== undefined &&
     consumerProvider !== undefined &&
     sourceProvider !== undefined &&
-    consumerProvider !== sourceProvider
+    consumerProvider !== sourceProvider &&
+    providers.get(consumerProvider) !== undefined &&
+    providers.get(sourceProvider) !== undefined
   ) {
     return `Node '${node.id}' context.resume source '${sourceEntry.node.id}' uses provider '${sourceProvider}', but the consumer uses '${consumerProvider}'`;
   }

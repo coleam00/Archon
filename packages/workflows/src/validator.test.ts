@@ -1989,24 +1989,28 @@ describe('validateWorkflowResources — provider resolution', () => {
   // A run and a dry run refuse it; validate only warns, so a workflow can be saved before
   // its provider is installed.
   test.each([
-    ['named on the node', { provider: 'retired' }],
-    ['reached through a tier', { model: 'large' }],
-  ])('a provider that is not installed is a warning naming the fix when %s', async (_, fields) => {
-    const workflow = makeWorkflow('test', [prompt('draft', fields)]);
-    const issues = await validateWorkflowResources(workflow, tmpDir, providerRegistry, {
-      tiers: { large: { provider: 'retired', model: 'm' } },
-    });
+    ['named on the node', { provider: 'retired' }, undefined],
+    ['named on the workflow', {}, 'retired'],
+    ['reached through a tier', { model: 'large' }, undefined],
+  ])(
+    'a provider that is not installed is a warning naming the fix when %s',
+    async (_, fields, workflowProvider) => {
+      const workflow = makeWorkflow('test', [prompt('draft', fields)], workflowProvider);
+      const issues = await validateWorkflowResources(workflow, tmpDir, providerRegistry, {
+        tiers: { large: { provider: 'retired', model: 'm' } },
+      });
 
-    expect(issues.filter(issue => issue.level === 'error')).toEqual([]);
-    expect(issues.filter(issue => issue.field === 'provider')).toEqual([
-      expect.objectContaining({
-        level: 'warning',
-        nodeId: 'draft',
-        message: expect.stringContaining("Unknown provider: 'retired'"),
-        hint: expect.stringContaining('Install the provider'),
-      }),
-    ]);
-  });
+      expect(issues.filter(issue => issue.level === 'error')).toEqual([]);
+      expect(issues.filter(issue => issue.field === 'provider')).toEqual([
+        expect.objectContaining({
+          level: 'warning',
+          nodeId: 'draft',
+          message: expect.stringContaining("Unknown provider: 'retired'"),
+          hint: expect.stringContaining('Install the provider'),
+        }),
+      ]);
+    }
+  );
 
   test('loop_group children use the group provider or report their own missing provider', async () => {
     for (const provider of ['claude', undefined]) {

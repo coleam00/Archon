@@ -4564,7 +4564,7 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            'application/json': components['schemas']['GetWorkflowResponse'];
+            'application/json': components['schemas']['SaveWorkflowResponse'];
           };
         };
         /** @description Bad request */
@@ -15072,6 +15072,12 @@ export interface components {
       };
       filename: string;
       source: components['schemas']['WorkflowSource'];
+    };
+    SaveWorkflowResponse: {
+      workflow: components['schemas']['WorkflowDefinition'];
+      filename: string;
+      source: components['schemas']['WorkflowSource'];
+      issues: components['schemas']['WorkflowValidationIssue'][];
     };
     SaveWorkflowBody: {
       definition: {

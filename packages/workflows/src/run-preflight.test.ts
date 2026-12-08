@@ -884,6 +884,7 @@ test.each([
 test.each([
   ['an alias whose provider is not installed', { model: '@gone' }, "Unknown provider: 'retired'"],
   ['a node provider that is not installed', { provider: 'retired' }, "Unknown provider: 'retired'"],
+  ['a tier whose provider is not installed', { model: 'large' }, "Unknown provider: 'retired'"],
   [
     'an unknown alias on a node a condition may skip',
     { model: '@nope', when: "$gate.output == 'yes'", depends_on: ['gate'] },
@@ -891,7 +892,11 @@ test.each([
   ],
 ])('run and dry run refuse %s', async (_case, node, message) => {
   const { deps } = fixture();
-  const withAlias = { ...config, aliases: { '@gone': { provider: 'retired', model: 'm' } } };
+  const withAlias = {
+    ...config,
+    aliases: { '@gone': { provider: 'retired', model: 'm' } },
+    tiers: { large: { provider: 'retired', model: 'm' } },
+  };
   deps.loadConfig.mockResolvedValue(withAlias);
   const workflow = makeTestResolvedWorkflow({
     name: 'bindings',
