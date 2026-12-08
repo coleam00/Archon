@@ -1,12 +1,21 @@
-import { describe, it, expect, afterEach } from 'bun:test';
+import { describe, it, expect, afterEach, beforeEach } from 'bun:test';
 import { spawnSync } from 'child_process';
 import { tmpdir } from 'os';
 import { join } from 'path';
-import { mkdirSync, mkdtempSync, symlinkSync } from 'fs';
+import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from 'fs';
 import { canonicalPath } from '@archon/paths/canonical-path';
 import { removeTempTree } from '@archon/paths/test-utils';
+import { getFileStoreRoot } from '@archon/paths/archon-paths';
+import { findRepoRoot } from '@archon/git';
+import { createFileWorkflowHost } from '@archon/core/workflows/file-host';
 import { createInMemoryWorkflowHostStore } from '../test-support/workflow-store';
 import { checkFolderProject, type FolderProjectDeps } from './doctor-folder-project';
+
+function gitInit(path: string): void {
+  mkdirSync(path, { recursive: true });
+  const result = spawnSync('git', ['init', '-q', path]);
+  if (result.status !== 0) throw new Error(`git init failed: ${result.stderr.toString()}`);
+}
 
 // The real resolver runs against in-memory records: which project a directory
 // resolves to is the decision under test, so it is not stubbed.
@@ -20,12 +29,6 @@ describe('checkFolderProject', () => {
     const root = mkdtempSync(join(tmpdir(), 'archon-doctor-folder-'));
     roots.push(root);
     return root;
-  }
-
-  function gitInit(path: string): void {
-    mkdirSync(path, { recursive: true });
-    const result = spawnSync('git', ['init', '-q', path]);
-    if (result.status !== 0) throw new Error(`git init failed: ${result.stderr.toString()}`);
   }
 
   async function makeDeps(
@@ -42,21 +45,6 @@ describe('checkFolderProject', () => {
     }
     return { codebases, listChildRepos: async () => childRepos };
   }
-
-  it('names an unregistered repository nested in a folder project, not the folder', async () => {
-    const folder = tempRoot();
-    gitInit(join(folder, 'repoA'));
-    const cwd = join(folder, 'repoA', 'src');
-    mkdirSync(cwd);
-    const deps = await makeDeps([{ name: 'myfolder', path: folder, kind: 'folder' }]);
-
-    const result = await checkFolderProject(cwd, async () => deps);
-
-    expect(result.status).toBe('pass');
-    expect(result.message).toContain(await canonicalPath(join(folder, 'repoA')));
-    expect(result.message).toContain('not registered yet');
-    expect(result.message).not.toContain('myfolder');
-  });
 
   it('reports a folder project and its contained repos, truncated at 10', async () => {
     const folder = tempRoot();
@@ -116,5 +104,65 @@ describe('checkFolderProject', () => {
 
     expect(result.status).toBe('pass');
     expect(result.message).toContain('"platform" (runs in place)');
+  });
+});
+
+// Through doctor's own loader: it reads the project records of the store the install
+// configures, the same records a run resolves against.
+describe('checkFolderProject on the configured store', () => {
+  let root: string;
+  let savedHome: string | undefined;
+
+  beforeEach(() => {
+    savedHome = process.env.ARCHON_HOME;
+    root = mkdtempSync(join(tmpdir(), 'archon-doctor-store-'));
+    const home = join(root, 'home');
+    mkdirSync(home);
+    writeFileSync(join(home, 'config.yaml'), 'store: files\n');
+    process.env.ARCHON_HOME = home;
+  });
+
+  afterEach(async () => {
+    process.env.ARCHON_HOME = savedHome;
+    await removeTempTree(root);
+  });
+
+  async function registerFolder(path: string): Promise<() => Promise<unknown>> {
+    const { codebases } = (await createFileWorkflowHost(getFileStoreRoot())).records;
+    await codebases.createCodebase({
+      name: 'myfolder',
+      default_cwd: await canonicalPath(path),
+      kind: 'folder',
+    });
+    return async () => codebases.listCodebases();
+  }
+
+  it('names the folder project registered in the store', async () => {
+    const folder = join(root, 'f');
+    mkdirSync(join(folder, 'sub'), { recursive: true });
+    await registerFolder(folder);
+
+    const result = await checkFolderProject(join(folder, 'sub'));
+
+    expect(result.status).toBe('pass');
+    expect(result.message).toContain('"myfolder" (runs in place)');
+  });
+
+  it('names an unregistered repository nested in a folder project and registers nothing', async () => {
+    const folder = join(root, 'f');
+    const repo = join(folder, 'repoA');
+    gitInit(repo);
+    mkdirSync(join(repo, 'src'));
+    const listRecords = await registerFolder(folder);
+    const before = await listRecords();
+
+    const result = await checkFolderProject(join(repo, 'src'));
+
+    expect(result.status).toBe('pass');
+    // Git's spelling of the root, which is what a run records (forward slashes on Windows).
+    expect(result.message).toBe(
+      `a run here will use ${await findRepoRoot(repo)} (not registered yet)`
+    );
+    expect(await listRecords()).toEqual(before);
   });
 });
