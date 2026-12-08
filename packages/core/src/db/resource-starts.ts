@@ -120,11 +120,16 @@ async function admitResourceStartWithQuery(
   const launch = preparedWorkflowLaunchSchema.parse(intent.launch);
   const slot = await resourceStartOccupancy(query, intent.resource, capacity);
   // The binding's caller checked the hold. `overlap` acts on whichever blocker holds the start.
+  // The run limit is read only when nothing else holds the start, as it decides only then:
+  // its `ahead` reads the host's queue on every resource, which a burst of starts onto a busy
+  // resource would otherwise pay once each. Unreadable, it is reported only then too.
+  const resource = { slot, launch, hostId: intent.hostId, itemId };
   const blocker = storedBlocker(
-    decideStart({
-      resource: { slot, launch, hostId: intent.hostId, itemId },
-      runLimit: await newStartRunLimitFact(query, intent.hostId, intent.resource),
-    })
+    decideStart({ resource }) ??
+      decideStart({
+        resource,
+        runLimit: await newStartRunLimitFact(query, intent.hostId, intent.resource),
+      })
   );
   const status = blocker && intent.overlap === 'skip' ? 'skipped' : 'queued';
   await query(
