@@ -312,12 +312,10 @@ docker compose logs app-with-db 2>&1 | tail -30
 
 ### 3.4 Health Checks
 ```bash
-curl -s http://localhost:3090/health | jq
-curl -s http://localhost:3090/health/db | jq
-curl -s http://localhost:3090/health/concurrency | jq
+curl -s http://localhost:3090/api/health | jq
 ```
 
-**Expected:** All return `{"status":"ok",...}`
+**Expected:** `{"status":"ok",...}`. Phase 4 checks the database.
 
 ---
 
@@ -929,7 +927,7 @@ done
 echo "Concurrent messages processed: $SUCCESS/3"
 [ $SUCCESS -eq 3 ] && echo "✅ Concurrency works" || echo "❌ Some failed"
 
-curl -s http://localhost:3000/health/concurrency | jq
+curl -s http://localhost:3000/api/health | jq '.concurrency'
 ```
 
 ---
@@ -1073,8 +1071,7 @@ echo ""
 
 # Health checks
 echo "Health Checks:"
-curl -s http://localhost:3000/health | jq -r '.status'
-curl -s http://localhost:3000/health/db | jq -r '.status'
+curl -s http://localhost:3000/api/health | jq -r '.status'
 echo ""
 
 # Error count

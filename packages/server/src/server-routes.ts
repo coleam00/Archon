@@ -1,6 +1,6 @@
 import { existsSync } from 'fs';
 import { OpenAPIHono } from '@hono/zod-openapi';
-import { pool, type ConversationLockManager, type IGitHubAppAuthProvider } from '@archon/core';
+import type { ConversationLockManager, IGitHubAppAuthProvider } from '@archon/core';
 import { resolveGitHubHost } from '@archon/git';
 import { getSourceWebDistDir } from '@archon/paths';
 import { parseBasePath } from './base-path';
@@ -88,8 +88,6 @@ export function registerServerRoutes(app: OpenAPIHono, deps: ServerRouteDeps): A
     );
   }
 
-  registerHealthRoutes(app, deps.lockManager);
-
   // Serve web UI static files in production
   if (process.env.NODE_ENV === 'production' || !process.env.WEB_UI_DEV) {
     // Without an explicit path this is a source checkout or the Docker image,
@@ -144,27 +142,6 @@ function mountWebAuth(app: OpenAPIHono): void {
       'web_auth.signup_disabled_no_allowlist'
     );
   }
-}
-
-function registerHealthRoutes(app: OpenAPIHono, lockManager: ConversationLockManager): void {
-  app.get('/health', c => {
-    return c.json({ status: 'ok' });
-  });
-
-  app.get('/health/db', async c => {
-    try {
-      await pool.query('SELECT 1');
-      return c.json({ status: 'ok', database: 'connected' });
-    } catch (error) {
-      getLog().error({ err: error }, 'health_check_db_failed');
-      return c.json({ status: 'error', database: 'disconnected' }, 500);
-    }
-  });
-
-  app.get('/health/concurrency', c => {
-    const { active, queuedTotal, maxConcurrent } = lockManager.getStats();
-    return c.json({ status: 'ok', active, queuedTotal, maxConcurrent });
-  });
 }
 
 /** A run as the git credential endpoint checks it: its status, metadata and GitHub project. */

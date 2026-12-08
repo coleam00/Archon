@@ -437,6 +437,8 @@ test('a failed observing run names its reason and each way to clear it', () => {
       failedIn: { runId: 'run-9', workflow: 'inspect' },
       failed: { error: 'the provider refused the request' },
       checkout: null,
+      restart: 'record',
+      resumable: true,
     },
     'brief'
   ).join('\n');
@@ -445,6 +447,28 @@ test('a failed observing run names its reason and each way to clear it', () => {
   expect(block).toContain('inspect failed: the provider refused the request');
   for (const clears of ['run --supersedes run-9', 'resume run-9', 'abandon run-9'])
     expect(block).toContain(`archon workflow ${clears}`);
+});
+
+test("a launch failure on a pull request's head offers only what the engine accepts", () => {
+  const block = attentionItemLines(
+    {
+      ...base,
+      kind: 'run_failed',
+      ref: 'run-failed:run-11',
+      item: { id: 'i-1', projectKey: 'acme/web', key: 'pr-7' },
+      failedIn: { runId: 'run-11', workflow: 'review' },
+      failed: { error: 'launch failed before the first node' },
+      checkout: null,
+      restart: 'binding',
+      resumable: false,
+    },
+    'brief'
+  ).join('\n');
+  expect(block).not.toContain('--supersedes');
+  expect(block).toContain('a new event its binding matches');
+  // It failed before its checkout was prepared, so resume is refused too.
+  expect(block).not.toContain('resume run-11');
+  expect(block).toContain('archon workflow abandon run-11');
 });
 
 test('a failed run on no item says so and names no item to read', () => {
@@ -456,6 +480,8 @@ test('a failed run on no item says so and names no item to read', () => {
       failedIn: { runId: 'run-10', workflow: 'nightly' },
       failed: { error: 'exit 1' },
       checkout: null,
+      restart: 'record',
+      resumable: true,
     },
     'brief'
   ).join('\n');

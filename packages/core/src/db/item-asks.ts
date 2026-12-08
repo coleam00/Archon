@@ -23,7 +23,7 @@ import type { SourceReceiptAcceptance } from '@archon/workflows/schemas/resource
 import { attentionAnswerSchema, type AttentionAnswer } from '@archon/workflows/schemas/run-wait';
 import { getDatabase, getDatabaseType, pool } from './connection';
 import type { TransactionQuery } from './resource-slots';
-import { toHydratedTimestamp } from './timestamps';
+import { toIsoTimestamp } from './timestamps';
 import { insertStartReceipt } from './start-receipt-writes';
 import { recordRefusedHandoffStops } from './item-stops';
 import { insertWorkflowEvent } from './workflow-events';
@@ -58,11 +58,6 @@ function jsonColumn(value: unknown): unknown {
   }
 }
 
-function isoTime(value: string | Date): string {
-  const time = toHydratedTimestamp(value);
-  return Number.isNaN(time.getTime()) ? String(value) : time.toISOString();
-}
-
 class UnreadableAskError extends Error {
   constructor(readonly askId: string) {
     super(`Ask '${askId}' is stored in a form this binary cannot read.`);
@@ -72,7 +67,7 @@ class UnreadableAskError extends Error {
 
 function closeAct(row: AskRow): ItemAskAct {
   return {
-    at: isoTime(row.closed_at ?? ''),
+    at: toIsoTimestamp(row.closed_at ?? ''),
     // NOT NULL whenever the row is answered or withdrawn; a missing value fails the read.
     via: (row.closed_via ?? '') as ItemAskAct['via'],
     by:
@@ -103,7 +98,7 @@ function closure(row: AskRow): StoredItemAsk['closed'] | undefined {
     case 'replaced':
       return row.replaced_by_run_id === null || row.closed_at === null
         ? undefined
-        : { as: 'replaced', at: isoTime(row.closed_at), byRunId: row.replaced_by_run_id };
+        : { as: 'replaced', at: toIsoTimestamp(row.closed_at), byRunId: row.replaced_by_run_id };
     default:
       return undefined;
   }
@@ -121,7 +116,7 @@ function readAsk(row: AskRow): StoredItemAsk | undefined {
     workflowName: row.workflow_name,
     position: Number(row.position),
     ask: ask.data,
-    openedAt: isoTime(row.created_at),
+    openedAt: toIsoTimestamp(row.created_at),
     closed,
   };
 }

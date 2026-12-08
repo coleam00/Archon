@@ -3,23 +3,16 @@
  * binary path, Codex tokens, and the Pi backend, key, and default model.
  */
 import { select, password, confirm, note, text, isCancel, cancel, log } from '@clack/prompts';
-import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'fs';
+import { existsSync, readFileSync } from 'fs';
 import { join } from 'path';
 import { homedir } from 'os';
 import { execSync } from 'child_process';
 import { execFileAsync } from '@archon/git';
-import {
-  isConfigRecord,
-  validateProviderConcurrencyConfig,
-  yamlTextReadsAs,
-} from '@archon/core/config';
-import { parseConfigMapping, validateConfigMapping } from '@archon/core/config/config-file';
 import { loadGlobalConfig } from '@archon/core/config/config-loader';
 import { piEnvVarNames, primaryPiEnvVar } from '@archon/providers';
 import { CODEX_SETUP_ENV } from '@archon/providers/codex/setup-env';
 import { parsePiModelRef } from '@archon/providers/pi/model-ref';
-import { getArchonHome as pathsGetArchonHome } from '@archon/paths';
-import { type Document, isMap, parseDocument, type YAMLMap } from 'yaml';
+import { getArchonConfigPath } from '@archon/paths';
 import { cancelSetup, exitSetup, type CodexTokens } from './setup-shared';
 
 // Pi backends offered by the setup wizard. Each backend's key variable comes from
@@ -211,6 +204,7 @@ export async function collectPiConfig(): Promise<{
   piLogin: boolean;
   apiKey?: string;
 }> {
+  const savedModel = await readSavedPiModel();
   const backendChoice = await select({
     message: 'Which Pi backend will you use as the default?',
     options: PI_BACKENDS.map(b => ({ value: b.id, label: b.label, hint: b.hint })),
@@ -227,7 +221,8 @@ export async function collectPiConfig(): Promise<{
   }
   const model = await resolvePiModel(
     PI_DEFAULT_MODELS[backendChoice] ?? `${backendChoice}/default`,
-    backend.label
+    backend.label,
+    savedModel
   );
   const provider = parsePiModelRef(model)?.provider;
   const envVar = provider ? primaryPiEnvVar(provider) : undefined;
@@ -281,24 +276,34 @@ export async function collectPiConfig(): Promise<{
 }
 
 /**
- * The Pi model setup will save: `chosen`, or the different model already in
- * `~/.archon/config.yaml` when the user keeps it. Read through the config loader
- * runs use, so the saved value is the one a run would see.
+ * The Pi model saved in `~/.archon/config.yaml`, read through the config loader runs use,
+ * so it is the value a run would see. A file the loader refuses stops setup: the model
+ * write would refuse it too. This runs after the selected provider plugins are installed
+ * and registered, so the loader checks the same provider settings the write does.
  */
-async function resolvePiModel(chosen: string, chosenLabel: string): Promise<string> {
-  const configPath = join(pathsGetArchonHome(), 'config.yaml');
-  let saved: string | undefined;
+async function readSavedPiModel(): Promise<string | undefined> {
   try {
     const model = (await loadGlobalConfig(true, { readOnly: true })).assistants?.pi?.model;
-    saved = typeof model === 'string' ? model.trim() : undefined;
+    return typeof model === 'string' ? model.trim() : undefined;
   } catch (error) {
-    // The loader also refuses blocks unrelated to Pi, and the model write edits the raw YAML
-    // without asking, so read the saved model from the raw YAML to keep asking before replacing it.
-    log.warning(
-      `Could not load ${configPath} (${(error as Error).message}). Setup reads its saved Pi model from the file as written.`
+    // The loader's errors name the file and the bad setting.
+    cancel(
+      `${(error as Error).message}\nSetup changed neither config.yaml nor the env file; provider plugins it installed stay installed. Fix the file and run setup again.`
     );
-    saved = readRawPiModel(configPath);
+    exitSetup(1);
   }
+}
+
+/**
+ * The Pi model setup will save: `chosen`, or the different `saved` model when the user
+ * keeps it.
+ */
+async function resolvePiModel(
+  chosen: string,
+  chosenLabel: string,
+  saved: string | undefined
+): Promise<string> {
+  const configPath = getArchonConfigPath();
   if (!saved || saved === chosen) return chosen;
 
   const savedProvider = parsePiModelRef(saved)?.provider;
@@ -321,23 +326,6 @@ async function resolvePiModel(chosen: string, chosenLabel: string): Promise<stri
   });
   if (isCancel(choice)) cancelSetup();
   return choice === 'keep' ? saved : chosen;
-}
-
-/**
- * `assistants.pi.model` read the way `writeHomePiModelConfig` reads it. Undefined when the
- * file cannot be read or parsed, which is safe because the writer then leaves it alone.
- */
-function readRawPiModel(configPath: string): string | undefined {
-  let content: string;
-  try {
-    content = readFileSync(configPath, 'utf-8');
-  } catch {
-    return undefined;
-  }
-  const doc = parseDocument(content);
-  if (doc.errors.length > 0) return undefined;
-  const model = doc.getIn(['assistants', 'pi', 'model']);
-  return typeof model === 'string' ? model.trim() : undefined;
 }
 
 /**
@@ -568,105 +556,4 @@ export async function collectCodexAuth(): Promise<CodexTokens | null> {
     refreshToken,
     accountId,
   };
-}
-
-/**
- * Set `assistants.pi.model` in `~/.archon/config.yaml`, keeping every other
- * setting and comment. The model was already agreed in `collectPiConfig`, which
- * asks before replacing a different saved model, so this writes without asking.
- * Files that cannot be parsed or patched without changing other settings, and
- * non-mapping assistant defaults, are left alone with a note showing the YAML to add.
- * Provider caps that admission would refuse throw `InvalidConfigError` before the write,
- * as `updateGlobalConfig` does.
- */
-export async function writeHomePiModelConfig(model: string): Promise<void> {
-  // Use the paths-package version of getArchonHome so Docker (/.archon) is
-  // handled correctly.
-  const home = pathsGetArchonHome();
-  mkdirSync(home, { recursive: true });
-  const configPath = join(home, 'config.yaml');
-  const existing = existsSync(configPath) ? readFileSync(configPath, 'utf-8') : '';
-  const doc = parseDocument(existing);
-  const manualNote = (): void =>
-    note(
-      // JSON string escaping is a valid YAML double-quoted scalar, so the note an
-      // operator copies parses back to the selected model even when it holds a
-      // quote or a backslash.
-      // The note shows the entry alone: a whole `assistants.pi` block pasted
-      // beside the existing one shadows it and drops the settings it inherits.
-      `Set this entry inside the existing assistants.pi mapping in ${configPath}, keeping every Pi setting that mapping already has, including inherited ones such as maxConcurrent. Do not paste a new assistants.pi block, and do not add a second mapping that shadows the existing one:\n\n    model: ${JSON.stringify(model)}`,
-      'Pi model config'
-    );
-
-  let original: unknown;
-  try {
-    if (doc.errors.length > 0) throw doc.errors[0];
-    original = parseConfigMapping(existing, configPath, 'global');
-  } catch {
-    log.warning(`Could not parse ${configPath}; the Pi model was not written.`);
-    manualNote();
-    return;
-  }
-  const assistants = isConfigRecord(original) ? (original.assistants ?? {}) : undefined;
-  const pi = isConfigRecord(assistants) ? (assistants.pi ?? {}) : undefined;
-  if (!isConfigRecord(original) || !isConfigRecord(assistants) || !isConfigRecord(pi)) {
-    manualNote();
-    return;
-  }
-  const current = doc.getIn(['assistants', 'pi', 'model']);
-  if (current === model) {
-    log.info(`Pi model already set to ${model} in ${configPath}`);
-    return;
-  }
-  const expected = {
-    ...original,
-    assistants: { ...assistants, pi: { ...pi, model } },
-  };
-  if (!setPiModel(doc, model)) {
-    manualNote();
-    return;
-  }
-  const next = doc.toString();
-  // Check the provider caps admission will read, parsed and validated the way every reader
-  // does: the `yaml` library resolves merge keys (`<<`) differently from the loader's parser.
-  // Only the Pi defaults and the provider caps are checked, so an unrelated bad setting does
-  // not stop setup from saving the model.
-  const written = parseConfigMapping(next, configPath, 'global');
-  const writtenPi = isConfigRecord(written.assistants) ? written.assistants.pi : undefined;
-  const writtenCaps = isConfigRecord(written.concurrency)
-    ? written.concurrency.providers
-    : undefined;
-  // The file schema checks only what admission reads from this file for Pi: Pi's defaults
-  // and the provider-attempt caps. Other `concurrency` settings are not this writer's.
-  const { config } = validateConfigMapping(
-    { concurrency: { providers: writtenCaps }, assistants: { pi: writtenPi } },
-    configPath,
-    'global'
-  );
-  validateProviderConcurrencyConfig(config, configPath);
-  if (!yamlTextReadsAs(next, expected)) {
-    log.warning(
-      `Could not preserve other settings in ${configPath}; the Pi model was not written.`
-    );
-    manualNote();
-    return;
-  }
-  writeFileSync(configPath, next);
-  log.info(`Pi model written to ${configPath}`);
-}
-
-/** Create any missing level of `assistants.pi` and set its model. False when a level is not a mapping. */
-function setPiModel(doc: Document, model: string): boolean {
-  if (doc.contents === null) doc.contents = doc.createNode({});
-  if (!isMap(doc.contents)) return false;
-  const childMap = (map: YAMLMap, key: string): YAMLMap | undefined => {
-    if (map.get(key) == null) map.set(key, doc.createNode({}));
-    const child = map.get(key);
-    return isMap(child) ? child : undefined;
-  };
-  const assistants = childMap(doc.contents, 'assistants');
-  const pi = assistants && childMap(assistants, 'pi');
-  if (!pi) return false;
-  pi.set('model', model);
-  return true;
 }
