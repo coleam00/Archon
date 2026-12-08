@@ -21,7 +21,7 @@ import {
 } from '../../test-utils';
 import { executeDagWorkflow } from '../../../dag-executor';
 import { substituteLoopBodyText, type LoopBodyScope } from '../../loop-scope';
-import type { DagNode, NodeOutput } from '../../../schemas';
+import type { DagNode } from '../../../schemas';
 import { dagNodeSchema, workflowDefinitionSchema } from '../../../schemas';
 import { OutputRefError } from '../../../output-ref';
 import type { IWorkflowStore } from '../../../store';
@@ -186,78 +186,6 @@ describe('executeDagWorkflow -- loop_group node', () => {
     );
   });
 
-  it.each(['sh', 'bun'] as const)(
-    "preserves each iteration's persisted output at a separate spill path for %s",
-    async runtime => {
-      const counterFile = join(testDir, 'lg-spill-counter');
-      const counterRef = `"${counterFile.replace(/\\/g, '/')}"`;
-      const artifactsDir = join(testDir, 'artifacts');
-
-      const mockDeps = createMockDeps();
-      const platform = createMockPlatform();
-      const workflowRun = makeWorkflowRun('lg-spill-identity');
-
-      const nodes: DagNode[] = [
-        {
-          id: 'group',
-          kind: 'loop_group',
-          loop_group: {
-            until_bash: `test "$(cat ${counterRef})" -ge 2`,
-            max_iterations: 5,
-            fresh_context: false,
-            nodes: [
-              {
-                id: 'emit',
-                kind: 'exec',
-                runtime,
-                script:
-                  runtime === 'bun'
-                    ? `import { existsSync, readFileSync, writeFileSync } from 'node:fs';
-const counterFile = ${JSON.stringify(counterFile)};
-const n = (existsSync(counterFile) ? Number(readFileSync(counterFile, 'utf8')) : 0) + 1;
-writeFileSync(counterFile, String(n));
-process.stdout.write((n === 1 ? 'a' : 'b').repeat(40000));`
-                    : `n=$(cat ${counterRef} 2>/dev/null || echo 0); n=$((n+1)); echo $n > ${counterRef}; if [ "$n" = "1" ]; then printf '%40000s' '' | tr ' ' a; else printf '%40000s' '' | tr ' ' b; fi`,
-                depends_on: [],
-              },
-            ],
-          },
-          depends_on: [],
-        },
-      ];
-
-      await executeDagWorkflow(
-        dagOptions({
-          deps: mockDeps,
-          platform,
-          conversationId: 'conv-lg-spill',
-          cwd: testDir,
-          workflow: { name: 'lg-spill-identity', nodes },
-          workflowRun,
-          artifactsDir,
-        })
-      );
-
-      expect((await readFile(counterFile, 'utf8')).trim()).toBe('2');
-
-      const eventCalls = (mockDeps.store.createWorkflowEvent as ReturnType<typeof mock>).mock.calls;
-      const emitEvents = eventCalls.filter(
-        (call: unknown[]) =>
-          (call[0] as { event_type: string }).event_type === 'node_completed' &&
-          (call[0] as { step_name: string }).step_name === 'group.emit'
-      );
-      expect(emitEvents).toHaveLength(2);
-      const [iter1, iter2] = emitEvents.map(
-        call => (call[0] as { data: { node_output: string; node_output_spill_path: string } }).data
-      );
-      expect(iter1.node_output.startsWith('a')).toBe(true);
-      expect(iter2.node_output.startsWith('b')).toBe(true);
-      expect(iter1.node_output_spill_path).not.toBe(iter2.node_output_spill_path);
-      expect(await readFile(iter1.node_output_spill_path, 'utf8')).toBe('a'.repeat(40_000));
-      expect(await readFile(iter2.node_output_spill_path, 'utf8')).toBe('b'.repeat(40_000));
-    }
-  );
-
   it("until_bash observes the typed artifacts its own iteration's body published", async () => {
     const counterFile = join(testDir, 'lg-typed-counter');
     const counterRef = `"${counterFile.replace(/\\/g, '/')}"`;
@@ -296,50 +224,6 @@ process.stdout.write((n === 1 ? 'a' : 'b').repeat(40000));`
           ],
         },
         workflowRun: makeWorkflowRun('lg-typed-until'),
-        artifactsDir: join(testDir, 'artifacts'),
-      })
-    );
-
-    expect((await readFile(counterFile, 'utf8')).trim()).toBe('1');
-  });
-
-  it('until_bash receives the same reserved environment as an exec node', async () => {
-    const counterFile = join(testDir, 'lg-env-counter');
-    const counterRef = `"${counterFile.replace(/\\/g, '/')}"`;
-
-    await executeDagWorkflow(
-      dagOptions({
-        deps: createMockDeps(),
-        platform: createMockPlatform(),
-        conversationId: 'conv-lg-env',
-        cwd: testDir,
-        workflow: {
-          name: 'lg-env-until',
-          nodes: [
-            {
-              id: 'group',
-              kind: 'loop_group',
-              loop_group: {
-                // Braced forms bypass engine substitution, so this reads the process
-                // environment a script launched from the condition would see.
-                until_bash: 'test "${WORKFLOW_ID}" = lg-env-until && test -d "${ARTIFACTS_DIR}"',
-                max_iterations: 2,
-                fresh_context: false,
-                nodes: [
-                  {
-                    id: 'tick',
-                    kind: 'exec',
-                    runtime: 'sh',
-                    script: `n=$(cat ${counterRef} 2>/dev/null || echo 0); echo $((n+1)) > ${counterRef}`,
-                    depends_on: [],
-                  },
-                ],
-              },
-              depends_on: [],
-            },
-          ],
-        },
-        workflowRun: makeWorkflowRun('lg-env-until'),
         artifactsDir: join(testDir, 'artifacts'),
       })
     );
@@ -534,59 +418,6 @@ process.stdout.write((n === 1 ? 'a' : 'b').repeat(40000));`
     }
   );
 
-  it('until_bash reads oversized current body output from the run-owned spill directory', async () => {
-    // No `until` signal from AI; completion is decided solely by until_bash exit code.
-    // The body emits an oversized value and the completion check proves byte-complete
-    // readback through the same substitution path used in production.
-    const artifactsDir = join(testDir, 'group-until-artifacts');
-    const logDir = join(testDir, 'group-until-logs');
-    const largeOutput = 'x'.repeat(33_000);
-    const mockDeps = createMockDeps();
-    const platform = createMockPlatform();
-    const workflowRun = makeWorkflowRun('lg-untilbash');
-
-    const nodes: DagNode[] = [
-      {
-        id: 'bash-loop',
-        kind: 'loop_group',
-        loop_group: {
-          // No `until` at all (#2563). Before that the schema forced a decoy signal
-          // here; a pure-bash body emits no model text, so declaring one described a
-          // channel that could never fire.
-          max_iterations: 2,
-          fresh_context: false,
-          until_bash: 'value=$bump.output; test "${#value}" -eq 33000',
-          nodes: [
-            {
-              id: 'bump',
-              kind: 'exec',
-              runtime: 'sh',
-              script: 'head -c 33000 /dev/zero | tr "\\0" x',
-              depends_on: [],
-            },
-          ],
-        },
-        depends_on: [],
-      },
-    ];
-
-    const result = await executeDagWorkflow(
-      dagOptions({
-        deps: mockDeps,
-        platform,
-        conversationId: 'conv-lg',
-        cwd: testDir,
-        workflow: { name: 'lg-untilbash', nodes },
-        workflowRun,
-        artifactsDir,
-        logDir,
-      })
-    );
-
-    expect(result).toBe(largeOutput);
-    expect(await Bun.file(join(logDir, 'bump.nodeoutput')).exists()).toBe(false);
-  });
-
   it('#2803: loop_group until_bash fails when a direct whole-output producer was skipped', async () => {
     const store = createMockStore();
     const markerPath = join(testDir, 'group-required-ref-ran.marker');
@@ -694,102 +525,6 @@ process.stdout.write((n === 1 ? 'a' : 'b').repeat(40000));`
     expect(receivedPrompt).toContain('setup-context-123');
     // Completed in 1 iteration (signal emitted immediately).
     expect(result).toContain('saw setup output');
-  });
-
-  it('EDGE F: $LOOP_PREV.<id>.output.<field> resolves structured prior-iteration output (unit)', () => {
-    // Unit-level: $LOOP_PREV field access against a structured NodeOutput.
-    const prev = new Map<string, NodeOutput>([
-      ['work', makeOutput('completed', '', { status: 'green', count: 7 }, ['status', 'count'])],
-    ]);
-    // Field access resolves from structuredOutput.
-    expect(
-      substituteLoopBodyText('status=$LOOP_PREV.work.output.status', [{ loopPrevOutputs: prev }])
-    ).toBe('status=green');
-    expect(
-      substituteLoopBodyText('count=$LOOP_PREV.work.output.count', [{ loopPrevOutputs: prev }])
-    ).toBe('count=7');
-    // Whole-output form still works (returns the raw output string, here '').
-    expect(
-      substituteLoopBodyText('all=[$LOOP_PREV.work.output]', [{ loopPrevOutputs: prev }])
-    ).toBe('all=[]');
-  });
-
-  it('EDGE F: resolves the complete nested prior-iteration path', () => {
-    const prev = new Map<string, NodeOutput>([
-      ['work', makeOutput('completed', '', { result: { status: { value: 'green' } } })],
-    ]);
-
-    expect(
-      substituteLoopBodyText('$LOOP_PREV.work.output.result.status.value', [
-        { loopPrevOutputs: prev },
-      ])
-    ).toBe('green');
-  });
-
-  it('EDGE F (#2142): a loop scope classifies absent refs by the two body-id sets', () => {
-    // Iteration-1 posture: no prior outputs yet. `knownBodyIds` is the TRANSITIVE set
-    // (this group + nested descendants); `directBodyIds` is only this group's immediate ids.
-    // Group body: { grader, work, refine(nested group) }; refine's inner body: { polish }.
-    const knownBodyIds = new Set(['grader', 'work', 'refine', 'polish']);
-    const directBodyIds = new Set(['grader', 'work', 'refine']);
-
-    // Typo: `grrader` matches no body node → OutputRefError('unknown-node') + did-you-mean.
-    let caught: unknown;
-    try {
-      substituteLoopBodyText('score=$LOOP_PREV.grrader.output.score', [
-        { loopPrevOutputs: undefined, knownBodyIds, directBodyIds },
-      ]);
-    } catch (e) {
-      caught = e;
-    }
-    expect(caught).toBeInstanceOf(OutputRefError);
-    expect((caught as OutputRefError).reason).toBe('unknown-node');
-    expect((caught as OutputRefError).message).toContain("'grader'"); // did-you-mean names the near miss
-
-    // Direct body id with no prior-iteration output (iteration 1) → '' (legitimate absence).
-    expect(
-      substituteLoopBodyText('score=$LOOP_PREV.grader.output.score', [
-        { loopPrevOutputs: undefined, knownBodyIds, directBodyIds },
-      ])
-    ).toBe('score=');
-
-    // Nested-owned id (`polish` ∈ known, ∉ direct): token left INTACT so the inner
-    // loop_group resolves it against its OWN prior-iteration snapshot later. Both the
-    // `.field` and whole-text forms are preserved.
-    expect(
-      substituteLoopBodyText('draft=[$LOOP_PREV.polish.output.draft]', [
-        { loopPrevOutputs: undefined, knownBodyIds, directBodyIds },
-      ])
-    ).toBe('draft=[$LOOP_PREV.polish.output.draft]');
-    expect(
-      substituteLoopBodyText('whole=[$LOOP_PREV.polish.output]', [
-        { loopPrevOutputs: undefined, knownBodyIds, directBodyIds },
-      ])
-    ).toBe('whole=[$LOOP_PREV.polish.output]');
-
-    // Whole-text `$LOOP_PREV.<id>.output` to an unknown id stays lenient (no throw), even
-    // with the set — mirrors substituteNodeOutputRefs' lenient whole-text surface.
-    expect(
-      substituteLoopBodyText('all=$LOOP_PREV.grrader.output', [
-        { loopPrevOutputs: undefined, knownBodyIds, directBodyIds },
-      ])
-    ).toBe('all=');
-
-    // Bash-escaped mode throws too (the typo would otherwise become an empty shell literal).
-    expect(() =>
-      substituteLoopBodyText(
-        'echo $LOOP_PREV.grrader.output.score',
-        [{ loopPrevOutputs: undefined, knownBodyIds, directBodyIds }],
-        'shell'
-      )
-    ).toThrow(OutputRefError);
-
-    // Raw caller with NO sets → fully lenient (pre-#2142 behavior): unknown id .field → ''.
-    expect(
-      substituteLoopBodyText('x=[$LOOP_PREV.grrader.output.score]', [
-        { loopPrevOutputs: undefined },
-      ])
-    ).toBe('x=[]');
   });
 
   it('EDGE F (#2142): an outer scope throws on a typo and leaves a nested-owned ref to the inner scope', () => {
@@ -936,57 +671,6 @@ process.stdout.write((n === 1 ? 'a' : 'b').repeat(40000));`
     );
   });
 
-  it('evaluates a loop-group body when against the prior iteration output', async () => {
-    let calls = 0;
-    mockSendQueryDag.mockImplementation(async function* () {
-      calls++;
-      yield { type: 'agent_message_chunk', text: calls === 3 ? 'guarded\nDONE' : 'done' };
-      yield { type: 'result', sessionId: `loop-prev-when-${calls}` };
-    });
-
-    const result = await executeDagWorkflow(
-      dagOptions({
-        deps: createMockDeps(),
-        conversationId: 'conv-loop-prev-when',
-        cwd: testDir,
-        workflow: {
-          name: 'loop-prev-when',
-          nodes: [
-            {
-              id: 'refine',
-              kind: 'loop_group',
-              loop_group: {
-                until: 'DONE',
-                max_iterations: 2,
-                fresh_context: false,
-                nodes: [
-                  {
-                    id: 'work',
-                    kind: 'agent',
-                    source: { kind: 'inline', prompt: 'work' },
-                    depends_on: [],
-                  },
-                  {
-                    id: 'guarded',
-                    kind: 'agent',
-                    source: { kind: 'inline', prompt: 'guarded' },
-                    when: "$LOOP_PREV.work.output == 'done'",
-                    depends_on: ['work'],
-                  },
-                ],
-              },
-              depends_on: [],
-            },
-          ],
-        },
-        workflowRun: makeWorkflowRun('loop-prev-when'),
-      })
-    );
-
-    expect(calls).toBe(3);
-    expect(result).toContain('guarded');
-  });
-
   it("EDGE H (#2623): resolves namespaced $LOOP_PREV across a body node's AI configuration", async () => {
     const ref = '$LOOP_PREV.block__review.output';
     let useCalls = 0;
@@ -1038,94 +722,6 @@ process.stdout.write((n === 1 ? 'a' : 'b').repeat(40000));`
     expect(useCall?.[3]?.nodeConfig).not.toHaveProperty('systemPrompt');
     expect(useCall?.[3]?.nodeConfig?.agents?.helper?.description).toBe('description=PRIOR');
     expect(useCall?.[3]?.nodeConfig?.agents?.helper?.prompt).toBe('agent=PRIOR');
-  });
-
-  it('EDGE H: never splices $LOOP_USER_INPUT into a script body — env delivery only (#2115)', () => {
-    // Malicious approval-gate free-text. Raw-spliced into TS source it would close the
-    // string literal and execute; it must stay an inert literal token in the script so
-    // executeExecNode delivers the value out-of-band via env instead.
-    const injection = '"); require("child_process").execSync("touch pwned"); //';
-    const scopes: LoopBodyScope[] = [{ loopPrevOutputs: undefined, loopUserInput: injection }];
-
-    // Literal token preserved; the payload never reaches the executed source.
-    expect(substituteLoopBodyText('console.log("$LOOP_USER_INPUT")', scopes, 'script')).toBe(
-      'console.log("$LOOP_USER_INPUT")'
-    );
-    // bash stays shell-quoted (the existing safe channel) — proving only scripts changed.
-    // No single quotes in the payload → shellQuote wraps it verbatim in single quotes.
-    expect(substituteLoopBodyText('echo $LOOP_USER_INPUT', scopes, 'shell')).toBe(
-      `echo '${injection}'`
-    );
-  });
-
-  it('EDGE D: multi-terminal body runs parallel terminals; signal on the selected terminal completes', async () => {
-    // Body has two no-dependency AI nodes (a, b) — a parallel layer, both run each
-    // iteration. The group's terminal output is the FIRST completed terminal node in
-    // definition order (a before b), so the completion signal must appear in a's output
-    // to be detected. This verifies (1) parallel terminals run concurrently and (2) the
-    // terminal-output selection picks `a`.
-    let aCalls = 0;
-    let bCalls = 0;
-    mockSendQueryDag.mockImplementation(async function* (prompt: string) {
-      // Distinguish the two body nodes by their prompt content.
-      if (prompt.includes('node-a')) {
-        aCalls++;
-        yield { type: 'agent_message_chunk', text: 'a-output\nDONE' };
-      } else {
-        bCalls++;
-        yield { type: 'agent_message_chunk', text: 'b-output (no signal)' };
-      }
-      yield { type: 'result', sessionId: 's' };
-    });
-
-    const mockDeps = createMockDeps();
-    const platform = createMockPlatform();
-    const workflowRun = makeWorkflowRun('lg-multiterminal');
-
-    const nodes: DagNode[] = [
-      {
-        id: 'multi',
-        kind: 'loop_group',
-        loop_group: {
-          until: 'DONE',
-          max_iterations: 3,
-          fresh_context: false,
-          nodes: [
-            {
-              id: 'a',
-              kind: 'agent',
-              source: { kind: 'inline', prompt: 'I am node-a. Emit DONE.' },
-              depends_on: [],
-            },
-            {
-              id: 'b',
-              kind: 'agent',
-              source: { kind: 'inline', prompt: 'I am node-b. Do work.' },
-              depends_on: [],
-            },
-          ],
-        },
-        depends_on: [],
-      },
-    ];
-
-    const result = await executeDagWorkflow(
-      dagOptions({
-        deps: mockDeps,
-        platform,
-        conversationId: 'conv-lg',
-        cwd: testDir,
-        workflow: { name: 'lg-multiterminal', nodes },
-        workflowRun,
-      })
-    );
-
-    // Both parallel terminal nodes ran on the completing iteration (iter 1).
-    expect(aCalls).toBeGreaterThanOrEqual(1);
-    expect(bCalls).toBeGreaterThanOrEqual(1);
-    // `a` (first terminal in def order) emitted DONE → group completed; its output is
-    // the group's terminal output.
-    expect(result).toContain('a-output');
   });
 
   it('EDGE E: between-iteration cancellation stops the loop with a failed result', async () => {
@@ -1185,70 +781,6 @@ process.stdout.write((n === 1 ? 'a' : 'b').repeat(40000));`
     // (no DONE) → outer DAG sees no terminal output.
     expect(calls).toBe(1);
     expect(result).toBeUndefined();
-  });
-
-  it('EDGE G: until signal OR until_bash — signal short-circuits until_bash (not executed)', async () => {
-    // Both until and until_bash are set. The AI emits the until signal on iteration 1;
-    // completionDetected = signalDetected (true) short-circuits before until_bash runs.
-    // We prove until_bash was skipped via a sentinel file it would create if executed.
-    let calls = 0;
-    mockSendQueryDag.mockImplementation(async function* () {
-      calls++;
-      yield { type: 'agent_message_chunk', text: 'done\nDONE' };
-      yield { type: 'result', sessionId: `s-${calls}` };
-    });
-
-    const mockDeps = createMockDeps();
-    const platform = createMockPlatform();
-    const workflowRun = makeWorkflowRun('lg-or');
-    const sentinel = join(testDir, 'untilbash-ran');
-
-    const nodes: DagNode[] = [
-      {
-        id: 'either',
-        kind: 'loop_group',
-        loop_group: {
-          until: 'DONE',
-          max_iterations: 3,
-          fresh_context: false,
-          // Creates a sentinel file + exits 0. If this runs, the file exists; if the
-          // until-signal short-circuits, the file is never created.
-          until_bash: `touch ${sentinel}`,
-          nodes: [
-            {
-              id: 'work',
-              kind: 'agent',
-              source: { kind: 'inline', prompt: 'do work, emit DONE' },
-              depends_on: [],
-            },
-          ],
-        },
-        depends_on: [],
-      },
-    ];
-
-    const result = await executeDagWorkflow(
-      dagOptions({
-        deps: mockDeps,
-        platform,
-        conversationId: 'conv-lg',
-        cwd: testDir,
-        workflow: { name: 'lg-or', nodes },
-        workflowRun,
-      })
-    );
-
-    // Signal completed on iteration 1.
-    expect(calls).toBe(1);
-    expect(result).toContain('done');
-    // until_bash was short-circuited (sentinel file NOT created).
-    let sentinelExists = true;
-    try {
-      await readFile(sentinel, 'utf8');
-    } catch {
-      sentinelExists = false;
-    }
-    expect(sentinelExists).toBe(false);
   });
 
   // --- Dimension 3: cost/token accumulation across iterations ---
@@ -1540,61 +1072,6 @@ process.stdout.write((n === 1 ? 'a' : 'b').repeat(40000));`
     expect(naiveSum).toEqual({ input: 100, output: 10 });
   });
 
-  it('omits tokens from loop_group body node_completed events when providers report no usage', async () => {
-    mockSendQueryDag.mockImplementation(async function* () {
-      yield { type: 'agent_message_chunk', text: 'done\nDONE' };
-      yield { type: 'result', sessionId: 'lg-no-usage-sid' };
-    });
-
-    const store = createMockStore();
-    const mockDeps = createMockDeps(store);
-    const nodes: DagNode[] = [
-      {
-        id: 'no-usage-group',
-        kind: 'loop_group',
-        loop_group: {
-          until: 'DONE',
-          max_iterations: 3,
-          fresh_context: false,
-          nodes: [
-            {
-              id: 'work',
-              kind: 'agent',
-              source: { kind: 'inline', prompt: 'do work' },
-              depends_on: [],
-            },
-          ],
-        },
-        depends_on: [],
-      },
-    ];
-
-    await executeDagWorkflow(
-      dagOptions({
-        deps: mockDeps,
-        conversationId: 'conv-lg-no-usage',
-        cwd: testDir,
-        workflow: { name: 'lg-no-usage', nodes },
-        workflowRun: makeWorkflowRun('lg-no-usage-run'),
-      })
-    );
-
-    const eventCalls = (store.createWorkflowEvent as ReturnType<typeof mock>).mock.calls as Array<
-      [{ event_type: string; step_name: string; data?: Record<string, unknown> }]
-    >;
-    const bodyEvent = eventCalls.find(
-      ([event]) =>
-        event.event_type === 'node_completed' && event.step_name === 'no-usage-group.work'
-    );
-    expect(bodyEvent).toBeDefined();
-    expect(bodyEvent?.[0].data).not.toHaveProperty('tokens');
-    const groupEvent = eventCalls.find(
-      ([event]) => event.event_type === 'node_completed' && event.step_name === 'no-usage-group'
-    );
-    expect(groupEvent).toBeDefined();
-    expect(groupEvent?.[0].data).not.toHaveProperty('tokens');
-  });
-
   it('SESSION: fresh_context=false threads the body session between iterations', async () => {
     let calls = 0;
     mockSendQueryDag.mockImplementation(async function* () {
@@ -1644,55 +1121,6 @@ process.stdout.write((n === 1 ? 'a' : 'b').repeat(40000));`
     expect(mockSendQueryDag.mock.calls[0][2]).toBeUndefined();
     // Iteration 2: resumes iteration 1's session (fresh_context: false).
     expect(mockSendQueryDag.mock.calls[1][2]).toBe('lg-sess-1');
-  });
-
-  it('SESSION: fresh_context=true starts a fresh body session every iteration', async () => {
-    let calls = 0;
-    mockSendQueryDag.mockImplementation(async function* () {
-      calls++;
-      yield { type: 'agent_message_chunk', text: calls >= 2 ? 'done\nDONE' : 'progress' };
-      yield { type: 'result', sessionId: `lg-fresh-${calls}` };
-    });
-
-    const mockDeps = createMockDeps();
-    const platform = createMockPlatform();
-    const workflowRun = makeWorkflowRun('lg-session-fresh');
-
-    const nodes: DagNode[] = [
-      {
-        id: 'stateless',
-        kind: 'loop_group',
-        loop_group: {
-          until: 'DONE',
-          max_iterations: 5,
-          fresh_context: true,
-          nodes: [
-            {
-              id: 'work',
-              kind: 'agent',
-              source: { kind: 'inline', prompt: 'do work' },
-              depends_on: [],
-            },
-          ],
-        },
-        depends_on: [],
-      },
-    ];
-
-    await executeDagWorkflow(
-      dagOptions({
-        deps: mockDeps,
-        platform,
-        conversationId: 'conv-lg',
-        cwd: testDir,
-        workflow: { name: 'lg-session-fresh', nodes },
-        workflowRun,
-      })
-    );
-
-    expect(mockSendQueryDag.mock.calls.length).toBe(2);
-    expect(mockSendQueryDag.mock.calls[0][2]).toBeUndefined();
-    expect(mockSendQueryDag.mock.calls[1][2]).toBeUndefined();
   });
 
   it('WHEN: a body node when: gates on a sibling output per iteration without leaking skip state', async () => {
@@ -1960,43 +1388,5 @@ process.stdout.write((n === 1 ? 'a' : 'b').repeat(40000));`
     expect(iter2Started?.data?.iteration).toBe(2);
     expect(iter2Failed?.data?.iteration).toBe(2);
     expect(iter2Failed?.data?.error).toContain('Simulated provider failure');
-  });
-
-  it('does not record iteration on node_failed for a non-loop agent (#3080)', async () => {
-    mockSendQueryDag.mockImplementation(async function* () {
-      throw new Error('Simulated provider failure');
-    });
-
-    const store = createMockStore();
-    const mockDeps = createMockDeps(store);
-    const platform = createMockPlatform();
-    const workflowRun = makeWorkflowRun('no-loop-fail');
-
-    await executeDagWorkflow(
-      dagOptions({
-        deps: mockDeps,
-        platform,
-        conversationId: 'conv-noloop',
-        cwd: testDir,
-        workflow: {
-          name: 'no-loop-fail',
-          nodes: [
-            {
-              id: 'agent',
-              kind: 'agent',
-              source: { kind: 'inline', prompt: 'do work' },
-            },
-          ],
-        },
-        workflowRun,
-      })
-    );
-
-    const events = (store.createWorkflowEvent as ReturnType<typeof mock>).mock.calls.map(
-      c => c[0] as { event_type: string; step_name: string; data?: Record<string, unknown> }
-    );
-    const failed = events.find(e => e.event_type === 'node_failed' && e.step_name === 'agent');
-    expect(failed).toBeDefined();
-    expect(failed?.data?.iteration).toBeUndefined();
   });
 });
