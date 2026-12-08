@@ -308,6 +308,27 @@ describe('workflowStatusCommand', () => {
     for (const line of lines) expect(printed).toContain(`  ${line.replace(/ \(running .*$/u, '')}`);
   });
 
+  it('advises approve and reject at a plain gate', async () => {
+    mockListDashboardRuns.mockResolvedValueOnce(
+      statusRuns([
+        {
+          id: 'run-plain',
+          workflow_name: 'implement',
+          working_path: '/repo',
+          status: 'paused',
+          started_at: new Date(),
+          active_nodes: [],
+          queued_nodes: [],
+          metadata: { approval: { nodeId: 'review', message: 'Ready?' } },
+        },
+      ])
+    );
+    await workflowStatusCommand(createTestWorkflowHost(), '/repo', { all: true });
+    const printed = consoleSpy.mock.calls.flat().join('\n');
+    expect(printed).toContain('`archon workflow approve run-plain [text]`');
+    expect(printed).toContain('`archon workflow reject run-plain <reason>`');
+  });
+
   it("advises a gate's authored decisions, never approve", async () => {
     mockListDashboardRuns.mockResolvedValueOnce(
       statusRuns([

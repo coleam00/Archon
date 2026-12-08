@@ -128,6 +128,23 @@ describe('runAttentionLines', () => {
     ]);
   });
 
+  test('a run blocked on fan-out sub-runs names each of them', () => {
+    expect(
+      runAttentionLines(CHAT, gateRun({ type: 'fan_out', childRunIds: ['child-1', 'child-2'] }))
+    ).toEqual(["Waiting on sub-runs child-1, child-2 at 'review'; continues when they finish"]);
+  });
+
+  test('pinned gate answers carry the occurrence of the pause shown', () => {
+    const lines = runAttentionLines(
+      CLI_WORKFLOW_SURFACE,
+      gateRun({ pauseId: 'gate-1', decisionsAuthored: true, decisions: [{ id: 'ship' }] }),
+      { pinGateAnswers: true }
+    );
+    expect(lines).toContain(
+      'ship: `archon workflow respond run-1 ship --occurrence gate-1 [text]`'
+    );
+  });
+
   test('a terminal run needs nothing', () => {
     expect(runAttentionLines(CHAT, { id: ID, status: 'completed', metadata: {} })).toEqual([]);
   });

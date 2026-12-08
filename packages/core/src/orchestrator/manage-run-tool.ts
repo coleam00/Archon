@@ -129,7 +129,7 @@ const INPUT_SCHEMA = defineNativeToolInputSchema({
     decision: {
       kind: 'string',
       description:
-        "Required for action=respond: the decision id the paused gate declared, or the option id of a paused attention wait (call action=get to see them — the run detail lists 'gate: decisions: ...' or the wait's options when applicable). 'approve'/'reject' work here too, but prefer the dedicated approve/reject actions for those — respond is for a gate whose declared decisions include something else (e.g. 'revise', 'escalate'). An id the gate did not declare fails with the actual options.",
+        "Required for action=respond: the decision id the paused gate declared, or the option id of a paused attention wait (call action=get to see them — the run detail lists each declared decision with its `respond <id> <decision>` command, or the wait's options). 'approve'/'reject' work here too, but prefer the dedicated approve/reject actions for those — respond is for a gate whose declared decisions include something else (e.g. 'revise', 'escalate'). An id the gate did not declare fails with the actual options.",
     },
     decisions: {
       kind: 'string',
@@ -342,6 +342,10 @@ function formatAttentionFacts(run: WorkflowRun): string[] {
       `occurrence: ${attention.occurrence}`,
       `form: ${attention.form}`,
       ...attentionChoiceSummary(attention),
+      // The shared lines spell multi_select as a CLI command; this tool takes the ids itself.
+      ...(attention.form === 'multi_select'
+        ? ['answer with this tool: action=respond, decisions=<JSON array of option ids>']
+        : []),
     ];
     const wait = pausedAttentionWait(run);
     if (wait !== undefined) {

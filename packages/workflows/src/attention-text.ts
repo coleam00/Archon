@@ -307,23 +307,27 @@ export function stalledCallLines(
 
 /**
  * How a gate is answered on `surface`: each decision its author declared, else approve and
- * reject. The commands are unformatted; a caller adds its own markup.
+ * reject. The commands are unformatted; a caller adds its own markup. With `occurrence`, each
+ * command is pinned to that pause and refused once the run has moved to another one; only a
+ * surface that parses `--occurrence` (the CLI) may pass it.
  */
 export function gateAnswerChoices(
   surface: WorkflowCommandSurface,
   runId: string,
-  approval: ApprovalContext | undefined
+  approval: ApprovalContext | undefined,
+  occurrence?: string
 ): { choice: string; command: string }[] {
   const spell = (text: string): string => spellWorkflowCommand(surface, text);
+  const pin = occurrence === undefined ? '' : ` --occurrence ${occurrence}`;
   const declared = approval === undefined ? undefined : authoredGateDecisions(approval);
   if (declared !== undefined)
     return declared.map(d => ({
       choice: d.label === undefined ? d.id : `${d.label} (${d.id})`,
-      command: spell(`respond ${runId} ${d.id} [text]`),
+      command: spell(`respond ${runId} ${d.id}${pin} [text]`),
     }));
   return [
-    { choice: 'Approve', command: spell(`approve ${runId} [text]`) },
-    { choice: 'Reject', command: spell(`reject ${runId} <reason>`) },
+    { choice: 'Approve', command: spell(`approve ${runId}${pin} [text]`) },
+    { choice: 'Reject', command: spell(`reject ${runId}${pin} <reason>`) },
   ];
 }
 
@@ -336,10 +340,14 @@ const capitalize = (text: string): string => text.charAt(0).toUpperCase() + text
  *
  * An operator pause is read from the run because `runAttention` reports none for it. A run an
  * operator paused needs only a resume: any gate beside the pause is history.
+ *
+ * `pinGateAnswers` pins a gate's answer commands to the pause shown (see `gateAnswerChoices`),
+ * for a caller that printed that one pause and whose reader may act on it later.
  */
 export function runAttentionLines(
   surface: WorkflowCommandSurface,
-  run: RunAttentionInput
+  run: RunAttentionInput,
+  options: { pinGateAnswers?: boolean } = {}
 ): string[] {
   const cmd = (text: string): string => `\`${spellWorkflowCommand(surface, text)}\``;
   const pause = operatorPause(run);
@@ -367,7 +375,8 @@ export function runAttentionLines(
         ...gateAnswerChoices(
           surface,
           attention.respondTo.runId,
-          isApprovalContext(approval) ? approval : undefined
+          isApprovalContext(approval) ? approval : undefined,
+          options.pinGateAnswers === true ? attention.occurrence : undefined
         ).map(({ choice, command: answer }) => `${choice}: \`${answer}\``),
       ];
     }

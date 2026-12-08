@@ -596,8 +596,8 @@ describe('workflowRunCommand — progress rendering', () => {
       approval: { nodeId: 'review', message: 'Ready to proceed?', pauseId: 'gate-1', type },
     });
     expect(text).toContain("Waiting for a response at gate 'review': Ready to proceed?");
-    expect(text).toContain('Approve: `archon workflow approve run-ask [text]`');
-    expect(text).toContain('Reject: `archon workflow reject run-ask <reason>`');
+    expect(text).toContain('Approve: `archon workflow approve run-ask --occurrence gate-1 [text]`');
+    expect(text).toContain('Reject: `archon workflow reject run-ask --occurrence gate-1 <reason>`');
     expect(text).toContain('Read the full question: archon workflow attention run-ask');
   });
 
@@ -621,7 +621,7 @@ describe('workflowRunCommand — progress rendering', () => {
       },
     });
     expect(text).toContain("Waiting for a response at gate 'revise'");
-    expect(text).toContain('archon workflow approve run-ask [text]');
+    expect(text).toContain('archon workflow approve run-ask --occurrence loop-1 [text]');
   });
 
   it.each([

@@ -470,6 +470,7 @@ describe('manage_run — reads', () => {
       const out = await tool.handler({ action: 'get', runId: 'r1abcdef' });
       expect(out).toContain('options: lint, tests, build');
       expect(out).toContain('Choose one or more of: lint, tests, build');
+      expect(out).toContain('action=respond, decisions=<JSON array of option ids>');
     });
 
     test('records every chosen option id with the text', async () => {
@@ -599,6 +600,19 @@ describe('manage_run — reads', () => {
       for (const line of lines) expect(out).toContain(line.replace(/ \(running .*$/u, ''));
     }
   );
+
+  test('get advises approve and reject at a plain gate', async () => {
+    mockFindByPrefix.mockResolvedValue([
+      makeRun({
+        status: 'paused',
+        metadata: { approval: { nodeId: 'review', message: 'Ready?' } },
+      }),
+    ]);
+    const tool = buildManageRunTool({ actor: operator, operations, codebaseId: CODEBASE_ID });
+    const out = await tool.handler({ action: 'get', runId: 'r1abcdef' });
+    expect(out).toContain('`/workflow approve r1abcdef-1234 [text]`');
+    expect(out).toContain('`/workflow reject r1abcdef-1234 <reason>`');
+  });
 
   test('get advises the declared decisions, not approve', async () => {
     mockFindByPrefix.mockResolvedValue([makeRun(AUTHORED_DECISIONS_GATE_RUN)]);

@@ -237,7 +237,9 @@ export async function presentRunResult(
 }
 
 function printPausedRun(run: WorkflowRun | null, runId: string): void {
-  const lines = run === null ? [] : runAttentionLines(CLI_WORKFLOW_SURFACE, run);
+  // Answers printed here are for the pause this launch showed; a later one is refused.
+  const lines =
+    run === null ? [] : runAttentionLines(CLI_WORKFLOW_SURFACE, run, { pinGateAnswers: true });
   if (run === null || lines.length === 0) {
     // An unavailable row or unclassified pause must not invent an approval request.
     const detail = run === null ? ' — persisted pause details unavailable' : '';

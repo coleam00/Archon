@@ -641,6 +641,20 @@ describe('CommandHandler', () => {
         }
       );
 
+      test("advises a gate's authored decisions, never approve", async () => {
+        mockListDashboardRuns.mockResolvedValueOnce({
+          runs: [makeDashboardRun({ id: 'run-gate', ...AUTHORED_DECISIONS_GATE_RUN })],
+          total: 1,
+          counts: { ...EMPTY_DASHBOARD_COUNTS, all: 1, paused: 1 },
+        });
+
+        const result = await handleCommand(baseConversation, '/workflow status', operator);
+
+        expect(result.message).toContain('`/workflow respond run-gate ship [text]`');
+        expect(result.message).toContain('`/workflow respond run-gate rework [text]`');
+        expect(result.message).not.toContain('/workflow approve run-gate');
+      });
+
       test('should show no-active message when no workflows running', async () => {
         mockListDashboardRuns.mockResolvedValueOnce({
           runs: [],
