@@ -72,7 +72,7 @@ import type {
   RunEndedInputSource,
 } from '@archon/workflows/schemas/binding-input-source';
 import { loadWorkflows } from './workflow-list';
-import { loadedLine, otherCopyLine } from './pack-copies';
+import { loadedLine, otherCopyLine, refuseInstalledKeyForSourceFolder } from './pack-copies';
 import { assertWakeInputs } from './pack-binding-inputs';
 import { checkReplacedFiles } from './pack-replaced-files';
 import { withOneDefinitionsRead } from '@archon/core/workflows/definition-source';
@@ -408,6 +408,7 @@ async function findPack(
   const discovered = await loadWorkflows(cwd);
   const workflows = packWorkflows(discovered, packKey, cwd);
   const copies = await packCopies(discovered, liveSourceRoots(cwd), packKey);
+  if (explicitSource) await refuseInstalledKeyForSourceFolder(cwd, packKey, copies, discovered);
   const scope = await packBindingScope(liveSourceRoots(cwd), workflows);
   if (scope === undefined)
     throw new Error(
