@@ -1,16 +1,29 @@
+// @archon-test-isolated
 import { describe, expect, mock, spyOn, test } from 'bun:test';
-import { OpenAPIHono } from '@hono/zod-openapi';
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import * as paths from '@archon/paths';
+import { GIT_CREDENTIAL_PORT_ENV } from '@archon/paths/github-token-env';
+import { trackTempRoots } from '@archon/paths/test-utils';
 import { parseGitHubHost } from '@archon/git';
-import { createGitHubAppAuthProvider } from '@archon/core';
-import { OutsideTokenReachError } from '@archon/core/github-auth/errors';
 import {
   type GitHubTokenProject,
+  GIT_CREDENTIAL_ENV_KEY,
   formatGitCredential,
   hashGitCredentialSecret,
   newGitCredential,
 } from '@archon/workflows/run-git-credential-binding';
-import { type GitCredentialRun, registerGitCredentialRoute } from './git-credential-route';
-import { getLog } from './server-log';
+import { createMockLogger } from '../test/mocks/logger';
+
+const log = createMockLogger();
+mock.module('@archon/paths', () => ({ ...paths, createLogger: () => log }));
+
+const { createGitHubAppAuthProvider } = await import('./auth');
+const { OutsideTokenReachError } = await import('./errors');
+const { createGitCredentialHandler, parseGitCredentialPath, startGitCredentialSource } =
+  await import('./git-credential-source');
+type GitCredentialRun = import('./git-credential-source').GitCredentialRun;
 
 const RUN_ID = '0f1e2d3c-4b5a-6978-8a9b-0c1d2e3f4a5b';
 const engine = newGitCredential('engine');
@@ -28,16 +41,18 @@ function serve(webUrl = 'https://github.com', runRow: GitCredentialRun | null = 
     }
   );
   const readRun = mock(async (_runId: string) => runRow);
-  const app = new OpenAPIHono();
-  registerGitCredentialRoute(
-    app,
-    { github: { getGitHubHost: () => host, getProjectToken }, readRun },
-    hashGitCredentialSecret(engine.secret)
-  );
-  const ask = (body: Record<string, unknown>) =>
-    app.request('/internal/git-credential', { method: 'POST', body: JSON.stringify(body) });
-  return { ask, getProjectToken, readRun };
+  const handle = createGitCredentialHandler({
+    getProjectToken,
+    github: host,
+    readRun,
+    engineCredentialHash: hashGitCredentialSecret(engine.secret),
+  });
+  const ask = (body: Record<string, unknown>) => handle(post(body));
+  return { ask, handle, getProjectToken, readRun };
 }
+
+const post = (body: Record<string, unknown>, path = '/git-credential') =>
+  new Request(`http://127.0.0.1${path}`, { method: 'POST', body: JSON.stringify(body) });
 
 const runRow = (status: string, metadata: Record<string, unknown> = {}): GitCredentialRun => ({
   status,
@@ -52,7 +67,7 @@ const request = (path: string, credential?: string) => ({
   ...(credential === undefined ? {} : { credential }),
 });
 
-describe('/internal/git-credential', () => {
+describe('git credential source', () => {
   test('answers for the configured Enterprise host and refuses every other host', async () => {
     const { ask, getProjectToken } = serve('https://github.example.com:8443');
     const credential = formatGitCredential(engine);
@@ -121,27 +136,18 @@ describe('/internal/git-credential', () => {
     );
     const host = parseGitHubHost('https://github.com');
     if (!host) throw new Error('bad fixture host');
-    const app = new OpenAPIHono();
-    registerGitCredentialRoute(
-      app,
-      {
-        github: {
-          getGitHubHost: () => host,
-          getProjectToken: (project, requested) => provider.getProjectToken(project, requested),
-        },
-        readRun: async () => ({
-          ...runRow('running'),
-          project: { kind: 'folder', slug: 'services' },
-        }),
-      },
-      hashGitCredentialSecret(engine.secret)
-    );
+    const handle = createGitCredentialHandler({
+      getProjectToken: (project, requested) => provider.getProjectToken(project, requested),
+      github: host,
+      readRun: async () => ({
+        ...runRow('running'),
+        project: { kind: 'folder', slug: 'services' },
+      }),
+      engineCredentialHash: hashGitCredentialSecret(engine.secret),
+    });
     const fetchSpy = spyOn(globalThis, 'fetch');
     try {
-      const answered = await app.request('/internal/git-credential', {
-        method: 'POST',
-        body: JSON.stringify(request('acme/api', formatGitCredential(run))),
-      });
+      const answered = await handle(post(request('acme/api', formatGitCredential(run))));
       expect(answered.status).toBe(403);
       expect(fetchSpy).not.toHaveBeenCalled();
     } finally {
@@ -189,14 +195,103 @@ describe('/internal/git-credential', () => {
   });
 
   test('a refusal is logged without the secret', async () => {
-    const warn = spyOn(getLog(), 'warn');
+    log.warn.mockClear();
+    const { ask } = serve(undefined, runRow('completed'));
+    await ask(request('acme/factory', formatGitCredential(run)));
+    expect(log.warn).toHaveBeenCalled();
+    expect(JSON.stringify(log.warn.mock.calls)).not.toContain(run.secret);
+  });
+
+  test('answers only POST /git-credential', async () => {
+    const { handle, getProjectToken } = serve();
+    const body = request('acme/demo', formatGitCredential(engine));
+    expect((await handle(post(body, '/internal/git-credential'))).status).toBe(404);
+    expect(
+      (await handle(new Request('http://127.0.0.1/git-credential', { method: 'GET' }))).status
+    ).toBe(404);
+    expect(getProjectToken).not.toHaveBeenCalled();
+  });
+});
+
+describe('parseGitCredentialPath', () => {
+  test.each([
+    ['alice/widgets', { owner: 'alice', repo: 'widgets' }],
+    ['alice/widgets.git', { owner: 'alice', repo: 'widgets' }],
+    // GitHub repo names are case-sensitive at the API layer.
+    ['Alice/Widgets', { owner: 'Alice', repo: 'Widgets' }],
+    ['alice-org/my.repo-1', { owner: 'alice-org', repo: 'my.repo-1' }],
+  ])('parses %s', (path, expected) => {
+    expect(parseGitCredentialPath(path)).toEqual(expected);
+  });
+
+  test('accepts dot-prefixed and inner-dot identities supported by URL registration', () => {
+    for (const identity of ['owner/.github-private', '.owner/repo', 'ow..ner/re..po']) {
+      const [owner, repo] = identity.split('/');
+      expect(parseGitCredentialPath(identity)).toEqual({ owner, repo });
+      expect(parseGitCredentialPath(`${identity}.git`)).toEqual({ owner, repo });
+    }
+  });
+
+  test('rejects anything that is not one owner/repo identity', () => {
+    for (const path of [
+      '',
+      'justowner',
+      'owner/repo/subpath',
+      '/alice/widgets',
+      'alice\0bad/widgets',
+      'alice/widgets\0bad',
+      'owner/.',
+      './repo',
+      'owner/..',
+      '../repo',
+      'owner/.../repo',
+      'owner/.git',
+      'owner/../repo',
+      'owner/repo/',
+      'owner/repo name',
+      'owner/repo%2Fsub',
+      'owner/repo\\sub',
+      'owner/repo?query',
+    ]) {
+      expect(parseGitCredentialPath(path)).toBeNull();
+    }
+  });
+});
+
+describe('startGitCredentialSource', () => {
+  const trackTempRoot = trackTempRoots();
+
+  test('binds loopback on an OS-chosen port and serves the engine credential it publishes', async () => {
+    const keys = ['ARCHON_HOME', GIT_CREDENTIAL_ENV_KEY, GIT_CREDENTIAL_PORT_ENV, 'GITHUB_URL'];
+    const saved = Object.fromEntries(keys.map(key => [key, process.env[key]]));
+    process.env.ARCHON_HOME = trackTempRoot(mkdtempSync(join(tmpdir(), 'archon-credsrc-')));
+    delete process.env.GITHUB_URL;
+    const serveSpy = spyOn(Bun, 'serve');
+    const getProjectToken = mock(async (_project: GitHubTokenProject) => 'ghs_engine');
+    const source = startGitCredentialSource({ getProjectToken });
     try {
-      const { ask } = serve(undefined, runRow('completed'));
-      await ask(request('acme/factory', formatGitCredential(run)));
-      expect(warn).toHaveBeenCalled();
-      expect(JSON.stringify(warn.mock.calls)).not.toContain(run.secret);
+      expect(serveSpy.mock.calls[0]?.[0]).toMatchObject({ hostname: '127.0.0.1', port: 0 });
+      expect(source.port).toBeGreaterThan(0);
+      expect(process.env[GIT_CREDENTIAL_PORT_ENV]).toBe(String(source.port));
+      const credential = process.env[GIT_CREDENTIAL_ENV_KEY];
+      expect(credential).toBeString();
+
+      const answered = await fetch(`http://127.0.0.1:${source.port}/git-credential`, {
+        method: 'POST',
+        body: JSON.stringify(request('acme/demo', credential)),
+      });
+      expect(await answered.json()).toEqual({ token: 'ghs_engine' });
+      expect(getProjectToken).toHaveBeenCalledWith(
+        { kind: 'repository', owner: 'acme', repo: 'demo' },
+        { owner: 'acme', repo: 'demo' }
+      );
     } finally {
-      warn.mockRestore();
+      source.stop();
+      serveSpy.mockRestore();
+      for (const key of keys) {
+        if (saved[key] === undefined) delete process.env[key];
+        else process.env[key] = saved[key];
+      }
     }
   });
 });

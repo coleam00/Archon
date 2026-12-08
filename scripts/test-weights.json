@@ -315,8 +315,7 @@
   },
   "@archon/docs-web": {
     "src/api.test.ts": 5.5,
-    "src/data/plugins.test.ts": 1,
-    "src/reverse-proxy.test.ts": 0.6
+    "src/data/plugins.test.ts": 1
   },
   "@archon/forge": {
     "src/": 42.7
@@ -447,7 +446,6 @@
     "src/chat-host/runtime.test.ts": 1.1,
     "src/chat-host/supervisor.test.ts": 7.8,
     "src/exit-after-telemetry-flush.test.ts": 2.3,
-    "src/github-auth-bootstrap.test.ts": 0.1,
     "src/host-command.binary.test.ts": 0.3,
     "src/host-command.test.ts": 1.5,
     "src/index.boot.test.ts": 0.6,

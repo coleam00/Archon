@@ -72,7 +72,6 @@ import {
   isPerUserGitHubEnabled,
   getDatabaseType,
   assertProviderKeysKeyAtBoot,
-  type IGitHubAppAuthProvider,
   type MergedConfig,
 } from '@archon/core';
 import { recordNodeProcessTrees } from '@archon/workflows/subprocess';
@@ -102,6 +101,7 @@ import {
 import { readArchonCommit } from '@archon/git/archon-commit';
 import { appVersion } from './app-version';
 import { registerServerRoutes } from './server-routes';
+import { startGitCredentialSource } from '@archon/core/github-auth/git-credential-source';
 import { getLog } from './server-log';
 
 export function handleUnhandledRejection(reason: unknown): void {
@@ -218,6 +218,9 @@ export async function startServer(opts: ServerOptions = {}): Promise<void> {
   let adapters = NO_PLATFORM_ADAPTERS;
   if (opts.skipPlatformAdapters) getLog().info('platform_adapters_skipped');
   else adapters = await startPlatformAdapters(adapterContext);
+  // In App mode, runs and the server's own git get their tokens from a loopback-only
+  // source, never from the public listener below.
+  if (adapters.githubAppAuthProvider) startGitCredentialSource(adapters.githubAppAuthProvider);
 
   // Fail fast on a misconfigured web-auth secret before binding a socket: when
   // web auth is enabled, BETTER_AUTH_SECRET must be long enough to be a real
@@ -240,7 +243,6 @@ export async function startServer(opts: ServerOptions = {}): Promise<void> {
   });
 
   const hostname = process.env.HOST || '0.0.0.0';
-  assertInternalEndpointBind(hostname, adapters.githubAppAuthProvider);
   warnWebAuthHeaderTrust(hostname);
 
   const server = Bun.serve({
@@ -251,8 +253,6 @@ export async function startServer(opts: ServerOptions = {}): Promise<void> {
   });
   // Bun reports no port only for a unix socket, which this server never binds.
   if (server.port === undefined) throw new Error('Server is listening without a TCP port');
-  // Children must use the bound socket, including explicit overrides and worktree ports.
-  process.env.ARCHON_PORT = String(server.port);
   getLog().info({ port: server.port, hostname }, 'server_listening');
 
   // Web background runs execute against a hidden worker conversation but deliver
@@ -526,38 +526,6 @@ async function createResourceStarts(): Promise<{
 
 const isLoopbackHost = (hostname: string): boolean =>
   hostname === '127.0.0.1' || hostname === 'localhost';
-
-/**
- * Security guardrail: /internal/git-credential hands out live installation
- * access tokens. Fail fast (not just WARN) when App mode is active and the
- * server is bound to a non-loopback interface — a WARN line in startup
- * logs is too easy to scroll past, and the failure mode is "anyone on the
- * network who can hit the port pulls a live token". Operators who deliberately
- * firewall externally (so loopback bind would block their reverse proxy's
- * upstream) can opt out via ARCHON_ALLOW_INTERNAL_ON_PUBLIC_BIND=1.
- *
- * Runs BEFORE Bun.serve so a rejected config never opens the listening
- * socket — even briefly — and `server_listening` is never logged.
- */
-function assertInternalEndpointBind(
-  hostname: string,
-  githubAppAuthProvider: IGitHubAppAuthProvider | null
-): void {
-  if (!githubAppAuthProvider || isLoopbackHost(hostname)) return;
-  if (process.env.ARCHON_ALLOW_INTERNAL_ON_PUBLIC_BIND === '1') {
-    getLog().warn({ hostname }, 'github_app.internal_endpoint_exposed_acknowledged');
-    return;
-  }
-  getLog().fatal({ hostname }, 'github_app.internal_endpoint_public_bind_rejected');
-  throw new Error(
-    'GitHub App mode is active but the server is bound to a non-loopback ' +
-      `interface (${hostname}). The /internal/git-credential endpoint hands out ` +
-      'live installation tokens — exposing it would leak credentials to the network. ' +
-      'Either bind to 127.0.0.1 (HOST=127.0.0.1), or, if your reverse proxy already ' +
-      'drops /internal/* and the upstream needs a non-loopback bind, opt out by ' +
-      'setting ARCHON_ALLOW_INTERNAL_ON_PUBLIC_BIND=1.'
-  );
-}
 
 /**
  * Security guardrail (advisory): the web identity header (ARCHON_WEB_AUTH_HEADER,

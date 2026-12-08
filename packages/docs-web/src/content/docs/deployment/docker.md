@@ -188,7 +188,7 @@ A Web UI on a public domain needs a login. Choose one of these:
 - **Caddy basic auth:** the browser's own login prompt, with no extra container.
 - **Form login sidecar:** a styled login page and a session cookie, served by the `auth-service` container.
 
-Use one Caddy option at a time, not both. Caddy always leaves `/webhooks/*` and `/api/health` open, and webhooks verify their own signatures. Caddy answers `/internal/*` with a 404 and never forwards it.
+Use one Caddy option at a time, not both. Caddy always leaves `/webhooks/*` and `/api/health` open, and webhooks verify their own signatures.
 
 ### Caddy basic auth
 

@@ -35,7 +35,7 @@ always matches the checkout.
 A run that an older Archon started can lose access it needs once the new
 version is running. For example, a GitHub App token request is bound to the
 run that makes it, and a run started before that binding existed gets no
-token until it is resumed ([who the endpoint answers](/adapters/github-app-setup/#who-the-endpoint-answers)).
+token until it is resumed ([who the credential source answers](/adapters/github-app-setup/#who-the-credential-source-answers)).
 Resuming a run gives it a fresh credential. So let the install go quiet before
 you update, and resume what waited afterward:
 

@@ -82,8 +82,8 @@ function secretValues(extra: readonly string[], minEnvLength: number): string[] 
  * A GitHub App installation token, matched by GitHub's documented `ghs_` prefix. In the
  * server process registration at mint covers these. A run hosted by a CLI process
  * (`archon workflow run`, a detached run) cannot: its `gh` shim fetches a fresh token from
- * the server's `/internal/git-credential` endpoint, so the token is minted in another
- * process and reaches this one only in the output it then redacts.
+ * another process's git credential source, so the token is minted in that process and
+ * reaches this one only in the output it then redacts.
  */
 const GITHUB_INSTALLATION_TOKEN = /\bghs_[A-Za-z0-9]{20,}/g;
 

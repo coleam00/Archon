@@ -158,9 +158,6 @@
       "src/boot/cleanup-env.test.ts"
     ],
     [
-      "src/github-auth-bootstrap.test.ts"
-    ],
-    [
       "src/routes/auth-poll-status.test.ts"
     ],
     [

@@ -1,3 +1,4 @@
+import { GIT_CREDENTIAL_PORT_ENV } from '@archon/paths/github-token-env';
 import { beforeAll, afterAll, expect, test as bunTest } from 'bun:test';
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -185,7 +186,7 @@ test('App-owned installation credentials refresh through the run gh shim on ever
     GITHUB_TOKEN: 'ghs_expired',
     ARCHON_GITHUB_APP_REPO: 'coleam00/Archon',
     ARCHON_GITHUB_APP_URL: 'https://github.com',
-    ARCHON_PORT: '3090',
+    [GIT_CREDENTIAL_PORT_ENV]: '3090',
   };
   for (let operation = 0; operation < 2; operation++) {
     const result = await read(env, 'cli-secret', 'app');
@@ -200,7 +201,7 @@ test("an Enterprise Server run's installation credential refreshes through the s
     GH_TOKEN: 'ghs_expired',
     ARCHON_GITHUB_APP_REPO: 'coleam00/Archon',
     ARCHON_GITHUB_APP_URL: 'https://github.example.com',
-    ARCHON_PORT: '3090',
+    [GIT_CREDENTIAL_PORT_ENV]: '3090',
   };
   const result = await read(
     env,
@@ -223,7 +224,7 @@ test('a caller whose credential environment is a resolved run environment refres
     GH_TOKEN: 'ghs_expired',
     ARCHON_GITHUB_APP_REPO: 'coleam00/Archon',
     ARCHON_GITHUB_APP_URL: 'https://github.com',
-    ARCHON_PORT: '3090',
+    [GIT_CREDENTIAL_PORT_ENV]: '3090',
     PATH: root,
     HOME: root,
     GH_CONFIG_DIR: root,
@@ -248,7 +249,7 @@ test('personal tokens and credential scrubs never use App refresh or the host lo
   const app = {
     ARCHON_GITHUB_APP_REPO: 'coleam00/Archon',
     ARCHON_GITHUB_APP_URL: 'https://github.com',
-    ARCHON_PORT: '3090',
+    [GIT_CREDENTIAL_PORT_ENV]: '3090',
   };
   const personal = await read({ ...app, GH_TOKEN: 'ghp_personal' }, 'ghp_personal', 'app');
   expect(personal.response.ok).toBe(true);
