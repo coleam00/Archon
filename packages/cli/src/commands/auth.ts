@@ -15,7 +15,7 @@ import {
   GithubIdentityConflictError,
 } from '@archon/core';
 import * as userDb from '@archon/core/db/users';
-import { requireCliUser } from '../utils/cli-user';
+import { cliUserOrReport } from '../utils/cli-user';
 
 let cachedLog: ReturnType<typeof createLogger> | undefined;
 function getLog(): ReturnType<typeof createLogger> {
@@ -33,7 +33,9 @@ export async function authGithubCommand(): Promise<number> {
     return 1;
   }
 
-  const { cliId, user } = await requireCliUser(userDb);
+  const resolved = await cliUserOrReport(userDb);
+  if (!resolved) return 1;
+  const { cliId, user } = resolved;
   console.log(`Opening device flow for user_id: ${cliId}`);
 
   try {

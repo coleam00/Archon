@@ -1,4 +1,8 @@
 import { describe, it, expect } from 'bun:test';
+import { mkdtemp } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { removeTempTree } from '@archon/paths/test-utils';
 import { checkConnectedProviders, type ProviderDeps } from './doctor-connected-providers';
 
 describe('checkConnectedProviders', () => {
@@ -42,6 +46,34 @@ describe('checkConnectedProviders', () => {
       })
     );
     expect(looked).toEqual(['bob']);
+  });
+
+  it('with its own database wiring, leaves an unknown identity without a user', async () => {
+    const saved = { home: process.env.ARCHON_HOME, db: process.env.DATABASE_URL };
+    const root = await mkdtemp(join(tmpdir(), 'archon-doctor-credentials-'));
+    process.env.ARCHON_HOME = root;
+    process.env.DATABASE_URL = '';
+    const { closeDatabase } = await import('@archon/core/db/connection');
+    const { findUserByPlatformIdentity } = await import('@archon/core/db/users');
+    await closeDatabase();
+    try {
+      const result = await checkConnectedProviders({ ARCHON_USER_ID: 'doctor-unknown' });
+      expect(result).toMatchObject({
+        status: 'skip',
+        message: expect.stringContaining('none connected'),
+      });
+      expect(await findUserByPlatformIdentity('cli', 'doctor-unknown')).toBeNull();
+    } finally {
+      await closeDatabase();
+      for (const [key, value] of [
+        ['ARCHON_HOME', saved.home],
+        ['DATABASE_URL', saved.db],
+      ] as const) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+      await removeTempTree(root);
+    }
   });
 
   it('reports none connected for an identity with no user, without creating one', async () => {

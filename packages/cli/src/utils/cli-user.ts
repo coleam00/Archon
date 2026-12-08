@@ -8,23 +8,52 @@ export function resolveCliUserId(env: NodeJS.ProcessEnv = process.env): string |
   return sys || null;
 }
 
+/** No CLI identity resolves: `ARCHON_USER_ID`, `$USER` and `$USERNAME` are all unset or blank. */
+export class CliIdentityMissingError extends Error {
+  constructor() {
+    super('Could not determine your CLI identity. Set ARCHON_USER_ID or $USER.');
+    this.name = 'CliIdentityMissingError';
+  }
+}
+
 /** The CLI identity, or throw: for commands that cannot act without one. */
 export function requireCliUserId(env: NodeJS.ProcessEnv = process.env): string {
   const cliId = resolveCliUserId(env);
-  if (!cliId)
-    throw new Error('Could not determine your CLI identity. Set ARCHON_USER_ID or $USER.');
+  if (!cliId) throw new CliIdentityMissingError();
   return cliId;
+}
+
+/** Where a CLI identity's user is found or created: the users db module or a host store. */
+interface CliUserStore<U> {
+  findOrCreateUserByPlatformIdentity(platform: 'cli', id: string, displayName?: string): Promise<U>;
 }
 
 /**
  * The CLI identity and the user it maps to, created on first use as any CLI identity is.
  * `U` is the store's own user type: the db module returns `User`, a host store `User | null`.
  */
-export async function requireCliUser<U>(users: {
-  findOrCreateUserByPlatformIdentity(platform: 'cli', id: string, displayName?: string): Promise<U>;
-}): Promise<{ cliId: string; user: U }> {
+export async function requireCliUser<U>(
+  users: CliUserStore<U>
+): Promise<{ cliId: string; user: U }> {
   const cliId = requireCliUserId();
   return { cliId, user: await users.findOrCreateUserByPlatformIdentity('cli', cliId, cliId) };
+}
+
+/**
+ * `requireCliUser` for commands that print their own failure and exit 1 (`archon ai`,
+ * `archon auth github`): null after printing that there is no identity, in the wording
+ * these commands have always used. Any other failure still throws.
+ */
+export async function cliUserOrReport<U>(
+  users: CliUserStore<U>
+): Promise<{ cliId: string; user: U } | null> {
+  try {
+    return await requireCliUser(users);
+  } catch (error) {
+    if (!(error instanceof CliIdentityMissingError)) throw error;
+    console.error('Could not determine your CLI identity. Set ARCHON_USER_ID (or $USER).');
+    return null;
+  }
 }
 
 /** Who a CLI start runs as, in the kinds every surface uses. Not the actor of a run action. */
