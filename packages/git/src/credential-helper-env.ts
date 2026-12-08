@@ -2,9 +2,13 @@
  * The command-scoped git config, through GIT_CONFIG_PARAMETERS, that decides which
  * credential helpers git asks for the GitHub host. Nothing here writes a config file.
  */
+import { execFile } from 'node:child_process';
 import { resolve } from 'node:path';
+import { promisify } from 'node:util';
 import { getArchonHome } from '@archon/paths';
 import { resolveGitHubHost } from './github-host';
+
+const execFileAsync = promisify(execFile);
 
 /** One `key=value` entry as git writes it into GIT_CONFIG_PARAMETERS: single-quoted. */
 export function gitConfigParameter(key: string, value: string): string {
@@ -75,15 +79,50 @@ export function archonCredentialHelperPath(): string {
   return resolve(getArchonHome(), 'bin', 'git-credential-archon');
 }
 
+/** Subcommands that talk to a remote, so may ask a credential helper and store its answer. */
+const REMOTE_SUBCOMMANDS = new Set(['fetch', 'pull', 'push', 'ls-remote', 'remote']);
+
+/** The subcommand of a git argument list and the `-C` directory before it, if any. */
+function gitInvocation(args: readonly string[]): { subcommand?: string; dir?: string } {
+  let dir: string | undefined;
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (arg === '-C') dir = args[++i];
+    else if (arg === '-c') i++;
+    else if (!arg.startsWith('-')) return { subcommand: arg, dir };
+  }
+  return { dir };
+}
+
 /**
- * The env for a git command Archon itself runs. When the command's env carries an Archon
- * git credential and the server's port, the GitHub App's endpoint is how it authenticates:
- * its git asks Archon's helper and no other for the GitHub host, so no inherited helper
- * (the macOS keychain, `gh auth git-credential`) answers for it or stores the token after
- * it. Without both, the env is returned unchanged: the command authenticates as its caller.
- * Per call, so the processes Archon starts inherit nothing from it.
+ * The env for a git command Archon itself runs. In an App-mode server (the env carries an
+ * Archon git credential and the server's port), a remote command in a checkout where Archon
+ * registered its helper for the GitHub host asks that helper and no other: no inherited
+ * helper (the macOS keychain, `gh auth git-credential`) answers for it, or stores the
+ * installation token after it. Every other command, and every checkout without Archon's
+ * helper, keeps its env unchanged and authenticates as before, with the operator's own
+ * credentials. Per call, so the processes Archon starts inherit nothing from it.
  */
-export function engineGitEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+export async function engineGitEnv(
+  args: readonly string[],
+  options: { cwd?: string; env?: NodeJS.ProcessEnv }
+): Promise<NodeJS.ProcessEnv> {
+  const env = options.env ?? process.env;
   if (!env.ARCHON_GIT_CREDENTIAL || !env.ARCHON_PORT) return env;
+  const { subcommand, dir } = gitInvocation(args);
+  if (!subcommand || !REMOTE_SUBCOMMANDS.has(subcommand)) return env;
+  const helperKey = `credential.${resolveGitHubHost(env).webUrl}.helper`;
+  const command = credentialHelperCommand(archonCredentialHelperPath());
+  // The checkout's helper list, or the call's own (a run's env names Archon's helper too).
+  const configured = await execFileAsync('git', ['config', '--get-all', helperKey], {
+    cwd: dir === undefined ? options.cwd : resolve(options.cwd ?? '.', dir),
+    env,
+    windowsHide: true,
+  }).then(
+    ({ stdout }) => stdout.split(/\r?\n/).includes(command),
+    // Exit 1 when the key is unset; any other failure leaves the command as it was.
+    () => false
+  );
+  if (!configured) return env;
   return { ...env, ...archonCredentialHelperEnv(archonCredentialHelperPath(), 'none', env) };
 }

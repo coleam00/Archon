@@ -218,7 +218,7 @@ export async function execFileAsync(
   const { input, ...callerOptions } = options ?? {};
   const execOptions =
     cmd === 'git'
-      ? { ...callerOptions, env: engineGitEnv(callerOptions.env ?? process.env) }
+      ? { ...callerOptions, env: await engineGitEnv(args, callerOptions) }
       : callerOptions;
   const pending = promisifiedExecFile(cmd, args, { windowsHide: true, ...execOptions });
   let inputError: Error | undefined;

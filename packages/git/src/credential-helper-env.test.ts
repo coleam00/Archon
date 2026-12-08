@@ -1,16 +1,20 @@
 import { describe, expect, test } from 'bun:test';
+import { spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
-import { engineGitEnv } from './credential-helper-env';
-import { execFileAsync } from './exec';
+import {
+  archonCredentialHelperPath,
+  credentialHelperCommand,
+  engineGitEnv,
+} from './credential-helper-env';
 
 const trackTempRoot = trackTempRoots();
 
-describe("Archon's own git", () => {
+describe("Archon's own git in an App-mode server", () => {
   /** A host whose global config has a helper that records every `store`, as the keychain does. */
-  function hostWithStoringHelper(): { env: NodeJS.ProcessEnv; stored: string } {
+  function host(): { env: NodeJS.ProcessEnv; stored: string } {
     const home = trackTempRoot(mkdtempSync(join(tmpdir(), 'archon-engine-git-home-')));
     const stored = join(home, 'stored');
     writeFileSync(
@@ -24,45 +28,62 @@ describe("Archon's own git", () => {
       XDG_CONFIG_HOME: join(home, '.config'),
       GIT_CONFIG_NOSYSTEM: '1',
       GITHUB_URL: '',
+      ARCHON_GIT_CREDENTIAL: 'engine.placeholder',
+      ARCHON_PORT: '3090',
     };
     return { env, stored };
   }
 
-  // What git does after a fetch or push that authenticated with an installation token.
-  const approve = (env: NodeJS.ProcessEnv): Promise<unknown> =>
-    execFileAsync('git', ['credential', 'approve'], {
+  /** A checkout, with Archon's helper registered for the GitHub host as a managed clone has. */
+  function checkout(env: NodeJS.ProcessEnv, managed: boolean): string {
+    const repo = trackTempRoot(mkdtempSync(join(tmpdir(), 'archon-engine-git-repo-')));
+    spawnSync('git', ['init', '-q', repo], { env });
+    if (managed) {
+      const helper = credentialHelperCommand(archonCredentialHelperPath());
+      spawnSync('git', ['-C', repo, 'config', 'credential.https://github.com.helper', helper], {
+        env,
+      });
+    }
+    return repo;
+  }
+
+  // What git does after a fetch or push that authenticated: offer the credential to every helper.
+  const approve = (env: NodeJS.ProcessEnv, cwd: string): void => {
+    spawnSync('git', ['credential', 'approve'], {
+      cwd,
       env,
       input:
         'protocol=https\nhost=github.com\npath=acme/api.git\nusername=x-access-token\npassword=ghs_engine\n\n',
     });
+  };
 
-  test('in App mode, no inherited helper stores the token it used', async () => {
-    const { env, stored } = hostWithStoringHelper();
-    await approve(env);
-    expect(existsSync(stored)).toBe(true);
+  test("a remote command in a managed clone asks Archon's helper only, so nothing stores the token", async () => {
+    const { env, stored } = host();
+    const repo = checkout(env, true);
+    approve(env, repo);
+    expect(existsSync(stored)).toBe(true); // without the reset, the host helper stores it
+
+    const fetchEnv = await engineGitEnv(['fetch', 'origin'], { cwd: repo, env });
+    expect(fetchEnv.GIT_CONFIG_PARAMETERS).toStartWith("'credential.https://github.com.helper='");
+    const pushEnv = await engineGitEnv(['-C', repo, 'push', 'origin', 'main'], { env });
+    expect(pushEnv.GIT_CONFIG_PARAMETERS).toBe(fetchEnv.GIT_CONFIG_PARAMETERS);
+
     rmSync(stored);
-
-    await approve({ ...env, ARCHON_GIT_CREDENTIAL: 'engine.placeholder', ARCHON_PORT: '3090' });
+    approve(fetchEnv, repo);
     expect(existsSync(stored)).toBe(false);
   });
 
-  test('outside App mode its env is left as the caller gave it', () => {
-    const env = { PATH: '/bin', ARCHON_PORT: '3090' };
-    expect(engineGitEnv(env)).toBe(env);
-    const noPort = { PATH: '/bin', ARCHON_GIT_CREDENTIAL: 'engine.placeholder' };
-    expect(engineGitEnv(noPort)).toBe(noPort);
+  test("a checkout without Archon's helper keeps the operator's own credentials", async () => {
+    const { env } = host();
+    const repo = checkout(env, false);
+    expect(await engineGitEnv(['fetch', 'origin'], { cwd: repo, env })).toBe(env);
   });
 
-  test("in App mode it asks Archon's helper, and no other, for the GitHub host", () => {
-    const env = engineGitEnv({
-      GIT_CONFIG_PARAMETERS: "'core.autocrlf=false'",
-      ARCHON_GIT_CREDENTIAL: 'engine.placeholder',
-      ARCHON_PORT: '3090',
-      GITHUB_URL: '',
-    });
-    expect(env.GIT_CONFIG_PARAMETERS).toStartWith(
-      "'core.autocrlf=false' 'credential.https://github.com.helper=' 'credential.https://github.com.helper=!"
-    );
-    expect(env.GIT_CONFIG_PARAMETERS).toContain('git-credential-archon');
+  test('a local command, or git outside App mode, keeps its env', async () => {
+    const { env } = host();
+    const repo = checkout(env, true);
+    expect(await engineGitEnv(['status'], { cwd: repo, env })).toBe(env);
+    const pat = { ...env, ARCHON_GIT_CREDENTIAL: undefined };
+    expect(await engineGitEnv(['fetch', 'origin'], { cwd: repo, env: pat })).toBe(pat);
   });
 });
