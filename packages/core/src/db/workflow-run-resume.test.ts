@@ -11,6 +11,7 @@ mock.module('./connection', () => ({
   getDatabaseType: () => 'postgresql' as const,
 }));
 
+import { RESUMABLE_WORKFLOW_STATUSES } from '@archon/workflows/schemas/workflow-run';
 import { listResumableRunsByParentConversation } from './workflow-run-resume';
 
 // resumeWorkflowRun's CAS, audit event, cursors and loser behaviour are proved on SQLite and
@@ -25,8 +26,17 @@ describe('listResumableRunsByParentConversation', () => {
 
     expect(result).toEqual([mockWorkflowRun, olderRun]);
     const [query, params] = mockQuery.mock.calls[0] as [string, unknown[]];
-    expect(query).toContain("status IN ('failed', 'paused')");
+    // The resumable set is bound from the schema, so a status added to it needs no SQL edit.
+    expect(query).toMatch(/status IN \(\$4(, \$\d+)*\)/);
     expect(query).not.toContain('LIMIT');
-    expect(params).toEqual(['piv', 'conv-1', 'codebase-789']);
+    // The paused-first sort value is bound after the set, apart from its order.
+    expect(params).toEqual([
+      'piv',
+      'conv-1',
+      'codebase-789',
+      ...RESUMABLE_WORKFLOW_STATUSES,
+      'paused',
+    ]);
+    expect(query).not.toContain("'paused'");
   });
 });
