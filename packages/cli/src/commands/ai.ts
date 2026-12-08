@@ -57,7 +57,7 @@ import {
 } from '@archon/core';
 import { isRegisteredProvider, getProviderInfoList } from '@archon/providers';
 import {
-  TIER_NAMES,
+  aliasNameError,
   buildAiProfile,
   isTierName as isTierNameStrict,
   validEffortsForProvider,
@@ -501,21 +501,6 @@ export async function aiTierListCommand(json?: boolean): Promise<number> {
   }
 }
 
-/** Validate a custom alias name: must start with '@' and not shadow a tier keyword. */
-function validateAliasName(name: string): boolean {
-  if ((TIER_NAMES as readonly string[]).includes(name)) {
-    console.error(
-      `Alias name '${name}' is reserved (small/medium/large are tier keywords). Use a different name.`
-    );
-    return false;
-  }
-  if (!name.startsWith('@')) {
-    console.error(`Alias name '${name}' must start with '@' (e.g. '@${name}').`);
-    return false;
-  }
-  return true;
-}
-
 /** `archon ai alias set <@name> <provider> <model> [--effort <e>] [--scope user|install]` */
 export async function aiAliasSetCommand(
   name: string | undefined,
@@ -532,7 +517,11 @@ export async function aiAliasSetCommand(
     );
     return 1;
   }
-  if (!validateAliasName(name)) return 1;
+  const nameError = aliasNameError(name);
+  if (nameError !== null) {
+    console.error(nameError);
+    return 1;
+  }
   if (!validateEntryInputs(provider, effort)) return 1;
   const entry: RawAliasEntry = { provider, model, ...(effort ? { effort } : {}) };
   let dropped: DroppedUserAiPrefs | undefined;
