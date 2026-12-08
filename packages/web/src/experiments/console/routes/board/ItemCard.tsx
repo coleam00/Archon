@@ -21,14 +21,13 @@ import {
 import { NeedsYouLink } from '../../factory/NeedsYouLink';
 import { StalledLink } from '../../factory/StalledLink';
 import { relativeTime } from '../../lib/format';
-import { stuckLabel } from '../../primitives/run';
+import { runDetailPath, stuckLabel } from '../../primitives/run';
 import type { ItemRead } from '../../skills/items';
 import {
   CHIP,
   decisionReason,
   howItEnded,
   needsDecision,
-  runPath,
   runToOpen,
   stalledRunId,
   startHolder,
@@ -103,7 +102,7 @@ export function ItemCard({
       {open === undefined ? null : (
         <Link
           data-card-link
-          to={runPath(projectId, open.id)}
+          to={runDetailPath({ id: open.id, projectId })}
           aria-label={`${progress.keyText}: open its run log`}
           className="absolute inset-0 rounded-console-12"
         />
@@ -189,18 +188,18 @@ function CardActions({
         <NeedsYouLink projectId={projectId} itemKey={read.item.key} count={progress.needsYou} />
       )}
       {heldByRun === undefined ? null : (
-        <Link to={runPath(projectId, heldByRun.id)} className={CARD_BUTTON}>
+        <Link to={runDetailPath({ id: heldByRun.id, projectId })} className={CARD_BUTTON}>
           Its run waits for an answer
         </Link>
       )}
       {stuckRuns.map(({ id, label }) => (
-        <Link key={id} to={runPath(projectId, id)} className={CARD_BUTTON}>
+        <Link key={id} to={runDetailPath({ id: id, projectId })} className={CARD_BUTTON}>
           {label} · open its run
         </Link>
       ))}
       {stalledRun === undefined ? null : <StalledLink projectId={projectId} runId={stalledRun} />}
       {holder === undefined ? null : (
-        <Link to={runPath(projectId, holder)} className={CARD_BUTTON}>
+        <Link to={runDetailPath({ id: holder, projectId })} className={CARD_BUTTON}>
           Open the run holding it
         </Link>
       )}

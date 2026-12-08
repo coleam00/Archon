@@ -2,6 +2,7 @@
 import type { MouseEvent, ReactElement } from 'react';
 import { Link } from 'react-router';
 import type { RunAction, RunActions } from '../lib/use-run-actions';
+import { runDetailPath } from '../primitives/run';
 
 /**
  * Runs `onClick` without the click reaching a run card or row, which would open the run. Each
@@ -62,7 +63,7 @@ export function ActionFeedback({
           <>
             {' '}
             <Link
-              to={`/console/r/${encodeURIComponent(holder)}`}
+              to={runDetailPath({ id: holder, projectId: null })}
               // Inside a run card, which would open its own run instead.
               onClick={event => event.stopPropagation()}
               className="underline hover:text-text-primary"

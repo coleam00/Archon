@@ -221,7 +221,7 @@ describe('an expanded card', () => {
   });
 
   test('a run whose origin is not known shows no origin badge', () => {
-    expect(render({ ...titledRun, origin: 'unknown' }, true)).not.toContain('Origin:');
+    expect(render({ ...titledRun, origin: null }, true)).not.toContain('Origin:');
   });
 });
 

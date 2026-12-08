@@ -99,7 +99,7 @@ const ERROR_BLOCK = (msg: string): ReactElement => (
 /**
  * Direction-B chat row. Role-branched:
  *  - `user` → meta line + right-aligned outlined-magenta bubble (all lengths).
- *  - `assistant`/`system` → meta line + 30px gradient-ring avatar + soft
+ *  - `assistant` → meta line + 30px gradient-ring avatar + soft
  *    surface-elevated card containing the markdown body.
  *
  * Borders use inline `style.borderColor` because the console scope has a
@@ -108,12 +108,11 @@ const ERROR_BLOCK = (msg: string): ReactElement => (
  * `StreamCard.tsx`).
  */
 export function MessageItem({ message, variant = 'chat' }: MessageItemProps): ReactElement {
-  const kind = message.role;
   const content = message.content.trim();
   const clock = formatClock(message.timestamp);
   const log = variant === 'log';
 
-  if (kind === 'user') {
+  if (message.role === 'user') {
     return (
       <div className="flex flex-col items-end">
         <header className="mb-2 flex flex-row-reverse items-center gap-2.25 font-mono">
@@ -150,8 +149,6 @@ export function MessageItem({ message, variant = 'chat' }: MessageItemProps): Re
     );
   }
 
-  const label = kind === 'system' ? 'System' : 'Agent';
-
   return (
     <div className="flex flex-col">
       <header className="mb-2 flex items-center gap-2.25 font-mono">
@@ -162,7 +159,7 @@ export function MessageItem({ message, variant = 'chat' }: MessageItemProps): Re
             background: 'color-mix(in oklch, var(--brand-teal), transparent 88%)',
           }}
         >
-          {label}
+          Agent
         </span>
         <time
           dateTime={message.timestamp}

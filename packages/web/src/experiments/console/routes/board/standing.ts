@@ -240,9 +240,6 @@ export function startHolder(read: ItemRead): StartWait | null {
   return read.standing.state === 'queued' ? itemStartWait(read) : null;
 }
 
-export const runPath = (projectId: string, runId: string): string =>
-  `/console/p/${encodeURIComponent(projectId)}/r/${encodeURIComponent(runId)}`;
-
 /**
  * How a done item ended: its change merged, or the outcome that finished it in `outcomeOf`'s
  * words; Done when its run recorded none.
