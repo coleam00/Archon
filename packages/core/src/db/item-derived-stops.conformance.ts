@@ -8,6 +8,7 @@
 import { expect, test } from 'bun:test';
 import { projectKeyForCodebase } from '@archon/paths/archon-paths';
 import { listAttentionQueue } from '@archon/workflows/attention-queue';
+import { itemStoppedMetadata } from '@archon/workflows/schemas/run-metadata';
 import { CONFORMANCE_CODEBASE_ID } from '@archon/workflows/store-conformance';
 import { answerAttentionItem, withdrawAttentionItem } from '../operations/attention-items';
 import {
@@ -251,6 +252,50 @@ export function describeSqlDerivedItemStopConformance(makeHarness: () => Promise
       expect(await reads(ended)).toEqual({
         state: 'stopped',
         stops: [{ runId: ended, cancelled: true }],
+      });
+
+      // A stop that names a refused start waits on an open item it depends on as well: one
+      // dependency rule for every stop but a failure. It shows once the blocker merges.
+      await harness.store.recordItemLink({
+        projectKey,
+        fromKey: 'refused',
+        toKey: 'refused-blocker',
+        kind: 'depends_on',
+        via: 'cli',
+        by: { declared: 'maintainer' },
+        fromRun: null,
+      });
+      const refused = await createOnItem(harness, 'review', 'refused');
+      await harness.store.claimPendingWorkflowRun(refused);
+      await harness.store.completeWorkflowRun(
+        refused,
+        { duration_ms: 1 },
+        itemStoppedMetadata('Blocked.', {
+          refused: [
+            {
+              receiptId: 'receipt-1',
+              bindingId: 'build',
+              workflow: 'build',
+              reason: 'inputs_unmapped',
+              refusedAt: new Date().toISOString(),
+            },
+          ],
+        }),
+        { outcome: { kind: 'enum', value: 'blocked' } }
+      );
+      expect(await reads(refused)).toEqual({ state: 'waiting', stops: [] });
+      await harness.store.recordItemMerge({
+        projectKey,
+        key: 'refused-blocker',
+        change: 'https://example.test/pull/5',
+        commit: null,
+        at: new Date().toISOString(),
+        via: 'cli',
+        fromRun: null,
+      });
+      expect(await reads(refused)).toEqual({
+        state: 'stopped',
+        stops: [{ runId: refused, cancelled: undefined }],
       });
     } finally {
       await harness.close();

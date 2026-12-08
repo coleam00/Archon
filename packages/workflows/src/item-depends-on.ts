@@ -14,8 +14,8 @@ import { readItemState, type WorkOrderStore } from './work-order';
 
 /**
  * An item this one depends on through an active `depends_on`, with its state
- * (`readItemState`). While one is `open`, a completed stop of the item's last step that
- * names no refused start or limit is not listed in attention.
+ * (`readItemState`). While one is `open`, a stop of the item's last step that is no failure
+ * is not listed in attention, and the item stands `waiting`.
  */
 export const itemDependencySchema = z.object({
   item: workflowItemSchema,

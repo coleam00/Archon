@@ -759,7 +759,7 @@ test.serial(
         await invoke(host => workflowLinkCommand(host, projectRoot, request, true, callerEnv))
       );
     const waiting = await seedEnded('item-waiting', 'stopped');
-    // A refused start needs someone whatever the item waits on.
+    // A stop that names a refused start waits on the blocker too: one dependency rule.
     const refused = await seedEnded('item-refused', 'stopped', {
       refused: [
         {
@@ -779,8 +779,13 @@ test.serial(
     expect((await readItemJson('item-waiting')).dependsOn).toMatchObject([
       { item: { key: 'item-blocker' }, state: 'open' },
     ]);
-    expect(await stoppedRefs()).not.toContain(`stopped:${waiting}`);
-    expect(await stoppedRefs()).toContain(`stopped:${refused}`);
+    for (const [key, runId] of [
+      ['item-waiting', waiting],
+      ['item-refused', refused],
+    ] as const) {
+      expect(await stoppedRefs()).not.toContain(`stopped:${runId}`);
+      expect((await readItemJson(key)).standing).toMatchObject({ state: 'waiting' });
+    }
 
     // The blocker is ended and nothing starts on the waiting item: it is stopped again.
     succeeded(
@@ -804,6 +809,7 @@ test.serial(
     expect((await readItemJson('item-blocker')).workOrder).toMatchObject({ state: 'open' });
     expect((await readItemJson('item-waiting')).dependsOn).toMatchObject([{ state: 'ended' }]);
     expect(await stoppedRefs()).toContain(`stopped:${waiting}`);
+    expect(await stoppedRefs()).toContain(`stopped:${refused}`);
     // Standing reads the same rule as attention (`waitsOn`): an operator's end on the blocker
     // releases the item, and nothing moves it now but a decision.
     expect((await readItemJson('item-waiting')).standing).toMatchObject({ state: 'stopped' });
