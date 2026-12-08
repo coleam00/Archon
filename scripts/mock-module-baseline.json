@@ -1904,7 +1904,6 @@
       "copyWorktreeFiles",
       "getPrState",
       "isGeneratedTaskBranch",
-      "isPathWithinRoot",
       "readWorktreeBranchCreated",
       "readWorktreeCreationId",
       "recordWorktreeAdoption",
