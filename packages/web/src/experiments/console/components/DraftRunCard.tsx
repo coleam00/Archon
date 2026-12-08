@@ -624,7 +624,7 @@ export function DraftRunCard({ projectId, projectCwd }: DraftRunCardProps): Reac
                   placeholder={declared.default ?? (declared.required ? 'required' : 'optional')}
                   disabled={submitting}
                   aria-invalid={missingNames.includes(declared.name) || undefined}
-                  className="mt-1 w-full rounded-md border border-border aria-invalid:border-error bg-surface px-2.5 py-1.5 font-mono text-console-12 text-text-primary placeholder:text-text-tertiary focus:border-accent-bright/50 focus:outline-none focus:ring-[3px] focus:ring-accent-bright/10 disabled:opacity-50"
+                  className={`mt-1 w-full rounded-md border border-border ${missingNames.includes(declared.name) ? 'ring-1 ring-error' : ''} bg-surface px-2.5 py-1.5 font-mono text-console-12 text-text-primary placeholder:text-text-tertiary focus:border-accent-bright/50 focus:outline-none focus:ring-[3px] focus:ring-accent-bright/10 disabled:opacity-50`}
                 />
                 {missingNames.includes(declared.name) ? (
                   <span className="mt-0.5 block font-mono text-console-11 text-error">
