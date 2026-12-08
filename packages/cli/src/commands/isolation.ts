@@ -25,7 +25,6 @@ import {
   removeEnvironment,
   type RemoveEnvironmentResult,
 } from '@archon/core/services/cleanup/remove-environment';
-import { recordCleanupRemoval } from '@archon/core/services/cleanup/merged-sweep';
 import {
   checkRemoval,
   sweepRemoteTips,
@@ -140,7 +139,7 @@ type StaleEnvironment = Awaited<ReturnType<typeof isolationDb.findStaleEnvironme
 
 /**
  * Decides and removes one stale worktree through the owners the server's stale sweep
- * uses (checkRemoval, removeEnvironment, recordCleanupRemoval), so the two sweeps
+ * uses (checkRemoval, removeEnvironment and its typed outcome), so the two sweeps
  * cannot disagree on what may be removed or how a result counts.
  */
 async function cleanupStaleWorktree(
@@ -164,32 +163,30 @@ async function cleanupStaleWorktree(
     }
 
     const removal = await removeEnvironment(env, { release: check.release });
-    const result: CleanupOperationResult = {
-      removed: [],
-      skipped: [],
-      errors: [],
-      warnings: [],
-      releasedFailedRuns: [],
-    };
-    recordCleanupRemoval(result, env.branch_name, removal, check.released);
-    for (const { message } of result.warnings) console.log(`  Warning: ${message}`);
-    const [failure] = result.errors;
-    if (failure) {
-      console.error(`  Status: Failed - ${failure.error}`);
-      return 'failed';
+    for (const warning of removal.warnings) console.log(`  Warning: ${warning}`);
+    const { outcome } = removal;
+    switch (outcome.kind) {
+      case 'removed': {
+        const { released } = check;
+        console.log(
+          released
+            ? `  Status: Cleaned (failed run ${released.runId.slice(0, 8)} released: ${released.reason})`
+            : '  Status: Cleaned'
+        );
+        return 'cleaned';
+      }
+      case 'refused':
+      case 'held':
+        console.log(`  Status: Skipped — ${outcome.reason}`);
+        return 'skipped';
+      case 'incomplete':
+        console.error(`  Status: Failed - ${outcome.reason}`);
+        return 'failed';
+      default: {
+        const unhandled: never = outcome;
+        throw new Error(`unhandled removal outcome ${JSON.stringify(unhandled)}`);
+      }
     }
-    const [skip] = result.skipped;
-    if (skip) {
-      console.log(`  Status: Skipped — ${skip.reason}`);
-      return 'skipped';
-    }
-    const [released] = result.releasedFailedRuns;
-    console.log(
-      released
-        ? `  Status: Cleaned (failed run ${released.runId.slice(0, 8)} released: ${released.reason})`
-        : '  Status: Cleaned'
-    );
-    return 'cleaned';
   } catch (error) {
     const err = error as Error;
     getLog().warn({ err, envId: env.id, path: env.working_path }, 'stale_cleanup_failed');

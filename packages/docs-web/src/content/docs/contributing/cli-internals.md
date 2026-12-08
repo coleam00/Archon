@@ -283,7 +283,8 @@ archon isolation cleanup [days] (default: 7)
   │              │    ├─ Skip if anything holds it now (holder read inside the claim)
   │              │    ├─ Skip if uncommitted changes appeared since the check
   │              │    └─ provider.destroy; mark destroyed only after complete removal
-  │              └─ recordCleanupRemoval classifies the result: cleaned, skipped or failed
+  │              └─ Print its typed outcome: removed is Cleaned, refused or held is Skipped,
+  │                   incomplete is Failed
   │
   └─ cleanupContainerEnvironments(days), even when no worktrees are stale
        ├─ Skip containers owned by resumable runs

@@ -85,6 +85,10 @@ function recordRemoval(
     case 'incomplete':
       report.errors.push({ id: envId, error: outcome.reason });
       return;
+    default: {
+      const unhandled: never = outcome;
+      throw new Error(`unhandled removal outcome ${JSON.stringify(unhandled)}`);
+    }
   }
 }
 

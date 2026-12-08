@@ -54,6 +54,10 @@ export function recordCleanupRemoval(
     case 'incomplete':
       result.errors.push({ branchName, error: outcome.reason });
       return;
+    default: {
+      const unhandled: never = outcome;
+      throw new Error(`unhandled removal outcome ${JSON.stringify(unhandled)}`);
+    }
   }
 }
 
