@@ -489,11 +489,17 @@ function runWorkflowLevelOptions(
   };
 }
 
-/** What this pass does with each top-level node, from what earlier passes left. Reads only. */
+/**
+ * What this pass does with each top-level node, from what earlier passes left. Reads only.
+ * A fresh pass has no earlier one: every node runs, and run start checks every node.
+ */
 function planRunReplay(
   { workflow, workflowRun, priorCompletedNodes, replayedFailures }: ExecuteDagWorkflowOptions,
   restored: RestoredRunState
 ): ReplayPlan {
+  if (priorCompletedNodes === undefined && replayedFailures === undefined) {
+    return planReplay(workflow.plan.layers);
+  }
   return planReplay(workflow.plan.layers, {
     completedNodes: priorCompletedNodes ?? new Map(),
     replayedFailures,

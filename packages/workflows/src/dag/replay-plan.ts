@@ -11,8 +11,9 @@ import type { PersistedNodeOutput, PriorFailedNode } from '../store';
 import type { LoopBodyScope } from './loop-scope';
 import { getStaleCachedDependencies } from './stale-dependencies';
 import {
-  checkComposedBlockBoundaries,
+  type BoundaryAdmission,
   checkTriggerRule,
+  composedBoundaryAdmission,
   type TriggerRuleDecision,
 } from './trigger-rule';
 
@@ -22,8 +23,8 @@ export type NodeFate =
   /** An earlier pass failed it and later nodes ran on the failure: the failure is replayed. */
   | 'replay_failure'
   /**
-   * Everything it reads is fixed and its include boundary or trigger rule already rules it
-   * out: the walker admits it live and records the same skip.
+   * Its include boundary or trigger rule already rules it out on values fixed before the
+   * pass: the walker admits it live and records the skip.
    */
   | 'skip'
   /** No earlier success, or `always_run`: it is admitted as on a fresh pass. */
@@ -100,21 +101,28 @@ export function priorSuccessFate(
 }
 
 /**
- * Plan a pass over `layers`, read-only. Without `prior` every node runs. With it, a node is
- * settled (`reuse` or `skip`) only when every dependency's value is fixed before the pass
- * starts: a dependency that does not dispatch and whose own dependencies are fixed. The
- * loader keeps every ref these decisions read (`depends_on`, composed boundaries) upstream,
- * so such a node is judged on exactly the values the walker will hold when it reaches it.
- * Any other node runs, or may run when an earlier pass completed it.
+ * Plan a pass over `layers`, read-only. Without `prior` every node runs. With it, each node is
+ * judged on the values the walker will hold when it reaches it. A value is fixed when its
+ * node does not dispatch and every value that node read was fixed; the others are unresolved.
+ * The loader keeps every ref these decisions read (`depends_on`, composed boundaries)
+ * upstream, so a decision on fixed values alone is the walker's decision. A node is reused
+ * or skipped only then, or skipped when an include boundary rules it out on fixed values
+ * whatever the unresolved ones turn out to be. Any other node runs, or may run when an
+ * earlier pass completed it.
  */
 export function planReplay(layers: GraphPlan['layers'], prior?: PriorPass): ReplayPlan {
   const plan = new Map<string, NodeFate>();
-  const outputs = new Map(prior?.nodeOutputs);
+  if (prior === undefined) {
+    for (const node of layers.flat()) plan.set(node.id, 'run');
+    return plan;
+  }
+  const outputs = new Map(prior.nodeOutputs);
   const fixed = new Set<string>();
+  const unresolved = (nodeId: string): boolean => plan.has(nodeId) && !fixed.has(nodeId);
   for (const layer of layers) {
     for (const node of layer) {
       const depsFixed = (node.depends_on ?? []).every(dep => fixed.has(dep));
-      const fate = prior === undefined ? 'run' : priorFate(node, depsFixed, prior, outputs);
+      const fate = priorFate(node, depsFixed, prior, outputs, unresolved);
       if (depsFixed && !dispatches(fate)) fixed.add(node.id);
       plan.set(node.id, fate);
     }
@@ -126,7 +134,8 @@ function priorFate(
   node: DagNode,
   depsFixed: boolean,
   prior: PriorPass,
-  outputs: Map<string, NodeOutput>
+  outputs: Map<string, NodeOutput>,
+  unresolved: (nodeId: string) => boolean
 ): NodeFate {
   const failure = prior.replayedFailures?.get(node.id);
   // `always_run` re-executes over a prior failure as over a prior success.
@@ -138,17 +147,21 @@ function priorFate(
   const completed = prior.completedNodes.has(node.id);
   // What the walker cannot settle before reaching the node: a completed node may be reused.
   const unsettled: NodeFate = completed && !node.always_run ? 'may_run' : 'run';
-  if (!depsFixed) return unsettled;
-  let boundary: TriggerRuleDecision;
+  let boundary: BoundaryAdmission;
   try {
-    boundary = checkComposedBlockBoundaries(node, outputs, prior.inputs, {
+    boundary = composedBoundaryAdmission(node, outputs, prior.inputs, {
       loopBodyScopes: prior.loopBodyScopes,
+      unresolved,
     });
   } catch {
     // An entry gate that cannot be evaluated fails the node when the walker admits it,
     // with its own `node_failed` event; planning leaves it unsettled.
     return unsettled;
   }
+  // Ruled out whatever the unresolved values are; the walker records the skip and its cause.
+  if (!depsFixed) return boundary.decision === 'skip' ? 'skip' : unsettled;
+  // With every dependency fixed, nothing the node reads is unresolved.
+  if (boundary.decision === 'unknown') return unsettled;
   if (
     completed &&
     priorSuccessFate(node, boundary, outputs, prior.completedNodes, prior.replayedFailures).kind ===

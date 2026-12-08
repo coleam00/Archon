@@ -28,18 +28,30 @@ function nodes(raw: readonly unknown[]): DagNode[] {
   });
 }
 
-/** `gate`, then an include of `block` (one `entry` by default) that runs only when the gate outputs `run`. */
-function gatedBlock(block: readonly unknown[] = [{ id: 'entry', bash: 'echo e' }]): {
-  dag: DagNode[];
-  entry: string;
-} {
+/**
+ * `gate`, then an include of `block` (one `entry` by default) that runs only when `when` holds
+ * (the gate outputs `run`). The include also depends on any `upstream` nodes.
+ */
+function gatedBlock(
+  block: readonly unknown[] = [{ id: 'entry', bash: 'echo e' }],
+  {
+    when = "$gate.output == 'run'",
+    upstream = [],
+  }: { when?: string; upstream?: readonly { id: string }[] } = {}
+): { dag: DagNode[]; entry: string } {
   const child = { name: 'block', description: 'block', nodes: nodes(block) };
   const parent = {
     name: 'parent',
     description: 'parent',
     nodes: [
       { id: 'gate', bash: 'echo gate' },
-      { id: 'review', include: 'block', depends_on: ['gate'], when: "$gate.output == 'run'" },
+      ...upstream,
+      {
+        id: 'review',
+        include: 'block',
+        depends_on: ['gate', ...upstream.map(n => n.id)],
+        when,
+      },
     ].map(n => dagNodeSchema.parse(n)),
   };
   const { workflows, errors } = expandWorkflowIncludes(
@@ -51,7 +63,7 @@ function gatedBlock(block: readonly unknown[] = [{ id: 'entry', bash: 'echo e' }
   expect(errors).toHaveLength(0);
   // Expansion attaches each node's include boundary; re-parsing would drop it.
   const dag = [...(workflows.get('parent')?.nodes ?? [])];
-  return { dag, entry: dag.find(n => n.id !== 'gate')?.id ?? '' };
+  return { dag, entry: dag.find(n => n.id.startsWith('review__'))?.id ?? '' };
 }
 
 /** Plan a pass after an earlier one completed `completed` (id to output) and failed `failed`. */
@@ -271,12 +283,21 @@ describe('a continued run executes the plan its preflight checked', () => {
   });
 
   it('admits a continuation whose ruled-out block holds a mismatched named resume, and skips the block', async () => {
-    // The source moved to Codex while its Claude consumer forks it: refused were the block to run.
-    const { dag } = gatedBlock([
-      { id: 'source', prompt: 'source', provider: 'codex', skills: ['review'] },
-      { id: 'consumer', prompt: 'consumer', depends_on: ['source'], context: { resume: 'source' } },
-    ]);
-    const block = dag.filter(n => n.id !== 'gate').map(n => n.id);
+    // The source moved to Codex while its Claude consumer forks it: refused were the block to
+    // run. `rerun` runs again, but the include's condition reads only the restored gate.
+    const { dag } = gatedBlock(
+      [
+        { id: 'source', prompt: 'source', provider: 'codex' },
+        {
+          id: 'consumer',
+          prompt: 'consumer',
+          depends_on: ['source'],
+          context: { resume: 'source' },
+        },
+      ],
+      { upstream: [{ id: 'rerun', bash: 'echo rerun', always_run: true } as { id: string }] }
+    );
+    const block = dag.filter(n => n.id.startsWith('review__')).map(n => n.id);
     const store = createMockStore();
     await executeDagWorkflow(
       dagOptions({
@@ -286,6 +307,7 @@ describe('a continued run executes the plan its preflight checked', () => {
         workflowRun: makeWorkflowRun('replay-boundary-run'),
         priorCompletedNodes: new Map([
           ['gate', { output: 'skip' }],
+          ['rerun', { output: 'rerun' }],
           ...block.map(id => [id, { output: `prior ${id}` }] as const),
         ]),
       })
@@ -391,5 +413,47 @@ describe('run start checks the nodes a continued run runs', () => {
       ['a', 'b'],
       "output_format schema strict-mode violation: workflow 'replay-preflight', node 'b'"
     );
+  });
+});
+
+describe('a fresh run', () => {
+  let testDir: string;
+
+  beforeEach(async () => {
+    testDir = join(tmpdir(), `replay-fresh-${Date.now()}-${Math.random().toString(36).slice(2)}`);
+    await mkdir(testDir, { recursive: true });
+    mockSendQueryDag.mockClear();
+  });
+
+  afterEach(async () => {
+    await removeTempTree(testDir);
+  });
+
+  it('refuses a fresh run on a node its include gate skips this time', async () => {
+    const { dag } = gatedBlock(
+      [{ id: 'work', prompt: 'work', provider: 'codex', skills: ['review'] }],
+      {
+        when: "$INPUTS.route == 'run'",
+      }
+    );
+    const store = createMockStore();
+    await expect(
+      executeDagWorkflow(
+        dagOptions({
+          deps: createMockDeps(store),
+          cwd: testDir,
+          workflow: { name: 'parent', nodes: dag },
+          workflowRun: makeWorkflowRun('fresh-gated-run', {
+            metadata: { inputs: { route: 'skip' } },
+          }),
+        })
+      )
+    ).rejects.toThrow(
+      scopedCapabilityMismatchMessage([
+        { nodeId: 'review__work', provider: 'codex', capabilities: ['skills'] },
+      ])
+    );
+    expect(mockSendQueryDag).not.toHaveBeenCalled();
+    expect(store.createWorkflowEvent).not.toHaveBeenCalled();
   });
 });
