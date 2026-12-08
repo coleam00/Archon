@@ -579,6 +579,62 @@ export function registerProviderThreadingTests() {
       expect(store.failWorkflowRun).not.toHaveBeenCalled();
     });
 
+    it('continues a run whose completed Claude source names skills, though config now moves it to Codex', async () => {
+      const store = await runPair(
+        { model: 'large', skills: ['review'] },
+        {},
+        'codex',
+        priorPass({ a: 'claude' })
+      );
+
+      expect(providerCalls()).toEqual({ b: { resumed: 'session-a-prior', fork: true } });
+      expect(store.failWorkflowRun).not.toHaveBeenCalled();
+    });
+
+    it('continues a run whose recorded source may run again behind an always_run node that repeats its value', async () => {
+      const prior = priorPass({ a: 'claude' });
+      const store = createMockStore();
+      await executeDagWorkflow(
+        dagOptions({
+          deps: createMockDeps(store),
+          cwd: testDir,
+          aiProfile: buildAiProfile('claude', {
+            repoTiers: { large: { provider: 'codex', model: 'gpt-5.1' } },
+          }),
+          config: minimalConfig,
+          priorCompletedNodes: new Map([
+            ...(prior.priorCompletedNodes ?? []),
+            ['up', { output: 'same' }],
+          ]),
+          priorNodeSessions: prior.priorNodeSessions,
+          workflow: {
+            name: 'resume-pair',
+            nodes: [
+              { id: 'up', kind: 'exec', runtime: 'sh', script: 'printf same', always_run: true },
+              {
+                id: 'a',
+                kind: 'agent',
+                source: { kind: 'inline', prompt: 'a' },
+                depends_on: ['up'],
+                model: 'large',
+              },
+              {
+                id: 'b',
+                kind: 'agent',
+                source: { kind: 'inline', prompt: 'b' },
+                depends_on: ['a'],
+                context: { resume: 'a' },
+              },
+            ] as DagNode[],
+          },
+          workflowRun: makeWorkflowRun('resume-pair-run'),
+        })
+      );
+
+      expect(providerCalls()).toEqual({ b: { resumed: 'session-a-prior', fork: true } });
+      expect(store.failWorkflowRun).not.toHaveBeenCalled();
+    });
+
     it.each([
       ['a pending consumer', {}, { a: 'codex' }],
       ['a completed always_run consumer', { always_run: true }, { a: 'codex', b: 'codex' }],

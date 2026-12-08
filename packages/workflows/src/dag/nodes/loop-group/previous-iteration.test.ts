@@ -295,6 +295,7 @@ test('resumed completion preserves enclosing previous-output scopes', async () =
         workflowPersistSessions: false,
         scopeArtifactsDir: undefined,
         layers: [],
+        replayPlan: new Map(),
         nodeOutputs: new Map(),
         lastSequentialSession: undefined,
         getReportedBoundaryErrors: async () => new Set(),
