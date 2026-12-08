@@ -126,7 +126,8 @@ async function remoteBranchExists(
 ): Promise<boolean> {
   const read = await inspectRemoteBranch(
     { kind: 'local', repoPath: toRepoPath(repoPath), remote, env },
-    branchName
+    branchName,
+    { timeoutMs: GIT_OPERATION_TIMEOUT_MS }
   );
   if (read.status === 'available') return read.exists;
   throw new Error(

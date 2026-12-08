@@ -97,6 +97,7 @@ export type {
   RemoteBranchPresence,
   RemoteBranchTarget,
   RemoteDefaultBranch,
+  RemoteReadOptions,
   RemoteUnavailable,
 } from './remote-branches';
 

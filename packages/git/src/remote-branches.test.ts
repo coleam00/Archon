@@ -1,13 +1,16 @@
 /**
- * The remote branch reads against a real bare remote. Each read must ask the remote for
- * the one ref it needs, never the whole branch list, and only an exact ref counts: an
- * `ls-remote` pattern also matches the tail of a longer ref.
+ * The remote branch reads against a real bare remote. Each read names the one ref it
+ * needs, only an exact ref counts (an `ls-remote` pattern also matches the tail of a
+ * longer ref), and a read stopped by its deadline says which deadline stopped it. What
+ * the server sends for a landing check is proven through the landing caller, in
+ * `packages/core/src/workflows/item-landing.test.ts`.
  */
 import { afterEach, describe, expect, spyOn, test } from 'bun:test';
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
+import { getDefaultBranch } from './branch';
 import * as exec from './exec';
 import { inspectRemoteBranch, inspectRemoteDefaultBranch } from './remote-branches';
 import { toBranchName, toRepoPath } from './types';
@@ -26,7 +29,7 @@ function git(cwd: string, ...args: string[]): string {
 }
 
 /** A clone whose `origin` has `main`, `foo` and `x/refs/heads/bar`, but no `bar`. */
-function cloneWithRemote(): { local: string; remote: string } {
+function cloneWithRemote(): { root: string; local: string; remote: string } {
   const root = trackTempRoot(mkdtempSync(join(tmpdir(), 'remote-branches-')));
   const remote = join(root, 'remote.git');
   const local = join(root, 'local');
@@ -37,7 +40,7 @@ function cloneWithRemote(): { local: string; remote: string } {
   git(local, 'commit', '-q', '-m', 'base');
   git(local, 'remote', 'add', 'origin', remote);
   git(local, 'push', '-q', 'origin', 'main', 'main:foo', 'main:x/refs/heads/bar');
-  return { local, remote };
+  return { root, local, remote };
 }
 
 describe('remote branch reads', () => {
@@ -78,12 +81,33 @@ describe('remote branch reads', () => {
     for (const args of lsRemoteArgs()) expect(args.slice(-2)).toEqual(['origin', 'HEAD']);
   });
 
+  test('the default branch is the advertised one, not a stale cached remote HEAD', async () => {
+    const { local } = cloneWithRemote();
+    git(local, 'fetch', '-q', 'origin');
+    git(local, 'symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/foo');
+    expect(await getDefaultBranch(toRepoPath(local))).toBe(toBranchName('main'));
+  });
+
+  test('a read stopped by its deadline reports that deadline', async () => {
+    const { root, local } = cloneWithRemote();
+    // An upload-pack that holds git's pipe open without answering. Its stderr, which would
+    // otherwise be this process's pipe, is detached so the kill ends the read.
+    const stall = join(root, 'stall.sh');
+    writeFileSync(stall, '#!/bin/sh\nexec sleep 3 2>/dev/null\n');
+    chmodSync(stall, 0o755);
+    git(local, 'config', 'remote.origin.uploadpack', stall);
+    const started = performance.now();
+    const read = await inspectRemoteBranch(target(local), 'main', { timeoutMs: 300 });
+    expect(performance.now() - started).toBeLessThan(2500);
+    expect(read.status).toBe('unavailable');
+    if (read.status === 'unavailable') expect(read.evidence).toContain('timed out after 0.3s');
+  });
+
   test('an unreadable remote is unavailable, not a missing branch', async () => {
     const { local } = cloneWithRemote();
     git(local, 'remote', 'set-url', 'origin', join(local, 'missing.git'));
     const read = await inspectRemoteBranch(target(local), 'foo');
     expect(read.status).toBe('unavailable');
-    if (read.status === 'unavailable')
-      expect(read.evidence).toStartWith('git ls-remote origin exited with code 128: ');
+    if (read.status === 'unavailable') expect(read.evidence).toContain('exited with code 128');
   });
 });

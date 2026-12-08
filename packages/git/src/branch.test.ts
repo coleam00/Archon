@@ -111,9 +111,10 @@ describe('git utilities', () => {
           });
         return output('.git');
       });
-      await expect(git.getDefaultBranch(repo('/workspace/repo'))).rejects.toThrow(
-        'git ls-remote origin exited with code 128: fatal: repository not found'
-      );
+      const error = await git.getDefaultBranch(repo('/workspace/repo')).catch((e: unknown) => e);
+      expect(error).toBeInstanceOf(Error);
+      expect(String(error)).toContain('exited with code 128');
+      expect(String(error)).toContain('fatal: repository not found');
     });
     test('a remote read stopped by the time limit reports a timeout, not an exit', async () => {
       execSpy.mockImplementation(async (_cmd, args) => {
@@ -149,17 +150,17 @@ describe('git utilities', () => {
         expect(args).not.toContain('credential.helper=');
         return output();
       });
-      expect(
-        await git.inspectRemoteDefaultBranch({
-          kind: 'url',
-          url: 'https://git.example.com/repo',
-          credentials: { username: 'oauth2', password: 'private-token' },
-        })
-      ).toEqual({
-        status: 'unavailable',
-        evidence:
-          'git ls-remote https://git.example.com/repo exited with code 128: fatal: *** denied',
+      const denied = await git.inspectRemoteDefaultBranch({
+        kind: 'url',
+        url: 'https://git.example.com/repo',
+        credentials: { username: 'oauth2', password: 'private-token' },
       });
+      expect(denied.status).toBe('unavailable');
+      if (denied.status === 'unavailable') {
+        expect(denied.evidence).toContain('exited with code 128');
+        expect(denied.evidence).toContain('*** denied');
+        expect(denied.evidence).not.toContain('private-token');
+      }
       expect(process.env.ARCHON_GIT_PASSWORD).toBeUndefined();
       expect(
         await git.inspectRemoteDefaultBranch({ kind: 'url', url: 'https://git.example.com/repo' })

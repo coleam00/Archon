@@ -52,10 +52,19 @@ export async function validateBranchName(branch: string): Promise<void> {
   }
 }
 
-/** How long one remote read may take before git is stopped and the remote reported unreadable. */
+/** How long a remote read may take, unless its caller says otherwise, before git is stopped. */
 const REMOTE_READ_TIMEOUT_MS = 10_000;
 
-/** The default branch the remote advertises, without fetching or using cached remote HEAD. */
+/** `timeoutMs` replaces the 10 s deadline for a caller that can wait longer. */
+export interface RemoteReadOptions {
+  timeoutMs?: number;
+}
+
+/**
+ * The default branch the remote advertises, without fetching or using cached remote HEAD.
+ * The server still sends its whole advertisement: git's CLI has no way to ask for `HEAD`
+ * alone, and a `refs/heads/` prefix would leave `HEAD` out.
+ */
 export async function inspectRemoteDefaultBranch(
   target: RemoteBranchTarget
 ): Promise<RemoteDefaultBranch> {
@@ -76,18 +85,26 @@ export async function inspectRemoteDefaultBranch(
 }
 
 /**
- * Whether the remote has branch `name`, asking it for that one ref only. The name is
- * validated first, so it cannot become an option or a glob. A pattern matches the tail
- * of a ref (`refs/heads/foo` also returns `refs/heads/x/refs/heads/foo`), so only an
- * exact match counts.
+ * Whether the remote has branch `name`. The name is validated first, so it cannot become
+ * an option or a glob. The server sends its branches only, not pull refs or tags; a
+ * pattern matches the tail of a ref (`refs/heads/foo` also returns
+ * `refs/heads/x/refs/heads/foo`), so only an exact match counts.
  */
 export async function inspectRemoteBranch(
   target: RemoteBranchTarget,
-  name: string
+  name: string,
+  options: RemoteReadOptions = {}
 ): Promise<RemoteBranchPresence> {
   await validateBranchName(name);
   const ref = `refs/heads/${name}`;
-  const read = await lsRemote(target, source => ['--quiet', '--', source, ref]);
+  // A positional pattern only filters what git prints. `--heads` is what makes git send
+  // `ref-prefix refs/heads/`, so the server leaves out everything else. (`--branches` is
+  // its newer name, from git 2.46; `--heads` also runs on the git the image ships.)
+  const read = await lsRemote(
+    target,
+    source => ['--heads', '--quiet', '--', source, ref],
+    options.timeoutMs
+  );
   if (read.status === 'unavailable') return read;
   const exists = read.stdout.split('\n').some(line => {
     const [value, advertised] = line.split('\t');
@@ -105,7 +122,8 @@ const COMMIT = /^[0-9a-f]+$/;
  */
 async function lsRemote(
   target: RemoteBranchTarget,
-  lsArgs: (source: string) => string[]
+  lsArgs: (source: string) => string[],
+  timeoutMs = REMOTE_READ_TIMEOUT_MS
 ): Promise<{ status: 'read'; stdout: string } | RemoteUnavailable> {
   const { prefix, source, credentials, httpUrl } = await resolveRemoteTarget(target);
   const { args, env } = gitCredentialOptions(
@@ -117,7 +135,7 @@ async function lsRemote(
     const { stdout } = await execFileAsync(
       'git',
       [...prefix, ...args, 'ls-remote', ...lsArgs(source)],
-      { timeout: REMOTE_READ_TIMEOUT_MS, env }
+      { timeout: timeoutMs, env }
     );
     return { status: 'read', stdout };
   } catch (error) {
@@ -127,7 +145,10 @@ async function lsRemote(
     // credentials; stderr can, so the evidence passes through the mask.
     return {
       status: 'unavailable',
-      evidence: maskGitText(unreadableEvidence(`git ls-remote ${source}`, err), credentials),
+      evidence: maskGitText(
+        unreadableEvidence(`git ls-remote ${source}`, err, timeoutMs),
+        credentials
+      ),
       ...(target.kind === 'local' ? { failure: err } : {}),
     };
   }
@@ -136,10 +157,11 @@ async function lsRemote(
 /** Why git could not read the remote, from the failure's fields rather than its message. */
 function unreadableEvidence(
   command: string,
-  error: Error & { code?: string | number; signal?: string; stderr?: string }
+  error: Error & { code?: string | number; signal?: string; stderr?: string },
+  timeoutMs: number
 ): string {
   if (error instanceof GitFailure && error.kind === 'timeout')
-    return `${command} timed out after ${REMOTE_READ_TIMEOUT_MS / 1000}s`;
+    return `${command} timed out after ${timeoutMs / 1000}s`;
   if (typeof error.code !== 'number')
     return `${command} was killed (${error.signal ?? 'no signal'})`;
   const stderr = error.stderr?.trim();
