@@ -31,11 +31,7 @@ import {
   attentionWatchLevelSchema,
   classifiedAttentionStreamLineSchema,
 } from '@archon/workflows/attention-needs';
-import {
-  attentionLabelKeySchema,
-  attentionLabelsSchema,
-  dagNodeSchema,
-} from '@archon/workflows/schemas/dag-node';
+import { attentionLabelKeySchema, attentionLabelsSchema } from '@archon/workflows/schemas/dag-node';
 import { workflowNodeKindSchema } from '@archon/workflows/telemetry-node-type';
 import {
   workflowDefinitionObjectSchema as engineWorkflowDefinitionObjectSchema,
@@ -85,20 +81,22 @@ export const workflowLoadErrorSchema = engineWorkflowLoadErrorSchema.meta({
 export const workflowSourceSchema = engineWorkflowSourceSchema.meta({ id: 'WorkflowSource' });
 
 /**
- * A node in the list response. `kind` is the node's closed kind (`telemetryNodeType`),
- * the same value the pack graph serves; the engine's own discriminator is not sent. A loop
- * group's body nodes are list nodes too. Only `kind` and that nesting are declared here;
- * every other field is the `DagNode` declaration.
+ * A node in the list response, as the route serializes it: the engine's normalized node with
+ * its closed kind (`telemetryNodeType`) under `kind`, the same value the pack graph serves, in
+ * place of the engine's discriminator. A loop group's body nodes are list nodes too. Only the
+ * fields every node carries are declared; the rest of the engine node passes through as it is.
+ * Not the authored `DagNode`: the route sends normalized nodes (a shell step is
+ * `{ script, runtime: 'sh' }`, not `{ bash }`), which the authored schema rejects.
  */
-const workflowListNodeSchema = dagNodeSchema
-  .and(
-    z.object({
-      kind: workflowNodeKindSchema,
-      get loop_group() {
-        return z.object({ nodes: z.array(workflowListNodeSchema) }).optional();
-      },
-    })
-  )
+const workflowListNodeSchema = z
+  .looseObject({
+    id: z.string(),
+    kind: workflowNodeKindSchema,
+    depends_on: z.array(z.string()).optional(),
+    get loop_group() {
+      return z.looseObject({ nodes: z.array(workflowListNodeSchema) }).optional();
+    },
+  })
   .meta({ id: 'WorkflowListNode' });
 
 /** A workflow entry in the list response, including its source. */

@@ -19,7 +19,7 @@ import {
 import { parseYaml } from '@archon/workflows/loader';
 import * as userAiPrefsStore from '@archon/core/db/user-ai-prefs-store';
 import * as userDb from '@archon/core/db/users';
-import { workflowLoadErrorSchema } from './schemas/workflow.schemas';
+import { workflowListResponseSchema, workflowLoadErrorSchema } from './schemas/workflow.schemas';
 
 /** Test app factory: includes defaultHook to format validation errors as { error: string }. */
 function createTestApp(): OpenAPIHono {
@@ -306,15 +306,8 @@ describe('GET /api/workflows', () => {
     }));
 
     const response = await makeApp().request('/api/workflows');
-    type ListNode = {
-      id: string;
-      kind: string;
-      depends_on?: string[];
-      script?: string;
-      runtime?: string;
-      loop_group?: { nodes: ListNode[] };
-    };
-    const list = (await response.json()) as { workflows: { workflow: { nodes: ListNode[] } }[] };
+    // The response schema accepts what the route sends, shell steps included at every depth.
+    const list = workflowListResponseSchema.parse(await response.json());
     const nodes = list.workflows[0]?.workflow.nodes ?? [];
 
     expect(nodes.map(({ id, kind, depends_on }) => ({ id, kind, depends_on }))).toEqual([

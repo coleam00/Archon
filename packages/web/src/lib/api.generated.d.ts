@@ -6766,410 +6766,18 @@ export interface components {
         summary?: string;
       };
     };
-    WorkflowListNode: components['schemas']['DagNode'] & {
+    WorkflowListNode: {
+      id: string;
       kind: components['schemas']['WorkflowNodeKind'];
+      depends_on?: string[];
       loop_group?: {
         nodes: components['schemas']['WorkflowListNode'][];
-      };
-    };
-    DagNode: {
-      id: string;
-      description?: string;
-      display?: {
-        label: string;
-        text?: string;
-      };
-      depends_on?: string[];
-      when?: string;
-      /** @enum {string} */
-      trigger_rule?: 'all_success' | 'one_success' | 'none_failed_min_one_success' | 'all_done';
-      model?: string | string[];
-      provider?: string;
-      context?:
-        | ('fresh' | 'shared' | 'same')
-        | {
-            resume: string;
-          };
-      output_format?: {
-        [key: string]: unknown;
-      };
-      allowed_tools?: string[];
-      denied_tools?: string[];
-      idle_timeout?: number;
-      retry?: {
-        max_attempts: number;
-        delay_ms?: number;
-        /** @enum {string} */
-        on_error?: 'transient' | 'schema_unmet' | 'all';
-      };
-      hooks?: {
-        PreToolUse?: {
-          matcher?: string;
-          response: {
-            [key: string]: unknown;
-          };
-          timeout?: number;
-        }[];
-        PostToolUse?: {
-          matcher?: string;
-          response: {
-            [key: string]: unknown;
-          };
-          timeout?: number;
-        }[];
-        PostToolUseFailure?: {
-          matcher?: string;
-          response: {
-            [key: string]: unknown;
-          };
-          timeout?: number;
-        }[];
-        Notification?: {
-          matcher?: string;
-          response: {
-            [key: string]: unknown;
-          };
-          timeout?: number;
-        }[];
-        UserPromptSubmit?: {
-          matcher?: string;
-          response: {
-            [key: string]: unknown;
-          };
-          timeout?: number;
-        }[];
-        SessionStart?: {
-          matcher?: string;
-          response: {
-            [key: string]: unknown;
-          };
-          timeout?: number;
-        }[];
-        SessionEnd?: {
-          matcher?: string;
-          response: {
-            [key: string]: unknown;
-          };
-          timeout?: number;
-        }[];
-        Stop?: {
-          matcher?: string;
-          response: {
-            [key: string]: unknown;
-          };
-          timeout?: number;
-        }[];
-        SubagentStart?: {
-          matcher?: string;
-          response: {
-            [key: string]: unknown;
-          };
-          timeout?: number;
-        }[];
-        SubagentStop?: {
-          matcher?: string;
-          response: {
-            [key: string]: unknown;
-          };
-          timeout?: number;
-        }[];
-        PreCompact?: {
-          matcher?: string;
-          response: {
-            [key: string]: unknown;
-          };
-          timeout?: number;
-        }[];
-        PermissionRequest?: {
-          matcher?: string;
-          response: {
-            [key: string]: unknown;
-          };
-          timeout?: number;
-        }[];
-        Setup?: {
-          matcher?: string;
-          response: {
-            [key: string]: unknown;
-          };
-          timeout?: number;
-        }[];
-        TeammateIdle?: {
-          matcher?: string;
-          response: {
-            [key: string]: unknown;
-          };
-          timeout?: number;
-        }[];
-        TaskCompleted?: {
-          matcher?: string;
-          response: {
-            [key: string]: unknown;
-          };
-          timeout?: number;
-        }[];
-        Elicitation?: {
-          matcher?: string;
-          response: {
-            [key: string]: unknown;
-          };
-          timeout?: number;
-        }[];
-        ElicitationResult?: {
-          matcher?: string;
-          response: {
-            [key: string]: unknown;
-          };
-          timeout?: number;
-        }[];
-        ConfigChange?: {
-          matcher?: string;
-          response: {
-            [key: string]: unknown;
-          };
-          timeout?: number;
-        }[];
-        WorktreeCreate?: {
-          matcher?: string;
-          response: {
-            [key: string]: unknown;
-          };
-          timeout?: number;
-        }[];
-        WorktreeRemove?: {
-          matcher?: string;
-          response: {
-            [key: string]: unknown;
-          };
-          timeout?: number;
-        }[];
-        InstructionsLoaded?: {
-          matcher?: string;
-          response: {
-            [key: string]: unknown;
-          };
-          timeout?: number;
-        }[];
-      };
-      mcp?:
-        | string
-        | {
-            path: string;
-            optional?: boolean;
-          };
-      skills?: (
-        | string
-        | {
-            name: string;
-            optional?: boolean;
-          }
-      )[];
-      plugins?: string[];
-      agents?: {
-        [key: string]: {
-          description: string;
-          prompt: string;
-          model?: string;
-          tools?: string[];
-          disallowedTools?: string[];
-          skills?: string[];
-          maxTurns?: number;
-        };
-      };
-      tools?: {
-        [key: string]: {
-          description: string;
-          script: string;
-          input_schema: {
-            [key: string]: unknown;
-          };
-          output_schema: {
-            [key: string]: unknown;
-          };
-          timeout?: number;
-          deps?: string[];
-        };
-      };
-      pi?: {
-        enableExtensions?: boolean;
-        interactive?: boolean;
-        extensionFlags?: {
-          [key: string]: boolean | string;
-        };
-      };
-      /** @enum {string} */
-      effort?: 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max' | 'ultra' | 'persistent';
-      maxBudgetUsd?: number;
-      systemPrompt?: string;
-      fallbackModel?: string;
-      settingSources?: ('project' | 'user')[];
-      betas?: string[];
-      sandbox?: {
-        enabled?: boolean;
-        autoAllowBashIfSandboxed?: boolean;
-        allowUnsandboxedCommands?: boolean;
-        network?: {
-          allowedDomains?: string[];
-          allowManagedDomainsOnly?: boolean;
-          allowUnixSockets?: string[];
-          allowAllUnixSockets?: boolean;
-          allowLocalBinding?: boolean;
-          httpProxyPort?: number;
-          socksProxyPort?: number;
-        } & {
-          [key: string]: unknown;
-        };
-        filesystem?: {
-          allowWrite?: string[];
-          denyWrite?: string[];
-          denyRead?: string[];
-        } & {
-          [key: string]: unknown;
-        };
-        ignoreViolations?: {
-          [key: string]: string[];
-        };
-        enableWeakerNestedSandbox?: boolean;
-        enableWeakerNetworkIsolation?: boolean;
-        excludedCommands?: string[];
-        ripgrep?: {
-          command: string;
-          args?: string[];
-        } & {
-          [key: string]: unknown;
-        };
       } & {
         [key: string]: unknown;
       };
-      always_run?: boolean;
-      mutates_checkout?: boolean;
-      persist_session?: boolean;
-      output_type?: string;
-      asks?: boolean;
-      command?: string;
-      with?: unknown;
-      prompt?: string;
-      bash?: string;
-      timeout?: number;
-      /** @enum {string} */
-      on_timeout?: 'skip';
-      loop?: {
-        until?: string;
-        max_iterations: number;
-        /** @enum {string} */
-        on_exhausted?: 'fail' | 'complete';
-        /** @default false */
-        fresh_context: boolean;
-        until_bash?: string;
-        interactive?: boolean;
-        gate_message?: string;
-        signal_completes?: boolean;
-        prompt?: string;
-        command?: string;
-        until_field?: string;
-      };
-      loop_group?: {
-        until?: string;
-        max_iterations: number;
-        /** @enum {string} */
-        on_exhausted?: 'fail' | 'complete';
-        /** @default false */
-        fresh_context: boolean;
-        until_bash?: string;
-        interactive?: boolean;
-        gate_message?: string;
-        signal_completes?: boolean;
-        nodes: components['schemas']['DagNode'][];
-      };
-      approval?: {
-        message: string;
-        decisions?: {
-          id: string;
-          label?: string;
-        }[];
-        capture_response?: boolean;
-        on_reject?: {
-          prompt: string;
-          max_attempts?: number;
-        };
-      };
-      wait?:
-        | {
-            duration_ms: number;
-          }
-        | {
-            until: string;
-          }
-        | {
-            event: string;
-            deadline_ms: number;
-          }
-        | {
-            attention: string;
-            /** @enum {string} */
-            form?: 'message' | 'approval' | 'select' | 'multi_select';
-            options?:
-              | {
-                  id: string;
-                  label?: string;
-                  does?: string;
-                  value?: unknown;
-                }[]
-              | string;
-            recommendation?:
-              | {
-                  option: string;
-                  why: string;
-                  /** @enum {string} */
-                  confidence?: 'low' | 'medium' | 'high';
-                }
-              | string;
-            labels?: {
-              [key: string]: string;
-            };
-            other?: boolean;
-          };
-      cancel?: string;
-      script?: string;
-      /** @enum {string} */
-      runtime?: 'bun' | 'uv';
-      deps?: string[];
-      include?: string;
-      fan_out?: {
-        items: string;
-        as?: string;
-        /** @default 5 */
-        max_parallel: number | 'all';
-        /**
-         * @default all_done
-         * @enum {string}
-         */
-        join: 'all_success' | 'all_done' | 'first_success';
-      };
-      workflow?: string;
-      input?: string;
-      /** @enum {string} */
-      isolation?: 'inherit' | 'worktree';
-    } & (
-      | {
-          /** @enum {string} */
-          include?: never;
-        }
-      | {
-          include: string;
-          fan_out?: {
-            items: string;
-            as: string;
-            /** @default 5 */
-            max_parallel: number;
-            /**
-             * @default all_done
-             * @enum {string}
-             */
-            join: 'all_success' | 'all_done' | 'first_success';
-          };
-        }
-    );
+    } & {
+      [key: string]: unknown;
+    };
     /** @enum {string} */
     WorkflowNodeKind:
       | 'command'
@@ -15259,6 +14867,404 @@ export interface components {
         summary?: string;
       };
     };
+    DagNode: {
+      id: string;
+      description?: string;
+      display?: {
+        label: string;
+        text?: string;
+      };
+      depends_on?: string[];
+      when?: string;
+      /** @enum {string} */
+      trigger_rule?: 'all_success' | 'one_success' | 'none_failed_min_one_success' | 'all_done';
+      model?: string | string[];
+      provider?: string;
+      context?:
+        | ('fresh' | 'shared' | 'same')
+        | {
+            resume: string;
+          };
+      output_format?: {
+        [key: string]: unknown;
+      };
+      allowed_tools?: string[];
+      denied_tools?: string[];
+      idle_timeout?: number;
+      retry?: {
+        max_attempts: number;
+        delay_ms?: number;
+        /** @enum {string} */
+        on_error?: 'transient' | 'schema_unmet' | 'all';
+      };
+      hooks?: {
+        PreToolUse?: {
+          matcher?: string;
+          response: {
+            [key: string]: unknown;
+          };
+          timeout?: number;
+        }[];
+        PostToolUse?: {
+          matcher?: string;
+          response: {
+            [key: string]: unknown;
+          };
+          timeout?: number;
+        }[];
+        PostToolUseFailure?: {
+          matcher?: string;
+          response: {
+            [key: string]: unknown;
+          };
+          timeout?: number;
+        }[];
+        Notification?: {
+          matcher?: string;
+          response: {
+            [key: string]: unknown;
+          };
+          timeout?: number;
+        }[];
+        UserPromptSubmit?: {
+          matcher?: string;
+          response: {
+            [key: string]: unknown;
+          };
+          timeout?: number;
+        }[];
+        SessionStart?: {
+          matcher?: string;
+          response: {
+            [key: string]: unknown;
+          };
+          timeout?: number;
+        }[];
+        SessionEnd?: {
+          matcher?: string;
+          response: {
+            [key: string]: unknown;
+          };
+          timeout?: number;
+        }[];
+        Stop?: {
+          matcher?: string;
+          response: {
+            [key: string]: unknown;
+          };
+          timeout?: number;
+        }[];
+        SubagentStart?: {
+          matcher?: string;
+          response: {
+            [key: string]: unknown;
+          };
+          timeout?: number;
+        }[];
+        SubagentStop?: {
+          matcher?: string;
+          response: {
+            [key: string]: unknown;
+          };
+          timeout?: number;
+        }[];
+        PreCompact?: {
+          matcher?: string;
+          response: {
+            [key: string]: unknown;
+          };
+          timeout?: number;
+        }[];
+        PermissionRequest?: {
+          matcher?: string;
+          response: {
+            [key: string]: unknown;
+          };
+          timeout?: number;
+        }[];
+        Setup?: {
+          matcher?: string;
+          response: {
+            [key: string]: unknown;
+          };
+          timeout?: number;
+        }[];
+        TeammateIdle?: {
+          matcher?: string;
+          response: {
+            [key: string]: unknown;
+          };
+          timeout?: number;
+        }[];
+        TaskCompleted?: {
+          matcher?: string;
+          response: {
+            [key: string]: unknown;
+          };
+          timeout?: number;
+        }[];
+        Elicitation?: {
+          matcher?: string;
+          response: {
+            [key: string]: unknown;
+          };
+          timeout?: number;
+        }[];
+        ElicitationResult?: {
+          matcher?: string;
+          response: {
+            [key: string]: unknown;
+          };
+          timeout?: number;
+        }[];
+        ConfigChange?: {
+          matcher?: string;
+          response: {
+            [key: string]: unknown;
+          };
+          timeout?: number;
+        }[];
+        WorktreeCreate?: {
+          matcher?: string;
+          response: {
+            [key: string]: unknown;
+          };
+          timeout?: number;
+        }[];
+        WorktreeRemove?: {
+          matcher?: string;
+          response: {
+            [key: string]: unknown;
+          };
+          timeout?: number;
+        }[];
+        InstructionsLoaded?: {
+          matcher?: string;
+          response: {
+            [key: string]: unknown;
+          };
+          timeout?: number;
+        }[];
+      };
+      mcp?:
+        | string
+        | {
+            path: string;
+            optional?: boolean;
+          };
+      skills?: (
+        | string
+        | {
+            name: string;
+            optional?: boolean;
+          }
+      )[];
+      plugins?: string[];
+      agents?: {
+        [key: string]: {
+          description: string;
+          prompt: string;
+          model?: string;
+          tools?: string[];
+          disallowedTools?: string[];
+          skills?: string[];
+          maxTurns?: number;
+        };
+      };
+      tools?: {
+        [key: string]: {
+          description: string;
+          script: string;
+          input_schema: {
+            [key: string]: unknown;
+          };
+          output_schema: {
+            [key: string]: unknown;
+          };
+          timeout?: number;
+          deps?: string[];
+        };
+      };
+      pi?: {
+        enableExtensions?: boolean;
+        interactive?: boolean;
+        extensionFlags?: {
+          [key: string]: boolean | string;
+        };
+      };
+      /** @enum {string} */
+      effort?: 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max' | 'ultra' | 'persistent';
+      maxBudgetUsd?: number;
+      systemPrompt?: string;
+      fallbackModel?: string;
+      settingSources?: ('project' | 'user')[];
+      betas?: string[];
+      sandbox?: {
+        enabled?: boolean;
+        autoAllowBashIfSandboxed?: boolean;
+        allowUnsandboxedCommands?: boolean;
+        network?: {
+          allowedDomains?: string[];
+          allowManagedDomainsOnly?: boolean;
+          allowUnixSockets?: string[];
+          allowAllUnixSockets?: boolean;
+          allowLocalBinding?: boolean;
+          httpProxyPort?: number;
+          socksProxyPort?: number;
+        } & {
+          [key: string]: unknown;
+        };
+        filesystem?: {
+          allowWrite?: string[];
+          denyWrite?: string[];
+          denyRead?: string[];
+        } & {
+          [key: string]: unknown;
+        };
+        ignoreViolations?: {
+          [key: string]: string[];
+        };
+        enableWeakerNestedSandbox?: boolean;
+        enableWeakerNetworkIsolation?: boolean;
+        excludedCommands?: string[];
+        ripgrep?: {
+          command: string;
+          args?: string[];
+        } & {
+          [key: string]: unknown;
+        };
+      } & {
+        [key: string]: unknown;
+      };
+      always_run?: boolean;
+      mutates_checkout?: boolean;
+      persist_session?: boolean;
+      output_type?: string;
+      asks?: boolean;
+      command?: string;
+      with?: unknown;
+      prompt?: string;
+      bash?: string;
+      timeout?: number;
+      /** @enum {string} */
+      on_timeout?: 'skip';
+      loop?: {
+        until?: string;
+        max_iterations: number;
+        /** @enum {string} */
+        on_exhausted?: 'fail' | 'complete';
+        /** @default false */
+        fresh_context: boolean;
+        until_bash?: string;
+        interactive?: boolean;
+        gate_message?: string;
+        signal_completes?: boolean;
+        prompt?: string;
+        command?: string;
+        until_field?: string;
+      };
+      loop_group?: {
+        until?: string;
+        max_iterations: number;
+        /** @enum {string} */
+        on_exhausted?: 'fail' | 'complete';
+        /** @default false */
+        fresh_context: boolean;
+        until_bash?: string;
+        interactive?: boolean;
+        gate_message?: string;
+        signal_completes?: boolean;
+        nodes: components['schemas']['DagNode'][];
+      };
+      approval?: {
+        message: string;
+        decisions?: {
+          id: string;
+          label?: string;
+        }[];
+        capture_response?: boolean;
+        on_reject?: {
+          prompt: string;
+          max_attempts?: number;
+        };
+      };
+      wait?:
+        | {
+            duration_ms: number;
+          }
+        | {
+            until: string;
+          }
+        | {
+            event: string;
+            deadline_ms: number;
+          }
+        | {
+            attention: string;
+            /** @enum {string} */
+            form?: 'message' | 'approval' | 'select' | 'multi_select';
+            options?:
+              | {
+                  id: string;
+                  label?: string;
+                  does?: string;
+                  value?: unknown;
+                }[]
+              | string;
+            recommendation?:
+              | {
+                  option: string;
+                  why: string;
+                  /** @enum {string} */
+                  confidence?: 'low' | 'medium' | 'high';
+                }
+              | string;
+            labels?: {
+              [key: string]: string;
+            };
+            other?: boolean;
+          };
+      cancel?: string;
+      script?: string;
+      /** @enum {string} */
+      runtime?: 'bun' | 'uv';
+      deps?: string[];
+      include?: string;
+      fan_out?: {
+        items: string;
+        as?: string;
+        /** @default 5 */
+        max_parallel: number | 'all';
+        /**
+         * @default all_done
+         * @enum {string}
+         */
+        join: 'all_success' | 'all_done' | 'first_success';
+      };
+      workflow?: string;
+      input?: string;
+      /** @enum {string} */
+      isolation?: 'inherit' | 'worktree';
+    } & (
+      | {
+          /** @enum {string} */
+          include?: never;
+        }
+      | {
+          include: string;
+          fan_out?: {
+            items: string;
+            as: string;
+            /** @default 5 */
+            max_parallel: number;
+            /**
+             * @default all_done
+             * @enum {string}
+             */
+            join: 'all_success' | 'all_done' | 'first_success';
+          };
+        }
+    );
     SaveWorkflowBody: {
       definition: {
         [key: string]: unknown;
