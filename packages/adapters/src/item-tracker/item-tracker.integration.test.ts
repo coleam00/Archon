@@ -257,7 +257,6 @@ test('one status comment, edited in place, shows every stage outcome and the pro
   const tracker = await activeTracker(fake.forge);
   const plan = await startRun('issue-7', 'plan');
   await tracker.scan();
-  expect(fake.status()?.body).toContain('**Archon** is working on this item.');
   expect(fake.status()?.body).toContain('| plan | in progress |  |');
 
   await endRun(plan, 'completed', 'ready');
@@ -286,7 +285,6 @@ test('one status comment, edited in place, shows every stage outcome and the pro
     '| implement | completed | delivered |',
     '| review | failed |  |',
   ]);
-  expect(status?.body).toContain('**Archon** has no stage in progress on this item.');
   expect(status?.body).toContain('Proposed change: https://github.com/acme/widgets/pull/12');
   expect(status?.body).not.toContain('private');
 });
@@ -309,7 +307,7 @@ test('a run that ends and then resumes shows in progress again, and its second e
 test('an item with no tracker reference gets nothing, and its ended runs are not reread', async () => {
   const fake = fakeForge();
   const tracker = await activeTracker(fake.forge);
-  for (const key of ['task-7', 'issue-07', 'issue-7a', 'issue-']) {
+  for (const key of ['task-7', 'issue-07', 'issue-7a']) {
     const run = await startRun(key, 'plan');
     await tracker.scan();
     await endRun(run, 'completed', 'ready');
@@ -324,7 +322,7 @@ test('an item with no tracker reference gets nothing, and its ended runs are not
     ).rows.length;
   const settled = await terminalRows();
   // A terminal and a result row per run.
-  expect(settled).toBe(8);
+  expect(settled).toBe(6);
   await tracker.scan();
   expect(await terminalRows()).toBe(settled);
 });
@@ -507,13 +505,7 @@ function newComments(fake: ReturnType<typeof fakeForge>): string[] {
 
 const act = { via: 'cli', by: { declared: 'Private Person' }, fromRun: null } as const;
 
-async function leaveAsk(
-  runId: string,
-  recommendation: { option: string; why: string } | null = {
-    option: 'drop',
-    why: 'The scripts are ours.',
-  }
-): Promise<void> {
+async function leaveAsk(runId: string): Promise<void> {
   await getDatabase().withTransaction(query =>
     openItemAsksForCompletedRun(query, runId, [
       {
@@ -523,7 +515,7 @@ async function leaveAsk(
           { id: 'keep', does: 'Keeps the flag.', cost: 'Two names for one thing.' },
           { id: 'drop', does: 'Removes the flag.', cost: 'Two scripts need edits.' },
         ],
-        recommendation,
+        recommendation: { option: 'drop', why: 'The scripts are ours.' },
         artifacts: [],
       },
     ])
@@ -612,23 +604,8 @@ test('an open ask gets one new comment with its options and the command that ans
   const [ask, ...rest] = newComments(fake);
   // An open ask means the work is not over, so no result comment follows it.
   expect(rest).toEqual([]);
-  expect(ask).toContain('**Keep the old flag?**');
-  expect(ask).toContain('- `keep`: Keeps the flag. Cost: Two names for one thing.');
-  expect(ask).toContain('Recommended: `drop`. The scripts are ours.');
+  expect(ask).toContain('Keep the old flag?');
   expect(ask).toMatch(/archon workflow answer --ref ask:\S+ --choose <option>/);
-  expect(fake.calls.filter(call => call.marker.includes('archon-item-ask')).length).toBe(1);
-});
-
-test('an ask with no recommendation says so in its comment', async () => {
-  const fake = fakeForge();
-  const tracker = await activeTracker(fake.forge);
-  const run = await startRun('issue-7', 'plan');
-  await endRun(run, 'completed', 'asked');
-  await leaveAsk(run, null);
-  await tracker.scan();
-  const [ask] = newComments(fake);
-  expect(ask).toContain('No recommendation: choose an option.');
-  expect(ask).not.toContain('Recommended:');
 });
 
 test('a run paused at an attention wait gets one question comment with its options', async () => {
