@@ -4,18 +4,12 @@ on:
     branches: ['probe/win-tree-claimants']
 jobs:
   probe:
-    strategy:
-      fail-fast: false
-      matrix:
-        mode: [stop, exact]
     runs-on: windows-latest
-    timeout-minutes: 20
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: '1.4.5'
-      - name: Orphan census
-        run: bun probe/orphans.ts
-      - name: End a child on the reused PID
-        run: bun probe/reuse.ts ${{ matrix.mode }}
+      - name: Clock agreement
+        run: bun probe/clock.ts
