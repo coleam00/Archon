@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
-import { Readable, Writable } from 'node:stream';
+import { Readable } from 'node:stream';
 import { inspectChat, type ChatPluginDescriptor } from '@archon/chat-contract';
-import { terminateTree, validateCommand } from '@archon/paths/plugin-process';
+import { stdinKeptOpen, stopOwnedGroup, validateCommand } from '@archon/paths/plugin-process';
 import { PluginProtocolMismatchError } from '@archon/provider-contract/plugin';
 
 export async function inspectChatPlugin(
@@ -21,12 +21,8 @@ export async function inspectChatPlugin(
     throw failure();
   }
   const pid = child.pid;
-  let exited = false;
   const closed = new Promise<void>(resolve => {
-    child.once('close', () => {
-      exited = true;
-      resolve();
-    });
+    child.once('close', () => resolve());
   });
   let rejectProcess: (error: Error) => void = () => undefined;
   const processFailure = new Promise<never>((_, reject) => {
@@ -41,7 +37,7 @@ export async function inspectChatPlugin(
   let timer: ReturnType<typeof setTimeout> | undefined;
   const cleanup = async (): Promise<void> => {
     try {
-      if (pid !== undefined && (!exited || process.platform !== 'win32')) await terminateTree(pid);
+      await stopOwnedGroup(child);
     } catch {
       throw new Error(`Chat plugin ${executable}: process cleanup failed (pid ${String(pid)})`);
     } finally {
@@ -59,7 +55,7 @@ export async function inspectChatPlugin(
     return await Promise.race([
       inspectChat({
         readable: Readable.toWeb(child.stdout),
-        writable: Writable.toWeb(child.stdin),
+        writable: stdinKeptOpen(child.stdin),
       }),
       processFailure,
       timeout,

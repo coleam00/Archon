@@ -463,7 +463,7 @@ async function bindResumableRun(
     'workflow.resume_found_resumable'
   );
 
-  // A container run IS resumable (Phase C): the overlay lives on a persisted volume the
+  // A container run IS resumable: the overlay lives on a persisted volume the
   // resume rediscovers and restarts (`prepareFolderExecution` calls backend.resumeEnv
   // when `resumable.metadata.isolation` is 'container').
 

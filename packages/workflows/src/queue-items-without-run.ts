@@ -9,16 +9,18 @@
  * the item (a run that observes it is no step), the item's end does not hold (`item-end.ts`) and no merge is recorded on it
  * (`getItemMerge`); a completed quiet stop is also left out while the item depends on an open
  * item (`item-depends-on.ts`). It takes no answer. Asks and waits on an item whose end holds
- * are left out too: an item at rest asks nothing. A failed run that observes its item is listed
- * apart from the stops (`failedObserverItems`).
+ * are left out too: an item at rest asks nothing. A failed run that stopped no item, one that
+ * observes its item or one on no item, is listed apart from the stops (`runFailedItems`).
  */
+import { readRunStopReason } from './schemas/run-metadata';
+import { LAUNCH_FAILED_REASON } from './schemas/run-terminal-reason';
 import { createLogger } from '@archon/paths';
 import { isOwnerProvablyGone } from '@archon/paths/process-owner';
 import { projectKeyForCodebase } from '@archon/paths/archon-paths';
 import {
   askItemRef,
   NO_WAKER_REF,
-  observerFailedRef,
+  runFailedRef,
   preparingItemRef,
   refusedStartRef,
   stoppedItemRef,
@@ -35,7 +37,7 @@ import {
   type AttentionQueueItemWithoutRun,
   type CodebaseCache,
   type AttentionQueueItem,
-  type ObserverFailedQueueItem,
+  type RunFailedQueueItem,
   type OverdueWaitQueueItem,
   type PreparationLostQueueItem,
   type RefusedStartQueueItem,
@@ -411,27 +413,28 @@ async function waitsOnOpenItem(store: StoppedItemStore, run: WorkflowRun): Promi
   return waitsOn(await readDependsOn(store, run.item_id, links)).length > 0;
 }
 
-/** The store reads a failed observing run's queue item needs. */
-export type FailedObserverItemStore = ItemDoneStore &
+/** The store reads the queue item of a failed run that stopped no item needs. */
+export type RunFailedItemStore = ItemDoneStore &
   Pick<
     IWorkflowStore,
-    'listFailedObserverRuns' | 'listEventsForRuns' | 'getItem' | 'getItemPriority' | 'getCodebase'
+    'listRunFailures' | 'listEventsForRuns' | 'getItem' | 'getItemPriority' | 'getCodebase'
   >;
 
 /**
- * The failed runs that observe their item, for `AttentionQueueSource.itemsWithoutRun`, but for
- * those on an item that needs nothing more (`isItemDone`). The one rule for the list, the read
- * by ref and the watch: `listFailedObserverRuns` decides what a later run, a resume or an
+ * The failed runs that stopped no item, for `AttentionQueueSource.itemsWithoutRun`: a run that
+ * observes its item, but for one on an item that needs nothing more (`isItemDone`), and a
+ * top-level run on no item. The one rule for the list, the read
+ * by ref and the watch: `listRunFailures` decides what a later run, a resume or an
  * abandon closed. None of them stops its item or says where it stands (`itemStanding`).
  * With `scope`, only the shown and changed runs: a run's own failure is what lists it, so no
  * other run's change can, but for a step that reopens an ended item, which the next whole read
  * shows.
  */
-export async function failedObserverItems(
-  store: FailedObserverItemStore,
+export async function runFailedItems(
+  store: RunFailedItemStore,
   scope?: AttentionScope
-): Promise<AttentionRead<ObserverFailedQueueItem>[]> {
-  const runs = await store.listFailedObserverRuns(
+): Promise<AttentionRead<RunFailedQueueItem>[]> {
+  const runs = await store.listRunFailures(
     scope === undefined ? undefined : [...new Set([...scope.shown, ...scope.changed])]
   );
   const ids = runs.flatMap(run => (isAttentionDegraded(run) ? [] : [run.id]));
@@ -440,7 +443,7 @@ export async function failedObserverItems(
       ? new Map<string, WorkflowEventRow[]>()
       : await store.listEventsForRuns(ids, ['workflow_failed']);
   const codebases: CodebaseCache = new Map();
-  const items: AttentionRead<ObserverFailedQueueItem>[] = [];
+  const items: AttentionRead<RunFailedQueueItem>[] = [];
   for (const run of runs) {
     if (isAttentionDegraded(run)) {
       items.push(run);
@@ -450,8 +453,8 @@ export async function failedObserverItems(
     const { item, priority } = await queueItemOf(store, run.item_id);
     const codebase = await runCodebase(store, run, codebases);
     items.push({
-      kind: 'observer_failed',
-      ref: observerFailedRef(run.id),
+      kind: 'run_failed',
+      ref: runFailedRef(run.id),
       project: projectRefForRun(run, codebase),
       ...(item === null ? {} : { item }),
       priority,
@@ -459,7 +462,12 @@ export async function failedObserverItems(
       labels: {},
       pausedAt: run.completed_at?.toISOString() ?? null,
       failedIn: { runId: run.id, workflow: run.workflow_name },
-      failed: failedStop(run, events.get(run.id) ?? [], []),
+      // A launch failure's error can carry setup output and local paths, and this entry reaches
+      // attention watchers, which show such a run only by its fixed reason.
+      failed:
+        readRunStopReason(run.metadata)?.reason === 'launch_failed'
+          ? { error: LAUNCH_FAILED_REASON }
+          : failedStop(run, events.get(run.id) ?? [], []),
       checkout: codebase?.default_cwd ?? null,
     });
   }

@@ -60,9 +60,6 @@ export type LoopNodeData = NonNullable<WireDagNode['loop']> & {
  */
 export type ApprovalNodeData = NonNullable<WireDagNode['approval']>;
 
-/** The `on_reject` sub-object on an approval node. */
-export type ApprovalOnReject = NonNullable<ApprovalNodeData['on_reject']>;
-
 /** Cancel data — the wire `cancel` is a bare string; we wrap it as `reason`. */
 export interface CancelNodeData {
   reason: string;
@@ -162,8 +159,8 @@ export type VariantData = VariantDataMap[VariantId];
  * A node under edit. Modelled as a discriminated union over `variant` so that
  * `node.data` narrows to the correct shape in a `switch (node.variant)`.
  *
- * No `position`/selection/clipboard fields — those are canvas concerns owned by
- * PR-2 (added as an additive extension later).
+ * No `position`/selection/clipboard fields: those are canvas concerns that
+ * `editor/state.ts` owns.
  */
 export type BuilderNode =
   | {

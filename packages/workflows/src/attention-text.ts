@@ -241,20 +241,23 @@ function failedLines(
 }
 
 /**
- * A failed run that observes its item: its error, that the item itself did not stop, and the
- * three ways to clear the entry. No step on the item clears it.
+ * A failed run that stopped no item, one that observes its item or one on no item: its error,
+ * why nothing else shows it, and the three ways to clear the entry. No step on an item clears it.
  */
-export function observerFailedLines({
+export function runFailedLines({
   failedIn: { runId, workflow },
   failed: { error },
-}: Extract<AttentionQueueItem, { kind: 'observer_failed' }>): string[] {
+  item,
+}: Extract<AttentionQueueItem, { kind: 'run_failed' }>): string[] {
   return [
     `${workflow} failed${error === null ? '' : `: ${oneLine(error)}`}`,
-    'it only observes the item, so the item did not stop',
+    item === undefined
+      ? 'it ran on no item, so nothing else shows this failure'
+      : 'it only observes the item, so the item did not stop',
     `to clear this, start it again from its record: ${command(`run --supersedes ${runId}`)}`,
     `or resume it: ${command(`resume ${runId}`)}, or abandon it: ${command(`abandon ${runId}`)}`,
     `show the run: ${command(`get ${runId}`)}`,
-    `read the item: ${command(`runs --item-of ${runId}`)}`,
+    ...(item === undefined ? [] : [`read the item: ${command(`runs --item-of ${runId}`)}`]),
   ];
 }
 
@@ -288,8 +291,8 @@ export function attentionItemWithoutRunLines(item: ItemWithoutRun): string[] {
       return overdueWaitLines(item);
     case 'stopped':
       return stoppedItemLines(item);
-    case 'observer_failed':
-      return observerFailedLines(item);
+    case 'run_failed':
+      return runFailedLines(item);
     case 'refused_start':
       return refusedStartItemLines(item);
     case 'preparation_lost':

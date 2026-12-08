@@ -138,9 +138,10 @@ const startCheckoutSchema = z.string().nullable();
  * step (not an `observes: true` run) failed, or completed starting no step, asking nothing and
  * ending nothing, until a newer step, its end or its merge; or a failed run whose outcome is
  * unknown, until it is resumed or abandoned;
- * `observer_failed`, which takes no answer, is a failed run that observes its item
- * (`observes: true`), so the item did not stop, until a later run of its workflow on the item,
- * its resume or abandon, or the item's end or merge;
+ * `run_failed`, which takes no answer, is a failed top-level run that stopped no item: one
+ * that observes its item (`observes: true`), until a later run of its workflow on the item, its
+ * resume or abandon, or the item's end or merge; or one on no item, until a later top-level run
+ * of its workflow on no item in the same project, its resume or abandon;
  * `refused_start` is a start no run caused that was refused and is its item's newest step;
  * `preparation_lost` is a binding start whose preparer this process can prove gone, which
  * `archon trigger recover-preparation` returns to pending; `no_waker` is the install's due
@@ -250,7 +251,7 @@ export const attentionQueueItemSchema = z.discriminatedUnion('kind', [
     checkout: startCheckoutSchema,
   }),
   z.object({
-    kind: z.literal('observer_failed'),
+    kind: z.literal('run_failed'),
     ...itemBase,
     /** The failed run; `pausedAt` is when it ended. */
     failedIn: z.object({ runId: z.string(), workflow: z.string() }),
@@ -358,7 +359,7 @@ export function leftByRun(
   if (item.kind === 'attention') return item.askedIn;
   if (item.kind === 'stopped')
     return { runId: item.stoppedIn.runId, workflow: item.stoppedIn.workflow };
-  if (item.kind === 'observer_failed') return item.failedIn;
+  if (item.kind === 'run_failed') return item.failedIn;
   return item.kind === 'overdue_wait' ? item.waitingIn : undefined;
 }
 /** An ask a completed run left: a question no run holds. */
@@ -374,7 +375,7 @@ export type AttentionQueueItemWithoutRun =
         kind:
           | 'overdue_wait'
           | 'stopped'
-          | 'observer_failed'
+          | 'run_failed'
           | 'refused_start'
           | 'preparation_lost'
           | 'unreadable_start'
@@ -386,7 +387,7 @@ export type OverdueWaitQueueItem = Extract<AttentionQueueItem, { kind: 'overdue_
 /** A stopped item's queue item. */
 export type StoppedQueueItem = Extract<AttentionQueueItem, { kind: 'stopped' }>;
 /** The queue item of a failed run that observes its item. */
-export type ObserverFailedQueueItem = Extract<AttentionQueueItem, { kind: 'observer_failed' }>;
+export type RunFailedQueueItem = Extract<AttentionQueueItem, { kind: 'run_failed' }>;
 /** A refused start's queue item. */
 export type RefusedStartQueueItem = Extract<AttentionQueueItem, { kind: 'refused_start' }>;
 /** A lost binding preparation's queue item. */
@@ -411,8 +412,8 @@ export interface AttentionQueueSource {
   /**
    * The open items no run holds, such as the asks completed runs left, their overdue waits and
    * the items they stopped (the readers in `queue-items-without-run.ts`), which a host sets here. It is where a source of such items joins the one reader. An entry
-   * that does not read is reported in its place. With `scope`, stopped items and failed
-   * observing runs only where it covers them (`AttentionScope`); one outside it is absent, open
+   * that does not read is reported in its place. With `scope`, stopped items and failed runs
+   * that stopped no item only where it covers them (`AttentionScope`); one outside it is absent, open
    * or not.
    * With `reads`, the host uses the reads a caller already made instead of reading again, so
    * an item read and its questions see one snapshot (`readInstallFacts`).

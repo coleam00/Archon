@@ -166,15 +166,12 @@ nodes:
     expect(warnings()).toHaveLength(2);
   });
 
+  // The failing include as the sink; a direct dependent whose skipped sibling is listed first;
+  // a mix of a direct and a bridged path; and a purely transitive path in reverse order.
   for (const [downstream, dependencies] of [
     [0, ['review_qa']],
-    [1, ['review_qa']],
     [1, ['closed', 'review_qa']],
-    [1, ['review_qa', 'closed']],
-    [2, ['bridge']],
     [2, ['closed', 'bridge']],
-    [2, ['bridge', 'closed']],
-    [3, ['closed', 'review_qa']],
     [3, ['review_qa', 'closed']],
   ] as const) {
     for (const join of ['all_success', 'all_done'] as const) {

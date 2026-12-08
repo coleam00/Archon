@@ -8,30 +8,17 @@ import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { WorkflowRunOptions } from '../commands/workflow-shared';
 import type { RunRestart } from '../commands/workflow-run-restart';
 
-/** The first refusal among the worktree flags `workflow run` cannot combine. */
-function worktreeFlagConflict(values: Record<string, unknown>): string | undefined {
-  const branchName = values.branch as string | undefined;
-  const fromBranch =
-    (values.from as string | undefined) ?? (values['from-branch'] as string | undefined);
-  const noWorktree = values['no-worktree'] as boolean | undefined;
-  if (branchName !== undefined && noWorktree) {
-    return (
-      'Error: --branch and --no-worktree are mutually exclusive.\n' +
-      '  --branch creates an isolated worktree (safe).\n' +
-      '  --no-worktree runs directly in your repo (no isolation).\n' +
-      'Use one or the other.'
-    );
-  }
-  if (noWorktree && fromBranch !== undefined) {
-    return (
-      'Error: --from/--from-branch has no effect with --no-worktree.\n' +
-      'Remove --from or drop --no-worktree.'
-    );
-  }
-  if (noWorktree && values.base !== undefined) {
-    return 'Error: --base has no effect with --no-worktree.\nRemove --base or drop --no-worktree.';
-  }
-  return undefined;
+/** The first refusal among the worktree flags `workflow run` cannot combine (`worktreeFlagRefusal`). */
+async function worktreeFlagConflict(values: Record<string, unknown>): Promise<string | undefined> {
+  const { worktreeFlagRefusal } = await import('../commands/workflow-run-preflight');
+  const refusal = worktreeFlagRefusal({
+    branchName: values.branch as string | undefined,
+    fromBranch:
+      (values.from as string | undefined) ?? (values['from-branch'] as string | undefined),
+    baseBranch: values.base as string | undefined,
+    noWorktree: values['no-worktree'] as boolean | undefined,
+  });
+  return refusal === undefined ? undefined : `Error: ${refusal}`;
 }
 
 // `--workflow-source` picks the authoring directory of a fresh run.
@@ -202,7 +189,7 @@ export async function runWorkflowRun(route: WorkflowRoute): Promise<number> {
     );
   }
   const userMessage = positionals.slice(3).join(' ') || '';
-  const worktreeConflict = worktreeFlagConflict(values);
+  const worktreeConflict = await worktreeFlagConflict(values);
   if (worktreeConflict) return await fail(json, worktreeConflict);
   const codebaseId = await resolveRunProject(route);
   if (codebaseId === 1) return 1;
@@ -248,7 +235,7 @@ const RESTART_RECORD_FLAGS = [
 ] as const;
 
 /** The first flag the nameless `--supersedes` form refuses, as its refusal. */
-function restartFlagConflict(values: Record<string, unknown>): string | undefined {
+async function restartFlagConflict(values: Record<string, unknown>): Promise<string | undefined> {
   const supplied = RESTART_RECORD_FLAGS.find(flag => values[flag] !== undefined);
   if (supplied) {
     return (
@@ -340,7 +327,7 @@ async function applyRestartLane(
  */
 async function runRestart(route: WorkflowRoute): Promise<number> {
   const { host, values, json } = route;
-  const conflict = restartFlagConflict(values);
+  const conflict = await restartFlagConflict(values);
   if (conflict) return await fail(json, conflict);
   const codebaseId = await resolveRunProject(route);
   if (codebaseId === 1) return 1;

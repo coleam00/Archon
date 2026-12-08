@@ -489,11 +489,18 @@ describe('one run of a workflow per item', () => {
     resetDatabase();
   });
 
-  test('a holder whose owner is gone is in the attention list, naming its item, whether or not a start waits behind it', async () => {
+  test('a run whose owner is gone stands stopped on its item, and attention lists it whether or not a start waits behind it', async () => {
     const holder = await pending('build', 'issue-1');
     await claimPendingWorkflowRun(holder);
-    const lost = expect.objectContaining({ kind: 'owner_lost', ref: holder });
-    expect(await listAttentionQueue(source())).toEqual([lost]);
+    const [lost] = await listAttentionQueue(source());
+    if (lost === undefined || isAttentionDegraded(lost))
+      throw new Error('Expected a readable item');
+    expect(lost).toMatchObject({ kind: 'owner_lost', ref: holder, observedStatus: 'running' });
+    const item = await store.getItem(String((await getWorkflowRun(holder))?.item_id));
+    const read = await readItem(source(), String(item?.projectKey), 'issue-1');
+    expect(read?.standing).toEqual({ runId: holder, state: 'stopped', pack: null });
+    expect(read?.questions).toEqual([lost]);
+
     // A hand start waiting behind it has no executor record, so its owner is unknown.
     await pending('build', 'issue-1');
     const { queue, single } = await readsOfHeldItem();
@@ -506,19 +513,6 @@ describe('one run of a workflow per item', () => {
       }),
     ]);
     expect(single).toMatchObject({ kind: 'owner_lost', ref: holder });
-  });
-
-  test('a run whose owner is gone stands stopped on its item, with the owner_lost question attention lists', async () => {
-    const holder = await pending('build', 'issue-1');
-    await claimPendingWorkflowRun(holder);
-    const [lost] = await listAttentionQueue(source());
-    if (lost === undefined || isAttentionDegraded(lost))
-      throw new Error('Expected a readable item');
-    expect(lost).toMatchObject({ kind: 'owner_lost', ref: holder, observedStatus: 'running' });
-    const item = await store.getItem(String((await getWorkflowRun(holder))?.item_id));
-    const read = await readItem(source(), String(item?.projectKey), 'issue-1');
-    expect(read?.standing).toEqual({ runId: holder, state: 'stopped', pack: null });
-    expect(read?.questions).toEqual([lost]);
   });
 
   test('a run on no item whose owner is gone is listed too, since it still holds its resource slot', async () => {

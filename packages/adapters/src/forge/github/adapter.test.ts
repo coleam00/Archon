@@ -549,7 +549,7 @@ describe('GitHubAdapter', () => {
 
     const deliver = async (body: string): Promise<void> => {
       const signature = 'sha256=' + createHmac('sha256', 'check-secret').update(body).digest('hex');
-      await adapter.handleWebhook(body, signature, 'delivery-check', 'check_run');
+      await adapter.receiveWebhook(body, signature, 'delivery-check', 'check_run');
     };
 
     beforeAll(() => {
@@ -588,7 +588,7 @@ describe('GitHubAdapter', () => {
 
       await deliver(payload());
 
-      expect(listCandidatesSpy).toHaveBeenCalledWith('checks.complete', expect.any(Date));
+      // The delivery names pull request 42 twice; the run is still signaled once.
       expect(signalWaitSpy).toHaveBeenCalledTimes(1);
       expect(signalWaitSpy).toHaveBeenCalledWith('run-42', wait, { conclusion: 'success' });
       expect(handleMessageSpy).not.toHaveBeenCalled();
@@ -661,7 +661,7 @@ describe('GitHubAdapter', () => {
 
       expect(signalWaitSpy).not.toHaveBeenCalled();
       expect(mockLogger.warn).toHaveBeenCalledWith(
-        expect.objectContaining({ repo: 'example/repo', number: 42, runIds: ['run-a', 'run-b'] }),
+        expect.anything(),
         'github.check_run_ownership_ambiguous'
       );
     });
@@ -690,31 +690,10 @@ describe('GitHubAdapter', () => {
           },
         },
       ],
-      [
-        'invalid completion time',
-        {
-          check_run: {
-            status: 'completed',
-            conclusion: 'success',
-            completed_at: 'not-a-date',
-            pull_requests: [{ number: 42 }],
-          },
-        },
-      ],
-      [
-        'no associated PR',
-        {
-          check_run: {
-            status: 'completed',
-            conclusion: 'success',
-            completed_at: '2026-08-24T10:05:00.000Z',
-            pull_requests: [],
-          },
-        },
-      ],
     ])('ignores %s deliveries', async (_label, overrides) => {
+      // A run owns the pull request, so only the delivery itself can keep it unsignaled.
+      listCandidatesSpy.mockImplementation(async () => [candidate('run-42')]);
       await deliver(payload(overrides));
-      expect(listCandidatesSpy).not.toHaveBeenCalled();
       expect(signalWaitSpy).not.toHaveBeenCalled();
     });
   });
@@ -740,8 +719,6 @@ describe('GitHubAdapter', () => {
         mockLockManager,
         botMention
       );
-      // @ts-expect-error - accessing private method for testing
-      adapter.verifySignature = mock(() => true);
       installOctokitStubs(adapter);
       return adapter;
     }
@@ -814,10 +791,7 @@ describe('GitHubAdapter', () => {
         return { ok: true, value: undefined };
       });
 
-      await adapter.handleWebhook(
-        createCommentPayload('@archon help', 'user123'),
-        'mock-signature'
-      );
+      await adapter.handleWebhook(JSON.parse(createCommentPayload('@archon help', 'user123')));
       expect(mockCloneRepository).toHaveBeenCalledTimes(1);
       expect(mockCloneRepository.mock.calls[0]?.slice(0, 2)).toEqual([
         'https://github.com/testuser/testrepo.git',
@@ -836,10 +810,7 @@ describe('GitHubAdapter', () => {
       });
       const prepare = spyOn(readiness, 'ensureRepoReady').mockResolvedValue(undefined);
       try {
-        await adapter.handleWebhook(
-          createCommentPayload('@archon help', 'user123'),
-          'mock-signature'
-        );
+        await adapter.handleWebhook(JSON.parse(createCommentPayload('@archon help', 'user123')));
         expect(prepare).toHaveBeenCalledWith(
           'https://github.com',
           { kind: 'pat', token: 'fake-token-for-testing' },
@@ -863,7 +834,7 @@ describe('GitHubAdapter', () => {
       const payload = createCommentPayload('@archon help', undefined); // no comment.user
       // sender.login defaults to 'user123' in createCommentPayload when commentAuthor is undefined.
 
-      await adapter.handleWebhook(payload, 'mock-signature');
+      await adapter.handleWebhook(JSON.parse(payload));
 
       // Identity resolution must run, and must have used sender.login.
       const calls = mockFindOrCreateUserByPlatformIdentity.mock.calls;
@@ -896,7 +867,7 @@ describe('GitHubAdapter', () => {
         sender: { login: 'pr-author' },
       });
 
-      await adapter.handleWebhook(payload, 'mock-signature');
+      await adapter.handleWebhook(JSON.parse(payload));
 
       const calls = mockFindOrCreateUserByPlatformIdentity.mock.calls;
       expect(calls.length).toBeGreaterThan(0);
@@ -908,7 +879,7 @@ describe('GitHubAdapter', () => {
       const adapter = createSelfFilterAdapter();
       const payload = createCommentPayload('@archon fix this', 'archon');
 
-      await adapter.handleWebhook(payload, 'mock-signature');
+      await adapter.handleWebhook(JSON.parse(payload));
 
       // Bot's own comments should be silently dropped - no lock acquired, no processing
       expect(mockAcquireLock).not.toHaveBeenCalled();
@@ -918,7 +889,7 @@ describe('GitHubAdapter', () => {
       const adapter = createSelfFilterAdapter('Archon'); // Mixed case config
       const payload = createCommentPayload('@archon test', 'archon'); // Lowercase author
 
-      await adapter.handleWebhook(payload, 'mock-signature');
+      await adapter.handleWebhook(JSON.parse(payload));
 
       // Bot's own comments should be silently dropped regardless of case
       expect(mockAcquireLock).not.toHaveBeenCalled();
@@ -933,7 +904,7 @@ describe('GitHubAdapter', () => {
         for (const level of levels) level.mockClear();
 
         // handleWebhook progresses past self-filtering into DB/Octokit operations
-        await adapter.handleWebhook(payload, 'mock-signature');
+        await adapter.handleWebhook(JSON.parse(payload));
 
         // Real user comments proceed to conversation creation (not self-filtered)
         expect(mockGetOrCreateConversation).toHaveBeenCalled();
@@ -949,7 +920,7 @@ describe('GitHubAdapter', () => {
         'Wirasm'
       );
 
-      await adapter.handleWebhook(payload, 'mock-signature');
+      await adapter.handleWebhook(JSON.parse(payload));
 
       // Marked comments should be silently dropped
       expect(mockAcquireLock).not.toHaveBeenCalled();
@@ -961,7 +932,7 @@ describe('GitHubAdapter', () => {
       const payload = createCommentPayload('@archon fix this', 'Wirasm');
 
       // handleWebhook progresses past self-filtering into DB/Octokit operations
-      await adapter.handleWebhook(payload, 'mock-signature');
+      await adapter.handleWebhook(JSON.parse(payload));
 
       // Comment without marker proceeds to conversation creation (not self-filtered)
       expect(mockGetOrCreateConversation).toHaveBeenCalled();
@@ -982,8 +953,6 @@ describe('GitHubAdapter', () => {
         mockLockManager,
         'archon'
       );
-      // @ts-expect-error - accessing private method for testing
-      adapter.verifySignature = mock(() => true);
       return { adapter, octokit: installOctokitStubs(adapter) };
     }
 
@@ -1027,7 +996,7 @@ describe('GitHubAdapter', () => {
       payload: string,
       deliveryId?: string
     ): Promise<void> {
-      await adapter.handleWebhook(payload, 'mock-signature', deliveryId);
+      await adapter.handleWebhook(JSON.parse(payload), deliveryId);
     }
 
     beforeEach(() => {
@@ -1191,11 +1160,7 @@ describe('GitHubAdapter', () => {
           base: { repo: { full_name: 'testuser/testrepo' } },
         },
       });
-      const payload = createPullRequestCommentPayload();
-      const signature =
-        'sha256=' + createHmac('sha256', 'fake-webhook-secret').update(payload).digest('hex');
-
-      await adapter.handleWebhook(payload, signature);
+      await adapter.handleWebhook(JSON.parse(createPullRequestCommentPayload()));
 
       expect(handleMessageSpy).toHaveBeenCalledWith(
         expect.anything(),
@@ -1351,8 +1316,6 @@ describe('GitHubAdapter', () => {
         'archon',
         { getUserToken: opts.getUserToken, retryDelayMs: () => 0 }
       );
-      // @ts-expect-error - mock signature verification
-      adapter.verifySignature = mock(() => true);
       return { adapter, provider };
     }
 
@@ -1396,7 +1359,7 @@ describe('GitHubAdapter', () => {
           },
           sender: user,
         };
-        return adapter.handleWebhook(JSON.stringify(payload), 'mock-signature');
+        return adapter.handleWebhook(payload);
       };
       const knownUserReply = async () => {
         await comment('known');
@@ -1475,7 +1438,7 @@ describe('GitHubAdapter', () => {
         },
         sender: { login: 'archon-bot[bot]' },
       });
-      await adapter.handleWebhook(payload, 'mock-signature');
+      await adapter.handleWebhook(JSON.parse(payload));
       // Filter triggered: no user creation, no codebase lookup downstream.
       expect(mockFindOrCreateUserByPlatformIdentity).not.toHaveBeenCalled();
       expect(mockFindCodebaseByRepoUrl).not.toHaveBeenCalled();

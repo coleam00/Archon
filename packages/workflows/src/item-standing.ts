@@ -117,11 +117,11 @@ export function itemStanding(facts: {
   const needsDecision = (question: StandingQuestion): boolean =>
     question.kind === 'stopped' || question.kind === 'refused_start' || nothingMovesIt(question);
   const stops = facts.questions.filter(needsDecision);
-  // A stalled run is still running, and a failed run that observes the item is no step of it:
+  // A stalled run is still running, and a failed run that stopped no item is no step of it:
   // neither says anything about where the item stands.
   const asked = facts.questions.some(
     question =>
-      question.kind !== 'stalled' && question.kind !== 'observer_failed' && !needsDecision(question)
+      question.kind !== 'stalled' && question.kind !== 'run_failed' && !needsDecision(question)
   );
   const at = live.at(-1) ?? steps.at(-1);
   const failedStop = stops.find(stop => stop.kind === 'stopped' && stop.failed !== undefined);

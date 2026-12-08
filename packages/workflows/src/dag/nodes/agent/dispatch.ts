@@ -124,7 +124,6 @@ export async function dispatchAgentNode(
           { intent: session.resumeIntent, fork: session.fork }
         );
       }),
-    { state: 'failed', output: '', error: 'Node did not execute' },
     iteration
   );
   const output = await assertCheckoutUntouched(

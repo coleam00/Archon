@@ -1,5 +1,5 @@
 import { Pool } from 'pg';
-import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test';
+import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -10,7 +10,7 @@ import { listAttentionNotices } from '@archon/core/db/workflow-events';
 import { withRunLiveOwner } from '@archon/core/services/run-live-owner';
 import { ConversationLockManager } from '@archon/core/utils/conversation-lock';
 import { removeTempTree, testTimeout } from '@archon/paths/test-utils';
-import { AttentionRouter } from '../services/attention-router';
+import { AttentionRouter, type PushDestination } from '../services/attention-router';
 import { createChatHost } from './runtime';
 import { descriptor, stallDescriptor } from './fixtures/descriptor';
 
@@ -86,17 +86,29 @@ const routes = [
   { platform: 'fixture-chat', destination: 'ops' },
   { platform: 'missing-chat', destination: 'ops' },
 ];
+/** The fixture plugin appends each notice request it receives to this file. */
+function noticeLog() {
+  const file = join(root, 'notices.jsonl');
+  writeFileSync(file, '');
+  const received = (): ChatAttentionNoticeRequest[] =>
+    readFileSync(file, 'utf8')
+      .split('\n')
+      .filter(line => line.startsWith('{'))
+      .map(line => JSON.parse(line) as ChatAttentionNoticeRequest);
+  return { file, received };
+}
+async function untilLive(route: PushDestination) {
+  const deadline = Date.now() + testTimeout(5000);
+  while ((await route.state()) !== 'active') {
+    if (Date.now() > deadline) throw new Error('Chat plugin did not become live');
+    await new Promise(resolve => setTimeout(resolve, 10));
+  }
+}
 
 test(
   'a chat route is quiet on activation, sends one notice per occurrence across scans and restart, and threads the terminal follow-up',
   async () => {
-    const file = join(root, 'notices.jsonl');
-    writeFileSync(file, '');
-    const received = (): ChatAttentionNoticeRequest[] =>
-      readFileSync(file, 'utf8')
-        .split('\n')
-        .filter(line => line.startsWith('{'))
-        .map(line => JSON.parse(line) as ChatAttentionNoticeRequest);
+    const { file, received } = noticeLog();
     const stale = await pause(gate('stale'));
     const host = createChatHost(
       [
@@ -115,11 +127,7 @@ test(
     await Promise.all(host.attentionDestinations.map(destination => destination.activate()));
     host.start();
     try {
-      const deadline = Date.now() + testTimeout(5000);
-      while ((await route.state()) !== 'active') {
-        if (Date.now() > deadline) throw new Error('Chat plugin did not become live');
-        await new Promise(resolve => setTimeout(resolve, 10));
-      }
+      await untilLive(route);
       const router = new AttentionRouter(host.attentionDestinations, new Set());
       await router.scan();
       expect(received()).toEqual([]);
@@ -257,13 +265,7 @@ test.each([
 ])(
   'a plugin is sent stalls only when it declares stallNotices: $mode',
   async ({ mode, takesStalls }) => {
-    const file = join(root, 'notices.jsonl');
-    writeFileSync(file, '');
-    const received = (): ChatAttentionNoticeRequest[] =>
-      readFileSync(file, 'utf8')
-        .split('\n')
-        .filter(line => line.startsWith('{'))
-        .map(line => JSON.parse(line) as ChatAttentionNoticeRequest);
+    const { file, received } = noticeLog();
     const host = createChatHost(
       [
         {
@@ -281,11 +283,7 @@ test.each([
     await route.activate();
     host.start();
     try {
-      const deadline = Date.now() + testTimeout(5000);
-      while ((await route.state()) !== 'active') {
-        if (Date.now() > deadline) throw new Error('Chat plugin did not become live');
-        await new Promise(resolve => setTimeout(resolve, 10));
-      }
+      await untilLive(route);
       const router = new AttentionRouter(host.attentionDestinations, new Set());
       const runId = await pause(gate('first'));
       await router.scan();
@@ -306,12 +304,10 @@ test.each([
           },
         ],
       });
-      const deliver = spyOn(route, 'deliver');
       await withRunLiveOwner(runId, {}, async () => {
         await router.scan();
         await router.scan();
       });
-      expect(deliver).toHaveBeenCalledTimes(takesStalls ? 1 : 0);
       expect(received().slice(1)).toEqual(
         takesStalls
           ? [

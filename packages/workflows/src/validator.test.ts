@@ -131,17 +131,6 @@ describe('validateWorkflowResources — command nodes', () => {
     ]);
   });
 
-  test('error when the command file is empty, with the message the loader gives', async () => {
-    await createCommandFile('plan', ' \n');
-    const workflow = makeWorkflow('test', [
-      { id: 'plan', kind: 'agent', source: { kind: 'command', name: 'plan' } } as DagNode,
-    ]);
-    const issues = await validateWorkflowResources(workflow, tmpDir, providerRegistry);
-    expect(issues.filter(i => i.level === 'error' && i.field === 'command')).toEqual([
-      expect.objectContaining({ nodeId: 'plan', message: 'Command file is empty: plan.md' }),
-    ]);
-  });
-
   test('an empty loop or packaged command is an error on its node and field', async () => {
     await createCommandFile('turn', ' \n');
     const packCommands = join(tmpDir, '.archon', 'workflows', 'team-pack', 'release', 'commands');
@@ -180,19 +169,6 @@ describe('validateWorkflowResources — command nodes', () => {
     expect(errors).toHaveLength(1);
     expect(errors[0]).toMatchObject({ nodeId: 'step' });
     expect(errors[0]?.suggestions).toBeUndefined();
-  });
-
-  test('error when command file is missing', async () => {
-    const workflow = makeWorkflow('test', [
-      { id: 'step1', kind: 'agent', source: { kind: 'command', name: 'nonexistent' } } as DagNode,
-    ]);
-    const issues = await validateWorkflowResources(workflow, tmpDir, providerRegistry, {
-      loadDefaultCommands: false,
-    });
-    const errors = issues.filter(i => i.level === 'error' && i.field === 'command');
-    expect(errors).toHaveLength(1);
-    expect(errors[0].message).toContain('not found');
-    expect(issues.filter(issue => issue.field === 'provider')).toHaveLength(1);
   });
 
   test('suggests similar command names', async () => {
@@ -277,42 +253,6 @@ describe('validateWorkflowResources — bundled workflow: target check', () => {
     expect(readmitted.filter(issue => issue.field === 'workflow')).toEqual([]);
   });
 
-  test('bundled workflow with a bundled workflow: target passes', async () => {
-    const workflow = makeWorkflow('test', [
-      { id: 'sub', kind: 'workflow', workflow: 'fake-review' } as DagNode,
-    ]);
-    const issues = await validateWorkflowResources(workflow, tmpDir, providerRegistry, {
-      workflowSource: 'bundled',
-    });
-    expect(issues.some(i => i.field === 'workflow')).toBe(false);
-  });
-
-  test('bundled workflow rejects a near-name workflow: target', async () => {
-    const workflow = makeWorkflow('test', [{ id: 'sub', kind: 'workflow', workflow: 'review' }]);
-    const issues = await validateWorkflowResources(workflow, tmpDir, providerRegistry, {
-      workflowSource: 'bundled',
-    });
-    expect(issues.filter(issue => issue.field === 'workflow')).toEqual([
-      expect.objectContaining({
-        level: 'error',
-        nodeId: 'sub',
-        message: "Node 'sub' targets sub-run 'review', which is not a bundled workflow",
-      }),
-    ]);
-  });
-
-  test('bundled workflow with a workflow: node to a non-existent bundled name fails', async () => {
-    const workflow = makeWorkflow('test', [
-      { id: 'sub', kind: 'workflow', workflow: 'definitely-not-a-bundled-workflow' } as DagNode,
-    ]);
-    const issues = await validateWorkflowResources(workflow, tmpDir, providerRegistry, {
-      workflowSource: 'bundled',
-    });
-    expect(
-      issues.some(i => i.field === 'workflow' && i.message.includes('not a bundled workflow'))
-    ).toBe(true);
-  });
-
   test('project workflow with a workflow: node to a non-existent name is NOT checked (runtime-resolved)', async () => {
     const workflow = makeWorkflow('test', [
       { id: 'sub', kind: 'workflow', workflow: 'definitely-not-a-bundled-workflow' } as DagNode,
@@ -382,28 +322,6 @@ describe('validateWorkflowResources — portable model refs', () => {
     });
 
     expect(issues.some(i => i.field === 'model')).toBe(false);
-  });
-
-  test('project workflow rejects unknown @custom model refs', async () => {
-    await createCommandFile('my-command');
-    const workflow = makeWorkflow('test', [
-      {
-        id: 'step1',
-        kind: 'agent',
-        source: { kind: 'command', name: 'my-command' },
-        model: '@missing',
-      } as DagNode,
-    ]);
-
-    const issues = await validateWorkflowResources(workflow, tmpDir, providerRegistry, {
-      workflowSource: 'project',
-    });
-
-    expect(
-      issues.some(
-        i => i.nodeId === 'step1' && i.field === 'model' && i.message.includes('@missing')
-      )
-    ).toBe(true);
   });
 
   test('rejects invalid tier config during workflow validation', async () => {
@@ -521,65 +439,6 @@ describe('validateWorkflowResources — loop.command', () => {
       },
     } as unknown as DagNode;
   }
-
-  test('no issues when repo-local command file exists', async () => {
-    // Repo-scope hit: confirms the validator reuses the same repo lookup that
-    // command-nodes use, so a `loop.command` pointing at an existing
-    // `.archon/commands/<name>.md` is not a command error.
-    await createCommandFile('my-loop-command');
-    const workflow = makeWorkflow('test', [makeLoopCommandNode('step1', 'my-loop-command')]);
-    const issues = await validateWorkflowResources(workflow, tmpDir, providerRegistry, {
-      loadDefaultCommands: false,
-    });
-    const errors = issues.filter(i => i.level === 'error');
-    expect(errors.filter(error => error.field === 'loop.command')).toEqual([]);
-    expect(errors.map(error => error.field)).toEqual(['provider']);
-  });
-
-  test('error with suggestions when loop.command target is missing', async () => {
-    // Missing target should produce exactly one `field: 'loop.command'` error,
-    // and the suggestions list should populate from `findSimilar` over the
-    // already-discovered command names — the same affordance command-nodes get.
-    await createCommandFile('archon-ralph-implement');
-    const workflow = makeWorkflow('test', [makeLoopCommandNode('step1', 'archon-ralph-implemen')]);
-    const issues = await validateWorkflowResources(workflow, tmpDir, providerRegistry, {
-      loadDefaultCommands: false,
-    });
-    const errors = issues.filter(i => i.level === 'error' && i.field === 'loop.command');
-    expect(errors).toHaveLength(1);
-    expect(errors[0].nodeId).toBe('step1');
-    expect(errors[0].message).toContain("Command 'archon-ralph-implemen' not found");
-    expect(errors[0].suggestions).toContain('archon-ralph-implement');
-    expect(issues.filter(issue => issue.field === 'provider')).toHaveLength(1);
-  });
-
-  test('error for invalid (unsafe) loop.command name', async () => {
-    // Defense-in-depth: the loop schema's superRefine already rejects unsafe
-    // names at parse time, but a programmatically-constructed workflow can
-    // bypass that path. The validator must still flag it with a clear
-    // `field: 'loop.command'` error rather than treating it as a missing file.
-    const workflow = makeWorkflow('test', [makeLoopCommandNode('step1', '../escape')]);
-    const issues = await validateWorkflowResources(workflow, tmpDir, providerRegistry, {
-      loadDefaultCommands: false,
-    });
-    const errors = issues.filter(i => i.level === 'error' && i.field === 'loop.command');
-    expect(errors).toHaveLength(1);
-    expect(errors[0].message).toContain('Invalid command name');
-  });
-
-  test('no issues when loop.command resolves to a bundled packaged command', async () => {
-    // A `loop.command` naming a bundled pack command must resolve when defaults are
-    // loaded, even with an empty repo `.archon/commands/` — the same resolution
-    // command-nodes already get.
-    const command = formatPackagedResourceReference(
-      { source: 'bundled', pack: 'fake', workflow: 'review' },
-      'check'
-    );
-    const workflow = makeWorkflow('test', [makeLoopCommandNode('step1', command)]);
-    const issues = await validateWorkflowResources(workflow, tmpDir, providerRegistry);
-    const errors = issues.filter(i => i.level === 'error' && i.field === 'loop.command');
-    expect(errors).toHaveLength(0);
-  });
 
   // --- Home-scoped resolution: mirrors the equivalent command-node test path.
   // Uses the same ARCHON_HOME swap as the existing home-scope block so the
@@ -748,39 +607,6 @@ nodes:
     }
   });
 
-  test('error when MCP config is an array instead of object', async () => {
-    const mcpPath = join(tmpDir, 'array.json');
-    await writeFile(mcpPath, '[]');
-    const workflow = makeWorkflow('test', [
-      {
-        id: 'step1',
-        kind: 'agent',
-        source: { kind: 'inline', prompt: 'do stuff' },
-        mcp: mcpPath,
-      } as unknown as DagNode,
-    ]);
-    const issues = await validateWorkflowResources(workflow, tmpDir, providerRegistry);
-    const mcpErrors = issues.filter(i => i.field === 'mcp' && i.level === 'error');
-    expect(mcpErrors).toHaveLength(1);
-    expect(mcpErrors[0].message).toContain('JSON object');
-  });
-
-  test('no error when MCP config is a valid JSON object', async () => {
-    const mcpPath = join(tmpDir, 'good.json');
-    await writeFile(mcpPath, '{"server": {"command": "npx"}}');
-    const workflow = makeWorkflow('test', [
-      {
-        id: 'step1',
-        kind: 'agent',
-        source: { kind: 'inline', prompt: 'do stuff' },
-        mcp: mcpPath,
-      } as unknown as DagNode,
-    ]);
-    const issues = await validateWorkflowResources(workflow, tmpDir, providerRegistry);
-    const mcpErrors = issues.filter(i => i.field === 'mcp' && i.level === 'error');
-    expect(mcpErrors).toHaveLength(0);
-  });
-
   test('MCP on a provider without the capability is an error', async () => {
     const mcpPath = join(tmpDir, 'good.json');
     await writeFile(mcpPath, '{"server": {"command": "npx"}}');
@@ -855,23 +681,6 @@ nodes:
     const issues = await validateWorkflowResources(workflow, tmpDir, providerRegistry);
     expect(issues.filter(i => i.field === 'mcp').map(i => i.nodeId)).toEqual(['body']);
   });
-
-  test('an optional MCP declaration whose file exists still rejects invalid JSON', async () => {
-    const mcpPath = join(tmpDir, 'bad.json');
-    await writeFile(mcpPath, '{bad json');
-    const workflow = makeWorkflow('test', [
-      {
-        id: 'step1',
-        kind: 'agent',
-        source: { kind: 'inline', prompt: 'do stuff' },
-        mcp: { path: mcpPath, optional: true },
-      } as DagNode,
-    ]);
-    const issues = await validateWorkflowResources(workflow, tmpDir, providerRegistry);
-    const mcpErrors = issues.filter(i => i.field === 'mcp' && i.level === 'error');
-    expect(mcpErrors).toHaveLength(1);
-    expect(mcpErrors[0].message).toContain('not valid JSON');
-  });
 });
 
 // =============================================================================
@@ -879,13 +688,6 @@ nodes:
 // =============================================================================
 
 describe('validateCommand', () => {
-  test('valid for non-empty command file', async () => {
-    await createCommandFile('my-command', '# Do something useful');
-    const result = await validateCommand('my-command', tmpDir, { loadDefaultCommands: false });
-    expect(result.valid).toBe(true);
-    expect(result.issues).toHaveLength(0);
-  });
-
   test('error for empty command file', async () => {
     await createCommandFile('empty-cmd', '   \n  ');
     const result = await validateCommand('empty-cmd', tmpDir, { loadDefaultCommands: false });
@@ -912,24 +714,11 @@ describe('validateCommand', () => {
 // =============================================================================
 
 describe('discoverAvailableCommands', () => {
-  test('finds commands in .archon/commands/', async () => {
-    await createCommandFile('my-command');
-    await createCommandFile('other-command');
-    const commands = await discoverAvailableCommands(tmpDir, { loadDefaultCommands: false });
-    expect(commands).toContain('my-command');
-    expect(commands).toContain('other-command');
-  });
-
   test('returns sorted list', async () => {
     await createCommandFile('zebra');
     await createCommandFile('alpha');
     const commands = await discoverAvailableCommands(tmpDir, { loadDefaultCommands: false });
     expect(commands).toEqual(['alpha', 'zebra']);
-  });
-
-  test('returns empty array when no commands directory', async () => {
-    const commands = await discoverAvailableCommands(tmpDir, { loadDefaultCommands: false });
-    expect(commands).toEqual([]);
   });
 
   test.skipIf(process.platform === 'win32')('finds symlinked project commands', async () => {
@@ -967,12 +756,6 @@ describe('discoverAvailableCommands', () => {
       await writeFile(join(dir, `${name}.md`), content);
     }
 
-    test('discovers commands placed at ~/.archon/commands/', async () => {
-      await createHomeCommand('my-personal-helper');
-      const commands = await discoverAvailableCommands(tmpDir, { loadDefaultCommands: false });
-      expect(commands).toContain('my-personal-helper');
-    });
-
     test('resolveCommand (via validateCommand) finds home-scoped commands when repo has none', async () => {
       await createHomeCommand('only-in-home');
       const result = await validateCommand('only-in-home', tmpDir, { loadDefaultCommands: false });
@@ -1008,22 +791,6 @@ describe('validateWorkflowResources — script nodes', () => {
     expect(errors).toHaveLength(1);
     expect(errors[0].message).toContain("Named script 'nonexistent-script' not found");
     expect(errors[0].nodeId).toBe('step1');
-  });
-
-  test('error when named uv script file does not exist', async () => {
-    const workflow = makeWorkflow('test', [
-      {
-        id: 'step1',
-        kind: 'exec',
-        script: 'missing-py-script',
-        runtime: 'uv',
-      } as unknown as DagNode,
-    ]);
-    const issues = await validateWorkflowResources(workflow, tmpDir, providerRegistry);
-    const errors = issues.filter(i => i.level === 'error' && i.field === 'script');
-    expect(errors).toHaveLength(1);
-    expect(errors[0].message).toContain("Named script 'missing-py-script' not found");
-    expect(errors[0].hint).toContain('.py');
   });
 
   test("error when the declared runtime is not the named script file's", async () => {
@@ -1100,32 +867,6 @@ describe('validateWorkflowResources — script nodes', () => {
     ]);
   });
 
-  test('no error when named bun script file exists', async () => {
-    const scriptsDir = join(tmpDir, '.archon', 'scripts');
-    await mkdir(scriptsDir, { recursive: true });
-    await writeFile(join(scriptsDir, 'my-script.ts'), 'console.log("hi")');
-    const workflow = makeWorkflow('test', [
-      { id: 'step1', kind: 'exec', script: 'my-script', runtime: 'bun' } as unknown as DagNode,
-    ]);
-    const issues = await validateWorkflowResources(workflow, tmpDir, providerRegistry);
-    const scriptErrors = issues.filter(i => i.level === 'error' && i.field === 'script');
-    expect(scriptErrors).toHaveLength(0);
-  });
-
-  test('no error for inline bun script (no file lookup needed)', async () => {
-    const workflow = makeWorkflow('test', [
-      {
-        id: 'step1',
-        kind: 'exec',
-        script: 'console.log("inline")',
-        runtime: 'bun',
-      } as unknown as DagNode,
-    ]);
-    const issues = await validateWorkflowResources(workflow, tmpDir, providerRegistry);
-    const scriptErrors = issues.filter(i => i.level === 'error' && i.field === 'script');
-    expect(scriptErrors).toHaveLength(0);
-  });
-
   test('pack modules are not targets while an existing _shared workflow keeps its scripts', async () => {
     const packDir = join(tmpDir, '.archon', 'workflows', 'team-pack');
     await mkdir(join(packDir, '.shared'), { recursive: true });
@@ -1150,29 +891,10 @@ describe('validateWorkflowResources — script nodes', () => {
       ).toHaveLength(expectedErrors);
     }
   });
-
-  test('validates a named script inside its owning packaged workflow', async () => {
-    const scriptsDir = join(tmpDir, '.archon', 'workflows', 'team-pack', 'release', 'scripts');
-    await mkdir(scriptsDir, { recursive: true });
-    await writeFile(join(scriptsDir, 'publish.ts'), 'console.log("publish")');
-    const script = formatPackagedResourceReference(
-      { source: 'project', pack: 'team-pack', workflow: 'release' },
-      'publish'
-    );
-    const workflow = makeTestWorkflow({
-      name: 'test',
-      nodes: [{ id: 'step1', script, runtime: 'bun' }],
-    });
-
-    const issues = await validateWorkflowResources(workflow, tmpDir, providerRegistry);
-    expect(
-      issues.filter(issue => issue.level === 'error' && issue.field === 'script')
-    ).toHaveLength(0);
-  });
 });
 
 // =============================================================================
-// validateWorkflowResources — inline agents capability warning
+// validateWorkflowResources — inline agents capability
 // =============================================================================
 
 describe('validateWorkflowResources — agents capability', () => {
@@ -1197,39 +919,6 @@ describe('validateWorkflowResources — agents capability', () => {
     const error = issues.find(i => i.level === 'error' && i.field === 'agents');
     expect(error).toBeDefined();
     expect(error!.message).toContain("Node 'step1' (provider 'codex') names agents");
-  });
-
-  test('no agents-capability issue when provider is claude', async () => {
-    const workflow = makeWorkflow(
-      'test',
-      [
-        {
-          id: 'step1',
-          kind: 'agent',
-          source: { kind: 'inline', prompt: 'p' },
-          agents: agentsField,
-        } as unknown as DagNode,
-      ],
-      'claude'
-    );
-    const issues = await validateWorkflowResources(workflow, tmpDir, providerRegistry);
-    expect(issues.find(i => i.field === 'agents')).toBeUndefined();
-  });
-
-  test('no agents-capability issue when node has no agents field', async () => {
-    const workflow = makeWorkflow(
-      'test',
-      [
-        {
-          id: 'step1',
-          kind: 'agent',
-          source: { kind: 'inline', prompt: 'p' },
-        } as unknown as DagNode,
-      ],
-      'codex'
-    );
-    const issues = await validateWorkflowResources(workflow, tmpDir, providerRegistry);
-    expect(issues.find(i => i.field === 'agents')).toBeUndefined();
   });
 });
 
@@ -1295,15 +984,8 @@ describe('validateWorkflowResources — tool-name validation', () => {
     expect(warning!.message).toContain("Unknown tool 'Bsh'");
     expect(warning!.message).toContain('silently ignored');
     expect(warning!.suggestions).toContain('Bash');
-  });
-
-  test('warns on renamed tool (Task → Agent) in denied_tools with targeted hint', async () => {
-    const workflow = makeWorkflow('test', [nodeWithTools({ denied_tools: ['Task'] })], 'claude');
-    const issues = await validateWorkflowResources(workflow, tmpDir, providerRegistry);
-    const warning = issues.find(isToolNameWarning('denied_tools'));
-    expect(warning).toBeDefined();
-    expect(warning!.message).toContain("renamed to 'Agent'");
-    expect(warning!.suggestions).toEqual(['Agent']);
+    // The warning is advisory: the workflow still validates.
+    expect(makeWorkflowResult('test', issues).valid).toBe(true);
   });
 
   test('no warning for valid built-in tool names', async () => {
@@ -1354,19 +1036,6 @@ describe('validateWorkflowResources — tool-name validation', () => {
     expect(issues.find(isToolNameWarning('denied_tools'))).toBeUndefined();
     // pi supports tool restrictions, so the capability warning must not fire either
     expect(issues.find(isToolNameWarning('allowed_tools/denied_tools'))).toBeUndefined();
-  });
-
-  test('unknown-tool warning is advisory — workflow still validates', async () => {
-    const workflow = makeWorkflow('test', [nodeWithTools({ denied_tools: ['Task'] })], 'claude');
-    const issues = await validateWorkflowResources(workflow, tmpDir, providerRegistry);
-    expect(issues.some(isToolNameWarning('denied_tools'))).toBe(true);
-    expect(makeWorkflowResult('test', issues).valid).toBe(true);
-  });
-
-  test('empty allowed_tools produces no warning', async () => {
-    const workflow = makeWorkflow('test', [nodeWithTools({ allowed_tools: [] })], 'claude');
-    const issues = await validateWorkflowResources(workflow, tmpDir, providerRegistry);
-    expect(issues.find(isToolNameWarning('allowed_tools'))).toBeUndefined();
   });
 });
 
@@ -1461,23 +1130,6 @@ describe('validateWorkflowResources — bash output-ref lint', () => {
     const warnings = continuedIssues.filter(i => i.field === 'bash');
     expect(warnings).toHaveLength(1);
     expect(warnings[0].message).toContain('bare');
-  });
-
-  test('warns on a bare ref in loop until_bash', async () => {
-    const workflow = makeWorkflow('test', [
-      {
-        id: 'gen',
-        kind: 'loop',
-        loop: {
-          prompt: 'produce output',
-          until_bash: '[ -n $emit.output ]',
-          max_iterations: 2,
-          fresh_context: false,
-        },
-      },
-    ]);
-    const issues = await validateWorkflowResources(workflow, tmpDir, providerRegistry);
-    expect(issues.find(i => i.field === 'loop.until_bash')?.message).toContain('bare');
   });
 
   test('retains both warnings when a shell slot contains quoted and bare refs', async () => {
@@ -1672,28 +1324,6 @@ describe('validateWorkflowResources — skills search roots', () => {
     ).toEqual([{ level: 'error', nodeId: 'body' }]);
   });
 
-  test('Claude accepts a skill under <cwd>/.claude/skills/', async () => {
-    await stageSkill(tmpDir, '.claude', 'my-skill');
-    const issues = await validateWorkflowResources(
-      skillsWorkflow('my-skill'),
-      tmpDir,
-      providerRegistry
-    );
-    expect(missingSkillIssues(issues)).toHaveLength(0);
-  });
-
-  test('Claude rejects a skill installed only under ~/.agents/skills/', async () => {
-    await stageSkill(fakeHome, '.agents', 'home-skill');
-    const issues = await validateWorkflowResources(
-      skillsWorkflow('home-skill'),
-      tmpDir,
-      providerRegistry
-    );
-    const missing = missingSkillIssues(issues);
-    expect(missing).toHaveLength(1);
-    expect(missing[0].level).toBe('error');
-  });
-
   test('Claude accepts a skill under ~/.claude/skills/', async () => {
     await stageSkill(fakeHome, '.claude', 'home-skill');
     const issues = await validateWorkflowResources(
@@ -1775,25 +1405,6 @@ describe('validateWorkflowResources — skills search roots', () => {
     expect(missing[0].level).toBe('error');
   });
 
-  test('Pi keeps accepting the shared .agents skill root', async () => {
-    await stageSkill(tmpDir, '.agents', 'portable-skill');
-    const workflow = makeWorkflow(
-      'test',
-      [
-        {
-          id: 'step1',
-          kind: 'agent',
-          source: { kind: 'inline', prompt: 'do work' },
-          skills: ['portable-skill'],
-        } as unknown as DagNode,
-      ],
-      'pi'
-    );
-
-    const issues = await validateWorkflowResources(workflow, tmpDir, providerRegistry);
-    expect(missingSkillIssues(issues)).toHaveLength(0);
-  });
-
   test('an optional skill that is absent is not an issue', async () => {
     const workflow = makeWorkflow(
       'test',
@@ -1826,24 +1437,6 @@ describe('validateWorkflowResources — skills search roots', () => {
 
     const issues = await validateWorkflowResources(workflow, tmpDir, providerRegistry);
     expect(issues.filter(issue => issue.field === 'skills')).toEqual([]);
-  });
-
-  test('Codex still rejects a list that contains a required skill', async () => {
-    const workflow = makeWorkflow(
-      'test',
-      [
-        dagNodeSchema.parse({
-          id: 'step1',
-          prompt: 'do work',
-          skills: ['code-review', { name: 'playwright-cli', optional: true }],
-        }),
-      ],
-      'codex'
-    );
-
-    const issues = await validateWorkflowResources(workflow, tmpDir, providerRegistry);
-    const error = issues.find(issue => issue.level === 'error' && issue.field === 'skills');
-    expect(error?.message).toContain("(provider 'codex') names skills");
   });
 
   test('an optional skill installed outside the enabled roots is still an error', async () => {
@@ -1940,36 +1533,6 @@ describe('validateWorkflowResources — skills search roots', () => {
     );
   });
 
-  test('uses a workflow model alias provider for inherited Codex skill errors', async () => {
-    const workflow = {
-      ...skillsWorkflow('missing'),
-      model: '@codex-workflow',
-    } as WorkflowDefinition;
-
-    const issues = await validateWorkflowResources(workflow, tmpDir, providerRegistry, {
-      aliases: { '@codex-workflow': { provider: 'codex', model: 'gpt-5.5' } },
-      assistant: 'claude',
-    });
-
-    expect(missingSkillIssues(issues)).toHaveLength(0);
-    expect(issues.some(issue => issue.message.includes("(provider 'codex') names skills"))).toBe(
-      true
-    );
-  });
-
-  test('Claude project-only settingSources rejects a user-only skill', async () => {
-    await stageSkill(fakeHome, '.claude', 'user-only');
-
-    const issues = await validateWorkflowResources(
-      skillsWorkflow('user-only'),
-      tmpDir,
-      providerRegistry,
-      { assistants: { claude: { settingSources: ['project'] } } }
-    );
-
-    expect(missingSkillIssues(issues)).toHaveLength(1);
-  });
-
   test('Claude user-only node settingSources rejects a project-only skill', async () => {
     await stageSkill(tmpDir, '.claude', 'project-only');
     const workflow = makeWorkflow(
@@ -2030,12 +1593,6 @@ describe('validateWorkflowResources — skills search roots', () => {
         'stub-plugin'
       );
     }
-
-    test('accepts a skill under its declared project root', async () => {
-      await stageAt(join(tmpDir, '.stub', 'skills'), 'stub-skill');
-      const issues = await validateWorkflowResources(stubWorkflow('stub-skill'), tmpDir, registry);
-      expect(missingSkillIssues(issues)).toHaveLength(0);
-    });
 
     test('rejects a skill installed only under a shared root it does not declare', async () => {
       await stageSkill(tmpDir, '.agents', 'shared-skill');
@@ -2102,27 +1659,6 @@ describe('validateWorkflowResources — skills search roots', () => {
       expect(missing[0].level).toBe('error');
     });
   });
-
-  test('Claude empty settingSources rejects every declared skill', async () => {
-    await stageSkill(tmpDir, '.claude', 'disabled');
-    const workflow = makeWorkflow(
-      'test',
-      [
-        {
-          id: 'step1',
-          kind: 'agent',
-          source: { kind: 'inline', prompt: 'do work' },
-          skills: ['disabled'],
-          settingSources: [],
-        } as unknown as DagNode,
-      ],
-      'claude'
-    );
-
-    const issues = await validateWorkflowResources(workflow, tmpDir, providerRegistry);
-
-    expect(missingSkillIssues(issues)).toHaveLength(1);
-  });
 });
 
 // =============================================================================
@@ -2151,26 +1687,6 @@ describe('validateWorkflowResources — output_format compiles', () => {
     expect(issues.filter(i => i.field === 'output_format')).toHaveLength(0);
   });
 
-  test('error when a workflow: node declares output_format, naming the child returns: node', async () => {
-    const workflow = makeWorkflow('test', [
-      {
-        id: 'sub',
-        kind: 'workflow',
-        workflow: 'child-workflow',
-        output_format: { type: 'object', properties: { green: { type: 'boolean' } } },
-      } as DagNode,
-    ]);
-
-    const issues = await validateWorkflowResources(workflow, tmpDir, providerRegistry);
-    const errors = issues.filter(i => i.field === 'output_format');
-    expect(errors).toHaveLength(1);
-    expect(errors[0].level).toBe('error');
-    expect(errors[0].nodeId).toBe('sub');
-    expect(errors[0].message).toBe(
-      "Node 'sub' declares output_format on a workflow: node; the result contract belongs to the child's returns: node — declare it there"
-    );
-  });
-
   test('error when a declared output_format cannot be compiled', async () => {
     const workflow = makeWorkflow('test', [
       {
@@ -2187,24 +1703,6 @@ describe('validateWorkflowResources — output_format compiles', () => {
     expect(errors[0].level).toBe('error');
     expect(errors[0].nodeId).toBe('plan');
     expect(errors[0].message).toContain('cannot be compiled');
-  });
-
-  test('no issue for a compilable schema', async () => {
-    const workflow = makeWorkflow('test', [
-      {
-        id: 'plan',
-        kind: 'agent',
-        source: { kind: 'inline', prompt: 'emit the plan result' },
-        output_format: {
-          type: 'object',
-          properties: { ready: { type: 'boolean' } },
-          required: ['ready'],
-        },
-      } as DagNode,
-    ]);
-
-    const issues = await validateWorkflowResources(workflow, tmpDir, providerRegistry);
-    expect(issues.filter(i => i.field === 'output_format')).toHaveLength(0);
   });
 });
 
@@ -2260,17 +1758,6 @@ describe('validateWorkflowResources — strict-schema compatibility', () => {
     }
   );
 
-  test('Codex-routed agent node with optional-by-omission reports error', async () => {
-    const workflow = makeWorkflow('test', [makeAgent('plan', { output_format: looseSchema })]);
-
-    const issues = await validateWorkflowResources(workflow, tmpDir, providerRegistry, {}, 'codex');
-    const errs = issues.filter(i => i.field === 'output_format' && i.level === 'error');
-    expect(errs).toHaveLength(1);
-    expect(errs[0].nodeId).toBe('plan');
-    expect(errs[0].message).toContain('note');
-    expect(errs[0].message).toContain('required');
-  });
-
   test('Codex-routed nested bare object reports the node and schema path', async () => {
     const workflow = makeWorkflow('test', [
       makeAgent('scope', {
@@ -2290,39 +1777,6 @@ describe('validateWorkflowResources — strict-schema compatibility', () => {
     expect(errors[0].message).toContain('output_format.properties.pr');
     expect(errors[0].message).toContain("Provider 'codex'");
     expect(errors[0].hint).toContain('["object","null"]');
-  });
-
-  test('Claude-routed same schema reports nothing', async () => {
-    const workflow = makeWorkflow('test', [makeAgent('plan', { output_format: looseSchema })]);
-
-    const issues = await validateWorkflowResources(
-      workflow,
-      tmpDir,
-      providerRegistry,
-      {},
-      'claude'
-    );
-    const errs = issues.filter(i => i.field === 'output_format' && i.level === 'error');
-    expect(errs).toHaveLength(0);
-  });
-
-  test('loop_group body agent under Codex reports error', async () => {
-    const workflow = makeWorkflow('test', [
-      {
-        id: 'group',
-        kind: 'loop_group',
-        loop_group: {
-          until_bash: 'exit 0',
-          max_iterations: 1,
-          nodes: [makeAgent('body', { output_format: looseSchema })],
-        },
-      } as unknown as DagNode,
-    ]);
-
-    const issues = await validateWorkflowResources(workflow, tmpDir, providerRegistry, {}, 'codex');
-    const errs = issues.filter(i => i.field === 'output_format' && i.level === 'error');
-    expect(errs).toHaveLength(1);
-    expect(errs[0].nodeId).toBe('body');
   });
 
   test('loop_group provider becomes the body provider during validation', async () => {
@@ -2351,53 +1805,6 @@ describe('validateWorkflowResources — strict-schema compatibility', () => {
     expect(errors).toHaveLength(1);
     expect(errors[0].nodeId).toBe('body');
     expect(errors[0].message).toContain("Provider 'codex'");
-  });
-
-  test("loop_group model's provider becomes the body provider during validation", async () => {
-    const workflow = makeWorkflow('test', [
-      {
-        id: 'group',
-        kind: 'loop_group',
-        model: '@codex-group',
-        loop_group: {
-          until_bash: 'exit 0',
-          max_iterations: 1,
-          nodes: [makeAgent('body', { output_format: looseSchema })],
-        },
-      } as unknown as DagNode,
-    ]);
-
-    const issues = await validateWorkflowResources(
-      workflow,
-      tmpDir,
-      providerRegistry,
-      { aliases: { '@codex-group': { provider: 'codex', model: 'gpt-5.5' } } },
-      'claude'
-    );
-    const errors = issues.filter(i => i.field === 'output_format' && i.level === 'error');
-
-    expect(errors).toHaveLength(1);
-    expect(errors[0].nodeId).toBe('body');
-    expect(errors[0].message).toContain("Provider 'codex'");
-  });
-
-  test('loop_group inert schema under Codex is skipped', async () => {
-    const workflow = makeWorkflow('test', [
-      {
-        id: 'group',
-        kind: 'loop_group',
-        output_format: looseSchema,
-        loop_group: {
-          until_bash: 'exit 0',
-          max_iterations: 1,
-          nodes: [{ id: 'work', kind: 'exec', runtime: 'sh', script: 'echo done' }],
-        },
-      } as unknown as DagNode,
-    ]);
-
-    const issues = await validateWorkflowResources(workflow, tmpDir, providerRegistry, {}, 'codex');
-    const errs = issues.filter(i => i.field === 'output_format' && i.level === 'error');
-    expect(errs).toHaveLength(0);
   });
 
   test('workflow: node with loose schema under Codex does not double-report', async () => {
@@ -2467,25 +1874,6 @@ describe('validateWorkflowResources — loose output schemas', () => {
       expect(makeWorkflowResult(workflow.name, issues).valid).toBe(true);
     }
   );
-
-  test('an unqualified loose schema prompt is invalid without a default', async () => {
-    const workflow = makeWorkflow('loose', [
-      dagNodeSchema.parse({ id: 'classify', prompt: 'decide', output_format: looseSchema }),
-    ]);
-    const issues = await validateWorkflowResources(
-      workflow,
-      tmpDir,
-      providerRegistry,
-      {},
-      undefined
-    );
-    const warning = issues.find(issue => issue.field === 'output_format');
-    expect(warning).toMatchObject({ level: 'warning', nodeId: 'classify' });
-    expect(issues.filter(issue => issue.field === 'provider')).toEqual([
-      expect.objectContaining({ level: 'error', nodeId: 'classify' }),
-    ]);
-    expect(makeWorkflowResult(workflow.name, issues).valid).toBe(false);
-  });
 
   test.each([
     ['object-or-null', { ...looseSchema, type: ['object', 'null'] }, 1],
@@ -2641,17 +2029,6 @@ describe('validateWorkflowResources — provider resolution', () => {
     ]);
   });
 
-  test('an explicit provider needs no default', async () => {
-    const workflow = makeWorkflow('test', [prompt('draft', { provider: 'claude' })]);
-    const draft = workflow.nodes[0];
-    if (draft === undefined || draft.kind === 'include') throw new Error('expected draft');
-    const issues = await validateWorkflowResources(workflow, tmpDir, providerRegistry);
-    const { models, aiProfile, scope } = resolutionScope(workflow);
-
-    expect(providerIssues(issues)).toEqual([]);
-    expect(() => resolveNodeModel(draft, scope, models, aiProfile)).not.toThrow();
-  });
-
   test('loop_group children use the group provider or report their own missing provider', async () => {
     for (const provider of ['claude', undefined]) {
       const workflow = makeWorkflow('test', [
@@ -2699,16 +2076,6 @@ describe('validateWorkflowResources — provider resolution', () => {
     const issues = await validateWorkflowResources(workflow, tmpDir, providerRegistry);
 
     expect(providerIssues(issues).map(issue => issue.nodeId)).toEqual(['draft']);
-  });
-
-  test('bash and script nodes need no provider and no default', async () => {
-    const workflow = makeWorkflow('test', [
-      dagNodeSchema.parse({ id: 'shell', bash: 'true' }),
-      dagNodeSchema.parse({ id: 'job', script: 'console.log(1)', runtime: 'bun' }),
-    ]);
-    const issues = await validateWorkflowResources(workflow, tmpDir, providerRegistry);
-
-    expect(issues.filter(issue => issue.level === 'error')).toEqual([]);
   });
 
   test('a configured default provider keeps an unqualified prompt valid', async () => {

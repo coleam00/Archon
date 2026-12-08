@@ -1,6 +1,6 @@
 /**
  * Versioned copy/cut/paste envelope. Ported from the standalone studio's
- * `clipboard.ts` and typed against PR-1's `BuilderNode`.
+ * `clipboard.ts` and typed against `BuilderNode`.
  *
  * Copy serializes the selected nodes with their `depends_on` filtered to
  * *internal* edges (deps inside the selection), so the envelope is

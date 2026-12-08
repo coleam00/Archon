@@ -15,7 +15,7 @@ export interface IRunResumeStore {
    * (`requireOwnerlessLease`).
    *
    * A resume of a failed or paused run admitted through a resource start takes a slot or throws
-   * `WorkflowResourceBusyError` (`resourceResumeBlocker`). A paused run refused while ready
+   * `WorkflowResourceBusyError` (`decideStart`). A paused run refused while ready
    * to continue (answered, due or signaled, or claimed with a `cursor`) records its first
    * refusal (`CAPACITY_WAIT_METADATA_KEY`) before the error is thrown, so it keeps its place
    * while the host retries (`resumeRefusal`).

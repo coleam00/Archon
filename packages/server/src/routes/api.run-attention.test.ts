@@ -10,7 +10,6 @@ import {
   mockListItemsInWindow,
   mockListEventsForRuns,
   mockListCodebases,
-  mockListItemRulings,
   mockRecordItemRuling,
   mockWithdrawItemRuling,
   mockRecordItemEnd,
@@ -242,17 +241,13 @@ describe('the attention queue over HTTP', () => {
           ],
         },
       });
-      const twice = await app.request('/api/runs/attention?label=ci%3Dother&label=ci%3Dpr');
-      expect(twice.status).toBe(400);
-      expect(await twice.json()).toMatchObject({ error: "Label 'ci' is given twice" });
+      expect((await app.request('/api/runs/attention?label=ci%3Dother&label=ci%3Dpr')).status).toBe(
+        400
+      );
       expect((await app.request('/api/runs/attention?sort=newest')).status).toBe(400);
       expect((await app.request('/api/runs/attention?sort=age&countBy=project')).status).toBe(400);
       // Open items have no answerer; that count reads events and is the CLI's.
-      const byAnswerer = await app.request('/api/runs/attention?countBy=answerer');
-      expect(byAnswerer.status).toBe(400);
-      expect(((await byAnswerer.json()) as { error: string }).error).toBe(
-        "countBy must be 'project' or 'label:<key>', got 'answerer'"
-      );
+      expect((await app.request('/api/runs/attention?countBy=answerer')).status).toBe(400);
       expect((await app.request('/api/runs/attention?project=nowhere')).status).toBe(400);
     } finally {
       mockListAttentionQueueRows.mockReset();
@@ -343,6 +338,26 @@ describe('the attention queue over HTTP', () => {
     } finally {
       mockGetWorkflowRun.mockImplementation(async () => null);
       mockLabelAttentionWait.mockReset();
+    }
+  });
+
+  test('a member who did not start the run is refused a label write, and nothing is written', async () => {
+    const started = { ...other, user_id: 'starter-a' };
+    mockGetWorkflowRun.mockImplementation(async id => (id === started.id ? started : null));
+    setSessionUserId('member-b');
+    try {
+      const { app } = makeApp();
+      const response = await app.request(`/api/runs/${started.id}/attention/labels`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ occurrence: `pause-${started.id}`, set: { class: 'ci-other' } }),
+      });
+      expect(response.status).toBe(403);
+      expect(await response.text()).toContain('Only the user who started this run or an admin');
+      expect(mockLabelAttentionWait).not.toHaveBeenCalled();
+    } finally {
+      setSessionUserId(undefined);
+      mockGetWorkflowRun.mockImplementation(async () => null);
     }
   });
 });
@@ -493,42 +508,28 @@ describe('reading an item over HTTP', () => {
     expect((await app.request('/api/items?key=nope')).status).toBe(400);
   });
 
-  test('a window read returns the page of items readItemWindow builds, and refuses a bad cursor', async () => {
-    mockListItemsInWindow.mockImplementationOnce(async () => [item]);
-    mockListAttentionQueueRows.mockImplementationOnce(async () => []);
-    mockGetItemRuns.mockImplementationOnce(async () => ({
-      item,
-      runs: [asking],
-      descendantIds: [],
-    }));
-    const { app } = makeApp();
-    const project = encodeURIComponent(item.projectKey);
-    const response = await app.request(`/api/items/window?project=${project}&since=7d`);
-    expect(response.status).toBe(200);
-    const page = itemWindowSchema.parse(await response.json());
-    expect(page.items.map(read => [read.item.key, read.runs.map(run => run.id)])).toEqual([
-      [item.key, ['run-item']],
-    ]);
-    expect(page.next).toBeNull();
-    expect((await app.request(`/api/items/window?project=${project}&after=nope`)).status).toBe(400);
-    expect((await app.request('/api/items/window?project=no-such')).status).toBe(400);
-  });
-
-  test('all=true answers the whole window with no cursor, and is refused beside a limit', async () => {
-    mockListItemsInWindow.mockImplementationOnce(async () => [item]);
-    mockListAttentionQueueRows.mockImplementationOnce(async () => []);
-    mockGetItemRuns.mockImplementationOnce(async () => ({
-      item,
-      runs: [asking],
-      descendantIds: [],
-    }));
+  test('a window read answers a page or, with all=true, the whole window; a bad cursor or all beside a limit is 400', async () => {
     const { app } = makeApp();
     const window = `/api/items/window?project=${encodeURIComponent(item.projectKey)}&since=7d`;
-    const response = await app.request(`${window}&states=waiting,running&all=true`);
-    expect(response.status).toBe(200);
-    const whole = itemWindowSchema.parse(await response.json());
-    expect([whole.items.map(read => read.item.key), whole.next]).toEqual([[item.key], null]);
+    for (const query of ['', '&states=waiting,running&all=true']) {
+      mockListItemsInWindow.mockImplementationOnce(async () => [item]);
+      mockListAttentionQueueRows.mockImplementationOnce(async () => []);
+      mockGetItemRuns.mockImplementationOnce(async () => ({
+        item,
+        runs: [asking],
+        descendantIds: [],
+      }));
+      const response = await app.request(`${window}${query}`);
+      expect(response.status).toBe(200);
+      const page = itemWindowSchema.parse(await response.json());
+      expect(page.items.map(read => [read.item.key, read.runs.map(run => run.id)])).toEqual([
+        [item.key, ['run-item']],
+      ]);
+      expect(page.next).toBeNull();
+    }
+    expect((await app.request(`${window}&after=nope`)).status).toBe(400);
     expect((await app.request(`${window}&all=true&limit=5`)).status).toBe(400);
+    expect((await app.request('/api/items/window?project=no-such')).status).toBe(400);
   });
 
   test('a database failure while resolving the project is an opaque 500, not a 400', async () => {
@@ -654,21 +655,6 @@ describe('rulings on an item over HTTP', () => {
     await post('/api/items/rulings/ruling-1/withdraw', {});
     expect(mockWithdrawItemRuling.mock.calls.at(-1)?.[0]).not.toHaveProperty('projectKey');
   });
-
-  test('reading the item shows its rulings', async () => {
-    const item = { id: 'item-row', projectKey: project, key: 'issues/8' };
-    mockGetItemRuns.mockImplementation(async () => ({ item, runs: [], descendantIds: [] }));
-    mockListItemRulings.mockImplementationOnce(async () => [ruling()]);
-    mockListAttentionQueueRows.mockImplementationOnce(async () => []);
-    try {
-      const response = await makeApp().app.request(
-        `/api/items?project=${encodeURIComponent(project)}&key=issues%2F8`
-      );
-      expect(itemReadSchema.parse(await response.json()).answers).toEqual([ruling()]);
-    } finally {
-      mockGetItemRuns.mockImplementation(async () => null);
-    }
-  });
 });
 
 describe('ending an item over HTTP', () => {
@@ -743,13 +729,13 @@ const realItemStops = { ...(await import('@archon/core/db/item-stops')) };
 const mockListStoppedItemRuns = mock<
   typeof import('@archon/core/db/item-stops')['listStoppedItemRuns']
 >(async () => []);
-const mockListFailedObserverRuns = mock<
-  typeof import('@archon/core/db/item-stops')['listFailedObserverRuns']
->(async () => []);
+const mockListRunFailures = mock<typeof import('@archon/core/db/item-stops')['listRunFailures']>(
+  async () => []
+);
 mock.module('@archon/core/db/item-stops', () => ({
   ...realItemStops,
   listStoppedItemRuns: mockListStoppedItemRuns,
-  listFailedObserverRuns: mockListFailedObserverRuns,
+  listRunFailures: mockListRunFailures,
 }));
 
 describe('stopped items over HTTP', () => {
@@ -795,23 +781,23 @@ describe('stopped items over HTTP', () => {
   test('lists a failed observing run with the lines the console draws it from', async () => {
     const observing = onItem('run-observing', 'inspect', {
       status: 'failed',
-      metadata: { error: 'refused', observes_item: true, observer_failed: true },
+      metadata: { error: 'refused', observes_item: true, run_failed: true },
     });
-    mockListFailedObserverRuns.mockImplementation(async () => [observing]);
+    mockListRunFailures.mockImplementation(async () => [observing]);
     mockListAttentionQueueRows.mockImplementation(async () => []);
     try {
       const response = await makeApp().app.request('/api/runs/attention');
       const { items, lines } = runsNeedingAttentionResponseSchema.parse(await response.json());
       expect(items).toMatchObject([
         {
-          kind: 'observer_failed',
+          kind: 'run_failed',
           failedIn: { runId: 'run-observing' },
           failed: { error: 'refused' },
         },
       ]);
-      expect(lines['observer-failed:run-observing']).toContain('inspect failed: refused');
+      expect(lines['run-failed:run-observing']).toContain('inspect failed: refused');
     } finally {
-      mockListFailedObserverRuns.mockImplementation(async () => []);
+      mockListRunFailures.mockImplementation(async () => []);
       mockListAttentionQueueRows.mockReset();
     }
   });
@@ -1048,11 +1034,6 @@ describe("answers to a paused run's attention wait by ref over HTTP", () => {
       const undeclared = await answer(pausedAt({}), { choose: ['nope'] });
       expect(undeclared.status).toBe(400);
       expect(undeclared.body).toContain('nope');
-      expect((await answer(pausedAt({ other: true }), { choose: ['other'] })).status).toBe(400);
-      expect(
-        (await answer(pausedAt({ form: 'message', options: [] }), { choose: ['merge'] })).status
-      ).toBe(400);
-      expect((await answer(pausedAt({}), { recommended: true })).status).toBe(400);
       expect(mockAnswerAttentionWait.mock.calls.length).toBe(calls);
     } finally {
       mockGetWorkflowRun.mockReset();

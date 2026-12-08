@@ -15,8 +15,8 @@ import {
   openAskItems,
   type AskItemStore,
   stoppedItems,
-  failedObserverItems,
-  type FailedObserverItemStore,
+  runFailedItems,
+  type RunFailedItemStore,
   type StoppedItemStore,
   preparationLostItems,
   type PreparingItemStore,
@@ -61,7 +61,7 @@ export function attentionQueueSource<
     AskItemStore &
     WaitItemStore &
     StoppedItemStore &
-    FailedObserverItemStore &
+    RunFailedItemStore &
     PreparingItemStore &
     RefusedStartItemStore &
     UnreadableStartItemStore &
@@ -80,7 +80,7 @@ export function attentionQueueSource<
       ...(await openAskItems(store)),
       ...(await overdueWaitItems(store)),
       ...(await stoppedItems(store, scope)),
-      ...(await failedObserverItems(store, scope)),
+      ...(await runFailedItems(store, scope)),
       ...(await refusedStartItems(store)),
       ...(await preparationLostItems(store, reads?.preparing)),
       ...(await unreadableStartItems(store)),

@@ -367,7 +367,7 @@ test('a stopped item says why, links its run and gives what moves it on, and cou
   expect(root.querySelector('[role="status"]')?.textContent).toMatch(/^7\b/);
 });
 
-test('a failed observing run says why, offers resume and abandon, and links the run', async () => {
+test('a failed run that observes its item says why, offers resume and abandon, and links the run', async () => {
   const {
     stop: _stop,
     kind: _kind,
@@ -376,16 +376,16 @@ test('a failed observing run says why, offers resume and abandon, and links the 
   const root = await mount('/console/p/web/needs-you', undefined, [
     {
       ...facts,
-      ref: 'observer-failed:run-4',
-      kind: 'observer_failed',
-      observer: {
+      ref: 'run-failed:run-4',
+      kind: 'run_failed',
+      failure: {
         failedIn: { runId: 'run-4', workflow: 'inspect' },
         failed: { error: "Bash node 'review' failed: the provider refused the request" },
       },
     },
   ]);
-  const card = root.querySelector('[data-attention-entry="observer-failed:run-4"]');
-  expect(card?.textContent).toContain('Observing run failed');
+  const card = root.querySelector('[data-attention-entry="run-failed:run-4"]');
+  expect(card?.textContent).toContain('Run failed');
   expect(card?.textContent).toContain(
     "inspect failed: Bash node 'review' failed: the provider refused the request"
   );
@@ -398,6 +398,31 @@ test('a failed observing run says why, offers resume and abandon, and links the 
     'archon workflow run --supersedes run-4',
   ]);
   expect(card?.querySelector('a')?.getAttribute('href')).toContain('run-4');
+});
+
+test('a failed run on no item says nothing else shows it', async () => {
+  const {
+    stop: _stop,
+    kind: _kind,
+    item: _item,
+    ...facts
+  } = stopped('run-5', 'issue-303', { workflow: 'nightly' });
+  const root = await mount('/console/p/web/needs-you', undefined, [
+    {
+      ...facts,
+      item: undefined,
+      ref: 'run-failed:run-5',
+      kind: 'run_failed',
+      failure: {
+        failedIn: { runId: 'run-5', workflow: 'nightly' },
+        failed: { error: "Script node 'sync' failed: exit 1" },
+      },
+    },
+  ]);
+  const card = root.querySelector('[data-attention-entry="run-failed:run-5"]');
+  expect(card?.textContent).toContain("nightly failed: Script node 'sync' failed: exit 1");
+  expect(card?.textContent).toContain('It ran on no item');
+  expect(card?.textContent).not.toContain('the item did not stop');
 });
 
 test('the item filter applies to stopped items, and a stop alone is not nothing open', async () => {

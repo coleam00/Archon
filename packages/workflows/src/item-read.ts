@@ -193,7 +193,6 @@ export const itemOpenWaitSchema = z.object({
   deadline: z.string().datetime(),
   overdue: z.boolean(),
 });
-export type ItemOpenWait = z.infer<typeof itemOpenWaitSchema>;
 
 export const itemReadLinkSchema = z.object({
   id: z.string(),

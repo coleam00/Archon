@@ -375,6 +375,22 @@ describe.skipIf(!baseUrl)('resource slot holders — real Postgres behavior', ()
     else writeFileSync(configPath, `concurrency:\n  runs: ${limit}\n`);
   }
 
+  /** Stop the next transaction at `after` (see `gate`): `reached` resolves there, `resume` lets it go on. */
+  function stopAt(after: string): { reached: Promise<void>; resume: () => void } {
+    let reach!: () => void;
+    const reached = new Promise<void>(resolve => (reach = resolve));
+    let resume!: () => void;
+    const resumed = new Promise<void>(resolve => (resume = resolve));
+    gate = {
+      after,
+      stop: () => {
+        reach();
+        return resumed;
+      },
+    };
+    return { reached, resume };
+  }
+
   test('a claim of a run that does not mutate its checkout waits on no other reader of the admission lock', async () => {
     const [id] = await pendingRuns(1);
     const release = await holdAdmission('shared');
@@ -394,17 +410,7 @@ describe.skipIf(!baseUrl)('resource slot holders — real Postgres behavior', ()
 
   test('hold set waits for a claim that has made its write but not committed', async () => {
     const [id] = await pendingRuns(1);
-    let reached!: () => void;
-    const atCommit = new Promise<void>(resolve => (reached = resolve));
-    let resume!: () => void;
-    const resumed = new Promise<void>(resolve => (resume = resolve));
-    gate = {
-      after: 'commit',
-      stop: () => {
-        reached();
-        return resumed;
-      },
-    };
+    const { reached: atCommit, resume } = stopAt('commit');
     let set: Promise<unknown> | undefined;
     try {
       const claim = transitions.claimPendingWorkflowRun(id);
@@ -433,17 +439,7 @@ describe.skipIf(!baseUrl)('resource slot holders — real Postgres behavior', ()
 
   test('a claim waiting on hold set that has written but not committed is refused', async () => {
     const [id] = await pendingRuns(1);
-    let reached!: () => void;
-    const atCommit = new Promise<void>(resolve => (reached = resolve));
-    let resume!: () => void;
-    const resumed = new Promise<void>(resolve => (resume = resolve));
-    gate = {
-      after: 'commit',
-      stop: () => {
-        reached();
-        return resumed;
-      },
-    };
+    const { reached: atCommit, resume } = stopAt('commit');
     let set: Promise<unknown> | undefined;
     try {
       set = hold.setInstallHold({ setBy: 'test' });
@@ -467,17 +463,7 @@ describe.skipIf(!baseUrl)('resource slot holders — real Postgres behavior', ()
 
   test('a claim waits for another claim of its checkout that has not committed, and is refused', async () => {
     const [first, second] = await pendingRuns(2);
-    let reached!: () => void;
-    const atCommit = new Promise<void>(resolve => (reached = resolve));
-    let resume!: () => void;
-    const resumed = new Promise<void>(resolve => (resume = resolve));
-    gate = {
-      after: 'commit',
-      stop: () => {
-        reached();
-        return resumed;
-      },
-    };
+    const { reached: atCommit, resume } = stopAt('commit');
     const stop = { done: false };
     try {
       const winner = transitions.claimPendingWorkflowRun(first, '/checkout/uncommitted');
@@ -504,18 +490,8 @@ describe.skipIf(!baseUrl)('resource slot holders — real Postgres behavior', ()
   test('a hold set while a capped claim moves from the shared lock to the exclusive one refuses it', async () => {
     const [id] = await pendingRuns(1);
     await writeRunLimit(1000);
-    let reached!: () => void;
-    const released = new Promise<void>(resolve => (reached = resolve));
-    let resume!: () => void;
-    const resumed = new Promise<void>(resolve => (resume = resolve));
     // Stop the claim right after it gave up the shared lock, before it asks for the exclusive one.
-    gate = {
-      after: 'ROLLBACK TO SAVEPOINT',
-      stop: () => {
-        reached();
-        return resumed;
-      },
-    };
+    const { reached: released, resume } = stopAt('ROLLBACK TO SAVEPOINT');
     try {
       const claim = transitions.claimPendingWorkflowRun(id, undefined, readOnly);
       claim.catch(() => undefined);

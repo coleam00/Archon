@@ -3,7 +3,7 @@
  * a refused or lost start, an overdue wait, an unreadable queued start, due continuations no
  * waker resumes. A stall's card shows its open calls and the run page's action on them; a
  * stopped item's says why it stopped, links the run and gives the command that moves it on; a
- * failed observing run's says why it failed and offers resume and abandon. Every
+ * failed run's that stopped no item says why it failed and offers resume and abandon. Every
  * other card prints the lines `archon workflow attention` prints for it, next step included, as
  * the server sent them; the commands are selectable text to copy, not buttons.
  */
@@ -19,7 +19,7 @@ import { displayItemKey } from '../lib/item-key';
 import {
   runDetailPath,
   type AttentionEntry,
-  type ObserverFailedEntry,
+  type RunFailedEntry,
   type StalledEntry,
   type StoppedEntry,
 } from '../primitives/run';
@@ -31,7 +31,7 @@ import { ago, callText } from './ToolCallAttentionSection';
 const KIND_LABELS: Record<AttentionEntry['kind'], string> = {
   stalled: STALLED_LABEL,
   stopped: 'Stopped',
-  observer_failed: 'Observing run failed',
+  run_failed: 'Run failed',
   refused_start: 'Refused start',
   overdue_wait: 'Overdue wait',
   preparation_lost: 'Preparer gone',
@@ -70,7 +70,7 @@ function StallBody({ stall }: { stall: StalledEntry['stall'] }): ReactElement {
 /** Why a failed run needs someone; with an unknown outcome a restart would not close it. */
 function failedReason(
   workflow: string,
-  failed: NonNullable<StoppedEntry['stop']['failed']> | ObserverFailedEntry['observer']['failed']
+  failed: NonNullable<StoppedEntry['stop']['failed']> | RunFailedEntry['failure']['failed']
 ): string {
   const what = `${workflow} failed${failed.error === null ? '' : `: ${failed.error}`}`;
   if (failed.outcomeUnknown === undefined) return what;
@@ -104,16 +104,22 @@ function StepLine({ does, command }: { does: string; command: string }): ReactEl
   );
 }
 
-/** Why an observing run failed, that its item did not stop, and what clears it. */
-function ObserverFailedBody({
-  observer: { failedIn, failed },
+/** Why a run failed that stopped no item, and what clears it. */
+function RunFailedBody({
+  failure: { failedIn, failed },
+  onItem,
 }: {
-  observer: ObserverFailedEntry['observer'];
+  failure: RunFailedEntry['failure'];
+  onItem: boolean;
 }): ReactElement {
   return (
     <div className="mt-3 flex flex-col gap-2 text-sm text-text-primary">
       <p className="whitespace-pre-wrap break-words">{failedReason(failedIn.workflow, failed)}</p>
-      <p>It only observes the item, so the item did not stop.</p>
+      <p>
+        {onItem
+          ? 'It only observes the item, so the item did not stop.'
+          : 'It ran on no item, so nothing else shows this failure.'}
+      </p>
       <StuckRunActions
         stuck={{ runId: failedIn.runId, workflow: failedIn.workflow, resumable: true }}
       />
@@ -145,8 +151,8 @@ function TextLines({ lines }: { lines: readonly string[] }): ReactElement {
 /** The run a card is about, for the kinds that name one. */
 function entryRun(entry: AttentionEntry): { id: string; workflow: string } | undefined {
   if (entry.kind === 'stalled') return entry.stall.run;
-  if (entry.kind === 'observer_failed')
-    return { id: entry.observer.failedIn.runId, workflow: entry.observer.failedIn.workflow };
+  if (entry.kind === 'run_failed')
+    return { id: entry.failure.failedIn.runId, workflow: entry.failure.failedIn.workflow };
   if (entry.kind !== 'stopped') return undefined;
   return { id: entry.stop.stoppedIn.runId, workflow: entry.stop.stoppedIn.workflow };
 }
@@ -212,8 +218,8 @@ function EntryCard({
           <StallBody stall={entry.stall} />
         ) : entry.kind === 'stopped' ? (
           <StopBody entry={entry} />
-        ) : entry.kind === 'observer_failed' ? (
-          <ObserverFailedBody observer={entry.observer} />
+        ) : entry.kind === 'run_failed' ? (
+          <RunFailedBody failure={entry.failure} onItem={entry.item !== undefined} />
         ) : (
           <TextLines lines={entry.lines} />
         )}

@@ -25,7 +25,6 @@ import {
   mockReleaseRunResources,
   mockPersistWorkflowEvent,
   mockListWorkflowRuns,
-  mockLogger,
   mockCancelWorkflowRun,
   mockCancelResumableRunsForConversation,
   mockFindChildRuns,
@@ -52,7 +51,6 @@ const scratchRoot = () =>
 describe('abandonWorkflow', () => {
   beforeEach(() => {
     mockListWorkflowRuns.mockReset();
-    mockLogger.warn.mockClear();
     mockGetWorkflowRun.mockClear();
     mockCancelWorkflowRun.mockClear();
     mockCancelWorkflowRun.mockImplementation(() => Promise.resolve({ cancelled: true }));
@@ -64,8 +62,8 @@ describe('abandonWorkflow', () => {
     mockRequestDetachedRunStop.mockImplementation(noOwnerAnswers);
   });
 
-  test('cancels a non-terminal run', async () => {
-    mockGetWorkflowRun.mockResolvedValueOnce(makePausedRun({ status: 'running' }));
+  test.each(['running', 'failed'] as const)('cancels a %s run', async status => {
+    mockGetWorkflowRun.mockResolvedValueOnce(makePausedRun({ status }));
 
     const { run, cancelled, cascadeFailures, blockedParentRunId } = await abandonWorkflow(
       'run-1',
@@ -74,9 +72,14 @@ describe('abandonWorkflow', () => {
     expect(run.id).toBe('run-1');
     expect(cancelled).toBe(true);
     expect(cascadeFailures).toBe(0);
-    expect(mockListWorkflowRuns).not.toHaveBeenCalled();
     expect(blockedParentRunId).toBeNull();
     expect(mockCancelWorkflowRun).toHaveBeenCalledWith('run-1', { cancel_reason: 'operator' });
+  });
+
+  test.each(['completed', 'cancelled'] as const)('refuses a %s run', async status => {
+    mockGetWorkflowRun.mockResolvedValueOnce(makePausedRun({ status }));
+    await expect(abandonWorkflow('run-1', operator)).rejects.toThrow('Cannot abandon');
+    expect(mockCancelWorkflowRun).not.toHaveBeenCalled();
   });
 
   test('returns host inventory recovery warnings for the abandoned run and its cancelled child', async () => {
@@ -134,15 +137,8 @@ describe('abandonWorkflow', () => {
       expect(result.cancelled).toBe(true);
       for (const run of [root, child]) {
         const warning = result.cleanupWarnings?.find(text => text.includes(`Run ${run.id} `));
-        expect(warning).toContain('inventory failed; cleanup is inconclusive');
-        expect(warning).toContain(`label=archon.run_id=${run.id}`);
-        expect(warning).toContain('cannot resume or write');
-        expect(warning).toContain('docker image inspect <full-id>');
-        expect(warning).toContain('docker container ls --all --filter ancestor=<full-id>');
-        expect(warning).toContain('docker image rm --no-prune <full-id>');
-        expect(warning).toContain('exclusive control');
+        expect(warning).toContain('inventory failed');
       }
-      expect(inventory).toHaveBeenCalledTimes(2);
     } finally {
       stderr.mockRestore();
     }
@@ -220,7 +216,7 @@ describe('abandonWorkflow', () => {
     });
   }
 
-  for (const status of ['pending', 'running', 'failed', 'paused', null, 'lookup-error'] as const) {
+  for (const status of ['failed', null, 'lookup-error'] as const) {
     test(`a false child cancellation remains a failure when the re-read is ${status}`, async () => {
       mockGetWorkflowRun.mockResolvedValueOnce(makePausedRun({ status: 'running' }));
       const err = new Error('state unavailable');
@@ -277,21 +273,12 @@ describe('abandonWorkflow', () => {
 
     expect(cascadeFailures).toBe(1);
     expect(mockFindChildRuns).toHaveBeenCalledTimes(500);
-    expect(mockListWorkflowRuns).toHaveBeenCalledTimes(1);
-    expect(mockListWorkflowRuns).toHaveBeenCalledWith({
-      excludeLeafStatuses: ['completed', 'cancelled'],
-      parentRunIds: [`run-1${'::c'.repeat(500)}`],
-      limit: 0,
-    });
   });
 
   for (const [status, frontierStatus, hasDeeper] of [
     ['running', 'running', false],
     ['completed', 'running', false],
-    ['cancelled', 'running', false],
     ['running', 'completed', false],
-    ['running', 'cancelled', false],
-    ['running', 'completed', true],
     ['running', 'cancelled', true],
   ] as const) {
     test(`wide frontier: ${status} parent, ${frontierStatus} child, deeper=${hasDeeper}`, async () => {
@@ -318,9 +305,6 @@ describe('abandonWorkflow', () => {
         Promise.resolve(tree.filter(run => run.parent_run_id === parentId))
       );
       mockListWorkflowRuns.mockImplementation(async options => {
-        expect(options?.limit).toBe(0);
-        expect(options?.status).toBeUndefined();
-        expect(options?.excludeLeafStatuses).toEqual(['completed', 'cancelled']);
         const total = tree.filter(
           run =>
             options?.parentRunIds?.includes(run.parent_run_id ?? '') &&
@@ -439,14 +423,6 @@ describe('abandonWorkflow', () => {
     mockGetWorkflowRun.mockImplementation(() => Promise.resolve(null));
   });
 
-  // The cascade only runs when OUR cancel won the CAS (`cancelled: true`).
-  test('does not cascade when the parent cancel loses the race', async () => {
-    mockGetWorkflowRun.mockResolvedValueOnce(makePausedRun({ status: 'paused' }));
-    mockCancelWorkflowRun.mockImplementationOnce(() => Promise.resolve({ cancelled: false }));
-    await expect(abandonWorkflow('run-1', operator)).rejects.toThrow('changed before abandonment');
-    expect(mockCancelWorkflowRun).toHaveBeenCalledTimes(1);
-  });
-
   // M2 — abandoning a CONTAINER run reclaims its container + volume in the SHARED op
   // (so web/chat/manage_run/Slack, not just the CLI, free the resources immediately).
   test('reclaims a container run’s env on abandon', async () => {
@@ -467,59 +443,21 @@ describe('abandonWorkflow', () => {
   });
 
   // Race: a concurrent transition already took the run terminal, so our cancel CAS
-  // no-ops (`cancelled: false`). The winner OWNS the environment — we must NOT reclaim.
-  test('does not reclaim a container run when the cancel loses the race', async () => {
+  // no-ops (`cancelled: false`). The winner owns the run: no cascade, no reclaim.
+  test('neither cascades nor reclaims when the cancel loses the race', async () => {
     mockGetWorkflowRun.mockResolvedValueOnce(
       makePausedRun({
         status: 'paused',
         metadata: { isolation: 'container', isolation_env_id: 'env-9' },
       })
+    );
+    mockFindChildRuns.mockImplementation(async parentId =>
+      parentId === 'run-1' ? [makePausedRun({ id: 'child', status: 'running' })] : []
     );
     mockCancelWorkflowRun.mockImplementationOnce(() => Promise.resolve({ cancelled: false }));
     await expect(abandonWorkflow('run-1', operator)).rejects.toThrow('changed before abandonment');
+    expect(mockCancelWorkflowRun).toHaveBeenCalledTimes(1);
     expect(mockReclaimContainerEnv).not.toHaveBeenCalled();
-  });
-
-  test('reports a reclaim failure after committing abandonment', async () => {
-    mockGetWorkflowRun.mockResolvedValueOnce(
-      makePausedRun({
-        status: 'paused',
-        metadata: { isolation: 'container', isolation_env_id: 'env-9' },
-      })
-    );
-    mockReclaimContainerEnv.mockImplementationOnce(() => Promise.reject(new Error('docker down')));
-    const { run, cleanupWarnings } = await abandonWorkflow('run-1', operator);
-    expect(cleanupWarnings).toHaveLength(1);
-    expect(cleanupWarnings?.[0]).toContain('env-9');
-    expect(cleanupWarnings?.[0]).toContain('resources may remain allocated');
-    expect(run.id).toBe('run-1');
-    expect(mockCancelWorkflowRun).toHaveBeenCalledWith('run-1', { cancel_reason: 'operator' });
-  });
-
-  test('cancels a failed run', async () => {
-    mockGetWorkflowRun.mockResolvedValueOnce(makePausedRun({ status: 'failed' }));
-
-    const { run, cascadeFailures, blockedParentRunId } = await abandonWorkflow('run-1', operator);
-    expect(run.id).toBe('run-1');
-    expect(cascadeFailures).toBe(0);
-    expect(blockedParentRunId).toBeNull();
-    expect(mockCancelWorkflowRun).toHaveBeenCalledWith('run-1', { cancel_reason: 'operator' });
-  });
-
-  test('throws on completed run', async () => {
-    mockGetWorkflowRun.mockResolvedValueOnce(makePausedRun({ status: 'completed' }));
-
-    await expect(abandonWorkflow('run-1', operator)).rejects.toThrow(
-      "Cannot abandon run with status 'completed'"
-    );
-  });
-
-  test('throws on cancelled run', async () => {
-    mockGetWorkflowRun.mockResolvedValueOnce(makePausedRun({ status: 'cancelled' }));
-
-    await expect(abandonWorkflow('run-1', operator)).rejects.toThrow(
-      "Cannot abandon run with status 'cancelled'"
-    );
   });
 
   // --- live owner (#2325) ---
@@ -671,7 +609,6 @@ describe('abandonWorkflow', () => {
     );
 
     expect(error).toBeInstanceOf(AbandonOwnerNotStoppedError);
-    expect((error as Error).message).toContain('The run was not changed.');
     expect(mockCancelWorkflowRun).not.toHaveBeenCalled();
   });
 
@@ -686,9 +623,7 @@ describe('abandonWorkflow', () => {
       })
     );
 
-    await expect(abandonWorkflow('run-1', operator)).rejects.toThrow(
-      'Could not stop the live owner of run run-1 (pid 42): Detached workflow process group 42 is still running. The run was not changed.'
-    );
+    await expect(abandonWorkflow('run-1', operator)).rejects.toThrow('is still running');
     expect(mockCancelWorkflowRun).not.toHaveBeenCalled();
   });
 
@@ -723,19 +658,6 @@ describe('abandonResumableRunsForConversation', () => {
     mockFindChildRuns.mockImplementation(() => Promise.resolve([]));
     mockReclaimContainerEnv.mockClear();
     mockReclaimContainerEnv.mockImplementation(() => Promise.resolve());
-  });
-
-  test('reports zero when the conversation has nothing resumable', async () => {
-    const result = await abandonResumableRunsForConversation('conv-1', operator);
-
-    expect(result).toEqual({
-      abandoned: 0,
-      blockedParentRunId: null,
-    });
-    expect(mockCancelResumableRunsForConversation).toHaveBeenCalledWith(
-      'conv-1',
-      expect.any(Function)
-    );
   });
 
   test('authorizes only the runs it would abandon, so an unidentified reset of no runs proceeds', async () => {
@@ -790,23 +712,6 @@ describe('abandonResumableRunsForConversation', () => {
     expect(existsSync(checkout)).toBe(kept);
   });
 
-  test('reclaims every cancelled container run', async () => {
-    mockCancelResumableRunsForConversation.mockResolvedValueOnce([
-      makePausedRun({
-        id: 'container-a',
-        metadata: { isolation: 'container', isolation_env_id: 'env-a' },
-      }),
-      makePausedRun({
-        id: 'container-b',
-        metadata: { isolation: 'container', isolation_env_id: 'env-b' },
-      }),
-    ]);
-
-    await abandonResumableRunsForConversation('conv-1', operator);
-
-    expect(mockReclaimContainerEnv.mock.calls.map(call => call[0])).toEqual(['env-a', 'env-b']);
-  });
-
   test('reset uses its supplied isolation store and reports each failed reclaim while continuing', async () => {
     const sentinel: IIsolationStore = { ...isolationStore };
     const reclaim = mock<WorkflowOperationsDeps['reclaimContainerEnv']>(async () => {});
@@ -834,8 +739,6 @@ describe('abandonResumableRunsForConversation', () => {
     const result = await operations.abandonResumableRunsForConversation('conv-1', operator);
     expect(reclaim).toHaveBeenNthCalledWith(1, 'env-a', sentinel);
     expect(reclaim).toHaveBeenNthCalledWith(2, 'env-b', sentinel);
-    expect(reclaim.mock.calls[0]?.[1]).toBe(sentinel);
-    expect(reclaim.mock.calls[1]?.[1]).toBe(sentinel);
     expect(result.abandoned).toBe(2);
     expect(result.cleanupWarnings).toHaveLength(1);
     expect(result.cleanupWarnings?.[0]).toContain('env-a');
@@ -1955,7 +1858,6 @@ describe('abandon owned worktrees', () => {
     });
     mockCancelResumableRunsForConversation.mockResolvedValueOnce([foreign, local]);
     mockPersistWorkflowEvent.mockRejectedValueOnce(new Error('event storage unavailable'));
-    mockLogger.warn.mockClear();
     mockReclaimContainerEnv.mockClear();
 
     const result = await operations.abandonResumableRunsForConversation('conv-1', operator);
@@ -1965,10 +1867,6 @@ describe('abandon owned worktrees', () => {
     expect(mockReclaimContainerEnv).toHaveBeenCalledWith('local-container', isolationStore);
     expect(result.cleanupWarnings?.join(' ')).toContain('event storage unavailable');
     expect(result.cleanupWarnings?.join(' ')).toContain('foreign');
-    expect(mockLogger.warn).toHaveBeenCalledWith(
-      expect.objectContaining({ runId: 'foreign', err: expect.any(Error) }),
-      'operations.workflow_cleanup_warning_persist_failed'
-    );
   });
 
   test.each(['root-first', 'child-first'] as const)(

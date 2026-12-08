@@ -2,7 +2,7 @@ import type { WorkflowRun } from './schemas/workflow-run';
 import { isTerminalRunStatus } from './schemas/workflow-run';
 import { PAUSE_CAUSE_METADATA_KEY } from './schemas/pause-cause';
 import { CHANGE_SIZE_METADATA_KEY, type ChangeSize } from './schemas/change-size';
-import { observerFailedMetadata } from './schemas/item-role';
+import { runFailedMetadata } from './schemas/item-role';
 import type { RunExitReason, RunStopSignal } from './schemas/run-terminal-reason';
 import type { SourceReceiptAcceptance } from './schemas/resource-start';
 import type { NodeFailureKind } from './schemas/node-execution';
@@ -78,7 +78,7 @@ export function prepareWorkflowRunFailure(
   // Replaces any size an earlier pass left; undefined drops the key when the run is written.
   run.metadata[CHANGE_SIZE_METADATA_KEY] = options?.changeSize;
   run.metadata.error = error;
-  Object.assign(run.metadata, observerFailedMetadata(run.metadata));
+  Object.assign(run.metadata, runFailedMetadata(run));
   if (options?.exitReason)
     run.metadata.stop_reason = {
       reason: options.exitReason,

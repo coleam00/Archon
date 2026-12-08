@@ -410,13 +410,6 @@ test.each([
     await writeFile(definition, 'job');
     // Installed a while ago, as a job the watch follows always is.
     await utimes(definition, new Date(0), new Date(0));
-    const originalTimeout = globalThis.setTimeout;
-    const timers: {
-      setTimeout(callback: () => void, delay?: number): ReturnType<typeof setTimeout>;
-    } = globalThis;
-    const timer = spyOn(timers, 'setTimeout').mockImplementation((callback: () => void) =>
-      originalTimeout(callback, 0)
-    );
     scan.mockImplementationOnce(async () => {
       await unlink(definition);
       // The same contents at the same path: only the file's identity tells them apart.
@@ -428,13 +421,11 @@ test.each([
       process.emit('SIGTERM');
       return [];
     });
-    try {
+    await withoutSleeps(async () => {
       expect(await workflowContinuationCommand(host, 'wake', [], { json: true, watch: true })).toBe(
         0
       );
-    } finally {
-      timer.mockRestore();
-    }
+    });
     expect(scan, what).toHaveBeenCalledTimes(1);
     expect(output.at(-1)).toEqual({ ok: true, action: 'wake', stop: reason, definition });
   } finally {
@@ -889,20 +880,12 @@ test('a watch following the wake job stops when its sources file changes, and ex
 });
 
 test('watch continues after a failed pass and exits 0 when stopped: the failure is in its record', async () => {
-  const { spyOn } = await import('bun:test');
-  const originalTimeout = globalThis.setTimeout;
-  const timers: {
-    setTimeout(callback: () => void, delay?: number): ReturnType<typeof setTimeout>;
-  } = globalThis;
-  const timer = spyOn(timers, 'setTimeout').mockImplementation((callback: () => void) =>
-    originalTimeout(callback, 0)
-  );
   scan.mockRejectedValueOnce(new Error('database unavailable'));
   scan.mockImplementationOnce(async () => {
     process.emit('SIGTERM');
     return [];
   });
-  try {
+  await withoutSleeps(async () => {
     expect(await workflowContinuationCommand(host, 'wake', [], { json: true, watch: true })).toBe(
       0
     );
@@ -911,19 +894,10 @@ test('watch continues after a failed pass and exits 0 when stopped: the failure 
       { ok: false, action: 'wake', error: 'database unavailable' },
       { ok: true, action: 'wake', accepted: 0, outcomes: [] },
     ]);
-  } finally {
-    timer.mockRestore();
-  }
+  });
 });
 
 test('watch exits 75 before its next pass when the installed engine changed', async () => {
-  const originalTimeout = globalThis.setTimeout;
-  const timers: {
-    setTimeout(callback: () => void, delay?: number): ReturnType<typeof setTimeout>;
-  } = globalThis;
-  const timer = spyOn(timers, 'setTimeout').mockImplementation((callback: () => void) =>
-    originalTimeout(callback, 0)
-  );
   fingerprint = 'a';
   scan.mockImplementationOnce(async () => {
     fingerprint = 'b';
@@ -934,7 +908,7 @@ test('watch exits 75 before its next pass when the installed engine changed', as
     process.emit('SIGTERM');
     return [];
   });
-  try {
+  await withoutSleeps(async () => {
     expect(await workflowContinuationCommand(host, 'wake', [], { json: true, watch: true })).toBe(
       75
     );
@@ -946,9 +920,7 @@ test('watch exits 75 before its next pass when the installed engine changed', as
       loaded: 'a',
       current: 'b',
     });
-  } finally {
-    timer.mockRestore();
-  }
+  });
 });
 
 test.each(['occurrence', 'deadline', 'both'])(
@@ -1283,13 +1255,6 @@ test('watch says what it observes, and starts what an observed wait admitted on 
 });
 
 test('a host whose drain failed is drained again on the next pass, with no new observation', async () => {
-  const originalTimeout = globalThis.setTimeout;
-  const timers: {
-    setTimeout(callback: () => void, delay?: number): ReturnType<typeof setTimeout>;
-  } = globalThis;
-  const timer = spyOn(timers, 'setTimeout').mockImplementation((callback: () => void) =>
-    originalTimeout(callback, 0)
-  );
   const observed = observation(['woken']);
   // The wait closed when its receipt was recorded, so the next pass observes nothing; the
   // third observation pass stops the watch.
@@ -1315,7 +1280,7 @@ test('a host whose drain failed is drained again on the next pass, with no new o
     });
   drain.mockResolvedValue(undefined);
   drain.mockRejectedValueOnce(new Error('database unavailable'));
-  try {
+  await withoutSleeps(async () => {
     expect(
       await workflowContinuationCommand(
         host,
@@ -1336,19 +1301,10 @@ test('a host whose drain failed is drained again on the next pass, with no new o
       'build-host',
       'build-host',
     ]);
-  } finally {
-    timer.mockRestore();
-  }
+  });
 });
 
 test('a host whose start is still queued is drained again while its label is observed', async () => {
-  const originalTimeout = globalThis.setTimeout;
-  const timers: {
-    setTimeout(callback: () => void, delay?: number): ReturnType<typeof setTimeout>;
-  } = globalThis;
-  const timer = spyOn(timers, 'setTimeout').mockImplementation((callback: () => void) =>
-    originalTimeout(callback, 0)
-  );
   const observed = observation([]);
   const report = {
     source: 'github',
@@ -1373,7 +1329,7 @@ test('a host whose start is still queued is drained again while its label is obs
       return [];
     });
   drain.mockResolvedValue(undefined);
-  try {
+  await withoutSleeps(async () => {
     expect(
       await workflowContinuationCommand(
         host,
@@ -1393,19 +1349,10 @@ test('a host whose start is still queued is drained again while its label is obs
         .filter(line => (line as { action?: string }).action === 'observe')
         .map(line => (line as { started?: number }).started)
     ).toEqual([1, 0]);
-  } finally {
-    timer.mockRestore();
-  }
+  });
 });
 
 test('watch keeps observing at its interval while a resumed run is still running', async () => {
-  const originalTimeout = globalThis.setTimeout;
-  const timers: {
-    setTimeout(callback: () => void, delay?: number): ReturnType<typeof setTimeout>;
-  } = globalThis;
-  const timer = spyOn(timers, 'setTimeout').mockImplementation((callback: () => void) =>
-    originalTimeout(callback, 0)
-  );
   let finish!: (value: { success: true; workflowRunId: string }) => void;
   const settled = new Promise<{ success: true; workflowRunId: string }>(resolve => {
     finish = resolve;
@@ -1424,7 +1371,7 @@ test('watch keeps observing at its interval while a resumed run is still running
     }
     return [];
   });
-  try {
+  await withoutSleeps(async () => {
     expect(
       await workflowContinuationCommand(
         host,
@@ -1441,9 +1388,7 @@ test('watch keeps observing at its interval while a resumed run is still running
         outcomes: [expect.objectContaining({ runId: 'long', status: 'completed' })],
       })
     );
-  } finally {
-    timer.mockRestore();
-  }
+  });
 });
 
 test('an engine update stops observation too, while a resumed run is still running', async () => {

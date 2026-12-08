@@ -43,7 +43,7 @@ function getLog(): ReturnType<typeof createLogger> {
  * dialect. SQLite stores `metadata` as TEXT (a JSON string, `JSON.stringify`'d
  * on write) while Postgres returns a parsed JSONB object — so the raw SQLite row
  * hands back a STRING, which makes the typed `Record<string, unknown>` a lie on
- * SQLite. That lie once leaked a container during Phase B smoke testing:
+ * SQLite. That lie once leaked a container:
  * `destroy()` read `metadata.containerName` off the string as `undefined` and
  * silently skipped `docker rm`. Parsing here at the store boundary makes the type
  * TRUE, so no downstream reader has to re-guard the shape. A stored value that is not

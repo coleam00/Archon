@@ -19,14 +19,11 @@ import {
   type StoppedLimit,
   type StoppedRefusal,
 } from '@archon/workflows/schemas/run-metadata';
-import {
-  OBSERVER_FAILED_METADATA_KEY,
-  observerFailedRecorded,
-} from '@archon/workflows/schemas/item-role';
+import { RUN_FAILED_METADATA_KEY, runFailedRecorded } from '@archon/workflows/schemas/item-role';
 import type { RefusalCause } from '@archon/workflows/schemas/binding-refusal';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type { SourceReceiptAcceptance } from '@archon/workflows/schemas/resource-start';
-import { getDialect, pool } from './connection';
+import { getDatabaseType, getDialect, pool } from './connection';
 import { recordedText, stepRun } from './item-step';
 import type { TransactionQuery as Query } from './resource-slots';
 import {
@@ -163,11 +160,12 @@ export function stoppedItemRunsSql(scope?: { runs: number; items: number }): str
 }
 
 /**
- * The failed observing runs attention still tells of (`IWorkflowStore.listFailedObserverRuns`).
- * Kept apart from the stops above: none of these stops its item, and no step on the item closes
- * one, only a later run of its own workflow.
+ * The failed runs attention still tells of that stopped no item (`IWorkflowStore.listRunFailures`):
+ * a run that observes its item, or a top-level run on no item (`runFailedMetadata`). Kept apart
+ * from the stops above: no step on an item closes one, only a later run of its own workflow
+ * (`laterRunOfSameWork`), its resume or its abandon.
  */
-export async function listFailedObserverRuns(
+export async function listRunFailures(
   runIds?: readonly string[]
 ): Promise<AttentionRead<WorkflowRun>[]> {
   if (runIds?.length === 0) return [];
@@ -180,21 +178,33 @@ export async function listFailedObserverRuns(
   const result = await pool.query<WorkflowRunRow>(
     `SELECT r.*, CAST(r.origin AS TEXT) AS origin
        FROM remote_agent_workflow_runs r
-      WHERE ${named}r.status = 'failed' AND r.item_id IS NOT NULL AND r.parent_run_id IS NULL
-        AND ${text(OBSERVER_FAILED_METADATA_KEY)} IS NOT NULL
+      WHERE ${named}r.status = 'failed' AND r.parent_run_id IS NULL
+        AND ${text(RUN_FAILED_METADATA_KEY)} IS NOT NULL
         -- A failed run with a scheduled resume is due to move on by itself.
         AND ${text('scheduled_resume.resumeAt')} IS NULL
         AND COALESCE(${text(`${RUN_STOP_REASON_METADATA_KEY}.reason`)}, '') <> 'outcome_unknown'
         AND NOT EXISTS (
           SELECT 1 FROM remote_agent_workflow_runs n
-           WHERE n.item_id = r.item_id AND n.workflow_name = r.workflow_name
-             AND ${startedAfter('n', 'r', tie)})
+           WHERE ${laterRunOfSameWork('n', 'r', tie)})
       ORDER BY r.started_at, r.${tie}`,
     runIds === undefined ? undefined : [...runIds]
   );
-  return readableRuns(result.rows).filter(
-    run => 'type' in run || observerFailedRecorded(run.metadata)
-  );
+  return readableRuns(result.rows).filter(run => 'type' in run || runFailedRecorded(run.metadata));
+}
+
+/**
+ * SQL true when run `later` closes the failure of run `failed`: a run of the same workflow that
+ * started after it, on the same item, or for a run on no item, a top-level run on no item in
+ * the same project. That covers a restart and the next scheduled run alike.
+ */
+function laterRunOfSameWork(later: string, failed: string, tie: string): string {
+  const same = getDatabaseType() === 'sqlite' ? 'IS' : 'IS NOT DISTINCT FROM';
+  return `${later}.workflow_name = ${failed}.workflow_name
+             AND (${later}.item_id = ${failed}.item_id
+               OR (${failed}.item_id IS NULL AND ${later}.item_id IS NULL
+                 AND ${later}.parent_run_id IS NULL
+                 AND ${later}.codebase_id ${same} ${failed}.codebase_id))
+             AND ${startedAfter(later, failed, tie)}`;
 }
 
 /** SQL true when run `later` started after run `earlier`, in the order the stops use. */
@@ -205,27 +215,23 @@ function startedAfter(later: string, earlier: string, tie: string): string {
 }
 
 /**
- * Before deleting runs, remove the fact a failed observing run is listed by from those an
- * item's deleted run of the same workflow came after: that run closed the entry, and without
- * it the old failure would be listed again. A failed run whose metadata does not parse records
- * nothing, and must not keep another run from being deleted.
+ * Before deleting runs, remove the fact a failed run is listed by (`listRunFailures`) from those
+ * a deleted run closed (`laterRunOfSameWork`): without that run the old failure would be listed
+ * again. A failed run whose metadata does not parse records nothing, and must not keep another
+ * run from being deleted.
  */
-export async function closeObserverFailuresBefore(
-  query: Query,
-  ids: readonly string[]
-): Promise<void> {
+export async function closeRunFailuresBefore(query: Query, ids: readonly string[]): Promise<void> {
   if (ids.length === 0) return;
   const dialect = getDialect();
   const runs = 'remote_agent_workflow_runs';
   await query(
-    `UPDATE ${runs} SET metadata = ${dialect.jsonRemove('metadata', OBSERVER_FAILED_METADATA_KEY)}
-      WHERE status = 'failed' AND item_id IS NOT NULL
-        AND ${recordedText('metadata', OBSERVER_FAILED_METADATA_KEY)} IS NOT NULL
+    `UPDATE ${runs} SET metadata = ${dialect.jsonRemove('metadata', RUN_FAILED_METADATA_KEY)}
+      WHERE status = 'failed'
+        AND ${recordedText('metadata', RUN_FAILED_METADATA_KEY)} IS NOT NULL
         AND EXISTS (
           SELECT 1 FROM ${runs} n
            WHERE n.id IN (${ids.map((_, index) => `$${String(index + 1)}`).join(', ')})
-             AND n.item_id = ${runs}.item_id AND n.workflow_name = ${runs}.workflow_name
-             AND ${startedAfter('n', runs, dialect.rowOrderTieBreaker)})`,
+             AND ${laterRunOfSameWork('n', runs, dialect.rowOrderTieBreaker)})`,
     [...ids]
   );
 }

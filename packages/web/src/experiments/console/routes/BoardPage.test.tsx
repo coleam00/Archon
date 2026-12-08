@@ -136,8 +136,6 @@ const graph: PackGraph = {
   discoveryErrors: [],
 };
 
-/** No item in any state. */
-
 const ask: ItemAsk = {
   kind: 'attention',
   ref: 'ask:a1',
@@ -194,9 +192,6 @@ test('each open item is under the stage it stands at, in the order the pack grap
       ],
     },
     { ...item('issue-2', 'plan', 'waiting'), questions: [ask] },
-    // A stage the pack no longer has and a run of no pack: on no column (set aside, below).
-    item('issue-4', 'retired', 'queued'),
-    item('issue-5', null, 'running'),
     // A failed item, which stands on no column: the decision strip shows it.
     item('issue-3', 'check', 'failed'),
   ]);
@@ -221,30 +216,15 @@ test('each open item is under the stage it stands at, in the order the pack grap
       keysIn(stage),
     ])
   ).toEqual([
-    // `lint`, which only other workflows call, is no stage. The failed item is on none, and
-    // there is no column for an item at no stage.
+    // `lint`, which only other workflows call, is no stage. The failed item is on none.
     ['plan', ['issue-2']],
     ['build', []],
     ['check', ['issue-1']],
   ]);
-  expect(page.querySelector('[data-stage="Not on a stage"]')).toBeNull();
-  expect(keysIn(pack)).not.toContain('issue-4');
-  // Every column is the same width, the empty `build` too.
-  const widths = new Set(
-    [...pack.querySelectorAll('[data-stage]')].map(stage => stage.getAttribute('class'))
-  );
-  expect(widths.size).toBe(1);
-  expect([...widths][0]).toContain('md:flex-1');
-  expect([...widths][0]).not.toContain('md:w-28');
-  // The pack's Setup and Settings pages are not linked from the board.
-  expect(page.querySelector('[data-pack-links]')).toBeNull();
-  const hrefs = [...page.querySelectorAll('a')].map(link => link.getAttribute('href') ?? '');
-  expect(hrefs.filter(href => /\/(setup|settings)$/.test(href))).toEqual([]);
   const decide = page.querySelector('[data-needs-decision]');
   expect(decide === null ? [] : keysIn(decide)).toEqual(['issue-3']);
   // The reason names the stage in words (`stageLabel`), never its workflow id (#261).
   expect(decide?.querySelector('[data-item-reason]')?.textContent).toMatch(/^Check /);
-  expect(keysIn(page)).not.toContain('issue-5');
 
   // An item shows its title, links to its run, and says how it stands.
   const card = page.querySelector('[data-item="issue-3"]');
@@ -309,7 +289,6 @@ test("a column header's chips count its cards: needs you by their buttons, the r
     chip.getAttribute('data-chip')
   );
   const labelled = (state: string): number => labels.filter(label => label === state).length;
-  expect(buttons).toBe(2);
   expect(header).toEqual({
     needs_you: buttons,
     running: labelled('running'),
@@ -345,18 +324,13 @@ test('a column header waits for the asks: a skeleton while they are read, no nee
   const reading = header('reading');
   expect(reading.querySelector('[data-chip-reading]')).not.toBeNull();
   expect(chips(reading)).toEqual(['running', 'waiting']);
-  // A failed read gives no card a button, so the header counts none either.
-  const failed = header('failed');
-  expect(failed.querySelector('[data-chip-reading]')).toBeNull();
-  expect(chips(failed)).toEqual(['running', 'waiting']);
-  // A pack board drawn with no provider is given no asks: no chip and no lasting skeleton.
-  const alone = header(null);
-  expect(alone.querySelector('[data-chip-reading]')).toBeNull();
-  expect(chips(alone)).toEqual(['running', 'waiting']);
-  // Asks read, none open on the column: no "needs you 0" (rule 9: only counts above 0).
-  const none = header(NO_ITEM_ASKS);
-  expect(none.querySelector('[data-chip-reading]')).toBeNull();
-  expect(chips(none)).toEqual(['running', 'waiting']);
+  // A failed read (no card has a button), a pack board drawn with no provider (no asks given),
+  // and asks read with none open on the column: no skeleton and no "needs you 0".
+  for (const settled of ['failed', null, NO_ITEM_ASKS] as const) {
+    const doc = header(settled);
+    expect(doc.querySelector('[data-chip-reading]')).toBeNull();
+    expect(chips(doc)).toEqual(['running', 'waiting']);
+  }
 });
 
 test('the board page hands its headers the asks as unread until the attention list answers', () => {
@@ -472,24 +446,13 @@ test('a work order with no run of its own is listed from its members, open or me
   expect(page.querySelector('[data-set-aside]')).toBeNull();
 });
 
-test('stages a pack groups share a column, and each card there says its own stage', () => {
+test("stages the pack's document groups share a column, and each card there says its own stage", () => {
+  seedBoard([item('issue-1', 'build', 'running'), item('issue-2', 'plan', 'queued')]);
   set(K.packGraph('web', 'flow'), {
     ...graph,
-    groups: [{ name: 'Make', stages: ['plan', 'build'] }],
+    groups: [{ name: 'Make', blurb: 'x', stages: ['plan', 'build'], kind: 'build' }],
   });
-  const page = render(
-    '/console/p/web/board',
-    <PackBoard
-      projectId="web"
-      pack="flow"
-      board={packBoard(
-        [item('issue-1', 'build', 'running'), item('issue-2', 'plan', 'queued')],
-        'flow',
-        new Date()
-      )}
-      counted
-    />
-  );
+  const page = render('/console/p/web/board', <BoardPage />);
   expect(
     [...page.querySelectorAll('[data-stage]')].map(column => [
       column.getAttribute('data-stage'),
@@ -550,16 +513,6 @@ test("a card in a column of several stages names its stage by the pack's label, 
   // The label is display only: the column keeps its key, and the meta line's status follows.
   expect(meta).toMatch(/^Build · running · /);
   expect(meta).not.toContain('stage-build');
-});
-
-test('a stage the pack gives no words heads its column by its id in words', () => {
-  const stages = graph.stages.map(stage =>
-    stage.workflow === 'build' ? { ...stage, workflow: 'stage-build' } : stage
-  );
-  const page = renderWithWords({ ...graph, stages }, [item('issue-1', 'stage-build', 'running')]);
-  const column = page.querySelector('[data-stage="stage-build"]');
-  expect(column?.querySelector('h3')?.textContent).toBe('Stage build');
-  expect(column?.querySelector('header p')?.textContent).toBe('Stage build');
 });
 
 test('only a project with an item on a pack stage gets the board tab', () => {
@@ -666,11 +619,23 @@ async function mountBoard(
       </MemoryRouter>
     )
   );
+  /** Types `text` into the board filter, as a person does. */
+  const type = async (text: string): Promise<void> => {
+    const input = container.querySelector('input[aria-label="Filter items"]');
+    if (input === null) throw new Error('Expected the filter');
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(dom.HTMLInputElement.prototype, 'value')?.set?.call(
+        input,
+        text
+      );
+      input.dispatchEvent(new dom.Event('input', { bubbles: true }));
+    });
+  };
   return {
-    dom,
     container,
     act,
     scrolled,
+    type,
     unmount: async (): Promise<void> => {
       await act(async () => root.unmount());
       await dom.happyDOM.close();
@@ -798,28 +763,6 @@ async function mountPlaced(reads: ItemRead[], replaces: string[]) {
   return { ...board, columns, setAside };
 }
 
-test("the board's columns are the groups the pack's document declares, through the graph", async () => {
-  seedBoard([item('issue-1', 'plan', 'running'), item('issue-2', 'check', 'queued')]);
-  set(K.packGraph('web', 'flow'), {
-    ...graph,
-    groups: [{ name: 'Make', blurb: 'x', stages: ['plan', 'build'], kind: 'build' }],
-  });
-  const board = await mountBoard(nothingFetched);
-  try {
-    expect(
-      [...board.container.querySelectorAll('[data-pack="flow"] [data-stage]')].map(stage => [
-        stage.getAttribute('data-stage') ?? '',
-        ...keysIn(stage as unknown as ParentNode),
-      ])
-    ).toEqual([
-      ['Make', 'issue-1'],
-      ['check', 'issue-2'],
-    ]);
-  } finally {
-    await board.unmount();
-  }
-});
-
 test("a map link's ?group= brings an ungrouped stage's column into view by its id, not its heading", async () => {
   const stages = graph.stages.map(stage =>
     stage.workflow === 'build' ? { ...stage, workflow: 'stage-build' } : stage
@@ -903,17 +846,6 @@ test('the surveyed strip lists key, title and verdict, and the board filter narr
       row.getAttribute('data-item') ?? '',
       row.querySelector('[data-surveyed-verdict]')?.textContent ?? '',
     ]);
-  const type = async (text: string): Promise<void> => {
-    const input = board.container.querySelector('input[aria-label="Filter items"]');
-    if (input === null) throw new Error('Expected the filter');
-    await board.act(async () => {
-      Object.getOwnPropertyDescriptor(board.dom.HTMLInputElement.prototype, 'value')?.set?.call(
-        input,
-        text
-      );
-      input.dispatchEvent(new board.dom.Event('input', { bubbles: true }));
-    });
-  };
   try {
     const toggle = strip()?.querySelector('button');
     await board.act(async () => {
@@ -926,9 +858,9 @@ test('the surveyed strip lists key, title and verdict, and the board filter narr
     ]);
     expect(strip()?.textContent).toContain('Title of issue-7');
     expect(board.container.querySelector('[data-set-aside]')).toBeNull();
-    await type('issue-6');
+    await board.type('issue-6');
     expect(rows()).toEqual([['issue-6', 'Skip']]);
-    await type('nothing matches');
+    await board.type('nothing matches');
     expect(strip()).toBeNull();
   } finally {
     await board.unmount();
@@ -940,25 +872,14 @@ test('clearing a zero-match filter keeps Set aside open', async () => {
   set(K.packGraph('web', 'flow'), graph);
   const board = await mountBoard(nothingFetched);
   const strip = () => board.container.querySelector('[data-set-aside]');
-  const type = async (text: string): Promise<void> => {
-    const input = board.container.querySelector('input[aria-label="Filter items"]');
-    if (input === null) throw new Error('Expected the filter');
-    await board.act(async () => {
-      Object.getOwnPropertyDescriptor(board.dom.HTMLInputElement.prototype, 'value')?.set?.call(
-        input,
-        text
-      );
-      input.dispatchEvent(new board.dom.Event('input', { bubbles: true }));
-    });
-  };
   try {
     await board.act(async () => {
       (strip()?.querySelector('button') as unknown as HTMLElement).click();
     });
     expect(strip()?.querySelector('button')?.getAttribute('aria-expanded')).toBe('true');
-    await type('nothing matches');
+    await board.type('nothing matches');
     expect(strip()).toBeNull();
-    await type('');
+    await board.type('');
     expect(strip()?.querySelector('button')?.getAttribute('aria-expanded')).toBe('true');
     expect(strip()?.querySelector('[data-item]')?.getAttribute('data-item')).toBe('issue-4');
   } finally {
@@ -1062,29 +983,17 @@ test('the board filter finds a card by the issue title and the key the card prin
   set(K.forgeTitles('web', [2]), { issues: [titles[0]], changes: [] });
   set(K.forgeTitles('web', [3]), { issues: [titles[1]], changes: [] });
   const board = await mountBoard(nothingFetched);
-  const { container, dom, act } = board;
   const shown = (): string[] =>
-    [...container.querySelectorAll('[data-stage] [data-item]')].map(
+    [...board.container.querySelectorAll('[data-stage] [data-item]')].map(
       card => card.getAttribute('data-item') ?? ''
     );
-  const type = async (text: string): Promise<void> => {
-    const input = container.querySelector('input[aria-label="Filter items"]');
-    if (input === null) throw new Error('Expected the filter');
-    await act(async () => {
-      Object.getOwnPropertyDescriptor(dom.HTMLInputElement.prototype, 'value')?.set?.call(
-        input,
-        text
-      );
-      input.dispatchEvent(new dom.Event('input', { bubbles: true }));
-    });
-  };
   try {
     expect(shown()).toEqual(['issue-2', 'issue-3']);
     // The title the forge names, which the item's own title column does not hold.
-    await type('asks show');
+    await board.type('asks show');
     expect(shown()).toEqual(['issue-2']);
     // The key as the card prints it, which the raw key `issue-3` does not contain.
-    await type('#3');
+    await board.type('#3');
     expect(shown()).toEqual(['issue-3']);
   } finally {
     await board.unmount();

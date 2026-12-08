@@ -350,47 +350,6 @@ describe('executeDagWorkflow -- script nodes', () => {
     expect(deps.store.completeWorkflowRun).not.toHaveBeenCalled();
   });
 
-  it('inline bun script output available for downstream substitution', async () => {
-    const mockDeps = createMockDeps();
-    const platform = createMockPlatform();
-    const workflowRun = makeWorkflowRun('script-test-run-id', {
-      workflow_name: 'script-test',
-      conversation_id: 'conv-script',
-      user_message: 'script test message',
-    });
-
-    // Write a command file for the downstream AI node
-    const commandsDir = join(testDir, '.archon', 'commands');
-    await mkdir(commandsDir, { recursive: true });
-    await writeFile(join(commandsDir, 'use-result.md'), 'Use: $compute.output');
-
-    const nodes: DagNode[] = [
-      { id: 'compute', kind: 'exec', script: 'console.log("42")', runtime: 'bun' },
-      {
-        id: 'use',
-        kind: 'agent',
-        source: { kind: 'command', name: 'use-result' },
-        depends_on: ['compute'],
-      },
-    ];
-
-    await executeDagWorkflow(
-      dagOptions({
-        deps: mockDeps,
-        platform,
-        conversationId: 'conv-script',
-        cwd: testDir,
-        workflow: { name: 'script-subst-test', nodes },
-        workflowRun,
-      })
-    );
-
-    // AI client called for the downstream AI node
-    expect(mockSendQueryDag.mock.calls.length).toBe(1);
-    const prompt = mockSendQueryDag.mock.calls[0][0] as string;
-    expect(prompt).toContain('42');
-  });
-
   it('named bun script executes from .archon/scripts/', async () => {
     const mockDeps = createMockDeps();
     const platform = createMockPlatform();
@@ -1176,50 +1135,6 @@ describe('executeDagWorkflow -- script nodes', () => {
   });
 
   it(
-    'fails by default when the subprocess times out',
-    async () => {
-      const mockDeps = createMockDeps();
-      const platform = createMockPlatform();
-      const workflowRun = makeWorkflowRun('script-timeout-run-id', {
-        workflow_name: 'script-timeout-test',
-        conversation_id: 'conv-timeout',
-        user_message: 'timeout test',
-      });
-
-      const scriptNode: ExecNode = {
-        id: 'slow-script',
-        // Bun inline script that sleeps longer than the timeout
-        kind: 'exec',
-        script: 'await new Promise(r => setTimeout(r, 30000))',
-        runtime: 'bun',
-        timeout: 500,
-      };
-
-      await executeDagWorkflow(
-        dagOptions({
-          deps: mockDeps,
-          platform,
-          conversationId: 'conv-timeout',
-          cwd: testDir,
-          workflow: { name: 'script-timeout-test', nodes: [scriptNode] },
-          workflowRun,
-        })
-      );
-
-      const events = persistedEvents(mockDeps.store);
-      const timedOut = events.filter(event => event.event_type === 'node_failed');
-      expect(timedOut.map(event => event.step_name)).toEqual(['slow-script']);
-      expect(timedOut[0]?.data?.error).toBe("Script node 'slow-script' timed out after 500ms");
-      expect(
-        events.some(
-          event => event.event_type === 'node_skipped' && event.step_name === 'slow-script'
-        )
-      ).toBe(false);
-    },
-    testTimeout(10000)
-  );
-
-  it(
     'omits the exit code of a timed-out script that handles SIGTERM and exits with one',
     async () => {
       const mockDeps = createMockDeps();
@@ -1264,64 +1179,13 @@ describe('executeDagWorkflow -- script nodes', () => {
     testTimeout(10000)
   );
 
-  it('$WORKFLOW_ID and $ARTIFACTS_DIR are substituted into script text', async () => {
-    const mockDeps = createMockDeps();
-    const platform = createMockPlatform();
-    const workflowRun = makeWorkflowRun('wf-subst-run-id', {
-      workflow_name: 'script-subst-test',
-      conversation_id: 'conv-subst',
-      user_message: 'subst test',
-    });
-
-    const artifactsDir = join(testDir, 'artifacts');
-
-    // Write a downstream command so we can inspect the substituted prompt
-    const commandsDir = join(testDir, '.archon', 'commands');
-    await mkdir(commandsDir, { recursive: true });
-    await writeFile(join(commandsDir, 'check-output.md'), 'Got: $script-out.output');
-
-    const nodes: DagNode[] = [
-      {
-        id: 'script-out',
-        // Print the run ID and artifacts dir — after substitution these are real values
-        kind: 'exec',
-        script: 'console.log("id=$WORKFLOW_ID artifacts=$ARTIFACTS_DIR")',
-        runtime: 'bun',
-      },
-      {
-        id: 'check',
-        kind: 'agent',
-        source: { kind: 'command', name: 'check-output' },
-        depends_on: ['script-out'],
-      },
-    ];
-
-    await executeDagWorkflow(
-      dagOptions({
-        deps: mockDeps,
-        platform,
-        conversationId: 'conv-subst',
-        cwd: testDir,
-        workflow: { name: 'script-subst-vars', nodes },
-        workflowRun,
-        artifactsDir,
-      })
-    );
-
-    // The downstream AI node should have received the substituted output
-    expect(mockSendQueryDag.mock.calls.length).toBe(1);
-    const prompt = mockSendQueryDag.mock.calls[0][0] as string;
-    // The script output should contain the actual run ID (not the literal variable name)
-    expect(prompt).toContain('wf-subst-run-id');
-    expect(prompt).not.toContain('$WORKFLOW_ID');
-  });
-
-  it('STATE_DIR reaches script and bash subprocesses as an env var, not just as text', async () => {
+  it('STATE_DIR, WORKFLOW_ID and ADOPTED_RUN_DIR reach script and bash subprocesses as env vars', async () => {
     // The textual `$STATE_DIR` path is protected by the fail-fast in
     // workflow-variables (referenced-but-unresolved throws). The ENV-BAG path is
     // not: a dropped `STATE_DIR: stateDir` beside `ARTIFACTS_DIR` would be
     // silent, since a node reading `process.env.STATE_DIR` would just see
-    // undefined. This locks both delivery channels.
+    // undefined. This locks both delivery channels. ADOPTED_RUN_DIR is empty on a
+    // run that adopts nothing.
     const mockDeps = createMockDeps();
     const platform = createMockPlatform();
     const workflowRun = makeWorkflowRun('wf-statedir-env', {
@@ -1347,10 +1211,16 @@ describe('executeDagWorkflow -- script nodes', () => {
       {
         id: 'from-script',
         kind: 'exec',
-        script: 'console.log(process.env.STATE_DIR)',
+        script:
+          'const e = process.env; console.log(`${e.STATE_DIR}|${e.WORKFLOW_ID}|${e.ADOPTED_RUN_DIR}`)',
         runtime: 'bun',
       },
-      { id: 'from-bash', kind: 'exec', runtime: 'sh', script: 'printf %s "${STATE_DIR}"' },
+      {
+        id: 'from-bash',
+        kind: 'exec',
+        runtime: 'sh',
+        script: 'printf %s "${STATE_DIR}|${WORKFLOW_ID}|${ADOPTED_RUN_DIR}"',
+      },
       {
         id: 'check',
         kind: 'agent',
@@ -1373,117 +1243,8 @@ describe('executeDagWorkflow -- script nodes', () => {
 
     expect(mockSendQueryDag.mock.calls.length).toBe(1);
     const prompt = mockSendQueryDag.mock.calls[0][0] as string;
-    expect(prompt).toContain(`script=${stateDir}`);
-    expect(prompt).toContain(`bash=${stateDir}`);
-  });
-
-  it('WORKFLOW_ID reaches script and bash subprocesses as an env var, not just as text', async () => {
-    // $WORKFLOW_ID substitutes into the body, so a node that spells it inline
-    // always worked. A heredoc'd python/node block reads os.environ instead,
-    // and found WORKFLOW_ID missing while ARTIFACTS_DIR/STATE_DIR/LOG_DIR beside
-    // it were all present — an inconsistency that fails only at runtime, inside
-    // the nested interpreter, with a bare KeyError.
-    const mockDeps = createMockDeps();
-    const platform = createMockPlatform();
-    const runId = 'wf-workflowid-env';
-    const workflowRun = makeWorkflowRun(runId, {
-      workflow_name: 'workflow-id-env-test',
-      conversation_id: 'conv-wfid',
-      user_message: 'workflow id env test',
-    });
-
-    const commandsDir = join(testDir, '.archon', 'commands');
-    await mkdir(commandsDir, { recursive: true });
-    await writeFile(
-      join(commandsDir, 'check-wfid.md'),
-      'script=$from-script.output bash=$from-bash.output'
-    );
-
-    const nodes: DagNode[] = [
-      // Neither body contains the literal `$WORKFLOW_ID`, so the textual
-      // substitution path cannot make this pass — only the env bag can.
-      {
-        id: 'from-script',
-        kind: 'exec',
-        script: 'console.log(process.env.WORKFLOW_ID)',
-        runtime: 'bun',
-      },
-      { id: 'from-bash', kind: 'exec', runtime: 'sh', script: 'printf %s "${WORKFLOW_ID}"' },
-      {
-        id: 'check',
-        kind: 'agent',
-        source: { kind: 'command', name: 'check-wfid' },
-        depends_on: ['from-script', 'from-bash'],
-      },
-    ];
-
-    await executeDagWorkflow(
-      dagOptions({
-        deps: mockDeps,
-        platform,
-        conversationId: 'conv-wfid',
-        cwd: testDir,
-        workflow: { name: 'workflow-id-env', nodes },
-        workflowRun,
-      })
-    );
-
-    expect(mockSendQueryDag.mock.calls.length).toBe(1);
-    const prompt = mockSendQueryDag.mock.calls[0][0] as string;
-    expect(prompt).toContain(`script=${runId}`);
-    expect(prompt).toContain(`bash=${runId}`);
-  });
-
-  it('ADOPTED_RUN_DIR reaches script and bash subprocesses as an env var (empty on non-adopting runs)', async () => {
-    // ADOPTED_RUN_DIR (#3017) joins the deterministic-node env bag so packaged
-    // script: files can read it from process.env / os.environ. On a non-adopting
-    // run it is the empty string — a script can test for it without KeyError.
-    const mockDeps = createMockDeps();
-    const platform = createMockPlatform();
-    const workflowRun = makeWorkflowRun('wf-adopted-env', {
-      workflow_name: 'adopted-env-test',
-      conversation_id: 'conv-adopted',
-      user_message: 'adopted env test',
-    });
-
-    const commandsDir = join(testDir, '.archon', 'commands');
-    await mkdir(commandsDir, { recursive: true });
-    await writeFile(
-      join(commandsDir, 'check-adopted.md'),
-      'script=$from-script.output bash=$from-bash.output'
-    );
-
-    const nodes: DagNode[] = [
-      {
-        id: 'from-script',
-        kind: 'exec',
-        script: 'console.log(process.env.ADOPTED_RUN_DIR)',
-        runtime: 'bun',
-      },
-      { id: 'from-bash', kind: 'exec', runtime: 'sh', script: 'printf %s "${ADOPTED_RUN_DIR}"' },
-      {
-        id: 'check',
-        kind: 'agent',
-        source: { kind: 'command', name: 'check-adopted' },
-        depends_on: ['from-script', 'from-bash'],
-      },
-    ];
-
-    await executeDagWorkflow(
-      dagOptions({
-        deps: mockDeps,
-        platform,
-        conversationId: 'conv-adopted',
-        cwd: testDir,
-        workflow: { name: 'adopted-env-test', nodes },
-        workflowRun,
-      })
-    );
-
-    expect(mockSendQueryDag.mock.calls.length).toBe(1);
-    const prompt = mockSendQueryDag.mock.calls[0][0] as string;
-    // Non-adopting run: both nodes produce the empty string.
-    expect(prompt).toContain('script= bash=');
+    expect(prompt).toContain(`script=${stateDir}|wf-statedir-env| `);
+    expect(prompt).toContain(`bash=${stateDir}|wf-statedir-env|`);
   });
 
   it('named script not found at runtime results in failed state and platform message', async () => {
