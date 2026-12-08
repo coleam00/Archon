@@ -10,6 +10,7 @@ import { loadCliEnv } from '../load-cli-env';
 import { forgeCommand } from './forge';
 import type { dispatchForge, ForgeOperationAudit } from '@archon/forge/dispatch';
 import {
+  contentDigest,
   forgeAuditResponse,
   type ForgeMutationFailure,
   type ForgeRequest,
@@ -136,7 +137,7 @@ test("a body the forge stored differently is said on the envelope and in the run
                 base_revision: null,
                 maintainer_can_modify: null,
               },
-              bodyDigest: 'stored-digest',
+              bodyDigest: contentDigest('the stored body'),
             },
           },
         });
@@ -275,7 +276,7 @@ test('reads an authored request from a file so no body reaches argv', async () =
                 base_revision: 'basesha',
                 maintainer_can_modify: null,
               },
-              bodyDigest: 'digest',
+              bodyDigest: contentDigest('the stored body'),
             },
           },
         });

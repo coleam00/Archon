@@ -376,6 +376,23 @@ function createAnswersLabels(
   return (request.labels ?? []).every(name => value.labels?.includes(name));
 }
 
+/**
+ * An upsert receipt proves it wrote the request's marked comment by `markerDigest`. A plugin
+ * that predates the field proves it the way it always did: the stored body is exactly the
+ * requested one, and that body begins with the marker. A receipt with neither proof could
+ * name any comment on the item.
+ */
+function upsertProvesMarker(
+  request: OpRequest<'comment.upsert' | 'workitem.comment.upsert'>,
+  value: OpValue<'comment.upsert' | 'workitem.comment.upsert'>
+): boolean {
+  if (value.markerDigest !== undefined) return value.markerDigest === contentDigest(request.marker);
+  return (
+    value.comment.bodyDigest === contentDigest(request.body) &&
+    request.body.split(/\r?\n/, 1)[0] === request.marker
+  );
+}
+
 /** One matcher per operation: each checks a successful result against the request that asked for it. */
 const resultMatchers: { [Op in ForgeOp]: ResultMatcher<Op> } = {
   resolve: (request, value, { metadata, host }) =>
@@ -465,12 +482,12 @@ const resultMatchers: { [Op in ForgeOp]: ResultMatcher<Op> } = {
   'comment.upsert': (request, value) =>
     sameTarget(value.target, mutationTarget(request)) &&
     sameRef(value.comment.ref, request.ref) &&
-    value.markerDigest === contentDigest(request.marker),
+    upsertProvesMarker(request, value),
   'workitem.comment.upsert': (request, value) =>
     sameTarget(value.target, request.subject.ref) &&
     sameSubject(value.workitem, request.subject) &&
     sameRef(value.comment.ref, request.subject.ref) &&
-    value.markerDigest === contentDigest(request.marker),
+    upsertProvesMarker(request, value),
   'pr.create': (request, value) =>
     sameTarget(value.target, mutationTarget(request)) &&
     sameRepo(value.pr.repo, request.repo) &&
@@ -527,7 +544,7 @@ function matchesResult(request: ForgeRequest, result: ForgeResult, context: Matc
  * The result field a mismatched response failed on, when that one field explains it, so the
  * invalid-response error can name it. Only the field, never its value: plugin output may
  * carry anything. A labelled create from a plugin that predates `labels`, and an upsert from
- * one that predates the upsert `markerDigest`, fail here.
+ * one that predates the upsert `markerDigest` and stored the body differently, fail here.
  */
 export function mismatchedResultField(
   request: ForgeRequest,
@@ -542,9 +559,11 @@ export function mismatchedResultField(
   )
     return 'labels';
   if (
+    (request.op === 'comment.upsert' || request.op === 'workitem.comment.upsert') &&
     (result.op === 'comment.upsert' || result.op === 'workitem.comment.upsert') &&
     result.op === request.op &&
-    result.value.markerDigest === undefined
+    result.value.markerDigest === undefined &&
+    !upsertProvesMarker(request, result.value)
   )
     return 'markerDigest';
   return undefined;

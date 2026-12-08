@@ -754,9 +754,22 @@ describe('a body the forge stored differently', () => {
     { operationId: 'issue-body', op: 'workitem.edit-body', ref, body },
   ] satisfies ForgeRequest[];
 
+  /** The stored-body digest a body write's receipt carries. */
+  const receiptDigest = (response: ForgeResponse): unknown => {
+    if (!response.ok) throw new Error(JSON.stringify(response));
+    const value = response.result.value as {
+      bodyDigest?: string;
+      comment?: { bodyDigest: string };
+    };
+    return value.bodyDigest ?? value.comment?.bodyDigest;
+  };
+
   test.each(writes)('is applied and recorded as stored differently: $op', async request => {
     const result = await dispatch(request, 'normalizing');
     expect(result.response).toMatchObject({ ok: true, result: { value: { outcome: 'applied' } } });
+    // The receipt names the body the forge stored, not the one it was sent.
+    expect(receiptDigest(result.response)).toBe(contentDigest(body.replace(/[ \t]+$/gm, '')));
+    expect(receiptDigest(result.response)).not.toBe(contentDigest(body));
     expect(result.audit.bodyStored).toBe('differently');
     expect(JSON.stringify(result.audit)).not.toContain('Secret line');
   });
@@ -770,13 +783,14 @@ describe('a body the forge stored differently', () => {
   });
 
   test.each(writes.filter(request => request.op.endsWith('comment.upsert')))(
-    'an upsert receipt without its marker digest is not believed, and the field is named: $op',
+    'a plugin that predates the upsert marker digest is believed when it stored the body exactly: $op',
     async request => {
-      expect((await dispatch(request, 'older-plugin')).response).toMatchObject({
-        ok: false,
-        error: { kind: 'invalid_response', message: expect.stringContaining('`markerDigest`') },
-        mutation: { op: request.op, outcome: 'outcome_unknown' },
+      const result = await dispatch(request, 'older-plugin');
+      expect(result.response).toMatchObject({
+        ok: true,
+        result: { value: { outcome: 'applied' } },
       });
+      expect(result.audit.bodyStored).toBe('as_requested');
     }
   );
 });

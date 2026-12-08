@@ -23,6 +23,12 @@ import {
 import { checkSelectionSchema, selectedChecksSchema } from './checks';
 
 const text = z.string().min(1);
+/**
+ * A sha256 hex digest, as every digest field of a write receipt is. The host no longer
+ * compares every one with a digest of its own, so the shape is what keeps a plugin that
+ * puts text in one from carrying it into the run's audit.
+ */
+const digest = z.string().regex(/^[0-9a-f]{64}$/, 'must be a sha256 hex digest');
 
 /** Branch names and object IDs stay separate facts for every consumer. */
 export const forgePrRecordSchema = prRefSchema.extend({
@@ -264,7 +270,7 @@ export type ForgeWorkItemRecord = z.infer<typeof workItemRecordSchema>;
 /** An issue or a pull request, as a label operation or listing observed it. */
 export const subjectRecordSchema = workItemRecordSchema.extend({ kind: z.enum(['issue', 'pr']) });
 export type ForgeSubjectRecord = z.infer<typeof subjectRecordSchema>;
-export const labelRecordSchema = z.object({ name: text, color: text, descriptionDigest: text });
+export const labelRecordSchema = z.object({ name: text, color: text, descriptionDigest: digest });
 export type ForgeLabelRecord = z.infer<typeof labelRecordSchema>;
 export const mergeConditionsSchema = z.strictObject({
   head: gitObjectIdSchema.optional(),
@@ -681,7 +687,7 @@ export const commentRecordSchema = z.object({
   ref: prRefSchema,
   id: text,
   url: z.url(),
-  bodyDigest: text,
+  bodyDigest: digest,
 });
 export type ForgeCommentRecord = z.infer<typeof commentRecordSchema>;
 
@@ -753,10 +759,10 @@ export const mutationResultSchemas = [
     op: workItemCreateRequestSchema.shape.op,
     value: appliedSchema.extend({
       workitem: workItemRecordSchema,
-      markerDigest: text,
-      titleDigest: text,
+      markerDigest: digest,
+      titleDigest: digest,
       // The stored body's digest, as on every write receipt (see commentRecordSchema).
-      bodyDigest: text,
+      bodyDigest: digest,
       // The item's labels as read back, fresh or recovered. Must hold every name the request
       // named; a plugin that predates the field then fails the response check rather than
       // dropping them.
@@ -818,7 +824,7 @@ export const mutationResultSchemas = [
   z.object({
     op: prEditBodyRequestSchema.shape.op,
     // `bodyDigest` is the stored body's, as read back (see commentRecordSchema).
-    value: appliedSchema.extend({ pr: forgePrRecordSchema, bodyDigest: text }),
+    value: appliedSchema.extend({ pr: forgePrRecordSchema, bodyDigest: digest }),
   }),
   z.object({ op: prReadyRequestSchema.shape.op, value: appliedPrSchema }),
   z.object({ op: prDraftRequestSchema.shape.op, value: appliedPrSchema }),
@@ -828,14 +834,14 @@ export const mutationResultSchemas = [
   // written before it still parse.
   z.object({
     op: commentUpsertRequestSchema.shape.op,
-    value: appliedSchema.extend({ comment: commentRecordSchema, markerDigest: text.optional() }),
+    value: appliedSchema.extend({ comment: commentRecordSchema, markerDigest: digest.optional() }),
   }),
   z.object({
     op: workItemCommentUpsertRequestSchema.shape.op,
     value: appliedSchema.extend({
       workitem: subjectRecordSchema,
       comment: commentRecordSchema,
-      markerDigest: text.optional(),
+      markerDigest: digest.optional(),
     }),
   }),
   // `reason` is the close reason as read back after the write.
@@ -863,7 +869,7 @@ export const mutationResultSchemas = [
         url: z.url(),
         commit: gitObjectIdSchema,
         key: reviewKeySchema,
-        bodyDigest: text,
+        bodyDigest: digest,
       }),
       comments: z.array(
         z.object({
@@ -877,7 +883,7 @@ export const mutationResultSchemas = [
   z.object({
     op: workItemEditBodyRequestSchema.shape.op,
     // `bodyDigest` is the stored body's, as read back (see commentRecordSchema).
-    value: appliedSchema.extend({ workitem: workItemRecordSchema, bodyDigest: text }),
+    value: appliedSchema.extend({ workitem: workItemRecordSchema, bodyDigest: digest }),
   }),
   // `digest` is the sha256 hex of the stored bytes; `changed: false` means the forge
   // already held them. `url` renders as the image in a comment on `target`.
@@ -887,7 +893,7 @@ export const mutationResultSchemas = [
       target: repoRefSchema,
       attachment: z.object({
         url: z.url(),
-        digest: text,
+        digest,
         bytes: z.number().int().positive(),
         contentType: attachmentContentTypeSchema,
       }),
