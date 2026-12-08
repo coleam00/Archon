@@ -140,7 +140,8 @@ export const dagNodeBaseSchema = z.object({
   // (#6750, see assertCheckoutUntouched). Enforced for exec and agent nodes; warned
   // as ignored on wait and workflow (sub-run) nodes, whose execution is not a
   // single checkout-scoped payload. Absent means no enforcement. A layer of guarded
-  // nodes only runs concurrently; a layer mixing guarded nodes with any node that
+  // nodes only runs concurrently, each node in its own copy of the checkout on the
+  // host (#7041, see checkout-copy.ts); a layer mixing guarded nodes with any node that
   // isn't checkout-guarded runs sequentially so a sibling's write is never blamed on
   // a guarded node.
   mutates_checkout: z.boolean().optional(),

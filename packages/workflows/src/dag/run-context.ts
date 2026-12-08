@@ -216,12 +216,19 @@ export interface RunLayersContext extends RunInputs, RunDerived {
   /**
    * Ids of the nodes in this concurrent layer that have taken their
    * `mutates_checkout: false` snapshot in this run, shared by the layer's nodes. A
-   * violation names the others as nodes that also ran in the layer; add-only, so a
-   * named node may have finished before the write. A node that was skipped or
-   * reused from a prior run never snapshots and is never named. Undefined when the
-   * layer runs sequentially. Set per layer; never inherited.
+   * change to the shared checkout names the others as nodes that also ran in the layer;
+   * a change inside a node's own copy (`checkoutCopy`) names none. Add-only, so a named
+   * node may have finished before the write. A node that was skipped or reused from a
+   * prior run never snapshots and is never named. Undefined when the layer runs
+   * sequentially. Set per layer; never inherited.
    */
   guardedLayerSnapshots?: Set<string>;
+  /**
+   * Set only for one dispatch in a parallel layer of guarded nodes, where the node works
+   * in its own copy of the checkout: `cwd` is then the copy, and `checkout` is the run's
+   * checkout, which the guard still watches. Never inherited.
+   */
+  checkoutCopy?: { checkout: string };
   bodyGateOwner?: { nodeId: string; bodyGateId: string; iteration: number };
   unfinishedInvocations?: DagResumeSnapshot['unfinishedInvocations'];
   loopUsageBaselines?: DagResumeSnapshot['loopUsageBaselines'];

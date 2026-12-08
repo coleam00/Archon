@@ -12,16 +12,19 @@ import type { RunLayersContext } from './run-context';
 import { getLog } from './log';
 
 /**
- * Absolute directories a run writes into by engine design (artifacts, state, logs).
- * Changes under them never count against a node's `mutates_checkout: false`
- * assertion (#2771) — extend here if another engine-write root appears.
+ * Absolute directories a run writes into by engine design (artifacts, state, logs), as
+ * excluded from a snapshot of `root`. Changes under them never count against a node's
+ * `mutates_checkout: false` assertion (#2771) — extend here if another engine-write root
+ * appears. A root that holds `root` itself is not excluded: a node's copy of the checkout
+ * lives under the artifacts directory, and its whole tree is what the guard observes.
  */
 export function checkoutSnapshotExcludes(
-  artifactsDir: string,
-  stateDir: string,
-  logDir: string
+  root: string,
+  dirs: Pick<RunLayersContext, 'artifactsDir' | 'stateDir' | 'logDir'>
 ): readonly string[] {
-  return [artifactsDir, stateDir, logDir].map(d => resolvePath(d));
+  return [dirs.artifactsDir, dirs.stateDir, dirs.logDir]
+    .map(d => resolvePath(d))
+    .filter(d => !isPathInside(d, resolvePath(root), { includeRoot: true, lexical: true }));
 }
 
 export function isInsideAny(absPath: string, dirs: readonly string[]): boolean {
@@ -39,7 +42,7 @@ interface CheckoutEntry {
   absolute: string;
 }
 
-type CheckoutSnapshot = ReadonlyMap<string, CheckoutEntry>;
+export type CheckoutSnapshot = ReadonlyMap<string, CheckoutEntry>;
 
 /**
  * A guarded node's pre-run observation: its dirty paths and, when the run may clean up
@@ -49,6 +52,27 @@ interface GuardBaseline {
   paths: CheckoutSnapshot;
   /** `undefined` when cleanup is off or Git could not say: nothing is then scratch. */
   absence: { head: string; ignored: readonly string[] } | undefined;
+  /**
+   * For a node working in its own copy (`checkoutCopy`), the real checkout's dirty paths:
+   * a write past the copy still fails the node. `undefined` otherwise, or when Git could
+   * not say.
+   */
+  checkout?: CheckoutSnapshot;
+}
+
+/** The paths whose Git status or content differs between two snapshots. */
+export function changedPaths(before: CheckoutSnapshot, after: CheckoutSnapshot): string[] {
+  return [...new Set([...before.keys(), ...after.keys()])].filter(path => {
+    const a = before.get(path);
+    const b = after.get(path);
+    return (
+      a === undefined ||
+      b === undefined ||
+      a.status !== b.status ||
+      a.content.kind !== b.content.kind ||
+      a.content.value !== b.content.value
+    );
+  });
 }
 
 async function fingerprint(path: string): Promise<CheckoutContent> {
@@ -112,23 +136,38 @@ export async function snapshotCheckout(
   }
 }
 
+type GuardContext = Pick<
+  RunLayersContext,
+  | 'cwd'
+  | 'artifactsDir'
+  | 'stateDir'
+  | 'logDir'
+  | 'checkoutCopy'
+  | 'guardedLayerSnapshots'
+  | 'guardedScratchCleanup'
+>;
+
 /**
  * Take a `mutates_checkout: false` node's pre-run snapshot and record it in its
- * concurrent layer's snapshot set, so a sibling's violation can name it. Returns
- * `undefined` for an undeclared node: nothing to assert.
+ * concurrent layer's snapshot set, so a write to the shared checkout can name it.
+ * A node in its own copy is observed there, and the real checkout is observed as well.
+ * Returns `undefined` for an undeclared node: nothing to assert.
  */
 export async function snapshotGuardedNode(
-  ctx: Pick<RunLayersContext, 'cwd' | 'guardedLayerSnapshots' | 'guardedScratchCleanup'>,
-  node: DagNode,
-  excludeDirs: readonly string[]
+  ctx: GuardContext,
+  node: DagNode
 ): Promise<GuardBaseline | undefined> {
   if (node.mutates_checkout !== false) return undefined;
   ctx.guardedLayerSnapshots?.add(node.id);
-  const [paths, absence] = await Promise.all([
-    snapshotCheckout(ctx.cwd, excludeDirs),
-    ctx.guardedScratchCleanup === true ? readAbsenceEvidence(ctx.cwd) : undefined,
+  const real = ctx.checkoutCopy?.checkout;
+  const [paths, absence, checkout] = await Promise.all([
+    snapshotCheckout(ctx.cwd, checkoutSnapshotExcludes(ctx.cwd, ctx)),
+    ctx.guardedScratchCleanup === true && real === undefined
+      ? readAbsenceEvidence(ctx.cwd)
+      : undefined,
+    real === undefined ? undefined : snapshotCheckout(real, checkoutSnapshotExcludes(real, ctx)),
   ]);
-  return paths === undefined ? undefined : { paths, absence };
+  return paths === undefined ? undefined : { paths, absence, checkout };
 }
 
 /**
@@ -334,59 +373,28 @@ export function isCheckoutGuarded(node: DagNode): boolean {
  * would only multiply the damage. A node that already failed keeps its own attributable
  * outcome; an absent snapshot (`undefined`) means the check could not run and is skipped.
  *
+ * A node in its own copy of the checkout (`checkoutCopy`) is judged on its copy alone,
+ * so a change there fails only it. The real checkout is its backstop: a change there
+ * may be any guarded sibling's, so that error names the siblings that also ran.
+ *
  * One exception (#6750): when the run may clean up (`guardedScratchCleanup`: it holds
  * its registered worktree alone) and no other guarded node ran in this layer, a change
  * made only of new scratch (`scratchOnly`) is moved out of the checkout with a
  * `workflow_cleanup_warning`, and the node stays completed.
  */
 export async function assertCheckoutUntouched(
-  ctx: Pick<
-    RunLayersContext,
-    'cwd' | 'deps' | 'logDir' | 'artifactsDir' | 'guardedLayerSnapshots' | 'guardedScratchCleanup'
-  >,
+  ctx: GuardContext & Pick<RunLayersContext, 'deps'>,
   node: DagNode,
-  excludeDirs: readonly string[],
   before: GuardBaseline | undefined,
   result: NodeExecutionResult
 ): Promise<NodeExecutionResult> {
-  const { deps, logDir, guardedLayerSnapshots } = ctx;
+  const { deps, logDir } = ctx;
   if (node.mutates_checkout !== false || before === undefined || result.state !== 'completed') {
     return result;
   }
-  const [afterPaths, afterHead] = await Promise.all([
-    snapshotCheckout(ctx.cwd, excludeDirs),
-    before.absence !== undefined ? readHead(ctx.cwd) : undefined,
-  ]);
-  if (afterPaths === undefined) return result;
-  const after = { paths: afterPaths, head: afterHead };
-  const changed = [...new Set([...before.paths.keys(), ...after.paths.keys()])].filter(path => {
-    const a = before.paths.get(path);
-    const b = after.paths.get(path);
-    return (
-      a === undefined ||
-      b === undefined ||
-      a.status !== b.status ||
-      a.content.kind !== b.content.kind ||
-      a.content.value !== b.content.value
-    );
-  });
-  if (changed.length === 0) return result;
-  const alone = [...(guardedLayerSnapshots ?? [])].every(id => id === node.id);
-  const scratch = alone ? await scratchOnly(ctx.cwd, before, after, changed) : undefined;
-  if (
-    scratch !== undefined &&
-    result.execution !== undefined &&
-    (await moveScratch(ctx, result.execution, scratch, after.paths))
-  ) {
-    return result;
-  }
-  const changedPaths = changed.sort().slice(0, 10).join(', ');
-  const concurrentGuardedSiblings = [...(guardedLayerSnapshots ?? [])].filter(id => id !== node.id);
-  const error =
-    concurrentGuardedSiblings.length === 0
-      ? `Node \`${node.id}\` declared \`mutates_checkout: false\` but modified the working tree: ${changedPaths}`
-      : `Node \`${node.id}\` declared \`mutates_checkout: false\`, and the working tree changed; the guarded siblings ${concurrentGuardedSiblings.map(id => `\`${id}\``).join(', ')} also ran in this parallel layer, so the change may not be this node's alone: ${changedPaths}`;
-  getLog().error({ nodeId: node.id, changed: changedPaths }, 'dag_mutates_checkout_violation');
+  const error = await findViolation(ctx, node, before, result);
+  if (error === undefined) return result;
+  getLog().error({ nodeId: node.id, error }, 'dag_mutates_checkout_violation');
   if (result.execution === undefined) {
     throw new Error(`Node '${node.id}' completed without its execution record`);
   }
@@ -413,4 +421,58 @@ export async function assertCheckoutUntouched(
     tokens: result.tokens,
     tokensUnknown: result.tokensUnknown,
   };
+}
+
+/**
+ * The failure for a node whose observed tree changed, or `undefined` when it did not or
+ * when the change was scratch now moved out (#6750).
+ */
+async function findViolation(
+  ctx: GuardContext & Pick<RunLayersContext, 'deps'>,
+  node: DagNode,
+  before: GuardBaseline,
+  result: NodeExecutionResult
+): Promise<string | undefined> {
+  const [afterPaths, afterHead] = await Promise.all([
+    snapshotCheckout(ctx.cwd, checkoutSnapshotExcludes(ctx.cwd, ctx)),
+    before.absence !== undefined ? readHead(ctx.cwd) : undefined,
+  ]);
+  if (afterPaths === undefined) return undefined;
+  const after = { paths: afterPaths, head: afterHead };
+  const changed = changedPaths(before.paths, after.paths);
+  const siblings = [...(ctx.guardedLayerSnapshots ?? [])].filter(id => id !== node.id);
+  if (changed.length === 0) return backstopViolation(ctx, node, before, siblings);
+  const scratch =
+    siblings.length === 0 ? await scratchOnly(ctx.cwd, before, after, changed) : undefined;
+  if (
+    scratch !== undefined &&
+    result.execution !== undefined &&
+    (await moveScratch(ctx, result.execution, scratch, after.paths))
+  ) {
+    return undefined;
+  }
+  // A change inside a node's own copy is that node's alone.
+  return violation(node, changed, ctx.checkoutCopy === undefined ? siblings : []);
+}
+
+/** For a node in its own copy: the failure when the real checkout changed anyway. */
+async function backstopViolation(
+  ctx: GuardContext,
+  node: DagNode,
+  before: GuardBaseline,
+  siblings: readonly string[]
+): Promise<string | undefined> {
+  const real = ctx.checkoutCopy?.checkout;
+  if (real === undefined || before.checkout === undefined) return undefined;
+  const after = await snapshotCheckout(real, checkoutSnapshotExcludes(real, ctx));
+  const changed = after === undefined ? [] : changedPaths(before.checkout, after);
+  return changed.length === 0 ? undefined : violation(node, changed, siblings);
+}
+
+/** The failure for a guarded node whose observed tree changed, naming guarded siblings that also ran. */
+function violation(node: DagNode, changed: readonly string[], siblings: readonly string[]): string {
+  const paths = [...changed].sort().slice(0, 10).join(', ');
+  return siblings.length === 0
+    ? `Node \`${node.id}\` declared \`mutates_checkout: false\` but modified the working tree: ${paths}`
+    : `Node \`${node.id}\` declared \`mutates_checkout: false\`, and the working tree changed; the guarded siblings ${siblings.map(id => `\`${id}\``).join(', ')} also ran in this parallel layer, so the change may not be this node's alone: ${paths}`;
 }

@@ -40,6 +40,7 @@ import { resolveRunInputs } from './references';
 import { deleteSessionsOf, ownsBodySessionCursor } from './resume-lineage';
 import { formatPersistedNodeOutput, persistedExecutionOutput } from './node-output';
 import { isCheckoutGuarded } from './checkout-guard';
+import { inCheckoutCopy } from './checkout-copy';
 import { checkComposedBlockBoundaries, checkTriggerRule } from './trigger-rule';
 import { skipNode } from './skip-node';
 import { dispatchNode } from './dispatch';
@@ -94,12 +95,13 @@ async function runLayer(
   // with any node that isn't checkout-guarded (including loop/loop_group/workflow
   // siblings whose internal execution would overlap the window), that sibling's
   // legitimate write would be blamed on the guarded node: such a mixed layer runs
-  // sequentially. A layer of guarded nodes only runs concurrently, since no node in
-  // it may write: the writer still sees its own write and fails, and a sibling
-  // whose window overlapped fails with it, its error naming the siblings.
+  // sequentially. A layer of guarded nodes only runs concurrently, each node on the host
+  // in its own copy of the checkout (#7041); a container run's writes land in the
+  // container, which the host-side guard never reads, so it keeps one checkout.
   const guardedCount = layer.filter(isCheckoutGuarded).length;
   const serializeLayer = guardedCount > 0 && guardedCount < layer.length;
   const guardedLayerSnapshots = serializeLayer ? undefined : new Set<string>();
+  const copiesCheckout = guardedCount >= 2 && !serializeLayer && ctx.execContext.kind === 'host';
   // A nested interaction can persist a pause before its ordinary sibling settles.
   // Settle ordinary peers first inside loop bodies so admission sees their failures.
   const phases = ctx.interactionAdmission
@@ -115,6 +117,7 @@ async function runLayer(
       isParallelLayer,
       serializeLayer,
       guardedLayerSnapshots,
+      copiesCheckout,
       pause
     );
 
@@ -130,6 +133,7 @@ async function runLayerPhase(
   isParallelLayer: boolean,
   serializeLayer: boolean,
   guardedLayerSnapshots: Set<string> | undefined,
+  copiesCheckout: boolean,
   pause: OperatorPauseBoundary | undefined
 ): Promise<{ failed: boolean; stopped: boolean }> {
   const peers =
@@ -166,12 +170,16 @@ async function runLayerPhase(
           }
           const result =
             admitted ??
-            (await runInNodeScratch(nodeCtx, node, invocation.id, async () =>
-              runWithPackDir(
+            (await runInNodeScratch(nodeCtx, node, invocation.id, async () => {
+              // Only the dispatch acts in the copy; `nodeCtx` keeps the run's checkout.
+              const acting = copiesCheckout
+                ? await inCheckoutCopy(nodeCtx, invocation.id)
+                : nodeCtx;
+              return runWithPackDir(
                 await nodePackDir(nodeCtx.workflowSourceRoots, nodeCtx.workflowPack, node),
-                () => dispatchNode(nodeCtx, node, isParallelLayer)
-              )
-            ));
+                () => dispatchNode(acting, node, isParallelLayer)
+              );
+            }));
           if (admitted === undefined)
             await observeReturnsCheckout(nodeCtx, node.id, result.output, mayRun);
           if (result.output.state === 'failed') nodeCtx.interactionAdmission?.failed(node.id);

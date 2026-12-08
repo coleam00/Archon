@@ -22,11 +22,7 @@ import { getLog } from '../../log';
 import { aiConfigTextResolver } from '../../references';
 import { resolveNodeProviderAndModel } from '../../provider-resolution';
 import { getEffectiveNodeRetryConfig, runBudgetedAttempt, runNodeRetryLoop } from '../../retry';
-import {
-  checkoutSnapshotExcludes,
-  snapshotGuardedNode,
-  assertCheckoutUntouched,
-} from '../../checkout-guard';
+import { snapshotGuardedNode, assertCheckoutUntouched } from '../../checkout-guard';
 import {
   type LayerNodeResult,
   type PersistScope,
@@ -91,8 +87,7 @@ export async function dispatchAgentNode(
   // `mutates_checkout: false` (#2771) is asserted OUTSIDE the retry loop:
   // the snapshot covers every attempt, and a violation fails the node
   // without offering retry another chance to mutate.
-  const checkoutExcludes = checkoutSnapshotExcludes(ctx.artifactsDir, ctx.stateDir, ctx.logDir);
-  const treeBefore = await snapshotGuardedNode(ctx, node, checkoutExcludes);
+  const treeBefore = await snapshotGuardedNode(ctx, node);
   const retriedOutput = await runNodeRetryLoop(
     node,
     ctx.platform,
@@ -126,13 +121,7 @@ export async function dispatchAgentNode(
       }),
     iteration
   );
-  const output = await assertCheckoutUntouched(
-    ctx,
-    node,
-    checkoutExcludes,
-    treeBefore,
-    retriedOutput
-  );
+  const output = await assertCheckoutUntouched(ctx, node, treeBefore, retriedOutput);
 
   // Cold-resume surfacing: this node requested a session resume but the
   // provider reported it came back cold (resumed === false) — the prior

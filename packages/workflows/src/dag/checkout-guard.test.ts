@@ -239,11 +239,11 @@ describe('executeDagWorkflow -- node-level mutates_checkout: false (#2771)', () 
       await mkdir(engineRoot, { recursive: true });
       await writeFile(join(engineRoot, 'output'), 'before');
       await writeFile(join(parent, 'user.txt'), 'before');
-      const excludes = checkoutSnapshotExcludes(
-        join(parent, 'artifacts'),
-        join(parent, 'state'),
-        join(parent, 'logs')
-      );
+      const excludes = checkoutSnapshotExcludes(parent, {
+        artifactsDir: join(parent, 'artifacts'),
+        stateDir: join(parent, 'state'),
+        logDir: join(parent, 'logs'),
+      });
       const before = await snapshotCheckout(parent, excludes);
       expect([...(before?.keys() ?? [])]).toEqual(['untracked/user.txt']);
       await writeFile(join(engineRoot, 'output'), 'after');
@@ -509,23 +509,117 @@ describe('executeDagWorkflow -- node-level mutates_checkout: false (#2771)', () 
     expect(nodeFailedError(deps, 'second')).toBeUndefined();
   });
 
-  it('a write in a concurrent guarded layer fails every guarded node whose window it landed in', async () => {
+  it('a write in a parallel layer of guarded agents fails only the writer, in its own copy', async () => {
+    await writeFile(join(testDir, 'a.txt'), 'clean\n');
     await initRepo(testDir);
-    // The writer writes only after the reader has started, and the reader exits only
-    // after the write, so the write lands inside both nodes' windows.
+    // Every node starts before the write and ends after it, so the write lands inside all
+    // three windows: in one shared checkout it would fail all three.
+    let started = 0;
+    let allStarted!: () => void;
+    const meet = new Promise<void>(resolve => (allStarted = resolve));
+    let written!: () => void;
+    const wrote = new Promise<void>(resolve => (written = resolve));
+    const cwds: string[] = [];
+    mockSendQueryDag.mockImplementation(async function* (prompt: string, cwd: string) {
+      cwds.push(cwd);
+      if (++started === 3) allStarted();
+      await meet;
+      if (prompt === 'write') {
+        await writeFile(join(cwd, 'a.txt'), 'changed\n');
+        written();
+      }
+      await wrote;
+      yield { type: 'agent_message_chunk', text: 'Review complete.' };
+      yield { type: 'result', sessionId: 'dag-session-id' };
+    });
+    const agent = (id: string, prompt: string): DagNode => ({
+      id,
+      kind: 'agent',
+      source: { kind: 'inline', prompt },
+      mutates_checkout: false,
+    });
+    const deps = createMockDeps();
+    await executeDagWorkflow(
+      dagOptions({
+        deps,
+        platform: createMockPlatform(),
+        conversationId: 'conv-mc',
+        workflowRun: makeWorkflowRun('mc-run-id'),
+        cwd: testDir,
+        workflow: {
+          name: 'guarded-agents',
+          nodes: [agent('writer', 'write'), agent('first', 'read'), agent('second', 'read')],
+        },
+      })
+    );
+    expect(cwds).toHaveLength(3);
+    expect(cwds).not.toContain(testDir);
+    expect(nodeFailedError(deps, 'writer')).toBe(
+      'Node `writer` declared `mutates_checkout: false` but modified the working tree: a.txt'
+    );
+    expect(nodeFailedError(deps, 'first')).toBeUndefined();
+    expect(nodeFailedError(deps, 'second')).toBeUndefined();
+    expect(await readFile(join(testDir, 'a.txt'), 'utf-8')).toBe('clean\n');
+    const { stdout } = await git.execFileAsync('git', ['worktree', 'list', '--porcelain'], {
+      cwd: testDir,
+    });
+    expect(stdout.match(/^worktree /gm)).toHaveLength(1);
+  });
+
+  it("a copied node sees the checkout's index, working tree and ignored files", async () => {
+    await writeFile(join(testDir, '.gitignore'), 'node_modules/\nartifacts/\nstate/\nlogs/\n');
+    await writeFile(join(testDir, 'staged.txt'), 'one\n');
+    await writeFile(join(testDir, 'deleted.txt'), 'gone\n');
+    await initRepo(testDir);
+    await writeFile(join(testDir, 'staged.txt'), 'two\n');
+    await git.execFileAsync('git', ['add', 'staged.txt'], { cwd: testDir });
+    await writeFile(join(testDir, 'staged.txt'), 'three\n');
+    await rm(join(testDir, 'deleted.txt'));
+    await writeFile(join(testDir, 'untracked.txt'), 'new\n');
+    await mkdir(join(testDir, 'node_modules', 'pkg'), { recursive: true });
+    await writeFile(join(testDir, 'node_modules', 'pkg', 'i.js'), 'dep\n');
+    const status = async (cwd: string): Promise<string> =>
+      (await git.execFileAsync('git', ['status', '--porcelain'], { cwd })).stdout;
+    const before = await status(testDir);
+    const look =
+      'mkdir -p "$ARTIFACTS_DIR" && { git status --porcelain; cat staged.txt node_modules/pkg/i.js; ' +
+      'git diff --cached --name-only; } > "$ARTIFACTS_DIR/$1.txt" && pwd > "$ARTIFACTS_DIR/$1.cwd"';
+    const deps = await runGuardedLayer({
+      first: look.replaceAll('$1', 'first'),
+      second: look.replaceAll('$1', 'second'),
+    });
+    expect(nodeFailedError(deps, 'first')).toBeUndefined();
+    expect(nodeFailedError(deps, 'second')).toBeUndefined();
+    const seen = await readFile(join(testDir, 'artifacts', 'first.txt'), 'utf-8');
+    expect(seen).toBe(`${before}three\ndep\nstaged.txt\n`);
+    expect(await readFile(join(testDir, 'artifacts', 'first.cwd'), 'utf-8')).toEndWith(
+      '/checkout\n'
+    );
+    expect(await status(testDir)).toBe(before);
+    expect(existsSync(join(testDir, 'node_modules', 'pkg', 'i.js'))).toBe(true);
+    const { stdout } = await git.execFileAsync('git', ['worktree', 'list', '--porcelain'], {
+      cwd: testDir,
+    });
+    expect(stdout.match(/^worktree /gm)).toHaveLength(1);
+  });
+
+  it('a write past its copy into the checkout fails every guarded node whose window it landed in', async () => {
+    await initRepo(testDir);
+    // The writer names the checkout by its absolute path, so the write lands outside its
+    // copy; the reader exits only after it, so the write is inside both windows.
+    const stray = join(testDir, 'stray.txt');
     const deps = await runGuardedLayer({
       writer:
         'i=0; while [ ! -f "$ARTIFACTS_DIR/reader" ]; do i=$((i+1)); ' +
-        '[ $i -gt 40 ] && exit 1; sleep 0.1; done; touch stray.txt',
+        `[ $i -gt 40 ] && exit 1; sleep 0.1; done; touch '${stray}'`,
       reader:
         'mkdir -p "$ARTIFACTS_DIR" && touch "$ARTIFACTS_DIR/reader" && i=0; ' +
-        'while [ ! -f stray.txt ]; do i=$((i+1)); [ $i -gt 40 ] && exit 1; sleep 0.1; done',
+        `while [ ! -f '${stray}' ]; do i=$((i+1)); [ $i -gt 40 ] && exit 1; sleep 0.1; done`,
     });
     const writerError = nodeFailedError(deps, 'writer');
     expect(writerError).toContain('stray.txt');
     expect(writerError).toContain('guarded siblings `reader`');
-    expect(writerError).toContain("may not be this node's alone");
-    // The innocent reader fails too: one repo-wide snapshot cannot tell whose write it saw.
+    // One snapshot of the shared checkout cannot tell whose write it saw.
     const readerError = nodeFailedError(deps, 'reader');
     expect(readerError).toContain('stray.txt');
     expect(readerError).toContain('guarded siblings `writer`');
@@ -889,10 +983,11 @@ describe('executeDagWorkflow -- node-level mutates_checkout: false (#2771)', () 
         deps,
         logDir: join(testDir, 'logs'),
         artifactsDir: join(testDir, 'artifacts'),
+        stateDir: join(testDir, 'state'),
         guardedLayerSnapshots: new Set(['reader']),
         guardedScratchCleanup: true,
       };
-      const before = await snapshotGuardedNode(ctx, node, []);
+      const before = await snapshotGuardedNode(ctx, node);
       await writeFile(join(testDir, 'stray.txt'), '');
       const execution = finishNodeExecution(
         startNodeExecution({
@@ -907,7 +1002,6 @@ describe('executeDagWorkflow -- node-level mutates_checkout: false (#2771)', () 
       const result = await assertCheckoutUntouched(
         ctx,
         node,
-        [],
         before,
         serializeNodeOutput(execution)
       );

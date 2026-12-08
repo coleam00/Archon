@@ -1,11 +1,7 @@
 import type { ExecNode } from '../../../schemas';
 import type { NodeExecutionResult } from '../../../node-record-serialization';
 import type { RunLayersContext } from '../../run-context';
-import {
-  assertCheckoutUntouched,
-  checkoutSnapshotExcludes,
-  snapshotGuardedNode,
-} from '../../checkout-guard';
+import { assertCheckoutUntouched, snapshotGuardedNode } from '../../checkout-guard';
 import { runBudgetedAttempt, runDeterministicNodeWithRetry } from '../../retry';
 import { executeBashNode } from './bash';
 import { executeScriptNode } from './script';
@@ -15,8 +11,7 @@ export async function runExecNode(
   node: ExecNode
 ): Promise<NodeExecutionResult> {
   const iteration = ctx.loopGroupPath.at(-1)?.iteration;
-  const excludes = checkoutSnapshotExcludes(ctx.artifactsDir, ctx.stateDir, ctx.logDir);
-  const treeBefore = await snapshotGuardedNode(ctx, node, excludes);
+  const treeBefore = await snapshotGuardedNode(ctx, node);
   const output = await runDeterministicNodeWithRetry(
     node,
     ctx.platform,
@@ -34,5 +29,5 @@ export async function runExecNode(
       }),
     iteration
   );
-  return assertCheckoutUntouched(ctx, node, excludes, treeBefore, output);
+  return assertCheckoutUntouched(ctx, node, treeBefore, output);
 }

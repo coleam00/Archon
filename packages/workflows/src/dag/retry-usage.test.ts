@@ -109,9 +109,14 @@ describe('retry usage completeness', () => {
     try {
       const deps = createMockDeps();
       const result = await assertCheckoutUntouched(
-        { cwd: '/unused', deps, logDir: '/unused', artifactsDir: '/unused/artifacts' },
+        {
+          cwd: '/unused',
+          deps,
+          logDir: '/unused',
+          artifactsDir: '/unused/artifacts',
+          stateDir: '/unused/state',
+        },
         { ...node, mutates_checkout: false },
-        [],
         {
           paths: new Map([
             [
