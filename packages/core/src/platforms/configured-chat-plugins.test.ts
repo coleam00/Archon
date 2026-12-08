@@ -71,21 +71,7 @@ createInterface({ input: process.stdin }).on('line', line => {
   }
 }
 
-test('an entry is started with its args', async () => {
-  const { loaded, reasons, configPath } = await load(peer => [
-    { plugin: 'matrix', command: process.execPath, args: [peer, 'matrix'] },
-  ]);
-  expect(reasons).toEqual([]);
-  expect(loaded).toEqual([
-    {
-      descriptor,
-      argv: [process.execPath, expect.stringContaining('peer.ts'), 'matrix'],
-      configSource: expect.stringContaining(configPath),
-    },
-  ]);
-});
-
-test('each unusable entry is named with its file and reason, and the others still load', async () => {
+test('a usable entry starts with its args; each unusable one is named with its file and reason', async () => {
   const entry = (plugin: string, ...args: string[]): object => ({
     plugin,
     command: process.execPath,
@@ -101,7 +87,14 @@ test('each unusable entry is named with its file and reason, and the others stil
     entry('matrix', peer, 'matrix'),
     entry('matrix', peer, 'matrix'),
   ]);
-  expect(loaded).toEqual([expect.objectContaining({ descriptor })]);
+  // The one usable entry is started with its own args, and remembers the file that named it.
+  expect(loaded).toEqual([
+    {
+      descriptor,
+      argv: [process.execPath, expect.stringContaining('peer.ts'), 'matrix'],
+      configSource: expect.stringContaining(configPath),
+    },
+  ]);
   const reason = (index: number): string | undefined =>
     reasons.find(text => text.includes(`chat.plugins.${index} in '${configPath}'`));
   expect(reason(0)).toContain('command');

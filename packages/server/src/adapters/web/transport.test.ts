@@ -270,7 +270,7 @@ describe('SSETransport', () => {
       const stream2 = createMockStream();
 
       transport.registerStream('conv-1', stream1);
-      transport.removeStream('conv-1');
+      transport.removeStream('conv-1', stream1);
 
       // Re-register before grace period expires — cleanup should be cancelled
       transport.registerStream('conv-1', stream2);
@@ -291,7 +291,7 @@ describe('SSETransport', () => {
       const stream = createMockStream();
 
       transport.registerStream('conv-1', stream);
-      transport.removeStream('conv-1');
+      transport.removeStream('conv-1', stream);
 
       expect(transport.hasActiveStream('conv-1')).toBe(false);
     });
@@ -326,7 +326,7 @@ describe('SSETransport', () => {
       const stream = createMockStream();
 
       transport.registerStream('conv-1', stream);
-      transport.removeStream('conv-1');
+      transport.removeStream('conv-1', stream);
 
       return new Promise<void>(resolve => {
         setTimeout(() => {
@@ -802,7 +802,7 @@ describe('SSETransport', () => {
 
       transport.start();
       transport.registerStream('conv-1', stream);
-      transport.removeStream('conv-1');
+      transport.removeStream('conv-1', stream);
       transport.stop();
 
       // Wait longer than grace period — cleanup should NOT fire (timer was cleared)
