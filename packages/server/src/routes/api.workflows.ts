@@ -1,8 +1,8 @@
 import { type OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
 import type { Context } from 'hono';
 import { existsSync } from 'fs';
-import { rm, writeFile, unlink, mkdir } from 'fs/promises';
-import { join, dirname } from 'path';
+import { lstat, mkdir, realpath, rm, unlink, writeFile } from 'fs/promises';
+import { basename, dirname, join } from 'path';
 import { loadConfig, loadRepoConfig } from '@archon/core';
 import * as codebaseDb from '@archon/core/db/codebases';
 import { registeredProjectForPath } from '@archon/core/services/codebase-checkout-resolver';
@@ -257,8 +257,35 @@ interface WorkflowTarget {
  */
 async function staysInProjectWorkflows(target: WorkflowTarget, path: string): Promise<boolean> {
   if (target.projectRoot === undefined) return true;
+  const destination = await destinationOf(path);
+  if (destination === null) return false;
   const bound = await projectWorkflowsBound(target.projectRoot);
-  return isPathInside(bound, await canonicalPath(path), { includeRoot: true });
+  return isPathInside(bound, destination, { includeRoot: true });
+}
+
+/**
+ * Where a write to `path` lands: an entry that exists resolves through its links, and a
+ * missing one joins its resolved parent. Null when an entry exists but its link leads
+ * nowhere: a write would create the link's target, which is not known before it happens.
+ * `canonicalPath` keeps such a link's own spelling, which is right for naming a removed
+ * checkout but not for bounding a write.
+ */
+async function destinationOf(path: string): Promise<string | null> {
+  try {
+    await lstat(path);
+  } catch (error) {
+    const { code } = error as NodeJS.ErrnoException;
+    if (code !== 'ENOENT' && code !== 'ENOTDIR') throw error;
+    const parent = await destinationOf(dirname(path));
+    return parent === null ? null : join(parent, basename(path));
+  }
+  try {
+    return await realpath(path);
+  } catch (error) {
+    const { code } = error as NodeJS.ErrnoException;
+    if (code !== 'ENOENT' && code !== 'ENOTDIR') throw error;
+    return null;
+  }
 }
 const OUTSIDE_PROJECT_WORKFLOWS = "Workflow path leads outside the project's workflow folder";
 

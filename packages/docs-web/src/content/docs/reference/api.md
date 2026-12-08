@@ -333,7 +333,7 @@ Query parameters:
 - `cwd` (required) -- A path inside a registered project. A project save goes to that project's root, in `<project root>/.archon/workflows/`.
 - `source` (optional, enum: `project` \| `global`) -- Scope to write the workflow to. Defaults to `project`. Pass `source=global` to write to the home-scoped location (`~/.archon/workflows/`). Returns `400 "Invalid workflow source"` if any other value is supplied.
 
-Validates the definition before saving. Returns the saved workflow. A refused `cwd` writes nothing, with `source=global` too. A project save only writes inside the project's workflow folder, `<project root>/.archon/workflows/`, or anywhere in the project when its root is itself a workflow pack (it has an `archon-plugin.json` of kind `workflow-pack`). A save whose file or folder is a symbolic link leading anywhere else is **400** and writes nothing.
+Validates the definition before saving. Returns the saved workflow. A refused `cwd` writes nothing, with `source=global` too. A project save only writes inside the project's workflow folder, `<project root>/.archon/workflows/`, or anywhere in the project when its root is itself a workflow pack (it has an `archon-plugin.json` of kind `workflow-pack`). A save whose file or folder is a symbolic link leading anywhere else, or to nothing, is **400** and writes nothing.
 
 #### Delete a Workflow
 

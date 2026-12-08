@@ -1629,7 +1629,32 @@ describe('cwd resolution', () => {
 
   test.skipIf(process.platform === 'win32')(
     "refuses a save or delete that a link leads into the project's other files",
-    () => expectRefusedThroughLink({}, async dir => join(dir, 'docs'))
+    // `.archon/commands` is in `.archon/` but not its workflow folder; the manifest is not
+    // a workflow pack, so the project gets no pack-root exception for it.
+    () =>
+      expectRefusedThroughLink(
+        { 'archon-plugin.json': JSON.stringify({ kind: 'provider', name: 'not-a-pack' }) },
+        async dir => join(dir, '.archon', 'commands')
+      )
+  );
+
+  test.skipIf(process.platform === 'win32').each([
+    ['inside the project', (dir: string) => join(dir, 'elsewhere.yaml')],
+    ['outside the project', (dir: string) => join(dirname(dir), `${basename(dir)}-gone.yaml`)],
+  ] as const)(
+    'refuses to save over a workflow link whose target %s does not exist',
+    async (_label, target) => {
+      await withProject({}, async (dir, app) => {
+        await mkdir(join(dir, '.archon', 'workflows'), { recursive: true });
+        await fsSymlink(target(dir), join(dir, '.archon', 'workflows', 'x.yaml'));
+        const response = await app.request(
+          `/api/workflows/x?cwd=${encodeURIComponent(dir)}`,
+          save()
+        );
+        expect(response.status).toBe(400);
+        await expect(access(target(dir))).rejects.toThrow();
+      });
+    }
   );
 
   test.skipIf(process.platform === 'win32').each([
