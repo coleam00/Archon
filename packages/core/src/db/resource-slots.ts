@@ -15,9 +15,7 @@ import {
   type PreparedWorkflowLaunch,
 } from '@archon/workflows/schemas/resource-start';
 import type { RunLimit } from '@archon/workflows/schemas/run-limit';
-import { decideStart, type RunLimitFact } from '@archon/workflows/start-admission';
-import { itemHolder, itemHolders, type ItemRunRow } from '@archon/workflows/item-hold';
-import { InstallHeldError, RunLimitError, WorkflowItemHeldError } from '@archon/workflows/store';
+import { itemHolders, type ItemRunRow } from '@archon/workflows/item-hold';
 import { toHydratedTimestamp } from './timestamps';
 import { PRIORITY_ITEMS_CTE, queueOrderSql, readPriorityItems } from './item-priorities';
 /**
@@ -72,7 +70,7 @@ const ADMISSION_LOCK_KEY = 1797;
  * Serialize admission decisions for the rest of the transaction. Different resource rows
  * can reserve the same checkout, and starts of one workflow on one item can name different
  * resources, so one lock covers every slot. A claim decided by the install hold alone takes
- * it shared (`claimAdmissionRefusal`). On SQLite every transaction already holds the
+ * it shared (`decideClaim`). On SQLite every transaction already holds the
  * database's write lock from BEGIN.
  */
 export async function lockAdmission(query: TransactionQuery): Promise<void> {
@@ -117,40 +115,6 @@ export async function liveItemRuns(
   }));
 }
 
-/**
- * The refusal for claiming or resuming `runId` now: another run of its workflow holds its
- * item. Only a top-level run on an item in one of `statuses` is checked, and only then is
- * `lockAdmission` taken, so the read and the caller's write are one admission decision.
- */
-export async function heldItemRefusal(
-  query: TransactionQuery,
-  runId: string,
-  statuses: readonly WorkflowRunStatus[]
-): Promise<WorkflowItemHeldError | undefined> {
-  const run = (
-    await query<{ workflow_name: string; item_id: string; status: WorkflowRunStatus; key: string }>(
-      `SELECT w.workflow_name, w.item_id, w.status, i.key
-         FROM remote_agent_workflow_runs w JOIN remote_agent_items i ON i.id = w.item_id
-        WHERE w.id = $1 AND w.parent_run_id IS NULL`,
-      [runId]
-    )
-  ).rows[0];
-  if (!run || !statuses.includes(run.status)) return undefined;
-  await lockAdmission(query);
-  const itemId = String(run.item_id);
-  // Leave `runId` out before choosing the oldest holder: an admitted pending run holds the
-  // item itself and would otherwise hide a newer holder (one an older binary admitted).
-  const others = (await liveItemRuns(query, itemId)).filter(other => other.id !== runId);
-  const holder = itemHolder(itemHolders(others), {
-    runId,
-    workflow: run.workflow_name,
-    itemId,
-  });
-  return holder === undefined
-    ? undefined
-    : new WorkflowItemHeldError(runId, holder, run.workflow_name, run.key);
-}
-
 // One hold per install. The key leaves room for a scoped hold without a table change.
 export const INSTALL_HOLD_ID = 'install';
 
@@ -170,66 +134,16 @@ export async function readInstallHold(query: TransactionQuery): Promise<InstallH
 }
 
 /**
- * The refusal for claiming run `runId` now, or undefined when it may start: the install hold,
- * then the item rule, then the run limit, so a start the run limit refuses waits for nothing
- * else. The hold applies to a pending top-level run that nothing admitted (it has no start
- * request); a run admitted before the hold, and a child of a running parent, are not new work
- * and are never held. Only a run still pending once the locks are held is checked against the
- * limit: a start cancelled while it waits learns that from the claim.
- *
- * This owns how a claim takes the admission lock, and so which decision is made under it. A
- * hand start of a `mutates_checkout: false` workflow with no item, on an install with no run
- * limit, is decided by the hold alone: it holds the lock shared (`shareAdmissionWithoutLimit`), so such claims do not queue behind each
- * other, and the hold's writers take it exclusive, so none commits after the hold. Every other
- * claim decides under the exclusive lock, as every other admission point does. A run that
- * `mutatesCheckout` is also decided by the checkout rule (`claimCheckout`), so it always takes
- * the lock exclusive.
- */
-export async function claimAdmissionRefusal(
-  query: TransactionQuery,
-  runId: string,
-  mutatesCheckout: boolean
-): Promise<InstallHeldError | WorkflowItemHeldError | RunLimitError | undefined> {
-  const run = (
-    await query<{ item_id: string | null }>(
-      `SELECT w.item_id FROM remote_agent_workflow_runs w
-        WHERE w.id = $1 AND w.status = 'pending' AND w.parent_run_id IS NULL
-          AND NOT EXISTS (SELECT 1 FROM remote_agent_resource_start_requests q WHERE q.id = w.id)`,
-      [runId]
-    )
-  ).rows[0];
-  if (run !== undefined) {
-    if (!mutatesCheckout && run.item_id === null && (await shareAdmissionWithoutLimit(query)))
-      return holdRefusal(query);
-    await lockAdmission(query);
-    const held = await holdRefusal(query);
-    if (held) return held;
-  }
-  const item = await heldItemRefusal(query, runId, ['pending']);
-  if (item) return item;
-  const pending = await query(
-    "SELECT 1 FROM remote_agent_workflow_runs WHERE id = $1 AND status = 'pending'",
-    [runId]
-  );
-  return pending.rows.length > 0 ? runLimitRefusal(query, runId) : undefined;
-}
-
-async function holdRefusal(query: TransactionQuery): Promise<InstallHeldError | undefined> {
-  const hold = await readInstallHold(query);
-  return hold ? new InstallHeldError(hold) : undefined;
-}
-
-/**
  * On PostgreSQL, take the admission lock shared and keep it when no run limit is set once it is
- * held (true). The limit is read after the lock is granted, as `runLimitRefusal` reads it under
+ * held (true). The limit is read after the lock is granted, as `runLimitFact` reads it under
  * the exclusive lock, so a limit written while the claim waited still decides the claim. When a
  * limit is set, or its config cannot be read, rolling back to the savepoint taken before the
  * lock releases it, and false tells the caller to take `lockAdmission` and decide again:
  * advisory locks do not upgrade, and exclusive after shared deadlocks with another holder doing
- * the same. A config error is then reported by `runLimitRefusal`, after the hold. On SQLite,
+ * the same. A config error is then reported by the run-limit step, after the hold. On SQLite,
  * false: the write lock from BEGIN already orders everything.
  */
-async function shareAdmissionWithoutLimit(query: TransactionQuery): Promise<boolean> {
+export async function shareAdmissionWithoutLimit(query: TransactionQuery): Promise<boolean> {
   if (getDatabaseType() !== 'postgresql') return false;
   await query('SAVEPOINT admission_shared');
   await query(`SELECT pg_advisory_xact_lock_shared(${ADMISSION_LOCK_KEY})`);
@@ -248,7 +162,7 @@ async function shareAdmissionWithoutLimit(query: TransactionQuery): Promise<bool
  * nothing inside the tree can free or lose its place. The one non-terminal run that does not
  * make its tree count is a pending root nothing admitted: a queued or skipped bound start, or
  * a hand start before its claim. A sub-run is admitted when it is created (`createWorkflowRun`
- * asks `runLimitRefusal` for its parent), so a pending sub-run only ever stands in a tree that
+ * decides the run limit for its parent), so a pending sub-run only ever stands in a tree that
  * already counted or took room.
  */
 export async function countedTrees(query: TransactionQuery): Promise<string[]> {
@@ -273,21 +187,6 @@ export async function countedTrees(query: TransactionQuery): Promise<string[]> {
   return counted.rows.map(row => String(row.id));
 }
 
-/** The root of the run tree `runId` belongs to. */
-async function treeRoot(query: TransactionQuery, runId: string): Promise<string | undefined> {
-  const root = await query<{ id: string }>(
-    `WITH RECURSIVE up(id, parent_run_id) AS (
-       SELECT id, parent_run_id FROM remote_agent_workflow_runs WHERE id = $1
-       UNION
-       SELECT p.id, p.parent_run_id FROM remote_agent_workflow_runs p
-         JOIN up ON p.id = up.parent_run_id
-     )
-     SELECT id FROM up WHERE parent_run_id IS NULL`,
-    [runId]
-  );
-  return root.rows[0] === undefined ? undefined : String(root.rows[0].id);
-}
-
 /**
  * The run limit (`concurrency.runs`), how many run trees count against it (`countedTrees`) and
  * the oldest one's root. Null when no limit is set. Read under `lockAdmission` by every
@@ -300,47 +199,6 @@ export async function readRunLimit(
   if (limit === undefined) return null;
   const trees = await countedTrees(query);
   return { limit, live: trees.length, oldest: trees[0] };
-}
-
-/**
- * The run limit as run `runId` meets it (`decideStart`): absent while its tree already counts
- * (`countedTrees`), since it executes inside its tree's place, and when no limit is set. An
- * admitted root, any sub-run of a counted tree, and a paused root therefore pass; a hand start,
- * a failed tree's resume, and a sub-run created or recovered after its whole tree ended need
- * room. Without a `runId`, the fact for a new start, which no tree holds yet. Takes
- * `lockAdmission` only when a limit is set, so an install without one decides claims and
- * resumes as it did before. A config that cannot be read is carried, not thrown.
- */
-export async function runLimitFact(
-  query: TransactionQuery,
-  runId?: string
-): Promise<RunLimitFact | undefined> {
-  let limit: number | undefined;
-  try {
-    limit = await loadRunLimit();
-  } catch (error) {
-    return { unreadable: error };
-  }
-  if (limit === undefined) return undefined;
-  await lockAdmission(query);
-  const trees = await countedTrees(query);
-  const root = runId === undefined ? undefined : await treeRoot(query, runId);
-  if (root !== undefined && trees.includes(root)) return undefined;
-  return { limit, live: trees.length, oldest: trees[0] };
-}
-
-/**
- * Whether the run limit refuses run `runId` now (`runLimitFact`). Every admission point that
- * does not yet decide through `decideStart` asks it: a hand start's claim, a sub-run's creation
- * (asked for its parent), every resume and a cancelled sub-run's recovery. The caller asks only
- * for a run it is about to make execute or create.
- */
-export async function runLimitRefusal(
-  query: TransactionQuery,
-  runId: string
-): Promise<RunLimitError | undefined> {
-  const held = decideStart({ runLimit: await runLimitFact(query, runId) });
-  return held?.holds === 'run-limit' ? new RunLimitError(held.runLimit) : undefined;
 }
 
 /**

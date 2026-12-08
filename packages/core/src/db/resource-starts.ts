@@ -44,14 +44,13 @@ import {
   lockResourceSlot,
   lockResourceSlotForAdmission,
   readInstallHold,
-  runLimitFact,
   resourceStartOccupancy,
   parseQueuedResourceStart,
   type TransactionQuery as Query,
 } from './resource-slots';
 import { checkoutSharers } from './checkout-claim';
 import { drainAdmits } from './run-room';
-import { newStartRunLimitFact } from './start-facts';
+import { newStartRunLimitFact, runLimitFact } from './start-facts';
 import { PromisedCheckoutError } from '@archon/isolation/types';
 import { promisedBranch } from './promised-checkout';
 import {
@@ -244,7 +243,7 @@ export async function admitPendingRun(input: {
     const sharers = topLevel ? undefined : await checkoutSharers(query, id, launch.execution.cwd);
     const held = decideStart({
       // A child belongs to a parent that already runs: the hold keeps it out of no slot, as the
-      // claim lets it through (`claimAdmissionRefusal`).
+      // claim lets it through (`decideClaim`).
       hold: topLevel ? await readInstallHold(query) : null,
       resource: {
         slot: await resourceStartOccupancy(query, input.resource, capacity, { sharers }),

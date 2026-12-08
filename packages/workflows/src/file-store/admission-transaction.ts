@@ -36,7 +36,6 @@ import {
   type ResourceCapacityOverride,
   heldCheckouts,
   type ReusableCheckout,
-  resourceResumeBlocker,
   type QueuedStart,
   type ResourceBlocker,
   type StartBlocker,
@@ -532,11 +531,13 @@ export function createAdmissionTransaction(
     if (run.status !== 'failed' && run.status !== 'paused')
       throw new WorkflowNotResumableError(run.id, run.status);
     if (!resource.admitted.includes(run.id)) resource.admitted.push(run.id);
-    const blocker = resourceResumeBlocker(await occupancy(row.resource, row.launch), {
-      ...run,
-      status: run.status,
+    const held = decideStart({
+      resume: {
+        slot: await occupancy(row.resource, row.launch),
+        run: { ...run, status: run.status },
+      },
     });
-    if (blocker) return blocker;
+    if (held) return { kind: held.kind, id: held.id };
     if (!resource.holders.some(h => h.kind === 'run' && h.id === run.id))
       resource.holders.push({ kind: 'run', id: run.id });
     return null;
