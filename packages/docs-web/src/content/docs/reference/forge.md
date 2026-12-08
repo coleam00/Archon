@@ -182,7 +182,7 @@ A Bun `script:` node calls an operation with `forge(op, request)` from the `arch
 | verification failed | `ok: false`, `mutation.outcome: "verification_failed"` | The write was acknowledged, but the read-back disagreed or could not run. `leaveBehind` names what may remain on the forge. |
 | outcome unknown | `ok: false`, `mutation.outcome: "outcome_unknown"` | The request was submitted and its answer was lost, or the plugin's answer cannot show whether the write was applied (see the executable protocol below). Reconcile before retrying. |
 
-A read-back never claims to have *prevented* a wrong write; it only reports what it could and could not confirm. A vendor that accepts a write and silently does not apply it is reported as a verification failure, never as success.
+A read-back never claims to have *prevented* a wrong write; it only reports what it could and could not confirm. A vendor that accepts a write and silently does not apply it is reported as a verification failure, never as success. A body edit (`pr.edit-body`, `workitem.edit-body`) is the exception: its receipt carries the digest of whatever body the forge stored, and the host compares it with the request, so a body the forge rewrote, or did not change, is `applied` with `bodyStored: "differently"`, not a verification failure.
 
 In the GitHub plugin, a read-back that disagreed carries `invalid_response`. A read-back that could not run carries the forge's own error kind and message, such as `rate_limited`, `authorization` or `unavailable`, so a lost permission reads differently from an outage. `status` is present when GitHub answered with an HTTP error; a dropped connection or a GraphQL error has none.
 
@@ -234,7 +234,7 @@ The GitHub plugin has a log only for a GitHub Actions check run, whose check-run
 
 `pr.thread.reply` takes `{ref, thread, body}` and posts one reply on that thread; an applied result carries the `thread` and the new `comment` record with the digest of the stored body. `pr.thread.resolve` takes `{ref, thread}`; a thread already resolved is applied with `changed: false`. Both refuse, before writing, a thread that does not belong to the pull request `ref`.
 
-`workitem.edit-body` takes `{ref, body}` for an issue and replaces its body; an applied result carries the issue record and the digest of the stored body, read back. The forge has no conditional body write, so an edit saved between the caller's read and this write is lost. A pull request uses `pr.edit-body`.
+`workitem.edit-body` takes `{ref, body}` for an issue and replaces its body; an applied result carries the issue record and the digest of the body read back after the write, whatever it is. The forge has no conditional body write, so an edit saved between the caller's read and this write is lost. A pull request uses `pr.edit-body`.
 
 ## Attach an image to a change
 

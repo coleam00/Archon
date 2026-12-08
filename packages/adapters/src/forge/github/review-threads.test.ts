@@ -397,15 +397,17 @@ describe('workitem.edit-body', () => {
     ...(pullRequest ? { pull_request: {} } : {}),
   });
 
-  test('replaces the body and reads it back', async () => {
+  test('replaces the body and reports the body it read back, even one stored differently', async () => {
     let body = 'The contract.';
+    // GitHub here stores the body with trailing spaces trimmed, so the read-back is not the request.
     const github = fakeGitHub(call => {
-      if (call.method === 'PATCH') body = (call.body as { body: string }).body;
+      if (call.method === 'PATCH')
+        body = (call.body as { body: string }).body.replace(/[ \t]+$/gm, '');
       return issue(body);
     });
     expect(
       await handleGithubOperation(
-        { operationId: 'e', op: 'workitem.edit-body', ref, body: 'The contract.\n\n## Ruling' },
+        { operationId: 'e', op: 'workitem.edit-body', ref, body: 'The contract.  \n\n## Ruling' },
         { token: 'token', fetch: github.fetch }
       )
     ).toMatchObject({
@@ -414,8 +416,8 @@ describe('workitem.edit-body', () => {
         value: {
           changed: true,
           workitem: { kind: 'issue' },
-          // The digest of the body read back after the write.
-          bodyDigest: contentDigest(body),
+          // The digest of the body read back after the write, not of the request.
+          bodyDigest: contentDigest('The contract.\n\n## Ruling'),
         },
       },
     });

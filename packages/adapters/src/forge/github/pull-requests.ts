@@ -210,10 +210,13 @@ export async function editPullRequestBody(
   } catch (cause) {
     return unreadable(request, 'Updated pull request could not be read back', cause, leaveBehind);
   }
-  const pr = prRecord(request.ref.repo, after);
-  return (after.body ?? '') === request.body
-    ? applied(request, { changed: true, pr, bodyDigest: contentDigest(after.body ?? '') })
-    : unverified(request, 'Pull request body read-back did not match', leaveBehind, { pr });
+  // The receipt is the body GitHub stored, whatever it is; the host says whether it is the
+  // requested one.
+  return applied(request, {
+    changed: true,
+    pr: prRecord(request.ref.repo, after),
+    bodyDigest: contentDigest(after.body ?? ''),
+  });
 }
 
 export async function setDraftState(

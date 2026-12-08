@@ -574,16 +574,13 @@ export async function editWorkItemBody(
   } catch (cause) {
     return unreadable(request, 'Edited issue could not be read back', cause, leaveBehind);
   }
-  const observed = issueRecord(request.ref.repo, after, request.ref.number);
-  return (after.body ?? '') === request.body
-    ? applied(request, {
-        changed: true,
-        workitem: observed,
-        bodyDigest: contentDigest(after.body ?? ''),
-      })
-    : unverified(request, 'Issue body read-back did not match', leaveBehind, {
-        workitem: observed,
-      });
+  // The receipt is the body GitHub stored, whatever it is; the host says whether it is the
+  // requested one.
+  return applied(request, {
+    changed: true,
+    workitem: issueRecord(request.ref.repo, after, request.ref.number),
+    bodyDigest: contentDigest(after.body ?? ''),
+  });
 }
 
 export async function handleGithubWorkItemView(

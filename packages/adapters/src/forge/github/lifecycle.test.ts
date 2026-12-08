@@ -296,22 +296,23 @@ describe('GitHub mutations report which of the four outcomes happened', () => {
     });
   });
 
-  test('verification failed: a silent vendor refusal is never reported as success', async () => {
+  test('applied: a body GitHub stored other than as sent is reported by the stored body', async () => {
+    const sent = 'A new body  \nwith trailing spaces  ';
+    const stored = 'A new body\nwith trailing spaces';
     const edited = await run(
-      { operationId: 'edit', op: 'pr.edit-body', ref, body: 'A new body' },
-      fakeGitHub({ lose: true })
+      { operationId: 'edit', op: 'pr.edit-body', ref, body: sent },
+      fakeGitHub({ store: body => body.replace(/[ \t]+$/gm, '') })
     );
     expect(edited).toMatchObject({
-      ok: false,
-      error: { kind: 'invalid_response' },
-      mutation: {
+      ok: true,
+      result: {
         op: 'pr.edit-body',
-        outcome: 'verification_failed',
-        leaveBehind: 'the pull request body may have changed',
-        observed: { number: 7 },
+        value: { outcome: 'applied', changed: true, bodyDigest: contentDigest(stored) },
       },
     });
+  });
 
+  test('verification failed: a silent vendor refusal is never reported as success', async () => {
     const ready = await run(
       { operationId: 'ready', op: 'pr.ready', ref },
       fakeGitHub({ lose: true })
@@ -492,7 +493,7 @@ test('passes the public mutation conformance kit for every outcome', async () =>
     {
       name: 'verification failed',
       github: fakeGitHub({ lose: true }),
-      request: { operationId: 'c-unverified', op: 'pr.edit-body', ref, body: 'next' },
+      request: { operationId: 'c-unverified', op: 'pr.ready', ref },
       expectedOutcome: 'verification_failed' as const,
     },
     {

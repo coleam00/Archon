@@ -514,10 +514,24 @@ test('a comment the forge stored differently is reported and logged as such, wit
       posted: [{ item: 'issue-7', marker: ITEM_STATUS_MARKER, bodyStored: 'differently' }],
     },
   ]);
-  const written = lines.filter(line => line.includes('item_tracker.comment_written'));
+  const written = lines
+    .map(line => JSON.parse(line) as Record<string, unknown>)
+    .filter(entry => entry.msg === 'item_tracker.comment_written');
   expect(written).toHaveLength(1);
-  expect(written[0]).toContain('"bodyStored":"differently"');
-  expect(written[0]).not.toContain(fake.status()?.body ?? 'no status');
+  expect(written[0]?.bodyStored).toBe('differently');
+  // No logged value, decoded, holds a line of the posted body (the marker line aside).
+  const body = fake.status()?.body ?? '';
+  const fragments = body.split('\n').filter(line => line.trim() && line !== ITEM_STATUS_MARKER);
+  expect(fragments.length).toBeGreaterThan(0);
+  const values = (value: unknown): string[] =>
+    typeof value === 'string'
+      ? [value]
+      : value && typeof value === 'object'
+        ? Object.values(value).flatMap(values)
+        : [];
+  const logged = values(written[0]);
+  for (const fragment of fragments)
+    expect(logged.some(value => value.includes(fragment))).toBe(false);
 });
 
 test('a pass that fails after posting reports what it posted', async () => {
