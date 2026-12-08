@@ -102,7 +102,7 @@ Exit 0 means the operation succeeded. Exit 1 means it failed. Exit 2 means the o
 
 Two error kinds say a failure is about the forge at that moment, not about the request. `unavailable` means the forge did not answer or answered that it is failing. `rate_limited` means the forge is limiting the caller. A plugin sets them from a status, a documented header or an error code, never from message text. The GitHub plugin reports `unavailable` for a 5xx answer or a request that got no answer, and `rate_limited` for a 429, for a 403 carrying `retry-after` or `x-ratelimit-remaining: 0`, and for a GraphQL `RATE_LIMITED` error. A 403 with neither header stays `authorization`: only its message says "rate limit", and message text is not read.
 
-The host repeats a read that fails with either kind, from its start, up to three times, waiting 1, 2 and 4 seconds. The audit event records the count as `retries`. A read that still fails keeps its kind. The host never repeats a write: a temporary failure can arrive after the forge applied it, so a failed write runs once and reports its `mutation.outcome`.
+The host repeats a read that fails with `unavailable`, from its start, up to three times, waiting 1, 2 and 4 seconds. The audit event records the count as `retries`. A read that still fails keeps its kind. A `rate_limited` read returns at once: a rate limit lasts until its reset, often an hour away, so a repeat seconds later only adds delay. The host never repeats a write: a temporary failure can arrive after the forge applied it, so a failed write runs once and reports its `mutation.outcome`.
 
 Every failure message ends with the operation and what it was about, such as `(pr.view on github.com/owner/repository#42, retried 3 times)`.
 

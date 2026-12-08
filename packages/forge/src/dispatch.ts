@@ -11,7 +11,6 @@ import {
   mutationAttempt,
   PR_VIEW_ANY_STATE,
   RESOLVE_SUBJECT,
-  temporaryErrorKinds,
   type ForgeAccessRefusalKind,
   type ForgeError,
   type ForgeMutationRequest,
@@ -256,9 +255,10 @@ async function dispatch(request: ForgeRequest, options: DispatchOptions): Promis
 const READ_RETRY_DELAYS_MS = [1_000, 2_000, 4_000];
 
 /**
- * Run a read, repeating it from its start while it fails with a temporary kind. A read
- * changes nothing, so a repeat is safe. The request type excludes every mutation, so a
- * write cannot be passed here.
+ * Run a read, repeating it from its start while the forge is `unavailable`. A read changes
+ * nothing, so a repeat is safe. A `rate_limited` read returns at once: the limit resets
+ * hourly, so a repeat seconds later only adds delay and spends another call against an
+ * exhausted limit. The request type excludes every mutation, so a write cannot be passed here.
  */
 async function retryRead(
   read: Exclude<ForgeRequest, ForgeMutationRequest>,
@@ -268,9 +268,8 @@ async function retryRead(
   for (let retries = 0; ; retries++) {
     const response = await run(read);
     const delay = READ_RETRY_DELAYS_MS[retries];
-    const temporary =
-      !response.ok && temporaryErrorKinds.some(kind => kind === response.error.kind);
-    if (!temporary || delay === undefined) return { response, retries };
+    const unavailable = !response.ok && response.error.kind === 'unavailable';
+    if (!unavailable || delay === undefined) return { response, retries };
     await sleep(delay);
   }
 }
