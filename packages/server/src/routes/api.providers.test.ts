@@ -529,6 +529,12 @@ describe('PATCH /api/config/aliases', () => {
     expect(mockUpdateGlobalConfig).not.toHaveBeenCalled();
   });
 
+  test('an @ alias saved before the rule tightened can still be removed', async () => {
+    const res = await patch({ '@': null });
+    expect(res.status).toBe(200);
+    expect(mockUpdateGlobalConfig).toHaveBeenCalledWith({ aliases: { '@': null } });
+  });
+
   test('unknown provider → 400, no write', async () => {
     const res = await patch({ '@fast': { provider: 'definitely-not-a-provider', model: 'x' } });
     expect(res.status).toBe(400);

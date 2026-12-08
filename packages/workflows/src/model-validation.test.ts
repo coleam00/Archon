@@ -368,6 +368,12 @@ describe('per-run model bindings', () => {
     expect(() => parseRunModelAssignments(['large=x', 'large=y'])).toThrow(/Duplicate/);
   });
 
+  test('refuses an explicit run override for an alias named @ alone', () => {
+    expect(() =>
+      resolveRunModelOverrides(providerRegistry, base, { aliases: { '@': 'claude/haiku' } })
+    ).toThrow();
+  });
+
   test('resolves vendor/model as Pi and changes only the named tier', () => {
     const run = resolveRunModelOverrides(providerRegistry, base, {
       tiers: { large: 'openai/gpt-5.6' },

@@ -9,6 +9,7 @@ import {
   isRegisteredProvider,
 } from '@archon/providers';
 import {
+  aliasNameError,
   normalizeStrictRunModelPreset,
   RunModelPresetValidationError,
   type ModelAliasPreset,
@@ -198,6 +199,7 @@ export function parseWorkflowRunConfig(
   assertRunConfigKeys(value);
   const docs = value.docs;
   assertRunConfigDocs(docs);
+  assertRunConfigAliasNames(value.aliases);
   const candidate = runConfigCandidate(value, docs);
   const parsed = workflowRunConfigLayerSchema.safeParse(candidate);
   if (!parsed.success) throw validationError(parsed.error);
@@ -221,6 +223,19 @@ function assertRunConfigKeys(value: Record<string, unknown>): void {
     throw new Error(
       "Run config cannot set both 'assistant' and 'defaultAssistant'; use one spelling."
     );
+  }
+}
+
+/**
+ * A run config is admitted under the alias-name rule every other surface applies. The
+ * layer schema keeps a looser key check because it also reads recorded run metadata,
+ * which must stay readable when the rule tightens.
+ */
+function assertRunConfigAliasNames(aliases: unknown): void {
+  if (!isRecord(aliases)) return;
+  for (const name of Object.keys(aliases)) {
+    const error = aliasNameError(name);
+    if (error !== null) throw new Error(error);
   }
 }
 

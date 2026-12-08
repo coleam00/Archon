@@ -955,17 +955,19 @@ describe('POST /api/workflows/:name/run', () => {
         "Alias name 'small' is reserved (small/medium/large are tier keywords). Use a different name.",
       ],
     ]) {
-      const response = await app.request('/api/workflows/bench/run', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          conversationId: 'web-test-abc',
-          message: 'Go',
-          aliases: { [name]: 'x' },
-        }),
-      });
-      expect(response.status).toBe(400);
-      expect(await response.json()).toEqual({ error });
+      // The top-level map and inline run config are two ways to send the same aliases.
+      for (const fields of [
+        { aliases: { [name]: 'x' } },
+        { config: { aliases: { [name]: { provider: 'claude', model: 'haiku' } } } },
+      ]) {
+        const response = await app.request('/api/workflows/bench/run', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ conversationId: 'web-test-abc', message: 'Go', ...fields }),
+        });
+        expect(response.status).toBe(400);
+        expect(await response.json()).toEqual({ error });
+      }
     }
     expect(mockHandleMessage).not.toHaveBeenCalled();
   });
