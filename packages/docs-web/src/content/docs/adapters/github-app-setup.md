@@ -196,16 +196,18 @@ A 401 from any installation Octokit evicts the cached token and the call is retr
 
 Workflows that span >1h need a fresh token to push from the cloned worktree. In App mode, Archon installs a git credential helper after cloning and refreshes it whenever it sets up an existing repository, including webhook handling and adding a codebase by URL: the worktree's `.git/config` points git's credential requests for the GitHub host (github.com, or the Enterprise Server `GITHUB_URL` names) at `~/.archon/bin/git-credential-archon`, which talks back to Archon's internal endpoint for a fresh installation token on each operation. A run of a connected user under [per-user GitHub identity](#step-8-optional-enable-per-user-github-identity) does not use this helper; it pushes with the user's token. The endpoint answers only for that host, over its scheme and port. Git skips credential helpers when a remote URL carries credentials, so the same setup removes any token embedded in the repository's remote URLs on that host, such as one left by an older PAT-mode clone. The helper reads the server's port from `ARCHON_PORT`, which Archon sets for the processes it launches. A `git` command run from an independent shell on the Archon host gets no credential unless it exports `ARCHON_PORT` with the server's port.
 
-Archon registers the helper only in repositories it sets up itself: clones it makes, and existing repositories it sets up for webhook handling or when a codebase is added by URL. It leaves the git config of any other clone to the operator. A clone you made by hand gets no credential, and `archon workflow run` from it fails at its first read of `origin` with `could not read Username`. To use the App's credentials from such a clone, run these commands in it:
+Archon registers the helper only in repositories it sets up itself: clones it makes, and existing repositories it sets up for webhook handling or when a codebase is added by URL. It leaves the git config of any other clone to the operator. A clone you made by hand gets no credential, and `archon workflow run` from it fails at its first read of `origin` with `could not read Username`. If that clone's `origin` is an HTTP(S) URL without embedded credentials, you can give it the App's credentials by running these commands in it. Set the three values first: `archon_home` to the running server's Archon home (`ARCHON_HOME`, `~/.archon` by default), `github_url` to `https://github.com` or, for an Enterprise Server, the exact origin `GITHUB_URL` names (scheme, host and any port), and `ARCHON_PORT` to the server's port.
 
 ```bash
-git config --local --add credential.https://github.com.helper ""
-git config --local --add credential.https://github.com.helper ~/.archon/bin/git-credential-archon
-git config --local credential.https://github.com.useHttpPath true
-export ARCHON_PORT=<server port>
+archon_home="$HOME/.archon"
+github_url="https://github.com"
+git config --local --add "credential.$github_url.helper" ""
+git config --local --add "credential.$github_url.helper" '!'"'$archon_home/bin/git-credential-archon'"
+git config --local "credential.$github_url.useHttpPath" true
+export ARCHON_PORT=3000
 ```
 
-The empty `helper` entry clears helpers inherited from global config for that host, such as a keychain, so they do not answer first with a stored credential. `useHttpPath` sends the repository path to the helper, which needs it to request a token for that repository; without it the helper answers `malformed path`. For an Enterprise Server, use the host `GITHUB_URL` names in place of `github.com`. The helper script exists once the server has set up at least one repository in App mode.
+The empty `helper` entry clears helpers inherited from global config for that host, such as a keychain, so they do not answer first with a stored credential. The `!'...'` form runs the helper through the shell with its path quoted, as Archon's own setup registers it, so a path with spaces still works. `useHttpPath` sends the repository path to the helper, which needs it to request a token for that repository; without it the helper answers `malformed path`. The helper script exists once the server has set up at least one repository in App mode. This does not switch an SSH remote, or a remote URL that carries a token, to App credentials: git does not ask a credential helper for either.
 
 The helper is embedded in compiled binaries. Each setup replaces an outdated managed script and registers the helper and GitHub path forwarding in the repository's local Git config. Existing repositories are refreshed on their next setup, not swept at server startup. If helper installation or registration fails, repository setup stops before URL registration, sync, or workflow dispatch; a later setup retries registration and repairs partial config.
 
