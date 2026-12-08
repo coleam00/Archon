@@ -150,22 +150,36 @@ describe('openaiOAuthProvider.login', () => {
   });
 });
 
-test('a login and a refresh write no token to the log or the console', async () => {
-  const consoleSpies = (['log', 'info', 'warn', 'error', 'debug'] as const).map(method =>
-    spyOn(console, method).mockImplementation(() => undefined)
-  );
+test('a login and a refresh write no token, code or verifier to the log or the console', async () => {
+  // Every console method, so a leak cannot pick one the test did not think of.
+  const consoleSpies = (Object.keys(console) as (keyof Console)[])
+    .filter(method => typeof console[method] === 'function')
+    .map(method => spyOn(console, method as 'log').mockImplementation(() => undefined));
   try {
     stubTokenEndpoint(200, EXCHANGE_RESPONSE);
-    const { result } = await login();
+    const { result } = await login(
+      url =>
+        `http://localhost:1455/auth/callback?code=auth-code-secret&state=${url.searchParams.get('state')}`
+    );
+    const verifier = lastRequest!.body.get('code_verifier') ?? '';
+    expect(verifier).not.toBe('');
     stubTokenEndpoint(200, { ...EXCHANGE_RESPONSE, refresh_token: 'rt-2', id_token: 'idt-2' });
     await openaiOAuthProvider.refreshToken(result);
-    const output = JSON.stringify([
+    const output = Bun.inspect([
       ...(['fatal', 'error', 'warn', 'info', 'debug', 'trace'] as const).flatMap(
         level => mockLogger[level].mock.calls
       ),
       ...consoleSpies.flatMap(spy => spy.mock.calls),
     ]);
-    for (const secret of [ACCESS_WITH_ACCOUNT, 'rt-1', 'rt-2', 'idt-1', 'idt-2']) {
+    for (const secret of [
+      ACCESS_WITH_ACCOUNT,
+      'rt-1',
+      'rt-2',
+      'idt-1',
+      'idt-2',
+      'auth-code-secret',
+      verifier,
+    ]) {
       expect(output).not.toContain(secret);
     }
   } finally {
