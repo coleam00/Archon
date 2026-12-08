@@ -45,26 +45,63 @@ you update, and resume what waited afterward:
    archon hold set
    ```
 
-2. Wait until no run is running. This lists them across the install:
+2. Wait until no run is live. A `pending` run is live too: it was dispatched
+   and is preparing its checkout. Both lists must be empty:
 
    ```bash
    archon workflow runs --all --status running
+   archon workflow runs --all --status pending
    ```
 
-3. Stop the server, update with your method below, and restart the server.
-4. Check the install:
+   The hold stops new starts, not running ones, so on a busy install this can
+   take minutes.
+
+3. If a [wake watcher](/reference/cli/#wake-timers) is installed, remove it. It
+   is a second process running the old code, and it keeps continuing runs. On
+   macOS removal stops it at once; elsewhere it stops itself within one poll.
+
+   ```bash
+   archon workflow wake schedule status   # installed: true means you have one
+   archon workflow wake schedule remove
+   ```
+
+4. Back up the database. There is no migration ledger, so the backup is the
+   way back. For SQLite, with no Archon process using it:
+
+   ```bash
+   sqlite3 ~/.archon/archon.db ".backup '$HOME/archon-before-update.db'"
+   sqlite3 ~/archon-before-update.db "pragma quick_check"   # prints ok
+   ```
+
+   For PostgreSQL, take a backup with your provider's tools or `pg_dump`; see
+   [schema initialization and upgrades](/reference/database/#schema-initialization-and-upgrades).
+
+5. Stop the server, update with your method below, and restart the server. If
+   you removed a wake watcher, install it again, and check that its status
+   shows a successful pass:
+
+   ```bash
+   archon workflow wake schedule install
+   archon workflow wake schedule status
+   ```
+
+6. Check the install. `archon doctor` names each check that failed. A failure
+   for a provider nothing on this install uses does not mean the update went
+   wrong. `archon trigger check` reports any binding the new version reads
+   differently.
 
    ```bash
    archon doctor
+   archon trigger check
    ```
 
-5. Lift the hold. Starts that waited under it begin now.
+7. Lift the hold. Every start that waited under it begins now.
 
    ```bash
    archon hold lift
    ```
 
-6. Resume what stopped. Paused runs continue when they are answered or when
+8. Resume what stopped. Paused runs continue when they are answered or when
    their wait ends, as usual. A run that failed because it lost access needs
    `archon workflow resume <run-id>`. Lift the hold first: under the hold, a
    failed run's resume is refused (`install_held`).
