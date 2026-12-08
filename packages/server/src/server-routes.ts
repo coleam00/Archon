@@ -12,7 +12,15 @@ import type { ItemTracker } from '@archon/adapters/item-tracker/item-tracker';
 import type { WebPushDestination } from './services/web-push';
 import { registerGithubWebhookRoute, registerWebhookSourceRoutes } from './routes/webhooks';
 import type { WebhookSourcePluginHost } from '@archon/core/workflows/source-plugins';
-import { registerGitCredentialRoute } from './git-credential-route';
+import {
+  type GitCredentialRun,
+  publishEngineGitCredential,
+  registerGitCredentialRoute,
+} from './git-credential-route';
+import { getWorkflowRun } from '@archon/core/db/workflow-run-reads';
+import { getCodebase } from '@archon/core/db/codebases';
+import { resolveGitHubHost } from '@archon/git';
+import { githubAppRepository } from '@archon/workflows/run-credential-env';
 import { getAuth, getSignupMode, isArchonOwnedAuthPath } from './auth';
 import type { PlatformAdapters } from './platform-adapters';
 import { getLog } from './server-log';
@@ -67,7 +75,11 @@ export function registerServerRoutes(app: OpenAPIHono, deps: ServerRouteDeps): A
     getLog().info('webhook_sources_registered');
   }
   if (adapters.github?.getAuthMode() === 'app') {
-    registerGitCredentialRoute(app, adapters.github);
+    registerGitCredentialRoute(
+      app,
+      { github: adapters.github, readRun: readGitCredentialRun },
+      publishEngineGitCredential()
+    );
   }
 
   registerHealthRoutes(app, deps.lockManager);
@@ -147,4 +159,21 @@ function registerHealthRoutes(app: OpenAPIHono, lockManager: ConversationLockMan
     const { active, queuedTotal, maxConcurrent } = lockManager.getStats();
     return c.json({ status: 'ok', active, queuedTotal, maxConcurrent });
   });
+}
+
+/** A run as the git credential endpoint checks it: its status, metadata and GitHub project. */
+async function readGitCredentialRun(runId: string): Promise<GitCredentialRun | null> {
+  const run = await getWorkflowRun(runId);
+  if (!run) return null;
+  const codebase = run.codebase_id ? await getCodebase(run.codebase_id) : null;
+  let project: GitCredentialRun['project'] = null;
+  try {
+    project = codebase?.repository_url
+      ? githubAppRepository(codebase.repository_url, resolveGitHubHost())
+      : null;
+  } catch {
+    // A GitHub-host remote that names no owner/repo has no project to reach.
+    project = null;
+  }
+  return { status: run.status, metadata: run.metadata, project };
 }

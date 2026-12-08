@@ -36,9 +36,11 @@ import type {
   GitHubAppConfig,
   IGitHubAppAuthProvider,
   CachedInstallationToken,
+  GitHubRepositoryRef,
   TokenReachResolver,
 } from './types';
-import { AppNotInstalledError, AppPrivateKeyError } from './errors';
+import { AppNotInstalledError, AppPrivateKeyError, OutsideTokenReachError } from './errors';
+import { reachAllows } from './token-reach';
 
 /** Refresh the cached token if it will expire within this window (ms). */
 const REFRESH_BUFFER_MS = 5 * 60 * 1000;
@@ -213,18 +215,32 @@ export function createGitHubAppAuthProvider(
     }
   }
 
-  async function getInstallationToken(owner: string, repo: string): Promise<string> {
-    const installationId = await lookupInstallationId(owner, repo);
-    const reach = await tokenReach(owner, repo);
-    // An App has one installation per account, so `owner/*` for this repository's owner is
-    // this whole installation; for another owner it is another installation's token.
-    const ownOwner = owner.toLowerCase();
-    if (reach.some(entry => entry.kind === 'owner' && entry.owner.toLowerCase() === ownOwner))
+  async function getProjectToken(
+    project: GitHubRepositoryRef,
+    requested: GitHubRepositoryRef
+  ): Promise<string> {
+    const reach = await tokenReach(project.owner, project.repo);
+    if (!reachAllows(project, reach, requested))
+      throw new OutsideTokenReachError(
+        `${project.owner}/${project.repo}`,
+        `${requested.owner}/${requested.repo}`
+      );
+    const installationId = await lookupInstallationId(requested.owner, requested.repo);
+    // An App has one installation per account, so `owner/*` for the requested repository's
+    // owner is that whole installation.
+    const owner = requested.owner.toLowerCase();
+    if (reach.some(entry => entry.kind === 'owner' && entry.owner.toLowerCase() === owner))
       return mintInstallationToken(installationId, undefined);
     // The token request names repositories without an owner, which the installation's
-    // account supplies. A listed repository in another installation has its own token.
-    const names = new Map([[repo.toLowerCase(), repo]]);
-    for (const other of reach) {
+    // account supplies. A repository of the reach in another installation has its own token.
+    const names = new Map([[requested.repo.toLowerCase(), requested.repo]]);
+    const ownIsRequested =
+      project.owner.toLowerCase() === owner &&
+      project.repo.toLowerCase() === requested.repo.toLowerCase();
+    const candidates = ownIsRequested
+      ? reach
+      : [{ kind: 'repository' as const, ...project }, ...reach];
+    for (const other of candidates) {
       if (other.kind !== 'repository') continue;
       if ((await lookupInstallationId(other.owner, other.repo)) === installationId)
         names.set(other.repo.toLowerCase(), other.repo);
@@ -233,6 +249,10 @@ export function createGitHubAppAuthProvider(
       installationId,
       [...names.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([, name]) => name)
     );
+  }
+
+  function getInstallationToken(owner: string, repo: string): Promise<string> {
+    return getProjectToken({ owner, repo }, { owner, repo });
   }
 
   async function getOctokitForInstallation(owner: string, repo: string): Promise<Octokit> {
@@ -311,6 +331,7 @@ export function createGitHubAppAuthProvider(
   return {
     slug: config.slug,
     getInstallationToken,
+    getProjectToken,
     getOctokitForInstallation,
     resolveInstallationId,
     primeInstallationLookup,

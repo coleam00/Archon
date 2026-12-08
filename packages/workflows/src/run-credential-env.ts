@@ -19,6 +19,13 @@ import {
   type RunCredentialRequirement,
 } from './run-preflight';
 import { GITHUB_TOKEN_KEYS, resolveGithubTokenOverrides } from './utils/github-token-policy';
+import {
+  formatGitCredential,
+  GIT_CREDENTIAL_ENV_KEY,
+  GIT_CREDENTIAL_HASH_METADATA_KEY,
+  hashGitCredentialSecret,
+  newGitCredential,
+} from './run-git-credential-binding';
 
 let cachedLog: ReturnType<typeof createLogger> | undefined;
 function getLog(): ReturnType<typeof createLogger> {
@@ -40,7 +47,7 @@ function getLog(): ReturnType<typeof createLogger> {
  * GitHub credential the host process holds instead of the App installation token.
  * The remote is never in the error: it can embed credentials in its userinfo.
  */
-function githubAppRepository(
+export function githubAppRepository(
   remote: string,
   github: GitHubHost
 ): { owner: string; repo: string } | null {
@@ -347,6 +354,11 @@ export async function layerRunCredentials(
     await resolveWorkflowGithubEnvironment(deps, run.codebaseId, executionUserId, config)
   );
   const protectedEnvKeys = new Set(config.protectedEnvKeys);
+  const gitCredential = deps.githubApp ? await bindRunGitCredential(deps, run.runId) : undefined;
+  if (gitCredential !== undefined) {
+    config.envVars = { ...config.envVars, [GIT_CREDENTIAL_ENV_KEY]: gitCredential };
+    protectedEnvKeys.add(GIT_CREDENTIAL_ENV_KEY);
+  }
 
   const { env: userProviderEnv, protectedValues } = await withArtifactWrites(async () => {
     await clearManagedProviderCredentialFiles(run.artifactsDir);
@@ -376,8 +388,27 @@ export async function layerRunCredentials(
   // Recomputed rather than appended to preflight's list: GitHub and provider credentials
   // layered above may have replaced a database value, which is then no longer delivered.
   config.protectedCredentialValues = [
-    ...new Set([...effectiveDbCredentialValues(dbEnvVars, config.envVars), ...protectedValues]),
+    ...new Set([
+      ...effectiveDbCredentialValues(dbEnvVars, config.envVars),
+      ...protectedValues,
+      ...(gitCredential === undefined ? [] : [gitCredential]),
+    ]),
   ];
+}
+
+/**
+ * Give this execution of the run its own credential for Archon's git credential endpoint
+ * (see `run-git-credential-binding.ts`), replacing the engine's that the run's processes
+ * would otherwise inherit. Each dispatch and resume mints a new one, so processes left
+ * from an earlier attempt are refused. Only the hash is stored, in the run's metadata.
+ */
+async function bindRunGitCredential(deps: WorkflowDeps, runId: string): Promise<string> {
+  const credential = newGitCredential(runId);
+  const stored = await deps.store.updateWorkflowRunMetadataIfRunning(runId, {
+    [GIT_CREDENTIAL_HASH_METADATA_KEY]: hashGitCredentialSecret(credential.secret),
+  });
+  if (!stored) throw new Error('Could not bind a git credential: the run is no longer running');
+  return formatGitCredential(credential);
 }
 
 async function recordInconclusiveCheck(
