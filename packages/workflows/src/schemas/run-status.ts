@@ -99,17 +99,3 @@ export const RESUMABLE_WORKFLOW_STATUSES: readonly WorkflowRunStatus[] = [
   'failed',
   'paused',
 ] as const;
-
-// ---------------------------------------------------------------------------
-// WorkflowStepStatus
-// ---------------------------------------------------------------------------
-
-export const workflowStepStatusSchema = z.enum([
-  'pending',
-  'running',
-  'completed',
-  'failed',
-  'skipped',
-]);
-
-export type WorkflowStepStatus = z.infer<typeof workflowStepStatusSchema>;

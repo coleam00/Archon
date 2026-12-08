@@ -252,5 +252,3 @@ export const loopNodeConfigSchema = loopControlSchema
       });
     }
   });
-
-export type LoopNodeConfig = z.infer<typeof loopNodeConfigSchema>;

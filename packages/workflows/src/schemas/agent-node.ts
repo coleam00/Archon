@@ -24,8 +24,6 @@ export const promptSourceSchema = z.discriminatedUnion('kind', [
   }),
 ]);
 
-export type PromptSource = z.infer<typeof promptSourceSchema>;
-
 /**
  * `command:` + `prompt:` collapsed into one body kind (#2486). Both land in the
  * same execution dispatch (`executeAgentNode`, formerly `executeNodeInternal`) —

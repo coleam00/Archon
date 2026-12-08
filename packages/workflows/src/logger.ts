@@ -5,8 +5,7 @@ import type { NodeExecutionMetadata } from './schemas/node-execution';
  */
 import { appendFile, mkdir } from 'fs/promises';
 import { join, dirname } from 'path';
-import type { WorkflowTokenUsage } from './deps';
-import type { MessageChunk } from '@archon/provider-contract';
+import type { MessageChunk, TokenUsage } from '@archon/provider-contract';
 import type { SkipCause } from './schemas';
 import type { FanOutOutcome } from './schemas/fan-out-outcome';
 import type { ProviderEventEnvelope } from './schemas/provider-event';
@@ -63,7 +62,7 @@ export interface WorkflowEvent extends Partial<ProviderEventEnvelope> {
   tool_name?: string;
   tool_input?: Record<string, unknown>;
   duration_ms?: number;
-  tokens?: WorkflowTokenUsage;
+  tokens?: TokenUsage;
   cost_usd?: number;
   check?: string;
   result?: 'pass' | 'fail' | 'warn' | 'unknown';
