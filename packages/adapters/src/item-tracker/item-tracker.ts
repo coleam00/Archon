@@ -206,8 +206,11 @@ export class ItemTracker {
     try {
       check = await this.forge.check({ host: repo.data.host, operations: [UPSERT_OPERATION] });
     } catch (err) {
-      this.log.error({ err, project: project.project }, 'item_tracker.check_failed');
-      // Only a config refusal is known to hold no secret or forge text; the log has any other cause.
+      this.log.error(
+        { ...thrownSummary(err), project: project.project, op: UPSERT_OPERATION },
+        'item_tracker.check_failed'
+      );
+      // Only a config refusal is known to hold no secret or forge text, so only it is shown.
       return {
         problem: {
           errorKind: 'check_failed',
@@ -461,7 +464,10 @@ export class ItemTracker {
       });
     } catch (err) {
       // A dispatch that throws wrote nothing the tracker can know about; the next scan retries.
-      this.log.error({ err, destination: tracked.destination }, 'item_tracker.dispatch_failed');
+      this.log.error(
+        { ...thrownSummary(err), destination: tracked.destination, op: UPSERT_OPERATION },
+        'item_tracker.dispatch_failed'
+      );
       return {
         operationId,
         ok: false,
@@ -654,4 +660,14 @@ async function proposedChange(runIds: readonly string[]): Promise<string | undef
     if (result.op === 'pr.create') url = result.value.pr.url;
   }
   return url;
+}
+
+/**
+ * What a forge call that threw is logged as: its class and code, never its message or
+ * stack. Forge and plugin errors can carry vendor text, and vendor text can echo a token.
+ */
+function thrownSummary(err: unknown): { errorName: string; code?: string } {
+  if (!(err instanceof Error)) return { errorName: typeof err };
+  const code = (err as { code?: unknown }).code;
+  return { errorName: err.name, ...(typeof code === 'string' ? { code } : {}) };
 }

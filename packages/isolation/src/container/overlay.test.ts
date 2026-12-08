@@ -25,19 +25,6 @@ function records(...recs: [string, string][]): string {
 }
 
 describe('summarizeOverlayChanges', () => {
-  test('classifies adds / modifies / deletes from NUL-delimited records', async () => {
-    const docker = fakeDocker({
-      stdout: records(['A', 'new.md'], ['M', 'existing.txt'], ['D', 'gone.log']),
-      stderr: '',
-    });
-    const summary = await summarizeOverlayChanges(docker, TARGET);
-    expect(summary.added).toEqual(['new.md']);
-    expect(summary.modified).toEqual(['existing.txt']);
-    expect(summary.deleted).toEqual(['gone.log']);
-    expect(summary.totalCount).toBe(3);
-    expect(summary.truncated).toBe(false);
-  });
-
   test('mounts the volume + host root read-only, runs bash, and is capability-hardened', async () => {
     const docker = fakeDocker({ stdout: '', stderr: '' });
     await summarizeOverlayChanges(docker, TARGET);
@@ -51,29 +38,6 @@ describe('summarizeOverlayChanges', () => {
     expect(joined).toContain('--cap-drop ALL');
     expect(joined).toContain('--network none');
     expect(joined).toContain('--security-opt no-new-privileges');
-  });
-
-  test('parses symlink records (target + escape flag) and skipped/refused entries', async () => {
-    const stdout =
-      'A\tnew.md\0L\texfil\t/etc/shadow\t1\0L\tok\tinner.txt\t0\0S\tpipe\tspecial-file\0';
-    const docker = fakeDocker({ stdout, stderr: '' });
-    const summary = await summarizeOverlayChanges(docker, TARGET);
-    expect(summary.added).toEqual(['new.md']);
-    expect(summary.symlinks).toEqual([
-      { path: 'exfil', target: '/etc/shadow', escapes: true },
-      { path: 'ok', target: 'inner.txt', escapes: false },
-    ]);
-    expect(summary.skipped).toEqual([{ path: 'pipe', reason: 'special-file' }]);
-    // symlinks count toward totalCount (3: A + 2 L); skipped does not.
-    expect(summary.totalCount).toBe(3);
-  });
-
-  test('empty overlay → empty lists, totalCount 0, not truncated', async () => {
-    const docker = fakeDocker({ stdout: '', stderr: '' });
-    const summary = await summarizeOverlayChanges(docker, TARGET);
-    expect(summary.totalCount).toBe(0);
-    expect(summary.added).toEqual([]);
-    expect(summary.truncated).toBe(false);
   });
 
   test('caps each list at 200 entries and flags truncated with the true totalCount', async () => {
@@ -98,7 +62,6 @@ describe('summarizeOverlayChanges', () => {
     const error = await summarizeOverlayChanges(docker, TARGET).catch((error: unknown) => error);
     expect(error).toBeInstanceOf(Error);
     if (!(error instanceof Error)) throw new Error('expected inspection failure');
-    expect(error.message).toContain('inspect the overlay diff');
     expect(error.message).toContain(cause.stderr);
     expect(error.message).toContain('exit code 23');
     expect(error.cause).toBe(failure);

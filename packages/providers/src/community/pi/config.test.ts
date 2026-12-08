@@ -6,159 +6,52 @@ import { getRegistration } from '../../registry';
 import { registerPiProvider } from './registration';
 
 describe('parsePiConfig', () => {
-  test('parses valid model string', () => {
-    expect(parsePiConfig({ model: 'google/gemini-2.5-pro' })).toEqual({
+  test('keeps every well-typed field, including per-node overrides', () => {
+    const config = {
       model: 'google/gemini-2.5-pro',
-    });
-  });
-
-  test('drops invalid model type silently', () => {
-    expect(parsePiConfig({ model: 123 })).toEqual({});
-  });
-
-  test('ignores unknown keys', () => {
-    expect(parsePiConfig({ futureField: 'x', model: 'google/gemini-2.5-pro' })).toEqual({
-      model: 'google/gemini-2.5-pro',
-    });
-  });
-
-  test('returns empty object for empty input', () => {
-    expect(parsePiConfig({})).toEqual({});
-  });
-
-  test('parses enableExtensions: true', () => {
-    expect(parsePiConfig({ enableExtensions: true })).toEqual({
-      enableExtensions: true,
-    });
-  });
-
-  test('parses enableExtensions: false', () => {
-    expect(parsePiConfig({ enableExtensions: false })).toEqual({
       enableExtensions: false,
-    });
-  });
-
-  test('drops non-boolean enableExtensions silently', () => {
-    expect(parsePiConfig({ enableExtensions: 'yes' })).toEqual({});
-    expect(parsePiConfig({ enableExtensions: 1 })).toEqual({});
-    expect(parsePiConfig({ enableExtensions: null })).toEqual({});
-  });
-
-  test('parses interactive: true', () => {
-    expect(parsePiConfig({ interactive: true })).toEqual({ interactive: true });
-  });
-
-  test('parses interactive: false', () => {
-    expect(parsePiConfig({ interactive: false })).toEqual({ interactive: false });
-  });
-
-  test('drops non-boolean interactive silently', () => {
-    expect(parsePiConfig({ interactive: 'yes' })).toEqual({});
-    expect(parsePiConfig({ interactive: 1 })).toEqual({});
-    expect(parsePiConfig({ interactive: null })).toEqual({});
-  });
-
-  test('parses extensionFlags with boolean and string values', () => {
-    expect(parsePiConfig({ extensionFlags: { plan: true, profile: 'Default' } })).toEqual({
+      interactive: true,
       extensionFlags: { plan: true, profile: 'Default' },
-    });
-  });
-
-  test('drops non-boolean/string extensionFlags values silently', () => {
-    expect(
-      parsePiConfig({
-        extensionFlags: { plan: true, bogus: 42, nested: { x: 1 }, nullish: null },
-      })
-    ).toEqual({ extensionFlags: { plan: true } });
-  });
-
-  test('drops non-object extensionFlags silently', () => {
-    expect(parsePiConfig({ extensionFlags: 'plan=true' })).toEqual({});
-    expect(parsePiConfig({ extensionFlags: ['plan', 'true'] })).toEqual({});
-    expect(parsePiConfig({ extensionFlags: null })).toEqual({});
-  });
-
-  test('parses env with string values', () => {
-    expect(parsePiConfig({ env: { PLANNOTATOR_REMOTE: '1', FOO: 'bar' } })).toEqual({
-      env: { PLANNOTATOR_REMOTE: '1', FOO: 'bar' },
-    });
-  });
-
-  test('drops non-string env values silently', () => {
-    expect(
-      parsePiConfig({ env: { GOOD: 'yes', BOOL: true, NUM: 42, NESTED: { x: 1 }, NULLISH: null } })
-    ).toEqual({ env: { GOOD: 'yes' } });
-  });
-
-  test('drops non-object env silently', () => {
-    expect(parsePiConfig({ env: 'PLANNOTATOR_REMOTE=1' })).toEqual({});
-    expect(parsePiConfig({ env: ['A=1'] })).toEqual({});
-    expect(parsePiConfig({ env: null })).toEqual({});
-  });
-
-  test('parses maxConcurrent as positive integer', () => {
-    expect(parsePiConfig({ maxConcurrent: 4 })).toEqual({ maxConcurrent: 4 });
-    expect(parsePiConfig({ maxConcurrent: 1 })).toEqual({ maxConcurrent: 1 });
-  });
-
-  test('drops invalid maxConcurrent values silently', () => {
-    expect(parsePiConfig({ maxConcurrent: 0 })).toEqual({});
-    expect(parsePiConfig({ maxConcurrent: -1 })).toEqual({});
-    expect(parsePiConfig({ maxConcurrent: 1.5 })).toEqual({});
-    expect(parsePiConfig({ maxConcurrent: 'four' })).toEqual({});
-    expect(parsePiConfig({ maxConcurrent: null })).toEqual({});
-  });
-
-  test('parses nodes with per-node overrides', () => {
-    expect(
-      parsePiConfig({
-        extensionFlags: { plan: true },
-        nodes: {
-          implement: { interactive: false, extensionFlags: { plan: false } },
-          plan: { enableExtensions: true },
-        },
-      })
-    ).toEqual({
-      extensionFlags: { plan: true },
+      env: { PLANNOTATOR_REMOTE: '1' },
+      maxConcurrent: 1,
       nodes: {
         implement: { interactive: false, extensionFlags: { plan: false } },
         plan: { enableExtensions: true },
       },
-    });
+    };
+    expect(parsePiConfig({ ...config, futureField: 'x' })).toEqual(config);
   });
 
-  test('drops invalid fields inside a node override silently', () => {
-    expect(
-      parsePiConfig({
-        nodes: {
-          implement: {
-            interactive: 'no',
-            enableExtensions: 1,
-            extensionFlags: { plan: false, bogus: 42 },
-          },
-        },
-      })
-    ).toEqual({ nodes: { implement: { extensionFlags: { plan: false } } } });
+  // The parser is lenient: the registration path below is what refuses bad config.
+  test.each([
+    ['model', 123],
+    ['enableExtensions', 'yes'],
+    ['interactive', 1],
+    ['extensionFlags', 'plan=true'],
+    ['env', ['A=1']],
+    ['nodes', null],
+    ['maxConcurrent', 0],
+    ['maxConcurrent', 1.5],
+  ])('drops a malformed %s %p', (key, value) => {
+    expect(parsePiConfig({ [key]: value })).toEqual({});
   });
 
-  test('drops invalid node fields and non-object node entries', () => {
+  test('drops malformed entries inside maps and node overrides, keeping the valid ones', () => {
     expect(
       parsePiConfig({
+        extensionFlags: { plan: true, bogus: 42, nested: { x: 1 } },
+        env: { GOOD: 'yes', BOOL: true, NULLISH: null },
         nodes: {
-          empty: {},
-          allInvalid: { interactive: 'yes' },
+          implement: { interactive: 'no', extensionFlags: { plan: false, bogus: 42 } },
           notAnObject: 'implement',
-          arr: [1],
           nullish: null,
         },
       })
-    ).toEqual({ nodes: { empty: {}, allInvalid: {} } });
-  });
-
-  test('drops non-object nodes silently', () => {
-    expect(parsePiConfig({ nodes: 'implement' })).toEqual({});
-    expect(parsePiConfig({ nodes: ['implement'] })).toEqual({});
-    expect(parsePiConfig({ nodes: null })).toEqual({});
+    ).toEqual({
+      extensionFlags: { plan: true },
+      env: { GOOD: 'yes' },
+      nodes: { implement: { extensionFlags: { plan: false } } },
+    });
   });
 });
 
@@ -245,27 +138,6 @@ describe('resolvePiExtensionSettings', () => {
     });
   });
 
-  test('node override turns interactive off for that node only', () => {
-    const config = {
-      interactive: true,
-      nodes: { implement: { interactive: false } },
-    };
-    expect(resolvePiExtensionSettings(config, 'implement').interactive).toBe(false);
-    expect(resolvePiExtensionSettings(config, 'plan').interactive).toBe(true);
-  });
-
-  test('node extensionFlags shallow-merge over base — plan: false negates base plan: true', () => {
-    expect(
-      resolvePiExtensionSettings(
-        {
-          extensionFlags: { plan: true, 'plan-file': 'PLAN.md' },
-          nodes: { implement: { extensionFlags: { plan: false } } },
-        },
-        'implement'
-      ).extensionFlags
-    ).toEqual({ plan: false, 'plan-file': 'PLAN.md' });
-  });
-
   test('node extensionFlags can grant a flag only to the planner node', () => {
     const config = { nodes: { plan: { extensionFlags: { plan: true } } } };
     expect(resolvePiExtensionSettings(config, 'plan').extensionFlags).toEqual({ plan: true });
@@ -285,10 +157,12 @@ describe('resolvePiExtensionSettings', () => {
     });
   });
 
-  test('node interactive: true re-enables UI when base interactive is false', () => {
+  test('a node override sets interactive for that node only, in either direction', () => {
     const config = { interactive: false, nodes: { plan: { interactive: true } } };
     expect(resolvePiExtensionSettings(config, 'plan').interactive).toBe(true);
     expect(resolvePiExtensionSettings(config, 'implement').interactive).toBe(false);
+    const headless = { interactive: true, nodes: { implement: { interactive: false } } };
+    expect(resolvePiExtensionSettings(headless, 'implement').interactive).toBe(false);
   });
 
   test('base enableExtensions: false clamps interactive unless the node re-enables extensions', () => {
@@ -347,12 +221,14 @@ describe('resolvePiExtensionSettings', () => {
       resolvePiExtensionSettings(
         {
           extensionFlags: { plan: true, 'plan-file': 'BASE.md', shared: 'base' },
-          nodes: { implement: { extensionFlags: { 'plan-file': 'CFG.md', shared: 'cfg' } } },
+          nodes: {
+            implement: { extensionFlags: { plan: false, 'plan-file': 'CFG.md', shared: 'cfg' } },
+          },
         },
         'implement',
         { extensionFlags: { shared: 'yaml' } }
       ).extensionFlags
-    ).toEqual({ plan: true, 'plan-file': 'CFG.md', shared: 'yaml' });
+    ).toEqual({ plan: false, 'plan-file': 'CFG.md', shared: 'yaml' });
   });
 
   test('node-YAML enableExtensions: false clamps interactive and beats a config nodes re-enable', () => {

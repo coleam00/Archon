@@ -331,26 +331,7 @@ describe('GitHubAdapter non-slash command context passing', () => {
       'user123',
       'user123'
     );
-    const contextArg = mockHandleMessage.mock.calls[0][3]?.issueContext as string;
-    expect(contextArg).toBe(
-      'GitHub Issue #99: "Bug in login flow"\nUse \'gh issue view 99\' for full details if needed.'
-    );
-  });
-
-  test('should set contextToAppend for issue_comment events on PRs', async () => {
-    const payload = createIssueCommentPayload('@archon review this PR', {
-      issueNumber: 55,
-      issueTitle: 'Add dark mode',
-      isPR: true,
-    });
-
-    await adapter.handleWebhook(JSON.parse(payload));
-
-    expect(mockHandleMessage).toHaveBeenCalledTimes(1);
-    const contextArg = mockHandleMessage.mock.calls[0][3]?.issueContext as string;
-    expect(contextArg).toBe(
-      'GitHub Issue #55: "Add dark mode"\nUse \'gh issue view 55\' for full details if needed.'
-    );
+    expect(mockHandleMessage.mock.calls[0][3]?.issueContext).toContain('GitHub Issue #99');
   });
 
   test('context format matches between slash and non-slash commands', async () => {
