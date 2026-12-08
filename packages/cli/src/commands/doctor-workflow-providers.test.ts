@@ -462,7 +462,7 @@ test.each([
   }
 );
 
-test("setup's diagnostics check the model doctor resolves for the provider", async () => {
+test("setup's diagnostics check the model doctor resolves in the setup target", async () => {
   registerFixtureProvider();
   registerPiLikeProvider();
   await homeConfig('fixture');
@@ -470,7 +470,9 @@ test("setup's diagnostics check the model doctor resolves for the provider", asy
     join(project, '.archon/config.yaml'),
     `${configText}tiers:\n  large:\n    provider: fixture-pi\n    model: x\n`
   );
-  expect(await diagnoseWithSelectedModels()('fixture-pi')).toEqual([
+  // `archon setup --cwd` targets a repository other than the process directory.
+  process.chdir(root);
+  expect(await diagnoseWithSelectedModels(project)('fixture-pi')).toEqual([
     { label: 'fixture-pi: backend credentials', status: 'pass', message: 'usable for x' },
   ]);
 });

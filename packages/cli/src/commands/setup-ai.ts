@@ -24,7 +24,7 @@ import { logConfigWarnings, readConfigFileAtSync } from '@archon/core/config/con
 import type { GlobalConfig } from '@archon/core/config';
 import { setInstallDefault } from './ai';
 import { DEFAULT_CHAT_MODEL_OPTIONS } from './setup-model-options';
-import type { CheckResult } from './doctor-check';
+import { loadMergedConfig, type CheckResult } from './doctor-check';
 import { checkProviderDiagnostics } from './doctor-providers';
 import { checkWorkflows } from './doctor-workflow-providers';
 import { providerCommand } from './provider';
@@ -292,7 +292,7 @@ export async function collectAIConfig(
   options: Pick<SetupOptions, 'providers' | 'repoPath'>,
   install: (ids: readonly string[]) => Promise<void> = ids =>
     installSetupProviders(ids, options.repoPath),
-  diagnose: (id: string) => Promise<CheckResult[]> = diagnoseWithSelectedModels()
+  diagnose: (id: string) => Promise<CheckResult[]> = diagnoseWithSelectedModels(options.repoPath)
 ): Promise<SetupConfig['ai']> {
   const selectedProviders = await selectSetupProviders(options.providers, install);
   await reportProviderDiagnostics(selectedProviders, diagnose);
@@ -366,16 +366,22 @@ export async function collectAIConfig(
 }
 
 /**
- * Diagnoses a provider with the model doctor would: the one its selection pass resolves
- * for that provider from the existing config, so a Pi model set only on a tier is checked.
- * The selection is resolved once, on the first provider diagnosed.
+ * Diagnoses a provider in the setup target `repoPath` with the model doctor would there: the
+ * one its selection pass resolves for that provider from the existing config, so a Pi model
+ * set only on a tier is checked. The selection is resolved once, on the first provider
+ * diagnosed.
  */
-export function diagnoseWithSelectedModels(): (id: string) => Promise<CheckResult[]> {
+export function diagnoseWithSelectedModels(
+  repoPath: string
+): (id: string) => Promise<CheckResult[]> {
   let selection: ReturnType<typeof checkWorkflows> | undefined;
   return async id => {
-    selection ??= checkWorkflows();
+    selection ??= checkWorkflows(repoPath);
     const { selectedProviders } = await selection;
-    return checkProviderDiagnostics(id, { model: selectedProviders?.get(id) });
+    return checkProviderDiagnostics(id, {
+      model: selectedProviders?.get(id),
+      load: () => loadMergedConfig(repoPath),
+    });
   };
 }
 
