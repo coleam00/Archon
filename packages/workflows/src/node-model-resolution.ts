@@ -28,7 +28,7 @@ import type {
   TierName,
 } from './model-validation';
 import type { DagNode, EffortLevel } from './schemas';
-import { readComposedMeta } from './compiled-command';
+import { isWorkflowScoped, readComposedMeta } from './compiled-command';
 
 /**
  * Where a resolved value came from, most specific first.
@@ -124,6 +124,11 @@ export function attachAuthoredWorkflowModel(
   (workflow as WithAuthoredWorkflowModel)[AUTHORED_WORKFLOW_MODEL] = authored;
 }
 
+/** What the author wrote at workflow level: the collapsed record, else the fields themselves. */
+export function readAuthoredWorkflowModel(workflow: AuthoredWorkflowModel): AuthoredWorkflowModel {
+  return (workflow as WithAuthoredWorkflowModel)[AUTHORED_WORKFLOW_MODEL] ?? workflow;
+}
+
 /**
  * The workflow-level `provider:` its `model:` ref overrides, judged on what the author
  * wrote. A ref this profile does not resolve has no conflict to report: the run fails
@@ -134,8 +139,7 @@ export function workflowProviderConflict(
   aiProfile: ResolvedAiProfile | undefined
 ): NodeModelResolution['providerConflict'] {
   if (!aiProfile) return undefined;
-  const { provider, model } =
-    (workflow as WithAuthoredWorkflowModel)[AUTHORED_WORKFLOW_MODEL] ?? workflow;
+  const { provider, model } = readAuthoredWorkflowModel(workflow);
   try {
     const modelRef = selectModelRef(model, aiProfile);
     if (!modelRef) return undefined;
@@ -242,7 +246,13 @@ function modelRefChoice(node: DagNode, nodeModel: string, preset: ModelAliasPres
     model: preset.model,
     modelOrigin: 'model ref',
     preset,
-    ...providerConflict(node.provider, preset, nodeModel),
+    // Only a provider the node wrote conflicts here. One the collapse pushed from the
+    // workflow is the workflow's, and is reported there once.
+    ...providerConflict(
+      isWorkflowScoped(node, 'provider') ? undefined : node.provider,
+      preset,
+      nodeModel
+    ),
   };
 }
 

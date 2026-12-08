@@ -30,6 +30,7 @@ import {
 import type { WorkflowDefinition, DagNode } from './schemas';
 import { dagNodeSchema, namedResumeProblem } from './schemas';
 import { discoverWorkflows } from './workflow-discovery';
+import { parseWorkflow } from './loader';
 import { assertRunCapabilities } from './dag/capability-preflight';
 import { makeTestWorkflow, runStart as providerRunStart } from './test-utils';
 import { removeTempTree } from '@archon/paths/test-utils';
@@ -2324,6 +2325,42 @@ describe('validateWorkflowResources — what the run decides about the resolved 
 
     expect(summary(issues)).toEqual([{ level: 'warning', nodeId: undefined, field: 'provider' }]);
     expect(issues[0]?.message).toContain("Workflow 'wf'");
+  });
+
+  test('a draft is judged on the graph its run executes, as its discovered workflow is', async () => {
+    // The workflow's `model:` moves it to Claude. `b` repeats `provider: codex`, so it
+    // inherits the model too and runs on Claude, where its skill loads. Judged on the raw
+    // draft, `b` would sit on Codex and its skill would be an error.
+    const skill = join(tmpDir, '.claude', 'skills', 'review-kit');
+    await mkdir(skill, { recursive: true });
+    await writeFile(join(skill, 'SKILL.md'), '---\nname: review-kit\ndescription: d\n---\n');
+    const lines = [
+      'name: equal',
+      'description: d',
+      'provider: codex',
+      "model: '@claude'",
+      'nodes:',
+      '  - id: a',
+      '    prompt: a',
+      '  - id: b',
+      '    prompt: b',
+      '    provider: codex',
+      '    skills: [review-kit]',
+    ];
+    const parsed = parseWorkflow(lines.join('\n'), 'equal.yaml', registry);
+    if (!parsed.workflow) throw new Error(parsed.error?.error);
+    const discovered = await discover({ 'equal.yaml': lines }, 'equal');
+
+    const fromDraft = await validateWorkflowResources(parsed.workflow, tmpDir, registry, {
+      aliases,
+    });
+    const { issues: fromDiscovered, runStart } = await validateAndStart(discovered, 'claude');
+
+    expect(summary(fromDraft)).toEqual([
+      { level: 'warning', nodeId: undefined, field: 'provider' },
+    ]);
+    expect(fromDraft).toEqual(fromDiscovered);
+    expect(runStart).not.toThrow();
   });
 
   test('a resolved provider without session resume is an error for persist_session and context: same', async () => {

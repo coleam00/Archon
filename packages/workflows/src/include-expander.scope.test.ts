@@ -3,6 +3,9 @@ import { expandWorkflowIncludes } from './include-expander';
 import type { WorkflowDefinition } from './schemas';
 import type { DagNode } from './schemas';
 import { wf, mapOf, nodeById } from './include-expander.fixtures';
+import { readWorkflowScopedFields } from './compiled-command';
+import { collapseWorkflowScope } from './include/workflow-scope';
+import { readAuthoredWorkflowModel } from './node-model-resolution';
 
 describe('expandWorkflowIncludes — where a workflow-level model: travels (#1764)', () => {
   const collapse = (w: WorkflowDefinition): DagNode[] =>
@@ -100,5 +103,53 @@ describe('include-free workflow scope', () => {
     expect(nodeById(expanded, 'b')?.model).toBeUndefined();
     // The input is never mutated — discovery hands the same object to display surfaces.
     expect(plain.provider).toBe('pi');
+  });
+});
+
+describe('which nodes the workflow scope reaches, and the record of what it pushed', () => {
+  const authored: WorkflowDefinition = {
+    ...wf('w', [
+      { id: 'a', prompt: 'a' },
+      { id: 'b', prompt: 'b', effort: 'low' },
+      { id: 'shell', bash: 'echo hi' },
+    ]),
+    provider: 'codex',
+    model: 'gpt-5',
+    effort: 'high',
+  };
+
+  test('a node that takes no AI turn gets none of the workflow fields', () => {
+    const expanded = expandWorkflowIncludes(mapOf(authored)).workflows.get('w')!;
+    const shell = nodeById(expanded, 'shell')!;
+    expect(shell.provider).toBeUndefined();
+    expect(shell.model).toBeUndefined();
+    expect(shell.effort).toBeUndefined();
+    expect(readWorkflowScopedFields(shell)).toEqual([]);
+  });
+
+  test('the record names exactly the fields pushed, never one the node wrote', () => {
+    const expanded = expandWorkflowIncludes(mapOf(authored)).workflows.get('w')!;
+    expect([...readWorkflowScopedFields(nodeById(expanded, 'a')!)].sort()).toEqual([
+      'effort',
+      'model',
+      'provider',
+    ]);
+    expect([...readWorkflowScopedFields(nodeById(expanded, 'b')!)].sort()).toEqual([
+      'model',
+      'provider',
+    ]);
+  });
+
+  test('collapsing a discovered workflow again changes nothing', () => {
+    // The validator collapses at its entry, and the CLI hands it discovered workflows.
+    const expanded = expandWorkflowIncludes(mapOf(authored)).workflows.get('w')!;
+    const again = collapseWorkflowScope(expanded);
+    expect(again.nodes).toEqual([...expanded.nodes]);
+    for (const [index, node] of again.nodes.entries()) {
+      expect(readWorkflowScopedFields(node)).toEqual(
+        readWorkflowScopedFields(expanded.nodes[index]!)
+      );
+    }
+    expect(readAuthoredWorkflowModel(again)).toEqual({ provider: 'codex', model: 'gpt-5' });
   });
 });

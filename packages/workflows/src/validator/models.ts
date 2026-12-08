@@ -1,6 +1,7 @@
-import { collapseWorkflowScope } from '../include/workflow-scope';
 import { userAiPrefsRefusals } from '../run-preflight';
 import type { DagNode } from '../schemas';
+import { isWorkflowScoped } from '../compiled-command';
+import { readAuthoredWorkflowModel } from '../node-model-resolution';
 import { buildBaseAiProfile, UserAiPrefsError } from '../base-ai-profile';
 import { isAliasRef, resolveModelRef } from '../model-validation';
 import type { ResolvedAiProfile } from '../model-validation';
@@ -35,7 +36,7 @@ export function buildValidationAiProfile(
 
 /**
  * Report each node a run would refuse because the user's preferences cannot be used. The
- * run's own walk decides, over the collapsed definition a run starts from.
+ * run's own walk decides, over the collapsed definition `validateWorkflowResources` judges.
  */
 export function validateUserAiPrefs(
   { config, defaultProvider, aiProfile, issues }: ResourceValidation,
@@ -43,7 +44,7 @@ export function validateUserAiPrefs(
 ): void {
   if (!aiProfile) return;
   const refusals = userAiPrefsRefusals(
-    collapseWorkflowScope({ ...workflow, nodes: [...workflow.nodes] }),
+    workflow,
     { assistant: config?.assistant ?? defaultProvider, assistants: config?.assistants ?? {} },
     aiProfile
   );
@@ -79,25 +80,27 @@ function validateModelRef(
   }
 }
 
-/** Check the workflow-level model ref. */
+/** Check the workflow-level model ref as the author wrote it, once, at workflow level. */
 export function validateWorkflowModel(
   validation: ResourceValidation,
   workflow: ValidatedWorkflow
 ): void {
   const { config } = validation;
-  if (validation.requiresPortableModelRefs && isAliasRef(workflow.model)) {
+  const { model } = readAuthoredWorkflowModel(workflow);
+  if (validation.requiresPortableModelRefs && isAliasRef(model)) {
     validation.issues.push({
       level: 'error',
       field: 'model',
-      message: `Workflow '${workflow.name}' uses custom model alias '${workflow.model}', which is not portable for ${config?.workflowSource} workflows`,
+      message: `Workflow '${workflow.name}' uses custom model alias '${model}', which is not portable for ${config?.workflowSource} workflows`,
       hint: "Use small, medium, large, a literal provider model string, or a preference list that ends in one, such as ['@reviewer', medium].",
     });
   }
-  if (workflow.model) validateModelRef(validation, workflow.model);
+  if (model) validateModelRef(validation, model);
 }
 
+/** Check a node's own model ref; one pushed from the workflow is checked at workflow level. */
 export function validateNodeModel(validation: ResourceValidation, node: DagNode): void {
-  if (!('model' in node) || !node.model) return;
+  if (!('model' in node) || !node.model || isWorkflowScoped(node, 'model')) return;
   if (validation.requiresPortableModelRefs && isAliasRef(node.model)) {
     validation.issues.push({
       level: 'error',
