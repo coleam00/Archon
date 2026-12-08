@@ -13,6 +13,7 @@ import {
   scopedCapabilityMismatchMessage,
   unsupportedScopedCapabilities,
 } from '../dag/provider-resolution';
+import { readComposedMeta } from '../compiled-command';
 import { findSimilar } from '../utils/fuzzy-match';
 import type { NodeInvocation, NodeValidation, ResourceValidation } from './context';
 import type { ValidationIssue } from './types';
@@ -55,15 +56,20 @@ function ignoredFieldHint({ field, source }: IgnoredField): string {
 }
 
 /**
- * A workflow-level field a provider ignores is the workflow's finding, reported once per
- * provider that ignores it, however many of its nodes run there.
+ * A workflow-level field a provider ignores is the finding of the workflow that set it,
+ * reported once per provider that ignores it, however many of its nodes run there. A node
+ * an include brought in names the included workflow, where its author wrote the field.
  */
 function pushWorkflowIgnoredField(
   validation: ResourceValidation,
+  node: DagNode,
   field: string,
   provider: string
 ): void {
-  const message = `Workflow-level ${field} is ignored where the workflow runs on ${provider}, which doesn't support it.`;
+  const origin = readComposedMeta(node)?.origin;
+  const set =
+    origin === undefined ? `Workflow-level ${field}` : `${field} set by workflow '${origin}'`;
+  const message = `${set} is ignored where it runs on ${provider}, which doesn't support it.`;
   if (validation.issues.some(issue => issue.nodeId === undefined && issue.message === message))
     return;
   validation.issues.push({
@@ -119,7 +125,7 @@ export function validateProviderCapabilities(
   });
   for (const entry of ignored) {
     if (entry.source === 'workflow') {
-      pushWorkflowIgnoredField(validation, entry.field, invocation.provider);
+      pushWorkflowIgnoredField(validation, node, entry.field, invocation.provider);
       continue;
     }
     issues.push({

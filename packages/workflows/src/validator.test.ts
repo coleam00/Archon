@@ -2407,6 +2407,38 @@ describe('validateWorkflowResources — what the run decides about the resolved 
     });
   }
 
+  test('an ignored field an included workflow set names that workflow, not the caller', async () => {
+    const caller = await discover(
+      {
+        'block.yaml': [
+          'name: block',
+          'description: d',
+          'provider: codex',
+          'fallbackModel: gpt-5',
+          'nodes:',
+          '  - id: a',
+          '    prompt: a',
+        ],
+        'caller.yaml': [
+          'name: caller',
+          'description: d',
+          'nodes:',
+          '  - id: part',
+          '    include: block',
+        ],
+      },
+      'caller'
+    );
+
+    const issues = await validateWorkflowResources(caller, tmpDir, registry, { aliases }, 'claude');
+
+    const ignored = issues.filter(issue => issue.field === 'fallbackModel');
+    expect(ignored).toEqual([
+      expect.objectContaining({ level: 'warning', message: expect.stringContaining("'block'") }),
+    ]);
+    expect(ignored[0]?.nodeId).toBeUndefined();
+  });
+
   test('a caller reports a broken model ref its included workflow declares', async () => {
     const caller = await discover(
       {
