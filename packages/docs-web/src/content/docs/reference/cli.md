@@ -2875,7 +2875,8 @@ environments remain. The error lists their environment IDs and the cleanup comma
 Clean them up explicitly, then retry deletion.
 
 Cleanup continues after individual errors and exits with status `1` if any removal fails;
-protected skips exit with status `0`. After container teardown, cleanup attempts image
+protected skips (a worktree with uncommitted changes, unpushed commits, or a run that can
+still claim it) exit with status `0`. After container teardown, cleanup attempts image
 release for every associated run. Image lookup/removal failures count as errors even when
 the container was successfully removed.
 
