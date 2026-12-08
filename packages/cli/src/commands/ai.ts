@@ -70,7 +70,7 @@ import {
   releaseProviderAttemptHolder,
 } from '@archon/core/db/provider-attempts';
 import { USER_DEFAULT_COVERAGE } from '../help-table/install';
-import { resolveCliUserId } from './auth';
+import { cliUserOrReport, resolveCliUserId } from '../utils/cli-user';
 
 let cachedLog: ReturnType<typeof createLogger> | undefined;
 function getLog(): ReturnType<typeof createLogger> {
@@ -106,22 +106,6 @@ function ensureEnabled(): boolean {
     return false;
   }
   return true;
-}
-
-/** Resolve the CLI identity to an Archon user row, or print why we can't. */
-async function resolveUser(): Promise<{ id: string } | null> {
-  const cliId = resolveCliUserId();
-  if (!cliId) {
-    console.error('Could not determine your CLI identity. Set ARCHON_USER_ID (or $USER).');
-    return null;
-  }
-  try {
-    return await userDb.findOrCreateUserByPlatformIdentity('cli', cliId, cliId);
-  } catch (err) {
-    getLog().error({ err: err as Error }, 'cli.ai_resolve_user_failed');
-    console.error(`✗ Could not resolve your Archon user: ${(err as Error).message}`);
-    return null;
-  }
 }
 
 /**
@@ -161,7 +145,7 @@ export async function aiKeySetCommand(provider: string | undefined): Promise<num
     console.error(`Unknown provider '${provider}'. Known: ${knownProvidersList()}.`);
     return 1;
   }
-  const user = await resolveUser();
+  const user = (await cliUserOrReport(userDb))?.user;
   if (!user) return 1;
 
   const apiKey = await readApiKey(vendor);
@@ -183,7 +167,7 @@ export async function aiKeySetCommand(provider: string | undefined): Promise<num
 
 export async function aiListCommand(): Promise<number> {
   if (!ensureEnabled()) return 1;
-  const user = await resolveUser();
+  const user = (await cliUserOrReport(userDb))?.user;
   if (!user) return 1;
 
   try {
@@ -218,7 +202,7 @@ export async function aiLogoutCommand(provider: string | undefined): Promise<num
     console.error(`Unknown provider '${provider}'. Known: ${knownProvidersList()}.`);
     return 1;
   }
-  const user = await resolveUser();
+  const user = (await cliUserOrReport(userDb))?.user;
   if (!user) return 1;
 
   try {
@@ -262,7 +246,7 @@ export async function aiLoginCommand(providerArg: string | undefined): Promise<n
     );
     return 1;
   }
-  const user = await resolveUser();
+  const user = (await cliUserOrReport(userDb))?.user;
   if (!user) return 1;
 
   try {
@@ -413,7 +397,7 @@ export async function aiTierSetCommand(
   let dropped: DroppedUserAiPrefs | undefined;
   try {
     if (resolvedScope === 'user') {
-      const user = await resolveUser();
+      const user = (await cliUserOrReport(userDb))?.user;
       if (!user) return 1;
       dropped = await setUserTiers(user.id, { [tier]: entry });
     } else {
@@ -447,7 +431,7 @@ export async function aiTierUnsetCommand(
   }
   try {
     if (resolvedScope === 'user') {
-      const user = await resolveUser();
+      const user = (await cliUserOrReport(userDb))?.user;
       if (!user) return 1;
       const dropped = await setUserTiers(user.id, { [tier]: null });
       console.log(`✓ Unset your tier '${tier}' (falls back to the install config).`);
@@ -573,7 +557,7 @@ export async function aiAliasSetCommand(
   let dropped: DroppedUserAiPrefs | undefined;
   try {
     if (resolvedScope === 'user') {
-      const user = await resolveUser();
+      const user = (await cliUserOrReport(userDb))?.user;
       if (!user) return 1;
       dropped = await setUserAliases(user.id, { [name]: entry });
     } else {
@@ -605,7 +589,7 @@ export async function aiAliasUnsetCommand(
   }
   try {
     if (resolvedScope === 'user') {
-      const user = await resolveUser();
+      const user = (await cliUserOrReport(userDb))?.user;
       if (!user) return 1;
       const dropped = await setUserAliases(user.id, { [name]: null });
       console.log(`✓ Unset your alias '${name}'.`);
@@ -709,7 +693,7 @@ export async function aiDefaultCommand(
   }
   try {
     if (resolvedScope === 'user') {
-      const user = await resolveUser();
+      const user = (await cliUserOrReport(userDb))?.user;
       if (!user) return 1;
       await setUserDefault(user.id, provider, model ?? null);
       if (model) {

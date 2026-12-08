@@ -44,9 +44,6 @@ export async function pluginCommand(
       console.error(USAGE);
       return 1;
     }
-    if (subcommand === 'install') {
-      console.warn('Warning: archon plugin install is deprecated. Use archon plugin add instead.');
-    }
     const ref = parsePluginRef(target);
     switch (subcommand) {
       case 'remove':
@@ -57,7 +54,6 @@ export async function pluginCommand(
         );
         break;
       case 'add':
-      case 'install':
       case 'update':
         await withPluginMutationLock(env.pluginsDir, () =>
           installPlugin(ref, subcommand === 'update' ? 'update' : 'install', env)

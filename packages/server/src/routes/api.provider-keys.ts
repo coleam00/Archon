@@ -20,7 +20,8 @@ import {
   openApiRouteRegistrar,
   WEB_AUTH_REQUIRED,
 } from './api-route-kit';
-import { requireWebUser } from './api-request-auth';
+import { installHasDistinctUsers } from '../auth';
+import { identifyOptionalWebUser, requireWebUser } from './api-request-auth';
 import {
   providerKeyListResponseSchema,
   providerKeyParamsSchema,
@@ -40,7 +41,9 @@ const providerKeyListRoute = createRoute({
   responses: {
     200: {
       content: { 'application/json': { schema: providerKeyListResponseSchema } },
-      description: 'Connections (metadata only) + connectable provider catalog',
+      description:
+        'Connections (metadata only) + connectable provider catalog. On a solo install a ' +
+        'request without an identity gets install-level status with no connections.',
     },
     401: WEB_AUTH_REQUIRED,
   },
@@ -126,19 +129,25 @@ export function registerProviderKeyRoutes(app: OpenAPIHono): void {
   // carries a secret value: list/set return provider/kind/label only, delete
   // returns { success }.
   registerOpenApiRoute(providerKeyListRoute, async c => {
-    const web = await requireWebUser(c, 'Web authentication required to manage provider keys');
+    // Where distinct users reach the install, the caller must be identified. A solo
+    // install answers a caller without one, as it treats such a request as the operator
+    // elsewhere: with install-level status only, since stored connections are per-user
+    // and connecting one needs an identity.
+    const web = installHasDistinctUsers()
+      ? await requireWebUser(c, 'Web authentication required to manage provider keys')
+      : await identifyOptionalWebUser(c);
     if ('error' in web) return web.error;
     const available = listConnectableVendors();
     const subscriptionAvailable = [...SUBSCRIPTION_PROVIDERS].sort();
-    if (!isPerUserProviderKeysEnabled()) {
-      // Gate off: the console hides connect affordances on `enabled:false`;
-      // the agents matrix still reports install-env/ambient readiness.
+    if (web.userId === undefined || !isPerUserProviderKeysEnabled()) {
+      // Nothing this caller can connect: the console hides connect affordances on
+      // `enabled:false`; the agents matrix still reports install-env/ambient readiness.
       return c.json({
         enabled: false,
         connections: [],
         available,
         subscriptionAvailable,
-        agents: buildAgentCredentialMatrix([]),
+        agents: buildAgentCredentialMatrix([], process.env),
       });
     }
     try {
@@ -148,7 +157,7 @@ export function registerProviderKeyRoutes(app: OpenAPIHono): void {
         connections,
         available,
         subscriptionAvailable,
-        agents: buildAgentCredentialMatrix(connections),
+        agents: buildAgentCredentialMatrix(connections, process.env),
       });
     } catch (err) {
       getLog().error({ err: err as Error, userId: web.userId }, 'auth.provider_keys_list_failed');

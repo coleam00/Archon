@@ -150,6 +150,63 @@ describe('interactive loop_group gate and resume', () => {
     }
   );
 
+  it('interrupts without a terminal write when the post-body status read throws', async () => {
+    const store = createMockStore();
+    const error = new Error('Status read failed');
+    // The body's own between-layer read passes; the group's read after the body fails.
+    let readsAfterBody = 0;
+    store.getWorkflowRunStatus.mockImplementation(async () => {
+      const bodySettled = persistedEvents(store).some(
+        event => event.event_type === 'node_completed' && event.step_name === 'grp.work'
+      );
+      if (bodySettled && ++readsAfterBody === 2) throw error;
+      return 'running';
+    });
+    mockSendQueryDag.mockImplementationOnce(async function* () {
+      yield { type: 'agent_message_chunk', text: 'Not yet.' };
+      yield { type: 'result', sessionId: 'group-body' };
+    });
+    const options = dagOptions({
+      deps: createMockDeps(store),
+      platform: createMockPlatform(),
+      cwd: testDir,
+      workflowRun: makeWorkflowRun('group-post-body-throw'),
+      workflow: {
+        name: 'group-post-body-throw',
+        nodes: [
+          {
+            id: 'grp',
+            kind: 'loop_group',
+            loop_group: {
+              until: 'DONE',
+              max_iterations: 3,
+              fresh_context: true,
+              nodes: [{ id: 'work', kind: 'agent', source: { kind: 'inline', prompt: 'Work.' } }],
+            },
+          },
+        ],
+      },
+    });
+    const interruption = await executeDagWorkflow(options).catch((cause: unknown) => cause);
+    expect(interruption).toBeInstanceOf(ParentStatusReadError);
+    if (!(interruption instanceof ParentStatusReadError)) throw interruption;
+    expect(interruption.cause).toBe(error);
+    expect(interruption.workflowRunId).toBe(options.workflowRun.id);
+    expect(interruption.nodeId).toBe('grp');
+    expect(mockSendQueryDag).toHaveBeenCalledTimes(1);
+    expect(
+      persistedEvents(store)
+        .filter(
+          event => event.event_type === 'node_failed' || event.event_type === 'node_completed'
+        )
+        .map(event => event.step_name)
+    ).toEqual(['grp.work']);
+    expect(store.failWorkflowRun).not.toHaveBeenCalled();
+    expect(store.completeWorkflowRun).not.toHaveBeenCalled();
+    expect(store.pauseWorkflowRun).not.toHaveBeenCalled();
+    expect(store.cancelWorkflowRun).not.toHaveBeenCalled();
+  });
+
   it.each([0, 2])(
     'retains %i prior iterations when the pre-start status read throws',
     async prior => {

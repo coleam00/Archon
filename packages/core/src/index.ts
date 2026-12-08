@@ -127,10 +127,10 @@ export { getLinkedIssueNumbers } from './utils/github-graphql';
 export {
   createGitHubAppAuthProvider,
   loadGitHubAppConfig,
-  installCredentialHelper,
   AppNotInstalledError,
   AppPrivateKeyError,
   type IGitHubAppAuthProvider,
+  type TokenProject,
   type GitHubAuth,
   isPerUserGitHubEnabled,
   loadDeviceFlowConfig,
@@ -166,6 +166,7 @@ export {
   pollOAuth,
   type AgentCredentialStatus,
   type AgentCredentialMatrixEntry,
+  type AgentReadiness,
 } from './credentials';
 export {
   listUserProviderKeys,

@@ -17,7 +17,17 @@ export function ghTokenKeysForHost(
 
 /**
  * Set to `1` by an engine that spawns the Archon CLI with a run's resolved GitHub
- * identity before the run has a `WORKFLOW_ID` (the start-time forge check). CLI
- * startup then keeps that identity over Archon's env files, as it does inside a run.
+ * identity before the run has a `WORKFLOW_ID` (the start-time forge check).
+ * `carriesRunGitHubIdentity` reads it.
  */
 export const RUN_GITHUB_IDENTITY_HANDOFF_ENV = 'ARCHON_RUN_GITHUB_IDENTITY';
+
+/**
+ * Whether the GitHub token keys in `env` carry a run's identity rather than install
+ * configuration: inside a run, or when the engine hands a run's identity to a CLI it
+ * spawns. CLI startup then keeps that identity over Archon's env files, and the auth
+ * mode selector does not read it as a PAT next to App credentials.
+ */
+export function carriesRunGitHubIdentity(env: NodeJS.ProcessEnv): boolean {
+  return Boolean(env.WORKFLOW_ID) || env[RUN_GITHUB_IDENTITY_HANDOFF_ENV] === '1';
+}

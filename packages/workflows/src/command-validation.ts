@@ -22,6 +22,9 @@ export function isValidCommandName(name: string): boolean {
  */
 export const MAX_DISCOVERY_DEPTH = 1;
 
+/** What `isValidWorkflowName` accepts, in words, for the errors that refuse a name. */
+export const WORKFLOW_NAME_RULE = `a workflow name is at most ${MAX_DISCOVERY_DEPTH + 1} parts joined by '/' (e.g. 'review' or 'triage/review'); no part may be empty, start with '.', or contain '..' or '\\'`;
+
 /**
  * Validates a workflow name. Unlike a bare command name, a workflow may be
  * namespaced up to `MAX_DISCOVERY_DEPTH` subfolders deep (e.g. `triage/review`):

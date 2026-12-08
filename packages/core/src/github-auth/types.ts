@@ -5,6 +5,7 @@
  * to packages/core/src/github-auth/.
  */
 import type { Octokit } from '@octokit/rest';
+import type { GitHubTokenProject } from '@archon/workflows/run-git-credential-binding';
 
 /**
  * Configuration for the GitHub App auth provider, sourced from env at host
@@ -44,8 +45,14 @@ export type TokenReachEntry =
  */
 export type TokenReach = readonly TokenReachEntry[];
 
-/** Resolves the {@link TokenReach} configured for a repository; read on every mint. */
-export type TokenReachResolver = (owner: string, repo: string) => Promise<TokenReach>;
+/** The project a token is minted for; owned by the run credential binding. */
+export type TokenProject = GitHubTokenProject;
+
+/**
+ * Resolves the {@link TokenReach} configured for a project by its key (`owner/repo` or
+ * `_folder/<slug>`, see `tokenProjectKey`); read on every mint.
+ */
+export type TokenReachResolver = (projectKey: string) => Promise<TokenReach>;
 
 /** A cached installation token with its absolute expiry timestamp (ms epoch). */
 export interface CachedInstallationToken {
@@ -68,6 +75,15 @@ export interface IGitHubAppAuthProvider {
    * installation. Cached per installation and repository set; refreshed 5min before expiry.
    */
   getInstallationToken(owner: string, repo: string): Promise<string>;
+
+  /**
+   * Resolve a token for `requested` on behalf of `project`: the requested repository's
+   * installation token, limited to the repositories of the project's {@link TokenReach} in
+   * that installation, or the whole installation when the reach names its owner as
+   * `owner/*`. Throws `OutsideTokenReachError` when the reach does not cover `requested`.
+   * `getInstallationToken(owner, repo)` is this with the repository as its own project.
+   */
+  getProjectToken(project: TokenProject, requested: GitHubRepositoryRef): Promise<string>;
 
   /**
    * Return an Octokit instance authenticated for the given (owner, repo). Each

@@ -7,6 +7,7 @@ import {
   readNodeRecordEvent,
   type ReadNodeRecordEvent,
 } from '@archon/workflows/node-record-reader';
+import { NODE_REPLAY_EVENT_TYPES } from '@archon/workflows/node-record-serialization';
 import type {
   NodeExecutionMetadata,
   NodeFailureKind,
@@ -27,7 +28,7 @@ import { skipCauseSchema, runAttention } from '@archon/workflows/schemas/workflo
 import type { WorkflowRun, RunAttention, SkipCause } from '@archon/workflows/schemas/workflow-run';
 import { RUN_GRAPH_METADATA_KEY, runGraphSchema } from '@archon/workflows/schemas/terminal-record';
 import { CLI_WORKFLOW_SURFACE, spellWorkflowCommand } from '@archon/workflows/deps';
-import { buildLoopRounds } from '@archon/workflows/terminal-record';
+import { buildLoopRounds, buildRunNodeStates } from '@archon/workflows/terminal-record';
 import type { LoopRoundNode } from '@archon/workflows/schemas/loop-rounds';
 import { getLog } from './workflow-shared';
 
@@ -119,12 +120,13 @@ export const NODE_SUMMARY_EVENT_TYPES = [
 ] as const satisfies readonly WorkflowEventType[];
 
 /**
- * Derive per-node summaries from a run's workflow events.
- * Processes node_started / node_completed / node_failed / node_skipped /
- * node_skipped_prior_success events — the last two mean opposite things and are
- * handled separately — loop iterations' session ids, and the resume resets
- * (node_always_run_reset, node_prior_cache_invalidated) that send a node back
- * to pending, as the run's terminal record does.
+ * Derive per-node summaries from a run's workflow events. Each node's state is the
+ * engine's (`buildRunNodeStates`, the fold the terminal record and the API read), so a
+ * failed attempt followed by a scheduled retry reads as running here too. This fold adds
+ * the details: timing, output, error, execution and loop iterations' session ids.
+ * node_skipped and node_skipped_prior_success mean opposite things and are handled
+ * separately; a resume reset (node_always_run_reset, node_prior_cache_invalidated)
+ * drops the node's details.
  */
 export function buildNodeSummaries(events: WorkflowEventRow[]): NodeSummary[] {
   const fold: NodeSummaryFold = {
@@ -133,15 +135,20 @@ export function buildNodeSummaries(events: WorkflowEventRow[]): NodeSummary[] {
     sessionIds: new Map(),
   };
   for (const event of events) foldNodeEvent(fold, event);
-  return [...fold.summaries.values()].map(summary => {
-    const ids = fold.sessionIds.get(summary.nodeId);
+  const states = buildRunNodeStates({ id: events[0]?.workflow_run_id ?? '', metadata: {} }, events);
+  return states.map(({ node_id, state }) => {
+    const summary: NodeSummary = { ...(fold.summaries.get(node_id) ?? { nodeId: node_id }), state };
+    const ids = fold.sessionIds.get(node_id);
     return ids === undefined ? summary : { ...summary, sessionIds: ids };
   });
 }
 
+/** What a summary says beyond its state, which the engine fold owns. */
+type NodeDetails = Omit<NodeSummary, 'state'>;
+
 interface NodeSummaryFold {
   startTimes: Map<string, number>;
-  summaries: Map<string, NodeSummary>;
+  summaries: Map<string, NodeDetails>;
   /**
    * Kept apart from `summaries`, which a retry's node_started resets: earlier attempts'
    * sessions stay listed.
@@ -161,8 +168,6 @@ function foldNodeEvent(fold: NodeSummaryFold, event: WorkflowEventRow): void {
   recordSession(fold, nodeId, record.data.session_id);
   if (record.eventType === 'node_started') {
     fold.startTimes.set(nodeId, new Date(event.created_at).getTime());
-  } else if (isResumeReset(record)) {
-    fold.startTimes.delete(nodeId);
   }
   const next = nextNodeSummary(
     nodeId,
@@ -171,7 +176,14 @@ function foldNodeEvent(fold: NodeSummaryFold, event: WorkflowEventRow): void {
     fold.summaries.get(nodeId),
     fold.startTimes.get(nodeId)
   );
-  if (next !== undefined) fold.summaries.set(nodeId, next);
+  if (next === undefined) return;
+  if (next !== null) {
+    fold.summaries.set(nodeId, next);
+    return;
+  }
+  // A resume reset drops the node's details; the prior attempt's start time went with them.
+  fold.summaries.delete(nodeId);
+  fold.startTimes.delete(nodeId);
 }
 
 function recordSession(fold: NodeSummaryFold, nodeId: string, sessionId: unknown): void {
@@ -180,41 +192,33 @@ function recordSession(fold: NodeSummaryFold, nodeId: string, sessionId: unknown
   if (!ids.includes(sessionId)) fold.sessionIds.set(nodeId, [...ids, sessionId]);
 }
 
-function isResumeReset(record: ReadNodeRecordEvent): boolean {
-  return (
-    record.eventType === 'node_always_run_reset' ||
-    record.eventType === 'node_prior_cache_invalidated'
-  );
-}
-
-/** The node's summary after this record, or undefined to keep the current one. */
+/**
+ * The node's details after this record: undefined keeps the current ones, null drops them.
+ */
 function nextNodeSummary(
   nodeId: string,
   record: ReadNodeRecordEvent,
   createdAt: string,
-  existing: NodeSummary | undefined,
+  existing: NodeDetails | undefined,
   startTime: number | undefined
-): NodeSummary | undefined {
+): NodeDetails | null | undefined {
   const execution = record.metadata;
   switch (record.eventType) {
     case 'node_started':
       // A retry is a new active attempt, so stale terminal details must not
       // leak into the compact current-state summary.
-      return { nodeId, state: 'running', startedAt: createdAt, ...executionFields(execution) };
-    case 'node_always_run_reset':
-    case 'node_prior_cache_invalidated':
-      return { nodeId, state: 'pending' };
+      return { nodeId, startedAt: createdAt, ...executionFields(execution) };
+    case NODE_REPLAY_EVENT_TYPES.reset:
+    case NODE_REPLAY_EVENT_TYPES.invalidated:
+      return null;
     case 'node_suspended':
-      return {
-        nodeId,
-        state: 'running',
-        startedAt: existing?.startedAt,
-        ...executionFields(execution),
-      };
+      return { nodeId, startedAt: existing?.startedAt, ...executionFields(execution) };
+    case 'node_retry_scheduled':
+      // The failed attempt's error, exit code and output are not the node's: it runs on.
+      return { nodeId, startedAt: existing?.startedAt, ...executionFields(existing?.execution) };
     case 'node_completed':
       return {
         nodeId,
-        state: 'completed',
         startedAt: existing?.startedAt,
         durationMs: nodeDurationMs(record, createdAt, startTime),
         ...outputFields(record.data),
@@ -227,12 +231,11 @@ function nextNodeSummary(
       const parsedCause = skipCauseSchema.safeParse(record.data.cause);
       return {
         nodeId,
-        state: 'skipped',
         ...(parsedCause.success ? { cause: parsedCause.data } : {}),
         ...executionFields(execution),
       };
     }
-    case 'node_skipped_prior_success':
+    case NODE_REPLAY_EVENT_TYPES.replayed:
       return priorSuccessSummary(nodeId, record, existing);
   }
   return record.eventType satisfies never;
@@ -257,13 +260,12 @@ function failedNodeSummary(
   nodeId: string,
   record: ReadNodeRecordEvent,
   createdAt: string,
-  existing: NodeSummary | undefined,
+  existing: NodeDetails | undefined,
   startTime: number | undefined
-): NodeSummary {
+): NodeDetails {
   const { data } = record;
   return {
     nodeId,
-    state: 'failed',
     startedAt: existing?.startedAt,
     durationMs: nodeDurationMs(record, createdAt, startTime),
     error: data.error ?? 'Unknown error',
@@ -288,13 +290,13 @@ function failedNodeSummary(
 function priorSuccessSummary(
   nodeId: string,
   record: ReadNodeRecordEvent,
-  existing: NodeSummary | undefined
-): NodeSummary | undefined {
-  if (existing !== undefined && existing.state !== 'pending') return undefined;
+  existing: NodeDetails | undefined
+): NodeDetails | undefined {
+  if (existing !== undefined) return undefined;
   // The original node_completed is not in this log or was reset. The
   // replay still carries the prior output, so report the success it
   // describes; there is no start time to derive a duration from.
-  return { nodeId, state: 'completed', ...outputFields(record.data) };
+  return { nodeId, ...outputFields(record.data) };
 }
 
 function nodeDurationMs(
