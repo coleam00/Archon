@@ -1,4 +1,4 @@
-import type { checkCredentialRequestSchema } from './plugin/wire';
+import type { checkCredentialRequestSchema, diagnoseRequestSchema } from './plugin/wire';
 import type { ProviderDiagnostics, ProviderModelList } from './information';
 import { z } from 'zod';
 import type { CredentialStatus } from './credential-status';
@@ -306,10 +306,12 @@ export interface SendQueryOptions extends AgentRequestOptions {
  * Allows supporting multiple agent providers (Claude, Codex, etc.)
  */
 export interface IAgentProvider {
-  diagnose?(request: {
-    signal: AbortSignal;
-    assistantConfig?: SendQueryOptions['assistantConfig'];
-  }): Promise<ProviderDiagnostics>;
+  diagnose?(
+    request: Omit<z.infer<typeof diagnoseRequestSchema>, 'assistantConfig'> & {
+      assistantConfig?: SendQueryOptions['assistantConfig'];
+      signal: AbortSignal;
+    }
+  ): Promise<ProviderDiagnostics>;
   listModels?(request: { signal: AbortSignal }): Promise<ProviderModelList>;
 
   resolveCredentialModel?(request: {

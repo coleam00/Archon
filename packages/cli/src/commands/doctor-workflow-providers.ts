@@ -28,13 +28,13 @@ interface WorkflowChecks {
   allowEmptyProviderInventory: boolean;
   /**
    * The providers this install selects as doctor sees it: the install default and the
-   * user-scope default, every
-   * provider a tier or alias binds, and every provider a discovered workflow node resolves
-   * to. `undefined` when doctor cannot know (a workflow file did not load, the stored
-   * preferences cannot be used, or a workflow did not resolve); the caller then diagnoses
-   * every provider.
+   * user-scope default, every provider a tier or alias binds, and every provider a
+   * discovered workflow node resolves to. Each maps to the model to diagnose it with, or
+   * `undefined` when nothing names one. `undefined` when doctor cannot know (a workflow
+   * file did not load, the stored preferences cannot be used, or a workflow did not
+   * resolve); the caller then diagnoses every provider.
    */
-  selectedProviders: ReadonlySet<string> | undefined;
+  selectedProviders: SelectedProviders | undefined;
 }
 
 const providers = (status: CheckResult['status'], message: string): CheckResult => ({
@@ -79,7 +79,7 @@ export async function checkWorkflows(cwd = process.cwd()): Promise<WorkflowCheck
       : files('pass', `${workflows.length} workflow(s) load`);
   const withProviders = (
     check: CheckResult,
-    selectedProviders: ReadonlySet<string> | undefined,
+    selectedProviders: SelectedProviders | undefined,
     allowEmptyProviderInventory = false
   ): WorkflowChecks => ({
     files: filesCheck,
@@ -163,49 +163,56 @@ function checkUserAiPrefs(
 type MergedConfig = Awaited<ReturnType<typeof loadMergedConfig>>;
 type Discovered = Awaited<ReturnType<typeof discoverWorkflowsWithConfig>>;
 
+/** Each selected provider id, mapped to the model to diagnose it with. */
+type SelectedProviders = ReadonlyMap<string, string | undefined>;
+
 type ProviderSelection =
-  | { ok: true; providers: ReadonlySet<string>; workflowNeedsProvider: boolean }
+  | { ok: true; providers: SelectedProviders; workflowNeedsProvider: boolean }
   | { ok: false; error: unknown; workflowName: string };
 
 /**
- * The providers the profile and the discovered workflows select. A workflow node resolves its
- * provider the way a run's preflight does; the first workflow that does not resolve stops it.
+ * The providers the profile and the discovered workflows select, each with the model to
+ * diagnose it with: its `assistants.<id>.model`, else the first model a workflow node
+ * resolves to for it, else the model of a tier or alias that binds it. A workflow node
+ * resolves the way a run's preflight does; the first workflow that does not resolve stops it.
  */
 function resolveSelectedProviders(
   config: MergedConfig,
   workflows: Discovered['workflows'],
   aiProfile: ResolvedAiProfile
 ): ProviderSelection {
-  // Both defaults count: a user-scope default rebinds tiers and aliases, but a workflow
-  // without its own provider still runs on the install default, `config.assistant`.
-  const selected = new Set<string>(
-    [
-      config.assistant,
-      aiProfile.defaultProvider,
-      ...Object.values(aiProfile.aliases).map(alias => alias.provider),
-    ].filter((id): id is string => id !== undefined)
-  );
+  const assistantModels = assistantModelDefaults(config);
+  const selected = new Map<string, string | undefined>();
+  const select = (provider: string, model: string | undefined) => {
+    selected.set(provider, selected.get(provider) ?? assistantModels[provider] ?? model);
+  };
+  // Both defaults count. The user-scope default supplies a provider only to tiers no layer
+  // binds, so explicit tier and alias bindings keep theirs (`buildBaseAiProfile`), and a
+  // workflow without its own provider still runs on the install default, `config.assistant`.
+  for (const id of [config.assistant, aiProfile.defaultProvider])
+    if (id !== undefined) select(id, undefined);
   let workflowNeedsProvider = false;
   for (const { workflow } of workflows) {
     try {
       const scope = resolveWorkflowModelScope(
         workflow,
         config.assistant,
-        assistantModelDefaults(config),
+        assistantModels,
         aiProfile
       );
-      for (const { provider } of collectRunCredentialRequirements(providerRegistry, workflow, {
-        config,
-        aiProfile,
-        scope,
-      })) {
-        selected.add(provider);
+      for (const { provider, model } of collectRunCredentialRequirements(
+        providerRegistry,
+        workflow,
+        { config, aiProfile, scope }
+      )) {
+        select(provider, model);
         workflowNeedsProvider = true;
       }
     } catch (error) {
       return { ok: false, error, workflowName: workflow.name };
     }
   }
+  for (const { provider, model } of Object.values(aiProfile.aliases)) select(provider, model);
   return { ok: true, providers: selected, workflowNeedsProvider };
 }
 

@@ -78,11 +78,20 @@ export async function checkInstalledProviders(
   }
 }
 
+/** Runs a provider's diagnostics, against `model` when the caller resolved one for it. */
 export async function checkProviderDiagnostics(
   id: string,
-  provider?: Pick<IAgentProvider, 'diagnose'>,
-  load: () => Promise<Pick<MergedConfig, 'assistants'>> = () => loadMergedConfig(process.cwd()),
-  signal: AbortSignal = AbortSignal.timeout(20_000)
+  {
+    model,
+    provider,
+    load = () => loadMergedConfig(process.cwd()),
+    signal = AbortSignal.timeout(20_000),
+  }: {
+    model?: string;
+    provider?: Pick<IAgentProvider, 'diagnose'>;
+    load?: () => Promise<Pick<MergedConfig, 'assistants'>>;
+    signal?: AbortSignal;
+  } = {}
 ): Promise<CheckResult[]> {
   const label = `${id} diagnostics`;
   try {
@@ -90,7 +99,11 @@ export async function checkProviderDiagnostics(
     provider ??= getRegistration(id).factory();
     if (!provider.diagnose) return [{ label, status: 'skip', message: 'no diagnostics hook' }];
     const config = await load();
-    const diagnostics = await provider.diagnose({ assistantConfig: config.assistants[id], signal });
+    const diagnostics = await provider.diagnose({
+      assistantConfig: config.assistants[id],
+      ...(model !== undefined ? { model } : {}),
+      signal,
+    });
     return diagnostics.checks.map(check => ({
       label: `${id}: ${check.label}`,
       status: check.status === 'ok' ? 'pass' : check.status,

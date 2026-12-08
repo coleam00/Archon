@@ -303,4 +303,12 @@ describe('PiProvider contract', () => {
     expect(await direct.listModels({ signal: new AbortController().signal })).toEqual(models);
     expect(await remote.listModels!({ signal: new AbortController().signal })).toEqual(models);
   });
+
+  test('Pi diagnostics check the model the host resolved when the config names none', async () => {
+    process.env.GEMINI_API_KEY = 'p4-backend-secret';
+    const request = { signal: new AbortController().signal, model: 'google/gemini-2.5-pro' };
+    const diagnostics = await createProvider().diagnose(request);
+    expect(diagnostics.checks.map(check => check.status)).toEqual(['ok', 'ok']);
+    expect(await overStreams(createProvider, descriptor).diagnose!(request)).toEqual(diagnostics);
+  });
 });

@@ -26,9 +26,22 @@ describe('provider diagnostics', () => {
       ],
     }));
     const config = { assistants: { claude: {}, codex: {}, custom: { model: 'chosen' } } };
-    const checks = await checkProviderDiagnostics('custom', { diagnose }, async () => config);
+    const checks = await checkProviderDiagnostics('custom', {
+      provider: { diagnose },
+      load: async () => config,
+    });
     expect(diagnose).toHaveBeenCalledWith({
       assistantConfig: { model: 'chosen' },
+      signal: expect.any(AbortSignal),
+    });
+    await checkProviderDiagnostics('custom', {
+      provider: { diagnose },
+      load: async () => config,
+      model: 'tier-model',
+    });
+    expect(diagnose).toHaveBeenLastCalledWith({
+      assistantConfig: { model: 'chosen' },
+      model: 'tier-model',
       signal: expect.any(AbortSignal),
     });
     expect(checks.map(check => check.status)).toEqual(['pass', 'fail', 'warn', 'skip']);
@@ -47,16 +60,15 @@ describe('provider diagnostics', () => {
   });
 
   it('an unavailable diagnostic hook skips, while a hook failure fails with its evidence', async () => {
-    expect((await checkProviderDiagnostics('custom', {}))[0].status).toBe('skip');
-    const checks = await checkProviderDiagnostics(
-      'custom',
-      {
+    expect((await checkProviderDiagnostics('custom', { provider: {} }))[0].status).toBe('skip');
+    const checks = await checkProviderDiagnostics('custom', {
+      provider: {
         diagnose: async () => {
           throw new Error('plugin failed');
         },
       },
-      async () => ({ assistants: { claude: {}, codex: {} } })
-    );
+      load: async () => ({ assistants: { claude: {}, codex: {} } }),
+    });
     expect(checks).toEqual([
       { label: 'custom diagnostics', status: 'fail', message: 'plugin failed' },
     ]);
@@ -66,17 +78,16 @@ describe('provider diagnostics', () => {
 it('a diagnostic deadline fails with the caller evidence', async () => {
   const abort = new AbortController();
   abort.abort(new Error('diagnostic deadline'));
-  const checks = await checkProviderDiagnostics(
-    'custom',
-    {
+  const checks = await checkProviderDiagnostics('custom', {
+    provider: {
       diagnose: async ({ signal }) => {
         signal.throwIfAborted();
         return { checks: [] };
       },
     },
-    async () => ({ assistants: { claude: {}, codex: {} } }),
-    abort.signal
-  );
+    load: async () => ({ assistants: { claude: {}, codex: {} } }),
+    signal: abort.signal,
+  });
   expect(checks).toEqual([
     { label: 'custom diagnostics', status: 'fail', message: 'diagnostic deadline' },
   ]);

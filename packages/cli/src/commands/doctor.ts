@@ -45,7 +45,7 @@ async function runDefaultChecks(env: NodeJS.ProcessEnv): Promise<CheckOutcome[]>
       .list()
       .map(({ id }) =>
         workflows.selectedProviders === undefined || workflows.selectedProviders.has(id)
-          ? checkProviderDiagnostics(id)
+          ? checkProviderDiagnostics(id, { model: workflows.selectedProviders?.get(id) })
           : Promise.resolve(unusedProviderDiagnostics(id))
       ),
     checkGitHubApp(env),
