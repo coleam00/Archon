@@ -1106,12 +1106,15 @@ describe('loop node completion channels', () => {
   });
 
   it.each([
-    ['rejected answer', 'schema_unmet', '{"done":false}', 0],
-    ['provider error', 'unknown', '', 1],
-    ['stream that ended after partial prose', 'unknown', '', 1],
+    // [ending, failure kind, node output, loop_iteration_failed rows, provider calls]
+    ['rejected answer', 'schema_unmet', '{"done":false}', 0, 2],
+    ['provider error', 'unknown', '', 1, 2],
+    ['stream that ended after partial prose', 'unknown', '', 1, 2],
+    // An empty turn is transient, so its one retry runs and fails the same way.
+    ['settled result with no answer', 'transient', '', 2, 3],
   ] as const)(
     'records a later iteration ended by a %s as its own records always did',
-    async (ending, failureKind, output, iterationFailedRows) => {
+    async (ending, failureKind, output, iterationFailedRows, providerCalls) => {
       let calls = 0;
       // The raw provider settles only where a chunk says so, so a stream can end unfinished.
       mockSendQueryDag.mockImplementation(async function* () {
@@ -1128,6 +1131,9 @@ describe('loop node completion channels', () => {
             isError: true,
             failure: { class: 'unknown', evidence: 'provider crashed' },
           };
+        } else if (ending === 'settled result with no answer') {
+          yield { type: 'result', sessionId: 's2' };
+          yield { type: 'settled', reason: 'turn_complete' };
         } else {
           yield { type: 'agent_message_chunk', text: 'Working on the' };
         }
@@ -1145,6 +1151,7 @@ describe('loop node completion channels', () => {
                 id: 'my-loop',
                 output_format: untilFieldSchema,
                 kind: 'loop',
+                retry: { max_attempts: 1, delay_ms: 0 },
                 loop: {
                   prompt: 'go',
                   fresh_context: false,
@@ -1158,7 +1165,7 @@ describe('loop node completion channels', () => {
         })
       );
 
-      expect(calls).toBe(2);
+      expect(calls).toBe(providerCalls);
       const rows = persistedEvents(store);
       // A rejected answer keeps the last accepted one as the node's output; a turn that
       // did not finish records none, and leaves its own iteration row.
