@@ -49,7 +49,7 @@ import type {
   WorkflowEventType,
 } from './store/event-types';
 import type { IRunResumeStore } from './store/resume-store';
-import type { DagResumeSnapshot } from './store/resume-snapshot';
+import type { IUsageHistoryStore } from './store/resume-snapshot';
 import type { StoppedItemRunsScope } from './store/stopped-items';
 import type { WorkflowRunFailure, WorkflowRunFailureOptions } from './workflow-run-failure';
 import type {
@@ -65,16 +65,6 @@ import type {
   WorkflowWaitCompletion,
   WorkflowWaitPause,
 } from './store/run-writes';
-
-/**
- * A workflow event row as a usage fold reads it: `data` is the stored JSON text (a SQL read) or
- * an already-decoded record (the file store). `decodeEventData` tells the two apart.
- */
-export interface DagUsageEventRow {
-  step_name?: string | null;
-  event_type: string;
-  data?: string | Record<string, unknown>;
-}
 
 export type { WorkflowNodeSession, WorkflowRunNodeSession } from './schemas';
 export * from './store/attention-writes';
@@ -182,6 +172,7 @@ export interface IWorkflowStore
     IWorkflowRunNodeSessionStore,
     IResourceStartStore,
     IStateDocumentStore,
+    IUsageHistoryStore,
     IWorkflowEventFeed {
   setToolCallAttention(
     runId: string,
@@ -481,16 +472,6 @@ export interface IWorkflowStore
     eventTypes: readonly WorkflowEventType[],
     options?: { strict?: boolean }
   ): Promise<Map<string, WorkflowEventRow[]>>;
-  /**
-   * Rows of the given types for a usage fold: each run's rows in durable order, an entry
-   * (possibly empty) for every requested run, and `data` as the backend stored it. Unlike
-   * `listEventsForRuns`, a row whose data does not parse is neither rejected nor replaced:
-   * the usage fold (`foldUsageRow`) alone decides which rows it can read.
-   */
-  listUsageHistories(
-    runIds: readonly string[],
-    eventTypes: readonly WorkflowEventType[]
-  ): Promise<Map<string, DagUsageEventRow[]>>;
 
   // Run lifecycle
   createWorkflowRun(data: {
@@ -833,15 +814,6 @@ export interface IWorkflowStore
     data: WorkflowEventInput,
     options?: { allowPaused?: boolean }
   ): Promise<{ persisted: boolean }>;
-
-  /**
-   * Return completed node outputs and cumulative token usage from a prior DAG
-   * workflow run. Used for resume hydration so completed nodes are skipped and
-   * the run-level token tally includes every execution of the run.
-   *
-   * Throws on DB error — caller (executor.ts) owns the degradation policy.
-   */
-  getDagResumeSnapshot(workflowRunId: string): Promise<DagResumeSnapshot>;
 
   /**
    * A run's provider events, one node's or all of them, as served. Records come grouped
