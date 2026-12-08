@@ -156,7 +156,7 @@ export function redactSubprocessError(
 
 interface SharedNodeProcessRecorder {
   mode: 'shared';
-  roots: Set<{ pid: number; disarm: () => void; child: ChildProcess }>;
+  roots: Set<{ pid: number; child: ChildProcess }>;
   ended: boolean;
 }
 type NodeProcessRecorder = SharedNodeProcessRecorder | DetachedNodeProcesses;
@@ -212,24 +212,18 @@ export function recordNodeProcessTrees(options?: { mode: 'detached-posix' }): Re
       recorder.ended = true;
       const failed: string[] = [];
       await Promise.all(
-        [...recorder.roots].map(({ pid, disarm, child }) =>
+        [...recorder.roots].map(async ({ pid, child }) => {
           // A root that exited may have handed its PID, and so its group id, to another
           // process: nothing is signalled, and its leftover descendants are reported.
-          stopOwnedGroup(child).then(
-            stopped => {
-              if (stopped) disarm();
-              else
-                failed.push(
-                  `${String(pid)} (root exited before output closed; descendants may still be running)`
-                );
-            },
-            (error: unknown) => {
-              failed.push(
-                `${String(pid)} (${error instanceof Error ? error.message : String(error)})`
-              );
-            }
-          )
-        )
+          const outcome = await stopOwnedGroup(child).then(
+            stopped =>
+              stopped
+                ? undefined
+                : 'root exited before output closed; descendants may still be running',
+            (error: unknown) => (error instanceof Error ? error.message : String(error))
+          );
+          if (outcome) failed.push(`${String(pid)} (${outcome})`);
+        })
       );
       if (failed.length > 0) {
         throw new Error(`could not end node process trees: ${failed.join(', ')}`);
@@ -256,10 +250,7 @@ function armNodeLifeline(pgid: number, onError: (error: Error) => void): () => v
   watcher.once('error', onError);
   // EPIPE only means the watcher already exited, so there is nothing left to disarm.
   watcher.stdin?.on('error', () => undefined);
-  let armed = true;
   return () => {
-    if (!armed) return;
-    armed = false;
     watcher.stdin?.end('\n');
   };
 }
@@ -277,14 +268,11 @@ function recordNodeProcess(
   }
   const disarm =
     process.platform !== 'win32' ? armNodeLifeline(rootPid, onError) : (): void => undefined;
-  const root = { pid: rootPid, disarm, child };
+  const root = { pid: rootPid, child };
   recorder.roots.add(root);
   // The watcher signals the group id, which stops being ours once the root is reaped.
   child.once('exit', disarm);
-  child.once('close', () => {
-    recorder.roots.delete(root);
-    disarm();
-  });
+  child.once('close', () => recorder.roots.delete(root));
 }
 
 interface SubprocessRetention {
