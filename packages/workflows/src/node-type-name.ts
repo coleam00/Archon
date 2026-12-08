@@ -2,10 +2,12 @@ import type { WorkflowNodeType } from '@archon/paths';
 import type { NodeDescriptor } from './schemas/node-execution';
 
 /**
- * Closed-set node type for telemetry. Takes a persisted node descriptor; a live
- * `DagNode` carries the same discriminators and is accepted too.
+ * The one classifier from node kind to node type name, for telemetry and the
+ * dry-run trace alike. Takes a persisted node descriptor or a live `DagNode`,
+ * which carries the same discriminators. A node kind with no case here is a
+ * compile error, for both readers.
  */
-export function telemetryNodeType(node: NodeDescriptor): WorkflowNodeType {
+export function nodeTypeName(node: NodeDescriptor): WorkflowNodeType {
   switch (node.kind) {
     case 'agent':
       return node.source.kind === 'command' ? 'command' : 'prompt';

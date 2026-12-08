@@ -17,6 +17,7 @@ import { runStreamPass, type AgentAttemptState, type AgentPassContext } from './
 interface AttemptUsage {
   costUsd: number | undefined;
   tokens: TokenUsage | undefined;
+  numTurns: number | undefined;
 }
 
 /** Why a pass's structured output cannot be accepted, and the errors a reask feeds back. */
@@ -44,7 +45,7 @@ export async function runUntilStructuredOutputValid(
   forksNamedSource: boolean
 ): Promise<void> {
   const maxReasks = structuredOutputMaxReasks(pc.capabilities, !!pc.queryOptions.outputFormat);
-  const total: AttemptUsage = { costUsd: undefined, tokens: undefined };
+  const total: AttemptUsage = { costUsd: undefined, tokens: undefined, numTurns: undefined };
   let reaskAttempt = 0;
   let reaskPrompt = finalPrompt;
   while (true) {
@@ -126,7 +127,7 @@ function correctionPrompt(
     : buildReaskPrompt(finalPrompt, errors);
 }
 
-/** Adds a pass's usage to the attempt's, and leaves the cumulative usage on the state even when the pass threw. */
+/** Adds a pass's cost, tokens and turns to the attempt's, and leaves the cumulative usage on the state even when the pass threw. */
 function foldPassUsage(nodeId: string, state: AgentAttemptState, total: AttemptUsage): void {
   if (!state.passSawResult) state.costReportMissing = true;
   if (state.costUsd !== undefined) {
@@ -140,8 +141,12 @@ function foldPassUsage(nodeId: string, state: AgentAttemptState, total: AttemptU
       { nodeId }
     );
   }
+  if (state.numTurns !== undefined) {
+    total.numTurns = (total.numTurns ?? 0) + state.numTurns;
+  }
   state.costUsd = total.costUsd;
   state.tokens = total.tokens;
+  state.numTurns = total.numTurns;
 }
 
 /**

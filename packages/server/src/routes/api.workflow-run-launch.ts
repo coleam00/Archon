@@ -43,11 +43,13 @@ const runWorkflowRoute = createRoute({
     'and optional file attachments (max 5 files, ' +
     '10 MB each). `message` may be empty: what a run needs to start is decided by the ' +
     "workflow's declared inputs, not by this route. `inputs` supplies values for the workflow's declared `inputs:` " +
-    '(#2554). A start the engine refuses returns HTTP 400 with its reason before anything is ' +
-    'written or queued: a workflow that does not resolve, a missing required input, an ' +
-    'undeclared key, or an unmet `requires:`. For the input refusals the reason is the text ' +
-    '`archon workflow run` prints. A start that names `adopt_run_id` is also refused with HTTP ' +
-    "400 when admission refuses the adoption: the project's codebase, a missing estate, a reused " +
+    '(#2554). A start the engine refuses is answered before anything is written or queued, ' +
+    'with `{ error, refusal: { kind } }`: a workflow that does not resolve ' +
+    '(`workflow_unavailable`), a missing required input (`missing_inputs`, whose ' +
+    '`refusal.inputs` names them), an undeclared key or an unmet `requires:` ' +
+    '(`gate_refused`). For the input refusals `error` is the text `archon workflow run` ' +
+    'prints. A start that names `adopt_run_id` is refused as `continuation_refused` when ' +
+    "admission refuses the adoption: the project's codebase, a missing estate, a reused " +
     'worktree that is not this project, or the worktree setting of the workflow it resolves. ' +
     "An adoption's input and capability gates are still judged by the dispatch on the definition " +
     'its lane executes. A start whose conversation sits in a worktree, or that continues a ' +
@@ -63,7 +65,7 @@ const runWorkflowRoute = createRoute({
     'full IDs select the exact run. Missing project scope for a prefix, unknown or ambiguous IDs, and non-terminal targets ' +
     'return HTTP 400 before queuing; ambiguity errors list candidates. Execution rechecks targets after queuing. If the ' +
     'conversation holds a run of the same workflow that dispatch would continue, or several ' +
-    'it would list, either declaration returns HTTP 400 before anything is written or queued, ' +
+    'it would list, either declaration is refused as `continuation_refused` (HTTP 409) before anything is written or queued, ' +
     'and execution refuses it again before any of those runs is resumed. ' +
     'Beside one failed run the declaration starts a fresh run instead of offering that run ' +
     'for resume; a failed run can itself be the declaration target. ' +
@@ -536,7 +538,7 @@ async function launchWorkflowRun(
       declaredContinuation,
       actor: access.actor,
     });
-    if (refusal !== undefined) return apiError(c, 400, refusal);
+    if (refusal !== undefined) return startRefused(c, refusal);
   } catch (error) {
     getLog().error({ err: error, workflowName }, 'run_start_admission_failed');
     return apiError(c, 500, 'Failed to check workflow start');
@@ -583,7 +585,13 @@ function launchError(description: string): {
 }
 
 function startRefused(c: Context, refusal: StartRefusal): Response {
-  const body: WorkflowRunLaunchError = { error: refusal.message, refusal: { kind: refusal.kind } };
+  const body: WorkflowRunLaunchError = {
+    error: refusal.message,
+    refusal:
+      refusal.kind === 'missing_inputs'
+        ? { kind: refusal.kind, inputs: [...refusal.inputs] }
+        : { kind: refusal.kind },
+  };
   return c.json(body, START_REFUSAL_STATUS[refusal.kind]);
 }
 

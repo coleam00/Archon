@@ -1,17 +1,21 @@
-import { ParentStatusReadError } from '../../../parent-status-read';
-import { BASE_COMPLETION_CHANNELS, type BaseCompletionChannel } from '../../../schemas/loop';
 import { loopBodyAdmission } from '../../../interaction-admission';
-import { buildHonestGateMessage, type LoopCompletionCheck } from '../../loop-completion';
+import {
+  buildHonestGateMessage,
+  checkLoopCompletion,
+  completionEndsLoop,
+  loopCompletedNotice,
+  sendLoopGateNotice,
+  stopStatusBetweenIterations,
+  type CompletionResult,
+} from '../../loop-completion';
 import {
   runOrStagePause,
   pauseGateRespectingExternalTransition,
-  sendPauseNotice,
   snapshotBodySessionCursorAncestry,
 } from '../../pause';
 import { finishNodeExecution, executionMetadata } from '../../../node-execution';
 import { serializeNodeStateRecord, serializeNodeOutput } from '../../../node-record-serialization';
 import { recordDerivedExecution } from '../../../node-event-write';
-import { spellWorkflowCommand } from '../../../deps';
 import { gateOccurrence } from '../../../schemas/workflow-run';
 import type { ApprovalContext, GateNode, NodeOutput, WaitNode } from '../../../schemas';
 import { canSuspend, isGateNode } from '../../../schemas';
@@ -19,9 +23,7 @@ import { planGraph } from '../../../graph-plan';
 import { getWorkflowEventEmitter } from '../../../event-emitter';
 import {
   aggregateProviderFailure,
-  describeUnmetCompletion,
   rootFailures,
-  detectCompletionSignal,
   stripCompletionTags,
 } from '../../../executor-shared';
 import { safeSendMessage } from '../../../platform-messages';
@@ -31,7 +33,7 @@ import { sumTokenUsage } from '../../usage';
 import type { RunLayersContext } from '../../run-context';
 import { bodySessionContext } from './sessions';
 import { loopBodyScope, type LoopBodyScope } from '../../loop-scope';
-import { shouldContinueStreamingForStatus } from '../../run-control';
+import { readRunStatusAtBoundary, shouldContinueStreamingForStatus } from '../../run-control';
 import {
   findLoopGroupTerminalSuspendNode,
   ownsStagedGate,
@@ -67,7 +69,7 @@ export async function runLoopGroupIteration(
   const group = node.loop_group;
   const iterationStart = Date.now();
 
-  const stopped = await stopBeforeIteration(run, i);
+  const stopped = await stopBeforeIteration(run, state, i);
   if (stopped !== undefined) return stopped;
   recordIterationStarted(run, i);
 
@@ -80,7 +82,7 @@ export async function runLoopGroupIteration(
   // executeLoopNode's between-iteration tolerance — but a terminal/cancelled state
   // means the loop must stop now, skipping snapshot/completion handling for this
   // iteration. Re-check before proceeding.
-  const postBodyStatus = await readParentStatus(run);
+  const postBodyStatus = await readRunStatusAtBoundary(ctx.deps.store, ctx.workflowRun.id, node.id);
   // null (run row gone / deleted) is a stop condition too — treat it as 'deleted'.
   if (!shouldContinueStreamingForStatus(postBodyStatus)) {
     const effectiveStatus = postBodyStatus ?? 'deleted';
@@ -125,23 +127,27 @@ export async function runLoopGroupIteration(
   const iterationOutput = acceptIterationOutput(run, state, body);
   const prevIterationOutput = iterationOutput.prevIterationOutput;
 
-  const completionChecks = await checkCompletion(run, i, {
+  const completion = await checkCompletion(run, i, {
     body,
     iterationOutput: iterationOutput.raw,
     prevIterationOutput,
   });
-  if (!Array.isArray(completionChecks)) return completionChecks;
+  if (completion.kind === 'failed') return completion.failure;
+  const completionChecks = completion.checks;
 
   const duration = Date.now() - iterationStart;
   const completionDetected = completionChecks.some(check => check.completed);
   recordIterationCompleted(run, i, duration, completionDetected);
 
-  // Completion: honor the completed iteration only when the AI had input to evaluate (interactive
-  // first run always gates first — mirrors executeLoopNode's interactiveFirstRun),
-  // UNLESS the author opted into autonomous completion via signal_completes (#2074).
-  const interactiveFirstRun = group.interactive && !run.resume.isLoopResume;
-  const signalCompletes = group.signal_completes === true;
-  if (completionDetected && (!interactiveFirstRun || signalCompletes)) {
+  // Local: a group's first run is one not resumed from its own interactive gate.
+  const interactiveFirstRun = group.interactive === true && !run.resume.isLoopResume;
+  if (
+    completionEndsLoop({
+      completionDetected,
+      interactiveFirstRun,
+      signalCompletes: group.signal_completes === true,
+    })
+  ) {
     return completeLoopGroup(run, state, i);
   }
 
@@ -159,36 +165,20 @@ export async function runLoopGroupIteration(
   return undefined;
 }
 
-async function readParentStatus({ ctx, node }: LoopGroupRun) {
-  try {
-    return await ctx.deps.store.getWorkflowRunStatus(ctx.workflowRun.id);
-  } catch (cause) {
-    throw new ParentStatusReadError(ctx.workflowRun.id, node.id, cause);
-  }
-}
-
-/** Between-iteration status check (paused tolerated — mirrors executeLoopNode). */
+/**
+ * Fail the group when the run stopped before iteration `i`. It ends with the last
+ * iteration's output, as a stop after the body does.
+ */
 async function stopBeforeIteration(
   run: LoopGroupRun,
+  state: LoopGroupState,
   i: number
 ): Promise<LoopGroupBodyResult | undefined> {
-  const { ctx, node } = run;
-  const runStatus = await readParentStatus(run);
-  if (shouldContinueStreamingForStatus(runStatus)) return undefined;
-  const effectiveStatus = runStatus ?? 'deleted';
-  getLog().info(
-    { workflowRunId: ctx.workflowRun.id, nodeId: node.id, iteration: i, status: effectiveStatus },
-    'loop_group_node.stop_detected'
-  );
-  await safeSendMessage(
-    ctx.platform,
-    ctx.conversationId,
-    `Loop-group node '${node.id}' stopped at iteration ${String(i)} (${effectiveStatus})`,
-    run.msgContext
-  );
+  const effectiveStatus = await stopStatusBetweenIterations(run.ctx, run.node, i);
+  if (effectiveStatus === undefined) return undefined;
   return {
     state: 'failed',
-    output: '',
+    output: state.lastOutput,
     error: `Workflow ${effectiveStatus}`,
     failureKind: 'cancelled',
     ...run.progress.usage,
@@ -493,58 +483,16 @@ function acceptIterationOutput(
   return { raw: iterationOutput, prevIterationOutput };
 }
 
-/**
- * Completion gate: until-signal in the terminal output, and/or until_bash exit 0.
- * Short-circuit: if the until-signal already detected completion, skip the
- * until_bash subprocess (avoids unnecessary side effects and shell cost) — OR
- * semantics mean the group is already complete.
- *
- * `until` is optional (#2563): a group that declared only `until_bash` has no
- * prose path at all, so never call detectCompletionSignal with an undefined
- * signal — its regexes would be built from the empty string and match anything.
- */
-async function checkCompletion(
+/** The group's completion channels for one iteration; a cancelled until_bash fails the group. */
+function checkCompletion(
   run: LoopGroupRun,
   i: number,
   iteration: { body: BodyRun; iterationOutput: string; prevIterationOutput: string }
-): Promise<LoopCompletionCheck[] | LoopGroupBodyResult> {
-  const group = run.node.loop_group;
-  const completionChecks: LoopCompletionCheck[] = [];
-  async function evaluateChannel(
-    field: BaseCompletionChannel
-  ): Promise<LoopCompletionCheck | LoopGroupBodyResult | undefined> {
-    switch (field) {
-      case 'until':
-        if (group.until === undefined) break;
-        return {
-          channel: field,
-          signal: group.until,
-          completed: detectCompletionSignal(iteration.iterationOutput, group.until),
-        };
-      case 'until_bash': {
-        if (group.until_bash === undefined) break;
-        let completed = false;
-        if (!completionChecks.some(check => check.completed)) {
-          const bash = await iterationUntilBash(run, i, group.until_bash, iteration);
-          if (typeof bash !== 'boolean') return bash;
-          completed = bash;
-        }
-        return { channel: field, completed };
-      }
-      default: {
-        const unhandled: never = field;
-        return unhandled;
-      }
-    }
-    return undefined;
-  }
-  for (const { field } of BASE_COMPLETION_CHANNELS) {
-    const check = await evaluateChannel(field);
-    if (check === undefined) continue;
-    if ('state' in check) return check;
-    completionChecks.push(check);
-  }
-  return completionChecks;
+): Promise<CompletionResult<LoopGroupBodyResult>> {
+  return checkLoopCompletion(run.node.loop_group, {
+    outputs: [iteration.iterationOutput],
+    runUntilBash: script => iterationUntilBash(run, i, script, iteration),
+  });
 }
 
 function iterationUntilBash(
@@ -552,7 +500,7 @@ function iterationUntilBash(
   i: number,
   untilBash: string,
   iteration: { body: BodyRun; prevIterationOutput: string }
-): Promise<boolean | LoopGroupBodyResult> {
+): Promise<boolean | { failed: LoopGroupBodyResult }> {
   const { ctx, resume } = run;
   // Resolve this group's own cross-iteration refs against the snapshot captured
   // before its body ran. `loopPrevOutputs` now contains the CURRENT iteration, so
@@ -616,9 +564,7 @@ export async function completeLoopGroup(
   await safeSendMessage(
     run.ctx.platform,
     run.ctx.conversationId,
-    exhaustedAt === undefined
-      ? `Loop-group node '${run.node.id}' completed after ${String(i)} iteration${i > 1 ? 's' : ''}`
-      : `Loop-group node '${run.node.id}' reached max iterations (${String(exhaustedAt)}) ${describeUnmetCompletion(run.node.loop_group)} and completed with its last output`,
+    loopCompletedNotice(run.node, i, exhaustedAt),
     run.msgContext
   );
   return {
@@ -643,7 +589,7 @@ async function pauseAtGroupGate(
   gate: { honestMessage: string; completionDetected: boolean }
 ): Promise<LoopGroupBodyResult> {
   const { ctx, node, resume } = run;
-  const { deps, platform, conversationId, workflowRun } = ctx;
+  const { deps, workflowRun } = ctx;
   const { honestMessage, completionDetected } = gate;
   await ctx.interactionAdmission?.beforeInteraction();
   const failure = ctx.interactionAdmission?.failure();
@@ -707,32 +653,13 @@ async function pauseAtGroupGate(
           loopIterations: i,
         };
       await recordDerivedExecution({ logDir: ctx.logDir }, suspended);
-      const gateMsg =
-        `⏸ **Input required** (loop_group \`${node.id}\`, iteration ${String(i)}): ${honestMessage}\n\n` +
-        `Run ID: \`${workflowRun.id}\`\n` +
-        `Respond: \`${spellWorkflowCommand(platform, `approve ${workflowRun.id} <your feedback>`)}\` | ` +
-        `Cancel: \`${spellWorkflowCommand(platform, `reject ${workflowRun.id}`)}\``;
-      await sendPauseNotice(
-        deps,
-        platform,
-        conversationId,
-        workflowRun.id,
-        node.id,
-        gateOccurrence(paused),
-        run.stepName,
-        gateMsg
-      );
-      deps.store
-        .createWorkflowEvent({
-          workflow_run_id: workflowRun.id,
-          event_type: 'approval_requested',
-          step_name: run.stepName,
-          data: { message: honestMessage, iteration: i, completionSignaled: completionDetected },
-        })
-        .catch((err: Error) => {
-          logGroupIterationEventError(node.id, err, i);
-        });
-
+      await sendLoopGateNotice(ctx, node, {
+        stepName: run.stepName,
+        occurrence: gateOccurrence(paused),
+        iteration: i,
+        honestMessage,
+        completionDetected,
+      });
       return { ...serializeNodeOutput(suspended), loopIterations: i };
     },
     () => ({ state: 'running', output: state.lastOutput, ...run.progress.usage, loopIterations: i })

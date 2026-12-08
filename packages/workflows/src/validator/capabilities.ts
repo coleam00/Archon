@@ -1,4 +1,10 @@
-import { type DagNode, isNodeContextSame, sessionCapabilityProblem } from '../schemas';
+import { collectNamedResumeProblems } from '../dag/capability-preflight';
+import {
+  type DagNode,
+  type IncludeDirective,
+  isNodeContextSame,
+  sessionCapabilityProblem,
+} from '../schemas';
 import {
   type IgnoredField,
   type ScopedCapability,
@@ -9,7 +15,7 @@ import {
   unsupportedScopedCapabilities,
 } from '../dag/provider-resolution';
 import { findSimilar } from '../utils/fuzzy-match';
-import type { NodeValidation, ResourceValidation } from './context';
+import type { NodeInvocation, NodeValidation, ResourceValidation } from './context';
 import type { ValidationIssue } from './types';
 
 type ProviderCapabilities = NonNullable<NodeValidation['capabilities']>;
@@ -98,6 +104,34 @@ export function validateProviderCapabilities(
   }
   if (capabilities.toolRestrictions && capabilities.knownToolNames?.length) {
     validateToolNames(validation, node, invocation.provider, capabilities);
+  }
+}
+
+/**
+ * A `context.resume` consumer that cannot fork its source's session on the providers the
+ * run resolves, reported on the consumer with the message its dispatch would throw.
+ */
+export function validateNamedResumes(
+  validation: ResourceValidation,
+  nodes: readonly (DagNode | IncludeDirective)[],
+  invocations: ReadonlyMap<DagNode, NodeInvocation>
+): void {
+  const providerOf = (node: DagNode) => invocations.get(node)?.provider;
+  const problems = collectNamedResumeProblems(nodes, validation.providers, {
+    consumer: ({ consumer }) => providerOf(consumer.node),
+    source: ({ source }) => {
+      const provider = source === undefined ? undefined : providerOf(source.node);
+      return provider === undefined ? [] : [provider];
+    },
+  });
+  for (const { nodeId, message } of problems) {
+    validation.issues.push({
+      level: 'error',
+      nodeId,
+      field: 'context',
+      message,
+      hint: 'Make the source and this node resolve to the same provider (provider:, a tier or an @alias), or use a provider with sessionFork',
+    });
   }
 }
 

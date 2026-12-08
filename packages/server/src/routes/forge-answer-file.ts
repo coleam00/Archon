@@ -67,7 +67,7 @@ function boundByAge<T>(kept: Map<string, Kept<T>>, most: number): void {
   trim(kept, most);
 }
 
-const issueEntry = z.object({
+export const issueEntry = z.object({
   value: z.union([
     z.object({
       number: z.number().int().positive(),
@@ -80,7 +80,7 @@ const issueEntry = z.object({
   at: z.number(),
 });
 
-const changeEntry = z.object({
+export const changeEntry = z.object({
   value: z.object({
     url: z.string().nullable(),
     merged: z.union([z.boolean(), z.literal('unknown')]),

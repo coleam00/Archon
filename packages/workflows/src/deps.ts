@@ -403,6 +403,13 @@ export interface WorkflowDeps {
      * on PATH. Throws when installation fails.
      */
     installCliShim: () => string;
+    /**
+     * Whether the install config lists repositories for the folder project `_folder/<slug>`.
+     * A folder project without an entry gets no GitHub credential.
+     */
+    folderHasTokenReach: (slug: string) => Promise<boolean>;
+    /** Install Archon's git credential helper script; returns its path. Throws on failure. */
+    installCredentialHelper: () => string;
   };
   /**
    * Optional: resolve the originating user's personal GitHub token (decrypted,
