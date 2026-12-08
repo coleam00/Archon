@@ -4610,62 +4610,6 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
-  '/api/commands': {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    /** List available command names for the workflow node palette */
-    get: {
-      parameters: {
-        query?: {
-          cwd?: string;
-        };
-        header?: never;
-        path?: never;
-        cookie?: never;
-      };
-      requestBody?: never;
-      responses: {
-        /** @description OK */
-        200: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['CommandListResponse'];
-          };
-        };
-        /** @description Bad request */
-        400: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-        /** @description Server error */
-        500: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-      };
-    };
-    put?: never;
-    post?: never;
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
   '/api/runs/{runId}/artifacts': {
     parameters: {
       query?: never;
@@ -7240,6 +7184,11 @@ export interface components {
       config?: components['schemas']['WorkflowRunLaunchConfig'];
       adopt_run_id?: string;
       supersedes_run_id?: string;
+      /**
+       * @description Not supported. HTTP callers cannot ask the server to read a filesystem path; send config content.
+       * @enum {string}
+       */
+      configPath?: never;
     };
     /** @description Sparse raw run configuration. Use assistant or defaultAssistant, never both. Provider names, model presets and assistants settings are validated against the live provider registry. */
     WorkflowRunLaunchConfig: {
@@ -7306,6 +7255,11 @@ export interface components {
       config?: string;
       adopt_run_id?: string;
       supersedes_run_id?: string;
+      /**
+       * @description Not supported. HTTP callers cannot ask the server to read a filesystem path; send config content.
+       * @enum {string}
+       */
+      configPath?: never;
       /** @description Repeated files parts, each at most 10485760 bytes. Upload MIME type restrictions apply. */
       files?: string[];
     };
@@ -15113,13 +15067,6 @@ export interface components {
       deleted: boolean;
       name: string;
     };
-    CommandListResponse: {
-      commands: components['schemas']['CommandEntry'][];
-    };
-    CommandEntry: {
-      name: string;
-      source: components['schemas']['WorkflowSource'];
-    };
     ListArtifactsResponse: {
       files: components['schemas']['ArtifactFile'][];
     };
@@ -15572,6 +15519,7 @@ export interface components {
       schema?: {
         createdAppVersion: string | null;
         appVersion: string;
+        createdAt: string | null;
         appliedAt: string | null;
       };
     };

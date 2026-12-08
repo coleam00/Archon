@@ -30,7 +30,7 @@ import { getLog, validJson } from './workflow-run-shared';
 import { WorkflowStatusReadError } from './workflow-run-status';
 
 export async function getRunningWorkflows(): Promise<
-  { id: string; conversation_id: string | null; workflow_name: string; started_at: string }[]
+  { id: string; conversation_id: string | null; workflow_name: string }[]
 > {
   try {
     const result = await pool.query<{
@@ -40,15 +40,13 @@ export async function getRunningWorkflows(): Promise<
       user_id: string | null;
       origin: unknown;
       workflow_name: string;
-      started_at: string;
     }>(
-      "SELECT id, conversation_id, parent_conversation_id, user_id, CAST(origin AS TEXT) AS origin, workflow_name, started_at FROM remote_agent_workflow_runs WHERE status = 'running' ORDER BY started_at ASC LIMIT 100",
+      "SELECT id, conversation_id, parent_conversation_id, user_id, CAST(origin AS TEXT) AS origin, workflow_name FROM remote_agent_workflow_runs WHERE status = 'running' ORDER BY started_at ASC LIMIT 100",
       []
     );
     return result.rows.map(row => ({
       id: row.id,
       workflow_name: row.workflow_name,
-      started_at: row.started_at,
       conversation_id: readWorkflowRunOrigin(row)?.conversationId ?? null,
     }));
   } catch (error) {

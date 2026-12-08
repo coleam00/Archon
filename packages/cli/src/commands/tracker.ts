@@ -79,6 +79,9 @@ function reportLines(report: TrackerPassReport): string {
 function writeLines(head: string, { posted, notPosted }: PassWrites): string {
   return [
     `${head} posted ${String(posted.length)}, not posted ${String(notPosted.length)}\n`,
+    ...posted
+      .filter(write => write.bodyStored === 'differently')
+      .map(write => `  ${write.item}: posted; the forge stored the comment differently\n`),
     ...notPosted.map(
       missed =>
         `  ${missed.item}: ${missed.errorKind}${missed.retried ? ', the next pass retries it' : ''}\n`
