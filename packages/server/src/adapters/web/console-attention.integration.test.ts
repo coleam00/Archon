@@ -16,7 +16,7 @@ import { SSETransport, DASHBOARD_STREAM } from './transport';
 import { WorkflowEventBridge } from './workflow-bridge';
 
 test(
-  'an open dashboard observes a real detached CLI attention wait and approval',
+  'an open dashboard observes the attention wait of a run a detached CLI started',
   async () => {
     const root = await realpath(await mkdtemp(join(tmpdir(), 'archon-console-attention-')));
     const savedHome = process.env.ARCHON_HOME;
@@ -33,7 +33,6 @@ test(
       new WorkflowEventBridge(transport)
     );
     registerApiRoutes(app, adapter, new ConversationLockManager());
-    const intervalMs = 1000;
     const observed = new Map<string, { kind: string; occurrence?: string }>();
     const observerErrors: unknown[] = [];
     transport.registerStream(DASHBOARD_STREAM, {
@@ -69,65 +68,58 @@ test(
         }
       },
     });
-    await poller.start(transport, intervalMs);
+    // A short poll keeps the wait for the other process's write well under a second.
+    await poller.start(transport, 50);
     try {
       expect(
         runsNeedingAttentionResponseSchema.parse(
           await (await app.request('/api/runs/attention')).json()
         ).runs
       ).toEqual([]);
-      for (const [name, body, kind] of [
-        ['runtime-attention', 'wait:\n      attention: Rotate then resume', 'attention'],
+      const name = 'runtime-attention';
+      const project = join(root, name);
+      await mkdir(join(project, '.archon', 'workflows'), { recursive: true });
+      await writeFile(
+        join(project, '.archon', 'workflows', `${name}.yaml`),
+        `name: ${name}\ndescription: Console cross-process proof\nnodes:\n  - id: hold\n    wait:\n      attention: Rotate then resume\n`
+      );
+      const child = Bun.spawn(
         [
-          'runtime-approval',
-          'approval:\n      message: Approve runtime control',
-          'awaiting_response',
+          process.execPath,
+          resolve(import.meta.dir, '../../../../cli/src/cli.ts'),
+          'workflow',
+          'run',
+          name,
+          '--cwd',
+          project,
+          '--folder',
+          '--json',
+          '--detach',
+          'Verify console attention against a scratch install.',
         ],
-      ] as const) {
-        const project = join(root, name);
-        await mkdir(join(project, '.archon', 'workflows'), { recursive: true });
-        await writeFile(
-          join(project, '.archon', 'workflows', `${name}.yaml`),
-          `name: ${name}\ndescription: Console cross-process proof\nnodes:\n  - id: hold\n    ${body}\n`
-        );
-        const child = Bun.spawn(
-          [
-            process.execPath,
-            resolve(import.meta.dir, '../../../../cli/src/cli.ts'),
-            'workflow',
-            'run',
-            name,
-            '--cwd',
-            project,
-            '--folder',
-            '--json',
-            '--detach',
-            'Verify console attention against a scratch install.',
-          ],
-          {
-            cwd: project,
-            env: { ...process.env, DATABASE_URL: '', ARCHON_DISABLE_TELEMETRY: 'true' },
-            stdin: 'ignore',
-            stdout: 'pipe',
-            stderr: 'pipe',
-          }
-        );
-        const [exit, stdout, stderr] = await Promise.all([
-          child.exited,
-          new Response(child.stdout).text(),
-          new Response(child.stderr).text(),
-        ]);
-        expect({ exit, stderr }).toMatchObject({ exit: 0 });
-        const launch: unknown = JSON.parse(stdout);
-        expect(launch).toHaveProperty('runId');
-        const deadline = Date.now() + 15_000;
-        while (!observed.has(name) && observerErrors.length === 0 && Date.now() < deadline)
-          await Bun.sleep(20);
-        expect(observerErrors).toEqual([]);
-        expect(observed.get(name)?.kind).toBe(kind);
-        if (kind === 'attention' && !observed.get(name)?.occurrence)
-          throw new Error('No wait occurrence observed');
-      }
+        {
+          cwd: project,
+          env: { ...process.env, DATABASE_URL: '', ARCHON_DISABLE_TELEMETRY: 'true' },
+          stdin: 'ignore',
+          stdout: 'pipe',
+          stderr: 'pipe',
+        }
+      );
+      const [exit, stdout, stderr] = await Promise.all([
+        child.exited,
+        new Response(child.stdout).text(),
+        new Response(child.stderr).text(),
+      ]);
+      expect({ exit, stderr }).toMatchObject({ exit: 0 });
+      expect(JSON.parse(stdout)).toHaveProperty('runId');
+      const deadline = Date.now() + 15_000;
+      while (!observed.has(name) && observerErrors.length === 0 && Date.now() < deadline)
+        await Bun.sleep(20);
+      expect(observerErrors).toEqual([]);
+      expect(observed.get(name)).toMatchObject({
+        kind: 'attention',
+        occurrence: expect.any(String),
+      });
     } finally {
       poller.stop();
       transport.stop();

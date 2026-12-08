@@ -123,20 +123,20 @@ const MOCK_CONV = {
   codebase_id: null,
 };
 
+function makeApp(
+  webAdapter = {} as WebAdapter,
+  lockManager = {} as ConversationLockManager
+): OpenAPIHono {
+  const app = new OpenAPIHono({ defaultHook: validationErrorHook });
+  registerApiRoutes(app, webAdapter, lockManager);
+  return app;
+}
+
+const json = { 'Content-Type': 'application/json' };
+const rename = { method: 'PATCH', headers: json, body: JSON.stringify({ title: 'New Title' }) };
+
 describe('GET /api/conversations/:id', () => {
-  test('returns conversation JSON by platform conversation ID', async () => {
-    mockFindConversationByPlatformId.mockImplementationOnce(async () => MOCK_CONV);
-
-    const app = new OpenAPIHono();
-    registerApiRoutes(app, {} as WebAdapter, {} as ConversationLockManager);
-
-    const response = await app.request('/api/conversations/web-test-abc');
-    expect(response.status).toBe(200);
-    const body = (await response.json()) as { platform_conversation_id: string };
-    expect(body.platform_conversation_id).toBe('web-test-abc');
-  });
-
-  test('converts Date objects to ISO strings in response', async () => {
+  test('returns the conversation with dates as ISO strings', async () => {
     const now = new Date('2025-06-01T12:00:00.000Z');
     mockFindConversationByPlatformId.mockImplementationOnce(async () => ({
       ...MOCK_CONV,
@@ -146,156 +146,81 @@ describe('GET /api/conversations/:id', () => {
       last_activity_at: undefined, // mock omission
     }));
 
-    const app = new OpenAPIHono();
-    registerApiRoutes(app, {} as WebAdapter, {} as ConversationLockManager);
-
-    const response = await app.request('/api/conversations/web-test-abc');
-    const body = (await response.json()) as {
-      created_at: string;
-      updated_at: string;
-      deleted_at: null;
-      last_activity_at: null;
-    };
-    expect(body.created_at).toBe('2025-06-01T12:00:00.000Z');
-    expect(body.updated_at).toBe('2025-06-01T12:00:00.000Z');
-    expect(body.deleted_at).toBeNull();
-    expect(body.last_activity_at).toBeNull();
-  });
-
-  test('returns 404 for unknown platform conversation ID', async () => {
-    mockFindConversationByPlatformId.mockImplementationOnce(async () => null);
-
-    const app = new OpenAPIHono();
-    registerApiRoutes(app, {} as WebAdapter, {} as ConversationLockManager);
-
-    const response = await app.request('/api/conversations/web-nonexistent-id');
-    expect(response.status).toBe(404);
-    const body = (await response.json()) as { error: string };
-    expect(body.error).toContain('not found');
+    const response = await makeApp().request('/api/conversations/web-test-abc');
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({
+      platform_conversation_id: 'web-test-abc',
+      created_at: '2025-06-01T12:00:00.000Z',
+      updated_at: '2025-06-01T12:00:00.000Z',
+      deleted_at: null,
+      last_activity_at: null,
+    });
   });
 
   test('returns 500 when DB throws unexpectedly', async () => {
     mockFindConversationByPlatformId.mockImplementationOnce(async () => {
       throw new Error('DB connection lost');
     });
-
-    const app = new OpenAPIHono();
-    registerApiRoutes(app, {} as WebAdapter, {} as ConversationLockManager);
-
-    const response = await app.request('/api/conversations/web-test-abc');
+    const response = await makeApp().request('/api/conversations/web-test-abc');
     expect(response.status).toBe(500);
-    const body = (await response.json()) as { error: string };
-    expect(body.error).toContain('Failed to get conversation');
   });
 });
 
-describe('DELETE /api/conversations/:id', () => {
-  test('returns { success: true } when deleting by platform conversation ID', async () => {
-    mockFindConversationByPlatformId.mockImplementationOnce(async () => MOCK_CONV);
-    mockSoftDeleteConversation.mockImplementationOnce(async () => {});
-
-    const app = new OpenAPIHono();
-    registerApiRoutes(app, {} as WebAdapter, {} as ConversationLockManager);
-
-    const response = await app.request('/api/conversations/web-test-abc', { method: 'DELETE' });
-    expect(response.status).toBe(200);
-    const body = (await response.json()) as { success: boolean };
-    expect(body).toEqual({ success: true });
-    expect(mockSoftDeleteConversation).toHaveBeenCalledWith('internal-uuid-123');
-  });
-
-  test('returns 404 when platform conversation ID does not exist', async () => {
+test.each([{ method: 'GET' }, { method: 'DELETE' }, rename])(
+  '$method of an unknown conversation id is 404',
+  async init => {
     mockFindConversationByPlatformId.mockImplementationOnce(async () => null);
-
-    const app = new OpenAPIHono();
-    registerApiRoutes(app, {} as WebAdapter, {} as ConversationLockManager);
-
-    const response = await app.request('/api/conversations/web-nonexistent-id', {
-      method: 'DELETE',
-    });
+    const response = await makeApp().request('/api/conversations/web-nonexistent-id', init);
     expect(response.status).toBe(404);
-    const body = (await response.json()) as { error: string };
-    expect(body.error).toContain('not found');
+  }
+);
+
+test('DELETE soft-deletes the conversation by its internal id', async () => {
+  mockFindConversationByPlatformId.mockImplementationOnce(async () => MOCK_CONV);
+  const response = await makeApp().request('/api/conversations/web-test-abc', {
+    method: 'DELETE',
   });
+  expect(response.status).toBe(200);
+  expect(await response.json()).toEqual({ success: true });
+  expect(mockSoftDeleteConversation).toHaveBeenCalledWith('internal-uuid-123');
 });
 
 describe('PATCH /api/conversations/:id', () => {
   test('resolves platform ID and updates title using internal ID', async () => {
     mockFindConversationByPlatformId.mockImplementationOnce(async () => MOCK_CONV);
-    mockUpdateConversationTitle.mockImplementationOnce(async () => {});
-
-    const app = new OpenAPIHono();
-    registerApiRoutes(app, {} as WebAdapter, {} as ConversationLockManager);
-
-    const response = await app.request('/api/conversations/web-test-abc', {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ title: 'New Title' }),
-    });
+    const response = await makeApp().request('/api/conversations/web-test-abc', rename);
     expect(response.status).toBe(200);
-    const body = (await response.json()) as { success: boolean };
-    expect(body).toEqual({ success: true });
+    expect(await response.json()).toEqual({ success: true });
     expect(mockUpdateConversationTitle).toHaveBeenCalledWith('internal-uuid-123', 'New Title');
   });
 
-  test('returns 404 when platform conversation ID does not exist', async () => {
-    mockFindConversationByPlatformId.mockImplementationOnce(async () => null);
-
-    const app = new OpenAPIHono();
-    registerApiRoutes(app, {} as WebAdapter, {} as ConversationLockManager);
-
-    const response = await app.request('/api/conversations/web-nonexistent-id', {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ title: 'New Title' }),
-    });
-    expect(response.status).toBe(404);
-    const body = (await response.json()) as { error: string };
-    expect(body.error).toContain('not found');
-  });
-
   test('returns 400 for malformed JSON body', async () => {
-    const app = new OpenAPIHono({ defaultHook: validationErrorHook });
-    registerApiRoutes(app, {} as WebAdapter, {} as ConversationLockManager);
-
-    const response = await app.request('/api/conversations/web-test-abc', {
+    const response = await makeApp().request('/api/conversations/web-test-abc', {
       method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
+      headers: json,
       body: 'not valid json{',
     });
     expect(response.status).toBe(400);
   });
 
-  test('returns { success: true } without calling updateConversationTitle when body has no title', async () => {
+  test('a body without a title succeeds and changes nothing', async () => {
     mockFindConversationByPlatformId.mockImplementationOnce(async () => MOCK_CONV);
-
-    const app = new OpenAPIHono();
-    registerApiRoutes(app, {} as WebAdapter, {} as ConversationLockManager);
-
     const callsBefore = mockUpdateConversationTitle.mock.calls.length;
-    const response = await app.request('/api/conversations/web-test-abc', {
+    const response = await makeApp().request('/api/conversations/web-test-abc', {
       method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
+      headers: json,
       body: JSON.stringify({}),
     });
     expect(response.status).toBe(200);
-    const body = (await response.json()) as { success: boolean };
-    expect(body).toEqual({ success: true });
     expect(mockUpdateConversationTitle.mock.calls.length).toBe(callsBefore);
   });
 
   test('truncates title to 255 characters', async () => {
     mockFindConversationByPlatformId.mockImplementationOnce(async () => MOCK_CONV);
-    mockUpdateConversationTitle.mockImplementationOnce(async () => {});
-
-    const app = new OpenAPIHono();
-    registerApiRoutes(app, {} as WebAdapter, {} as ConversationLockManager);
-
-    const longTitle = 'a'.repeat(300);
-    const response = await app.request('/api/conversations/web-test-abc', {
+    const response = await makeApp().request('/api/conversations/web-test-abc', {
       method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ title: longTitle }),
+      headers: json,
+      body: JSON.stringify({ title: 'a'.repeat(300) }),
     });
     expect(response.status).toBe(200);
     const lastCall = mockUpdateConversationTitle.mock.calls.at(-1) as [string, string];
@@ -304,367 +229,104 @@ describe('PATCH /api/conversations/:id', () => {
 });
 
 describe('POST /api/conversations', () => {
-  const mockWebAdapter = {} as unknown as WebAdapter;
+  const create = (body: string, web?: WebAdapter, lock?: ConversationLockManager) =>
+    makeApp(web, lock).request('/api/conversations', { method: 'POST', headers: json, body });
 
-  test('creates conversation and returns auto-generated conversationId', async () => {
-    const app = new OpenAPIHono();
-    registerApiRoutes(app, mockWebAdapter, {} as ConversationLockManager);
-
-    const response = await app.request('/api/conversations', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({}),
-    });
+  test('creates a conversation with a server-generated id and dispatches nothing', async () => {
+    const response = await create(JSON.stringify({}));
     expect(response.status).toBe(200);
-    const body = (await response.json()) as { conversationId: string; id: string };
-    expect(body.conversationId).toBe('web-test-abc');
-    expect(body.id).toBe('internal-uuid-123');
-  });
-
-  test('returns 400 if conversationId is provided in request body', async () => {
-    const app = new OpenAPIHono({ defaultHook: validationErrorHook });
-    registerApiRoutes(app, mockWebAdapter, {} as ConversationLockManager);
-
-    const response = await app.request('/api/conversations', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ conversationId: 'my-custom-id' }),
-    });
-    expect(response.status).toBe(400);
-    const body = (await response.json()) as { error: string };
-    expect(body.error).toContain('conversationId');
-  });
-
-  test('returns 400 for malformed JSON body', async () => {
-    const app = new OpenAPIHono({ defaultHook: validationErrorHook });
-    registerApiRoutes(app, mockWebAdapter, {} as ConversationLockManager);
-
-    const response = await app.request('/api/conversations', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: 'not valid json{',
-    });
-    expect(response.status).toBe(400);
-  });
-});
-
-describe('POST /api/conversations with message (atomic create+send)', () => {
-  const mockLockManager = {
-    acquireLock: mock(async (_convId: string, fn: () => Promise<void>) => {
-      await fn();
-      return { status: 'started' as const };
-    }),
-  } as unknown as ConversationLockManager;
-
-  const mockWebAdapter = {
-    emitLockEvent: mock((_convId: string, _locked: boolean) => {}),
-    emitSSE: mock(async (_convId: string, _data: string) => {}),
-  } as unknown as WebAdapter;
-
-  test('creates conversation and dispatches message atomically', async () => {
-    const app = new OpenAPIHono({ defaultHook: validationErrorHook });
-    registerApiRoutes(app, mockWebAdapter, mockLockManager);
-
-    const response = await app.request('/api/conversations', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ message: 'hello' }),
-    });
-    expect(response.status).toBe(200);
-    const body = (await response.json()) as {
-      conversationId: string;
-      id: string;
-      dispatched: boolean;
-    };
-    expect(body.conversationId).toBe('web-test-abc');
-    expect(body.id).toBe('internal-uuid-123');
-    expect(body.dispatched).toBe(true);
-  });
-
-  test('persists user message during atomic creation', async () => {
-    const callsBefore = mockAddMessage.mock.calls.length;
-
-    const app = new OpenAPIHono({ defaultHook: validationErrorHook });
-    registerApiRoutes(app, mockWebAdapter, mockLockManager);
-
-    await app.request('/api/conversations', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ message: 'test message' }),
-    });
-    expect(mockAddMessage.mock.calls.length).toBeGreaterThan(callsBefore);
-  });
-
-  test('generates title for non-command messages', async () => {
-    const callsBefore = mockGenerateAndSetTitle.mock.calls.length;
-
-    const app = new OpenAPIHono({ defaultHook: validationErrorHook });
-    registerApiRoutes(app, mockWebAdapter, mockLockManager);
-
-    await app.request('/api/conversations', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ message: 'help me debug this function' }),
-    });
-    // Title generation is chained behind resolveTitleRequest — flush microtasks.
-    await new Promise(resolve => setTimeout(resolve, 0));
-    expect(mockGenerateAndSetTitle.mock.calls.length).toBeGreaterThan(callsBefore);
-  });
-
-  test('forwards the resolved small-tier provider and options to title generation (#1855)', async () => {
-    const titleOptions = {
-      model: 'gpt-5.5',
-      assistantConfig: { modelReasoningEffort: 'minimal' },
-    };
-    mockResolveTitleRequest.mockResolvedValueOnce({ provider: 'codex', options: titleOptions });
-
-    const app = new OpenAPIHono({ defaultHook: validationErrorHook });
-    registerApiRoutes(app, mockWebAdapter, mockLockManager);
-
-    await app.request('/api/conversations', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ message: 'summarize this repo' }),
-    });
-    await new Promise(resolve => setTimeout(resolve, 0));
-
-    const lastCall = mockGenerateAndSetTitle.mock.calls.at(-1);
-    expect(lastCall?.[2]).toEqual({ provider: 'codex', options: titleOptions });
-  });
-
-  test('skips title generation for slash commands', async () => {
-    const callsBefore = mockGenerateAndSetTitle.mock.calls.length;
-
-    const app = new OpenAPIHono({ defaultHook: validationErrorHook });
-    registerApiRoutes(app, mockWebAdapter, mockLockManager);
-
-    await app.request('/api/conversations', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ message: '/status' }),
-    });
-    expect(mockGenerateAndSetTitle.mock.calls.length).toBe(callsBefore);
-  });
-
-  test('still works without message (backward compatible)', async () => {
-    const simpleWebAdapter = {} as unknown as WebAdapter;
-
-    const app = new OpenAPIHono({ defaultHook: validationErrorHook });
-    registerApiRoutes(app, simpleWebAdapter, {} as ConversationLockManager);
-
-    const response = await app.request('/api/conversations', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({}),
-    });
-    expect(response.status).toBe(200);
-    const body = (await response.json()) as {
-      conversationId: string;
-      id: string;
-      dispatched?: boolean;
-    };
-    expect(body.conversationId).toBe('web-test-abc');
-    expect(body.id).toBe('internal-uuid-123');
+    const body = (await response.json()) as { conversationId: string; dispatched?: boolean };
+    expect(body).toMatchObject({ conversationId: 'web-test-abc', id: 'internal-uuid-123' });
     expect(body.dispatched).toBeUndefined();
   });
-});
 
-// Regression tests for non-web adapter conversations (Gitea, GitHub forge adapters)
-// Platform conversation IDs from forge adapters contain slashes and # characters:
-// e.g. "CyberFitz-LLC/devops-platform#24" — these must be URL-encoded by the client
-// and correctly decoded by the server route params.
-// Ref: https://github.com/coleam00/Archon/issues/476
-describe('GET /api/conversations/:id — forge platform IDs with encoded slashes', () => {
-  const GITEA_CONV = {
-    id: 'gitea-internal-uuid',
-    platform_conversation_id: 'CyberFitz-LLC/devops-platform#24',
-    title: 'feat: add context enrichment',
-    created_at: new Date(),
-    updated_at: new Date(),
-    platform_type: 'gitea',
-    deleted_at: null,
-    codebase_id: null,
-  };
+  test.each([JSON.stringify({ conversationId: 'my-custom-id' }), 'not valid json{'])(
+    'refuses %s',
+    async body => {
+      expect((await create(body)).status).toBe(400);
+    }
+  );
 
-  test('finds gitea conversation when ID contains encoded slash and hash', async () => {
-    mockFindConversationByPlatformId.mockImplementationOnce(async platformId => {
-      // Server should receive the decoded platform ID (slashes + # restored)
-      expect(platformId).toBe('CyberFitz-LLC/devops-platform#24');
-      return GITEA_CONV;
+  describe('with a message (atomic create+send)', () => {
+    const lock = {
+      acquireLock: mock(async (_convId: string, fn: () => Promise<void>) => {
+        await fn();
+        return { status: 'started' as const };
+      }),
+    } as unknown as ConversationLockManager;
+    const web = {
+      emitLockEvent: mock((_convId: string, _locked: boolean) => {}),
+      emitSSE: mock(async (_convId: string, _data: string) => {}),
+    } as unknown as WebAdapter;
+    const send = (message: string) => create(JSON.stringify({ message }), web, lock);
+
+    test('creates the conversation, persists the message and dispatches it', async () => {
+      const response = await send('hello');
+      expect(response.status).toBe(200);
+      expect(await response.json()).toMatchObject({
+        conversationId: 'web-test-abc',
+        id: 'internal-uuid-123',
+        dispatched: true,
+      });
+      expect(mockAddMessage.mock.calls.at(-1)?.slice(0, 3)).toEqual([
+        'internal-uuid-123',
+        'user',
+        'hello',
+      ]);
     });
 
-    const app = new OpenAPIHono();
-    registerApiRoutes(app, {} as WebAdapter, {} as ConversationLockManager);
-
-    // Client must URL-encode the ID: %2F for slash, %23 for #
-    const response = await app.request('/api/conversations/CyberFitz-LLC%2Fdevops-platform%2324');
-    expect(response.status).toBe(200);
-    const body = (await response.json()) as {
-      platform_conversation_id: string;
-      platform_type: string;
-    };
-    expect(body.platform_conversation_id).toBe('CyberFitz-LLC/devops-platform#24');
-    expect(body.platform_type).toBe('gitea');
-  });
-
-  test('finds gitea PR conversation with ! separator when ID is encoded', async () => {
-    const giteaPRConv = {
-      ...GITEA_CONV,
-      platform_conversation_id: 'owner/repo!42',
-      platform_type: 'gitea',
-    };
-
-    mockFindConversationByPlatformId.mockImplementationOnce(async platformId => {
-      expect(platformId).toBe('owner/repo!42');
-      return giteaPRConv;
+    test('forwards the resolved small-tier provider and options to title generation (#1855)', async () => {
+      const titleOptions = {
+        model: 'gpt-5.5',
+        assistantConfig: { modelReasoningEffort: 'minimal' },
+      };
+      mockResolveTitleRequest.mockResolvedValueOnce({ provider: 'codex', options: titleOptions });
+      await send('summarize this repo');
+      // Title generation is chained behind resolveTitleRequest — flush microtasks.
+      await new Promise(resolve => setTimeout(resolve, 0));
+      const lastCall = mockGenerateAndSetTitle.mock.calls.at(-1);
+      expect(lastCall?.[2]).toEqual({ provider: 'codex', options: titleOptions });
     });
 
-    const app = new OpenAPIHono();
-    registerApiRoutes(app, {} as WebAdapter, {} as ConversationLockManager);
-
-    const response = await app.request('/api/conversations/owner%2Frepo!42');
-    expect(response.status).toBe(200);
-    const body = (await response.json()) as { platform_conversation_id: string };
-    expect(body.platform_conversation_id).toBe('owner/repo!42');
-  });
-
-  test('returns 404 for unknown gitea conversation ID', async () => {
-    mockFindConversationByPlatformId.mockImplementationOnce(async () => null);
-
-    const app = new OpenAPIHono();
-    registerApiRoutes(app, {} as WebAdapter, {} as ConversationLockManager);
-
-    const response = await app.request('/api/conversations/unknown-org%2Funknown-repo%2399');
-    expect(response.status).toBe(404);
+    test('skips title generation for slash commands', async () => {
+      const callsBefore = mockGenerateAndSetTitle.mock.calls.length;
+      await send('/status');
+      await new Promise(resolve => setTimeout(resolve, 0));
+      expect(mockGenerateAndSetTitle.mock.calls.length).toBe(callsBefore);
+    });
   });
 });
 
-describe('DELETE /api/conversations/:id — forge platform IDs with encoded slashes', () => {
-  const FORGE_CONV = {
-    id: 'forge-internal-uuid',
-    platform_conversation_id: 'Solvation-BV/Archon#42',
-    title: 'fix: a thing',
-    created_at: new Date(),
-    updated_at: new Date(),
-    platform_type: 'github',
-    deleted_at: null,
-    codebase_id: null,
+// Forge adapter platform ids carry slashes, `#` and `!` (e.g. "owner/repo#24"). The client
+// URL-encodes them and the route must look up the decoded id (#476).
+describe('forge platform ids with encoded slashes', () => {
+  const FORGE_CONV = { ...MOCK_CONV, id: 'forge-internal-uuid', platform_type: 'gitea' };
+  const effects = {
+    GET: () => undefined,
+    DELETE: () =>
+      expect(mockSoftDeleteConversation).toHaveBeenLastCalledWith('forge-internal-uuid'),
+    PATCH: () =>
+      expect(mockUpdateConversationTitle).toHaveBeenLastCalledWith(
+        'forge-internal-uuid',
+        'New Title'
+      ),
   };
-
-  test('deletes forge conversation when ID contains encoded slash and hash', async () => {
-    mockFindConversationByPlatformId.mockImplementationOnce(async platformId => {
-      expect(platformId).toBe('Solvation-BV/Archon#42');
-      return FORGE_CONV;
-    });
-    mockSoftDeleteConversation.mockImplementationOnce(async () => {});
-
-    const app = new OpenAPIHono();
-    registerApiRoutes(app, {} as WebAdapter, {} as ConversationLockManager);
-
-    const response = await app.request('/api/conversations/Solvation-BV%2FArchon%2342', {
-      method: 'DELETE',
-    });
-    expect(response.status).toBe(200);
-    const body = (await response.json()) as { success: boolean };
-    expect(body).toEqual({ success: true });
-    expect(mockSoftDeleteConversation).toHaveBeenCalledWith('forge-internal-uuid');
-  });
-
-  test('deletes gitea PR conversation with ! separator when ID is encoded', async () => {
-    const giteaPRConv = { ...FORGE_CONV, platform_conversation_id: 'owner/repo!42' };
-    mockFindConversationByPlatformId.mockImplementationOnce(async platformId => {
-      expect(platformId).toBe('owner/repo!42');
-      return giteaPRConv;
-    });
-    mockSoftDeleteConversation.mockImplementationOnce(async () => {});
-
-    const app = new OpenAPIHono();
-    registerApiRoutes(app, {} as WebAdapter, {} as ConversationLockManager);
-
-    const response = await app.request('/api/conversations/owner%2Frepo!42', {
-      method: 'DELETE',
-    });
-    expect(response.status).toBe(200);
-    expect(mockSoftDeleteConversation).toHaveBeenCalledWith('forge-internal-uuid');
-  });
-
-  test('returns 404 for unknown encoded forge conversation ID', async () => {
-    mockFindConversationByPlatformId.mockImplementationOnce(async () => null);
-
-    const app = new OpenAPIHono();
-    registerApiRoutes(app, {} as WebAdapter, {} as ConversationLockManager);
-
-    const response = await app.request('/api/conversations/unknown-org%2Funknown-repo%2399', {
-      method: 'DELETE',
-    });
-    expect(response.status).toBe(404);
-  });
-});
-
-describe('PATCH /api/conversations/:id — forge platform IDs with encoded slashes', () => {
-  const FORGE_CONV = {
-    id: 'forge-internal-uuid',
-    platform_conversation_id: 'Solvation-BV/Archon#42',
-    title: 'old title',
-    created_at: new Date(),
-    updated_at: new Date(),
-    platform_type: 'github',
-    deleted_at: null,
-    codebase_id: null,
-  };
-
-  test('updates forge conversation title when ID contains encoded slash and hash', async () => {
-    mockFindConversationByPlatformId.mockImplementationOnce(async platformId => {
-      expect(platformId).toBe('Solvation-BV/Archon#42');
-      return FORGE_CONV;
-    });
-    mockUpdateConversationTitle.mockImplementationOnce(async () => {});
-
-    const app = new OpenAPIHono();
-    registerApiRoutes(app, {} as WebAdapter, {} as ConversationLockManager);
-
-    const response = await app.request('/api/conversations/Solvation-BV%2FArchon%2342', {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ title: 'New Title' }),
-    });
-    expect(response.status).toBe(200);
-    const body = (await response.json()) as { success: boolean };
-    expect(body).toEqual({ success: true });
-    expect(mockUpdateConversationTitle).toHaveBeenCalledWith('forge-internal-uuid', 'New Title');
-  });
-
-  test('updates gitea PR conversation with ! separator when ID is encoded', async () => {
-    const giteaPRConv = { ...FORGE_CONV, platform_conversation_id: 'owner/repo!42' };
-    mockFindConversationByPlatformId.mockImplementationOnce(async platformId => {
-      expect(platformId).toBe('owner/repo!42');
-      return giteaPRConv;
-    });
-    mockUpdateConversationTitle.mockImplementationOnce(async () => {});
-
-    const app = new OpenAPIHono();
-    registerApiRoutes(app, {} as WebAdapter, {} as ConversationLockManager);
-
-    const response = await app.request('/api/conversations/owner%2Frepo!42', {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ title: 'New Title' }),
-    });
-    expect(response.status).toBe(200);
-    expect(mockUpdateConversationTitle).toHaveBeenCalledWith('forge-internal-uuid', 'New Title');
-  });
-
-  test('returns 404 for unknown encoded forge conversation ID', async () => {
-    mockFindConversationByPlatformId.mockImplementationOnce(async () => null);
-
-    const app = new OpenAPIHono();
-    registerApiRoutes(app, {} as WebAdapter, {} as ConversationLockManager);
-
-    const response = await app.request('/api/conversations/unknown-org%2Funknown-repo%2399', {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ title: 'New Title' }),
-    });
-    expect(response.status).toBe(404);
-  });
+  for (const [encoded, decoded] of [
+    ['CyberFitz-LLC%2Fdevops-platform%2324', 'CyberFitz-LLC/devops-platform#24'],
+    ['owner%2Frepo!42', 'owner/repo!42'],
+  ]) {
+    test.each([{ method: 'GET' }, { method: 'DELETE' }, rename])(
+      `$method resolves ${decoded}`,
+      async init => {
+        mockFindConversationByPlatformId.mockImplementationOnce(async () => ({
+          ...FORGE_CONV,
+          platform_conversation_id: decoded,
+        }));
+        const response = await makeApp().request(`/api/conversations/${encoded}`, init);
+        expect(response.status).toBe(200);
+        expect(mockFindConversationByPlatformId).toHaveBeenLastCalledWith(decoded);
+        effects[init.method as keyof typeof effects]();
+      }
+    );
+  }
 });

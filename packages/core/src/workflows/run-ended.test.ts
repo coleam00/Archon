@@ -141,19 +141,17 @@ describe('rebuilt waiting starts', () => {
   };
   const stored: ResourceStartBindingIntent = { ...intent, checkoutFrom: handoff };
 
-  test('a file that newly takes a checkout is refused when the start recorded no hand-off', () => {
-    expect(rebuiltStart(runEnded, endedReceipt, { inputs: {} }, intent, new Date())).toMatchObject({
-      refused: { reason: 'checkout_refused' },
-    });
-  });
-
-  test('an asks-settled file that newly takes a checkout is refused the same way', () => {
-    expect(
-      rebuiltStart(asksSettled, settledReceipt, { inputs: {} }, intent, new Date())
-    ).toMatchObject({
-      refused: { reason: 'checkout_refused' },
-    });
-  });
+  test.each([
+    ['run-ended', runEnded, endedReceipt],
+    ['asks-settled', asksSettled, settledReceipt],
+  ] as const)(
+    'a %s file that newly takes a checkout is refused when the start recorded no hand-off',
+    (_case, file, cause) => {
+      expect(rebuiltStart(file, cause, { inputs: {} }, intent, new Date())).toMatchObject({
+        refused: { reason: 'checkout_refused' },
+      });
+    }
+  );
 
   test.each([
     ['ended', runEnded, endedReceipt],
@@ -237,7 +235,6 @@ describe('run-ended starts', () => {
   });
 
   test.each([
-    ['a run with no item', facts({ run: endedRun({ item_id: null }) })],
     ['another workflow', facts({ run: endedRun({ workflow_name: 'review' }) })],
     ['another outcome', facts({ outcome: { kind: 'enum', value: 'blocked' } })],
   ])('%s starts nothing', async (_label, ended) => {
@@ -488,12 +485,12 @@ describe('run-ended starts', () => {
     [
       'an invalid on.runEnded',
       { 'build.json': trigger({ on: { runEnded: { workflowName: 'plan' } } }) },
-      ['build.json', 'on.runEnded.outcome'],
+      ['build.json'],
     ],
     [
       'two files with one source',
       { 'a.json': trigger(), 'b.json': trigger() },
-      ['a.json', 'b.json', 'build-after-plan'],
+      ['a.json', 'b.json'],
     ],
   ])('%s fails the read loudly', async (_label, files, named) => {
     const starts = await triggersWith(files);

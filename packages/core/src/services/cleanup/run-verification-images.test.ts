@@ -78,20 +78,17 @@ test.each([
         ),
         { recursive: true }
       );
-    const docker = spyOn(isolation, 'dockerCli').mockRejectedValue(
-      new Error('Cannot connect to the Docker daemon')
-    );
+    const hostRelease = mock(async (_id: string, _env?: string) => {});
     const warning = spyOn(console, 'error').mockImplementation(() => {});
     const ownerRelease = mock(async (_id: string, _env: string) => {});
     try {
-      const cleanup = createRunResourceRelease({ getWorkflowRun: async () => run });
+      const cleanup = createRunResourceRelease({ getWorkflowRun: async () => run }, hostRelease);
       await expect(cleanup(run.id, ownerRelease)).resolves.toBeUndefined();
-      expect(docker).not.toHaveBeenCalled();
+      expect(hostRelease).not.toHaveBeenCalled();
       expect(ownerRelease).not.toHaveBeenCalled();
       expect(warning).not.toHaveBeenCalled();
     } finally {
       warning.mockRestore();
-      docker.mockRestore();
     }
   }
 );
@@ -266,14 +263,17 @@ test.each([
 ] as const)(
   'a %s host run that recorded an image warns when inventory fails: %s',
   async (status, message) => {
-    const docker = spyOn(isolation, 'dockerCli').mockRejectedValue(new Error(message));
+    // The isolation package's own tests prove a failed Docker inventory becomes this error.
+    const hostRelease = mock(async (id: string, _env?: string): Promise<void> => {
+      throw new isolation.VerificationImageInventoryError(id, new Error(message));
+    });
     const warning = spyOn(console, 'error').mockImplementation(() => {});
     try {
       const run = recordedRun({
         status,
         metadata: { execution_owner: { host: hostname(), pid: process.pid } },
       });
-      const cleanup = createRunResourceRelease({ getWorkflowRun: async () => run });
+      const cleanup = createRunResourceRelease({ getWorkflowRun: async () => run }, hostRelease);
       const warnings = await cleanup(run.id);
       expect(warnings).toEqual([expect.any(String)]);
       const text = warning.mock.calls.flat().join(' ');
@@ -281,16 +281,15 @@ test.each([
       expect(text).toContain(run.id);
       expect(text).toContain('inconclusive');
       expect(warning).toHaveBeenCalledTimes(1);
-      expect(docker).toHaveBeenCalledTimes(1);
+      expect(hostRelease).toHaveBeenCalledTimes(1);
     } finally {
       warning.mockRestore();
-      docker.mockRestore();
     }
   }
 );
 
 test.each(workflowRunStatusSchema.options)(
-  'container %s cleanup without an owner never calls host Docker',
+  'container %s cleanup without an owner refuses instead of releasing on the host',
   async status => {
     const run = recordedRun({
       status,
@@ -300,17 +299,11 @@ test.each(workflowRunStatusSchema.options)(
         isolation_env_id: 'env-a',
       },
     });
-    const docker = spyOn(isolation, 'dockerCli').mockRejectedValue(new Error('wrong daemon'));
-    try {
-      const cleanup = createRunResourceRelease({ getWorkflowRun: async () => run });
-      if (isTerminalRunStatus(status) && !RESUMABLE_WORKFLOW_STATUSES.includes(status)) {
-        await expect(cleanup(run.id)).rejects.toThrow('Missing container resource owner');
-      } else {
-        await expect(cleanup(run.id)).resolves.toBeUndefined();
-      }
-      expect(docker).not.toHaveBeenCalled();
-    } finally {
-      docker.mockRestore();
+    const cleanup = createRunResourceRelease({ getWorkflowRun: async () => run });
+    if (isTerminalRunStatus(status) && !RESUMABLE_WORKFLOW_STATUSES.includes(status)) {
+      await expect(cleanup(run.id)).rejects.toThrow('Missing container resource owner');
+    } else {
+      await expect(cleanup(run.id)).resolves.toBeUndefined();
     }
   }
 );

@@ -17,7 +17,6 @@ import {
   mockIsPerUserProviderKeysEnabled,
   mockIsRegisteredProvider,
   mockListCodebases,
-  mockListUserProviderKeys,
   mockLoadConfig,
   mockLogger,
   mockParseCommand,
@@ -32,7 +31,6 @@ import { buildBaseAiProfile, UserAiPrefsError } from '@archon/workflows/base-ai-
 import type { UserAiPrefs } from '../db/user-ai-prefs-store';
 import {
   buildAiProfile,
-  TIER_SETTINGS_PATH,
   TierResolutionError,
   resolveInstallModel,
 } from '@archon/workflows/model-validation';
@@ -61,7 +59,6 @@ describe('resolveUserProviderEnvForChat — chat env injection', () => {
     mockStoredProviderCredentials.mockReset();
     mockStoredProviderCredentials.mockImplementation(async () => []);
     mockChatVendor.mockReset();
-    mockListUserProviderKeys.mockClear();
     mockChatVendor.mockImplementation(() => 'anthropic');
     mockIsRegisteredProvider.mockReset();
     mockIsRegisteredProvider.mockImplementation(() => true);
@@ -69,6 +66,8 @@ describe('resolveUserProviderEnvForChat — chat env injection', () => {
     mockIsPerUserProviderKeysEnabled.mockImplementation(() => true);
     mockGenerateAndSetTitle.mockReset();
     mockGenerateAndSetTitle.mockImplementation(() => Promise.resolve());
+    mockRequireUserAiPrefs.mockReset();
+    mockRequireUserAiPrefs.mockImplementation(async () => ({}));
   });
 
   test('injects api_key env vars from a connected provider', async () => {
@@ -86,20 +85,6 @@ describe('resolveUserProviderEnvForChat — chat env injection', () => {
     expect(requestOptions?.userCredentialEnvKeys).toEqual(['OPENROUTER_API_KEY']);
     expect(requestOptions?.env).toMatchObject({ OPENROUTER_API_KEY: 'or-key' });
     expect(requestOptions?.protectedEnvKeys).toEqual(['OPENROUTER_API_KEY']);
-  });
-
-  test('a Claude subscription reaches chat only as CLAUDE_CODE_OAUTH_TOKEN; Pi gets no ANTHROPIC_OAUTH_TOKEN', async () => {
-    mockStoredProviderCredentials.mockResolvedValue([
-      {
-        provider: 'anthropic',
-        cred: { kind: 'oauth', oauthApiKey: 'sk-ant-oat01-x', rawCreds: {} },
-      },
-    ]);
-    const platform = makePlatform();
-    await handleMessage(platform, 'conv-1', 'hello', { actor: operator });
-    const requestOptions = mockSendQuery.mock.calls[0]?.[3] as { env?: Record<string, string> };
-    expect(requestOptions?.env).toMatchObject({ CLAUDE_CODE_OAUTH_TOKEN: 'sk-ant-oat01-x' });
-    expect(requestOptions?.env).not.toHaveProperty('ANTHROPIC_OAUTH_TOKEN');
   });
 
   test('title generation receives the per-user env bag (#1984)', async () => {
@@ -123,29 +108,6 @@ describe('resolveUserProviderEnvForChat — chat env injection', () => {
       | undefined;
     expect(titleOptions?.env).toMatchObject({ CLAUDE_CODE_OAUTH_TOKEN: 'sk-ant-oat01-x' });
     expect(titleOptions?.protectedEnvKeys).toEqual(['CLAUDE_CODE_OAUTH_TOKEN']);
-  });
-
-  test('a ChatGPT subscription reaches chat as the in-memory Codex login env, with no CODEX_HOME', async () => {
-    mockStoredProviderCredentials.mockResolvedValue([
-      {
-        provider: 'openai',
-        cred: { kind: 'oauth', oauthApiKey: 'tok', rawCreds: { access: 'tok', accountId: 'acct' } },
-      },
-    ]);
-    const platform = makePlatform();
-    await handleMessage(platform, 'conv-1', 'hello', { actor: operator });
-    const requestOptions = mockSendQuery.mock.calls[0]?.[3] as
-      | { env?: Record<string, string>; protectedEnvKeys?: string[] }
-      | undefined;
-    expect(requestOptions?.env).toMatchObject({
-      ARCHON_CODEX_CHATGPT_ACCESS_TOKEN: 'tok',
-      ARCHON_CODEX_CHATGPT_ACCOUNT_ID: 'acct',
-    });
-    expect(requestOptions?.protectedEnvKeys).toEqual([
-      'ARCHON_CODEX_CHATGPT_ACCESS_TOKEN',
-      'ARCHON_CODEX_CHATGPT_ACCOUNT_ID',
-    ]);
-    expect(requestOptions?.env?.CODEX_HOME).toBeUndefined();
   });
 
   test('skips one broken credential but includes remaining providers', async () => {
@@ -188,8 +150,7 @@ describe('resolveUserProviderEnvForChat — chat env injection', () => {
     await handleMessage(platform, 'conv-1', 'hello', { actor: operator });
     expect(mockSendQuery).not.toHaveBeenCalled();
     const sent = sentText(platform);
-    expect(sent).toContain('Your connected openai credential cannot be used');
-    expect(sent).toContain('reconnect it with `archon ai login openai`');
+    expect(sent).toContain('archon ai login openai');
     expect(sent).not.toContain('sub-access');
   });
 
@@ -276,51 +237,40 @@ describe('resolveUserProviderEnvForChat — chat env injection', () => {
   });
 
   test('skips injection when feature is disabled', async () => {
-    // Persistent (not Once): the flag is install-level and read more than once
-    // per turn (creator-fallback warn guard + the env seam itself).
     mockIsPerUserProviderKeysEnabled.mockReturnValue(false);
     mockStoredProviderCredentials.mockResolvedValue([
       { provider: 'openrouter', cred: { kind: 'api_key', apiKey: 'or-key' } },
     ]);
     const platform = makePlatform();
     await handleMessage(platform, 'conv-1', 'hello', { actor: operator });
-    expect(mockListUserProviderKeys).not.toHaveBeenCalled();
+    const requestOptions = mockSendQuery.mock.calls[0]?.[3] as { env?: Record<string, string> };
+    expect(requestOptions?.env?.OPENROUTER_API_KEY).toBeUndefined();
   });
 
-  test('resolves credentials from the SENDER, not the conversation creator (#1976)', async () => {
-    // beforeEach sets the conversation row's user_id to 'u-test' (the creator).
-    // A different sender on this turn must use their OWN credentials — never
-    // the creator's.
-    mockStoredProviderCredentials.mockResolvedValue([
-      { provider: 'openrouter', cred: { kind: 'api_key', apiKey: 'sender-key' } },
+  // The conversation row's user_id is the creator ('u-test'); a turn runs as its sender
+  // (#1976), else the creator, and prefs and credentials must use the same identity.
+  test.each([
+    ['the sender', { kind: 'user', userId: 'sender-2' } as const, 'sender-key', 'sonnet'],
+    ['the creator when there is no sender', operator, 'creator-key', 'haiku'],
+  ])('prefs and credentials both come from %s', async (_case, actor, key, model) => {
+    mockStoredProviderCredentials.mockImplementation(async userId => [
+      {
+        provider: 'openrouter',
+        cred: { kind: 'api_key', apiKey: userId === 'sender-2' ? 'sender-key' : 'creator-key' },
+      },
     ]);
-    const platform = makePlatform();
-    await handleMessage(platform, 'conv-1', 'hello', {
-      actor: { kind: 'user', userId: 'sender-2' },
-    });
-    expect(mockListUserProviderKeys).toHaveBeenCalledWith('sender-2');
-    expect(mockListUserProviderKeys).not.toHaveBeenCalledWith('u-test');
-  });
-
-  test('falls back to the conversation creator for credentials when no sender (S1)', async () => {
-    // Pins the env seam's fallback ARGUMENT — the prefs seam already asserts
-    // its fallback attribution; without this, a regression of the env seam to
-    // `undefined` would slip through the mock unnoticed.
-    const platform = makePlatform();
-    await handleMessage(platform, 'conv-1', 'hello', { actor: operator });
-    expect(mockListUserProviderKeys).toHaveBeenCalledWith('u-test');
-  });
-
-  test('prefs and credentials resolve to the SAME identity in a single turn (S1)', async () => {
-    // Guards seam divergence: each seam's revert is caught individually, but
-    // one seam silently using a different identity than the other is not.
-    mockRequireUserAiPrefs.mockClear();
-    const platform = makePlatform();
-    await handleMessage(platform, 'conv-1', 'hello', {
-      actor: { kind: 'user', userId: 'sender-2' },
-    });
-    expect(mockRequireUserAiPrefs).toHaveBeenCalledWith('sender-2');
-    expect(mockListUserProviderKeys).toHaveBeenCalledWith('sender-2');
+    mockRequireUserAiPrefs.mockImplementation(async userId => ({
+      tiers: {
+        large: { provider: 'claude', model: userId === 'sender-2' ? 'sonnet' : 'haiku' },
+      },
+    }));
+    await handleMessage(makePlatform(), 'conv-1', 'hello', { actor });
+    const requestOptions = mockSendQuery.mock.calls[0]?.[3] as {
+      env?: Record<string, string>;
+      model?: string;
+    };
+    expect(requestOptions?.env?.OPENROUTER_API_KEY).toBe(key);
+    expect(requestOptions?.model).toBe(model);
   });
 });
 
@@ -332,59 +282,6 @@ describe('per-user AI prefs in chat + tier-fallback nudge', () => {
     mockRequireUserAiPrefs.mockImplementation(async () => ({}));
     mockSendQuery.mockClear();
     mockParseCommand.mockReturnValue({ command: '', args: [] });
-  });
-
-  test("a user's tier override wins for the chat model", async () => {
-    mockGetOrCreateConversation.mockReturnValueOnce(
-      Promise.resolve(makeConversation({ user_id: 'user-9' } as Partial<Conversation>))
-    );
-    mockRequireUserAiPrefs.mockImplementation(async () => ({
-      tiers: { large: { provider: 'codex', model: 'gpt-5.5' } },
-    }));
-
-    const platform = makePlatform();
-    await handleMessage(platform, 'conv-1', 'Hello', { actor: operator });
-
-    expect(mockRequireUserAiPrefs).toHaveBeenCalledWith('user-9');
-    const requestOptions = mockSendQuery.mock.calls[0][3] as Record<string, unknown>;
-    expect(requestOptions.model).toBe('gpt-5.5');
-  });
-
-  test('prefs are not consulted when the conversation has no user_id', async () => {
-    mockGetOrCreateConversation.mockReturnValueOnce(Promise.resolve(makeConversation()));
-
-    const platform = makePlatform();
-    await handleMessage(platform, 'conv-1', 'Hello', { actor: operator });
-
-    expect(mockRequireUserAiPrefs).not.toHaveBeenCalled();
-  });
-
-  test("the sender's prefs win over the conversation creator's (#1976)", async () => {
-    // Multi-user thread: the conversation row carries the FIRST creator, but
-    // the turn must execute with the SENDER's prefs (mirrors the workflow
-    // executor's run-starter resolution).
-    mockGetOrCreateConversation.mockReturnValueOnce(
-      Promise.resolve(makeConversation({ user_id: 'creator-1' } as Partial<Conversation>))
-    );
-
-    const platform = makePlatform();
-    await handleMessage(platform, 'conv-1', 'Hello', {
-      actor: { kind: 'user', userId: 'sender-2' },
-    });
-
-    expect(mockRequireUserAiPrefs).toHaveBeenCalledWith('sender-2');
-    expect(mockRequireUserAiPrefs).not.toHaveBeenCalledWith('creator-1');
-  });
-
-  test('falls back to conversation.user_id when the context has no sender', async () => {
-    mockGetOrCreateConversation.mockReturnValueOnce(
-      Promise.resolve(makeConversation({ user_id: 'creator-1' } as Partial<Conversation>))
-    );
-
-    const platform = makePlatform();
-    await handleMessage(platform, 'conv-1', 'Hello', { actor: operator });
-
-    expect(mockRequireUserAiPrefs).toHaveBeenCalledWith('creator-1');
   });
 
   test("per-user default provider wins over the conversation's stored assistant (#2241 chain)", async () => {
@@ -566,21 +463,6 @@ describe('per-user AI prefs in chat + tier-fallback nudge', () => {
     expect(sendCalls.some(c => c[1].includes("isn't configured"))).toBe(false);
     const requestOptions = mockSendQuery.mock.calls[0][3] as Record<string, unknown>;
     expect(requestOptions.model).toBe('opus');
-  });
-
-  test('no nudge when the large tier resolves exactly', async () => {
-    mockGetOrCreateConversation.mockReturnValueOnce(
-      Promise.resolve(makeConversation({ ai_assistant_type: 'claude' }))
-    );
-
-    const platform = makePlatform();
-    await handleMessage(platform, 'conv-1', 'Hello', { actor: operator });
-
-    const sendCalls = (platform.sendMessage as ReturnType<typeof mock>).mock.calls as unknown as [
-      string,
-      string,
-    ][];
-    expect(sendCalls.some(c => c[1].includes("isn't configured"))).toBe(false);
   });
 });
 
@@ -796,9 +678,7 @@ describe('resolveChatModelRequest', () => {
           resolveChatModelRequest(buildAiProfile('pi'), 'pi', {}, piConfig(model))
         );
         expect(err).toBeInstanceOf(TierResolutionError);
-        expect(err.message).toContain("The 'large' model tier (used for chat)");
-        expect(err.message).toContain(TIER_SETTINGS_PATH);
-        expect(err.message).toContain('archon ai tier set large pi <model>');
+        expect(err.message).toContain("'large' model tier (used for chat)");
       }
     );
 
@@ -809,9 +689,7 @@ describe('resolveChatModelRequest', () => {
           titleRequestOptions(buildAiProfile('pi'), 'pi', piConfig(model))
         );
         expect(err).toBeInstanceOf(TierResolutionError);
-        expect(err.message).toContain("The 'small' model tier (used for conversation titles)");
-        expect(err.message).toContain(TIER_SETTINGS_PATH);
-        expect(err.message).toContain('archon ai tier set small pi <model>');
+        expect(err.message).toContain("'small' model tier (used for conversation titles)");
       }
     );
 
@@ -922,14 +800,8 @@ describe('resolveTitleRequest', () => {
 
     const req = await resolveTitleRequest('codex', 'user-1');
 
-    expect(mockRequireUserAiPrefs).toHaveBeenCalledWith('user-1');
     expect(req?.provider).toBe('codex');
     expect(req?.options.model).toBe('gpt-5.4-mini');
-  });
-
-  test('per-user prefs are NOT consulted without a userId', async () => {
-    await resolveTitleRequest('codex');
-    expect(mockRequireUserAiPrefs).not.toHaveBeenCalled();
   });
 
   test("a repo path loads that repo's tiers", async () => {

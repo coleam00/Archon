@@ -494,9 +494,8 @@ describe('bridgeSession cleanup', () => {
   // dispose(), the await blocked forever, the consumer's catch never ran, and
   // Bun drained its event loop and exited with code 0 mid-workflow.
   //
-  // The fix is to not await at all — attach a fire-and-forget .catch() so a
-  // late rejection doesn't crash the process. Cleanup is non-blocking
-  // regardless of whether prompt() settles.
+  // The fix is to not await at all. Cleanup is non-blocking regardless of
+  // whether prompt() settles.
   test('cleanup does not block when session.prompt() hangs forever after dispose()', async () => {
     const neverSettles = new Promise<void>(() => {
       /* intentionally never resolves */
@@ -850,6 +849,29 @@ describe('bridgeSession usage covers every model call of the prompt', () => {
     expect(results).toHaveLength(1);
     return results[0];
   }
+
+  test('a result Pi hands over malformed fails the turn with the original error instead of hanging', async () => {
+    // A usage without `cost` makes building the result throw inside the prompt's settle
+    // handler. The turn must end with that error, not wait forever.
+    const turn = collect([
+      agentEnd([
+        {
+          role: 'assistant',
+          content: [],
+          stopReason: 'stop',
+          usage: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 2 },
+        },
+      ]),
+    ]).then(
+      () => 'completed',
+      (error: unknown) => error
+    );
+    const outcome = await Promise.race([
+      turn,
+      new Promise(resolve => setTimeout(() => resolve('hung'), 1000)),
+    ]);
+    expect(outcome).toBeInstanceOf(TypeError);
+  });
 
   test('sums tokens and cost over every turn of a multi-turn loop', async () => {
     // Shape of a real implement node: tool-use turns, then a short final answer.

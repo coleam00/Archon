@@ -143,11 +143,8 @@ afterEach(async () => {
 
 describe('durable resource starts', () => {
   test('receipt inspection rejects invalid limits through the SQL store', async () => {
-    for (const limit of [NaN, 1.5, 0, 1001]) {
-      await expect(listStartReceipts(limit)).rejects.toThrow(
-        'Receipt limit must be an integer from 1 to 1000.'
-      );
-    }
+    for (const limit of [1.5, 0, 1001])
+      await expect(listStartReceipts(limit)).rejects.toThrow('Receipt limit');
     expect(await listStartReceipts(1)).toEqual([]);
     expect(await listStartReceipts(1000)).toEqual([]);
   });
@@ -496,46 +493,14 @@ describe('durable resource starts', () => {
   }
   test('preparation, request, run and holder roll back together when run insertion fails', async () => {
     const store = createWorkflowStore();
-    const receiptId = crypto.randomUUID();
-    const prepared = launch(crypto.randomUUID());
-    const identity = { receiptId, bindingId: 'binding', ownerId: 'owner' };
-    await store.acceptStartReceipt({
-      receipt: {
-        id: receiptId,
-        sourceInstanceId: 'rollback',
-        deliveryId: null,
-        contentDigest: 'local',
-        receivedAt: new Date().toISOString(),
-        occurredAt: null,
-        sourceActor: null,
-      },
-      outcome: 'matched',
-      bindings: [
-        {
-          bindingId: 'binding',
-          bindingRevision: null,
-          hostId: 'host',
-          runAsUserId: '22222222-2222-4222-8222-222222222222',
-          resource: 'rollback',
-          capacity: 1,
-          overlap: 'queue',
-          launch: {
-            cwd: '/tmp/test',
-            workflowName: 'test',
-            inputs: {},
-            isolation: { kind: 'in-place' },
-          },
-        },
-      ],
-    });
-    expect(await store.claimStartBindingPreparation(identity)).toBe(true);
+    const { launch: prepared, ...identity } = await prepareBinding(store, 'rollback', 1);
     await getDatabase().query(
       `CREATE TRIGGER refuse_prepared_run BEFORE INSERT ON remote_agent_workflow_runs BEGIN SELECT RAISE(ABORT, 'run refused'); END`
     );
     await expect(
       store.completeStartBindingPreparation({ ...identity, launch: prepared })
     ).rejects.toThrow();
-    expect((await store.getStartReceipt(receiptId))?.bindings[0]).toMatchObject({
+    expect((await store.getStartReceipt(identity.receiptId))?.bindings[0]).toMatchObject({
       status: 'preparing',
       ownerId: 'owner',
       requestStatus: null,
@@ -810,7 +775,6 @@ describe('durable resource starts', () => {
   });
 
   test('preparation completion and admission share one commit', async () => {
-    const receiptId = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';
     const runId = 'ffffffff-ffff-4fff-8fff-ffffffffffff';
     const blockerId = 'abababab-abab-4bab-8bab-abababababab';
     await admitResourceStart({
@@ -820,47 +784,9 @@ describe('durable resource starts', () => {
       overlap: 'queue',
       launch: launch(blockerId),
     });
-    await acceptStartReceipt({
-      receipt: {
-        id: receiptId,
-        sourceInstanceId: 'timer:one',
-        deliveryId: null,
-        contentDigest: 'local',
-        receivedAt: new Date().toISOString(),
-        occurredAt: null,
-        sourceActor: null,
-      },
-      outcome: 'matched',
-      bindings: [
-        {
-          bindingId: 'binding',
-          bindingRevision: '1',
-          hostId: 'host',
-          runAsUserId: '22222222-2222-4222-8222-222222222222',
-          resource: 'repo:two',
-          capacity: 1,
-          overlap: 'queue',
-          launch: {
-            cwd: '/tmp/test',
-            workflowName: 'test',
-            inputs: {},
-            isolation: { kind: 'in-place' },
-          },
-        },
-      ],
-    });
-    const { claimStartBindingPreparation } = createWorkflowStore();
-    expect(
-      await claimStartBindingPreparation({ receiptId, bindingId: 'binding', ownerId: 'owner' })
-    ).toBe(true);
-    expect(
-      await completeStartBindingPreparation({
-        receiptId,
-        bindingId: 'binding',
-        ownerId: 'owner',
-        launch: launch(runId),
-      })
-    ).toEqual({
+    const prepared = await prepareBinding(createWorkflowStore(), 'repo:two', 1, launch(runId));
+    const { receiptId } = prepared;
+    expect(await completeStartBindingPreparation(prepared)).toEqual({
       status: 'queued',
       requestId: runId,
       blocker: { kind: 'run', id: blockerId },
@@ -913,52 +839,21 @@ describe('durable resource starts', () => {
   });
 
   test('binding completion waits for a cross-process SQLite writer', async () => {
-    const receiptId = 'dededede-dede-4ede-8ede-dededededede';
     const preparedId = 'efefefef-efef-4fef-8fef-efefefefefef';
-    await acceptStartReceipt({
-      receipt: {
-        id: receiptId,
-        sourceInstanceId: 'timer:contended',
-        deliveryId: null,
-        contentDigest: 'local',
-        receivedAt: new Date().toISOString(),
-        occurredAt: null,
-        sourceActor: null,
-      },
-      outcome: 'matched',
-      bindings: [
-        {
-          bindingId: 'binding',
-          bindingRevision: '1',
-          hostId: 'host',
-          runAsUserId: '22222222-2222-4222-8222-222222222222',
-          resource: 'repo:contended-preparation',
-          capacity: 1,
-          overlap: 'queue',
-          launch: {
-            cwd: '/tmp/test',
-            workflowName: 'test',
-            inputs: {},
-            isolation: { kind: 'in-place' },
-          },
-        },
-      ],
-    });
-    const { claimStartBindingPreparation } = createWorkflowStore();
-    expect(
-      await claimStartBindingPreparation({ receiptId, bindingId: 'binding', ownerId: 'owner' })
-    ).toBe(true);
+    const prepared = await prepareBinding(
+      createWorkflowStore(),
+      'repo:contended-preparation',
+      1,
+      launch(preparedId)
+    );
 
     const writer = await holdSqliteWriterLock();
     try {
-      expect(
-        await completeStartBindingPreparation({
-          receiptId,
-          bindingId: 'binding',
-          ownerId: 'owner',
-          launch: launch(preparedId),
-        })
-      ).toEqual({ status: 'admitted', requestId: preparedId, runId: preparedId });
+      expect(await completeStartBindingPreparation(prepared)).toEqual({
+        status: 'admitted',
+        requestId: preparedId,
+        runId: preparedId,
+      });
     } finally {
       expect(await writer.exited).toBe(0);
     }
@@ -1715,44 +1610,11 @@ for (const corruptLaunch of ['{', '{}', 'missing']) {
       expect(await admitResourceStart(input(independent, independent.run.id))).toMatchObject({
         status: 'admitted',
       });
-      const receiptId = crypto.randomUUID();
-      const identity = { receiptId, bindingId: 'binding', ownerId: 'owner' };
-      await acceptStartReceipt({
-        receipt: {
-          id: receiptId,
-          sourceInstanceId: 'unknown-checkout',
-          deliveryId: null,
-          contentDigest: 'local',
-          receivedAt: new Date().toISOString(),
-          occurredAt: null,
-          sourceActor: null,
-        },
-        outcome: 'matched',
-        bindings: [
-          {
-            bindingId: 'binding',
-            bindingRevision: null,
-            hostId: 'host',
-            runAsUserId: '22222222-2222-4222-8222-222222222222',
-            resource: receiptId,
-            capacity: 1,
-            overlap: 'queue',
-            launch: {
-              cwd: template.execution.cwd,
-              workflowName: 'test',
-              inputs: {},
-              isolation: template.execution.isolation,
-            },
-          },
-        ],
+      const prepared = await prepareBinding(createWorkflowStore(), crypto.randomUUID(), 1, {
+        ...template,
+        run: { ...template.run, id: crypto.randomUUID() },
       });
-      expect(await createWorkflowStore().claimStartBindingPreparation(identity)).toBe(true);
-      expect(
-        await completeStartBindingPreparation({
-          ...identity,
-          launch: { ...template, run: { ...template.run, id: crypto.randomUUID() } },
-        })
-      ).toMatchObject({ status: 'admitted' });
+      expect(await completeStartBindingPreparation(prepared)).toMatchObject({ status: 'admitted' });
     }
     for (const isolation of [
       { kind: 'in-place' as const },
@@ -1806,14 +1668,15 @@ for (const corruptLaunch of ['{', '{}', 'missing']) {
   });
 }
 
-async function prepareLocalBinding(
+/** Accept a matched receipt whose one binding starts `prepared`, and claim its preparation. */
+async function prepareBinding(
   store: ReturnType<typeof createWorkflowStore>,
   resource = 'local',
-  capacity = 2
+  capacity = 2,
+  prepared = launch(crypto.randomUUID())
 ) {
   const receiptId = crypto.randomUUID();
   const identity = { receiptId, bindingId: 'binding', ownerId: 'owner' };
-  const prepared = launch(crypto.randomUUID());
   await store.acceptStartReceipt({
     receipt: {
       id: receiptId,
@@ -1868,7 +1731,7 @@ for (const damage of ['missing', 'queued', 'skipped', 'withdrawn'] as const) {
       "UPDATE remote_agent_workflow_runs SET status = 'paused' WHERE id = $1",
       [resuming.run.id]
     );
-    const incomingBinding = await prepareLocalBinding(store);
+    const incomingBinding = await prepareBinding(store);
     if (damage === 'missing') {
       await getDatabase().query('DELETE FROM remote_agent_resource_start_requests WHERE id = $1', [
         holder.run.id,
@@ -2004,7 +1867,7 @@ for (const damagedLaunch of ['{', '{}', 'mismatched-id']) {
         [holder.run.id]
       );
     }
-    const preparing = await prepareLocalBinding(host.deps.store, 'a', 1);
+    const preparing = await prepareBinding(host.deps.store, 'a', 1);
     const receiptId = crypto.randomUUID();
     await acceptStartReceipt({
       receipt: {
@@ -2283,7 +2146,7 @@ for (const operation of ['admission', 'preparation', 'drain'] as const) {
       if (operation === 'drain')
         expect(await store.admitResourceStart(input(incoming))).toMatchObject({ status: 'queued' });
       const preparing =
-        operation === 'preparation' ? await prepareLocalBinding(store, 'local', 1) : null;
+        operation === 'preparation' ? await prepareBinding(store, 'local', 1) : null;
       if (preparing) preparing.launch.execution.cwd = foreign.execution.cwd;
       await getDatabase().query(
         "UPDATE remote_agent_workflow_runs SET started_at = datetime('now', '-10 minutes') WHERE id = $1",

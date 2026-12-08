@@ -295,20 +295,11 @@ async function addPullRequestHead(
       'github.pr_head_info'
     );
   } catch (error) {
-    const err = error as Error;
-    // Log at appropriate level based on error type
-    const isNonTransient =
-      err.message.includes('rate limit') ||
-      err.message.includes('403') ||
-      err.message.includes('401') ||
-      err.message.includes('Bad credentials');
-
-    const logData = { err, owner, repo, prNumber: number };
-    if (isNonTransient) {
-      getLog().error(logData, 'github.pr_head_fetch_failed');
-    } else {
-      getLog().warn(logData, 'github.pr_head_fetch_failed');
-    }
+    // One level: the run continues in degraded mode either way, and the error says why.
+    getLog().warn(
+      { err: error as Error, owner, repo, prNumber: number },
+      'github.pr_head_fetch_failed'
+    );
 
     // Mark degraded mode - worktree isolation will use fallback naming
     isolationHints.prFetchFailed = true;

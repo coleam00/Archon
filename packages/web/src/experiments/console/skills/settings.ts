@@ -77,7 +77,6 @@ export function buildAssistantUpdate(form: AssistantConfigForm): UpdateAssistant
 // ---------------------------------------------------------------------------
 
 export type TierEntry = components['schemas']['TierEntry'];
-export type TiersMap = components['schemas']['TiersConfig'];
 export { TIER_ORDER, type TierName };
 
 export type UpdateTiersBody = components['schemas']['UpdateTiersBody'];
