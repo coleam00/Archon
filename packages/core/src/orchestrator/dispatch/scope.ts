@@ -1,3 +1,4 @@
+import type { JsonValue } from '@archon/workflows/output-ref';
 import type { ResolvedRunContinuation } from '../../operations/workflow-continuation';
 import type { LaunchReporter } from '../../operations/workflow/launch-outcome';
 import * as sqlIsolation from '@archon/core/db/isolation-environments';
@@ -27,7 +28,7 @@ export interface WorkflowDispatchOptions {
    * `HandleMessageContext.workflowInputs`, or the chat agent's `invoke_workflow` launch.
    * Validated at the dispatch gate before any worktree/clone/AI cost.
    */
-  inputs?: Readonly<Record<string, string>>;
+  inputs?: Readonly<Record<string, JsonValue>>;
   /** Sparse tier/@alias rebindings supplied by this run invocation (#2481). */
   modelOverrides?: RunModelOverrides;
   /** Validated sparse config content supplied by a fresh HTTP invocation. */

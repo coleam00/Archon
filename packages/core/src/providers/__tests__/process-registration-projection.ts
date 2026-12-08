@@ -260,7 +260,6 @@ export function registerProjectionTests() {
       }),
       store: { getCodebaseEnvVars: async () => ({}) },
       getAgentProvider: () => native,
-      isPerUserProviderKeysEnabled: () => true,
       getUserProviderCredential,
     };
     const prepared = await prepareRunAiConfiguration(

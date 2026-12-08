@@ -36,7 +36,7 @@ export const userAiPrefsResponseSchema = z
 export const userAiPrefsWithProblemsResponseSchema = z
   .object({
     ...userAiPrefsResponseSchema.shape,
-    problems: z.array(storedAiPrefProblemSchema.openapi('UserAiPrefProblem')).optional(),
+    problems: z.array(storedAiPrefProblemSchema.meta({ id: 'UserAiPrefProblem' })).optional(),
   })
   .openapi('UserAiPrefsWithProblems');
 

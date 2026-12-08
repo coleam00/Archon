@@ -211,7 +211,6 @@ export function registerConfigTests() {
         }),
         store: { getCodebaseEnvVars: async () => ({}) },
         getAgentProvider: () => native,
-        isPerUserProviderKeysEnabled: () => true,
         getUserProviderCredential,
       };
       const prepared = await prepareRunAiConfiguration(

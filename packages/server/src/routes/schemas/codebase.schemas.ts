@@ -92,8 +92,10 @@ export const envVarMutationResponseSchema = z
   .object({ success: z.boolean() })
   .openapi('EnvVarMutationResponse');
 
-export const inspectBaseBranchBodySchema = codebaseSourceSchema.openapi('InspectBaseBranchBody');
+export const inspectBaseBranchBodySchema = codebaseSourceSchema.meta({
+  id: 'InspectBaseBranchBody',
+});
 
-export const inspectBaseBranchResponseSchema = projectBaseBranchInspectionSchema.openapi(
-  'InspectBaseBranchResponse'
-);
+export const inspectBaseBranchResponseSchema = projectBaseBranchInspectionSchema.meta({
+  id: 'InspectBaseBranchResponse',
+});

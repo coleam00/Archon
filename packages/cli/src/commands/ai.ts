@@ -33,7 +33,6 @@ import { password, text, isCancel, cancel } from '@clack/prompts';
 import { writeJsonLine } from '../utils/stdout';
 import { createLogger } from '@archon/paths';
 import {
-  isPerUserProviderKeysEnabled,
   persistProviderApiKey,
   listUserProviderKeys,
   deleteUserProviderKey,
@@ -95,20 +94,6 @@ function resolveVendorArg(provider: string): string {
 }
 
 /**
- * Defensive guard for the credential vault. Unreachable in normal use after the
- * auto-key change (the vault is always available — see token-crypto.ts), but kept
- * so a future regression that disables the gate fails loudly rather than silently
- * storing unencryptable secrets.
- */
-function ensureEnabled(): boolean {
-  if (!isPerUserProviderKeysEnabled()) {
-    console.error('Credential vault unavailable. Check that ~/.archon is writable.');
-    return false;
-  }
-  return true;
-}
-
-/**
  * Read the secret from piped stdin (non-TTY) or a masked prompt — never argv.
  * Returns `null` when there is no usable key (prompt cancelled, or empty stdin —
  * the message is printed here); a non-null result is always a non-blank key.
@@ -134,7 +119,6 @@ async function readApiKey(provider: string): Promise<string | null> {
 }
 
 export async function aiKeySetCommand(provider: string | undefined): Promise<number> {
-  if (!ensureEnabled()) return 1;
   if (!provider) {
     console.error('Usage: archon ai key set <provider>');
     console.error(`Providers: ${knownProvidersList()}`);
@@ -166,7 +150,6 @@ export async function aiKeySetCommand(provider: string | undefined): Promise<num
 }
 
 export async function aiListCommand(): Promise<number> {
-  if (!ensureEnabled()) return 1;
   const user = (await cliUserOrReport(userDb))?.user;
   if (!user) return 1;
 
@@ -190,7 +173,6 @@ export async function aiListCommand(): Promise<number> {
 }
 
 export async function aiLogoutCommand(provider: string | undefined): Promise<number> {
-  if (!ensureEnabled()) return 1;
   if (!provider) {
     console.error('Usage: archon ai logout <provider>');
     return 1;
@@ -232,7 +214,6 @@ function sleep(ms: number): Promise<void> {
  * code or redirect URL; device-code (copilot) prints a user-code and polls.
  */
 export async function aiLoginCommand(providerArg: string | undefined): Promise<number> {
-  if (!ensureEnabled()) return 1;
   if (!providerArg) {
     console.error('Usage: archon ai login <provider>');
     console.error(`Subscription providers: ${subscriptionProvidersList()}`);
@@ -309,8 +290,8 @@ async function pollLoginLoop(
 // ---------------------------------------------------------------------------
 // Model tiers + aliases + default assistant — install-wide config (writes
 // config.yaml) OR per-user DB prefs via `--scope user` (Phase 3).
-// These are NOT credentials, so there's NO `ensureEnabled` gate; the install
-// scope works on every install (solo too), mirroring the ungated config routes.
+// These are NOT credentials; the install scope works on every install (solo
+// too), mirroring the config routes.
 // The user scope resolves the CLI identity (like `ai key set`) but needs no
 // TOKEN_ENCRYPTION_KEY — prefs aren't secrets.
 // ---------------------------------------------------------------------------

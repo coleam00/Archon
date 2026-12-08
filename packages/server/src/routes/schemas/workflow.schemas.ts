@@ -12,9 +12,6 @@ import {
   terminalRecordSchema,
 } from '@archon/workflows/schemas/terminal-record';
 import { providerEventRecordSchema as engineProviderEventRecordSchema } from '@archon/workflows/schemas/provider-event';
-/**
- * Zod schemas for workflow API endpoints.
- */
 import { z } from '@hono/zod-openapi';
 import { loopRoundSchema } from '@archon/workflows/schemas/loop-rounds';
 import { runProgressSchema as engineRunProgressSchema } from '@archon/workflows/schemas/run-progress';
@@ -358,7 +355,7 @@ export const workflowRunDetailSchema = z
       usage: runUsageReportSchema,
       nodes: z.array(runNodeStateSchema).openapi({
         description:
-          "The engine's node states: the terminal record's when present, otherwise the engine fold over the events recorded so far. A loop body node holds its latest round.",
+          "The engine's node states: the engine fold over the run's recorded events, also once the run has ended, so a terminal record saved under an older rule does not override it. A loop body node holds its latest round.",
       }),
       loop_rounds: z.array(loopRoundSchema).optional().openapi({
         description:
@@ -513,7 +510,8 @@ export const resetWorkflowNodeSessionsResponseSchema = z
   })
   .openapi('ResetWorkflowNodeSessionsResponse');
 
-export const runProgressSchema = engineRunProgressSchema.openapi('RunProgress', {
+export const runProgressSchema = engineRunProgressSchema.meta({
+  id: 'RunProgress',
   description:
     'What an active run is doing: its steps, when it last recorded anything (the later of its heartbeat and its newest event), its last agent message and its branch.',
 });
@@ -565,8 +563,9 @@ export const attentionStreamQuerySchema = attentionQueueQuerySchema
  * One GET /api/runs/attention/stream event's data: the `--watch --json` line, with what
  * it asks of its reader in `needs`.
  */
-export const attentionStreamLineResponseSchema =
-  classifiedAttentionStreamLineSchema.openapi('AttentionStreamLine');
+export const attentionStreamLineResponseSchema = classifiedAttentionStreamLineSchema.meta({
+  id: 'AttentionStreamLine',
+});
 
 /**
  * GET /api/runs/attention list response. `items` is the queue; `runs` holds the paused runs that

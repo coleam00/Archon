@@ -1,12 +1,18 @@
 import { useState, type ReactElement } from 'react';
 import * as skill from '../skills';
-import type { AgentCredentialStatus, AgentCredentials, ProviderKeyConnection } from '../skills';
+import type {
+  AgentCredentialStatus,
+  AgentCredentials,
+  CredentialStatus,
+  ProviderKeyConnection,
+} from '../skills';
 import { invalidate } from '../store/cache';
 import { K } from '../store/keys';
 import {
   agentReadiness,
   connectionLabel,
   filterCredentials,
+  nativeCheckVerdict,
   splitPiCredentials,
   unconsumedConnectionNote,
   type AgentReadinessState,
@@ -20,16 +26,25 @@ const GHOST_BUTTON =
 const BRAND_BUTTON =
   'brand-bar shrink-0 rounded px-3 py-1 text-console-11 font-medium text-white transition-all hover:brightness-110 disabled:opacity-40';
 
+// "Not checked" is not a warning: the agent may well be signed in natively.
 const DOT_CLASS: Record<AgentReadinessState, string> = {
   ready: 'bg-success',
-  'needs-credential': 'bg-warning',
+  'not-checked': 'bg-accent-bright',
   dynamic: 'bg-text-tertiary',
 };
 
 const READINESS_TEXT: Record<AgentReadinessState, string> = {
   ready: 'text-success',
-  'needs-credential': 'text-warning',
+  'not-checked': 'text-accent-bright',
   dynamic: 'text-text-tertiary',
+};
+
+const VERDICT_TEXT: Record<CredentialStatus['state'], string> = {
+  usable: 'text-success',
+  not_connected: 'text-warning',
+  unusable: 'text-warning',
+  check_failed: 'text-text-tertiary',
+  not_checked: 'text-text-tertiary',
 };
 
 /** Human description of an ambient chain's source for the status-only rows. */
@@ -67,8 +82,11 @@ export function AgentCredentialCard({
   const [keyVendor, setKeyVendor] = useState<string | null>(null);
   const [loginVendor, setLoginVendor] = useState<string | null>(null);
   const [disconnecting, setDisconnecting] = useState<string | null>(null);
+  // The agent's own login check, run on request; the listing never runs it.
+  const [checking, setChecking] = useState(false);
+  const [verdict, setVerdict] = useState<CredentialStatus | null>(null);
 
-  // Guards only the card's own async action (disconnect). KeyConnectForm
+  // Guards only the card's own async actions (disconnect, check). KeyConnectForm
   // carries its own ref — its lifetime is shorter than the card's (it
   // unmounts when the inline flow closes).
   const cancelledRef = useCancelledRef();
@@ -87,6 +105,23 @@ export function AgentCredentialCard({
       setMessage(e instanceof Error ? e.message : 'Disconnect failed.');
     } finally {
       if (!cancelledRef.current) setDisconnecting(null);
+    }
+  };
+
+  const checkNativeLogin = async (): Promise<void> => {
+    setChecking(true);
+    setMessage(null);
+    // A new check replaces the last answer; a failed one must not leave it on screen.
+    setVerdict(null);
+    try {
+      const status = await skill.checkAgentCredential(agent.id);
+      if (cancelledRef.current) return;
+      setVerdict(status);
+    } catch (e: unknown) {
+      if (cancelledRef.current) return;
+      setMessage(e instanceof Error ? e.message : 'Check failed.');
+    } finally {
+      if (!cancelledRef.current) setChecking(false);
     }
   };
 
@@ -189,8 +224,24 @@ export function AgentCredentialCard({
             className={`h-1.75 w-1.75 rounded-full ${DOT_CLASS[readiness.state]}`}
           />
           {readiness.detail}
+          {readiness.state === 'not-checked' ? (
+            <button
+              type="button"
+              onClick={() => void checkNativeLogin()}
+              disabled={checking}
+              className={GHOST_BUTTON}
+            >
+              {checking ? 'Checking…' : 'Check'}
+            </button>
+          ) : null}
         </span>
       </div>
+
+      {readiness.state === 'not-checked' && verdict !== null ? (
+        <p className={`font-mono text-console-11 ${VERDICT_TEXT[verdict.state]}`}>
+          {nativeCheckVerdict(verdict)}
+        </p>
+      ) : null}
 
       {agent.catalog === 'dynamic' ? (
         <p className="text-console-12 text-text-tertiary">

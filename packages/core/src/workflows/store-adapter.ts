@@ -9,6 +9,7 @@ import { createRunResourceRelease } from '../services/cleanup/run-verification-i
 import { createSqlStateDocumentStore } from '../db/state-documents';
 import { getDatabase } from '../db/connection';
 import { providerRegistry } from '@archon/providers';
+import { readRecordedRunDefaults } from '@archon/providers/recorded-config';
 import type { StoredCredentialKind } from '@archon/provider-contract';
 import {
   WorkflowEventCursorError,
@@ -101,7 +102,6 @@ import { loadGitHubAppConfig, isPerUserGitHubEnabled } from '../github-auth/conf
 import { tokenProjectKey, tokenReachFor } from '../github-auth/token-reach';
 import { installCredentialHelperScript } from '../github-auth/credential-helper-install';
 import { getDecryptedAccessToken, getUserGithubAuthor } from '../db/user-github-token-store';
-import { isPerUserProviderKeysEnabled } from '../credentials/config';
 import { join } from 'node:path';
 import {
   deliverCredential,
@@ -612,6 +612,7 @@ export function createWorkflowDeps(
     loadConfig: loadMergedConfig,
     sealRunConfig: sealWorkflowRunConfig,
     unsealRunConfig: unsealWorkflowRunConfig,
+    readRecordedProviderDefaults: readRecordedRunDefaults,
     // App mode: resolve fresh installation tokens for subprocess env. PAT mode:
     // undefined → engine falls back to env inheritance, preserving legacy
     // behaviour for solo installs.
@@ -652,7 +653,6 @@ export function createWorkflowDeps(
           // Exact decrypted values travel
           // beside that bag only so the workflow subprocess boundary can scrub echoed
           // file-delivered credentials without knowing provider-specific file shapes.
-          isPerUserProviderKeysEnabled: () => isPerUserProviderKeysEnabled(),
           getUserProviderCredential: async (userId, vendor) => {
             const [row] = await requiredCredentialRows(userId, [vendor]);
             return row
@@ -712,6 +712,6 @@ export function createWorkflowDeps(
           getUserAiPrefs: requireUserAiPrefs,
         }
       : // Files hold no stored credentials; providers authenticate through native configuration.
-        { isPerUserProviderKeysEnabled: () => isPerUserProviderKeysEnabled() }),
+        {}),
   };
 }
