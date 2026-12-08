@@ -62,31 +62,59 @@ export function parseConfigLenient<T extends z.ZodType>(
   provider: string
 ): z.output<T> {
   const dropped: string[] = [];
-  const data = pruneToSchema(schema, structuredClone(raw), dropped);
+  const parsed = pruneToSchema(schema, structuredClone(raw), dropped, false);
+  if (!parsed.success) dropped.push('<all>');
+  const data = parsed.success ? parsed.data : schema.parse({});
   if (dropped.length > 0) {
     getLog().warn({ provider, fields: dropped }, 'provider.config_invalid_fields_dropped');
   }
   return data;
 }
 
+/**
+ * `raw` without the keys `schema` does not declare, at any level. Every other value is kept,
+ * so the caller's own parse still refuses an invalid one. Reads a record a newer binary may
+ * have written with keys this one does not know; logs the dropped paths, never their values.
+ */
+export function withoutUndeclaredKeys(
+  schema: z.ZodType,
+  raw: Record<string, unknown>,
+  provider: string
+): Record<string, unknown> {
+  const dropped: string[] = [];
+  const value = structuredClone(raw);
+  pruneToSchema(schema, value, dropped, true);
+  if (dropped.length > 0) {
+    getLog().debug(
+      { provider, fields: dropped },
+      'provider.recorded_config_undeclared_fields_dropped'
+    );
+  }
+  return value;
+}
+
+/**
+ * Removes, in place, what `schema` refuses in `value` until it parses or nothing more can be
+ * removed. With `undeclaredOnly`, only unrecognized keys are removed.
+ */
 function pruneToSchema<T extends z.ZodType>(
   schema: T,
   value: unknown,
-  dropped: string[]
-): z.output<T> {
+  dropped: string[],
+  undeclaredOnly: boolean
+): z.ZodSafeParseResult<z.output<T>> {
   for (;;) {
     const parsed = schema.safeParse(value);
-    if (parsed.success) return parsed.data;
+    if (parsed.success) return parsed;
     const paths = parsed.error.issues.flatMap(issue =>
       issue.code === 'unrecognized_keys'
         ? issue.keys.map(key => [...issue.path, key])
-        : [issue.path]
+        : undeclaredOnly
+          ? []
+          : [issue.path]
     );
     const removed = paths.sort(compareRemovalOrder).filter(path => removeAt(value, path));
     dropped.push(...removed.map(path => path.map(String).join('.')));
-    if (removed.length === 0) {
-      dropped.push('<all>');
-      return schema.parse({});
-    }
+    if (removed.length === 0) return parsed;
   }
 }

@@ -92,9 +92,12 @@ export type ProviderDefaults = Record<string, unknown>;
  * `install` validates global/repository defaults; `run` validates a per-run layer.
  * `snapshot` projects JSON-compatible run defaults without credentials or
  * provider-native and process-owned settings. Providers own which settings have
- * run-lifetime meaning.
+ * run-lifetime meaning. `recorded` reads run defaults a run recorded, possibly
+ * written by a newer binary: it follows the `run` rules, except that keys the
+ * provider does not declare are dropped at every level instead of refused. The
+ * host derives it from the `run` schema; a plugin never receives it.
  */
-export type ProviderConfigScope = 'install' | 'run' | 'snapshot';
+export type ProviderConfigScope = 'install' | 'run' | 'snapshot' | 'recorded';
 
 /** Validate, normalize, and project defaults according to their owning scope. */
 export type ProviderConfigParser = (

@@ -55,13 +55,20 @@ export function readRunAiConfigurationSnapshot(
         effective: { defaultProvider: parsed.data.baseAiProfile.defaultProvider, aliases: {} },
       },
     });
-    for (const [provider, defaults] of Object.entries(parsed.data.assistants)) {
-      requireProvider(providers, provider).parseConfig(defaults, 'run');
-    }
+    // Returned as parsed, so a provider setting this binary does not know never reaches the run.
+    const assistants = Object.fromEntries(
+      Object.entries(parsed.data.assistants).map(([provider, defaults]) => [
+        provider,
+        requireProvider(providers, provider).parseConfig(defaults, 'recorded'),
+      ])
+    );
+    return {
+      ...parsed.data,
+      assistants: runAiConfigurationSnapshotSchema.shape.assistants.parse(assistants),
+    };
   } catch {
     throw new Error('Recorded run AI configuration has unavailable or invalid provider defaults.');
   }
-  return parsed.data;
 }
 
 export function restoreRunAiConfigurationDefaults(

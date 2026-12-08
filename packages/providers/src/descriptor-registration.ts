@@ -13,6 +13,7 @@ import {
 } from '@archon/provider-contract/plugin';
 import { normalizeCredentialVendor } from './credential-catalog';
 import { configErrorMessageAt, modelConfigSchema, scopedConfigSchema } from './scoped-config';
+import { withoutUndeclaredKeys } from './shared/run-config';
 
 /**
  * A provider's registration from its plugin descriptor: the one place a provider's config
@@ -70,8 +71,12 @@ export function descriptorRegistration(
       },
     },
     parseConfig(raw, scope): ProviderDefaults {
-      const { json, validator } = schemas[scope];
-      const parsed = validator.safeParse(raw);
+      // A recorded run's defaults may come from a newer binary: read them by the run rules,
+      // with keys this provider does not declare dropped rather than refused.
+      const { json, validator } = schemas[scope === 'recorded' ? 'run' : scope];
+      const parsed = validator.safeParse(
+        scope === 'recorded' ? withoutUndeclaredKeys(validator, raw, descriptor.id) : raw
+      );
       if (!parsed.success) {
         const issue = parsed.error.issues[0];
         const path = [

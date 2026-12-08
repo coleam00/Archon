@@ -29,9 +29,9 @@ function hostError(
 }
 
 function declaredMessage(
-  schemas: Record<ProviderConfigScope, z.ZodType>,
+  schemas: Record<'install' | 'run' | 'snapshot', z.ZodType>,
   raw: Record<string, unknown>,
-  scope: ProviderConfigScope
+  scope: 'install' | 'run' | 'snapshot'
 ): string {
   const parsed = schemas[scope].safeParse(raw);
   if (parsed.success) throw new Error('the provider schema accepted the config');
@@ -77,6 +77,34 @@ describe('the host reports the message a provider schema declares', () => {
       expect(error.fieldPath).toBe(fieldPath);
       expect(error.message).not.toContain(secret);
     }
+  });
+});
+
+describe('a recorded run reads its defaults by the run rules, dropping undeclared keys', () => {
+  const registration = (descriptor: ProviderPluginDescriptor) =>
+    descriptorRegistration(JSON.parse(JSON.stringify(descriptor)), () => {
+      throw new Error('not started');
+    });
+
+  test('an undeclared key is dropped at every level, and refused for a run', () => {
+    const claudeConfig = registration(claude).parseConfig(
+      { model: 'sonnet', extra: 1 },
+      'recorded'
+    );
+    expect(claudeConfig).toEqual({ model: 'sonnet' });
+    const piConfig = registration(pi).parseConfig(
+      { model: 'openai/gpt', nodes: { x: { interactive: false, extra: 1 } } },
+      'recorded'
+    );
+    expect(piConfig).toEqual({ model: 'openai/gpt', nodes: { x: { interactive: false } } });
+    expect(hostError(claude, { model: 'sonnet', extra: 1 }, 'run').fieldPath).toBe('extra');
+  });
+
+  test('a declared value is still refused with its declared message', () => {
+    expect(hostError(claude, { model: '  ', extra: 1 }, 'recorded')).toEqual({
+      fieldPath: 'model',
+      message: declaredMessage(claudeSchemas, { model: '  ' }, 'run'),
+    });
   });
 });
 

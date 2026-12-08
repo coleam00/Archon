@@ -72,17 +72,22 @@ test('absence is legacy; malformed and unsupported snapshots fail without disclo
     buildAiProfile('claude'),
     {}
   );
-  for (const defaults of [
-    { env: { API_KEY: 'secret' } },
-    { maxConcurrent: 3 },
-    { apiKey: 'secret' },
-  ]) {
+  // Settings Pi declares but refuses for a run stay refused; a key Pi does not declare is dropped.
+  for (const defaults of [{ env: { API_KEY: 'secret' } }, { maxConcurrent: 3 }]) {
     expect(() =>
       readRunAiConfigurationSnapshot(providerRegistry, {
         ai_configuration: { ...snapshot, assistants: { ...snapshot.assistants, pi: defaults } },
       })
     ).toThrow('invalid provider defaults');
   }
+  expect(
+    readRunAiConfigurationSnapshot(providerRegistry, {
+      ai_configuration: {
+        ...snapshot,
+        assistants: { ...snapshot.assistants, pi: { model: 'openai/gpt', apiKey: 'secret' } },
+      },
+    })?.assistants.pi
+  ).toEqual({ model: 'openai/gpt' });
 });
 
 test('saved AI omissions remain omissions while native and process settings refresh', () => {
