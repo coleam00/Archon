@@ -1,10 +1,12 @@
-import { matchesForgeOperationResponse } from './response-match';
+import { matchesCommitChecks, matchesForgeOperationResponse } from './response-match';
+import type { SettledChecksResult } from './events';
 import {
   forgeResponseSchema,
   mutationTarget,
   type ChecksState,
   type CheckObservation,
   type ChecksObservation,
+  settledChecks,
   type ForgeMutationFailure,
   type ForgeMutationRequest,
   type ForgeRequest,
@@ -13,15 +15,25 @@ import {
   type RepoOverview,
 } from './operations';
 
+type ChecksReadRequest = Extract<ForgeRequest, { op: 'checks.state' | 'checks.commit' }>;
+type ChecksReadResult = Extract<ForgeResponse, { ok: true }>['result'];
+
+/**
+ * A controlled repository and what a checks read of it must answer: the checks at a pull
+ * request (`checks.state`), or at a commit or branch head (`checks.commit`). `settled`, when
+ * given, is what `settledChecks` must make of the answer, so a case proves the verdict a
+ * wait will reach, not only the facts.
+ */
 export interface ForgeReadConformanceCase {
   name: string;
-  request: Extract<ForgeRequest, { op: 'checks.state' }>;
+  request: ChecksReadRequest;
   expected: {
     revision: string;
     state: ChecksState;
     units: readonly (Pick<CheckObservation['unit'], 'kind' | 'id'> &
       Pick<CheckObservation, 'rerun'>)[];
     approvalPending?: ChecksObservation['approvalPending'];
+    settled?: SettledChecksResult | null;
   };
 }
 
@@ -33,17 +45,21 @@ export async function runForgeReadConformance(
   const failures: string[] = [];
   for (const fixture of cases) {
     const parsed = forgeResponseSchema.safeParse(await invoke(fixture.request));
-    if (!parsed.success || !parsed.data.ok || parsed.data.result.op !== 'checks.state') {
+    const response = parsed.success && parsed.data.ok ? parsed.data : undefined;
+    const result = response?.result;
+    if (
+      !response ||
+      !result ||
+      (result.op !== 'checks.state' && result.op !== 'checks.commit') ||
+      result.op !== fixture.request.op
+    ) {
       failures.push(`${fixture.name}: no valid check observation`);
       continue;
     }
-    const response = parsed.data;
-    const value = parsed.data.result.value;
+    const value = result.value;
     if (
       response.operationId !== fixture.request.operationId ||
-      value.ref.number !== fixture.request.ref.number ||
-      value.ref.repo.host !== fixture.request.ref.repo.host ||
-      value.ref.repo.path !== fixture.request.ref.repo.path ||
+      !answersTarget(fixture.request, result) ||
       value.revision !== fixture.expected.revision ||
       value.summary.state !== fixture.expected.state
     ) {
@@ -54,14 +70,32 @@ export async function runForgeReadConformance(
       value.approvalPending !== fixture.expected.approvalPending
     )
       failures.push(`${fixture.name}: approval evidence differs`);
+    if (fixture.expected.settled !== undefined && settledChecks(value) !== fixture.expected.settled)
+      failures.push(`${fixture.name}: settled verdict differs`);
     checkExpectedUnits(fixture, value, failures);
   }
   return failures;
 }
 
+/**
+ * Whether a checks answer is about what the request names. A commit read is held to the
+ * host's own rule, so a plugin that ignores a named branch, or answers it without the set
+ * that branch requires, fails here as it would at the host.
+ */
+function answersTarget(request: ChecksReadRequest, result: ChecksReadResult): boolean {
+  if (request.op === 'checks.commit')
+    return result.op === 'checks.commit' && matchesCommitChecks(request, result.value);
+  return (
+    result.op === 'checks.state' &&
+    result.value.ref.number === request.ref.number &&
+    result.value.ref.repo.host === request.ref.repo.host &&
+    result.value.ref.repo.path === request.ref.repo.path
+  );
+}
+
 function checkExpectedUnits(
   fixture: ForgeReadConformanceCase,
-  value: ChecksObservation,
+  value: { units: readonly CheckObservation[] },
   failures: string[]
 ): void {
   for (const expected of fixture.expected.units) {

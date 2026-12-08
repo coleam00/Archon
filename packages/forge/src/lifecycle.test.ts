@@ -701,6 +701,12 @@ describe('review threads and issue bodies', () => {
       repo: ref.repo,
       at: { kind: 'revision', revision: 'asked' },
     },
+    {
+      operationId: 'checks-2',
+      op: 'checks.commit',
+      repo: ref.repo,
+      at: { kind: 'branch', name: 'release' },
+    },
     { operationId: 'merge-state-1', op: 'pr.merge-state', ref },
     { operationId: 'file-1', op: 'repo.file', repo: ref.repo, path: 'src/a.ts', revision: 'asked' },
   ] satisfies ForgeRequest[])('a $op read that answers the request is accepted', async request => {
@@ -714,6 +720,12 @@ describe('review threads and issue bodies', () => {
       repo: ref.repo,
       at: { kind: 'revision', revision: 'asked' },
     },
+    {
+      operationId: 'checks-2',
+      op: 'checks.commit',
+      repo: ref.repo,
+      at: { kind: 'branch', name: 'release' },
+    },
     { operationId: 'merge-state-1', op: 'pr.merge-state', ref },
     { operationId: 'file-1', op: 'repo.file', repo: ref.repo, path: 'src/a.ts', revision: 'asked' },
   ] satisfies ForgeRequest[])(
@@ -725,6 +737,19 @@ describe('review threads and issue bodies', () => {
       });
     }
   );
+
+  test('a plugin answering a named branch without its required set is an invalid response', async () => {
+    const { response } = await dispatch(
+      {
+        operationId: 'checks-2',
+        op: 'checks.commit',
+        repo: ref.repo,
+        at: { kind: 'branch', name: 'release' },
+      },
+      'no-required'
+    );
+    expect(response).toMatchObject({ ok: false, error: { kind: 'invalid_response' } });
+  });
 
   test('a plugin answering merge state in the pre-base shape is told which field is missing', async () => {
     const { response } = await dispatch(

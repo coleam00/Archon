@@ -451,6 +451,47 @@ test('passes the public read conformance kit for an external-status-only reposit
   expect(failures).toEqual([]);
 });
 
+test('passes the public read conformance kit for the head of an unprotected branch', async () => {
+  const { runForgeReadConformance } = await import('@archon/forge/conformance');
+  const repo = { host: 'github.com', path: 'owner/repo' };
+  const failures = await runForgeReadConformance(
+    request =>
+      handleGithubOperation(request, {
+        token: 'fixture',
+        fetch: async input => {
+          const url = String(input);
+          if (url.endsWith('/graphql'))
+            return json({
+              data: { repository: { ref: { name: 'release', target: { oid: 'release-head' } } } },
+            });
+          if (url.endsWith('/branches/release')) return json({});
+          if (url.includes('/rules/branches/')) return json([]);
+          if (url.includes('/actions/runs')) return json({ total_count: 0, workflow_runs: [] });
+          if (url.includes('/check-runs')) return json({ check_runs: [] });
+          return json([{ id: 55, context: 'external/status', state: 'success' }]);
+        },
+      }),
+    [
+      {
+        name: 'release head',
+        request: {
+          operationId: 'conformance',
+          op: 'checks.commit',
+          repo,
+          at: { kind: 'branch', name: 'release' },
+        },
+        expected: {
+          revision: 'release-head',
+          state: 'green',
+          units: [{ kind: 'commit_status', id: '55' }],
+          settled: 'green',
+        },
+      },
+    ]
+  );
+  expect(failures).toEqual([]);
+});
+
 test('passes the pr.head conformance kit for a same-repository and a fork pull request', async () => {
   const { runForgePrHeadConformance } = await import('@archon/forge/conformance');
   const repo = { host: 'github.com', path: 'archon/test' };
