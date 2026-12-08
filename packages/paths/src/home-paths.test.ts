@@ -1,4 +1,4 @@
-import { describe, test, expect, beforeEach, afterEach } from 'bun:test';
+import { describe, test, expect, beforeAll, beforeEach, afterAll, afterEach } from 'bun:test';
 import { homedir, tmpdir } from 'os';
 import { join, posix, sep, win32 } from 'path';
 import { existsSync, readFileSync } from 'fs';
@@ -137,17 +137,17 @@ describe('home-paths', () => {
 
   describe('ARCHON_HOME_INPUT_KEYS', () => {
     // usePathEnvSnapshot (top of this file) restores every home input after each test.
-    // Bun runs a file's tests in order, so the second sees what the first left behind.
+    // The check runs in afterAll so the test still proves it when run alone by name.
     const before: Record<string, string | undefined> = {};
-    test('usePathEnvSnapshot: a test changes every home input', () => {
-      for (const key of ARCHON_HOME_INPUT_KEYS) {
-        before[key] = process.env[key];
-        process.env[key] = `leaked-${key}`;
-      }
+    beforeAll(() => {
+      for (const key of ARCHON_HOME_INPUT_KEYS) before[key] = process.env[key];
+    });
+    afterAll(() => {
+      for (const key of ARCHON_HOME_INPUT_KEYS) expect(process.env[key]).toBe(before[key]);
     });
 
-    test('usePathEnvSnapshot: the next test sees every home input restored', () => {
-      for (const key of ARCHON_HOME_INPUT_KEYS) expect(process.env[key]).toBe(before[key]);
+    test('usePathEnvSnapshot restores every home input a test changes', () => {
+      for (const key of ARCHON_HOME_INPUT_KEYS) process.env[key] = `leaked-${key}`;
     });
 
     function keysRead(env: NodeJS.ProcessEnv): Set<string> {
