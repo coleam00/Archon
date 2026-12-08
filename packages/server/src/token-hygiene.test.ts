@@ -19,17 +19,19 @@
  * and an Octokit client's `auth` are the path's job; this file checks only what the path
  * prints, logs, returns as a failure, or throws.
  *
- * Failure fixtures echo the token back the way git, `gh`, plugins and GitHub can: the fake
- * GitHub's git endpoint answers a failing clone with a protocol error that names the
- * password it was sent, and its API answers 401 with the Authorization header in the body.
- * A failure branch only passes when the path keeps that echo out of its output.
+ * Failure fixtures echo the token back the way git, `gh`, curl and plugins can: the `git`
+ * stub fails a clone or remote read with a protocol error naming the password git was given,
+ * and the `gh`, `curl` and plugin stubs print the token they hold. A failure branch only
+ * passes when the path keeps that echo out of its output.
  *
  * Tokens are never registered for masking here: production registers at mint or
  * selection, and pre-registering would hide a missing registration.
  *
- * Everything runs against loopback fixtures: a fake GitHub Enterprise host (`GITHUB_URL`)
- * on 127.0.0.1 serving git and the REST API, and `gh` and forge plugin scripts on a temp
- * PATH. No `mock.module`, so this file shares a process with nothing it could pollute.
+ * Nothing touches a network or a socket. `GITHUB_URL` names a GitHub Enterprise host that
+ * exists only in the fixtures: a `fetch` stub answers its REST API, and scripts on a temp PATH
+ * stand in for `git` (for that host only; every other git call runs the real git), `gh`,
+ * `curl` and the forge plugin. No `mock.module`, so this file shares a process with nothing
+ * it could pollute.
  */
 import { afterAll, beforeAll, describe, spyOn, test } from 'bun:test';
 import { generateKeyPairSync } from 'node:crypto';
@@ -83,10 +85,10 @@ let binDir: string;
 let pluginCommand: string;
 let fixtureDir: string;
 let privateKey: string;
-let server: ReturnType<typeof Bun.serve>;
-let webUrl: string;
-let ghe: string;
-let barePath: string;
+let fetchStub: { mockRestore(): void };
+/** The GitHub Enterprise host the fixtures stand in for. */
+const ghe = 'github.hygiene.test';
+const webUrl = `http://${ghe}`;
 
 /** What the fake GitHub answers; each case sets what it needs. */
 const fake = {
@@ -94,35 +96,13 @@ const fake = {
   appToken: '',
   /** `refuse` answers the installation-token request with GitHub's 403. */
   mint: 'ok' as 'ok' | 'refuse',
-  git: 'ok' as 'ok' | 'deny' | 'echo',
   api: 'ok' as 'ok' | 'refuse',
-  /**
-   * What `/internal/git-credential` answers the installed credential helper: the token, a
-   * 500 whose body names it, or a 200 that names it without the `token` field.
-   */
-  credential: 'ok' as 'ok' | 'fail' | 'shapeless',
 };
 
-const pkt = (line: string): string => (line.length + 4).toString(16).padStart(4, '0') + line;
-
-/** The password of a Basic or the token of a Bearer/token Authorization header. */
-function presented(request: Request): string {
-  const header = request.headers.get('authorization') ?? '';
-  if (header.startsWith('Basic ')) {
-    return Buffer.from(header.slice(6), 'base64').toString().split(':').slice(1).join(':');
-  }
-  return header.replace(/^(?:token|bearer) /i, '');
-}
-
-function fakeGitHub(request: Request): Response | Promise<Response> {
+/** The fake host's REST API, as the `fetch` stub answers it. */
+function fakeGitHub(request: Request): Response {
   const url = new URL(request.url);
   const path = url.pathname;
-  if (path === '/internal/git-credential') {
-    if (fake.credential === 'ok') return Response.json({ token: fake.appToken });
-    if (fake.credential === 'fail')
-      return new Response(`no token: ${fake.appToken} expired`, { status: 500 });
-    return Response.json({ tok: fake.appToken });
-  }
   if (path.startsWith('/api/v3/')) {
     const api = path.slice('/api/v3'.length);
     if (/^\/repos\/[^/]+\/[^/]+\/installation$/.test(api)) return Response.json({ id: 1 });
@@ -145,28 +125,58 @@ function fakeGitHub(request: Request): Response | Promise<Response> {
     if (api.endsWith('/comments')) return Response.json({ id: 1, html_url: `${webUrl}/c/1` });
     return Response.json({});
   }
-  // Git over HTTP: the first request carries no credential and is challenged.
-  if (!request.headers.get('authorization')) {
-    return new Response('auth', {
-      status: 401,
-      headers: { 'WWW-Authenticate': 'Basic realm="fake-github"' },
-    });
-  }
-  if (fake.git === 'deny') return new Response('denied', { status: 403 });
-  if (fake.git === 'echo') {
-    // A smart-HTTP protocol error, which git prints as `fatal: remote error: ...`.
-    return new Response(
-      `${pkt('# service=git-upload-pack\n')}0000${pkt(`ERR credential ${presented(request)} rejected\n`)}`,
-      { headers: { 'Content-Type': 'application/x-git-upload-pack-advertisement' } }
-    );
-  }
-  // Dumb HTTP from the bare fixture; `/<owner>/<repo>.git/...` all serve the same repo.
-  const rest = path.replace(/^\/[^/]+\/[^/]+\.git\//, '');
-  const file = Bun.file(join(barePath, rest));
-  return file
-    .exists()
-    .then(found => (found ? new Response(file) : new Response('not found', { status: 404 })));
+  return Response.json({ message: 'Not Found' }, { status: 404 });
 }
+
+/**
+ * `git` for the fake host. A clone or `ls-remote` of a fake-host URL fails as the git-mode
+ * file says: denied with git's 403 message, or with a protocol error echoing the password
+ * git was handed (Archon passes it in ARCHON_GIT_PASSWORD to its credential helper). In `ok`
+ * mode it runs against the bare fixture repository instead, and a clone keeps the fake-host
+ * URL as its origin. Every other call is the real git.
+ */
+const gitScript = (realGit: string, dir: string): string => `#!/bin/sh
+real='${realGit}'
+dir='${dir}'
+url=''
+op=''
+for a in "$@"; do
+  case "$a" in
+    clone|ls-remote) [ -z "$op" ] && op="$a" ;;
+    '${webUrl}'/*) url="$a" ;;
+  esac
+done
+[ -n "$url" ] && [ -n "$op" ] || exec "$real" "$@"
+case "$(cat "$dir/git-mode")" in
+  deny) echo "fatal: unable to access '$url/': The requested URL returned error: 403" >&2; exit 128 ;;
+  echo) echo "fatal: remote error: credential $ARCHON_GIT_PASSWORD rejected" >&2; exit 128 ;;
+esac
+target=''
+for a in "$@"; do
+  shift
+  if [ "$a" = "$url" ]; then set -- "$@" "$dir/served.git"; else set -- "$@" "$a"; fi
+  target="$a"
+done
+"$real" "$@" || exit
+[ "$op" = clone ] && exec "$real" -C "$target" remote set-url origin "$url"
+exit 0
+`;
+
+/**
+ * `curl` as the installed git-credential-archon helper calls it, answering for Archon's
+ * internal endpoint as the credential-mode file says: the token, a failure that names it
+ * (curl -f exits 22 and prints to stderr), or an answer naming it without the `token` field.
+ */
+const curlScript = (dir: string): string => `#!/bin/sh
+dir='${dir}'
+cat >/dev/null
+token=$(cat "$dir/credential-token")
+case "$(cat "$dir/credential-mode")" in
+  ok) printf '{"token":"%s"}' "$token" ;;
+  fail) echo "curl: (22) The requested URL returned error: 500 (token $token expired)" >&2; exit 22 ;;
+  *) printf '{"tok":"%s"}' "$token" ;;
+esac
+`;
 
 /** A GitHub forge plugin claiming github.com and the fake Enterprise host. */
 const pluginScript = (dir: string, enterprise: string): string => `
@@ -236,8 +246,17 @@ beforeAll(async () => {
   binDir = join(root, 'bin');
   mkdirSync(fixtureDir);
   mkdirSync(binDir);
-  writeFileSync(join(binDir, 'gh'), ghScript(fixtureDir));
-  chmodSync(join(binDir, 'gh'), 0o755);
+  const realGit = Bun.which('git');
+  if (!realGit) throw new Error('git is required');
+  const stubs = {
+    gh: ghScript(fixtureDir),
+    git: gitScript(realGit, fixtureDir),
+    curl: curlScript(fixtureDir),
+  };
+  for (const [name, script] of Object.entries(stubs)) {
+    writeFileSync(join(binDir, name), script);
+    chmodSync(join(binDir, name), 0o755);
+  }
   pluginCommand = join(binDir, 'archon-forge-github');
   writeFileSync(
     pluginCommand,
@@ -250,9 +269,9 @@ beforeAll(async () => {
     publicKeyEncoding: { type: 'spki', format: 'pem' },
   }).privateKey;
 
-  // A one-commit bare repository served over dumb HTTP.
+  // The one-commit bare repository the `git` stub clones from.
   const work = join(root, 'work');
-  barePath = join(root, 'served.git');
+  const barePath = join(fixtureDir, 'served.git');
   await run(['init', '-q', '-b', 'main', work]);
   writeFileSync(join(work, 'README.md'), 'fixture\n');
   await run(['add', '.'], work);
@@ -261,16 +280,19 @@ beforeAll(async () => {
     work
   );
   await run(['clone', '-q', '--bare', work, barePath]);
-  await run(['update-server-info'], barePath);
 
-  server = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch: fakeGitHub });
-  webUrl = `http://127.0.0.1:${String(server.port)}`;
-  ghe = `127.0.0.1:${String(server.port)}`;
+  const answer = async (input: string | URL | Request, init?: RequestInit): Promise<Response> =>
+    fakeGitHub(
+      input instanceof Request ? new Request(input, init) : new Request(String(input), init)
+    );
+  fetchStub = spyOn(globalThis, 'fetch').mockImplementation(
+    Object.assign(answer, { preconnect: globalThis.fetch.preconnect })
+  );
   writeFileSync(join(root, 'plugin.ts'), pluginScript(fixtureDir, ghe));
 });
 
 afterAll(async () => {
-  server.stop(true);
+  fetchStub.mockRestore();
   await removeTempTree(root);
 });
 
@@ -490,7 +512,10 @@ async function failingRewrite(
   }
 }
 
-function setMode(name: 'plugin-mode' | 'gh-mode', mode: 'ok' | 'fail'): void {
+function setMode(
+  name: 'plugin-mode' | 'gh-mode' | 'git-mode' | 'credential-mode' | 'credential-token',
+  mode: string
+): void {
   writeFileSync(join(fixtureDir, name), mode);
 }
 
@@ -596,7 +621,7 @@ const PATHS: TokenPath[] = [
           forms: ALL_FORMS,
           run: async (token: string, form: GitHubTokenForm, captured: CapturedOutput) => {
             supply(form, token);
-            fake.git = mode;
+            setMode('git-mode', mode);
             const target = join(process.env.ARCHON_HOME ?? '', 'checkout', 'acme', 'widget');
             const ready = ensureRepoReady(
               webUrl,
@@ -628,7 +653,7 @@ const PATHS: TokenPath[] = [
             forms: ALL_FORMS,
             run: async (token: string, form: GitHubTokenForm, captured: CapturedOutput) => {
               supply(form, token);
-              fake.git = mode;
+              setMode('git-mode', mode);
               const cloned = clone.cloneRepository(
                 cloneStore(),
                 `${webUrl}/acme/widget.git`,
@@ -647,7 +672,7 @@ const PATHS: TokenPath[] = [
             forms: ALL_FORMS,
             run: async (token: string, form: GitHubTokenForm, captured: CapturedOutput) => {
               supply(form, token);
-              fake.git = mode;
+              setMode('git-mode', mode);
               const inspection = await clone.inspectProjectBaseBranch(
                 { url: `${webUrl}/acme/widget.git` },
                 form === 'app' ? { githubAppAuth: appProvider() } : {}
@@ -883,8 +908,8 @@ const PATHS: TokenPath[] = [
           {
             forms: ['app'] as const,
             run: async (token: string, _form: GitHubTokenForm, captured: CapturedOutput) => {
-              fake.appToken = token;
-              fake.credential = mode;
+              setMode('credential-token', token);
+              setMode('credential-mode', mode);
               const helper = Bun.spawn(['sh', installCredentialHelperScript(), 'get'], {
                 stdin: new TextEncoder().encode(
                   `protocol=http\nhost=${ghe}\npath=acme/widget.git\n\n`
@@ -893,7 +918,8 @@ const PATHS: TokenPath[] = [
                 stderr: 'pipe',
                 env: {
                   PATH: process.env.PATH,
-                  ARCHON_PORT: String(server.port),
+                  // The `curl` stub answers; the port only has to be valid.
+                  ARCHON_PORT: '3090',
                   ARCHON_GIT_CREDENTIAL: formatGitCredential(newGitCredential('engine')),
                 },
               });
@@ -1011,7 +1037,8 @@ describe('no GitHub token path prints a token', () => {
   test.each(CASES)('$where', async ({ where, form, run }) => {
     const home = mkdtempSync(join(root, 'home-'));
     caseEnv(home);
-    Object.assign(fake, { appToken: '', mint: 'ok', git: 'ok', api: 'ok', credential: 'ok' });
+    Object.assign(fake, { appToken: '', mint: 'ok', api: 'ok' });
+    setMode('git-mode', 'ok');
     registerGitHubAppAuthProvider(null);
     const token = githubTokenSentinel(form, where);
     const others: string[] = [];

@@ -31,7 +31,9 @@ import { serializeEnv } from './setup-env';
 const fixture = new GitHubSetupFixture();
 
 let root: string;
-let server: ReturnType<typeof Bun.serve>;
+let fetchStub: { mockRestore(): void };
+/** A GitHub Enterprise host that exists only in the `fetch` stub. */
+const GITHUB_URL = 'http://github.hygiene.test';
 /** What the fake GitHub's `/user` answers after the device flow. */
 let profile: 'ok' | 'refuse' = 'ok';
 /** The token the fake device flow grants. */
@@ -39,37 +41,39 @@ let granted = '';
 
 beforeAll(() => {
   root = mkdtempSync(join(tmpdir(), 'cli-token-hygiene-'));
-  server = Bun.serve({
-    port: 0,
-    hostname: '127.0.0.1',
-    fetch(request) {
-      const { pathname } = new URL(request.url);
-      if (pathname === '/login/device/code') {
-        return Response.json({
-          device_code: 'device',
-          user_code: 'ABCD-EFGH',
-          verification_uri: 'http://127.0.0.1/device',
-          expires_in: 900,
-          interval: 1,
-        });
-      }
-      if (pathname === '/login/oauth/access_token') {
-        return Response.json({ access_token: granted, token_type: 'bearer', scope: '' });
-      }
-      if (pathname === '/api/v3/user' && profile === 'ok') {
-        return Response.json({ login: 'octo', id: 7, name: 'Octo', email: null });
-      }
-      // A refusal that echoes the credential it was sent.
-      return Response.json(
-        { message: `Bad credentials: ${request.headers.get('authorization')}` },
-        { status: 401 }
-      );
-    },
-  });
+  // GitHub's device flow and `/user`, answered in process: no listener, no network.
+  const answer = async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
+    const request =
+      input instanceof Request ? new Request(input, init) : new Request(String(input), init);
+    const { pathname } = new URL(request.url);
+    if (pathname === '/login/device/code') {
+      return Response.json({
+        device_code: 'device',
+        user_code: 'ABCD-EFGH',
+        verification_uri: `${GITHUB_URL}/device`,
+        expires_in: 900,
+        interval: 1,
+      });
+    }
+    if (pathname === '/login/oauth/access_token') {
+      return Response.json({ access_token: granted, token_type: 'bearer', scope: '' });
+    }
+    if (pathname === '/api/v3/user' && profile === 'ok') {
+      return Response.json({ login: 'octo', id: 7, name: 'Octo', email: null });
+    }
+    // A refusal that echoes the credential it was sent.
+    return Response.json(
+      { message: `Bad credentials: ${request.headers.get('authorization')}` },
+      { status: 401 }
+    );
+  };
+  fetchStub = spyOn(globalThis, 'fetch').mockImplementation(
+    Object.assign(answer, { preconnect: globalThis.fetch.preconnect })
+  );
 });
 
 afterAll(async () => {
-  server.stop(true);
+  fetchStub.mockRestore();
   await removeTempTree(root);
 });
 
@@ -90,7 +94,7 @@ function authGithub() {
   const home = mkdtempSync(join(root, 'home-'));
   return captureCli(['auth', 'github'], {
     ARCHON_HOME: home,
-    GITHUB_URL: `http://127.0.0.1:${String(server.port)}`,
+    GITHUB_URL,
     GITHUB_APP_ID: '123',
     GITHUB_APP_CLIENT_ID: 'Iv1.hygiene',
     TOKEN_ENCRYPTION_KEY: 'a'.repeat(64),

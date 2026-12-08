@@ -10,7 +10,7 @@ import { rm } from 'node:fs/promises';
 import { format } from 'node:util';
 import pino from 'pino';
 import { ARCHON_HOME_INPUT_KEYS } from './home-paths';
-import { rootLogger, setLogSink } from './logger';
+import { type LogDestination, rootLogger, setLogSink } from './logger';
 import { NETWORK_GUARD_ENV } from './network-guard';
 
 /**
@@ -171,9 +171,9 @@ export function captureStubLogOutput(
 ): { output(): string; restore(): void } {
   const lines: string[] = [];
   // Lines still reach the sink this one replaces, so an enclosing `captureOutput` sees them.
-  const previousSink = setLogSink(line => {
+  const previousSink = setLogSink((line, destination) => {
     lines.push(line);
-    previousSink?.(line);
+    previousSink?.(line, destination);
   });
   const realLog = rootLogger.child({}, { level: 'trace' });
   const spies = STUB_LOG_LEVELS.map(level =>
@@ -205,7 +205,25 @@ export type OutputChannel =
 
 const CONSOLE_METHODS = ['log', 'info', 'warn', 'error', 'debug'] as const;
 
-type CapturedEntry = { channel: OutputChannel; text: string };
+/**
+ * The stream a reader sees each write on: `returned` for text a test records, otherwise the
+ * process stream the write went to.
+ */
+export type CapturedStream = LogDestination | 'returned';
+
+type CapturedEntry = { channel: OutputChannel; stream: CapturedStream; text: string };
+
+/**
+ * Where each `console` method prints in Bun. Log lines are not listed: the logger says where
+ * each line goes as it writes it (see `setLogSink`).
+ */
+const CONSOLE_STREAM: Record<(typeof CONSOLE_METHODS)[number], LogDestination> = {
+  log: 'stdout',
+  info: 'stdout',
+  debug: 'stdout',
+  warn: 'stderr',
+  error: 'stderr',
+};
 
 /** The entries of every capture not yet restored; each write goes to all of them. */
 const openCaptures = new Set<CapturedEntry[]>();
@@ -236,14 +254,14 @@ export interface CapturedOutput {
 export function captureOutput(): CapturedOutput {
   const entries: CapturedEntry[] = [];
   openCaptures.add(entries);
-  const keep = (channel: OutputChannel, text: string): void => {
-    for (const open of openCaptures) open.push({ channel, text });
+  const keep = (channel: OutputChannel, stream: CapturedStream, text: string): void => {
+    for (const open of openCaptures) open.push({ channel, stream, text });
   };
-  const savedSink = setLogSink(line => keep('log', line));
+  const savedSink = setLogSink((line, destination) => keep('log', destination, line));
   const savedConsole = CONSOLE_METHODS.map(method => [method, console[method]] as const);
   for (const method of CONSOLE_METHODS) {
     console[method] = (...args: unknown[]): void =>
-      keep(`console.${method}`, `${format(...args)}\n`);
+      keep(`console.${method}`, CONSOLE_STREAM[method], `${format(...args)}\n`);
   }
   const streams = [
     ['stdout', process.stdout],
@@ -256,7 +274,11 @@ export function captureOutput(): CapturedOutput {
       encodingOrCallback?: unknown,
       callback?: () => void
     ): boolean => {
-      keep(channel, typeof chunk === 'string' ? chunk : Buffer.from(chunk).toString('utf8'));
+      keep(
+        channel,
+        channel,
+        typeof chunk === 'string' ? chunk : Buffer.from(chunk).toString('utf8')
+      );
       // A writer may await the callback.
       (typeof encodingOrCallback === 'function'
         ? (encodingOrCallback as () => void)
@@ -266,7 +288,7 @@ export function captureOutput(): CapturedOutput {
   }
   return {
     entries,
-    record: text => keep('returned', text),
+    record: text => keep('returned', 'returned', text),
     text: channels =>
       entries
         .filter(entry => !channels || channels.includes(entry.channel))
@@ -317,18 +339,6 @@ export function githubTokenSentinel(form: GitHubTokenForm, label: string): strin
 }
 
 /**
- * The text a reader of each physical stream sees, by the logical channels written to it, in
- * write order. Bun prints `console.log`, `info` and `debug` to stdout and `console.error` and
- * `warn` to stderr. Log lines go to stdout in the server and stderr in the CLI
- * (`setLogDestination`), so they are read as part of both.
- */
-const PHYSICAL_STREAMS: Record<string, readonly OutputChannel[]> = {
-  stdout: ['console.log', 'console.info', 'console.debug', 'stdout', 'log'],
-  stderr: ['console.error', 'console.warn', 'stderr', 'log'],
-  returned: ['returned'],
-};
-
-/**
  * Throw when `token` appears in what a reader of any stream sees, naming `where`, the stream
  * and the channel that wrote it whole (or that it was split across writes). Each stream is
  * searched as one text in write order, so a token split across two writes, even through
@@ -337,11 +347,16 @@ const PHYSICAL_STREAMS: Record<string, readonly OutputChannel[]> = {
  * `expect(...).not.toContain` would print the token itself).
  */
 export function assertTokenAbsent(captured: CapturedOutput, token: string, where: string): void {
-  for (const [stream, channels] of Object.entries(PHYSICAL_STREAMS)) {
-    if (!captured.text(channels).includes(token)) continue;
-    const whole = captured.entries.find(
-      entry => channels.includes(entry.channel) && entry.text.includes(token)
-    );
+  for (const stream of new Set(captured.entries.map(entry => entry.stream))) {
+    const writes = captured.entries.filter(entry => entry.stream === stream);
+    if (
+      !writes
+        .map(entry => entry.text)
+        .join('')
+        .includes(token)
+    )
+      continue;
+    const whole = writes.find(entry => entry.text.includes(token));
     const how = whole ? `via ${whole.channel}` : 'split across writes';
     throw new Error(`token leaked on ${where} in ${stream}, ${how}`);
   }
