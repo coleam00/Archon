@@ -7,6 +7,7 @@ import {
   readNodeRecordEvent,
   type ReadNodeRecordEvent,
 } from '@archon/workflows/node-record-reader';
+import { NODE_REPLAY_EVENT_TYPES } from '@archon/workflows/node-record-serialization';
 import type {
   NodeExecutionMetadata,
   NodeFailureKind,
@@ -195,8 +196,8 @@ function nextNodeSummary(
       // A retry is a new active attempt, so stale terminal details must not
       // leak into the compact current-state summary.
       return { nodeId, state: 'running', startedAt: createdAt, ...executionFields(execution) };
-    case 'node_always_run_reset':
-    case 'node_prior_cache_invalidated':
+    case NODE_REPLAY_EVENT_TYPES.reset:
+    case NODE_REPLAY_EVENT_TYPES.invalidated:
       return { nodeId, state: 'pending' };
     case 'node_suspended':
       return {
@@ -226,7 +227,7 @@ function nextNodeSummary(
         ...executionFields(execution),
       };
     }
-    case 'node_skipped_prior_success':
+    case NODE_REPLAY_EVENT_TYPES.replayed:
       return priorSuccessSummary(nodeId, record, existing);
   }
   return record.eventType satisfies never;
