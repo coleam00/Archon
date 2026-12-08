@@ -20,6 +20,7 @@ import {
   forgeOperationAuditSchema,
   repoRefSchema,
   temporaryErrorKinds,
+  type BodyStored,
   type ForgeResponse,
   type ForgeSubjectRef,
   type RepoRef,
@@ -81,7 +82,13 @@ export interface ItemTrackerForge {
     subject: ForgeSubjectRef;
     marker: string;
     body: string;
-  }): Promise<ForgeResponse>;
+  }): Promise<TrackerUpsert>;
+}
+
+/** The forge's answer to an upsert, with the host's verdict on how the comment body was stored. */
+export interface TrackerUpsert {
+  response: ForgeResponse;
+  bodyStored?: BodyStored;
 }
 
 /**
@@ -102,8 +109,11 @@ export function hostItemTrackerForge(env: NodeJS.ProcessEnv = process.env): Item
     upsertComment: request =>
       use(
         request.subject.ref.repo.host,
-        async options => (await dispatchForge(request, options)).response,
-        response => response.ok
+        async options => {
+          const { response, audit } = await dispatchForge(request, options);
+          return { response, ...(audit.bodyStored ? { bodyStored: audit.bodyStored } : {}) };
+        },
+        upserted => upserted.response.ok
       ),
   };
 }
@@ -125,6 +135,11 @@ export interface TrackerWrite {
   marker: string;
 }
 
+/** A comment a pass wrote; `bodyStored: "differently"` when the forge rewrote its body. */
+export interface TrackerPostedWrite extends TrackerWrite {
+  bodyStored?: BodyStored;
+}
+
 /** A comment a pass owed and did not write; `retried` when a later pass tries it again. */
 export interface TrackerMissedWrite extends TrackerWrite {
   errorKind: string;
@@ -133,7 +148,7 @@ export interface TrackerMissedWrite extends TrackerWrite {
 
 /** What one pass did for one tracked project. */
 export type TrackerPassReport = { project: string } & (
-  | { outcome: 'scanned'; posted: TrackerWrite[]; notPosted: TrackerMissedWrite[] }
+  | { outcome: 'scanned'; posted: TrackerPostedWrite[]; notPosted: TrackerMissedWrite[] }
   /** Another process runs the project's pass; it was asked for one more when requested. */
   | { outcome: 'held'; heldBy: ProcessOwner; since: string }
   | ({ outcome: 'misconfigured' } & TrackerProblem)
@@ -156,7 +171,7 @@ type Tracked = {
 
 /** The writes of one pass over one project. */
 export interface PassWrites {
-  posted: TrackerWrite[];
+  posted: TrackerPostedWrite[];
   notPosted: TrackerMissedWrite[];
 }
 
@@ -485,17 +500,17 @@ export class ItemTracker {
       writes.notPosted.push({ ...written, errorKind: refusedKind, retried: false });
       return false;
     }
-    const response = await this.upsert(tracked, subject, comment);
+    const { response, bodyStored } = await this.upsert(tracked, subject, comment);
     if (!response.ok) {
       const retried = this.reportFailure(tracked, item.itemId, write, response);
       writes.notPosted.push({ ...written, errorKind: response.error.kind, retried });
       return false;
     }
     this.log.info(
-      { destination: tracked.destination, itemId: item.itemId },
+      { destination: tracked.destination, itemId: item.itemId, bodyStored },
       'item_tracker.comment_written'
     );
-    writes.posted.push(written);
+    writes.posted.push({ ...written, ...(bodyStored ? { bodyStored } : {}) });
     return true;
   }
 
@@ -503,7 +518,7 @@ export class ItemTracker {
     tracked: Tracked,
     subject: ForgeSubjectRef,
     { marker, body }: TrackerComment
-  ): Promise<ForgeResponse> {
+  ): Promise<TrackerUpsert> {
     const operationId = randomUUID();
     try {
       return await this.forge.upsertComment({
@@ -520,9 +535,11 @@ export class ItemTracker {
         'item_tracker.dispatch_failed'
       );
       return {
-        operationId,
-        ok: false,
-        error: { kind: 'process_failed', message: 'forge dispatch threw' },
+        response: {
+          operationId,
+          ok: false,
+          error: { kind: 'process_failed', message: 'forge dispatch threw' },
+        },
       };
     }
   }
