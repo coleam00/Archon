@@ -802,10 +802,11 @@ describe('the triggers directory as the check reads it', () => {
   test('fails with the original error when it cannot be read', async () => {
     const directory = track(await mkdtemp(join(tmpdir(), 'archon-on-bindings-')));
     await writeFile(join(directory, 'file'), '');
-    await expect(
-      readOnBindingsDirectory(join(directory, 'file', 'triggers'))
-    ).rejects.toMatchObject({
+    const through = join(directory, 'file', 'triggers');
+    await expect(readOnBindingsDirectory(through)).rejects.toMatchObject({
       code: 'ENOTDIR',
+      syscall: 'scandir',
+      path: through,
     });
   });
 });

@@ -38,7 +38,8 @@ import { writeJsonLine, writeStderr } from '../utils/stdout';
  * `directoryExists` is false when the triggers directory is missing (one that cannot be read
  * fails the check with its error), and `counts` counts the `on` bindings by kind. When none is
  * registered, one plain line on stderr says so, telling a missing directory from an empty one.
- * That passes, since an install may have none on purpose; `requireBindings` makes it fail.
+ * That passes, since an install may have none on purpose; `requireBindings` makes it fail with
+ * that line as the error instead.
  */
 export async function checkTriggers(
   host: WorkflowHost,
@@ -113,12 +114,14 @@ export async function checkTriggers(
     // A report, not a problem: a wait whose wake is never delivered goes overdue in attention.
     ...(unobserved.length > 0 ? { unobservedWakes: unobserved } : {}),
   });
-  if (bindings.length === 0)
-    await writeStderr(
-      directory.exists
-        ? `No run-ended, run-failed or asks-settled binding in ${triggersPath} (0 of each); nothing starts a stage when a run on an item ends, fails or has its asks settled.\n`
-        : `No trigger directory at ${triggersPath}: no run-ended, run-failed or asks-settled binding is registered, so nothing starts a stage when a run on an item ends, fails or has its asks settled.\n`
-    );
+  const none =
+    bindings.length > 0
+      ? undefined
+      : directory.exists
+        ? `No run-ended, run-failed or asks-settled binding in ${triggersPath} (0 of each); nothing starts a stage when a run on an item ends, fails or has its asks settled.`
+        : `No trigger directory at ${triggersPath}: no run-ended, run-failed or asks-settled binding is registered, so nothing starts a stage when a run on an item ends, fails or has its asks settled.`;
+  // With --require-bindings the same line is the error, so it is said once.
+  if (none !== undefined && !options.requireBindings) await writeStderr(`${none}\n`);
   const broken = [
     ...checked.runEnded,
     ...checked.runFailed,
@@ -127,8 +130,6 @@ export async function checkTriggers(
   ].filter(entry => entry.problems.length > 0).length;
   if (broken > 0)
     throw new Error(`${String(broken)} trigger binding(s) have problems; see "problems" above.`);
-  if (options.requireBindings && bindings.length === 0)
-    throw new Error(
-      `No run-ended, run-failed or asks-settled binding is registered in ${triggersPath}${directory.exists ? '' : ' (the directory does not exist)'}; --require-bindings asks for at least one.`
-    );
+  if (none !== undefined && options.requireBindings)
+    throw new Error(`${none} --require-bindings asks for at least one.`);
 }

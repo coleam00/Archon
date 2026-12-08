@@ -24,7 +24,7 @@ import { registerBuiltinProviders } from '@archon/providers/in-process';
 import { setPlatformPolicies } from '@archon/core/platforms/registry';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import { createScratchWorkflowHost } from '../test-support/workflow-store';
-import { captureStreams } from '../test-support/command';
+import { captureCli, captureStreams } from '../test-support/command';
 import {
   installNativeSchedule,
   removeNativeSchedule,
@@ -237,7 +237,7 @@ test.each(['--config', '--binding'])(
 describe('tells a missing triggers directory, an empty one and registered bindings apart', () => {
   // The ended workflow `plan` declares the outcome the run-ended binding below starts `stage` on.
   const PLAN =
-    'name: plan\ndescription: Plan\nreturns: { node: one, outcome: stage }\nnodes:\n  - id: one\n    bash: echo \'{"stage":"planned"}\'\n    output_format:\n      type: object\n      properties:\n        stage: { type: string, enum: [planned] }\n      required: [stage]\n';
+    'name: plan\ndescription: Plan\nreturns: { node: one, outcome: stage, asks: asks }\nnodes:\n  - id: one\n    bash: echo \'{"stage":"planned","asks":[]}\'\n    output_format:\n      type: object\n      properties:\n        stage: { type: string, enum: [planned] }\n      required: [stage]\n';
   const summary = (checked: object) => {
     const { directoryExists, counts } = checked as { directoryExists: boolean; counts: unknown };
     return { directoryExists, counts };
@@ -263,12 +263,30 @@ describe('tells a missing triggers directory, an empty one and registered bindin
       directoryExists: false,
       counts: { runEnded: 0, runFailed: 0, asksSettled: 0 },
     });
+    // The field readers of today's output know still names the directory.
+    expect((checked as unknown as { directory: string }).directory).toBe(
+      join(archonHome, 'triggers')
+    );
     expect(checked.stderr).toContain(`No trigger directory at ${join(archonHome, 'triggers')}`);
     expect(checked.error).toBeUndefined();
     expect(await listing(root)).toEqual(before);
-    expect((await check({ requireBindings: true })).error).toEqual(
-      expect.objectContaining({ message: expect.stringContaining('the directory does not exist') })
-    );
+    // With the flag, the line is the error and is not also written on its own.
+    const required = await check({ requireBindings: true });
+    expect((required.error as Error).message).toContain('No trigger directory at');
+    expect(required.stderr).toBe('');
+  });
+
+  test('`--require-bindings` on the command line reaches the check', async () => {
+    const { archonHome } = await fixture();
+    await rm(join(archonHome, 'triggers'), { recursive: true });
+    const run = (args: string[]) =>
+      captureCli(['trigger', 'check', ...args], {
+        ARCHON_HOME: archonHome,
+        ARCHON_WEBHOOK_SOURCES: '',
+      });
+
+    expect((await run([])).status).toBe(0);
+    expect((await run(['--require-bindings'])).status).toBe(1);
   });
 
   test('an empty directory passes with zero of each kind; --require-bindings fails', async () => {
@@ -284,32 +302,58 @@ describe('tells a missing triggers directory, an empty one and registered bindin
     expect(checked.stderr).toContain('(0 of each)');
     expect(checked.stderr).not.toContain('No trigger directory');
     expect(checked.error).toBeUndefined();
-    const required = (await check({ requireBindings: true })).error;
-    expect(required).toBeInstanceOf(Error);
-    expect((required as Error).message).not.toContain('does not exist');
+    const required = await check({ requireBindings: true });
+    expect((required.error as Error).message).toContain('(0 of each)');
+    expect(required.stderr).toBe('');
   });
 
   test('registered bindings without problems pass, with or without --require-bindings', async () => {
     const { root, archonHome, config, check } = await fixture();
     delete process.env.ARCHON_WEBHOOK_SOURCES;
-    await writeFile(join(root, 'project', '.archon', 'workflows', 'plan.yaml'), PLAN);
-    await writeFile(
-      join(archonHome, 'triggers', 'stage-after-plan.json'),
-      JSON.stringify({
-        ...config({ a: 1 }, false),
-        on: { runEnded: { workflowName: 'plan', outcome: 'planned' } },
-      })
-    );
+    const workflows = join(root, 'project', '.archon', 'workflows');
+    await writeFile(join(workflows, 'plan.yaml'), PLAN);
+    // Three stages, so each kind can be registered a different number of times without two
+    // files binding the same trigger to the same stage.
+    for (const stage of ['one', 'two', 'three'])
+      await writeFile(
+        join(workflows, `${stage}.yaml`),
+        `name: ${stage}\ndescription: A stage\nnodes:\n  - id: one\n    bash: echo one\n`
+      );
+    const bind = (file: string, workflowName: string, on: Record<string, unknown>) => {
+      const base = config({}, false);
+      return writeFile(
+        join(archonHome, 'triggers', `${file}.json`),
+        JSON.stringify({
+          ...base,
+          sourceInstanceId: file,
+          binding: { ...base.binding, launch: { ...base.binding.launch, workflowName } },
+          on,
+        })
+      );
+    };
+    await bind('ended', 'one', { runEnded: { workflowName: 'plan', outcome: 'planned' } });
+    for (const stage of ['one', 'two'])
+      await bind(`failed-${stage}`, stage, { runFailed: { workflowName: 'plan' } });
+    for (const stage of ['one', 'two', 'three'])
+      await bind(`settled-${stage}`, stage, {
+        asksSettled: { workflowName: 'plan', settled: 'answered' },
+      });
 
     const checked = await check();
 
     expect(summary(checked)).toEqual({
       directoryExists: true,
-      counts: { runEnded: 1, runFailed: 0, asksSettled: 0 },
+      counts: { runEnded: 1, runFailed: 2, asksSettled: 3 },
     });
-    expect((checked as unknown as { runEnded: CheckedBinding[] }).runEnded).toEqual([
-      expect.objectContaining({ problems: [] }),
-    ]);
+    const listed = checked as unknown as Record<
+      'runEnded' | 'runFailed' | 'asksSettled',
+      CheckedBinding[]
+    >;
+    expect(
+      [...listed.runEnded, ...listed.runFailed, ...listed.asksSettled].flatMap(
+        entry => entry.problems
+      )
+    ).toEqual([]);
     expect(checked.stderr).toBe('');
     expect(checked.error).toBeUndefined();
     expect((await check({ requireBindings: true })).error).toBeUndefined();
