@@ -4,6 +4,10 @@ on:
     branches: ['probe/win-tree-claimants']
 jobs:
   probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [stop, exact]
     runs-on: windows-latest
     timeout-minutes: 20
     steps:
@@ -13,5 +17,5 @@ jobs:
           bun-version: '1.4.5'
       - name: Orphan census
         run: bun probe/orphans.ts
-      - name: Tree stop on a reused parent PID
-        run: bun probe/reuse.ts
+      - name: End a child on the reused PID
+        run: bun probe/reuse.ts ${{ matrix.mode }}
