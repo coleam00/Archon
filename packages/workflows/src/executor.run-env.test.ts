@@ -36,7 +36,7 @@ const providerEnv = (env: Record<string, string>, protectedValues = Object.value
 const withProviderEnv = (
   getUserProviderEnv: WorkflowDeps['getUserProviderEnv'],
   deps = makeDeps()
-): WorkflowDeps => ({ ...deps, isPerUserProviderKeysEnabled: () => true, getUserProviderEnv });
+): WorkflowDeps => ({ ...deps, getUserProviderEnv });
 
 describe('DB env var merge', () => {
   it('merges DB env vars on top of file config envVars when codebaseId provided', async () => {
@@ -72,14 +72,11 @@ describe('user provider env injection', () => {
     expect(getUserProviderEnv).not.toHaveBeenCalled();
   });
 
-  it.each([
-    ['the feature is disabled', false, asUser],
-    ['no user is known', true, { conversationId: 'db-c1' }],
-  ])('skips injection when %s', async (_label, enabled, origin) => {
+  it('skips injection when no user is known', async () => {
     const getUserProviderEnv = providerEnv({ SHOULD_NOT_APPEAR: '1' });
     await startWorkflow({
-      deps: { ...withProviderEnv(getUserProviderEnv), isPerUserProviderKeysEnabled: () => enabled },
-      origin,
+      deps: withProviderEnv(getUserProviderEnv),
+      origin: { conversationId: 'db-c1' },
     });
     expect(getUserProviderEnv).not.toHaveBeenCalled();
   });
@@ -420,7 +417,6 @@ describe('credential preflight lifecycle', () => {
       const result = await startWorkflow({
         deps: {
           ...makeDeps(store),
-          isPerUserProviderKeysEnabled: () => true,
           getUserProviderCredential,
         },
         origin: { conversationId: 'db', userId: 'resumer' },

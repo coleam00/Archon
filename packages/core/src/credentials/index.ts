@@ -1,5 +1,5 @@
 /** Per-user AI-provider credentials: the gate, the vendor catalog, API-key connect and the OAuth bridge. */
-export { isPerUserProviderKeysEnabled, assertProviderKeysKeyAtBoot } from './config';
+export { assertProviderKeysKeyAtBoot } from './config';
 export { LEGACY_VENDOR_ALIASES, normalizeCredentialVendor } from './delivery';
 export {
   listConnectableVendors,

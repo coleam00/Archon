@@ -69,7 +69,6 @@ function fixture(status: CredentialStatus = { state: 'not_checked', source: 'nat
       loadConfig: mock(async () => structuredClone(config)),
       store: { getCodebaseEnvVars: mock(async () => ({ DB_SETTING: 'db' })) },
       getAgentProvider: mock(() => provider),
-      isPerUserProviderKeysEnabled: () => true,
       getUserProviderCredential,
     },
   };

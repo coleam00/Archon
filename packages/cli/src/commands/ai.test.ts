@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach, spyOn, mock } from 'bun:te
 
 // ---------------------------------------------------------------------------
 // Mocks must precede the import of ./ai. The CLI handles secret input, so the
-// surface is worth testing: gate, validation (before any DB / key read), the
+// surface is worth testing: validation (before any DB / key read), the
 // I1 logout-typo guard, I2 DB-error handling, and the I4 piped-stdin contract.
 // Runs in its own `bun test` batch — it mock.module()s @archon/core (which other
 // cli tests also mock with a different shape).
@@ -23,7 +23,6 @@ const noopLogger = () => ({
   level: 'info',
 });
 
-let enabled = true;
 // Vendor-canonical ids (#1955); legacy claude/codex/copilot normalize onto them.
 const KNOWN = new Set<string>(['anthropic', 'openai', 'github-copilot', 'openrouter']);
 const LEGACY_ALIASES: Record<string, string> = {
@@ -95,7 +94,6 @@ const mockSetUserDefault = mock(
 );
 
 mock.module('@archon/core', () => ({
-  isPerUserProviderKeysEnabled: () => enabled,
   persistProviderApiKey: mockPersist,
   listUserProviderKeys: mockList,
   deleteUserProviderKey: mockDelete,
@@ -169,7 +167,6 @@ function jsonOut(): string {
 }
 
 beforeEach(() => {
-  enabled = true;
   mockPersist.mockClear();
   mockList.mockClear();
   mockDelete.mockClear();
@@ -193,21 +190,6 @@ afterEach(() => {
   logSpy.mockRestore();
   errSpy.mockRestore();
   stdoutSpy.mockRestore();
-});
-
-describe('gate (vault unavailable — defensive guard)', () => {
-  it('every command exits 1 with guidance and never touches the store', async () => {
-    // The vault is enabled by default now (auto-key), so this branch is only
-    // reachable as a defensive guard; assert it still fails closed.
-    enabled = false;
-    expect(await aiKeySetCommand('openrouter')).toBe(1);
-    expect(await aiListCommand()).toBe(1);
-    expect(await aiLogoutCommand('openrouter')).toBe(1);
-    expect(out()).toContain('Credential vault unavailable');
-    expect(mockPersist).not.toHaveBeenCalled();
-    expect(mockList).not.toHaveBeenCalled();
-    expect(mockDelete).not.toHaveBeenCalled();
-  });
 });
 
 describe('aiKeySetCommand — validation before reading the key', () => {
@@ -295,12 +277,6 @@ describe('aiLoginCommand', () => {
   beforeEach(() => {
     mockStartOAuth.mockClear();
     mockPollOAuth.mockClear();
-  });
-
-  it('gate off → 1, no bridge call', async () => {
-    enabled = false;
-    expect(await aiLoginCommand('claude')).toBe(1);
-    expect(mockStartOAuth).not.toHaveBeenCalled();
   });
 
   it('missing provider → 1', async () => {

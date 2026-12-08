@@ -73,7 +73,6 @@
     "packages/cli/src/test-support/workflow-harness-core.ts": [
       "@archon/core",
       "@archon/core/config/config-loader",
-      "@archon/core/credentials/config",
       "@archon/core/db/env-vars",
       "@archon/core/handlers/clone",
       "@archon/core/operations/workflow-adoption",
@@ -293,7 +292,6 @@
     ],
     "packages/core/src/test/orchestrator-agent-harness.ts": [
       "../config/config-loader",
-      "../credentials/config",
       "../db/codebases",
       "../db/conversations",
       "../db/env-vars",
@@ -322,7 +320,6 @@
     "packages/core/src/workflows/registered-worktree.integration.test.ts": ["../db/connection"],
     "packages/core/src/workflows/store-adapter.test.ts": [
       "../config/config-loader",
-      "../credentials/config",
       "../db/codebases",
       "../db/env-vars",
       "../db/user-github-token-store",
@@ -1491,7 +1488,6 @@
       "writeConfigFile"
     ],
     "packages/core/src/config/store-selection.ts": ["assertFileStoreConfiguration"],
-    "packages/core/src/credentials/config.ts": ["assertProviderKeysKeyAtBoot"],
     "packages/core/src/credentials/connect-service.ts": [
       "InvalidProviderKeyError",
       "persistProviderApiKey"
@@ -1758,7 +1754,6 @@
       "isConnectableVendor",
       "isEffortRung",
       "isPerUserGitHubEnabled",
-      "isPerUserProviderKeysEnabled",
       "isolationEnvDb",
       "isolationOperations",
       "listConnectableVendors",

@@ -603,11 +603,7 @@ async function checkNativeCredential(
 
 type CredentialCheckDeps = Pick<
   WorkflowDeps,
-  | 'providers'
-  | 'getAgentProvider'
-  | 'isPerUserProviderKeysEnabled'
-  | 'getUserProviderCredential'
-  | 'credentialStore'
+  'providers' | 'getAgentProvider' | 'getUserProviderCredential' | 'credentialStore'
 >;
 
 /** Stored credentials and statuses already read for this preflight, by vendor. */
@@ -669,12 +665,7 @@ async function checkStoredCredential(
 ): Promise<StoredCredentialOutcome> {
   const { provider, vendor } = requirement;
   const userId = prepared.executionUserId;
-  if (
-    deps.credentialStore === 'files' ||
-    !userId ||
-    !deps.isPerUserProviderKeysEnabled?.() ||
-    !vendor
-  ) {
+  if (deps.credentialStore === 'files' || !userId || !vendor) {
     return { connected: false };
   }
   const stored = await storedCredentialFor(deps, userId, requirement, vendor, reads);

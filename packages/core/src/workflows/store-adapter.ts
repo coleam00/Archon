@@ -100,7 +100,6 @@ import { installGitHubCliShim } from '../github-auth/gh-shim-install';
 import { loadGitHubAppConfig, isPerUserGitHubEnabled } from '../github-auth/config';
 import { tokenReachFor } from '../github-auth/token-reach';
 import { getDecryptedAccessToken, getUserGithubAuthor } from '../db/user-github-token-store';
-import { isPerUserProviderKeysEnabled } from '../credentials/config';
 import { join } from 'node:path';
 import {
   deliverCredential,
@@ -645,7 +644,6 @@ export function createWorkflowDeps(
           // Exact decrypted values travel
           // beside that bag only so the workflow subprocess boundary can scrub echoed
           // file-delivered credentials without knowing provider-specific file shapes.
-          isPerUserProviderKeysEnabled: () => isPerUserProviderKeysEnabled(),
           getUserProviderCredential: async (userId, vendor) => {
             const [row] = await requiredCredentialRows(userId, [vendor]);
             return row
@@ -705,6 +703,6 @@ export function createWorkflowDeps(
           getUserAiPrefs: requireUserAiPrefs,
         }
       : // Files hold no stored credentials; providers authenticate through native configuration.
-        { isPerUserProviderKeysEnabled: () => isPerUserProviderKeysEnabled() }),
+        {}),
   };
 }

@@ -127,7 +127,6 @@ mock.module('@archon/core', () => ({
   isPerUserGitHubEnabled: () => false,
   getArchonWorkspacesPath: () => '/tmp/.archon/workspaces',
   createLogger: noopLogger,
-  isPerUserProviderKeysEnabled: () => false,
   persistProviderApiKey: mock(async () => ({})),
   InvalidProviderKeyError: class InvalidProviderKeyError extends Error {},
   listUserProviderKeys: mock(async () => []),

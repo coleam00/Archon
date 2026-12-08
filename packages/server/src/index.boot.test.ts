@@ -137,6 +137,9 @@ const logger: TestLogger = {
   level: 'info',
 };
 
+const startedEvents: { multiUser?: boolean }[] = [];
+let distinctUsers = false;
+
 mock.module('@archon/paths', () => ({
   BUNDLED_IS_BINARY: false,
   getArchonEnvPath: (): string => '/tmp/.archon/.env',
@@ -148,7 +151,9 @@ mock.module('@archon/paths', () => ({
   logArchonPaths: (): void => undefined,
   validateAppDefaultsPaths: async (): Promise<void> => undefined,
   shutdownTelemetry: async (): Promise<void> => undefined,
-  captureArchonStarted: (): void => undefined,
+  captureArchonStarted: (props: { multiUser?: boolean }): void => {
+    startedEvents.push(props);
+  },
   captureArchonActive: (): void => undefined,
   captureApprovalResolved: (): void => undefined,
   getSourceWebDistDir: (): string => '/tmp/web-dist',
@@ -183,7 +188,6 @@ mock.module('@archon/core', () => ({
   getPort: async (): Promise<number> => 12345,
   initializeWorkflowGitHubAppAuth: (): IGitHubAppAuthProvider => installationTokenProvider,
   isPerUserGitHubEnabled: (): boolean => false,
-  isPerUserProviderKeysEnabled: (): boolean => false,
   getDatabaseType: (): string => 'sqlite',
   assertProviderKeysKeyAtBoot: (): void => undefined,
   getDecryptedAccessToken: async (): Promise<undefined> => undefined,
@@ -348,7 +352,7 @@ mock.module('./auth', () => ({
   getAuth: (): null => null,
   closeAuth: async (): Promise<void> => undefined,
   isWebAuthEnabled: (): boolean => false,
-  installHasDistinctUsers: (): boolean => false,
+  installHasDistinctUsers: (): boolean => distinctUsers,
   assertWebAuthAtBoot: (): void => undefined,
   getSignupMode: (): 'disabled' => 'disabled',
   isArchonOwnedAuthPath: (): boolean => false,
@@ -519,6 +523,26 @@ describe('server conversation admission configuration', () => {
       clearConfigCache();
     }
   });
+});
+
+// The predicate's env truth table lives in auth/config.test.ts; this proves telemetry reads it.
+describe('server deployment-shape telemetry', () => {
+  test.each([false, true])(
+    'multiUser reports whether the install has distinct users (%p)',
+    async value => {
+      distinctUsers = value;
+      startedEvents.length = 0;
+      const serveSpy = stubServe();
+      try {
+        const { startServer } = await import('./index');
+        await startServer({ port: 12345, skipPlatformAdapters: true });
+        expect(startedEvents.map(event => event.multiUser)).toEqual([value]);
+      } finally {
+        serveSpy.mockRestore();
+        distinctUsers = false;
+      }
+    }
+  );
 });
 
 describe('server ARCHON_BASE_PATH', () => {
