@@ -783,6 +783,77 @@ describe('executeDagWorkflow -- loop_group node', () => {
     expect(result).toBeUndefined();
   });
 
+  it('EDGE E2: a stop before the next iteration keeps the last iteration output', async () => {
+    // Cancelled only once iteration 1 has completed, so the post-body check passes and the
+    // between-iteration check before iteration 2 is the one that stops the group. It must
+    // end with the same output as a post-body stop: the last iteration's.
+    const mockDeps = createMockDeps();
+    let iterationCompleted = false;
+    (mockDeps.store.createWorkflowEvent as ReturnType<typeof mock>).mockImplementation(
+      (event: { event_type: string }) => {
+        if (event.event_type === 'loop_iteration_completed') iterationCompleted = true;
+        return Promise.resolve();
+      }
+    );
+    (mockDeps.store.getWorkflowRunStatus as ReturnType<typeof mock>).mockImplementation(() =>
+      Promise.resolve(iterationCompleted ? 'cancelled' : 'running')
+    );
+    let calls = 0;
+    mockSendQueryDag.mockImplementation(async function* () {
+      calls++;
+      yield { type: 'agent_message_chunk', text: `iter ${calls} work` };
+      yield { type: 'result', sessionId: `s-${calls}` };
+    });
+    const platform = createMockPlatform();
+
+    await executeDagWorkflow(
+      dagOptions({
+        deps: mockDeps,
+        platform,
+        conversationId: 'conv-lg',
+        cwd: testDir,
+        workflow: {
+          name: 'lg-stop-between',
+          nodes: [
+            {
+              id: 'cancellable',
+              kind: 'loop_group',
+              loop_group: {
+                until: 'DONE',
+                max_iterations: 5,
+                fresh_context: false,
+                nodes: [
+                  {
+                    id: 'work',
+                    kind: 'agent',
+                    source: { kind: 'inline', prompt: 'do work' },
+                    depends_on: [],
+                  },
+                ],
+              },
+              depends_on: [],
+            },
+          ],
+        },
+        workflowRun: makeWorkflowRun('lg-stop-between'),
+      })
+    );
+
+    expect(calls).toBe(1);
+    expect(platform.sendMessage).toHaveBeenCalledWith(
+      'conv-lg',
+      "Loop-group node 'cancellable' stopped at iteration 2 (cancelled)",
+      expect.anything()
+    );
+    expect(mockDeps.store.persistWorkflowEvent).toHaveBeenCalledWith(
+      expect.objectContaining({
+        event_type: 'node_failed',
+        step_name: 'cancellable',
+        data: expect.objectContaining({ error: 'Workflow cancelled', node_output: 'iter 1 work' }),
+      })
+    );
+  });
+
   // --- Dimension 3: cost/token accumulation across iterations ---
 
   it('COST: accumulates total_cost_usd across loop_group iterations', async () => {
