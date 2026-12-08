@@ -18,7 +18,7 @@ import {
   logConfigWarnings,
   readConfigFileAtSync,
 } from '@archon/core/config/config-file';
-import { getArchonHome } from '@archon/paths';
+import { getArchonConfigPath } from '@archon/paths';
 import { resolveScopedEnvPath } from './setup-env';
 import { cancelSetup, exitSetup, type SetupConfig } from './setup-shared';
 
@@ -85,7 +85,7 @@ function keyPlaces(target: PiCredentialTarget, inheritedEnv: NodeJS.ProcessEnv):
     target.repoPath
   );
   const otherEnv = otherEnvPath === target.targetEnvPath ? {} : readEnvFile(otherEnvPath);
-  const homeConfigPath = join(getArchonHome(), 'config.yaml');
+  const homeConfigPath = getArchonConfigPath();
   const homeConfig = readConfigFile(homeConfigPath, 'global');
   const repoConfigPath = join(target.repoPath, '.archon', 'config.yaml');
   const repoConfig = readConfigFile(repoConfigPath, 'repo');

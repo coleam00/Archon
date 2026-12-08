@@ -20,7 +20,7 @@ import {
   until,
   withoutClaudeLogin,
 } from '../test-support/file-store-scratch';
-import { getLogLevel, setLogLevel } from '@archon/paths';
+import { getArchonConfigPath, getLogLevel, setLogLevel } from '@archon/paths';
 import { clearPlatformPolicies } from '@archon/core/platforms/registry';
 
 // The file store where the CLI process is the subject: cli.ts store routing and startup
@@ -76,7 +76,7 @@ function fixture(
     trap = join(root, 'sql-opens');
   mkdirSync(join(project, '.archon/workflows'), { recursive: true });
   mkdirSync(home);
-  writeFileSync(join(home, 'config.yaml'), config);
+  writeFileSync(getArchonConfigPath(home), config);
   writeFileSync(
     join(project, '.archon/workflows/portable.yaml'),
     `name: portable
