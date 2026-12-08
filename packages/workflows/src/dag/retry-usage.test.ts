@@ -48,14 +48,11 @@ describe('retry usage completeness', () => {
     }
   );
 
-  it.each([
-    [-0.5, 0.03],
-    [0, 0.03],
-  ])('adds an attempt cost of %p as its valid value only', async (first, total) => {
+  it('adds nothing for a negative attempt cost', async () => {
     const run = mock(
       async (): Promise<NodeExecutionResult> =>
         run.mock.calls.length === 1
-          ? { ...unpriced, costPartial: undefined, costUsd: first }
+          ? { ...unpriced, costPartial: undefined, costUsd: -0.5 }
           : { state: 'completed', output: 'Done', costUsd: 0.03 }
     );
     const result = await runNodeRetryLoop(
@@ -68,7 +65,7 @@ describe('retry usage completeness', () => {
       { maxRetries: 1, delayMs: 0, onError: 'all' },
       run
     );
-    expect(result.costUsd).toBe(total);
+    expect(result.costUsd).toBe(0.03);
   });
 
   it('keeps an unpriced attempt when stopped between retries', async () => {

@@ -1457,6 +1457,24 @@ describe('result', () => {
     expect(results[2]).toMatchObject({ cost: expect.closeTo(0.1, 10) });
   });
 
+  test('an invalid cumulative cost is no cost and not a baseline for the next result', async () => {
+    sdkYields(
+      ...[-0.5, 0.1].map(cost => ({
+        type: 'result',
+        session_id: 'invalid-total',
+        total_cost_usd: cost,
+      }))
+    );
+    const results = (await chunksOf('test', '/workspace')).filter(chunk => chunk.type === 'result');
+    expect(results).toHaveLength(2);
+    expect(results[0]).not.toHaveProperty('cost');
+    expect(results[1]).toMatchObject({ cost: 0.1 });
+    expect(mockLogger.warn).toHaveBeenCalledWith(
+      { sessionIdPreview: 'invalid-', baseline: 'fresh' },
+      'claude.query_cost_unknown'
+    );
+  });
+
   test('yields result with structuredOutput when SDK result has structured_output', async () => {
     const chunks = await streamOf({
       type: 'result',

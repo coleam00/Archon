@@ -1,6 +1,17 @@
 import { describe, it, expect } from 'bun:test';
 import { mergeTokenUsage, tokenUsageSchema } from '@archon/provider-contract';
-import { runUsageMismatch, incrementalCallUsage, sumReportedCost } from './usage';
+import {
+  runUsageMismatch,
+  incrementalCallUsage,
+  incrementalLoopUsage,
+  sumReportedCost,
+} from './usage';
+import {
+  executionMetadata,
+  finishNodeExecution,
+  newNodeInvocation,
+  startNodeExecution,
+} from '../node-execution';
 
 // Each case is the shape of a historical aggregation defect, or a difference the
 // comparison must not report, so a comparison that passes on anything fails here.
@@ -112,5 +123,33 @@ describe('sumReportedCost', () => {
     expect(sumReportedCost([{ costUsd: -0.5 }, { costUsd: 1 }])).toBe(1);
     expect(sumReportedCost([{ costUsd: -0.5 }, { costUsd: Number.NaN }])).toBeUndefined();
     expect(sumReportedCost([{ costUsd: 0 }])).toBe(0);
+  });
+});
+
+describe('incrementalLoopUsage', () => {
+  it('subtracts nothing for an invalid saved cost baseline', () => {
+    const execution = executionMetadata(
+      finishNodeExecution(
+        startNodeExecution({
+          runId: 'run',
+          path: 'loop',
+          node: {
+            id: 'loop',
+            kind: 'loop',
+            loop: { prompt: 'p', until: 'DONE', max_iterations: 2, fresh_context: false },
+          },
+          invocation: newNodeInvocation(),
+          provider: 'claude',
+        }),
+        { status: 'completed' },
+        { costUsd: 0.25 }
+      )
+    );
+    const prior = { ...execution.spend, costUsd: { source: 'provider' as const, value: -0.5 } };
+    const usage = incrementalLoopUsage(
+      { state: 'completed', output: 'Done', costUsd: 0.25, execution },
+      prior
+    );
+    expect(usage.costUsd).toBe(0.25);
   });
 });

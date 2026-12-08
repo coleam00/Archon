@@ -10,6 +10,7 @@ import type {
   SDKResultMessage,
 } from '@anthropic-ai/claude-agent-sdk';
 import {
+  reportedCostUsd,
   sessionPreview,
   type ProviderFailure,
   type ProviderStopReason,
@@ -60,19 +61,21 @@ export function resultUsage(state: ResultSpendState, resultMsg: SDKResultMessage
   // Typed as required, but it crosses an IPC boundary.
   const modelUsage = (resultMsg.modelUsage as Record<string, ModelUsage> | undefined) ?? {};
   const baselineKind = state.spendBaseline.kind;
-  const spend = spendSince(state.spendBaseline, { costUsd: resultMsg.total_cost_usd, modelUsage });
-  if (typeof resultMsg.total_cost_usd === 'number') {
-    const cumulative = { costUsd: resultMsg.total_cost_usd, modelUsage };
-    if (spend.costUsd === undefined) {
-      getLog().warn(
-        {
-          sessionIdPreview: sessionPreview(resultMsg.session_id),
-          baseline: state.spendBaseline.kind,
-        },
-        'claude.query_cost_unknown'
-      );
-    }
-    state.spendBaseline = { kind: 'known', spend: cumulative };
+  // An invalid cumulative cost is treated as an absent one: it is neither this result's
+  // cost nor a baseline, so a later valid total is measured from the last valid one.
+  const totalCostUsd = reportedCostUsd(resultMsg.total_cost_usd);
+  const spend = spendSince(state.spendBaseline, { costUsd: totalCostUsd, modelUsage });
+  if (resultMsg.total_cost_usd !== undefined && spend.costUsd === undefined) {
+    getLog().warn(
+      {
+        sessionIdPreview: sessionPreview(resultMsg.session_id),
+        baseline: state.spendBaseline.kind,
+      },
+      'claude.query_cost_unknown'
+    );
+  }
+  if (totalCostUsd !== undefined) {
+    state.spendBaseline = { kind: 'known', spend: { costUsd: totalCostUsd, modelUsage } };
   }
   // Results without per-model totals retain the SDK's query-scoped main-agent usage.
   // With cumulative totals but no usable baseline, omit tokens rather than count earlier turns.
