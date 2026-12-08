@@ -110,6 +110,20 @@ export function redactCredentialValues(
   return replaceSecrets(input, secretValues(credentialValues, 1));
 }
 
+/** Characters JSON never escapes, so a run of them reads the same at every nesting level. */
+const UNESCAPED_RUN = /[^"\\\u0000-\u001f]+/g;
+const unescapedRuns = new Map<string, string>();
+
+/** The longest run of `value` that JSON leaves as is; empty when every character is escaped. */
+function unescapedRun(value: string): string {
+  let run = unescapedRuns.get(value);
+  if (run === undefined) {
+    run = (value.match(UNESCAPED_RUN) ?? []).reduce((a, b) => (b.length > a.length ? b : a), '');
+    unescapedRuns.set(value, run);
+  }
+  return run;
+}
+
 /** A JSON string literal, or a JSON number outside one. */
 const JSON_TOKEN = /"(?:[^"\\]|\\.)*"|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/g;
 
@@ -121,8 +135,13 @@ const JSON_TOKEN = /"(?:[^"\\]|\\.)*"|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/g;
  */
 export function redactLogLine(line: string): string {
   const values = secretValues([], MIN_PROCESS_SECRET_LENGTH);
-  // Most lines hold no secret: one pass over the raw line settles that cheaply.
-  if (replaceSecrets(line, values) === line) return line;
+  // Most lines hold no secret. A value nested in a string, such as a JSON payload in a
+  // message, is escaped once per level, but its longest run of characters JSON never escapes
+  // survives every level, so a line without any such run cannot hold the value.
+  const mayHoldSecret =
+    line.search(GITHUB_INSTALLATION_TOKEN) >= 0 ||
+    values.some(value => line.includes(unescapedRun(value)));
+  if (!mayHoldSecret) return line;
   return line.replace(JSON_TOKEN, token => {
     if (!token.startsWith('"')) return values.includes(token) ? `"${REDACTED}"` : token;
     const text = JSON.parse(token) as string;

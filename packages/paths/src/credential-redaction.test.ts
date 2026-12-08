@@ -76,6 +76,14 @@ describe('redactLogLine', () => {
     expect(masked.endsWith('\n')).toBe(true);
   });
 
+  it('masks a secret with a quote inside a JSON payload in the message', () => {
+    process.env.DB_PASSWORD = 'pass"word-123';
+    const line = `${JSON.stringify({ msg: `payload ${JSON.stringify({ p: 'pass"word-123' })}` })}\n`;
+    const masked = redactLogLine(line);
+    expect(masked.includes('word-123')).toBe(false);
+    expect(JSON.parse(masked)).toEqual({ msg: 'payload {"p":"[REDACTED]"}' });
+  });
+
   it('returns a line without secrets unchanged', () => {
     const line = '{"level":30,"msg":"plain"}\n';
     expect(redactLogLine(line)).toBe(line);
