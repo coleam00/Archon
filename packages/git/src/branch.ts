@@ -403,9 +403,10 @@ export async function getCurrentBranch(
 /**
  * Read the checked-out branch for an ownership decision.
  *
- * Unlike `getCurrentBranch`, this returns `null` only for Git's explicit
- * detached-HEAD result. Infrastructure and repository errors remain errors so
- * callers never mistake an unreadable checkout for a different branch.
+ * Unlike `getCurrentBranch`, which returns Git's display label (`heads/main` when a tag
+ * shares the branch's name), this returns the exact local branch from `refs/heads/`
+ * (`main`), and refuses a HEAD that points anywhere else. Like it, this returns `null`
+ * only for Git's detached-HEAD result and throws on other failures.
  */
 export async function getCurrentBranchStrict(
   workingPath: RepoPath | WorktreePath

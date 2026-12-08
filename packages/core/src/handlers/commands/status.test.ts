@@ -305,10 +305,12 @@ describe('CommandHandler', () => {
         }
       });
 
-      test('reads the branch of the registered checkout, unborn or not', async () => {
+      test('reads the unborn branch of the registered checkout', async () => {
+        // A branch name no runner checkout is on, so reading the wrong directory fails.
         const checkout = trackTempRoot(await mkdtemp(join(tmpdir(), 'archon-status-unborn-')));
         expect(
-          Bun.spawnSync(['git', 'init', '-q', '--initial-branch=main', checkout]).exitCode
+          Bun.spawnSync(['git', 'init', '-q', '--initial-branch=status-fixture-unborn', checkout])
+            .exitCode
         ).toBe(0);
         mockGetCodebase.mockResolvedValue(
           makeCodebase({ id: 'cb-123', name: 'my-repo', default_cwd: checkout })
@@ -321,7 +323,7 @@ describe('CommandHandler', () => {
           '/status',
           operator
         );
-        expect(result.message).toContain('my-repo @ main');
+        expect(result.message).toContain('my-repo @ status-fixture-unborn');
       });
 
       const branchReads: [string, () => Promise<gitUtils.BranchName | null>, string][] = [

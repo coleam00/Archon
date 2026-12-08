@@ -46,7 +46,7 @@ describe('workflow run credential launch refusal', () => {
       { detach, adopt: false },
       { detach, adopt: true },
     ])
-  )('blocks before isolation, title generation and spawning (%j)', async ({ detach, adopt }) => {
+  )('blocks before isolation and spawning (%j)', async ({ detach, adopt }) => {
     const host = createTestWorkflowHost();
     host.deps.isPerUserProviderKeysEnabled = () => true;
     host.deps.getUserProviderCredential = async (_userId, vendor) => ({
