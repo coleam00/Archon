@@ -124,20 +124,12 @@ export function modelConfigSchema(
   });
 }
 
-/** Whether an object drops, before validation, the keys its schema does not declare. */
-type StripRule = (node: z.core.JSONSchema.BaseSchema, root: boolean) => boolean;
-
-/**
- * Projects a config value onto `schema`: before validation (`output` false) it drops the keys
- * `strips` says to; after it (`output` true) it applies string normalization, and for a
- * snapshot omits write-only root fields. Branch selection and field ownership follow every
- * composition keyword the schema uses.
- */
-function configProjection(
+export function scopedConfigSchema(
   schema: z.core.JSONSchema.BaseSchema,
-  snapshot: boolean,
-  strips: StripRule
-) {
+  stripUnknownKeys: boolean,
+  snapshot: boolean
+): z.ZodType {
+  const validator = z.fromJSONSchema(schema);
   const branchValidator = (branch: JsonSchema) =>
     z.fromJSONSchema(
       typeof branch === 'object'
@@ -240,7 +232,11 @@ function configProjection(
         rule.patternProperties !== undefined ||
         rule.additionalProperties !== undefined
     );
-    const strip = !output && constrainedObject && strips(node, root);
+    const strip =
+      !output &&
+      constrainedObject &&
+      ((root && snapshot && node.additionalProperties !== false) ||
+        (stripUnknownKeys && node.additionalProperties === undefined));
     return Object.fromEntries(
       Object.entries(value).flatMap(([key, field]) => {
         const property = Object.hasOwn(properties, key) ? properties[key] : undefined;
@@ -283,37 +279,55 @@ function configProjection(
       })
     );
   };
-  return project;
-}
-
-export function scopedConfigSchema(
-  schema: z.core.JSONSchema.BaseSchema,
-  stripUnknownKeys: boolean,
-  snapshot: boolean
-): z.ZodType {
-  const project = configProjection(
-    schema,
-    snapshot,
-    (node, root) =>
-      (root && snapshot && node.additionalProperties !== false) ||
-      (stripUnknownKeys && node.additionalProperties === undefined)
-  );
   return z
-    .preprocess(value => project(value, schema, true), z.fromJSONSchema(schema))
+    .preprocess(value => project(value, schema, true), validator)
     .transform(value => project(value, schema, true, true));
 }
 
 /**
- * A recorded value without the keys `schema` does not declare, at every level: in each object
- * that names its fields, including inside the `allOf` members and the selected `anyOf` or
- * `oneOf` branch. Every other value is returned as recorded, not normalized, so the result is
- * still input to `schema` and a later parse reads it as it read the original.
+ * A recorded value without the keys `schema` does not declare, at every level. A key is
+ * declared at an object when any rule that can apply there names it: the object's own rule,
+ * every `$ref` target and `allOf` member, and every `anyOf` or `oneOf` branch, so no
+ * alternative is chosen before the value is validated. A declared key's value is projected
+ * against the rules of all of them together. An object no rule constrains keeps every key.
+ * Values are returned as recorded, not normalized: the result is still input to `schema`.
  */
 export function recordedConfigProjection(
   schema: z.core.JSONSchema.BaseSchema
 ): (value: unknown) => unknown {
-  const project = configProjection(schema, false, () => true);
-  return value => project(value, schema, true);
+  const applying = (nodes: readonly JsonSchema[]): z.core.JSONSchema.BaseSchema[] =>
+    nodes.flatMap(node => {
+      if (typeof node !== 'object') return [];
+      const { conjuncts, alternatives } = applicators(node, schema);
+      return [node, ...applying([...conjuncts, ...alternatives.flat()])];
+    });
+  const project = (value: unknown, nodes: readonly JsonSchema[]): unknown => {
+    const rules = applying(nodes);
+    if (Array.isArray(value)) {
+      return value.map((item: unknown, index) =>
+        project(
+          item,
+          rules.flatMap(rule => childNodes(rule, index))
+        )
+      );
+    }
+    if (value === null || typeof value !== 'object') return value;
+    const constrained = rules.some(
+      rule =>
+        rule.properties !== undefined ||
+        rule.patternProperties !== undefined ||
+        rule.additionalProperties !== undefined
+    );
+    return Object.fromEntries(
+      Object.entries(value).flatMap(([key, field]) => {
+        const children = rules.flatMap(rule => childNodes(rule, key));
+        // `additionalProperties: false` is a child rule that declares nothing.
+        if (constrained && !children.some(child => child !== false)) return [];
+        return [[key, project(field, children)]];
+      })
+    );
+  };
+  return value => project(value, [schema]);
 }
 
 /** The schemas that validate the value under `key` of a value `node` validates. */

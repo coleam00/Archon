@@ -148,6 +148,57 @@ describe('a recorded run reads its defaults by the run rules, dropping undeclare
     expect(recorded).toEqual({ model: ' x ' });
     expect(handWritten.parseConfig(recorded, 'run')).toEqual({ model: 'x' });
   });
+
+  // Each shape keeps a key that only one of the rules applying to `mode` declares.
+  const strictMode = (key: string, required: boolean) => ({
+    type: 'object',
+    properties: { [key]: { type: 'string' } },
+    ...(required ? { required: [key] } : {}),
+    additionalProperties: false,
+  });
+  const choice = (keyword: 'anyOf' | 'oneOf', slowRequired: boolean) => ({
+    type: 'object',
+    properties: {
+      mode: { [keyword]: [strictMode('fast', false), strictMode('slow', slowRequired)] },
+    },
+    additionalProperties: false,
+  });
+  test.each([
+    ['an anyOf whose later strict branch requires the key', choice('anyOf', true), { slow: 'yes' }],
+    ['a oneOf whose later strict branch requires the key', choice('oneOf', true), { slow: 'yes' }],
+    ['an anyOf whose later strict branch has it optional', choice('anyOf', false), { slow: 'yes' }],
+    ['a oneOf whose later strict branch has it optional', choice('oneOf', false), { slow: 'yes' }],
+    [
+      'an allOf member that adds a required key',
+      {
+        type: 'object',
+        properties: {
+          mode: { type: 'object', properties: { fast: { type: 'string' } }, required: ['fast'] },
+        },
+        allOf: [
+          {
+            properties: {
+              mode: {
+                type: 'object',
+                properties: { slow: { type: 'string' } },
+                required: ['slow'],
+              },
+            },
+          },
+        ],
+      },
+      { fast: 'a', slow: 'b' },
+    ],
+  ])('a recorded %s reads as written, with or without a newer key', (_label, run, mode) => {
+    const provider = registration({ ...claude, config: { install: run, run, snapshot: run } });
+    const written = provider.parseConfig({ mode }, 'snapshot');
+    expect(written).toEqual({ mode });
+    const stored = JSON.parse(JSON.stringify(written));
+    expect(provider.parseConfig(stored, 'recorded')).toEqual(written);
+    expect(
+      provider.parseConfig({ ...stored, mode: { ...stored.mode, newer: 1 }, newer: 1 }, 'recorded')
+    ).toEqual(written);
+  });
 });
 
 describe('a hand-written descriptor', () => {
