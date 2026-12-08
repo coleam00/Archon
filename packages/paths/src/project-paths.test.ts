@@ -666,6 +666,14 @@ describe('createProjectSourceSymlink', () => {
     await writeFile(join(source, 'README.md'), '# Hello');
     await createProjectSourceSymlink('acme', 'widget', source);
     expect((await lstat(source)).isDirectory()).toBe(true);
+
+    // The same directory spelled through a linked parent is still that directory. A junction
+    // needs no privilege on Windows; elsewhere the link type is ignored.
+    const alias = join(tempTarget, 'alias');
+    await symlink(getProjectRoot('acme', 'widget'), alias, 'junction');
+    await createProjectSourceSymlink('acme', 'widget', join(alias, basename(source)));
+    expect((await lstat(source)).isDirectory()).toBe(true);
+    expect(readFileSync(join(source, 'README.md'), 'utf8')).toBe('# Hello');
   });
 
   test.skipIf(isWindows)(
