@@ -340,7 +340,6 @@ export const reviewThreadSchema = z.object({
   line: z.number().int().nullable(),
   comments: z.array(reviewThreadCommentSchema),
 });
-export type ForgeReviewThread = z.infer<typeof reviewThreadSchema>;
 export const prThreadsSchema = z.object({ ref: prRefSchema, threads: z.array(reviewThreadSchema) });
 /** Every conversation comment on an issue or pull request, oldest first, read in full. */
 export const workItemCommentsRequestSchema = requestBase.extend({

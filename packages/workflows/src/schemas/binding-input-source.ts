@@ -61,7 +61,6 @@ export type AsksSettledInputSource = z.infer<typeof asksSettledInputSourceSchema
  * result is not kept for a later start.
  */
 export const wakeInputSourceSchema = z.union([runOwnInputSourceSchema, itemAnswersSourceSchema]);
-export type WakeInputSource = z.infer<typeof wakeInputSourceSchema>;
 
 /** A linked start is on a holder item, so the item's answers it would read are not its own. */
 export const linkedReadsNoItemAnswers = {
