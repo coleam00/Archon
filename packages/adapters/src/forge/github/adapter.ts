@@ -310,7 +310,7 @@ export class GitHubAdapter implements IPlatformAdapter {
       if (isCheckRunCompletedEvent(decoded)) await signalCheckRunWaits(decoded, this.github.host);
     } else {
       // Chat execution is asynchronous; source-plugin receipt acceptance has its own endpoint.
-      void this.handleWebhook(payload, signature, deliveryId, eventName).catch((error: unknown) => {
+      void this.handleWebhook(decoded, deliveryId, eventName).catch((error: unknown) => {
         getLog().error(
           { err: error as Error, deliveryId, eventName },
           'github.conversational_webhook_failed'
@@ -321,34 +321,13 @@ export class GitHubAdapter implements IPlatformAdapter {
   }
 
   /**
-   * Handle incoming webhook event
+   * Handle a webhook event `receiveWebhook` has verified and decoded; `check_run` never
+   * reaches here.
    * @param deliveryId - GitHub's X-GitHub-Delivery GUID; dedup fallback when
    *   the payload carries no comment identity
    * @param githubEvent - GitHub's X-GitHub-Event delivery type
    */
-  async handleWebhook(
-    payload: string,
-    signature: string,
-    deliveryId?: string,
-    githubEvent?: string
-  ): Promise<void> {
-    if (!this.verifySignature(payload, signature)) {
-      getLog().error(
-        { attemptId: randomUUID(), reason: 'invalid_signature' },
-        'github.invalid_webhook_signature'
-      );
-      return;
-    }
-
-    const decoded = JSON.parse(payload) as unknown;
-    if (githubEvent === 'check_run') {
-      if (isCheckRunCompletedEvent(decoded)) {
-        await signalCheckRunWaits(decoded, this.github.host);
-      } else {
-        getLog().debug('github.check_run_ignored');
-      }
-      return;
-    }
+  async handleWebhook(decoded: unknown, deliveryId?: string, githubEvent?: string): Promise<void> {
     const event = decoded as WebhookEvent;
 
     if (!this.allowlist.allows(event.sender?.login)) {

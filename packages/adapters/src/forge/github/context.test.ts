@@ -16,7 +16,6 @@
  * test (src/test/no-archon-home-writes.ts).
  */
 import { describe, test, expect, mock, spyOn, beforeEach, afterEach, afterAll } from 'bun:test';
-import { createHmac } from 'crypto';
 
 // --- Module mocks (must be before imports that use them) ---
 
@@ -172,10 +171,6 @@ afterAll(() => {
 
 const WEBHOOK_SECRET = 'test-webhook-secret';
 
-function signPayload(payload: string): string {
-  return 'sha256=' + createHmac('sha256', WEBHOOK_SECRET).update(payload).digest('hex');
-}
-
 function createIssueCommentPayload(
   commentBody: string,
   options: {
@@ -235,9 +230,6 @@ function createTestAdapter(): GitHubAdapter {
       return { status: 'started' as const, turnId: 'turn-1' };
     }),
   });
-
-  // @ts-expect-error - mock private method for testing
-  adapter.verifySignature = mock(() => true);
 
   // @ts-expect-error - mock private Octokit for API calls during webhook flow
   adapter.octokit = {
@@ -307,7 +299,7 @@ describe('GitHubAdapter non-slash command context passing', () => {
     async comment => {
       mockFindOrCreateUserByPlatformIdentity.mockRejectedValueOnce(new Error('private-detail'));
       const payload = createIssueCommentPayload(comment);
-      await adapter.handleWebhook(payload, signPayload(payload));
+      await adapter.handleWebhook(JSON.parse(payload));
       expect(mockHandleMessage).not.toHaveBeenCalled();
       expect(mockCreateCodebase).not.toHaveBeenCalled();
       expect(mockCloneRepository).not.toHaveBeenCalled();
@@ -327,7 +319,7 @@ describe('GitHubAdapter non-slash command context passing', () => {
       issueTitle: 'Bug in login flow',
     });
 
-    await adapter.handleWebhook(payload, signPayload(payload));
+    await adapter.handleWebhook(JSON.parse(payload));
 
     expect(mockHandleMessage).toHaveBeenCalledTimes(1);
     expect(mockHandleMessage.mock.calls[0][3]?.actor).toEqual({
@@ -352,7 +344,7 @@ describe('GitHubAdapter non-slash command context passing', () => {
       isPR: true,
     });
 
-    await adapter.handleWebhook(payload, signPayload(payload));
+    await adapter.handleWebhook(JSON.parse(payload));
 
     expect(mockHandleMessage).toHaveBeenCalledTimes(1);
     const contextArg = mockHandleMessage.mock.calls[0][3]?.issueContext as string;
@@ -367,7 +359,7 @@ describe('GitHubAdapter non-slash command context passing', () => {
       issueNumber: 42,
       issueTitle: 'Test Issue',
     });
-    await adapter.handleWebhook(slashPayload, signPayload(slashPayload));
+    await adapter.handleWebhook(JSON.parse(slashPayload));
     const slashContext = mockHandleMessage.mock.calls[0][3]?.issueContext as string;
 
     mockHandleMessage.mockClear();
@@ -377,7 +369,7 @@ describe('GitHubAdapter non-slash command context passing', () => {
       issueNumber: 42,
       issueTitle: 'Test Issue',
     });
-    await adapter.handleWebhook(nonSlashPayload, signPayload(nonSlashPayload));
+    await adapter.handleWebhook(JSON.parse(nonSlashPayload));
     const nonSlashContext = mockHandleMessage.mock.calls[0][3]?.issueContext as string;
 
     // Both should produce the same context string
