@@ -2,7 +2,7 @@ import { readForgeBlock } from '@archon/core/config/config-file';
 import { randomUUID } from 'node:crypto';
 import type { ForgeRequest, ForgeResponse, RepoRef } from '@archon/forge';
 import { dispatchForge } from '@archon/forge/dispatch';
-import { hostForgeDiscovery } from '@archon/forge/host-plugins';
+import { discoveryOnce, hostForgeDiscovery } from '@archon/forge/host-plugins';
 import type { SourceForgeReader } from '@archon/workflows/webhook-source-plugin';
 
 /** A forge read that failed, with the forge's error kind. */
@@ -16,27 +16,23 @@ export class SourceForgeReadError extends Error {
   }
 }
 
-type DispatchOptions = NonNullable<Parameters<typeof dispatchForge>[1]>;
-
 /**
  * The forge reads a source plugin makes while it observes, through the forge as
  * `archon forge` reaches it: the `forge:` block of the Archon config, the installed plugins
  * and, from a source checkout, the bundled GitHub plugin. The plugin holds no credential;
- * the operator's forge plugin does. The config is read once, on first use.
+ * the operator's forge plugin does. A config read successfully is kept; one that failed is
+ * read again on next use, so a fixed config is picked up without a restart.
  */
 export function hostSourceForgeReader(
   env: NodeJS.ProcessEnv = process.env,
   credentialEnv: NodeJS.ProcessEnv = env
 ): SourceForgeReader {
-  let options: Promise<DispatchOptions> | undefined;
-  const discovery = (): Promise<DispatchOptions> => {
-    options ??= hostForgeDiscovery(env, {
-      readConfig: readForgeBlock,
-    }).then(found => ({ ...found, credentialEnv }));
-    return options;
-  };
+  const discovery = discoveryOnce(() => hostForgeDiscovery(env, { readConfig: readForgeBlock }));
   const read = async (request: ForgeRequest): Promise<ForgeResponse & { ok: true }> => {
-    const { response, plugin } = await dispatchForge(request, await discovery());
+    const { response, plugin } = await dispatchForge(request, {
+      ...(await discovery()),
+      credentialEnv,
+    });
     if (response.ok) return response;
     const { kind, message } = response.error;
     // A plugin installed before an operation existed refuses it; say how to get past that.

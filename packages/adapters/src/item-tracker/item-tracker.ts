@@ -25,7 +25,7 @@ import {
   type RepoRef,
 } from '@archon/forge';
 import { checkForgeAccess, dispatchForge, type ForgeAccessCheck } from '@archon/forge/dispatch';
-import { ForgeConfigError, hostForgeDiscovery } from '@archon/forge/host-plugins';
+import { discoveryOnce, ForgeConfigError, hostForgeDiscovery } from '@archon/forge/host-plugins';
 import type { ItemTrackerConfig, TrackedProject } from '@archon/core/config/config-types';
 import { listItemAsks } from '@archon/core/db/item-asks';
 import { listItemRulings } from '@archon/core/db/item-rulings';
@@ -66,6 +66,12 @@ import {
 
 const UPSERT_OPERATION = 'workitem.comment.upsert';
 
+/**
+ * How long a misconfigured project waits before a pass checks it again. Passes run every
+ * 5 s, and each check runs a plugin handshake, which is too much to repeat on every pass.
+ */
+const RECHECK_MS = 60_000;
+
 /** The forge plugin contract as the tracker uses it. Production binds it to `@archon/forge/dispatch`. */
 export interface ItemTrackerForge {
   check(request: { host: string; operations: readonly string[] }): Promise<ForgeAccessCheck>;
@@ -80,20 +86,16 @@ export interface ItemTrackerForge {
 
 /**
  * The forge as `archon forge` reaches it: the `forge:` block of the Archon config, the
- * installed plugins and, from a source checkout, the bundled GitHub plugin. The config is
- * read once, on first use.
+ * installed plugins and, from a source checkout, the bundled GitHub plugin. A config read
+ * successfully is kept; one that failed is read again on next use.
  */
 export function hostItemTrackerForge(env: NodeJS.ProcessEnv = process.env): ItemTrackerForge {
-  let options: Promise<Parameters<typeof dispatchForge>[1]> | undefined;
-  const discovery = (): Promise<Parameters<typeof dispatchForge>[1]> => {
-    options ??= hostForgeDiscovery(env, {
-      readConfig: readForgeBlock,
-    }).then(found => ({ ...found, credentialEnv: env }));
-    return options;
-  };
+  const discovery = discoveryOnce(() => hostForgeDiscovery(env, { readConfig: readForgeBlock }));
   return {
-    check: async request => checkForgeAccess(request, await discovery()),
-    upsertComment: async request => (await dispatchForge(request, await discovery())).response,
+    check: async request =>
+      checkForgeAccess(request, { ...(await discovery()), credentialEnv: env }),
+    upsertComment: async request =>
+      (await dispatchForge(request, { ...(await discovery()), credentialEnv: env })).response,
   };
 }
 
@@ -133,7 +135,15 @@ export type TrackerPassReport = { project: string } & (
 type Tracked = {
   project: TrackedProject;
   destination: string;
-} & ({ state: 'active'; repo: RepoRef } | { state: 'misconfigured'; problem: TrackerProblem });
+} & (
+  | { state: 'active'; repo: RepoRef }
+  | {
+      state: 'misconfigured';
+      problem: TrackerProblem;
+      /** When `settle` checked it; unset until `activate` has, so a pass does not check it first. */
+      checkedAt?: number;
+    }
+);
 
 /** The writes of one pass over one project. */
 export interface PassWrites {
@@ -162,7 +172,8 @@ export class ItemTracker {
     private readonly config: ItemTrackerConfig,
     private readonly forge: ItemTrackerForge,
     /** The process this tracker's passes run as; a test simulates a second process. */
-    private readonly owner: ProcessOwner = currentProcessOwner
+    private readonly owner: ProcessOwner = currentProcessOwner,
+    private readonly now: () => number = Date.now
   ) {
     // A project is misconfigured until `activate` has checked its plugin and committed
     // its baseline.
@@ -174,48 +185,77 @@ export class ItemTracker {
     }));
   }
 
-  /** Check each project's forge plugin once, and baseline a project's first activation. */
+  /** Check each project's forge plugin, and baseline a project's first activation. */
   async activate(): Promise<void> {
-    const activated: Tracked[] = [];
-    for (const tracked of this.tracked) {
-      const { project, destination } = tracked;
-      const checked = await this.checkProject(project);
-      if ('problem' in checked) {
-        this.log.error(
-          { project: project.project, ...checked.problem },
-          'item_tracker.misconfigured'
-        );
-        activated.push({ project, destination, state: 'misconfigured', problem: checked.problem });
-        continue;
-      }
-      const active: Tracked = { project, destination, state: 'active', repo: checked.repo };
-      await activateTrackerDestination(project.project, destination, () =>
-        openQuestionRows(active)
-      );
-      activated.push(active);
-    }
-    this.tracked = activated;
+    const settled: Tracked[] = [];
+    for (const { project, destination } of this.tracked)
+      settled.push(await this.settle(project, destination));
+    this.tracked = settled;
   }
 
+  /**
+   * Check the project's forge plugin and, when it passes, baseline the destination's first
+   * activation: anything that ended before is recorded as shown, not posted. `previous` is
+   * the problem a re-check found before; a problem is logged only when it differs, and a
+   * project that passes after one is logged as activated.
+   */
+  private async settle(
+    project: TrackedProject,
+    destination: string,
+    previous?: TrackerProblem
+  ): Promise<Tracked> {
+    const checked = await this.checkProject(project);
+    if ('problem' in checked) {
+      const { problem, thrown } = checked;
+      if (previous === undefined || !sameProblem(previous, problem)) {
+        if (thrown)
+          this.log.error(
+            { ...thrown, project: project.project, op: UPSERT_OPERATION },
+            'item_tracker.check_failed'
+          );
+        this.log.error({ project: project.project, ...problem }, 'item_tracker.misconfigured');
+      }
+      return { project, destination, state: 'misconfigured', problem, checkedAt: this.now() };
+    }
+    const active: Tracked = { project, destination, state: 'active', repo: checked.repo };
+    await activateTrackerDestination(project.project, destination, () => openQuestionRows(active));
+    if (previous !== undefined)
+      this.log.info({ project: project.project, destination }, 'item_tracker.activated');
+    return active;
+  }
+
+  /** A misconfigured project `activate` checked is checked again once `RECHECK_MS` has passed. */
+  private async recheck(tracked: Tracked): Promise<Tracked> {
+    if (
+      tracked.state === 'active' ||
+      tracked.checkedAt === undefined ||
+      this.now() - tracked.checkedAt < RECHECK_MS
+    )
+      return tracked;
+    const next = await this.settle(tracked.project, tracked.destination, tracked.problem);
+    this.tracked = this.tracked.map(entry => (entry === tracked ? next : entry));
+    return next;
+  }
+
+  /** The vendor's text is never kept: a thrown check returns only its name and code. */
   private async checkProject(
     project: TrackedProject
-  ): Promise<{ repo: RepoRef } | { problem: TrackerProblem }> {
+  ): Promise<
+    { repo: RepoRef } | { problem: TrackerProblem; thrown?: ReturnType<typeof thrownSummary> }
+  > {
     const repo = repoRefSchema.safeParse(project.repo);
     if (!repo.success) return { problem: { errorKind: 'invalid_repo' } };
     let check: ForgeAccessCheck;
     try {
       check = await this.forge.check({ host: repo.data.host, operations: [UPSERT_OPERATION] });
     } catch (err) {
-      this.log.error(
-        { ...thrownSummary(err), project: project.project, op: UPSERT_OPERATION },
-        'item_tracker.check_failed'
-      );
       // Only a config refusal is known to hold no secret or forge text, so only it is shown.
       return {
         problem: {
           errorKind: 'check_failed',
           ...(err instanceof ForgeConfigError ? { message: err.message } : {}),
         },
+        thrown: thrownSummary(err),
       };
     }
     if (check.ok) return { repo: repo.data };
@@ -250,17 +290,19 @@ export class ItemTracker {
   }
 
   /**
-   * Hold the project's pass and scan until no other process has asked for one more. A pass
-   * that throws lets go of the pass; what it did not write stays owed.
+   * Hold the project's pass and scan until no other process has asked for one more. A
+   * misconfigured project is checked again first when it is due, and scanned if it passes.
+   * A pass that throws lets go of the pass; what it did not write stays owed.
    */
-  private async passProject(tracked: Tracked, request: boolean): Promise<TrackerPassReport> {
-    const project = tracked.project.project;
-    if (tracked.state === 'misconfigured')
-      return { project, outcome: 'misconfigured', ...tracked.problem };
-    const { destination } = tracked;
+  private async passProject(listed: Tracked, request: boolean): Promise<TrackerPassReport> {
+    const project = listed.project.project;
+    const { destination } = listed;
     let claimed = false;
     const writes: PassWrites = { posted: [], notPosted: [] };
     try {
+      const tracked = await this.recheck(listed);
+      if (tracked.state === 'misconfigured')
+        return { project, outcome: 'misconfigured', ...tracked.problem };
       const claim = await claimTrackerPass(destination, this.owner, request);
       if (!claim.claimed) {
         this.log.info(
@@ -660,6 +702,15 @@ async function proposedChange(runIds: readonly string[]): Promise<string | undef
     if (result.op === 'pr.create') url = result.value.pr.url;
   }
   return url;
+}
+
+/** Whether a re-check found the problem already logged. */
+function sameProblem(a: TrackerProblem, b: TrackerProblem): boolean {
+  return (
+    a.errorKind === b.errorKind &&
+    a.message === b.message &&
+    (a.unsupported ?? []).join('\n') === (b.unsupported ?? []).join('\n')
+  );
 }
 
 /**

@@ -246,9 +246,10 @@ async function shownRows(runId: string): Promise<unknown[]> {
 
 async function activeTracker(
   forge: ItemTrackerForge,
-  config = trackerConfig()
+  config = trackerConfig(),
+  now: () => number = Date.now
 ): Promise<ItemTracker> {
-  const tracker = new ItemTracker(config, forge);
+  const tracker = new ItemTracker(config, forge, currentProcessOwner, now);
   await tracker.activate();
   return tracker;
 }
@@ -328,7 +329,8 @@ test('an item with no tracker reference gets nothing, and its ended runs are not
   expect(await terminalRows()).toBe(settled);
 });
 
-test('a plugin without the comment operation is reported once and nothing is written', async () => {
+test('a plugin without the comment operation is reported once, checked again once a minute, and nothing is written', async () => {
+  let clock = 0;
   const fake = fakeForge({
     ok: false,
     error: {
@@ -337,7 +339,9 @@ test('a plugin without the comment operation is reported once and nothing is wri
     },
     unsupported: ['workitem.comment.upsert'],
   });
-  const tracker = await activeTracker(fake.forge);
+  const lines: string[] = [];
+  setLogSink(line => lines.push(line));
+  const tracker = await activeTracker(fake.forge, trackerConfig(), () => clock);
   await startRun('issue-7', 'plan');
   expect(await tracker.scan()).toEqual([
     {
@@ -350,8 +354,37 @@ test('a plugin without the comment operation is reported once and nothing is wri
   await tracker.scan();
   await tracker.scan();
   expect(fake.checks).toEqual(['github.com']);
+  clock += 60_000;
+  try {
+    await tracker.scan();
+  } finally {
+    setLogSink(undefined);
+  }
+  expect(fake.checks).toEqual(['github.com', 'github.com']);
   expect(fake.calls).toEqual([]);
   expect(tracker.health()).toEqual([{ id: 'tracker:acme/widgets', state: 'misconfigured' }]);
+  // The unchanged problem is not logged again.
+  expect(lines.filter(line => line.includes('item_tracker.misconfigured')).length).toBe(1);
+});
+
+test('a forge config fixed while the server runs turns the project active on a later pass', async () => {
+  let clock = 0;
+  const fake = fakeForge();
+  let refuse = true;
+  const forge: ItemTrackerForge = {
+    ...fake.forge,
+    check: async request => {
+      if (!refuse) return fake.forge.check(request);
+      refuse = false;
+      throw new Error('the forge config was refused');
+    },
+  };
+  const tracker = await activeTracker(forge, trackerConfig(), () => clock);
+  expect(tracker.health()).toEqual([{ id: 'tracker:acme/widgets', state: 'misconfigured' }]);
+  await startRun('issue-7', 'plan');
+  clock += 60_000;
+  expect(await tracker.scan()).toMatchObject([{ project: PROJECT, outcome: 'scanned' }]);
+  expect(tracker.health()).toEqual([{ id: 'tracker:acme/widgets', state: 'active' }]);
 });
 
 test('a refused forge config is reported with its reason, and any other failed check without its text', async () => {

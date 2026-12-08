@@ -57,3 +57,33 @@ export async function hostForgeDiscovery(
     sourcePlugins: overrides.sourcePlugins ?? sourceForgePlugins(),
   };
 }
+
+/**
+ * `start`, run on first use and shared by every caller while it is in flight. A success is
+ * kept, so discovery is not repeated per call, and a later config change then needs a
+ * restart. A failure, or a success that `keep` refuses, is dropped once it settles: the next
+ * use runs `start` again, so a fixed config is picked up without a restart.
+ */
+export function discoveryOnce<T>(
+  start: () => Promise<T>,
+  keep: (found: T) => boolean = () => true
+): () => Promise<T> {
+  let held: Promise<T> | null = null;
+  const drop = (settled: Promise<T>): void => {
+    if (held === settled) held = null;
+  };
+  return () => {
+    if (held !== null) return held;
+    const started = start();
+    held = started;
+    started.then(
+      found => {
+        if (!keep(found)) drop(started);
+      },
+      () => {
+        drop(started);
+      }
+    );
+    return started;
+  };
+}
