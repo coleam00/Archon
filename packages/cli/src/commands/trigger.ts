@@ -89,6 +89,7 @@ type TriggerOptions = FireFlagOptions & {
   owner?: string;
   yes?: boolean;
   limit?: string;
+  requireBindings?: boolean;
 };
 
 /**
@@ -722,7 +723,9 @@ export async function triggerCommand(
     case 'add':
       return addTrigger(args);
     case 'check':
-      return checkTriggers(host, dependencies.schedules ?? {});
+      return checkTriggers(host, dependencies.schedules ?? {}, {
+        requireBindings: options.requireBindings === true,
+      });
     case 'fire':
       return triggerFire(
         host,

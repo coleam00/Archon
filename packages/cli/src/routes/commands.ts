@@ -274,6 +274,7 @@ export async function runTrigger({
       priority: values.priority === true,
       limit: typeof values.limit === 'string' ? values.limit : undefined,
       yes: values.yes === true,
+      requireBindings: values['require-bindings'] === true,
     },
     { dispatch: (requestId, hostId) => spawnAdmitted(host, requestId, hostId) }
   );

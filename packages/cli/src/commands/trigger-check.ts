@@ -1,6 +1,10 @@
 /** `archon trigger check`: what every binding this install can start would do, read only. */
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
-import { getTriggersPath, readOnBindings, type OnBinding } from '@archon/core/workflows/run-ended';
+import {
+  getTriggersPath,
+  readOnBindingsDirectory,
+  type OnBinding,
+} from '@archon/core/workflows/run-ended';
 import { runEndedTriggerCheck } from '@archon/core/workflows/run-ended-checks';
 import { runEndedStops } from '@archon/core/workflows/run-ended-stops';
 import { asksSettledTriggerCheck } from '@archon/core/workflows/asks-settled';
@@ -14,7 +18,7 @@ import { loadConfig } from '@archon/core/config/config-loader';
 import { FileStoreUnsupportedError } from '@archon/workflows/file-store';
 import type { NativeScheduleOptions } from '../triggers/native-schedule';
 import { checkFireBindings } from '../triggers/fire-binding-check';
-import { writeJsonLine } from '../utils/stdout';
+import { writeJsonLine, writeStderr } from '../utils/stdout';
 
 /**
  * List every trigger binding this install can start, reading only, and check that its
@@ -30,12 +34,20 @@ import { writeJsonLine } from '../utils/stdout';
  * `unobservedWakes` (both `checkedObservation`, from one read of the sources file). `stops`
  * lists the outcomes after which an item would stop (`runEndedStops`); like `observing`, it
  * fails nothing.
+ *
+ * `directoryExists` is false when the triggers directory is missing (one that cannot be read
+ * fails the check with its error), and `counts` counts the `on` bindings by kind. When none is
+ * registered, one plain line on stderr says so, telling a missing directory from an empty one.
+ * That passes, since an install may have none on purpose; `requireBindings` makes it fail.
  */
 export async function checkTriggers(
   host: WorkflowHost,
-  schedules: NativeScheduleOptions
+  schedules: NativeScheduleOptions,
+  options: { requireBindings: boolean }
 ): Promise<void> {
-  const bindings = await readOnBindings(getTriggersPath());
+  const triggersPath = getTriggersPath();
+  const directory = await readOnBindingsDirectory(triggersPath);
+  const bindings = directory.exists ? directory.bindings : [];
   // The file store has no items, so a binding with `on` can never start anything there.
   if (host.deps.credentialStore === 'files' && bindings.length > 0)
     throw new FileStoreUnsupportedError(
@@ -82,7 +94,13 @@ export async function checkTriggers(
     bindings: fire.checked,
   };
   await writeJsonLine({
-    directory: getTriggersPath(),
+    directory: triggersPath,
+    directoryExists: directory.exists,
+    counts: {
+      runEnded: runEnded.length,
+      runFailed: runFailed.length,
+      asksSettled: asksSettled.length,
+    },
     // A standalone check has no item, so it cannot know an item's landing branch.
     definitions:
       "Each binding is checked against the definitions a start without an item reads: the binding's base, else its project's default branch, as fetched now, with the launch checkout's uncommitted changes on top. A run on an item checks the bindings it may fire against the definitions it captured, before it starts.",
@@ -95,6 +113,12 @@ export async function checkTriggers(
     // A report, not a problem: a wait whose wake is never delivered goes overdue in attention.
     ...(unobserved.length > 0 ? { unobservedWakes: unobserved } : {}),
   });
+  if (bindings.length === 0)
+    await writeStderr(
+      directory.exists
+        ? `No run-ended, run-failed or asks-settled binding in ${triggersPath} (0 of each); nothing starts a stage when a run on an item ends, fails or has its asks settled.\n`
+        : `No trigger directory at ${triggersPath}: no run-ended, run-failed or asks-settled binding is registered, so nothing starts a stage when a run on an item ends, fails or has its asks settled.\n`
+    );
   const broken = [
     ...checked.runEnded,
     ...checked.runFailed,
@@ -103,4 +127,8 @@ export async function checkTriggers(
   ].filter(entry => entry.problems.length > 0).length;
   if (broken > 0)
     throw new Error(`${String(broken)} trigger binding(s) have problems; see "problems" above.`);
+  if (options.requireBindings && bindings.length === 0)
+    throw new Error(
+      `No run-ended, run-failed or asks-settled binding is registered in ${triggersPath}${directory.exists ? '' : ' (the directory does not exist)'}; --require-bindings asks for at least one.`
+    );
 }

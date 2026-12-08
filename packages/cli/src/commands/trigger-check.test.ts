@@ -153,15 +153,18 @@ async function fixture() {
       schedules
     );
   };
-  const check = async (): Promise<{
+  const check = async (
+    options: { requireBindings?: boolean } = {}
+  ): Promise<{
     bindings: CheckedBinding[];
     observing?: Record<string, unknown>;
     error: unknown;
+    stderr: string;
   }> => {
     let error: unknown;
-    const { stdout } = await captureStreams(async () => {
+    const { stdout, stderr } = await captureStreams(async () => {
       try {
-        await triggerCommand(await hostForTest(), 'check', [], {}, { schedules });
+        await triggerCommand(await hostForTest(), 'check', [], options, { schedules });
       } catch (caught) {
         error = caught;
       }
@@ -175,6 +178,7 @@ async function fixture() {
         observing?: Record<string, unknown>;
       }),
       error,
+      stderr,
     };
   };
   return {
@@ -229,6 +233,88 @@ test.each(['--config', '--binding'])(
     expect(await listing()).toEqual(before);
   }
 );
+
+describe('tells a missing triggers directory, an empty one and registered bindings apart', () => {
+  // The ended workflow `plan` declares the outcome the run-ended binding below starts `stage` on.
+  const PLAN =
+    'name: plan\ndescription: Plan\nreturns: { node: one, outcome: stage }\nnodes:\n  - id: one\n    bash: echo \'{"stage":"planned"}\'\n    output_format:\n      type: object\n      properties:\n        stage: { type: string, enum: [planned] }\n      required: [stage]\n';
+  const summary = (checked: object) => {
+    const { directoryExists, counts } = checked as { directoryExists: boolean; counts: unknown };
+    return { directoryExists, counts };
+  };
+  /** Every path under `root` with its size, to show the check wrote nothing. */
+  const listing = async (root: string) =>
+    Promise.all(
+      (await readdir(root, { recursive: true })).sort().map(async name => {
+        const path = join(root, name);
+        return [name, (await Bun.file(path).exists()) ? Bun.file(path).size : 'dir'];
+      })
+    );
+
+  test('a missing directory passes, says so, and stays missing; --require-bindings fails', async () => {
+    const { root, archonHome, check } = await fixture();
+    delete process.env.ARCHON_WEBHOOK_SOURCES;
+    await rm(join(archonHome, 'triggers'), { recursive: true });
+    const before = await listing(root);
+
+    const checked = await check();
+
+    expect(summary(checked)).toEqual({
+      directoryExists: false,
+      counts: { runEnded: 0, runFailed: 0, asksSettled: 0 },
+    });
+    expect(checked.stderr).toContain(`No trigger directory at ${join(archonHome, 'triggers')}`);
+    expect(checked.error).toBeUndefined();
+    expect(await listing(root)).toEqual(before);
+    expect((await check({ requireBindings: true })).error).toEqual(
+      expect.objectContaining({ message: expect.stringContaining('the directory does not exist') })
+    );
+  });
+
+  test('an empty directory passes with zero of each kind; --require-bindings fails', async () => {
+    const { check } = await fixture();
+    delete process.env.ARCHON_WEBHOOK_SOURCES;
+
+    const checked = await check();
+
+    expect(summary(checked)).toEqual({
+      directoryExists: true,
+      counts: { runEnded: 0, runFailed: 0, asksSettled: 0 },
+    });
+    expect(checked.stderr).toContain('(0 of each)');
+    expect(checked.stderr).not.toContain('No trigger directory');
+    expect(checked.error).toBeUndefined();
+    const required = (await check({ requireBindings: true })).error;
+    expect(required).toBeInstanceOf(Error);
+    expect((required as Error).message).not.toContain('does not exist');
+  });
+
+  test('registered bindings without problems pass, with or without --require-bindings', async () => {
+    const { root, archonHome, config, check } = await fixture();
+    delete process.env.ARCHON_WEBHOOK_SOURCES;
+    await writeFile(join(root, 'project', '.archon', 'workflows', 'plan.yaml'), PLAN);
+    await writeFile(
+      join(archonHome, 'triggers', 'stage-after-plan.json'),
+      JSON.stringify({
+        ...config({ a: 1 }, false),
+        on: { runEnded: { workflowName: 'plan', outcome: 'planned' } },
+      })
+    );
+
+    const checked = await check();
+
+    expect(summary(checked)).toEqual({
+      directoryExists: true,
+      counts: { runEnded: 1, runFailed: 0, asksSettled: 0 },
+    });
+    expect((checked as unknown as { runEnded: CheckedBinding[] }).runEnded).toEqual([
+      expect.objectContaining({ problems: [] }),
+    ]);
+    expect(checked.stderr).toBe('');
+    expect(checked.error).toBeUndefined();
+    expect((await check({ requireBindings: true })).error).toBeUndefined();
+  });
+});
 
 test('reports a timer that omits a required input, naming it', async () => {
   const { root, config, installTimer, check } = await fixture();
