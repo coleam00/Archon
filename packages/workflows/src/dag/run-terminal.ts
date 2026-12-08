@@ -37,7 +37,7 @@ import { packWakeTakesCheckout } from '../pack-graph';
 import { resolveRunInputs } from './references';
 import { logWorkflowComplete, logWorkflowError, type WorkflowUsage } from '../logger';
 import { rootFailures, runLimitOf, type RunLimit } from '../executor-shared';
-import { forgeWriteWouldRepeat } from '../forge-limit';
+import { forgeWriteRecorded } from '../forge-limit';
 import { safeSendMessage } from '../platform-messages';
 import type { ContainerRunContext } from '../container-context';
 import { randomUUID } from 'node:crypto';
@@ -646,9 +646,9 @@ async function sendRetentionWarning(
  * failed nodes. Any other failure, a usage limit without a reported reset, no deadline
  * still ahead, `autoResumeOnQuotaReset: false`, or a container run (the continuation host
  * does not continue one) leaves the run to fail. A wait that a forge limit holds also fails
- * the run when continuing would send a recorded forge write again
- * ({@link forgeWriteWouldRepeat}). Only typed facts say a limit is hit; the error text
- * never does.
+ * the run when the run recorded a forge write that applied or may have
+ * ({@link forgeWriteRecorded}), since the wake could send it again. Only typed facts say a
+ * limit is hit; the error text never does.
  */
 async function usageLimitWait(
   ctx: RunTerminalContext
@@ -689,7 +689,7 @@ async function usageLimitWait(
   // A store that cannot be read cannot show the rerun is safe, so the run fails as before.
   const repeats =
     forgeLimited &&
-    (await forgeWriteWouldRepeat(deps.store, workflowRun).catch((err: unknown) => {
+    (await forgeWriteRecorded(deps.store, workflowRun.id).catch((err: unknown) => {
       getLog().error({ err, workflowRunId: workflowRun.id }, 'dag.forge_write_repeat_read_failed');
       return true;
     }));

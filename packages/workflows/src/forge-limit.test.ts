@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { forgeLimitOfAttempt } from './forge-limit';
+import { forgeLimitOfAttempt, forgeWriteRecorded } from './forge-limit';
 import type { WorkflowEventRow } from './schemas/workflow-event';
 
 const repo = { host: 'forge.example', path: 'o/r' };
@@ -88,5 +88,22 @@ describe('forgeLimitOfAttempt', () => {
     ).toMatchObject({ operation: 'pr.view' });
     // Another attempt's limit is not this attempt's.
     expect(await limitOf([limited], 'a3')).toBeUndefined();
+  });
+});
+
+describe('forgeWriteRecorded', () => {
+  const recorded = (rows: WorkflowEventRow[]) =>
+    forgeWriteRecorded({ listEventsForRuns: async () => new Map([['run-1', rows]]) }, 'run-1');
+
+  test('reads and refused writes leave nothing a wake could send again', async () => {
+    expect(
+      await recorded([row('a1', 'pr.view', ok), row(undefined, 'pr.merge', merge('refused'))])
+    ).toBe(false);
+  });
+
+  test('a write that applied or may have, by any node, or a row this binary cannot read, is one', async () => {
+    for (const outcome of ['outcome_unknown', 'verification_failed'])
+      expect(await recorded([row('a1', 'pr.merge', merge(outcome))])).toBe(true);
+    expect(await recorded([row(undefined, 'pr.future-write', ok)])).toBe(true);
   });
 });

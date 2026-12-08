@@ -7,9 +7,7 @@
 import { z } from 'zod';
 import { forgeOperationAuditSchema, mutationOperationSchema } from '@archon/forge/operations';
 import type { ForgeLimit } from './schemas/forge-limit';
-import { NODE_STATE_EVENT_TYPES, type IWorkflowStore } from './store';
-import type { WorkflowRun } from './schemas/workflow-run';
-import { buildRunNodeStates } from './terminal-record';
+import type { IWorkflowStore } from './store';
 
 /**
  * The data of one `integration_operation` event `archon forge` writes. `attemptId` is the
@@ -34,7 +32,7 @@ const attemptOfEventSchema = forgeOperationEventSchema.pick({ attemptId: true })
  * as any failure does; one that caught it and completed did not fail. Only the attempt's
  * own calls count, so an earlier node, an earlier attempt or a run-level call never turns
  * a later failure into a wait. Only the typed `kind` and `retryAt` are read, never text.
- * Whether waiting is safe, given what the wake runs again, is {@link forgeWriteWouldRepeat}.
+ * Whether the run may wait on it at all is {@link forgeWriteRecorded}.
  */
 export async function forgeLimitOfAttempt(
   store: Pick<IWorkflowStore, 'listEventsForRuns'>,
@@ -59,35 +57,24 @@ export async function forgeLimitOfAttempt(
 }
 
 /**
- * Whether continuing `run` would send a forge write again. A wake runs every failed step
- * again from its start, the limited node and the failed steps after it alike, so a forge
- * write any of them made, by any of its attempts, repeats unless the forge refused it. A
- * recorded call this binary cannot read may be a write, so it counts too.
+ * Whether the run recorded a forge write that applied or may have: one the forge did not
+ * refuse, or a recorded call this binary cannot read. A forge-limit wait is admitted only
+ * when there is none, whichever node made it and whatever the wake would run again: the
+ * continuation reruns more than the failed nodes (an interrupted loop round, an
+ * `always_run` node), so no per-node rule is attempted. A run with such a write fails on
+ * the limit as before forge limits paused runs.
  *
  * Only recorded calls are seen: a write whose audit row was never saved, and anything a
  * node changes outside `archon forge`, are not. A node that runs again after a limit must
  * be safe to rerun, as a node rerun after a provider limit must be.
  */
-export async function forgeWriteWouldRepeat(
+export async function forgeWriteRecorded(
   store: Pick<IWorkflowStore, 'listEventsForRuns'>,
-  run: Pick<WorkflowRun, 'id' | 'metadata'>
+  runId: string
 ): Promise<boolean> {
-  const events =
-    (
-      await store.listEventsForRuns([run.id], [...NODE_STATE_EVENT_TYPES, 'integration_operation'])
-    ).get(run.id) ?? [];
-  const failedSteps = new Set(
-    buildRunNodeStates(
-      run,
-      events.filter(event => event.event_type !== 'integration_operation')
-    )
-      .filter(node => node.state === 'failed')
-      .map(node => node.node_id)
-  );
-  return events.some(event => {
-    if (event.event_type !== 'integration_operation') return false;
-    if (!event.step_name || !failedSteps.has(event.step_name)) return false;
-    const call = forgeOperationEventSchema.safeParse(event.data);
+  const rows = (await store.listEventsForRuns([runId], ['integration_operation'])).get(runId);
+  return (rows ?? []).some(row => {
+    const call = forgeOperationEventSchema.safeParse(row.data);
     return !call.success || (isWrite(call.data) && !isRefused(call.data));
   });
 }

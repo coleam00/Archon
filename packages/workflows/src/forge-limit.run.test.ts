@@ -248,6 +248,32 @@ test.each([
     bash: ${reply} && exit 1
 `,
   ],
+  [
+    'a completed node earlier in the same loop round',
+    `nodes:
+  - id: group
+    loop_group:
+      max_iterations: 2
+      until: 'false'
+      nodes:
+        - id: answer
+          bash: ${reply}
+        - id: land
+          depends_on: [answer]
+          bash: ${merge}
+`,
+  ],
+  [
+    'a completed always_run node',
+    `nodes:
+  - id: answer
+    always_run: true
+    bash: ${reply}
+  - id: land
+    depends_on: [answer]
+    bash: ${merge}
+`,
+  ],
 ])(
   'a forge limit fails the run when a write %s made would be sent again',
   async (_label, nodes) => {
