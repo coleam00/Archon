@@ -42,6 +42,7 @@ mock.module('@octokit/auth-app', () => ({
   createAppAuth: mockCreateAppAuth,
 }));
 
+import { redactCredentialValues } from '@archon/paths/credential-redaction';
 import { createGitHubAppAuthProvider } from './auth';
 import { loadAppPrivateKey } from './private-key';
 import { AppNotInstalledError, AppPrivateKeyError, OutsideTokenReachError } from './errors';
@@ -213,6 +214,17 @@ describe('getInstallationToken', () => {
       repositories: ['repo'],
     });
   });
+});
+
+test('a minted installation token is masked in every later redaction', async () => {
+  // No `ghs_` prefix, so only registration at mint can mask it.
+  const token = 'minted-installation-token-0815';
+  const provider = makeProvider();
+  mockRequest
+    .mockResolvedValueOnce({ status: 200, data: { id: 99 } })
+    .mockResolvedValueOnce(tokenResponse(token, 3600));
+  expect(await provider.getInstallationToken('o', 'r')).toBe(token);
+  expect(redactCredentialValues(`push with ${token}`)).toBe('push with [REDACTED]');
 });
 
 describe('token reach', () => {

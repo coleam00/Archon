@@ -1,5 +1,6 @@
 import { realpath, stat } from 'node:fs/promises';
 import { delimiter, dirname, isAbsolute, join } from 'node:path';
+import { redactCredentialValues } from '@archon/paths/credential-redaction';
 import { maskRemoteCredentials, maskRemoteCredentialsInText } from '@archon/paths/git-remote';
 import { isMissingPathError } from '@archon/paths/missing-path';
 import { GitFailure, type GitFailureKind } from './errors';
@@ -167,8 +168,9 @@ async function classifyGitFailure(
 }
 
 /**
- * Mask remote credentials in a failed git command before anything can log, return or
- * wrap it: its message repeats the command line, and git and ssh repeat the address.
+ * Mask credentials in a failed git command before anything can log, return or wrap it:
+ * its message repeats the command line, and git and ssh repeat the address and may echo
+ * a token Archon registered or holds in its env.
  */
 function maskGitFailure(cause: unknown, args: readonly string[]): void {
   if (!(cause instanceof Error)) return;
@@ -176,7 +178,8 @@ function maskGitFailure(cause: unknown, args: readonly string[]): void {
   const fields: Error & { stderr?: unknown; stdout?: unknown; cmd?: unknown } = cause;
   for (const key of ['message', 'stack', 'stderr', 'stdout', 'cmd'] as const) {
     const value = fields[key];
-    if (typeof value === 'string') fields[key] = maskRemoteCredentialsInText(value, addresses);
+    if (typeof value === 'string')
+      fields[key] = maskRemoteCredentialsInText(redactCredentialValues(value), addresses);
   }
 }
 

@@ -3805,6 +3805,12 @@ stderr. `--json` and `workflow logs` print no logs at all, except the `env.cwd_k
 `archon serve` is the exception: its logs are its output, so it logs at `info` (or debug with `--verbose`) on stdout,
 as the server does when started directly.
 
+Every log line is masked before it is written: a GitHub token Archon minted or selected (an App
+installation token, a per-user token, the token a forge operation uses) and the value of every
+environment key of the Archon process named like a secret (ending in `TOKEN`, `KEY`, `SECRET` or
+`PASSWORD`, and `DATABASE_URL`) show as `[REDACTED]`. Values shorter than 8 characters are not
+masked this way.
+
 Workflow definition problems, such as deprecated or unknown keys, are reported by
 `archon validate workflows`, inline under the workflow in `workflow list`, and on stderr
 before `workflow run` starts. A file that fails to load is listed with its error by
