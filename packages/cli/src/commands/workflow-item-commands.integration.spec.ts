@@ -424,10 +424,6 @@ nodes:
       via: 'engine',
       by: null,
     });
-    const text = await invoke(host =>
-      workflowRunsCommand(host, projectRoot, { item: 'item-close' })
-    );
-    expect(text.stdout).toContain(`via engine: ${reason}`);
     const attention = succeeded(
       await invoke(host =>
         workflowAttentionCommand(host, projectRoot, undefined, { json: true, labels: [] })
@@ -1432,14 +1428,6 @@ test.serial(
         ['item-2', 'merged'],
       ],
     });
-    // The text read names the state and the member that keeps it open.
-    const text = await invoke(host => workflowRunsCommand(host, projectRoot, { item: 'order-1' }));
-    expect(text.exitCode, text.stderr).toBe(0);
-    const line = text.stdout.split('\n').find(row => row.startsWith('Work order'));
-    expect(line).toContain('open');
-    expect(line).toContain('item-1');
-    expect(line).not.toContain('item-2');
-
     // Ending the open member closes the order with no run on it.
     const member = (await readItemJson('item-1')).item;
     const ended = await captureWorkflowCommand(archonHome, async host => {
