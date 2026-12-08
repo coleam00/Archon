@@ -9,6 +9,7 @@ import { describe, expect, test } from 'bun:test';
 import { registerBuiltinProviders, registerCommunityProviders } from '@archon/providers/in-process';
 
 import {
+  ALIAS_NAME_RULE,
   aliasNameError,
   applyResolvedRunModelOverrides,
   buildAiProfile,
@@ -339,6 +340,10 @@ describe('aliasNameError', () => {
       "Alias name '@' must be '@' followed by a name (e.g. '@fast')."
     );
     expect(aliasNameError('@planner')).toBeNull();
+    // The nameless form a stored-prefs refusal states.
+    expect(ALIAS_NAME_RULE).toBe(
+      "An alias name is '@' followed by a name, not a tier name (small/medium/large are tier keywords)"
+    );
   });
 });
 

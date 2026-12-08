@@ -81,6 +81,11 @@ const TIER_DEFAULTS = tierDefaults as Record<
   Record<TierName, { model: string; effort?: EffortLevel }>
 >;
 
+// The two halves of the alias-name rule. Every message that states the rule is built from
+// these, so the named refusals and the nameless one cannot disagree.
+const ALIAS_PREFIX_RULE = "'@' followed by a name";
+const TIER_KEYWORDS_RULE = `${TIER_NAMES.join('/')} are tier keywords`;
+
 /**
  * The one rule for a custom alias name: not a tier keyword, and `@` followed by
  * a name. Returns the refusal message, or null for a valid name. Every surface
@@ -91,21 +96,20 @@ const TIER_DEFAULTS = tierDefaults as Record<
  */
 export function aliasNameError(name: string): string | null {
   if (isTierName(name)) {
-    return `Alias name '${name}' is reserved (small/medium/large are tier keywords). Use a different name.`;
+    return `Alias name '${name}' is reserved (${TIER_KEYWORDS_RULE}). Use a different name.`;
   }
   if (!name.startsWith('@') || name === '@') {
     const bare = name.startsWith('@') ? name.slice(1) : name;
-    return `Alias name '${name}' must be '@' followed by a name (e.g. '@${bare || 'fast'}').`;
+    return `Alias name '${name}' must be ${ALIAS_PREFIX_RULE} (e.g. '@${bare || 'fast'}').`;
   }
   return null;
 }
 
 /**
- * {@link aliasNameError}'s rule stated without a name, for a message that must not echo
- * the name it refuses (a stored key, which may be a value typed in the wrong place).
- * Change it with the function above.
+ * The rule without a name, for a refusal that must not echo the name it refuses: a stored
+ * key may be a value typed in the wrong place.
  */
-export const ALIAS_NAME_RULE = "An alias name is '@' followed by a name, not a tier name";
+export const ALIAS_NAME_RULE = `An alias name is ${ALIAS_PREFIX_RULE}, not a tier name (${TIER_KEYWORDS_RULE})`;
 
 function assertAliasName(name: string): void {
   const error = aliasNameError(name);
