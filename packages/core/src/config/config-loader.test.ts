@@ -475,6 +475,19 @@ assistants:
         );
       });
 
+      test('an assistants save changes only the patched provider', async () => {
+        const file = `assistants:
+  claude: null # intentional
+  pi:
+    model: openai/gpt-4o # was gpt-4o
+`;
+        mockFsReadFile.mockResolvedValue(file);
+
+        await updateGlobalConfig({ assistants: { pi: { model: 'xai/grok-4.7' } } });
+
+        expect(written()).toBe(file.replace('openai/gpt-4o', 'xai/grok-4.7'));
+      });
+
       test('the first-run template keeps its comments', async () => {
         mockFsReadFile.mockResolvedValue('# Archon Global Configuration\n\n# botName: Archon\n');
 

@@ -5,6 +5,7 @@ import { maskRemoteCredentials } from '@archon/paths/git-remote';
 import { isMissingPathError } from '@archon/paths/missing-path';
 import { GitFailure, type GitFailureKind } from './errors';
 import { execFile } from 'child_process';
+import { engineGitEnv } from './credential-helper-env';
 import { existsSync } from 'fs';
 import { mkdir as fsMkdir } from 'fs/promises';
 import { promisify } from 'util';
@@ -216,7 +217,11 @@ export async function execFileAsync(
     input?: string;
   }
 ): Promise<{ stdout: string; stderr: string }> {
-  const { input, ...execOptions } = options ?? {};
+  const { input, ...callerOptions } = options ?? {};
+  const execOptions =
+    cmd === 'git'
+      ? { ...callerOptions, env: await engineGitEnv(args, callerOptions) }
+      : callerOptions;
   const pending = promisifiedExecFile(cmd, args, { windowsHide: true, ...execOptions });
   let inputError: Error | undefined;
   if (input !== undefined) {
