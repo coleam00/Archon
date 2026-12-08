@@ -256,11 +256,13 @@ describe('user-ai-prefs-store', () => {
     const opus = { provider: 'claude', model: 'opus' };
     mockQuery.mockResolvedValueOnce(
       createQueryResult([
-        prefsRow({ aliases: JSON.stringify({ '@keep': opus, unprefixed: opus, '@broken': {} }) }),
+        prefsRow({
+          aliases: JSON.stringify({ '@keep': opus, unprefixed: opus, '@': opus, '@broken': {} }),
+        }),
       ])
     );
     const dropped = await setUserAliases(USER, { '@broken': null });
-    expect(dropped).toEqual({ kind: 'entries', names: ['unprefixed'] });
+    expect(dropped).toEqual({ kind: 'entries', names: ['unprefixed', '@'] });
     const [, params] = mockQuery.mock.calls[1] as unknown as [string, unknown[]];
     expect(JSON.parse(params[2] as string)).toEqual({ '@keep': opus });
   });

@@ -9,6 +9,7 @@ import { describe, expect, test } from 'bun:test';
 import { registerBuiltinProviders, registerCommunityProviders } from '@archon/providers/in-process';
 
 import {
+  aliasNameError,
   applyResolvedRunModelOverrides,
   buildAiProfile,
   createRunModelBindingsMetadata,
@@ -314,7 +315,30 @@ describe('buildAiProfile — per-user layer (highest precedence)', () => {
       buildAiProfile('claude', {
         userAliases: { fast: { provider: 'claude', model: 'haiku' } },
       })
-    ).toThrow(/must start with '@'/);
+    ).toThrow("Alias name 'fast' must be '@' followed by a name (e.g. '@fast').");
+  });
+
+  test('a config.yaml alias named @ alone fails the profile build', () => {
+    expect(() =>
+      buildAiProfile('claude', {
+        globalAliases: { '@': { provider: 'claude', model: 'haiku' } },
+      })
+    ).toThrow("Alias name '@' must be '@' followed by a name (e.g. '@fast').");
+  });
+});
+
+describe('aliasNameError', () => {
+  test('refuses a tier name, a name without @, and @ alone; accepts @name', () => {
+    expect(aliasNameError('small')).toBe(
+      "Alias name 'small' is reserved (small/medium/large are tier keywords). Use a different name."
+    );
+    expect(aliasNameError('planner')).toBe(
+      "Alias name 'planner' must be '@' followed by a name (e.g. '@planner')."
+    );
+    expect(aliasNameError('@')).toBe(
+      "Alias name '@' must be '@' followed by a name (e.g. '@fast')."
+    );
+    expect(aliasNameError('@planner')).toBeNull();
   });
 });
 
@@ -339,7 +363,8 @@ describe('per-run model bindings', () => {
     expect(() => parseRunModelAssignments(['openai/gpt-5.6'])).toThrow(/Expected/);
     expect(() => parseRunModelAssignments(['large='])).toThrow(/Expected/);
     expect(() => parseRunModelAssignments(['large=   '])).toThrow(/Expected/);
-    expect(() => parseRunModelAssignments(['tiny=x'])).toThrow(/must start with '@'/);
+    expect(() => parseRunModelAssignments(['tiny=x'])).toThrow(aliasNameError('tiny') ?? '');
+    expect(() => parseRunModelAssignments(['@=x'])).toThrow(aliasNameError('@') ?? '');
     expect(() => parseRunModelAssignments(['large=x', 'large=y'])).toThrow(/Duplicate/);
   });
 

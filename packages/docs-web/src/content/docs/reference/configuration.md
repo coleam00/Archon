@@ -182,7 +182,8 @@ tiers:
 
 # Model aliases — custom refs. Project workflows can name one directly; a bundled
 # workflow names one in a preference list that ends in a tier, such as the SDLC pack's
-# '@implementer' or '@reviewer', so an unset alias falls back to that tier.
+# '@implementer' or '@reviewer', so an unset alias falls back to that tier. A name is
+# '@' followed by a name; a tier name or '@' alone fails the config load.
 aliases:
   '@reasoning': { provider: claude, model: opus, effort: max }
 

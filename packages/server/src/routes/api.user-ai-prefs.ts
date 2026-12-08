@@ -10,8 +10,7 @@ import {
 } from '@archon/core/db/user-ai-prefs-store';
 import { missingProviderMessage } from '@archon/provider-contract';
 import { isRegisteredProvider, providerRegistry } from '@archon/providers';
-import { TIER_NAMES } from '@archon/workflows/model-validation';
-import { validateAliasName } from './alias-name';
+import { TIER_NAMES, aliasNameError } from '@archon/workflows/model-validation';
 import { toCleanEntry, validatePresetEntry } from './api-preset-entry';
 import { requireWebUser } from './api-request-auth';
 import {
@@ -164,7 +163,7 @@ export function registerUserAiPrefsRoutes(app: OpenAPIHono): void {
     const body = getValidatedBody(c, updateUserAliasesBodySchema);
     const patch: UserAliasesPatch = {};
     for (const [name, entry] of Object.entries(body.aliases)) {
-      const nameErr = validateAliasName(name);
+      const nameErr = aliasNameError(name);
       if (nameErr) return apiError(c, 400, nameErr);
       if (entry === null) {
         patch[name] = null;

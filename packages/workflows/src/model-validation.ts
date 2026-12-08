@@ -81,20 +81,28 @@ const TIER_DEFAULTS = tierDefaults as Record<
   Record<TierName, { model: string; effort?: EffortLevel }>
 >;
 
-function assertNotReserved(name: string): void {
+/**
+ * The one rule for a custom alias name: not a tier keyword, and `@` followed by
+ * a name. Returns the refusal message, or null for a valid name. Every surface
+ * that defines an alias (config layers, run overrides, CLI, server routes,
+ * stored prefs) checks names with this. The console carries a copy because the
+ * web bundle cannot import the engine; `scripts/alias-name-parity.test.ts` keeps
+ * that copy identical.
+ */
+export function aliasNameError(name: string): string | null {
   if (isTierName(name)) {
-    throw new Error(
-      `Alias name '${name}' is reserved (small/medium/large are tier keywords). Use a different name.`
-    );
+    return `Alias name '${name}' is reserved (small/medium/large are tier keywords). Use a different name.`;
   }
+  if (!name.startsWith('@') || name === '@') {
+    const bare = name.startsWith('@') ? name.slice(1) : name;
+    return `Alias name '${name}' must be '@' followed by a name (e.g. '@${bare || 'fast'}').`;
+  }
+  return null;
 }
 
-function assertCustomAliasPrefix(name: string): void {
-  if (!name.startsWith('@')) {
-    throw new Error(
-      `Alias name '${name}' must start with '@' (e.g. '@${name}'). Reserved tier names (small/medium/large) do not need '@'.`
-    );
-  }
+function assertAliasName(name: string): void {
+  const error = aliasNameError(name);
+  if (error !== null) throw new Error(error);
 }
 
 function assertValidEntry(name: string, entry: RawAliasEntry): void {
@@ -333,8 +341,7 @@ function applyAliasLayers(
   for (const layer of layers) {
     if (!layer) continue;
     for (const [name, entry] of Object.entries(layer)) {
-      assertNotReserved(name);
-      assertCustomAliasPrefix(name);
+      assertAliasName(name);
       assertValidEntry(name, entry);
       aliases[name] = toModelAliasPreset(entry);
     }
@@ -343,8 +350,7 @@ function applyAliasLayers(
 
 function presetForOverrideTarget(profile: ResolvedAiProfile, name: string): ModelAliasPreset {
   if (isTierName(name)) return resolveTierWithFallback(profile, name).preset;
-  assertNotReserved(name);
-  assertCustomAliasPrefix(name);
+  assertAliasName(name);
   const preset = findPreset(profile, name);
   if (!preset) {
     throw new Error(
@@ -447,8 +453,7 @@ export function resolveRunModelOverrides(
   // preference list may name it (#3266). Only a bare model id needs an existing binding,
   // for its provider, and resolveRunOverrideSpec asks for one then.
   for (const [name, spec] of Object.entries(overrides.aliases ?? {})) {
-    assertNotReserved(name);
-    assertCustomAliasPrefix(name);
+    assertAliasName(name);
     aliases[name] = resolveRunOverrideSpec(providers, profile, name, spec);
   }
 
@@ -506,8 +511,7 @@ export function parseRunModelAssignments(assignments: readonly string[]): RunMod
     if (isTierName(name)) {
       tiers[name] = spec;
     } else {
-      assertNotReserved(name);
-      assertCustomAliasPrefix(name);
+      assertAliasName(name);
       aliases[name] = spec;
     }
   }

@@ -945,6 +945,31 @@ describe('POST /api/workflows/:name/run', () => {
     expect(mockHandleMessage).not.toHaveBeenCalled();
   });
 
+  test('refuses a bad alias name with the shared alias-name message', async () => {
+    const { app } = makeApp();
+    for (const [name, error] of [
+      ['planner', "Alias name 'planner' must be '@' followed by a name (e.g. '@planner')."],
+      ['@', "Alias name '@' must be '@' followed by a name (e.g. '@fast')."],
+      [
+        'small',
+        "Alias name 'small' is reserved (small/medium/large are tier keywords). Use a different name.",
+      ],
+    ]) {
+      const response = await app.request('/api/workflows/bench/run', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          conversationId: 'web-test-abc',
+          message: 'Go',
+          aliases: { [name]: 'x' },
+        }),
+      });
+      expect(response.status).toBe(400);
+      expect(await response.json()).toEqual({ error });
+    }
+    expect(mockHandleMessage).not.toHaveBeenCalled();
+  });
+
   for (const assistantField of ['assistant', 'defaultAssistant'] as const) {
     test.each(['json', 'multipart'])(
       `forwards schema-valid %s config using ${assistantField}`,

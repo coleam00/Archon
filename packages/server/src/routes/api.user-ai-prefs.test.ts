@@ -416,6 +416,19 @@ describe('PATCH /api/auth/me/ai-prefs/aliases', () => {
     expect(res.status).toBe(400);
   });
 
+  test('@ alone as alias → 400 with the shared message', async () => {
+    const res = await makeApp().request('/api/auth/me/ai-prefs/aliases', {
+      method: 'PATCH',
+      headers: JSON_HEADERS,
+      body: JSON.stringify({ aliases: { '@': { provider: 'claude', model: 'haiku' } } }),
+    });
+    expect(res.status).toBe(400);
+    expect(((await res.json()) as { error: string }).error).toBe(
+      "Alias name '@' must be '@' followed by a name (e.g. '@fast')."
+    );
+    expect(mockSetAliases).not.toHaveBeenCalled();
+  });
+
   test('null unsets an alias', async () => {
     prefsByUser['user-from-alice'] = {
       aliases: { '@fast': { provider: 'claude', model: 'haiku' } },
