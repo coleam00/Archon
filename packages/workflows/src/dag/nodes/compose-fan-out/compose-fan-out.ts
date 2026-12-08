@@ -440,8 +440,8 @@ export async function executeComposeFanOutNode(
       unfinishedFanOutNotice(
         { title: 'Composed fan-out', nodeId: node.id },
         'instances',
-        `${String(joined.unfinished)} of ${String(snapshots.length)} instances did not complete`,
-        parentRun.id
+        // No pointer: compose stores no per-slot record (`fan_out_outcome`) for a view to show.
+        `${String(joined.unfinished)} of ${String(snapshots.length)} instances did not complete`
       )
     );
   }

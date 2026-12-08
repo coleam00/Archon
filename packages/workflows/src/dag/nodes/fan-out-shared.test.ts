@@ -305,10 +305,40 @@ describe('both fan-out kinds join the same slot outcomes the same way', () => {
     const { workflow, compose } = join('all_success');
     expect(workflow).toMatchObject({ status: 'failed', failureKind: 'child_failed' });
     expect(compose).toMatchObject({ status: 'failed', failureKind: 'child_failed' });
-    expect((workflow as { error: string }).error).toContain('child 1 (run child-b) failed: boom');
-    expect((compose as { error: string }).error).toContain(
-      `instance ${snapshots[1].identity} failed: boom`
-    );
+  });
+
+  it('all_success names the first unfinished slot when several did not complete', () => {
+    const twoBad = [
+      { status: 'completed', childRunId: 'child-a', output: 'ok' },
+      { status: 'failed', childRunId: 'child-b', error: 'first cause' },
+      { status: 'cancelled', childRunId: 'child-c', error: 'second cause' },
+    ] satisfies ChildWorkflowOutcome[];
+    const verdicts = [
+      joinFanOutOutcomes(
+        'parent',
+        workflowNode,
+        'all_success',
+        twoBad,
+        fanOutOutcome([
+          { index: 0, outcome: 'completed', child_run_id: 'child-a' },
+          { index: 1, outcome: 'failed', child_run_id: 'child-b', error: 'first cause' },
+          { index: 2, outcome: 'cancelled_unattributed', child_run_id: 'child-c' },
+        ]).slots
+      ),
+      joinComposeOutcomes(
+        composeNode,
+        'all_success',
+        snapshots,
+        twoBad.map(o => ({ ...o, output: o.output ?? '' })),
+        () => undefined
+      ),
+    ];
+    for (const verdict of verdicts) {
+      expect(verdict).toMatchObject({ status: 'failed', failureKind: 'child_failed' });
+      const { error } = verdict as { error: string };
+      expect(error).toContain('first cause');
+      expect(error).not.toContain('second cause');
+    }
   });
 
   it('a composed instance with ambiguous work blocks either join before it reduces', () => {

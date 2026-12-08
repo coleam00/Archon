@@ -1516,6 +1516,8 @@ ${
     expect(aggregate[0]).toBe('ok');
     expect((aggregate[1] as { archon_failed?: boolean })?.archon_failed).toBe(true);
     expect(aggregate[2]).toBe('ok');
+    // Compose stores no per-slot record (#7122 keeps it that way).
+    expect(wrapper?.data).not.toHaveProperty('fan_out_outcome');
     const unfinished = deliveredMessages(platform).filter(message =>
       message.includes('completed with unfinished instances')
     );

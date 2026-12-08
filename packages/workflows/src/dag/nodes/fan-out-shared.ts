@@ -228,16 +228,18 @@ export function joinFanOutSlots<O extends FanOutSlotOutcome>(
 /**
  * The chat notice for a fan-out that completed by its join with unfinished slots. Callers
  * send it only after the node's completed write, so delivery cannot fail completed work.
+ * `whereToLook` names a view that shows each slot's outcome; a kind with no such view
+ * passes none rather than pointing the operator at one that holds nothing.
  */
 export function unfinishedFanOutNotice(
   label: Pick<FanOutJoinLabel, 'title' | 'nodeId'>,
   unfinishedNoun: string,
   detail: string,
-  parentRunId: string
+  whereToLook?: string
 ): string {
   return (
     `⚠️ **${label.title} completed with unfinished ${unfinishedNoun}** (node \`${label.nodeId}\`): ` +
-    `${detail}. ` +
-    `Each slot's outcome is in the console run view and \`archon workflow get ${parentRunId}\`.`
+    `${detail}.` +
+    (whereToLook ? ` ${whereToLook}` : '')
   );
 }

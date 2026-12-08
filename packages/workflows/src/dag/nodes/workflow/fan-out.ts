@@ -525,7 +525,7 @@ async function joinSettledChildren(
         { title: 'Fan-out', nodeId: node.id },
         'children',
         describeUnfinishedFanOut(tally),
-        parentRunId
+        `Each slot's outcome is in the console run view and \`archon workflow get ${parentRunId}\`.`
       )
     );
   }
