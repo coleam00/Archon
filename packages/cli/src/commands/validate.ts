@@ -109,8 +109,12 @@ function formatValidationResult(displayName: string, issues: ValidationIssue[]):
   return output;
 }
 
+/** A load error is shown with its file, so the reader knows which file to fix. */
 function formatWorkflowResult(result: WorkflowValidationResult): string {
-  return formatValidationResult(result.workflowName, result.issues);
+  const displayName = result.filename
+    ? `${result.workflowName} (${result.filename})`
+    : result.workflowName;
+  return formatValidationResult(displayName, result.issues);
 }
 
 // =============================================================================

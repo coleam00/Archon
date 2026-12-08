@@ -198,7 +198,7 @@ posix(
 );
 
 posix(
-  'escaped-live cancellation signals the root group once, never the holder, and reports it without PIDs',
+  'escaped-live cancellation ends the root through its keeper, never the holder, and reports it without PIDs',
   async () => {
     const run = runs.escapedLive;
     await until(() => existsSync(join(run.dir, 'grandchild')));
@@ -217,8 +217,10 @@ posix(
     );
     expect(cancelled?.data?.cancel_reason).toBe('operator');
     expect(cancelled?.data?.reason).toBe(warning);
+    expect(alive(root)).toBe(false);
+    // The keeper signals from inside the root's group; Archon never signals the group id.
     const signals = [...run.ownerSignals(), ...controller];
-    expect(signals.filter(signal => signal.pid === -root)).toHaveLength(1);
+    expect(signals.filter(signal => signal.pid === -root)).toEqual([]);
     expect(signals.filter(signal => Math.abs(signal.pid) === survivor)).toEqual([]);
   },
   15000

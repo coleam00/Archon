@@ -381,6 +381,8 @@ test('a failed run that observes its item says why, offers resume and abandon, a
       failure: {
         failedIn: { runId: 'run-4', workflow: 'inspect' },
         failed: { error: "Bash node 'review' failed: the provider refused the request" },
+        restart: 'record',
+        resumable: true,
       },
     },
   ]);
@@ -389,7 +391,7 @@ test('a failed run that observes its item says why, offers resume and abandon, a
   expect(card?.textContent).toContain(
     "inspect failed: Bash node 'review' failed: the provider refused the request"
   );
-  expect(card?.textContent).toContain('the item did not stop');
+  expect(card?.textContent).toContain('No stop on the item shows this failure');
   expect([...(card?.querySelectorAll('button') ?? [])].map(button => button.textContent)).toEqual([
     'Resume',
     'Abandon',
@@ -398,6 +400,33 @@ test('a failed run that observes its item says why, offers resume and abandon, a
     'archon workflow run --supersedes run-4',
   ]);
   expect(card?.querySelector('a')?.getAttribute('href')).toContain('run-4');
+});
+
+test("a launch failure on a pull request's head offers only what the engine accepts", async () => {
+  const {
+    stop: _stop,
+    kind: _kind,
+    ...facts
+  } = stopped('run-6', 'issue-304', { workflow: 'review' });
+  const root = await mount('/console/p/web/needs-you', undefined, [
+    {
+      ...facts,
+      ref: 'run-failed:run-6',
+      kind: 'run_failed',
+      failure: {
+        failedIn: { runId: 'run-6', workflow: 'review' },
+        failed: { error: 'launch failed before the first node' },
+        restart: 'binding',
+        resumable: false,
+      },
+    },
+  ]);
+  const card = root.querySelector('[data-attention-entry="run-failed:run-6"]');
+  expect(card?.textContent).toContain('a new event its binding matches');
+  expect([...(card?.querySelectorAll('button') ?? [])].map(button => button.textContent)).toEqual([
+    'Abandon',
+  ]);
+  expect(card?.querySelectorAll('code')).toHaveLength(0);
 });
 
 test('a failed run on no item says nothing else shows it', async () => {
@@ -416,13 +445,15 @@ test('a failed run on no item says nothing else shows it', async () => {
       failure: {
         failedIn: { runId: 'run-5', workflow: 'nightly' },
         failed: { error: "Script node 'sync' failed: exit 1" },
+        restart: 'record',
+        resumable: true,
       },
     },
   ]);
   const card = root.querySelector('[data-attention-entry="run-failed:run-5"]');
   expect(card?.textContent).toContain("nightly failed: Script node 'sync' failed: exit 1");
   expect(card?.textContent).toContain('It ran on no item');
-  expect(card?.textContent).not.toContain('the item did not stop');
+  expect(card?.textContent).not.toContain('No stop on the item');
 });
 
 test('the item filter applies to stopped items, and a stop alone is not nothing open', async () => {

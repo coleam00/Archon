@@ -139,7 +139,7 @@ Archon normalises the literal `\n` sequence in `.env`-quoted values into real ne
 
 ### Unset the PAT
 
-Archon refuses to start if both modes are configured. Remove `GITHUB_TOKEN` from your env when switching to App mode.
+Archon refuses to start if both modes are configured: App credentials next to `GH_TOKEN` or `GITHUB_TOKEN` is a conflict, and the error names the variable it found. Remove both token variables from your env when switching to App mode. A run's own token (in a node's env, or handed to a detached executor) is the run's identity and does not count.
 
 ## Step 7: Restart Archon and verify
 
@@ -210,7 +210,7 @@ A run's `GH_TOKEN` and `GITHUB_TOKEN` hold the installation token resolved when 
 - **`gh` called by a Codex agent.** Codex's shell snapshot restores a fixed `PATH`, so its shell never finds the shim. Archon does not change that Codex setting. Bash, script and loop nodes, and Claude and Pi agents, use the shim.
 - **Windows.** The shim is a POSIX shell script, so a run on Windows logs the same warning and keeps the start-time token.
 
-Run output redacts the start-time token only. A token the shim fetches later lives in the `gh` process's environment, so it is not redacted if a step prints it, for example with `gh auth token`.
+Archon's logs and the output it keeps as a run's evidence mask every installation token: the server registers each token it mints, and a token the shim fetched for a run another process hosts is recognized by its `ghs_` prefix. A node's output value is passed on whole and kept whole in the run's record, so a step that prints a token, for example with `gh auth token`, hands it to the nodes that read that output and stores it with the run.
 
 ### Who the endpoint answers
 
@@ -311,10 +311,9 @@ If the external POST probe returns anything other than `404` or `403` from the p
 
 1. Register the App and install on your orgs (Steps 1–5 above).
 2. Add `GITHUB_APP_*` env vars (Step 6). In Docker, put them in the container environment (the compose `.env`), not `/.archon/.env`; see [GitHub CLI authentication](/deployment/docker/#github-credentials).
-3. **Remove** `GITHUB_TOKEN` from your env (or comment it out). Archon refuses to start if both are set.
-4. **Remove** `GH_TOKEN` if you set it to the same PAT. Archon starts with it set, but the GitHub CLI in the container keeps using the old PAT.
-5. Restart Archon.
-6. Webhook URLs configured per-repo against the PAT-mode setup can stay or be removed — the App's single webhook URL covers everything once it's installed. New repos auto-join via App installation. While both webhooks are active, a comment delivered by each is deduplicated at ingest, so the bot still responds once.
+3. **Remove** `GH_TOKEN` and `GITHUB_TOKEN` from your env (or comment them out). Archon refuses to start if either is set next to App credentials.
+4. Restart Archon.
+5. Webhook URLs configured per-repo against the PAT-mode setup can stay or be removed — the App's single webhook URL covers everything once it's installed. New repos auto-join via App installation. While both webhooks are active, a comment delivered by each is deduplicated at ingest, so the bot still responds once.
 
 In App mode, adding a private GitHub codebase by URL and inspecting its base branch use the repository's installation token; no PAT is needed. The clone keeps a credential-free remote URL and receives the credential helper before registration completes. If the App is not installed, Archon reports installation guidance. Adding an already-registered URL refreshes the helper without cloning again when the checkout exists. A missing Archon-managed checkout is cloned again at its registered path. A missing operator-owned checkout must be restored or repaired with `/update-project`.
 
@@ -353,7 +352,7 @@ A webhook-secret mismatch causes `github.signature_mismatch` / `github.signature
 
 ### Bot comments still appear under your personal account
 
-- You're still in PAT mode. Check `process.env.GITHUB_TOKEN` is unset and `GITHUB_APP_ID` is set; restart.
+- You're still in PAT mode. Check `GH_TOKEN` and `GITHUB_TOKEN` are unset and `GITHUB_APP_ID` is set; restart.
 
 ### Server refused to start: `github_app.internal_endpoint_public_bind_rejected`
 

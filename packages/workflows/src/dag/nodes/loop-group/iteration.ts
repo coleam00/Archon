@@ -31,6 +31,7 @@ import { getLog } from '../../log';
 import { runLayers } from '../../run-layers';
 import { sumTokenUsage } from '../../usage';
 import type { RunLayersContext } from '../../run-context';
+import { planReplay } from '../../replay-plan';
 import { bodySessionContext } from './sessions';
 import { loopBodyScope, type LoopBodyScope } from '../../loop-scope';
 import { readRunStatusAtBoundary, shouldContinueStreamingForStatus } from '../../run-control';
@@ -296,6 +297,7 @@ function bodyIteration(run: LoopGroupRun, state: LoopGroupState, i: number): Bod
     layers: iterBodyLayers,
     interactionAdmission: loopBodyAdmission(ctx.interactionAdmission),
     nodeOutputs: scopedNodeOutputs,
+    replayPlan: planReplay(iterBodyLayers),
     priorCompletedNodes: undefined, // body re-runs in full each iteration (v1)
     claimedWorkPausePolicy: ctx.claimedWorkPausePolicy,
     // Thread the loop-level session cursor: fresh_context (or the loop's true first

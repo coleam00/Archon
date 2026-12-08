@@ -232,6 +232,7 @@ try {
     'packages/paths/src/archon-paths.ts',
     'packages/paths/src/bundled-build.ts',
     'packages/paths/src/canonical-path.ts',
+    'packages/paths/src/credential-redaction.ts',
     'packages/paths/src/home-input-keys.ts',
     'packages/paths/src/home-paths.ts',
     'packages/paths/src/log-error-serializer.ts',

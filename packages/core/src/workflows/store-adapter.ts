@@ -9,6 +9,7 @@ import { createRunResourceRelease } from '../services/cleanup/run-verification-i
 import { createSqlStateDocumentStore } from '../db/state-documents';
 import { getDatabase } from '../db/connection';
 import { providerRegistry } from '@archon/providers';
+import { readRecordedRunDefaults } from '@archon/providers/recorded-config';
 import type { StoredCredentialKind } from '@archon/provider-contract';
 import {
   WorkflowEventCursorError,
@@ -19,7 +20,6 @@ import {
   type WorkflowStoreKind,
 } from '@archon/workflows/store';
 import type { WorkflowConfig, WorkflowDeps } from '@archon/workflows/deps';
-import type { WorkflowEventRow } from '@archon/workflows/schemas/workflow-event';
 import { existsSync } from 'node:fs';
 import { projectKeyForCodebase } from '@archon/paths/archon-paths';
 import type {
@@ -58,7 +58,6 @@ import { readCheckoutRefusal } from '../db/workflow-run-resume';
 import * as installHold from '../db/install-hold';
 import { queuedItemStarts } from '../db/item-step';
 import { isOutcomeUnknownRun } from '@archon/workflows/unknown-outcome';
-import { toHydratedTimestamp } from '../db/timestamps';
 import * as workflowEventDb from '../db/workflow-events';
 import { listMetricRecords } from '../db/workflow-metrics';
 import { listAttentionWaitStarts, listWorkflowNoticeRows } from '../db/attention-wait-starts';
@@ -101,7 +100,6 @@ import { loadGitHubAppConfig, isPerUserGitHubEnabled } from '../github-auth/conf
 import { tokenProjectKey, tokenReachFor } from '../github-auth/token-reach';
 import { installCredentialHelperScript } from '../github-auth/credential-helper-install';
 import { getDecryptedAccessToken, getUserGithubAuthor } from '../db/user-github-token-store';
-import { isPerUserProviderKeysEnabled } from '../credentials/config';
 import { join } from 'node:path';
 import {
   deliverCredential,
@@ -116,10 +114,6 @@ import {
 } from '../db/user-provider-key-store';
 import { normalizeCredentialVendor } from '@archon/providers';
 import { StoredCredentialDeliveryError } from '@archon/workflows/run-preflight';
-
-function hydrateWorkflowEventRow(row: WorkflowEventRow): WorkflowEventRow {
-  return { ...row, created_at: toHydratedTimestamp(row.created_at).toISOString() };
-}
 
 function sqlCursor(order: string | number): WorkflowEventCursor {
   return `sql:${String(order)}` as WorkflowEventCursor;
@@ -408,7 +402,7 @@ export function createWorkflowStore(): IWorkflowStore {
         throw new WorkflowEventCursorError();
       const deliveries = rows.map(event => {
         if (event.event_order == null) throw new Error('Feed row has no event order');
-        return { cursor: sqlCursor(event.event_order), event: hydrateWorkflowEventRow(event) };
+        return { cursor: sqlCursor(event.event_order), event };
       });
       return {
         events: deliveries.filter(
@@ -418,15 +412,8 @@ export function createWorkflowStore(): IWorkflowStore {
         next: deliveries.at(-1)?.cursor ?? after,
       };
     },
-    listWorkflowEvents: async (...args) =>
-      (await workflowEventDb.listWorkflowEvents(...args)).map(hydrateWorkflowEventRow),
-    listEventsForRuns: async (...args) =>
-      new Map(
-        [...(await workflowEventDb.listEventsForRuns(...args))].map(([id, rows]) => [
-          id,
-          rows.map(hydrateWorkflowEventRow),
-        ])
-      ),
+    listWorkflowEvents: workflowEventDb.listWorkflowEvents,
+    listEventsForRuns: workflowEventDb.listEventsForRuns,
     listMetricRecords,
     findWorkflowRunsByIdPrefix: workflowDb.findWorkflowRunsByIdPrefix,
     createWorkflowRun: workflowDb.createWorkflowRun,
@@ -612,6 +599,7 @@ export function createWorkflowDeps(
     loadConfig: loadMergedConfig,
     sealRunConfig: sealWorkflowRunConfig,
     unsealRunConfig: unsealWorkflowRunConfig,
+    readRecordedProviderDefaults: readRecordedRunDefaults,
     // App mode: resolve fresh installation tokens for subprocess env. PAT mode:
     // undefined → engine falls back to env inheritance, preserving legacy
     // behaviour for solo installs.
@@ -652,7 +640,6 @@ export function createWorkflowDeps(
           // Exact decrypted values travel
           // beside that bag only so the workflow subprocess boundary can scrub echoed
           // file-delivered credentials without knowing provider-specific file shapes.
-          isPerUserProviderKeysEnabled: () => isPerUserProviderKeysEnabled(),
           getUserProviderCredential: async (userId, vendor) => {
             const [row] = await requiredCredentialRows(userId, [vendor]);
             return row
@@ -712,6 +699,6 @@ export function createWorkflowDeps(
           getUserAiPrefs: requireUserAiPrefs,
         }
       : // Files hold no stored credentials; providers authenticate through native configuration.
-        { isPerUserProviderKeysEnabled: () => isPerUserProviderKeysEnabled() }),
+        {}),
   };
 }

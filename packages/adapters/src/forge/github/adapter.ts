@@ -443,7 +443,7 @@ export class GitHubAdapter implements IPlatformAdapter {
     if (isNewCodebase) await autoDetectAndLoadCommands(repoPath, codebase.id);
 
     const isPR = !!pullRequest || !!issue?.pull_request;
-    const isolationHints = await buildIsolationHints(this.callApi, parsed, isPR, this.github.host);
+    const isolationHints = await buildIsolationHints(this.callApi, parsed, isPR);
     const { message, issueContext } = buildCommentMessage(
       stripMention(parsed.comment, this.botMention),
       issue,

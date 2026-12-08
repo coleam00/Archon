@@ -1,7 +1,6 @@
 import { resolve } from 'path';
 import { RUN_PROJECT_CONFLICT_FLAGS } from '../dispatch-guards';
 import { DETACHED_RUN_OWNER_ENV, DETACHED_LAUNCH_TOKEN_ENV } from '../utils/detached-run-control';
-import { matchProjectClaim } from '../utils/project-selector';
 import { fail, isPathDirectory } from './context';
 import type { WorkflowRoute } from './workflow';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
@@ -83,14 +82,22 @@ async function resolveRunProject(route: WorkflowRoute): Promise<string | undefin
       return await refuse(`Error: --project cannot be combined with --${flag}.`);
     }
   }
+  const { ambiguousProjectNameMessage, resolveProjectReference } = await import(
+    '@archon/core/services/project-reference'
+  );
   try {
-    const selected = matchProjectClaim(await host.records.codebases.listCodebaseClaims(), project);
-    if (!selected) {
+    const reference = resolveProjectReference(
+      await host.records.codebases.listCodebaseClaims(),
+      project
+    );
+    if (reference.kind === 'not_found') {
       return await refuse(
         `Error: Project '${project}' is not registered. Use archon project list to find a registered repository.`
       );
     }
-    const codebase = await host.records.codebases.getCodebase(selected.id);
+    if (reference.kind === 'ambiguous')
+      return await refuse(`Error: ${ambiguousProjectNameMessage(project, reference.candidates)}`);
+    const codebase = await host.records.codebases.getCodebase(reference.project.id);
     if (!codebase) return await refuse(`Error: Project '${project}' no longer exists.`);
     if (codebase.kind !== 'repo') {
       return await refuse(
@@ -210,8 +217,8 @@ export async function runWorkflowRun(route: WorkflowRoute): Promise<number> {
     // so a stage started over a run takes the inputs typed for it alone.
     const superseded = await supersededRun(route, codebaseId);
     if (superseded.workflow_name === workflowName) {
-      const { recordedLaunchInputs } = await import('../commands/workflow-run-restart');
-      options.recordedInputs = recordedLaunchInputs(superseded);
+      const { readSubrunMetadata } = await import('@archon/workflows/schemas/run-metadata');
+      options.recordedInputs = readSubrunMetadata(superseded.metadata).inputs;
     }
   }
   await route.commands.workflowRunCommand(

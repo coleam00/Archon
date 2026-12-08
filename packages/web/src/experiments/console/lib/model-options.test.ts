@@ -32,7 +32,7 @@ function cred(over: Partial<AgentCredentialStatus> & { vendor: string }): AgentC
 }
 
 function piAgent(credentials: AgentCredentialStatus[]): AgentCredentials {
-  return { id: 'pi', displayName: 'Pi', catalog: 'static', ready: true, credentials };
+  return { id: 'pi', displayName: 'Pi', catalog: 'static', readiness: 'ready', credentials };
 }
 
 function model(over: Partial<PiModelInfo> & { ref: string; provider: string }): PiModelInfo {

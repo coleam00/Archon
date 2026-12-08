@@ -110,6 +110,8 @@ export async function forgeCommand(
     if (input.op === 'check') return await answerCheck(input, context);
     const result = await dispatchRequest(input, context);
     response = result.response;
+    if (result.audit.bodyStored && response.ok)
+      response = { ...response, bodyStored: result.audit.bodyStored };
     const runId = env.WORKFLOW_ID;
     if (runId) {
       const recorded = await recordRunFacts(runId, result, context);

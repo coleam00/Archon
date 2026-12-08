@@ -4,10 +4,7 @@ import type {
   ProviderDiagnostics,
   ProviderModelList,
 } from '@archon/provider-contract';
-import {
-  collectCredentialValues,
-  redactCredentialValues,
-} from '@archon/paths/credential-redaction';
+import { redactCredentialValues } from '@archon/paths/credential-redaction';
 
 import { createLogger } from '@archon/paths';
 
@@ -99,7 +96,7 @@ export class PiProvider implements IAgentProvider {
             id: 'pi-sdk',
             label: 'Pi SDK',
             status: 'fail',
-            message: `Pi SDK could not load: ${redactCredentialValues(error instanceof Error ? error.message : String(error), collectCredentialValues(process.env))}`,
+            message: `Pi SDK could not load: ${redactCredentialValues(error instanceof Error ? error.message : String(error))}`,
             remedy: 'Reinstall the Pi provider',
           },
         ],

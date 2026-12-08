@@ -101,8 +101,8 @@ a project's `NULL` choice to Claude instead of the configured default on downgra
 If running locally:
 ```bash
 # Check the server process
-curl http://localhost:3090/health
-# Expected: {"status":"ok"}
+curl http://localhost:3090/api/health
+# Expected: {"status":"ok",...}
 ```
 
 If running via Docker:
@@ -130,8 +130,8 @@ grep SLACK_BOT_TOKEN /path/to/env-file
 
 **Test with health check:**
 ```bash
-curl http://localhost:3090/health
-# Expected: {"status":"ok"}
+curl http://localhost:3090/api/health
+# Expected: {"status":"ok",...}
 ```
 
 ## Removed adapter warning
@@ -155,8 +155,8 @@ The adapter does not start, and the `/webhooks/gitea` and `/webhooks/gitlab` rou
 
 **Check database health:**
 ```bash
-curl http://localhost:3090/health/db
-# Expected: {"status":"ok","database":"connected"}
+archon doctor
+# The database check reports whether the database is reachable
 ```
 
 **For SQLite (default):**

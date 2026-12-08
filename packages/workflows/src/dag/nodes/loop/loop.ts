@@ -1,11 +1,9 @@
-import { finishNodeExecution, observeExecutionSpend } from '../../../node-execution';
+import { finishNodeExecution } from '../../../node-execution';
 import { isWorkflowExecutionInterruption } from '../../../execution-interruption';
 import { exhaustLoop, signaledCompletion } from '../../loop-completion';
-import { requireProvider, modelCallUsageSchema } from '@archon/provider-contract';
+import { requireProvider, modelCallUsageSchema, reportedCostUsd } from '@archon/provider-contract';
 import {
   persistedOutputContract,
-  serializeDeferredNodeUsage,
-  serializeNodeOutput,
   type NodeExecutionResult,
 } from '../../../node-record-serialization';
 import { declaredOutputPathsFromSchema } from '../../../output-ref';
@@ -39,7 +37,7 @@ import {
 import { safeSendMessage } from '../../../platform-messages';
 import { type TierName } from '../../../model-validation';
 import { getLog } from '../../log';
-import { incrementalLoopUsage, sumTokenUsage } from '../../usage';
+import { sumTokenUsage } from '../../usage';
 import { loadNodeCommandPrompt } from '../../node-source';
 import {
   aiNodeEnvironment,
@@ -53,6 +51,7 @@ import { attemptSpend } from '../../../run-budget';
 import {
   failLoopNode,
   loopSpend,
+  preserveInterruptedLoopUsage,
   type LoopResume,
   type LoopRun,
   type LoopState,
@@ -128,7 +127,8 @@ function readSignaledCostUsd(
   context: { workflowRunId: string; nodeId: string }
 ): number | undefined {
   if (raw === undefined || raw === null) return undefined;
-  if (typeof raw === 'number' && Number.isFinite(raw) && raw >= 0) return raw;
+  const cost = reportedCostUsd(raw);
+  if (cost !== undefined) return cost;
   getLog().warn({ ...context, costUsd: raw }, 'dag_loop.signaled_cost_invalid_ignored');
   return undefined;
 }
@@ -427,47 +427,6 @@ async function runSettledLoopIteration(
       run.msgContext
     );
     return failed;
-  }
-}
-
-async function preserveInterruptedLoopUsage(run: LoopRun, state: LoopState): Promise<void> {
-  const { ctx } = run;
-  try {
-    const cumulative = {
-      ...state.execution,
-      spend: observeExecutionSpend(state.execution.spend, {
-        ...loopSpend(state),
-        costPartial: !state.costKnown,
-      }),
-    };
-    const baseline =
-      run.resume.gate === undefined
-        ? undefined
-        : observeExecutionSpend(state.execution.spend, {
-            tokens: run.resume.tokens,
-            costUsd: run.resume.costUsd,
-            costPartial: !run.resume.priorCostKnown,
-          });
-    const incremental = incrementalLoopUsage(serializeNodeOutput(cumulative), baseline);
-    await persistNodeEvent(
-      ctx.deps.store,
-      serializeDeferredNodeUsage(
-        {
-          ...state.execution,
-          spend: observeExecutionSpend(cumulative.spend, {
-            ...incremental,
-            tokensUnknown: state.tokensUnknown,
-            costPartial: !state.costKnown,
-          }),
-        },
-        baseline
-      )
-    );
-  } catch (usageError) {
-    getLog().error(
-      { err: usageError, workflowRunId: ctx.workflowRun.id, nodeId: run.node.id },
-      'loop_node.interrupted_usage_write_failed'
-    );
   }
 }
 
