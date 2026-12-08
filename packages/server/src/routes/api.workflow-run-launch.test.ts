@@ -1213,7 +1213,7 @@ describe('POST /api/workflows/:name/run', () => {
   });
 
   test('authorization refuses before querying a continuation target', async () => {
-    const enforced = spyOn(auth, 'isConversationOwnershipEnforced').mockReturnValue(true);
+    const enforced = spyOn(auth, 'installHasDistinctUsers').mockReturnValue(true);
     try {
       const { app } = makeApp();
       const response = await app.request('/api/workflows/deploy/run', {

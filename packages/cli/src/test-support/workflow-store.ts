@@ -78,6 +78,10 @@ export function createInMemoryWorkflowHostStore(): IWorkflowHostStore {
     },
     users: {
       getUserById: async id => structuredClone(users.get(id) ?? null),
+      findUserByPlatformIdentity: async (platform, id) => {
+        const userId = identities.get(JSON.stringify([platform, id]));
+        return structuredClone((userId && users.get(userId)) || null);
+      },
       findOrCreateUserByPlatformIdentity: async (
         platform,
         id,

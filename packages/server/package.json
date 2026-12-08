@@ -155,8 +155,6 @@
       "src/index.boot.test.ts"
     ],
     [
-      "src/boot/claude-auth-posture.test.ts",
-      "src/boot/codex-auth-posture.test.ts",
       "src/boot/cleanup-env.test.ts"
     ],
     [
@@ -203,6 +201,9 @@
     ],
     [
       "src/adapters/web/console-attention.integration.test.ts"
+    ],
+    [
+      "src/adapters/web/dashboard-local-wake.integration.test.ts"
     ],
     [
       "src/chat-host/inbound.test.ts"

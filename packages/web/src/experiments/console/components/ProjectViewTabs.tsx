@@ -7,6 +7,7 @@ import type { ProjectForge } from '../skills/forge';
 import { useEntity } from '../store/cache';
 import { K } from '../store/keys';
 import type { Project } from '../primitives/project';
+import { boardPath } from '../primitives/run';
 import { ForgeIcon } from './ForgeIcon';
 
 type ProjectView = 'runs' | 'overview' | 'board' | 'needs-you' | 'chat' | 'metrics' | 'forge';
@@ -19,16 +20,21 @@ interface ProjectViewTabsProps {
 interface Tab {
   key: ProjectView;
   label: ReactNode;
-  suffix: string;
+  to: (projectId: string) => string;
 }
 
+const projectView =
+  (suffix: string) =>
+  (projectId: string): string =>
+    `/console/p/${projectId}${suffix}`;
+
 const TABS: readonly Tab[] = [
-  { key: 'needs-you', label: 'Needs you', suffix: '/needs-you' },
-  { key: 'runs', label: 'Runs', suffix: '' },
-  { key: 'overview', label: 'Overview', suffix: '/overview' },
-  { key: 'board', label: 'Board', suffix: '/board' },
-  { key: 'chat', label: 'Chat', suffix: '/chat' },
-  { key: 'metrics', label: 'Metrics', suffix: '/metrics' },
+  { key: 'needs-you', label: 'Needs you', to: projectView('/needs-you') },
+  { key: 'runs', label: 'Runs', to: projectView('') },
+  { key: 'overview', label: 'Overview', to: projectView('/overview') },
+  { key: 'board', label: 'Board', to: boardPath },
+  { key: 'chat', label: 'Chat', to: projectView('/chat') },
+  { key: 'metrics', label: 'Metrics', to: projectView('/metrics') },
 ];
 
 /** Open issues plus open pull requests, of whichever the forge reports; none when neither. */
@@ -49,7 +55,7 @@ function forgeTab(forge: ProjectForge | undefined, active: ProjectView): Tab[] {
   return [
     {
       key: 'forge',
-      suffix: '/forge',
+      to: projectView('/forge'),
       label: (
         <span className="inline-flex items-center gap-1.5">
           <ForgeIcon icon={named?.icon} />
@@ -122,12 +128,12 @@ export function ProjectViewTabs({ projectId, active }: ProjectViewTabsProps): Re
   return (
     <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
       <div className="flex items-center gap-1">
-        {tabs.map(({ key, label, suffix }) => {
+        {tabs.map(({ key, label, to }) => {
           const isActive = key === active;
           return (
             <Link
               key={key}
-              to={`/console/p/${projectId}${suffix}`}
+              to={to(projectId)}
               aria-current={isActive ? 'page' : undefined}
               className={`relative rounded px-2 py-1 text-console-11 font-medium uppercase tracking-wider transition-colors ${
                 isActive
