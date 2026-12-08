@@ -67,7 +67,6 @@ const engineDir = (...parts: string[]) => join(RUN_ARTIFACTS_ENGINE_SUBDIR, ...p
 function deliverCredential(...paths: string[]) {
   return resolveUserProviderEnvForWorkflow(
     {
-      isPerUserProviderKeysEnabled: () => true,
       getUserProviderEnv: async () => ({
         env: {},
         protectedValues: [],

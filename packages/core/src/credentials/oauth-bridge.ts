@@ -1,6 +1,8 @@
 /** Holds abortable subscription logins across start/poll requests. */
 import { randomUUID } from 'node:crypto';
 import { createLogger } from '@archon/paths';
+import { redactCredentialValues } from '@archon/paths/credential-redaction';
+import { maskRemoteCredentialsInText } from '@archon/paths/git-remote';
 import type {
   OAuthAuthInfo,
   OAuthDeviceCodeInfo,
@@ -12,7 +14,6 @@ import {
   type OAuthCredentials as DeliveryOAuthCredentials,
 } from './delivery';
 import { persistProviderOAuth } from './connect-service';
-import { sanitizeCredentials, sanitizeError } from '../utils/credential-sanitizer';
 
 let cachedLog: ReturnType<typeof createLogger> | undefined;
 function getLog(): ReturnType<typeof createLogger> {
@@ -300,15 +301,15 @@ function settleLogin(
       if (session.status !== 'connected') {
         session.status = 'error';
         // Persistence errors also cross this boundary; redact before exposing them.
-        session.detail = sanitizeCredentials(rawMessage).slice(0, 200);
+        session.detail = maskRemoteCredentialsInText(redactCredentialValues(rawMessage)).slice(
+          0,
+          200
+        );
       }
       // Unblock start()'s race on an early failure (rejection before any callback),
       // so it doesn't wait the full timeout then return a bogus url-less result (I1).
       session.firstSignal.resolve(true);
-      getLog().warn(
-        { err: sanitizeError(err as Error), userId, provider },
-        'oauth_bridge.login_failed'
-      );
+      getLog().warn({ err, userId, provider }, 'oauth_bridge.login_failed');
     });
 }
 

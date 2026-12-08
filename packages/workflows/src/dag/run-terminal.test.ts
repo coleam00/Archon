@@ -22,6 +22,7 @@ import {
   makeWorkflowRun,
 } from './test-utils';
 import { executeDagWorkflow } from '../dag-executor';
+import { ParentStatusReadError } from '../parent-status-read';
 import { getWorkflowEventEmitter, type WorkflowEmitterEvent } from '../event-emitter';
 import type { DagNode, ExecNode, WorkflowRun } from '../schemas';
 
@@ -436,6 +437,34 @@ describe('executeDagWorkflow -- side effects survive a failed terminal write', (
       { err: expect.objectContaining({ cause: nodeFailure }), workflowRunId: 'terminal-order-run' },
       'dag.join_secondary_failure'
     );
+  });
+
+  it('an unreadable run status before the completion write leaves the run unresolved', async () => {
+    const store = createMockStore();
+    const cause = new Error('db down');
+    // The read after the last layer passes; the one before the completion write fails.
+    let readsAfterNode = 0;
+    store.getWorkflowRunStatus.mockImplementation(async () => {
+      if (
+        persistedEvents(store).some(event => event.event_type === 'node_completed') &&
+        ++readsAfterNode === 2
+      ) {
+        throw cause;
+      }
+      return 'running';
+    });
+    const error = await run(store, createMockPlatform(), [okNode], []).catch(
+      (error: unknown) => error
+    );
+    expect(error).toBeInstanceOf(ParentStatusReadError);
+    if (!(error instanceof ParentStatusReadError)) throw new Error('Expected interruption');
+    expect(error.cause).toBe(cause);
+    expect(error.workflowRunId).toBe('terminal-order-run');
+    // The completion read names the run's workflow, not a node.
+    expect(error.nodeId).toBe('dag-test');
+    expect(store.completeWorkflowRun).not.toHaveBeenCalled();
+    expect(store.failWorkflowRun).not.toHaveBeenCalled();
+    expect(store.cancelWorkflowRun).not.toHaveBeenCalled();
   });
 
   it('propagates halt cancellation rollback without a compensating failure', async () => {

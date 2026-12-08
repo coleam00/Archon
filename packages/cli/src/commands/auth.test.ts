@@ -8,12 +8,8 @@ mock.module('@archon/paths', () => ({
   ...paths,
   createLogger: () => ({ error: () => undefined }),
 }));
-const cliUser = await import('../utils/cli-user');
-mock.module('../utils/cli-user', () => ({
-  ...cliUser,
-  resolveCliUserId: () => 'local-operator',
-}));
 mock.module('@archon/core/db/users', () => ({
+  findUserByPlatformIdentity: mock(async () => null),
   findOrCreateUserByPlatformIdentity: async () => ({ id: 'user-1' }),
 }));
 mock.module('@archon/core', () => ({
@@ -29,12 +25,16 @@ import { authGithubCommand } from './auth';
 test('a failed GitHub connection exits 1 and reports the error', async () => {
   const output = spyOn(console, 'log').mockImplementation(() => undefined);
   const errorOutput = spyOn(console, 'error').mockImplementation(() => undefined);
+  const savedUserId = process.env.ARCHON_USER_ID;
+  process.env.ARCHON_USER_ID = 'local-operator';
   try {
     expect(await authGithubCommand()).toBe(1);
     expect(errorOutput).toHaveBeenCalledWith(
       '\n✗ Connect failed: connection terminated unexpectedly'
     );
   } finally {
+    if (savedUserId === undefined) delete process.env.ARCHON_USER_ID;
+    else process.env.ARCHON_USER_ID = savedUserId;
     output.mockRestore();
     errorOutput.mockRestore();
   }

@@ -1,22 +1,84 @@
 import assert from 'node:assert/strict';
 import { readFileSync, existsSync } from 'node:fs';
-import { commit } from './github-fixture.mjs';
+import { runInNewContext } from 'node:vm';
+import { commit, searchItems } from './github-fixture.mjs';
 const root = new URL('../dist/plugins/', import.meta.url);
 const index = readFileSync(new URL('index.html', root), 'utf8');
-for (const id of [
+// Index cards in rendered order, keyed by the plugin id their heading links to.
+const cards = [...index.matchAll(/<article([^>]*)>([\s\S]*?)<\/article>/g)].map(
+  ([, attributes, html]) => ({
+    id: html.match(/href="\/plugins\/(.+?)\/"/)[1],
+    dataset: Object.fromEntries(
+      [...attributes.matchAll(/data-([a-z]+)="([^"]*)"/g)].map(([, key, value]) => [key, value])
+    ),
+    html,
+  })
+);
+const ids = [
+  'test-author/untagged-pack',
+  'test-author/archived-forge',
   'test-author/test-pack',
   'test-author/test-pack/packs/second',
-  'test-author/archived-forge',
-  'test-author/untagged-pack',
-]) {
+];
+// Rendered (and no-JS) order is by plugin name: automation-kit, example-forge, review-kit x2.
+assert.deepEqual(
+  cards.map(card => card.id),
+  ids
+);
+for (const id of ids) {
   const page = readFileSync(new URL(`${id}/index.html`, root), 'utf8');
-  for (const html of [index, page]) {
+  const card = cards.find(entry => entry.id === id);
+  const { stargazers_count, pushed_at } = searchItems[id.split('/').slice(0, 2).join('/')];
+  assert.deepEqual(card.dataset, { stars: String(stargazers_count), pushed: pushed_at });
+  for (const html of [card.html, page]) {
+    // Astro adds scoped style classes to these elements, so match tags with any attributes.
+    assert.match(html, new RegExp(`Repository stars</dt><dd[^>]*>${stargazers_count}</dd>`));
+    assert.match(
+      html,
+      new RegExp(`<time datetime="${pushed_at}"[^>]*>${pushed_at.slice(0, 10)}</time>`)
+    );
     assert.ok(html.includes(`archon plugin add ${id}`));
     assert.ok(html.includes(commit));
     assert.ok(html.includes(id.endsWith('/untagged-pack') ? 'No tags published' : 'v1.0.0'));
     assert.ok(html.includes('Read on GitHub'));
   }
 }
+
+// Run the shipped sort script against the rendered cards. The context offers only `document`
+// and a fetch spy, so any runtime call (fetch or another browser API) fails this check.
+const sortScript = [...index.matchAll(/<script type="module">([\s\S]*?)<\/script>/g)]
+  .map(([, code]) => code)
+  .find(code => code.includes('#plugin-sort'));
+assert.ok(sortScript, 'sort script is emitted on the index');
+let order = cards;
+let onChange;
+const select = { value: 'name', addEventListener: (_type, handler) => (onChange = handler) };
+const list = {
+  querySelectorAll: () => cards,
+  append: (...nodes) => {
+    order = nodes;
+  },
+};
+const requests = [];
+runInNewContext(sortScript, {
+  document: { querySelector: selector => ({ '#plugin-sort': select, '#plugin-list': list })[selector] },
+  fetch: url => requests.push(url),
+});
+for (const [value, expected] of [
+  ['stars', [ids[2], ids[3], ids[1], ids[0]]],
+  ['pushed', [ids[2], ids[3], ids[0], ids[1]]],
+  ['name', ids],
+]) {
+  select.value = value;
+  onChange();
+  assert.deepEqual(
+    order.map(card => card.id),
+    expected,
+    `sort by ${value}`
+  );
+}
+assert.deepEqual(requests, []);
+
 assert.ok(!index.includes('test-author/invalid-pack'));
 assert.ok(!existsSync(new URL('test-author/invalid-pack/index.html', root)));
 assert.ok(index.includes('&lt;script&gt;'));

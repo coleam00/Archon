@@ -1,5 +1,5 @@
 import { GitFailure } from './errors';
-import { inspectRemoteBranches } from './remote-branches';
+import { inspectRemoteDefaultBranch } from './remote-branches';
 import { createLogger } from '@archon/paths';
 import { execFileAsync } from './exec';
 import type { RepoPath, BranchName, WorktreePath } from './types';
@@ -18,7 +18,7 @@ export async function getDefaultBranch(
   remote = 'origin',
   env?: NodeJS.ProcessEnv
 ): Promise<BranchName> {
-  const result = await inspectRemoteBranches({ kind: 'local', repoPath, remote, env });
+  const result = await inspectRemoteDefaultBranch({ kind: 'local', repoPath, remote, env });
   if (result.status === 'available' && result.defaultBranch) return result.defaultBranch;
   const reason = result.status === 'unavailable' ? result.evidence : `${remote}/HEAD is not known`;
   throw new GitFailure(

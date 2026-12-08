@@ -152,11 +152,6 @@ mock.module('../config/config-loader', () => ({
 }));
 
 // Per-user provider credentials mocks
-const mockIsPerUserProviderKeysEnabled = mock(() => false);
-mock.module('../credentials/config', () => ({
-  isPerUserProviderKeysEnabled: mockIsPerUserProviderKeysEnabled,
-}));
-
 const mockStoredProviderCredentials = mock<
   (_userId: string) => Promise<{ provider: string; cred: ResolvedCredential }[]>
 >(async () => []);
@@ -332,14 +327,6 @@ describe('createWorkflowDeps', () => {
     beforeEach(() => {
       mockStoredProviderCredentials.mockReset();
       mockStoredProviderCredentials.mockImplementation(async () => []);
-      mockIsPerUserProviderKeysEnabled.mockReset();
-      mockIsPerUserProviderKeysEnabled.mockImplementation(() => false);
-    });
-
-    test('isPerUserProviderKeysEnabled reports the credential config', () => {
-      mockIsPerUserProviderKeysEnabled.mockImplementation(() => true);
-      const deps = createWorkflowDeps();
-      expect(deps.isPerUserProviderKeysEnabled?.()).toBe(true);
     });
 
     test('getUserProviderEnv refuses delivery when list query throws', async () => {

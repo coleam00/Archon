@@ -27,7 +27,6 @@ import {
 } from '@archon/workflows/model-validation';
 import type { IPlatformAdapter, Conversation, Codebase } from '../types';
 import { deliverCredential } from '../credentials/delivery';
-import { isPerUserProviderKeysEnabled } from '../credentials/config';
 import {
   ConnectedCredentialUnavailableError,
   type CredentialFailure,
@@ -377,17 +376,16 @@ export async function prepareChatTurnRequest(
   const providerKey = chatRequest.provider;
   const dbEnvVars = await loadChatCodebaseEnv(conversation.codebase_id);
   // Per-user AI-provider credentials (Phase 2), delivered as env. Merged LAST
-  // so a connected user's keys win over file/db env. No-op when the feature is
-  // disabled or no execution identity resolved (sender, else creator).
+  // so a connected user's keys win over file/db env. No-op when no execution
+  // identity resolved (sender, else creator).
   //
   // A request whose vendor has a connected credential that failed must not run: it
   // would authenticate with the host's login. A provider whose credentials have no
   // static vendor for the model (a dynamic catalog, an unparsed Pi model) consumes no stored
   // credential, so it is not checked, as in workflow preflight.
-  const delivery =
-    isPerUserProviderKeysEnabled() && executionUserId
-      ? await resolveUserProviderEnvForChat(executionUserId)
-      : { env: {}, failed: new Map<string, CredentialFailure>(), credentials: undefined };
+  const delivery = executionUserId
+    ? await resolveUserProviderEnvForChat(executionUserId)
+    : { env: {}, failed: new Map<string, CredentialFailure>(), credentials: undefined };
   refuseFailedChatCredential(providerKey, chatRequest.model, delivery.failed);
   const userProviderEnv: Record<string, string> = delivery.env;
   const protectedEnvKeys = Object.keys(userProviderEnv);
@@ -455,11 +453,9 @@ function resolveChatExecutionUser(
   // without auth). Sender-first mirrors the workflow executor, which
   // resolves prefs from the run starter — without it, a multi-user thread
   // would execute every turn on the creator's credentials (#1976).
-  if (conversation.user_id && isPerUserProviderKeysEnabled()) {
-    // No sender identity arrived with this turn while per-user credentials
-    // are active — the turn executes (and bills) as the conversation
-    // CREATOR. Distinguishes a degraded auth resolution from the normal
-    // solo-install path (where per-user keys are off and this stays silent).
+  if (conversation.user_id) {
+    // No sender identity arrived with this turn — it executes (and bills)
+    // with the conversation CREATOR's credentials.
     getLog().warn(
       { conversationId, fallbackUserId: conversation.user_id },
       'orchestrator.execution_identity_creator_fallback'

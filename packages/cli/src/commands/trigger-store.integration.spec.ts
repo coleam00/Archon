@@ -1103,7 +1103,7 @@ function lastDocument(stdout: string) {
 
 /** Runs `fire` with stdout and stderr captured: the receipt it printed, and its stderr. */
 async function captureFire(
-  run: () => Promise<void>
+  run: () => Promise<unknown>
 ): Promise<{ printed: PrintedReceipt; stderr: string }> {
   const { stdout, stderr } = await captureStreams(run);
   return { printed: lastDocument(stdout) as PrintedReceipt, stderr };

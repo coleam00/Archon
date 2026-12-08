@@ -4,6 +4,7 @@ import type { NodeRun } from '../primitives/event';
 import { formatElapsed, formatRelativeToBaseline, formatClock } from '../lib/format';
 import { useStreamContext } from '../lib/stream-context';
 import type { CostScope } from '../primitives/event';
+import { runDetailPath } from '../primitives/run';
 
 interface NodeDividerProps {
   /** `step_name` — the scroll-anchor target for the graph panel. */
@@ -86,7 +87,10 @@ function FanOutQualifier({ outcome }: { outcome: NodeRun['fanOutOutcome'] }): Re
             {'child_run_id' in slot ? (
               <>
                 {' — '}
-                <Link className="underline" to={`/console/r/${slot.child_run_id}`}>
+                <Link
+                  className="underline"
+                  to={runDetailPath({ id: slot.child_run_id, projectId: null })}
+                >
                   {`run ${slot.child_run_id.slice(0, 8)}`}
                 </Link>
               </>

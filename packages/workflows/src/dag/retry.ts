@@ -1,3 +1,4 @@
+import { reportedCostUsd } from '@archon/provider-contract';
 import type { DagNode, NodeOutput, AgentNode, ExecNode, WorkflowRun } from '../schemas';
 import type { StepRetryConfig } from '../schemas/retry';
 import {
@@ -17,7 +18,11 @@ import {
 import { persistNodeEvent } from '../node-event-write';
 import type { IWorkflowPlatform, WorkflowDeps } from '../deps';
 import type { RunLayersContext } from './run-context';
-import { shouldContinueStreamingForStatus, waitForNodeRetry } from './run-control';
+import {
+  readRunStatusAtBoundary,
+  shouldContinueStreamingForStatus,
+  waitForNodeRetry,
+} from './run-control';
 import { sumTokenUsage } from './usage';
 import { getLog } from './log';
 
@@ -169,7 +174,7 @@ export async function runNodeRetryLoop(
   platform: IWorkflowPlatform,
   conversationId: string,
   workflowRun: WorkflowRun,
-  store: Pick<WorkflowDeps['store'], 'createWorkflowEvent' | 'getWorkflowRunStatus'>,
+  store: Pick<WorkflowDeps['store'], 'persistWorkflowEvent' | 'getWorkflowRunStatus'>,
   stepName: string,
   retryConfig: { maxRetries: number; delayMs: number; onError: RetryOnError },
   run: () => Promise<NodeExecutionResult>,
@@ -186,7 +191,7 @@ export async function runNodeRetryLoop(
   let attempt = 0;
   while (true) {
     if (attempt > 0) {
-      const status = await store.getWorkflowRunStatus(workflowRun.id);
+      const status = await readRunStatusAtBoundary(store, workflowRun.id, stepName);
       if (!shouldContinueStreamingForStatus(status)) {
         output = {
           state: 'failed',
@@ -253,7 +258,9 @@ export async function runNodeRetryLoop(
       { workflowId: workflowRun.id, nodeName: node.id }
     );
 
-    await store.createWorkflowEvent({
+    // Durable: the folds read this row as the node still running, so a schedule that
+    // was acted on must not be missing from the record.
+    await persistNodeEvent(store, {
       workflow_run_id: workflowRun.id,
       event_type: 'node_retry_scheduled',
       step_name: stepName,
@@ -275,10 +282,10 @@ function accumulateAttemptUsage(
   output: NodeExecutionResult,
   nodeId: string
 ): Pick<NodeExecutionResult, 'costUsd' | 'costPartial' | 'tokens' | 'tokensUnknown'> {
+  // The attempt's producer already warned about or marked an invalid cost; here it adds nothing.
+  const attemptCost = reportedCostUsd(output.costUsd);
   const costUsd =
-    output.costUsd === undefined
-      ? accumulated.costUsd
-      : (accumulated.costUsd ?? 0) + output.costUsd;
+    attemptCost === undefined ? accumulated.costUsd : (accumulated.costUsd ?? 0) + attemptCost;
   const tokensUnknown = accumulated.tokensUnknown === true || output.tokensUnknown === true;
   let tokens = accumulated.tokens;
   if (tokensUnknown) {
@@ -308,7 +315,7 @@ export async function runDeterministicNodeWithRetry(
   platform: IWorkflowPlatform,
   conversationId: string,
   workflowRun: WorkflowRun,
-  store: Pick<WorkflowDeps['store'], 'createWorkflowEvent' | 'getWorkflowRunStatus'>,
+  store: Pick<WorkflowDeps['store'], 'persistWorkflowEvent' | 'getWorkflowRunStatus'>,
   stepName: string,
   run: () => Promise<NodeExecutionResult>,
   iteration?: number

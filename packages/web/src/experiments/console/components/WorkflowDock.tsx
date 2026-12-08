@@ -5,7 +5,7 @@ import { K } from '../store/keys';
 import { ApprovalContext } from './ApprovalContext';
 import { ApprovalPanel } from './ApprovalPanel';
 import * as skill from '../skills';
-import type { Run } from '../primitives/run';
+import { runDetailPath, type Run } from '../primitives/run';
 import type { RunCounts } from '../skills/runs';
 import { statusDotClass, runStatusLabel, runTone } from '../lib/run-status';
 import { shortRunId, formatElapsed, elapsedSince } from '../lib/format';
@@ -126,7 +126,7 @@ function ApprovalDockCard({ run }: { run: Run }): ReactElement {
         <button
           type="button"
           onClick={() => {
-            if (run.projectId !== null) navigate(`/console/p/${run.projectId}/r/${run.id}`);
+            navigate(runDetailPath(run));
           }}
           className="ml-auto shrink-0 font-mono text-console-11 text-text-tertiary transition-colors hover:text-text-primary"
         >
@@ -149,7 +149,7 @@ function DockCard({ run }: { run: Run }): ReactElement {
     <button
       type="button"
       onClick={() => {
-        if (run.projectId !== null) navigate(`/console/p/${run.projectId}/r/${run.id}`);
+        navigate(runDetailPath(run));
       }}
       title="Open run logs"
       className="flex items-center gap-3 rounded border border-border bg-surface px-3 py-2 text-left transition-colors hover:border-border-bright hover:bg-surface-hover"
