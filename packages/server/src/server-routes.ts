@@ -1,6 +1,7 @@
 import { existsSync } from 'fs';
 import { OpenAPIHono } from '@hono/zod-openapi';
-import { pool, type ConversationLockManager } from '@archon/core';
+import { pool, type ConversationLockManager, type IGitHubAppAuthProvider } from '@archon/core';
+import { resolveGitHubHost } from '@archon/git';
 import { getSourceWebDistDir } from '@archon/paths';
 import { parseBasePath } from './base-path';
 import { serveWebUi } from './static-cache';
@@ -34,6 +35,8 @@ export interface ServerRouteDeps {
     tracker: ItemTracker | undefined;
   };
   adapters: PlatformAdapters;
+  /** Present whenever GitHub App credentials are configured, webhooks or not. */
+  githubAppAuthProvider: IGitHubAppAuthProvider | null;
   webhookSources: WebhookSourcePluginHost | undefined;
   requestResourceStartDrain: () => void;
   webDistPath: string | undefined;
@@ -59,7 +62,7 @@ export function registerServerRoutes(app: OpenAPIHono, deps: ServerRouteDeps): A
     deps.lockManager,
     deps.activePlatforms,
     deps.attention,
-    { githubAppAuth: adapters.githubAppAuthProvider ?? undefined },
+    { githubAppAuth: deps.githubAppAuthProvider ?? undefined },
     deps.commit,
     deps.webhookSources?.observing
   );
@@ -73,10 +76,14 @@ export function registerServerRoutes(app: OpenAPIHono, deps: ServerRouteDeps): A
     registerWebhookSourceRoutes(app, deps.webhookSources, deps.requestResourceStartDrain);
     getLog().info('webhook_sources_registered');
   }
-  if (adapters.github?.getAuthMode() === 'app') {
+  if (deps.githubAppAuthProvider) {
     registerGitCredentialRoute(
       app,
-      { github: adapters.github, readRun: readGitCredentialRun },
+      {
+        host: resolveGitHubHost(),
+        tokens: deps.githubAppAuthProvider,
+        readRun: readGitCredentialRun,
+      },
       publishEngineGitCredential()
     );
   }

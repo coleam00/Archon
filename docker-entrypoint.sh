@@ -79,12 +79,14 @@ done
 
 # The token stays in the environment, not in the persisted ~/.gitconfig.
 ARCHON_PAT_HELPER='!f() { echo "username=x-access-token"; echo "password=${GH_TOKEN}"; }; f'
-# Mirrors selectGitHubAuthMode (packages/core/src/utils/github-auth-mode.ts)
-# on the container env only: the server also loads /.archon/.env, which this
-# script never reads, so docker.md requires the GitHub auth variables in the
-# container env. A partial App config or an App/PAT conflict leaves PAT
-# behavior untouched. scripts/docker-entrypoint.test.ts checks the two agree.
-if [ -n "${GITHUB_APP_ID:-}" ] && [ -n "${WEBHOOK_SECRET:-}" ] &&
+# Mirrors the server's App credential decision (loadGitHubAppConfig, through
+# selectGitHubAuthMode in packages/core/src/utils/github-auth-mode.ts) on the
+# container env only: the server also loads /.archon/.env, which this script
+# never reads, so docker.md requires the GitHub auth variables in the container
+# env. WEBHOOK_SECRET is not part of it: it gates only the webhook adapter.
+# A partial App config or an App/PAT conflict leaves PAT behavior untouched.
+# scripts/docker-entrypoint.test.ts checks the two agree.
+if [ -n "${GITHUB_APP_ID:-}" ] &&
   [ -n "${GITHUB_APP_PRIVATE_KEY:-}${GITHUB_APP_PRIVATE_KEY_PATH:-}" ] &&
   [ -z "${GITHUB_TOKEN:-}" ]; then
   # Exact matching preserves operator helpers; Git returns 5 when none match.

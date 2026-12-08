@@ -79,6 +79,7 @@ import {
   loadConfig,
   logConfig,
   getPort,
+  initializeWorkflowGitHubAppAuth,
   isPerUserGitHubEnabled,
   isPerUserProviderKeysEnabled,
   getDatabaseType,
@@ -226,10 +227,20 @@ export async function startServer(opts: ServerOptions = {}): Promise<void> {
   // Each project's plugin check and activation baseline complete before its first scan.
   await tracker?.activate();
 
+  // App credentials are a server credential, not part of the webhook adapter: they serve
+  // /internal/git-credential and API clones with or without WEBHOOK_SECRET. Incomplete
+  // App settings, or App credentials beside GITHUB_TOKEN, fail boot here.
+  const githubAppAuthProvider = initializeWorkflowGitHubAppAuth();
+  if (githubAppAuthProvider && !isPerUserGitHubEnabled()) {
+    getLog().warn(
+      'github_app.per_user_disabled — set TOKEN_ENCRYPTION_KEY (and GITHUB_APP_CLIENT_ID) to enable per-user GitHub identity'
+    );
+  }
+
   // Platform adapters (skipped in CLI serve mode or when not configured)
   let adapters = NO_PLATFORM_ADAPTERS;
   if (opts.skipPlatformAdapters) getLog().info('platform_adapters_skipped');
-  else adapters = await startPlatformAdapters(adapterContext);
+  else adapters = await startPlatformAdapters(adapterContext, githubAppAuthProvider);
 
   // Fail fast on a misconfigured web-auth secret before binding a socket: when
   // web auth is enabled, BETTER_AUTH_SECRET must be long enough to be a real
@@ -245,6 +256,7 @@ export async function startServer(opts: ServerOptions = {}): Promise<void> {
     activePlatforms: registry.activePlatforms,
     attention: { webPush: chat.webPush, router: chat.router, tracker },
     adapters,
+    githubAppAuthProvider,
     webhookSources: resourceStarts.webhookSources,
     requestResourceStartDrain: resourceStarts.requestDrain,
     webDistPath: opts.webDistPath,
@@ -252,7 +264,7 @@ export async function startServer(opts: ServerOptions = {}): Promise<void> {
   });
 
   const hostname = process.env.HOST || '0.0.0.0';
-  assertInternalEndpointBind(hostname, adapters.githubAppAuthProvider);
+  assertInternalEndpointBind(hostname, githubAppAuthProvider);
   warnWebAuthHeaderTrust(hostname);
 
   const server = Bun.serve({
@@ -545,7 +557,8 @@ const isLoopbackHost = (hostname: string): boolean =>
 
 /**
  * Security guardrail: /internal/git-credential hands out live installation
- * access tokens. Fail fast (not just WARN) when App mode is active and the
+ * access tokens. Fail fast (not just WARN) when GitHub App credentials are
+ * configured (the endpoint is served then, webhooks or not) and the
  * server is bound to a non-loopback interface — a WARN line in startup
  * logs is too easy to scroll past, and the failure mode is "anyone on the
  * network who can hit the port pulls a live token". Operators who deliberately
@@ -566,7 +579,7 @@ function assertInternalEndpointBind(
   }
   getLog().fatal({ hostname }, 'github_app.internal_endpoint_public_bind_rejected');
   throw new Error(
-    'GitHub App mode is active but the server is bound to a non-loopback ' +
+    'GitHub App credentials are configured but the server is bound to a non-loopback ' +
       `interface (${hostname}). The /internal/git-credential endpoint hands out ` +
       'live installation tokens — exposing it would leak credentials to the network. ' +
       'Either bind to 127.0.0.1 (HOST=127.0.0.1), or, if your reverse proxy already ' +
