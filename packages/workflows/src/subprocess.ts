@@ -163,8 +163,8 @@ interface RecordedNodeTrees {
 
 /**
  * Record the root of every host node subprocess this process starts, so its trees can
- * be ended. Each root leads its own process group on POSIX; `taskkill /T` walks the tree
- * from the PID on Windows. A POSIX root also gets a watcher that ends its group when this
+ * be ended. Each root leads its own process group on POSIX; on Windows the tree is read
+ * from the process table, its members pinned by PID and creation time. A POSIX root also gets a watcher that ends its group when this
  * process dies.
  *
  * Process-scoped on purpose, because process-group membership belongs to the owning
@@ -760,7 +760,7 @@ function settleOwnedGroup(
   closed: { code: number | null; signal: string | null }
 ): { stdout: string; stderr: string } {
   if (group.terminationError) failWithSurvivingTree(group, group.terminationError);
-  // taskkill ends the root with exit code 1; a node deadline keeps the SIGTERM that
+  // The Windows stop ends the root with exit code 1; a node deadline keeps the SIGTERM that
   // child.kill reported for it, as documented for `exit_code`.
   const exit =
     group.node && group.termination && !group.posix ? { code: null, signal: 'SIGTERM' } : closed;

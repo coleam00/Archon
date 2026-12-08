@@ -188,7 +188,7 @@ for (const background of [false, true]) {
   });
 }
 
-// Windows taskkill cannot end leftovers once the command has exited.
+// The Windows stop cannot end leftovers once the command's exit was observed.
 test.skipIf(process.platform === 'win32').each([
   { exitCode: 0, redirect: false },
   { exitCode: 3, redirect: false },

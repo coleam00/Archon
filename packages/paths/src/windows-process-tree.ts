@@ -1,29 +1,22 @@
 /*
  * Ending a process tree on Windows, and proving it ended.
  *
- * Windows has no process group to signal. `taskkill /T` kills the tree it can see from the
- * root, so it misses a descendant whose parent already exited or that was spawned during its
- * walk, and its exit code says neither: it is non-zero when a member exited during the walk
- * (or the root was already gone), and zero even when a member survived. Signal 0 is no proof
- * either: it can fail to report a process gone that no listing shows any more. The proof
- * here is the process table, read through kernel32 (a Toolhelp snapshot, then each process's
- * creation time), which takes milliseconds: the stop returns only once no member of the tree
- * is listed.
+ * Windows has no process group to signal, and its record of a process's parent is a bare PID
+ * that outlives the parent. `taskkill /T` follows that PID alone, so a root that reuses the PID
+ * of an exited parent takes that parent's children with it: on a fresh Windows VM, session 1's
+ * csrss.exe and winlogon.exe name such a PID, and both are critical processes whose end stops
+ * Windows. The stop
+ * here reads the process table through kernel32 (a Toolhelp snapshot, then each process's
+ * creation time), pins every member by PID and creation time, and ends each one through a
+ * handle that it first checks still holds that process. It returns only once no member is
+ * listed.
  */
 import { dlopen, FFIType, ptr } from 'bun:ffi';
-import { execFile } from 'node:child_process';
-import { join } from 'node:path';
-import { promisify } from 'node:util';
-
-const execFileAsync = promisify(execFile);
-
-/** Upper bound on one `taskkill`. */
-const TASKKILL_TIMEOUT_MS = 30_000;
 
 /**
- * How long after `taskkill` the stop keeps reading the table for the tree to leave it. A
+ * How long the stop keeps ending members and reading the table for the tree to leave it. A
  * process that is terminating stays listed until its teardown ends, for milliseconds on a
- * quiet machine and longer on a loaded one, and refuses a second kill meanwhile (EPERM).
+ * quiet machine and longer on a loaded one, and refuses a second termination meanwhile.
  * Reaching the deadline never counts as proof that anything ended. Kept well inside the 3 s
  * a worktree setup timeout allows for its whole stop.
  */
@@ -49,9 +42,13 @@ export interface WindowsProcessListing {
   readonly rows: readonly WindowsProcessRow[];
 }
 
-interface TreeMember {
+/** A process pinned by its PID and creation time; null when the time could not be read. */
+export interface WindowsProcessIdentity {
   readonly pid: number;
   readonly created: bigint | null;
+}
+
+interface TreeMember extends WindowsProcessIdentity {
   /** Time of the first listing that no longer showed this process. */
   goneBy: bigint | undefined;
 }
@@ -63,11 +60,12 @@ interface TreeMember {
  * was created no earlier than that parent, and, when the parent has exited, no later than
  * the listing that first showed the parent gone. Windows keeps a child's `ParentProcessId`
  * after the parent exits, so this still finds a child whose parent ended before it did,
- * which is what `taskkill /T` misses.
+ * which a walk down from the live root misses.
  *
  * A process whose creation time could not be read is pinned by its PID alone, and so is a
  * child of a member that has one: it is kept as a member while that PID is listed, so the
- * stop never reports a tree ended on an identity it could not read.
+ * stop never reports a tree ended on an identity it could not read, and never ended, since
+ * nothing shows it is the process that joined.
  *
  * Known limit: a member that exits, has its PID reused, and whose reuser spawns a child
  * before the next listing makes that child indistinguishable from a real descendant.
@@ -77,21 +75,35 @@ interface TreeMember {
 export class WindowsProcessTree {
   private readonly members: TreeMember[];
 
-  private constructor(root: WindowsProcessRow) {
-    this.members = [{ pid: root.pid, created: root.created, goneBy: undefined }];
+  private constructor(root: TreeMember) {
+    this.members = [root];
   }
 
-  /** `undefined` when the root is not listed, since then nothing pins its identity. */
-  static fromRoot(rootPid: number, listing: WindowsProcessListing): WindowsProcessTree | undefined {
+  /**
+   * The tree rooted at `rootPid`. A listed root pins itself. A root no longer listed is pinned
+   * only by `spawnedAt`, the FILETIME its owner read before spawning it: the owner vouches
+   * that it held the root's PID from then until now, so a process naming that PID as its
+   * parent and created since then is the root's child, and one created earlier is not.
+   * `undefined` for a root that is gone with no `spawnedAt`, since then nothing pins it.
+   */
+  static fromRoot(
+    rootPid: number,
+    listing: WindowsProcessListing,
+    spawnedAt?: bigint
+  ): WindowsProcessTree | undefined {
     const root = listing.rows.find(row => row.pid === rootPid);
-    if (!root) return undefined;
-    const tree = new WindowsProcessTree(root);
+    if (!root && spawnedAt === undefined) return undefined;
+    const tree = new WindowsProcessTree(
+      root
+        ? { pid: root.pid, created: root.created, goneBy: undefined }
+        : { pid: rootPid, created: spawnedAt ?? null, goneBy: listing.takenAt }
+    );
     tree.observe(listing);
     return tree;
   }
 
-  /** Record `listing` and return the PIDs of members it still shows running. */
-  observe(listing: WindowsProcessListing): number[] {
+  /** Record `listing` and return the members it still shows running. */
+  observe(listing: WindowsProcessListing): WindowsProcessIdentity[] {
     for (const member of this.members) {
       if (member.goneBy !== undefined) continue;
       if (!listing.rows.some(row => isMember(row, member))) member.goneBy = listing.takenAt;
@@ -107,7 +119,9 @@ export class WindowsProcessTree {
         }
       }
     }
-    return this.members.filter(member => member.goneBy === undefined).map(member => member.pid);
+    return this.members
+      .filter(member => member.goneBy === undefined)
+      .map(({ pid, created }) => ({ pid, created }));
   }
 }
 
@@ -126,6 +140,7 @@ function isChildOf(row: WindowsProcessRow, parent: TreeMember): boolean {
 const TH32CS_SNAPPROCESS = 0x2;
 const INVALID_HANDLE = 0xffff_ffff_ffff_ffffn;
 const PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
+const PROCESS_TERMINATE = 0x1;
 /**
  * `sizeof(PROCESSENTRY32W)` on 64-bit Windows: `th32ProcessID` is the `DWORD` at 8,
  * `th32ParentProcessID` the `DWORD` at 32, after the pointer-sized heap id at 16, and
@@ -148,26 +163,58 @@ function openKernel32() {
       returns: FFIType.i32,
     },
     GetSystemTimeAsFileTime: { args: [FFIType.ptr], returns: FFIType.void },
+    TerminateProcess: { args: [FFIType.u64, FFIType.u32], returns: FFIType.i32 },
     CloseHandle: { args: [FFIType.u64], returns: FFIType.i32 },
   }).symbols;
 }
 
 let kernel32: ReturnType<typeof openKernel32> | undefined;
 
+/** The creation time of the process `handle` holds, or null when it cannot be read. */
+function handleCreationTime(k: ReturnType<typeof openKernel32>, handle: bigint): bigint | null {
+  const times = Buffer.alloc(32);
+  const ok = k.GetProcessTimes(
+    handle,
+    ptr(times),
+    ptr(times.subarray(8)),
+    ptr(times.subarray(16)),
+    ptr(times.subarray(24))
+  );
+  return ok === 0 ? null : times.readBigUInt64LE(0);
+}
+
 /** A process's creation time, or null when it cannot be opened to read it. */
 function creationTime(k: ReturnType<typeof openKernel32>, pid: number): bigint | null {
   const handle = k.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
   if (handle === 0n) return null;
   try {
-    const times = Buffer.alloc(32);
-    const ok = k.GetProcessTimes(
-      handle,
-      ptr(times),
-      ptr(times.subarray(8)),
-      ptr(times.subarray(16)),
-      ptr(times.subarray(24))
-    );
-    return ok === 0 ? null : times.readBigUInt64LE(0);
+    return handleCreationTime(k, handle);
+  } finally {
+    k.CloseHandle(handle);
+  }
+}
+
+/**
+ * End the process `member` names, through a handle that is checked to hold that process: a
+ * handle keeps its process, so a PID reused after the check cannot be hit. Returns why it
+ * could not, or undefined when it was ended or had already exited. Windows refuses to open a
+ * process that is terminating, so a refusal is evidence only; the next listing decides.
+ */
+function endProcess(member: WindowsProcessIdentity): string | undefined {
+  kernel32 ??= openKernel32();
+  const k = kernel32;
+  const handle = k.OpenProcess(
+    PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION,
+    0,
+    member.pid
+  );
+  if (handle === 0n) return `could not open process ${String(member.pid)}`;
+  try {
+    // Another process holds the PID now: this member already exited.
+    if (handleCreationTime(k, handle) !== member.created) return undefined;
+    if (k.TerminateProcess(handle, 1) === 0)
+      return `could not terminate process ${String(member.pid)}`;
+    return undefined;
   } finally {
     k.CloseHandle(handle);
   }
@@ -211,106 +258,90 @@ export function readWindowsProcesses(): WindowsProcessListing {
   return { takenAt: now.readBigUInt64LE(0), rows };
 }
 
-async function runTaskkill(pid: number): Promise<unknown> {
-  const systemRoot = process.env.SystemRoot ?? process.env.SYSTEMROOT ?? 'C:\\Windows';
-  return execFileAsync(
-    join(systemRoot, 'System32', 'taskkill.exe'),
-    ['/PID', String(pid), '/T', '/F'],
-    { timeout: TASKKILL_TIMEOUT_MS, windowsHide: true }
-  );
-}
-
 export interface WindowsTreeStopDeps {
   list: () => Promise<WindowsProcessListing>;
-  taskkill: (pid: number) => Promise<unknown>;
-  /** End one listed member by its exact PID. */
-  kill: (pid: number) => void;
+  /** End one member, pinned by PID and creation time; returns why it could not. */
+  end: (member: WindowsProcessIdentity) => string | undefined;
   now: () => number;
   sleep: (ms: number) => Promise<void>;
 }
 
 const defaultDeps: WindowsTreeStopDeps = {
   list: async () => readWindowsProcesses(),
-  taskkill: runTaskkill,
-  kill: pid => process.kill(pid),
+  end: endProcess,
   now: () => Date.now(),
   sleep: ms => new Promise(resolve => setTimeout(resolve, ms)),
 };
 
-const message = (error: unknown): string =>
-  error instanceof Error ? error.message : String(error);
+/** FILETIME (100 ns units since 1601) of a JavaScript time in milliseconds. */
+export function toFileTime(ms: number): bigint {
+  return (BigInt(Math.floor(ms)) + 11_644_473_600_000n) * 10_000n;
+}
 
-/**
- * End each survivor by its exact PID, right after the listing that showed it. Returns the
- * last failure other than "already gone". A failure is evidence only: a terminating process
- * refuses a kill (EPERM) while it is still listed, and the next listing says whether it left.
- */
-function killSurvivors(
-  survivors: readonly number[],
-  deps: WindowsTreeStopDeps
-): string | undefined {
-  let failure: string | undefined;
-  for (const survivor of survivors) {
-    try {
-      deps.kill(survivor);
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ESRCH') failure = message(error);
-    }
-  }
-  return failure;
+function namePids(pids: readonly number[], listing: WindowsProcessListing): string {
+  return pids
+    .map(pid => {
+      const name = listing.rows.find(row => row.pid === pid)?.name;
+      return name ? `${String(pid)} (${name})` : String(pid);
+    })
+    .join(', ');
 }
 
 /**
  * End the tree rooted at `pid` and return only once a listing shows no member of it.
  * Throws, naming what still runs, when that cannot be shown.
  *
- * A root already gone before the stop resolves, unless processes still name it as their
- * parent: its identity is unknown then, so they may be its orphans or children of an
- * earlier holder of the PID. Nothing is killed on that guess, neither they nor `pid`.
+ * `spawnedAt` is the time in milliseconds the owner read just before spawning the root, given
+ * only by an owner that has held the root's PID since (it has not yet seen the root exit).
+ * Without it, a root already gone resolves unless processes still name it as their parent:
+ * they may be its orphans or children of an earlier holder of the PID, so nothing is ended on
+ * that guess. With it, the ones created before `spawnedAt` are known not to be the root's.
+ *
+ * Each member is ended once, by `end`, as soon as a listing shows it; one whose creation time
+ * could not be read is never ended, since its identity is unknown, and is reported if it
+ * stays. Each later listing finds children started meanwhile.
  */
 export async function terminateWindowsTree(
   pid: number,
+  spawnedAt?: number,
   deps: WindowsTreeStopDeps = defaultDeps
 ): Promise<void> {
-  const before = await deps.list();
-  const tree = WindowsProcessTree.fromRoot(pid, before);
+  const first = await deps.list();
+  const tree = WindowsProcessTree.fromRoot(
+    pid,
+    first,
+    spawnedAt === undefined ? undefined : toFileTime(spawnedAt)
+  );
   if (!tree) {
-    const claimants = before.rows.filter(row => row.parentPid === pid).map(row => row.pid);
+    const claimants = first.rows.filter(row => row.parentPid === pid).map(row => row.pid);
     if (claimants.length === 0) return;
     throw new Error(
       `Could not confirm process tree ${String(pid)} ended: its root was already gone, and ` +
-        `processes ${claimants.join(', ')} name it as their parent`
+        `processes ${namePids(claimants, first)} name it as their parent`
     );
   }
-  // `taskkill /T` does most of the work in one call; its exit code is evidence only.
-  let killFailure: string | undefined;
-  try {
-    await deps.taskkill(pid);
-  } catch (error) {
-    killFailure = message(error);
-  }
-  // Read until the table shows no member, so a normal stop costs one read or a few. Each
-  // member is killed at most once; a later read, never a kill's result, decides.
   const deadline = deps.now() + CONFIRM_DEADLINE_MS;
-  const killed = new Set<number>();
-  let listing = await deps.list();
+  const ended = new Set<number>();
+  let failure: string | undefined;
+  let listing = first;
   let survivors = tree.observe(listing);
   while (survivors.length > 0 && deps.now() < deadline) {
-    const fresh = survivors.filter(survivor => !killed.has(survivor));
-    for (const survivor of fresh) killed.add(survivor);
-    killFailure = killSurvivors(fresh, deps) ?? killFailure;
+    for (const member of survivors) {
+      if (ended.has(member.pid) || member.created === null) continue;
+      ended.add(member.pid);
+      failure = deps.end(member) ?? failure;
+    }
     await deps.sleep(CONFIRM_POLL_MS);
     listing = await deps.list();
     survivors = tree.observe(listing);
   }
   if (survivors.length === 0) return;
-  const named = survivors.map(survivor => {
-    const name = listing.rows.find(row => row.pid === survivor)?.name;
-    return name ? `${String(survivor)} (${name})` : String(survivor);
-  });
   throw new Error(
     `Could not confirm process tree ${String(pid)} ended: processes ` +
-      `${named.join(', ')} are still running after ${String(CONFIRM_DEADLINE_MS)} ms` +
-      (killFailure === undefined ? '' : ` (${killFailure})`)
+      `${namePids(
+        survivors.map(member => member.pid),
+        listing
+      )} are still running after ${String(CONFIRM_DEADLINE_MS)} ms` +
+      (failure === undefined ? '' : ` (${failure})`)
   );
 }

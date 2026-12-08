@@ -151,8 +151,8 @@ A node without `depends_on` starts in the first layer. A node starts when every 
 
 When a host `bash:` or `script:` node reaches its `timeout`, Archon signals the node's
 process tree, including work behind a wrapper such as `bun run` or `uv run`.
-On Windows it runs `taskkill /T /F` on the node's process, then reads the process table and
-ends, by PID, any descendant still running, including one whose parent already exited. On macOS and Linux, foreground
+On Windows it reads the process table and ends the node's process and every descendant,
+including one whose parent already exited, each identified by its process ID and creation time. On macOS and Linux, foreground
 CLI commands and `archon serve` start each node in its own process group and send that
 group `SIGTERM`. Detached CLI runs now use separate node groups too.
 `until_bash` checks end only their own process. A container node's timeout ends only the
@@ -176,7 +176,7 @@ out. Dependents follow their `trigger_rule` as for any failed node.
 
 Cancelling a run that `archon serve` executes ends the process tree of each of that run's
 running host `bash:` and `script:` nodes and `until_bash` checks within about a second
-(`SIGKILL` to the node's process group on macOS and Linux, `taskkill /T /F` on Windows), and
+(`SIGKILL` to the node's process group on macOS and Linux, the process-table stop above on Windows), and
 records the node failed as cancelled. Other runs' processes are not touched. A process that
 left the node's group with `setsid` escapes. On Windows, background work whose node process
 already exited is not reached. A container node's command is not reached.
