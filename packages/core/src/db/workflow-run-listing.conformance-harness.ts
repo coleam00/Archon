@@ -3,11 +3,13 @@
  * its own `item_id` names, and that item's title once one is recorded; a run on no item,
  * including a `workflow:` sub-run of a run on one, carries neither. Called from each backend's conformance test with its harness factory,
  * after `makeSqlConformanceHarness` has routed the store to that backend's database.
+ * The attention rows also name why a binding started a run, from its start receipt.
  */
 import { expect, test } from 'bun:test';
 import type { WorkflowStoreHarness } from '@archon/workflows/store-conformance';
 import { splitAttentionRead } from '@archon/workflows/schemas/attention-degraded';
 import type { IDatabase } from './adapters/types';
+import { RUN_ENDED_SOURCE_ACTOR } from '@archon/workflows/schemas/resource-start';
 
 export function describeRunItemListingConformance(
   makeHarness: () => Promise<WorkflowStoreHarness & { db: IDatabase }>
@@ -68,6 +70,43 @@ export function describeRunItemListingConformance(
       expect(paused.find(run => run.id === child.id)).toMatchObject({
         item_key: null,
         item_title: null,
+      });
+    } finally {
+      await harness.close();
+    }
+  });
+
+  test('the attention rows name the binding and cause that started a run', async () => {
+    const harness = await makeHarness();
+    try {
+      const { db, store } = harness;
+      const receiptId = '00000000-0000-4000-8000-000000000001';
+      await db.query(
+        `INSERT INTO remote_agent_start_receipts
+           (id, source_instance_id, content_digest, received_at, source_actor, outcome)
+         VALUES ($1, 'after-plan', 'digest', $2, $3, 'matched')`,
+        [
+          receiptId,
+          new Date().toISOString(),
+          JSON.stringify({ source: RUN_ENDED_SOURCE_ACTOR, id: 'run-before' }),
+        ]
+      );
+      const run = await store.createWorkflowRun({ workflow_name: 'review', user_message: '' });
+      await db.query(
+        "UPDATE remote_agent_workflow_runs SET status = 'paused', metadata = $1 WHERE id = $2",
+        [
+          JSON.stringify({
+            resource_start: { receiptId, bindingId: 'after-plan' },
+            approval: { nodeId: 'review', message: 'Approve?' },
+          }),
+          run.id,
+        ]
+      );
+      const { listAttentionQueueRows } = await import('./workflow-run-lists');
+      const paused = splitAttentionRead(await listAttentionQueueRows()).values;
+      expect(paused.find(row => row.id === run.id)?.start_origin).toEqual({
+        bindingId: 'after-plan',
+        cause: { kind: 'run_ended', runId: 'run-before', sourceInstanceId: 'after-plan' },
       });
     } finally {
       await harness.close();

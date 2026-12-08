@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { runStartOriginSchema } from './resource-start';
 import { workflowRunSchema, workflowRunStatusSchema, type WorkflowRunStatus } from './workflow-run';
 
 /**
@@ -31,6 +32,11 @@ export const dashboardWorkflowRunSchema = workflowRunSchema.extend({
    * engine never derives it from the key or reads a forge for it.
    */
   item_title: z.string().nullable(),
+  /**
+   * Why a binding-started run started (see `runStartOriginSchema`). Null for a run no binding
+   * started. Read from the run's start receipt for display, where the run has no message.
+   */
+  start_origin: runStartOriginSchema.nullable(),
   platform_type: z.string().nullable(),
   worker_platform_id: z.string().nullable(),
   parent_platform_id: z.string().nullable(),

@@ -47,6 +47,7 @@ const validDashboardWorkflowRun = {
   parent_platform_id: null,
   item_key: null,
   item_title: null,
+  start_origin: null,
   active_nodes: [],
   queued_nodes: [],
   current_step_name: null,

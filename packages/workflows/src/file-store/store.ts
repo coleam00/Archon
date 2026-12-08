@@ -25,6 +25,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
 import { createLogger } from '@archon/paths';
 import type { IWorkflowStore } from '../store';
+import { readResourceStartOrigin, startCause } from '../schemas/resource-start';
 import {
   movedCheckoutRefusal,
   type CheckoutClaimedRun,
@@ -538,8 +539,14 @@ export async function createFileWorkflowStore(
           const parallel = events
             .filter(event => event.event_type === 'parallel_agent_started')
             .at(-1);
+          // The receipt stays the one owner of why a start happened; this only reads it.
+          const origin = readResourceStartOrigin(run.metadata);
+          const receipt = origin ? await store.getStartReceipt(origin.receiptId) : null;
           return {
             ...run,
+            start_origin: origin
+              ? { bindingId: origin.bindingId, cause: receipt ? startCause(receipt) : null }
+              : null,
             active_nodes: activeNodes,
             queued_nodes: queuedNodesOf(queued, active),
             current_step_name: activeNodes.length === 1 ? (activeNodes[0] ?? null) : null,

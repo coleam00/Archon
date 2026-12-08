@@ -3,7 +3,14 @@
  * queue's rows, filtered lists, the open-work inbox and the health check.
  * Re-exported from the `./workflows` entry.
  */
-import type { AttentionRead } from '@archon/workflows/schemas/attention-degraded';
+import {
+  type AttentionRead,
+  splitAttentionRead,
+} from '@archon/workflows/schemas/attention-degraded';
+import {
+  readResourceStartOrigin,
+  type RunStartOrigin,
+} from '@archon/workflows/schemas/resource-start';
 import type { WorkflowRun, WorkflowRunStatus } from '@archon/workflows/schemas/workflow-run';
 import {
   isAttentionQueueRow,
@@ -19,6 +26,7 @@ import type {
 import type { IWorkflowStore } from '@archon/workflows/store';
 import type { IDatabase } from './adapters/types';
 import { getDatabaseType, getDialect, pool } from './connection';
+import { storedStartCause } from './item-step';
 import { listRunNodeActivity } from './workflow-events';
 import { notOriginAnchor } from './workflow-origin-anchor';
 import {
@@ -216,6 +224,50 @@ async function runIdWithUnknownStatus(
 }
 
 /**
+ * Each listed run with its `start_origin`: the binding its `resource_start` metadata names and
+ * the cause its start receipt records, read in one query per page. Null for a run no binding
+ * started; a binding whose receipt row is gone still names the binding, with no cause.
+ */
+async function withStartOrigins<R extends Pick<WorkflowRun, 'id' | 'metadata'>>(
+  query: IDatabase['query'],
+  runs: readonly R[]
+): Promise<(R & { start_origin: RunStartOrigin | null })[]> {
+  const origins = runs.map(run => readResourceStartOrigin(run.metadata));
+  const receiptIds = [
+    ...new Set(origins.flatMap(origin => (origin === undefined ? [] : [origin.receiptId]))),
+  ];
+  const receipts = new Map<string, { source_instance_id: string; source_actor: unknown }>();
+  if (receiptIds.length > 0) {
+    const result = await query<{ id: string; source_instance_id: string; source_actor: unknown }>(
+      `SELECT CAST(id AS TEXT) AS id, source_instance_id, source_actor
+         FROM remote_agent_start_receipts
+        WHERE id IN (${receiptIds.map((_, i) => `$${String(i + 1)}`).join(', ')})`,
+      receiptIds
+    );
+    for (const row of result.rows) receipts.set(row.id, row);
+  }
+  return runs.map((run, index) => {
+    const origin = origins[index];
+    if (origin === undefined) return { ...run, start_origin: null };
+    const receipt = receipts.get(origin.receiptId);
+    return {
+      ...run,
+      start_origin: {
+        bindingId: origin.bindingId,
+        cause:
+          receipt === undefined
+            ? null
+            : storedStartCause({
+                id: origin.receiptId,
+                sourceInstanceId: receipt.source_instance_id,
+                sourceActor: receipt.source_actor,
+              }),
+      },
+    };
+  });
+}
+
+/**
  * List workflow runs with enriched JOINs for the dashboard Command Center.
  * Supports server-side search, status/date filtering, and offset-based pagination.
  * Returns runs, total matching count, and per-status counts for the filter bar.
@@ -285,7 +337,7 @@ export async function listDashboardRuns(
       : counts.all;
 
     const activityByRun = await listRunNodeActivity(listResult.rows.map(run => run.id));
-    const runs = listResult.rows.map(run => {
+    const normalized = listResult.rows.map(run => {
       const activeNodes = activityByRun.get(run.id)?.active ?? [];
       const hasSingleActiveNode = activeNodes.length === 1;
       return normalizeWorkflowRun({
@@ -300,6 +352,7 @@ export async function listDashboardRuns(
         total_steps: null,
       });
     });
+    const runs = await withStartOrigins(pool.query, normalized);
 
     return { runs, total, counts };
   } catch (error) {
@@ -328,7 +381,7 @@ export function listAttentionQueueRows(
 async function readAttentionRows(
   query: IDatabase['query'],
   where: string,
-  keep: (run: DashboardWorkflowRun) => boolean
+  keep: (run: Omit<DashboardWorkflowRun, 'start_origin'>) => boolean
 ): Promise<AttentionRead<DashboardWorkflowRun>[]> {
   const result = await query<JoinedWorkflowRunRow>(
     `SELECT r.*, CAST(r.origin AS TEXT) AS origin,
@@ -346,9 +399,9 @@ async function readAttentionRows(
      WHERE ${where}
      ORDER BY r.started_at DESC`
   );
-  const runs: AttentionRead<DashboardWorkflowRun>[] = [];
+  const read: AttentionRead<Omit<DashboardWorkflowRun, 'start_origin'>>[] = [];
   for (const row of result.rows) {
-    let run: DashboardWorkflowRun;
+    let run: Omit<DashboardWorkflowRun, 'start_origin'>;
     try {
       run = normalizeWorkflowRun({
         ...row,
@@ -364,12 +417,13 @@ async function readAttentionRows(
     } catch {
       // Parser errors can quote stored data, including message text.
       getLog().error({ workflowRunId: row.id }, 'attention_run_normalization_failed');
-      runs.push({ type: 'degraded', reason: 'run_unreadable', runId: row.id });
+      read.push({ type: 'degraded', reason: 'run_unreadable', runId: row.id });
       continue;
     }
-    if (keep(run)) runs.push(run);
+    if (keep(run)) read.push(run);
   }
-  return runs;
+  const { values, degraded } = splitAttentionRead(read);
+  return [...(await withStartOrigins(query, values)), ...degraded];
 }
 
 /**

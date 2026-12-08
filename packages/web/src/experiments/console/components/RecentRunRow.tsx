@@ -1,6 +1,7 @@
 import type { ReactElement } from 'react';
 import { useNavigate } from 'react-router';
 import { rerunPath } from '../lib/rerun';
+import { startOriginLabel } from '../lib/start-origin';
 import { OriginBadge } from './OriginBadge';
 import { RelativeRunTime } from './RelativeRunTime';
 import { runDetailPath, runPhaseStart, type Run } from '../primitives/run';
@@ -109,6 +110,13 @@ export function RecentRunRow({
             title={run.userMessage}
           >
             {run.userMessage}
+          </span>
+        ) : run.startOrigin != null ? (
+          <span
+            className="min-w-0 truncate text-console-13 text-text-tertiary"
+            title={startOriginLabel(run.startOrigin)}
+          >
+            {startOriginLabel(run.startOrigin)}
           </span>
         ) : null}
         {/* The reason's first line; the whole reason is in the title and on the run's page. */}

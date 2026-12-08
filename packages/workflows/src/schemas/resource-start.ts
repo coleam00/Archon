@@ -107,6 +107,18 @@ export const startCauseSchema = z.discriminatedUnion('kind', [
 ]);
 export type StartCause = z.infer<typeof startCauseSchema>;
 
+/**
+ * Why a listed run started, for a run a binding started: the binding from its
+ * `resource_start` metadata and the cause from its start receipt (`startCause`). `cause` is
+ * null when the receipt is gone or its source actor does not read. Display only: nothing
+ * that admits, queues or receipts a start reads it.
+ */
+export const runStartOriginSchema = z.object({
+  bindingId: z.string().min(1),
+  cause: startCauseSchema.nullable(),
+});
+export type RunStartOrigin = z.infer<typeof runStartOriginSchema>;
+
 export function startCause(receipt: {
   id: string;
   sourceInstanceId: string;

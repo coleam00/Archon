@@ -319,6 +319,8 @@ export function createTransactionReads(
           // This store holds no items, so no run in it is on one.
           item_key: null,
           item_title: null,
+          // Receipts live in admission documents, outside this view; the store fills it.
+          start_origin: null,
           platform_type: null,
           worker_platform_id: null,
           parent_platform_id: null,

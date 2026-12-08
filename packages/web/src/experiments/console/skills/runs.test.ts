@@ -52,6 +52,7 @@ describe('run responses', () => {
           progress,
           item_key: 'crusader/crusader-engine#138',
           item_title: '#138 Tune the engine',
+          start_origin: null,
           platform_type: 'cli',
           worker_platform_id: null,
           parent_platform_id: null,

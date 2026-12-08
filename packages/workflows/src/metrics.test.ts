@@ -82,6 +82,7 @@ function listed(run: WorkflowRun): DashboardWorkflowRun {
     codebase_name: null,
     item_key: null,
     item_title: null,
+    start_origin: null,
     platform_type: null,
     worker_platform_id: null,
     parent_platform_id: null,

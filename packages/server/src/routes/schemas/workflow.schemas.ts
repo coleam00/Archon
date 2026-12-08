@@ -16,6 +16,7 @@ import { providerEventRecordSchema as engineProviderEventRecordSchema } from '@a
  * Zod schemas for workflow API endpoints.
  */
 import { z } from '@hono/zod-openapi';
+import { runStartOriginSchema, startCauseSchema } from '@archon/workflows/schemas/resource-start';
 import { loopRoundSchema } from '@archon/workflows/schemas/loop-rounds';
 import { runProgressSchema as engineRunProgressSchema } from '@archon/workflows/schemas/run-progress';
 import { openAttentionQueueCountsSchema } from '@archon/workflows/attention-counts';
@@ -228,6 +229,21 @@ const nullableRunAttentionSchema = z.union([runAttentionSchema, z.literal(null)]
     { type: 'object', nullable: true, enum: [null] },
   ],
 });
+
+export const START_CAUSE_SCHEMA_NAME = 'StartCause';
+export const startCauseApiSchema = startCauseSchema.openapi(START_CAUSE_SCHEMA_NAME);
+const startOriginFieldSchema = runStartOriginSchema
+  .extend({
+    // The same null arm as `attention`: without it the generated union erases to `unknown`.
+    cause: z.union([startCauseApiSchema, z.literal(null)]).openapi({
+      anyOf: [
+        { $ref: `#/components/schemas/${START_CAUSE_SCHEMA_NAME}` },
+        { type: 'object', nullable: true, enum: [null] },
+      ],
+    }),
+  })
+  .openapi('RunStartOrigin')
+  .nullable();
 
 const ownerObservationSchema = runOwnerObservationSchema.nullable().openapi({
   description:
@@ -526,6 +542,7 @@ export const dashboardWorkflowRunSchema = coreDashboardWorkflowRunSchema
     attention: nullableRunAttentionSchema,
     operator_pause: operatorPauseFieldSchema,
     owner_observation: ownerObservationSchema,
+    start_origin: startOriginFieldSchema,
     /**
      * Null for a run that is not running or paused, on the attention list, and for a run
      * whose node records could not be read.
