@@ -18,7 +18,6 @@ import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { z } from '@hono/zod-openapi';
 import type { ChangeMergeState, WorkItemAnswer } from '@archon/adapters/forge-host';
-import { maskRemoteCredentials } from '@archon/paths/git-remote';
 import { getLog } from './api-route-kit';
 
 /** One kept answer and when it settled, as the route's caches hold it. */
@@ -28,15 +27,40 @@ export interface Kept<T> {
 }
 
 /**
+ * A project remote as the cache keys hold it: the remote as written, without the username and
+ * password the WHATWG URL parser reads in it. This is cache identity, not the display mask: a
+ * credential-free remote keeps its bytes (an `@` in its path included), so keys stored for it
+ * still match; a rotated token keeps its remote's key; and two remotes that differ anywhere else
+ * keep apart. A remote the parser does not read as a URL, such as an scp-style one, is kept as
+ * written.
+ */
+export function remoteKey(remote: string): string {
+  const url = URL.canParse(remote) ? new URL(remote) : null;
+  if (!url || !hasLogin(url)) return remote;
+  // The login the parser read is cut from the written bytes: it runs from the scheme's slashes
+  // to the last `@` before the authority ends at `/`, `\`, `?` or `#`, as the parser reads it.
+  const login = /^(\s*[^:]*:[/\\]*)[^/\\?#]*@/.exec(remote);
+  const cut = login ? login[1] + remote.slice(login[0].length) : '';
+  if (URL.canParse(cut) && !hasLogin(new URL(cut))) return cut;
+  // Intentional: should the cut ever disagree with the parser, the parser's own form of the
+  // remote without its login is the key, so a credential is never kept.
+  url.username = '';
+  url.password = '';
+  return url.href;
+}
+
+const hasLogin = (url: URL): boolean => url.username !== '' || url.password !== '';
+
+/** An issue's cache key: its project's remote as `remoteKey` holds it, and its number. */
+export const issueKey = (remote: string | null, number: number | string): string =>
+  `${remoteKey(remote ?? '')}#${String(number)}`;
+
+/**
  * The most issue answers, and the most change answers, kept in memory and in the file. A
  * board shows a few hundred cards per project and a server serves a handful of projects, so
  * this is far above what a real install reads; it bounds what a caller naming endless distinct
  * URLs or issue numbers can make the server, and its file, hold.
  */
-/** An issue's cache key: its project's remote, without credentials, and its number. */
-export const issueKey = (remote: string | null, number: number | string): string =>
-  `${maskRemoteCredentials(remote ?? '')}#${String(number)}`;
-
 export const ISSUES_KEPT = 5000;
 export const CHANGES_KEPT = 5000;
 
@@ -154,9 +178,10 @@ export function forgeAnswerFile(where: () => string): ForgeAnswerFile {
       return;
     }
     // An answer a request already settled is newer than the file's.
-    // An issue is keyed by its project's remote, which an older server kept with any
-    // credentials it carried, or masked as `[REDACTED]@`: the key is rebuilt as the route
-    // builds it, so the answer is kept and the credentials are never written back (#286).
+    // An issue's stored key is rebuilt through `issueKey`, as the route builds it. A key an
+    // older server kept with raw credentials (before #286), or masked as `https://***@...`,
+    // loses its login, so the answer is kept and the credentials are never written back; a
+    // credential-free remote comes back unchanged. Change keys load as stored.
     for (const [stored, entry] of entries(parsed.issues, issueEntry)) {
       const number = stored.lastIndexOf('#');
       if (number < 0) continue;

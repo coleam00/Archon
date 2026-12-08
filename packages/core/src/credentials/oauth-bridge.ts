@@ -1,8 +1,7 @@
 /** Holds abortable subscription logins across start/poll requests. */
 import { randomUUID } from 'node:crypto';
 import { createLogger } from '@archon/paths';
-import { redactCredentialValues } from '@archon/paths/credential-redaction';
-import { maskRemoteCredentialsInText } from '@archon/paths/git-remote';
+import { redactCredentialText } from '@archon/paths/credential-redaction';
 import type {
   OAuthAuthInfo,
   OAuthDeviceCodeInfo,
@@ -337,10 +336,7 @@ function settleLogin(
       if (session.status !== 'connected') {
         session.status = 'error';
         // Persistence errors also cross this boundary; redact before exposing them.
-        session.detail = maskRemoteCredentialsInText(redactCredentialValues(rawMessage)).slice(
-          0,
-          200
-        );
+        session.detail = redactCredentialText(rawMessage).slice(0, 200);
       }
       // Unblock start()'s race on an early failure (rejection before any callback),
       // so it doesn't wait the full timeout then return a bogus url-less result (I1).

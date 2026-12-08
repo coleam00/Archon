@@ -13,7 +13,6 @@ import {
   prRefFromAudits,
   type WorkItemAnswer,
 } from '@archon/adapters/forge-host';
-import { maskRemoteCredentials } from '@archon/paths/git-remote';
 import type { IWorkflowStore } from '@archon/workflows/store';
 import { splitAttentionRead } from '@archon/workflows/schemas/attention-degraded';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
@@ -31,6 +30,7 @@ import {
   issueKey,
   type Kept,
   keepBounded,
+  remoteKey,
 } from './forge-answer-file';
 
 /** The most issues, and the most changes, one request asks about. */
@@ -268,7 +268,7 @@ type ShownAnswer = Omit<ChangeAnswer, 'run'>;
  * lookup in flight per change, a merged answer kept, any other for `CHANGE_TTL_MS` and served
  * stale while it refreshes. A cold lookup slower than the wait answers `pending` for that
  * request only; a lookup that failed answers `unknown` and is cached like any other. A change
- * at a URL is keyed by its project's remote (without credentials) and the URL, so an answer
+ * at a URL is keyed by its project's remote as `remoteKey` holds it and the URL, so an answer
  * kept for one project is never served to another, whose lookup is scoped to its own
  * repository; a run that named no URL is keyed by that run, so two such items never share an
  * answer. The URL is the run's, else the forge's (the record's, when recorded); the
@@ -287,9 +287,7 @@ export function changeStateCache(
   const waitMs = deps.waitMs ?? WAIT_MS;
   const lookups = limiter(CHANGE_LOOKUPS);
   const keyOf = (change: Change, remote: string | null): string =>
-    change.kind === 'url'
-      ? `${maskRemoteCredentials(remote ?? '')}|${change.url}`
-      : `run:${change.run}`;
+    change.kind === 'url' ? `${remoteKey(remote ?? '')}|${change.url}` : `run:${change.run}`;
   const answers = keyedOnce(
     (
       key: string,
