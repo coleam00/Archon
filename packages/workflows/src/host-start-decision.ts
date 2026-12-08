@@ -140,18 +140,29 @@ function admit(
 }
 
 /**
- * The queued requests a drain by `hostId` admits now on one resource, with no run limit, in
- * order: `decideHostStarts` for that resource alone. A request of another host is passed
- * over: it waits only for its own host's drain and blocks no other host (see
- * `decideStart`).
+ * What a drain by `hostId` on one resource does with its queued starts, with no run limit:
+ * `decideHostStarts` for that resource alone, in its queue order. A request of another host is
+ * passed over: it waits only for its own host's drain and blocks no other host (see
+ * `decideStart`). `resource` names the resource on the verdicts.
  */
-export function drainableStarts(slot: ResourceSlotOccupancy, hostId: string): QueuedStart[] {
+export function drainDecision(
+  slot: ResourceSlotOccupancy,
+  hostId: string,
+  resource = ''
+): HostStartVerdict[] {
   return decideHostStarts({
     hostId,
-    slots: new Map([['', slot]]),
+    slots: new Map([[resource, slot]]),
     order: slot.queue.map(start => start.id),
     room: Infinity,
-  }).flatMap(verdict => (verdict.verdict === 'admit' ? [verdict.start] : []));
+  });
+}
+
+/** The queued requests a drain by `hostId` admits now on one resource (`drainDecision`), in order. */
+export function drainableStarts(slot: ResourceSlotOccupancy, hostId: string): QueuedStart[] {
+  return drainDecision(slot, hostId).flatMap(verdict =>
+    verdict.verdict === 'admit' ? [verdict.start] : []
+  );
 }
 
 /**

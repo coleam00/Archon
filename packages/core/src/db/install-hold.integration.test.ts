@@ -262,60 +262,6 @@ describe('install hold', () => {
     ]);
   });
 
-  test('a start a usage limit holds is not reported held by the limit while the hold is set', async () => {
-    const store = createWorkflowStore();
-    // A run on its own resource, paused on claude's usage limit, its slot given back.
-    const paused = launch();
-    await store.admitResourceStart({
-      resource: 'elsewhere',
-      capacity: 1,
-      hostId: 'host',
-      overlap: 'queue',
-      launch: paused,
-    });
-    await store.claimPendingWorkflowRun(paused.run.id);
-    await store.persistWorkflowEvent({
-      workflow_run_id: paused.run.id,
-      event_type: 'node_failed',
-      step_name: 'implement',
-      data: { provider: 'claude' },
-    });
-    const limit = {
-      owner: 'node' as const,
-      nodeId: 'implement',
-      kind: 'quota' as const,
-      pauseId: 'limit',
-      waitingSince: new Date().toISOString(),
-      resumeAt: new Date(Date.now() + 3_600_000).toISOString(),
-    };
-    await store.pauseWorkflowRunForWait(paused.run.id, limit, {
-      kind: 'started',
-      stepName: 'implement',
-    });
-    await store.releasePausedRunSlot(paused.run.id, deadlineWaitCursor(limit));
-    const held = launch();
-    held.run.metadata[START_PROVIDERS_METADATA_KEY] = ['claude'];
-    expect(
-      await store.admitResourceStart({
-        resource: 'pool',
-        capacity: 1,
-        hostId: 'host',
-        overlap: 'queue',
-        launch: held,
-      })
-    ).toMatchObject({ status: 'queued' });
-    expect((await store.listUsageLimitedStarts()).map(start => start.requestId)).toEqual([
-      held.run.id,
-    ]);
-    // The drain admits nothing under the hold, so the report names the hold's start, not the limit.
-    await store.setInstallHold({ setBy: 'operator' });
-    expect(await store.listUsageLimitedStarts()).toEqual([]);
-    await store.liftInstallHold();
-    expect((await store.listUsageLimitedStarts()).map(start => start.requestId)).toEqual([
-      held.run.id,
-    ]);
-  });
-
   test('a hand start is refused while held; a child run and an admitted run are not', async () => {
     const store = createWorkflowStore();
     const admittedBefore = launch();
@@ -525,4 +471,99 @@ describe('install hold', () => {
       );
     }
   );
+});
+
+/** A run on its own resource, paused on claude's usage limit with its slot given back. */
+async function pausedOnClaudeLimit(store: ReturnType<typeof createWorkflowStore>) {
+  const paused = launch();
+  await store.admitResourceStart({
+    resource: 'elsewhere',
+    capacity: 1,
+    hostId: 'host',
+    overlap: 'queue',
+    launch: paused,
+  });
+  await store.claimPendingWorkflowRun(paused.run.id);
+  await store.persistWorkflowEvent({
+    workflow_run_id: paused.run.id,
+    event_type: 'node_failed',
+    step_name: 'implement',
+    data: { provider: 'claude' },
+  });
+  const limit = {
+    owner: 'node' as const,
+    nodeId: 'implement',
+    kind: 'quota' as const,
+    pauseId: 'limit',
+    waitingSince: new Date().toISOString(),
+    resumeAt: new Date(Date.now() + 3_600_000).toISOString(),
+  };
+  await store.pauseWorkflowRunForWait(paused.run.id, limit, {
+    kind: 'started',
+    stepName: 'implement',
+  });
+  await store.releasePausedRunSlot(paused.run.id, deadlineWaitCursor(limit));
+  const reset = () =>
+    store.updateWorkflowRun(paused.run.id, {
+      metadata: { wait: { ...limit, resumeAt: new Date(Date.now() - 1000).toISOString() } },
+    });
+  return { runId: paused.run.id, reset };
+}
+
+describe('usage-limited start report', () => {
+  const queueOn = (
+    store: ReturnType<typeof createWorkflowStore>,
+    resource: string,
+    prepared: PreparedWorkflowLaunch
+  ) =>
+    store.admitResourceStart({
+      resource,
+      capacity: 1,
+      hostId: 'host',
+      overlap: 'queue',
+      launch: prepared,
+    });
+  const onClaude = (cwd?: string) => {
+    const prepared = launch({ cwd });
+    prepared.run.metadata[START_PROVIDERS_METADATA_KEY] = ['claude'];
+    return prepared;
+  };
+  const reported = async (store: ReturnType<typeof createWorkflowStore>) =>
+    (await store.listUsageLimitedStarts()).map(start => start.requestId);
+
+  test('is empty while the install hold is set, since the drain admits nothing then', async () => {
+    const store = createWorkflowStore();
+    await pausedOnClaudeLimit(store);
+    const held = onClaude();
+    expect(await queueOn(store, 'pool', held)).toMatchObject({ status: 'queued' });
+    expect(await reported(store)).toEqual([held.run.id]);
+    await store.setInstallHold({ setBy: 'operator' });
+    expect(await reported(store)).toEqual([]);
+    await store.liftInstallHold();
+    expect(await reported(store)).toEqual([held.run.id]);
+  });
+
+  test("with no run limit, names what each resource's own drain holds for the limit", async () => {
+    const store = createWorkflowStore();
+    const { reset } = await pausedOnClaudeLimit(store);
+    // beta is full, so an older start on a checkout alpha's start shares waits there.
+    const holder = launch();
+    await queueOn(store, 'beta', holder);
+    const older = launch({ cwd: '/tmp/test/shared' });
+    expect(await queueOn(store, 'beta', older)).toMatchObject({ status: 'queued' });
+    const held = onClaude('/tmp/test/shared');
+    expect(await queueOn(store, 'alpha', held)).toMatchObject({ status: 'queued' });
+    await store.claimPendingWorkflowRun(holder.run.id);
+    await store.completeWorkflowRun(holder.run.id, { duration_ms: 1 });
+
+    // Alpha drains on its own: nothing runs in the shared checkout, so only the limit holds it.
+    expect(await reported(store)).toEqual([held.run.id]);
+    expect(await store.drainResourceStarts({ resource: 'alpha', hostId: 'host' })).toEqual([]);
+    await reset();
+    expect(await reported(store)).toEqual([]);
+    expect(await store.drainResourceStarts({ resource: 'alpha', hostId: 'host' })).toEqual([
+      { status: 'admitted', requestId: held.run.id, runId: held.run.id },
+    ]);
+    expect(await store.getWorkflowRun(older.run.id)).toBeNull();
+  });
 });

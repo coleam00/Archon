@@ -15,7 +15,7 @@ import {
   preparedWorkflowLaunchSchema,
   type ResourceStartDisposition,
 } from '../schemas/resource-start';
-import { decideHostStarts, drainableStarts, usageLimitedStarts } from '../host-start-decision';
+import { drainableStarts, drainDecision, usageLimitedStarts } from '../host-start-decision';
 import {
   compareCodeUnits,
   type ReusableCheckout,
@@ -148,8 +148,8 @@ export function createFileAdmissionStore(
     listRefusedStarts: async () => [],
     // The file store keeps no run limit: `assertFileStoreConfiguration` refuses the key.
     getRunLimit: async () => null,
-    // Each resource drains on its own here (`drainableStarts`), so each is decided alone. The
-    // file store records no time a request was queued.
+    // Each resource drains on its own here, so each is decided as its drain decides it
+    // (`drainDecision`). The file store records no time a request was queued.
     listUsageLimitedStarts: () =>
       query(async tx => {
         const resources = new Set<string>();
@@ -161,16 +161,8 @@ export function createFileAdmissionStore(
         const held: UsageLimitedStart[] = [];
         for (const resource of resources) {
           const slot = await tx.occupancy(resource);
-          const order = slot.queue.map(start => start.id);
           for (const hostId of new Set(slot.queue.map(start => start.hostId)))
-            for (const start of usageLimitedStarts(
-              decideHostStarts({
-                hostId,
-                slots: new Map([[resource, slot]]),
-                order,
-                room: Infinity,
-              })
-            ))
+            for (const start of usageLimitedStarts(drainDecision(slot, hostId, resource)))
               held.push({ ...start, queuedAt: null });
         }
         return held;
