@@ -124,21 +124,34 @@ test(
         kind: 'attention',
         occurrence: expect.any(String),
       });
-      // The CLI process has exited paused, so its rows are final. Give the poller a few
-      // more intervals, then each stored row must have reached the dashboard exactly once.
-      await Bun.sleep(250);
+      // The launcher returns before the detached worker finishes writing. Its last row is
+      // the wait node's suspension; once that is stored the run's rows are final.
+      const rowsDeadline = Date.now() + 15_000;
+      let rows = await listWorkflowEvents(runId);
+      while (
+        !rows.some(row => row.event_type === 'node_suspended' && row.step_name === 'hold') &&
+        Date.now() < rowsDeadline
+      ) {
+        await Bun.sleep(20);
+        rows = await listWorkflowEvents(runId);
+      }
       const shape = (frame: string): unknown => {
         const { timestamp: _, ...rest } = JSON.parse(frame) as Record<string, unknown>;
         return rest;
       };
-      const expected = (await listWorkflowEvents(runId))
+      const expected = rows
         .map(row => mapWorkflowEventRow(row))
         .filter(frame => frame !== null)
         .map(shape);
-      expect(expected.length).toBeGreaterThan(0);
-      expect(
-        frames.map(shape).filter(frame => (frame as { runId?: string }).runId === runId)
-      ).toEqual(expected);
+      expect(expected.at(-1)).toMatchObject({ type: 'workflow_status', status: 'paused' });
+      const runFrames = (): unknown[] =>
+        frames.map(shape).filter(frame => (frame as { runId?: string }).runId === runId);
+      // Then wait for the interval-driven poller to deliver them. A duplicate reaches the
+      // count early and fails the exact comparison below.
+      const framesDeadline = Date.now() + 15_000;
+      while (runFrames().length < expected.length && Date.now() < framesDeadline)
+        await Bun.sleep(20);
+      expect(runFrames()).toEqual(expected);
     } finally {
       poller.stop();
       transport.stop();

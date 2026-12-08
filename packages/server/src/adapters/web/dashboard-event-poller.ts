@@ -5,8 +5,9 @@
  * It follows the store's commit-ordered event feed and maps each new
  * dashboard-relevant row once, through `mapWorkflowEventRow`. Runs this server
  * executes and runs a separate process writes (the `archon` CLI, especially
- * `archon workflow run --detach`) take the same path, so each event reaches the
- * dashboard once, in one shape, whichever process owns the run.
+ * `archon workflow run --detach`) take the same path, so a row becomes one frame,
+ * in one shape, whichever process owns the run. Delivery to a client is best
+ * effort: the stream is a cue to refetch, not an event history (see `drainOnce`).
  *
  * Three things wake a drain: this process's own workflow events
  * (`wakeOnLocalEvents`), a Postgres NOTIFY (`PgNotifyListener`), and the interval,
@@ -143,7 +144,9 @@ export class DashboardEventPoller {
     }
     // Every row is emitted whether or not a client is connected: the transport holds
     // frames sent with no writer and replays them when a dashboard reconnects, so a
-    // transition recorded while the connection dropped still reaches the console.
+    // transition recorded during a short drop still reaches the console. That replay
+    // is bounded (`SSETransport`'s buffer cap and TTL); a client away longer misses
+    // those frames.
     // `next` advances past rows the type filter dropped, so a page can be empty
     // while more events follow it: only a cursor that stops moving means exhausted.
     for (;;) {

@@ -303,8 +303,8 @@ export const DASHBOARD_SOURCE_EVENT_TYPES: readonly WorkflowEventType[] =
  * Map a persisted workflow_events DB row to a dashboard SSE event string (or null
  * to skip). This is the only mapping from a workflow event to a `__dashboard__`
  * frame: the DashboardEventPoller applies it to rows written by ANY process, this
- * server's runs and out-of-process CLI runs alike, so each event reaches the
- * dashboard once and in one shape.
+ * server's runs and out-of-process CLI runs alike, so each row becomes one frame
+ * in one shape.
  *
  * Only emits the event types the dashboard reacts to — `workflow_status` and
  * `dag_node` (the client `invalidate('runs')` + refetches on those). Every other
