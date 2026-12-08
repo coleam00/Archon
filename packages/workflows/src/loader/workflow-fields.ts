@@ -44,8 +44,7 @@ export type ParsedField<T> = { readonly value: T | undefined } | { readonly erro
  *
  * The return type is inferred from the schema (`z.output<S>`), so
  * preprocess-based schemas still resolve to their parsed output type rather
- * than their input type. zod v4 removed `ZodTypeDef` as the middle type parameter, so the
- * old `z.ZodType<T, z.ZodTypeDef, unknown>` form no longer compiles.
+ * than their input type.
  */
 export function parseOptionalField<S extends z.ZodType>(
   raw: unknown,
