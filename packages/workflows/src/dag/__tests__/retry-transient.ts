@@ -753,6 +753,76 @@ export function registerTransientTests() {
       }
     });
 
+    it('a node left unresolved by one rejected status read runs again on resume', async () => {
+      let calls = 0;
+      mockSendQueryDag.mockImplementation(async function* () {
+        calls++;
+        if (calls === 1) {
+          yield {
+            type: 'result',
+            isError: true,
+            failure: { class: 'transient', evidence: 'provider unavailable' },
+          };
+        } else {
+          yield { type: 'agent_message_chunk', text: 'done' };
+          yield { type: 'result' };
+        }
+      });
+      const store = createMockStore();
+      let rejected = false;
+      store.getWorkflowRunStatus.mockImplementation(async () => {
+        const scheduled = persistedEvents(store).some(
+          event => event.event_type === 'node_retry_scheduled'
+        );
+        if (scheduled && !rejected) {
+          rejected = true;
+          throw new Error('db down');
+        }
+        return 'running';
+      });
+      const workflowRun = makeWorkflowRun('retry-reject-once');
+      const workflow = {
+        name: 'retry-reject-once',
+        nodes: [
+          {
+            id: 'my-node',
+            kind: 'agent' as const,
+            source: { kind: 'command' as const, name: 'my-cmd' },
+            retry: { max_attempts: 1, delay_ms: 0 },
+          },
+        ],
+      };
+      const deps = createMockDeps(store);
+      const error: unknown = await executeDagWorkflow(
+        dagOptions({ deps, platform: createMockPlatform(), cwd: testDir, workflowRun, workflow })
+      ).catch((error: unknown) => error);
+      expect(error).toBeInstanceOf(ParentStatusReadError);
+      expect(calls).toBe(1);
+
+      // The resume reads the stored rows: the node is unresolved, not a failure to replay.
+      const snapshot = await foldDagResumeSnapshot(persistedEvents(store), workflowRun.id);
+      expect(snapshot.failedNodes.has('my-node')).toBe(false);
+      expect(snapshot.unresolvedNodeStarts.has('my-node')).toBe(true);
+      await executeDagWorkflow(
+        dagOptions({
+          deps,
+          platform: createMockPlatform(),
+          cwd: testDir,
+          workflowRun,
+          workflow,
+          priorCompletedNodes: snapshot.completedNodeOutputs,
+          replayedFailures: snapshot.failedNodes,
+        })
+      );
+      expect(calls).toBe(2);
+      expect(
+        persistedEvents(store).filter(
+          event => event.step_name === 'my-node' && event.event_type === 'node_completed'
+        )
+      ).toHaveLength(1);
+      expect(store.failWorkflowRun).not.toHaveBeenCalled();
+    });
+
     it('an unreadable run status before a retry leaves the node and run unresolved', async () => {
       mockSendQueryDag.mockImplementation(async function* () {
         yield {
