@@ -152,13 +152,16 @@ describe('message splitting', () => {
 type FetchCall = (...args: Parameters<typeof fetch>) => ReturnType<typeof fetch>;
 
 /** Delivery through a real Octokit whose HTTP calls go to `fetchMock`. */
-function createFetchDelivery(fetchMock: FetchCall): CommentDelivery {
+function createFetchDelivery(
+  fetchMock: FetchCall,
+  retryDelayMs: (attempt: number) => number = () => 1
+): CommentDelivery {
   const octokit = new Octokit({ auth: 'token', request: { fetch: fetchMock } });
   return new CommentDelivery({
     appMode: false,
     apiBaseUrl: 'https://api.github.com',
     callApi: (_owner, _repo, fn) => fn(octokit),
-    retryDelayMs: () => 1,
+    retryDelayMs,
   });
 }
 
@@ -185,12 +188,32 @@ describe('retry logic', () => {
     ['429', 429],
     ['403 with x-ratelimit-remaining: 0', [403, { 'x-ratelimit-remaining': '0' }]],
     ['403 with retry-after', [403, { 'retry-after': '60' }]],
-  ])('retries a rate-limited %s and then posts', async (_name, answer) => {
-    const fetchMock = respondWith(answer, 201);
+  ])('retries a rate-limited %s after the backoff and then posts', async (_name, answer) => {
+    // Record writes and waits in order; the wait runs at once so no wall time passes.
+    const events: string[] = [];
+    const answers = respondWith(answer, 201);
+    const fetchMock = mock<FetchCall>(async (...args) => {
+      events.push('write');
+      return answers(...args);
+    });
+    const setTimeoutSpy = spyOn(globalThis, 'setTimeout').mockImplementation(((
+      callback: () => void,
+      ms?: number
+    ) => {
+      events.push(`wait ${String(ms)}`);
+      callback();
+      return 0;
+    }) as unknown as typeof setTimeout);
+    try {
+      await createFetchDelivery(fetchMock, attempt => 1000 * attempt).send(
+        'owner/repo#123',
+        'test message'
+      );
+    } finally {
+      setTimeoutSpy.mockRestore();
+    }
 
-    await createFetchDelivery(fetchMock).send('owner/repo#123', 'test message');
-
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(events).toEqual(['write', 'wait 1000', 'write']);
   });
 
   test.each<[string, Answer]>([
@@ -237,6 +260,20 @@ describe('retry logic', () => {
     ).rejects.toBeInstanceOf(Error);
 
     expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  test.each([
+    ['a 502 with a response', { status: 502, response: { headers: {} } }],
+    ['a lost response', { status: 500 }],
+  ])('rejects with the original error after %s', async (_name, fields) => {
+    const original = Object.assign(new Error('createComment failed'), fields);
+    const mockCreateComment = makeCreateCommentMock().mockRejectedValue(original);
+
+    await expect(
+      createDelivery(mockCreateComment, () => 1).send('owner/repo#123', 'test message')
+    ).rejects.toBe(original);
+
+    expect(mockCreateComment).toHaveBeenCalledTimes(1);
   });
 
   test('does not retry an error that is not an HTTP failure', async () => {
