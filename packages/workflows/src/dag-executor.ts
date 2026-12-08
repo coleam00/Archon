@@ -140,8 +140,6 @@ export async function executeDagWorkflow(
   } = options;
   const dagStartTime = Date.now();
 
-  await preflightRun(options, execContext);
-
   const restored = restoreRunState(
     deps.store,
     workflow,
@@ -149,6 +147,8 @@ export async function executeDagWorkflow(
     priorCompletedNodes,
     priorNodeSessions
   );
+
+  await preflightRun(options, execContext, restored);
 
   getLog().info(
     {
@@ -485,20 +485,19 @@ function runWorkflowLevelOptions(
 /** Refuses a run no node could work in, then announces a container run. */
 async function preflightRun(
   options: ExecuteDagWorkflowOptions,
-  execContext: ExecutionContext
+  execContext: ExecutionContext,
+  restored: RestoredRunState
 ): Promise<void> {
   const { deps, platform, conversationId, workflow, workflowRun, priorCompletedNodes } = options;
-  // Only the nodes this pass dispatches are judged. A node an earlier pass completed is
-  // reused, not run again: its session keeps the provider it ran on, which dispatch
-  // checks, while today's config may resolve the node to another provider.
   assertRunCapabilities(
     deps.providers,
-    { ...workflow, nodes: workflow.nodes.filter(node => !priorCompletedNodes?.has(node.id)) },
+    workflow,
     runModelStart({
       ...options,
       workflowLevelOptions: runWorkflowLevelOptions(workflow, options.aiProfile),
     }),
-    execContext
+    execContext,
+    restored
   );
   if (execContext.kind !== 'container') return;
   await announceContainerRun(

@@ -552,24 +552,44 @@ export function registerProviderThreadingTests() {
       expect(store.failWorkflowRun).not.toHaveBeenCalled();
     });
 
-    it('continues a run whose completed source ran on the consumer provider, though config now moves it', async () => {
-      const store = await runPair({ model: 'large' }, {}, 'codex', {
+    /** An earlier pass that completed each node on the provider its session was recorded on. */
+    function priorPass(
+      sessions: Record<string, string>
+    ): Pick<ExecuteDagWorkflowOptions, 'config' | 'priorCompletedNodes' | 'priorNodeSessions'> {
+      return {
         config: minimalConfig,
-        priorCompletedNodes: new Map([['a', { output: 'prior output' }]]),
-        priorNodeSessions: [
-          {
-            workflow_run_id: 'resume-pair-run',
-            node_id: 'a',
-            provider: 'claude',
-            provider_session_id: 'session-a-prior',
-            created_at: '2026-12-08T00:00:00Z',
-            updated_at: '2026-12-08T00:00:00Z',
-          },
-        ],
-      });
+        priorCompletedNodes: new Map(
+          Object.keys(sessions).map(id => [id, { output: `prior ${id}` }])
+        ),
+        priorNodeSessions: Object.entries(sessions).map(([id, provider]) => ({
+          workflow_run_id: 'resume-pair-run',
+          node_id: id,
+          provider,
+          provider_session_id: `session-${id}-prior`,
+          created_at: '2026-12-08T00:00:00Z',
+          updated_at: '2026-12-08T00:00:00Z',
+        })),
+      };
+    }
+
+    it('continues a run whose completed source ran on the consumer provider, though config now moves it', async () => {
+      const store = await runPair({ model: 'large' }, {}, 'codex', priorPass({ a: 'claude' }));
 
       expect(providerCalls()).toEqual({ b: { resumed: 'session-a-prior', fork: true } });
       expect(store.failWorkflowRun).not.toHaveBeenCalled();
     });
+
+    it.each([
+      ['a pending consumer', {}, { a: 'codex' }],
+      ['a completed always_run consumer', { always_run: true }, { a: 'codex', b: 'codex' }],
+    ] as const)(
+      'refuses a continued run before any node runs when %s cannot fork the recorded source',
+      async (_case, b, sessions) => {
+        await expect(runPair({ model: 'large' }, b, 'codex', priorPass(sessions))).rejects.toThrow(
+          namedResumeProblem('b', "'a'", 'codex', 'claude', mockClaudeCapabilities())
+        );
+        expect(mockSendQueryDag).not.toHaveBeenCalled();
+      }
+    );
   });
 }

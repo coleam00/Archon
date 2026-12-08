@@ -120,11 +120,14 @@ export function validateNamedResumes(
   nodes: readonly (DagNode | IncludeDirective)[],
   invocations: ReadonlyMap<DagNode, NodeInvocation>
 ): void {
-  const problems = collectNamedResumeProblems(
-    nodes,
-    node => invocations.get(node)?.provider,
-    validation.providers
-  );
+  const providerOf = (node: DagNode) => invocations.get(node)?.provider;
+  const problems = collectNamedResumeProblems(nodes, validation.providers, {
+    consumer: ({ consumer }) => providerOf(consumer.node),
+    source: ({ source }) => {
+      const provider = source === undefined ? undefined : providerOf(source.node);
+      return provider === undefined ? [] : [provider];
+    },
+  });
   for (const { nodeId, message } of problems) {
     validation.issues.push({
       level: 'error',

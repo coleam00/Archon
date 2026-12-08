@@ -27,6 +27,7 @@ import {
   resolveNodeModelScope,
 } from '../node-model-resolution';
 import { gateReworkNode } from '../gate-rework';
+import type { RestoredRunState } from './resume-state';
 import { readComposedFanOutBody } from '../compiled-command';
 import {
   type ScopedCapability,
@@ -286,65 +287,131 @@ export interface NamedResumeProblem {
   message: string;
 }
 
-/**
- * Pair every `context.resume` consumer with its source and judge the pair with
- * {@link namedResumeProblem}, on the providers `providerOf` gives: the caller's own walk of
- * resolved providers, so a tier or `@alias` counts. One pair per consumer covers any chain
- * or group export: every resumer of a source forks a session whose provider was checked
- * against that source's, so each consumer meets the source's provider at dispatch.
- *
- * A consumer whose provider is unresolved or not installed is skipped; that is reported
- * elsewhere. A source that is an unexpanded include has no known provider, so only the
- * consumer's fork capability is judged.
- */
-export function collectNamedResumeProblems(
-  nodes: readonly (DagNode | IncludeDirective)[],
-  providerOf: (node: DagNode) => string | undefined,
-  providers: ProviderRegistry
-): NamedResumeProblem[] {
-  const problems: NamedResumeProblem[] = [];
-  collectScopedNamedResumeProblems(nodes, new Map(), providerOf, providers, problems);
-  return problems;
+/** A node in a resume scope, with the top-level node it runs under (itself at top level). */
+interface ResumeParty {
+  node: DagNode;
+  root: DagNode;
+}
+
+/** A `context.resume` consumer and the source it names; no source for an include or unknown id. */
+export interface NamedResumePair {
+  consumer: ResumeParty & { node: AgentNode };
+  sourceId: string;
+  source: ResumeParty | undefined;
+}
+
+/** The providers a pair is judged on. */
+export interface NamedResumeProviders {
+  /** The provider the consumer dispatches on; undefined when it is not judged. */
+  consumer(pair: NamedResumePair): string | undefined;
+  /** Every provider the source's session may be on; empty when none is known. */
+  source(pair: NamedResumePair): readonly string[];
 }
 
 /**
- * One scope level: the enclosing scope plus this level's nodes. A loop_group body and a
- * composed fan-out body each extend their enclosing scope; sibling bodies may reuse an id,
- * so each pairs within its own.
+ * Every `context.resume` consumer, paired with the source its scope names. A loop_group
+ * body and a composed fan-out body each extend their enclosing scope; sibling bodies may
+ * reuse an id, so each pairs within its own.
  */
-function collectScopedNamedResumeProblems(
+function namedResumePairs(nodes: readonly (DagNode | IncludeDirective)[]): NamedResumePair[] {
+  const pairs: NamedResumePair[] = [];
+  collectResumePairs(nodes, new Map(), undefined, pairs);
+  return pairs;
+}
+
+function collectResumePairs(
   nodes: readonly (DagNode | IncludeDirective)[],
-  enclosing: ReadonlyMap<string, DagNode>,
-  providerOf: (node: DagNode) => string | undefined,
-  providers: ProviderRegistry,
-  problems: NamedResumeProblem[]
+  enclosing: ReadonlyMap<string, ResumeParty>,
+  root: DagNode | undefined,
+  pairs: NamedResumePair[]
 ): void {
+  const parties = nodes.flatMap(node =>
+    isIncludeDirective(node) ? [] : [{ node, root: root ?? node }]
+  );
   const scope = new Map(enclosing);
-  for (const node of nodes) if (!isIncludeDirective(node)) scope.set(node.id, node);
-  for (const node of nodes) {
-    const invocation = providerInvocation(node);
-    if (invocation.kind === 'group' || invocation.kind === 'composed') {
-      const body = invocation.kind === 'group' ? invocation.node.loop_group.nodes : invocation.body;
-      collectScopedNamedResumeProblems(body, scope, providerOf, providers, problems);
-      continue;
+  for (const party of parties) scope.set(party.node.id, party);
+  for (const party of parties) {
+    const body = resumeScopeBody(party.node);
+    if (body !== undefined) collectResumePairs(body, scope, party.root, pairs);
+    else if (party.node.kind === 'agent' && isNodeContextResume(party.node.context)) {
+      const sourceId = party.node.context.resume;
+      pairs.push({
+        consumer: { ...party, node: party.node },
+        sourceId,
+        source: scope.get(sourceId),
+      });
     }
-    if (isIncludeDirective(node) || node.kind !== 'agent') continue;
-    if (!isNodeContextResume(node.context)) continue;
-    const provider = providerOf(node);
+  }
+}
+
+/** The nodes a group or composed fan-out runs in its own scope. */
+function resumeScopeBody(node: DagNode): readonly (DagNode | IncludeDirective)[] | undefined {
+  const invocation = providerInvocation(node);
+  if (invocation.kind === 'group') return invocation.node.loop_group.nodes;
+  if (invocation.kind === 'composed') return invocation.body;
+  return undefined;
+}
+
+/**
+ * Judge every named resume with {@link namedResumeProblem} on the providers the caller
+ * resolves, so a tier or `@alias` counts. One pair per consumer covers any chain or group
+ * export: every resumer of a source forks a session whose provider was checked against
+ * that source's, so each consumer meets the source's provider at dispatch. A mismatch is
+ * reported only when the consumer's provider is none of the source's possible ones; with
+ * none known (an unexpanded include), only the consumer's fork capability is judged.
+ */
+export function collectNamedResumeProblems(
+  nodes: readonly (DagNode | IncludeDirective)[],
+  providers: ProviderRegistry,
+  providersOf: NamedResumeProviders
+): NamedResumeProblem[] {
+  return namedResumePairs(nodes).flatMap(pair => {
+    const provider = providersOf.consumer(pair);
     const descriptor = provider === undefined ? undefined : providers.get(provider);
-    if (provider === undefined || !descriptor) continue;
-    const sourceId = node.context.resume;
-    const source = scope.get(sourceId);
+    // An unresolved or uninstalled provider is reported by its own check.
+    if (provider === undefined || !descriptor) return [];
+    const sources = providersOf.source(pair);
     const message = namedResumeProblem(
-      node.id,
-      `'${sourceId}'`,
-      source === undefined ? undefined : providerOf(source),
+      pair.consumer.node.id,
+      `'${pair.sourceId}'`,
+      sources.includes(provider) ? undefined : sources[0],
       provider,
       descriptor.capabilities
     );
-    if (message !== undefined) problems.push({ nodeId: node.id, message });
-  }
+    return message === undefined ? [] : [{ nodeId: pair.consumer.node.id, message }];
+  });
 }
+
+/**
+ * The providers a run start judges a named resume on. A node this pass reuses (an earlier
+ * pass completed it and it is not `always_run`) is not dispatched unless a dependency's
+ * value changed, so it is judged only at dispatch; as a source, its session is the
+ * recorded one, or the resolved one if it runs again. Every other node dispatches on its
+ * resolved provider.
+ */
+function runStartResumeProviders(
+  resolved: ReadonlyMap<DagNode, string>,
+  reused: ReusedRunState | undefined
+): NamedResumeProviders {
+  const isReused = (party: ResumeParty): boolean => reused?.nodeOutputs.has(party.root.id) === true;
+  return {
+    consumer: ({ consumer }) => (isReused(consumer) ? undefined : resolved.get(consumer.node)),
+    source: ({ source }) => {
+      const current = source === undefined ? undefined : resolved.get(source.node);
+      if (source === undefined || current === undefined) return [];
+      if (!isReused(source)) return [current];
+      // A body node's session lives under its group's export key, not its own id.
+      const recorded =
+        source.root === source.node
+          ? reused?.nodeSessionHandles.get(source.node.id)?.provider
+          : undefined;
+      return recorded === undefined ? [] : [recorded, current];
+    },
+  };
+}
+
+/** What a continued run reuses from an earlier pass: completed outputs and their sessions. */
+export type ReusedRunState = Pick<RestoredRunState, 'nodeOutputs' | 'nodeSessionHandles'>;
 
 /**
  * Refuse a run before ANY node runs, so no node spends (and no container work starts) in
@@ -355,13 +422,15 @@ function collectScopedNamedResumeProblems(
  * that cannot spawn in-container (no silent downgrade to the host: the user asked for
  * isolation and must get it or a clear error), or an AI node whose `output_format` a strict provider rejects at its first
  * turn (OpenAI/Codex requires explicit object properties and complete required coverage;
- * this applies on the host too).
+ * this applies on the host too). On a continued run, `reused` is what the earlier pass
+ * left: a named resume is judged on the sessions those nodes recorded.
  */
 export function assertRunCapabilities(
   providers: ProviderRegistry,
   workflow: Pick<ResolvedWorkflow, 'name' | 'nodes' | 'persist_sessions'>,
   start: RunModelStart,
-  execContext: ExecutionContext
+  execContext: ExecutionContext,
+  reused?: ReusedRunState
 ): void {
   const capabilityMismatches = collectScopedCapabilityMismatches(providers, workflow.nodes, start);
   if (capabilityMismatches.length > 0) {
@@ -388,8 +457,8 @@ export function assertRunCapabilities(
   );
   const [resumeProblem] = collectNamedResumeProblems(
     workflow.nodes,
-    node => resolvedProviders.get(node),
-    providers
+    providers,
+    runStartResumeProviders(resolvedProviders, reused)
   );
   if (resumeProblem) throw new Error(resumeProblem.message);
 
