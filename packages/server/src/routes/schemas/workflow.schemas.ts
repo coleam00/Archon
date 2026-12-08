@@ -735,23 +735,6 @@ export const labelAttentionResponseSchema = z
   })
   .openapi('LabelAttentionResponse');
 
-/** GET /api/dashboard/runs response. */
-export const dashboardRunsResponseSchema = z
-  .object({
-    runs: z.array(dashboardWorkflowRunSchema),
-    total: z.number(),
-    counts: z.object({
-      all: z.number(),
-      running: z.number(),
-      completed: z.number(),
-      failed: z.number(),
-      cancelled: z.number(),
-      pending: z.number(),
-      paused: z.number(),
-    }),
-  })
-  .openapi('DashboardRunsResponse');
-
 /** A single artifact file listed by GET /api/runs/:runId/artifacts. */
 export const artifactFileSchema = z
   .object({

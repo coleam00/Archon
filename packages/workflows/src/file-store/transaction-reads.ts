@@ -13,7 +13,7 @@ import {
 } from '../schemas/workflow-run';
 import type { IWorkflowStore, MetricRecordRow } from '../store';
 import type { WorkflowEventRow } from '../schemas/workflow-event';
-import type { DashboardWorkflowRun } from '../schemas/workflow-run-listing';
+import type { ListedWorkflowRun } from '../schemas/workflow-run-listing';
 import { DAG_RESUME_EVENT_TYPES, foldDagResumeSnapshot } from '../dag-resume-snapshot';
 import { readProviderEventRows } from '../provider-event-reader';
 import type { TransactionView } from './transaction-view';
@@ -314,7 +314,7 @@ export function createTransactionReads(
             ? options.status.includes(run.status)
             : run.status === options.status)
       );
-      const listed: DashboardWorkflowRun[] = [];
+      const listed: ListedWorkflowRun[] = [];
       for (const run of filtered
         .sort((a, b) => b.started_at.getTime() - a.started_at.getTime())
         .slice(options?.offset ?? 0, (options?.offset ?? 0) + (options?.limit ?? 50))) {
@@ -325,6 +325,8 @@ export function createTransactionReads(
           // This store holds no items, so no run in it is on one.
           item_key: null,
           item_title: null,
+          // Receipts live in admission documents, outside this view; the store fills it.
+          start_origin: null,
           platform_type: null,
           worker_platform_id: null,
           parent_platform_id: null,

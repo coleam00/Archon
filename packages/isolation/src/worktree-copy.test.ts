@@ -4,7 +4,7 @@ import { tmpdir } from 'os';
 import { join } from 'path';
 import { trackTempRoots } from '@archon/paths/test-utils';
 
-import { copyWorktreeFile, copyWorktreeFiles, isPathWithinRoot } from '@archon/isolation';
+import { copyWorktreeFile, copyWorktreeFiles, validateWorktreeConfig } from '@archon/isolation';
 
 const trackTempRoot = trackTempRoots();
 
@@ -19,24 +19,6 @@ function makeRoots(): { root: string; repo: string; worktree: string } {
   writeFileSync(join(repo, 'data', 'fixtures', 'a.json'), '{}');
   return { root, repo, worktree };
 }
-
-describe('isPathWithinRoot', () => {
-  test.each([
-    ['.env', true],
-    ['src/config/.env', true],
-    ['src/../config/.env', true],
-    ['', true],
-    // An absolute file path is joined under the root, not read as absolute.
-    ['/etc/passwd', true],
-    ['../other/.env', false],
-    ['src/../../../etc/passwd', false],
-    // Windows-style separators: normalize handles them on every platform.
-    ['src\\config\\.env', true],
-    ['..\\other\\.env', false],
-  ])('%s stays within the root: %s', (filePath, expected) => {
-    expect(isPathWithinRoot('/repo', filePath)).toBe(expected);
-  });
-});
 
 describe('copyWorktreeFile', () => {
   test('copies a file into a nested destination it creates', async () => {
@@ -85,7 +67,36 @@ describe('copyWorktreeFile', () => {
     expect(existsSync(join(worktree, 'stolen.txt'))).toBe(false);
     expect(existsSync(join(root, 'outside-copy.txt'))).toBe(false);
   });
+
+  test('copies a file whose name starts with two dots', async () => {
+    const { repo, worktree } = makeRoots();
+    writeFileSync(join(repo, '..cache'), 'cached');
+    expect(
+      await copyWorktreeFile(repo, worktree, { source: '..cache', destination: '..cache' })
+    ).toBe(true);
+    expect(readFileSync(join(worktree, '..cache'), 'utf8')).toBe('cached');
+  });
+
+  test.each(['.', './', 'data/..'])('refuses %s, which names the whole repository', async path => {
+    const { repo, worktree } = makeRoots();
+    expect(await copyWorktreeFile(repo, worktree, { source: path, destination: path })).toBe(false);
+    expect(existsSync(join(worktree, '.env'))).toBe(false);
+  });
 });
+
+// Validation and copy must read an entry the same way. On POSIX a backslash is part of a
+// file name, so `.\\` is a file, not the repository root.
+test.skipIf(process.platform === 'win32')(
+  'a POSIX file named .\\ passes validation and is copied',
+  async () => {
+    const { repo, worktree } = makeRoots();
+    writeFileSync(join(repo, '.\\'), 'odd');
+    expect(() => validateWorktreeConfig({ copyFiles: ['.\\'] })).not.toThrow();
+    expect(() => validateWorktreeConfig({ copyFiles: ['.\\'] }, repo)).not.toThrow();
+    expect(await copyWorktreeFiles(repo, worktree, ['.\\'])).toHaveLength(1);
+    expect(readFileSync(join(worktree, '.\\'), 'utf8')).toBe('odd');
+  }
+);
 
 describe('copyWorktreeFiles', () => {
   test('returns only the entries it copied, skipping missing and traversing ones', async () => {

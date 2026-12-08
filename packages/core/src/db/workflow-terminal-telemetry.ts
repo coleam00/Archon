@@ -5,6 +5,7 @@ import {
   type RunTelemetryEvent,
 } from '@archon/workflows/run-terminal-telemetry';
 import { pool } from './connection';
+import { sqlInList } from './sql-in-list';
 import { getDagResumeSnapshot } from './workflow-events';
 import { normalizeWorkflowRun, type WorkflowRunRow } from './workflow-run-normalization';
 
@@ -34,12 +35,13 @@ export async function reportRunTerminal(runId: string): Promise<void> {
     if (!run) return;
     // Only the rows the projection reads: a long run's tool and activity rows would
     // otherwise be loaded, with their payloads, on every terminal write.
+    const params: unknown[] = [runId];
     const events = await pool.query<RunTelemetryEvent>(
       `SELECT event_type, step_name, data, created_at FROM remote_agent_workflow_events
        WHERE workflow_run_id = $1
-         AND event_type IN (${RUN_TELEMETRY_EVENT_TYPES.map((_, i) => `$${String(i + 2)}`).join(', ')})
+         AND event_type IN (${sqlInList(params, RUN_TELEMETRY_EVENT_TYPES)})
        ORDER BY COALESCE(event_order, 0) ASC, created_at ASC, id ASC`,
-      [runId, ...RUN_TELEMETRY_EVENT_TYPES]
+      params
     );
     const usage = await getDagResumeSnapshot(runId);
     reportRunTerminalTelemetry(normalizeWorkflowRun(run), events.rows, usage);

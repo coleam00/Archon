@@ -42,6 +42,7 @@ import { getDatabaseType, getDialect, pool } from './connection';
 import type { TransactionQuery } from './resource-slots';
 import { liveRunCondition } from './workflow-run-reads';
 import { readWorkflowRunStatus } from './workflow-run-status';
+import { sqlInList } from './sql-in-list';
 
 /**
  * `path` in JSON column `column`, spelled as the holder indexes spell it, which is what lets
@@ -135,11 +136,6 @@ export const SETTLEABLE_WORKFLOW_STATUSES = TERMINAL_WORKFLOW_STATUSES.filter(st
   RESUMABLE_WORKFLOW_STATUSES.includes(status)
 );
 
-/** Builds a statement's placeholders in `params`, whose `$1` is the environment id. */
-function placeholders(params: unknown[], values: readonly unknown[]): string {
-  return values.map(value => `$${String(params.push(value))}`).join(', ');
-}
-
 /**
  * SELECT of the newest workflow run that still owns environment `$1` (columns `id`,
  * `status`), pushing its other parameters onto `params`. Historical conversation rows
@@ -166,10 +162,10 @@ function liveRunOwnerSql(
   const dialect = getDialect();
   // Placeholders follow the status lists' lengths so a new status extends an IN
   // list without a hand-edited parameter position.
-  const unclaimable = placeholders(params, UNCLAIMABLE_WORKFLOW_STATUSES);
+  const unclaimable = sqlInList(params, UNCLAIMABLE_WORKFLOW_STATUSES);
   let releaseFilter = '';
   if (release) {
-    const settleable = placeholders(params, SETTLEABLE_WORKFLOW_STATUSES);
+    const settleable = sqlInList(params, SETTLEABLE_WORKFLOW_STATUSES);
     if (release.kind === 'settled') {
       releaseFilter = `AND r.status NOT IN (${settleable})`;
     } else {
@@ -282,10 +278,10 @@ function waitingHandoffSql(params: unknown[]): string {
   // checkout_from is TEXT on both dialects; Postgres casts it before reading a key.
   const fromRunId = indexedJson(postgres ? '(b.checkout_from::jsonb)' : 'b.checkout_from', 'runId');
   const [prepared, queued] = [
-    placeholders(params, [PREPARED_BINDING_STATUS]),
-    placeholders(params, [QUEUED_REQUEST_STATUS]),
+    sqlInList(params, [PREPARED_BINDING_STATUS]),
+    sqlInList(params, [QUEUED_REQUEST_STATUS]),
   ];
-  const preparing = placeholders(params, PREPARING_BINDING_STATUSES);
+  const preparing = sqlInList(params, PREPARING_BINDING_STATUSES);
   return `SELECT b.receipt_id, b.binding_id, ${fromRunId} AS from_run_id, q.id AS request_id
      FROM remote_agent_start_receipt_bindings b
      LEFT JOIN remote_agent_resource_start_requests q
@@ -425,7 +421,7 @@ export async function readCheckoutHolders(
  */
 export async function readClaimableRunPaths(): Promise<{ holder: CheckoutHolder; path: string }[]> {
   const params: unknown[] = [];
-  const unclaimable = placeholders(params, UNCLAIMABLE_WORKFLOW_STATUSES);
+  const unclaimable = sqlInList(params, UNCLAIMABLE_WORKFLOW_STATUSES);
   const result = await pool.query<{ id: string; status: string; working_path: string }>(
     `SELECT id, status, working_path FROM remote_agent_workflow_runs
      WHERE working_path IS NOT NULL AND status NOT IN (${unclaimable})
