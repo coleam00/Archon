@@ -8,7 +8,7 @@
  * imported globally in `index.css`) rather than adding a second highlighting
  * engine. Deps don't revert when the experiment folder is deleted, so the
  * builder deliberately reuses what's already in the web bundle. The preview is
- * read-only through PR-3; if it ever goes editable, a real editor (CodeMirror)
+ * read-only; if it ever goes editable, a real editor (CodeMirror)
  * can be reintroduced then as a deliberate, justified dependency.
  */
 import { useState, type ReactElement } from 'react';

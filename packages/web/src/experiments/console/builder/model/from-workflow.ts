@@ -146,7 +146,7 @@ export function fromWorkflowDefinition(def: WireWorkflowDefinition): ImportResul
  * issue list (the fixture route, the preview page) should use this instead of
  * dropping `.issues` on the floor — an unknown node variant silently becomes an
  * empty prompt node, and a missing script `runtime` silently becomes `bun`, so
- * the degradation must at least be visible in the console. PR-3's live editor
+ * the degradation must at least be visible in the console. The live editor
  * routes the same issues into the validation panel.
  */
 export function importWorkflowDefinition(
@@ -156,7 +156,7 @@ export function importWorkflowDefinition(
   const { workflow, issues } = fromWorkflowDefinition(def);
   if (issues.length > 0) {
     // Dev-visibility surface for import degradation; these routes have no issue
-    // panel (PR-3's live editor routes the same issues into the panel).
+    // panel (the live editor routes the same issues into the panel).
     console.warn(
       `[builder] imported "${label}" with ${String(issues.length)} import issue(s):`,
       issues.map(i => i.message)
