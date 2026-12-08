@@ -125,7 +125,7 @@ describe.skipIf(!baseUrl)('scratch PostgreSQL', () => {
           .findIndex(line => line.search(/\S/) <= depth || line.trimStart().startsWith('->'));
         return plan.slice(at, details === -1 ? undefined : at + 1 + details).join('\n');
       };
-      const explain = (sql: string, params: string[]): Promise<string[]> =>
+      const explain = (sql: string, params: unknown[]): Promise<string[]> =>
         harness.db.withTransaction(async query => {
           // A tiny table is cheapest to scan; disabling that choice leaves the planner a
           // scan only when the predicate cannot use the index at all.
@@ -133,11 +133,10 @@ describe.skipIf(!baseUrl)('scratch PostgreSQL', () => {
           const explained = await query<{ 'QUERY PLAN': string }>(`EXPLAIN ${sql}`, params);
           return explained.rows.map(row => row['QUERY PLAN']);
         });
-      for (const scope of [undefined, { runs: 2, items: 2 }]) {
-        const plan = await explain(
-          stoppedItemRunsSql(scope),
-          Array.from({ length: (scope?.runs ?? 0) + (scope?.items ?? 0) }, () => randomUUID())
-        );
+      const ids = (): string[] => [randomUUID(), randomUUID()];
+      for (const scope of [undefined, { runs: ids(), items: ids() }]) {
+        const params: unknown[] = [];
+        const plan = await explain(stoppedItemRunsSql(params, scope), params);
         // The later-step check seeks from the run's start, and the last-step seek and it
         // read only steps: neither filters observing runs out after the lookup.
         const later = node(plan, 'n');

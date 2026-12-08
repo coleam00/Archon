@@ -9,6 +9,8 @@ import { toHydratedTimestamp } from './timestamps';
 import {
   RunFilesRetiredError,
   assertRunFilesNotRetired,
+  RESUMABLE_WORKFLOW_STATUSES,
+  isResumableRunStatus,
   isTerminalRunStatus,
   runFilesRetiredMessage,
   type WorkflowRun,
@@ -59,6 +61,7 @@ import {
 import { readItemHold, runLimitFact } from './start-facts';
 import { insertWorkflowEvent } from './workflow-events';
 import { EVENT_DATA_AS_TEXT, runEventsSql } from './run-events-sql';
+import { sqlInList } from './sql-in-list';
 import {
   isAutomaticClaim,
   liveUnknownOutcomes,
@@ -87,14 +90,15 @@ export async function listResumableRunsByParentConversation(
   codebaseId: string
 ): Promise<WorkflowRun[]> {
   try {
+    const params: unknown[] = [workflowName, parentConversationId, codebaseId];
     const result = await pool.query<WorkflowRunRow>(
       `SELECT *, CAST(origin AS TEXT) AS origin FROM remote_agent_workflow_runs
        WHERE workflow_name = $1
          AND parent_conversation_id = $2
          AND codebase_id = $3
-         AND status IN ('failed', 'paused')
-       ORDER BY CASE WHEN status = 'paused' THEN 0 ELSE 1 END, started_at DESC`,
-      [workflowName, parentConversationId, codebaseId]
+         AND status IN (${sqlInList(params, RESUMABLE_WORKFLOW_STATUSES)})
+       ORDER BY CASE WHEN status = $${String(params.push(workflowRunStatusSchema.enum.paused))} THEN 0 ELSE 1 END, started_at DESC`,
+      params
     );
     return result.rows.map(normalizeWorkflowRun);
   } catch (error) {
@@ -154,13 +158,15 @@ async function liveUnknownOutcomesOf(
   prior: PriorRunRow
 ): Promise<string[]> {
   // The rule's fold decodes each row's data once and skips one that is not JSON.
+  const params: unknown[] = [];
   const { rows } = await query<{ event_type: string; step_name: string | null; data: string }>(
     runEventsSql(
       `event_type, step_name, ${EVENT_DATA_AS_TEXT}`,
-      1,
-      UNKNOWN_OUTCOME_EVENT_TYPES.length
+      params,
+      [id],
+      UNKNOWN_OUTCOME_EVENT_TYPES
     ),
-    [id, ...UNKNOWN_OUTCOME_EVENT_TYPES]
+    params
   );
   return liveUnknownOutcomes(
     { id, metadata: normalizeMetadata(prior.metadata, { workflowRunId: id }) },
@@ -180,7 +186,7 @@ async function resumeSlotFacts(
 ): Promise<(ResumeFacts & { resource: string }) | undefined> {
   const resource = prior.resource_key ?? undefined;
   const status = prior.status;
-  if (resource === undefined || (status !== 'failed' && status !== 'paused')) return undefined;
+  if (resource === undefined || !isResumableRunStatus(status)) return undefined;
   const { capacity } = await lockResourceSlotForAdmission(query, resource);
   const metadata = normalizeMetadata(prior.metadata, { workflowRunId: id });
   const slot = await resourceStartOccupancy(query, resource, capacity);
@@ -296,14 +302,17 @@ async function casResumeRun(
   });
 
   const params: unknown[] = [id, JSON.stringify(metadataPatch), workingPath];
-  let resumable = "status IN ('failed', 'paused')";
-  if (cursor?.kind === 'ownerless') {
+  // The status the resume sets, and the one an ownerless resume claims the run in.
+  const running = `$${String(params.push(workflowRunStatusSchema.enum.running))}`;
+  let resumable: string;
+  if (cursor?.kind !== 'ownerless') {
+    resumable = `status IN (${sqlInList(params, RESUMABLE_WORKFLOW_STATUSES)})`;
+  } else {
     const claim = dialect.jsonText('metadata', EXECUTION_CLAIM_METADATA_KEY);
-    if (cursor.executionClaim === null) resumable = `status = 'running' AND ${claim} IS NULL`;
-    else {
-      params.push(cursor.executionClaim);
-      resumable = `status = 'running' AND ${claim} = $4`;
-    }
+    resumable =
+      cursor.executionClaim === null
+        ? `status = ${running} AND ${claim} IS NULL`
+        : `status = ${running} AND ${claim} = $${String(params.push(cursor.executionClaim))}`;
     resumable += ` AND (
          NOT EXISTS (
            SELECT 1 FROM remote_agent_resource_start_requests q
@@ -321,7 +330,7 @@ async function casResumeRun(
   }
   const result = await query(
     `UPDATE remote_agent_workflow_runs
-     SET status = 'running',
+     SET status = ${running},
          completed_at = NULL,
          active_phase_started_at = ${dialect.now()},
          last_activity_at = ${dialect.now()},
@@ -468,9 +477,6 @@ export async function recoverCancelledFanOutRun(
     CANCELLED_REASON_METADATA_KEY
   );
   const eventReason = dialect.jsonText('data', 'reason');
-  // Placeholders follow the reason list, so a new fan-out cancel reason needs no SQL edit.
-  const reasonPlaceholders = (first: number): string =>
-    FAN_OUT_CANCEL_REASONS.map((_, i) => `$${String(first + i)}`).join(', ');
 
   try {
     return await getDatabase().withTransaction(async query => {
@@ -485,6 +491,15 @@ export async function recoverCancelledFanOutRun(
         runLimit: await runLimitFact(query, id),
       });
       if (held?.holds === 'run-limit') throw new RunLimitError(held.runLimit);
+      // The reasons are bound from their list, so a new fan-out cancel reason needs no SQL edit.
+      const recoverParams: unknown[] = [
+        id,
+        JSON.stringify({
+          [TOOL_CALL_ATTENTION_METADATA_KEY]: null,
+          [EXECUTION_CLAIM_METADATA_KEY]: crypto.randomUUID(),
+          [EXECUTION_OWNER_METADATA_KEY]: currentExecutionOwner(),
+        }),
+      ];
       const result = await query(
         `UPDATE remote_agent_workflow_runs
          SET status = 'running',
@@ -495,16 +510,8 @@ export async function recoverCancelledFanOutRun(
          WHERE id = $1
            AND status = 'cancelled'
            AND files_retired_at IS NULL
-           AND ${cancelledReason} IN (${reasonPlaceholders(3)})`,
-        [
-          id,
-          JSON.stringify({
-            [TOOL_CALL_ATTENTION_METADATA_KEY]: null,
-            [EXECUTION_CLAIM_METADATA_KEY]: crypto.randomUUID(),
-            [EXECUTION_OWNER_METADATA_KEY]: currentExecutionOwner(),
-          }),
-          ...FAN_OUT_CANCEL_REASONS,
-        ]
+           AND ${cancelledReason} IN (${sqlInList(recoverParams, FAN_OUT_CANCEL_REASONS)})`,
+        recoverParams
       );
       if ((result.rowCount ?? 0) === 0) {
         const current = await query<WorkflowRunRow>(
@@ -517,12 +524,13 @@ export async function recoverCancelledFanOutRun(
       }
       // A refusal rolls the write back.
       if (held?.holds === 'checkout') throw new ResumeCheckoutHeldError(id, 'cancelled', held.id);
+      const deleteParams: unknown[] = [id];
       await query(
         `DELETE FROM remote_agent_workflow_events
          WHERE workflow_run_id = $1
            AND event_type = 'workflow_cancelled'
-           AND ${eventReason} IN (${reasonPlaceholders(2)})`,
-        [id, ...FAN_OUT_CANCEL_REASONS]
+           AND ${eventReason} IN (${sqlInList(deleteParams, FAN_OUT_CANCEL_REASONS)})`,
+        deleteParams
       );
       await insertWorkflowEvent(query, { workflow_run_id: id, event_type: 'workflow_resumed' });
       const recovered = await query<WorkflowRunRow>(

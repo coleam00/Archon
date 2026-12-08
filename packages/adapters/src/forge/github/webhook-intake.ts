@@ -1,4 +1,3 @@
-import { getLinkedIssueNumbers } from '@archon/core';
 import { toBranchName } from '@archon/git';
 import type { IsolationHints } from '@archon/isolation';
 import { getLog } from './log';
@@ -240,8 +239,7 @@ export async function fetchCommentHistory(
 export async function buildIsolationHints(
   callApi: GitHubApiCall,
   target: WebhookTarget,
-  isPR: boolean,
-  host: string
+  isPR: boolean
 ): Promise<IsolationHints> {
   const isolationHints: IsolationHints = {
     workflowType: isPR ? 'pr' : 'issue',
@@ -250,13 +248,70 @@ export async function buildIsolationHints(
   if (!isPR) return isolationHints;
 
   // Linked issues let the PR share their worktree
-  const linkedIssues = await getLinkedIssueNumbers(target.owner, target.repo, target.number, host);
+  const linkedIssues = await fetchLinkedIssueNumbers(callApi, target);
   if (linkedIssues.length > 0) {
     isolationHints.linkedIssues = linkedIssues;
     getLog().info({ prNumber: target.number, linkedIssues }, 'github.pr_linked_issues');
   }
   await addPullRequestHead(callApi, target, isolationHints);
   return isolationHints;
+}
+
+const LINKED_ISSUES_QUERY = `
+  query ($owner: String!, $repo: String!, $pr: Int!) {
+    repository(owner: $owner, name: $repo) {
+      pullRequest(number: $pr) {
+        closingIssuesReferences(first: 10) {
+          nodes { number }
+        }
+      }
+    }
+  }
+`;
+
+/**
+ * The lookup holds up the PR-head read and the comment's dispatch, and its
+ * answer is optional, so a stalled GraphQL endpoint must not stall the reply.
+ */
+const LINKED_ISSUES_DEADLINE_MS = 10_000;
+
+interface LinkedIssuesResponse {
+  repository: {
+    pullRequest: { closingIssuesReferences: { nodes: { number: number }[] } } | null;
+  } | null;
+}
+
+/**
+ * The issues the PR closes when merged ("Fixes #12"). A failed lookup is logged
+ * with its error class and HTTP status and treated as no links: the PR then gets
+ * its own worktree instead of sharing the issue's, and the webhook is still handled.
+ * One deadline covers the call and its 401 retry.
+ */
+async function fetchLinkedIssueNumbers(
+  callApi: GitHubApiCall,
+  { owner, repo, number }: WebhookTarget
+): Promise<number[]> {
+  const signal = AbortSignal.timeout(LINKED_ISSUES_DEADLINE_MS);
+  try {
+    // The response has the shape LINKED_ISSUES_QUERY asks for; GitHub returns
+    // errors (which Octokit throws) rather than a different shape.
+    const data = (await callApi(owner, repo, octokit =>
+      octokit.graphql(LINKED_ISSUES_QUERY, { owner, repo, pr: number, request: { signal } })
+    )) as LinkedIssuesResponse;
+    return data.repository?.pullRequest?.closingIssuesReferences.nodes.map(n => n.number) ?? [];
+  } catch (error) {
+    getLog().warn(
+      {
+        err: error as Error,
+        owner,
+        repo,
+        prNumber: number,
+        status: (error as { status?: number }).status,
+      },
+      'github.pr_linked_issues_fetch_failed'
+    );
+    return [];
+  }
 }
 
 /** Record the PR head branch, SHA and fork status, or mark the fetch failed. */

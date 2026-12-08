@@ -169,8 +169,7 @@ export function allocateProjectName(
   project: ProjectIdentity,
   registered: readonly ProjectIdentity[]
 ): string {
-  // Chat finds a project by name case-insensitively, and workspace storage may
-  // live on a case-insensitive filesystem.
+  // Workspace storage may live on a case-insensitive filesystem.
   const names = new Set(registered.map(codebase => codebase.name.toLowerCase()));
   const roots = new Set(registered.map(project => storageRoot(project).toLowerCase()));
   for (let n = 1; ; n++) {
