@@ -212,8 +212,9 @@ const mockInstallationToken = mock(async (_owner: string, _repo: string) => 'inh
 const installationTokenProvider = {
   slug: 'test-app',
   getInstallationToken: mockInstallationToken,
-  getProjectToken: (_project: TokenProject, requested: { owner: string; repo: string }) =>
-    mockInstallationToken(requested.owner, requested.repo),
+  getProjectToken: mock((_project: TokenProject, requested: { owner: string; repo: string }) =>
+    mockInstallationToken(requested.owner, requested.repo)
+  ),
   getOctokitForInstallation: async () => {
     throw new Error('Unexpected Octokit');
   },
@@ -371,6 +372,7 @@ const credentialRun = {
   id: '0f1e2d3c-4b5a-6978-8a9b-0c1d2e3f4a5b',
   codebaseId: '1a2b3c4d-0000-4000-8000-000000000001',
   credential: newGitCredential('0f1e2d3c-4b5a-6978-8a9b-0c1d2e3f4a5b'),
+  status: 'running',
 };
 const realRunReads = await import('@archon/core/db/workflow-run-reads');
 mock.module('@archon/core/db/workflow-run-reads', () => ({
@@ -379,7 +381,7 @@ mock.module('@archon/core/db/workflow-run-reads', () => ({
     runId === credentialRun.id
       ? {
           id: runId,
-          status: 'running',
+          status: credentialRun.status,
           codebase_id: credentialRun.codebaseId,
           metadata: {
             [GIT_CREDENTIAL_HASH_METADATA_KEY]: hashGitCredentialSecret(
@@ -862,22 +864,36 @@ describe('server platform composition', () => {
             new Response(child.stdout).text(),
             new Response(child.stderr).text(),
           ]);
+          return { exitCode, stdout, stderr };
+        };
+        const fillToken = async (path: string, credential?: string) => {
+          const { exitCode, stdout, stderr } = await fill(path, credential);
           expect(exitCode, stderr).toBe(0);
           expect(stdout).toContain('password=inherited-port-token');
           expect(stderr).toBe('');
         };
         // The server's own git presents the engine credential it published at startup.
-        await fill('owner/.github-private.git');
+        await fillToken('owner/.github-private.git');
         expect(mockInstallationToken).toHaveBeenCalledTimes(1);
         expect(mockInstallationToken).toHaveBeenCalledWith('owner', '.github-private');
         // A running run presents its own credential, read back through the server's run
         // lookup; each git operation, such as a push late in the run, gets a fresh mint.
         const runCredential = formatGitCredential(credentialRun.credential);
-        await fill('acme/factory.git', runCredential);
-        await fill('acme/factory.git', runCredential);
+        await fillToken('acme/factory.git', runCredential);
+        await fillToken('acme/factory.git', runCredential);
         expect(mockInstallationToken).toHaveBeenCalledTimes(3);
-        expect(mockInstallationToken).toHaveBeenLastCalledWith('acme', 'factory');
+        // The token's reach is the project derived from the run's codebase.
+        expect(installationTokenProvider.getProjectToken).toHaveBeenLastCalledWith(
+          { kind: 'repository', owner: 'acme', repo: 'factory' },
+          { owner: 'acme', repo: 'factory' }
+        );
+        // Once the run has ended, the same credential gets nothing and mints nothing.
+        credentialRun.status = 'completed';
+        const ended = await fill('acme/factory.git', runCredential);
+        expect(ended.stdout).not.toContain('password=');
+        expect(mockInstallationToken).toHaveBeenCalledTimes(3);
       } finally {
+        credentialRun.status = 'running';
         serveSpy.mockRestore();
         listener?.stop(true);
         delete process.env.GITHUB_APP_ID;
