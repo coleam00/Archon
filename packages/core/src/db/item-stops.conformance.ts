@@ -534,7 +534,7 @@ export function describeSqlItemStopConformance(makeHarness: () => Promise<Harnes
     }
   });
 
-  test('a refused start is listed beside an open wait; a stop with nothing refused waits for it', async () => {
+  test('a stop waits for an open wait to close, whether or not it names a refused start', async () => {
     const harness = await makeHarness();
     try {
       const deps = itemDeps(harness);
@@ -552,7 +552,8 @@ export function describeSqlItemStopConformance(makeHarness: () => Promise<Harnes
       // A stop that names no refused start waits for its run's open wait to close.
       await leaving(itemStoppedMetadata('waiting'));
       expect(await stopped()).toEqual([]);
-      // A refused start beside the wait would show nowhere else, so it is listed now.
+      // So does one that names a refused start: the item waits, as its standing says, and the
+      // refusal shows on the stop once the wait closes.
       const refused = {
         receiptId: crypto.randomUUID(),
         bindingId: 'land',
@@ -561,6 +562,8 @@ export function describeSqlItemStopConformance(makeHarness: () => Promise<Harnes
         refusedAt: new Date().toISOString(),
       };
       const run = await leaving(itemStoppedMetadata(null, { refused: [refused] }));
+      expect(await standingAndStops(harness, run)).toEqual({ state: 'waiting', stops: [] });
+      await harness.store.withdrawItemWaits(run);
       expect(await stopped()).toEqual([
         expect.objectContaining({
           stoppedIn: expect.objectContaining({ runId: run }),

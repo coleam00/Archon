@@ -284,8 +284,9 @@ function waitScope(
 /**
  * What a wake carries from the run that left the matched wait `row`, never the latest run on
  * the item: the inputs and checkout `wakeStart` maps, nothing for a wake that carries neither,
- * or why the start is refused. A refusal is recorded on the waiting run, so attention lists it
- * beside the open wait; the caller leaves the set open.
+ * or why the start is refused. A refusal is recorded on the waiting run, where the run and
+ * item reads show it, and the stop it makes shows once the set closes; the caller leaves the
+ * set open.
  */
 async function carriedFromWaitingRun(
   query: TransactionQuery,

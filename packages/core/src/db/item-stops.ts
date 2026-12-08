@@ -51,12 +51,12 @@ import { getLog } from './workflow-run-shared';
  * step once its run exists; until then the store adapter holds the stop back while any start
  * on the item is a queued step or unprepared, whatever caused it (`listItemStarts`), so
  * whether anything followed is never decided at completion, and a run that observes the
- * item leaves the stop listed. Nothing is listed
- * while anything on the item still moves it, whichever run it came from, so the stop and the
- * item's standing (`itemStanding`) agree: an open ask, which is in attention and is what
- * needs someone; another step pending, running or paused; or an open wait, unless the stop
- * names a refused start: a wait not yet overdue is in no list, so the refusal beside it would
- * show nowhere. The stop shows once the last of them closes.
+ * item leaves the stop listed. Nothing is listed while anything on the item still moves it,
+ * whichever run it came from and whatever the stop records, a refused start or a limit
+ * included, so the stop and the item's standing (`itemStanding`) agree: an open ask, which is
+ * in attention and is what needs someone; another step pending, running or paused; or an
+ * open wait. A refusal recorded beside an open wait stays readable on its run and in the item
+ * read. The stop shows once the last of them closes.
  * A run that failed with stop reason `outcome_unknown` is listed by status alone, child runs
  * and runs with no item included: only resuming or abandoning it ends that.
  *
@@ -171,9 +171,8 @@ export function stoppedItemRunsSql(scope?: { runs: number; items: number }): str
        -- an open ask, an open wait, or a step that is pending, running or paused.
        AND NOT EXISTS (SELECT 1 FROM remote_agent_item_asks
                         WHERE item_id = r.item_id AND closed_as IS NULL)
-       AND (${getDialect().jsonText('r.metadata', `${ITEM_STOPPED_METADATA_KEY}.refused`)} IS NOT NULL
-         OR NOT EXISTS (SELECT 1 FROM remote_agent_item_waits
-                         WHERE item_id = r.item_id AND closed_as IS NULL))
+       AND NOT EXISTS (SELECT 1 FROM remote_agent_item_waits
+                        WHERE item_id = r.item_id AND closed_as IS NULL)
        AND NOT EXISTS (
          SELECT 1 FROM remote_agent_workflow_runs p
          WHERE p.item_id = r.item_id AND ${stepRun('p')}
