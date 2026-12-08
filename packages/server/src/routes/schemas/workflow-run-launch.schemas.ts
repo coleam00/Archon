@@ -98,6 +98,7 @@ export type WorkflowRunLaunchResponse = z.infer<typeof workflowRunLaunchResponse
 export const START_REFUSAL_STATUS = {
   no_project: 400,
   workflow_unavailable: 400,
+  missing_inputs: 400,
   gate_refused: 400,
   access_refused: 400,
   continuation_refused: 409,
@@ -112,7 +113,16 @@ export const workflowRunLaunchErrorSchema = z
     ...errorSchema.shape,
     /** Set when the dispatch refused the start and no run exists. */
     refusal: z
-      .object({ kind: z.enum(START_REFUSAL_KINDS) })
+      .discriminatedUnion('kind', [
+        z.object({
+          kind: z.literal('missing_inputs'),
+          /** The required inputs that had no value, for a form to mark. */
+          inputs: z.array(z.string()),
+        }),
+        z.object({
+          kind: z.enum(START_REFUSAL_KINDS).exclude(['missing_inputs']),
+        }),
+      ])
       .openapi('StartRefusal')
       .optional(),
   })

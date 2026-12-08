@@ -22,6 +22,7 @@ import {
   WorkflowAdoptionError,
 } from './workflow-adoption';
 import type { ResolvedRunContinuation } from './workflow-continuation';
+import type { StartRefusal } from './workflow/launch-outcome';
 
 /** One start by workflow name, as the run route receives it. */
 export interface WorkflowStart {
@@ -48,7 +49,7 @@ async function adoptionRefusal(
   adoptedRunId: string,
   codebase: Codebase,
   workflow: ResolvedWorkflow
-): Promise<string | undefined> {
+): Promise<StartRefusal | undefined> {
   try {
     const { store } = createWorkflowDeps();
     const adoption = await resolveWorkflowAdoption({
@@ -76,7 +77,8 @@ async function adoptionRefusal(
     }
     return undefined;
   } catch (error) {
-    if (error instanceof WorkflowAdoptionError || error instanceof GitFailure) return error.message;
+    if (error instanceof WorkflowAdoptionError || error instanceof GitFailure)
+      return { kind: 'continuation_refused', message: error.message };
     throw error;
   }
 }
@@ -84,7 +86,7 @@ async function adoptionRefusal(
 /**
  * Why this start cannot run, or `undefined` when the dispatch should take it. The run route
  * asks before it writes or dispatches anything, so a refusal is the request's response and
- * never a later chat message.
+ * never a later chat message. Each refusal has the kind the dispatch gives the same reason.
  *
  * A declared adoption or supersede is first refused when the conversation's own open runs
  * make the dispatch refuse it. An adoption is then judged here, wherever its conversation
@@ -98,7 +100,9 @@ async function adoptionRefusal(
  * A conversation with no project resolves workflows as the dispatch does for it, and has no
  * run to continue.
  */
-export async function workflowStartRefusal(start: WorkflowStart): Promise<string | undefined> {
+export async function workflowStartRefusal(
+  start: WorkflowStart
+): Promise<StartRefusal | undefined> {
   const { conversation, workflowName, declaredContinuation } = start;
   const adopts = declaredContinuation?.stamp.mode === CONTINUATION_MODES.adopt;
   const scope = await projectScope(conversation);
@@ -113,7 +117,10 @@ export async function workflowStartRefusal(start: WorkflowStart): Promise<string
     {}
   );
   const request = command.workflow;
-  if (request?.kind !== 'start') return adopts || judgesGates ? command.message : undefined;
+  if (request?.kind !== 'start')
+    return adopts || judgesGates
+      ? { kind: 'workflow_unavailable', message: command.message }
+      : undefined;
   return judgeStartDefinition(start, scope, request, judgesGates);
 }
 
@@ -123,7 +130,7 @@ async function judgeStartDefinition(
   scope: Pick<DispatchScope, 'conversation' | 'codebase'> | undefined,
   request: Extract<WorkflowRequest, { kind: 'start' }>,
   judgesGates: boolean
-): Promise<string | undefined> {
+): Promise<StartRefusal | undefined> {
   const { declaredContinuation } = start;
   const read = scope ? await readContinuation(scope, request, request.definition) : undefined;
   if (read && dispatchAnswersContinuation(read)) {
@@ -131,7 +138,7 @@ async function judgeStartDefinition(
     // the target's estate. A declaration beside one merely resumable failed run starts fresh.
     if (!declaredContinuation) return undefined;
     const conflict = declaredContinuationConflict(read, declaredContinuation);
-    if (conflict) return conflict;
+    if (conflict) return { kind: 'continuation_refused', message: conflict };
   }
   if (declaredContinuation?.stamp.mode === CONTINUATION_MODES.adopt) {
     return adoptionRefusal(
@@ -150,7 +157,7 @@ async function judgeStartDefinition(
     request.definition,
     false
   );
-  return verdict.ok ? undefined : verdict.reason;
+  return verdict.ok ? undefined : verdict.refusal;
 }
 
 /** The conversation with its project, or `undefined` when it has none to read runs in. */

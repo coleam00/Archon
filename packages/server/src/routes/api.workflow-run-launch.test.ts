@@ -596,7 +596,11 @@ describe('POST /api/workflows/:name/run', () => {
       try {
         const reason = "This workflow requires input 'issue', and none was supplied.";
         mockFindConversationByPlatformId.mockImplementationOnce(async () => MOCK_CONV);
-        mockWorkflowStartRefusal.mockResolvedValueOnce(reason);
+        mockWorkflowStartRefusal.mockResolvedValueOnce({
+          kind: 'missing_inputs',
+          message: reason,
+          inputs: ['issue'],
+        });
         const fields = { conversationId: 'web-test-abc', message: 'Fix it' };
         const inputs = { base: 'dev' };
         const form = new FormData();
@@ -616,7 +620,10 @@ describe('POST /api/workflows/:name/run', () => {
             : { method: 'POST', body: form }
         );
         expect(response.status).toBe(400);
-        expect(await response.json()).toEqual({ error: reason });
+        expect(await response.json()).toEqual({
+          error: reason,
+          refusal: { kind: 'missing_inputs', inputs: ['issue'] },
+        });
         // The engine judges the conversation's own project, name and inputs.
         expect(mockWorkflowStartRefusal).toHaveBeenCalledWith(
           expect.objectContaining({
@@ -657,7 +664,7 @@ describe('POST /api/workflows/:name/run', () => {
       mockWorkflowStartRefusal.mockImplementationOnce(async start =>
         start.declaredContinuation?.stamp.mode === mode &&
         start.declaredContinuation.run.id === 'run-1-full'
-          ? reason
+          ? { kind: 'continuation_refused', message: reason }
           : undefined
       );
       mockHandleMessage.mockImplementationOnce(startsRun);
@@ -669,8 +676,11 @@ describe('POST /api/workflows/:name/run', () => {
         body: JSON.stringify({ conversationId: 'web-test-abc', message: 'Go', [field]: 'run-1' }),
       });
 
-      expect(response.status).toBe(400);
-      expect(await response.json()).toEqual({ error: reason });
+      expect(response.status).toBe(409);
+      expect(await response.json()).toEqual({
+        error: reason,
+        refusal: { kind: 'continuation_refused' },
+      });
       expect(mockHandleMessage).not.toHaveBeenCalled();
       expect(mockAddMessage).not.toHaveBeenCalled();
     }
@@ -1193,7 +1203,11 @@ describe('POST /api/workflows/:name/run', () => {
       mockWorkflowStartRefusal.mockImplementationOnce(async start =>
         start.declaredContinuation?.stamp.mode === 'adopt' &&
         start.declaredContinuation.run.id === 'run-1-full'
-          ? "Cannot adopt run 'run-1-full': neither its worktree nor its branch 'feat/x' still exists."
+          ? {
+              kind: 'continuation_refused',
+              message:
+                "Cannot adopt run 'run-1-full': neither its worktree nor its branch 'feat/x' still exists.",
+            }
           : undefined
       );
       const refusedForm = new FormData();
@@ -1205,10 +1219,11 @@ describe('POST /api/workflows/:name/run', () => {
         method: 'POST',
         body: refusedForm,
       });
-      expect(refusedRes.status).toBe(400);
+      expect(refusedRes.status).toBe(409);
       expect(await refusedRes.json()).toEqual({
         error:
           "Cannot adopt run 'run-1-full': neither its worktree nor its branch 'feat/x' still exists.",
+        refusal: { kind: 'continuation_refused' },
       });
       expect(mockHandleMessage).not.toHaveBeenCalled();
       expect(mockAddMessage).not.toHaveBeenCalled();
@@ -1249,6 +1264,20 @@ describe('POST /api/workflows/:name/run', () => {
       });
       expect(response.status).toBe(status);
       expect(await response.json()).toEqual({ error: 'Not now.', refusal: { kind } });
+    });
+
+    test('a missing_inputs refusal from the dispatch names the inputs', async () => {
+      const response = await launch(async (_platform, _id, _message, context) => {
+        context.onLaunchOutcome?.({
+          started: false,
+          refusal: { kind: 'missing_inputs', message: 'Not now.', inputs: ['issue', 'plan'] },
+        });
+      });
+      expect(response.status).toBe(400);
+      expect(await response.json()).toEqual({
+        error: 'Not now.',
+        refusal: { kind: 'missing_inputs', inputs: ['issue', 'plan'] },
+      });
     });
 
     // A run that starts and then fails before the turn ends was still started.

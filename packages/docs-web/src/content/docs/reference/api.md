@@ -421,14 +421,15 @@ curl -X POST http://localhost:3090/api/workflows/archon-investigate/run \
 selected project; a prefix without a selected project is refused. Full IDs select the exact run
 without prefix lookup; adoption still requires the same project. Unknown or ambiguous targets and
 non-terminal targets return HTTP 400 before uploads, history writes or queuing. Ambiguity errors
-list candidate IDs. An adoption admission refuses also returns HTTP 400 before uploads, history
-writes or queuing: one whose worktree and branch are both gone (unless the prior run recorded
+list candidate IDs. An adoption admission refuses is answered as `continuation_refused` (HTTP 409)
+before uploads, history writes or queuing: one whose worktree and branch are both gone (unless the prior run recorded
 releasing a clean worktree, which continues on a fresh worktree), one whose reused worktree is not
 this repository's, or one whose workflow disables worktrees (only a folder project adopts in
 place). Execution then judges an adoption again on the definition its lane executes, and answers
 a refusal there as a [launch outcome](#launch-outcome). Targets are checked again when execution begins, since their status can change while queued.
 If the conversation holds a run of the same workflow it would continue, or several it would
-list, either declaration returns HTTP 400 before uploads, history writes or queuing, and is
+list, either declaration is refused as `continuation_refused` (HTTP 409) before uploads, history
+writes or queuing, and is
 refused again at execution before any of those runs is resumed. The refusal names the existing
 runs: resume one with `/workflow resume <id>`, abandon it with `/workflow abandon <id>` before
 retrying, or use a conversation with no open run. Beside one run the conversation would only offer to
@@ -451,12 +452,14 @@ A refused start answers with the refusal, which the conversation also shows:
 ```json
 {
   "error": "Workflow review-block requires input 'diff'.",
-  "refusal": { "kind": "gate_refused" }
+  "refusal": { "kind": "missing_inputs", "inputs": ["diff"] }
 }
 ```
 
-`refusal.kind` names the reason and decides the status. **400**: `no_project`,
-`workflow_unavailable`, `gate_refused` (inputs or `requires:`), `access_refused` (provider
+`refusal.kind` names the reason and decides the status. The route's own check before the
+dispatch answers the same way. **400**: `no_project`, `workflow_unavailable`, `missing_inputs`
+(required inputs with no value; `refusal.inputs` names them, so a form can mark its fields),
+`gate_refused` (an undeclared input or an unmet `requires:`), `access_refused` (provider
 credentials or forge access). **409**: `continuation_refused` (the run it would continue, adopt
 or supersede cannot be taken) and `resume_offered` (a failed run of the workflow in the
 conversation is offered for resume, abandon or a fresh start). **500**: `source_unavailable`
