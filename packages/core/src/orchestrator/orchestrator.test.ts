@@ -106,6 +106,8 @@ const mockTouchConversation = mock<typeof ConversationDb.touchConversation>(() =
 mock.module('../db/conversations', () => ({
   getOrCreateConversation: mockGetOrCreateConversation,
   getConversationByPlatformId: mockGetConversationByPlatformId,
+  // A thread start reads its conversation again when it resolves the run's checkout.
+  getConversationById: () => mockGetOrCreateConversation('', ''),
   updateConversation: mockUpdateConversation,
   touchConversation: mockTouchConversation,
 }));

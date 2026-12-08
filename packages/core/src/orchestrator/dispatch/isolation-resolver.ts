@@ -137,17 +137,13 @@ async function linkResolvedEnvironment(
   result: ResolvedIsolation
 ): Promise<void> {
   try {
-    const linked = await db.bindConversationCheckout(conversation.id, codebase.id, {
-      isolation_env_id: result.env.id,
-      cwd: result.cwd,
-    });
-    // The conversation was switched to another project while this checkout was prepared: the
-    // run keeps its checkout, and the conversation keeps the binding the switch gave it.
-    if (!linked)
-      getLog().info(
-        { conversationId: conversation.id, isolationEnvId: result.env.id },
-        'isolation_link_skipped_project_changed'
-      );
+    // A conversation switched to another project while this checkout was prepared keeps the
+    // binding the switch gave it; the run keeps its checkout.
+    await db.updateConversation(
+      conversation.id,
+      { isolation_env_id: result.env.id, cwd: result.cwd },
+      { whileProject: codebase.id }
+    );
   } catch (updateError) {
     const err = toError(updateError);
     getLog().error(
@@ -209,7 +205,7 @@ async function clearStaleReference(
   conversationId: string
 ): Promise<void> {
   await db
-    .bindConversationCheckout(conversation.id, codebase.id, { isolation_env_id: null })
+    .updateConversation(conversation.id, { isolation_env_id: null }, { whileProject: codebase.id })
     .catch((e: unknown) => {
       getLog().error(
         { err: toError(e), conversationId: conversation.id },

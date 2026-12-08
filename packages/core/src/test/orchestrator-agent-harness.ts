@@ -169,6 +169,7 @@ mock.module('@archon/paths', () => ({
 mock.module('../db/conversations', () => ({
   getOrCreateConversation: mockGetOrCreateConversation,
   getConversationByPlatformId: mockGetConversationByPlatformId,
+  getConversationById: async (id: string) => makeConversation({ id }),
   detachConversationProject: mockDetachConversationProject,
   updateConversation: mockUpdateConversation,
   touchConversation: mock(() => Promise.resolve()),

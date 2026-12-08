@@ -63,6 +63,11 @@ export function registerThreadTests(fixture: ReturnType<typeof setupRoutingTests
     await Promise.race([handled, late]);
   }
 
+  /** How many messages `conversationId` was sent; what `/status` says is not the subject. */
+  function repliesTo(platform: ReturnType<typeof makePlatform>, conversationId: string): number {
+    return platform.sendMessage.mock.calls.filter(([to]) => to === conversationId).length;
+  }
+
   function startsAWorkflow(): void {
     mockGetOrCreateConversation.mockResolvedValueOnce(makeDispatchConversation());
     mockGetCodebase.mockResolvedValueOnce(makeCodebase());
@@ -85,7 +90,7 @@ export function registerThreadTests(fixture: ReturnType<typeof setupRoutingTests
       await within(send(locks, platform, 'thread-1', '/status', detached), 'the second message');
 
       expect(mockExecuteWorkflow).toHaveBeenCalledTimes(1);
-      expect(platform.sendMessage).toHaveBeenCalledWith('thread-1', 'ok');
+      expect(repliesTo(platform, 'thread-1')).toBeGreaterThan(1);
       expect(locks.getStats().active).toBe(0);
       run.end();
       await Promise.all(detached);
@@ -106,7 +111,7 @@ export function registerThreadTests(fixture: ReturnType<typeof setupRoutingTests
     await within(send(locks, platform, 'thread-c', '/status', detached), 'another chat');
 
     expect(mockExecuteWorkflow).toHaveBeenCalledTimes(2);
-    expect(platform.sendMessage).toHaveBeenCalledWith('thread-c', 'ok');
+    expect(repliesTo(platform, 'thread-c')).toBe(1);
     for (const run of runs) run.end();
     await Promise.all(detached);
   });
