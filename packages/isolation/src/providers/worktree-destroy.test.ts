@@ -12,7 +12,7 @@ import {
   REPO,
   resetWorktreeMocks,
 } from './worktree-test-fixture';
-import { describe, test, expect, beforeEach } from 'bun:test';
+import { describe, test, expect, beforeEach, spyOn } from 'bun:test';
 import * as git from '@archon/git';
 import { WorktreeUncommittedChangesError } from '../errors';
 import { WorktreeProvider } from './worktree';
@@ -216,6 +216,44 @@ describe('ownership and removal', () => {
     expect(result.warnings.join(' ')).toContain('Retained directory');
     expect(mockRm).not.toHaveBeenCalled();
     expect(ranGit('branch')).toBe(false);
+  });
+});
+
+describe('guarded release', () => {
+  const removeSafeDirectorySpy = spyOn(git, 'removeSafeDirectory');
+  const release = () =>
+    provider.destroy(WORKTREE, {
+      ...ownedDestroyOptions,
+      guardedRemoval: { creationId: 'test-creation', beforeRemove: async () => {} },
+    });
+
+  // The outer setup supplies this creation's marker and a present safe.directory marker.
+  beforeEach(() => {
+    removeSafeDirectorySpy.mockReset().mockResolvedValue(undefined);
+  });
+
+  test('drops the safe.directory entry once the checkout is gone', async () => {
+    const result = await release();
+
+    expect(ranGit('remove')).toBe(true);
+    expect(result.directoryClean).toBe(true);
+    expect(result.warnings).toEqual([]);
+    expect(removeSafeDirectorySpy).toHaveBeenCalledTimes(1);
+  });
+
+  test('retains a dangling link left at the path and keeps its safe.directory entry', async () => {
+    // lstat sees the link itself; access follows it to nothing.
+    mockAccess.mockImplementation(async () => {
+      if (ranGit('remove')) throw errno('ENOENT');
+    });
+    mockLstat.mockResolvedValue({ isDirectory: () => false });
+
+    const result = await release();
+
+    expect(result.worktreeRemoved).toBe(true);
+    expect(result.directoryClean).toBe(false);
+    expect(result.warnings.join(' ')).toContain(`Retained directory at ${WORKTREE}`);
+    expect(removeSafeDirectorySpy).not.toHaveBeenCalled();
   });
 });
 
