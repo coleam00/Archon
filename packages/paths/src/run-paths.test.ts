@@ -2,17 +2,13 @@ import { describe, test, expect, beforeEach } from 'bun:test';
 import { homedir } from 'os';
 import { join, resolve, sep } from 'path';
 import { createHash } from 'node:crypto';
-import { getProjectArtifactsPath, getStoragePathsForRoot } from './project-paths';
+import { getProjectRoot, getProjectStoragePaths, getStoragePathsForRoot } from './project-paths';
 import {
-  getRunArtifactsPath,
-  getRunLogPath,
   getScopeArtifactsPath,
   resolveRunStorageRoot,
-  getRunArtifactsDirForKey,
   getRunArtifactsDirForRoot,
   getRunLogPathForRoot,
   getRunWorkflowSourceDirForRoot,
-  getFolderRunArtifactsPath,
 } from './run-paths';
 import { usePathEnvSnapshot } from './test-utils';
 
@@ -52,27 +48,22 @@ describe('run-paths', () => {
     });
   });
 
-  describe('getRunArtifactsDirForKey', () => {
+  describe('getRunArtifactsDirForRoot', () => {
     beforeEach(() => {
       delete process.env.WORKSPACE_PATH;
       delete process.env.ARCHON_DOCKER;
       process.env.ARCHON_HOME = '/custom/archon';
     });
 
-    test('matches getRunArtifactsPath for a repo key', () => {
-      expect(
-        getRunArtifactsDirForKey({ kind: 'repo', owner: 'acme', repo: 'widget' }, 'run-1')
-      ).toBe(getRunArtifactsPath('acme', 'widget', 'run-1'));
-    });
-
-    test('matches getFolderRunArtifactsPath for a folder key', () => {
-      expect(getRunArtifactsDirForKey({ kind: 'folder', slug: 'ops' }, 'run-1')).toBe(
-        getFolderRunArtifactsPath('ops', 'run-1')
+    test('composes artifacts/runs/<id> under a project root', () => {
+      expect(getRunArtifactsDirForRoot(getProjectRoot('acme', 'widget'), 'run-1')).toBe(
+        join('/custom/archon', 'workspaces', 'acme', 'widget', 'artifacts', 'runs', 'run-1')
       );
     });
 
     test('resolves a cwd key under @cwd, separated by run id', () => {
-      expect(getRunArtifactsDirForKey({ kind: 'cwd', cwd: '/home/u/scratch' }, 'run-1')).toBe(
+      const root = getProjectStoragePaths({ kind: 'cwd', cwd: '/home/u/scratch' }).root;
+      expect(getRunArtifactsDirForRoot(root, 'run-1')).toBe(
         join(
           '/custom/archon',
           'workspaces',
@@ -117,28 +108,6 @@ describe('run-paths', () => {
     });
   });
 
-  describe('getRunArtifactsPath', () => {
-    test('returns artifacts/runs/{id}/ path', () => {
-      delete process.env.WORKSPACE_PATH;
-      delete process.env.ARCHON_HOME;
-      delete process.env.ARCHON_DOCKER;
-      expect(getRunArtifactsPath('acme', 'widget', 'run-123')).toBe(
-        join(homedir(), '.archon', 'workspaces', 'acme', 'widget', 'artifacts', 'runs', 'run-123')
-      );
-    });
-  });
-
-  describe('getRunLogPath', () => {
-    test('returns logs/{id}.jsonl path', () => {
-      delete process.env.WORKSPACE_PATH;
-      delete process.env.ARCHON_HOME;
-      delete process.env.ARCHON_DOCKER;
-      expect(getRunLogPath('acme', 'widget', 'run-123')).toBe(
-        join(homedir(), '.archon', 'workspaces', 'acme', 'widget', 'logs', 'run-123.jsonl')
-      );
-    });
-  });
-
   describe('getScopeArtifactsPath', () => {
     test('returns scopes/<workflow>/<scope>/ under the given artifacts root', () => {
       expect(getScopeArtifactsPath('/root/artifacts', 'feature-dev', 'conv-uuid-1')).toBe(
@@ -156,7 +125,7 @@ describe('run-paths', () => {
       delete process.env.WORKSPACE_PATH;
       delete process.env.ARCHON_HOME;
       delete process.env.ARCHON_DOCKER;
-      const root = getProjectArtifactsPath('acme', 'widget');
+      const root = getStoragePathsForRoot(getProjectRoot('acme', 'widget')).artifactsRoot;
       expect(getScopeArtifactsPath(root, 'wf', 'scope')).toBe(
         join(
           homedir(),

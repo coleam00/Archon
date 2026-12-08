@@ -12,8 +12,6 @@ import {
   getProjectRoot,
   getProjectSourcePath,
   getProjectWorktreesPath,
-  getProjectArtifactsPath,
-  getProjectLogsPath,
   sanitizeScopeSegment,
   resolveProjectStorageKey,
   getProjectStoragePaths,
@@ -21,13 +19,12 @@ import {
   projectKeyForCodebase,
   slugifyFolderName,
   getFolderProjectRoot,
-  getFolderProjectArtifactsPath,
-  getFolderProjectLogsPath,
   ProjectSourceOccupiedError,
+  ensureFolderProjectStructure,
   ensureProjectStructure,
   createProjectSourceSymlink,
 } from './project-paths';
-import { resolveRunStorageRoot, getFolderRunArtifactsPath } from './run-paths';
+import { resolveRunStorageRoot } from './run-paths';
 
 const isWindows = process.platform === 'win32';
 const cwdDigest = (cwd: string): string => createHash('sha256').update(resolve(cwd)).digest('hex');
@@ -368,28 +365,6 @@ describe('project-paths', () => {
     });
   });
 
-  describe('getProjectArtifactsPath', () => {
-    test('appends artifacts/ to project root', () => {
-      delete process.env.WORKSPACE_PATH;
-      delete process.env.ARCHON_HOME;
-      delete process.env.ARCHON_DOCKER;
-      expect(getProjectArtifactsPath('acme', 'widget')).toBe(
-        join(homedir(), '.archon', 'workspaces', 'acme', 'widget', 'artifacts')
-      );
-    });
-  });
-
-  describe('getProjectLogsPath', () => {
-    test('appends logs/ to project root', () => {
-      delete process.env.WORKSPACE_PATH;
-      delete process.env.ARCHON_HOME;
-      delete process.env.ARCHON_DOCKER;
-      expect(getProjectLogsPath('acme', 'widget')).toBe(
-        join(homedir(), '.archon', 'workspaces', 'acme', 'widget', 'logs')
-      );
-    });
-  });
-
   describe('sanitizeScopeSegment', () => {
     test('keeps safe characters unchanged', () => {
       expect(sanitizeScopeSegment('my-workflow_v2')).toBe('my-workflow_v2');
@@ -454,36 +429,6 @@ describe('project-paths', () => {
         join(homedir(), '.archon', 'workspaces', '_folder', 'platform')
       );
     });
-
-    test('getFolderProjectArtifactsPath returns _folder/<slug>/artifacts/', () => {
-      clearEnv();
-      expect(getFolderProjectArtifactsPath('platform')).toBe(
-        join(homedir(), '.archon', 'workspaces', '_folder', 'platform', 'artifacts')
-      );
-    });
-
-    test('getFolderProjectLogsPath returns _folder/<slug>/logs/', () => {
-      clearEnv();
-      expect(getFolderProjectLogsPath('platform')).toBe(
-        join(homedir(), '.archon', 'workspaces', '_folder', 'platform', 'logs')
-      );
-    });
-
-    test('getFolderRunArtifactsPath returns _folder/<slug>/artifacts/runs/{id}/', () => {
-      clearEnv();
-      expect(getFolderRunArtifactsPath('platform', 'run-123')).toBe(
-        join(
-          homedir(),
-          '.archon',
-          'workspaces',
-          '_folder',
-          'platform',
-          'artifacts',
-          'runs',
-          'run-123'
-        )
-      );
-    });
   });
 });
 
@@ -508,10 +453,11 @@ describe('ensureProjectStructure', () => {
   test('creates all four project subdirectories', async () => {
     await ensureProjectStructure('acme', 'widget');
 
-    const sourcePath = getProjectSourcePath('acme', 'widget');
-    const worktreesPath = getProjectWorktreesPath('acme', 'widget');
-    const artifactsPath = getProjectArtifactsPath('acme', 'widget');
-    const logsPath = getProjectLogsPath('acme', 'widget');
+    const projectRoot = join(tempArchonHome, 'workspaces', 'acme', 'widget');
+    const sourcePath = join(projectRoot, 'source');
+    const worktreesPath = join(projectRoot, 'worktrees');
+    const artifactsPath = join(projectRoot, 'artifacts');
+    const logsPath = join(projectRoot, 'logs');
 
     // All directories should exist
     expect((await lstat(sourcePath)).isDirectory()).toBe(true);
@@ -537,6 +483,16 @@ describe('ensureProjectStructure', () => {
 
     expect(error).toBeInstanceOf(ProjectSourceOccupiedError);
     expect(error).toMatchObject({ sourcePath });
+  });
+
+  test('creates only artifacts/ and logs/ for a folder project', async () => {
+    await ensureFolderProjectStructure('ops');
+
+    const projectRoot = join(tempArchonHome, 'workspaces', '_folder', 'ops');
+    expect((await lstat(join(projectRoot, 'artifacts'))).isDirectory()).toBe(true);
+    expect((await lstat(join(projectRoot, 'logs'))).isDirectory()).toBe(true);
+    expect(await lstat(join(projectRoot, 'worktrees')).catch(() => null)).toBeNull();
+    expect(await lstat(join(projectRoot, 'source')).catch(() => null)).toBeNull();
   });
 });
 

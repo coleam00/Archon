@@ -87,22 +87,6 @@ export function getProjectWorktreesPath(owner: string, repo: string): string {
 }
 
 /**
- * Get the artifacts directory for a project.
- * Returns: ~/.archon/workspaces/owner/repo/artifacts/
- */
-export function getProjectArtifactsPath(owner: string, repo: string): string {
-  return join(getProjectRoot(owner, repo), 'artifacts');
-}
-
-/**
- * Get the logs directory for a project.
- * Returns: ~/.archon/workspaces/owner/repo/logs/
- */
-export function getProjectLogsPath(owner: string, repo: string): string {
-  return join(getProjectRoot(owner, repo), 'logs');
-}
-
-/**
  * Restrict a workflow name or scope key to a single filesystem-safe path
  * segment. Any character outside `[a-zA-Z0-9_-]` becomes `_`, so a stray
  * separator or `..` can never escape the scopes directory. Distinct inputs can
@@ -309,29 +293,13 @@ export function getFolderProjectRoot(slug: string): string {
 }
 
 /**
- * Get the artifacts directory for a folder project.
- * Returns: ~/.archon/workspaces/_folder/<slug>/artifacts/
- */
-export function getFolderProjectArtifactsPath(slug: string): string {
-  return join(getFolderProjectRoot(slug), 'artifacts');
-}
-
-/**
- * Get the logs directory for a folder project.
- * Returns: ~/.archon/workspaces/_folder/<slug>/logs/
- */
-export function getFolderProjectLogsPath(slug: string): string {
-  return join(getFolderProjectRoot(slug), 'logs');
-}
-
-/**
  * Ensure the on-disk storage directories for a folder project exist.
  * Creates artifacts/ and logs/ under _folder/<slug>/ (no source/ or worktrees/ —
  * folder projects run at their real path and are never git-isolated).
  */
 export async function ensureFolderProjectStructure(slug: string): Promise<void> {
-  const dirs = [getFolderProjectArtifactsPath(slug), getFolderProjectLogsPath(slug)];
-  await Promise.all(dirs.map(dir => mkdir(dir, { recursive: true })));
+  const { artifactsRoot, logsDir } = getStoragePathsForRoot(getFolderProjectRoot(slug));
+  await Promise.all([artifactsRoot, logsDir].map(dir => mkdir(dir, { recursive: true })));
 }
 
 /** A project's `source` path already holds something other than the requested checkout. */
@@ -351,11 +319,10 @@ export class ProjectSourceOccupiedError extends Error {
  */
 export async function ensureProjectStructure(owner: string, repo: string): Promise<void> {
   const source = getProjectSourcePath(owner, repo);
-  const dirs = [
-    getProjectWorktreesPath(owner, repo),
-    getProjectArtifactsPath(owner, repo),
-    getProjectLogsPath(owner, repo),
-  ];
+  const { worktreesDir, artifactsRoot, logsDir } = getStoragePathsForRoot(
+    getProjectRoot(owner, repo)
+  );
+  const dirs = [worktreesDir, artifactsRoot, logsDir];
 
   await Promise.all([
     mkdir(source, { recursive: true }).catch((error: unknown) => {
