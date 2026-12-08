@@ -50,10 +50,7 @@ import {
   getWorkflowResponseSchema,
   saveWorkflowBodySchema,
   deleteWorkflowResponseSchema,
-  workflowSourceSchema,
 } from './schemas/workflow.schemas';
-
-type WorkflowSource = z.infer<typeof workflowSourceSchema>;
 
 const cwdQuerySchema = z.object({ cwd: z.string().optional() });
 const workflowTargetQuerySchema = cwdQuerySchema.extend({
