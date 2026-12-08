@@ -9,8 +9,8 @@ sidebar:
 
 Use the same method you used to [install Archon](/getting-started/installation/).
 Read the [release notes](https://github.com/coleam00/Archon/releases) before updating.
-Let active workflows finish and stop any running Archon server before replacing
-its executable or source checkout. Restart the server afterward so the console
+Let active workflows finish ([update without breaking running work](#update-without-breaking-running-work))
+and stop any running Archon server before replacing its executable or source checkout. Restart the server afterward so the console
 and new runs use the updated version.
 
 A release binary checks that each installed provider matches its own version.
@@ -29,6 +29,53 @@ A release binary also runs the GitHub forge plugin you installed, at the version
 you installed. Update it with `archon plugin update coleam00/Archon/plugins/forge-github`.
 Docker and source installs run the GitHub forge plugin from source too, so it
 always matches the checkout.
+
+## Update without breaking running work
+
+A run that an older Archon started can lose access it needs once the new
+version is running. For example, a GitHub App token request is bound to the
+run that makes it, and a run started before that binding existed gets no
+token until it is resumed ([who the endpoint answers](/adapters/github-app-setup/#who-the-endpoint-answers)).
+Resuming a run gives it a fresh credential. So let the install go quiet before
+you update, and resume what waited afterward:
+
+1. Hold new work. Nothing new starts; running and paused runs carry on.
+
+   ```bash
+   archon hold set
+   ```
+
+2. Wait until no run is running. This lists them across the install:
+
+   ```bash
+   archon workflow runs --all --status running
+   ```
+
+3. Stop the server, update with your method below, and restart the server.
+4. Check the install:
+
+   ```bash
+   archon doctor
+   ```
+
+5. Lift the hold. Starts that waited under it begin now.
+
+   ```bash
+   archon hold lift
+   ```
+
+6. Resume what stopped. Paused runs continue when they are answered or when
+   their wait ends, as usual. A run that failed because it lost access needs
+   `archon workflow resume <run-id>`. Lift the hold first: under the hold, a
+   failed run's resume is refused (`install_held`).
+
+   ```bash
+   archon workflow runs --all --status failed
+   archon workflow resume <run-id>
+   ```
+
+See [`hold`](/reference/cli/#hold) for what the hold keeps and what it lets
+through.
 
 ## Homebrew
 

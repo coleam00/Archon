@@ -215,7 +215,7 @@ The helper and the `gh` shim send the process's `ARCHON_GIT_CREDENTIAL`, and the
 
 - **A run** gets its own credential each time it starts or resumes. The run's metadata keeps only its hash (`git_credential_sha256`). The run's nodes can reach only the repositories of the run's project: its own repository and the ones `tokenRepositories` lists for it, read at each request, so narrowing the list takes effect at once. The credential stops working when the run ends, and a resume replaces the earlier attempt's. Run output redacts it.
 - **Archon's own git**, such as worktree sync, cleanup and repository setup, uses a credential the server makes in memory at each start. It reaches the requested repository's own project. Chat turns inherit it for now; a credential bound to the conversation is tracked in issue 7115.
-- **Any other process**, such as your own shell in a managed clone, gets nothing.
+- **Any other process**, such as your own shell in a managed clone, gets nothing. The helper says so on stderr and falls through to the next credential helper. To push or call `gh` from your own shell there, use your own login (`gh auth login`) or an SSH remote.
 
 A refusal answers `403` and logs `internal.git_credential_refused` with the reason, the run id and the repository, never the credential.
 
