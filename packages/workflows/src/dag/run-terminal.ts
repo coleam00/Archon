@@ -3,13 +3,7 @@
  * usage-limit dispositions, the write-back gate, and the completion write.
  */
 import type { RunEndedFacts, RunEndedStarts, WorkflowDeps } from '../deps';
-import type {
-  NodeOutput,
-  ResolvedWorkflow,
-  RunCompletedOutcome,
-  WorkflowRun,
-  WorkflowUsageLimitWaitContext,
-} from '../schemas';
+import type { NodeOutput, ResolvedWorkflow, RunCompletedOutcome, WorkflowRun } from '../schemas';
 import { SUBRUN_METADATA_KEYS, subrunSummaryMetadata } from '../schemas';
 import { itemCompletion, keptAsksResult, type ItemCompletion } from './item-completion';
 import { CHANGE_SIZE_METADATA_KEY } from '../schemas/change-size';
@@ -36,15 +30,13 @@ import { readRunStatusAtBoundary } from './run-control';
 import { packWakeTakesCheckout } from '../pack-graph';
 import { resolveRunInputs } from './references';
 import { logWorkflowComplete, logWorkflowError, type WorkflowUsage } from '../logger';
-import { rootFailures, runLimitOf, type RunLimit } from '../executor-shared';
-import { forgeWriteRecorded } from '../forge-limit';
 import { safeSendMessage } from '../platform-messages';
 import type { ContainerRunContext } from '../container-context';
-import { randomUUID } from 'node:crypto';
 import { getLog } from './log';
 import type { RunLayersContext } from './run-context';
 import { runContainerWriteBackGate } from './container-gate';
-import { type ContainerPauseReceipt, statusAfterPauseFailure } from './pause';
+import type { ContainerPauseReceipt } from './pause';
+import { pauseForUsageLimit } from './limit-wait';
 
 /** What the terminal tally reads: the run's estate, and the outputs and usage its pass left. */
 export type RunTerminalContext = Pick<
@@ -633,133 +625,6 @@ async function sendRetentionWarning(
     `⚠️ Kept worktree ${path}: ${why}. It stays listed by \`archon isolation list\`.`,
     { workflowId: ctx.workflowRun.id }
   );
-}
-
-/**
- * The wait a failed pass takes instead of failing, when every failed node with no failure
- * upstream of it ({@link rootFailures}) hit a limit ({@link runLimitOf}): a provider usage
- * limit whose reset the provider reported, a provider rate limit that outlasted its
- * retries, or a forge call refused as rate-limited (deadline for the last two: the reported
- * reset when still ahead, else a jittered backoff). The run cannot progress before the
- * last of those deadlines, so it waits for it if it is still ahead. An expired usage reset
- * does not prevent waiting for another node's later deadline: continuation retries both
- * failed nodes. Any other failure, a usage limit without a reported reset, no deadline
- * still ahead, `autoResumeOnQuotaReset: false`, or a container run (the continuation host
- * does not continue one) leaves the run to fail. A wait that a forge limit holds also fails
- * the run when the run recorded a forge write that applied or may have
- * ({@link forgeWriteRecorded}), since the wake could send it again. Only typed facts say a
- * limit is hit; the error text never does.
- */
-async function usageLimitWait(
-  ctx: RunTerminalContext
-): Promise<{ wait: WorkflowUsageLimitWaitContext; limit: RunLimit } | undefined> {
-  const { deps, workflowRun, config, execContext } = ctx;
-  const skip = async (
-    nodeId: string,
-    reason:
-      | 'reset_unavailable'
-      | 'disabled'
-      | 'reset_passed'
-      | 'container_unsupported'
-      | 'forge_write_would_repeat'
-  ): Promise<undefined> => {
-    await deps.store.createWorkflowEvent({
-      workflow_run_id: workflowRun.id,
-      event_type: 'quota_resume_skipped',
-      step_name: nodeId,
-      data: { reason },
-    });
-    return undefined;
-  };
-  const now = Date.now();
-  let latest: { nodeId: string; resumeAt: number; limit: RunLimit } | undefined;
-  let forgeLimited = false;
-  for (const { nodeId, output } of rootFailures(ctx.workflow.nodes, ctx.nodeOutputs)) {
-    const limit = runLimitOf(output);
-    if (limit === undefined) return undefined;
-    if (limit.source === 'forge') forgeLimited = true;
-    const resumeAt = ctx.limitDeadline(limit, now);
-    if (resumeAt === undefined) return skip(nodeId, 'reset_unavailable');
-    if (latest === undefined || resumeAt > latest.resumeAt) latest = { nodeId, resumeAt, limit };
-  }
-  if (latest === undefined) return undefined;
-  if (config.workflows?.autoResumeOnQuotaReset === false) return skip(latest.nodeId, 'disabled');
-  if (latest.resumeAt <= now) return skip(latest.nodeId, 'reset_passed');
-  if (execContext.kind === 'container') return skip(latest.nodeId, 'container_unsupported');
-  // A store that cannot be read cannot show the rerun is safe, so the run fails as before.
-  const repeats =
-    forgeLimited &&
-    (await forgeWriteRecorded(deps.store, workflowRun.id).catch((err: unknown) => {
-      getLog().error({ err, workflowRunId: workflowRun.id }, 'dag.forge_write_repeat_read_failed');
-      return true;
-    }));
-  if (repeats) return skip(latest.nodeId, 'forge_write_would_repeat');
-  return {
-    wait: {
-      owner: 'node',
-      nodeId: latest.nodeId,
-      kind: 'quota',
-      source: latest.limit.source,
-      pauseId: randomUUID(),
-      waitingSince: new Date(now).toISOString(),
-      resumeAt: new Date(latest.resumeAt).toISOString(),
-    },
-    limit: latest.limit,
-  };
-}
-
-/** What the paused run's conversation is told about the limit it waits on. */
-function usageLimitMessage(
-  workflowName: string,
-  wait: WorkflowUsageLimitWaitContext,
-  limit: RunLimit
-): string {
-  if (limit.source === 'forge')
-    return (
-      `⏸️ Workflow '${workflowName}' hit a forge rate limit on ${limit.failure.operation} at node ` +
-      `'${wait.nodeId}'. It tries again at ${wait.resumeAt}; resume it to try sooner, or ` +
-      'abandon it to stop it.'
-    );
-  return limit.failure.class === 'rate_limited'
-    ? `⏸️ Workflow '${workflowName}' hit a provider rate limit at node '${wait.nodeId}' ` +
-        `and ran out of retries. It tries again at ${wait.resumeAt}; resume it to try ` +
-        'sooner, or abandon it to stop it.'
-    : `⏸️ Workflow '${workflowName}' hit a provider usage limit at node '${wait.nodeId}'. ` +
-        `It waits until the limit resets at ${wait.resumeAt}, then continues.`;
-}
-
-/** Pause the run on a provider or forge limit wait. False when the pass must fail instead. */
-async function pauseForUsageLimit(ctx: RunTerminalContext): Promise<boolean> {
-  const { deps, workflowRun, workflow, platform, conversationId } = ctx;
-  const paused = await usageLimitWait(ctx);
-  if (paused === undefined) return false;
-  const { wait, limit } = paused;
-  try {
-    await deps.store.pauseWorkflowRunForWait(workflowRun.id, wait, {
-      kind: 'started',
-      stepName: wait.nodeId,
-    });
-  } catch (pauseError) {
-    // A run cancelled or paused meanwhile keeps that status, exactly as the failure
-    // branches below leave it.
-    const status = await statusAfterPauseFailure(deps.store, workflowRun.id, pauseError);
-    if (status === 'running') throw pauseError;
-    getLog().warn({ workflowRunId: workflowRun.id }, 'dag.usage_limit_wait_status_changed');
-    return true;
-  }
-  getLog().info(
-    {
-      workflowRunId: workflowRun.id,
-      nodeId: wait.nodeId,
-      resumeAt: wait.resumeAt,
-      source: wait.source,
-    },
-    'dag.usage_limit_wait_started'
-  );
-  await safeSendMessage(platform, conversationId, usageLimitMessage(workflow.name, wait, limit), {
-    workflowId: workflowRun.id,
-  });
-  return true;
 }
 
 /**

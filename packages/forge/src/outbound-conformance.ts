@@ -120,14 +120,22 @@ export async function runForgeMutationConformance(
       failures.push(
         `${fixture.name}: expected ${fixture.expectedOutcome}, received ${String(outcome)}`
       );
-    const error = parsed.data.ok ? undefined : parsed.data.error;
-    const expected = fixture.expectedError;
-    if (expected && (error?.kind !== expected.kind || error.retryAt !== expected.retryAt))
-      failures.push(
-        `${fixture.name}: expected error ${expected.kind} until ${String(expected.retryAt)}, received ${String(error?.kind)} until ${String(error?.retryAt)}`
-      );
+    const errorFailure = expectedErrorFailure(fixture, parsed.data);
+    if (errorFailure) failures.push(errorFailure);
   }
   return failures;
+}
+
+/** Why a case's response does not carry the error kind and reset the case expects, if it does not. */
+function expectedErrorFailure(
+  fixture: ForgeMutationConformanceCase,
+  response: ForgeResponse
+): string | undefined {
+  const expected = fixture.expectedError;
+  const error = response.ok ? undefined : response.error;
+  if (!expected || (error?.kind === expected.kind && error.retryAt === expected.retryAt))
+    return undefined;
+  return `${fixture.name}: expected error ${expected.kind} until ${String(expected.retryAt)}, received ${String(error?.kind)} until ${String(error?.retryAt)}`;
 }
 
 type OverviewStat = keyof RepoOverview['stats'];

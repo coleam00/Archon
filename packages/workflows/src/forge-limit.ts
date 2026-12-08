@@ -8,6 +8,8 @@ import { z } from 'zod';
 import { forgeOperationAuditSchema, mutationOperationSchema } from '@archon/forge/operations';
 import type { ForgeLimit } from './schemas/forge-limit';
 import type { IWorkflowStore } from './store';
+import type { WorkflowEventRow } from './schemas/workflow-event';
+import { getLog } from './dag/log';
 
 /**
  * The data of one `integration_operation` event `archon forge` writes. `attemptId` is the
@@ -64,7 +66,7 @@ export async function forgeLimitOfAttempt(
  * `always_run` node), so no per-node rule is attempted. A run with such a write fails on
  * the limit as before forge limits paused runs.
  *
- * Only recorded calls are seen: a write whose audit row was never saved, and anything a
+ * An audit that cannot be read counts as one. Only recorded calls are seen: a write whose audit row was never saved, and anything a
  * node changes outside `archon forge`, are not. A node that runs again after a limit must
  * be safe to rerun, as a node rerun after a provider limit must be.
  */
@@ -72,7 +74,14 @@ export async function forgeWriteRecorded(
   store: Pick<IWorkflowStore, 'listEventsForRuns'>,
   runId: string
 ): Promise<boolean> {
-  const rows = (await store.listEventsForRuns([runId], ['integration_operation'])).get(runId);
+  let rows: readonly WorkflowEventRow[] | undefined;
+  try {
+    rows = (await store.listEventsForRuns([runId], ['integration_operation'])).get(runId);
+  } catch (err) {
+    // An audit that cannot be read cannot show the rerun is safe, so the run fails as before.
+    getLog().error({ err, workflowRunId: runId }, 'dag.forge_write_repeat_read_failed');
+    return true;
+  }
   return (rows ?? []).some(row => {
     const call = forgeOperationEventSchema.safeParse(row.data);
     return !call.success || (isWrite(call.data) && !isRefused(call.data));

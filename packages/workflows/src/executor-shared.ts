@@ -57,8 +57,8 @@ export type FailureLimitFields = Pick<
   'providerFailure' | 'forgeLimit'
 >;
 
-/** A limit the provider-limit wait can pause a run on, and whose it is. */
-export type RunLimit =
+/** A limit a failed node hit that the run can wait on, and whose it is. */
+export type NodeLimit =
   | { source: 'provider'; failure: ProviderLimitFailure }
   | { source: 'forge'; failure: ForgeLimit };
 
@@ -67,7 +67,7 @@ export type RunLimit =
  * both are set, which no producer does: only an exec node records a forge limit, and it
  * records no provider failure.
  */
-export function runLimitOf(output: FailureLimitFields): RunLimit | undefined {
+export function nodeLimitOf(output: FailureLimitFields): NodeLimit | undefined {
   if (isProviderLimit(output.providerFailure))
     return { source: 'provider', failure: output.providerFailure };
   if (output.forgeLimit !== undefined) return { source: 'forge', failure: output.forgeLimit };
@@ -80,7 +80,7 @@ export function runLimitOf(output: FailureLimitFields): RunLimit | undefined {
  * without a reported reset, which the run cannot wait on. A forge limit is always a rate
  * limit, so it always has a deadline.
  */
-export function limitResumeAt(limit: RunLimit, now: number): number | undefined {
+export function limitResumeAt(limit: NodeLimit, now: number): number | undefined {
   if (limit.source === 'forge') return rateLimitResumeAt(limit.failure.retryAt, now);
   const failure = limit.failure;
   if (failure.class === 'rate_limited') return rateLimitResumeAt(failure.resetAt, now);
@@ -93,10 +93,10 @@ export function limitResumeAt(limit: RunLimit, now: number): number | undefined 
  * final wait.
  */
 export function createLimitDeadlineResolver(): (
-  limit: RunLimit,
+  limit: NodeLimit,
   now: number
 ) => number | undefined {
-  const deadlines = new WeakMap<RunLimit['failure'], number>();
+  const deadlines = new WeakMap<NodeLimit['failure'], number>();
   return (limit, now) => {
     const cached = deadlines.get(limit.failure);
     if (cached !== undefined) return cached;
@@ -147,9 +147,9 @@ export function aggregateFailureLimit(
 ): FailureLimitFields {
   if (failures.length === 0) return {};
   if (failures.length === 1) return limitFields(failures[0]);
-  const limits: { limit: RunLimit; resumeAt: number | undefined }[] = [];
+  const limits: { limit: NodeLimit; resumeAt: number | undefined }[] = [];
   for (const failure of failures) {
-    const limit = runLimitOf(failure);
+    const limit = nodeLimitOf(failure);
     if (limit === undefined) return {};
     limits.push({ limit, resumeAt: limitDeadline(limit, now) });
   }
