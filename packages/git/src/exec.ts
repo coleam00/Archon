@@ -1,7 +1,7 @@
 import { realpath, stat } from 'node:fs/promises';
 import { delimiter, dirname, isAbsolute, join } from 'node:path';
-import { redactCredentialValues } from '@archon/paths/credential-redaction';
-import { maskRemoteCredentials, maskRemoteCredentialsInText } from '@archon/paths/git-remote';
+import { redactCredentialText } from '@archon/paths/credential-redaction';
+import { maskRemoteCredentials } from '@archon/paths/git-remote';
 import { isMissingPathError } from '@archon/paths/missing-path';
 import { GitFailure, type GitFailureKind } from './errors';
 import { execFile } from 'child_process';
@@ -178,8 +178,7 @@ function maskGitFailure(cause: unknown, args: readonly string[]): void {
   const fields: Error & { stderr?: unknown; stdout?: unknown; cmd?: unknown } = cause;
   for (const key of ['message', 'stack', 'stderr', 'stdout', 'cmd'] as const) {
     const value = fields[key];
-    if (typeof value === 'string')
-      fields[key] = maskRemoteCredentialsInText(redactCredentialValues(value), addresses);
+    if (typeof value === 'string') fields[key] = redactCredentialText(value, addresses);
   }
 }
 

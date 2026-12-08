@@ -9,8 +9,11 @@
  *   an env token (GH_TOKEN, GITHUB_TOKEN, GITLAB_TOKEN, GITEA_TOKEN, ...) is covered from the
  *   moment it is in the env, whichever code loaded it.
  *
- * URL userinfo is masked structurally by `maskRemoteCredentials*` in `./git-remote`.
+ * URL userinfo is masked structurally by `maskRemoteCredentials*` in `./git-remote`; text
+ * shown to an operator gets both through `redactCredentialText`.
  */
+
+import { maskRemoteCredentialsInText } from './git-remote';
 
 const CREDENTIAL_ENV_KEY_SUFFIX = /(?:TOKEN|KEY|SECRET|PASSWORD)$/i;
 const CREDENTIAL_ENV_KEYS = new Set(['DATABASE_URL']);
@@ -108,6 +111,16 @@ export function redactCredentialValues(
   credentialValues: readonly string[] = []
 ): string {
   return replaceSecrets(input, secretValues(credentialValues, 1));
+}
+
+/**
+ * `text` as an operator may see it: remote addresses masked (also the secret parts of the
+ * known `addresses` wherever they stand), then every secret `redactCredentialValues` knows.
+ * Addresses are read first, on the original text: a secret replaced first can break a URL's
+ * syntax (an env value equal to `https`) and hide its password from the mask.
+ */
+export function redactCredentialText(text: string, addresses: readonly string[] = []): string {
+  return redactCredentialValues(maskRemoteCredentialsInText(text, addresses));
 }
 
 /** Characters JSON never escapes, so a run of them reads the same at every nesting level. */

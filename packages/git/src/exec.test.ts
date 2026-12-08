@@ -109,4 +109,50 @@ describe('execFileAsync git failures', () => {
     expect(shown.includes(token)).toBe(false);
     expect(shown).toContain('[REDACTED]');
   });
+
+  // Each command fails locally, in a directory that is no repository, without any network.
+  const VERIFY = ['rev-parse', '--verify', 'HEAD'];
+  const failing = (args: string[], env?: NodeJS.ProcessEnv) =>
+    execFileAsync('git', args, {
+      cwd: trackTempRoot(mkdtempSync(join(tmpdir(), 'archon-git-redaction-'))),
+      env,
+    }).catch((error: unknown) => Bun.inspect(error, { depth: 10 }));
+
+  it('masks a URL password holding a `/` after a port-like first segment', async () => {
+    const shown = await failing([
+      '-c',
+      'remote.x.url=https://user:12/pw-secret@git.example/a',
+      ...VERIFY,
+    ]);
+    expect(shown).not.toContain('pw-secret');
+  });
+
+  it('masks a known address and its password echoed apart from it', async () => {
+    const shown = await failing([
+      '-c',
+      'remote.x.url=https://user:se/cr@et@git.example/acme/app',
+      '-c',
+      'user.name=se/cr@et',
+      ...VERIFY,
+    ]);
+    expect(shown).not.toContain('se/cr@et');
+  });
+
+  it('reads a URL in the output before a secret equal to its scheme is replaced', async () => {
+    process.env.ORDER_TEST_TOKEN = 'https';
+    try {
+      // The URL reaches stderr only through the environment, so no argument names it.
+      const shown = await failing(['leak'], {
+        ...process.env,
+        LEAK_URL: 'https://user:p/w-secret@git.example/acme/app',
+        GIT_CONFIG_COUNT: '1',
+        GIT_CONFIG_KEY_0: 'alias.leak',
+        GIT_CONFIG_VALUE_0: '!echo "$LEAK_URL" >&2; exit 1',
+      });
+      expect(shown).toContain('git.example');
+      expect(shown).not.toContain('w-secret');
+    } finally {
+      delete process.env.ORDER_TEST_TOKEN;
+    }
+  });
 });
