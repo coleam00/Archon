@@ -439,16 +439,13 @@ export interface WorkflowDeps {
    * token policy is a no-op and subprocesses keep inheriting `process.env`.
    */
   isPerUserGitHubEnabled?: () => boolean;
-  /**
-   * Optional: whether per-user AI-provider credentials are active for this
-   * install (TOKEN_ENCRYPTION_KEY set; independent of the GitHub App). When
-   * false/absent, no per-user provider env is injected and chats/runs keep
-   * the shared process-global keys.
-   */
-  isPerUserProviderKeysEnabled?: () => boolean;
   /** Where stored per-user credentials live; `files` uses only native provider authentication. */
   credentialStore?: WorkflowStoreKind;
-  /** The user's stored credential for `vendor`, or `undefined` when none is stored. */
+  /**
+   * The user's stored credential for `vendor`, or `undefined` when none is stored.
+   * A host without this port holds no stored credentials; preflight leaves its
+   * providers to authenticate natively.
+   */
   getUserProviderCredential?: (
     userId: string,
     vendor: string

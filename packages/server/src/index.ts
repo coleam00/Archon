@@ -70,7 +70,6 @@ import {
   logConfig,
   getPort,
   isPerUserGitHubEnabled,
-  isPerUserProviderKeysEnabled,
   getDatabaseType,
   assertProviderKeysKeyAtBoot,
   type IGitHubAppAuthProvider,
@@ -85,7 +84,7 @@ import {
   captureArchonActive,
 } from '@archon/paths';
 import { selectGitHubAuthMode } from '@archon/core/utils/github-auth-mode';
-import { closeAuth, isWebAuthEnabled, assertWebAuthAtBoot } from './auth';
+import { closeAuth, isWebAuthEnabled, installHasDistinctUsers, assertWebAuthAtBoot } from './auth';
 // From the pure config module: tests mock './auth', and the header name must stay real.
 import { webAuthHeaderName } from './auth/config';
 import {
@@ -157,11 +156,9 @@ export async function startServer(opts: ServerOptions = {}): Promise<void> {
   getLog().info('server_starting');
   reportDeploymentShape(chatPlugins);
 
-  // Validate the encryption key the moment per-user provider keys are
-  // enabled, regardless of GitHub App configuration. TOKEN_ENCRYPTION_KEY alone
-  // is the gate — a malformed key must fail boot here rather than at the first
-  // PUT /api/auth/providers/* (when an operator is already wired in).
-  // No-op when the feature is disabled.
+  // Resolve the credential vault key at boot, regardless of GitHub App
+  // configuration: a malformed TOKEN_ENCRYPTION_KEY must fail boot here rather
+  // than at the first PUT /api/auth/providers/* (when an operator is already wired in).
   assertProviderKeysKeyAtBoot();
 
   // Database auto-detected: SQLite (default) or PostgreSQL (if DATABASE_URL set)
@@ -331,7 +328,7 @@ function reportDeploymentShape(chatPlugins: readonly LoadedChatPlugin[]): void {
   const deploymentShape = {
     dbKind: getDatabaseType(),
     webAuthEnabled: isWebAuthEnabled(),
-    multiUser: isPerUserProviderKeysEnabled(),
+    multiUser: installHasDistinctUsers(),
     githubAuthMode: selectGitHubAuthMode(process.env).kind,
     chatPluginIds: chatPlugins.map(plugin => plugin.descriptor.id),
   };
