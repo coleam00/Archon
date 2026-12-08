@@ -277,7 +277,24 @@ describe('token reach', () => {
 describe('getProjectToken', () => {
   const factory = { owner: 'acme', repo: 'factory' };
 
-  test("a repository the project's reach does not cover is refused before any token", async () => {
+  test('reach is matched whatever the case of the project, the listed and the requested names', async () => {
+    const provider = makeProvider({
+      reach: async () => [{ kind: 'repository', owner: 'Acme', repo: 'Widgets' }],
+    });
+    provider.primeInstallationLookup('acme', 'factory', 7);
+    provider.primeInstallationLookup('acme', 'widgets', 7);
+    mockRequest.mockResolvedValueOnce(tokenResponse('ghs_widgets', 3600));
+
+    expect(
+      await provider.getProjectToken(
+        { owner: 'ACME', repo: 'Factory' },
+        { owner: 'acme', repo: 'WIDGETS' }
+      )
+    ).toBe('ghs_widgets');
+    expect(tokenRequests()).toEqual([{ installation_id: 7, repositories: ['Factory', 'Widgets'] }]);
+  });
+
+  test("a repository the project's reach does not cover is refused before any lookup or token", async () => {
     const provider = makeProvider({
       reach: async () => [{ kind: 'repository', owner: 'acme', repo: 'widgets' }],
     });

@@ -19,8 +19,7 @@ import {
 } from './git-credential-route';
 import { getWorkflowRun } from '@archon/core/db/workflow-run-reads';
 import { getCodebase } from '@archon/core/db/codebases';
-import { resolveGitHubHost } from '@archon/git';
-import { githubAppRepository } from '@archon/workflows/run-credential-env';
+import { githubAppProject } from '@archon/workflows/run-credential-env';
 import { getAuth, getSignupMode, isArchonOwnedAuthPath } from './auth';
 import type { PlatformAdapters } from './platform-adapters';
 import { getLog } from './server-log';
@@ -167,13 +166,17 @@ async function readGitCredentialRun(runId: string): Promise<GitCredentialRun | n
   if (!run) return null;
   const codebase = run.codebase_id ? await getCodebase(run.codebase_id) : null;
   let project: GitCredentialRun['project'] = null;
-  try {
-    project = codebase?.repository_url
-      ? githubAppRepository(codebase.repository_url, resolveGitHubHost())
-      : null;
-  } catch {
-    // A GitHub-host remote that names no owner/repo has no project to reach.
-    project = null;
+  if (codebase) {
+    try {
+      project = githubAppProject(codebase);
+    } catch (err) {
+      // The remote is on the GitHub host but names no owner/repo, so the run has no project
+      // to reach. The error never carries the remote, which may embed a credential.
+      getLog().warn(
+        { err, runId, codebaseId: codebase.id },
+        'internal.git_credential_project_unreadable'
+      );
+    }
   }
   return { status: run.status, metadata: run.metadata, project };
 }

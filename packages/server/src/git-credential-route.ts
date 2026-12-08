@@ -41,8 +41,12 @@ export interface GitCredentialRouteDeps {
 
 const RUN_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-/** A run may use its credential only while it may still be working. */
-const CREDENTIAL_RUN_STATUSES = new Set(['pending', 'running']);
+/**
+ * A run may use its credential only while it runs. Its hash is written only then, so a run
+ * back in `pending` on its way to a resume still holds the previous attempt's hash, which
+ * must not keep serving that attempt's leftover processes.
+ */
+const CREDENTIAL_RUN_STATUSES = new Set(['running']);
 
 /**
  * Give the server's own git (worktree sync, cleanup, readiness) a credential for the
@@ -75,7 +79,7 @@ type GitHubRepository = { owner: string; repo: string };
 /**
  * The project whose token reach a credential's holder has, or why it has none: the engine
  * reaches the requested repository's own project, a run its own project while it is pending
- * or running.
+ *
  */
 async function credentialProject(
   credential: ReturnType<typeof parseGitCredential>,

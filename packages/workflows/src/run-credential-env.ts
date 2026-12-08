@@ -47,7 +47,7 @@ function getLog(): ReturnType<typeof createLogger> {
  * GitHub credential the host process holds instead of the App installation token.
  * The remote is never in the error: it can embed credentials in its userinfo.
  */
-export function githubAppRepository(
+function githubAppRepository(
   remote: string,
   github: GitHubHost
 ): { owner: string; repo: string } | null {
@@ -78,12 +78,11 @@ export type WorkflowGithubDeps = Pick<
 
 type GithubApp = NonNullable<WorkflowDeps['githubApp']>;
 
-type WorkflowGithubCodebase =
-  | string
-  | Pick<
-      NonNullable<Awaited<ReturnType<WorkflowGithubDeps['store']['getCodebase']>>>,
-      'repository_url'
-    >;
+type WorkflowGithubCodebaseRecord = NonNullable<
+  Awaited<ReturnType<WorkflowGithubDeps['store']['getCodebase']>>
+>;
+
+type WorkflowGithubCodebase = string | Pick<WorkflowGithubCodebaseRecord, 'repository_url'>;
 
 export async function resolveWorkflowGithubEnvironment(
   deps: WorkflowGithubDeps,
@@ -135,6 +134,19 @@ function appTokenEnv({ token, github }: AppInstallation): Record<string, string>
   return Object.fromEntries(keys.map(key => [key, token]));
 }
 
+/**
+ * The GitHub App project a codebase's runs act for: the `owner/repo` of its stored remote on
+ * the GitHub host, or null when it has no remote there. Throws when the remote is on the
+ * host but names no `owner/repo` (see {@link githubAppRepository}). Dispatch and the git
+ * credential endpoint both ask here, so they agree on a run's project.
+ */
+export function githubAppProject(
+  codebase: Pick<WorkflowGithubCodebaseRecord, 'repository_url'>,
+  github: GitHubHost = resolveGitHubHost()
+): { owner: string; repo: string } | null {
+  return codebase.repository_url ? githubAppRepository(codebase.repository_url, github) : null;
+}
+
 async function resolveAppInstallationForWorkflow(
   deps: WorkflowGithubDeps,
   codebase: WorkflowGithubCodebase | undefined
@@ -144,7 +156,7 @@ async function resolveAppInstallationForWorkflow(
   const record = typeof codebase === 'string' ? await deps.store.getCodebase(codebase) : codebase;
   if (!record?.repository_url) return undefined;
   const github = resolveGitHubHost();
-  const parsed = githubAppRepository(record.repository_url, github);
+  const parsed = githubAppProject(record, github);
   if (!parsed) return undefined;
   const token = await app.resolveInstallationToken(parsed.owner, parsed.repo);
   if (!token) throw new Error('GitHub App token resolution returned no installation token');
