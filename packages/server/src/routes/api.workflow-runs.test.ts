@@ -766,6 +766,31 @@ describe('GET /api/workflows/runs/:runId', () => {
       ]);
     });
 
+    test('a terminal record saved under the old rule does not override the fold', async () => {
+      // Saved before the retry row was node state: it says the node between attempts failed.
+      const cancelledRun = { ...graphRun, status: 'cancelled' as const };
+      const staleRecord = buildTerminalRecord({
+        run: cancelledRun,
+        events: [
+          event('node_started', 'flaky'),
+          event('node_failed', 'flaky', { error: 'reset', failure_kind: 'transient' }),
+        ],
+        artifacts: await observeRunArtifacts(cancelledRun),
+      });
+      expect(staleRecord.nodes).toContainEqual(expect.objectContaining({ state: 'failed' }));
+      const run = await getNodes(cancelledRun, [
+        event('node_started', 'flaky'),
+        event('node_failed', 'flaky', { error: 'reset', failure_kind: 'transient' }),
+        event('node_retry_scheduled', 'flaky', { nodeId: 'flaky', retry_attempt: 1 }),
+        event('workflow_cancelled', null, { terminal_record: staleRecord }),
+      ]);
+      expect(run.terminal_record?.nodes).toEqual(staleRecord.nodes);
+      expect(run.nodes).toEqual([
+        { node_id: 'prepare', state: 'pending' },
+        { node_id: 'flaky', state: 'running' },
+      ]);
+    });
+
     test('a run recorded before terminal records still lists its nodes', async () => {
       const run = await getNodes(MOCK_FAILED_RUN, [
         event('node_started', 'build'),
