@@ -76,11 +76,7 @@ function buildDashboardWhereClauses(
   const whereClauses: string[] = [];
 
   if (options?.status) {
-    const placeholders = dashboardStatuses(options.status).map(status => {
-      values.push(status);
-      return `$${String(values.length)}`;
-    });
-    whereClauses.push(`r.status IN (${placeholders.join(', ')})`);
+    whereClauses.push(`r.status IN (${sqlInList(values, dashboardStatuses(options.status))})`);
   }
   if (options?.codebaseId) {
     values.push(options.codebaseId);
@@ -96,12 +92,8 @@ function buildDashboardWhereClauses(
     whereClauses.push(`r.parent_run_id IN (${parents})`);
   }
   if (options?.excludeLeafStatuses?.length) {
-    const placeholders = options.excludeLeafStatuses.map(status => {
-      values.push(status);
-      return `$${String(values.length)}`;
-    });
     whereClauses.push(
-      `(r.status NOT IN (${placeholders.join(', ')}) OR EXISTS (SELECT 1 FROM remote_agent_workflow_runs child WHERE child.parent_run_id = r.id))`
+      `(r.status NOT IN (${sqlInList(values, options.excludeLeafStatuses)}) OR EXISTS (SELECT 1 FROM remote_agent_workflow_runs child WHERE child.parent_run_id = r.id))`
     );
   }
   if (options?.search) {
