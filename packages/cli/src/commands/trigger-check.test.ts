@@ -457,18 +457,18 @@ test('refuses a run-failed file that restarts the workflow whose failure fires i
       path,
       JSON.stringify({ ...file, on: { runFailed: { workflowName: 'stage' } } })
     );
-    const { error, ...listed } = (await check()) as {
+    const { exitCode, ...listed } = (await check()) as {
       runFailed?: { file: string; problems: string[] }[];
-      error: unknown;
+      exitCode: number;
     };
-    return { problems: listed.runFailed?.find(entry => entry.file === path)?.problems, error };
+    return { problems: listed.runFailed?.find(entry => entry.file === path)?.problems, exitCode };
   };
 
   // Otherwise valid: starting another workflow on the failure is no problem.
-  expect(await retry('other')).toEqual({ problems: [], error: undefined });
+  expect(await retry('other')).toEqual({ problems: [], exitCode: 0 });
   const restart = await retry('stage');
   expect(restart.problems).toHaveLength(1);
-  expect(restart.error).toBeInstanceOf(Error);
+  expect(restart.exitCode).toBe(1);
 });
 
 test('reports the outcomes after which a stage a fire-only file starts would stop its item', async () => {

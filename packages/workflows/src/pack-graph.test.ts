@@ -13,11 +13,7 @@ import {
   packGraphSchema,
   packWorkflowIdentities,
 } from './pack-graph';
-import {
-  manifestBindingRefusals,
-  selfStartRefusal,
-  UNPROVIDED_BINDING_HINT,
-} from './pack-binding-rule';
+import { manifestBindingRefusals, selfStartRefusal } from './pack-binding-rule';
 import {
   packAsksSettledBindingSchema,
   packFireBindingSchema,
@@ -856,7 +852,7 @@ describe("a pack's bindings checked against its manifest", () => {
         {
           message:
             "Binding 'plan-after-triage' names workflow 'triage', which pack 'factory' does not provide.",
-          hint: UNPROVIDED_BINDING_HINT,
+          hint: expect.stringContaining('entrypoints its archon-plugin.json lists'),
         },
       ],
     });

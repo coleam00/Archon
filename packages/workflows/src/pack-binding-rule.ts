@@ -82,7 +82,7 @@ export interface PackBindingRefusal {
 }
 
 /** How to fix a binding to a workflow the pack does not provide, or a manifest that cannot be read. */
-export const UNPROVIDED_BINDING_HINT = `A pack copy dispatches only the entrypoints its ${PLUGIN_MANIFEST_FILE} lists: bind one of them, or list this workflow there.`;
+const UNPROVIDED_BINDING_HINT = `A pack copy dispatches only the entrypoints its ${PLUGIN_MANIFEST_FILE} lists: bind one of them, or list this workflow there.`;
 
 const SELF_START_HINT =
   'Start another stage, or add `run_ended.linked` when the stage should start on the linked items: a same-item self-start restarts the workflow on every such end.';
@@ -93,11 +93,25 @@ const SELF_START_HINT =
  * and each run-ended binding that starts the workflow whose end fires it. Undefined when
  * `dir` has no workflow-pack manifest or no valid declaration (an invalid one is a load
  * error of every workflow of the pack). Whether a listed workflow loaded is not
- * this rule's business. Throws when the manifest cannot be read.
+ * this rule's business. A manifest or declaration that cannot be read is one refusal, under
+ * `key` or `dir`.
  */
 export async function manifestBindingRefusals(
   dir: string,
   key?: string
+): Promise<{ key: string; refusals: PackBindingRefusal[] } | undefined> {
+  try {
+    return await readBindingRefusals(dir, key);
+  } catch (error) {
+    const message = (error as Error).message;
+    return { key: key ?? dir, refusals: [{ message, hint: UNPROVIDED_BINDING_HINT }] };
+  }
+}
+
+/** `manifestBindingRefusals`, throwing when the manifest or declaration cannot be read. */
+async function readBindingRefusals(
+  dir: string,
+  key: string | undefined
 ): Promise<{ key: string; refusals: PackBindingRefusal[] } | undefined> {
   const manifest = await readPackManifest(dir);
   if (manifest === undefined) return undefined;

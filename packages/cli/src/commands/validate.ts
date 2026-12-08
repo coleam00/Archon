@@ -43,7 +43,6 @@ import type { WorkflowPack } from '@archon/workflows/schemas/pack-settings';
 import {
   manifestBindingRefusals,
   rootPackDirs,
-  UNPROVIDED_BINDING_HINT,
   type PackBindingRefusal,
 } from '@archon/workflows/pack-binding-rule';
 import { PACK_DECLARATION_PATH } from '@archon/workflows/pack-settings';
@@ -547,13 +546,8 @@ async function packBindingResults(
   if (located !== undefined && !dirs.has(located)) dirs.set(located, undefined);
   const results: WorkflowValidationResult[] = [];
   for (const [dir, key] of dirs) {
-    try {
-      const found = await manifestBindingRefusals(dir, key);
-      if (found !== undefined) results.push(...refusalResult(found.key, found.refusals));
-    } catch (error) {
-      const message = (error as Error).message;
-      results.push(...refusalResult(key ?? dir, [{ message, hint: UNPROVIDED_BINDING_HINT }]));
-    }
+    const found = await manifestBindingRefusals(dir, key);
+    if (found !== undefined) results.push(...refusalResult(found.key, found.refusals));
   }
   return results;
 }
