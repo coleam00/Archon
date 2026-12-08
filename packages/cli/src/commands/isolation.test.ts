@@ -118,6 +118,8 @@ function liveRunBlocker(runStatus: WorkflowRunStatus): CheckoutHolder {
   };
 }
 
+/** The one reader a sweep builds; every removal check in the sweep must read through it. */
+const sweepTipsReader: CleanupRunLock.RemoteTipsReader = async () => [];
 const freeRemoval: CleanupRunLock.RemovalCheck = {
   blocker: null,
   released: null,
@@ -142,7 +144,7 @@ mock.module('@archon/core/services/cleanup/remove-environment', () => ({
 }));
 mock.module('@archon/core/services/cleanup/run-lock', () => ({
   listRemoteTips: mock(),
-  sweepRemoteTips: mock(() => async () => []),
+  sweepRemoteTips: mock(() => sweepTipsReader),
   checkOnRemoteRemoval: mock(),
   getCleanupRunLock: mock(),
   toUnpushedLock: mock(),
@@ -1311,6 +1313,8 @@ describe('isolationCleanupCommand', () => {
       remoteTips: expect.any(Function),
       staleDays: 7,
     });
+    const [settlement] = mockCheckRemoval.mock.calls.map(call => call[2]);
+    expect(settlement?.kind === 'stale' && settlement.remoteTips).toBe(sweepTipsReader);
     expect(mockRemoveEnvironment).toHaveBeenCalledWith(mockEnv, {
       release: { kind: 'stale', staleDays: 7 },
     });

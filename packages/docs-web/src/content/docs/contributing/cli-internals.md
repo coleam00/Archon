@@ -273,14 +273,17 @@ archon isolation cleanup [days] (default: 7)
   │
   ├─ findStaleEnvironments(days)
   │    └─ Filter provider = 'worktree'
-  │         └─ For each stale worktree:
-  │              ├─ Skip environments owned by resumable runs
-  │              ├─ Skip any with a commit no ref the remote advertises reaches
-  │              │    (getCleanupRunLock; one fetch and ls-remote per repository, never tracking refs)
-  │              └─ withCheckoutRemoval (removal claim, the checkout lease)
-  │                   ├─ Skip if anything holds it now (holder read inside the claim)
-  │                   └─ provider.destroy(path, options)
-  │                        └─ Mark destroyed only after complete removal
+  │         └─ For each stale worktree, the same owners as the server's stale sweep:
+  │              ├─ checkRemoval (stale settlement)
+  │              │    ├─ Skip any with uncommitted changes
+  │              │    ├─ Skip environments owned by resumable runs
+  │              │    └─ Skip any with a commit no ref the remote advertises reaches
+  │              │         (one fetch and ls-remote per repository, never tracking refs)
+  │              ├─ removeEnvironment (removal claim, the checkout lease)
+  │              │    ├─ Skip if anything holds it now (holder read inside the claim)
+  │              │    ├─ Skip if uncommitted changes appeared since the check
+  │              │    └─ provider.destroy; mark destroyed only after complete removal
+  │              └─ recordCleanupRemoval classifies the result: cleaned, skipped or failed
   │
   └─ cleanupContainerEnvironments(days), even when no worktrees are stale
        ├─ Skip containers owned by resumable runs
