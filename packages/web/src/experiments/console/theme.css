@@ -123,14 +123,6 @@
   letter-spacing: var(--tracking-console-heading);
 }
 
-/* Override the global `* { @apply border-border ... }` rule's effect inside
-   the console so bare borders pick up our charcoal border color. */
-.console-root *,
-.console-root *::before,
-.console-root *::after {
-  border-color: var(--border);
-}
-
 .console-root ::selection {
   background: var(--accent-ring);
   color: var(--text-primary);

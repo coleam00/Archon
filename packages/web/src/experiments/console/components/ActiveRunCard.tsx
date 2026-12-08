@@ -45,17 +45,17 @@ interface ActiveRunCardProps {
 
 type IdeEnv = ReturnType<typeof useIdeEnv>;
 
+// Only a quiet or stalled run is drawn amber, so it stands out; a selected card's accent wins.
 function cardClassName(quiet: boolean, selected: boolean): string {
   return `group relative cursor-pointer rounded-console-12 border px-4 pb-3.5 pt-3.25 transition-colors hover:bg-surface-hover focus-visible:outline-none ${
     quiet ? 'bg-warning/10' : 'bg-surface'
-  } ${selected ? 'ring-2 ring-accent-bright/40' : ''}`;
-}
-
-// Inline because the console scope's wildcard border-color rule repaints Tailwind
-// border utilities (see theme.css). Only a quiet or stalled run is drawn amber, so it stands out.
-function cardBorderColor(selected: boolean, quiet: boolean): string {
-  if (selected) return 'color-mix(in oklch, var(--accent-bright), transparent 30%)';
-  return quiet ? 'color-mix(in oklch, var(--warning), transparent 50%)' : 'var(--border)';
+  } ${
+    selected
+      ? 'border-accent-bright/70 ring-2 ring-accent-bright/40'
+      : quiet
+        ? 'border-warning/50'
+        : ''
+  }`;
 }
 
 function OpenInIdeButton({
@@ -100,10 +100,7 @@ function RunCardMeta({
   const status = stuck?.label ?? runStatusLabel(run);
   return (
     <div className="mt-1.25 flex min-h-5.5 flex-wrap items-center gap-x-2 gap-y-1 text-console-12 text-text-secondary">
-      <span
-        className="max-w-full truncate rounded-md border px-1.75 font-mono text-console-11 leading-4.5 text-text-secondary"
-        style={{ borderColor: 'var(--border-bright)' }}
-      >
+      <span className="max-w-full truncate rounded-md border border-border-bright px-1.75 font-mono text-console-11 leading-4.5 text-text-secondary">
         {run.workflow}
       </span>
       {/* The dot already says a run is running; the label is for every other state. */}
@@ -245,10 +242,7 @@ function RunCardDetails({
       {quietMinutes !== null ? (
         <RunQuietNote run={run} minutes={quietMinutes} className="mt-2.5" />
       ) : null}
-      <div
-        className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1.5 border-t pt-2.75 text-console-12 text-text-secondary"
-        style={{ borderColor: 'var(--border)' }}
-      >
+      <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1.5 border-t pt-2.75 text-console-12 text-text-secondary">
         {FOOTER_FACTS.map(({ key, icon: Icon, mono }) =>
           facts[key] !== undefined ? (
             <span
@@ -317,7 +311,6 @@ export function ActiveRunCard({
         }
       }}
       className={cardClassName(amber, selected)}
-      style={{ borderColor: cardBorderColor(selected, amber) }}
     >
       <div className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-start gap-x-3">
         <span className="mt-1.75 flex w-3.5 justify-center">

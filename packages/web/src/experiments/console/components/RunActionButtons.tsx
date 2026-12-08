@@ -38,10 +38,7 @@ export function AbandonButton({ busy, onClick }: ActionButtonProps): ReactElemen
       type="button"
       onClick={own(onClick)}
       disabled={busy !== null}
-      className="rounded-lg border bg-surface-elevated px-4.5 py-2.5 text-console-13 font-semibold text-text-secondary transition-colors hover:bg-surface-hover hover:text-text-primary disabled:opacity-50"
-      // Inline because the console scope's wildcard border-color rule
-      // repaints Tailwind border utilities (see theme.css).
-      style={{ borderColor: 'var(--border-bright)' }}
+      className="rounded-lg border border-border-bright bg-surface-elevated px-4.5 py-2.5 text-console-13 font-semibold text-text-secondary transition-colors hover:bg-surface-hover hover:text-text-primary disabled:opacity-50"
     >
       {busy === 'abandon' ? 'Abandoning…' : 'Abandon'}
     </button>

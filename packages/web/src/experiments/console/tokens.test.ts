@@ -49,10 +49,10 @@ test('console tokens preserve inherited line height, shared radii and decimal di
   expect(declarations('gap-4.5')).toContain('gap: calc(var(--spacing) * 4.5)');
 });
 
-test('the real console stylesheet resolves body and heading tracking tokens', async () => {
+async function compileConsoleStylesheet(): Promise<Awaited<ReturnType<typeof compile>>> {
   const source = readFileSync(new URL('../../index.css', import.meta.url), 'utf8');
   const consoleCss = readFileSync(new URL('./theme.css', import.meta.url), 'utf8');
-  const compiler = await compile(`${source}\n${consoleCss}`, {
+  return compile(`${source}\n${consoleCss}`, {
     async loadStylesheet(id) {
       if (id.startsWith('https://')) return { path: id, content: '', base: '' };
       const path = fileURLToPath(
@@ -61,7 +61,10 @@ test('the real console stylesheet resolves body and heading tracking tokens', as
       return { path, content: readFileSync(path, 'utf8'), base: dirname(path) };
     },
   });
-  const css = compiler.build([]);
+}
+
+test('the real console stylesheet resolves body and heading tracking tokens', async () => {
+  const css = (await compileConsoleStylesheet()).build([]);
   const variables = new Map(
     [...css.matchAll(/(--[\w-]+):\s*([^;]+);/g)].map(([, name, value]) => [name, value.trim()])
   );
@@ -76,4 +79,41 @@ test('the real console stylesheet resolves body and heading tracking tokens', as
     expect(reference).toBeDefined();
     expect(reference && variables.get(reference)).toBe(expected);
   }
+});
+
+// An unlayered declaration beats every layered one, so an unlayered console rule that sets
+// border-color would repaint every Tailwind border utility inside the console (#7171). The default border colour is
+// owned by index.css's `@layer base` rule, which resolves the console's own --border.
+test('the console stylesheet leaves border colour to layered rules, so border utilities apply', async () => {
+  const css = (await compileConsoleStylesheet()).build(['border', 'border-error/40']);
+  let unlayered = '';
+  let at = 0;
+  while (at < css.length) {
+    const layer = css.indexOf('@layer', at);
+    const open = layer < 0 ? -1 : css.indexOf('{', layer);
+    const statementEnd = layer < 0 ? -1 : css.indexOf(';', layer);
+    if (layer < 0 || open < 0) {
+      unlayered += css.slice(at);
+      break;
+    }
+    unlayered += css.slice(at, layer);
+    // `@layer a, b;` declares order and has no block.
+    if (statementEnd >= 0 && statementEnd < open) {
+      at = statementEnd + 1;
+      continue;
+    }
+    let depth = 1;
+    let end = open + 1;
+    for (; end < css.length && depth > 0; end++) {
+      if (css[end] === '{') depth++;
+      else if (css[end] === '}') depth--;
+    }
+    at = end;
+  }
+  const consoleRules = [...unlayered.matchAll(/([^{}]+)\{([^{}]*)\}/g)].filter(([, selector]) =>
+    selector.includes('.console-root')
+  );
+  expect(consoleRules.length).toBeGreaterThan(0);
+  expect(consoleRules.filter(([, , body]) => body.includes('border-color'))).toEqual([]);
+  expect(css).toContain('.border-error\\/40 {');
 });
