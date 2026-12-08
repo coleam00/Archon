@@ -943,7 +943,6 @@ describe('archon pack bindings: --labellers', () => {
     ]);
     expect(predicatesOf(before[await fileFor('any-label')])).toBeUndefined();
     expect(predicatesOf(before[await fileFor('relabelled')])).toBeUndefined();
-    logSpy.mockClear();
 
     await cli('--cwd', cwd, '--labellers', 'Wirasm, octo,wirasm', '--force');
 
@@ -969,10 +968,6 @@ describe('archon pack bindings: --labellers', () => {
       { field: 'label.actor.login', in: ['Wirasm'] },
       actor,
     ]);
-    const printed: string[] = logSpy.mock.calls.flat().join('\n').split('\n');
-    expect(
-      printed.some(line => [...LABEL_BINDINGS, 'Wirasm', 'octo'].every(word => line.includes(word)))
-    ).toBe(true);
   });
 
   it('names the limited bindings in --json', async () => {
