@@ -300,6 +300,7 @@ export type {
   WorkflowSource,
   WorkflowWithSource,
   DeclaredWorkflowConfig,
+  WorkflowOrigin,
 } from './workflow';
 
 export * from './workflow-run-listing';

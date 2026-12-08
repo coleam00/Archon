@@ -45,29 +45,31 @@ describe('getWorkflowGraph', () => {
     globalThis.fetch = originalFetch;
   });
 
-  test('projects wait nodes as wait rather than prompt', async () => {
-    globalThis.fetch = ((_input: RequestInfo | URL, _init?: RequestInit) =>
-      Promise.resolve(
+  test('reads the named workflow and projects wait nodes as wait rather than prompt', async () => {
+    const requested: string[] = [];
+    globalThis.fetch = ((input: RequestInfo | URL, _init?: RequestInit) => {
+      requested.push(String(input));
+      return Promise.resolve(
         new Response(
           JSON.stringify({
-            workflows: [
-              {
-                workflow: {
-                  name: 'await-checks',
-                  description: 'waits for checks',
-                  nodes: [{ id: 'checks', wait: { event: 'checks.complete', deadline_ms: 1000 } }],
-                },
-                source: 'project',
-              },
-            ],
+            workflow: {
+              name: 'await-checks',
+              description: 'waits for checks',
+              nodes: [{ id: 'checks', wait: { event: 'checks.complete', deadline_ms: 1000 } }],
+            },
+            filename: 'await-checks.yaml',
+            source: 'project',
           }),
           { status: 200, headers: { 'Content-Type': 'application/json' } }
         )
-      )) as typeof fetch;
+      );
+    }) as typeof fetch;
 
-    await expect(getWorkflowGraph('await-checks')).resolves.toEqual([
+    await expect(getWorkflowGraph('await-checks', '/repo')).resolves.toEqual([
       { id: 'checks', dependsOn: [], kind: 'wait' },
     ]);
+    expect(requested).toHaveLength(1);
+    expect(requested[0]).toContain('/api/workflows/await-checks?cwd=%2Frepo');
   });
 });
 

@@ -2,7 +2,12 @@ import { type ProviderRegistry } from '@archon/provider-contract';
 import { readFile, readdir, access, stat } from 'fs/promises';
 import { join, resolve } from 'path';
 import { PLUGIN_MANIFEST_FILE } from '@archon/plugin-manifest';
-import type { WorkflowDefinition, WorkflowLoadError, WorkflowSource } from '../schemas';
+import type {
+  WorkflowDefinition,
+  WorkflowLoadError,
+  WorkflowOrigin,
+  WorkflowSource,
+} from '../schemas';
 import { isIncludeDirective } from '../schemas';
 import { visitNodeTemplateSlots } from '../template-walker';
 import { PACK_DIR_REFERENCE } from '../workflow-variables';
@@ -49,7 +54,8 @@ export interface WorkflowParseContext {
  * cannot disagree.
  */
 export interface ParsedWorkflowFile {
-  filePath?: string;
+  /** Where the text was read; carried out of discovery on `WorkflowWithSource.origin`. */
+  origin: WorkflowOrigin;
   workflow: WorkflowDefinition;
   /** Empty for a clean file. */
   parseWarnings: readonly string[];
@@ -221,7 +227,7 @@ async function loadDirEntry(
   into.workflows.set(entry, {
     workflow: result.workflow,
     parseWarnings: result.warnings,
-    filePath: resolve(entryPath),
+    origin: { kind: 'file', path: resolve(entryPath) },
   });
   getLog().debug({ workflowName: result.workflow.name, dirPath }, 'workflow_loaded');
 }
@@ -336,7 +342,7 @@ async function loadPackWorkflowFile(
     parsed: {
       workflow: parsed.workflow,
       parseWarnings: [...parsed.warnings, ...packContext.declarationWarnings],
-      filePath: resolve(path, filename),
+      origin: { kind: 'file', path: resolve(path, filename) },
     },
   };
 }

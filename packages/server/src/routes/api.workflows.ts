@@ -10,7 +10,6 @@ import { findCommandFiles } from '@archon/core/utils/commands';
 import {
   getWorkflowFolderSearchPaths,
   getCommandFolderSearchPaths,
-  getBundledWorkflowsPath,
   getHomeCommandsPath,
   getHomeWorkflowsPath,
   isPathInside,
@@ -18,12 +17,20 @@ import {
 } from '@archon/paths';
 import { providerRegistry } from '@archon/providers';
 import { discoverWorkflowsWithConfig } from '@archon/workflows/workflow-discovery';
+import { readWorkflowOrigin } from '@archon/workflows/workflow-origin';
 import { parseWorkflow } from '@archon/workflows/loader';
+import {
+  findWorkflowLoadError,
+  type WorkflowLoadError,
+  type WorkflowLoadResult,
+  type WorkflowOrigin,
+  type WorkflowWithSource,
+} from '@archon/workflows/schemas/workflow';
 import { resolveWorkflowName } from '@archon/workflows/router';
 import { isValidWorkflowName } from '@archon/workflows/command-validation';
 import { validateWorkflowResources, type ValidationIssue } from '@archon/workflows/validator';
 import { workflowValidationConfig } from '@archon/workflows/validation-config';
-import { BUNDLED_COMMANDS, isBinaryBuild } from '@archon/workflows/defaults';
+import { BUNDLED_COMMANDS } from '@archon/workflows/defaults';
 import { resolveRunActor } from './api-request-auth';
 import {
   apiError,
@@ -35,16 +42,9 @@ import {
 } from './api-route-kit';
 import {
   authoredForm,
-  findBundledWorkflow,
-  findFlatWorkflowAt,
-  findPackagedWorkflowAt,
-  findProjectWorkflowAt,
-  findWorkflowAt,
-  isBundledWorkflowsRoot,
-  PackagedWorkflowFolderError,
-} from './workflow-files';
-import type { RawWorkflowFile, WorkflowFile } from './workflow-files';
-import { serializeWorkflowPreservingText, WorkflowReadBackError } from './workflow-yaml';
+  serializeWorkflowPreservingText,
+  WorkflowReadBackError,
+} from './workflow-yaml';
 import {
   workflowListResponseSchema,
   workflowLoadErrorSchema,
@@ -203,34 +203,75 @@ async function resolveWorkingDir(cwd: string | undefined): Promise<WorkingDir> {
 }
 
 /**
- * The workflows folder PUT and DELETE write to. A project target keeps its root, so an
- * existing workflow of a pack folder project is found where discovery lists it.
+ * The scope PUT and DELETE act on: the folder a new workflow is created in, and the
+ * project discovery reads to find an existing one. A global target discovers with no
+ * project, so a home workflow a project file shadows is still the one it acts on.
  */
 interface WorkflowTarget {
   source: 'project' | 'global';
   dir: string;
-  projectRoot?: string;
-}
-
-/** The existing workflow file a PUT or DELETE of `name` acts on. */
-function findTargetWorkflow(target: WorkflowTarget, name: string): Promise<RawWorkflowFile | null> {
-  return target.projectRoot !== undefined && !isBundledWorkflowsRoot(target.dir)
-    ? findProjectWorkflowAt(target.projectRoot, name)
-    : findWorkflowAt(target.dir, name);
+  discoveryCwd: string | null;
 }
 
 async function resolveWorkflowTarget(
   query: z.infer<typeof workflowTargetQuerySchema>
 ): Promise<WorkflowTarget | { error: string }> {
-  if (query.source === 'global') return { source: 'global', dir: getHomeWorkflowsPath() };
+  if (query.source === 'global') {
+    return { source: 'global', dir: getHomeWorkflowsPath(), discoveryCwd: null };
+  }
   const workingDir = await resolveWorkingDir(query.cwd);
   if (!workingDir.valid) return { error: INVALID_CWD };
   const projectRoot = workingDir.path || getArchonHome();
   return {
     source: 'project',
     dir: join(projectRoot, getWorkflowFolderSearchPaths()[0]),
-    projectRoot,
+    discoveryCwd: projectRoot,
   };
+}
+
+/**
+ * The workflows of a project, or with no project (`null`) the bundled and home ones.
+ * The list and every by-name route read this one result, so a name resolves to what
+ * the list shows.
+ */
+function discover(cwd: string | null): Promise<WorkflowLoadResult> {
+  return discoverWorkflowsWithConfig(cwd, loadConfig, providerRegistry);
+}
+
+/** What discovery holds for a name: its workflow, its load error, or nothing. */
+type WorkflowByName =
+  | { kind: 'workflow'; entry: WorkflowWithSource }
+  | { kind: 'invalid'; error: WorkflowLoadError }
+  | { kind: 'missing' };
+
+function workflowByName(result: WorkflowLoadResult, name: string): WorkflowByName {
+  const hit = resolveWorkflowName(
+    name,
+    result.workflows.map(entry => entry.workflow)
+  );
+  const entry = hit && result.workflows.find(candidate => candidate.workflow === hit);
+  if (entry) return { kind: 'workflow', entry };
+  const error = findWorkflowLoadError(result.errors, name);
+  return error ? { kind: 'invalid', error } : { kind: 'missing' };
+}
+
+/** Where discovery read `entry`. Discovery sets it on every workflow it loads. */
+function originOf(entry: WorkflowWithSource): WorkflowOrigin {
+  if (entry.origin === undefined) {
+    throw new Error(`Discovered workflow '${entry.workflow.name}' has no origin`);
+  }
+  return entry.origin;
+}
+
+/** The file a PUT or DELETE may change: a workflow discovery found in the target's own scope. */
+function targetFile(found: WorkflowByName, target: WorkflowTarget): string | undefined {
+  if (found.kind !== 'workflow' || found.entry.source !== target.source) return undefined;
+  const origin = originOf(found.entry);
+  // Project and home workflows are always read from a file; only bundled ones are embedded.
+  if (origin.kind !== 'file') {
+    throw new Error(`Workflow '${found.entry.workflow.name}' of a user scope has no file`);
+  }
+  return origin.path;
 }
 
 /**
@@ -251,11 +292,7 @@ async function resolveRecommendedWorkflows(
   return [...recommended];
 }
 
-type DiscoveredWorkflow = Awaited<
-  ReturnType<typeof discoverWorkflowsWithConfig>
->['workflows'][number];
-
-function workflowListEntry(ws: DiscoveredWorkflow): Record<string, unknown> {
+function workflowListEntry(ws: WorkflowWithSource): Record<string, unknown> {
   return {
     // Display shows what the AUTHOR wrote. Composition collapses workflow-level
     // node config onto the nodes and removes it (#1764), so the declared values are
@@ -276,11 +313,7 @@ async function listWorkflows(c: Context, workingDir: string | undefined): Promis
   // pass null to discovery so it returns bundled + home-scoped workflows.
   // This avoids a misleading empty state on first run, before any project
   // is registered, when bundled defaults are present
-  const result = await discoverWorkflowsWithConfig(
-    workingDir ?? null,
-    loadConfig,
-    providerRegistry
-  );
+  const result = await discover(workingDir ?? null);
   const discoveredNames = new Set(result.workflows.map(ws => ws.workflow.name));
   return c.json({
     workflows: result.workflows.map(workflowListEntry),
@@ -292,123 +325,24 @@ async function listWorkflows(c: Context, workingDir: string | undefined): Promis
   });
 }
 
-/**
- * An installed workflow (`owner/plugin:entrypoint`) has no file under a project or
- * home tree to find by name; it resolves through the catalog, by the same rule the
- * CLI and chat use for a qualified name. Any other name, including a legacy file
- * whose name contains `:`, is left to the file lookups.
- */
-async function findInstalledWorkflow(
-  name: string,
-  workingDir: string | undefined
-): Promise<Record<string, unknown> | undefined> {
-  if (!name.includes(':')) return undefined;
-  const { workflows } = await discoverWorkflowsWithConfig(
-    workingDir ?? null,
-    loadConfig,
-    providerRegistry
-  );
-  const hit = resolveWorkflowName(
-    name,
-    workflows.filter(entry => entry.source === 'installed').map(entry => entry.workflow)
-  );
-  const entry = hit && workflows.find(candidate => candidate.workflow === hit);
-  if (!entry) return undefined;
-  return {
-    workflow: Object.assign({}, entry.workflow, entry.declared),
-    filename: entry.workflow.name,
-    source: entry.source,
-  };
-}
-
-/** One place GET /api/workflows/:name looks for a workflow file. */
-interface WorkflowLookup {
-  source: WorkflowSource;
-  /** Prefix of the 500 returned when the file found here does not parse. */
-  invalidLabel: string;
-  /** Log event and message for a failed read; absent lets the error reach the route's catch. */
-  readFailure?: { event: string; message: string };
-  find(): Promise<WorkflowFile | null>;
-}
-
-/** The workflow lookups in discovery order: project, home, bundled, then source defaults. */
-function workflowLookups(name: string, workingDir: string | undefined): WorkflowLookup[] {
-  const lookups: WorkflowLookup[] = [];
-  if (workingDir) {
-    const projectWorkflowsRoot = join(workingDir, getWorkflowFolderSearchPaths()[0]);
-    lookups.push({
-      source: 'project',
-      invalidLabel: 'Workflow file is invalid',
-      readFailure: { event: 'workflow.fetch_failed', message: 'Failed to read workflow' },
-      // A source checkout's own bundled packs are found, and fail, as bundled, below.
-      find: () =>
-        isBundledWorkflowsRoot(projectWorkflowsRoot)
-          ? findFlatWorkflowAt(projectWorkflowsRoot, name)
-          : findProjectWorkflowAt(workingDir, name),
-    });
-  }
-  lookups.push(
-    {
-      source: 'global',
-      invalidLabel: 'Home workflow file is invalid',
-      readFailure: {
-        event: 'workflow.fetch_home_failed',
-        message: 'Failed to read home-scoped workflow',
-      },
-      find: () => findWorkflowAt(getHomeWorkflowsPath(), name),
-    },
-    {
-      source: 'bundled',
-      invalidLabel: 'Bundled workflow is invalid',
-      find: async () => findBundledWorkflow(name),
-    }
-  );
-  if (!isBinaryBuild()) {
-    lookups.push({
-      source: 'bundled',
-      invalidLabel: 'Default workflow is invalid',
-      readFailure: {
-        event: 'workflow.fetch_default_failed',
-        message: 'Failed to read default workflow',
-      },
-      find: () => findPackagedWorkflowAt(getBundledWorkflowsPath(), name),
-    });
-  }
-  return lookups;
-}
-
 async function getWorkflowDefinition(
   c: Context,
   name: string,
   workingDir: string | undefined
 ): Promise<Response> {
-  const installed = await findInstalledWorkflow(name, workingDir);
-  if (installed) return c.json(installed);
-
-  for (const lookup of workflowLookups(name, workingDir)) {
-    let hit: WorkflowFile | null;
-    try {
-      hit = await lookup.find();
-    } catch (err) {
-      if (err instanceof PackagedWorkflowFolderError) {
-        return apiError(c, 500, `${lookup.invalidLabel}: ${err.message}`);
-      }
-      if (!lookup.readFailure) throw err;
-      getLog().error({ err, name }, lookup.readFailure.event);
-      return apiError(c, 500, lookup.readFailure.message);
-    }
-    if (!hit) continue;
-    if (hit.parsed.error) {
-      return apiError(c, 500, `${lookup.invalidLabel}: ${hit.parsed.error.error}`);
-    }
-    return c.json({
-      workflow: hit.parsed.workflow,
-      authored: authoredForm(hit.content),
-      filename: hit.filename,
-      source: lookup.source,
-    });
+  const found = workflowByName(await discover(workingDir ?? null), name);
+  if (found.kind === 'missing') return apiError(c, 404, `Workflow not found: ${name}`);
+  if (found.kind === 'invalid') {
+    return apiError(c, 500, `Workflow file is invalid: ${found.error.error}`);
   }
-  return apiError(c, 404, `Workflow not found: ${name}`);
+  const { entry } = found;
+  const workflow = Object.assign({}, entry.workflow, entry.declared);
+  // An installed workflow is read through its pack and edited there, not in the builder.
+  if (entry.source === 'installed') {
+    return c.json({ workflow, filename: entry.workflow.name, source: entry.source });
+  }
+  const { filename, content } = await readWorkflowOrigin(originOf(entry));
+  return c.json({ workflow, authored: authoredForm(content), filename, source: entry.source });
 }
 
 async function saveWorkflowFile(
@@ -417,11 +351,18 @@ async function saveWorkflowFile(
   target: WorkflowTarget,
   definition: z.infer<typeof saveWorkflowBodySchema>['definition']
 ): Promise<Response> {
-  const existing = await findTargetWorkflow(target, name);
-  if (existing?.packaged === true && isBundledWorkflowsRoot(target.dir)) {
-    return apiError(c, 400, `Cannot overwrite bundled default workflow: ${name}`);
+  const found = workflowByName(await discover(target.discoveryCwd), name);
+  if (found.kind === 'invalid') {
+    return apiError(c, 500, 'Failed to save workflow', found.error.error);
   }
-  const filePath = existing?.absolutePath ?? join(target.dir, `${name}.yaml`);
+  // A workflow of another scope (bundled, installed, the other user scope) is not
+  // changed here: saving it to this target creates this scope's own `<name>.yaml`.
+  const existingPath = targetFile(found, target);
+  const existing =
+    existingPath === undefined
+      ? undefined
+      : await readWorkflowOrigin({ kind: 'file', path: existingPath });
+  const filePath = existingPath ?? join(target.dir, `${name}.yaml`);
 
   // Serialize over the file on disk so the file keeps its comments and anchors
   let yamlContent: string;
@@ -458,38 +399,26 @@ async function saveWorkflowFile(
   });
 }
 
-/**
- * Remove both `.yaml` and `.yml` variants (discovery accepts either), so a twin
- * file can't stay active after a reported deletion. True when either existed.
- */
-async function unlinkWorkflowFiles(dir: string, name: string): Promise<boolean> {
-  let deleted = false;
-  for (const ext of ['yaml', 'yml']) {
-    try {
-      await unlink(join(dir, `${name}.${ext}`));
-      deleted = true;
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
-    }
-  }
-  return deleted;
-}
-
 async function deleteWorkflowFiles(
   c: Context,
   name: string,
   target: WorkflowTarget
 ): Promise<Response> {
-  const existing = await findTargetWorkflow(target, name);
-  if (existing?.packaged === true) {
-    if (isBundledWorkflowsRoot(target.dir)) {
-      return apiError(c, 400, `Cannot delete bundled default workflow: ${name}`);
+  const found = workflowByName(await discover(target.discoveryCwd), name);
+  if (found.kind === 'invalid') {
+    return apiError(c, 500, 'Failed to delete workflow', found.error.error);
+  }
+  const filePath = targetFile(found, target);
+  if (filePath !== undefined) {
+    // A packaged workflow is its whole `<pack>/<workflow>/` folder.
+    if (found.kind === 'workflow' && found.entry.workflow.pack !== undefined) {
+      await rm(dirname(filePath), { recursive: true });
+    } else {
+      await unlink(filePath);
     }
-    await rm(dirname(existing.absolutePath), { recursive: true });
     return c.json({ deleted: true, name });
   }
-  if (await unlinkWorkflowFiles(target.dir, name)) return c.json({ deleted: true, name });
-  if (target.source === 'project' && findBundledWorkflow(name) !== null) {
+  if (found.kind === 'workflow' && found.entry.source === 'bundled') {
     return apiError(c, 400, `Cannot delete bundled default workflow: ${name}`);
   }
   return apiError(c, 404, `Workflow not found: ${name}`);
@@ -658,9 +587,6 @@ export function registerWorkflowDefinitionRoutes(app: OpenAPIHono): void {
     try {
       return await saveWorkflowFile(c, name, target, definition);
     } catch (error) {
-      if (error instanceof PackagedWorkflowFolderError) {
-        return apiError(c, 500, 'Failed to save workflow', error.message);
-      }
       const err = error instanceof Error ? error : new Error(String(error));
       getLog().error({ err, name }, 'workflow.save_failed');
       return apiError(c, 500, 'Failed to save workflow');
@@ -680,9 +606,6 @@ export function registerWorkflowDefinitionRoutes(app: OpenAPIHono): void {
     try {
       return await deleteWorkflowFiles(c, name, target);
     } catch (err) {
-      if (err instanceof PackagedWorkflowFolderError) {
-        return apiError(c, 500, 'Failed to delete workflow', err.message);
-      }
       getLog().error({ err, name }, 'workflow.delete_failed');
       return apiError(c, 500, 'Failed to delete workflow');
     }

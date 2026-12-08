@@ -563,6 +563,15 @@ export interface DeclaredWorkflowConfig {
   readonly effort?: EffortLevel;
 }
 
+/**
+ * Where discovery read a workflow's text: an absolute file path, or the key of an
+ * embedded bundled default (`BUNDLED_WORKFLOWS`) in a compiled binary. In-memory only;
+ * no API response or persisted shape carries it.
+ */
+export type WorkflowOrigin =
+  | { readonly kind: 'file'; readonly path: string }
+  | { readonly kind: 'embedded'; readonly key: string };
+
 /** A workflow definition paired with its discovery source. */
 export interface WorkflowWithSource {
   readonly workflow: ResolvedWorkflow;
@@ -575,6 +584,11 @@ export interface WorkflowWithSource {
   readonly parseWarnings?: readonly string[];
   /** What the author declared at workflow level, for display. @see DeclaredWorkflowConfig */
   readonly declared?: DeclaredWorkflowConfig;
+  /**
+   * Where discovery read this workflow. Discovery sets it on every workflow it loads;
+   * it is absent only on entries built by hand (tests, fixtures).
+   */
+  readonly origin?: WorkflowOrigin;
 }
 
 /**
