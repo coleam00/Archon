@@ -124,6 +124,10 @@ test('drains admit read-only starts together, hold a start that may mutate behin
     'readonly',
     'second',
   ]);
+  // Readers share the checkout, not the slot: one unit admits only the first.
+  expect(drainableStarts({ ...slot(), capacity: 1, queue }, 'host').map(start => start.id)).toEqual(
+    ['readonly']
+  );
   // A foreign holder holds only the start that may mutate.
   const occupied = {
     ...slot(),
