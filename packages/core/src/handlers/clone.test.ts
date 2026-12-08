@@ -615,11 +615,11 @@ describe('cloneRepository', () => {
     test('uses App credentials for inspection and installs the helper before explicit branch validation', async () => {
       const syntax = spyOn(gitUtils, 'validateBranchName').mockResolvedValue(undefined);
       const remote = spyOn(gitUtils, 'getDefaultRemote').mockResolvedValue('origin');
-      const inspection = spyOn(gitUtils, 'inspectRemoteBranches').mockResolvedValue({
+      const inspection = spyOn(gitUtils, 'inspectRemoteDefaultBranch').mockResolvedValue({
         status: 'available',
         defaultBranch: gitUtils.toBranchName('dev'),
-        branches: [gitUtils.toBranchName('dev')],
       });
+      const branchCheck = spyOn(gitUtils, 'inspectRemoteBranch');
       try {
         await inspectProjectBaseBranch({ url: 'https://github.com/owner/repo.git' }, options);
         expect(inspection).toHaveBeenCalledWith({
@@ -630,16 +630,13 @@ describe('cloneRepository', () => {
         expect(mockEnsureProjectStructure).not.toHaveBeenCalled();
         expect(mockCreateCodebase).not.toHaveBeenCalled();
         expect(helper).not.toHaveBeenCalled();
-        inspection.mockImplementation(async () => {
+        branchCheck.mockImplementation(async () => {
           expect(helper).toHaveBeenCalled();
           expect(mockCreateCodebase).not.toHaveBeenCalled();
-          return {
-            status: 'available',
-            defaultBranch: gitUtils.toBranchName('dev'),
-            branches: [gitUtils.toBranchName('dev')],
-          };
+          return { status: 'available', exists: true };
         });
         await cloneRepository('https://github.com/owner/repo', { ...options, baseBranch: 'dev' });
+        expect(branchCheck).toHaveBeenCalledWith(expect.objectContaining({ kind: 'local' }), 'dev');
         getInstallationToken.mockRejectedValue(new AppNotInstalledError('owner', 'repo'));
         await expect(
           inspectProjectBaseBranch({ url: 'https://github.com/owner/repo' }, options)
@@ -648,16 +645,16 @@ describe('cloneRepository', () => {
         syntax.mockRestore();
         remote.mockRestore();
         inspection.mockRestore();
+        branchCheck.mockRestore();
       }
     });
   });
 
   test('GitHub remote inspection uses password credentials without changing the URL', async () => {
     process.env.GH_TOKEN = 'inspection-token';
-    const inspection = spyOn(gitUtils, 'inspectRemoteBranches').mockResolvedValue({
+    const inspection = spyOn(gitUtils, 'inspectRemoteDefaultBranch').mockResolvedValue({
       status: 'available',
       defaultBranch: gitUtils.toBranchName('main'),
-      branches: [gitUtils.toBranchName('main')],
     });
     try {
       await inspectProjectBaseBranch({ url: 'https://github.com/owner/repo.git' });
@@ -693,10 +690,9 @@ describe('cloneRepository', () => {
   test('an unknown explicit branch removes only the new clone and leaves registration retryable', async () => {
     const syntax = spyOn(gitUtils, 'validateBranchName').mockResolvedValue(undefined);
     const remote = spyOn(gitUtils, 'getDefaultRemote').mockResolvedValue('origin');
-    const inspection = spyOn(gitUtils, 'inspectRemoteBranches').mockResolvedValue({
+    const inspection = spyOn(gitUtils, 'inspectRemoteBranch').mockResolvedValue({
       status: 'available',
-      defaultBranch: gitUtils.toBranchName('dev'),
-      branches: [gitUtils.toBranchName('dev')],
+      exists: false,
     });
     try {
       await expect(

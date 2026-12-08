@@ -1,4 +1,3 @@
-import { ParentStatusReadError } from '../../../parent-status-read';
 import {
   structuredOutputCorrectionBlock,
   structuredOutputMaxReasks,
@@ -10,7 +9,7 @@ import {
 } from '../../ai-turn';
 import type { ProviderFailure } from '@archon/provider-contract';
 import { createStallMessenger } from '../../../stall-message';
-import type { NodeExecutionResult } from '../../../node-record-serialization';
+import { serializeNodeOutput, type NodeExecutionResult } from '../../../node-record-serialization';
 import type { NodeFailureKind } from '../../../schemas/node-execution';
 import { STEP_IDLE_TIMEOUT_MS } from '../../../utils/idle-timeout';
 import { substituteWorkflowVariables } from '../../../workflow-variables';
@@ -20,14 +19,20 @@ import { safeSendMessage } from '../../../platform-messages';
 import { getLog } from '../../log';
 import { sumTokenUsage } from '../../usage';
 import { resolveRunInputs, nodeTemplateReferences } from '../../references';
-import { shouldContinueStreamingForStatus } from '../../run-control';
+import { readRunStatusAtBoundary, shouldContinueStreamingForStatus } from '../../run-control';
 import {
   createAttemptState,
   runStreamPass,
   type AgentAttemptState,
   type AgentPassContext,
 } from '../agent/agent-stream';
-import { failLoopNode, loopSpend, type LoopRun, type LoopState } from './loop-state';
+import {
+  loopFailureRecord,
+  loopSpend,
+  preserveInterruptedLoopUsage,
+  type LoopRun,
+  type LoopState,
+} from './loop-state';
 import {
   failed,
   failedStream,
@@ -132,19 +137,21 @@ export async function runIterationAttempts(
   const correction = newCorrection();
   for (; ; retry.attempt++) {
     if (retry.attempt > 0) {
-      const status = await ctx.deps.store
-        .getWorkflowRunStatus(ctx.workflowRun.id)
-        .catch((cause: unknown) => {
-          throw new ParentStatusReadError(ctx.workflowRun.id, run.node.id, cause);
-        });
+      const status = await readRunStatusAtBoundary(ctx.deps.store, ctx.workflowRun.id, run.node.id);
       if (!shouldContinueStreamingForStatus(status)) {
+        // A stop during the retry backoff leaves the loop between attempts, as an agent
+        // node's retry loop does: its spend is kept as usage and no failure is recorded.
+        // The result still carries the execution, which the run's usage total reads.
+        await preserveInterruptedLoopUsage(run, state);
         return failed(
-          await failLoopNode(ctx, run.node.id, state, `Workflow ${status ?? 'deleted'}`, {
-            failureKind: 'cancelled',
-            ...loopSpend(state),
-            loopIterations: i - 1,
-            data: { status: status ?? 'deleted', iteration: i },
-          })
+          serializeNodeOutput(
+            loopFailureRecord(state, `Workflow ${status ?? 'deleted'}`, {
+              failureKind: 'cancelled',
+              ...loopSpend(state),
+              loopIterations: i - 1,
+              data: { status: status ?? 'deleted', iteration: i },
+            })
+          )
         );
       }
     }

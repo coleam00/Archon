@@ -16,6 +16,7 @@ import { type MAINTAINED_PROVIDER_IDS } from '@archon/provider-contract';
 import { chatPluginDescriptorSchema } from '@archon/chat-contract/descriptor';
 import { releaseAsset } from '@archon/paths/release-asset';
 import { providerPluginDescriptorSchema } from '@archon/provider-contract/plugin/wire';
+import { isRecord } from '@archon/paths/record';
 
 export function maintainedProviderPluginId(id: (typeof MAINTAINED_PROVIDER_IDS)[number]): string {
   return `${FIRST_PARTY_PLUGIN_REPO}/plugins/provider-${id}`;
@@ -212,10 +213,6 @@ function unknownKeys(
       ? unknownKeys(inner, child, `${prefix}${key}.`)
       : [];
   });
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 export type ChatManifest = z.infer<typeof chatManifestSchema>;

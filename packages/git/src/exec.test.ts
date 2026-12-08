@@ -1,6 +1,13 @@
 // @archon-test-windows
 import { afterEach, describe, expect, it } from 'bun:test';
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { registerSecret } from '@archon/paths/credential-redaction';
+import { trackTempRoots } from '@archon/paths/test-utils';
 import { execFileAsync, resolveBashPath } from './exec';
+
+const trackTempRoot = trackTempRoots();
 
 describe('resolveBashPath -- platform-aware bash binary resolution (#1326)', () => {
   const originalEnv = process.env.ARCHON_BASH_PATH;
@@ -85,5 +92,21 @@ describe('execFileAsync stdin delivery', () => {
         timeout: 200,
       })
     ).rejects.toMatchObject({ killed: true, code: null });
+  });
+});
+
+describe('execFileAsync git failures', () => {
+  it('masks a registered token the failed command and its output repeat', async () => {
+    // Not in the env, not URL userinfo and not a per-call credential: only registration masks it.
+    const token = 'registered-git-token-0123456789';
+    registerSecret(token);
+    const cwd = trackTempRoot(mkdtempSync(join(tmpdir(), 'archon-git-redaction-')));
+    const failure = await execFileAsync('git', ['rev-parse', '--verify', `${token}^{commit}`], {
+      cwd,
+    }).catch((error: unknown) => error);
+    expect(failure).toBeInstanceOf(Error);
+    const shown = Bun.inspect(failure, { depth: 10 });
+    expect(shown.includes(token)).toBe(false);
+    expect(shown).toContain('[REDACTED]');
   });
 });

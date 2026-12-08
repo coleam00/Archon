@@ -1,5 +1,6 @@
 import type { Octokit } from '@octokit/rest';
 import type { GitHubAuth } from '@archon/core';
+import { isRecord } from '@archon/paths/record';
 
 type CreateCommentArgs = NonNullable<Parameters<Octokit['rest']['issues']['createComment']>[0]>;
 type ListCommentsArgs = NonNullable<Parameters<Octokit['rest']['issues']['listComments']>[0]>;
@@ -113,10 +114,6 @@ export interface CheckRunCompletedEvent {
   repository: { full_name: string };
   sender?: { login: string };
   installation?: { id: number };
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 export function isCheckRunCompletedEvent(value: unknown): value is CheckRunCompletedEvent {

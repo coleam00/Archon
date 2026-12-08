@@ -124,10 +124,10 @@ export { toError } from './utils/error';
 export {
   createGitHubAppAuthProvider,
   loadGitHubAppConfig,
-  installCredentialHelper,
   AppNotInstalledError,
   AppPrivateKeyError,
   type IGitHubAppAuthProvider,
+  type TokenProject,
   type GitHubAuth,
   isPerUserGitHubEnabled,
   loadDeviceFlowConfig,
@@ -149,7 +149,6 @@ export { GithubIdentityConflictError } from './db/users';
 
 // Per-user AI-provider credentials
 export {
-  isPerUserProviderKeysEnabled,
   assertProviderKeysKeyAtBoot,
   LEGACY_VENDOR_ALIASES,
   normalizeCredentialVendor,
@@ -163,6 +162,7 @@ export {
   pollOAuth,
   type AgentCredentialStatus,
   type AgentCredentialMatrixEntry,
+  type AgentReadiness,
 } from './credentials';
 export {
   listUserProviderKeys,

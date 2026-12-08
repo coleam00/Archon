@@ -48,6 +48,7 @@ mock.module('./console/skills', () => ({
   answerAttentionItem: mock(),
   endTurnRequest: mock(),
   cancelConversation: mock(),
+  checkAgentCredential: mock(),
 }));
 const addProjectDialogComponent = (await import('./console/components/AddProjectDialog'))
   .AddProjectDialog;

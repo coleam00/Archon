@@ -32,6 +32,7 @@ import {
   type SourceReceiptAcceptance,
 } from '../schemas/resource-start';
 import { keepHandedOff } from './handed-off-worktree';
+import { readRunStatusAtBoundary } from './run-control';
 import { packWakeTakesCheckout } from '../pack-graph';
 import { resolveRunInputs } from './references';
 import { logWorkflowComplete, logWorkflowError, type WorkflowUsage } from '../logger';
@@ -744,7 +745,11 @@ export async function skipIfStatusChanged(
   workflowRun: WorkflowRun,
   logEvent: string
 ): Promise<boolean> {
-  const status = await deps.store.getWorkflowRunStatus(workflowRun.id);
+  const status = await readRunStatusAtBoundary(
+    deps.store,
+    workflowRun.id,
+    workflowRun.workflow_name
+  );
   if (status === 'running') return false;
   getLog().info({ workflowRunId: workflowRun.id, status: status ?? 'deleted' }, logEvent);
   if (status !== 'paused') {

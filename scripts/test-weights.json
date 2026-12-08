@@ -439,7 +439,6 @@
     "src/auth/config.test.ts": 0.1,
     "src/auth/instance.test.ts": 0.1,
     "src/bin.test.ts": 0.2,
-    "src/boot/claude-auth-posture.test.ts": 15.1,
     "src/chat-host/attention-destination.test.ts": 0.6,
     "src/chat-host/attention-route.integration.test.ts": 1.1,
     "src/chat-host/inbound.test.ts": 1.1,

@@ -25,6 +25,7 @@ import {
 } from './node-record-serialization';
 import {
   executionLifecycleSchema,
+  executionSpendSchema,
   nodeExecutionMetadataSchema,
   type NodeExecutionRecord,
 } from './schemas/node-execution';
@@ -81,6 +82,26 @@ const record = (): NodeExecutionRecord => ({
     approvalDecision: 'approve',
     expr: '$draft.output',
   },
+});
+
+describe('stored cost compatibility', () => {
+  it('still reads a negative provider cost an older writer stored', () => {
+    // Older writers stored any finite cost. The record stays readable; the accounting
+    // readers (attemptSpend, the usage fold) decide it does not count.
+    const stored = { source: 'provider', value: -0.5 } as const;
+    const { spend } = finishNodeExecution(
+      startNodeExecution({
+        runId: 'run',
+        path: 'a',
+        node: { id: 'a', kind: 'agent', source: { kind: 'inline', prompt: 'p' } },
+        invocation: newNodeInvocation(),
+        provider: 'claude',
+      }),
+      { status: 'completed' },
+      {}
+    );
+    expect(executionSpendSchema.parse({ ...spend, costUsd: stored }).costUsd).toEqual(stored);
+  });
 });
 
 describe('node record serializers', () => {

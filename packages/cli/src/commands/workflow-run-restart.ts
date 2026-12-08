@@ -3,8 +3,9 @@ import {
   readCheckoutHandoff,
   readPrHead,
 } from '@archon/workflows/schemas/resource-start';
+import type { JsonValue } from '@archon/workflows/output-ref';
 import {
-  SUBRUN_METADATA_KEYS,
+  readSubrunMetadata,
   readWorkflowSourceState,
 } from '@archon/workflows/schemas/run-metadata';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
@@ -23,7 +24,12 @@ export type RestartLane =
 export interface RunRestart {
   workflowName: string;
   userMessage: string;
-  inputs: Record<string, string> | undefined;
+  /**
+   * The run's logical input values (`readSubrunMetadata`), so a number or boolean a binding
+   * started it with stays one. A row that recorded only the text map gives its text, which
+   * is what its first run saw.
+   */
+  inputs: Record<string, JsonValue> | undefined;
   /** The explicit `--workflow-source` the run's definitions were read from, if any. */
   workflowSource: string | undefined;
   /** The base branch the run's definitions were read from, if they came from a base. */
@@ -33,10 +39,10 @@ export interface RunRestart {
 
 /**
  * The start a run's record describes. Throws when the record cannot say where the run was
- * meant to start: a malformed hand-off, an unreadable source record, or inputs not stored
- * as text. Restarting without them would run something other than what was started. A run
- * started on a pull request's head is refused too: a restart has no lane that fetches it,
- * so it would run on the base branch instead.
+ * meant to start: a malformed hand-off or an unreadable source record. Restarting without
+ * them would run something other than what was started. A run started on a pull request's
+ * head is refused too: a restart has no lane that fetches it, so it would run on the base
+ * branch instead.
  */
 export function restartOfRun(run: WorkflowRun): RunRestart {
   const prHead = readPrHead(run);
@@ -57,7 +63,7 @@ export function restartOfRun(run: WorkflowRun): RunRestart {
   return {
     workflowName: run.workflow_name,
     userMessage: run.user_message ?? '',
-    inputs: recordedLaunchInputs(run),
+    inputs: readSubrunMetadata(run.metadata).inputs,
     workflowSource: definitions?.from === 'source' ? definitions.root : undefined,
     baseBranch: definitions?.from === 'base' ? definitions.branch : undefined,
     lane:
@@ -65,27 +71,4 @@ export function restartOfRun(run: WorkflowRun): RunRestart {
         ? { kind: 'adopt', runId: handoff.runId }
         : { kind: 'supersede', runId: run.id, ...(handoff ? { copyHandoff: handoff } : {}) },
   };
-}
-
-/**
- * The inputs recorded on a run's row, as the canonical text map under `metadata.inputs`.
- * Every start writes that map, also when it records logical values beside it in
- * `inputs_values` (a binding start's number or boolean), and a CLI start takes its inputs
- * as text, so the text map is what a detached child and a restart pass on. A non-string
- * value there means the row was written some other way.
- */
-export function recordedLaunchInputs(row: WorkflowRun): Record<string, string> | undefined {
-  const recorded = row.metadata[SUBRUN_METADATA_KEYS.inputs];
-  if (recorded === undefined) return undefined;
-  if (typeof recorded !== 'object' || recorded === null || Array.isArray(recorded)) {
-    throw new Error(`Cannot execute run '${row.id}': its recorded inputs are not a map.`);
-  }
-  const inputs: Record<string, string> = {};
-  for (const [name, value] of Object.entries(recorded)) {
-    if (typeof value !== 'string') {
-      throw new Error(`Cannot execute run '${row.id}': its recorded input '${name}' is not text.`);
-    }
-    inputs[name] = value;
-  }
-  return inputs;
 }

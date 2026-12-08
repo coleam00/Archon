@@ -11,6 +11,7 @@ import {
   getGitCheckoutIdentitySpy,
   gitCalls,
   holdSetupLockFromAdd,
+  inspectRemoteBranchSpy,
   issueRequest,
   listWorktreesSpy,
   mockAccess,
@@ -209,9 +210,9 @@ describe('a new checkout', () => {
     'checks out an existing remote-only $workflowType branch with no known base',
     async request => {
       const branch = provider.generateBranchName(request);
-      execSpy.mockImplementation(async (_cmd, args) => ({
-        stdout: args.includes('ls-remote') ? `remote-sha\trefs/heads/${branch}\n` : '',
-        stderr: '',
+      inspectRemoteBranchSpy.mockImplementation(async (_target, name) => ({
+        status: 'available',
+        exists: name === branch,
       }));
 
       const env = await provider.create(request);
@@ -320,17 +321,19 @@ describe('a new checkout', () => {
     expect(env.workingPath).toBe(resolve(projectWorktrees, env.branchName));
   });
 
-  test('refuses a pre-existing directory without removing its contents', async () => {
+  test('refuses anything already at the path without removing it', async () => {
     mockAccess.mockResolvedValue(undefined);
-    await expect(provider.create(issueRequest)).rejects.toThrow('pre-existing directory');
+    await expect(provider.create(issueRequest)).rejects.toThrow(
+      'something already occupies this path'
+    );
     expect(mockRm).not.toHaveBeenCalled();
     expect(ranGit('add')).toBe(false);
   });
 
-  test('throws when checking for a pre-existing directory fails with a non-ENOENT error', async () => {
+  test('throws when checking the path fails with a non-ENOENT error', async () => {
     mockAccess.mockRejectedValue(errno('EACCES', 'EACCES: permission denied'));
 
-    await expect(provider.create(issueRequest)).rejects.toThrow('Failed to check directory');
+    await expect(provider.create(issueRequest)).rejects.toThrow('EACCES: permission denied');
   });
 });
 
@@ -355,20 +358,19 @@ describe('task branches', () => {
   });
 
   test('refuses --from when the branch exists only on the remote', async () => {
-    execSpy.mockImplementation(async (_cmd: string, args: string[]) =>
-      args.includes('ls-remote')
-        ? { stdout: 'remote-sha\trefs/heads/archon/task-test-adapters\n', stderr: '' }
-        : { stdout: '', stderr: '' }
-    );
+    inspectRemoteBranchSpy.mockImplementation(async (_target, name) => ({
+      status: 'available',
+      exists: name === 'archon/task-test-adapters',
+    }));
 
     await expect(provider.create(fromAdapters)).rejects.toThrow(ALREADY_EXISTS);
     expect(ranGit('worktree')).toBe(false);
   });
 
   test('a failed remote branch lookup creates nothing and keeps its evidence', async () => {
-    execSpy.mockImplementation(async (_cmd: string, args: string[]) => {
-      if (args.includes('ls-remote')) throw new Error('fatal: unable to access remote');
-      return { stdout: '', stderr: '' };
+    inspectRemoteBranchSpy.mockResolvedValue({
+      status: 'unavailable',
+      evidence: 'git ls-remote origin exited with code 128: fatal: unable to access remote',
     });
 
     await expect(provider.create(task(undefined))).rejects.toThrow('unable to access remote');

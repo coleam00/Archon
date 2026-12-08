@@ -125,6 +125,8 @@ export function createTestWorkflowHost(): import('@archon/core/workflows/host-st
   host.deps.loadConfig = coreCapabilities.loadConfig;
   host.deps.getUserAiPrefs = coreCapabilities.getUserAiPrefs;
   host.deps.isPerUserGitHubEnabled = coreCapabilities.isPerUserGitHubEnabled;
+  // No user has connected a stored provider credential; tests that need one set this port.
+  host.deps.getUserProviderCredential = async () => undefined;
   host.deps.getUserGithubToken = async id =>
     (await coreCapabilities.getDecryptedAccessToken(id)) ?? undefined;
   host.operations = createSqlWorkflowOperations();
