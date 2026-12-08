@@ -80,7 +80,13 @@ describe('workflowRunCommand — detach', () => {
       const { discoverWorkflowsWithConfig } = await import('@archon/workflows/workflow-discovery');
       const { executeWorkflow } = await import('@archon/workflows/executor');
       (discoverWorkflowsWithConfig as ReturnType<typeof mock>).mockResolvedValueOnce({
-        workflows: [makeTestWorkflowWithSource({ name: 'assist', description: 'Help' })],
+        workflows: [
+          makeTestWorkflowWithSource({
+            name: 'assist',
+            description: 'Help',
+            inputs: { count: {}, flag: {} },
+          }),
+        ],
         errors: [],
       });
 
@@ -92,6 +98,8 @@ describe('workflowRunCommand — detach', () => {
           -1
         )?.[0];
         expect(created?.metadata.ai_configuration).toMatchObject({ version: 1 });
+        // The child starts from this row, so a recorded number or boolean must reach it as one.
+        expect(created?.metadata.inputs_values).toEqual({ count: 7, flag: true });
         return child.child;
       });
       const savedArgv = process.argv;
@@ -117,7 +125,11 @@ describe('workflowRunCommand — detach', () => {
           '/test/path',
           'assist',
           'hello',
-          { detach: true, codebaseId: explicitProject ? 'cb-detach' : undefined }
+          {
+            detach: true,
+            codebaseId: explicitProject ? 'cb-detach' : undefined,
+            recordedInputs: { count: 7, flag: true },
+          }
         );
         await finishStartupWindow(commandPromise, spawnSpy);
         spawnCallCount = spawnSpy.mock.calls.length;
@@ -371,7 +383,7 @@ describe('workflowRunCommand — detach', () => {
           detach: true,
           adoptRunId: 'run-missing',
         })
-      ).rejects.toThrow(/Cannot adopt: no workflow run 'run-missing' exists/);
+      ).rejects.toThrow("No workflow run 'run-missing' in this project.");
       expect(spawnSpy).not.toHaveBeenCalled();
     } finally {
       process.argv = savedArgv;

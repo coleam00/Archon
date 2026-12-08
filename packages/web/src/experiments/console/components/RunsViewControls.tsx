@@ -23,9 +23,6 @@ function DetailsSwitch({
       className={`inline-flex shrink-0 items-center gap-2 rounded-lg border bg-surface-inset px-2.5 py-1 text-console-11 transition-colors hover:bg-surface-hover hover:text-text-primary ${
         on ? 'text-text-primary' : 'text-text-secondary'
       }`}
-      // Inline because the console scope's wildcard border-color rule repaints Tailwind
-      // border utilities (see theme.css).
-      style={{ borderColor: 'var(--border)' }}
     >
       <span
         aria-hidden

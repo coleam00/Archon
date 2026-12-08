@@ -196,7 +196,7 @@ describe('ensureRepoReady', () => {
       expected: 'ghp_gh_clone_token',
     },
     { GH_TOKEN: '', GITHUB_TOKEN: '', expected: undefined },
-  ])('a PAT clone uses the env token without logging it: %j', async env => {
+  ])('a PAT clone uses the env token: %j', async env => {
     const savedTokens = {
       GH_TOKEN: process.env.GH_TOKEN,
       GITHUB_TOKEN: process.env.GITHUB_TOKEN,
@@ -218,10 +218,55 @@ describe('ensureRepoReady', () => {
           : undefined
       );
       expect(logOutput.output()).not.toBe('');
-      expect(logOutput.output()).not.toContain('ghp_gh_clone_token');
-      expect(logOutput.output()).not.toContain('ghp_github_clone_token');
     } finally {
       logOutput.restore();
+      for (const key of ['GH_TOKEN', 'GITHUB_TOKEN'] as const) {
+        if (savedTokens[key] === undefined) delete process.env[key];
+        else process.env[key] = savedTokens[key];
+      }
+    }
+  });
+
+  // The denial names the variable whose token Git received; token-hygiene.test.ts proves the value stays out.
+  test.each([
+    { GH_TOKEN: 'ghp_gh_only', GITHUB_TOKEN: '', key: 'GH_TOKEN', token: 'ghp_gh_only' },
+    {
+      GH_TOKEN: 'ghp_gh_both',
+      GITHUB_TOKEN: 'ghp_github_both',
+      key: 'GH_TOKEN',
+      token: 'ghp_gh_both',
+    },
+    {
+      GH_TOKEN: '',
+      GITHUB_TOKEN: 'ghp_github_only',
+      key: 'GITHUB_TOKEN',
+      token: 'ghp_github_only',
+    },
+  ])('a denied PAT clone names $key, the key that supplied it', async env => {
+    const savedTokens = {
+      GH_TOKEN: process.env.GH_TOKEN,
+      GITHUB_TOKEN: process.env.GITHUB_TOKEN,
+    };
+    mockCloneRepository.mockImplementationOnce(async () => ({
+      ok: false,
+      error: { code: 'permission_denied', path: 'https://github.com/owner/repo.git' },
+    }));
+    try {
+      process.env.GH_TOKEN = env.GH_TOKEN;
+      process.env.GITHUB_TOKEN = env.GITHUB_TOKEN;
+      const error = await callEnsureRepoReady('owner', 'repo', 'main', unclonedPath(), false).then(
+        () => undefined,
+        (e: unknown) => e
+      );
+      expect(mockCloneRepository).toHaveBeenLastCalledWith(
+        'https://github.com/owner/repo.git',
+        expect.any(String),
+        { credentials: { username: 'x-access-token', password: env.token } }
+      );
+      expect(error).toBeInstanceOf(Error);
+      const message = (error as Error).message;
+      expect(message).toContain(`Check ${env.key} permissions.`);
+    } finally {
       for (const key of ['GH_TOKEN', 'GITHUB_TOKEN'] as const) {
         if (savedTokens[key] === undefined) delete process.env[key];
         else process.env[key] = savedTokens[key];

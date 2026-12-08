@@ -24,7 +24,7 @@ import { registerBuiltinProviders } from '@archon/providers/in-process';
 import { setPlatformPolicies } from '@archon/core/platforms/registry';
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import { createScratchWorkflowHost } from '../test-support/workflow-store';
-import { captureStreams } from '../test-support/command';
+import { captureCli, captureStreams } from '../test-support/command';
 import {
   installNativeSchedule,
   removeNativeSchedule,
@@ -153,28 +153,29 @@ async function fixture() {
       schedules
     );
   };
-  const check = async (): Promise<{
+  const check = async (
+    options: { requireBindings?: boolean } = {}
+  ): Promise<{
     bindings: CheckedBinding[];
     observing?: Record<string, unknown>;
-    error: unknown;
+    exitCode: number;
+    stderr: string;
   }> => {
-    let error: unknown;
-    const { stdout } = await captureStreams(async () => {
-      try {
-        await triggerCommand(await hostForTest(), 'check', [], {}, { schedules });
-      } catch (caught) {
-        error = caught;
-      }
+    let exitCode = 0;
+    // A failing check reports and returns 1; a throw means it could not report, so it propagates.
+    const { stdout, stderr } = await captureStreams(async () => {
+      exitCode =
+        (await triggerCommand(await hostForTest(), 'check', [], options, { schedules })) ?? 0;
     });
     // The check prints one pretty JSON document; log lines are single-line.
     const start = stdout.lastIndexOf('\n{\n');
-    if (start === -1 && !stdout.startsWith('{\n')) throw error;
     return {
       ...(JSON.parse(stdout.slice(start + 1)) as {
         bindings: CheckedBinding[];
         observing?: Record<string, unknown>;
       }),
-      error,
+      exitCode,
+      stderr,
     };
   };
   return {
@@ -211,7 +212,7 @@ test.each(['--config', '--binding'])(
     ];
     const before = await listing();
 
-    const { bindings, error } = await check();
+    const { bindings, exitCode } = await check();
 
     expect(bindings).toEqual([
       expect.objectContaining({
@@ -223,12 +224,161 @@ test.each(['--config', '--binding'])(
         ],
       }),
     ]);
-    expect(error).toBeInstanceOf(Error);
+    expect(exitCode).toBe(1);
     // Reading only: no scheduler command, no file written.
     expect(scheduled).toEqual([]);
     expect(await listing()).toEqual(before);
   }
 );
+
+describe('tells a missing triggers directory, an empty one and registered bindings apart', () => {
+  // The ended workflow `plan` declares the outcome the run-ended binding below starts `stage` on.
+  const PLAN =
+    'name: plan\ndescription: Plan\nreturns: { node: one, outcome: stage, asks: asks }\nnodes:\n  - id: one\n    bash: echo \'{"stage":"planned","asks":[]}\'\n    output_format:\n      type: object\n      properties:\n        stage: { type: string, enum: [planned] }\n      required: [stage]\n';
+  const summary = (checked: object) => {
+    const { directoryExists, counts } = checked as { directoryExists: boolean; counts: unknown };
+    return { directoryExists, counts };
+  };
+  /** Every path under `root` with its size, to show the check wrote nothing. */
+  const listing = async (root: string) =>
+    Promise.all(
+      (await readdir(root, { recursive: true })).sort().map(async name => {
+        const path = join(root, name);
+        return [name, (await Bun.file(path).exists()) ? Bun.file(path).size : 'dir'];
+      })
+    );
+
+  test('a missing directory passes, says so, and stays missing; --require-bindings fails', async () => {
+    const { root, archonHome, check } = await fixture();
+    delete process.env.ARCHON_WEBHOOK_SOURCES;
+    await rm(join(archonHome, 'triggers'), { recursive: true });
+    const before = await listing(root);
+
+    const checked = await check();
+
+    expect(summary(checked)).toEqual({
+      directoryExists: false,
+      counts: { runEnded: 0, runFailed: 0, asksSettled: 0 },
+    });
+    // The field readers of today's output know still names the directory.
+    expect((checked as unknown as { directory: string }).directory).toBe(
+      join(archonHome, 'triggers')
+    );
+    expect(checked.stderr).toContain(`No trigger directory at ${join(archonHome, 'triggers')}`);
+    expect(checked.exitCode).toBe(0);
+    expect(await listing(root)).toEqual(before);
+    // With the flag, the line is the failure and is written once.
+    const required = await check({ requireBindings: true });
+    expect(required.exitCode).toBe(1);
+    expect(required.stderr.match(/No trigger directory at/g)).toHaveLength(1);
+  });
+
+  test('`--json --require-bindings` on the command line prints one report and exits 1', async () => {
+    const { archonHome } = await fixture();
+    const run = (args: string[]) =>
+      captureCli(['trigger', 'check', ...args], {
+        ARCHON_HOME: archonHome,
+        ARCHON_WEBHOOK_SOURCES: '',
+      });
+
+    expect((await run(['--json'])).status).toBe(0);
+    // Empty, then missing. The whole of stdout is the one report, so the check ran (a flag
+    // the parser refused would also exit 1) and no error document follows it.
+    for (const directoryExists of [true, false]) {
+      if (!directoryExists) await rm(join(archonHome, 'triggers'), { recursive: true });
+      const required = await run(['--json', '--require-bindings']);
+      expect(required.status).toBe(1);
+      expect(JSON.parse(required.stdout)).toMatchObject({ directoryExists });
+    }
+  });
+
+  test('with --require-bindings, a broken fire-only file and no `on` binding fail with one line naming both', async () => {
+    const { archonHome, config, check } = await fixture();
+    delete process.env.ARCHON_WEBHOOK_SOURCES;
+    // Undeclared input `b`: a problem on a fire-only file, which registers no `on` binding.
+    await writeFile(
+      join(archonHome, 'triggers', 'fire-only.json'),
+      JSON.stringify(config({ b: 1 }, false))
+    );
+
+    const required = await check({ requireBindings: true });
+
+    expect(required.exitCode).toBe(1);
+    expect(required.stderr.trimEnd().split('\n')).toEqual([
+      expect.stringMatching(/have problems.*\(0 of each\)/),
+    ]);
+  });
+
+  test('an empty directory passes with zero of each kind; --require-bindings fails', async () => {
+    const { check } = await fixture();
+    delete process.env.ARCHON_WEBHOOK_SOURCES;
+
+    const checked = await check();
+
+    expect(summary(checked)).toEqual({
+      directoryExists: true,
+      counts: { runEnded: 0, runFailed: 0, asksSettled: 0 },
+    });
+    expect(checked.stderr).toContain('(0 of each)');
+    expect(checked.stderr).not.toContain('No trigger directory');
+    expect(checked.exitCode).toBe(0);
+    const required = await check({ requireBindings: true });
+    expect(required.exitCode).toBe(1);
+    expect(required.stderr.match(/\(0 of each\)/g)).toHaveLength(1);
+  });
+
+  test('registered bindings without problems pass, with or without --require-bindings', async () => {
+    const { root, archonHome, config, check } = await fixture();
+    delete process.env.ARCHON_WEBHOOK_SOURCES;
+    const workflows = join(root, 'project', '.archon', 'workflows');
+    await writeFile(join(workflows, 'plan.yaml'), PLAN);
+    // Three stages, so each kind can be registered a different number of times without two
+    // files binding the same trigger to the same stage.
+    for (const stage of ['one', 'two', 'three'])
+      await writeFile(
+        join(workflows, `${stage}.yaml`),
+        `name: ${stage}\ndescription: A stage\nnodes:\n  - id: one\n    bash: echo one\n`
+      );
+    const bind = (file: string, workflowName: string, on: Record<string, unknown>) => {
+      const base = config({}, false);
+      return writeFile(
+        join(archonHome, 'triggers', `${file}.json`),
+        JSON.stringify({
+          ...base,
+          sourceInstanceId: file,
+          binding: { ...base.binding, launch: { ...base.binding.launch, workflowName } },
+          on,
+        })
+      );
+    };
+    await bind('ended', 'one', { runEnded: { workflowName: 'plan', outcome: 'planned' } });
+    for (const stage of ['one', 'two'])
+      await bind(`failed-${stage}`, stage, { runFailed: { workflowName: 'plan' } });
+    for (const stage of ['one', 'two', 'three'])
+      await bind(`settled-${stage}`, stage, {
+        asksSettled: { workflowName: 'plan', settled: 'answered' },
+      });
+
+    const checked = await check();
+
+    expect(summary(checked)).toEqual({
+      directoryExists: true,
+      counts: { runEnded: 1, runFailed: 2, asksSettled: 3 },
+    });
+    const listed = checked as unknown as Record<
+      'runEnded' | 'runFailed' | 'asksSettled',
+      CheckedBinding[]
+    >;
+    expect(
+      [...listed.runEnded, ...listed.runFailed, ...listed.asksSettled].flatMap(
+        entry => entry.problems
+      )
+    ).toEqual([]);
+    expect(checked.stderr).toBe('');
+    expect(checked.exitCode).toBe(0);
+    expect((await check({ requireBindings: true })).exitCode).toBe(0);
+  });
+});
 
 test('reports a timer that omits a required input, naming it', async () => {
   const { root, config, installTimer, check } = await fixture();
@@ -285,12 +435,40 @@ test('a fire-only file may leave a required input to --inputs, but not pass an u
   await writeFile(path, JSON.stringify(config({}, false)));
   const clean = await check();
   expect(clean.bindings).toEqual([expect.objectContaining({ file: path, problems: [] })]);
-  expect(clean.error).toBeUndefined();
+  expect(clean.exitCode).toBe(0);
 
   await writeFile(path, JSON.stringify(config({ b: 1 }, false)));
   expect((await check()).bindings[0]?.problems).toEqual([
     expect.stringContaining("does not declare input 'b'"),
   ]);
+});
+
+test('refuses a run-failed file that restarts the workflow whose failure fires it', async () => {
+  const { root, archonHome, config, check } = await fixture();
+  await writeFile(
+    join(root, 'project', '.archon', 'workflows', 'other.yaml'),
+    WORKFLOW.replace('name: stage', 'name: other')
+  );
+  const path = join(archonHome, 'triggers', 'retry.json');
+  const retry = async (workflowName: string) => {
+    const file = config({ a: 1 }, false);
+    file.binding.launch.workflowName = workflowName;
+    await writeFile(
+      path,
+      JSON.stringify({ ...file, on: { runFailed: { workflowName: 'stage' } } })
+    );
+    const { exitCode, ...listed } = (await check()) as {
+      runFailed?: { file: string; problems: string[] }[];
+      exitCode: number;
+    };
+    return { problems: listed.runFailed?.find(entry => entry.file === path)?.problems, exitCode };
+  };
+
+  // Otherwise valid: starting another workflow on the failure is no problem.
+  expect(await retry('other')).toEqual({ problems: [], exitCode: 0 });
+  const restart = await retry('stage');
+  expect(restart.problems).toHaveLength(1);
+  expect(restart.exitCode).toBe(1);
 });
 
 test('reports the outcomes after which a stage a fire-only file starts would stop its item', async () => {
@@ -371,7 +549,7 @@ test('names the observing sources nothing watches with the fix, and the watcher 
     fix: expect.stringContaining('Run archon workflow wake schedule install.'),
   });
   // A report, not a binding problem: the check still passes.
-  expect(unwatched.error).toBeUndefined();
+  expect(unwatched.exitCode).toBe(0);
 
   await installNativeSchedule(workflowWakeScheduleConfig(), schedules);
   const watched = await check();
@@ -380,7 +558,7 @@ test('names the observing sources nothing watches with the fix, and the watcher 
     watcher: { installed: true, registered: true },
     unwatched: false,
   });
-  expect(watched.error).toBeUndefined();
+  expect(watched.exitCode).toBe(0);
 
   // The job discards the watcher's output; a failed last pass is reported, still not an error.
   const lastPass = wakeLastPassPath();
@@ -406,7 +584,7 @@ test('names the observing sources nothing watches with the fix, and the watcher 
     problem:
       "The wake watcher runs, but its last pass, at 2026-11-23T21:30:00.000Z, failed: Webhook source 'github' resolved an unknown run-as user.",
   });
-  expect(failing.error).toBeUndefined();
+  expect(failing.exitCode).toBe(0);
 
   // The watcher passes now, but one before it exited with a failure: check names that exit.
   const lastExit = {
@@ -429,7 +607,7 @@ test('names the observing sources nothing watches with the fix, and the watcher 
     unwatched: false,
     problem: expect.stringContaining(`its last-pass record ${lastPass} could not be read`),
   });
-  expect(unreadable.error).toBeUndefined();
+  expect(unreadable.exitCode).toBe(0);
 
   // With the sources file only in the job (passed with --sources), check reads the file the
   // job's watcher recorded.
@@ -553,7 +731,7 @@ test('warns of a settled-check wake on a source that does not observe, and only 
     const checked = (await check()) as unknown as {
       unobservedWakes?: unknown;
       observing?: { sources: { source: string }[] };
-      error: unknown;
+      exitCode: number;
     };
     // Only the settled wake on the source that does not observe; a report, so the check
     // still passes.
@@ -561,7 +739,7 @@ test('warns of a settled-check wake on a source that does not observe, and only 
       { source: 'github', bindingId: 'settled', reason: expect.stringContaining('observe') },
     ]);
     expect(checked.observing?.sources.map(source => source.source)).toEqual(['polling']);
-    expect(checked.error).toBeUndefined();
+    expect(checked.exitCode).toBe(0);
   } finally {
     delete process.env.ARCHON_WEBHOOK_SOURCES;
   }

@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, test } from 'bun:test';
 import { removeTempTree } from '@archon/paths/test-utils';
+import { CODEX_SETUP_ENV } from '@archon/providers/codex/setup-env';
 
 const SERVER_DIR = join(import.meta.dir, '..', '..');
 const homes: string[] = [];
@@ -16,13 +17,29 @@ afterEach(async () => {
   await Promise.all(homes.splice(0).map(removeTempTree));
 });
 
-/** The child's whole environment is PATH, the scratch home and `env`; nothing else is inherited. */
+/**
+ * The setup keys blanked in every child. Bun loads `.env` from the child's cwd for any key
+ * the environment lacks, so an omitted key could be filled from a developer's
+ * `packages/server/.env`; an empty value suppresses that.
+ */
+const BLANK_SETUP_KEYS = Object.fromEntries(Object.values(CODEX_SETUP_ENV).map(key => [key, '']));
+
+/**
+ * The child's whole environment is PATH, the scratch home, the blanked setup keys and
+ * `env`; nothing else is inherited or loaded from `.env`.
+ */
 function runSetupAuth(env: Record<string, string>): { home: string; output: string } {
   const home = mkdtempSync(join(tmpdir(), 'archon-setup-auth-'));
   homes.push(home);
   const result = Bun.spawnSync([process.execPath, 'run', 'setup-auth'], {
     cwd: SERVER_DIR,
-    env: { PATH: process.env.PATH ?? '', HOME: home, USERPROFILE: home, ...env },
+    env: {
+      PATH: process.env.PATH ?? '',
+      HOME: home,
+      USERPROFILE: home,
+      ...BLANK_SETUP_KEYS,
+      ...env,
+    },
   });
   expect(result.exitCode).toBe(0);
   return { home, output: result.stdout.toString() + result.stderr.toString() };

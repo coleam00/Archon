@@ -600,7 +600,6 @@ describe('run-scoped config layer (#2482)', () => {
         defaultProvider: 'codex',
         tiers: { large: { provider: 'codex', model: 'gpt-5.5' } },
       })),
-      isPerUserProviderKeysEnabled: () => true,
       getUserProviderEnv: mock(async () => ({
         env: { PROTECTED_TOKEN: 'credential-wins' },
         files: [],

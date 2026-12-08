@@ -157,6 +157,8 @@ export const cliArgOptions: CliArgOptions = {
   ref: { type: 'string' },
   inputs: { type: 'string' },
   owner: { type: 'string' },
+  // `trigger check --require-bindings`: fail when no `on` binding is registered.
+  'require-bindings': { type: 'boolean' },
   // `archon pack bindings`: the operator's choices a pack's binding declaration lacks, and
   // `--labellers`, who on this install may start its label bindings. It also reads `--out`,
   // `--config` and `--workflow-source`, declared above.

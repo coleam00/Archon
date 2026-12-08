@@ -40,9 +40,6 @@ mock.module('@archon/paths', () => ({
   createLogger: mock(() => mockLogger),
   parseOwnerRepo: mock(() => null),
   resolveRepoProjectIdentity: mock(() => null),
-  getRunArtifactsPath: mock(() => '/tmp/artifacts'),
-  getProjectLogsPath: mock(() => '/tmp/logs'),
-  getProjectArtifactsPath: mock(() => '/tmp/artifacts-root'),
   resolveProjectStorageKey: mock(() => ({ kind: 'cwd', cwd: opsCwd() })),
   getProjectStoragePaths: mock(() => ({
     root: '/tmp/ws',
@@ -60,11 +57,6 @@ mock.module('@archon/paths', () => ({
   })),
   isInsideArchonHome: mock(() => true),
   slugifyFolderName: mock((name: string) => name),
-  getFolderRunArtifactsPath: mock(
-    (slug: string, runId: string) => `/tmp/_folder/${slug}/artifacts/runs/${runId}`
-  ),
-  getFolderProjectLogsPath: mock((slug: string) => `/tmp/_folder/${slug}/logs`),
-  getFolderProjectArtifactsPath: mock((slug: string) => `/tmp/_folder/${slug}/artifacts`),
   getScopeArtifactsPath: mock(
     (root: string, wf: string, scope: string) => `${root}/scopes/${wf}/${scope}`
   ),

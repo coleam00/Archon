@@ -670,6 +670,33 @@ describe('chat turn telemetry', () => {
     }
   );
 
+  test.each([
+    { cost: 0, counted: 0 },
+    { cost: -0.5, counted: undefined },
+  ])(
+    'a cost-only result of $cost reaches telemetry and the footer as $counted',
+    async ({ cost, counted }) => {
+      mockGetOrCreateConversation.mockReturnValueOnce(
+        Promise.resolve(makeConversation({ codebase_id: null }))
+      );
+      mockSendQuery.mockImplementation(async function* () {
+        yield { type: 'agent_message_chunk', text: 'answer' };
+        yield { type: 'result', cost };
+      });
+      const platform = {
+        ...makePlatform(),
+        sendResultFooter: mock<NonNullable<IPlatformAdapter['sendResultFooter']>>(() =>
+          Promise.resolve()
+        ),
+      };
+      await handleMessage(platform, 'conv-1', 'hello', { actor: operator });
+
+      expect(mockCaptureChatTurn.mock.calls[0]?.[0]?.costUsd).toBe(counted);
+      expect(platform.sendResultFooter.mock.calls[0]?.[1]?.cost).toBe(counted);
+      expect(platform.sendResultFooter).toHaveBeenCalledTimes(counted === undefined ? 0 : 1);
+    }
+  );
+
   test('omits usage on the chat turn capture when the provider reports none', async () => {
     mockGetOrCreateConversation.mockReturnValueOnce(
       Promise.resolve(makeConversation({ codebase_id: null }))

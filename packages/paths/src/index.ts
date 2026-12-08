@@ -32,16 +32,12 @@ export {
   getProjectRoot,
   getProjectSourcePath,
   getProjectWorktreesPath,
-  getProjectArtifactsPath,
-  getProjectLogsPath,
   sanitizeScopeSegment,
   resolveProjectStorageKey,
   getProjectStoragePaths,
   getStoragePathsForRoot,
   slugifyFolderName,
   getFolderProjectRoot,
-  getFolderProjectArtifactsPath,
-  getFolderProjectLogsPath,
   ensureFolderProjectStructure,
   ensureProjectStructure,
   createProjectSourceSymlink,
@@ -52,18 +48,14 @@ export {
 export type { ProjectStorageKey, ProjectStoragePaths } from './project-paths';
 // Run and artifact paths
 export {
-  getRunArtifactsPath,
-  getRunLogPath,
   getScopeArtifactsPath,
   resolveRunStorageRoot,
-  getRunArtifactsDirForKey,
   getRunArtifactsDirForRoot,
   RUN_ARTIFACTS_ENGINE_SUBDIR,
   getRunScratchDir,
   isRunArtifactsEngineEntry,
   getRunLogPathForRoot,
   getRunWorkflowSourceDirForRoot,
-  getFolderRunArtifactsPath,
 } from './run-paths';
 // Source checkout paths
 export {

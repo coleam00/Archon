@@ -1,5 +1,7 @@
 import { describe, expect, test } from 'bun:test';
+import type { ItemDependency } from './item-depends-on';
 import { itemStanding } from './item-standing';
+import type { QueuedItemRole } from './schemas/item-role';
 import type { WorkflowRun } from './schemas/workflow-run';
 
 type Run = Pick<WorkflowRun, 'id' | 'status' | 'outcome' | 'completed_outcome' | 'metadata'>;
@@ -33,7 +35,9 @@ function standing(
     merged?: boolean;
     ended?: 'outcome' | 'operator';
     parts?: { done: boolean }[];
-    dependsOn?: { done: boolean }[];
+    /** The state of each item it depends on (`readItemState`). */
+    dependsOn?: ItemDependency['state'][];
+    queued?: QueuedItemRole[];
     stopped?: boolean;
     /** The queue holds a stop for a failed run of the item. */
     failed?: boolean;
@@ -43,7 +47,7 @@ function standing(
 ) {
   return itemStanding({
     runs,
-    queued: [],
+    queued: (facts.queued ?? []).map(role => ({ role })),
     held: [],
     waits: [],
     questions: [
@@ -83,7 +87,10 @@ function standing(
     merged: facts.merged ?? false,
     ended: facts.ended ?? null,
     parts: facts.parts ?? [],
-    dependsOn: facts.dependsOn ?? [],
+    dependsOn: (facts.dependsOn ?? []).map((state, index) => ({
+      item: { id: `d${String(index)}`, projectKey: 'acme/web', key: `d${String(index)}` },
+      state,
+    })),
   });
 }
 
@@ -247,13 +254,23 @@ describe('where an item stands', () => {
   test('an item that waits on an item it depends on is waiting, not in need of a decision', () => {
     // Live 198: its link stage ended 'waiting' because 196, which it depends on, is open.
     const linked = [run('r1', 'completed', { outcome: 'waiting' })];
-    expect(standing(linked, { dependsOn: [{ done: false }] }).state).toBe('waiting');
-    expect(standing(linked, { dependsOn: [{ done: false }], stopped: true }).state).toBe('waiting');
-    // Once what it depends on is done, nothing moves it but a decision; a failure stays one.
-    expect(standing(linked, { dependsOn: [{ done: true }], stopped: true }).state).toBe('stopped');
-    expect(
-      standing([run('r1', 'failed')], { dependsOn: [{ done: false }], failed: true }).state
-    ).toBe('failed');
+    expect(standing(linked, { dependsOn: ['open'] }).state).toBe('waiting');
+    expect(standing(linked, { dependsOn: ['open'], stopped: true }).state).toBe('waiting');
+    // Once what it depends on is merged, ended (by anyone) or done, nothing moves it but a
+    // decision: the stop list's rule (`waitsOn`). A failure stays one.
+    for (const state of ['merged', 'ended', 'done'] as const)
+      expect(standing(linked, { dependsOn: [state], stopped: true }).state).toBe('stopped');
+    expect(standing([run('r1', 'failed')], { dependsOn: ['open'], failed: true }).state).toBe(
+      'failed'
+    );
+  });
+
+  test('a queued start is the item queued only when it is a step, as a stop reads it', () => {
+    const done = [run('r1', 'cancelled')];
+    expect(standing(done, { queued: ['step'], stopped: true }).state).toBe('queued');
+    // A queued start of a workflow that observes the item moves it nowhere, as its run would
+    // not: the stop is listed, and the item stands where the stop puts it.
+    expect(standing(done, { queued: ['observer'], stopped: true }).state).toBe('stopped');
   });
 
   test('an item an operator ended is at rest, not failed or stopped, until work starts again', () => {

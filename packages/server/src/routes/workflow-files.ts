@@ -35,6 +35,15 @@ export interface RawWorkflowFile extends WorkflowFile {
   packaged: boolean;
 }
 
+/**
+ * The name a parsed file declares, including one the parser refused after reading its name
+ * (an unaddressable name, or a named schema the builder cannot resolve). Undefined when the
+ * file did not parse that far; a lookup then lets the file stem stand in.
+ */
+function declaredName(parsed: WorkflowFile['parsed']): string | undefined {
+  return parsed.workflow?.name ?? parsed.error?.workflowName;
+}
+
 export async function findFlatWorkflowAt(
   dir: string,
   name: string
@@ -46,7 +55,8 @@ export async function findFlatWorkflowAt(
     try {
       const content = await readFile(absolutePath, 'utf-8');
       const parsed = parseWorkflow(content, filename, providerRegistry);
-      if (parsed.workflow !== null && !acceptedNames.has(parsed.workflow.name)) continue;
+      const declared = declaredName(parsed);
+      if (declared !== undefined && !acceptedNames.has(declared)) continue;
       return { absolutePath, filename, packaged: false, parsed, content };
     } catch (error) {
       if (!isMissingPathError(error)) throw error;
@@ -94,19 +104,13 @@ async function readPackagedFile(
 }
 
 /**
- * A packaged workflow answers to the name it declares, including one the parser refused
- * after reading its name (a named schema the builder cannot resolve). One that does not
- * parse that far has no declared name, so its file stem or workflow folder stands in,
- * letting GET report why the named workflow is broken.
+ * A packaged workflow answers to the name it declares. One with no declared name has its
+ * file stem or workflow folder stand in, letting GET report why the named workflow is broken.
  */
 function answersToName(file: RawWorkflowFile, name: string, workflowFolder?: string): boolean {
-  const declared = declaredName(file);
+  const declared = declaredName(file.parsed);
   if (declared !== undefined) return declared === name;
   return yamlStem(basename(file.absolutePath)) === name || workflowFolder === name;
-}
-
-function declaredName(file: RawWorkflowFile): string | undefined {
-  return file.parsed.workflow?.name ?? file.parsed.error?.workflowName;
 }
 
 export function yamlStem(filename: string): string {
@@ -236,7 +240,7 @@ async function findLooseInNestedCopy(
     const parsed = parseWorkflow(content, entry, providerRegistry);
     const file = { absolutePath, filename: `${pack}/${entry}`, packaged: false, parsed, content };
     if (!answersToName(file, name)) continue;
-    (declaredName(file) === undefined ? unnamed : declaring).push(file);
+    (declaredName(file.parsed) === undefined ? unnamed : declaring).push(file);
   }
   const files = declaring.length > 0 ? declaring : unnamed;
   if (files.length > 1) throw new Error(`Multiple workflows declare the name '${name}'`);
@@ -328,7 +332,8 @@ export function findBundledWorkflow(name: string): WorkflowFile | null {
   if (direct !== undefined) {
     const filename = `${name}.yaml`;
     const parsed = parseWorkflow(direct, filename, providerRegistry);
-    if (parsed.error !== null || parsed.workflow?.name === name) {
+    const declared = declaredName(parsed);
+    if (declared === undefined || declared === name) {
       return { filename, parsed, content: direct };
     }
   }

@@ -22,26 +22,33 @@ export type OverlayMode = (typeof OVERLAY_MODES)[number];
  * Summary of the changes an overlay upper layer holds relative to the read-only
  * lower (the live project root). By overlayfs construction the upper layer IS the
  * diff, so this is a directory walk, not a tree comparison. File lists are capped
- * (see `truncated`); `totalCount` is the true total across all three categories.
+ * (see `truncated`); `totalCount` is the true total of added + modified + deleted +
+ * symlinks. It lists exactly what apply will do, skips included: the summary and the
+ * apply are one walk run in two modes.
  */
 export interface OverlayChangeSummary {
-  /** Regular files present in the upper but absent from the lower (new files). */
+  /**
+   * Paths present in the upper but absent from the lower: new files, and new
+   * directories written with a trailing `/`.
+   */
   added: string[];
   /** Regular files present in both (the run overwrote an existing file). */
   modified: string[];
   /** Paths whited-out in the upper (the run deleted a lower file). */
   deleted: string[];
   /**
-   * Symlinks the run created/changed, shown as `path -> target`. `escapes` marks a
-   * target that resolves outside the project root — apply REFUSES those (reproducing
-   * them would be a foothold / secret-exfiltration vector); the approver sees them
-   * flagged in the summary.
+   * In-project symlinks apply will reproduce, shown as `path -> target`. A symlink
+   * whose target escapes the project root is refused (a foothold /
+   * secret-exfiltration vector) and appears in `skipped` instead.
    */
-  symlinks: { path: string; target: string; escapes: boolean }[];
+  symlinks: { path: string; target: string }[];
   /**
    * Entries the walk refused to reproduce and apply will skip: special files
-   * (block/char/fifo/socket that aren't overlay whiteouts), escaping symlinks, and
-   * unsafe whiteout names. Surfaced so the summary never over-promises what apply does.
+   * (block/char/fifo/socket that aren't overlay whiteouts), escaping symlinks, unsafe
+   * names, entries under a path that is a symlink or a file in the live root
+   * (`escaping-file`/`-dir`/`-delete`/`-symlink-path`), and a directory where the
+   * live root has something else (`live-path-not-directory`, the live entry is
+   * kept). Surfaced so the summary never over-promises what apply does.
    */
   skipped: { path: string; reason: string }[];
   /** True when any list was capped — more changes exist than are listed. */
@@ -53,7 +60,8 @@ export interface OverlayChangeSummary {
 /**
  * Result of `finalize()` — whether the finished run needs a write-back approval
  * gate, plus the change summary to show the reviewer. `requiresApproval` is
- * false when the overlay is empty (no changes → complete without a gate).
+ * true when the walk listed any change or any skip; only an overlay with neither
+ * completes without a gate.
  */
 export interface WriteBackFinalizeResult {
   requiresApproval: boolean;

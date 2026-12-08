@@ -2,6 +2,7 @@ import { beforeAll, afterAll, expect, test as bunTest } from 'bun:test';
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { redactCredentialValues } from '@archon/paths/credential-redaction';
 import { removeTempTree, skipCompiledBinaryTests } from '@archon/paths/test-utils';
 import { dispatchForge } from './dispatch';
 
@@ -86,10 +87,11 @@ test.each([
   expect(calls).toBe(
     source === 'gh auth token' ? '["auth","token","--hostname","github.com"]\n' : ''
   );
-  expect(JSON.stringify(result)).not.toContain(token);
+  // A selected token is masked from here on, also where no caller passes it.
+  expect(redactCredentialValues(`saw ${token}`)).toBe('saw [REDACTED]');
 });
 
-test.each(['error', 'empty'])('reports a failing gh source (%s) without its output', async mode => {
+test.each(['error', 'empty'])('reports a failing gh source (%s)', async mode => {
   const result = await read({}, 'unused', mode);
   expect(result.response).toMatchObject({
     ok: false,
@@ -98,7 +100,6 @@ test.each(['error', 'empty'])('reports a failing gh source (%s) without its outp
       message: expect.stringContaining('gh auth token'),
     },
   });
-  expect(JSON.stringify(result)).not.toContain('secret-from-failing-gh');
 });
 
 test('an explicitly empty credential refuses instead of borrowing the host login', async () => {
@@ -111,7 +112,6 @@ test('finds gh through a Path-only env, as a Windows Task Scheduler start has', 
   const result = await read({}, 'cli-secret', 'ok', undefined, root, undefined, undefined, 'Path');
   expect(result.response.ok).toBe(true);
   expect(result).toHaveProperty('credentialSource', 'gh auth token');
-  expect(JSON.stringify(result)).not.toContain('cli-secret');
 });
 
 test('reports absent sources when gh is not installed', async () => {

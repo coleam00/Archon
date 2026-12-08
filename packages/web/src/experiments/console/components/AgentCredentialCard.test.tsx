@@ -18,7 +18,7 @@ function renderAnthropicConnection(connected: 'oauth' | 'api_key'): string {
     id: 'pi',
     displayName: 'Pi',
     catalog: 'static',
-    ready: anthropic.usable,
+    readiness: anthropic.usable ? 'ready' : 'not_checked',
     credentials: [
       anthropic,
       {
@@ -59,5 +59,28 @@ describe('AgentCredentialCard connection ownership', () => {
     expect(html).toContain('API key connected');
     expect(html).toContain('>Disconnect</button>');
     expect(html).not.toContain('used by another agent');
+  });
+});
+
+describe('AgentCredentialCard readiness', () => {
+  test('an agent with no visible credential reads not checked and offers the check', () => {
+    const html = renderToStaticMarkup(
+      <AgentCredentialCard
+        agent={{
+          id: 'codex',
+          displayName: 'Codex',
+          catalog: 'static',
+          readiness: 'not_checked',
+          credentials: [],
+        }}
+        connections={[]}
+        connectEnabled
+        piModelCounts={new Map()}
+      />
+    );
+
+    expect(html).toContain('not checked');
+    expect(html).toContain('>Check</button>');
+    expect(html).not.toContain('needs credential');
   });
 });

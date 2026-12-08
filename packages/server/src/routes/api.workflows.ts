@@ -6,24 +6,25 @@ import { loadConfig, loadRepoConfig } from '@archon/core';
 import * as codebaseDb from '@archon/core/db/codebases';
 import { readActorAiPrefs } from '@archon/core/operations/execution-user-ai-prefs';
 import { requireUserAiPrefs } from '@archon/core/db/user-ai-prefs-store';
-import { findCommandFiles } from '@archon/core/utils/commands';
 import {
   getWorkflowFolderSearchPaths,
-  getCommandFolderSearchPaths,
   getBundledWorkflowsPath,
-  getHomeCommandsPath,
   getHomeWorkflowsPath,
   isPathInside,
   getArchonHome,
 } from '@archon/paths';
 import { providerRegistry } from '@archon/providers';
 import { discoverWorkflowsWithConfig } from '@archon/workflows/workflow-discovery';
+import { nodeTypeName } from '@archon/workflows/node-type-name';
+import { resolvedBodyNodes } from '@archon/workflows/graph-plan';
+import { isLoopGroupNode } from '@archon/workflows/schemas/node-guards';
+import type { DagNode } from '@archon/workflows/schemas/dag-node';
 import { parseWorkflow } from '@archon/workflows/loader';
 import { resolveWorkflowName } from '@archon/workflows/router';
 import { isValidWorkflowName } from '@archon/workflows/command-validation';
 import { validateWorkflowResources, type ValidationIssue } from '@archon/workflows/validator';
 import { workflowValidationConfig } from '@archon/workflows/validation-config';
-import { BUNDLED_COMMANDS, isBinaryBuild } from '@archon/workflows/defaults';
+import { isBinaryBuild } from '@archon/workflows/defaults';
 import { resolveRunActor } from './api-request-auth';
 import {
   apiError,
@@ -46,15 +47,14 @@ import {
 } from './workflow-files';
 import type { RawWorkflowFile, WorkflowFile } from './workflow-files';
 import { serializeWorkflowPreservingText, WorkflowReadBackError } from './workflow-yaml';
+import { workflowListResponseSchema } from './schemas/workflow-list.schemas';
 import {
-  workflowListResponseSchema,
   workflowLoadErrorSchema,
   validateWorkflowBodySchema,
   validateWorkflowResponseSchema,
   getWorkflowResponseSchema,
   saveWorkflowBodySchema,
   deleteWorkflowResponseSchema,
-  commandListResponseSchema,
   workflowSourceSchema,
 } from './schemas/workflow.schemas';
 
@@ -163,21 +163,6 @@ const deleteWorkflowRoute = createRoute({
   },
 });
 
-const getCommandsRoute = createRoute({
-  method: 'get',
-  path: '/api/commands',
-  tags: ['Commands'],
-  summary: 'List available command names for the workflow node palette',
-  request: { query: cwdQuerySchema },
-  responses: {
-    200: {
-      content: { 'application/json': { schema: commandListResponseSchema } },
-      description: 'OK',
-    },
-    400: jsonError('Bad request'),
-    500: jsonError('Server error'),
-  },
-});
 const INVALID_CWD = 'Invalid cwd: must match a registered codebase path';
 
 /**
@@ -256,13 +241,29 @@ type DiscoveredWorkflow = Awaited<
   ReturnType<typeof discoverWorkflowsWithConfig>
 >['workflows'][number];
 
+/**
+ * A node as the list serves it: its closed kind under `kind`, the same value the pack graph
+ * serves, in place of the engine's discriminator (`exec`, `agent`, ...). A loop group's body
+ * nodes are served the same way.
+ */
+function listNode(node: DagNode): Record<string, unknown> {
+  const kind = nodeTypeName(node);
+  if (!isLoopGroupNode(node)) return { ...node, kind };
+  const nodes = resolvedBodyNodes(node.loop_group).map(listNode);
+  return { ...node, kind, loop_group: { ...node.loop_group, nodes } };
+}
+
 function workflowListEntry(ws: DiscoveredWorkflow): Record<string, unknown> {
   return {
     // Display shows what the AUTHOR wrote. Composition collapses workflow-level
     // node config onto the nodes and removes it (#1764), so the declared values are
     // layered back over the definition for this listing only — the console reads
     // `workflow.provider` to label a card, and execution never reads this response.
-    workflow: Object.assign({}, ws.workflow, ws.declared),
+    workflow: {
+      ...ws.workflow,
+      ...ws.declared,
+      nodes: ws.workflow.nodes.map(listNode),
+    },
     source: ws.source,
     // Keys the engine dropped from this YAML (#2213) — the console is the
     // surface most authors edit workflows on, so it has to carry them.
@@ -502,43 +503,6 @@ async function deleteWorkflowFiles(
   return apiError(c, 404, `Workflow not found: ${name}`);
 }
 
-/** Command names in `dirPath`; a folder that does not exist yet has none. */
-async function listCommandNames(dirPath: string): Promise<string[]> {
-  try {
-    return (await findCommandFiles(dirPath)).map(file => file.commandName);
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return [];
-    throw err;
-  }
-}
-
-/** Every command name with the source that defines it: bundled < global < project. */
-async function collectCommandSources(
-  workingDir: string | undefined
-): Promise<Map<string, WorkflowSource>> {
-  const commandMap = new Map<string, WorkflowSource>();
-  for (const name of Object.keys(BUNDLED_COMMANDS)) commandMap.set(name, 'bundled');
-
-  try {
-    for (const name of await listCommandNames(getHomeCommandsPath())) {
-      commandMap.set(name, 'global');
-    }
-  } catch (err) {
-    getLog().error({ err }, 'commands.list_home_failed');
-  }
-
-  if (!workingDir) return commandMap;
-  for (const folder of getCommandFolderSearchPaths()) {
-    const dirPath = join(workingDir, folder);
-    try {
-      for (const name of await listCommandNames(dirPath)) commandMap.set(name, 'project');
-    } catch (err) {
-      getLog().error({ err, dirPath }, 'commands.list_project_failed');
-    }
-  }
-  return commandMap;
-}
-
 export function registerWorkflowListRoute(app: OpenAPIHono): void {
   const registerOpenApiRoute = openApiRouteRegistrar(app);
 
@@ -692,21 +656,6 @@ export function registerWorkflowDefinitionRoutes(app: OpenAPIHono): void {
       }
       getLog().error({ err, name }, 'workflow.delete_failed');
       return apiError(c, 500, 'Failed to delete workflow');
-    }
-  });
-
-  // GET /api/commands - List available command names for the workflow node palette
-  registerOpenApiRoute(getCommandsRoute, async c => {
-    try {
-      const workingDir = await resolveWorkingDir(c.req.query('cwd'));
-      if (!workingDir.valid) return apiError(c, 400, INVALID_CWD);
-      const commandMap = await collectCommandSources(workingDir.path);
-      const commands = Array.from(commandMap.entries()).map(([name, source]) => ({ name, source }));
-      return c.json({ commands });
-    } catch (error) {
-      const err = error instanceof Error ? error : new Error(String(error));
-      getLog().error({ err }, 'commands.list_failed');
-      return apiError(c, 500, 'Failed to list commands');
     }
   });
 }

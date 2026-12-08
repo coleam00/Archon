@@ -698,6 +698,27 @@ describe('archon pack bindings: run-ended', () => {
     });
   });
 
+  it('writes a linked binding that starts the workflow whose end fires it: it runs on other items', async () => {
+    const declaration = RUN_ENDED_DECLARATION.replace(
+      '[planned, blocked] }',
+      'planned, linked: { kind: part_of, holder: from } }'
+    )
+      .replace('workflow: fixture-build', 'workflow: fixture-plan')
+      // fixture-plan declares only `issue`, so the binding stays otherwise valid.
+      .replace('      plan: { result: /plan }\n', '')
+      .replace('      mode: fast\n', '');
+    await writePack(declaration);
+    await packCommand('bindings', ['fixture'], options());
+
+    const [entry, ...rest] = await readRunEndedBindings(out);
+    expect(rest).toEqual([]);
+    expect([entry?.binding.launch.workflowName, entry?.runEnded.workflowName]).toEqual([
+      'fixture-plan',
+      'fixture-plan',
+    ]);
+    expect(entry?.runEnded.linked).toEqual({ kind: 'part_of', holder: 'from' });
+  });
+
   it.each([
     [
       'an ended workflow the pack lacks',

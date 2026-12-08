@@ -143,7 +143,8 @@ streaming:
 # Server-wide conversation admission
 # Precedence: default (10) < global YAML < MAX_CONCURRENT_CONVERSATIONS.
 # Repository config cannot change this limit.
-# Nonnumeric env values such as abc are ignored; 5abc is parsed as 5.
+# MAX_CONCURRENT_CONVERSATIONS must be a positive whole number, like this key;
+# any other value, including an empty assignment, stops startup with an error naming it.
 # Copied/generated .env files set MAX_CONCURRENT_CONVERSATIONS=10.
 # Remove or comment out that assignment to use the YAML limit.
 concurrency:
@@ -181,7 +182,9 @@ tiers:
 
 # Model aliases — custom refs. Project workflows can name one directly; a bundled
 # workflow names one in a preference list that ends in a tier, such as the SDLC pack's
-# '@implementer' or '@reviewer', so an unset alias falls back to that tier.
+# '@implementer' or '@reviewer', so an unset alias falls back to that tier. A name is
+# '@' followed by a name; a tier name or '@' alone is refused when a run, dry run or
+# validate builds its model profile.
 aliases:
   '@reasoning': { provider: claude, model: opus, effort: max }
 
@@ -589,7 +592,7 @@ To change the configuration a run uses:
 
 Each command has a timeout of `worktree.postCreateTimeout` milliseconds (default `300000`) and receives empty stdin. POSIX setup has no controlling terminal, so commands cannot prompt through `/dev/tty`. On macOS and Linux each command owns a process group. Archon ends the whole group at the timeout, when the command exits (success included), or when its owning Archon process ends, including Ctrl-C, detached-owner cancel/abandon, server exit, and SIGKILL. Background jobs in that group are ended too. Archon confirms the group is gone before completing setup or reporting failure for rollback. A process that starts its own session or group (`setsid`, a daemon), or a service started outside the group (`docker compose up -d`), escapes this cleanup. Use setup to provision a checkout, not to leave a server running.
 
-On Windows the timeout runs `taskkill /T /F` on the command, then reads the process table and ends, by PID, any descendant still running, including one whose parent already exited; it fails setup when one cannot be ended. Command exit does not end background jobs. Redirect their output so they do not hold setup's output pipes open. Windows owner-stop paths retain their existing tree/console behavior; there is no POSIX stdin lifeline.
+On Windows the timeout runs `taskkill /T /F` on the command, then reads the process table and ends, by PID, any descendant still running, including one whose parent already exited; it fails setup when one cannot be ended. Command exit does not end background jobs. Redirect their output so they do not hold setup's output pipes open. Windows owner-stop paths retain their existing tree/console behavior.
 
 The first nonzero exit, timeout, spawn error, unconfirmed group termination, or audit-write failure aborts creation. The error includes the command and captured output with known credentials redacted. Cleanup removes only a clean checkout owned by this attempt; installer output or other changes may leave it locked. Inspect the reported path before unlocking or removing it. A worktree does not sandbox commands or undo external side effects. Cooperative cancel while a foreground or server owner remains alive does not interrupt setup. Cancel refuses a pending run whose setup a process on this machine is running; it cannot see setup running on another machine that shares the database (see [`workflow cancel`](/reference/cli/#workflow-cancel)).
 
@@ -646,6 +649,7 @@ worktree:
 
 - Each entry is a path (file or directory) relative to the repo root — source and destination are always identical. No rename syntax.
 - A blank entry fails the config load, naming its position, such as `worktree.copyFiles.1`.
+- An entry that names the repository root itself, such as `.` or `./`, fails the config load, naming its position: it would copy the whole repository, `.env` included. One that comes back to the root through its parent, such as `../<checkout name>`, fails worktree creation the same way, before any git work. List the files or directories instead.
 - Missing files are silently skipped (`ENOENT` at debug level), so you can list "optional" entries without bookkeeping.
 - Directories are copied recursively.
 - Per-entry failures are isolated — one bad entry won't abort the rest. Non-ENOENT failures (permissions, disk full) are surfaced as warnings on the environment.
@@ -678,11 +682,11 @@ worktree:
 - A path that already exists in the new worktree (a checked-out path, an earlier link) is left as it is and logged.
 - Links are made after `copyFiles` and before `postCreate`, so setup commands write through them.
 - Per-entry failures and path-traversal attempts are logged and skipped; worktree creation goes on, as with `copyFiles`.
-- A `linkFiles` path may not also be in `copyFiles`, inside a copied path, or contain one (copying runs first and would put a real directory where the link belongs). Every entry must be a non-empty string. Either mistake fails config loading with an error naming the config file.
+- A `linkFiles` path may not also be in `copyFiles`, inside a copied path, or contain one (copying runs first and would put a real directory where the link belongs). Every entry must be a non-empty string that does not name the repository root itself (`.`). In the project's `.archon/config.yaml`, any of these mistakes fails config loading with an error naming the config file.
 - Destroying a worktree removes the link, not the canonical content.
 - Windows refuses `linkFiles`: worktree creation fails with an error that says so, before any git work. Without elevated rights the only directory link Windows offers is a junction, and Git for Windows treats a junction as a real directory, so `git worktree remove` or a `git clean -fdx` in the worktree would walk into it and delete the shared content in the canonical repo. Use `copyFiles` there, or set `linkFiles: []` in the project to turn off a global list.
 
-`linkFiles` is the one `worktree.*` key that can also be set install-wide in `~/.archon/config.yaml`, for a cache that every project keeps at the same path. A project that sets `worktree.linkFiles` in its own `.archon/config.yaml` replaces the global list rather than adding to it; `linkFiles: []` turns linking off for that project. When the global list overlaps a path the project lists in `copyFiles`, worktree creation fails and the error names both files. `linkFiles` applies to worktree isolation only; container isolation does not use it.
+`linkFiles` is the one `worktree.*` key that can also be set install-wide in `~/.archon/config.yaml`, for a cache that every project keeps at the same path. A project that sets `worktree.linkFiles` in its own `.archon/config.yaml` replaces the global list rather than adding to it; `linkFiles: []` turns linking off for that project. Loading the global file does not run these checks on its list. When a project inherits a global list that overlaps a path it lists in `copyFiles`, or that holds an entry naming the repository root, worktree creation fails and the error names both files. `linkFiles` applies to worktree isolation only; container isolation does not use it.
 
 **Defaults behavior:** The app's bundled default commands and workflows are loaded at runtime and merged with repo-specific ones. Repo commands/workflows override app defaults by name. Set `defaults.loadDefaultCommands: false` or `defaults.loadDefaultWorkflows: false` to disable runtime loading.
 
@@ -800,13 +804,12 @@ Environment variables override all other configuration. They are organized by ca
 
 | Variable | Description | Default |
 | --- | --- | --- |
-| `CLAUDE_USE_GLOBAL_AUTH` | Startup-check marker: `true` tells the server you rely on a `claude /login` session. Claude Code never reads it. | Set to `true` by the server at startup when no token or key is set, unless `TOKEN_ENCRYPTION_KEY` is set |
 | `CLAUDE_CODE_OAUTH_TOKEN` | OAuth token from `claude setup-token` | -- |
 | `CLAUDE_API_KEY` | Anthropic API key. Passed to Claude Code as `ANTHROPIC_API_KEY` when neither `CLAUDE_CODE_OAUTH_TOKEN` nor `ANTHROPIC_API_KEY` is set | -- |
 | `TITLE_GENERATION_MODEL` | Lightweight model for generating conversation titles | SDK default |
 | `ARCHON_CLAUDE_FIRST_EVENT_TIMEOUT_MS` | Timeout (ms) before Claude subprocess is considered hung (throws with diagnostic log) | `60000` |
 
-Claude Code uses a token or key from its environment when one is set, and its own `claude /login` session otherwise, whatever `CLAUDE_USE_GLOBAL_AUTH` says. A fresh Docker container has no login session, so set a token or key there.
+Claude Code uses a token or key from its environment when one is set, and its own `claude /login` session otherwise. A fresh Docker container has no login session, so set a token or key there.
 
 ### AI Providers -- Codex
 
@@ -833,8 +836,8 @@ These variables configure the `chat-slack` plugin. In Docker, a nonempty `SLACK_
 
 | Variable | Description | Default |
 | --- | --- | --- |
-| `GITHUB_TOKEN` | Required with `WEBHOOK_SECRET` to activate the GitHub adapter in PAT mode. Used for adapter API calls, cloning and forge credentials when `GH_TOKEN` is unset or empty. | -- |
-| `GH_TOKEN` | Preferred token for adapter API calls in PAT mode, cloning, forge credentials and the GitHub CLI. Takes precedence over `GITHUB_TOKEN`; does not activate the adapter by itself. | -- |
+| `GITHUB_TOKEN` | With `WEBHOOK_SECRET`, activates the GitHub adapter in PAT mode. Used for adapter API calls, cloning and forge credentials when `GH_TOKEN` is unset or empty. Archon refuses to start when it is set next to GitHub App credentials. | -- |
+| `GH_TOKEN` | Preferred token for adapter API calls in PAT mode, cloning, forge credentials and the GitHub CLI. Takes precedence over `GITHUB_TOKEN`, and with `WEBHOOK_SECRET` activates the GitHub adapter in PAT mode. Archon refuses to start when it is set next to GitHub App credentials. | -- |
 | `GITHUB_URL` | Base URL of a GitHub Enterprise Server (e.g. `https://github.example.com`). The adapter and the GitHub App call `<GITHUB_URL>/api/v3`, and HTTPS clones with this exact scheme, host and port use `GH_TOKEN`/`GITHUB_TOKEN` (or the App's installation token in App mode). A value that is not a bare `http(s)://host[:port]` URL fails startup. See [GitHub Enterprise Server](/adapters/github/#github-enterprise-server). | github.com |
 | `WEBHOOK_SECRET` | HMAC SHA-256 secret for GitHub webhook signature verification | -- |
 | `GITHUB_ALLOWED_USERS` | Comma-separated GitHub usernames for whitelist (case-insensitive) | Open access |
@@ -1149,27 +1152,23 @@ MAX_CONCURRENT_CONVERSATIONS=10  # Default: 10
 
 ---
 
-## Health Check Endpoints
+## Health Check Endpoint
 
-The application exposes health check endpoints for monitoring:
+`GET /api/health` is the health check for monitoring. It is public, so it needs no credentials:
 
-**Basic Health Check:**
 ```bash
-curl http://localhost:3090/health
+curl http://localhost:3090/api/health
 ```
-Returns: `{"status":"ok"}`
 
-**Database Connectivity:**
-```bash
-curl http://localhost:3090/health/db
-```
-Returns: `{"status":"ok","database":"connected"}`
+It returns `"status":"ok"` and a `concurrency` object:
 
-**Concurrency Status:**
-```bash
-curl http://localhost:3090/health/concurrency
+```json
+{"active":0,"queuedTotal":0,"maxConcurrent":10,"oldestActiveAgeMs":null,"oldestQueuedAgeMs":null}
 ```
-Returns: `{"status":"ok","active":0,"queuedTotal":0,"maxConcurrent":10}`
+
+`active` counts conversations holding a processing slot plus conversations running a background workflow. The [API reference](/reference/api/#health) lists the other fields.
+
+`/api/health` does not check the database. `archon doctor` checks that the database is reachable.
 
 Per-conversation acquisition and queue times are on the authenticated `GET /api/dashboard/conversations`.
 

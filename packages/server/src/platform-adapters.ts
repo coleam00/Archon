@@ -9,10 +9,10 @@ import {
 } from '@archon/core';
 import type { IWorkflowPlatform } from '@archon/workflows/deps';
 import {
+  GITHUB_PAT_KEYS,
   selectGitHubAuthMode,
   type GitHubAuthModeDecision,
 } from '@archon/core/utils/github-auth-mode';
-import { resolveGitHubTokenFromEnv } from '@archon/core/github-auth/config';
 import { getLog } from './server-log';
 
 /**
@@ -78,7 +78,7 @@ async function startGitHubAdapter(
     case 'app':
       return startGitHubAppAdapter(ctx);
     case 'pat':
-      return { github: await startGitHubPatAdapter(ctx), githubAppAuthProvider: null };
+      return { github: await startGitHubPatAdapter(mode, ctx), githubAppAuthProvider: null };
     case 'none':
       getLog().info('github_adapter_skipped');
       return { github: null, githubAppAuthProvider: null };
@@ -119,11 +119,16 @@ async function startGitHubAppAdapter(
   return { github, githubAppAuthProvider };
 }
 
-async function startGitHubPatAdapter(ctx: PlatformAdapterContext): Promise<GitHubAdapter> {
-  const patToken = resolveGitHubTokenFromEnv();
+async function startGitHubPatAdapter(
+  mode: Extract<GitHubAuthModeDecision, { kind: 'pat' }>,
+  ctx: PlatformAdapterContext
+): Promise<GitHubAdapter> {
+  const patToken = process.env[mode.tokenKey];
   const webhookSecret = process.env.WEBHOOK_SECRET;
   if (!patToken || !webhookSecret) {
-    throw new Error('GitHub PAT mode misconfigured: GITHUB_TOKEN and WEBHOOK_SECRET required');
+    throw new Error(
+      `GitHub PAT mode misconfigured: ${GITHUB_PAT_KEYS.join(' or ')} and WEBHOOK_SECRET required`
+    );
   }
   const auth: GitHubAuth = { kind: 'pat', token: patToken };
   const github = new GitHubAdapter(
@@ -134,6 +139,6 @@ async function startGitHubPatAdapter(ctx: PlatformAdapterContext): Promise<GitHu
   );
   await github.start();
   activatePlatform(ctx.registry, github, 'GitHub');
-  getLog().info('github.adapter_mode_pat');
+  getLog().info({ tokenKey: mode.tokenKey }, 'github.adapter_mode_pat');
   return github;
 }
