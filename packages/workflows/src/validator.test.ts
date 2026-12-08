@@ -2492,7 +2492,7 @@ describe('validateWorkflowResources — what the run decides about the resolved 
     expect(issues[0]?.message).toContain("Workflow 'block'");
   });
 
-  test("an included workflow's provider its own model overrides is one warning on that workflow", async () => {
+  test("an included workflow's provider its own model overrides is warned on each of its nodes", async () => {
     const caller = await discover(
       {
         'block.yaml': [
@@ -2519,8 +2519,11 @@ describe('validateWorkflowResources — what the run decides about the resolved 
 
     const issues = await validateWorkflowResources(caller, tmpDir, registry, { aliases }, 'claude');
 
-    expect(summary(issues)).toEqual([{ level: 'warning', nodeId: undefined, field: 'provider' }]);
-    expect(issues[0]?.message).toContain("Workflow 'block'");
+    // As before the collapse: the caller's workflow-level report covers only its own.
+    expect(summary(issues)).toEqual([
+      { level: 'warning', nodeId: 'part__a', field: 'provider' },
+      { level: 'warning', nodeId: 'part__b', field: 'provider' },
+    ]);
   });
 
   test('a resolved provider without session resume is an error for persist_session and context: same', async () => {
