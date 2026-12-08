@@ -49,9 +49,9 @@ import { releaseSetupLock, rollBackOnFailure } from './setup-lock';
 import {
   CREATION_MARKER,
   GIT_OPERATION_TIMEOUT_MS,
-  directoryExists,
   getForkReviewBranch,
   getLog,
+  pathExists,
   setupLockReasonFor,
 } from './shared';
 
@@ -187,10 +187,10 @@ async function createWorktree(
   setupExecutor?: WorktreeSetupExecutor
 ): Promise<WorktreeCreationResult> {
   const repoPath = request.canonicalRepoPath;
-  if (await directoryExists(worktreePath)) {
+  if (await pathExists(worktreePath)) {
     throw new IsolationFailure(
       'path_exists',
-      `Cannot create worktree at ${worktreePath}: a pre-existing directory occupies this path. ` +
+      `Cannot create worktree at ${worktreePath}: something already occupies this path (a directory, file or link). ` +
         'It is not a worktree Archon created, so Archon leaves it intact; remove or move it, then retry.'
     );
   }

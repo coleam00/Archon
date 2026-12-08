@@ -15,9 +15,6 @@
  *   `claude.credential_input` from that final env: what Archon handed Claude Code,
  *   not which source Claude Code then picks (its settings or a cloud backend can
  *   still decide).
- * - CLAUDE_USE_GLOBAL_AUTH is an Archon-only boot sentinel (set for solo
- *   installs with no creds — see server/src/boot/claude-auth-posture.ts). The
- *   Claude CLI itself ignores it; it neither gates nor filters env here.
  *
  * Binary resolution:
  * - In compiled binaries, `pathToClaudeCodeExecutable` is resolved from

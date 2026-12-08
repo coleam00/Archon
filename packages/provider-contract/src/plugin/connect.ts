@@ -157,6 +157,7 @@ export async function connectProvider(
         rpc.request(
           '_archon/diagnose',
           diagnoseRequestSchema.parse({
+            model: request.model,
             assistantConfig: omitUndefinedFields(request.assistantConfig),
           }),
           providerDiagnosticsSchema

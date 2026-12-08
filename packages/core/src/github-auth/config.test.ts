@@ -1,5 +1,6 @@
 // @archon-test-isolated
 import { describe, test, expect } from 'bun:test';
+import { redactCredentialValues } from '@archon/paths/credential-redaction';
 import {
   isPerUserGitHubEnabled,
   loadDeviceFlowConfig,
@@ -20,6 +21,13 @@ describe('github-auth/config', () => {
     [{ GH_TOKEN: '', GITHUB_TOKEN: '' }, undefined],
   ])('resolves GH_TOKEN before GITHUB_TOKEN: %j', (env, expected) => {
     expect(resolveGitHubTokenFromEnv(env)).toBe(expected);
+  });
+
+  test('the selected PAT stays masked after it leaves the env it came from', () => {
+    const env: NodeJS.ProcessEnv = { GH_TOKEN: 'selected-pat-value-9753' };
+    resolveGitHubTokenFromEnv(env);
+    delete env.GH_TOKEN;
+    expect(redactCredentialValues('push selected-pat-value-9753')).toBe('push [REDACTED]');
   });
 
   describe('isPerUserGitHubEnabled', () => {

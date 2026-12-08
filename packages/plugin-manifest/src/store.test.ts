@@ -55,6 +55,40 @@ describe('scanReceipts', () => {
     );
   });
 
+  test.each([
+    ['names another plugin', 'acme/bar'],
+    ['is not a plugin id', 'acme/../../outside'],
+  ])('a receipt whose id %s is broken, not loaded', async (_label, receiptId) => {
+    const pluginsDir = tempRoot(await mkdtemp(join(tmpdir(), 'plugin-store-')));
+    const receipt = {
+      schemaVersion: 1,
+      id: receiptId,
+      manifest: {
+        schemaVersion: 1,
+        kind: 'forge',
+        name: 'forge-foo',
+        description: 'x',
+        executable: 'archon-forge-foo',
+      },
+      tag: 'v1.0.0',
+      commit: 'a'.repeat(40),
+      installedAt: new Date().toISOString(),
+      files: [{ path: 'archon-forge-foo', sha256: 'b'.repeat(64) }],
+    };
+    const file = await writeReceipt(pluginsDir, 'acme/foo', JSON.stringify(receipt));
+
+    const { receipts, broken } = await scanReceipts(pluginsDir);
+    expect(receipts).toEqual([]);
+    expect(broken).toEqual([
+      expect.objectContaining({
+        id: 'acme/foo',
+        file,
+        invalidLocation: true,
+        message: expect.stringContaining(`Invalid plugin receipt location ${file}`),
+      }),
+    ]);
+  });
+
   test('reads a receipt a newer Archon wrote with keys this one does not know', async () => {
     const pluginsDir = tempRoot(await mkdtemp(join(tmpdir(), 'plugin-store-')));
     const forge: PluginReceipt = {

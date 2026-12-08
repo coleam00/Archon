@@ -23,6 +23,7 @@ import { IncludeExpansionError } from './expansion-error';
 import { applyInputsMacro, resolveIncludeInputs } from './inputs-macro';
 import { rewriteNodeOutputRefs } from './output-refs';
 import { findUnpassedPackSettingReads, type ExecInputSource } from '../exec-input-validation';
+import { parseWhenExpression } from '../when-atom';
 
 export interface ExpandedInclude {
   /** The child's nodes, deep-cloned, id-namespaced, edges + refs rewired. */
@@ -452,6 +453,14 @@ function blockBoundary(scope: InlineScope, cn: DagNode, wasEntry: boolean): Comp
       };
 }
 
+/**
+ * True when the parsed expression joins more than one clause with `||`. An expression
+ * that does not parse is not refused here; the loader reports it on the expanded node.
+ */
+function joinsOrClauses(when: string): boolean {
+  return (parseWhenExpression(when, true)?.length ?? 0) > 1;
+}
+
 /** Entry node: the include node's upstream deps and gate attach here. */
 function attachIncludeGate(scope: InlineScope, clone: DagNode, cn: DagNode): void {
   const { includeNode, parentDeps } = scope;
@@ -462,12 +471,13 @@ function attachIncludeGate(scope: InlineScope, clone: DagNode, cn: DagNode): voi
   // include gate is NOT silently discarded (which would let the parent gate be bypassed).
   // The `when:` grammar has no parentheses and `&&` binds tighter than `||`
   // (condition-evaluator.ts), so `A && B` only preserves `(A) && (B)` when NEITHER side
-  // uses `||`. If either does, fail the expansion — a silently wrong precedence is worse
-  // than a clear load error telling the author to restructure.
+  // joins clauses with `||` (as parsed; a `||` inside a quoted literal is not an operator).
+  // If either does, fail the expansion — a silently wrong precedence is worse than a
+  // clear load error telling the author to restructure.
   if (includeNode.when !== undefined) {
     if (clone.when === undefined) {
       clone.when = includeNode.when;
-    } else if (includeNode.when.includes('||') || clone.when.includes('||')) {
+    } else if (joinsOrClauses(includeNode.when) || joinsOrClauses(clone.when)) {
       throw new IncludeExpansionError(
         `Node '${includeNode.id}': cannot combine the include's when ('${includeNode.when}') with entry node '${cn.id}' own when ('${clone.when}') because one side uses '||'. The when: grammar has no parentheses and '&&' binds tighter than '||', so combining would change precedence — put the gate only on the include node, or gate inside the block.`
       );

@@ -5,6 +5,7 @@ import { Readable, Writable } from 'node:stream';
 import { mkdtemp, mkdir, readFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
+import { registerSecret } from '@archon/paths/credential-redaction';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import { type ProviderLog, connectProvider } from '@archon/provider-contract/plugin';
 import { descriptor as claude } from './claude/descriptor';
@@ -198,6 +199,20 @@ test('binary diagnostics report resolution failures with redacted evidence and s
       status: 'fail',
       message: 'Provider binary could not resolve or spawn: resolver failed: [REDACTED]',
     });
+    // Not in the env and not passed by the caller: only registration masks it.
+    const token = 'registered-diagnostic-token-0123';
+    registerSecret(token);
+    const registered = await diagnoseBinary(
+      'binary',
+      'Provider binary',
+      () => {
+        throw new Error(`resolver failed: ${token}`);
+      },
+      new AbortController().signal
+    );
+    expect(registered.checks[0]?.message).toBe(
+      'Provider binary could not resolve or spawn: resolver failed: [REDACTED]'
+    );
     const absent = await diagnoseBinary(
       'binary',
       'Provider binary',
