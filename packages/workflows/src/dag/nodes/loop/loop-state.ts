@@ -112,6 +112,40 @@ export interface LoopFailureExtras {
   >;
 }
 
+/** The loop's failed execution record, with the spend it has consumed so far. */
+export function loopFailureRecord(
+  state: LoopState,
+  error: string,
+  extras: LoopFailureExtras
+): NodeExecutionRecord {
+  const { execution } = state;
+  return finishNodeExecution(
+    execution,
+    {
+      status: 'failed',
+      error,
+      failureKind: extras.failureKind,
+      ...(extras.providerFailure !== undefined ? { providerFailure: extras.providerFailure } : {}),
+    },
+    {
+      output: { text: extras.output ?? '' },
+      tokens: extras.tokens,
+      tokensUnknown:
+        (execution.spend.tokens.source === 'unavailable' &&
+          execution.spend.tokens.reason === 'incomplete') ||
+        extras.tokensUnknown,
+      costUsd: extras.costUsd,
+      costPartial: !state.costKnown,
+      stopReason: state.stopReason,
+      numTurns: state.numTurns,
+      resolvedModel: state.resolvedModel?.id,
+      sessionId: state.sessionId,
+      providerNotCalled: !state.providerCalled,
+      diagnostics: { ...extras.data, loopIterations: extras.loopIterations },
+    }
+  );
+}
+
 export async function failLoopNode(
   ctx: RunLayersContext,
   nodeId: string,
@@ -120,40 +154,12 @@ export async function failLoopNode(
   extras: LoopFailureExtras
 ): Promise<NodeExecutionResult> {
   getLog().error({ nodeId, error, ...extras.data }, 'loop_node.failed');
-  const { execution } = state;
   return recordNodeState(
     { store: ctx.deps.store, logDir: ctx.logDir },
-    finishNodeExecution(
-      execution,
-      {
-        status: 'failed',
-        error,
-        failureKind: extras.failureKind,
-        ...(extras.providerFailure !== undefined
-          ? { providerFailure: extras.providerFailure }
-          : {}),
-      },
-      {
-        output: { text: extras.output ?? '' },
-        tokens: extras.tokens,
-        tokensUnknown:
-          (execution.spend.tokens.source === 'unavailable' &&
-            execution.spend.tokens.reason === 'incomplete') ||
-          extras.tokensUnknown,
-        costUsd: extras.costUsd,
-        costPartial: !state.costKnown,
-        stopReason: state.stopReason,
-        numTurns: state.numTurns,
-        resolvedModel: state.resolvedModel?.id,
-        sessionId: state.sessionId,
-        providerNotCalled: !state.providerCalled,
-        diagnostics: { ...extras.data, loopIterations: extras.loopIterations },
-      }
-    )
+    loopFailureRecord(state, error, extras)
   );
 }
 
-/** The usage the loop has consumed so far, as a failure record reports it. */
 /**
  * Keep the spend of a loop that stops without a terminal row, as a usage-only row
  * (`node_deferred_usage`), which never changes the node's state. A loop interrupted by a
@@ -201,6 +207,7 @@ export async function preserveInterruptedLoopUsage(run: LoopRun, state: LoopStat
   }
 }
 
+/** The usage the loop has consumed so far, as a failure record reports it. */
 export function loopSpend(
   state: LoopState
 ): Pick<LoopFailureExtras, 'costUsd' | 'tokens' | 'tokensUnknown'> {

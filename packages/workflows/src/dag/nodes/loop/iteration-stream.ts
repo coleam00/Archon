@@ -9,7 +9,7 @@ import {
 } from '../../ai-turn';
 import type { ProviderFailure } from '@archon/provider-contract';
 import { createStallMessenger } from '../../../stall-message';
-import type { NodeExecutionResult } from '../../../node-record-serialization';
+import { serializeNodeOutput, type NodeExecutionResult } from '../../../node-record-serialization';
 import type { NodeFailureKind } from '../../../schemas/node-execution';
 import { STEP_IDLE_TIMEOUT_MS } from '../../../utils/idle-timeout';
 import { substituteWorkflowVariables } from '../../../workflow-variables';
@@ -27,6 +27,7 @@ import {
   type AgentPassContext,
 } from '../agent/agent-stream';
 import {
+  loopFailureRecord,
   loopSpend,
   preserveInterruptedLoopUsage,
   type LoopRun,
@@ -139,15 +140,19 @@ export async function runIterationAttempts(
       const status = await readRunStatusAtBoundary(ctx.deps.store, ctx.workflowRun.id, run.node.id);
       if (!shouldContinueStreamingForStatus(status)) {
         // A stop during the retry backoff leaves the loop between attempts, as an agent
-        // node's retry loop does: no failure is recorded, and its spend is kept as usage.
+        // node's retry loop does: its spend is kept as usage and no failure is recorded.
+        // The result still carries the execution, which the run's usage total reads.
         await preserveInterruptedLoopUsage(run, state);
-        return failed({
-          state: 'failed',
-          output: '',
-          error: `Workflow ${status ?? 'deleted'}`,
-          failureKind: 'cancelled',
-          ...loopSpend(state),
-        });
+        return failed(
+          serializeNodeOutput(
+            loopFailureRecord(state, `Workflow ${status ?? 'deleted'}`, {
+              failureKind: 'cancelled',
+              ...loopSpend(state),
+              loopIterations: i - 1,
+              data: { status: status ?? 'deleted', iteration: i },
+            })
+          )
+        );
       }
     }
     const outcome = await runReaskAttempts(run, state, i, iterationStart, {

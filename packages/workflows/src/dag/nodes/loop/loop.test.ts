@@ -267,6 +267,59 @@ describe('loop node execution', () => {
     );
   }
 
+  it('keeps the loop spend when its retry schedule cannot be stored', async () => {
+    const store = createMockStore();
+    store.getDagResumeSnapshot.mockImplementation(async id =>
+      foldDagResumeSnapshot(persistedEvents(store), id)
+    );
+    const persistEvent = store.persistWorkflowEvent;
+    store.persistWorkflowEvent = mock(async event => {
+      if (event.event_type === 'node_retry_scheduled') throw new Error('disk full');
+      await persistEvent(event);
+    });
+    let attempts = 0;
+    mockSendQueryDag.mockImplementation(async function* () {
+      attempts++;
+      yield {
+        type: 'result',
+        sessionId: 'loop-retry-write',
+        cost: 0.02,
+        isError: true,
+        failure: { class: 'transient' as const, evidence: 'provider unavailable' },
+      };
+    });
+    const workflowRun = makeWorkflowRun('loop-retry-write');
+    await expect(
+      executeDagWorkflow(
+        dagOptions({
+          deps: createMockDeps(store),
+          cwd: testDir,
+          workflowRun,
+          workflow: {
+            name: 'loop-retry-write',
+            nodes: [
+              {
+                id: 'my-loop',
+                kind: 'loop',
+                retry: { max_attempts: 1, delay_ms: 0 },
+                loop: {
+                  prompt: 'Work',
+                  until: 'COMPLETE',
+                  max_iterations: 2,
+                  fresh_context: false,
+                },
+              },
+            ],
+          },
+        })
+      )
+    ).rejects.toThrow('Could not persist node_retry_scheduled');
+    expect(attempts).toBe(1);
+    const snapshot = await foldDagResumeSnapshot(persistedEvents(store), workflowRun.id);
+    expect(snapshot.costUsd).toBeCloseTo(0.02, 5);
+    expect(runUsageWrites(store).at(-1)?.total_cost_usd).toBeCloseTo(0.02, 5);
+  });
+
   it('records the subtasks and hooks a loop iteration streams', async () => {
     const store = createMockStore();
     mockSendQueryDag.mockImplementation(async function* () {
