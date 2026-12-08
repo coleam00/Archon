@@ -13,7 +13,7 @@ import {
 } from '@archon/core/operations/run-authorization';
 import type { WorkflowOperations } from '@archon/core/operations/workflow-operations';
 import * as workflowDb from '@archon/core/db/workflows';
-import { getAuth, isWebAuthEnabled, isConversationOwnershipEnforced } from '../auth';
+import { getAuth, installHasDistinctUsers } from '../auth';
 // Imported from the pure config module rather than the barrel: route tests mock
 // '../auth', and the header name must stay the real implementation under them.
 import { webAuthHeaderName } from '../auth/config';
@@ -88,7 +88,7 @@ export async function resolveRunActor(c: Context): Promise<RunActor> {
   const lookup = await lookUpWebUser(c);
   if (lookup.kind === 'user') return { kind: 'user', userId: lookup.user.userId };
   if (lookup.kind === 'failed') return { kind: 'unresolved', error: lookup.error };
-  return { kind: isWebAuthEnabled() ? 'unidentified' : 'operator' };
+  return { kind: installHasDistinctUsers() ? 'unidentified' : 'operator' };
 }
 
 /** The 503 of a route that needs the caller and could not look them up. */
@@ -189,7 +189,7 @@ export async function requireWebUser(
 export async function requireConversationVisibility(
   c: Context
 ): Promise<ConversationVisibility | { error: Response }> {
-  if (!isConversationOwnershipEnforced()) return { kind: 'all' };
+  if (!installHasDistinctUsers()) return { kind: 'all' };
   const web = await requireWebUser(c, 'Authentication required');
   if ('error' in web) return web;
   return { kind: 'owner', userId: web.userId };

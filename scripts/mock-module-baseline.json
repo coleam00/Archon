@@ -2064,9 +2064,9 @@
       "MIN_BETTER_AUTH_SECRET_LENGTH",
       "assertWebAuthAtBoot",
       "closeAuth",
+      "installHasDistinctUsers",
       "isApiGateEnabled",
       "isArchonOwnedAuthPath",
-      "isConversationOwnershipEnforced",
       "isEmailAllowed",
       "parseAllowedEmails",
       "resetAuthForTest"

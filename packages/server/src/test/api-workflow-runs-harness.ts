@@ -37,12 +37,13 @@ beforeAll(async (): Promise<void> => {
 // ---------------------------------------------------------------------------
 
 let sessionUserId: string | undefined;
-let requireRunIdentity = false;
+let distinctUsers = false;
 export function setSessionUserId(id: string | undefined): void {
   sessionUserId = id;
 }
-export function setRequireRunIdentity(required: boolean): void {
-  requireRunIdentity = required;
+/** Whether the install has distinct users (web auth, or a proxy identity header). */
+export function setDistinctUsers(value: boolean): void {
+  distinctUsers = value;
 }
 mock.module('../auth', () => ({
   getAuth: () =>
@@ -51,10 +52,10 @@ mock.module('../auth', () => ({
           api: { getSession: async () => ({ user: { id: sessionUserId } }) },
         }
       : null,
-  isWebAuthEnabled: () => requireRunIdentity || sessionUserId !== undefined,
+  isWebAuthEnabled: () => sessionUserId !== undefined,
   isApiGateEnabled: () => false,
   // Conversation ownership has its own suite (api.conversation-ownership.test.ts).
-  isConversationOwnershipEnforced: () => false,
+  installHasDistinctUsers: () => distinctUsers,
   getSignupMode: () => 'disabled',
 }));
 export function makeUser(id: string): User {
