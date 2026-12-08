@@ -3,7 +3,7 @@ import { confirmProcessGroupsGone, terminateTree } from '@archon/paths/plugin-pr
 import { DetachedNodeProcesses, type PreparedNodeTermination } from './detached-node-processes';
 import { retainStreamTail } from './executor-shared';
 import type { ExecutionContext } from '@archon/provider-contract';
-import { containerEnvArgs } from '@archon/provider-contract';
+import { dockerExecPrefix } from '@archon/provider-contract';
 import { execFileAsync } from '@archon/git';
 import {
   collectCredentialValues,
@@ -37,16 +37,15 @@ export function buildSubprocessDockerArgs(
   args: string[],
   options: { cwd: string; env: NodeJS.ProcessEnv; input?: string }
 ): string[] {
-  const dockerArgs = ['exec', '-w', options.cwd];
-  if (options.input !== undefined) dockerArgs.push('-i');
-  if (execContext.execUser) dockerArgs.push('-u', execContext.execUser);
-  dockerArgs.push(
-    ...containerEnvArgs(options.env),
-    execContext.containerId,
+  return [
+    ...dockerExecPrefix(execContext, {
+      interactive: options.input !== undefined,
+      cwd: options.cwd,
+      env: options.env,
+    }),
     containerCommandName(cmd),
-    ...args
-  );
-  return dockerArgs;
+    ...args,
+  ];
 }
 
 /** Subprocess failure evidence, including execFile timeout and exit fields. */

@@ -24,7 +24,7 @@ import { spawn, type ChildProcess } from 'child_process';
 import { randomUUID } from 'crypto';
 import type { SpawnOptions, SpawnedProcess } from '@anthropic-ai/claude-agent-sdk';
 import type { ExecutionContext } from '../types';
-import { containerEnvArgs } from '@archon/provider-contract';
+import { dockerExecPrefix } from '@archon/provider-contract';
 import { createLogger } from '@archon/paths';
 
 /**
@@ -76,7 +76,7 @@ export function buildDockerExecArgs(
   pidFile: string
 ): string[] {
   return [
-    ...buildDockerExecPrefix(execContext, options.cwd, options.env),
+    ...dockerExecPrefix(execContext, { interactive: true, cwd: options.cwd, env: options.env }),
     'sh',
     '-c',
     `echo $$ > ${pidFile}; exec ${CONTAINER_CLAUDE_BIN} "$@"`,
@@ -96,7 +96,11 @@ export function buildDockerExecCommandArgs(
   env: NodeJS.ProcessEnv,
   cliArgs: readonly string[]
 ): string[] {
-  return [...buildDockerExecPrefix(execContext, cwd, env), CONTAINER_CLAUDE_BIN, ...cliArgs];
+  return [
+    ...dockerExecPrefix(execContext, { interactive: true, cwd, env }),
+    CONTAINER_CLAUDE_BIN,
+    ...cliArgs,
+  ];
 }
 
 export function buildDockerExecTranscriptReadArgs(
@@ -120,35 +124,23 @@ export function buildDockerExecTranscriptReadArgs(
     'cat "$found"',
   ].join('\n');
   return [
-    ...buildDockerExecPrefix(
-      execContext,
+    ...dockerExecPrefix(execContext, {
+      interactive: true,
       cwd,
-      env.CLAUDE_CONFIG_DIR === undefined
-        ? env
-        : {
-            ...env,
-            CLAUDE_CONFIG_DIR: env.CLAUDE_CONFIG_DIR.normalize('NFC'),
-          }
-    ),
+      env:
+        env.CLAUDE_CONFIG_DIR === undefined
+          ? env
+          : {
+              ...env,
+              CLAUDE_CONFIG_DIR: env.CLAUDE_CONFIG_DIR.normalize('NFC'),
+            },
+    }),
     'sh',
     '-c',
     script,
     'read-cost-state',
     sessionId,
   ];
-}
-
-/** `exec -i [-u user] [-w cwd] -e K=V... <container>`, shared by container commands. */
-export function buildDockerExecPrefix(
-  execContext: Extract<ExecutionContext, { kind: 'container' }>,
-  cwd: string | undefined,
-  env: NodeJS.ProcessEnv | Record<string, string | undefined>
-): string[] {
-  const args = ['exec', '-i'];
-  if (execContext.execUser) args.push('-u', execContext.execUser);
-  if (cwd) args.push('-w', cwd);
-  args.push(...containerEnvArgs(env), execContext.containerId);
-  return args;
 }
 
 /** Strip Node's `SIG` prefix for `kill` (which takes `TERM`/`KILL`). */

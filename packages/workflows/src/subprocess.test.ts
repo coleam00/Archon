@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import { PassThrough, Writable } from 'node:stream';
 import * as git from '@archon/git';
 import * as processTools from '@archon/paths/plugin-process';
+import { dockerExecPrefix } from '@archon/provider-contract';
 import { bashInvocation } from './bash-invocation';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import {
@@ -634,11 +635,11 @@ describe('subprocess input delivery', () => {
           'docker',
           [
             'exec',
-            '-w',
-            '/workspace',
             ...(input !== undefined ? ['-i'] : []),
             '-u',
             '1000',
+            '-w',
+            '/workspace',
             '-e',
             'KEEP=yes',
             'payload-container',
@@ -687,8 +688,9 @@ describe('buildSubprocessDockerArgs — bash/script env isolation', () => {
       cwd: '/tmp/ops-client',
       env: { ARTIFACTS_DIR: '/a', ANTHROPIC_API_KEY: 'sk', BASE_BRANCH: 'main' },
     });
-    expect(args.slice(0, 2)).toEqual(['exec', '-w']);
-    expect(args[2]).toBe('/tmp/ops-client');
+    const wIdx = args.indexOf('-w');
+    expect(wIdx).toBeGreaterThan(-1);
+    expect(args[wIdx + 1]).toBe('/tmp/ops-client');
     // Every managed var is delivered as an explicit -e flag.
     expect(args).toContain('-e');
     expect(args).toContain('ARTIFACTS_DIR=/a');
@@ -738,19 +740,19 @@ describe('buildSubprocessDockerArgs — bash/script env isolation', () => {
     expect(joined).toContain('KEEP=1'); // non-denylisted keys still forwarded
   });
 
-  it('emits exec -w, then -i for stdin, then -u, then the container env args, then the command', () => {
+  it('emits exec, -i for stdin, -u and -w, then the container env args, then the command', () => {
     const args = buildSubprocessDockerArgs({ ...CTX, execUser: 'runner' }, 'bash', ['-c', 'true'], {
       cwd: '/w',
-      env: { KEEP: '1', PATH: '/host/bin', UNSET: undefined },
+      env: { KEEP: '1' },
       input: '',
     });
     expect(args).toEqual([
       'exec',
-      '-w',
-      '/w',
       '-i',
       '-u',
       'runner',
+      '-w',
+      '/w',
       '-e',
       'KEEP=1',
       'cid-9',
@@ -758,5 +760,31 @@ describe('buildSubprocessDockerArgs — bash/script env isolation', () => {
       '-c',
       'true',
     ]);
+    // Without stdin, no -i.
+    expect(buildSubprocessDockerArgs(CTX, 'bash', [], { cwd: '/w', env: {} }).slice(0, 4)).toEqual([
+      'exec',
+      '-w',
+      '/w',
+      'cid-9',
+    ]);
+  });
+
+  it('forwards exactly the env args of the shared docker exec prefix', () => {
+    // Every way the env filter treats a key: kept, denylisted, undefined, empty, `=` in a value.
+    const env = {
+      KEEP: '1',
+      PATH: '/host/bin',
+      HOME: '/Users/x',
+      PWD: '/p',
+      OLDPWD: '/o',
+      SHLVL: '8',
+      UNSET: undefined,
+      EMPTY: '',
+      EQ: 'a=b',
+    };
+    const args = buildSubprocessDockerArgs(CTX, 'bash', [], { cwd: '/w', env });
+    const shared = dockerExecPrefix(CTX, { interactive: false, env });
+    expect(shared).toContain('KEEP=1');
+    expect(args.slice(args.indexOf('-e'), args.indexOf('cid-9'))).toEqual(shared.slice(1, -1));
   });
 });

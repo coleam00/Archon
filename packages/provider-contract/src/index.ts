@@ -96,7 +96,7 @@ export {
   systemPromptInputSchema,
   systemPromptText,
   type AgentDefinition,
-  containerEnvArgs,
+  dockerExecPrefix,
   defineNativeToolInputSchema,
   type MessageChunk,
   type ResultChunk,
