@@ -84,7 +84,7 @@ Claude Code authenticates from its environment, or from its own login when the e
 - **OAuth token.** Run `claude setup-token` and set `CLAUDE_CODE_OAUTH_TOKEN=sk-ant-oat01-...` in `~/.archon/.env`.
 - **API key.** Create a key at [console.anthropic.com/settings/keys](https://console.anthropic.com/settings/keys) and set `CLAUDE_API_KEY=sk-ant-...`. Archon hands it to Claude Code as `ANTHROPIC_API_KEY` only when neither `CLAUDE_CODE_OAUTH_TOKEN` nor `ANTHROPIC_API_KEY` is set, so an OAuth token wins over `CLAUDE_API_KEY`.
 
-`CLAUDE_USE_GLOBAL_AUTH=true` tells the server's startup check that you rely on `claude /login`. Claude Code never reads it. The server sets it at startup when no Claude token or key is set, unless `TOKEN_ENCRYPTION_KEY` is set. With `store: database`, a credential a user connects in Archon takes precedence over these install-wide settings for that user's runs (see [Per-user credentials](#per-user-credentials-and-ai-settings)).
+With `store: database`, a credential a user connects in Archon takes precedence over these install-wide settings for that user's runs (see [Per-user credentials](#per-user-credentials-and-ai-settings)).
 
 ### Claude config keys
 
@@ -139,7 +139,7 @@ By default Codex uses the login in your Codex home (`~/.codex`, or `CODEX_HOME`)
   ARCHON_CODEX_ACCOUNT_ID=6a6a7ba6-...
   ```
 
-  At each start, the container's `setup-auth` step writes them to `~/.codex/auth.json`. Outside Docker nothing reads them at run time: the server's startup check passes, but every Codex run fails with `auth`. Use a host login or `CODEX_API_KEY` there instead. The `ARCHON_` prefix keeps the values from overriding a Codex login, because Codex reads `CODEX_ACCESS_TOKEN` itself. If your `.env` still has the old `CODEX_*` names, run `archon setup` to rename them or rename all four yourself. Until the next release Archon still reads the old names, with a deprecation warning, but only when `CODEX_ID_TOKEN` is set and no `ARCHON_CODEX_*` variable is.
+  At each start, the container's `setup-auth` step writes them to `~/.codex/auth.json`. They are not a credential Codex reads, so the server logs `agent_credential_not_checked` for Codex at startup and starts anyway; the Codex login written from them is what Codex uses. Outside Docker nothing turns them into a login, so a host needs its own `codex login` or `CODEX_API_KEY`. The `ARCHON_` prefix keeps the values from overriding a Codex login, because Codex reads `CODEX_ACCESS_TOKEN` itself. Archon reads only the `ARCHON_CODEX_*` names: if your `.env` still has the old unprefixed `CODEX_ID_TOKEN`, `CODEX_ACCESS_TOKEN`, `CODEX_REFRESH_TOKEN` and `CODEX_ACCOUNT_ID` setup lines, rename them to the `ARCHON_CODEX_*` names.
 - **Connected credential.** With `store: database`, an `openai` credential connected in Archon (`archon ai key set openai` or `archon ai login openai`) takes precedence over the native login, in workflows and in chat. An API key reaches Codex as `CODEX_API_KEY`; a ChatGPT subscription logs the Codex process in, in memory. A subscription token that expires during a run fails the turn with `auth`, and resuming the run picks up the refreshed token.
 
 Native credential checks read the account through app-server with `refreshToken: false`. A normal read proves native account resolvability, not a server-side refresh; a revoked login may surface as typed `auth` on the turn. Only a no-account result that requires OpenAI authentication tries a forced refresh (`refreshToken: true`). If that still yields no account, one fresh-process plain read (`refreshToken: false`) may recover a login another process just saved. All stages share the same deadline; three no-account results remain unusable and block the run. A provider that needs no OpenAI login stops at the first plain read with `not_checked` only when that read returns no account; a resolved native account is `usable`. Errors and malformed responses remain inconclusive, not proof of a bad login. See [credential preflight troubleshooting](/reference/troubleshooting/#codex-credential-preflight-fails-while-other-codex-work-succeeds).
@@ -309,7 +309,7 @@ Credentials are stored per vendor (`anthropic`, `openai`, `github-copilot`, `ope
 
 An `anthropic` subscription runs only on Claude Code. Because one credential is stored per vendor, connecting an Anthropic API key replaces the subscription. To give Pi an Anthropic key while Claude Code uses the subscription, set `ANTHROPIC_API_KEY` in the install or codebase env.
 
-In the console, open **Settings**. The **Agents** section has one card per agent with its credentials and a ready or needs-credential state. The Pi card lists its backends behind **Add backend…** and shows Bedrock and Vertex as status-only rows.
+In the console, open **Settings**. The **Agents** section has one card per agent with its credentials and a ready or not-checked state. Not checked means Archon sees no credential for the agent, but it may be signed in through its own login (`claude /login`, `codex login`); **Check** runs that login check and shows the result. The Pi card lists its backends behind **Add backend…** and shows Bedrock and Vertex as status-only rows.
 
 From the CLI ([`archon ai`](/reference/cli/#ai)):
 

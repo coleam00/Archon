@@ -4,7 +4,7 @@ import { useEntity } from '../store/cache';
 import { K } from '../store/keys';
 import * as skill from '../skills';
 import type { RunEvent, TextEvent } from '../primitives/event';
-import type { Run } from '../primitives/run';
+import { runDetailPath, type Run } from '../primitives/run';
 
 interface ApprovalContextProps {
   run: Run;
@@ -68,7 +68,7 @@ export function ApprovalContext({ run }: ApprovalContextProps): ReactElement | n
         </span>
         {run.projectId !== null ? (
           <Link
-            to={`/console/p/${run.projectId}/r/${run.id}`}
+            to={runDetailPath(run)}
             className="text-console-11 text-text-tertiary transition-colors hover:text-text-primary"
             onClick={e => {
               e.stopPropagation();

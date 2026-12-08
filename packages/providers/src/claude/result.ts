@@ -10,6 +10,7 @@ import type {
   SDKResultMessage,
 } from '@anthropic-ai/claude-agent-sdk';
 import {
+  reportedCostUsd,
   sessionPreview,
   type ProviderFailure,
   type ProviderStopReason,
@@ -17,7 +18,7 @@ import {
 import { createLogger } from '@archon/paths';
 import type { ResultChunk, TokenUsage } from '../types';
 import { classifyClaudeApiError, classifyClaudeErrorResult } from './failure';
-import { spendSince, type QuerySpend, type SpendBaseline } from './session-spend';
+import { advanceBaseline, spendSince, type QuerySpend, type SpendBaseline } from './session-spend';
 
 /** Lazy-initialized logger (deferred so test mocks can intercept createLogger) */
 let cachedLog: ReturnType<typeof createLogger> | undefined;
@@ -60,19 +61,20 @@ export function resultUsage(state: ResultSpendState, resultMsg: SDKResultMessage
   // Typed as required, but it crosses an IPC boundary.
   const modelUsage = (resultMsg.modelUsage as Record<string, ModelUsage> | undefined) ?? {};
   const baselineKind = state.spendBaseline.kind;
-  const spend = spendSince(state.spendBaseline, { costUsd: resultMsg.total_cost_usd, modelUsage });
+  // An invalid cumulative cost is no cost for this result and no cost baseline for the next.
+  const totalCostUsd = reportedCostUsd(resultMsg.total_cost_usd);
+  const spend = spendSince(state.spendBaseline, { costUsd: totalCostUsd, modelUsage });
+  if (resultMsg.total_cost_usd !== undefined && spend.costUsd === undefined) {
+    getLog().warn(
+      {
+        sessionIdPreview: sessionPreview(resultMsg.session_id),
+        baseline: state.spendBaseline.kind,
+      },
+      'claude.query_cost_unknown'
+    );
+  }
   if (typeof resultMsg.total_cost_usd === 'number') {
-    const cumulative = { costUsd: resultMsg.total_cost_usd, modelUsage };
-    if (spend.costUsd === undefined) {
-      getLog().warn(
-        {
-          sessionIdPreview: sessionPreview(resultMsg.session_id),
-          baseline: state.spendBaseline.kind,
-        },
-        'claude.query_cost_unknown'
-      );
-    }
-    state.spendBaseline = { kind: 'known', spend: cumulative };
+    state.spendBaseline = advanceBaseline(state.spendBaseline, totalCostUsd, modelUsage);
   }
   // Results without per-model totals retain the SDK's query-scoped main-agent usage.
   // With cumulative totals but no usable baseline, omit tokens rather than count earlier turns.

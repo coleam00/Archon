@@ -7,6 +7,8 @@
  * refuses every other keyword by name. It never widens a schema it cannot read.
  */
 
+import { isRecord } from '@archon/paths/record';
+
 /** A value an `enum` or `const` can hold and a TypeScript literal type can state. */
 export type SchemaLiteral = string | number | boolean | null;
 
@@ -82,10 +84,6 @@ const TYPED_KEYWORDS = [...OBJECT_KEYWORDS, 'items', 'type'] as const;
 
 type SchemaObject = Readonly<Record<string, unknown>>;
 type Enums = Map<string, readonly SchemaLiteral[]>;
-
-function isRecord(value: unknown): value is SchemaObject {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
 
 /** `[]` (an array's items) and `{}` (an object's keys) attach to the path without a dot. */
 function childPath(path: string, segment: string): string {

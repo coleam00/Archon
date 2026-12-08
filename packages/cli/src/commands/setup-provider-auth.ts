@@ -511,7 +511,7 @@ export async function collectCodexAuth(): Promise<CodexTokens | null> {
   }
 
   const idToken = await password({
-    message: `Enter ${CODEX_SETUP_ENV.idToken.name}:`,
+    message: `Enter ${CODEX_SETUP_ENV.idToken}:`,
     validate: value => {
       if (!value) return 'Token is required';
       return undefined;
@@ -521,7 +521,7 @@ export async function collectCodexAuth(): Promise<CodexTokens | null> {
   if (isCancel(idToken)) cancelSetup();
 
   const accessToken = await password({
-    message: `Enter ${CODEX_SETUP_ENV.accessToken.name}:`,
+    message: `Enter ${CODEX_SETUP_ENV.accessToken}:`,
     validate: value => {
       if (!value) return 'Token is required';
       return undefined;
@@ -531,7 +531,7 @@ export async function collectCodexAuth(): Promise<CodexTokens | null> {
   if (isCancel(accessToken)) cancelSetup();
 
   const refreshToken = await password({
-    message: `Enter ${CODEX_SETUP_ENV.refreshToken.name}:`,
+    message: `Enter ${CODEX_SETUP_ENV.refreshToken}:`,
     validate: value => {
       if (!value) return 'Token is required';
       return undefined;
@@ -541,7 +541,7 @@ export async function collectCodexAuth(): Promise<CodexTokens | null> {
   if (isCancel(refreshToken)) cancelSetup();
 
   const accountId = await text({
-    message: `Enter ${CODEX_SETUP_ENV.accountId.name}:`,
+    message: `Enter ${CODEX_SETUP_ENV.accountId}:`,
     validate: value => {
       if (!value) return 'Account ID is required';
       return undefined;

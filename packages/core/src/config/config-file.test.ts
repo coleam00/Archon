@@ -186,8 +186,8 @@ describe('config file schema', () => {
     ],
     [
       'global',
-      'githubApp:\n  tokenRepositories:\n    _folder/platform: [acme/widgets]\n',
-      'githubApp.tokenRepositories._folder/platform',
+      'githubApp:\n  tokenRepositories:\n    _folder/My Services: [acme/widgets]\n',
+      'githubApp.tokenRepositories._folder/My Services',
       'global',
     ],
     [
@@ -214,6 +214,13 @@ describe('config file schema', () => {
     await expect(
       where === 'repo' ? loadRepoConfig('/repo') : loadGlobalConfig(true)
     ).rejects.toThrow(key);
+  });
+
+  test('a folder project is listed by its storage key', async () => {
+    files('githubApp:\n  tokenRepositories:\n    _folder/my-services: [acme/*]\n');
+    expect((await loadGlobalConfig(true)).githubApp?.tokenRepositories).toEqual({
+      '_folder/my-services': ['acme/*'],
+    });
   });
 
   test('worktree names and paths load without their surrounding spaces', async () => {

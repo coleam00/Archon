@@ -26,7 +26,6 @@ import {
   RELEASE_LOCK_REASON,
   SAFE_DIRECTORY_MARKER,
   SETUP_LOCK_PREFIX,
-  directoryExists,
   getLog,
   pathExists,
   setupAttemptOf,
@@ -312,7 +311,7 @@ async function removeIncompleteWorktree(
   allowMissingIndex: boolean
 ): Promise<KeptCheckout | null> {
   try {
-    if (!(await directoryExists(worktreePath))) {
+    if (!(await pathExists(worktreePath))) {
       return await removeMissingCheckout(repoPath, worktreePath, setupLockReason);
     }
     return await removeLockedCheckout(repoPath, worktreePath, setupLockReason, allowMissingIndex);
@@ -382,8 +381,8 @@ async function removeLockedCheckout(
   if (changes) return { owner: 'this_attempt', reason: changes };
   return ownRemains(async () => {
     await forceRemoveWorktree(repoPath, worktreePath);
-    if (await directoryExists(worktreePath)) {
-      return 'Git removed the worktree registration but the directory remains';
+    if (await pathExists(worktreePath)) {
+      return 'Git removed the worktree registration but a path remains on disk';
     }
     return (await readWorktreeRegistration(repoPath, worktreePath)) === null
       ? null
