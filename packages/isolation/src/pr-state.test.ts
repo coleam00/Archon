@@ -162,7 +162,10 @@ describe('getPrState', () => {
   ])('asks about %s by the selector %s', async (remote, selector) => {
     setupGhResponse(remote, '[{"state":"MERGED","headRefOid":"abc123"}]');
     expect(await getPrState(BRANCH, REPO)).toEqual({ state: 'MERGED', headSha: 'abc123' });
-    expect(mockExecFileAsync.mock.calls[1][1]).toContain(selector);
+    const args = mockExecFileAsync.mock.calls[1][1];
+    expect(args).toContain(selector);
+    // Without `--state all`, gh lists only open pull requests and a merged one reads as none.
+    expect(args.join(' ')).toContain('--state all');
   });
 
   test.each([
