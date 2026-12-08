@@ -68,10 +68,9 @@ import { readWakeLastPass } from '@archon/core/workflows/wake-last-pass';
 import {
   RUN_ATTENTION_SCHEMA_NAME,
   runAttentionSchema,
-  START_CAUSE_SCHEMA_NAME,
-  startCauseApiSchema,
   workflowEventTypeSchema,
 } from './schemas/workflow.schemas';
+import { START_CAUSE_SCHEMA_NAME, startCauseApiSchema } from './schemas/dashboard-runs.schemas';
 
 /**
  * Register all /api/* routes on the Hono app, one registrar per area.

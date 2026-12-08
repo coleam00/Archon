@@ -54,10 +54,10 @@ import type { ApprovalContext } from '@archon/workflows/schemas/workflow-run';
 import type { ProviderEventRecord } from '@archon/workflows/schemas/provider-event';
 import {
   dashboardWorkflowRunSchema as apiDashboardWorkflowRunSchema,
-  listedWorkflowRunSchema,
   workflowRunDetailSchema,
   workflowRunSchema as apiWorkflowRunSchema,
 } from './schemas/workflow.schemas';
+import { listedWorkflowRunSchema } from './schemas/dashboard-runs.schemas';
 import { makeDashboardRunsResult } from '../test/workflow-mock-factories';
 import { toApiDashboardWorkflowRun, toApiWorkflowRun } from './api-serializers';
 

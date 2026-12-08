@@ -28,7 +28,6 @@ import { toApiDashboardWorkflowRun, toApiWorkflowRun } from './api-serializers';
 import { readDashboardRunProgress } from './dashboard-run-progress';
 import {
   dashboardRunsQuerySchema,
-  dashboardRunsResponseSchema,
   providerEventsQuerySchema,
   providerEventsResponseSchema,
   workflowRunByWorkerResponseSchema,
@@ -37,6 +36,7 @@ import {
   workflowRunStatusSchema,
   workflowRunsQuerySchema,
 } from './schemas/workflow.schemas';
+import { dashboardRunsResponseSchema } from './schemas/dashboard-runs.schemas';
 
 const getDashboardRunsRoute = createRoute({
   method: 'get',

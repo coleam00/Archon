@@ -13,7 +13,6 @@ import {
 } from '@archon/workflows/schemas/terminal-record';
 import { providerEventRecordSchema as engineProviderEventRecordSchema } from '@archon/workflows/schemas/provider-event';
 import { z } from '@hono/zod-openapi';
-import { runStartOriginSchema, startCauseSchema } from '@archon/workflows/schemas/resource-start';
 import { loopRoundSchema } from '@archon/workflows/schemas/loop-rounds';
 import { runProgressSchema as engineRunProgressSchema } from '@archon/workflows/schemas/run-progress';
 import { openAttentionQueueCountsSchema } from '@archon/workflows/attention-counts';
@@ -226,21 +225,6 @@ const nullableRunAttentionSchema = z.union([runAttentionSchema, z.literal(null)]
     { type: 'object', nullable: true, enum: [null] },
   ],
 });
-
-export const START_CAUSE_SCHEMA_NAME = 'StartCause';
-export const startCauseApiSchema = startCauseSchema.meta({ id: START_CAUSE_SCHEMA_NAME });
-const startOriginFieldSchema = runStartOriginSchema
-  .extend({
-    // The same null arm as `attention`: without it the generated union erases to `unknown`.
-    cause: z.union([startCauseApiSchema, z.literal(null)]).openapi({
-      anyOf: [
-        { $ref: `#/components/schemas/${START_CAUSE_SCHEMA_NAME}` },
-        { type: 'object', nullable: true, enum: [null] },
-      ],
-    }),
-  })
-  .openapi('RunStartOrigin')
-  .nullable();
 
 const ownerObservationSchema = runOwnerObservationSchema.nullable().openapi({
   description:
@@ -552,11 +536,6 @@ export const dashboardWorkflowRunSchema = coreDashboardWorkflowRunSchema
   })
   .openapi('DashboardWorkflowRun');
 
-/** A run as `GET /api/dashboard/runs` lists it: a dashboard row and why a binding started it. */
-export const listedWorkflowRunSchema = dashboardWorkflowRunSchema
-  .extend({ start_origin: startOriginFieldSchema })
-  .openapi('ListedWorkflowRun');
-
 /**
  * GET /api/runs/attention query. A server has no working directory, so without
  * `project` the queue is install-wide; `all=true` says so explicitly. `label` repeats.
@@ -768,23 +747,6 @@ export const labelAttentionResponseSchema = z
     labels: attentionLabelsSchema,
   })
   .openapi('LabelAttentionResponse');
-
-/** GET /api/dashboard/runs response. */
-export const dashboardRunsResponseSchema = z
-  .object({
-    runs: z.array(listedWorkflowRunSchema),
-    total: z.number(),
-    counts: z.object({
-      all: z.number(),
-      running: z.number(),
-      completed: z.number(),
-      failed: z.number(),
-      cancelled: z.number(),
-      pending: z.number(),
-      paused: z.number(),
-    }),
-  })
-  .openapi('DashboardRunsResponse');
 
 /** A single artifact file listed by GET /api/runs/:runId/artifacts. */
 export const artifactFileSchema = z

@@ -354,7 +354,7 @@ export function toRun(raw: RawWorkflowRun): Run {
     workflow: raw.workflow_name,
     itemKey: raw.item_key ?? null,
     itemTitle: raw.item_title ?? null,
-    startOrigin: raw.start_origin ?? null,
+    startOrigin: raw.start_origin,
     progress: raw.progress ?? null,
     status: normalizeStatus(raw.status),
     waitingToStart: raw.status === 'pending',
