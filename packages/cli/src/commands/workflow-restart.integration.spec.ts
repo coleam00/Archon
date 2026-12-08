@@ -346,8 +346,12 @@ test("a restart keeps the numbers and booleans a binding recorded as the run's i
   expect(first.status, first.output).toBe(0);
   const [started] = rows();
   if (!started) throw new Error('The first run left no row');
-  // A binding start records the logical values beside the text map.
-  failBeforeCheckout(archonHome, started.id, { inputs_values: { count: 7, flag: true } });
+  // A binding start records the logical values beside the text map. The extra key stands
+  // for one a newer binary writes: the restart must read past it.
+  failBeforeCheckout(archonHome, started.id, {
+    inputs_values: { count: 7, flag: true },
+    written_by_a_newer_binary: { any: 'shape' },
+  });
 
   const restarted = await archon(archonHome, repo, ['run'], { supersedes: started.id });
   expect(restarted.status, restarted.output).toBe(0);
