@@ -68,17 +68,18 @@ test('snapshot is an owned credential-free JSON record accepted by every provide
 
 test('absence is legacy; malformed and unsupported snapshots fail without disclosing payloads', () => {
   expect(readRunAiConfigurationSnapshot(providerRegistry, {})).toBeUndefined();
-  for (const value of [undefined, null, { version: 2, credential: 'secret' }]) {
-    expect(() =>
-      readRunAiConfigurationSnapshot(providerRegistry, { ai_configuration: value })
-    ).toThrow('Invalid recorded run AI configuration.');
-  }
   const snapshot = createRunAiConfigurationSnapshot(
     providerRegistry,
     config(),
     buildAiProfile('claude'),
     {}
   );
+  // A complete record of another version, so only the version refuses it.
+  for (const value of [undefined, null, { ...snapshot, version: 2, credential: 'secret' }]) {
+    expect(() =>
+      readRunAiConfigurationSnapshot(providerRegistry, { ai_configuration: value })
+    ).toThrow('Invalid recorded run AI configuration.');
+  }
   // Settings Pi declares but refuses for a run stay refused; a key Pi does not declare is dropped.
   for (const defaults of [{ env: { API_KEY: 'secret' } }, { maxConcurrent: 3 }]) {
     expect(() =>

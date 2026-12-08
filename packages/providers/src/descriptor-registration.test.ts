@@ -86,7 +86,7 @@ describe('a recorded run reads its defaults by the run rules, dropping undeclare
       throw new Error('not started');
     });
 
-  test('an undeclared key is dropped at every level, and refused for a run', () => {
+  test('an undeclared key is dropped at the root and in nested objects, and refused for a run', () => {
     const claudeConfig = registration(claude).parseConfig(
       { model: 'sonnet', extra: 1 },
       'recorded'
@@ -129,15 +129,10 @@ describe('a recorded run reads its defaults by the run rules, dropping undeclare
     config: { install: run, run, snapshot: run },
   });
 
-  test('a key a schema does not declare is dropped inside nested objects and alternatives', () => {
+  test('a key a schema does not declare is dropped from plain objects at every depth', () => {
     expect(
       handWritten.parseConfig(
-        {
-          model: 'abc',
-          limits: { tokens: 1, newer: 1 },
-          mode: { slow: 'yes', newer: 1 },
-          newer: 1,
-        },
+        { model: 'abc', limits: { tokens: 1, newer: 1 }, mode: { slow: 'yes' }, newer: 1 },
         'recorded'
       )
     ).toEqual({ model: 'abc', limits: { tokens: 1 }, mode: { slow: 'yes' } });
@@ -149,55 +144,83 @@ describe('a recorded run reads its defaults by the run rules, dropping undeclare
     expect(handWritten.parseConfig(recorded, 'run')).toEqual({ model: 'x' });
   });
 
-  // Each shape keeps a key that only one of the rules applying to `mode` declares.
+  // Composed shapes, where which keys are declared depends on which rule applies.
   const strictMode = (key: string, required: boolean) => ({
     type: 'object',
     properties: { [key]: { type: 'string' } },
     ...(required ? { required: [key] } : {}),
     additionalProperties: false,
   });
-  const choice = (keyword: 'anyOf' | 'oneOf', slowRequired: boolean) => ({
+  const withMode = (mode: ProviderPluginDescriptor['configSchema']) => ({
     type: 'object',
-    properties: {
-      mode: { [keyword]: [strictMode('fast', false), strictMode('slow', slowRequired)] },
-    },
+    properties: { mode },
     additionalProperties: false,
   });
-  test.each([
-    ['an anyOf whose later strict branch requires the key', choice('anyOf', true), { slow: 'yes' }],
-    ['a oneOf whose later strict branch requires the key', choice('oneOf', true), { slow: 'yes' }],
-    ['an anyOf whose later strict branch has it optional', choice('anyOf', false), { slow: 'yes' }],
-    ['a oneOf whose later strict branch has it optional', choice('oneOf', false), { slow: 'yes' }],
-    [
-      'an allOf member that adds a required key',
-      {
-        type: 'object',
-        properties: {
-          mode: { type: 'object', properties: { fast: { type: 'string' } }, required: ['fast'] },
-        },
-        allOf: [
-          {
-            properties: {
-              mode: {
-                type: 'object',
-                properties: { slow: { type: 'string' } },
-                required: ['slow'],
-              },
+  const choice = (keyword: 'anyOf' | 'oneOf', slowRequired: boolean) =>
+    withMode({ [keyword]: [strictMode('fast', false), strictMode('slow', slowRequired)] });
+  const payloadChoice = (keyword: 'anyOf' | 'oneOf') =>
+    withMode({
+      [keyword]: [
+        {
+          type: 'object',
+          properties: {
+            kind: { const: 'fast' },
+            payload: {
+              type: 'object',
+              properties: { a: { type: 'string' } },
+              additionalProperties: false,
             },
           },
+          required: ['kind'],
+          additionalProperties: false,
+        },
+        {
+          type: 'object',
+          properties: { kind: { const: 'slow' }, payload: { type: 'object' } },
+          required: ['kind'],
+          additionalProperties: false,
+        },
+      ],
+    });
+  const slowPayload = { kind: 'slow', payload: { custom: 'keep' } };
+  const outcome = (read: () => unknown) => {
+    try {
+      return read();
+    } catch (error) {
+      if (!(error instanceof InvalidProviderRunConfigError)) throw error;
+      return 'refused';
+    }
+  };
+  test.each([
+    ['anyOf, later strict branch requiring the key', choice('anyOf', true), { slow: 'yes' }],
+    ['oneOf, later strict branch requiring the key', choice('oneOf', true), { slow: 'yes' }],
+    ['anyOf, later strict branch with it optional', choice('anyOf', false), { slow: 'yes' }],
+    ['oneOf, later strict branch with it optional', choice('oneOf', false), { slow: 'yes' }],
+    ['anyOf, open payload beside a strict one', payloadChoice('anyOf'), slowPayload],
+    ['oneOf, open payload beside a strict one', payloadChoice('oneOf'), slowPayload],
+    [
+      'allOf, a member that adds a required key',
+      withMode({
+        allOf: [
+          { type: 'object', properties: { fast: { type: 'string' } }, required: ['fast'] },
+          { type: 'object', properties: { slow: { type: 'string' } }, required: ['slow'] },
         ],
-      },
+      }),
       { fast: 'a', slow: 'b' },
     ],
-  ])('a recorded %s reads as written, with or without a newer key', (_label, run, mode) => {
+  ])('a recorded %s reads as the run rules read it', (_label, run, mode) => {
     const provider = registration({ ...claude, config: { install: run, run, snapshot: run } });
     const written = provider.parseConfig({ mode }, 'snapshot');
     expect(written).toEqual({ mode });
     const stored = JSON.parse(JSON.stringify(written));
+    // Clean, and with a newer key in the plain object around the composition: as written.
     expect(provider.parseConfig(stored, 'recorded')).toEqual(written);
-    expect(
-      provider.parseConfig({ ...stored, mode: { ...stored.mode, newer: 1 }, newer: 1 }, 'recorded')
-    ).toEqual(written);
+    expect(provider.parseConfig({ ...stored, newer: 1 }, 'recorded')).toEqual(written);
+    // A newer key inside the composition is not judged here: the run rules accept or refuse it.
+    const inside = { mode: { ...stored.mode, newer: 1 } };
+    expect(outcome(() => provider.parseConfig(inside, 'recorded'))).toEqual(
+      outcome(() => provider.parseConfig(inside, 'run'))
+    );
   });
 });
 

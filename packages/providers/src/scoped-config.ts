@@ -285,49 +285,40 @@ export function scopedConfigSchema(
 }
 
 /**
- * A recorded value without the keys `schema` does not declare, at every level. A key is
- * declared at an object when any rule that can apply there names it: the object's own rule,
- * every `$ref` target and `allOf` member, and every `anyOf` or `oneOf` branch, so no
- * alternative is chosen before the value is validated. A declared key's value is projected
- * against the rules of all of them together. An object no rule constrains keeps every key.
- * Values are returned as recorded, not normalized: the result is still input to `schema`.
+ * A recorded value without the keys `schema` does not declare, in every plain object: one
+ * whose rule names its fields and uses no `$ref`, `allOf`, `anyOf` or `oneOf`. A value under
+ * such a keyword, or under more than one rule, is kept as recorded, because which keys its
+ * rules declare depends on which of them apply, and only validation decides that. Values are
+ * returned as recorded, not normalized: the result is still input to `schema`.
  */
 export function recordedConfigProjection(
   schema: z.core.JSONSchema.BaseSchema
 ): (value: unknown) => unknown {
-  const applying = (nodes: readonly JsonSchema[]): z.core.JSONSchema.BaseSchema[] =>
-    nodes.flatMap(node => {
-      if (typeof node !== 'object') return [];
-      const { conjuncts, alternatives } = applicators(node, schema);
-      return [node, ...applying([...conjuncts, ...alternatives.flat()])];
-    });
-  const project = (value: unknown, nodes: readonly JsonSchema[]): unknown => {
-    const rules = applying(nodes);
-    if (Array.isArray(value)) {
-      return value.map((item: unknown, index) =>
-        project(
-          item,
-          rules.flatMap(rule => childNodes(rule, index))
-        )
-      );
+  const project = (value: unknown, node: JsonSchema): unknown => {
+    if (typeof node !== 'object' || node.$ref || node.allOf || node.anyOf || node.oneOf) {
+      return value;
     }
+    const child = (key: PropertyKey, field: unknown): unknown => {
+      const rules = childNodes(node, key);
+      return rules.length === 1 ? project(field, rules[0]) : field;
+    };
+    if (Array.isArray(value)) return value.map((item: unknown, index) => child(index, item));
     if (value === null || typeof value !== 'object') return value;
-    const constrained = rules.some(
-      rule =>
-        rule.properties !== undefined ||
-        rule.patternProperties !== undefined ||
-        rule.additionalProperties !== undefined
-    );
+    if (
+      node.properties === undefined &&
+      node.patternProperties === undefined &&
+      node.additionalProperties === undefined
+    ) {
+      return value;
+    }
     return Object.fromEntries(
-      Object.entries(value).flatMap(([key, field]) => {
-        const children = rules.flatMap(rule => childNodes(rule, key));
+      Object.entries(value).flatMap(([key, field]) =>
         // `additionalProperties: false` is a child rule that declares nothing.
-        if (constrained && !children.some(child => child !== false)) return [];
-        return [[key, project(field, children)]];
-      })
+        childNodes(node, key).some(rule => rule !== false) ? [[key, child(key, field)]] : []
+      )
     );
   };
-  return value => project(value, [schema]);
+  return value => project(value, schema);
 }
 
 /** The schemas that validate the value under `key` of a value `node` validates. */
