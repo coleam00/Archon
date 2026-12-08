@@ -80,9 +80,6 @@ const mockFindCodebaseByDefaultCwd = mock<typeof CodebaseDb.findCodebaseByDefaul
 const mockListCodebaseClaims = mock<typeof CodebaseDb.listCodebaseClaims>(() =>
   Promise.resolve([])
 );
-const mockFindCodebaseByName = mock<typeof CodebaseDb.findCodebaseByName>(() =>
-  Promise.resolve(null)
-);
 const mockUpdateCodebase = mock<typeof CodebaseDb.updateCodebase>(() => Promise.resolve());
 const mockRemoveUnregisteredCheckout = mock<typeof CodebaseDb.removeUnregisteredCheckout>(
   (path, remove) => remove(path)
@@ -98,7 +95,6 @@ mock.module('../db/codebases', () => ({
   findCodebaseByRepoUrl: mockFindCodebaseByRepoUrl,
   findCodebaseByDefaultCwd: mockFindCodebaseByDefaultCwd,
   listCodebaseClaims: mockListCodebaseClaims,
-  findCodebaseByName: mockFindCodebaseByName,
   updateCodebase: mockUpdateCodebase,
 }));
 
@@ -235,7 +231,6 @@ function clearMocks(): void {
   mockUpdateCodebaseCommands.mockReset();
   mockFindCodebaseByRepoUrl.mockReset();
   mockFindCodebaseByDefaultCwd.mockReset();
-  mockFindCodebaseByName.mockReset();
   mockUpdateCodebase.mockReset();
   mockCreateProjectSourceSymlink.mockClear();
   mockEnsureProjectStructure.mockClear();
@@ -250,7 +245,6 @@ function clearMocks(): void {
   mockUpdateCodebaseCommands.mockResolvedValue(undefined);
   mockFindCodebaseByRepoUrl.mockResolvedValue(null);
   mockFindCodebaseByDefaultCwd.mockResolvedValue(null);
-  mockFindCodebaseByName.mockResolvedValue(null);
   mockUpdateCodebase.mockResolvedValue(undefined);
   mockFindCommandFiles.mockResolvedValue([]);
 }

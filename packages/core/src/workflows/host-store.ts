@@ -14,7 +14,6 @@ export interface IWorkflowHostStore {
     getCodebase(id: string): Promise<Codebase | null>;
     findCodebaseByDefaultCwd(cwd: string): Promise<Codebase | null>;
     findCodebaseByPathPrefix(cwd: string): Promise<Codebase | null>;
-    findCodebaseByName(name: string): Promise<Codebase | null>;
     findCodebaseByRepoUrl(url: string): Promise<Codebase | null>;
     listCodebases(): Promise<readonly Codebase[]>;
     /** Rows for name, storage and remote-ownership scans; an unreadable row must not fail the scan. */
