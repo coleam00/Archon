@@ -45,8 +45,11 @@ input.on('close', () => process.exit(0));
     expect(String(error)).not.toContain('cleanup failed');
   }
 
-  /** A plugin that answers initialize with a valid descriptor, then runs `after` in the peer. */
-  function loadable(after: string): string {
+  /**
+   * A plugin that runs `startup` before it reads stdin, answers initialize with a valid
+   * descriptor, then runs `after`.
+   */
+  function loadable({ startup = '', after = '' }: { startup?: string; after?: string }): string {
     const root = trackTempRoot(mkdtempSync(join(tmpdir(), 'archon-inspect-chat-')));
     const peer = join(root, 'peer.ts');
     writeFileSync(
@@ -54,6 +57,7 @@ input.on('close', () => process.exit(0));
       `
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
+${startup}
 const input = createInterface({ input: process.stdin });
 input.on('line', line => {
   const request = JSON.parse(line);
@@ -88,7 +92,7 @@ input.on('close', () => process.exit(0));
   }
 
   test('loads a plugin that ended itself without signalling its reusable group id', async () => {
-    const executable = loadable('process.exit(0);');
+    const executable = loadable({ after: 'process.exit(0);' });
     const spawns = recordSpawns();
     const realStop = pluginProcess.stopOwnedGroup;
     const stop = spyOn(pluginProcess, 'stopOwnedGroup').mockImplementation(async child => {
@@ -110,9 +114,12 @@ input.on('close', () => process.exit(0));
 
   test('stops a process the plugin left running after the handshake', async () => {
     // The descendant would outlive the plugin if the handshake's close ended the plugin first.
-    const executable = loadable(
-      "spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });"
-    );
+    // It exists before the reply: one started while the stop is sent can escape it on macOS
+    // (see stopOwnedGroup), which is not the behavior under test.
+    const executable = loadable({
+      startup: `const helper = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });
+await new Promise(resolve => helper.once('spawn', resolve));`,
+    });
     const spawns = recordSpawns();
     try {
       expect((await inspectChatPlugin(executable)).id).toBe('fixture');

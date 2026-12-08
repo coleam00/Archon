@@ -96,6 +96,10 @@ export type OwnedChild = {
  * `terminateTree` sends its signal before its first `await`. Once the exit is observed the PID
  * may already belong to another process, of this user or another, so nothing is signalled:
  * descendants a leader left behind are then not stopped, which beats stopping someone else's.
+ *
+ * One signal is sent. On macOS a child the leader is starting while that signal goes out can
+ * join the group after it and survive; closing that window needs an owner that outlives the
+ * leader, which the owned process tree is for.
  */
 export async function stopOwnedGroup(child: OwnedChild): Promise<void> {
   if (child.pid === undefined || child.exitCode !== null || child.signalCode !== null) return;
