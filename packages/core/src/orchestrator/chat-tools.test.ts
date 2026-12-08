@@ -113,12 +113,15 @@ describe('invoke_workflow project references', () => {
   const acmeWeb = makeCodebase('acme/web');
   const webTools = makeCodebase('web-tools');
 
-  test.each(['web', 'ACME/WEB'])('%s matches no project and nothing is queued', async project => {
-    const { tool, launches } = build([acmeWeb, webTools]);
-    const out = await tool.handler({ workflow: 'archon-ship', project, prompt: 'go' });
-    expect(out).toStartWith(`No registered project matches "${project}"`);
-    expect(launches).toEqual([]);
-  });
+  test.each(['web', 'ACME/WEB', ' acme/web '])(
+    '%s matches no project and nothing is queued',
+    async project => {
+      const { tool, launches } = build([acmeWeb, webTools]);
+      const out = await tool.handler({ workflow: 'archon-ship', project, prompt: 'go' });
+      expect(out).toStartWith(`No registered project matches "${project}"`);
+      expect(launches).toEqual([]);
+    }
+  );
 
   test.each([
     ['acme/web', 'id-acme/web'],

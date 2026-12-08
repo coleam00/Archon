@@ -1,5 +1,5 @@
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
-import { afterEach, expect, mock, spyOn, test } from 'bun:test';
+import { afterEach, describe, expect, mock, spyOn, test } from 'bun:test';
 import type { Codebase } from '@archon/core/schemas/codebase';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import { removeTempTree } from '@archon/paths/test-utils';
@@ -287,11 +287,33 @@ test.each(['', 'unknown/repo', '@cwd/unknown', '_folder/unknown', 'not a key'])(
   }
 );
 
-test('refuses ambiguous names', async () => {
+test('refuses ambiguous names, naming both ids', async () => {
   const result = await invoke({ project: repo.name }, [repo, { ...repo, id: 'duplicate' }]);
   expect(result.exitCode).toBe(1);
   expect(result.output).toContain('matches 2 codebases');
+  expect(result.output).toContain(repo.id);
+  expect(result.output).toContain('duplicate');
   expect(result.run).not.toHaveBeenCalled();
+});
+
+describe('with acme/web and web-tools registered', () => {
+  const acmeWeb = { ...repo, id: 'acme-web-id', name: 'acme/web' };
+  const webTools = { ...repo, id: 'web-tools-id', name: 'web-tools' };
+
+  test('a part of a name is not registered and launches nothing', async () => {
+    const result = await invoke({ project: 'web' }, [acmeWeb, webTools]);
+    expect(result.exitCode).toBe(1);
+    expect(result.output).toContain('is not registered');
+    expect(result.run).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    ['acme/web', 'acme-web-id'],
+    ['web-tools', 'web-tools-id'],
+  ])('%s selects its own project', async (project, id) => {
+    const result = await invoke({ project }, [acmeWeb, webTools]);
+    expect(result.run.mock.calls[0]?.[4]?.codebaseId).toBe(id);
+  });
 });
 
 test('refuses folder project selection', async () => {

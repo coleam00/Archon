@@ -147,7 +147,8 @@ export function buildInvokeWorkflowTool(ctx: InvokeWorkflowContext): NativeTool 
     handler: async (input): Promise<string> => {
       try {
         const workflowName = typeof input.workflow === 'string' ? input.workflow.trim() : '';
-        const projectName = typeof input.project === 'string' ? input.project.trim() : '';
+        // Untrimmed: the selector reaches resolveProjectReference exactly as the CLI's does.
+        const projectName = typeof input.project === 'string' ? input.project : '';
         const prompt = typeof input.prompt === 'string' ? input.prompt.trim() : '';
         if (workflowName === '') return 'invoke_workflow: workflow is required.';
         if (projectName === '') return 'invoke_workflow: project is required.';
