@@ -3070,6 +3070,8 @@ declare module 'archon:script' {
         readonly outcomeUnknown?: ReadonlyArray<string>;
       };
       readonly checkout: string | null;
+      readonly restart: 'record' | 'binding';
+      readonly resumable: boolean;
     } | {
       readonly kind: 'refused_start';
       readonly ref: string;
@@ -4056,6 +4058,8 @@ declare module 'archon:script' {
           readonly outcomeUnknown?: ReadonlyArray<string>;
         };
         readonly checkout: string | null;
+        readonly restart: 'record' | 'binding';
+        readonly resumable: boolean;
       } | {
         readonly kind: 'refused_start';
         readonly ref: string;
