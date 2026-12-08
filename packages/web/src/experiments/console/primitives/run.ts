@@ -522,7 +522,10 @@ export interface TextEntry extends EntryFacts {
 /** A stopped item: its card says why and links the run; the server's text holds the commands. */
 export interface StoppedEntry extends EntryFacts {
   kind: 'stopped';
-  stop: Pick<StoppedItem, 'stoppedIn' | 'summary' | 'checkout' | 'limit' | 'refused' | 'failed'>;
+  stop: Pick<
+    StoppedItem,
+    'stoppedIn' | 'summary' | 'checkout' | 'limit' | 'refused' | 'failed' | 'cancelled'
+  >;
 }
 
 /**
@@ -568,11 +571,11 @@ export function toAttentionEntries(
       return { ...entry, kind: item.kind, stall: { run, quietSince, calls } };
     }
     if (item.kind === 'stopped') {
-      const { stoppedIn, summary, checkout, limit, refused, failed } = item;
+      const { stoppedIn, summary, checkout, limit, refused, failed, cancelled } = item;
       return {
         ...entry,
         kind: item.kind,
-        stop: { stoppedIn, summary, checkout, limit, refused, failed },
+        stop: { stoppedIn, summary, checkout, limit, refused, failed, cancelled },
       };
     }
     if (item.kind === 'run_failed') {

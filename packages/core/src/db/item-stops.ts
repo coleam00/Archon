@@ -1,7 +1,8 @@
 /**
  * Stopped items: the completed runs that recorded a stop in the write that completed them
- * (`item_stopped` in the run's metadata, see `itemStoppedMetadata`), and the failed top-level
- * runs, read for the attention queue while each is still its item's last step.
+ * (`item_stopped` in the run's metadata, see `itemStoppedMetadata`) or whose asks or waits all
+ * closed, and the cancelled and failed top-level runs, read for the attention queue while each
+ * is still its item's last step.
  */
 import type { AttentionRead } from '@archon/workflows/schemas/attention-degraded';
 import type { StoppedItemRunsScope } from '@archon/workflows/store';
@@ -35,8 +36,13 @@ import { getLog } from './workflow-run-shared';
 
 /**
  * The steps that stopped their item and are still its last step (see
- * `IWorkflowStore.listStoppedItemRuns`): a completed run that recorded a stop, or a failed
- * top-level run with no scheduled resume, which nothing moves on by itself. A run that
+ * `IWorkflowStore.listStoppedItemRuns`), each a run after which nothing moves the item on by
+ * itself: a completed run that recorded a stop; a completed top-level run that left asks or
+ * waits, once they have all closed, since they were its next step and their close started
+ * nothing; a cancelled top-level run, since a cancel or abandon ends the run and decides
+ * nothing about its item; or a failed top-level run with no scheduled resume. A completed run
+ * that recorded no stop and left nothing (one from before stops were recorded, #6140) is no
+ * candidate, so an old history does not flood attention. A run that
  * observes its item (`stepRun`) is no step: it is never listed and ends no stop. Runs on an
  * item are ordered as `getItemRuns` orders them: by start time, and on SQLite, which records
  * it to the second, by insertion order within a second. Any step after this one, in any
@@ -134,7 +140,15 @@ export function stoppedItemRunsSql(scope?: { runs: number; items: number }): str
             AND ${getDialect().jsonText('r.metadata', `${RUN_STOP_REASON_METADATA_KEY}.reason`)} = 'outcome_unknown')
        OR (r.item_id IS NOT NULL AND ${stepRun('r')}
        AND ((r.status = 'completed'
-             AND ${getDialect().jsonText('r.metadata', ITEM_STOPPED_METADATA_KEY)} IS NOT NULL)
+             AND (${getDialect().jsonText('r.metadata', ITEM_STOPPED_METADATA_KEY)} IS NOT NULL
+               -- Its asks or waits were its next step; once they close, nothing else is.
+               OR (r.parent_run_id IS NULL
+                 AND (EXISTS (SELECT 1 FROM remote_agent_item_asks
+                               WHERE run_id = CAST(r.id AS TEXT))
+                   OR EXISTS (SELECT 1 FROM remote_agent_item_waits
+                               WHERE run_id = CAST(r.id AS TEXT))))))
+         -- A cancel or abandon ends the run, not the item: nothing moves the item on.
+         OR (r.status = 'cancelled' AND r.parent_run_id IS NULL)
          OR (r.status = 'failed' AND r.parent_run_id IS NULL
              -- A failed run with a scheduled resume is due to move on by itself.
              AND ${getDialect().jsonText('r.metadata', 'scheduled_resume.resumeAt')} IS NULL))

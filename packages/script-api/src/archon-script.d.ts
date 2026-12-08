@@ -3042,6 +3042,7 @@ declare module 'archon:script' {
         readonly error: string | null;
         readonly outcomeUnknown?: ReadonlyArray<string>;
       };
+      readonly cancelled?: true;
       readonly checkout: string | null;
     } | {
       readonly kind: 'run_failed';
@@ -4028,6 +4029,7 @@ declare module 'archon:script' {
           readonly error: string | null;
           readonly outcomeUnknown?: ReadonlyArray<string>;
         };
+        readonly cancelled?: true;
         readonly checkout: string | null;
       } | {
         readonly kind: 'run_failed';

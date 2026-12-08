@@ -85,7 +85,12 @@ function StopBody({ entry }: { entry: StoppedEntry }): ReactElement {
     <div className="mt-3 flex flex-col gap-2 text-sm text-text-primary">
       <p className="whitespace-pre-wrap break-words">
         {stop.failed === undefined
-          ? stopReason(stop, `${workflow} ended${outcome === null ? '' : ` (${outcome})`}`)
+          ? stopReason(
+              stop,
+              stop.cancelled === true
+                ? `${workflow} was cancelled`
+                : `${workflow} ended${outcome === null ? '' : ` (${outcome})`}`
+            )
           : failedReason(workflow, stop.failed)}
       </p>
       {stopSteps(entry).map(step => (

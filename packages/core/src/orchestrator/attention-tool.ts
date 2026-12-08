@@ -246,7 +246,15 @@ function stoppedText(ref: string, item: Extract<AttentionQueueItem, { kind: 'sto
     count === 0
       ? 'and no step followed it'
       : `and ${count === 1 ? 'a start it caused was' : `${String(count)} starts it caused were`} refused`;
-  return `attention: item '${ref}' stopped: run ${runId} (${workflow}) ended${outcome === null ? '' : ` as '${outcome}'`}, ${after}.${item.summary === null ? '' : ` Summary: ${item.summary}`} It takes no answer: start a new step on the item to move it on (a workflow that observes the item does not).`;
+  const how =
+    item.cancelled === true
+      ? 'was cancelled'
+      : `ended${outcome === null ? '' : ` as '${outcome}'`}`;
+  const end =
+    item.item === undefined
+      ? ''
+      : `, or end it with archon workflow end --item ${item.item.key} -- <reason> when nothing more will happen on it`;
+  return `attention: item '${ref}' stopped: run ${runId} (${workflow}) ${how}, ${after}.${item.summary === null ? '' : ` Summary: ${item.summary}`} It takes no answer: start a new step on the item to move it on (a workflow that observes the item does not)${end}.`;
 }
 
 /** Why the item `ref` names was not answered, in words the agent can act on. */

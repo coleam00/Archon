@@ -4,11 +4,12 @@
  * (`returns.waits`, see `schemas/item-wait.ts`). A host joins them to the one reader through
  * `AttentionQueueSource.itemsWithoutRun`. A wait's deadline raises attention and wakes
  * nothing; the set stays open until an event meets it, a newer run of its workflow replaces
- * it, or it is withdrawn by its `wait:` ref. A completed step that stopped its item (see
- * `readItemStopped`), or a failed top-level step, is listed while it is the newest step on
+ * it, or it is withdrawn by its `wait:` ref. A step that stopped its item, by the store's one
+ * rule (`listStoppedItemRuns`: a recorded stop, asks or waits that all closed, a cancel or a
+ * failure of a top-level step), is listed while it is the newest step on
  * the item (a run that observes it is no step), the item's end does not hold (`item-end.ts`) and no merge is recorded on it
- * (`getItemMerge`); a completed quiet stop is also left out while the item depends on an open
- * item (`item-depends-on.ts`). It takes no answer. Asks and waits on an item whose end holds
+ * (`getItemMerge`); a quiet stop is also left out while the item has parts or depends on an
+ * open item (`item-depends-on.ts`). It takes no answer. Asks and waits on an item whose end holds
  * are left out too: an item at rest asks nothing. A failed run that stopped no item, one that
  * observes its item or one on no item, is listed apart from the stops (`runFailedItems`).
  */
@@ -47,6 +48,7 @@ import {
 import { projectRef, projectRefForRun } from './project-ref';
 import type { AttentionQueueItemSources } from './run-queue-items';
 import { readDependsOn, waitsOn } from './item-depends-on';
+import { isPartLink } from './item-parts';
 import { readHoldingItemEnd, type ItemEndStore } from './item-end';
 import { readItemStopped, type ItemStopped } from './schemas/run-metadata';
 import { readOwnClose } from './work-order';
@@ -254,12 +256,15 @@ export type StoppedItemStore = Pick<
   ItemEndStore;
 
 /**
- * The queue item of an item `run` stopped, or null when the run has no item, or completed
- * and recorded no stop. A failed run stopped its item by failing: nothing moves it on by
- * itself. A run that failed with stop reason `outcome_unknown` is listed with no item and as
- * a child too. A run that settled asks may have no outcome; a refused start's stop dates from
- * its latest refusal. Nothing here changes the item. Each surface spells the commands that
- * read it and start a new run on it, which closes the item.
+ * The queue item of an item `run` stopped, or null when the run has no item. Whether the run
+ * is a stop is `listStoppedItemRuns`'s to decide; this only says what it holds. A failed run
+ * stopped its item by failing, and a cancelled one by being cancelled or abandoned: nothing
+ * moves it on by itself. A completed run's stop is what it recorded, or a bare stop when it
+ * recorded none (its asks or waits closed and nothing followed). A run that failed with stop
+ * reason `outcome_unknown` is listed with no item and as a child too. A run that settled asks
+ * may have no outcome; a refused start's stop dates from its latest refusal. Nothing here
+ * changes the item. Each surface spells the commands that read it and start a new run on it,
+ * or end it, either of which closes the item.
  */
 export async function stoppedQueueItem(
   store: Pick<StoppedItemStore, 'getItem' | 'getItemPriority' | 'getCodebase'>,
@@ -270,11 +275,11 @@ export async function stoppedQueueItem(
   /** For a run that failed with an unknown outcome, its live ones (`liveUnknownOutcomes`). */
   unknownNodes: readonly string[] = []
 ): Promise<StoppedQueueItem | null> {
+  if (run.item_id === null && !isOutcomeUnknownRun(run)) return null;
   const failed = run.status === 'failed';
-  const stopped: ItemStopped | undefined = failed
-    ? { summary: null }
-    : readItemStopped(run.metadata);
-  if (stopped === undefined || (run.item_id === null && !isOutcomeUnknownRun(run))) return null;
+  const stopped: ItemStopped = (failed ? undefined : readItemStopped(run.metadata)) ?? {
+    summary: null,
+  };
   const { item, priority } = await queueItemOf(store, run.item_id);
   const codebase = await runCodebase(store, run, codebases);
   return {
@@ -291,6 +296,7 @@ export async function stoppedQueueItem(
     ...(stopped.limit === undefined ? {} : { limit: stopped.limit }),
     ...(stopped.refused === undefined ? {} : { refused: stopped.refused }),
     ...(failed ? { failed: failedStop(run, failedEvents, unknownNodes) } : {}),
+    ...(run.status === 'cancelled' ? { cancelled: true as const } : {}),
     checkout: codebase?.default_cwd ?? null,
   };
 }
@@ -377,7 +383,7 @@ export async function stoppedItems(
     }
     // A run whose outcome is unknown stays until resumed or abandoned, even past an item end.
     if (!isOutcomeUnknownRun(run) && (await isItemDone(store, run.item_id))) continue;
-    if (await waitsOnOpenItem(store, run)) continue;
+    if (await goesOnElsewhere(store, run)) continue;
     const unknownNodes = isOutcomeUnknownRun(run)
       ? liveUnknownOutcomes(run, unknownEvents.get(run.id) ?? [])
       : [];
@@ -402,15 +408,20 @@ async function isItemDone(store: ItemDoneStore, itemId: string | null): Promise<
 }
 
 /**
- * Whether `run` is a completed, quiet stop of an item that waits on an open item. A stop
- * that names a refused start or a limit needs someone whatever the item waits on.
+ * Whether `run` is a quiet stop (completed or cancelled, naming no refused start or limit) of
+ * an item whose work goes on elsewhere: in its parts (`isPartLink`), or in an open item it
+ * depends on, which it waits for. Standing reads the same: an item with parts rests and one
+ * that depends on an open item waits. A stop that names a refused start or a limit needs
+ * someone whatever the item goes on in.
  */
-async function waitsOnOpenItem(store: StoppedItemStore, run: WorkflowRun): Promise<boolean> {
-  if (run.status !== 'completed' || run.item_id === null) return false;
+async function goesOnElsewhere(store: StoppedItemStore, run: WorkflowRun): Promise<boolean> {
+  if (run.status === 'failed' || run.item_id === null) return false;
   const stopped = readItemStopped(run.metadata);
   if (stopped?.limit !== undefined || stopped?.refused !== undefined) return false;
-  const links = await store.listItemLinks(run.item_id, { active: true });
-  return waitsOn(await readDependsOn(store, run.item_id, links)).length > 0;
+  const itemId = run.item_id;
+  const links = await store.listItemLinks(itemId, { active: true });
+  if (links.some(link => isPartLink(link, itemId))) return true;
+  return waitsOn(await readDependsOn(store, itemId, links)).length > 0;
 }
 
 /** The store reads the queue item of a failed run that stopped no item needs. */

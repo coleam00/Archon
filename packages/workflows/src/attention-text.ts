@@ -164,8 +164,9 @@ const ended = (workflow: string, outcome: string | null): string =>
 /**
  * What a stopped item says: the stage, the outcome it ended in and its summary, and the
  * commands that read the item and move it, each working from any directory: the item is
- * read through its run, and a start names the project's checkout. A new step closes it; a
- * run of a workflow that observes the item does not, and its end may have started one.
+ * read through its run, and a start or an end names the project's checkout. A new step or
+ * the item's end closes it; a run of a workflow that observes the item does not, and its end
+ * may have started one.
  */
 function stoppedLines(item: Extract<AttentionQueueItem, { kind: 'stopped' }>): string[] {
   const { runId, workflow, outcome } = item.stoppedIn;
@@ -179,9 +180,11 @@ function stoppedLines(item: Extract<AttentionQueueItem, { kind: 'stopped' }>): s
         ]
       : [
           // A refused start says only what was refused: others the end caused may have started.
-          refused === undefined
-            ? `${ended(workflow, outcome)}; no step followed it and it left no ask (a stage that observes the item moves it on not at all)`
-            : `${ended(workflow, outcome)}; ${refused.length === 1 ? 'a start it caused was' : `${String(refused.length)} starts it caused were`} refused`,
+          refused !== undefined
+            ? `${ended(workflow, outcome)}; ${refused.length === 1 ? 'a start it caused was' : `${String(refused.length)} starts it caused were`} refused`
+            : item.cancelled === true
+              ? `${workflow} was cancelled; no step followed it (a stage that observes the item moves it on not at all)`
+              : `${ended(workflow, outcome)}; no step followed it and nothing it left (an ask or a wait) is still open (a stage that observes the item moves it on not at all)`,
         ];
   lines.push(...refusedStartLines(refused ?? []));
   if (item.summary !== null) lines.push(`summary: ${oneLine(item.summary)}`);
@@ -197,8 +200,10 @@ function stoppedLines(item: Extract<AttentionQueueItem, { kind: 'stopped' }>): s
     const start = command(
       `run ${next === undefined ? '<workflow>' : shellWord(next)} --item ${shellWord(item.item.key)}${cwd}`
     );
+    const fromProject = item.checkout === null ? ", from the item's project" : '';
     lines.push(
-      `run a step on it, which closes this (a workflow that observes the item does not): ${start}${item.checkout === null ? ", from the item's project" : ''}`
+      `run a step on it, which closes this (a workflow that observes the item does not): ${start}${fromProject}`,
+      `or end the item, which closes this: ${command(`end --item ${shellWord(item.item.key)}${cwd} -- <reason>`)}${fromProject}`
     );
   }
   return lines;

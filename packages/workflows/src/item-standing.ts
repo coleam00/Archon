@@ -59,12 +59,13 @@ import { LIVE_WORKFLOW_STATUSES, type WorkflowRun } from './schemas/workflow-run
  * - `waiting`, when the step the item is on failed with a scheduled resume still to come
  *   (`pendingScheduledResume`): a wake pass resumes it.
  * - `waiting`, when an item it depends on is not done: it waits for that item.
- * - `stopped`: the queue holds any other stop for it: a run completed with an outcome and the
- *   engine recorded the stop, or a start no run caused was refused on it and nothing started
- *   since (`refused_start`).
+ * - `stopped`: the queue holds any other stop for it: a run completed and the engine recorded
+ *   the stop, the asks or waits its last step left all closed and nothing followed, or its
+ *   last step was cancelled or abandoned; or a start no run caused was refused on it and
+ *   nothing started since (`refused_start`).
  * - `resting`: nothing runs, is queued or waits, and none of the above: its last run
- *   completed with no stop recorded, was cancelled, declared no outcome, or failed with no
- *   stop listed, or it has no run.
+ *   completed with no stop recorded and left no ask or wait (a run from before stops were
+ *   recorded), or failed with no stop listed, or it has no run.
  *
  * A `failed` or `stopped` item needs a decision: it stays so while the queue lists its stop.
  * A newer run, a merge or an end closes an ordinary stop, except that a run that failed with an

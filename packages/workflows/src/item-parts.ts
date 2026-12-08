@@ -8,6 +8,16 @@ import type { ItemLinkRead } from './schemas/item-link';
 import type { WorkflowItem } from './schemas/workflow-run';
 import type { IWorkflowStore } from './store';
 
+/**
+ * Whether `link`, an active link read on item `itemId`, joins a part to it: a `part_of` link
+ * pointing at the item.
+ */
+export function isPartLink(link: ItemLinkRead, itemId: string): boolean {
+  return (
+    !('type' in link) && link.ended === null && link.kind === 'part_of' && link.to.id === itemId
+  );
+}
+
 /** Whether a linked item is done, and whether a cycle cut its reading short anywhere below. */
 export interface PlacedDone {
   done: boolean;
@@ -72,7 +82,7 @@ export async function readLinked(
   const dependsOn: { done: boolean }[] = [];
   for (const link of links) {
     if ('type' in link || link.ended !== null) continue;
-    if (link.kind === 'part_of' && link.to.id === item.id)
+    if (isPartLink(link, item.id))
       parts.push({ done: (await holdsEnd(link.from.id)) || (await done(link.from)) });
     else if (options.dependsOn && link.kind === 'depends_on' && link.from.id === item.id)
       dependsOn.push({ done: await done(link.to) });
