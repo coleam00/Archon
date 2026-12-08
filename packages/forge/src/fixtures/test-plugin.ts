@@ -167,7 +167,9 @@ if (mode === 'environment') {
     process.exit(7);
   }
   if (mode === 'token-error') {
-    process.stderr.write(`failed with ${process.env.ARCHON_FORGE_TOKEN}`);
+    process.stderr.write(
+      `failed with ${process.env.ARCHON_FORGE_TOKEN} at https://plugin-user:url-secret@forge.example/a/b`
+    );
     process.exit(7);
   }
   if (mode === 'wrong-resolve') {

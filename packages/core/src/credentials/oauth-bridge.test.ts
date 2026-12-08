@@ -1,5 +1,5 @@
 // @archon-test-isolated
-import { spyOn, mock, describe, test, expect, beforeEach } from 'bun:test';
+import { spyOn, mock, describe, test, expect, beforeEach, afterEach } from 'bun:test';
 import { createMockLogger } from '../test/mocks/logger';
 import { testTimeout } from '@archon/paths/test-utils';
 import { createMockQuery, mockPostgresDialect } from '../test/mocks/database';
@@ -156,6 +156,31 @@ describe('oauth-bridge', () => {
     const res = pollOAuth(start.sessionId, 'u1');
     expect(res.status).toBe('error');
     expect(res.detail).toContain('user denied');
+  });
+
+  describe('a failure carrying credentials', () => {
+    const original = process.env.GH_ENTERPRISE_TOKEN;
+    afterEach(() => {
+      if (original === undefined) delete process.env.GH_ENTERPRISE_TOKEN;
+      else process.env.GH_ENTERPRISE_TOKEN = original;
+    });
+
+    test('poll surfaces the error with env secrets and URL userinfo redacted', async () => {
+      process.env.GH_ENTERPRISE_TOKEN = 'entsecret123';
+      loginImpl = async cb => {
+        cb.onAuth({ url: 'https://auth.example/login' });
+        await cb.onManualCodeInput!();
+        throw new Error('failed with entsecret123 and ghs_ABCDEF https://tok@github.com/o/r.git');
+      };
+      const start = await startOAuth('u1', 'claude');
+      pollOAuth(start.sessionId, 'u1', 'CODE');
+      await tick();
+      const res = pollOAuth(start.sessionId, 'u1');
+      expect(res.status).toBe('error');
+      expect(res.detail).toBe(
+        'failed with [REDACTED] and [REDACTED] https://***@github.com/o/r.git'
+      );
+    });
   });
 
   test("a different user's poll cannot resolve someone else's session", async () => {

@@ -35,7 +35,7 @@ describe('forge plugin process', () => {
     });
   });
 
-  test('redacts a token from failed process diagnostics', async () => {
+  test('redacts a token and URL userinfo from failed process diagnostics', async () => {
     const result = await runPluginProcess(candidate('token-error'), ['op', 'resolve'], {
       env: process.env,
       token: 'token-"that-must-not-leak',
@@ -44,6 +44,8 @@ describe('forge plugin process', () => {
     expect(result.exitCode).toBe(7);
     expect(result.stderr).toContain('[REDACTED]');
     expect(result.stderr).not.toContain('that-must-not-leak');
+    expect(result.stderr).toContain('forge.example/a/b');
+    expect(result.stderr).not.toContain('url-secret');
   });
 
   test('bounds output and terminates timed out process groups', async () => {

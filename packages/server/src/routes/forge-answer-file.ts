@@ -8,17 +8,18 @@
  *
  * It is a display cache, not engine state: nothing the engine decides reads it, and losing it
  * costs only a slower first read. So a missing file is an empty cache, and a file that cannot be
- * read or parsed is an empty cache plus one warning naming it; an entry of a shape this server
+ * read or parsed is an empty cache plus one warning naming it, and a file of another version is an
+ * empty cache (`FILE_VERSION`); an entry of a shape this server
  * does not know is skipped, and keys it does not know are ignored, so another binary's file
  * never breaks this one. A failed lookup (an issue the forge could not read, a change whose state
  * is unknown) is kept too, with its time: a restarted server shows it at once and asks again in
  * the background once its shorter life is over, instead of holding a read for a first lookup.
  */
+import { createHash } from 'node:crypto';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { z } from '@hono/zod-openapi';
 import type { ChangeMergeState, WorkItemAnswer } from '@archon/adapters/forge-host';
-import { maskRemoteCredentials } from '@archon/paths/git-remote';
 import { getLog } from './api-route-kit';
 
 /** One kept answer and when it settled, as the route's caches hold it. */
@@ -28,15 +29,36 @@ export interface Kept<T> {
 }
 
 /**
+ * A remote or a change URL as the cache keys hold it: the digest of the text exactly as given.
+ * Two that differ in any byte (an `@` in a path, case, port, a token) never share an answer,
+ * and nothing in them is readable in a key or the answer file. A rotated token gives a new key,
+ * which costs one lookup. Nothing is parsed or masked here; a remote is shown through
+ * `maskRemoteCredentials`.
+ */
+export const digestKey = (text: string): string =>
+  `sha256:${createHash('sha256').update(text).digest('hex')}`;
+
+/** An issue's cache key: its project's remote as `digestKey` holds it, and its number. */
+export const issueKey = (remote: string | null, number: number): string =>
+  `${digestKey(remote ?? '')}#${String(number)}`;
+
+/** A change's cache key, when its run named a URL: its project's remote and that URL, digested. */
+export const changeKey = (remote: string | null, url: string): string =>
+  `${digestKey(remote ?? '')}|${digestKey(url)}`;
+
+/**
+ * The answer-file version this server writes and reads. Keys of an earlier version never match
+ * this server's, and some hold a credential (a remote or change URL as written, before #286 with
+ * its login), so such a file is not read and its keys are never written back.
+ */
+const FILE_VERSION = 2;
+
+/**
  * The most issue answers, and the most change answers, kept in memory and in the file. A
  * board shows a few hundred cards per project and a server serves a handful of projects, so
  * this is far above what a real install reads; it bounds what a caller naming endless distinct
  * URLs or issue numbers can make the server, and its file, hold.
  */
-/** An issue's cache key: its project's remote, without credentials, and its number. */
-export const issueKey = (remote: string | null, number: number | string): string =>
-  `${maskRemoteCredentials(remote ?? '')}#${String(number)}`;
-
 export const ISSUES_KEPT = 5000;
 export const CHANGES_KEPT = 5000;
 
@@ -96,7 +118,7 @@ export const changeEntry = z.object({
 });
 
 const fileSchema = z.object({
-  version: z.literal(1),
+  version: z.number(),
   issues: z.record(z.string(), z.unknown()).default({}),
   changes: z.record(z.string(), z.unknown()).default({}),
 });
@@ -153,16 +175,12 @@ export function forgeAnswerFile(where: () => string): ForgeAnswerFile {
       getLog().warn({ err: error, path }, 'forge_answer_file_invalid');
       return;
     }
+    // Intentional: a file of another version starts an empty cache, without a warning; the
+    // next write replaces it.
+    if (parsed.version !== FILE_VERSION) return;
     // An answer a request already settled is newer than the file's.
-    // An issue is keyed by its project's remote, which an older server kept with any
-    // credentials it carried, or masked as `[REDACTED]@`: the key is rebuilt as the route
-    // builds it, so the answer is kept and the credentials are never written back (#286).
-    for (const [stored, entry] of entries(parsed.issues, issueEntry)) {
-      const number = stored.lastIndexOf('#');
-      if (number < 0) continue;
-      const key = issueKey(stored.slice(0, number), stored.slice(number + 1));
+    for (const [key, entry] of entries(parsed.issues, issueEntry))
       if (!issues.has(key)) issues.set(key, entry);
-    }
     for (const [key, entry] of entries(parsed.changes, changeEntry))
       if (!changes.has(key)) changes.set(key, entry);
     // A file another server wrote may hold more than this one keeps: the newest are kept.
@@ -172,7 +190,7 @@ export function forgeAnswerFile(where: () => string): ForgeAnswerFile {
 
   const write = async (): Promise<void> => {
     const body = JSON.stringify({
-      version: 1,
+      version: FILE_VERSION,
       issues: Object.fromEntries(issues),
       changes: Object.fromEntries(changes),
     });
