@@ -1,13 +1,14 @@
 /** Workflow DAG simulation with caller-supplied outputs and opt-in trusted code execution. */
 import { formatSkipCause } from './skip-cause';
 import { createLogger, getArchonTempPath } from '@archon/paths';
+import { isRecord } from '@archon/paths/record';
 import { validateStructuredOutput } from './structured-output';
 import { randomUUID } from 'node:crypto';
 import { rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { readComposedBindings } from './compiled-command';
 import { declaredOutcome, outcomeFromValue } from './completed-outcome';
-import { parseWholeExecutionCheckoutRef } from './output-ref';
+import { parseWholeExecutionCheckoutRef, type JsonValue } from './output-ref';
 import { resolveWorkflowModelScope, assistantModelDefaults } from './node-model-resolution';
 import type { ResolvedAiProfile } from './model-validation';
 import type { WorkflowConfig } from './deps';
@@ -35,7 +36,6 @@ import {
 import {
   assertDisjointStubs,
   dryRunIterationStubsSchema,
-  isRecord,
   type DryRunIterationStubs,
   type DryRunStubs,
 } from './dry-run/stubs';
@@ -145,7 +145,7 @@ interface DryRunOptions {
    * `result_of` input previews as `null` and an unsupplied `history_of` input as `[]`: the
    * values an item with no such run gives.
    */
-  inputs?: Record<string, string>;
+  inputs?: Record<string, JsonValue>;
   /**
    * Where exec-code nodes execute. Undefined means `cwd` — the direct
    * `--dry-run --exec-code` path. `workflow test` supplies an isolated scratch

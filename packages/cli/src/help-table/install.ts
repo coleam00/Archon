@@ -1,16 +1,14 @@
 import { attachmentCommands } from '../attachment-commands';
 import type { HelpEntry, HelpGroup } from './types';
 
-function attachmentHelp(command: keyof typeof attachmentCommands, scopedOnly = false): HelpEntry[] {
-  return Object.entries(attachmentCommands[command])
-    .filter(([, entry]) => Object.hasOwn(entry, 'scopedOnly') === scopedOnly)
-    .map(([subcommand, entry]) => ({
-      command,
-      subcommand,
-      spec: `${command} ${subcommand} ${entry.args}`.trimEnd(),
-      description: entry.description,
-      ...('scopedFlags' in entry ? { scopedFlags: [...entry.scopedFlags] } : {}),
-    }));
+function attachmentHelp(command: keyof typeof attachmentCommands): HelpEntry[] {
+  return Object.entries(attachmentCommands[command]).map(([subcommand, entry]) => ({
+    command,
+    subcommand,
+    spec: `${command} ${subcommand} ${entry.args}`.trimEnd(),
+    description: entry.description,
+    ...('scopedFlags' in entry ? { scopedFlags: [...entry.scopedFlags] } : {}),
+  }));
 }
 
 /** What `ai default --scope user` reaches. The command prints it when it sets one. */
@@ -139,5 +137,4 @@ export const installHelp: HelpGroup = {
       description: 'Record an agent decision that no workflow fits',
     },
   ],
-  scopedOnly: [...attachmentHelp('plugin', true), ...attachmentHelp('skill', true)],
 };

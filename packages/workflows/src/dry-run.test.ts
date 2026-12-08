@@ -1,8 +1,12 @@
 import { describe, expect, test } from 'bun:test';
+import type { WorkflowNodeType } from '@archon/paths';
 import { makeTestWorkflow } from './test-utils';
 import { formatDryRunTrace } from './dry-run';
 import { resolveWorkflow } from './graph-plan';
-import { dryRunWorkflow } from './dry-run-test-utils';
+import { describeWorkflowShape } from './telemetry-shape';
+import { dryRunWorkflow, useDryRunFiles } from './dry-run-test-utils';
+
+const { commandFiles } = useDryRunFiles();
 
 describe('dry-run outcomes and trace', () => {
   test('reports every simulation outcome independently from authored outcome', async () => {
@@ -517,6 +521,49 @@ describe('dry-run outcomes and trace', () => {
       expect(result.outcome).toBe('failed');
       expect(result.trace[0]?.nodeType).toBe('compose_fan_out');
       expect(result.trace[0]?.reason).toContain('does not execute reachable compose_fan_out nodes');
+    }
+  );
+
+  // One authored node per kind with its wire name, spelled out so a renamed or swapped
+  // name fails here even though dry run and telemetry share `nodeTypeName`.
+  const nodeKinds: [WorkflowNodeType, Record<string, unknown>][] = [
+    ['prompt', { id: 'n', prompt: 'p' }],
+    ['command', { id: 'n', command: 'run' }],
+    ['bash', { id: 'n', bash: 'echo' }],
+    ['script', { id: 'n', runtime: 'bun', script: 'console.log(1)' }],
+    ['loop', { id: 'n', loop: { prompt: 'p', until: 'DONE', max_iterations: 1 } }],
+    [
+      'loop_group',
+      {
+        id: 'n',
+        loop_group: { until: 'DONE', max_iterations: 1, nodes: [{ id: 'b', prompt: 'p' }] },
+      },
+    ],
+    ['approval', { id: 'n', approval: { message: 'ok?' } }],
+    ['wait', { id: 'n', wait: { duration_ms: 1 } }],
+    ['workflow', { id: 'n', workflow: 'other' }],
+    ['cancel', { id: 'n', cancel: 'stop' }],
+    [
+      'compose_fan_out',
+      {
+        id: 'n',
+        kind: 'compose_fan_out',
+        include: 'block',
+        fan_out: { items: "['a']", as: 'item', max_parallel: 1 },
+      },
+    ],
+  ];
+  test.each(nodeKinds)(
+    'a %s node has the same type name in the trace and in telemetry',
+    async (name, node) => {
+      const workflow = resolveWorkflow(makeTestWorkflow({ name: 'kinds', nodes: [node] }));
+      const result = await dryRunWorkflow({
+        workflow,
+        cwd: commandFiles({ run: 'run' }),
+        defaultStubs: true,
+      });
+      expect(result.trace.find(entry => entry.nodeId === 'n')?.nodeType).toBe(name);
+      expect(describeWorkflowShape(workflow).nodeCounts[name]).toBe(1);
     }
   );
 

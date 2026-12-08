@@ -10,6 +10,8 @@ import type { ResolvedWorkflowPolicy } from './schemas/run-config';
  */
 import type {
   CredentialStatus,
+  ProviderDefaults,
+  ProviderDescriptor,
   ProviderRegistry,
   StoredCredentialKind,
 } from '@archon/provider-contract';
@@ -406,6 +408,16 @@ export interface WorkflowDeps {
   /** Restore a previously sealed run-owned config layer during continuation. */
   unsealRunConfig?: (metadata: WorkflowRunConfigMetadata) => WorkflowRunConfigLayer;
   /**
+   * Read the provider defaults a run recorded, possibly written by a newer binary: drop the
+   * keys the provider refuses as unknown, refuse anything else as `run` does, and return the
+   * rest as recorded. Absent, the defaults must pass `run` whole, so a run recorded by a
+   * newer binary with a provider key this one does not know is refused.
+   */
+  readRecordedProviderDefaults?: (
+    provider: ProviderDescriptor,
+    defaults: ProviderDefaults
+  ) => ProviderDefaults;
+  /**
    * Optional: GitHub App mode. Absent in PAT mode / when not configured: the
    * subprocess inherits whatever GITHUB_TOKEN already lives on `process.env`
    * (the legacy behaviour), so solo installs see zero functional change.
@@ -425,6 +437,13 @@ export interface WorkflowDeps {
      * on PATH. Throws when installation fails.
      */
     installCliShim: () => string;
+    /**
+     * Whether the install config lists repositories for the folder project `_folder/<slug>`.
+     * A folder project without an entry gets no GitHub credential.
+     */
+    folderHasTokenReach: (slug: string) => Promise<boolean>;
+    /** Install Archon's git credential helper script; returns its path. Throws on failure. */
+    installCredentialHelper: () => string;
   };
   /**
    * Optional: resolve the originating user's personal GitHub token (decrypted,
@@ -442,16 +461,13 @@ export interface WorkflowDeps {
    * token policy is a no-op and subprocesses keep inheriting `process.env`.
    */
   isPerUserGitHubEnabled?: () => boolean;
-  /**
-   * Optional: whether per-user AI-provider credentials are active for this
-   * install (TOKEN_ENCRYPTION_KEY set; independent of the GitHub App). When
-   * false/absent, no per-user provider env is injected and chats/runs keep
-   * the shared process-global keys.
-   */
-  isPerUserProviderKeysEnabled?: () => boolean;
   /** Where stored per-user credentials live; `files` uses only native provider authentication. */
   credentialStore?: WorkflowStoreKind;
-  /** The user's stored credential for `vendor`, or `undefined` when none is stored. */
+  /**
+   * The user's stored credential for `vendor`, or `undefined` when none is stored.
+   * A host without this port holds no stored credentials; preflight leaves its
+   * providers to authenticate natively.
+   */
   getUserProviderCredential?: (
     userId: string,
     vendor: string

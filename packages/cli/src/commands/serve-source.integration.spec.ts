@@ -47,7 +47,6 @@ test('source archon serve starts the server on the requested port and serves the
         WEBHOOK_SECRET: '',
         GITHUB_APP_ID: '',
         LOG_LEVEL: 'info',
-        CLAUDE_USE_GLOBAL_AUTH: 'true',
         ARCHON_TELEMETRY_DISABLED: '1',
       },
       stdin: 'ignore',

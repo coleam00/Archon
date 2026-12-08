@@ -26,7 +26,7 @@ function compareRemovalOrder(a: ConfigPath, b: ConfigPath): number {
   return b.length - a.length;
 }
 
-function removeAt(root: unknown, path: ConfigPath): boolean {
+export function removeAt(root: unknown, path: ConfigPath): boolean {
   let parent = root;
   for (const key of path.slice(0, -1)) {
     if (parent === null || typeof parent !== 'object') return false;

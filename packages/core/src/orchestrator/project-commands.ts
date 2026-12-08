@@ -10,19 +10,7 @@ import type { IPlatformAdapter, Conversation, Codebase } from '../types';
 import * as db from '../db/conversations';
 import * as codebaseDb from '../db/codebases';
 import * as sessionDb from '../db/sessions';
-import {
-  ActiveContainerEnvironmentsError,
-  ActiveWorktreeEnvironmentsError,
-  WorktreeRegistrationChangedError,
-} from '../db/codebase-delete-error';
-import {
-  deleteProject,
-  ProjectCheckoutsHeldError,
-  ProjectCloneHoldsOtherCheckoutsError,
-  ProjectClonePathUnreadableError,
-  ProjectWorkspaceRetainedError,
-  ProjectWorktreeCleanupError,
-} from '../operations/project-delete';
+import { deleteProject, projectRemovalRefusalOf } from '../operations/project-delete';
 import { ProjectRegistrationError } from '../handlers/sql-registration';
 import {
   decideLocalProject,
@@ -242,17 +230,8 @@ export async function handleRemoveProject(message: string): Promise<string> {
   try {
     await deleteProject({ id: codebase.id, default_cwd: codebase.stored_default_cwd });
   } catch (error) {
-    if (
-      error instanceof ProjectCheckoutsHeldError ||
-      error instanceof ProjectCloneHoldsOtherCheckoutsError ||
-      error instanceof ProjectClonePathUnreadableError ||
-      error instanceof ActiveContainerEnvironmentsError ||
-      error instanceof ActiveWorktreeEnvironmentsError ||
-      error instanceof WorktreeRegistrationChangedError ||
-      error instanceof ProjectWorktreeCleanupError ||
-      error instanceof ProjectWorkspaceRetainedError
-    )
-      return error.message;
+    const refusal = projectRemovalRefusalOf(error);
+    if (refusal) return refusal.message;
     throw error;
   }
   getLog().info({ name: projectName, id: codebase.id }, 'project.remove_completed');

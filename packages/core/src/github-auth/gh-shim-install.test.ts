@@ -16,6 +16,9 @@ import { installGitHubCliShim } from './gh-shim-install';
 
 const trackTempRoot = trackTempRoots();
 
+/** A run credential as the helper forwards it; the server checks it, not the helper. */
+const CREDENTIAL = `0f1e2d3c-4b5a-6978-8a9b-0c1d2e3f4a5b.${'a'.repeat(64)}`;
+
 describe.skipIf(process.platform === 'win32')('gh shim in a workflow run', () => {
   let root: string;
   let fakeBin: string;
@@ -86,7 +89,7 @@ describe.skipIf(process.platform === 'win32')('gh shim in a workflow run', () =>
       },
       'codebase-1',
       undefined,
-      { envVars: { PATH: path } }
+      { envVars: { PATH: path, ARCHON_GIT_CREDENTIAL: CREDENTIAL } }
     );
     try {
       const { stdout, stderr } = await runSubprocess(
@@ -115,7 +118,7 @@ describe.skipIf(process.platform === 'win32')('gh shim in a workflow run', () =>
     expect(requests).toEqual([
       {
         path: '/internal/git-credential',
-        body: { protocol: 'https', host: 'github.com', path: 'acme/demo' },
+        body: { protocol: 'https', host: 'github.com', path: 'acme/demo', credential: CREDENTIAL },
       },
     ]);
   });
@@ -140,7 +143,12 @@ describe.skipIf(process.platform === 'win32')('gh shim in a workflow run', () =>
       expect(requests).toEqual([
         {
           path: '/internal/git-credential',
-          body: { protocol: 'https', host: 'github.com', path: 'acme/demo' },
+          body: {
+            protocol: 'https',
+            host: 'github.com',
+            path: 'acme/demo',
+            credential: CREDENTIAL,
+          },
         },
       ]);
     }
@@ -164,7 +172,12 @@ describe.skipIf(process.platform === 'win32')('gh shim in a workflow run', () =>
     expect(requests).toEqual(
       Array(2).fill({
         path: '/internal/git-credential',
-        body: { protocol: 'https', host: 'github.example.com:8443', path: 'acme/demo' },
+        body: {
+          protocol: 'https',
+          host: 'github.example.com:8443',
+          path: 'acme/demo',
+          credential: CREDENTIAL,
+        },
       })
     );
   });

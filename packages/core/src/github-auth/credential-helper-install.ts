@@ -19,6 +19,7 @@
 import { resolve } from 'node:path';
 import { createLogger, getArchonHome } from '@archon/paths';
 import { execFileAsync, resolveGitHubHost } from '@archon/git';
+import { credentialHelperCommand } from '@archon/workflows/utils/github-token-policy';
 import { credentialHelperScript } from './credential-helper-script';
 import { installManagedScript } from '@archon/paths/managed-script';
 
@@ -77,7 +78,7 @@ async function install(repoPath: string): Promise<CredentialHelperInstallResult>
   try {
     const github = resolveGitHubHost().webUrl;
     const helperPath = installCredentialHelperScript();
-    const helperCommand = `!'${helperPath.replaceAll("'", "'\"'\"'")}'`;
+    const helperCommand = credentialHelperCommand(helperPath);
     await execFileAsync(
       'git',
       ['-C', repoPath, 'config', `credential.${github}.helper`, helperCommand],

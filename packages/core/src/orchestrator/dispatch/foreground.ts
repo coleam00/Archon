@@ -1,10 +1,11 @@
+import type { JsonValue } from '@archon/workflows/output-ref';
 import { observesItemMetadata } from '@archon/workflows/schemas/item-role';
 import { RUN_AI_CONFIGURATION_METADATA_KEY } from '@archon/workflows/run-ai-configuration';
 import { WORKFLOW_RUN_CONFIG_METADATA_KEY } from '@archon/workflows/run-config';
 import type { ResolvedWorkflow } from '@archon/workflows/schemas/workflow';
 import {
   CONTINUATION_METADATA_KEY,
-  SUBRUN_METADATA_KEYS,
+  runInputsMetadata,
   type WorkflowRun,
 } from '@archon/workflows/schemas/workflow-run';
 import {
@@ -36,7 +37,7 @@ export interface ForegroundLaunch {
   adoptedEnvironment: AdoptedEnvironment | undefined;
   adoptionLane: AdoptionLane | undefined;
   preparedAiConfiguration: PreparedAiConfiguration | undefined;
-  resolvedInputs: Record<string, string> | undefined;
+  resolvedInputs: Record<string, JsonValue> | undefined;
   deferredInputError: Error | undefined;
   /** A fresh run's landing branch and the identity that fetches it. */
   landing: DispatchLanding | undefined;
@@ -172,7 +173,7 @@ function createSetupRun(
       ...(preparedAiConfiguration.runConfigMetadata
         ? { [WORKFLOW_RUN_CONFIG_METADATA_KEY]: preparedAiConfiguration.runConfigMetadata }
         : {}),
-      ...(resolvedInputs ? { [SUBRUN_METADATA_KEYS.inputs]: resolvedInputs } : {}),
+      ...(resolvedInputs ? runInputsMetadata(resolvedInputs) : {}),
       ...(declaredContinuation ? { [CONTINUATION_METADATA_KEY]: declaredContinuation.stamp } : {}),
       ...observesItemMetadata(workflow),
     },

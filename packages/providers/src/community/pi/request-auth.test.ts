@@ -105,9 +105,10 @@ describe('buildCustomProviderModelsPath', () => {
   });
 
   test.each([
-    ['$$ escapes a literal $', 'price=$$5.00 ${MYGW_API_KEY}', 'price=$5.00 token'],
-    ['$! escapes a literal !', '$!bang ${MYGW_API_KEY}', '!bang token'],
-  ])('%s, as the SDK reads it', (_name, template, expected) => {
+    // Pi parses the per-call file again, so the escape is written back, not its result.
+    ['$$ escapes a literal $', 'price=$$5.00 ${MYGW_API_KEY}', 'price=$$5.00 token'],
+    ['$! escapes a literal !', '$!bang ${MYGW_API_KEY}', '$!bang token'],
+  ])('%s, and the per-call file keeps the escape', (_name, template, expected) => {
     createUserModelsDir(template);
     expect(build({ MYGW_API_KEY: 'token' })?.apiKey).toBe(expected);
   });
