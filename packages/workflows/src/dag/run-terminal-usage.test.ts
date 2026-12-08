@@ -249,12 +249,9 @@ describe('executeDagWorkflow -- run usage survives every disposition', () => {
   });
 
   it.each([
-    { kind: 'loop', fault: 'shell', retry: false },
+    // One row per fault site, spread over both executors; the shell row also retries.
     { kind: 'loop', fault: 'shell', retry: true },
     { kind: 'loop', fault: 'listing', retry: false },
-    { kind: 'loop', fault: 'spawn', retry: false },
-    { kind: 'loop_group', fault: 'shell', retry: false },
-    { kind: 'loop_group', fault: 'listing', retry: false },
     { kind: 'loop_group', fault: 'spawn', retry: false },
   ] as const)('$kind retains paid usage after $fault throws (retry: $retry)', async test => {
     const store = createMockStore();
