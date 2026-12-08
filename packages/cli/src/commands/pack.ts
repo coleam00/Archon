@@ -417,11 +417,12 @@ async function findPack(
   // workflows fail to load), name the folder's key once, with any load errors.
   if (explicitSource && copies.loaded.every(copy => copy.source === 'installed')) {
     const folder = await sourcePackFolder(cwd);
+    const errors = [...new Set(discovered.errors.map(e => `  ${e.filename}: ${e.error}`))];
     if (folder !== null && folder.name === splitInstalledPackKey(packKey)?.name)
       throw new Error(
         [
           `--workflow-source ${cwd} is the folder of pack '${folder.name}'; '${packKey}' names the installed copy. To bind the folder's copy, name '${folder.name}'. To bind the installed copy, drop --workflow-source.`,
-          ...new Set(discovered.errors.map(e => `  ${e.filename}: ${e.error}`)),
+          ...(errors.length > 0 ? ['Discovery reported these load errors:', ...errors] : []),
         ].join('\n')
       );
   }

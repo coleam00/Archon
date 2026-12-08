@@ -1218,6 +1218,7 @@ describe('archon pack: a pack folder as the workflow source', () => {
     const refused = await bindInstalledKey(source);
 
     expect(refused).toContain("name 'fixture'");
+    expect(refused).toContain('Discovery reported these load errors:\n');
     expect(refused).toContain('fixture-build');
     expect(refused).not.toContain("is not in the binding's workflow source");
   });
