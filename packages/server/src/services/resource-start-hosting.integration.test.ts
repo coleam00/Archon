@@ -9,6 +9,7 @@ import { execFileSync } from 'node:child_process';
 import { registerBuiltinProviders, registerCommunityProviders } from '@archon/providers/in-process';
 import { saveUserProviderKey } from '@archon/core/db/user-provider-key-store';
 import { getWorkflowRun, pauseWorkflowRun, resumeWorkflowRun } from '@archon/core/db/workflows';
+import * as git from '@archon/git';
 import { execFileAsync } from '@archon/git';
 /**
  * The server hosting resource starts against a real SQLite database, a real workflow
@@ -888,6 +889,70 @@ describe('server resource-start host', () => {
     await admitWithoutStarting();
     expect((await bindingOf('second')).disposition?.status).toBe('admitted');
   });
+
+  // What git returned reaches the run record `workflow get` reads, for an exit and a timeout.
+  test.each([
+    ['a non-zero exit', ['exited with code 128', 'does not appear to be a git repository']],
+    ['a timeout', ['timed out after 10s']],
+  ] as const)(
+    "a landing branch read that fails with %s records git's evidence on the failed launch",
+    async (mode, evidence) => {
+      const { deliver, engine } = await fixture(false, { kind: 'worktree' });
+      expect((await deliver('landed', 'queue', { itemKey: 'issue-7' })).status).toBe(200);
+      const requestId = await admitWithoutStarting();
+      const item = await getItem((await getWorkflowRun(requestId))?.item_id ?? '');
+      if (!item) throw new Error('Expected the run on an item');
+      // Recorded after preparation, so the launch reads the remote again.
+      await createSqlWorkflowHost().deps.store.recordItemLanding({
+        projectKey: item.projectKey,
+        key: item.key,
+        branch: 'feat/landing',
+        fromRun: null,
+      });
+      const project = join(root, 'project');
+      await execFileAsync('git', [
+        '-C',
+        project,
+        'remote',
+        'set-url',
+        'origin',
+        join(root, 'gone'),
+      ]);
+      // A killed read, as `execFileAsync` reports one; the 10 s limit itself is not waited out.
+      const real = git.execFileAsync;
+      const read = spyOn(git, 'execFileAsync');
+      if (mode === 'a timeout')
+        read.mockImplementation(async (cmd, args, options) => {
+          if (!args.includes('ls-remote')) return real(cmd, args, options);
+          const killed = Object.assign(new Error('Command failed: git ls-remote origin'), {
+            killed: true,
+            code: null,
+            signal: 'SIGTERM',
+            stderr: '',
+          });
+          throw new git.GitFailure('timeout', killed.message, killed);
+        });
+      try {
+        await expect(
+          startAdmittedResourceStart({
+            requestId,
+            hostId: HOST_ID,
+            host: { ...createSqlWorkflowHost(), engine },
+            createPlatform: () => new HeadlessPlatform(),
+          })
+        ).rejects.toThrow();
+      } finally {
+        read.mockRestore();
+      }
+      expect(engine.submitted).toHaveLength(0);
+      const run = await getWorkflowRun(requestId);
+      expect(run).toMatchObject({
+        status: 'failed',
+        metadata: { stop_reason: { reason: 'launch_failed' } },
+      });
+      for (const text of evidence) expect(String(run?.metadata.error)).toContain(text);
+    }
+  );
 
   test('an owned frozen-source read failure is recorded before submission', async () => {
     const { deliver, engine } = await fixture(false);

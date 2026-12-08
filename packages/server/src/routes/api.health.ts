@@ -80,6 +80,7 @@ const getHealthRoute = createRoute({
                 .object({
                   createdAppVersion: z.string().nullable(),
                   appVersion: z.string(),
+                  createdAt: z.string().nullable(),
                   appliedAt: z.string().nullable(),
                 })
                 .optional(),
@@ -148,17 +149,15 @@ export function registerHealthRoutes(
 
     // Health is public (PUBLIC_API_GATE_PREFIXES) and must stay answerable when the
     // database is degraded, so a failed vintage read is logged and the key omitted
-    // rather than turning the healthcheck into a 500. `createdAt` is deliberately not
-    // exposed — the two version strings plus applied_at are what a bug report needs.
-    let schema:
-      | Pick<SchemaVersionInfo, 'createdAppVersion' | 'appVersion' | 'appliedAt'>
-      | undefined;
+    // rather than turning the healthcheck into a 500.
+    let schema: SchemaVersionInfo | undefined;
     try {
       const info = await getSchemaVersion();
       if (info) {
         schema = {
           createdAppVersion: info.createdAppVersion,
           appVersion: info.appVersion,
+          createdAt: info.createdAt,
           appliedAt: info.appliedAt,
         };
       }

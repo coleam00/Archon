@@ -8458,6 +8458,9 @@ export interface components {
             outcomeUnknown?: string[];
           };
           checkout: string | null;
+          /** @enum {string} */
+          restart: 'record' | 'binding';
+          resumable: boolean;
         }
       | {
           /** @enum {string} */
@@ -9107,6 +9110,9 @@ export interface components {
               outcomeUnknown?: string[];
             };
             checkout: string | null;
+            /** @enum {string} */
+            restart: 'record' | 'binding';
+            resumable: boolean;
           }
         | {
             /** @enum {string} */
@@ -10037,6 +10043,9 @@ export interface components {
               outcomeUnknown?: string[];
             };
             checkout: string | null;
+            /** @enum {string} */
+            restart: 'record' | 'binding';
+            resumable: boolean;
           }
         | {
             /** @enum {string} */
@@ -11330,6 +11339,9 @@ export interface components {
               outcomeUnknown?: string[];
             };
             checkout: string | null;
+            /** @enum {string} */
+            restart: 'record' | 'binding';
+            resumable: boolean;
           }
         | {
             /** @enum {string} */
@@ -12390,6 +12402,9 @@ export interface components {
                   outcomeUnknown?: string[];
                 };
                 checkout: string | null;
+                /** @enum {string} */
+                restart: 'record' | 'binding';
+                resumable: boolean;
               }
             | {
                 /** @enum {string} */
@@ -15749,6 +15764,7 @@ export interface components {
       schema?: {
         createdAppVersion: string | null;
         appVersion: string;
+        createdAt: string | null;
         appliedAt: string | null;
       };
     };

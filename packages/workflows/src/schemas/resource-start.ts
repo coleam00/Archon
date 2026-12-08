@@ -304,6 +304,7 @@ export {
   prHeadRunMetadataSchema,
   type PrHeadRunMetadata,
   readPrHead,
+  restartFrom,
   ASKS_CHECKOUT_METADATA_KEY,
   asksCheckoutSchema,
   type AsksCheckout,
