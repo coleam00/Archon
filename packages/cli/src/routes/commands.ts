@@ -6,7 +6,7 @@
 import { resolve } from 'path';
 import { BUNDLED_VERSION, getPluginsPath } from '@archon/paths';
 import { getArchonConfigPath } from '@archon/paths/archon-paths';
-import { attachmentUsage, isAttachmentVerb, publicAttachmentEntries } from '../attachment-commands';
+import { attachmentCommands, attachmentUsage, isAttachmentVerb } from '../attachment-commands';
 import { type CliRouteContext, fail, isPathDirectory, printUsageFor } from './context';
 import { loadRoute, markDatabaseRouteLoaded, usesDatabaseStore } from './route-loader';
 import { readInstallUserAiPrefs } from '../utils/install-user-ai-prefs';
@@ -697,16 +697,11 @@ export async function runSkill({
       subcommand === undefined
         ? 'Missing skill subcommand'
         : `Unknown skill subcommand: ${subcommand}`;
-    const available = publicAttachmentEntries('skill')
-      .map(([verb]) => verb)
-      .join(', ');
+    const available = Object.keys(attachmentCommands.skill).join(', ');
     return await fail(json, `${problem}\nAvailable: ${available}`);
   }
   if (positionals.length > 3) {
     return await fail(json, attachmentUsage('skill'));
-  }
-  if (subcommand === 'install') {
-    console.warn('Warning: archon skill install is deprecated. Use archon skill add instead.');
   }
   const targetArg = positionals[2];
   const targetPath = targetArg ? resolve(targetArg) : cwd;

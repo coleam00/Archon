@@ -765,20 +765,6 @@ Examples:
     expect(`${renderHelp()}\n`).toBe(EXPECTED_GLOBAL_HELP);
   });
 
-  it.each([
-    ['plugin', '<owner/repo[/path][@tag]>'],
-    ['skill', '[path]'],
-  ])('retains scoped help for the %s alias without advertising it globally', (command, args) => {
-    const result = spawnSync(process.execPath, [CLI_ENTRY, command, 'install', '--help'], {
-      encoding: 'utf8',
-      env: { ...process.env, ARCHON_TELEMETRY_DISABLED: '1' },
-    });
-    expect(result.status).toBe(0);
-    expect(result.stdout).toContain(`${command} install ${args}`);
-    expect(result.stdout).toContain(`Deprecated alias for archon ${command} add`);
-    expect(renderHelp()).not.toContain(`${command} install`);
-  });
-
   it('archon help <cmd> [<subcmd>] matches archon <cmd> [<subcmd>] --help', () => {
     for (const argv of [
       ['workflow', 'run'],
@@ -820,17 +806,13 @@ it('provider and plugin add help exposes the supported commands and plugin examp
   expect(plugin).toContain('archon plugin add coleam00/Archon/plugins/forge-github');
 });
 
-it('every supported attachment verb has scoped help, with aliases scoped only', () => {
+it('every supported attachment verb has scoped and global help', () => {
   const global = renderHelp();
   for (const [command, verbs] of Object.entries(attachmentCommands)) {
     for (const [verb, entry] of Object.entries(verbs)) {
       const spec = `${command} ${verb} ${entry.args}`.trimEnd();
       expect(renderHelp(command, verb)).toContain(spec);
-      if ('scopedOnly' in entry) {
-        expect(global).not.toContain(spec);
-      } else {
-        expect(global).toContain(spec);
-      }
+      expect(global).toContain(spec);
     }
   }
 });
