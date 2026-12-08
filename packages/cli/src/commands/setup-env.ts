@@ -12,11 +12,7 @@ import {
   GITHUB_PAT_KEYS,
   selectGitHubAuthMode,
 } from '@archon/core/utils/github-auth-mode';
-import {
-  CODEX_SETUP_ENV,
-  migrateCodexSetupEnv,
-  readCodexSetupEnv,
-} from '@archon/providers/codex/setup-env';
+import { CODEX_SETUP_ENV, readCodexSetupEnv } from '@archon/providers/codex/setup-env';
 import { hasInstallCredentialEnv } from '@archon/provider-contract';
 import { descriptor as claudeDescriptor } from '@archon/providers/claude/descriptor';
 import { descriptor as codexDescriptor } from '@archon/providers/codex/descriptor';
@@ -69,9 +65,8 @@ export function checkExistingConfig(envPath: string): ExistingConfig | null {
   }
 
   const content = readFileSync(envPath, 'utf-8');
-  // Counts the deprecated unprefixed names too: the server still reads them this release.
   const env = parseDotenv(content);
-  const codex = readCodexSetupEnv(env).values;
+  const codex = readCodexSetupEnv(env);
   const githubMode = selectGitHubAuthMode(env).kind;
   const nonblankGitHubMode = selectGitHubAuthMode(
     Object.fromEntries(Object.entries(env).map(([key, value]) => [key, value.trim()]))
@@ -121,10 +116,10 @@ export function generateEnvContent(config: SetupConfig): string {
   if (config.ai.codex && config.ai.codexTokens) {
     lines.push('# Codex Authentication');
     const tokens = config.ai.codexTokens;
-    lines.push([CODEX_SETUP_ENV.idToken.name, tokens.idToken]);
-    lines.push([CODEX_SETUP_ENV.accessToken.name, tokens.accessToken]);
-    lines.push([CODEX_SETUP_ENV.refreshToken.name, tokens.refreshToken]);
-    lines.push([CODEX_SETUP_ENV.accountId.name, tokens.accountId]);
+    lines.push([CODEX_SETUP_ENV.idToken, tokens.idToken]);
+    lines.push([CODEX_SETUP_ENV.accessToken, tokens.accessToken]);
+    lines.push([CODEX_SETUP_ENV.refreshToken, tokens.refreshToken]);
+    lines.push([CODEX_SETUP_ENV.accountId, tokens.accountId]);
     lines.push('');
   }
 
@@ -399,7 +394,7 @@ export function mergeScopedEnv(
   replaceKeys: readonly string[] = []
 ) {
   const preservedKeys: string[] = [];
-  const existing = migrateCodexSetupEnv(parseDotenv(existingRaw));
+  const existing = parseDotenv(existingRaw);
   const proposed = parseDotenv(content);
   for (const key of replaceKeys) delete existing[key];
   prepareExistingGitHubAuth(existing, proposed, replaceGitHubAuth);

@@ -63,7 +63,7 @@ ARCHON_CODEX_ACCOUNT_ID=account1
       expect(result?.platforms.slack).toBe(true);
     });
 
-    it('counts an old Archon Codex setup, but not a lone CODEX_ACCESS_TOKEN (#3562)', () => {
+    it('does not count the old unprefixed Codex setup names, nor a lone CODEX_ACCESS_TOKEN', () => {
       const envDir = join(TEST_DIR, '.archon-codex-legacy');
       mkdirSync(envDir, { recursive: true });
       const envPath = join(envDir, '.env');
@@ -72,7 +72,7 @@ ARCHON_CODEX_ACCOUNT_ID=account1
         envPath,
         'CODEX_ID_TOKEN=id\nCODEX_ACCESS_TOKEN=access\nCODEX_REFRESH_TOKEN=rt\nCODEX_ACCOUNT_ID=acct\n'
       );
-      expect(checkExistingConfig(envPath)?.hasCodex).toBe(true);
+      expect(checkExistingConfig(envPath)?.hasCodex).toBe(false);
 
       writeFileSync(envPath, 'CODEX_ACCESS_TOKEN=users-own\n');
       expect(checkExistingConfig(envPath)?.hasCodex).toBe(false);
@@ -486,29 +486,6 @@ describe('writeScopedEnv (#1303)', () => {
     expect(merged.MY_CUSTOM_SECRET).toBe('preserve-me');
     expect(merged.PORT).toBe('3090');
     expect(result.backupPath).not.toBeNull();
-  });
-
-  it('a re-run moves an old Archon Codex setup to the new names and drops the old lines (#3562)', () => {
-    const envPath = join(HOME_DIR, '.env');
-    writeFileSync(
-      envPath,
-      'CODEX_ID_TOKEN=old-id\nCODEX_ACCESS_TOKEN=old-access\nCODEX_REFRESH_TOKEN=old-rt\nCODEX_ACCOUNT_ID=old-acct\n'
-    );
-    // A re-run that does not touch Codex still migrates it; one that enters new
-    // tokens leaves no stale CODEX_ACCESS_TOKEN behind for Codex to read.
-    const result = writeScopedEnv('DATABASE_URL=sqlite:local\n', {
-      scope: 'home',
-      repoPath: REPO_DIR,
-      force: false,
-    });
-    const merged = parseDotenv(readFileSync(result.targetPath, 'utf-8'));
-    expect(merged).toMatchObject({
-      ARCHON_CODEX_ID_TOKEN: 'old-id',
-      ARCHON_CODEX_ACCESS_TOKEN: 'old-access',
-      ARCHON_CODEX_REFRESH_TOKEN: 'old-rt',
-      ARCHON_CODEX_ACCOUNT_ID: 'old-acct',
-    });
-    expect(Object.keys(merged).filter(key => key.startsWith('CODEX_'))).toEqual([]);
   });
 
   it('a re-run leaves a lone CODEX_ACCESS_TOKEN alone: it is the user’s Codex auth (#3562)', () => {
