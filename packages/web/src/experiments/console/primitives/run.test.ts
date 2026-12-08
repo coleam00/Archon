@@ -413,6 +413,7 @@ describe('toRun — durable wait', () => {
     name: string;
     wait: RawWait;
     expected: NormalizedWait;
+    attention?: Raw['attention'];
     label: string;
   }> = [
     {
@@ -459,7 +460,36 @@ describe('toRun — durable wait', () => {
         waitingSince,
         message: 'Re-run CI, then resume.',
       },
+      attention: {
+        kind: 'attention',
+        runId: 'r1',
+        nodeId: 'rerun-ci',
+        message: 'Re-run CI, then resume.',
+        occurrence: 'legacy:rerun-ci',
+        form: 'message',
+        options: [],
+      },
       label: 'Waiting for action',
+    },
+    {
+      // The server asks nothing of an answered wait; it waits for a host to continue it.
+      name: 'node attention answered',
+      wait: {
+        owner: 'node',
+        nodeId: 'rerun-ci',
+        kind: 'attention',
+        waitingSince,
+        message: 'Re-run CI, then resume.',
+        answer: { decision: 'a', text: '' },
+      },
+      expected: {
+        nodeId: 'rerun-ci',
+        kind: 'attention',
+        waitingSince,
+        message: 'Re-run CI, then resume.',
+        answer: { decision: 'a', text: '' },
+      },
+      label: 'Answered, continuing',
     },
     {
       name: 'node usage limit',
@@ -499,6 +529,15 @@ describe('toRun — durable wait', () => {
         waitingSince,
         message: 'Re-run CI, then resume.',
       },
+      attention: {
+        kind: 'attention',
+        runId: 'r1',
+        nodeId: 'recover-ci.pause',
+        message: 'Re-run CI, then resume.',
+        occurrence: 'legacy:recover-ci.pause',
+        form: 'message',
+        options: [],
+      },
       label: 'Waiting for action',
     },
   ];
@@ -514,6 +553,7 @@ describe('toRun — durable wait', () => {
             approval: { nodeId: 'old-gate', message: 'Stale approval' },
             wait: waitCase.wait,
           },
+          attention: waitCase.attention ?? null,
         })
       );
 

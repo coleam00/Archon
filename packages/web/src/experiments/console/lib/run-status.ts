@@ -66,8 +66,11 @@ export function runStatusLabel(run: Run): string {
 function pausedStatusLabel(run: Run): string {
   if (run.operatorPause?.state === 'paused') return 'Paused by operator';
   if (run.attention?.kind === 'unreadable') return REPAIR_LABEL;
+  // The server's attention decides whether the operator is asked; the wait only says what for.
+  if (run.attention?.kind === 'attention') return 'Waiting for action';
   if (run.wait == null) return statusLabel.paused;
-  if (run.wait.kind === 'attention') return 'Waiting for action';
+  // An attention wait the server no longer asks about was answered and waits for a host to continue it.
+  if (run.wait.kind === 'attention') return 'Answered, continuing';
   if (run.wait.kind === 'quota') return 'Waiting for provider limit';
   return run.wait.kind === 'event' ? 'Waiting for event' : 'Waiting until scheduled time';
 }
