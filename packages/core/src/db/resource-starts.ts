@@ -257,6 +257,9 @@ export async function admitPendingRun(input: {
     // The hold and the limit are thrown: the caller waits for them, not for a resource.
     if (held?.holds === 'install') throw new InstallHeldError(held.hold);
     if (held?.holds === 'run-limit') throw new RunLimitError(held.runLimit);
+    // Only preparation records a start's providers, so a hand start is never held for one.
+    if (held?.holds === 'usage-limit')
+      throw new Error(`Hand start '${id}' records providers, which only a binding start does`);
     if (held) return held;
     await query(
       `INSERT INTO remote_agent_resource_start_requests

@@ -5,10 +5,12 @@ import { checkoutHolder, type ReusableCheckout } from './checkout-keys';
 export { checkoutKeys, heldCheckouts, type ReusableCheckout } from './checkout-keys';
 import { createLogger } from '@archon/paths';
 import {
-  AdmissionCheckoutGuardError,
+  AdmissionMetadataError,
   DEFAULT_RESOURCE_CAPACITY,
   readAdmissionCheckoutGuard,
+  readStartProviders,
 } from './schemas/resource-start';
+import { usageLimitHolder, type ProviderUsageLimits } from './provider-usage-limits';
 import type { RunLimitState } from './schemas/run-limit';
 import type { StartRefusalReason } from './schemas/run-metadata';
 import type { FileSettingRefusal } from './schemas/pack-settings';
@@ -402,6 +404,11 @@ export interface ResourceSlotOccupancy {
   heldItems: ReadonlyMap<string, string>;
   /** Every item with priority, its own or through an item it is `part_of` (`hasPriority`). */
   priorityItems: ReadonlySet<string>;
+  /**
+   * Every provider's live usage limit across the install (`liveUsageLimits`): a start that
+   * invokes a limited provider waits for its reset (`usageLimitHolder`).
+   */
+  usageLimits: ProviderUsageLimits;
 }
 
 /** Whether a start on `itemId` queues ahead of ordinary starts: its item has priority. */
@@ -424,19 +431,23 @@ export function queuedItemHolder(
   });
 }
 
-/** The queued starts whose admission guard reads; a corrupt one is logged and passed over. */
+/**
+ * The queued starts whose admission facts (checkout guard, providers) read; a corrupt one is
+ * logged and passed over.
+ */
 export function validQueuedStarts(slot: ResourceSlotOccupancy): QueuedStart[] {
   return slot.queue.filter(start => {
     try {
       readAdmissionCheckoutGuard(start.launch);
+      readStartProviders(start.launch);
       return true;
     } catch (error) {
-      if (!(error instanceof AdmissionCheckoutGuardError)) throw error;
+      if (!(error instanceof AdmissionMetadataError)) throw error;
       // Keep the corrupt request inspectable and withdrawable, without letting it
-      // stall valid work. Never infer a guard value from malformed persisted data.
+      // stall valid work. Never infer an admission fact from malformed persisted data.
       createLogger('resource-start').error(
         { err: error, requestId: start.id },
-        'resource_start.invalid_queued_guard'
+        'resource_start.invalid_queued_admission_metadata'
       );
       return false;
     }
@@ -445,14 +456,16 @@ export function validQueuedStarts(slot: ResourceSlotOccupancy): QueuedStart[] {
 
 /**
  * The queued requests that could run now, in queue order. A request whose checkout or item a
- * live run holds keeps its place and is passed over until that frees, so FIFO holds per
- * checkout and per item, and the slot goes to the next request that can run.
+ * live run holds, or whose provider waits for a usage limit, keeps its place and is passed over
+ * until that frees, so FIFO holds per checkout, per item and per provider, and the slot goes to
+ * the next request that can run.
  */
 export function runnableQueue(slot: ResourceSlotOccupancy): QueuedStart[] {
   return validQueuedStarts(slot).filter(
     start =>
       checkoutHolder(slot, start.launch) === undefined &&
-      queuedItemHolder(slot.heldItems, start) === undefined
+      queuedItemHolder(slot.heldItems, start) === undefined &&
+      usageLimitHolder(slot.usageLimits, start.launch) === undefined
   );
 }
 

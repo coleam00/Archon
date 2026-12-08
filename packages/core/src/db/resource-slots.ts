@@ -16,6 +16,8 @@ import {
 } from '@archon/workflows/schemas/resource-start';
 import type { RunLimit } from '@archon/workflows/schemas/run-limit';
 import { itemHolders, type ItemRunRow } from '@archon/workflows/item-hold';
+import { liveUsageLimits, type ProviderUsageLimits } from '@archon/workflows/provider-usage-limits';
+import { runEventsSql } from './run-events-sql';
 import { toHydratedTimestamp } from './timestamps';
 import { PRIORITY_ITEMS_CTE, queueOrderSql, readPriorityItems } from './item-priorities';
 /**
@@ -451,11 +453,55 @@ export async function pendingRunSlotFull(input: {
 }
 
 /**
+ * The install's live usage limits (`liveUsageLimits`) among `runs`, live run rows as read in
+ * `query`, with their waiting nodes' `node_failed` rows read in the same transaction. An event
+ * whose data does not read names no provider, as the attention queue reads it.
+ */
+async function readLiveUsageLimits(
+  query: TransactionQuery,
+  runs: readonly { id: string; status: WorkflowRunStatus; metadata: unknown }[]
+): Promise<ProviderUsageLimits> {
+  const paused = runs
+    .filter(run => run.status === 'paused')
+    .map(run => ({
+      id: String(run.id),
+      status: run.status,
+      metadata: normalizeMetadata(run.metadata, { workflowRunId: String(run.id) }),
+    }));
+  return liveUsageLimits(paused, Date.now(), async ids => {
+    const rows = await query<{ workflow_run_id: string; step_name: string | null; data: unknown }>(
+      runEventsSql('workflow_run_id, step_name, data', ids.length, 1),
+      [...ids, 'node_failed']
+    );
+    const byRun = new Map<string, { step_name: string | null; data: Record<string, unknown> }[]>();
+    for (const row of rows.rows) {
+      const runId = String(row.workflow_run_id);
+      const failures = byRun.get(runId) ?? [];
+      failures.push({ step_name: row.step_name, data: eventData(runId, row.data) });
+      byRun.set(runId, failures);
+    }
+    return byRun;
+  });
+}
+
+const eventDataSchema = z.record(z.string(), z.unknown());
+
+function eventData(runId: string, value: unknown): Record<string, unknown> {
+  try {
+    return eventDataSchema.parse(typeof value === 'string' ? JSON.parse(value) : value);
+  } catch {
+    getLog().warn({ runId }, 'db.usage_limit_failure_data_unreadable');
+    return {};
+  }
+}
+
+/**
  * What a run-start slot holds, read under its lock (`lockResourceSlot`) and `lockAdmission`:
  * live holders, capacity waiters, the checkouts live admitted runs hold, the items live runs
- * hold, the items with priority, and the queued start requests in queue order
- * (`queueOrderSql`). The queued rows are locked too, so a concurrent withdrawal cannot race
- * their admission. The checkouts of `sharers` are left out: the start works beside those runs.
+ * hold, the items with priority, the providers' live usage limits, and the queued start
+ * requests in queue order (`queueOrderSql`). The queued rows are locked too, so a concurrent
+ * withdrawal cannot race their admission. The checkouts of `sharers` are left out: the start
+ * works beside those runs.
  */
 export async function resourceStartOccupancy(
   query: TransactionQuery,
@@ -569,6 +615,7 @@ export async function resourceStartOccupancy(
     unknownForeignCheckoutHolder,
     heldItems: itemHolders(await liveItemRuns(query)),
     priorityItems: await readPriorityItems(query),
+    usageLimits: await readLiveUsageLimits(query, live.rows),
   };
 }
 

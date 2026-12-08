@@ -42,6 +42,7 @@ import {
   compareCodeUnits,
 } from '../resource-start-store';
 import { decideStart, storedBlocker } from '../start-admission';
+import { liveUsageLimits } from '../provider-usage-limits';
 import { WorkflowNotResumableError } from '../store';
 import { isRunArchived, listRunSnapshots, readJson, readSnapshot, readRunState } from './commit';
 import { createTransactionView } from './transaction-view';
@@ -353,6 +354,17 @@ export function createAdmissionTransaction(
       heldItems: new Map(),
       // This store holds no items, so no start has priority.
       priorityItems: new Set(),
+      usageLimits: await liveUsageLimits(runs, Date.now(), async ids => {
+        const failures = new Map<string, WorkflowEventRow[]>();
+        for (const id of ids)
+          failures.set(
+            id,
+            ((await readRunState(root, id))?.events ?? []).filter(
+              event => event.event_type === 'node_failed'
+            )
+          );
+        return failures;
+      }),
     };
   }
   async function admitExisting(
@@ -443,6 +455,9 @@ export function createAdmissionTransaction(
         itemId: null,
       },
     });
+    // Only preparation records a start's providers, so a hand start is never held for one.
+    if (blocker?.holds === 'usage-limit')
+      throw new Error(`Hand start '${id}' records providers, which only a binding start does`);
     if (blocker) return blocker;
     const head = z.object({ seq: z.number() }).parse(await readJson(join(root, 'head.json')));
     documents[pathFor('requests', id)] = {

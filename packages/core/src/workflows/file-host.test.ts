@@ -954,7 +954,8 @@ for (const [damage, owner] of [
 
 /** A project whose `factory` pack declares forge needs, with one pending binding to `deliver`. */
 async function pendingForgeBinding(
-  binding: { launch?: { isolation: { kind: 'default' } }; checkoutPr?: typeof prRef } = {}
+  binding: { launch?: { isolation: { kind: 'default' } }; checkoutPr?: typeof prRef } = {},
+  nodes = '  - id: work\n    bash: echo SHOULD_NOT_RUN\n'
 ) {
   const root = roots(await mkdtemp(join(tmpdir(), 'host-forge-')));
   process.env.ARCHON_HOME = join(root, 'home');
@@ -968,7 +969,7 @@ async function pendingForgeBinding(
   await writeFile(join(pack, '.pack', 'pack.yaml'), 'forge:\n  operations: [pr.view]\n');
   await writeFile(
     join(pack, 'deliver', 'deliver.yaml'),
-    'name: deliver\ndescription: d\nnodes:\n  - id: work\n    bash: echo SHOULD_NOT_RUN\n'
+    `name: deliver\ndescription: d\nnodes:\n${nodes}`
   );
   // A checkout with no remote names no forge.
   execFileSync('git', ['init', '-q', project]);
@@ -1152,6 +1153,24 @@ test('a binding starts with the inputs naming the repository the forge check jud
     expect(started).toHaveLength(1);
     expect((await store.getWorkflowRun(started[0]!))?.metadata).toMatchObject({
       inputs: { repo_host: 'github.com', repo_path: 'o/project' },
+    });
+  } finally {
+    assertForge.mockRestore();
+  }
+});
+
+test('a binding start records the providers its nodes invoke, for admission to hold it on', async () => {
+  const forgeAccess = await import('@archon/workflows/run-forge-access');
+  const assertForge = spyOn(forgeAccess, 'assertRunForgeAccess').mockResolvedValue({});
+  try {
+    const { store, started, drain } = await pendingForgeBinding(
+      {},
+      '  - id: work\n    bash: echo SHOULD_NOT_RUN\n  - id: review\n    prompt: Review\n    provider: codex\n    depends_on: [work]\n'
+    );
+    await drain();
+    expect(started).toHaveLength(1);
+    expect((await store.getWorkflowRun(started[0]!))?.metadata).toMatchObject({
+      start_providers: ['codex'],
     });
   } finally {
     assertForge.mockRestore();

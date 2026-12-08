@@ -23,10 +23,17 @@ import {
   type StartBindingInspection,
 } from '@archon/workflows/resource-start-store';
 import {
+  readUsageLimits,
+  usageLimitHolder,
+  type UsageLimit,
+} from '@archon/workflows/provider-usage-limits';
+import {
+  AdmissionMetadataError,
   describeInstallHold,
   mappedItemKey,
   RUN_SOURCE_ACTOR,
   requestingRun,
+  type PreparedWorkflowLaunch,
   type SourceReceiptInput,
   type TriggerConfig,
 } from '@archon/workflows/schemas/resource-start';
@@ -590,6 +597,7 @@ async function triggerInspect(host: WorkflowHost, args: string[]): Promise<void>
   await writeJsonLine({
     ...value,
     requestedBy: await requestedBy(host, value.launch.run.metadata),
+    usageLimit: value.status === 'admitted' ? null : await heldForUsageLimit(host, value.launch),
     run: runId
       ? {
           ...(value.status === 'admitted' ? await inspectedRun(host, runId) : {}),
@@ -620,6 +628,25 @@ async function triggerInspect(host: WorkflowHost, args: string[]): Promise<void>
         }
       : null,
   });
+}
+
+/**
+ * The provider usage limit that holds a start not admitted, as admission reads it now
+ * (`usageLimitHolder`), or null. A launch whose providers do not read is passed over by every
+ * drain, so no usage limit holds it.
+ */
+async function heldForUsageLimit(
+  host: WorkflowHost,
+  launch: PreparedWorkflowLaunch
+): Promise<{ provider: string; resetAt: string; runId: string } | null> {
+  let limit: UsageLimit | undefined;
+  try {
+    limit = usageLimitHolder(await readUsageLimits(host.deps.store), launch);
+  } catch (error) {
+    if (error instanceof AdmissionMetadataError) return null;
+    throw error;
+  }
+  return limit ? { provider: limit.provider, resetAt: limit.resumeAt, runId: limit.runId } : null;
 }
 
 async function recoverTriggerPreparation(

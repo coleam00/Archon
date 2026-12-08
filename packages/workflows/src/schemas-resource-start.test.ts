@@ -22,8 +22,11 @@ describe('resource start resource names', () => {
 import { z } from 'zod';
 import {
   ADMISSION_CHECKOUT_GUARD_METADATA_KEY,
+  AdmissionMetadataError,
+  START_PROVIDERS_METADATA_KEY,
   preparedWorkflowLaunchSchema,
   readAdmissionCheckoutGuard,
+  readStartProviders,
 } from './schemas/resource-start';
 import { jsonValueSchema } from './output-ref';
 
@@ -56,6 +59,23 @@ describe('prepared checkout guard declaration', () => {
       else expect(readAdmissionCheckoutGuard(prepared)).toBe(value ?? true);
     });
   }
+  test('reads the providers a start records; none when it records none', () => {
+    const withProviders = (value: unknown) =>
+      preparedWorkflowLaunchSchema.parse({
+        ...launch,
+        run: {
+          ...launch.run,
+          metadata: {
+            ...launch.run.metadata,
+            ...(value === undefined ? {} : { [START_PROVIDERS_METADATA_KEY]: value }),
+          },
+        },
+      });
+    expect(readStartProviders(withProviders(undefined))).toEqual([]);
+    expect(readStartProviders(withProviders(['claude', 'codex']))).toEqual(['claude', 'codex']);
+    for (const malformed of ['claude', [''], [1], null])
+      expect(() => readStartProviders(withProviders(malformed))).toThrow(AdmissionMetadataError);
+  });
   test('upgrades shipped v1 and v2 launches without rewriting their metadata', () => {
     for (const stored of [
       launch,

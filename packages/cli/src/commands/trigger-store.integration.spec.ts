@@ -33,12 +33,14 @@ import {
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import { HeadlessPlatform } from '@archon/core/workflows/headless-platform';
 import { SourceReceiptDigestConflictError } from '@archon/workflows/resource-start-store';
-import type {
-  ResourceStartBindingIntent,
-  ResourceStartIntent,
-  SourceReceiptAcceptance,
-  PreparedWorkflowLaunch,
+import {
+  START_PROVIDERS_METADATA_KEY,
+  type ResourceStartBindingIntent,
+  type ResourceStartIntent,
+  type SourceReceiptAcceptance,
+  type PreparedWorkflowLaunch,
 } from '@archon/workflows/schemas/resource-start';
+import { deadlineWaitCursor } from '@archon/workflows/store';
 import { createScratchWorkflowHost } from '../test-support/workflow-store';
 import { captureStreams } from '../test-support/command';
 import { registerFolder, registerRepository } from '@archon/core/handlers/clone';
@@ -2076,4 +2078,53 @@ test('launch diagnostics retain all lines in both inspect forms and workflow get
   } finally {
     restore();
   }
+});
+
+test('inspect names the provider usage limit that holds a start, its reset and the run waiting for it', async () => {
+  const host = await hostForTest();
+  const store = host.deps.store;
+  const codebase = await host.records.codebases.createCodebase({
+    name: 'portable',
+    default_cwd: '/portable',
+  });
+  const on = (provider: string, overlap: 'queue' | 'skip' = 'skip') => {
+    const prepared = launch(codebase.id);
+    // Each start works in a checkout of its own, so only the usage limit can hold it.
+    prepared.execution.cwd = `/portable/${prepared.run.id}`;
+    prepared.run.metadata[START_PROVIDERS_METADATA_KEY] = [provider];
+    return { resource: 'build', capacity: 2, hostId: 'host', overlap, launch: prepared };
+  };
+  const paused = on('claude');
+  const id = paused.launch.run.id;
+  await store.admitResourceStart(paused);
+  await store.claimPendingWorkflowRun(id);
+  await store.persistWorkflowEvent({
+    workflow_run_id: id,
+    event_type: 'node_failed',
+    step_name: 'route',
+    data: { provider: 'claude' },
+  });
+  const resetAt = new Date(Date.now() + 3_600_000).toISOString();
+  const limit = {
+    owner: 'node' as const,
+    nodeId: 'route',
+    kind: 'quota' as const,
+    pauseId: 'limit',
+    waitingSince: new Date().toISOString(),
+    resumeAt: resetAt,
+  };
+  await store.pauseWorkflowRunForWait(id, limit, { kind: 'started', stepName: 'route' });
+  await store.releasePausedRunSlot(id, deadlineWaitCursor(limit));
+
+  const held = await store.admitResourceStart(on('claude'));
+  const other = await store.admitResourceStart(on('codex'));
+  const inspect = (requestId: string) =>
+    printedJson(() => triggerCommand(host, 'inspect', [requestId], {}));
+  expect(await inspect(held.requestId)).toMatchObject({
+    status: 'skipped',
+    usageLimit: { provider: 'claude', resetAt, runId: id },
+    run: { id, status: 'paused' },
+  });
+  expect(other).toMatchObject({ status: 'admitted' });
+  expect(await inspect(other.requestId)).toMatchObject({ usageLimit: null });
 });

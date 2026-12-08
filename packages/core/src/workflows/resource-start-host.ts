@@ -52,6 +52,7 @@ import {
   readResourceStartOrigin,
   readResourceStartReceiptId,
   ADMISSION_CHECKOUT_GUARD_METADATA_KEY,
+  START_PROVIDERS_METADATA_KEY,
   CHECKOUT_HANDOFF_METADATA_KEY,
   PR_HEAD_METADATA_KEY,
   type CheckoutHandoffRunMetadata,
@@ -213,6 +214,9 @@ function bindingRunMetadata(
     [WORKFLOW_SOURCE_METADATA_KEY]: sourceRecord,
     [RESOURCE_START_METADATA_KEY]: { ...origin },
     [ADMISSION_CHECKOUT_GUARD_METADATA_KEY]: workflow.mutates_checkout !== false,
+    [START_PROVIDERS_METADATA_KEY]: [
+      ...new Set(preparedAi.requirements.map(requirement => requirement.provider)),
+    ],
     ...(handoff ? { [CHECKOUT_HANDOFF_METADATA_KEY]: { ...handoff } } : {}),
     ...(prHead ? { [PR_HEAD_METADATA_KEY]: prHead } : {}),
     ...observesItemMetadata(workflow),

@@ -14,12 +14,12 @@ import { decideStart } from './start-admission';
 
 /**
  * One queued start of the host and what its drain does with it: admit it, or hold it, for
- * the run limit's room (`run-limit`) or for its resource's capacity, a checkout or its item
- * (`resource`).
+ * the run limit's room (`run-limit`), a provider's usage limit (`usage-limit`), or for its
+ * resource's capacity, a checkout or its item (`resource`).
  */
 export type HostStartVerdict = { start: QueuedStart; resource: string } & (
   | { verdict: 'admit' }
-  | { verdict: 'held'; by: 'run-limit' | 'resource' }
+  | { verdict: 'held'; by: 'run-limit' | 'usage-limit' | 'resource' }
 );
 
 /** One resource as the walk leaves it: its admitted starts hold a unit and their checkouts. */
@@ -90,7 +90,7 @@ function heldBy(
   heldItems: ReadonlyMap<string, string>,
   start: QueuedStart,
   runLimit: { limit: number; live: number }
-): 'run-limit' | 'resource' | null {
+): 'run-limit' | 'usage-limit' | 'resource' | null {
   const blocker = decideStart({
     resource: {
       slot: {
@@ -108,7 +108,9 @@ function heldBy(
     runLimit,
   });
   if (!blocker) return null;
-  return blocker.holds === 'run-limit' ? 'run-limit' : 'resource';
+  return blocker.holds === 'run-limit' || blocker.holds === 'usage-limit'
+    ? blocker.holds
+    : 'resource';
 }
 
 /**
