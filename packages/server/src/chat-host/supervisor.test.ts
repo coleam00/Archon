@@ -183,7 +183,8 @@ test(
   testTimeout(15_000)
 );
 
-test(
+// POSIX only: the stop that could reach a reused group id is a process-group signal.
+test.skipIf(process.platform === 'win32')(
   'shutdown sends no group signal to a plugin that already exited',
   async () => {
     // Its PID, and so its group id, may already belong to another process.
