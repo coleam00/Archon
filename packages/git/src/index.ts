@@ -95,3 +95,12 @@ export {
 export type { RemoteBranchTarget, RemoteBranches } from './remote-branches';
 
 export { githubTokenCredentials } from './credentials';
+export {
+  appendGitConfigParameters,
+  archonCredentialHelperEnv,
+  archonCredentialHelperPath,
+  credentialHelperCommand,
+  engineGitEnv,
+  GH_TOKEN_HELPER,
+  gitConfigParameter,
+} from './credential-helper-env';

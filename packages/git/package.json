@@ -23,6 +23,9 @@
       "src/exec-stdin.test.ts"
     ],
     [
+      "src/credential-helper-env.test.ts"
+    ],
+    [
       "src/exec.test.ts",
       "src/lock-wait.test.ts",
       "src/github-host.test.ts",

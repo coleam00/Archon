@@ -18,6 +18,7 @@ import {
   registerGitCredentialRoute,
 } from './git-credential-route';
 import { getWorkflowRun } from '@archon/core/db/workflow-run-reads';
+import { installCredentialHelperScript } from '@archon/core/github-auth/credential-helper-install';
 import { getCodebase } from '@archon/core/db/codebases';
 import { githubAppProject } from '@archon/workflows/run-credential-env';
 import { getAuth, getSignupMode, isArchonOwnedAuthPath } from './auth';
@@ -74,6 +75,8 @@ export function registerServerRoutes(app: OpenAPIHono, deps: ServerRouteDeps): A
     getLog().info('webhook_sources_registered');
   }
   if (adapters.github?.getAuthMode() === 'app') {
+    // Archon's own git asks this helper for the GitHub host (`engineGitEnv`).
+    installCredentialHelperScript();
     registerGitCredentialRoute(
       app,
       { github: adapters.github, readRun: readGitCredentialRun },

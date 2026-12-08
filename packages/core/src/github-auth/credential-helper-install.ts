@@ -17,9 +17,13 @@
  * use the same helper without depending on the repository's `scripts/` tree.
  */
 import { resolve } from 'node:path';
-import { createLogger, getArchonHome } from '@archon/paths';
-import { execFileAsync, resolveGitHubHost } from '@archon/git';
-import { credentialHelperCommand } from '@archon/workflows/utils/github-token-policy';
+import { createLogger } from '@archon/paths';
+import {
+  archonCredentialHelperPath,
+  credentialHelperCommand,
+  execFileAsync,
+  resolveGitHubHost,
+} from '@archon/git';
 import { credentialHelperScript } from './credential-helper-script';
 import { installManagedScript } from '@archon/paths/managed-script';
 
@@ -45,7 +49,7 @@ export type CredentialHelperInstallResult =
  * return its path. Throws when the script cannot be written.
  */
 export function installCredentialHelperScript(): string {
-  const helperPath = resolve(getArchonHome(), 'bin', 'git-credential-archon');
+  const helperPath = archonCredentialHelperPath();
   if (installManagedScript(helperPath, credentialHelperScript)) {
     getLog().info({ helperPath }, 'github_auth.credential_helper_updated');
   }

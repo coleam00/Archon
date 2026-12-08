@@ -4,11 +4,8 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
-import {
-  archonCredentialHelperEnv,
-  isOrgTokenFallbackAllowed,
-  resolveGithubTokenOverrides,
-} from './github-token-policy';
+import { archonCredentialHelperEnv } from '@archon/git';
+import { isOrgTokenFallbackAllowed, resolveGithubTokenOverrides } from './github-token-policy';
 
 const trackTempRoot = trackTempRoots();
 
