@@ -19,7 +19,8 @@ import {
 import { parseYaml } from '@archon/workflows/loader';
 import * as userAiPrefsStore from '@archon/core/db/user-ai-prefs-store';
 import * as userDb from '@archon/core/db/users';
-import { workflowListResponseSchema, workflowLoadErrorSchema } from './schemas/workflow.schemas';
+import { workflowListResponseSchema } from './schemas/workflow-list.schemas';
+import { workflowLoadErrorSchema } from './schemas/workflow.schemas';
 
 /** Test app factory: includes defaultHook to format validation errors as { error: string }. */
 function createTestApp(): OpenAPIHono {

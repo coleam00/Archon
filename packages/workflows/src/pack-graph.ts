@@ -18,14 +18,12 @@ import { declaredItemFate, declaredOutcome, outcomeValues } from './completed-ou
 import type { PackBinding } from './schemas/pack-bindings';
 import { kindedPackBinding } from './schemas/pack-bindings';
 import { resolvedBodyNodes } from './graph-plan';
-import { fanOutBlocks, stageNodes } from './pack-graph-nodes';
-import { workflowNodeKindSchema } from './node-type-name';
+import { fanOutBlocks, packGraphNodeSchema, stageNodes } from './pack-graph-nodes';
 import { isLoopGroupNode } from './schemas/node-guards';
 import { isBinaryBuild } from './defaults/bundled-defaults';
 import { packGroupSchema, packWordsSchema } from './pack-document';
 import { metricViewSchema } from './schemas/metric-view';
 import {
-  nodeDisplaySchema,
   outcomeDisplaySchema,
   outcomeWords,
   stageDisplay,
@@ -42,32 +40,6 @@ import {
   type WorkflowWithSource,
 } from './schemas/workflow';
 import { packDirectory, splitInstalledPackKey, type WorkflowSourceRoots } from './workflow-source';
-
-const packGraphNodeSchema = z.object({
-  /** The id the engine runs the node under: `<include>__<id>` for an included node. */
-  id: z.string(),
-  /**
-   * The node's kind (`nodeTypeName`): it tells a command from a prompt and a bash
-   * step from a script; a gate is `approval` and a halt is `cancel`.
-   */
-  kind: workflowNodeKindSchema,
-  dependsOn: z.array(z.string()),
-  /**
-   * The loop group whose body the node is in, by that group's id here; null at the top of
-   * the stage. A body node's `id` and `dependsOn` are step names, `<group>.<body id>`, the
-   * names its runs are recorded under.
-   */
-  loopGroup: z.string().nullable(),
-  /** The include blocks the node came from, outermost first; empty when the stage authored it. */
-  blocks: z.array(z.object({ include: z.string(), workflow: z.string() })),
-  /**
-   * An `include:` with `fan_out:` stays one node, because its width is known only at run
-   * time; `workflow` names its body in the graph's `fanOutBlocks`. Null for any other node.
-   */
-  fanOut: z.object({ workflow: z.string() }).nullable(),
-  /** The node's `display:`, an included node's as its included workflow authored it. */
-  display: nodeDisplaySchema.optional(),
-});
 
 const packGraphStageSchema = z.object({
   name: z.string(),

@@ -32,9 +32,7 @@ import {
   classifiedAttentionStreamLineSchema,
 } from '@archon/workflows/attention-needs';
 import { attentionLabelKeySchema, attentionLabelsSchema } from '@archon/workflows/schemas/dag-node';
-import { workflowNodeKindSchema } from '@archon/workflows/node-type-name';
 import {
-  workflowDefinitionObjectSchema as engineWorkflowDefinitionObjectSchema,
   workflowDefinitionSchema as engineWorkflowDefinitionSchema,
   workflowLoadErrorSchema as engineWorkflowLoadErrorSchema,
   workflowSourceSchema as engineWorkflowSourceSchema,
@@ -79,55 +77,6 @@ export const workflowLoadErrorSchema = engineWorkflowLoadErrorSchema.meta({
  * Precedence for same-named entries: `bundled` < `global` < `project`.
  */
 export const workflowSourceSchema = engineWorkflowSourceSchema.meta({ id: 'WorkflowSource' });
-
-/**
- * A node in the list response, as the route serializes it: the engine's normalized node with
- * its closed kind (`nodeTypeName`) under `kind`, the same value the pack graph serves, in
- * place of the engine's discriminator. A loop group's body nodes are list nodes too. Only the
- * fields every node carries are declared; the rest of the engine node passes through as it is.
- * Not the authored `DagNode`: the route sends normalized nodes (a shell step is
- * `{ script, runtime: 'sh' }`, not `{ bash }`), which the authored schema rejects.
- */
-const workflowListNodeSchema = z
-  .looseObject({
-    id: z.string(),
-    kind: workflowNodeKindSchema,
-    depends_on: z.array(z.string()).optional(),
-    get loop_group() {
-      return z.looseObject({ nodes: z.array(workflowListNodeSchema) }).optional();
-    },
-  })
-  .meta({ id: 'WorkflowListNode' });
-
-/** A workflow entry in the list response, including its source. */
-export const workflowListEntrySchema = z
-  .object({
-    workflow: engineWorkflowDefinitionObjectSchema
-      .extend({ nodes: z.array(workflowListNodeSchema) })
-      .meta({ id: 'WorkflowListDefinition' }),
-    source: workflowSourceSchema,
-    /**
-     * Non-fatal warnings raised while parsing this workflow's YAML — today, keys
-     * the engine silently drops (#2213). The workflow still loads and runs;
-     * these tell the author what was ignored. Omitted when there are none.
-     */
-    parseWarnings: z.array(z.string()).optional(),
-  })
-  .openapi('WorkflowListEntry');
-
-/** GET /api/workflows response. */
-export const workflowListResponseSchema = z
-  .object({
-    workflows: z.array(workflowListEntrySchema),
-    /**
-     * Repo-owner-curated workflow names from `.archon/config.yaml`
-     * `recommendedWorkflows`, filtered to names present in `workflows` and
-     * preserved in declared order. Empty when no project context or no key.
-     */
-    recommended: z.array(z.string()),
-    errors: z.array(workflowLoadErrorSchema).optional(),
-  })
-  .openapi('WorkflowListResponse');
 
 /** GET /api/workflows/:name response. */
 export const getWorkflowResponseSchema = z

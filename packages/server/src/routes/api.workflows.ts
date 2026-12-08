@@ -49,8 +49,8 @@ import {
 } from './workflow-files';
 import type { RawWorkflowFile, WorkflowFile } from './workflow-files';
 import { serializeWorkflowPreservingText, WorkflowReadBackError } from './workflow-yaml';
+import { workflowListResponseSchema } from './schemas/workflow-list.schemas';
 import {
-  workflowListResponseSchema,
   workflowLoadErrorSchema,
   validateWorkflowBodySchema,
   validateWorkflowResponseSchema,
