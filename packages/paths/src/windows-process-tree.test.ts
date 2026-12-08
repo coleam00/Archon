@@ -11,9 +11,15 @@ import {
   type WindowsTreeStopDeps,
 } from './windows-process-tree';
 
-const row = (pid: number, parentPid: number, created: number | null): WindowsProcessRow => ({
+const row = (
+  pid: number,
+  parentPid: number,
+  created: number | null,
+  name = `p${String(pid)}.exe`
+): WindowsProcessRow => ({
   pid,
   parentPid,
+  name,
   created: created === null ? null : BigInt(created),
 });
 const listing = (takenAt: number, rows: WindowsProcessRow[]): WindowsProcessListing => ({
@@ -21,11 +27,19 @@ const listing = (takenAt: number, rows: WindowsProcessRow[]): WindowsProcessList
   rows,
 });
 
-/** A stop against scripted listings, recording every taskkill and kill. */
-function scripted(listings: WindowsProcessListing[], taskkill: () => Promise<unknown>) {
+/**
+ * A stop against scripted listings on a fake clock that only waits move, recording every
+ * taskkill and kill. `kill` may throw, as Windows does for a process already terminating.
+ */
+function scripted(
+  listings: WindowsProcessListing[],
+  taskkill: () => Promise<unknown>,
+  kill: (pid: number) => void = () => undefined
+) {
   const killed: number[] = [];
   const taskkilled: number[] = [];
   let next = 0;
+  let clock = 0;
   const deps: WindowsTreeStopDeps = {
     list: async () => listings[Math.min(next++, listings.length - 1)],
     taskkill: async pid => {
@@ -34,23 +48,53 @@ function scripted(listings: WindowsProcessListing[], taskkill: () => Promise<unk
     },
     kill: pid => {
       killed.push(pid);
+      kill(pid);
+    },
+    now: () => clock,
+    sleep: async ms => {
+      clock += ms;
     },
   };
-  return { deps, killed, taskkilled };
+  return { deps, killed, taskkilled, reads: () => next, elapsed: () => clock };
 }
+
+const eperm = (): never => {
+  throw Object.assign(new Error('kill() failed: EPERM: operation not permitted'), {
+    code: 'EPERM',
+  });
+};
 
 const taskkillFails = (): Promise<never> =>
   Promise.reject(Object.assign(new Error('taskkill exited 128'), { code: 128 }));
 
 describe('terminateWindowsTree', () => {
-  test('resolves when the listing shows the tree gone, whatever taskkill exited with', async () => {
+  test('resolves on the first read that shows the tree gone, whatever taskkill exited with', async () => {
     const root = row(10, 1, 100);
     for (const taskkill of [async () => undefined, taskkillFails]) {
       const stop = scripted([listing(200, [root]), listing(300, [])], taskkill);
       await terminateWindowsTree(10, stop.deps);
       expect(stop.taskkilled).toEqual([10]);
       expect(stop.killed).toEqual([]);
+      // One read before taskkill, one after; no wait.
+      expect([stop.reads(), stop.elapsed()]).toEqual([2, 0]);
     }
+  });
+
+  test('waits for members that refuse a kill while terminating, and resolves once they leave', async () => {
+    const root = row(10, 1, 100);
+    const child = row(11, 10, 150);
+    const other = row(12, 10, 160);
+    // Both stay listed for more reads than a bound on attempts would allow, refusing the
+    // kill with EPERM, as the compiled Pi plugin's members did in CI.
+    const lingering = Array.from({ length: 8 }, () => listing(300, [child, other]));
+    const stop = scripted(
+      [listing(200, [root, child, other]), ...lingering, listing(400, [])],
+      taskkillFails,
+      eperm
+    );
+    await terminateWindowsTree(10, stop.deps);
+    // Each is killed once, not once per read.
+    expect(stop.killed).toEqual([11, 12]);
   });
 
   test('kills a child taskkill missed by its exact PID, and resolves once it is gone', async () => {
@@ -69,9 +113,10 @@ describe('terminateWindowsTree', () => {
     const late = row(12, 10, 250);
     const stop = scripted([listing(200, [root]), listing(300, [late])], async () => undefined);
     await expect(terminateWindowsTree(10, stop.deps)).rejects.toThrow(
-      'processes 12 are still running'
+      'processes 12 (p12.exe) are still running after 1500 ms'
     );
-    expect(stop.killed).toEqual([12, 12, 12, 12]);
+    expect(stop.killed).toEqual([12]);
+    expect(stop.elapsed()).toBeGreaterThanOrEqual(1500);
   });
 
   test('never takes a process that reused a member PID, or its children, for the tree', async () => {

@@ -21,15 +21,21 @@ const execFileAsync = promisify(execFile);
 const TASKKILL_TIMEOUT_MS = 30_000;
 
 /**
- * How many listings the stop takes after `taskkill`, killing what each one still shows,
- * before it reports that it could not confirm the tree ended. A bound on attempts, not on
- * time: running out never counts as proof that anything ended.
+ * How long after `taskkill` the stop keeps reading the table for the tree to leave it. A
+ * process that is terminating stays listed until its teardown ends, for milliseconds on a
+ * quiet machine and longer on a loaded one, and refuses a second kill meanwhile (EPERM).
+ * Reaching the deadline never counts as proof that anything ended. Kept well inside the 3 s
+ * a worktree setup timeout allows for its whole stop.
  */
-const MAX_CONFIRM_ROUNDS = 5;
+const CONFIRM_DEADLINE_MS = 1_500;
+/** Wait between two reads of the table while members are still listed. */
+const CONFIRM_POLL_MS = 25;
 
 export interface WindowsProcessRow {
   readonly pid: number;
   readonly parentPid: number;
+  /** The executable's file name, for reports only; never used to decide anything. */
+  readonly name: string;
   /**
    * Creation time as a FILETIME (100 ns units). Pins the process's identity across PID
    * reuse. Null when the process could not be opened to read it.
@@ -121,12 +127,15 @@ const TH32CS_SNAPPROCESS = 0x2;
 const INVALID_HANDLE = 0xffff_ffff_ffff_ffffn;
 const PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
 /**
- * `sizeof(PROCESSENTRY32W)` on 64-bit Windows: `th32ProcessID` is the `DWORD` at 8 and
- * `th32ParentProcessID` the `DWORD` at 32, after the pointer-sized heap id at 16.
+ * `sizeof(PROCESSENTRY32W)` on 64-bit Windows: `th32ProcessID` is the `DWORD` at 8,
+ * `th32ParentProcessID` the `DWORD` at 32, after the pointer-sized heap id at 16, and
+ * `szExeFile` the `WCHAR[260]` at 44.
  */
 const PROCESS_ENTRY_BYTES = 568;
 const PROCESS_ID_OFFSET = 8;
 const PARENT_PROCESS_ID_OFFSET = 32;
+const EXE_FILE_OFFSET = 44;
+const EXE_FILE_BYTES = 520;
 
 function openKernel32() {
   return dlopen('kernel32.dll', {
@@ -164,6 +173,15 @@ function creationTime(k: ReturnType<typeof openKernel32>, pid: number): bigint |
   }
 }
 
+/** `szExeFile`, up to its terminating NUL. */
+function exeName(entry: Buffer): string {
+  const text = entry
+    .subarray(EXE_FILE_OFFSET, EXE_FILE_OFFSET + EXE_FILE_BYTES)
+    .toString('utf16le');
+  const end = text.indexOf('\0');
+  return end === -1 ? text : text.slice(0, end);
+}
+
 /** One read of the process table: every process with its parent and creation time. */
 export function readWindowsProcesses(): WindowsProcessListing {
   if (process.platform !== 'win32')
@@ -172,7 +190,7 @@ export function readWindowsProcesses(): WindowsProcessListing {
   const k = kernel32;
   const snapshot = k.CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
   if (snapshot === INVALID_HANDLE) throw new Error('Could not read the Windows process table');
-  const entries: { pid: number; parentPid: number }[] = [];
+  const entries: { pid: number; parentPid: number; name: string }[] = [];
   try {
     const entry = Buffer.alloc(PROCESS_ENTRY_BYTES);
     entry.writeUInt32LE(PROCESS_ENTRY_BYTES, 0);
@@ -180,17 +198,14 @@ export function readWindowsProcesses(): WindowsProcessListing {
       entries.push({
         pid: entry.readUInt32LE(PROCESS_ID_OFFSET),
         parentPid: entry.readUInt32LE(PARENT_PROCESS_ID_OFFSET),
+        name: exeName(entry),
       });
       more = k.Process32NextW(snapshot, ptr(entry));
     }
   } finally {
     k.CloseHandle(snapshot);
   }
-  const rows = entries.map(({ pid, parentPid }) => ({
-    pid,
-    parentPid,
-    created: creationTime(k, pid),
-  }));
+  const rows = entries.map(entry => ({ ...entry, created: creationTime(k, entry.pid) }));
   const now = Buffer.alloc(8);
   k.GetSystemTimeAsFileTime(ptr(now));
   return { takenAt: now.readBigUInt64LE(0), rows };
@@ -210,12 +225,16 @@ export interface WindowsTreeStopDeps {
   taskkill: (pid: number) => Promise<unknown>;
   /** End one listed member by its exact PID. */
   kill: (pid: number) => void;
+  now: () => number;
+  sleep: (ms: number) => Promise<void>;
 }
 
 const defaultDeps: WindowsTreeStopDeps = {
   list: async () => readWindowsProcesses(),
   taskkill: runTaskkill,
   kill: pid => process.kill(pid),
+  now: () => Date.now(),
+  sleep: ms => new Promise(resolve => setTimeout(resolve, ms)),
 };
 
 const message = (error: unknown): string =>
@@ -223,7 +242,8 @@ const message = (error: unknown): string =>
 
 /**
  * End each survivor by its exact PID, right after the listing that showed it. Returns the
- * last failure other than "already gone", which the next listing checks for itself.
+ * last failure other than "already gone". A failure is evidence only: a terminating process
+ * refuses a kill (EPERM) while it is still listed, and the next listing says whether it left.
  */
 function killSurvivors(
   survivors: readonly number[],
@@ -269,17 +289,28 @@ export async function terminateWindowsTree(
   } catch (error) {
     killFailure = message(error);
   }
-  let survivors: number[] = [];
-  for (let round = 0; round < MAX_CONFIRM_ROUNDS; round++) {
-    survivors = tree.observe(await deps.list());
-    if (survivors.length === 0) return;
-    // Every kill is followed by a listing, so the last round only lists.
-    if (round === MAX_CONFIRM_ROUNDS - 1) break;
-    killFailure = killSurvivors(survivors, deps) ?? killFailure;
+  // Read until the table shows no member, so a normal stop costs one read or a few. Each
+  // member is killed at most once; a later read, never a kill's result, decides.
+  const deadline = deps.now() + CONFIRM_DEADLINE_MS;
+  const killed = new Set<number>();
+  let listing = await deps.list();
+  let survivors = tree.observe(listing);
+  while (survivors.length > 0 && deps.now() < deadline) {
+    const fresh = survivors.filter(survivor => !killed.has(survivor));
+    for (const survivor of fresh) killed.add(survivor);
+    killFailure = killSurvivors(fresh, deps) ?? killFailure;
+    await deps.sleep(CONFIRM_POLL_MS);
+    listing = await deps.list();
+    survivors = tree.observe(listing);
   }
+  if (survivors.length === 0) return;
+  const named = survivors.map(survivor => {
+    const name = listing.rows.find(row => row.pid === survivor)?.name;
+    return name ? `${String(survivor)} (${name})` : String(survivor);
+  });
   throw new Error(
     `Could not confirm process tree ${String(pid)} ended: processes ` +
-      `${survivors.join(', ')} are still running` +
+      `${named.join(', ')} are still running after ${String(CONFIRM_DEADLINE_MS)} ms` +
       (killFailure === undefined ? '' : ` (${killFailure})`)
   );
 }
