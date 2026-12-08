@@ -751,25 +751,12 @@ describe('executeDagWorkflow -- node-level mutates_checkout: false (#2771)', () 
   });
 
   it("a copied node sees the checkout's index, working tree and ignored files", async () => {
-    await writeFile(
-      join(testDir, '.gitignore'),
-      'node_modules/\nartifacts/\nstate/\nlogs/\n*.log\n'
-    );
+    await writeFile(join(testDir, '.gitignore'), 'node_modules/\nartifacts/\nstate/\nlogs/\n');
     await writeFile(join(testDir, 'staged.txt'), 'one\n');
     await writeFile(join(testDir, 'deleted.txt'), 'gone\n');
-    await writeFile(join(testDir, 'kind.txt'), 'file\n');
-    await writeFile(join(testDir, 'became-dir'), 'file\n');
     await initRepo(testDir);
-    // A tracked file now a directory holding an untracked and an ignored file.
-    await rm(join(testDir, 'became-dir'));
-    await mkdir(join(testDir, 'became-dir'));
-    await writeFile(join(testDir, 'became-dir', 'new.txt'), 'new\n');
-    await writeFile(join(testDir, 'became-dir', 'out.log'), 'log\n');
     // An index split into a shared part beside it, as `core.splitIndex` keeps it.
     await git.execFileAsync('git', ['update-index', '--split-index'], { cwd: testDir });
-    // A tracked file the working tree now has as a link.
-    await rm(join(testDir, 'kind.txt'));
-    await symlink('staged.txt', join(testDir, 'kind.txt'));
     await writeFile(join(testDir, 'staged.txt'), 'two\n');
     await git.execFileAsync('git', ['add', 'staged.txt'], { cwd: testDir });
     await writeFile(join(testDir, 'staged.txt'), 'three\n');
@@ -804,6 +791,45 @@ describe('executeDagWorkflow -- node-level mutates_checkout: false (#2771)', () 
       cwd: testDir,
     });
     expect(stdout.match(/^worktree /gm)).toHaveLength(1);
+  });
+
+  it.each([
+    [
+      'a tracked file now a link',
+      async () => {
+        await rm(join(testDir, 'a'));
+        await symlink('b', join(testDir, 'a'));
+      },
+    ],
+    [
+      'a tracked file now a directory',
+      async () => {
+        await rm(join(testDir, 'a'));
+        await mkdir(join(testDir, 'a'));
+        await writeFile(join(testDir, 'a', 'new.txt'), 'new\n');
+      },
+    ],
+    [
+      'a staged rename',
+      async () => {
+        await git.execFileAsync('git', ['mv', 'a', 'c'], { cwd: testDir });
+      },
+    ],
+  ])('a checkout whose changes hold %s keeps one shared checkout', async (_shape, change) => {
+    await writeFile(join(testDir, 'a'), 'a\n');
+    await writeFile(join(testDir, 'b'), 'b\n');
+    await initRepo(testDir);
+    await change();
+    const where = 'mkdir -p "$ARTIFACTS_DIR" && pwd > "$ARTIFACTS_DIR/$1.cwd"';
+    const deps = await runGuardedLayer({
+      first: where.replaceAll('$1', 'first'),
+      second: where.replaceAll('$1', 'second'),
+    });
+    expect(nodeFailedError(deps, 'first')).toBeUndefined();
+    expect(nodeFailedError(deps, 'second')).toBeUndefined();
+    expect(await readFile(join(testDir, 'artifacts', 'first.cwd'), 'utf-8')).not.toEndWith(
+      '/checkout\n'
+    );
   });
 
   it('a write past its copy into the checkout fails every guarded node whose window it landed in', async () => {

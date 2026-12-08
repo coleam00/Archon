@@ -19,11 +19,13 @@ import { getLog } from './log';
 
 /**
  * The context a guarded node in a copied layer dispatches with: `cwd` is its copy under
- * `$NODE_SCRATCH_DIR/checkout`, released with the node's scratch. Two checkouts are not
+ * `$NODE_SCRATCH_DIR/checkout`, released with the node's scratch. Some checkouts are not
  * copied and the node works in the shared checkout as before: one the guard cannot
- * observe (not a Git repository), where nothing fails a sibling, and one with checked-out
- * submodules, whose working trees a worktree cannot carry. A copy that cannot be built
- * throws, failing the node, rather than falling back to the shared checkout.
+ * observe (not a Git repository), where nothing fails a sibling; one with checked-out
+ * submodules, whose working trees a worktree cannot carry; and one whose uncommitted
+ * changes rename a path or change its kind, which the copy does not replay. A copy that
+ * cannot be built throws, failing the node, rather than falling back to the shared
+ * checkout.
  */
 export async function inCheckoutCopy(
   ctx: RunLayersContext,
@@ -62,6 +64,17 @@ async function copyCheckout(
     getLog().warn({ checkout: root }, 'dag_checkout_copy_skipped_submodules');
     return undefined;
   }
+  // A rename or copy (`R`, `C`), a kind change Git reports (`T`, a file now a link), or a
+  // directory or other non-file where a tracked file was: the copy replays only files,
+  // links and nested repositories (`dir/`) at their own paths.
+  const changesKind = [...source].some(
+    ([path, { status, content }]) =>
+      /[RCT]/.test(status) || (content.kind === 'other' && !path.endsWith('/'))
+  );
+  if (changesKind) {
+    getLog().warn({ checkout: root }, 'dag_checkout_copy_skipped_kind_change');
+    return undefined;
+  }
 
   await git(root, ['worktree', 'add', '--detach', '--no-checkout', dest, head]);
   // The checkout's index, staged changes included. Copied as a file rather than written
@@ -76,22 +89,14 @@ async function copyCheckout(
   }
   await cp(sourceIndex, destIndex);
   await git(dest, ['checkout-index', '-a', '-f', '-u']);
-  // The working tree as Git reports it dirty: the guard's own list, in the order Git lists it. What
-  // the index put at a path is removed first, since the dirty entry may be another kind (a
-  // link for a file).
+  // The working tree as Git reports it dirty: the guard's own list. A nested repository,
+  // which Git lists as one `dir/` entry, is copied whole.
   for (const [path, entry] of source) {
     const target = join(dest, path);
     await rm(target, { recursive: true, force: true });
     if (entry.content.kind === 'missing') continue;
     await mkdir(dirname(target), { recursive: true });
-    // A tracked file now a directory: its untracked files are entries of their own and
-    // its ignored ones are linked below, so only the directory is made here. A nested
-    // repository, which Git lists as one `dir/` entry, is copied whole.
-    if (!path.endsWith('/') && (await lstat(entry.absolute)).isDirectory()) {
-      await mkdir(target, { recursive: true });
-    } else {
-      await cp(entry.absolute, target, { recursive: true, verbatimSymlinks: true });
-    }
+    await cp(entry.absolute, target, { recursive: true, verbatimSymlinks: true });
   }
   await linkIgnored(root, dest, excludeDirs);
 

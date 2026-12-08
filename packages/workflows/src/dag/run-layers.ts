@@ -99,7 +99,7 @@ async function runLayer(
   // in its own copy of the checkout (#7041); a container run's writes land in the
   // container, which the host-side guard never reads, so it keeps one checkout. So does a
   // layer where a node resumes a named session: providers find a session by the
-  // directory it was recorded in, so in a copy the resume would fail.
+  // directory it was recorded in, so in a copy the resume would fail (#7333).
   const guardedCount = layer.filter(isCheckoutGuarded).length;
   const serializeLayer = guardedCount > 0 && guardedCount < layer.length;
   const guardedLayerSnapshots = serializeLayer ? undefined : new Set<string>();
