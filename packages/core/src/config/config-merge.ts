@@ -166,9 +166,10 @@ export function applyEnvOverrides(
   }
 
   // Held to the same schema field as `concurrency.maxConversations` in config.yaml.
-  // Number(), not parseInt: `5abc` and `2.5` must be refused, not truncated.
+  // Number(), not parseInt: `5abc` and `2.5` must be refused, not truncated. Only an absent
+  // variable is unset; an empty assignment is a value, and Number('') is 0, which is refused.
   const maxConcurrent = process.env.MAX_CONCURRENT_CONVERSATIONS;
-  if (maxConcurrent) {
+  if (maxConcurrent !== undefined) {
     const result = concurrencyConfigSchema.shape.maxConversations
       .unwrap()
       .safeParse(Number(maxConcurrent));

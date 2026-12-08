@@ -476,7 +476,7 @@ describe('server conversation admission configuration', () => {
     }
   });
 
-  test.each(['0', 'abc', '2.5', '5abc', '-1'])(
+  test.each(['0', 'abc', '2.5', '5abc', '-1', ''])(
     'invalid MAX_CONCURRENT_CONVERSATIONS %s stops startup before listening',
     async value => {
       process.env.MAX_CONCURRENT_CONVERSATIONS = value;
@@ -493,6 +493,7 @@ describe('server conversation admission configuration', () => {
         expect(error).toBeInstanceOf(InvalidConfigError);
         const message = (error as Error).message;
         expect(message).toContain(`MAX_CONCURRENT_CONVERSATIONS='${value}'`);
+        expect(message).toContain('must be a positive whole number');
         expect(message).not.toContain('sentinel-env-value');
         expect(mockRegisterApiRoutes).not.toHaveBeenCalled();
         expect(serveSpy).not.toHaveBeenCalled();

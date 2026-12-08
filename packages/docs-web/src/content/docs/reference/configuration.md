@@ -139,7 +139,7 @@ streaming:
 # Precedence: default (10) < global YAML < MAX_CONCURRENT_CONVERSATIONS.
 # Repository config cannot change this limit.
 # MAX_CONCURRENT_CONVERSATIONS must be a positive whole number, like this key;
-# any other value stops startup with an error naming it.
+# any other value, including an empty assignment, stops startup with an error naming it.
 # Copied/generated .env files set MAX_CONCURRENT_CONVERSATIONS=10.
 # Remove or comment out that assignment to use the YAML limit.
 concurrency:

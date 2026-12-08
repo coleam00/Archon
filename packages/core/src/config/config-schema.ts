@@ -32,7 +32,12 @@ const assistantsSchema = z.custom<AssistantDefaultsConfig>(isMap, {
   message: 'expected a map of provider settings',
 });
 
-const positiveInt = z.number().int().min(1);
+// One message for every failure (NaN, fraction, zero, negative), so an error states the rule.
+const positiveIntRule = 'must be a positive whole number';
+const positiveInt = z
+  .number({ error: positiveIntRule })
+  .int({ error: positiveIntRule })
+  .min(1, { error: positiveIntRule });
 const nonEmptyStrings = z.array(z.string().trim().min(1));
 
 /** Container isolation backend settings (folder projects); repository overrides global per field. */
