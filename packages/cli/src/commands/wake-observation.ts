@@ -110,7 +110,7 @@ function unobservedWakesIn(
  * A registered wake watcher with the last pass it recorded. The job discards the watcher's
  * output, so its last pass is the one sign of a watcher that runs but fails every pass, for
  * example on a binding's unknown run-as user; a record that does not read is a problem too,
- * never read as no pass.
+ * never read as no pass, and so is a gap in which the watcher could not write its record.
  */
 async function registeredWatcher(
   target: ReturnType<typeof workflowWakeScheduleTarget>,
@@ -127,7 +127,7 @@ async function registeredWatcher(
   const lastPass = recorded.pass;
   return {
     watcher: { ...watcher, lastPass },
-    ...(!lastPass.ok || lastPass.lastFailure || lastPass.lastExit
+    ...(!lastPass.ok || lastPass.lastFailure || lastPass.lastExit || lastPass.lastRecordFailure
       ? {
           problem: `The wake watcher runs, but ${describeWakeLastPass(lastPass).replace(/^Its/, 'its')}`,
         }

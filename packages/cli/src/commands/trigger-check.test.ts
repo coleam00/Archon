@@ -570,6 +570,19 @@ test('names the observing sources nothing watches with the fix, and the watcher 
     'The wake watcher runs, but its last pass, at 2026-11-23T21:30:00.000Z, succeeded. A watcher (pid 42) exited with code 1 at 2026-11-23T21:29:00.000Z: uncaught exception: store closed.'
   );
 
+  // A watcher that passes but could not write its record for a while: a problem naming the
+  // record and why, not a healthy watcher.
+  const lastRecordFailure = {
+    since: '2026-11-23T21:20:00.000Z',
+    at: '2026-11-23T21:25:00.000Z',
+    path: lastPass,
+    error: 'ENOSPC: no space left on device',
+  };
+  await writeWakeLastPass(lastPass, { ...failed, ok: true, parts: {}, lastRecordFailure });
+  const gap = (await check()).observing?.problem;
+  expect(gap).toContain(lastPass);
+  expect(gap).toContain('ENOSPC');
+
   // A record that exists but fails validation is a problem, not "no pass recorded".
   await writeFile(lastPass, JSON.stringify({ ...failed, ok: 'yes' }));
   const unreadable = await check();

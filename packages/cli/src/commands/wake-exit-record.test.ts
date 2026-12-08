@@ -1,15 +1,16 @@
 /**
  * A watch under the installed wake job records why it exits with a failure in the job's
  * last-pass record, and the next watcher keeps it. The process's exit is the subject, so
- * each case runs a child process.
+ * those cases run a child process. A record the watch cannot write is logged and carried
+ * into the next one it writes.
  */
 import { expect, test } from 'bun:test';
-import { mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
 import { readWakeLastPass, type WakeLastPass } from '@archon/core/workflows/wake-last-pass';
-import { lastPassRecorder } from './wake-job';
+import { lastPassRecorder, type FollowedWakeJob, type RecordWriteFailure } from './wake-job';
 
 const track = trackTempRoots();
 const fresh = (): string => track(mkdtempSync(join(tmpdir(), 'archon-wake-exit-')));
@@ -77,6 +78,51 @@ test('the engine-changed restart records no exit', async () => {
   expect(() => readFileSync(lastPass)).toThrow();
 });
 
+/** A job whose definition file exists, recording at `lastPass`. */
+function followed(root: string, lastPass: string): FollowedWakeJob {
+  const definition = join(root, 'job.plist');
+  writeFileSync(definition, 'job');
+  const found = statSync(definition);
+  return {
+    path: definition,
+    identity: `${String(found.ino)}:${String(found.mtimeMs)}:${String(found.ctimeMs)}`,
+    lastPass,
+  };
+}
+
+test('a record that cannot be written never fails the pass, is logged once per error and shows in the next record', async () => {
+  const root = fresh();
+  // A file where the record's directory should be: no write can make the record.
+  const schedules = join(root, 'schedules');
+  writeFileSync(schedules, 'not a directory');
+  const lastPass = join(schedules, 'job.last-pass.json');
+  const warned: RecordWriteFailure[] = [];
+  const record = lastPassRecorder(followed(root, lastPass), undefined, failure =>
+    warned.push(failure)
+  );
+  await record('wake', true, []);
+  await record('observe', false, ['rate limited']);
+  expect(warned).toHaveLength(1);
+  const [failure] = warned;
+  expect(failure?.path).toBe(lastPass);
+  expect(failure?.code).toEqual(expect.any(String));
+
+  // The directory is gone, as on the factory install: the next pass creates it.
+  rmSync(schedules);
+  await record('wake', true, []);
+  const recorded = await read(lastPass);
+  expect(recorded.lastFailure?.errors).toEqual(['rate limited']);
+  expect(recorded.lastRecordFailure).toMatchObject({ path: lastPass, error: failure?.error });
+  const gap = recorded.lastRecordFailure;
+  expect(Date.parse(gap?.since ?? '')).toBeLessThanOrEqual(Date.parse(gap?.at ?? ''));
+
+  // A recurrence after a write succeeded is logged again.
+  rmSync(schedules, { recursive: true });
+  writeFileSync(schedules, 'not a directory');
+  await record('wake', true, []);
+  expect(warned).toHaveLength(2);
+});
+
 test('the next watcher keeps the exit of the one before it', async () => {
   const root = fresh();
   const lastPass = join(root, 'kept.last-pass.json');
@@ -88,13 +134,7 @@ test('the next watcher keeps the exit of the one before it', async () => {
   expect(await watcher(root, lastPass, 'thrown')).toBe(1);
   const before = await read(lastPass);
   expect(before.ok).toBe(true);
-  const definition = join(root, 'job.plist');
-  const found = statSync(definition);
-  const record = lastPassRecorder({
-    path: definition,
-    identity: `${String(found.ino)}:${String(found.mtimeMs)}:${String(found.ctimeMs)}`,
-    lastPass,
-  });
+  const record = lastPassRecorder(followed(root, lastPass));
   await record('wake', true, []);
   const next = await read(lastPass);
   expect(next.pid).toBe(process.pid);

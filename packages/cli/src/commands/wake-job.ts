@@ -15,6 +15,7 @@ import {
   type WakeLastPass,
   type WakeRetentionResult,
 } from '@archon/core/workflows/wake-last-pass';
+import { createLogger } from '@archon/paths';
 import { currentProcessOwner } from '@archon/paths/process-owner';
 import { drainFailureReasons } from '../utils/install-hosts';
 import { workflowWakeScheduleTarget } from './wake-schedule';
@@ -74,15 +75,27 @@ export function wakeJobChange(
   return undefined;
 }
 
+/** What a failed write of the record is logged with: its path and the filesystem's error. */
+export interface RecordWriteFailure {
+  path: string;
+  code: string | undefined;
+  error: string;
+}
+
 /**
  * Records each loop's latest pass for the installed job. Nothing is recorded by a watch that
  * follows no job, nor once the job was removed or replaced, so a pass that ends after
- * `remove` leaves no record behind. A record that cannot be written never fails the pass.
- * `write` stores one record; it is a parameter so a test can hold a write and see the queue.
+ * `remove` leaves no record behind. A record that cannot be written never fails the pass:
+ * the failure is logged once per distinct error, through `warn`, and carried as
+ * `lastRecordFailure` into the next record that is written, so `status` shows the gap.
+ * `write` stores one record and `warn` logs a failed write; they are parameters so a test can
+ * hold a write and see the queue, or fail one and see what is logged.
  */
 export function lastPassRecorder(
   job: FollowedWakeJob | undefined,
-  write: (path: string, pass: WakeLastPass) => Promise<void> = writeWakeLastPass
+  write: (path: string, pass: WakeLastPass) => Promise<void> = writeWakeLastPass,
+  warn: (failure: RecordWriteFailure) => void = failure =>
+    createLogger('cli.wake').warn(failure, 'wake.last_pass_record_failed')
 ): (
   part: keyof WakeLastPass['parts'],
   ok: boolean,
@@ -92,6 +105,10 @@ export function lastPassRecorder(
 ) => Promise<void> {
   const parts: WakeLastPass['parts'] = {};
   let lastFailure: WakeLastPass['lastFailure'];
+  let lastRecordFailure: WakeLastPass['lastRecordFailure'];
+  // The error (its code, or its message without one) of the run of failed writes going on
+  // now, the one last logged; undefined once a write succeeds, so a recurrence logs again.
+  let failingWith: string | undefined;
   // The exit of an earlier watcher, kept: this watcher's records replace the file whole.
   const lastExit =
     job === undefined
@@ -99,6 +116,28 @@ export function lastPassRecorder(
       : readWakeLastPass(job.lastPass).then(read =>
           read.kind === 'read' ? read.pass.lastExit : undefined
         );
+  // One write, which never throws. The failure is read as the write runs, not as the record
+  // was built, so a record queued behind a failed write still carries it.
+  const attempt = async (path: string, pass: WakeLastPass): Promise<void> => {
+    try {
+      await write(path, lastRecordFailure ? { ...pass, lastRecordFailure } : pass);
+      failingWith = undefined;
+    } catch (error) {
+      const at = new Date().toISOString();
+      const code = (error as NodeJS.ErrnoException).code;
+      // Node's filesystem message names the code, the call and the path, and nothing else.
+      const text = error instanceof Error ? error.message : String(error);
+      lastRecordFailure = {
+        since: failingWith !== undefined && lastRecordFailure ? lastRecordFailure.since : at,
+        at,
+        path,
+        error: text,
+      };
+      const key = code ?? text;
+      if (key !== failingWith) warn({ path, code, error: text });
+      failingWith = key;
+    }
+  };
   // The watch's loops record concurrently, and every write goes through one temporary
   // path, so writes take turns.
   let writing: Promise<void> = Promise.resolve();
@@ -120,7 +159,7 @@ export function lastPassRecorder(
       ...(exited ? { lastExit: exited } : {}),
       ...(job.sources ? { sources: job.sources.path } : {}),
     };
-    writing = writing.then(() => write(job.lastPass, pass).catch(() => undefined));
+    writing = writing.then(() => attempt(job.lastPass, pass));
     await writing;
   };
 }
@@ -169,8 +208,11 @@ export function recordFatalWakeExit(
         code,
         reason,
       });
-    } catch {
-      // Nothing is left to report it to: the process is exiting and its output is discarded.
+    } catch (error) {
+      // The process is exiting, so stderr is the only channel left: the logger may not flush
+      // and is silent under --json. The installed job discards it; a watch run by hand shows it.
+      const text = error instanceof Error ? error.message : String(error);
+      process.stderr.write(`Could not record the watch's exit in ${job.lastPass}: ${text}\n`);
     }
   });
   return { failed: text => void (reason = drainFailureReasons([text])) };
