@@ -14,13 +14,20 @@ import {
   splitInstalledPackKey,
 } from '@archon/workflows/workflow-source';
 
+/**
+ * Whether `copy` is the source directory itself: discovery adds a source that is a pack
+ * folder as a project copy whose dir is the source.
+ */
+export function isSourcePackFolder(copy: PackCopy, source: string): boolean {
+  return copy.source === 'project' && copy.dir === resolve(source);
+}
+
 /** A copy as `<dir> (<scope>)`; `source` is the directory discovery read from. */
 function describeCopy(copy: PackCopy, source: string): string {
   const dir = copy.dir ?? "this build's embedded bundled packs";
-  const scope =
-    copy.source === 'project' && copy.dir === resolve(source)
-      ? 'project, the source directory is the pack folder'
-      : copy.source;
+  const scope = isSourcePackFolder(copy, source)
+    ? 'project, the source directory is the pack folder'
+    : copy.source;
   return `${dir} (${scope})`;
 }
 

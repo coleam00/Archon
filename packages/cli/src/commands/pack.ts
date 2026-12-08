@@ -72,7 +72,7 @@ import type {
   RunEndedInputSource,
 } from '@archon/workflows/schemas/binding-input-source';
 import { loadWorkflows } from './workflow-list';
-import { loadedLine, otherCopyLine } from './pack-copies';
+import { isSourcePackFolder, loadedLine, otherCopyLine } from './pack-copies';
 import { assertWakeInputs } from './pack-binding-inputs';
 import { checkReplacedFiles } from './pack-replaced-files';
 import { withOneDefinitionsRead } from '@archon/core/workflows/definition-source';
@@ -408,6 +408,16 @@ async function findPack(
   const discovered = await loadWorkflows(cwd);
   const workflows = packWorkflows(discovered, packKey, cwd);
   const copies = await packCopies(discovered, liveSourceRoots(cwd), packKey);
+  // A binding under --workflow-source refuses an installed workflow, so when the key names
+  // only the installed copy and the source is that pack's own folder, every binding would
+  // be refused one by one; name the folder's key once instead.
+  if (explicitSource && copies.loaded.every(copy => copy.source === 'installed')) {
+    const folder = copies.otherCopies.find(copy => isSourcePackFolder(copy, cwd));
+    if (folder !== undefined)
+      throw new Error(
+        `--workflow-source ${cwd} is the folder of pack '${folder.key}'; '${packKey}' names the installed copy. To bind the folder's copy, name '${folder.key}'. To bind the installed copy, drop --workflow-source.`
+      );
+  }
   const scope = await packBindingScope(liveSourceRoots(cwd), workflows);
   if (scope === undefined)
     throw new Error(

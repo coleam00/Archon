@@ -1110,9 +1110,11 @@ describe('archon pack: a pack folder as the workflow source', () => {
     expect(existsSync(out)).toBe(false);
   });
 
-  it('with an installed copy too, the hint to use it drops --workflow-source, and following it works', async () => {
-    const source = await writePackFolder();
-    // The same pack installed as acme/fixture, the way `archon plugin add` leaves it.
+  /**
+   * The pack folder also installed as acme/fixture, the way `archon plugin add` leaves it,
+   * and a checkout whose discovery sees only that installed copy.
+   */
+  async function installCopy(source: string): Promise<void> {
     const pluginsDir = join(root, 'home', 'plugins');
     const id = 'acme/fixture';
     const commit = 'a'.repeat(40);
@@ -1138,6 +1140,11 @@ describe('archon pack: a pack folder as the workflow source', () => {
       join(cwd, '.archon', 'config.yaml'),
       'defaults:\n  loadDefaultWorkflows: false\n  loadDefaultCommands: false\n'
     );
+  }
+
+  it('with an installed copy too, the hint to use it drops --workflow-source, and following it works', async () => {
+    const source = await writePackFolder();
+    await installCopy(source);
 
     await packCommand('graph', ['fixture'], options({ workflowSource: source }));
     const printed = logSpy.mock.calls.map((call: unknown[]) => String(call[0])).join('\n');
@@ -1148,6 +1155,44 @@ describe('archon pack: a pack folder as the workflow source', () => {
     const written = JSON.stringify(await readJson(await fileFor('sweep')));
     expect(written).toContain('acme/fixture:fixture-sweep');
     expect(written).not.toContain(source);
+  });
+
+  it("names the folder's key once when the given key names only the installed copy", async () => {
+    const source = await writePackFolder();
+    await installCopy(source);
+
+    await expect(
+      packCommand(
+        'bindings',
+        ['acme.fixture'],
+        options({ workflowSource: source, repo: 'github.com/acme/widgets' })
+      )
+    ).rejects.toThrow(
+      `--workflow-source ${source} is the folder of pack 'fixture'; 'acme.fixture' names the installed copy. To bind the folder's copy, name 'fixture'. To bind the installed copy, drop --workflow-source.`
+    );
+    expect(existsSync(out)).toBe(false);
+  });
+
+  it('leaves a source that is not a pack folder to the per-binding checks', async () => {
+    await installCopy(await writePackFolder());
+    // A plain checkout as the source: it holds no copy of the pack. The fixture's bindings
+    // are not refused while generating (only run-ended and asks-settled ones check their
+    // workflow source then), so the command writes them as it did before.
+    const source = join(root, 'plain-source');
+    await mkdir(join(source, '.archon'), { recursive: true });
+    await writeFile(
+      join(source, '.archon', 'config.yaml'),
+      'defaults:\n  loadDefaultWorkflows: false\n  loadDefaultCommands: false\n'
+    );
+
+    await packCommand(
+      'bindings',
+      ['acme.fixture'],
+      options({ workflowSource: source, only: 'sweep' })
+    );
+    expect(JSON.stringify(await readJson(await fileFor('sweep')))).toContain(
+      'acme/fixture:fixture-sweep'
+    );
   });
 });
 
