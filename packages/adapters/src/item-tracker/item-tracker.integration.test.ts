@@ -453,6 +453,34 @@ test('a forge config refused while the server runs is checked again once a minut
   expect(events(lines, 'item_tracker.misconfigured')).toBe(1);
 });
 
+/**
+ * Make the activation's INSERT into the destinations table fail, or let it succeed again,
+ * on this test's scratch database; reads of the table keep working.
+ */
+async function refuseDestinationInserts(refuse: boolean): Promise<void> {
+  const db = getDatabase();
+  const table = 'remote_agent_item_tracker_destinations';
+  if (postgresUrl) {
+    if (refuse) {
+      await db.query(
+        "CREATE FUNCTION refuse_destination_insert() RETURNS trigger AS $$ BEGIN RAISE EXCEPTION 'destination insert refused'; END $$ LANGUAGE plpgsql"
+      );
+      await db.query(
+        `CREATE TRIGGER refuse_destination_insert BEFORE INSERT ON ${table} FOR EACH ROW EXECUTE FUNCTION refuse_destination_insert()`
+      );
+    } else {
+      await db.query(`DROP TRIGGER refuse_destination_insert ON ${table}`);
+      await db.query('DROP FUNCTION refuse_destination_insert()');
+    }
+    return;
+  }
+  await db.query(
+    refuse
+      ? `CREATE TRIGGER refuse_destination_insert BEFORE INSERT ON ${table} BEGIN SELECT RAISE(ABORT, 'destination insert refused'); END`
+      : 'DROP TRIGGER refuse_destination_insert'
+  );
+}
+
 test('a project whose activation write fails after its forge check passes is checked again once a minute', async () => {
   let clock = 0;
   let passing = false;
@@ -470,10 +498,16 @@ test('a project whose activation write fails after its forge check passes is che
   const tracker = await activeTracker(forge, trackerConfig(), () => clock);
   expect(checks).toBe(1);
   passing = true;
-  const table = 'remote_agent_item_tracker_destinations';
-  await getDatabase().query(`ALTER TABLE ${table} RENAME TO ${table}_away`);
+  await refuseDestinationInserts(true);
   clock = 60_000;
-  expect(await tracker.scan()).toMatchObject([{ project: PROJECT, outcome: 'failed' }]);
+  // The INSERT itself fails: the trigger's text is the pass's error.
+  expect(await tracker.scan()).toMatchObject([
+    {
+      project: PROJECT,
+      outcome: 'failed',
+      error: expect.stringContaining('destination insert refused'),
+    },
+  ]);
   expect(checks).toBe(2);
   clock = 60_001;
   expect(await tracker.scan()).toMatchObject([
@@ -482,7 +516,7 @@ test('a project whose activation write fails after its forge check passes is che
   clock = 119_999;
   await tracker.scan();
   expect(checks).toBe(2);
-  await getDatabase().query(`ALTER TABLE ${table}_away RENAME TO ${table}`);
+  await refuseDestinationInserts(false);
   clock = 120_000;
   expect(await tracker.scan()).toMatchObject([{ project: PROJECT, outcome: 'scanned' }]);
   expect(checks).toBe(3);
