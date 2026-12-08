@@ -89,8 +89,6 @@ function plan(
     completedNodes,
     replayedFailures,
     nodeOutputs,
-    inputs: undefined,
-    loopBodyScopes: [],
   });
   return Object.fromEntries(result);
 }
@@ -147,27 +145,15 @@ describe('planReplay', () => {
     expect(plan(chain, { b: 'B' })).toEqual({ a: 'run', b: 'may_run' });
   });
 
-  it('skips a node whose include boundary a fixed gate has ruled out, and the block after it', () => {
+  it('may run a completed node behind an include gate, whatever the restored gate says', () => {
     const { dag, entry } = gatedBlock();
 
-    expect(plan(dag, { gate: 'skip', [entry]: 'E' })).toEqual({ gate: 'reuse', [entry]: 'skip' });
-    expect(plan(dag, { gate: 'skip' })).toEqual({ gate: 'reuse', [entry]: 'skip' });
-    const after = gatedBlock([
-      { id: 'entry', bash: 'echo e' },
-      { id: 'next', bash: 'echo n', depends_on: ['entry'] },
-    ]).dag;
-    expect(Object.values(plan(after, { gate: 'skip' }))).toEqual(['reuse', 'skip', 'skip']);
-    expect(plan(dag, { gate: 'run', [entry]: 'E' })).toEqual({ gate: 'reuse', [entry]: 'reuse' });
-  });
-
-  it('may run a node behind a gate that runs again this pass', () => {
-    const dag = gatedBlock().dag;
-    const gate = dag.find(n => n.id === 'gate');
-    if (gate) gate.always_run = true;
-    expect(Object.values(plan(dag, { gate: 'skip', [dag[1].id]: 'E' }))).toEqual([
-      'run',
-      'may_run',
-    ]);
+    expect(plan(dag, { gate: 'skip', [entry]: 'E' })).toEqual({
+      gate: 'reuse',
+      [entry]: 'may_run',
+    });
+    expect(plan(dag, { gate: 'run', [entry]: 'E' })).toEqual({ gate: 'reuse', [entry]: 'may_run' });
+    expect(plan(dag, { gate: 'skip' })).toEqual({ gate: 'reuse', [entry]: 'run' });
   });
 });
 
@@ -282,57 +268,40 @@ describe('a continued run executes the plan its preflight checked', () => {
     }
   });
 
-  it.each([
-    ['reads only the restored gate', "$gate.output == 'run'"],
-    ['never reaches the rerun node', "$gate.output == 'run' && $rerun.output == 'rerun'"],
-  ])(
-    'admits a continuation whose ruled-out block holds a mismatched named resume, and skips the block: the condition %s',
-    async (_case, when) => {
-      // The source moved to Codex while its Claude consumer forks it: refused were the block to
-      // run. `rerun` runs again, but the include's condition is false on the restored gate.
-      const { dag } = gatedBlock(
-        [
-          { id: 'source', prompt: 'source', provider: 'codex' },
-          {
-            id: 'consumer',
-            prompt: 'consumer',
-            depends_on: ['source'],
-            context: { resume: 'source' },
-          },
-        ],
-        {
-          when,
-          upstream: [{ id: 'rerun', bash: 'echo rerun', always_run: true } as { id: string }],
-        }
-      );
-      const block = dag.filter(n => n.id.startsWith('review__')).map(n => n.id);
-      const store = createMockStore();
-      await executeDagWorkflow(
-        dagOptions({
-          deps: createMockDeps(store),
-          cwd: testDir,
-          workflow: { name: 'parent', nodes: dag },
-          workflowRun: makeWorkflowRun('replay-boundary-run'),
-          priorCompletedNodes: new Map([
-            ['gate', { output: 'skip' }],
-            ['rerun', { output: 'rerun' }],
-            ...block.map(id => [id, { output: `prior ${id}` }] as const),
-          ]),
-        })
-      );
+  it('skips a ruled-out block live while a dependency the gate does not read runs again', async () => {
+    const { dag } = gatedBlock(
+      [
+        { id: 'entry', bash: 'echo entry' },
+        { id: 'next', bash: 'echo next', depends_on: ['entry'] },
+      ],
+      { upstream: [{ id: 'rerun', bash: 'echo rerun', always_run: true } as { id: string }] }
+    );
+    const block = dag.filter(n => n.id.startsWith('review__')).map(n => n.id);
+    const store = createMockStore();
+    await executeDagWorkflow(
+      dagOptions({
+        deps: createMockDeps(store),
+        cwd: testDir,
+        workflow: { name: 'parent', nodes: dag },
+        workflowRun: makeWorkflowRun('replay-boundary-run'),
+        priorCompletedNodes: new Map([
+          ['gate', { output: 'skip' }],
+          ['rerun', { output: 'rerun' }],
+          ...block.map(id => [id, { output: `prior ${id}` }] as const),
+        ]),
+      })
+    );
 
-      const events = store.createWorkflowEvent.mock.calls.map(
-        ([event]) => event as { event_type: string; step_name?: string }
-      );
-      for (const id of block) {
-        expect(events.filter(e => e.step_name === id).map(e => e.event_type)).toEqual([
-          'node_skipped',
-        ]);
-      }
-      expect(mockSendQueryDag).not.toHaveBeenCalled();
-      expect(store.failWorkflowRun).not.toHaveBeenCalled();
+    const events = store.createWorkflowEvent.mock.calls.map(
+      ([event]) => event as { event_type: string; step_name?: string }
+    );
+    for (const id of block) {
+      expect(events.filter(e => e.step_name === id).map(e => e.event_type)).toEqual([
+        'node_skipped',
+      ]);
     }
-  );
+    expect(store.failWorkflowRun).not.toHaveBeenCalled();
+  });
 
   it('dispatches a may_run consumer whose always_run dependency produced another value', async () => {
     const { plan, dispatched } = await continueRun(
@@ -406,6 +375,43 @@ describe('run start checks the nodes a continued run runs', () => {
       );
     }
   );
+
+  it('refuses a completed node behind an include gate the walker may still pass, before any provider call', async () => {
+    // Live, `rerun` can make the gate true before its second clause errors on the object.
+    const { dag } = gatedBlock(
+      [
+        { id: 'entry', bash: 'echo entry' },
+        { id: 'work', prompt: 'work', depends_on: ['entry'], ...mismatched },
+      ],
+      {
+        when: "$rerun.output == 'rerun' || $gate.output.route == 'run'",
+        upstream: [{ id: 'rerun', bash: 'echo rerun', always_run: true } as { id: string }],
+      }
+    );
+    const store = createMockStore();
+    await expect(
+      executeDagWorkflow(
+        dagOptions({
+          deps: createMockDeps(store),
+          cwd: testDir,
+          workflow: { name: 'parent', nodes: dag },
+          workflowRun: makeWorkflowRun('replay-gate-run'),
+          priorCompletedNodes: new Map([
+            ['gate', { output: '{"route":{"ready":true}}' }],
+            ['rerun', { output: 'rerun' }],
+            ['review__entry', { output: 'entry' }],
+            ['review__work', { output: 'work' }],
+          ]),
+        })
+      )
+    ).rejects.toThrow(
+      scopedCapabilityMismatchMessage([
+        { nodeId: 'review__work', provider: 'codex', capabilities: ['skills'] },
+      ])
+    );
+    expect(mockSendQueryDag).not.toHaveBeenCalled();
+    expect(store.createWorkflowEvent).not.toHaveBeenCalled();
+  });
 
   it('refuses a completed Codex node downstream of an always_run node whose schema strict mode rejects', async () => {
     await expectRefused(

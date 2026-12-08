@@ -1013,24 +1013,3 @@ it('names the reference as written for unknown and missing output refs', () => {
     })
   ).toThrow("'$LOOP_PREV.work.output.missing'");
 });
-
-describe('evaluateCondition with nodes whose value is not yet known', () => {
-  const outputs = new Map([
-    ['gate', makeOutput('skip')],
-    ['ready', makeOutput('yes')],
-  ]);
-  const unresolved = (nodeId: string) => nodeId === 'rerun';
-
-  it.each([
-    ["$gate.output == 'run' && $rerun.output == 'x'", false],
-    ["$rerun.output == 'x' && $gate.output == 'run'", false],
-    ["$rerun.output == 'x' && $ready.output == 'yes'", 'unknown'],
-    ["$rerun.output == 'x' || $ready.output == 'yes'", true],
-    ["$rerun.output == 'x' || $gate.output == 'run'", 'unknown'],
-  ] as const)('%s is %s', (expr, result) => {
-    expect(evaluateCondition(expr, outputs, undefined, { unresolved })).toEqual({
-      result,
-      parsed: true,
-    });
-  });
-});

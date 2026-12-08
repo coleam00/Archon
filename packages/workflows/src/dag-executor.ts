@@ -62,7 +62,6 @@ import { restoreRunState, type RestoredRunState } from './dag/resume-state';
 import { failRun } from './dag/fail-run';
 import { finishRun, skipIfStatusChanged } from './dag/run-terminal';
 import { readCheckoutMark } from './checkout-mark';
-import { resolveRunInputs } from './dag/references';
 import type { ReturnsCheckout } from './run-result';
 import {
   announceContainerRun,
@@ -494,7 +493,7 @@ function runWorkflowLevelOptions(
  * A fresh pass has no earlier one: every node runs, and run start checks every node.
  */
 function planRunReplay(
-  { workflow, workflowRun, priorCompletedNodes, replayedFailures }: ExecuteDagWorkflowOptions,
+  { workflow, priorCompletedNodes, replayedFailures }: ExecuteDagWorkflowOptions,
   restored: RestoredRunState
 ): ReplayPlan {
   if (priorCompletedNodes === undefined && replayedFailures === undefined) {
@@ -504,8 +503,6 @@ function planRunReplay(
     completedNodes: priorCompletedNodes ?? new Map(),
     replayedFailures,
     nodeOutputs: restored.nodeOutputs,
-    inputs: resolveRunInputs(workflowRun),
-    loopBodyScopes: [],
   });
 }
 

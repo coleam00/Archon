@@ -273,35 +273,13 @@ function evaluateAtom(
  *   callers that carry no inputs; a `$INPUTS.<name>` atom then throws `InputRefError`.
  * @returns `{ result: boolean; parsed: boolean }` — result is true to run the node, false to skip;
  *   parsed is false when the expression could not be parsed (fail-closed: result defaults to false)
- *
- * Given `unresolved`, an atom on a node whose value is not yet known is not read: the result
- * is `'unknown'` when the condition could still go either way, and true or false when every
- * value of those nodes gives it, as the short-circuit order would.
  */
 export function evaluateCondition(
   expr: string,
   nodeOutputs: Map<string, NodeOutput>,
   inputs?: Record<string, JsonValue>,
   options?: { loopPrevOutputs?: ReadonlyMap<string, NodeOutput> }
-): { result: boolean; parsed: boolean };
-export function evaluateCondition(
-  expr: string,
-  nodeOutputs: Map<string, NodeOutput>,
-  inputs: Record<string, JsonValue> | undefined,
-  options: {
-    loopPrevOutputs?: ReadonlyMap<string, NodeOutput>;
-    unresolved: (nodeId: string) => boolean;
-  }
-): { result: boolean | 'unknown'; parsed: boolean };
-export function evaluateCondition(
-  expr: string,
-  nodeOutputs: Map<string, NodeOutput>,
-  inputs?: Record<string, JsonValue>,
-  options?: {
-    loopPrevOutputs?: ReadonlyMap<string, NodeOutput>;
-    unresolved?: (nodeId: string) => boolean;
-  }
-): { result: boolean | 'unknown'; parsed: boolean } {
+): { result: boolean; parsed: boolean } {
   const trimmed = expr.trim();
   const orClauses = parseWhenExpression(trimmed, options?.loopPrevOutputs !== undefined);
   if (orClauses === null) {
@@ -313,36 +291,19 @@ export function evaluateCondition(
     return { result: false, parsed: false };
   }
 
-  let undecided = false;
   for (const orClause of orClauses) {
-    const orClauseResult = evaluateAndClause(orClause, trimmed, nodeOutputs, inputs, options);
-    if (orClauseResult === true) return { result: true, parsed: true }; // short-circuit OR
-    if (orClauseResult === 'unknown') undecided = true;
-  }
+    let orClauseResult = true;
 
-  return { result: undecided ? 'unknown' : false, parsed: true };
-}
-
-/** One `&&` clause, in order: the first false atom settles it, even after an unknown one. */
-function evaluateAndClause(
-  atoms: readonly WhenAtom[],
-  expr: string,
-  nodeOutputs: Map<string, NodeOutput>,
-  inputs: Record<string, JsonValue> | undefined,
-  options:
-    | {
-        loopPrevOutputs?: ReadonlyMap<string, NodeOutput>;
-        unresolved?: (nodeId: string) => boolean;
+    for (const atom of orClause) {
+      const result = evaluateAtom(atom, trimmed, nodeOutputs, inputs, options?.loopPrevOutputs);
+      if (!result) {
+        orClauseResult = false;
+        break; // short-circuit AND
       }
-    | undefined
-): boolean | 'unknown' {
-  let result: boolean | 'unknown' = true;
-  for (const atom of atoms) {
-    if (atom.ref.kind === 'node' && options?.unresolved?.(atom.ref.nodeId)) {
-      result = 'unknown';
-      continue;
     }
-    if (!evaluateAtom(atom, expr, nodeOutputs, inputs, options?.loopPrevOutputs)) return false; // short-circuit AND
+
+    if (orClauseResult) return { result: true, parsed: true }; // short-circuit OR
   }
-  return result;
+
+  return { result: false, parsed: true };
 }
