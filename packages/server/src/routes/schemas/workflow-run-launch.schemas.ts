@@ -14,6 +14,8 @@ import { dispatchResponseSchema } from './conversation.schemas';
 export const workflowRunLaunchConfigSchema = workflowRunConfigLayerSchema
   .omit({ docsPath: true, envVars: true })
   .extend({
+    // The core parser reads a lone `assistant: null` as unset.
+    assistant: workflowRunConfigLayerSchema.shape.assistant.unwrap().nullable().optional(),
     defaultAssistant: workflowRunConfigLayerSchema.shape.assistant,
     docs: z.object({ path: workflowRunConfigLayerSchema.shape.docsPath }).strict().optional(),
     env: workflowRunConfigLayerSchema.shape.envVars,
@@ -40,8 +42,10 @@ const sharedLaunchSchema = z.object({
     .never({ error: 'configPath is not supported; send validated config content' })
     .optional()
     .openapi({
+      // `not: {}` forbids any value; the empty enum makes generated clients type it `never`.
       type: 'string',
       not: {},
+      enum: [],
       description:
         'Not supported. HTTP callers cannot ask the server to read a filesystem path; send config content.',
     }),
@@ -59,33 +63,54 @@ function exclusiveContinuation<
     .openapi(name, { description, not: { required: ['adopt_run_id', 'supersedes_run_id'] } });
 }
 
-/** The launch body. Its decoded multipart fields are checked against this schema too. */
+/** The launch body. */
 export const workflowRunLaunchJsonSchema = exclusiveContinuation(
   sharedLaunchSchema,
   'WorkflowRunLaunchJson',
   'Launch a workflow. adopt_run_id and supersedes_run_id are mutually exclusive.'
 );
 
-/** The multipart transport: encoded fields stay strings here; their content is the JSON schema's. */
+/**
+ * A form field carrying `schema`'s value JSON-encoded, since a form field can only be a string.
+ * Published as that string; parsing decodes it and checks the value with `schema`. A malformed
+ * field is refused rather than dropped, which would start the run without what the caller sent.
+ */
+export function jsonFormField<T extends z.ZodType>(schema: T, description: string) {
+  return z
+    .string()
+    .transform((raw, ctx): unknown => {
+      try {
+        return JSON.parse(raw);
+      } catch {
+        ctx.addIssue({ code: 'custom', message: 'must be JSON-encoded' });
+        return z.NEVER;
+      }
+    })
+    .pipe(schema)
+    .optional()
+    .openapi({ description });
+}
+
+/** The launch body as a form: the JSON body's fields, objects JSON-encoded, plus file parts. */
 export const workflowRunLaunchMultipartSchema = exclusiveContinuation(
   sharedLaunchSchema.extend({
     conversationId: sharedLaunchSchema.shape.conversationId.regex(/^[\w-]+$/),
-    inputs: z
-      .string()
-      .optional()
-      .openapi({ description: 'JSON encoding of WorkflowRunLaunchJson.inputs.' }),
-    tiers: z
-      .string()
-      .optional()
-      .openapi({ description: 'JSON encoding of WorkflowRunLaunchJson.tiers.' }),
-    aliases: z
-      .string()
-      .optional()
-      .openapi({ description: 'JSON encoding of WorkflowRunLaunchJson.aliases.' }),
-    config: z
-      .string()
-      .optional()
-      .openapi({ description: 'JSON encoding of WorkflowRunLaunchConfig.' }),
+    inputs: jsonFormField(
+      sharedLaunchSchema.shape.inputs,
+      'JSON encoding of WorkflowRunLaunchJson.inputs.'
+    ),
+    tiers: jsonFormField(
+      sharedLaunchSchema.shape.tiers,
+      'JSON encoding of WorkflowRunLaunchJson.tiers.'
+    ),
+    aliases: jsonFormField(
+      sharedLaunchSchema.shape.aliases,
+      'JSON encoding of WorkflowRunLaunchJson.aliases.'
+    ),
+    config: jsonFormField(
+      sharedLaunchSchema.shape.config,
+      'JSON encoding of WorkflowRunLaunchConfig.'
+    ),
     files: z
       .array(
         z

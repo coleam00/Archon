@@ -116,9 +116,6 @@ interface RunLaunchRequest {
   fileEntries: File[];
 }
 
-/** The multipart fields that carry an object JSON-encoded, since a form field can only be a string. */
-const JSON_FORM_FIELDS = ['inputs', 'tiers', 'aliases', 'config'] as const;
-
 function parseInlineRunConfig(raw: unknown): Parsed<WorkflowRunConfigInput | undefined> {
   if (raw === undefined) return { ok: true, value: undefined };
   try {
@@ -134,14 +131,13 @@ function nonEmpty<T extends object>(map: T | null | undefined): T | undefined {
 }
 
 /**
- * Check a decoded body against the published JSON schema, the one owner of the launch body's
- * shape for both media types. Only the config's registry checks and its normalization live
- * outside it, with the core config parser.
+ * The request a body the published schema accepted asks for. The schema is the body's only
+ * rule set; only the config's registry checks and normalization live with the core parser.
  */
-function parseLaunchBody(raw: unknown, fileEntries: File[]): Parsed<RunLaunchRequest> {
-  const parsed = workflowRunLaunchJsonSchema.safeParse(raw);
-  if (!parsed.success) return { ok: false, error: formatValidationIssues(parsed.error) };
-  const body = parsed.data;
+function toLaunchRequest(
+  body: z.output<typeof workflowRunLaunchJsonSchema>,
+  fileEntries: File[]
+): Parsed<RunLaunchRequest> {
   const runConfig = parseInlineRunConfig(body.config);
   if (!runConfig.ok) return runConfig;
   const tiers = nonEmpty(body.tiers);
@@ -164,15 +160,7 @@ function parseLaunchBody(raw: unknown, fileEntries: File[]): Parsed<RunLaunchReq
   };
 }
 
-/**
- * The multipart schema owns the transport (string fields, the conversationId format, file
- * parts); the JSON schema then owns the decoded content. A malformed encoded field is refused
- * rather than ignored: dropping it would start the run without the values the caller sent.
- */
-async function parseMultipartRunRequest(
-  c: Context,
-  workflowName: string
-): Promise<Parsed<RunLaunchRequest>> {
+async function parseMultipartRunRequest(c: Context): Promise<Parsed<RunLaunchRequest>> {
   let body: Record<string, string | File | (string | File)[]>;
   try {
     body = await c.req.parseBody({ all: true });
@@ -180,25 +168,13 @@ async function parseMultipartRunRequest(
     getLog().warn({ err: parseErr }, 'run_workflow.multipart_parse_failed');
     return { ok: false, error: 'Invalid multipart form data' };
   }
-
-  const form = workflowRunLaunchMultipartSchema.safeParse({
+  const parsed = workflowRunLaunchMultipartSchema.safeParse({
     ...body,
     files: formEntries(body.files),
   });
-  if (!form.success) return { ok: false, error: formatValidationIssues(form.error) };
-  const { files, ...fields } = form.data;
-  const decoded: Record<string, unknown> = { ...fields };
-  for (const field of JSON_FORM_FIELDS) {
-    const raw = fields[field];
-    if (raw === undefined) continue;
-    try {
-      decoded[field] = JSON.parse(raw) as unknown;
-    } catch (parseErr: unknown) {
-      getLog().warn({ err: parseErr, workflowName, field }, 'run_workflow.form_field_parse_failed');
-      return { ok: false, error: `${field} must be JSON-encoded` };
-    }
-  }
-  return parseLaunchBody(decoded, files ?? []);
+  if (!parsed.success) return { ok: false, error: formatValidationIssues(parsed.error) };
+  const { files, ...fields } = parsed.data;
+  return toLaunchRequest(fields, files ?? []);
 }
 
 async function parseJsonRunRequest(c: Context): Promise<Parsed<RunLaunchRequest>> {
@@ -209,7 +185,9 @@ async function parseJsonRunRequest(c: Context): Promise<Parsed<RunLaunchRequest>
     getLog().warn({ err: parseErr }, 'run_workflow.json_parse_failed');
     return { ok: false, error: 'Invalid JSON in request body' };
   }
-  return parseLaunchBody(raw, []);
+  const parsed = workflowRunLaunchJsonSchema.safeParse(raw);
+  if (!parsed.success) return { ok: false, error: formatValidationIssues(parsed.error) };
+  return toLaunchRequest(parsed.data, []);
 }
 
 /** An authorized launch with its attachments on disk. */
@@ -434,8 +412,8 @@ export function registerWorkflowRunLaunchRoute(app: OpenAPIHono, deps: RunLaunch
 
   app.openAPIRegistry.registerPath(runWorkflowRoute);
   // The published body schemas are the runtime check, applied in the handler: Hono's form
-  // validator cannot normalize one repeated file part into a list or decode the JSON-encoded
-  // fields, and the workflow name is checked before the body.
+  // validator cannot normalize one repeated file part into a list, and the workflow name is
+  // checked before the body.
   const { body: _body, ...request } = runWorkflowRoute.request;
   const runtimeRoute = { ...runWorkflowRoute, request, hide: true };
   registerOpenApiRoute(runtimeRoute, async c => {
@@ -444,7 +422,7 @@ export function registerWorkflowRunLaunchRoute(app: OpenAPIHono, deps: RunLaunch
       return apiError(c, 400, 'Invalid workflow name');
     }
     const parsed = (c.req.header('content-type') ?? '').includes('multipart/form-data')
-      ? await parseMultipartRunRequest(c, workflowName)
+      ? await parseMultipartRunRequest(c)
       : await parseJsonRunRequest(c);
     if (!parsed.ok) return apiError(c, 400, parsed.error);
     return launchWorkflowRun(c, workflowName, parsed.value, deps);

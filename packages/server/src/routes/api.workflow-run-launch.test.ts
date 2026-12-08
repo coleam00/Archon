@@ -15,6 +15,7 @@ import {
 } from '../test/api-workflow-runs-harness';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { describe, test, expect, mock, beforeEach, spyOn } from 'bun:test';
+import { z } from '@hono/zod-openapi';
 import { mkdir, mkdtemp, writeFile } from 'fs/promises';
 import * as fsPromises from 'fs/promises';
 import { tmpdir } from 'os';
@@ -23,6 +24,7 @@ import { ConversationLockManager } from '@archon/core/utils/conversation-lock';
 import * as auth from '../auth';
 import { workflowRunConfigKeys } from '@archon/core/config';
 import {
+  jsonFormField,
   workflowRunLaunchConfigSchema,
   workflowRunLaunchJsonSchema,
   workflowRunLaunchMultipartSchema,
@@ -203,6 +205,7 @@ describe('POST /api/workflows/:name/run', () => {
       expect(resolve(schema.properties?.message).minLength).toBeUndefined();
     }
     expect(resolve(json.properties?.conversationId).pattern).toBeUndefined();
+    expect(resolve(json.properties?.conversationId).minLength).toBe(1);
     expect(resolve(form.properties?.conversationId).pattern).toBe('^[\\w-]+$');
     for (const field of ['inputs', 'tiers', 'aliases', 'config']) {
       expect(resolve(json.properties?.[field]).type).toBe('object');
@@ -226,7 +229,11 @@ describe('POST /api/workflows/:name/run', () => {
     expect(json.not).toEqual({ required: ['adopt_run_id', 'supersedes_run_id'] });
     expect(form.not).toEqual({ required: ['adopt_run_id', 'supersedes_run_id'] });
     for (const schema of [json, form]) {
-      expect(resolve(schema.properties?.configPath)).toMatchObject({ type: 'string', not: {} });
+      expect(resolve(schema.properties?.configPath)).toMatchObject({
+        type: 'string',
+        not: {},
+        enum: [],
+      });
     }
     for (const field of ['adopt_run_id', 'supersedes_run_id']) {
       expect(resolve(json.properties?.[field]).minLength).toBe(1);
@@ -816,53 +823,112 @@ describe('POST /api/workflows/:name/run', () => {
 
   // The published schemas are the route's only body rules: for each transport the route
   // refuses exactly the bodies the schemas refuse, so a rule added to a schema is enforced.
-  const launchBodies: [string, Record<string, unknown>, 200 | 400][] = [
-    ['a bare start', {}, 200],
-    ['empty and null maps', { inputs: {}, tiers: null, aliases: {} }, 200],
-    ['model bindings', { tiers: { large: 'pi/x' }, aliases: { '@p': 'pi/x' } }, 200],
-    ['adopt and supersede together', { adopt_run_id: 'run-1', supersedes_run_id: 'run-2' }, 400],
-    ['a blank tier spec', { tiers: { large: '  ' } }, 400],
-    ['an empty alias spec', { aliases: { '@p': '' } }, 400],
-    ['an unknown tier', { tiers: { tiny: 'pi/x' } }, 400],
-    ['an alias without @', { aliases: { p: 'pi/x' } }, 400],
-    ['a non-string input', { inputs: { diff: 5 } }, 400],
-    ['configPath', { configPath: '/etc/passwd' }, 400],
-    ['an empty conversationId', { conversationId: '' }, 400],
+  type MediaType = 'json' | 'multipart';
+  const OK = { json: 200, multipart: 200 } as const;
+  const REFUSED = { json: 400, multipart: 400 } as const;
+  const launchBodies: [string, Record<string, unknown>, Record<MediaType, 200 | 400>][] = [
+    ['a bare start', {}, OK],
+    ['empty and null maps', { inputs: {}, tiers: null, aliases: {} }, OK],
+    ['model bindings', { tiers: { large: 'pi/x' }, aliases: { '@p': 'pi/x' } }, OK],
+    // The core config parser reads a lone null assistant as unset.
+    ['a lone null config assistant', { config: { assistant: null } }, OK],
+    [
+      'adopt and supersede together',
+      { adopt_run_id: 'run-1', supersedes_run_id: 'run-2' },
+      REFUSED,
+    ],
+    ['a blank tier spec', { tiers: { large: '  ' } }, REFUSED],
+    ['an empty alias spec', { aliases: { '@p': '' } }, REFUSED],
+    ['an unknown tier', { tiers: { tiny: 'pi/x' } }, REFUSED],
+    ['an alias without @', { aliases: { p: 'pi/x' } }, REFUSED],
+    ['a non-string input', { inputs: { diff: 5 } }, REFUSED],
+    ['configPath', { configPath: '/etc/passwd' }, REFUSED],
+    ['an empty conversationId', { conversationId: '' }, REFUSED],
+    [
+      'a conversationId outside the form pattern',
+      { conversationId: 'web.test' },
+      { json: 200, multipart: 400 },
+    ],
   ];
+
+  /** Send `extra` beside a valid start, as a JSON body or as a form with objects JSON-encoded. */
+  async function launchWith(
+    app: ReturnType<typeof makeApp>['app'],
+    transport: MediaType,
+    extra: Record<string, unknown>
+  ): Promise<{ body: Record<string, unknown>; fields: Record<string, string>; status: number }> {
+    const body = { conversationId: 'web-test-abc', message: 'Go', ...extra };
+    const fields = Object.fromEntries(
+      Object.entries(body).map(([key, value]) => [
+        key,
+        typeof value === 'string' ? value : JSON.stringify(value),
+      ])
+    );
+    const form = new FormData();
+    for (const [key, value] of Object.entries(fields)) form.set(key, value);
+    const response = await app.request(
+      '/api/workflows/deploy/run',
+      transport === 'json'
+        ? {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(body),
+          }
+        : { method: 'POST', body: form }
+    );
+    return { body, fields, status: response.status };
+  }
+
   test.each(['json', 'multipart'] as const)(
     'refuses a %s body exactly when the published schema does',
     async transport => {
       mockFindConversationByPlatformId.mockResolvedValue(MOCK_CONV);
       const { app } = makeApp();
-      for (const [label, extra, status] of launchBodies) {
-        const body = { conversationId: 'web-test-abc', message: 'Go', ...extra };
-        const fields = Object.fromEntries(
-          Object.entries(body).map(([key, value]) => [
-            key,
-            typeof value === 'string' ? value : JSON.stringify(value),
-          ])
-        );
+      for (const [label, extra, statuses] of launchBodies) {
+        const { body, fields, status } = await launchWith(app, transport, extra);
         const accepted =
-          workflowRunLaunchJsonSchema.safeParse(body).success &&
-          (transport === 'json' || workflowRunLaunchMultipartSchema.safeParse(fields).success);
-        expect({ label, accepted }).toEqual({ label, accepted: status === 200 });
-        const form = new FormData();
-        for (const [key, value] of Object.entries(fields)) form.set(key, value);
-        const response = await app.request(
-          '/api/workflows/deploy/run',
           transport === 'json'
-            ? {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(body),
-              }
-            : { method: 'POST', body: form }
-        );
-        expect({ label, status: response.status }).toEqual({ label, status });
+            ? workflowRunLaunchJsonSchema.safeParse(body).success
+            : workflowRunLaunchMultipartSchema.safeParse(fields).success;
+        expect({ label, accepted, status }).toEqual({
+          label,
+          accepted: statuses[transport] === 200,
+          status: statuses[transport],
+        });
       }
       expect(mockHandleMessage).toHaveBeenCalledTimes(
-        launchBodies.filter(([, , status]) => status === 200).length
+        launchBodies.filter(([, , statuses]) => statuses[transport] === 200).length
       );
+    }
+  );
+
+  // A field declared only in the schemas is enforced by the route, in both media types, with
+  // no route change: the route keeps no field list of its own.
+  test.each(['json', 'multipart'] as const)(
+    'enforces a %s field declared only in the published schemas',
+    async transport => {
+      mockFindConversationByPlatformId.mockResolvedValue(MOCK_CONV);
+      const reviewOptions = z.object({ depth: z.number() }).optional();
+      const json = workflowRunLaunchJsonSchema.safeExtend({ reviewOptions });
+      const form = workflowRunLaunchMultipartSchema.safeExtend({
+        reviewOptions: jsonFormField(reviewOptions, 'JSON encoding of reviewOptions.'),
+      });
+      const spies = [
+        spyOn(workflowRunLaunchJsonSchema, 'safeParse').mockImplementation(json.safeParse),
+        spyOn(workflowRunLaunchMultipartSchema, 'safeParse').mockImplementation(form.safeParse),
+      ];
+      try {
+        const { app } = makeApp();
+        expect((await launchWith(app, transport, { reviewOptions: { depth: 2 } })).status).toBe(
+          200
+        );
+        expect((await launchWith(app, transport, { reviewOptions: { depth: 'x' } })).status).toBe(
+          400
+        );
+        expect(mockHandleMessage).toHaveBeenCalledTimes(1);
+      } finally {
+        for (const spy of spies) spy.mockRestore();
+      }
     }
   );
 
@@ -896,7 +962,7 @@ describe('POST /api/workflows/:name/run', () => {
     });
     expect(response.status).toBe(400);
     expect(await response.json()).toEqual({
-      error: 'inputs must be JSON-encoded',
+      error: 'inputs: must be JSON-encoded',
     });
     expect(mockHandleMessage).not.toHaveBeenCalled();
   });
