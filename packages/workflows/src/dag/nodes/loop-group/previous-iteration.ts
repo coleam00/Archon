@@ -1,6 +1,6 @@
 import { foldDagResumeSnapshot } from '../../../dag-resume-snapshot';
 import { nodeInvocationKey, readNodeRecordEvent } from '../../../node-record-reader';
-import { isReplayEvent } from '../../../node-record-serialization';
+import { isExecutionEvent } from '../../../node-record-serialization';
 import { definedOutputPaths, type NodeOutput } from '../../../schemas';
 import { NODE_STATE_EVENT_TYPES, type IWorkflowStore } from '../../../store';
 import type { WorkflowEventRow } from '../../../schemas/workflow-event';
@@ -128,8 +128,9 @@ function selectPreviousIterationRows(
 /**
  * This group's body rows in `rows` order, each with the iteration of THIS group invocation
  * it ran in. The iteration is undefined for a row from another invocation of the group, such
- * as one under another iteration of an enclosing group. Replay markers carry no execution of
- * their own and are skipped; a row without readable lineage fails rather than being guessed.
+ * as one under another iteration of an enclosing group. Rows that carry no execution of
+ * their own (replay markers, a scheduled retry) are skipped; a row without readable lineage
+ * fails rather than being guessed.
  */
 function* ownBodyRecords(
   run: Omit<PreviousIterationRun, 'resume'>,
@@ -140,7 +141,12 @@ function* ownBodyRecords(
   const bodyPaths = new Set(run.bodyNodes.map(body => run.bodyStepNamePrefix + body.id));
   for (const row of rows) {
     const stepName = row.step_name;
-    if (!stepName || !bodyPaths.has(stepName) || skip?.(stepName) || isReplayEvent(row.event_type))
+    if (
+      !stepName ||
+      !bodyPaths.has(stepName) ||
+      skip?.(stepName) ||
+      !isExecutionEvent(row.event_type)
+    )
       continue;
     const record = readLineage(row, stepName, fail);
     yield {

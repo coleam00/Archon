@@ -12,7 +12,6 @@ import { createBoundaryErrorHistory } from './dag/skip-node';
 import { createProviderLimitDeadlineResolver } from './executor-shared';
 import { serializeRunUsage } from './schemas/run-usage';
 import { readInterruptedRunUsage } from './dag/interrupted-usage';
-import { isWorkflowExecutionInterruption } from './execution-interruption';
 import { createRunToolCallAttention } from './tool-call-attention';
 import { liveSourceRoots, type WorkflowSourceRoots } from './workflow-source';
 import { releaseUnreadableRunSource } from './source-release';
@@ -339,17 +338,14 @@ export async function executeDagWorkflow(
    * run-budget refusal also escapes the join; it fails the run here instead of
    * propagating. An unreadable source escapes it too; it is returned, so the tail persists
    * the settled usage and then releases the run.
+   *
+   * Whatever escapes, the layer's in-memory usage went with it, while every attempt that
+   * ran already recorded its spend durably, so the totals are read back from those rows.
    */
   const unwindRunLayers = async (
     error: unknown
   ): Promise<RunSourceUnreadableError | 'budget_failed'> => {
-    if (
-      error instanceof RunBudgetRefusedError ||
-      error instanceof RunSourceUnreadableError ||
-      isWorkflowExecutionInterruption(error)
-    ) {
-      await refreshUsageFromDurableRows(deps.store, workflowRun.id, runCtx, error);
-    }
+    await refreshUsageFromDurableRows(deps.store, workflowRun.id, runCtx, error);
     if (error instanceof RunSourceUnreadableError) return error;
     await persistRunUsage();
     if (error instanceof RunBudgetRefusedError && runBudget !== undefined) {

@@ -6132,12 +6132,12 @@ export interface components {
       | 'node_skipped_prior_success'
       | 'node_prior_cache_invalidated'
       | 'node_always_run_reset'
+      | 'node_retry_scheduled'
       | 'worktree_setup_started'
       | 'worktree_setup_completed'
       | 'worktree_setup_failed'
       | 'node_deferred_usage'
       | 'run_budget_work_unit'
-      | 'node_retry_scheduled'
       | 'provider_slot_wait'
       | 'script_tool_call'
       | 'loop_iteration_started'
@@ -13941,7 +13941,7 @@ export interface components {
             };
           };
         };
-        /** @description The engine's node states: the terminal record's when present, otherwise the engine fold over the events recorded so far. A loop body node holds its latest round. */
+        /** @description The engine's node states: the engine fold over the run's recorded events, also once the run has ended, so a terminal record saved under an older rule does not override it. A loop body node holds its latest round. */
         nodes: {
           node_id: string;
           /** @enum {string} */

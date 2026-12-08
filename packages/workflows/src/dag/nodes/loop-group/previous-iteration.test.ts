@@ -19,7 +19,7 @@ import {
 } from '../../../node-execution';
 import {
   NODE_REPLAY_EVENT_TYPES,
-  isReplayEvent,
+  isExecutionEvent,
   serializeNodeStateRecord,
 } from '../../../node-record-serialization';
 import { formatPersistedNodeOutput, persistedExecutionOutput } from '../../node-output';
@@ -28,7 +28,7 @@ import { liveSourceRoots } from '../../../workflow-source';
 import type { LoopGroupRun } from './loop-group-state';
 import { completeEscalatedResume } from './resume';
 import { createMockStore, createMockDeps, dagOptions, makeWorkflowRun } from '../../test-utils';
-import { restorePreviousIteration } from './previous-iteration';
+import { findInterruptedIteration, restorePreviousIteration } from './previous-iteration';
 import { NODE_STATE_EVENT_TYPES } from '../../../store';
 
 const body = (() => {
@@ -162,6 +162,26 @@ for (const lifecycle of [
   });
 }
 
+test('a body node waiting for its retry leaves its iteration interrupted and unfinished', async () => {
+  const group = event(outer, { status: 'started' }, undefined, 'outer.grp');
+  const groupInvocation = (group.data as { invocation: { id: string } }).invocation.id;
+  const retry: WorkflowEventRow = {
+    ...event(lineage, { status: 'failed', error: 'transient' }),
+    event_type: 'node_retry_scheduled',
+    data: { nodeId: 'work', retry_class: 'transient', retry_attempt: 1, delay_ms: 0 },
+  };
+  const rows = [
+    group,
+    event(lineage, { status: 'started' }),
+    event(lineage, { status: 'failed', error: 'transient' }),
+    retry,
+  ];
+  expect(await findInterruptedIteration(fixture(rows).run, groupInvocation)).toEqual({
+    iteration: 1,
+    finished: false,
+  });
+});
+
 test('missing, legacy and invalid history fail instead of inventing emptiness', async () => {
   await expect(restorePreviousIteration(fixture([]).run)).rejects.toThrow(
     'completed history unavailable'
@@ -176,7 +196,7 @@ test('missing, legacy and invalid history fail instead of inventing emptiness', 
   );
 });
 
-for (const eventType of NODE_STATE_EVENT_TYPES.filter(type => !isReplayEvent(type))) {
+for (const eventType of NODE_STATE_EVENT_TYPES.filter(isExecutionEvent)) {
   for (const data of [{ node_output: 'legacy' }, { invocation: {} }]) {
     test(`${eventType} with ${'invocation' in data ? 'invalid' : 'missing'} metadata is superseded only by later target evidence`, async () => {
       const opaque = { ...event(), event_type: eventType, data };
