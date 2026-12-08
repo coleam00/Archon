@@ -190,7 +190,7 @@ describe('workflow run config', () => {
           { aliases: { [name]: { provider: 'claude', model: 'opus' } } },
           { kind: 'http', label: 'inline' }
         )
-      ).toThrow(error);
+      ).toThrow(`Invalid run config at 'aliases.${name}': ${error}`);
     }
     expect(() =>
       parseWorkflowRunConfig(

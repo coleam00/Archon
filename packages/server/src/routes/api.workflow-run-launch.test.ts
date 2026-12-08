@@ -955,18 +955,22 @@ describe('POST /api/workflows/:name/run', () => {
         "Alias name 'small' is reserved (small/medium/large are tier keywords). Use a different name.",
       ],
     ]) {
-      // The top-level map and inline run config are two ways to send the same aliases.
-      for (const fields of [
-        { aliases: { [name]: 'x' } },
-        { config: { aliases: { [name]: { provider: 'claude', model: 'haiku' } } } },
-      ]) {
+      // The top-level map and inline run config are two ways to send the same aliases. Each
+      // locates the error its own way; the rule's message is the same.
+      for (const [fields, located] of [
+        [{ aliases: { [name]: 'x' } }, `aliases.${name}: ${error}`],
+        [
+          { config: { aliases: { [name]: { provider: 'claude', model: 'haiku' } } } },
+          `Invalid run config at 'aliases.${name}': ${error}`,
+        ],
+      ] as const) {
         const response = await app.request('/api/workflows/bench/run', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ conversationId: 'web-test-abc', message: 'Go', ...fields }),
         });
         expect(response.status).toBe(400);
-        expect(await response.json()).toEqual({ error });
+        expect(await response.json()).toEqual({ error: located });
       }
     }
     expect(mockHandleMessage).not.toHaveBeenCalled();

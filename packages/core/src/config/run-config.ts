@@ -235,7 +235,7 @@ function assertRunConfigAliasNames(aliases: unknown): void {
   if (!isRecord(aliases)) return;
   for (const name of Object.keys(aliases)) {
     const error = aliasNameError(name);
-    if (error !== null) throw new Error(error);
+    if (error !== null) throw new Error(`Invalid run config at 'aliases.${name}': ${error}`);
   }
 }
 

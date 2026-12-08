@@ -39,6 +39,7 @@ import {
 } from './schemas/model-binding';
 
 import {
+  aliasNameError,
   findPreset,
   findTierPreset,
   isTierName,
@@ -47,6 +48,8 @@ import {
 } from './model-tiers';
 
 export {
+  ALIAS_NAME_RULE,
+  aliasNameError,
   isTierName,
   resolveTierWithFallback,
   TierResolutionError,
@@ -80,36 +83,6 @@ const TIER_DEFAULTS = tierDefaults as Record<
   string,
   Record<TierName, { model: string; effort?: EffortLevel }>
 >;
-
-// The two halves of the alias-name rule. Every message that states the rule is built from
-// these, so the named refusals and the nameless one cannot disagree.
-const ALIAS_PREFIX_RULE = "'@' followed by a name";
-const TIER_KEYWORDS_RULE = `${TIER_NAMES.join('/')} are tier keywords`;
-
-/**
- * The one rule for a custom alias name: not a tier keyword, and `@` followed by
- * a name. Returns the refusal message, or null for a valid name. Every surface
- * that defines an alias (config layers, run overrides, CLI, server routes,
- * stored prefs) checks names with this. The console carries a copy because the
- * web bundle cannot import the engine; `scripts/alias-name-parity.test.ts` keeps
- * that copy identical.
- */
-export function aliasNameError(name: string): string | null {
-  if (isTierName(name)) {
-    return `Alias name '${name}' is reserved (${TIER_KEYWORDS_RULE}). Use a different name.`;
-  }
-  if (!name.startsWith('@') || name === '@') {
-    const bare = name.startsWith('@') ? name.slice(1) : name;
-    return `Alias name '${name}' must be ${ALIAS_PREFIX_RULE} (e.g. '@${bare || 'fast'}').`;
-  }
-  return null;
-}
-
-/**
- * The rule without a name, for a refusal that must not echo the name it refuses: a stored
- * key may be a value typed in the wrong place.
- */
-export const ALIAS_NAME_RULE = `An alias name is ${ALIAS_PREFIX_RULE}, not a tier name (${TIER_KEYWORDS_RULE})`;
 
 function assertAliasName(name: string): void {
   const error = aliasNameError(name);
