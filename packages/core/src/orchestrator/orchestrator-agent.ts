@@ -31,7 +31,6 @@ import * as db from '../db/conversations';
 import * as codebaseDb from '../db/codebases';
 import * as sessionDb from '../db/sessions';
 import * as commandHandler from '../handlers/command-handler';
-import type { OrchestratorCommandName } from '../handlers/command-handler';
 import { classifyAndFormatError } from '../utils/error-formatter';
 import { toError } from '../utils/error';
 import { quoteCommandArg } from '../utils/command-args';
@@ -66,14 +65,7 @@ import {
   loadWorkflowResultContext,
   reportWorkspaceSync,
 } from './chat-context';
-import {
-  handleDetachProject,
-  handleRegisterProject,
-  handleRemoveProject,
-  handleSetProject,
-  handleUpdateProject,
-  registerProject,
-} from './project-commands';
+import { registerProject } from './project-commands';
 import * as messageDb from '../db/messages';
 import {
   continueResolvedGateRun,
@@ -84,24 +76,6 @@ import {
 
 /** A message whose sender is known, or who has none by design. */
 type MessageContext = HandleMessageContext & { readonly actor: StartActor };
-
-/**
- * The orchestrator-owned chat commands that run once the conversation exists.
- * Keyed by the chat command table, so a project command without a handler here
- * fails the type-check. `/detach-project` runs earlier, in handleMessage.
- */
-const PROJECT_COMMANDS: Record<
-  Exclude<OrchestratorCommandName, 'detach-project'>,
-  (message: string, conversation: Conversation) => Promise<string>
-> = {
-  'register-project': message => handleRegisterProject(message),
-  'update-project': message => handleUpdateProject(message),
-  'remove-project': message => handleRemoveProject(message),
-  // Takes the full Conversation: it updates by the DB primary key
-  // (conversation.id, not the platform conversation id) and needs the prior
-  // cwd/isolation state for the detach note.
-  setproject: handleSetProject,
-};
 
 // ─── Main Handler ───────────────────────────────────────────────────────────
 
@@ -141,14 +115,15 @@ export async function handleMessage(
       workflowName === undefined && trimmedMessage.startsWith('/')
         ? commandHandler.parseCommand(message)
         : undefined;
-    if (parsed?.command === ('detach-project' satisfies OrchestratorCommandName)) {
-      const reply = await handleDetachProject(
+    const command = parsed && commandHandler.findChatCommand(parsed.command);
+    if (parsed && command?.phase === 'before-conversation') {
+      const result = await command.handler({
         platform,
         conversationId,
-        parsed.args,
-        parentConversationId
-      );
-      await platform.sendMessage(conversationId, reply);
+        args: parsed.args,
+        parentConversationId,
+      });
+      await platform.sendMessage(conversationId, result.message);
       return;
     }
 
@@ -179,7 +154,7 @@ export async function handleMessage(
         conversationId,
         message,
         conversation,
-        parsed,
+        command,
         context
       )
     ) {
@@ -514,7 +489,7 @@ async function handleDeterministicCommand(
   conversationId: string,
   message: string,
   conversation: Conversation,
-  parsed: ReturnType<typeof commandHandler.parseCommand> | undefined,
+  command: commandHandler.ChatCommand | undefined,
   context: MessageContext
 ): Promise<boolean> {
   const { actor, isolationHints, workflowName } = context;
@@ -555,22 +530,8 @@ async function handleDeterministicCommand(
     );
     return true;
   }
-  if (!parsed) return false;
-  const { command } = parsed;
-  const entry = commandHandler.findChatCommand(command);
-  if (!entry) return false;
-  getLog().debug({ command, conversationId }, 'deterministic_command');
-  if (entry.owner === 'orchestrator') {
-    if (entry.name === 'detach-project') {
-      // handleMessage runs it before the conversation exists; reaching here is a routing bug.
-      throw new Error('/detach-project is handled before the conversation is created');
-    }
-    await platform.sendMessage(
-      conversationId,
-      await PROJECT_COMMANDS[entry.name](message, conversation)
-    );
-    return true;
-  }
+  if (!command) return false;
+  getLog().debug({ command: command.name, conversationId }, 'deterministic_command');
 
   await deliverCommandResult(
     await commandHandler.handleCommand(conversation, message, actor, platform)

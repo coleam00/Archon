@@ -127,9 +127,6 @@ export const mockExecuteWorkflow = mock<typeof WorkflowExecutor.executeWorkflow>
   }
   return Promise.resolve({ success: true, workflowRunId: 'run-1' });
 });
-export const mockHandleCommand = mock<typeof CommandHandler.handleCommand>(() =>
-  Promise.resolve({ success: true, message: 'ok' })
-);
 export const mockSendQuery = mock<IAgentProvider['sendQuery']>(async function* () {
   yield { type: 'agent_message_chunk', text: 'test response' };
   yield { type: 'result', sessionId: 'session-1' };
@@ -226,8 +223,11 @@ export const mockParseCommand = mock<typeof CommandHandler.parseCommand>(() => (
 export const mockStartWorkflow = mock<typeof CommandHandler.startWorkflow>(() =>
   Promise.resolve({ success: true, message: 'ok' })
 );
-// Routing reads the real chat command table; only parsing and execution are mocked.
+// Routing reads the real chat command table, and the real handler runs unless a
+// test stubs a reply; only parsing and the run-route start are replaced.
 const realCommandHandler = await import('../handlers/command-handler');
+const realHandleCommand = realCommandHandler.handleCommand;
+export const mockHandleCommand = mock(realHandleCommand);
 mock.module('../handlers/command-handler', () => ({
   ...realCommandHandler,
   parseCommand: mockParseCommand,
@@ -757,9 +757,7 @@ export function resetDispatchMocks(): void {
   mockResolveApprovalGate.mockClear();
   mockResolveApprovalGate.mockImplementation(() => Promise.resolve({ resolved: true }));
   mockHandleCommand.mockReset();
-  mockHandleCommand.mockImplementation(() =>
-    Promise.resolve({ success: true, message: 'ok', workflow: undefined })
-  );
+  mockHandleCommand.mockImplementation(realHandleCommand);
   mockParseCommand.mockClear();
   mockStartWorkflow.mockClear();
   mockGetOrCreateConversation.mockReset();

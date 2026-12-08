@@ -1,7 +1,7 @@
 // @archon-test-isolated
 import { describe, test, expect, beforeEach, afterAll } from 'bun:test';
 import { CHAT_COMMANDS, handleCommand } from '../command-handler';
-import { WORKFLOW_SUBCOMMANDS, usageOf } from './workflow';
+import { WORKFLOW_SUBCOMMANDS } from './workflow';
 import {
   operator,
   mockGetCodebaseCommands,
@@ -31,26 +31,50 @@ describe('CommandHandler', () => {
         expect(result.message).toContain('/status');
       });
 
-      test('lists every routed command and every /workflow subcommand with its usage', async () => {
+      test('names every routed command and every /workflow verb', async () => {
         const { message } = await handleCommand(baseConversation, '/help', operator);
 
-        // `/workflow` is shown through its subcommands, checked below.
-        for (const command of CHAT_COMMANDS.filter(c => c.name !== 'workflow')) {
-          const usage = 'args' in command ? `/${command.name} ${command.args}` : `/${command.name}`;
-          expect(message).toContain(`\`${usage}\` — ${command.summary}`);
+        for (const command of CHAT_COMMANDS) {
+          expect(message).toContain(`\`/${command.name}`);
         }
         for (const subcommand of WORKFLOW_SUBCOMMANDS) {
-          expect(message).toContain(`\`/workflow ${usageOf(subcommand)}\` — ${subcommand.summary}`);
+          for (const verb of [subcommand.name, ...(subcommand.aliases ?? [])]) {
+            expect(message).toContain(`\`/workflow ${verb}`);
+          }
         }
-        for (const shown of [
-          '/workflow respond <id> <decision> [text]',
-          '/workflow reload',
-          '/worktree',
-          '/init',
-          '/commands',
+      });
+
+      test('shows each command with the arguments it takes', async () => {
+        const { message } = await handleCommand(baseConversation, '/help', operator);
+
+        for (const syntax of [
+          '`/workflow <subcommand>`',
+          '`/workflow list` or `/workflow ls`',
+          '`/workflow reload`',
+          '`/workflow cancel [id]`',
+          '`/workflow respond <id> <decision> [text]`',
+          '`/register-project <name> <path>`',
+          '`/worktree <create|list|remove|cleanup|orphans>`',
+          '`/init`',
+          '`/commands`',
         ]) {
-          expect(message).toContain(shown);
+          expect(message).toContain(syntax);
         }
+      });
+
+      test('in CLI chat, spells only the verbs the CLI routes as `archon workflow`', async () => {
+        const cli = {
+          formatWorkflowCommand: (command: string) =>
+            command.startsWith('reload') || command.startsWith('ls')
+              ? undefined
+              : `archon workflow ${command}`,
+        };
+        const { message } = await handleCommand(baseConversation, '/help', operator, cli);
+
+        expect(message).toContain('`archon workflow cancel [id]`');
+        expect(message).toContain('`archon workflow list` or `/workflow ls`');
+        expect(message).toContain('`/workflow reload`');
+        expect(message).not.toContain('archon workflow reload');
       });
     });
 

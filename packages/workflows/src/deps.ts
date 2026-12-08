@@ -109,10 +109,11 @@ export interface IWorkflowPlatform {
   getPlatformType(): string;
   /**
    * Optional: how an operator types a workflow command on this surface, given the
-   * command after the verb prefix (`cancel <id>`). Absent means the chat grammar the
-   * core command handler parses, `/workflow <command>`.
+   * command after the verb prefix (`cancel <id>`). Absent, or `undefined` for a verb the
+   * surface has no spelling of its own for, means the chat grammar the core command
+   * handler parses, `/workflow <command>`.
    */
-  formatWorkflowCommand?(command: string): string;
+  formatWorkflowCommand?(command: string): string | undefined;
   sendStructuredEvent?(conversationId: string, event: PlatformStructuredEvent): Promise<void>;
   emitRetract?(conversationId: string): Promise<void>;
 }
@@ -134,7 +135,7 @@ export function spellWorkflowCommand(surface: WorkflowCommandSurface, command: s
  * renderers, and every other surface that prints a CLI command (the attention text the
  * server serves) share this one spelling rather than each restating it.
  */
-export const CLI_WORKFLOW_SURFACE: Required<WorkflowCommandSurface> = {
+export const CLI_WORKFLOW_SURFACE: { formatWorkflowCommand(command: string): string } = {
   formatWorkflowCommand: command => `archon workflow ${command}`,
 };
 

@@ -1,7 +1,7 @@
 import { spellWorkflowCommand, type WorkflowCommandSurface } from '@archon/workflows/deps';
 import type { CommandResult, Conversation } from '../../types';
 import * as codebaseDb from '../../db/codebases';
-import { WORKFLOW_SUBCOMMANDS, usageOf } from './workflow';
+import { WORKFLOW_SUBCOMMANDS, spellingsOf } from './workflow';
 
 /** How `/help` presents one top-level chat command. */
 export interface ChatCommandHelp {
@@ -9,26 +9,33 @@ export interface ChatCommandHelp {
   /** The arguments after the command, e.g. `<name> <path>`; absent when it takes none. */
   readonly args?: string;
   readonly summary: string;
+  /** `workflows` holds the `/workflow` command itself, which each surface spells. */
   readonly group: 'workflows' | 'projects' | 'session';
 }
 
 /**
  * `/help`. The command lists render from `commands` (the chat command table in
  * command-handler.ts) and from `WORKFLOW_SUBCOMMANDS`, so help names every
- * command the router accepts. `/workflow` itself is shown through its subcommands.
+ * command the router accepts and every `/workflow` subcommand.
  */
 export function helpCommand(
   surface: WorkflowCommandSurface,
   commands: readonly ChatCommandHelp[]
 ): CommandResult {
-  const workflowLines = WORKFLOW_SUBCOMMANDS.map(
-    s => `- \`${spellWorkflowCommand(surface, usageOf(s))}\` — ${s.summary}`
-  );
-  const groupLines = (group: ChatCommandHelp['group']): string =>
-    commands
-      .filter(c => c.group === group)
-      .map(c => `- \`/${c.name}${c.args ? ` ${c.args}` : ''}\` — ${c.summary}`)
-      .join('\n');
+  const line = (spellings: readonly string[], summary: string): string =>
+    `- ${spellings.map(spelling => `\`${spelling}\``).join(' or ')} — ${summary}`;
+  // A surface may spell the `/workflow` command its own way (Slack's
+  // `/archon-workflow`), so the workflows group is spelled by the surface.
+  const usage = (c: ChatCommandHelp): string =>
+    c.group === 'workflows'
+      ? spellWorkflowCommand(surface, c.args ?? '')
+      : `/${c.name}${c.args ? ` ${c.args}` : ''}`;
+  const groupLines = (group: ChatCommandHelp['group']): string[] =>
+    commands.filter(c => c.group === group).map(c => line([usage(c)], c.summary));
+  const workflowLines = [
+    ...groupLines('workflows'),
+    ...WORKFLOW_SUBCOMMANDS.map(s => line(spellingsOf(surface, s), s.summary)),
+  ];
   return {
     success: true,
     message: `## Archon Orchestrator
@@ -46,10 +53,10 @@ Talk naturally — the orchestrator routes your requests to the right workflow a
 ${workflowLines.join('\n')}
 
 **Projects**
-${groupLines('projects')}
+${groupLines('projects').join('\n')}
 
 **Session**
-${groupLines('session')}
+${groupLines('session').join('\n')}
 
 ### Tips
 - You don't need to select a project first — just describe what you want

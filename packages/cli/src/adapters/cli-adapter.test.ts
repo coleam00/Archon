@@ -101,5 +101,10 @@ describe('CLIAdapter', () => {
         'archon workflow abandon abc12345'
       );
     });
+
+    it('leaves a chat verb the CLI does not route to the chat spelling', () => {
+      expect(adapter.formatWorkflowCommand('reload')).toBeUndefined();
+      expect(adapter.formatWorkflowCommand('ls')).toBeUndefined();
+    });
   });
 });

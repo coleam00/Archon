@@ -3,7 +3,7 @@ import { providerRegistry } from '@archon/providers';
 import { describe, test, expect, beforeEach, afterAll } from 'bun:test';
 import { makeTestWorkflowWithSource } from '@archon/workflows/test-utils';
 import { handleCommand, startWorkflow } from '../command-handler';
-import { WORKFLOW_SUBCOMMANDS, usageOf } from './workflow';
+import { WORKFLOW_SUBCOMMANDS } from './workflow';
 import {
   operator,
   makeConversation,
@@ -580,14 +580,24 @@ describe('CommandHandler', () => {
         );
       });
 
-      test('lists every subcommand the switch handles, respond included', async () => {
-        const result = await handleCommand(conversationWithCodebase, '/workflow', operator);
+      test('advertises exactly the verbs dispatch accepts, respond included', async () => {
+        const usage = await handleCommand(conversationWithCodebase, '/workflow', operator);
+        expect(usage.success).toBe(false);
 
-        expect(result.success).toBe(false);
-        for (const subcommand of WORKFLOW_SUBCOMMANDS) {
-          expect(result.message).toContain(`/workflow ${usageOf(subcommand)} - `);
+        const advertised = [...usage.message.matchAll(/\/workflow (\S+)/g)].map(m => m[1]);
+        const dispatched = WORKFLOW_SUBCOMMANDS.flatMap(s => [s.name, ...(s.aliases ?? [])]);
+        expect(advertised.sort()).toEqual([...dispatched].sort());
+        expect(advertised).toContain('respond');
+
+        // Each advertised verb reaches a handler rather than the usage reply.
+        for (const verb of advertised) {
+          const result = await handleCommand(
+            conversationWithCodebase,
+            `/workflow ${verb}`,
+            operator
+          );
+          expect(result.message).not.toBe(usage.message);
         }
-        expect(result.message).toContain('/workflow respond <id> <decision> [text]');
       });
     });
   });

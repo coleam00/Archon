@@ -1,13 +1,21 @@
 /**
  * Chat slash commands. This module owns the table of chat commands: the
  * orchestrator routes by it, `handleCommand` dispatches by it, and `/help`
- * renders from it. Each command group's behaviour lives under `./commands/`.
+ * renders from it. Each command group's behaviour lives under `./commands/`,
+ * and the project commands' under `../orchestrator/project-commands`.
  */
 import { parseSlashCommand } from '../utils/command-args';
 import type { RunActor } from '../operations/run-authorization';
 import type { WorkflowOperations } from '../operations/workflow-operations';
 import type { WorkflowCommandSurface } from '@archon/workflows/deps';
-import type { Conversation, CommandResult } from '../types';
+import type { Conversation, CommandResult, IPlatformAdapter } from '../types';
+import {
+  handleDetachProject,
+  handleRegisterProject,
+  handleRemoveProject,
+  handleSetProject,
+  handleUpdateProject,
+} from '../orchestrator/project-commands';
 import { createSqlWorkflowOperations } from '../workflows/sql-host';
 import { helpCommand, listRegisteredCommands, type ChatCommandHelp } from './commands/help';
 import { handleStatusCommand } from './commands/status';
@@ -22,9 +30,11 @@ export function parseCommand(text: string): { command: string; args: string[] } 
   return parseSlashCommand(text);
 }
 
-/** One invocation of a handler-owned chat command. */
+/** One chat command sent in a conversation that exists. */
 interface ChatCommandInput {
   conversation: Conversation;
+  /** The whole command message; the project commands parse it themselves. */
+  message: string;
   /** The words after the command. */
   args: string[];
   actor: RunActor;
@@ -32,27 +42,50 @@ interface ChatCommandInput {
   operations: WorkflowOperations;
 }
 
-/**
- * A chat command. `handler` entries run here, through `handleCommand`.
- * `orchestrator` entries are run by the orchestrator itself: the project
- * commands change which project a conversation is bound to, and
- * `/detach-project` must run before the conversation row exists.
- */
-type ChatCommandEntry =
-  | (ChatCommandHelp & {
-      readonly owner: 'handler';
-      readonly handler: (input: ChatCommandInput) => Promise<CommandResult> | CommandResult;
-    })
-  | (ChatCommandHelp & { readonly owner: 'orchestrator' });
+/** One chat command sent before its conversation row is created or inherits context. */
+interface PreConversationCommandInput {
+  platform: IPlatformAdapter;
+  /** The platform's id for the conversation, which may not have a row yet. */
+  conversationId: string;
+  args: string[];
+  parentConversationId?: string;
+}
 
-/** Every chat command the router accepts, in `/help` order within each group. */
-export const CHAT_COMMANDS = [
+/**
+ * A chat command. Most run in the conversation (`phase: 'conversation'`),
+ * through `handleCommand`. A `before-conversation` command runs before the
+ * orchestrator creates the conversation row or inherits thread context:
+ * `/detach-project` must neither create a conversation nor bind one.
+ */
+export type ChatCommand = ChatCommandHelp &
+  (
+    | {
+        readonly phase: 'conversation';
+        readonly handler: (input: ChatCommandInput) => Promise<CommandResult> | CommandResult;
+      }
+    | {
+        readonly phase: 'before-conversation';
+        readonly handler: (input: PreConversationCommandInput) => Promise<CommandResult>;
+      }
+  );
+
+/** A project command's reply; these report success and refusal alike as text. */
+async function projectReply(reply: Promise<string>): Promise<CommandResult> {
+  return { success: true, message: await reply };
+}
+
+/**
+ * Every chat command the router accepts, in `/help` order within each group.
+ * Routing, dispatch and `/help` read this table, so a command added here is
+ * routed, run and advertised at once.
+ */
+export const CHAT_COMMANDS: readonly ChatCommand[] = [
   {
     name: 'workflow',
     args: '<subcommand>',
-    summary: 'Run and drive workflows',
+    summary: 'Run and drive workflows; the subcommands follow',
     group: 'workflows',
-    owner: 'handler',
+    phase: 'conversation',
     handler: ({ operations, conversation, args, surface, actor }) =>
       handleWorkflowCommand(operations, conversation, args, surface, actor),
   },
@@ -61,28 +94,35 @@ export const CHAT_COMMANDS = [
     args: '<name> <path>',
     summary: 'Register a local project',
     group: 'projects',
-    owner: 'orchestrator',
+    phase: 'conversation',
+    handler: ({ message }) => projectReply(handleRegisterProject(message)),
   },
   {
     name: 'update-project',
     args: '<name> <new-path>',
     summary: "Update a project's path",
     group: 'projects',
-    owner: 'orchestrator',
+    phase: 'conversation',
+    handler: ({ message }) => projectReply(handleUpdateProject(message)),
   },
   {
     name: 'remove-project',
     args: '<name>',
     summary: 'Remove a registered project',
     group: 'projects',
-    owner: 'orchestrator',
+    phase: 'conversation',
+    handler: ({ message }) => projectReply(handleRemoveProject(message)),
   },
   {
     name: 'setproject',
     args: '<name>',
     summary: 'Bind this conversation to a registered project',
     group: 'projects',
-    owner: 'orchestrator',
+    phase: 'conversation',
+    // Takes the full Conversation: it updates by the DB primary key
+    // (conversation.id, not the platform conversation id) and needs the prior
+    // cwd/isolation state for the detach note.
+    handler: ({ message, conversation }) => projectReply(handleSetProject(message, conversation)),
   },
   {
     name: 'detach-project',
@@ -90,20 +130,22 @@ export const CHAT_COMMANDS = [
     summary:
       'Make this conversation neutral after resolving its runs and attached environment; keep the project registered',
     group: 'projects',
-    owner: 'orchestrator',
+    phase: 'before-conversation',
+    handler: ({ platform, conversationId, args, parentConversationId }) =>
+      projectReply(handleDetachProject(platform, conversationId, args, parentConversationId)),
   },
   {
     name: 'commands',
     summary: 'List the commands registered for this project',
     group: 'projects',
-    owner: 'handler',
+    phase: 'conversation',
     handler: ({ conversation }) => listRegisteredCommands(conversation),
   },
   {
     name: 'init',
     summary: "Create the .archon folder in this conversation's project",
     group: 'projects',
-    owner: 'handler',
+    phase: 'conversation',
     handler: ({ conversation }) => handleInitCommand(conversation),
   },
   {
@@ -111,21 +153,21 @@ export const CHAT_COMMANDS = [
     args: '<create|list|remove|cleanup|orphans>',
     summary: "Manage this conversation's worktree",
     group: 'projects',
-    owner: 'handler',
+    phase: 'conversation',
     handler: ({ conversation, args }) => handleWorktreeCommand(conversation, args),
   },
   {
     name: 'status',
     summary: 'Show current session and project info',
     group: 'session',
-    owner: 'handler',
+    phase: 'conversation',
     handler: ({ conversation, surface }) => handleStatusCommand(conversation, surface),
   },
   {
     name: 'reset',
     summary: 'Clear conversation and start fresh',
     group: 'session',
-    owner: 'handler',
+    phase: 'conversation',
     handler: ({ conversation, actor, operations }) =>
       handleResetCommand(conversation, actor, operations),
   },
@@ -133,20 +175,20 @@ export const CHAT_COMMANDS = [
     name: 'help',
     summary: 'Show this help message',
     group: 'session',
-    owner: 'handler',
-    handler: ({ surface }): CommandResult => helpCommand(surface, CHAT_COMMANDS),
+    phase: 'conversation',
+    handler: ({ surface }) => helpCommand(surface, CHAT_COMMANDS),
   },
-] as const satisfies readonly ChatCommandEntry[];
-
-export type ChatCommand = (typeof CHAT_COMMANDS)[number];
-
-/** The commands the orchestrator runs itself; it must hold a handler for each. */
-export type OrchestratorCommandName = Extract<ChatCommand, { owner: 'orchestrator' }>['name'];
+];
 
 export function findChatCommand(command: string): ChatCommand | undefined {
   return CHAT_COMMANDS.find(entry => entry.name === command);
 }
 
+/**
+ * Run a chat command in its conversation. A `before-conversation` command is
+ * not run here: it needs the platform, and the orchestrator runs it before
+ * this conversation exists.
+ */
 export async function handleCommand(
   conversation: Conversation,
   message: string,
@@ -154,13 +196,13 @@ export async function handleCommand(
   surface: WorkflowCommandSurface = {},
   operations: WorkflowOperations = createSqlWorkflowOperations()
 ): Promise<CommandResult> {
-  const { command, args } = parseCommand(message);
+  const { command, args } = parseSlashCommand(message);
   const entry = findChatCommand(command);
-  if (entry?.owner !== 'handler') {
+  if (entry?.phase !== 'conversation') {
     return {
       success: false,
       message: `Unknown command: /${command}\n\nType /help to see available commands.`,
     };
   }
-  return entry.handler({ conversation, args, actor, surface, operations });
+  return entry.handler({ conversation, message, args, actor, surface, operations });
 }

@@ -30,7 +30,7 @@ import { resolveWorkflowSourceRoot } from '../../utils/workflow-source-root';
 export interface WorkflowSubcommand {
   /** The verb after `/workflow`, e.g. `approve`. */
   readonly name: string;
-  /** Other spellings dispatched to the same handler; not advertised. */
+  /** Other verbs dispatched to the same handler. */
   readonly aliases?: readonly string[];
   /** The arguments after the verb, e.g. `<id> [comment]`; absent when it takes none. */
   readonly args?: string;
@@ -112,8 +112,18 @@ export const WORKFLOW_SUBCOMMANDS: readonly WorkflowSubcommand[] = [
 ];
 
 /** A subcommand's verb with its arguments, e.g. `approve <id> [comment]`. */
-export function usageOf(subcommand: WorkflowSubcommand): string {
-  return subcommand.args ? `${subcommand.name} ${subcommand.args}` : subcommand.name;
+export function usageOf(subcommand: WorkflowSubcommand, verb = subcommand.name): string {
+  return subcommand.args ? `${verb} ${subcommand.args}` : verb;
+}
+
+/** Every way an operator on `surface` can type a subcommand: its usage, then each alias. */
+export function spellingsOf(
+  surface: WorkflowCommandSurface,
+  subcommand: WorkflowSubcommand
+): string[] {
+  return [subcommand.name, ...(subcommand.aliases ?? [])].map(verb =>
+    spellWorkflowCommand(surface, usageOf(subcommand, verb))
+  );
 }
 
 export async function handleWorkflowCommand(
@@ -233,7 +243,9 @@ function workflowUsage(input: WorkflowCommand): CommandResult {
     success: false,
     message: [
       'Usage:',
-      ...WORKFLOW_SUBCOMMANDS.map(s => `  ${spell(input, usageOf(s))} - ${s.summary}`),
+      ...WORKFLOW_SUBCOMMANDS.map(
+        s => `  ${spellingsOf(input.surface, s).join(' or ')} - ${s.summary}`
+      ),
     ].join('\n'),
   };
 }
