@@ -234,8 +234,6 @@ export function makeDeps(store: IWorkflowStore): WorkflowDeps {
     getAgentProvider: mock(() =>
       settlingProvider(makeProvider())
     ) as unknown as WorkflowDeps['getAgentProvider'],
-    // No user has connected a stored credential; providers authenticate natively.
-    getUserProviderCredential: async () => undefined,
     loadConfig: mock(
       (): Promise<WorkflowConfig> =>
         Promise.resolve({

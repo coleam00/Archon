@@ -18,6 +18,7 @@ import { clearConfigCache, loadConfig, toSafeConfig } from '@archon/core/config/
 import { InvalidConfigError } from '@archon/core/config';
 import { defaultTriggerHost } from '@archon/core/workflows/trigger-host';
 import { descriptor } from './chat-host/fixtures/descriptor';
+import { installHasDistinctUsers as realInstallHasDistinctUsers } from './auth/config';
 
 const trackTempRoot = trackTempRoots();
 let pluginsDir: string;
@@ -137,8 +138,8 @@ const logger: TestLogger = {
   level: 'info',
 };
 
-const startedEvents: { multiUser?: boolean }[] = [];
-let distinctUsers = false;
+// Deployment-shape payloads, in send order, from the startup event and the daily heartbeat.
+const telemetryEvents: { event: 'started' | 'active'; props: { multiUser?: boolean } }[] = [];
 
 mock.module('@archon/paths', () => ({
   BUNDLED_IS_BINARY: false,
@@ -152,9 +153,11 @@ mock.module('@archon/paths', () => ({
   validateAppDefaultsPaths: async (): Promise<void> => undefined,
   shutdownTelemetry: async (): Promise<void> => undefined,
   captureArchonStarted: (props: { multiUser?: boolean }): void => {
-    startedEvents.push(props);
+    telemetryEvents.push({ event: 'started', props });
   },
-  captureArchonActive: (): void => undefined,
+  captureArchonActive: (props: { multiUser?: boolean }): void => {
+    telemetryEvents.push({ event: 'active', props });
+  },
   captureApprovalResolved: (): void => undefined,
   getSourceWebDistDir: (): string => '/tmp/web-dist',
 }));
@@ -352,7 +355,8 @@ mock.module('./auth', () => ({
   getAuth: (): null => null,
   closeAuth: async (): Promise<void> => undefined,
   isWebAuthEnabled: (): boolean => false,
-  installHasDistinctUsers: (): boolean => distinctUsers,
+  // The real predicate, so telemetry is checked against the env it reads.
+  installHasDistinctUsers: realInstallHasDistinctUsers,
   assertWebAuthAtBoot: (): void => undefined,
   getSignupMode: (): 'disabled' => 'disabled',
   isArchonOwnedAuthPath: (): boolean => false,
@@ -386,6 +390,10 @@ const envKeys = [
   'SLACK_BOT_TOKEN',
   'TELEGRAM_BOT_TOKEN',
   'WEB_UI_DEV',
+  'DATABASE_URL',
+  'BETTER_AUTH_SECRET',
+  'ARCHON_WEB_AUTH_HEADER',
+  'TOKEN_ENCRYPTION_KEY',
 ] as const;
 const originalEnv = new Map(envKeys.map(key => [key, process.env[key]]));
 const processEvents = ['SIGINT', 'SIGTERM', 'unhandledRejection', 'uncaughtException'] as const;
@@ -525,21 +533,50 @@ describe('server conversation admission configuration', () => {
   });
 });
 
-// The predicate's env truth table lives in auth/config.test.ts; this proves telemetry reads it.
 describe('server deployment-shape telemetry', () => {
-  test.each([false, true])(
-    'multiUser reports whether the install has distinct users (%p)',
-    async value => {
-      distinctUsers = value;
-      startedEvents.length = 0;
+  const HEARTBEAT_MS = 24 * 60 * 60 * 1000;
+  // A synthetic vault key: it must never appear in a log line or a telemetry payload.
+  const VAULT_KEY = 'c0ffee'.repeat(10) + 'beef';
+
+  test.each([
+    ['neither web auth nor the proxy header', false, {}],
+    [
+      'web auth',
+      true,
+      { DATABASE_URL: 'postgres://scratch.invalid/archon', BETTER_AUTH_SECRET: 's'.repeat(40) },
+    ],
+    ['the proxy identity header', true, { ARCHON_WEB_AUTH_HEADER: 'X-Forwarded-User' }],
+  ] as const)(
+    'with %s, the startup event and the heartbeat report multiUser %p',
+    async (_case, multiUser, env: Record<string, string>) => {
+      Object.assign(process.env, env, { TOKEN_ENCRYPTION_KEY: VAULT_KEY });
+      telemetryEvents.length = 0;
+      const heartbeats: (() => void)[] = [];
+      const realSetInterval = globalThis.setInterval;
+      const intervalSpy = spyOn(globalThis, 'setInterval').mockImplementation(((
+        handler: () => void,
+        ms?: number
+      ) => {
+        if (ms === HEARTBEAT_MS) heartbeats.push(handler);
+        return realSetInterval(handler, ms);
+      }) as typeof setInterval);
+      const logOutput = captureStubLogOutput(logger);
       const serveSpy = stubServe();
       try {
         const { startServer } = await import('./index');
         await startServer({ port: 12345, skipPlatformAdapters: true });
-        expect(startedEvents.map(event => event.multiUser)).toEqual([value]);
+        for (const beat of heartbeats) beat();
+        expect(telemetryEvents.map(({ event, props }) => [event, props.multiUser])).toEqual([
+          ['started', multiUser],
+          ['active', multiUser],
+        ]);
+        expect(JSON.stringify(telemetryEvents)).not.toContain(VAULT_KEY);
+        expect(logOutput.output()).not.toContain(VAULT_KEY);
       } finally {
         serveSpy.mockRestore();
-        distinctUsers = false;
+        logOutput.restore();
+        intervalSpy.mockRestore();
+        for (const key of [...Object.keys(env), 'TOKEN_ENCRYPTION_KEY']) delete process.env[key];
       }
     }
   );

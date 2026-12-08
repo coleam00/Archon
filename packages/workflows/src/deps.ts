@@ -422,7 +422,11 @@ export interface WorkflowDeps {
   isPerUserGitHubEnabled?: () => boolean;
   /** Where stored per-user credentials live; `files` uses only native provider authentication. */
   credentialStore?: WorkflowStoreKind;
-  /** The user's stored credential for `vendor`, or `undefined` when none is stored. */
+  /**
+   * The user's stored credential for `vendor`, or `undefined` when none is stored.
+   * A host without this port holds no stored credentials; preflight leaves its
+   * providers to authenticate natively.
+   */
   getUserProviderCredential?: (
     userId: string,
     vendor: string

@@ -41,6 +41,17 @@ afterEach(async () => {
 });
 
 describe('workflow run credential launch refusal', () => {
+  // Stored-credential preflight runs only for an identified CLI user; pin one so the
+  // shell's USER cannot decide whether these cases reach it.
+  let savedUserId: string | undefined;
+  beforeEach(() => {
+    savedUserId = process.env.ARCHON_USER_ID;
+    process.env.ARCHON_USER_ID = 'credential-fixture-user';
+  });
+  afterEach(() => {
+    if (savedUserId === undefined) delete process.env.ARCHON_USER_ID;
+    else process.env.ARCHON_USER_ID = savedUserId;
+  });
   it.each(
     [false, true].flatMap(detach => [
       { detach, adopt: false },

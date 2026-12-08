@@ -243,6 +243,8 @@ describe('aiListCommand', () => {
   it('lists connections and returns 0', async () => {
     mockList.mockResolvedValueOnce([{ provider: 'openrouter', kind: 'api_key', label: 'mine' }]);
     expect(await aiListCommand()).toBe(0);
+    // The vault is read as the resolved Archon user, never the raw CLI identity.
+    expect(mockList).toHaveBeenCalledWith('u1');
     expect(out()).toContain('openrouter');
     expect(out()).toContain('mine');
   });
