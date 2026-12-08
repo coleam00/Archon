@@ -1,7 +1,8 @@
-import { afterAll, expect, test } from 'bun:test';
+import { afterAll, expect, spyOn, test } from 'bun:test';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { setLogSink } from '@archon/paths';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { hostSourceForgeReader } from './source-forge-reader';
 
@@ -123,4 +124,46 @@ test('a fresh config whose resolve works but whose credentialed read is refused 
   write('MISSING_TOKEN');
   await expect(reader.prChecks(other)).rejects.toMatchObject({ kind: 'no_credential' });
   expect((await reader.prChecks(working)).revision).toBe('r');
+});
+
+test('a credentialed read the forge refuses logs neither the credential nor the vendor text', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'source-forge-reader-'));
+  roots.push(root);
+  const plugin = join(import.meta.dir, '../../../forge/src/fixtures/test-plugin.ts');
+  writeFileSync(
+    join(root, 'config.yaml'),
+    `forge:\n  scanPath: false\n  plugins:\n    - plugin: test\n      command: ${JSON.stringify(process.execPath)}\n      args: ["--no-env-file", ${JSON.stringify(plugin)}, "--mode", "credentialed-error"]\n      token_env: TEST_FORGE_TOKEN\n`
+  );
+  // The fixture's refusal carries `vendor-text-sentinel` and repeats the credential.
+  const credential = 'credential-sentinel';
+  const reader = hostSourceForgeReader({
+    HOME: root,
+    ARCHON_HOME: root,
+    PATH: '',
+    TEST_FORGE_TOKEN: credential,
+  });
+  const written: string[] = [];
+  const record = (...args: unknown[]): boolean => {
+    written.push(args.map(String).join(' '));
+    return true;
+  };
+  const spies = [
+    spyOn(process.stdout, 'write').mockImplementation(record),
+    spyOn(process.stderr, 'write').mockImplementation(record),
+    ...(['log', 'info', 'warn', 'error', 'debug'] as const).map(method =>
+      spyOn(console, method).mockImplementation(record)
+    ),
+  ];
+  setLogSink(line => written.push(line));
+  try {
+    await expect(
+      reader.prChecks({ remote: 'https://forge.example/a/b.git', number: 7, revision: 'r' })
+    ).rejects.toMatchObject({ kind: 'forge_error' });
+  } finally {
+    setLogSink(undefined);
+    for (const spy of spies) spy.mockRestore();
+  }
+  const logged = written.join('\n');
+  expect(logged).not.toContain('vendor-text-sentinel');
+  expect(logged).not.toContain(credential);
 });
