@@ -313,10 +313,9 @@ docker compose logs app-with-db 2>&1 | tail -30
 ### 3.4 Health Checks
 ```bash
 curl -s http://localhost:3090/api/health | jq
-archon doctor
 ```
 
-**Expected:** `/api/health` returns `{"status":"ok",...}` and the doctor database check passes
+**Expected:** `{"status":"ok",...}`. Phase 4 checks the database.
 
 ---
 

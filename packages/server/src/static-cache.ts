@@ -32,8 +32,9 @@ export const HTML_CACHE_CONTROL = 'no-cache';
 
 /**
  * Register the web UI routes on `app`. The `*` SPA fallback must be registered
- * after every API route, so call this last. It answers every unmatched page
- * path with the SPA shell, and every unmatched `/api` path with a 404.
+ * after every API route, so call this last. It answers an unmatched path with
+ * the SPA shell only when the request asks for HTML and the path is not under
+ * `/api`; anything else gets a 404.
  */
 export function serveWebUi<E extends Env, S extends Schema, B extends string>(
   app: Hono<E, S, B>,
@@ -61,9 +62,14 @@ export function serveWebUi<E extends Env, S extends Schema, B extends string>(
   );
   app.use('/favicon.png', serveStatic({ root: webDistPath, path: 'favicon.png' }));
   app.get('*', async c => {
-    // An API path that matched no route is a missing resource, not a page: the
-    // shell would answer a JSON client with HTML and a 200.
-    if (c.req.path === '/api' || c.req.path.startsWith('/api/')) return c.notFound();
+    // The shell is for a browser navigating to a page, which asks for HTML. A
+    // monitor, script or JSON client on a retired or mistyped URL gets a 404,
+    // not a 200 that looks like success. An `/api` path is never a page.
+    const isApi = c.req.path === '/api' || c.req.path.startsWith('/api/');
+    if (isApi) return c.notFound();
+    // The answer depends on Accept, so a cache must key on it.
+    c.header('Vary', 'Accept');
+    if (!(c.req.header('Accept') ?? '').includes('text/html')) return c.notFound();
     let html: string;
     try {
       html = await readFile(join(webDistPath, 'index.html'), 'utf8');

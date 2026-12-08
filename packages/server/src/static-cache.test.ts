@@ -45,6 +45,14 @@ function webUiAppAt(basePath: string, indexHtml: string, ...parentSegments: stri
   return app;
 }
 
+/** What a browser sends when it navigates to a page. */
+const BROWSER_ACCEPT = 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8';
+
+/** Request `path` the way a browser navigation does. */
+function navigate(app: Hono, path: string): Promise<Response> {
+  return Promise.resolve(app.request(path, { headers: { Accept: BROWSER_ACCEPT } }));
+}
+
 describe('serveWebUi cache headers', () => {
   const app = webUiApp('web');
 
@@ -61,24 +69,36 @@ describe('serveWebUi cache headers', () => {
   });
 
   test('the SPA entry point is revalidated on every load', async () => {
-    const res = await app.request('/');
+    const res = await navigate(app, '/');
     expect(res.status).toBe(200);
     expect(await res.text()).toBe('<html>app</html>');
     expect(res.headers.get('Cache-Control')).toBe(HTML_CACHE_CONTROL);
   });
 
   test('a deep SPA route serves the entry point with no-cache', async () => {
-    const res = await app.request('/conversations/abc-123');
+    const res = await navigate(app, '/conversations/abc-123');
     expect(res.status).toBe(200);
     expect(res.headers.get('Cache-Control')).toBe(HTML_CACHE_CONTROL);
   });
 
-  test('an API path that matches no route is a 404, not the shell', async () => {
+  test('an unmatched path gets the shell only when a browser asks for a page', async () => {
+    const page = await navigate(app, '/runs/x');
+    expect(page.status).toBe(200);
+    expect(await page.text()).toBe('<html>app</html>');
+    expect(page.headers.get('Vary')).toBe('Accept');
+
+    // A monitor or script on a retired URL must not read a 200 as health.
+    const probe = await app.request('/health');
+    expect(probe.status).toBe(404);
+    expect(probe.headers.get('Vary')).toBe('Accept');
+  });
+
+  test('an API path that matches no route is a 404, even for a browser', async () => {
     for (const path of ['/api', '/api/does-not-exist']) {
-      expect((await app.request(path)).status).toBe(404);
+      expect((await navigate(app, path)).status).toBe(404);
     }
     // A page path that merely starts with "api" is still a page.
-    expect((await app.request('/apis')).status).toBe(200);
+    expect((await navigate(app, '/apis')).status).toBe(200);
   });
 
   test('the attention service worker is served as JavaScript and revalidated', async () => {
@@ -101,7 +121,7 @@ describe('serveWebUi under a directory named assets', () => {
   const app = webUiApp('assets', 'archon');
 
   test('the SPA entry point is still revalidated on every load', async () => {
-    const res = await app.request('/');
+    const res = await navigate(app, '/');
     expect(res.status).toBe(200);
     expect(res.headers.get('Cache-Control')).toBe(HTML_CACHE_CONTROL);
   });
@@ -134,14 +154,14 @@ describe('ARCHON_BASE_PATH', () => {
   });
 
   test('without a base path, a deep route serves index.html as built', async () => {
-    const res = await webUiAppAt('', BUILT_INDEX, 'web').request('/runs/abc-123');
+    const res = await navigate(webUiAppAt('', BUILT_INDEX, 'web'), '/runs/abc-123');
     expect(res.status).toBe(200);
     expect(await res.text()).toBe(BUILT_INDEX);
   });
 
   test('a deep route serves index.html with assets and meta under the base path', async () => {
     const app = webUiAppAt('/tools/archon', BUILT_INDEX, 'web');
-    const res = await app.request('/runs/abc-123');
+    const res = await navigate(app, '/runs/abc-123');
     expect(res.status).toBe(200);
     expect(res.headers.get('Cache-Control')).toBe(HTML_CACHE_CONTROL);
     const html = await res.text();
@@ -173,12 +193,18 @@ describe('serveWebUi index.html read failures', () => {
   }
 
   test('a missing index.html is a 404', async () => {
-    const res = await appWithIndex(() => undefined).request('/runs/x');
+    const res = await navigate(
+      appWithIndex(() => undefined),
+      '/runs/x'
+    );
     expect(res.status).toBe(404);
   });
 
   test('any other read error reaches the error handler', async () => {
-    const res = await appWithIndex(root => mkdirSync(join(root, 'index.html'))).request('/runs/x');
+    const res = await navigate(
+      appWithIndex(root => mkdirSync(join(root, 'index.html'))),
+      '/runs/x'
+    );
     expect(res.status).toBe(500);
     expect(await res.text()).toBe('handled');
   });
