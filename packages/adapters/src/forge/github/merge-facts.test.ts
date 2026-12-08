@@ -52,14 +52,20 @@ const restComment = (id: number, user: { id: number; login: string; type?: strin
 });
 
 describe('workitem.comments', () => {
-  test('reads every page and projects each author, a deleted account as none', async () => {
+  test('reads every page and projects each author: its REST type, unknown as null, deleted as none', async () => {
     const github = fakeGitHub(({ url }) => {
       if (url === `${API}/issues/7`) return issue(true);
       if (url.endsWith('page=1'))
         return Array.from({ length: 100 }, (_, index) =>
           restComment(index + 1, { id: 42, login: 'maintainer', type: 'User' })
         );
-      return [restComment(101, null)];
+      return [
+        restComment(101, null),
+        restComment(102, { id: 1, login: 'ci[bot]', type: 'Bot' }),
+        restComment(103, { id: 2, login: 'acme', type: 'Organization' }),
+        restComment(104, { id: 3, login: 'old' }),
+        restComment(105, { id: 4, login: 'ghost', type: 'Mannequin' }),
+      ];
     });
     const response = await run(
       { operationId: 'c', op: 'workitem.comments', subject: { kind: 'pr', ref } },
@@ -69,7 +75,7 @@ describe('workitem.comments', () => {
       throw new Error(JSON.stringify(response));
     const { workitem, comments } = response.result.value;
     expect(workitem).toMatchObject({ kind: 'pr', ref });
-    expect(comments).toHaveLength(101);
+    expect(comments).toHaveLength(105);
     expect(comments[0]).toEqual({
       id: '1',
       author: { host: 'github.com', id: '42', login: 'maintainer', type: 'user' },
@@ -77,25 +83,7 @@ describe('workitem.comments', () => {
       body: 'comment 1',
     });
     expect(comments[100]?.author).toBeNull();
-  });
-
-  test('maps the REST account type, and a missing or unknown one stays null', async () => {
-    const github = fakeGitHub(({ url }) => {
-      if (url === `${API}/issues/7`) return issue(true);
-      return [
-        restComment(1, { id: 1, login: 'ci[bot]', type: 'Bot' }),
-        restComment(2, { id: 2, login: 'acme', type: 'Organization' }),
-        restComment(3, { id: 3, login: 'old' }),
-        restComment(4, { id: 4, login: 'ghost', type: 'Mannequin' }),
-      ];
-    });
-    const response = await run(
-      { operationId: 'c', op: 'workitem.comments', subject: { kind: 'pr', ref } },
-      github
-    );
-    if (!response.ok || response.result.op !== 'workitem.comments')
-      throw new Error(JSON.stringify(response));
-    expect(response.result.value.comments.map(item => item.author?.type)).toEqual([
+    expect(comments.slice(101).map(item => item.author?.type)).toEqual([
       'bot',
       'organization',
       null,

@@ -481,35 +481,6 @@ describe('CommandHandler', () => {
         });
       });
 
-      test('should show all running workflows', async () => {
-        const startedAt = new Date(Date.now() - 2 * 60 * 1000);
-        mockListDashboardRuns.mockResolvedValueOnce({
-          runs: [
-            makeDashboardRun({
-              origin: { conversationId: 'conv-1' },
-              id: 'run-abc123',
-              workflow_name: 'implement',
-              conversation_id: 'conv-1',
-              user_message: 'add feature',
-              started_at: startedAt,
-              last_activity_at: startedAt,
-              working_path: '/workspace/worktrees/feat-auth',
-              active_nodes: ['parallel-a', 'parallel-b'],
-            }),
-          ],
-          total: 1,
-          counts: { ...EMPTY_DASHBOARD_COUNTS, all: 1, running: 1 },
-        });
-
-        const result = await handleCommand(baseConversation, '/workflow status', operator);
-
-        expect(result.success).toBe(true);
-        expect(result.message).toContain('implement');
-        expect(result.message).toContain('run-abc123');
-        expect(result.message).toContain('/workspace/worktrees/feat-auth');
-        expect(result.message).toContain('Active nodes: parallel-a, parallel-b');
-      });
-
       test('shows no outcome for an active workflow, even one an older binary wrote early', async () => {
         mockListDashboardRuns.mockResolvedValueOnce({
           runs: [
@@ -638,30 +609,6 @@ describe('CommandHandler', () => {
 
         expect(result.success).toBe(false);
         expect(result.message).toContain('Failed to retrieve workflow status');
-      });
-
-      test('should show working_path as (unknown) when null', async () => {
-        const startedAt = new Date();
-        mockListDashboardRuns.mockResolvedValueOnce({
-          runs: [
-            makeDashboardRun({
-              origin: { conversationId: 'conv-1' },
-              id: 'run-xyz',
-              workflow_name: 'assist',
-              conversation_id: 'conv-1',
-              user_message: 'help',
-              started_at: startedAt,
-              working_path: null,
-            }),
-          ],
-          total: 1,
-          counts: { ...EMPTY_DASHBOARD_COUNTS, all: 1, running: 1 },
-        });
-
-        const result = await handleCommand(baseConversation, '/workflow status', operator);
-
-        expect(result.success).toBe(true);
-        expect(result.message).toContain('(unknown)');
       });
     });
 

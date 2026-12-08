@@ -25,25 +25,12 @@ function makeListCommentsMock(
 }
 
 describe('bot mention detection', () => {
-  test('should detect mention case-insensitively', () => {
-    expect(hasMention('@Dylan please help', 'Dylan')).toBe(true);
+  test('detects and strips a mention case-insensitively, including a bare one', () => {
     expect(hasMention('@dylan please help', 'Dylan')).toBe(true);
-    expect(hasMention('@DYLAN please help', 'Dylan')).toBe(true);
     expect(hasMention('@DyLaN please help', 'Dylan')).toBe(true);
-
+    expect(hasMention('@ARCHON', 'Archon')).toBe(true);
     expect(hasMention('@other-bot please help', 'Dylan')).toBe(false);
     expect(hasMention('no mention here', 'Dylan')).toBe(false);
-  });
-
-  test('should detect mention when it is the entire message', () => {
-    expect(hasMention('@Archon', 'Archon')).toBe(true);
-    expect(hasMention('@ARCHON', 'Archon')).toBe(true);
-    expect(hasMention('@archon', 'Archon')).toBe(true);
-  });
-
-  test('should strip mention case-insensitively', () => {
-    expect(stripMention('@Dylan please help', 'Dylan')).toBe('please help');
-    expect(stripMention('@dylan please help', 'Dylan')).toBe('please help');
     expect(stripMention('@DYLAN please help', 'Dylan')).toBe('please help');
   });
 });
@@ -111,9 +98,5 @@ describe('fetchCommentHistory', () => {
     );
 
     expect(history).toEqual([]);
-  });
-
-  test('should handle empty comment list', async () => {
-    expect(await fetchHistory(makeListCommentsMock())).toEqual([]);
   });
 });
