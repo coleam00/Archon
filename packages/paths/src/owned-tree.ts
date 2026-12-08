@@ -146,10 +146,16 @@ export function spawnOwnedTree(
     if (next) next(line);
     else answers.push(line);
   });
-  lines.on('close', () => {
+  const keeperExited = (): void => {
     keeperGone = true;
     for (const next of waiting.splice(0)) next(undefined);
-  });
+  };
+  // On Linux a keeper that exits while Archon's write is unread resets the socket: the
+  // reading interface re-emits that ECONNRESET, and the socket's close, not an end of input,
+  // is then what says the keeper is gone.
+  lines.on('error', () => undefined);
+  lines.on('close', keeperExited);
+  control.on('close', keeperExited);
   let ended = false;
 
   const ask = (message: string): Promise<string | undefined> => {
