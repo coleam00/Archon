@@ -181,6 +181,7 @@ describe('maskRemoteCredentials', () => {
 describe('maskRemoteCredentialsInText', () => {
   test.each([
     ["fatal: unable to access 'https://secret@git.example/a/b/': 403"],
+    ['fatal: clone failed for https://oauth2:glpat-secret@git.example/owner/repo.git'],
     ['user:secret@git.example: Permission denied (publickey,password).'],
     ['Cloning...\nsecret@git.example: Permission denied (publickey).'],
     ["error: failed to push some refs to 'git.example:a/b?secret'"],

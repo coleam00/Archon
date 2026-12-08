@@ -11,7 +11,7 @@ type RawMessage = Pick<
 
 import type { ProviderEvent } from '../lib/provider-events';
 
-export type MessageRole = 'user' | 'assistant' | 'system';
+export type MessageRole = components['schemas']['Message']['role'];
 
 export interface InlineToolCall
   extends Partial<
@@ -137,11 +137,6 @@ function parseMetadata(raw: string): ParsedMetadata {
   }
 }
 
-function toMessageRole(s: string): MessageRole {
-  if (s === 'user' || s === 'assistant' || s === 'system') return s;
-  return 'assistant';
-}
-
 export function toMessage(raw: RawMessage): Message {
   const meta = parseMetadata(raw.metadata);
   const toolCalls: InlineToolCall[] = (meta.toolCalls ?? []).map(tc => ({
@@ -180,7 +175,7 @@ export function toMessage(raw: RawMessage): Message {
       : null;
   return {
     id: raw.id,
-    role: toMessageRole(raw.role),
+    role: raw.role,
     content: raw.content,
     timestamp: raw.created_at,
     toolCalls,

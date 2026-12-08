@@ -14,7 +14,6 @@ import {
   mockGetOrCreateConversation,
   mockGetRecentWorkflowResultMessages,
   mockRequireUserAiPrefs,
-  mockIsPerUserProviderKeysEnabled,
   mockIsRegisteredProvider,
   mockListCodebases,
   mockLoadConfig,
@@ -61,8 +60,6 @@ describe('resolveUserProviderEnvForChat — chat env injection', () => {
     mockChatVendor.mockImplementation(() => 'anthropic');
     mockIsRegisteredProvider.mockReset();
     mockIsRegisteredProvider.mockImplementation(() => true);
-    mockIsPerUserProviderKeysEnabled.mockReset();
-    mockIsPerUserProviderKeysEnabled.mockImplementation(() => true);
     mockGenerateAndSetTitle.mockReset();
     mockGenerateAndSetTitle.mockImplementation(() => Promise.resolve());
     mockRequireUserAiPrefs.mockReset();
@@ -231,17 +228,6 @@ describe('resolveUserProviderEnvForChat — chat env injection', () => {
     const platform = makePlatform();
     await handleMessage(platform, 'conv-1', 'hello', { actor: operator });
     expect(mockSendQuery).toHaveBeenCalledTimes(1);
-  });
-
-  test('skips injection when feature is disabled', async () => {
-    mockIsPerUserProviderKeysEnabled.mockReturnValue(false);
-    mockStoredProviderCredentials.mockResolvedValue([
-      { provider: 'openrouter', cred: { kind: 'api_key', apiKey: 'or-key' } },
-    ]);
-    const platform = makePlatform();
-    await handleMessage(platform, 'conv-1', 'hello', { actor: operator });
-    const requestOptions = mockSendQuery.mock.calls[0]?.[3] as { env?: Record<string, string> };
-    expect(requestOptions?.env?.OPENROUTER_API_KEY).toBeUndefined();
   });
 
   // The conversation row's user_id is the creator ('u-test'); a turn runs as its sender

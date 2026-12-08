@@ -234,6 +234,23 @@ describe('loop node execution', () => {
 
         const continues = status === 'running' || status === 'paused';
         expect(attempts).toBe(continues ? 2 : 1);
+        if (!continues && boundary === 'before retry') {
+          // Stopped during the retry backoff: the loop stays between attempts, as an agent
+          // node does, and its spend is kept as a usage-only row.
+          const rows = persistedEvents(store);
+          expect(
+            rows.filter(e => e.event_type === 'node_failed' || e.event_type === 'node_completed')
+          ).toHaveLength(0);
+          expect(rows.find(e => e.event_type === 'node_deferred_usage')?.data).toMatchObject({
+            cost_usd: 0.02,
+            tokens: { input: 2, output: 1 },
+          });
+          const snapshot = await foldDagResumeSnapshot(rows, 'loop-parent-status');
+          expect(snapshot.failedNodes.has('my-loop')).toBe(false);
+          expect(snapshot.unresolvedNodeStarts.has('my-loop')).toBe(true);
+          expect(snapshot.costUsd).toBeCloseTo(0.02);
+          return;
+        }
         const terminal = persistedEvents(store).filter(
           event => event.event_type === 'node_failed' || event.event_type === 'node_completed'
         );
@@ -249,6 +266,59 @@ describe('loop node execution', () => {
       }
     );
   }
+
+  it('keeps the loop spend when its retry schedule cannot be stored', async () => {
+    const store = createMockStore();
+    store.getDagResumeSnapshot.mockImplementation(async id =>
+      foldDagResumeSnapshot(persistedEvents(store), id)
+    );
+    const persistEvent = store.persistWorkflowEvent;
+    store.persistWorkflowEvent = mock(async event => {
+      if (event.event_type === 'node_retry_scheduled') throw new Error('disk full');
+      await persistEvent(event);
+    });
+    let attempts = 0;
+    mockSendQueryDag.mockImplementation(async function* () {
+      attempts++;
+      yield {
+        type: 'result',
+        sessionId: 'loop-retry-write',
+        cost: 0.02,
+        isError: true,
+        failure: { class: 'transient' as const, evidence: 'provider unavailable' },
+      };
+    });
+    const workflowRun = makeWorkflowRun('loop-retry-write');
+    await expect(
+      executeDagWorkflow(
+        dagOptions({
+          deps: createMockDeps(store),
+          cwd: testDir,
+          workflowRun,
+          workflow: {
+            name: 'loop-retry-write',
+            nodes: [
+              {
+                id: 'my-loop',
+                kind: 'loop',
+                retry: { max_attempts: 1, delay_ms: 0 },
+                loop: {
+                  prompt: 'Work',
+                  until: 'COMPLETE',
+                  max_iterations: 2,
+                  fresh_context: false,
+                },
+              },
+            ],
+          },
+        })
+      )
+    ).rejects.toThrow('Could not persist node_retry_scheduled');
+    expect(attempts).toBe(1);
+    const snapshot = await foldDagResumeSnapshot(persistedEvents(store), workflowRun.id);
+    expect(snapshot.costUsd).toBeCloseTo(0.02, 5);
+    expect(runUsageWrites(store).at(-1)?.total_cost_usd).toBeCloseTo(0.02, 5);
+  });
 
   it('records the subtasks and hooks a loop iteration streams', async () => {
     const store = createMockStore();
@@ -792,9 +862,9 @@ describe('loop node execution', () => {
           }
         });
         const store = createMockStore();
-        const createEvent = store.createWorkflowEvent;
-        store.createWorkflowEvent = mock(async event => {
-          await createEvent(event);
+        const persistEvent = store.persistWorkflowEvent;
+        store.persistWorkflowEvent = mock(async event => {
+          await persistEvent(event);
           if (event.event_type === 'node_retry_scheduled') {
             waiting = true;
             waitRequests.push([]);
@@ -825,7 +895,7 @@ describe('loop node execution', () => {
           })
         );
         expect(calls).toBe(delays.length + 1);
-        const events = store.createWorkflowEvent.mock.calls
+        const events = store.persistWorkflowEvent.mock.calls
           .map(([event]) => event)
           .filter(event => event.event_type === 'node_retry_scheduled');
         expect(events.map(event => event.data?.delay_ms)).toEqual([...delays]);

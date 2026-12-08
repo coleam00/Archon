@@ -57,3 +57,75 @@ export async function hostForgeDiscovery(
     sourcePlugins: overrides.sourcePlugins ?? sourceForgePlugins(),
   };
 }
+
+/**
+ * `start`, run on first use and shared by every caller while it is in flight. A success is
+ * kept, so discovery is not repeated per call, and a later config change then needs a
+ * restart. A failure, or a success that `keep` refuses, is dropped once it settles: the next
+ * use runs `start` again, so a fixed config is picked up without a restart.
+ */
+export function discoveryOnce<T>(
+  start: () => Promise<T>,
+  keep: (found: T) => boolean = () => true
+): () => Promise<T> {
+  let held: Promise<T> | null = null;
+  const drop = (settled: Promise<T>): void => {
+    if (held === settled) held = null;
+  };
+  return () => {
+    if (held !== null) return held;
+    const started = start();
+    held = started;
+    started.then(
+      found => {
+        if (!keep(found)) drop(started);
+      },
+      () => {
+        drop(started);
+      }
+    );
+    return started;
+  };
+}
+
+/** What a dispatch or access check needs from a host: its discovery and the env credentials come from. */
+export type HostForgeOptions = HostForgeDiscovery & { credentialEnv: NodeJS.ProcessEnv };
+
+/**
+ * A long-lived host's forge config, for a reader that keeps running while the operator edits
+ * it. `use(target, run, served)` runs `run` with the config read on first use, shared and kept
+ * (`discoveryOnce`). A use that `served` says failed marks its target, such as the forge host
+ * or remote it asked about: that target's next use reads the config again, and when that use
+ * is served the fresh config replaces the kept one. Other targets keep using the kept config,
+ * so a repair the operator makes for one target is picked up without a restart, and a file
+ * that is mid-edit or broken does not reach the targets that work.
+ */
+export function keptForgeConfig(
+  env: NodeJS.ProcessEnv,
+  options: {
+    readConfig: (configPath: string) => Promise<unknown>;
+    credentialEnv: NodeJS.ProcessEnv;
+  }
+): <R>(
+  target: string,
+  run: (options: HostForgeOptions) => Promise<R>,
+  served: (result: R) => boolean
+) => Promise<R> {
+  const read = async (): Promise<HostForgeOptions> => ({
+    ...(await hostForgeDiscovery(env, { readConfig: options.readConfig })),
+    credentialEnv: options.credentialEnv,
+  });
+  let kept = discoveryOnce(read);
+  const refused = new Set<string>();
+  return async (target, run, served) => {
+    const fresh = refused.has(target);
+    const config = fresh ? await read() : await kept();
+    const result = await run(config);
+    if (!served(result)) refused.add(target);
+    else if (fresh) {
+      refused.delete(target);
+      kept = () => Promise.resolve(config);
+    }
+    return result;
+  };
+}

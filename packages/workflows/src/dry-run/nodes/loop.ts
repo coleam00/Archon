@@ -15,6 +15,7 @@ import {
 import { completionReason, loopIterationCompletes } from '../loop-completion';
 import { completedOutput, generatedStubFor } from '../stubs';
 import { evaluateLoopCompletion } from '../until-bash';
+import { nodeTypeName } from '../../node-type-name';
 
 async function loadLoopTemplate(node: LoopNode, ctx: DryRunContext): Promise<string> {
   if (node.loop.prompt !== undefined) return node.loop.prompt;
@@ -147,7 +148,7 @@ function recordLoopCompletion(
   outputs.set(node.id, hydrated);
   ctx.trace.push({
     nodeId: node.id,
-    nodeType: 'loop',
+    nodeType: nodeTypeName(node),
     state: 'stubbed',
     reason: `${tolerated ? `${TOLERATED_STUB_REASON}; ` : ''}${reason}`,
     resolvedText,

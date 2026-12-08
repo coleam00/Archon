@@ -660,13 +660,6 @@ mock.module('fs', () => ({
   chmodSync: mock(() => undefined),
 }));
 
-// Credential feature mocks (per-user AI-provider credentials).
-// Default: feature disabled — existing tests are unaffected.
-export const mockIsPerUserProviderKeysEnabled = mock(() => false);
-mock.module('../credentials/config', () => ({
-  isPerUserProviderKeysEnabled: mockIsPerUserProviderKeysEnabled,
-}));
-
 mock.module('../db/user-provider-key-store', () => ({
   saveUserProviderKey: mock(() => Promise.resolve()),
   getUserProviderKeyRecord: mock(() => Promise.resolve(null)),

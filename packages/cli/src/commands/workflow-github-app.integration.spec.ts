@@ -648,9 +648,9 @@ test('default worktree CLI execution delivers repository-scoped App credentials 
   }
 });
 
-test('App mint failure fails the run before nodes can use configured or ambient credentials', async () => {
+// An ambient GH_TOKEN next to App credentials is refused as a conflict before any mint.
+test('App mint failure fails the run before any node runs', async () => {
   const f = await fixture({ mintFailure: true });
-  f.env.GH_TOKEN = 'ambient-fixture';
   const result = await runForeground(f);
   expect(result.status).not.toBe(0);
   expect(result.output.includes('Stub installation mint refused')).toBe(true);

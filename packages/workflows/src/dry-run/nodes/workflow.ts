@@ -12,11 +12,11 @@ import {
 import {
   bindingShellContext,
   hasAuthoredStub,
-  nodeType,
   recordFailed,
   stubFor,
   type DryRunContext,
 } from '../context';
+import { nodeTypeName } from '../../node-type-name';
 import { completedOutput, type DryRunStubValue } from '../stubs';
 
 function resolveChildRunStub(
@@ -67,7 +67,7 @@ export function simulateChildRunNode(
     outputs.set(node.id, hydrated);
     ctx.trace.push({
       nodeId: node.id,
-      nodeType: nodeType(node),
+      nodeType: nodeTypeName(node),
       state: result.state,
       output: hydrated.output,
       ...(iteration ? { iteration } : {}),
@@ -78,7 +78,7 @@ export function simulateChildRunNode(
     node,
     outputs,
     ctx,
-    `Dry-run does not execute reachable ${nodeType(node)} nodes`,
+    `Dry-run does not execute reachable ${nodeTypeName(node)} nodes`,
     undefined,
     iteration
   );

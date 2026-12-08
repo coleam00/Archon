@@ -142,7 +142,7 @@ CLAUDE_CODE_OAUTH_TOKEN=sk-ant-oat01-xxxxx
 # ARCHON_CODEX_ACCOUNT_ID=6a6a7ba6-...
 ```
 
-`.env.example` sets `CLAUDE_USE_GLOBAL_AUTH=true`. That flag only satisfies the server's startup check: it tells Archon to rely on a `claude /login` session, and a fresh container has none. Set a token or key. When one is set, Archon uses it whatever the flag says. See [AI Assistants](/getting-started/ai-assistants/) for every provider.
+With no token or key set, Claude falls back to a `claude /login` session, and a fresh container has none. Set a token or key. See [AI Assistants](/getting-started/ai-assistants/) for every provider.
 
 ### Server, domain and database
 
@@ -303,7 +303,7 @@ docker compose exec -u appuser -e HOME=/home/appuser app gh auth login
 ```
 
 - With `GH_TOKEN` set and GitHub App mode off, every start resets Git's `https://github.com` credential helper to one that uses `GH_TOKEN`. A helper written by `gh auth login` applies only without `GH_TOKEN`.
-- In [GitHub App mode](/adapters/github-app-setup/) (`GITHUB_APP_ID`, a private key and `WEBHOOK_SECRET` set, `GITHUB_TOKEN` unset), startup removes only the PAT helper that the entrypoint wrote earlier. An incomplete App configuration leaves it in place. Other helpers are yours and stay.
+- In [GitHub App mode](/adapters/github-app-setup/) (`GITHUB_APP_ID`, a private key and `WEBHOOK_SECRET` set, `GH_TOKEN` and `GITHUB_TOKEN` unset), startup removes only the PAT helper that the entrypoint wrote earlier. An incomplete App configuration leaves it in place. Other helpers are yours and stay.
 - The entrypoint reads these variables from the container environment, not from `/.archon/.env`. Keep `GITHUB_APP_ID`, `GITHUB_APP_PRIVATE_KEY` or `GITHUB_APP_PRIVATE_KEY_PATH`, `WEBHOOK_SECRET`, `GITHUB_TOKEN` and `GH_TOKEN` in the compose `.env`. If they are only in `/.archon/.env`, the server runs in App mode while clones keep using the old PAT.
 - Delete an empty `GH_TOKEN=` line to use the container's `gh` login. The forge refuses an empty `GH_TOKEN` when `GITHUB_TOKEN` is unset, rather than fall back to the stored login.
 
@@ -386,9 +386,9 @@ Use the same profiles you deployed with. The app applies schema changes on start
 
 ## Troubleshooting
 
-### App exits with `no_ai_credentials`
+### Startup logs `agent_credential_not_checked`
 
-The server found no Claude credential and no Codex credential. The log's `checked` field lists the env names it accepts for each provider. Set one of them; the Codex setup alternative needs two values, `ARCHON_CODEX_ID_TOKEN` and `ARCHON_CODEX_ACCESS_TOKEN`. See [AI credentials](#ai-credentials).
+The server sees no key or token in its env for that agent. It still starts; the warning's `checked` field lists the env names the agent reads. The agent may still authenticate through its own login, which the server does not check at startup: the four `ARCHON_CODEX_*` values become a Codex login when the container starts, so Codex warns here and still runs. A run whose agent cannot authenticate is refused before it starts. To check an agent's login, use **Check** on its card in **Settings**. See [AI credentials](#ai-credentials).
 
 ### Caddy fails with "not a directory"
 

@@ -37,7 +37,7 @@ import {
   mockUpdateConversation,
   operator,
 } from '../test/orchestrator-agent-harness';
-import { handleRegisterProject } from './project-commands';
+import { handleRegisterProject, handleRemoveProject } from './project-commands';
 import { handleMessage } from './orchestrator-agent';
 import { buildOrchestratorSystemAppend } from './prompt-builder';
 
@@ -515,6 +515,13 @@ describe('handleMessage — legacy registration recovery', () => {
     expect(messages).toContain('container-one');
     expect(messages).toContain('archon isolation cleanup 0');
     expect(messages).not.toContain('removed.');
+  });
+
+  test('remove-project rethrows an unexpected error instead of replying with it', async () => {
+    mockListCodebases.mockResolvedValue([makeNamedCodebase('my-app')]);
+    const unexpected = new Error('internal: connection reset by peer');
+    mockDeleteCodebase.mockRejectedValueOnce(unexpected);
+    await expect(handleRemoveProject('/remove-project my-app')).rejects.toBe(unexpected);
   });
 
   test('update and removal remain available for legacy registrations', async () => {

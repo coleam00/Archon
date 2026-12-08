@@ -21,7 +21,7 @@ Timing describes the attempt's start and observed duration. Lifecycle describes 
 
 ## Measurements and accounting
 
-A measurement is either a reported value (`source: provider`) or explicitly unavailable. A genuine reported zero is a value; absence never becomes zero. `startNodeExecution` initializes availability from provider capabilities: `unsupported` means the provider declares no support, `not_reported` means support is declared but no value arrived, `unknown` means support is undeclared, and `not_applicable` means no provider call happened: the node has no provider, or the attempt failed before calling it. `finishNodeExecution` retains availability for omitted observations and marks rejected token or non-finite numeric observations `invalid`. An explicit provider `tokensUnknown` signal marks token accounting `incomplete`: at least one paid interval cannot be counted, so retries, resumed loops, and run or fan-out totals stay unavailable while cost continues to accumulate. Ordinary omitted measurements do not invalidate a token total.
+A measurement is either a reported value (`source: provider`) or explicitly unavailable. A genuine reported zero is a value; absence never becomes zero. `startNodeExecution` initializes availability from provider capabilities: `unsupported` means the provider declares no support, `not_reported` means support is declared but no value arrived, `unknown` means support is undeclared, and `not_applicable` means no provider call happened: the node has no provider, or the attempt failed before calling it. `finishNodeExecution` retains availability for omitted observations and marks rejected token observations, a non-finite turn count, and a negative or non-finite cost `invalid`. An explicit provider `tokensUnknown` signal marks token accounting `incomplete`: at least one paid interval cannot be counted, so retries, resumed loops, and run or fan-out totals stay unavailable while cost continues to accumulate. Ordinary omitted measurements do not invalidate a token total.
 
 The [provider capability matrix](/reference/provider-capabilities/) is the per-provider reporting reference. Support does not guarantee a value on every result or complete nested-agent usage. Archon does not estimate cost or infer turns from event counts.
 
@@ -1328,6 +1328,11 @@ Presence is relative to the containing object: a required child of an optional p
 | `invalidating_deps[]` | `string` | item | — |
 | `aggregate` | `boolean` | optional | — |
 | `iteration` | `number` | optional | — |
+| `nodeId` | `string` | optional | — |
+| `retry_class` | `string` | optional | — |
+| `retry_attempt` | `number` | optional | — |
+| `max_retries` | `number` | optional | — |
+| `delay_ms` | `number` | optional | — |
 | `output_type` | `string` | optional | — |
 | `status` | `string` | optional | — |
 | `maxIterations` | `number` | optional | — |
