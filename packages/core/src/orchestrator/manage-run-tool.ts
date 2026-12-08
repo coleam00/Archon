@@ -17,7 +17,7 @@ import {
 import { attentionLabelKeySchema, attentionLabelsSchema } from '@archon/workflows/schemas/dag-node';
 import { z } from 'zod';
 import { spellWorkflowCommand, type WorkflowCommandSurface } from '@archon/workflows/deps';
-import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
+import type { RunAttention, WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import { toError } from '../utils/error';
 import {
   CancelRefusedError,
@@ -337,32 +337,40 @@ function formatRunSummary(run: WorkflowRun): string[] {
  */
 function formatAttentionFacts(run: WorkflowRun): string[] {
   const attention = runAttention(run);
-  if (attention?.kind === 'attention') {
-    const parts = [
-      `occurrence: ${attention.occurrence}`,
-      `form: ${attention.form}`,
-      ...attentionChoiceSummary(attention),
-      // The shared lines spell multi_select as a CLI command; this tool takes the ids itself.
-      ...(attention.form === 'multi_select'
-        ? ['answer with this tool: action=respond, decisions=<JSON array of option ids>']
-        : []),
-    ];
-    const wait = pausedAttentionWait(run);
-    if (wait !== undefined) {
-      const labels = Object.entries(attentionLabels(wait));
-      if (labels.length > 0)
-        parts.push(`labels: ${labels.map(([key, value]) => `${key}=${value}`).join(', ')}`);
-      parts.push(`revision: ${String(attentionRevision(wait))}`);
-    }
-    return parts;
-  }
-  if (attention?.kind !== 'awaiting_response') return [];
-  const parts = [`occurrence: ${attention.occurrence}`];
+  if (attention?.kind === 'attention') return attentionWaitFacts(run, attention);
+  if (attention?.kind === 'awaiting_response')
+    return [`occurrence: ${attention.occurrence}`, ...loopGateFacts(run)];
+  return [];
+}
+
+function attentionWaitFacts(
+  run: WorkflowRun,
+  attention: Extract<RunAttention, { kind: 'attention' }>
+): string[] {
+  const parts = [
+    `occurrence: ${attention.occurrence}`,
+    `form: ${attention.form}`,
+    ...attentionChoiceSummary(attention),
+    // The shared lines spell multi_select as a CLI command; this tool takes the ids itself.
+    ...(attention.form === 'multi_select'
+      ? ['answer with this tool: action=respond, decisions=<JSON array of option ids>']
+      : []),
+  ];
+  const wait = pausedAttentionWait(run);
+  if (wait === undefined) return parts;
+  const labels = Object.entries(attentionLabels(wait));
+  if (labels.length > 0)
+    parts.push(`labels: ${labels.map(([key, value]) => `${key}=${value}`).join(', ')}`);
+  parts.push(`revision: ${String(attentionRevision(wait))}`);
+  return parts;
+}
+
+/** An interactive loop's state at its gate: the iteration, its signal and its output. */
+function loopGateFacts(run: WorkflowRun): string[] {
   const gate = run.metadata.approval;
-  if (!isApprovalContext(gate) || gate.type !== 'interactive_loop') return parts;
+  if (!isApprovalContext(gate) || gate.type !== 'interactive_loop') return [];
   const excerpt = (gate.signaledOutput ?? '').trim().slice(0, 300);
   return [
-    ...parts,
     `loop iteration: ${String(gate.iteration ?? '?')}`,
     `completionSignaled: ${gate.completionSignaled === true ? 'true' : 'false'}`,
     ...(gate.completionSignaled === true
