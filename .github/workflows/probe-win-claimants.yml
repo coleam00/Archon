@@ -11,5 +11,5 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: '1.4.5'
-      - name: Clock agreement
-        run: bun probe/clock.ts
+      - name: Process times
+        run: bun probe/times.ts
