@@ -296,7 +296,7 @@ nodes:
 
 The node reads, in order:
 
-1. **Its own earlier round in this loop invocation.** Round two continues round one's session in place: it is the same run and the same node.
+1. **Its own earlier round in this loop invocation.** Round two continues round one's session in place: it is the same run and the same node. Because nothing is forked, a retry of round two, or a structured-output correction in it, continues after the failed attempt rather than from where round two started.
 2. **Otherwise, the run's item.** The newest session this workflow and node left on the run's item, in whichever run, is forked. The earlier run's session stays as it was, so two runs never append to one session. The node's path names it (`deliver.build` inside the group above), so a differently named node, or the same name in another workflow, never shares it.
 3. **Otherwise, a fresh session.** This includes a run with no item, and every run on the file store, which has no items. Inside a loop, such a node still continues between rounds.
 

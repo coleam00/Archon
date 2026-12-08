@@ -39,11 +39,7 @@ import {
   type LoopRun,
   type LoopState,
 } from './loop-state';
-import {
-  runIterationAttempts,
-  type IterationFailed,
-  type IterationReply,
-} from './iteration-stream';
+import { runIterationAttempts, type IterationReply } from './iteration-stream';
 
 /**
  * Run one loop iteration. Returns the node's result when the iteration ends the node —

@@ -186,7 +186,7 @@ export async function runAttemptsWithRetry<R>(
   attempt: { run: () => Promise<R>; failure: (result: R) => RetryableFailure | undefined },
   iteration?: number
 ): Promise<RetriedAttempts<R>> {
-  const { node, workflowRun, store, stepName } = target;
+  const { workflowRun, store, stepName } = target;
   // Once a rate-limited failure is seen, the budget widens to RATE_LIMIT_MAX_RETRIES
   // for the rest of the loop (#2706): load-shedding windows are minutes-scale, so the
   // node's own short maxRetries would exhaust before the provider recovers.

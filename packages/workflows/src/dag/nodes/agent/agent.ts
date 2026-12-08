@@ -21,7 +21,7 @@ import {
 } from '../../run-context';
 import type { ResumeFork } from '../../resume-lineage';
 import { substituteLoopBodyText } from '../../loop-scope';
-import { slotWaitRecorder } from '../../ai-turn';
+import { attemptSessionRequest, slotWaitRecorder } from '../../ai-turn';
 import { bindAgentNode, type AgentBinding } from './agent-binding';
 import { loadAgentPrompt } from './agent-prompt';
 import { createAttemptState, type AgentAttemptState, type AgentPassContext } from './agent-stream';
@@ -188,7 +188,7 @@ export async function executeAgentNode(
     resumeSessionId: session.resumeSessionId,
     forksNamedSource: session.resumeIntent === 'source-fork',
   });
-  if (verdict.kind === 'failed') {
+  if (verdict.kind !== 'accepted') {
     const { failure } = verdict;
     return failAgentNode(
       failure.failureKind === 'cancelled' ? failure.error : withMcpDiagnostic(failure.error),
@@ -287,7 +287,6 @@ function attemptQueryOptions(
   { resumeSessionId, resumeIntent }: AttemptSession,
   abortController: AbortController
 ): SendQueryOptions {
-  const shouldForkSession = resumeSessionId !== undefined && resumeIntent !== 'owner-continuation';
   const loadMcp = nodeMcp.kind === 'load' || nodeMcp.kind === 'missing';
   const declaredSkills = nodeSkills.names !== undefined;
   return {
@@ -303,11 +302,7 @@ function attemptQueryOptions(
         }
       : {}),
     abortSignal: abortController.signal,
-    ...(resumeIntent === 'owner-continuation'
-      ? { forkSession: false }
-      : shouldForkSession
-        ? { forkSession: true }
-        : {}),
+    ...attemptSessionRequest(resumeSessionId, resumeIntent),
   };
 }
 

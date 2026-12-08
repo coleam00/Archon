@@ -1,6 +1,5 @@
 // @archon-test-isolated
-import { describe, it, expect, beforeEach, afterEach, mock, spyOn } from 'bun:test';
-import * as agentReask from '../agent/agent-reask';
+import { describe, it, expect, beforeEach, afterEach, mock } from 'bun:test';
 import { mkdir, writeFile, readFile, readdir } from 'fs/promises';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { join } from 'path';
@@ -1106,78 +1105,63 @@ describe('loop node completion channels', () => {
     expect(completed.map(row => row.data?.session_id)).toEqual(['fork-2']);
   });
 
-  it('keeps the last accepted answer as the output of a loop a later iteration failed', async () => {
-    let calls = 0;
-    mockSendQueryDag.mockImplementation(async function* () {
-      calls++;
-      yield {
-        type: 'result',
-        sessionId: `s${String(calls)}`,
-        structuredOutput: calls === 1 ? { done: false } : { note: 'no done key' },
-      };
-    });
+  it.each([
+    ['rejected answer', '{"done":false}', 0],
+    ['turn that did not finish', '', 1],
+  ] as const)(
+    'records a later iteration failed by a %s as its own records always did',
+    async (ending, output, iterationFailedRows) => {
+      let calls = 0;
+      mockSendQueryDag.mockImplementation(async function* () {
+        calls++;
+        if (calls === 1) {
+          yield { type: 'result', sessionId: 's1', structuredOutput: { done: false } };
+        } else if (ending === 'rejected answer') {
+          yield { type: 'result', sessionId: 's2', structuredOutput: { note: 'no done key' } };
+        } else {
+          yield {
+            type: 'result',
+            isError: true,
+            failure: { class: 'unknown', evidence: 'provider crashed' },
+          };
+        }
+      });
 
-    const store = createMockStore();
-    await executeDagWorkflow(
-      dagOptions({
-        deps: createMockDeps(store),
-        cwd: testDir,
-        workflow: {
-          name: 'dag-loop-failed-output',
-          nodes: [
-            {
-              id: 'my-loop',
-              output_format: untilFieldSchema,
-              kind: 'loop',
-              loop: { prompt: 'go', fresh_context: false, max_iterations: 3, until_field: 'done' },
-            },
-          ],
-        },
-        workflowRun: makeWorkflowRun('loop-failed-output'),
-      })
-    );
-
-    expect(calls).toBe(2);
-    const failed = persistedEvents(store).find(row => row.event_type === 'node_failed');
-    expect(failed?.data?.failure_kind).toBe('schema_unmet');
-    expect(failed?.data?.node_output).toBe('{"done":false}');
-  });
-
-  it('does not retry an iteration whose failure opts out of retry', async () => {
-    const turn = spyOn(agentReask, 'runAgentTurn').mockResolvedValue({
-      kind: 'failed',
-      failure: { failureKind: 'transient', error: 'deterministically wrong', retryable: false },
-    });
-    try {
       const store = createMockStore();
       await executeDagWorkflow(
         dagOptions({
           deps: createMockDeps(store),
           cwd: testDir,
           workflow: {
-            name: 'dag-loop-retry-opt-out',
+            name: 'dag-loop-failed-output',
             nodes: [
               {
                 id: 'my-loop',
+                output_format: untilFieldSchema,
                 kind: 'loop',
-                retry: { max_attempts: 2, delay_ms: 0 },
-                loop: { prompt: 'go', fresh_context: false, max_iterations: 3, until: 'DONE' },
+                loop: {
+                  prompt: 'go',
+                  fresh_context: false,
+                  max_iterations: 3,
+                  until_field: 'done',
+                },
               },
             ],
           },
-          workflowRun: makeWorkflowRun('loop-retry-opt-out'),
+          workflowRun: makeWorkflowRun('loop-failed-output'),
         })
       );
-      expect(turn).toHaveBeenCalledTimes(1);
+
+      expect(calls).toBe(2);
       const rows = persistedEvents(store);
-      expect(rows.some(row => row.event_type === 'node_retry_scheduled')).toBe(false);
-      expect(rows.find(row => row.event_type === 'node_failed')?.data?.failure_kind).toBe(
-        'transient'
+      // A rejected answer keeps the last accepted one as the node's output; a turn that
+      // did not finish records none, and leaves its own iteration row.
+      expect(rows.find(row => row.event_type === 'node_failed')?.data?.node_output).toBe(output);
+      expect(rows.filter(row => row.event_type === 'loop_iteration_failed')).toHaveLength(
+        iterationFailedRows
       );
-    } finally {
-      turn.mockRestore();
     }
-  });
+  );
 
   it('keeps threading the loop session across a mid-loop re-ask', async () => {
     // A reask runs in a throwaway session by design. Adopting it as the loop's

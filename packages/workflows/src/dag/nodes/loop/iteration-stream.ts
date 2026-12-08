@@ -1,4 +1,4 @@
-import { slotWaitRecorder } from '../../ai-turn';
+import { attemptSessionRequest, slotWaitRecorder } from '../../ai-turn';
 import { createStallMessenger } from '../../../stall-message';
 import { serializeNodeOutput, type NodeExecutionResult } from '../../../node-record-serialization';
 import { STEP_IDLE_TIMEOUT_MS } from '../../../utils/idle-timeout';
@@ -60,8 +60,8 @@ function failed(result: NodeExecutionResult): IterationFailed {
  *
  * What is the loop's own: session threading across iterations (every attempt resumes the
  * session the previous iteration ended in, never one a failed attempt reported), completion
- * tags stripped from streamed text, a `loop_iteration_failed` row per failed attempt, and the
- * node's failure record with its `loopIterations`.
+ * tags stripped from streamed text, a `loop_iteration_failed` row per attempt that did not
+ * finish, and the node's failure record with its `loopIterations`.
  */
 export async function runIterationAttempts(
   run: LoopRun,
@@ -86,7 +86,7 @@ export async function runIterationAttempts(
       run.retryConfig,
       {
         run: () => runIterationAttempt(run, state, { i, iterationStart, resumeSessionId }),
-        failure: ({ verdict }) => (verdict.kind === 'failed' ? verdict.failure : undefined),
+        failure: ({ verdict }) => (verdict.kind === 'accepted' ? undefined : verdict.failure),
       },
       i
     );
@@ -128,25 +128,28 @@ export async function runIterationAttempts(
   if (failure.failureKind === 'cancelled') {
     return failed(await stoppedDuringStream(run, state, i, turn.stopStatus));
   }
+  const extras = {
+    failureKind: failure.failureKind,
+    ...(failure.providerFailure !== undefined ? { providerFailure: failure.providerFailure } : {}),
+    ...loopSpend(state),
+    loopIterations: i,
+    data: { iteration: i },
+  };
+  // A rejected answer leaves the node's output at the last answer it accepted; its message
+  // already names the iteration. A turn that did not finish is recorded with no output.
   return failed(
-    await failLoopNode(
-      ctx,
-      node.id,
-      state,
-      `Loop iteration ${String(i)} failed: ${failure.error}`,
-      {
-        failureKind: failure.failureKind,
-        ...(failure.providerFailure !== undefined
-          ? { providerFailure: failure.providerFailure }
-          : {}),
-        // A failed iteration accepted nothing, so the node's output stays the last answer
-        // it accepted, as on exhaustion.
-        output: state.lastOutput,
-        ...loopSpend(state),
-        loopIterations: i,
-        data: { iteration: i },
-      }
-    )
+    verdict.kind === 'rejected'
+      ? await failLoopNode(ctx, node.id, state, failure.error, {
+          ...extras,
+          output: state.lastOutput,
+        })
+      : await failLoopNode(
+          ctx,
+          node.id,
+          state,
+          `Loop iteration ${String(i)} failed: ${failure.error}`,
+          extras
+        )
   );
 }
 
@@ -186,6 +189,8 @@ async function runIterationAttempt(
     };
   }
   foldAttempt(run, state, turn);
+  // A turn that did not finish leaves a row; a rejected answer is reported by the retry
+  // that follows it or by the node's failure.
   if (verdict.kind === 'failed' && verdict.failure.failureKind !== 'cancelled') {
     recordIterationFailed(run, i, verdict.failure.error, Date.now() - iterationStart);
   }
@@ -267,11 +272,8 @@ async function stoppedDuringStream(
  * no iteration text, and a stale session that is replaced is announced, since no
  * cold-resume warning follows a loop iteration.
  *
- * An attempt that continues the previous iteration forks its session where the provider can,
- * so the session it resumes is never changed by the attempt. A retry then resumes exactly what
- * the first attempt resumed, without the failed attempt's work or correction (a same-session
- * correction continues the attempt's own fork, never the source). A provider without forks
- * resumes the session in place.
+ * An attempt resumes the previous iteration's session as `attemptSessionRequest` asks, so a
+ * retry resumes what the first attempt resumed.
  */
 function iterationTurn(
   run: LoopRun,
@@ -294,9 +296,7 @@ function iterationTurn(
       ...run.resolvedOptions,
       env: run.iterationEnv,
       abortSignal: abortController.signal,
-      ...(resumeSessionId !== undefined && run.capabilities.sessionFork === true
-        ? { forkSession: true }
-        : {}),
+      ...attemptSessionRequest(resumeSessionId, 'ordinary'),
     },
     attemptEvents: run.attemptEvents,
     nodeContext: run.msgContext,
