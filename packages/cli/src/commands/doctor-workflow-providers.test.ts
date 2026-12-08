@@ -391,6 +391,14 @@ test.each([
     {},
     true,
   ],
+  [
+    'the install default under a user-scope default',
+    'fixture-pi',
+    '',
+    undefined,
+    { defaultProvider: 'fixture' },
+    true,
+  ],
   ['nothing, but a workflow file did not load', 'fixture', '', '  - id: invalid\n', {}, false],
 ] as const)(
   'a provider selected by %s is diagnosed and its failure fails doctor',

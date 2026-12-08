@@ -27,7 +27,8 @@ interface WorkflowChecks {
   providers: CheckResult;
   allowEmptyProviderInventory: boolean;
   /**
-   * The providers this install selects as doctor sees it: the effective default, every
+   * The providers this install selects as doctor sees it: the install default and the
+   * user-scope default, every
    * provider a tier or alias binds, and every provider a discovered workflow node resolves
    * to. `undefined` when doctor cannot know (a workflow file did not load, the stored
    * preferences cannot be used, or a workflow did not resolve); the caller then diagnoses
@@ -175,8 +176,11 @@ function resolveSelectedProviders(
   workflows: Discovered['workflows'],
   aiProfile: ResolvedAiProfile
 ): ProviderSelection {
+  // Both defaults count: a user-scope default rebinds tiers and aliases, but a workflow
+  // without its own provider still runs on the install default, `config.assistant`.
   const selected = new Set<string>(
     [
+      config.assistant,
       aiProfile.defaultProvider,
       ...Object.values(aiProfile.aliases).map(alias => alias.provider),
     ].filter((id): id is string => id !== undefined)
