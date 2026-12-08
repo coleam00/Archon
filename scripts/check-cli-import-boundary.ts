@@ -235,6 +235,7 @@ try {
     'packages/paths/src/log-error-serializer.ts',
     'packages/paths/src/logger.ts',
     'packages/paths/src/markdown-discovery.ts',
+    'packages/paths/src/missing-path.ts',
     'packages/paths/src/project-paths.ts',
     'packages/paths/src/run-paths.ts',
     'packages/paths/src/source-tree-paths.ts',
