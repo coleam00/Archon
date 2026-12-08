@@ -218,14 +218,14 @@ export async function startServer(opts: ServerOptions = {}): Promise<void> {
   let adapters = NO_PLATFORM_ADAPTERS;
   if (opts.skipPlatformAdapters) getLog().info('platform_adapters_skipped');
   else adapters = await startPlatformAdapters(adapterContext);
-  // In App mode, runs and the server's own git get their tokens from a loopback-only
-  // source, never from the public listener below.
-  if (adapters.githubAppAuthProvider) startGitCredentialSource(adapters.githubAppAuthProvider);
 
   // Fail fast on a misconfigured web-auth secret before binding a socket: when
   // web auth is enabled, BETTER_AUTH_SECRET must be long enough to be a real
   // signing key. No-op when web auth is disabled.
   assertWebAuthAtBoot();
+  // In App mode, runs and the server's own git get their tokens from a loopback-only
+  // source, never from the public listener below.
+  if (adapters.githubAppAuthProvider) startGitCredentialSource(adapters.githubAppAuthProvider);
 
   const app = new OpenAPIHono({ defaultHook: validationErrorHook });
   const port = opts.port ?? (await getPort());

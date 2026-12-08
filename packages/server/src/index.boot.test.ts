@@ -358,13 +358,14 @@ mock.module('./services/workflow-resume-service', () => ({
     throw new Error('No resume expected during boot');
   },
 }));
+const mockAssertWebAuthAtBoot = mock((): void => undefined);
 mock.module('./auth', () => ({
   getAuth: (): null => null,
   closeAuth: async (): Promise<void> => undefined,
   isWebAuthEnabled: (): boolean => false,
   // The real predicate, so telemetry is checked against the env it reads.
   installHasDistinctUsers: realInstallHasDistinctUsers,
-  assertWebAuthAtBoot: (): void => undefined,
+  assertWebAuthAtBoot: mockAssertWebAuthAtBoot,
   getSignupMode: (): 'disabled' => 'disabled',
   isArchonOwnedAuthPath: (): boolean => false,
 }));
@@ -758,6 +759,28 @@ describe('server platform composition', () => {
       ]);
     } finally {
       serveSpy.mockRestore();
+    }
+  });
+
+  test('a rejected web-auth configuration stops App startup before the credential source starts', async () => {
+    process.env.GITHUB_APP_ID = '123';
+    process.env.GITHUB_APP_PRIVATE_KEY = 'test-key';
+    process.env.WEBHOOK_SECRET = 'test-webhook';
+    mockAssertWebAuthAtBoot.mockImplementationOnce(() => {
+      throw new Error('BETTER_AUTH_SECRET is too short');
+    });
+    const serveSpy = stubServe();
+    try {
+      const { startServer } = await import('./index');
+      await expect(startServer({ port: 12345 })).rejects.toThrow('BETTER_AUTH_SECRET');
+      expect(serveSpy).not.toHaveBeenCalled();
+      expect(process.env[GIT_CREDENTIAL_PORT_ENV]).toBeUndefined();
+      expect(process.env[GIT_CREDENTIAL_ENV_KEY]).toBeUndefined();
+    } finally {
+      serveSpy.mockRestore();
+      delete process.env.GITHUB_APP_ID;
+      delete process.env.GITHUB_APP_PRIVATE_KEY;
+      delete process.env.WEBHOOK_SECRET;
     }
   });
 
