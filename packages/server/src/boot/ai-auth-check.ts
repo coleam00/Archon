@@ -1,10 +1,9 @@
-import { formatCodexSetupDeprecation } from '@archon/providers/codex/setup-env';
 import {
   CLAUDE_BOOT_CHECKED,
   CLAUDE_CREDENTIAL_ENV,
   hasClaudeBootAuthPosture,
 } from './claude-auth-posture';
-import { CODEX_BOOT_CHECKED, readCodexBootAuth } from './codex-auth-posture';
+import { CODEX_BOOT_CHECKED, hasCodexBootAuth } from './codex-auth-posture';
 
 export interface BootLogEvent {
   level: 'fatal' | 'warn';
@@ -21,16 +20,9 @@ export function checkAiAuth(
   envFile: string | undefined
 ): { events: BootLogEvent[]; exit: boolean } {
   const hasClaude = hasClaudeBootAuthPosture(env);
-  const codex = readCodexBootAuth(env);
+  const hasCodex = hasCodexBootAuth(env);
   const events: BootLogEvent[] = [];
-  if (codex.deprecated.length > 0) {
-    events.push({
-      level: 'warn',
-      fields: { hint: formatCodexSetupDeprecation(codex.deprecated) },
-      msg: 'codex_setup_env_deprecated',
-    });
-  }
-  if (!hasClaude && !codex.hasCredentials) {
+  if (!hasClaude && !hasCodex) {
     events.push({
       level: 'fatal',
       fields: {
@@ -54,7 +46,7 @@ export function checkAiAuth(
       msg: 'claude_credentials_missing',
     });
   }
-  if (!codex.hasCredentials) {
+  if (!hasCodex) {
     events.push({
       level: 'warn',
       fields: { checked: CODEX_BOOT_CHECKED },
