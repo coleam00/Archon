@@ -1,11 +1,5 @@
 import { createLogger } from '@archon/paths';
-import {
-  foldDagUsageRecord,
-  foldDeferredUsage,
-  newDagUsageFold,
-  type DagUsageFold,
-} from './dag-usage-fold';
-import { readNodeRecordEvent } from './node-record-reader';
+import { foldUsageHistory, type DagUsageFold } from './dag-usage-fold';
 import { DEFERRED_NODE_USAGE_EVENT_TYPE } from './node-record-serialization';
 import {
   aggregateUsageReports,
@@ -45,18 +39,6 @@ interface UsageHistory {
 }
 
 /**
- * What a warning may carry about a record that failed to decode. A JSON.parse error's message
- * quotes the rejected text, which may be a user's, so only its name is logged, also when a
- * reader wrapped it as a cause. A validation error names the field that failed, never its value.
- */
-function decodeFailure(error: unknown): Record<string, unknown> {
-  const cause = error instanceof Error ? error.cause : undefined;
-  const parse =
-    error instanceof SyntaxError ? error : cause instanceof SyntaxError ? cause : undefined;
-  return parse === undefined ? { err: error } : { errorName: parse.name };
-}
-
-/**
  * What a warning may carry about a store read that failed. The store logs the cause at its own
  * boundary, and the error it rethrows carries that message, which can quote a row's text.
  */
@@ -68,28 +50,12 @@ function storeReadFailure(error: unknown): Record<string, unknown> {
 type EvidenceReport = { evidence: UsageEvidence };
 
 function readHistory(run: WorkflowRun, events: readonly WorkflowEventRow[]): UsageHistory {
-  const fold = newDagUsageFold(run.id);
-  const limitations: UsageLimitation[] = [];
-  for (const event of events) {
-    if (!event.step_name) {
-      limitations.push({ runId: run.id, reason: 'record_unreadable' });
-      continue;
-    }
-    const row = { ...event, step_name: event.step_name };
-    try {
-      if (row.event_type === DEFERRED_NODE_USAGE_EVENT_TYPE) foldDeferredUsage(fold, row);
-      else {
-        const record = readNodeRecordEvent(row);
-        if (record !== undefined) foldDagUsageRecord(fold, row, record);
-      }
-    } catch (error) {
-      getLog().warn(
-        { ...decodeFailure(error), workflowRunId: run.id, path: row.step_name },
-        'run_usage.record_unreadable'
-      );
-      limitations.push({ runId: run.id, path: row.step_name, reason: 'record_unreadable' });
-    }
-  }
+  const fold = foldUsageHistory(events, run.id);
+  const limitations = fold.unreadable.map(({ path }) => ({
+    runId: run.id,
+    ...(path === undefined ? {} : { path }),
+    reason: 'record_unreadable' as const,
+  }));
   return { run, fold, limitations };
 }
 

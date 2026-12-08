@@ -7,6 +7,8 @@ import { finishNodeExecution, newNodeInvocation, startNodeExecution } from './no
 import { serializeDeferredNodeUsage, serializeNodeStateRecord } from './node-record-serialization';
 import type { WorkflowRun } from './schemas/workflow-run';
 import { makeRun, opsCwd } from './engine-contract-fixtures';
+import { foldDagResumeSnapshot } from './dag-resume-snapshot';
+import { serializeRunUsage } from './schemas/run-usage';
 
 // `makeRun` gives each run a real checkout; this file removes it.
 afterAll(() => removeTempTree(opsCwd()));
@@ -232,6 +234,31 @@ describe('strict usage history reads', () => {
     });
     expect(bad.coverage.usd.state).not.toBe('complete');
     expect(good.coverage.usd.state).toBe('complete');
+  });
+
+  // Terminal telemetry stores the cost foldDagResumeSnapshot gives, and compose fan-out resume
+  // reads its prior usage from the same snapshot, so the snapshot stands for both here. The row
+  // is JSON that fails its record check: a row that is not JSON never reaches this reader, since
+  // the strict history read refuses it (see 'preserves totals ... when its strict read fails').
+  it('gives resume and the report the same partial total past an unreadable deferred usage row', async () => {
+    const build = agentEvent('one');
+    const unreadable: WorkflowEventRow = {
+      ...build,
+      id: 'one-unreadable',
+      step_name: 'review',
+      event_type: 'node_deferred_usage',
+      data: { child_usage: 'unreadable' },
+    };
+    const snapshot = await foldDagResumeSnapshot([build, unreadable], 'one');
+    expect(snapshot).toMatchObject({ costUsd: 0.25, costPartial: true });
+    const root = run('one', serializeRunUsage(snapshot));
+    const report = await readRunUsageReport(source([root], [build, unreadable]).store, root);
+    expect(report.totals.usd).toBe(0.25);
+    expect(report.coverage.usd.state).toBe('partial');
+    expect(report.coverage.usd.gaps).toContainEqual({
+      path: 'review',
+      reason: 'record_unreadable',
+    });
   });
 
   it('names deferred usage without a path', async () => {

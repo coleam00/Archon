@@ -2,14 +2,13 @@ import { readFile } from 'node:fs/promises';
 import { createLogger } from '@archon/paths';
 import {
   countedUsage,
-  foldDagUsageRecord,
-  foldDeferredUsage,
+  foldUsageRow,
   newDagUsageFold,
   type DagUsageEventRow,
   type DagUsageFold,
 } from './dag-usage-fold';
 import type { FanOutInstanceSnapshot } from './fan-out-identity';
-import { nodeInvocationKey, readNodeRecordEvent } from './node-record-reader';
+import { nodeInvocationKey, type ReadNodeRecordEvent } from './node-record-reader';
 import {
   DEFERRED_NODE_USAGE_EVENT_TYPE,
   type SerializedNodeData,
@@ -136,16 +135,17 @@ export const DAG_RESUME_EVENT_TYPES = [
 const dagResumeEventTypes = new Set<string>(DAG_RESUME_EVENT_TYPES);
 
 type FoldedRow = DagResumeEvent & { step_name: string };
-type NodeRecord = NonNullable<ReturnType<typeof readNodeRecordEvent>>;
+type NodeRecord = ReadNodeRecordEvent;
 
 function isFoldedRow(row: DagResumeEvent): row is FoldedRow {
   return Boolean(row.step_name) && dagResumeEventTypes.has(row.event_type);
 }
 
-/** The row's data, or undefined after a warn when its JSON cannot be parsed. */
-function parseRowData(fold: ResumeFold, row: FoldedRow): Record<string, unknown> | undefined {
+function foldFanOutInstances(fold: ResumeFold, row: FoldedRow): void {
+  if (fold.fanOutSnapshots.has(row.step_name)) return;
+  let rawData: Record<string, unknown>;
   try {
-    return typeof row.data === 'string' ? JSON.parse(row.data) : (row.data ?? {});
+    rawData = typeof row.data === 'string' ? JSON.parse(row.data) : (row.data ?? {});
   } catch (parseErr) {
     // A JSON.parse error message quotes the rejected input, which may hold user text.
     getLog().warn(
@@ -157,34 +157,10 @@ function parseRowData(fold: ResumeFold, row: FoldedRow): Record<string, unknown>
       },
       'db.workflow_dag_node_output_parse_failed'
     );
-    return undefined;
+    return;
   }
-}
-
-function foldFanOutInstances(fold: ResumeFold, row: FoldedRow): void {
-  const rawData = parseRowData(fold, row);
-  if (rawData === undefined || fold.fanOutSnapshots.has(row.step_name)) return;
   const snapshots = parseFanOutSnapshots(rawData.instances);
   if (snapshots !== undefined) fold.fanOutSnapshots.set(row.step_name, snapshots);
-}
-
-function readRecord(
-  fold: ResumeFold,
-  row: FoldedRow,
-  rawData: Record<string, unknown>
-): NodeRecord | undefined {
-  try {
-    return readNodeRecordEvent({
-      workflow_run_id: fold.runId,
-      step_name: row.step_name,
-      event_type: row.event_type,
-      data: rawData,
-    });
-  } catch (parseErr) {
-    throw new Error(`Invalid node execution record for '${row.step_name}' in run ${fold.runId}`, {
-      cause: parseErr,
-    });
-  }
 }
 
 function foldAgentAttempt(fold: ResumeFold, record: NodeRecord): void {
@@ -336,15 +312,25 @@ async function foldNodeRow(fold: ResumeFold, row: FoldedRow): Promise<void> {
   // carries no output (or its data cannot be recovered). Only success restores it.
   fold.completedNodeOutputs.delete(row.step_name);
   fold.failedNodes.delete(row.step_name);
-  const rawData = parseRowData(fold, row);
-  if (rawData === undefined) return;
-  const record = readRecord(fold, row, rawData);
+  const read = foldUsageRow(fold, row);
+  if (!read.readable) {
+    // A completion that is JSON but fails its record check refuses resume rather than replay
+    // its side effects. Data that is not JSON at all reruns the node; the reader already
+    // marked cost partial, and the budget fails closed on the attempt it can no longer see.
+    if (read.failure === 'invalid') {
+      throw new Error(`Invalid node execution record for '${row.step_name}' in run ${fold.runId}`, {
+        cause: read.error,
+      });
+    }
+    fold.budget.costUnavailable ??= { path: row.step_name, reason: 'incomplete' };
+    return;
+  }
+  const record = read.record;
   if (!record) return;
   foldAgentAttempt(fold, record);
   foldInvocation(fold, record);
   const data = record.data;
   recordPriorFailure(fold.failedNodes, row.event_type, row.step_name, data);
-  foldDagUsageRecord(fold, row, record);
   if (
     row.event_type !== 'node_completed' &&
     row.event_type !== 'node_skipped_prior_success' &&
@@ -365,7 +351,8 @@ async function foldRow(fold: ResumeFold, row: FoldedRow): Promise<void> {
       fold.budget.workUnits++;
       return;
     case DEFERRED_NODE_USAGE_EVENT_TYPE:
-      foldDeferredUsage(fold, row);
+      // An unreadable deferred row is accounting only: the reader marks cost partial.
+      foldUsageRow(fold, row);
       return;
     case 'fan_out_instances':
       foldFanOutInstances(fold, row);
@@ -378,7 +365,10 @@ async function foldRow(fold: ResumeFold, row: FoldedRow): Promise<void> {
 /**
  * Return completed node outputs and cumulative usage (tokens AND cost) for a workflow
  * run. Used by the DAG executor to restore state when resuming a failed run.
- * Throws on invalid execution records — caller owns the degradation policy.
+ * Throws on a node record that is JSON but fails validation; caller owns the degradation policy.
+ * Skips an unreadable usage row (a deferred-usage row, or a node row whose data is not JSON)
+ * and marks cost partial; a skipped node row also marks budget cost unavailable, and the node
+ * reruns.
  *
  * Both usage axes are summed from `node_completed`, `node_failed` and `node_deferred_usage`
  * rows, and only from rows whose `nodeCostScope` is their own spend. Failed rows contribute

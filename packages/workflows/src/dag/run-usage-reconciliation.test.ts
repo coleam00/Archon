@@ -24,7 +24,7 @@ import { serializeNodeStateRecord } from '../node-record-serialization';
 import { nodeExecutionMetadataSchema } from '../schemas/node-execution';
 import { USAGE_METRICS } from '../schemas/run-usage-report';
 import { serializeRunUsage } from '../schemas/run-usage';
-import { countedUsage, foldDagUsage } from '../dag-usage-fold';
+import { countedUsage, foldUsageHistory } from '../dag-usage-fold';
 import { buildRunUsageReport } from '../run-usage-report';
 import type { DagNode } from '../schemas';
 import type { RunChildWorkflowFn } from './child-run';
@@ -317,7 +317,7 @@ describe('usage reconciles across node shape × completion path', () => {
       })
     );
 
-    const fold = foldDagUsage(persistedEvents(store), runId);
+    const fold = foldUsageHistory(persistedEvents(store), runId);
     const result = buildRunUsageReport({ id: runId, metadata: {} }, fold);
     expect(result.totals).toEqual({ usd: null, inputTokens: null, outputTokens: null });
     for (const metric of USAGE_METRICS) {
@@ -363,7 +363,7 @@ describe('usage reconciles across node shape × completion path', () => {
     );
 
     expect(mockSendQueryDag).toHaveBeenCalledTimes(1);
-    const fold = foldDagUsage(persistedEvents(store), runId);
+    const fold = foldUsageHistory(persistedEvents(store), runId);
     const result = buildRunUsageReport(
       { id: runId, metadata: serializeRunUsage(countedUsage(fold)) },
       fold
@@ -413,7 +413,7 @@ describe('usage reconciles across node shape × completion path', () => {
     );
 
     expect(mockSendQueryDag).toHaveBeenCalledTimes(1);
-    const fold = foldDagUsage(persistedEvents(store), runId);
+    const fold = foldUsageHistory(persistedEvents(store), runId);
     const result = buildRunUsageReport(
       { id: runId, metadata: serializeRunUsage(countedUsage(fold)) },
       fold
