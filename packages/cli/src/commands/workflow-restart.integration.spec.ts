@@ -324,6 +324,45 @@ test('naming another workflow with --supersedes takes only the inputs typed for 
   expect(nextInputs()).toEqual({ note: 'x' });
 });
 
+const TYPED = `name: "@restart-typed"
+description: restart probe with typed inputs
+mutates_checkout: false
+inputs:
+  count: { required: true }
+  flag: { required: true }
+nodes:
+  - id: hold
+    wait: { attention: hold, form: approval }
+`;
+
+test("a restart keeps the numbers and booleans a binding recorded as the run's inputs", async () => {
+  const { repo, source, archonHome, rows } = setUp();
+  writeFileSync(join(source, '.archon', 'workflows', 'typed.yaml'), TYPED);
+  const first = await archon(archonHome, repo, ['run', '@restart-typed'], {
+    'no-worktree': true,
+    'workflow-source': source,
+    input: ['count=7', 'flag=true'],
+  });
+  expect(first.status, first.output).toBe(0);
+  const [started] = rows();
+  if (!started) throw new Error('The first run left no row');
+  // A binding start records the logical values beside the text map. The extra key stands
+  // for one a newer binary writes: the restart must read past it.
+  failBeforeCheckout(archonHome, started.id, {
+    inputs_values: { count: 7, flag: true },
+    written_by_a_newer_binary: { any: 'shape' },
+  });
+
+  const restarted = await archon(archonHome, repo, ['run'], { supersedes: started.id });
+  expect(restarted.status, restarted.output).toBe(0);
+  const next = rows().find(row => row.id !== started.id);
+  expect(next).toMatchObject({ status: 'paused', adopted_from_run_id: started.id });
+  expect(JSON.parse(next?.metadata ?? '{}')).toMatchObject({
+    inputs: { count: '7', flag: 'true' },
+    inputs_values: { count: 7, flag: true },
+  });
+});
+
 /** Two registered git repositories under one scratch home. */
 async function twoRepos() {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'archon-restart-')));

@@ -48,7 +48,7 @@ test('SQLite rejects legacy paths and preserves registration identity on explici
   const codebases = await import('./codebases');
   const conversations = await import('./conversations');
   const { handleMessage } = await import('../orchestrator/orchestrator-agent');
-  const project = await codebases.findCodebaseByName('Client "Ops"');
+  const project = (await codebases.listCodebases()).find(row => row.name === 'Client "Ops"');
   if (!project) throw new Error('Missing contract project');
   const conversation = await conversations.getOrCreateConversation('mock', 'legacy-repair');
   await conversations.updateConversation(conversation.id, { codebase_id: project.id });
@@ -199,7 +199,7 @@ test('SQLite repairs a legacy repository row from a subdirectory to its root and
   const conversations = await import('./conversations');
   const { handleMessage } = await import('../orchestrator/orchestrator-agent');
   const { resolveProjectPaths } = await import('@archon/workflows/run-paths');
-  const project = await codebases.findCodebaseByName('Client "Ops"');
+  const project = (await codebases.listCodebases()).find(row => row.name === 'Client "Ops"');
   if (!project) throw new Error('Missing contract project');
   const conversation = await conversations.getOrCreateConversation('mock', 'subdir-repair');
   await conversations.updateConversation(conversation.id, { codebase_id: project.id });
@@ -241,7 +241,7 @@ test('SQLite repair refuses a checkout another project already holds', async () 
   await verifyCodebasePathContract(db);
   const codebases = await import('./codebases');
   const { handleMessage } = await import('../orchestrator/orchestrator-agent');
-  const project = await codebases.findCodebaseByName('Client "Ops"');
+  const project = (await codebases.listCodebases()).find(row => row.name === 'Client "Ops"');
   if (!project) throw new Error('Missing contract project');
   const repoPath = await canonicalPath(join(root, 'held-repair', 'db'));
   await mkdir(join(repoPath, 'pkg'), { recursive: true });

@@ -4,7 +4,7 @@
 export { createGitHubAppAuthProvider } from './auth';
 export { AppNotInstalledError, AppPrivateKeyError, OutsideTokenReachError } from './errors';
 export { installCredentialHelper } from './credential-helper-install';
-export type { IGitHubAppAuthProvider } from './types';
+export type { IGitHubAppAuthProvider, TokenProject } from './types';
 export { loadGitHubAppConfig, resolveGitHubTokenFromEnv } from './config';
 
 // Per-user device flow

@@ -1569,37 +1569,21 @@ describe('executeDagWorkflow -- run budget (#2814)', () => {
         isError: true,
         errorSubtype: 'error_during_execution',
         errors: ['crash'],
-        failure: { class: 'transient', evidence: 'crash' },
+        failure: { class: 'unknown', evidence: 'crash' },
         sessionId: 's',
         cost: 0.1,
       };
     });
-    const store = durableStore();
-    // The status read before the retry fails, so the dispatch catch re-finishes the
-    // attempt's start record: a second `node_failed` row for the same attempt id.
-    // The retry wait's own read tolerates a failure; the one before the attempt does not.
-    let readsAfterFailure = 0;
-    store.getWorkflowRunStatus.mockImplementation(async () => {
-      if (
-        persistedEvents(store).some(e => e.event_type === 'node_failed') &&
-        ++readsAfterFailure === 2
-      ) {
-        throw new Error('store unavailable');
-      }
-      return 'running';
-    });
-    await run(
-      {
-        name: 'double-terminal',
-        budget: { max_spend_usd: 5 },
-        nodes: [ai('a', undefined, { retry: { max_attempts: 2, delay_ms: 1 } })],
-      },
-      store
+    const store = await run(
+      { name: 'double-terminal', budget: { max_spend_usd: 5 }, nodes: [ai('a')] },
+      durableStore()
     );
-    expect(
-      persistedEvents(store).filter(e => e.event_type === 'node_failed' && e.step_name === 'a')
-    ).toHaveLength(2);
-    const snapshot = await foldDagResumeSnapshot(persistedEvents(store), 'budget-run');
+    const events = persistedEvents(store);
+    const failure = events.find(e => e.event_type === 'node_failed' && e.step_name === 'a');
+    if (failure === undefined) throw new Error('Expected the attempt to fail');
+    // An engine-side throw after the attempt finished makes the dispatch catch re-finish
+    // its start record: a second terminal row for the same attempt id.
+    const snapshot = await foldDagResumeSnapshot([...events, failure], 'budget-run');
     expect(snapshot.budget).toEqual({ workUnits: 1, spendUsd: 0.1 });
   });
 

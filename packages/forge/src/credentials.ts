@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
+import { registerSecret } from '@archon/paths/credential-redaction';
 import { envPath } from '@archon/paths/env-path';
 import { GH_DOTCOM_TOKEN_KEYS, GH_ENTERPRISE_TOKEN_KEYS } from '@archon/paths/github-token-env';
 
@@ -28,7 +29,7 @@ export async function selectCredential(
     credentialEnv.GH_TOKEN?.startsWith('ghs_') === true;
   for (const name of names) {
     const token = credentialEnv[name];
-    if (token && !refreshApp) return { kind: 'selected', token, source: name };
+    if (token && !refreshApp) return selected(token, name);
   }
   // Empty values are also the engine's per-user credential scrub. Never borrow
   // the host login when a run was explicitly denied a credential.
@@ -47,6 +48,12 @@ export async function selectCredential(
     kind: 'missing',
     message: `credential environment ${names.join(' or ')} is not set${github ? '; gh is not installed' : ''}`,
   };
+}
+
+/** A selected token is masked in every log and captured output from here on. */
+function selected(token: string, source: string): ResolvedForgeCredential {
+  registerSecret(token);
+  return { kind: 'selected', token, source };
 }
 
 /** The host name of the run's App-mode GitHub host, as the run's `gh` shim serves it. */
@@ -87,7 +94,7 @@ async function readGhCredential(
     });
     const token = stdout.trim();
     return token
-      ? { kind: 'selected', token, source: 'gh auth token' }
+      ? selected(token, 'gh auth token')
       : { kind: 'failed', message: `gh auth token --hostname ${host} returned an empty token` };
   } catch (error) {
     // gh's stdout, stderr and error message may contain credentials.

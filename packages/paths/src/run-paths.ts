@@ -6,15 +6,11 @@
 import { dirname, join } from 'path';
 import { isInsideArchonHome } from './home-paths';
 import {
-  getFolderProjectArtifactsPath,
-  getProjectArtifactsPath,
-  getProjectRoot,
   getProjectStoragePaths,
   getStoragePathsForRoot,
   resolveProjectStorageKey,
   sanitizeScopeSegment,
 } from './project-paths';
-import type { ProjectStorageKey } from './project-paths';
 
 /**
  * A run id: a UUID, or 32 hex characters on SQLite rows written before ids had dashes.
@@ -23,22 +19,6 @@ import type { ProjectStorageKey } from './project-paths';
  */
 export const RUN_ID_PATTERN =
   /^(?:[0-9a-f]{32}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/;
-
-/**
- * Get the artifacts directory for a specific workflow run.
- * Returns: ~/.archon/workspaces/owner/repo/artifacts/runs/{id}/
- */
-export function getRunArtifactsPath(owner: string, repo: string, workflowRunId: string): string {
-  return join(getProjectArtifactsPath(owner, repo), 'runs', workflowRunId);
-}
-
-/**
- * Get the log file path for a specific workflow run.
- * Returns: ~/.archon/workspaces/owner/repo/logs/{id}.jsonl
- */
-export function getRunLogPath(owner: string, repo: string, workflowRunId: string): string {
-  return getRunLogPathForRoot(getProjectRoot(owner, repo), workflowRunId);
-}
 
 /**
  * Get the stable cross-invocation artifact scope directory for a workflow +
@@ -79,15 +59,6 @@ export function resolveRunStorageRoot(
   if (run.output_root && isInsideArchonHome(run.output_root)) return run.output_root;
   if (!codebase?.name) return null;
   return getProjectStoragePaths(resolveProjectStorageKey(codebase, codebase.default_cwd)).root;
-}
-
-/**
- * Get the artifacts directory for one run of a project, for any storage key.
- * Equivalent to {@link getRunArtifactsPath} / {@link getFolderRunArtifactsPath}
- * for their respective kinds, and the only way to get it for `'cwd'`.
- */
-export function getRunArtifactsDirForKey(key: ProjectStorageKey, workflowRunId: string): string {
-  return getRunArtifactsDirForRoot(getProjectStoragePaths(key).root, workflowRunId);
 }
 
 /**
@@ -195,12 +166,4 @@ export function getWorkflowSourceStoreDirForRoot(root: string): string {
  */
 export function getWorkflowSourceStoreDirForRunDir(runSourceDir: string): string {
   return join(dirname(dirname(runSourceDir)), 'store');
-}
-
-/**
- * Get the artifacts directory for a specific folder-project workflow run.
- * Returns: ~/.archon/workspaces/_folder/<slug>/artifacts/runs/{id}/
- */
-export function getFolderRunArtifactsPath(slug: string, workflowRunId: string): string {
-  return join(getFolderProjectArtifactsPath(slug), 'runs', workflowRunId);
 }

@@ -1,4 +1,3 @@
-import { ParentStatusReadError } from '../../../parent-status-read';
 import { loopBodyAdmission } from '../../../interaction-admission';
 import {
   buildHonestGateMessage,
@@ -32,9 +31,10 @@ import { getLog } from '../../log';
 import { runLayers } from '../../run-layers';
 import { sumTokenUsage } from '../../usage';
 import type { RunLayersContext } from '../../run-context';
+import { planReplay } from '../../replay-plan';
 import { bodySessionContext } from './sessions';
 import { loopBodyScope, type LoopBodyScope } from '../../loop-scope';
-import { shouldContinueStreamingForStatus } from '../../run-control';
+import { readRunStatusAtBoundary, shouldContinueStreamingForStatus } from '../../run-control';
 import {
   findLoopGroupTerminalSuspendNode,
   ownsStagedGate,
@@ -83,7 +83,7 @@ export async function runLoopGroupIteration(
   // executeLoopNode's between-iteration tolerance — but a terminal/cancelled state
   // means the loop must stop now, skipping snapshot/completion handling for this
   // iteration. Re-check before proceeding.
-  const postBodyStatus = await readParentStatus(run);
+  const postBodyStatus = await readRunStatusAtBoundary(ctx.deps.store, ctx.workflowRun.id, node.id);
   // null (run row gone / deleted) is a stop condition too — treat it as 'deleted'.
   if (!shouldContinueStreamingForStatus(postBodyStatus)) {
     const effectiveStatus = postBodyStatus ?? 'deleted';
@@ -164,14 +164,6 @@ export async function runLoopGroupIteration(
     return pauseAtGroupGate(run, state, i, { honestMessage, completionDetected });
   }
   return undefined;
-}
-
-async function readParentStatus({ ctx, node }: LoopGroupRun) {
-  try {
-    return await ctx.deps.store.getWorkflowRunStatus(ctx.workflowRun.id);
-  } catch (cause) {
-    throw new ParentStatusReadError(ctx.workflowRun.id, node.id, cause);
-  }
 }
 
 /**
@@ -305,6 +297,7 @@ function bodyIteration(run: LoopGroupRun, state: LoopGroupState, i: number): Bod
     layers: iterBodyLayers,
     interactionAdmission: loopBodyAdmission(ctx.interactionAdmission),
     nodeOutputs: scopedNodeOutputs,
+    replayPlan: planReplay(iterBodyLayers),
     priorCompletedNodes: undefined, // body re-runs in full each iteration (v1)
     claimedWorkPausePolicy: ctx.claimedWorkPausePolicy,
     // Thread the loop-level session cursor: fresh_context (or the loop's true first

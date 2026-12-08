@@ -6,7 +6,7 @@ import { githubPolicy } from './policy';
 import { Octokit } from '@octokit/rest';
 import { randomUUID } from 'crypto';
 import { verifyGitHubWebhookSignature } from './webhook-signature';
-import type { IPlatformAdapter, MessageMetadata } from '@archon/core';
+import type { IPlatformAdapter, MessageMetadata, TokenProject } from '@archon/core';
 import {
   ConversationNotFoundError,
   handleMessage,
@@ -126,7 +126,7 @@ export class GitHubAdapter implements IPlatformAdapter {
    * server's internal endpoint surface fails fast if mis-registered.
    */
   async getProjectToken(
-    project: { owner: string; repo: string },
+    project: TokenProject,
     requested: { owner: string; repo: string }
   ): Promise<string> {
     if (this.auth.kind !== 'app') {
@@ -443,7 +443,7 @@ export class GitHubAdapter implements IPlatformAdapter {
     if (isNewCodebase) await autoDetectAndLoadCommands(repoPath, codebase.id);
 
     const isPR = !!pullRequest || !!issue?.pull_request;
-    const isolationHints = await buildIsolationHints(this.callApi, parsed, isPR, this.github.host);
+    const isolationHints = await buildIsolationHints(this.callApi, parsed, isPR);
     const { message, issueContext } = buildCommentMessage(
       stripMention(parsed.comment, this.botMention),
       issue,

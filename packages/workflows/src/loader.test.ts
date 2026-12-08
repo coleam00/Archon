@@ -18,6 +18,7 @@ import { join } from 'path';
 import { discoverWorkflowsWithConfig } from './workflow-discovery';
 import { isAgentNode, isExecNode, isHaltNode, isLoopNode, type DagNode } from './schemas';
 import { parseWorkflow as parseWorkflowWithProviders } from './loader';
+import { WORKFLOW_NAME_RULE } from './command-validation';
 
 /** A workflow named `name` whose `nodes:` list is the given YAML lines. */
 const withNodes = (nodes: string, name = 'test'): string =>
@@ -71,6 +72,27 @@ describe('parseWorkflow', () => {
       ]);
     }
   );
+
+  // The loader and the HTTP routes share `isValidWorkflowName`: a name the routes refuse does not load.
+  it.each(['v1..2', '.hidden', 'a/b/c', 'a\\b'])('refuses the unaddressable name %s', name => {
+    const result = parseWorkflow(
+      withNodes('  - id: n\n    prompt: p\n', JSON.stringify(name)),
+      'bad.yaml'
+    );
+    expect(result.workflow).toBeNull();
+    expect(result.error).toEqual({
+      filename: 'bad.yaml',
+      workflowName: name,
+      error: `Invalid workflow name '${name}': ${WORKFLOW_NAME_RULE}`,
+      errorType: 'validation_error',
+    });
+  });
+
+  it.each(['review', 'triage/review'])('loads the addressable name %s', name => {
+    expect(parseWorkflowYaml(withNodes('  - id: n\n    prompt: p\n', name)).workflow.name).toBe(
+      name
+    );
+  });
 
   it('should parse valid DAG workflow YAML', () => {
     const { workflow } = parseWorkflowYaml(`name: test-workflow
@@ -1060,6 +1082,14 @@ nodes:
 
 describe('discovery', () => {
   const root = useTempWorkflowRoot();
+
+  it('lists an unaddressable name as a load error, not a workflow', async () => {
+    const result = await discoverFiles(root(), {
+      'bad.yaml': withNodes('  - id: n\n    prompt: p\n', '"v1..2"'),
+    });
+    expect(result.workflows).toEqual([]);
+    expect(result.errors).toMatchObject([{ filename: 'bad.yaml', workflowName: 'v1..2' }]);
+  });
 
   // Expansion rebuilds every workflow and strips its node-affecting layer, so the
   // run-owned fields core reads from a discovered workflow must be carried through.

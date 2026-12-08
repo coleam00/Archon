@@ -1,5 +1,5 @@
 import { resolveGitHubHost, type GitHubHost } from '@archon/git';
-import { createLogger } from '@archon/paths';
+import { createLogger, resolveProjectStorageKey } from '@archon/paths';
 import { GH_ENTERPRISE_TOKEN_KEYS, ghTokenKeysForHost } from '@archon/paths/github-token-env';
 import { maskRemoteCredentials, parseGitRemote } from '@archon/paths/git-remote';
 import { delimiter, join } from 'path';
@@ -18,8 +18,13 @@ import {
   type InconclusiveCredentialCheck,
   type RunCredentialRequirement,
 } from './run-preflight';
-import { GITHUB_TOKEN_KEYS, resolveGithubTokenOverrides } from './utils/github-token-policy';
 import {
+  archonCredentialHelperEnv,
+  GITHUB_TOKEN_KEYS,
+  resolveGithubTokenOverrides,
+} from './utils/github-token-policy';
+import {
+  type GitHubTokenProject,
   formatGitCredential,
   GIT_CREDENTIAL_ENV_KEY,
   GIT_CREDENTIAL_HASH_METADATA_KEY,
@@ -71,12 +76,16 @@ function githubAppRepository(
   return { owner, repo };
 }
 
+/** The App token and `gh` shim; a folder run's helper is the run's own (`layerRunCredentials`). */
+type GithubApp = Pick<
+  NonNullable<WorkflowDeps['githubApp']>,
+  'resolveInstallationToken' | 'installCliShim'
+>;
+
 export type WorkflowGithubDeps = Pick<
   WorkflowDeps,
-  'githubApp' | 'isPerUserGitHubEnabled' | 'getUserGithubToken' | 'getUserGithubAuthor'
-> & { store: Pick<WorkflowDeps['store'], 'getCodebase'> };
-
-type GithubApp = NonNullable<WorkflowDeps['githubApp']>;
+  'isPerUserGitHubEnabled' | 'getUserGithubToken' | 'getUserGithubAuthor'
+> & { githubApp?: GithubApp; store: Pick<WorkflowDeps['store'], 'getCodebase'> };
 
 type WorkflowGithubCodebaseRecord = NonNullable<
   Awaited<ReturnType<WorkflowGithubDeps['store']['getCodebase']>>
@@ -135,16 +144,23 @@ function appTokenEnv({ token, github }: AppInstallation): Record<string, string>
 }
 
 /**
- * The GitHub App project a codebase's runs act for: the `owner/repo` of its stored remote on
- * the GitHub host, or null when it has no remote there. Throws when the remote is on the
- * host but names no `owner/repo` (see {@link githubAppRepository}). Dispatch and the git
- * credential endpoint both ask here, so they agree on a run's project.
+ * The GitHub App project a codebase's runs act for: a folder project by its storage slug, or
+ * the `owner/repo` of a repository project's stored remote on the GitHub host, or null when
+ * it has no remote there. Throws when the remote is on the host but names no `owner/repo`
+ * (see {@link githubAppRepository}). Dispatch and the git credential endpoint both ask here,
+ * so they agree on a run's project.
  */
 export function githubAppProject(
-  codebase: Pick<WorkflowGithubCodebaseRecord, 'repository_url'>,
+  codebase: Pick<WorkflowGithubCodebaseRecord, 'repository_url' | 'kind' | 'name' | 'default_cwd'>,
   github: GitHubHost = resolveGitHubHost()
-): { owner: string; repo: string } | null {
-  return codebase.repository_url ? githubAppRepository(codebase.repository_url, github) : null;
+): GitHubTokenProject | null {
+  // The folder key is the project's storage key, so config and storage name it alike.
+  const storage = resolveProjectStorageKey(codebase, codebase.default_cwd);
+  if (storage.kind === 'folder') return { kind: 'folder', slug: storage.slug };
+  const repository = codebase.repository_url
+    ? githubAppRepository(codebase.repository_url, github)
+    : null;
+  return repository ? { kind: 'repository', ...repository } : null;
 }
 
 async function resolveAppInstallationForWorkflow(
@@ -156,7 +172,7 @@ async function resolveAppInstallationForWorkflow(
   const record = typeof codebase === 'string' ? await deps.store.getCodebase(codebase) : codebase;
   if (!record?.repository_url) return undefined;
   const github = resolveGitHubHost();
-  const parsed = githubAppProject(record, github);
+  const parsed = githubAppRepository(record.repository_url, github);
   if (!parsed) return undefined;
   const token = await app.resolveInstallationToken(parsed.owner, parsed.repo);
   if (!token) throw new Error('GitHub App token resolution returned no installation token');
@@ -283,19 +299,18 @@ async function removeEach(paths: readonly string[]): Promise<void> {
  * directory. Returns the env bag to merge LAST into
  * `config.envVars` so a connected user's keys win over file/db/bot-github
  * env, plus exact credential values for failure-path redaction. Returns empty
- * bags when per-user provider keys are disabled, no userId is present, the
- * deps adapter is absent, or preflight connected no vendor. Delivery and file-write
- * failures stop execution rather than falling back to ambient credentials.
+ * bags when no userId is present, the deps adapter is absent, or preflight
+ * connected no vendor. Delivery and file-write failures stop execution rather
+ * than falling back to ambient credentials.
  */
 export async function resolveUserProviderEnvForWorkflow(
-  deps: Pick<WorkflowDeps, 'isPerUserProviderKeysEnabled' | 'getUserProviderEnv'>,
+  deps: Pick<WorkflowDeps, 'getUserProviderEnv'>,
   userId: string | undefined,
   artifactsDir: string,
   requirements: readonly RunCredentialRequirement[],
   connectedVendors: ReadonlySet<string>
 ): Promise<{ env: Record<string, string>; protectedValues: string[] }> {
-  const perUserEnabled = deps.isPerUserProviderKeysEnabled?.() ?? false;
-  if (!perUserEnabled || !userId || !deps.getUserProviderEnv) {
+  if (!userId || !deps.getUserProviderEnv) {
     return { env: {}, protectedValues: [] };
   }
   // Preflight selects only consumed credentials; delivery must not resolve other vendors.
@@ -361,15 +376,21 @@ export async function layerRunCredentials(
 ): Promise<void> {
   const { prepared, executionUserId } = dispatch;
   const { config, dbEnvVars } = prepared;
+  // Only App mode reads the codebase here; one read serves the App token and the folder helper.
+  const codebase =
+    deps.githubApp && run.codebaseId
+      ? ((await deps.store.getCodebase(run.codebaseId)) ?? undefined)
+      : undefined;
   Object.assign(
     config,
-    await resolveWorkflowGithubEnvironment(deps, run.codebaseId, executionUserId, config)
+    await resolveWorkflowGithubEnvironment(deps, codebase, executionUserId, config)
   );
   const protectedEnvKeys = new Set(config.protectedEnvKeys);
   const gitCredential = deps.githubApp ? await bindRunGitCredential(deps, run.runId) : undefined;
   if (gitCredential !== undefined) {
-    config.envVars = { ...config.envVars, [GIT_CREDENTIAL_ENV_KEY]: gitCredential };
-    protectedEnvKeys.add(GIT_CREDENTIAL_ENV_KEY);
+    const helper = await folderCredentialHelperEnv(deps, codebase, config.envVars);
+    config.envVars = { ...config.envVars, [GIT_CREDENTIAL_ENV_KEY]: gitCredential, ...helper };
+    for (const key of [GIT_CREDENTIAL_ENV_KEY, ...Object.keys(helper)]) protectedEnvKeys.add(key);
   }
 
   const { env: userProviderEnv, protectedValues } = await withArtifactWrites(async () => {
@@ -406,6 +427,26 @@ export async function layerRunCredentials(
       ...(gitCredential === undefined ? [] : [gitCredential]),
     ]),
   ];
+}
+
+/**
+ * A folder project's checkout registers no credential helper of its own, so a folder run
+ * whose project the install config gives a token reach gets Archon's helper through its
+ * environment, and no GH_TOKEN: it reaches the listed repositories through git only. A
+ * folder project without an entry gets nothing, and so does a run whose GitHub identity is
+ * its user's (per-user mode sets GH_TOKEN, a token or its scrub).
+ */
+async function folderCredentialHelperEnv(
+  deps: WorkflowDeps,
+  codebase: WorkflowGithubCodebaseRecord | undefined,
+  envVars: Record<string, string> | undefined
+): Promise<Record<string, string>> {
+  const app = deps.githubApp;
+  if (!app || !codebase || envVars?.GH_TOKEN !== undefined) return {};
+  const project = githubAppProject(codebase);
+  if (project?.kind !== 'folder' || !(await app.folderHasTokenReach(project.slug))) return {};
+  getLog().debug({ codebaseId: codebase.id }, 'workflow.folder_git_credential_helper_registered');
+  return archonCredentialHelperEnv(app.installCredentialHelper(), { ...process.env, ...envVars });
 }
 
 /**

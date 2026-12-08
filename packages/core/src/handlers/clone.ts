@@ -22,7 +22,8 @@ import {
   findRepoRoot,
   resolveGitHubHost,
   trustRegisteredPath,
-  inspectRemoteBranches,
+  inspectRemoteBranch,
+  inspectRemoteDefaultBranch,
   validateBranchName,
   ConfiguredBaseBranchNotFoundError,
   InvalidBaseBranchError,
@@ -92,7 +93,9 @@ export interface CloneOptions extends RegistrationOptions {
   githubAppAuth?: Pick<IGitHubAppAuthProvider, 'getInstallationToken'>;
 }
 
-function appRepository(url: string, options: CloneOptions): { owner: string; repo: string } | null {
+type AppCloneAuth = Pick<CloneOptions, 'githubAppAuth'>;
+
+function appRepository(url: string, options: AppCloneAuth): { owner: string; repo: string } | null {
   if (!options.githubAppAuth) return null;
   const parsed = parseGitRemote(url);
   const github = new URL(resolveGitHubHost().webUrl);
@@ -107,9 +110,14 @@ function appRepository(url: string, options: CloneOptions): { owner: string; rep
   return identity;
 }
 
-async function repositoryCredentials(
+/**
+ * The credentials a clone of `url` gets: an App installation token when `url` is on the
+ * configured GitHub host over its scheme, otherwise the env token `resolveForgeAuth` binds to
+ * the URL's host. `/clone` and GitHub webhook readiness both decide through here.
+ */
+export async function repositoryCredentials(
   url: string,
-  options: CloneOptions
+  options: AppCloneAuth
 ): Promise<CloneCredentials | undefined> {
   const repository = appRepository(url, options);
   return repository && options.githubAppAuth
@@ -119,7 +127,8 @@ async function repositoryCredentials(
     : resolveForgeAuth(url);
 }
 
-async function setupAppRepository(path: string): Promise<void> {
+/** Install the refreshable credential helper an App-mode checkout needs once its clone token expires. */
+export async function setupAppRepository(path: string): Promise<void> {
   const result = await installCredentialHelper(path);
   if (result.kind === 'failed') {
     throw new Error(
@@ -178,13 +187,16 @@ async function validateRegistrationChoice(
     getLog().warn({ path }, 'registration.base_branch_no_remote');
     return;
   }
-  const result = await inspectRemoteBranches({ kind: 'local', repoPath: toRepoPath(path), remote });
+  const result = await inspectRemoteBranch(
+    { kind: 'local', repoPath: toRepoPath(path), remote },
+    options.baseBranch
+  );
   if (result.status === 'unavailable') {
     getLog().warn(
       { path, remote, evidence: result.evidence },
       'registration.base_branch_remote_unavailable'
     );
-  } else if (!result.branches.some(branch => branch === options.baseBranch)) {
+  } else if (!result.exists) {
     throw new ConfiguredBaseBranchNotFoundError(options.baseBranch, remote);
   }
 }
@@ -202,7 +214,7 @@ export async function inspectProjectBaseBranch(
     if (!validated.ok) throw new ProjectRegistrationError(validated.error);
     const localPath = localCloneSource(validated.url);
     if (localPath) return inspectProjectBaseBranch({ path: localPath });
-    result = await inspectRemoteBranches({
+    result = await inspectRemoteDefaultBranch({
       kind: 'url',
       url: validated.url,
       credentials: await repositoryCredentials(validated.url, options),
@@ -219,7 +231,11 @@ export async function inspectProjectBaseBranch(
         reason: names.length ? 'ambiguous_remote' : 'no_remote',
       };
     }
-    result = await inspectRemoteBranches({ kind: 'local', repoPath: toRepoPath(path), remote });
+    result = await inspectRemoteDefaultBranch({
+      kind: 'local',
+      repoPath: toRepoPath(path),
+      remote,
+    });
   }
   if (result.status === 'unavailable') {
     getLog().warn({ evidence: result.evidence }, 'registration.prefill_remote_unavailable');

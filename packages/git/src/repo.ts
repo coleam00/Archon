@@ -1,6 +1,6 @@
 import { GitFailure } from './errors';
 import { gitCredentialOptions, sanitizeGitError } from './credentials';
-import { inspectRemoteBranches, ConfiguredBaseBranchNotFoundError } from './remote-branches';
+import { inspectRemoteBranch, ConfiguredBaseBranchNotFoundError } from './remote-branches';
 import { existsSync } from 'fs';
 import { readdir } from 'fs/promises';
 import { join } from 'path';
@@ -253,19 +253,17 @@ async function fetchWorkspaceBranch(
   } catch (error) {
     const err = error as Error;
     if (baseBranch) {
-      const inspection = await inspectRemoteBranches({
-        kind: 'local',
-        repoPath: workspacePath,
-        remote,
-        env,
-      }).catch((inspectionError: unknown) => {
+      const inspection = await inspectRemoteBranch(
+        { kind: 'local', repoPath: workspacePath, remote, env },
+        baseBranch
+      ).catch((inspectionError: unknown) => {
         getLog().warn(
           { err: inspectionError, workspacePath, remote },
           'workspace.fetch_failure_inspection_failed'
         );
         return null;
       });
-      if (inspection?.status === 'available' && !inspection.branches.includes(baseBranch)) {
+      if (inspection?.status === 'available' && !inspection.exists) {
         throw new ConfiguredBaseBranchNotFoundError(baseBranch, remote);
       }
     }

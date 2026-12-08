@@ -1178,6 +1178,85 @@ describe('interactive loop node', () => {
       );
     }
 
+    it('counts carried spend once when a resumed gate continuation is cancelled in a retry backoff', async () => {
+      const runId = 'cancelled-gate';
+      const deps = createMockDeps();
+      const store = deps.store;
+      (
+        store.getDagResumeSnapshot as Mock<IWorkflowStore['getDagResumeSnapshot']>
+      ).mockImplementation(async () => foldDagResumeSnapshot(persistedEvents(store), runId));
+      const execute = async (node: DagNode, approval?: Record<string, unknown>) => {
+        const prior =
+          approval === undefined
+            ? undefined
+            : await foldDagResumeSnapshot(persistedEvents(store), runId);
+        return executeDagWorkflow(
+          dagOptions({
+            priorCompletedNodes: prior?.completedNodeOutputs,
+            priorUsage: prior,
+            deps,
+            platform: createMockPlatform(),
+            cwd: testDir,
+            workflow: { name: 'cancelled-gate', nodes: [node] },
+            workflowRun: makeWorkflowRun(
+              runId,
+              approval === undefined
+                ? {}
+                : { metadata: { approval, loop_user_input: 'again', loop_feedback_given: true } }
+            ),
+          })
+        );
+      };
+      mockSendQueryDag.mockImplementation(async function* () {
+        yield { type: 'agent_message_chunk', text: 'Review this.' };
+        yield { type: 'result', sessionId: 'gate-session', cost: 0.04 };
+      });
+      await execute(refine);
+      const approval = store.pauseWorkflowRun.mock.calls.at(-1)?.[1];
+      if (approval === undefined) throw new Error('Expected gate');
+      const node: LoopNode = { ...refine, retry: { max_attempts: 1, delay_ms: 0 } };
+      const failing = (cost: number) =>
+        mockSendQueryDag.mockImplementation(async function* () {
+          yield {
+            type: 'result',
+            sessionId: 'paid',
+            cost,
+            isError: true,
+            failure: { class: 'transient', evidence: 'retry' },
+          };
+        });
+      const status = store.getWorkflowRunStatus as Mock<IWorkflowStore['getWorkflowRunStatus']>;
+      // First continuation: interrupted at the retry boundary, which records the gate's
+      // spend as the loop's carried baseline.
+      let reject = true;
+      status.mockImplementation(async () => {
+        if (reject && persistedEvents(store).some(e => e.event_type === 'node_retry_scheduled')) {
+          reject = false;
+          throw new Error('parent status unavailable');
+        }
+        return 'running';
+      });
+      failing(0.03);
+      await execute(node, approval).catch(() => undefined);
+      const retries = persistedEvents(store).filter(
+        e => e.event_type === 'node_retry_scheduled'
+      ).length;
+      // Second continuation: cancelled during its retry backoff.
+      status.mockImplementation(async () =>
+        persistedEvents(store).filter(e => e.event_type === 'node_retry_scheduled').length > retries
+          ? 'cancelled'
+          : 'running'
+      );
+      failing(0.02);
+      await execute(node, approval);
+      const events = persistedEvents(store);
+      expect(events.some(e => e.event_type === 'node_failed')).toBe(false);
+      const snapshot = await foldDagResumeSnapshot(events, runId);
+      expect(snapshot.unresolvedNodeStarts.has('refine')).toBe(true);
+      expect(snapshot.costUsd).toBeCloseTo(0.09, 5);
+      expect(runUsageWrites(store).at(-1)?.total_cost_usd).toBeCloseTo(0.09, 5);
+    });
+
     it.each(
       [-0.01, undefined, 'invalid'].flatMap(signaledCostUsd =>
         [true, false].map(feedbackGiven => ({ signaledCostUsd, feedbackGiven }))

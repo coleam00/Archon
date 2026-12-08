@@ -14,6 +14,7 @@ import {
   replaceStreamToolCallAttention,
   toolCallAttentionArraySchema,
   validateWorkflowWaitMetadata,
+  type LiveRunStatus,
   type ToolCallAttention,
   type WorkflowRun,
   type WorkflowRunStatus,
@@ -109,7 +110,7 @@ export async function setToolCallAttention(
 export async function updateWorkflowRun(
   id: string,
   updates: Partial<Pick<WorkflowRun, 'metadata' | 'output_root'>> & {
-    status?: Exclude<WorkflowRunStatus, 'completed' | 'failed' | 'cancelled'>;
+    status?: LiveRunStatus;
     working_path?: string;
   }
 ): Promise<void> {

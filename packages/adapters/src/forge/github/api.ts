@@ -326,18 +326,22 @@ export function githubErrorDetail(cause: unknown): ForgeError {
 /**
  * GitHub answers a rate limit with 429, or with 403 carrying `retry-after` or an
  * exhausted `x-ratelimit-remaining`. A 403 with neither header is an authorization
- * failure as far as its status and headers say.
+ * failure as far as its status and headers say. This is the one GitHub rate-limit
+ * rule: the forge plugin and comment delivery both read it.
  */
-function rateLimited({ status, headers }: Response): boolean {
+export function rateLimited(
+  status: number,
+  header: (name: string) => string | null | undefined
+): boolean {
   return (
     status === 429 ||
-    (status === 403 && (headers.has('retry-after') || headers.get('x-ratelimit-remaining') === '0'))
+    (status === 403 && (header('retry-after') != null || header('x-ratelimit-remaining') === '0'))
   );
 }
 
 function responseKind(response: Response): ForgeError['kind'] {
   const { status } = response;
-  if (rateLimited(response)) return 'rate_limited';
+  if (rateLimited(status, name => response.headers.get(name))) return 'rate_limited';
   if (status >= 500) return 'unavailable';
   if (status === 404) return 'not_found';
   if (status === 401 || status === 403) return 'authorization';

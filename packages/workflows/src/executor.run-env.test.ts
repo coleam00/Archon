@@ -32,12 +32,17 @@ import * as forgeAccess from './run-forge-access';
 beforeEach(resetExecutorMocks);
 
 const asUser = { conversationId: 'db-c1', userId: 'u-1' };
+/** The App's folder-project half, for runs of repository projects. */
+const repositoryOnlyApp = {
+  folderHasTokenReach: async (): Promise<boolean> => false,
+  installCredentialHelper: (): string => '/archon/bin/git-credential-archon',
+};
 const providerEnv = (env: Record<string, string>, protectedValues = Object.values(env)) =>
   mock(async () => ({ env, files: [], protectedValues }));
 const withProviderEnv = (
   getUserProviderEnv: WorkflowDeps['getUserProviderEnv'],
   deps = makeDeps()
-): WorkflowDeps => ({ ...deps, isPerUserProviderKeysEnabled: () => true, getUserProviderEnv });
+): WorkflowDeps => ({ ...deps, getUserProviderEnv });
 
 describe('DB env var merge', () => {
   it('merges DB env vars on top of file config envVars when codebaseId provided', async () => {
@@ -73,14 +78,11 @@ describe('user provider env injection', () => {
     expect(getUserProviderEnv).not.toHaveBeenCalled();
   });
 
-  it.each([
-    ['the feature is disabled', false, asUser],
-    ['no user is known', true, { conversationId: 'db-c1' }],
-  ])('skips injection when %s', async (_label, enabled, origin) => {
+  it('skips injection when no user is known', async () => {
     const getUserProviderEnv = providerEnv({ SHOULD_NOT_APPEAR: '1' });
     await startWorkflow({
-      deps: { ...withProviderEnv(getUserProviderEnv), isPerUserProviderKeysEnabled: () => enabled },
-      origin,
+      deps: withProviderEnv(getUserProviderEnv),
+      origin: { conversationId: 'db-c1' },
     });
     expect(getUserProviderEnv).not.toHaveBeenCalled();
   });
@@ -230,6 +232,7 @@ describe('GitHub credentials', () => {
         githubApp: {
           resolveInstallationToken: mock(async () => 'bot-token'),
           installCliShim: () => '/archon/bin/gh-shim',
+          ...repositoryOnlyApp,
         },
         isPerUserGitHubEnabled: () => true,
         getUserGithubToken: mock(async () => 'user-token'),
@@ -280,6 +283,7 @@ describe('GitHub credentials', () => {
       githubApp: {
         resolveInstallationToken: mock(async () => 'bot-token'),
         installCliShim: () => '/archon/bin/gh-shim',
+        ...repositoryOnlyApp,
       },
     };
     const credentials: string[] = [];
@@ -306,6 +310,61 @@ describe('GitHub credentials', () => {
     expect(JSON.stringify(writes)).not.toContain(first?.secret);
   });
 
+  describe('a folder project', () => {
+    const folderCodebase = mock(async () => ({
+      id: 'codebase-1',
+      name: 'services',
+      repository_url: null,
+      default_cwd: '/tmp/services',
+      kind: 'folder' as const,
+    }));
+    const folderRun = async (reach: boolean, deps: Partial<WorkflowDeps> = {}) => {
+      const folderHasTokenReach = mock(async (_slug: string) => reach);
+      const resolveInstallationToken = mock(async () => 'bot-token');
+      await startWorkflow({
+        deps: {
+          ...makeDeps(makeStore({ getCodebase: folderCodebase })),
+          githubApp: {
+            resolveInstallationToken,
+            installCliShim: () => '/archon/bin/gh-shim',
+            folderHasTokenReach,
+            installCredentialHelper: () => '/archon/bin/git-credential-archon',
+          },
+          ...deps,
+        },
+        origin: asUser,
+        options: { codebaseId: 'codebase-1' },
+      });
+      return { envVars: dagCall()?.config.envVars, folderHasTokenReach, resolveInstallationToken };
+    };
+
+    it('with a token reach, gets Archon’s git helper and its credential, and no GH_TOKEN', async () => {
+      const { envVars, folderHasTokenReach, resolveInstallationToken } = await folderRun(true);
+      expect(folderHasTokenReach).toHaveBeenCalledWith('services');
+      expect(resolveInstallationToken).not.toHaveBeenCalled();
+      expect(envVars).not.toHaveProperty('GH_TOKEN');
+      expect(envVars?.ARCHON_GIT_CREDENTIAL).toStartWith(`${makeRun().id}.`);
+      expect(envVars?.GIT_CONFIG_PARAMETERS).toContain(
+        "'credential.https://github.com.helper=!'\\''/archon/bin/git-credential-archon'\\'''"
+      );
+      expect(dagCall()?.config.protectedEnvKeys).toContain('GIT_CONFIG_PARAMETERS');
+    });
+
+    it('without a token reach, gets no helper', async () => {
+      const { envVars } = await folderRun(false);
+      expect(envVars).not.toHaveProperty('GIT_CONFIG_PARAMETERS');
+    });
+
+    it("leaves a per-user run's GitHub identity to its user", async () => {
+      const { envVars } = await folderRun(true, {
+        isPerUserGitHubEnabled: () => true,
+        getUserGithubToken: mock(async () => 'user-token'),
+      });
+      expect(envVars?.GH_TOKEN).toBe('user-token');
+      expect(envVars?.GIT_CONFIG_PARAMETERS).not.toContain('git-credential-archon');
+    });
+  });
+
   it('a run that stopped running before its credential was stored does not start', async () => {
     const store = makeStore({
       getCodebase: demoCodebase('https://github.com/acme/demo'),
@@ -317,6 +376,7 @@ describe('GitHub credentials', () => {
         githubApp: {
           resolveInstallationToken: mock(async () => 'bot-token'),
           installCliShim: () => '/archon/bin/gh-shim',
+          ...repositoryOnlyApp,
         },
       },
       options: { codebaseId: 'codebase-1' },
@@ -388,7 +448,11 @@ describe('GitHub credentials', () => {
     const forgeEnvs = await forgeEnvsAtRunEnd(
       store => ({
         ...makeDeps(store),
-        githubApp: { resolveInstallationToken, installCliShim: () => '/archon/bin/gh-shim' },
+        githubApp: {
+          resolveInstallationToken,
+          installCliShim: () => '/archon/bin/gh-shim',
+          ...repositoryOnlyApp,
+        },
       }),
       { codebaseId: 'codebase-1' }
     );
@@ -424,7 +488,11 @@ describe('GitHub credentials', () => {
       const result = await startWorkflow({
         deps: {
           ...makeDeps(makeStore({ getCodebase: demoCodebase(repositoryUrl) })),
-          githubApp: { resolveInstallationToken, installCliShim: () => '/archon/bin/gh-shim' },
+          githubApp: {
+            resolveInstallationToken,
+            installCliShim: () => '/archon/bin/gh-shim',
+            ...repositoryOnlyApp,
+          },
         },
         origin: { conversationId: 'db-c1' },
         options: { codebaseId: 'codebase-1' },
@@ -480,7 +548,6 @@ describe('credential preflight lifecycle', () => {
       const result = await startWorkflow({
         deps: {
           ...makeDeps(store),
-          isPerUserProviderKeysEnabled: () => true,
           getUserProviderCredential,
         },
         origin: { conversationId: 'db', userId: 'resumer' },

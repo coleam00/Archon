@@ -766,7 +766,9 @@ describe('owned worktree release', () => {
       }
     );
     try {
-      await expect(reclaimRunWorktree(run, store)).rejects.toThrow('filesystem removal incomplete');
+      const reclaim = reclaimRunWorktree(run, store);
+      await expect(reclaim).rejects.toThrow('filesystem removal incomplete');
+      await expect(reclaim).rejects.toThrow(`Retained directory at ${env.working_path}`);
       expect(await readFile(join(env.working_path, 'late.secret'), 'utf8')).toBe('late residue');
       expect(await status()).toBe('active');
     } finally {
@@ -1151,7 +1153,7 @@ test.each(['worktreeRemoved', 'directoryClean'] as const)(
     });
     try {
       const result = await removeEnvironment(env, { deleteRemoteBranch: true });
-      expect(result.skippedReason).toContain('filesystem removal incomplete');
+      expect(result.outcome.kind).toBe('incomplete');
       expect(await status()).toBe('active');
       expect(await git(repo, 'ls-remote', 'origin', ref)).toBe(published);
     } finally {
@@ -2090,10 +2092,11 @@ describe('merged cleanup of an ended run whose work is on the remote or was neve
     try {
       const result = await sweepMerged(codebaseId, repo);
       expect(result.removed).toEqual([]);
-      expect(result.errors).toEqual([
+      expect(result.errors).toEqual([]);
+      expect(result.skipped).toEqual([
         {
           branchName: env.branch_name,
-          error: `run ${started.slice(0, 8)} is running; checkout kept`,
+          reason: `run ${started.slice(0, 8)} is running; checkout kept`,
         },
       ]);
     } finally {
@@ -2307,10 +2310,11 @@ describe('merged cleanup of an ended run whose work is on the remote or was neve
     try {
       const result = await sweepMerged(codebaseId, repo);
       expect(result.removed).toEqual([]);
-      expect(result.errors).toEqual([
+      expect(result.errors).toEqual([]);
+      expect(result.skipped).toEqual([
         {
           branchName: env.branch_name,
-          error: expect.stringContaining(
+          reason: expect.stringContaining(
             `run ${asking.slice(0, 8)} left open asks that will hand over this checkout`
           ),
         },
