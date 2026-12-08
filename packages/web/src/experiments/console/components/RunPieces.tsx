@@ -380,17 +380,15 @@ export function RunActions({ run, className }: { run: Run; className: string }):
       {error !== null ? (
         <span className="whitespace-pre-line font-mono text-console-11 text-error">{error}</span>
       ) : null}
-      {run.id.startsWith('demo-') ? null : (
-        <Link
-          to={runDetailPath(run)}
-          onClick={stopPropagation}
-          className={`${ACTION_CLASS} text-text-primary hover:bg-surface-hover`}
-          style={{ borderColor: 'var(--border-bright)' }}
-        >
-          <AlignLeft aria-hidden className="h-3 w-3" />
-          Log
-        </Link>
-      )}
+      <Link
+        to={runDetailPath(run)}
+        onClick={stopPropagation}
+        className={`${ACTION_CLASS} text-text-primary hover:bg-surface-hover`}
+        style={{ borderColor: 'var(--border-bright)' }}
+      >
+        <AlignLeft aria-hidden className="h-3 w-3" />
+        Log
+      </Link>
       {run.status === 'running' ? (
         <button
           type="button"
