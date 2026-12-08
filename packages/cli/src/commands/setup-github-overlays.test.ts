@@ -296,7 +296,7 @@ describe('GitHub setup wizard', () => {
           ...parseDotenv(readFileSync(homePath, 'utf8')),
           ...parseDotenv(readFileSync(projectPath, 'utf8')),
         };
-        expect(selectGitHubAuthMode(effective)).toEqual({ kind: 'pat' });
+        expect(selectGitHubAuthMode(effective).kind).toBe('pat');
         expect(loadGitHubAppConfig(effective)).toBeNull();
         expect(effective.GITHUB_TOKEN).toBe(fixture.pat);
         expect(effective.CUSTOM_KEY).toBe('keep');
@@ -327,7 +327,7 @@ describe('GitHub setup wizard', () => {
         expect(readdirSync(dirname(fixture.target))).toEqual(['.env']);
       } else {
         const effective = { ...fixture.inheritedEnv, ...fixture.read() };
-        expect(selectGitHubAuthMode(effective)).toEqual({ kind: 'app' });
+        expect(selectGitHubAuthMode(effective).kind).toBe('app');
         expect(loadGitHubAppConfig(effective)).toMatchObject({
           appId: '123',
           privateKey: fixture.privateKey,

@@ -86,7 +86,7 @@ ARCHON_PAT_HELPER='!f() { echo "username=x-access-token"; echo "password=${GH_TO
 # behavior untouched. scripts/docker-entrypoint.test.ts checks the two agree.
 if [ -n "${GITHUB_APP_ID:-}" ] && [ -n "${WEBHOOK_SECRET:-}" ] &&
   [ -n "${GITHUB_APP_PRIVATE_KEY:-}${GITHUB_APP_PRIVATE_KEY_PATH:-}" ] &&
-  [ -z "${GITHUB_TOKEN:-}" ]; then
+  [ -z "${GH_TOKEN:-}${GITHUB_TOKEN:-}" ]; then
   # Exact matching preserves operator helpers; Git returns 5 when none match.
   $RUNNER git config --global --fixed-value --unset-all \
     credential."https://github.com".helper "$ARCHON_PAT_HELPER" || [ $? -eq 5 ]
