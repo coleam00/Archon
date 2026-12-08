@@ -120,9 +120,6 @@ export { DeliveryDeduplicator } from './utils/delivery-dedup';
 export { classifyAndFormatError } from './utils/error-formatter';
 export { toError } from './utils/error';
 
-// GitHub GraphQL
-export { getLinkedIssueNumbers } from './utils/github-graphql';
-
 // GitHub App auth
 export {
   createGitHubAppAuthProvider,

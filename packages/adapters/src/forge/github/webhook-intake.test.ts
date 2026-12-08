@@ -1,6 +1,11 @@
 import { afterAll, beforeAll, describe, expect, mock, spyOn, test } from 'bun:test';
 import type { Mock } from 'bun:test';
-import { fetchCommentHistory, hasMention, stripMention } from './webhook-intake';
+import {
+  buildIsolationHints,
+  fetchCommentHistory,
+  hasMention,
+  stripMention,
+} from './webhook-intake';
 import type { GitHubApi } from './types';
 import * as log from './log';
 
@@ -98,5 +103,42 @@ describe('fetchCommentHistory', () => {
     );
 
     expect(history).toEqual([]);
+  });
+});
+
+describe('buildIsolationHints', () => {
+  test('a failed linked-issue lookup is logged with its status and the PR head is still read', async () => {
+    const failure = Object.assign(new Error('Resource not accessible by integration'), {
+      status: 403,
+    });
+    const octokit = {
+      graphql: mock(async () => {
+        throw failure;
+      }),
+      rest: {
+        pulls: {
+          get: mock(async () => ({
+            data: {
+              head: { ref: 'feature', sha: 'abc123def', repo: { full_name: 'o/r' } },
+              base: { repo: { full_name: 'o/r' } },
+            },
+          })),
+        },
+      },
+    } as unknown as GitHubApi;
+    silentLog.warn.mockClear();
+
+    const hints = await buildIsolationHints(
+      (_owner, _repo, fn) => fn(octokit),
+      { owner: 'o', repo: 'r', number: 42 },
+      true
+    );
+
+    expect(hints.linkedIssues).toBeUndefined();
+    expect(hints.prHead).toEqual({ commit: 'abc123def', ref: 'refs/pull/42/head' });
+    expect(silentLog.warn).toHaveBeenCalledWith(
+      expect.objectContaining({ err: failure, status: 403, prNumber: 42 }),
+      'github.pr_linked_issues_fetch_failed'
+    );
   });
 });

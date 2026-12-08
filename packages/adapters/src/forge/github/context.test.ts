@@ -59,14 +59,11 @@ const mockCreateCodebase = mock(async () => ({
   commands: {},
 }));
 
-const mockGetLinkedIssueNumbers = mock(async () => []);
-
 mock.module('@archon/core', () => ({
   handleMessage: mockHandleMessage,
   classifyAndFormatError: (error: Error) => error.message,
   ConversationNotFoundError: class extends Error {},
   toError: (e: unknown) => (e instanceof Error ? e : new Error(String(e))),
-  getLinkedIssueNumbers: mockGetLinkedIssueNumbers,
   onConversationClosed: mock(async () => {}),
   getArchonWorkspacesPath: () => '/workspace',
   getCommandFolderSearchPaths: () => [],
@@ -233,6 +230,11 @@ function createTestAdapter(): GitHubAdapter {
 
   // @ts-expect-error - mock private Octokit for API calls during webhook flow
   adapter.octokit = {
+    graphql: mock(() =>
+      Promise.resolve({
+        repository: { pullRequest: { closingIssuesReferences: { nodes: [] } } },
+      })
+    ),
     rest: {
       repos: {
         get: mock(() =>
@@ -282,7 +284,6 @@ describe('GitHubAdapter non-slash command context passing', () => {
     mockFindCodebaseByRepoUrl.mockClear();
     mockCreateCodebase.mockClear();
     mockCloneRepository.mockClear();
-    mockGetLinkedIssueNumbers.mockClear();
     adapter = createTestAdapter();
   });
 

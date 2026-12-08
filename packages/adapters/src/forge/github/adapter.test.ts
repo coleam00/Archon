@@ -163,7 +163,7 @@ mock.module('@archon/git', () => ({
 }));
 
 import { GitHubAdapter } from './adapter';
-import type { WebhookEvent } from './types';
+import type { GitHubApi, WebhookEvent } from './types';
 // Namespace import so the dedup tests can spyOn(core, 'handleMessage') — the
 // orchestrator entry point the adapter calls after webhook setup succeeds.
 import * as core from '@archon/core';
@@ -194,22 +194,17 @@ const mockLockManager = {
  */
 let handleMessageSpy: ReturnType<typeof spyOn<typeof core, 'handleMessage'>>;
 let installCredentialHelperSpy: ReturnType<typeof spyOn<typeof core, 'installCredentialHelper'>>;
-let getLinkedIssueNumbersSpy: ReturnType<typeof spyOn<typeof core, 'getLinkedIssueNumbers'>>;
 
 beforeAll(() => {
   handleMessageSpy = spyOn(core, 'handleMessage').mockImplementation(async () => {});
   installCredentialHelperSpy = spyOn(core, 'installCredentialHelper').mockImplementation(
     async () => ({ kind: 'installed', helperPath: '/stub/.archon/bin/git-credential-archon' })
   );
-  getLinkedIssueNumbersSpy = spyOn(core, 'getLinkedIssueNumbers').mockImplementation(
-    async () => []
-  );
 });
 
 afterAll(() => {
   handleMessageSpy.mockRestore();
   installCredentialHelperSpy.mockRestore();
-  getLinkedIssueNumbersSpy.mockRestore();
 });
 
 /**
@@ -246,7 +241,19 @@ type ListComments = (args: ListCommentsArgs) => Promise<{
 type RepositoryData = Awaited<ReturnType<Octokit['rest']['repos']['get']>>['data'];
 type PullRequestData = Awaited<ReturnType<Octokit['rest']['pulls']['get']>>['data'];
 
+type LinkedIssuesQuery = GitHubApi['graphql'];
+
+/** The linked-issue lookup, answering that the PR closes `numbers`. */
+function makeLinkedIssuesMock(numbers: number[] = []): Mock<LinkedIssuesQuery> {
+  return mock(async () => ({
+    repository: {
+      pullRequest: { closingIssuesReferences: { nodes: numbers.map(number => ({ number })) } },
+    },
+  }));
+}
+
 interface OctokitStubs {
+  graphql: Mock<LinkedIssuesQuery>;
   reposGet: Mock<
     (
       args: NonNullable<Parameters<Octokit['rest']['repos']['get']>[0]>
@@ -285,6 +292,7 @@ function installOctokitStubs(
   overrides: Partial<Pick<OctokitStubs, 'createComment' | 'listComments'>> = {}
 ): OctokitStubs {
   const stubs: OctokitStubs = {
+    graphql: makeLinkedIssuesMock(),
     reposGet: mock(async () => ({ data: { default_branch: 'main' } })),
     listComments: overrides.listComments ?? makeListCommentsMock(),
     createComment: overrides.createComment ?? makeCreateCommentMock(),
@@ -301,6 +309,7 @@ function installOctokitStubs(
   };
   // @ts-expect-error - replacing private Octokit client for testing
   adapter.octokit = {
+    graphql: stubs.graphql,
     rest: {
       repos: { get: stubs.reposGet },
       issues: { listComments: stubs.listComments, createComment: stubs.createComment },
@@ -1210,6 +1219,7 @@ describe('GitHubAdapter', () => {
 
       type AppOctokit = {
         __installationId: number;
+        graphql: OctokitStubs['graphql'];
         rest: {
           issues: {
             createComment: Mock<CreateComment>;
@@ -1253,6 +1263,7 @@ describe('GitHubAdapter', () => {
           }));
           oct = {
             __installationId: installationId,
+            graphql: makeLinkedIssuesMock(),
             rest: {
               issues: {
                 createComment: makeCreateCommentMock(),
@@ -1411,6 +1422,53 @@ describe('GitHubAdapter', () => {
       expect(provider.invalidateRepo).toHaveBeenCalledTimes(1);
       expect(provider.invalidateRepo).toHaveBeenCalledWith('owner', 'repo');
       expect(provider.invalidate).not.toHaveBeenCalled();
+    });
+
+    test('a PR comment finds its linked issues through the installation client', async () => {
+      // No GITHUB_TOKEN and no `gh` login: the lookup must ride the App's client.
+      const { adapter, provider } = createAppModeAdapter();
+      const octokit = await provider.getOctokit('o', 'r');
+      octokit.graphql.mockImplementationOnce(makeLinkedIssuesMock([12]));
+      handleMessageSpy.mockClear();
+
+      await adapter.handleWebhook({
+        action: 'created',
+        issue: {
+          number: 42,
+          title: 'Fix it',
+          body: 'Fixes #12',
+          user: { login: 'someone' },
+          labels: [],
+          state: 'open',
+          pull_request: { url: 'https://api.github.com/repos/o/r/pulls/42' },
+        },
+        comment: { body: '@archon review', user: { login: 'someone' } },
+        repository: {
+          owner: { login: 'o' },
+          name: 'r',
+          full_name: 'o/r',
+          html_url: 'https://github.com/o/r',
+          default_branch: 'main',
+        },
+        sender: { login: 'someone' },
+      });
+
+      expect(octokit.graphql).toHaveBeenCalledWith(
+        expect.stringContaining('closingIssuesReferences'),
+        {
+          owner: 'o',
+          repo: 'r',
+          pr: 42,
+        }
+      );
+      expect(handleMessageSpy).toHaveBeenCalledWith(
+        expect.anything(),
+        'o/r#42',
+        expect.anything(),
+        expect.objectContaining({
+          isolationHints: expect.objectContaining({ linkedIssues: [12] }),
+        })
+      );
     });
 
     test('self-filter ignores comments authored by "<slug>[bot]"', async () => {
