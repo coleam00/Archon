@@ -7452,13 +7452,6 @@ export interface components {
         node_id: string;
         provider: string;
       }[];
-      current_step_name: string | null;
-      total_steps: number | null;
-      /** @enum {string|null} */
-      current_step_status: 'running' | 'completed' | 'failed' | null;
-      agents_completed: number | null;
-      agents_failed: number | null;
-      agents_total: number | null;
       /** @description The inputs the run was invoked with (`--input`, the run route's `inputs`, a parent's `with:`), as text by name: not the pack settings and declared defaults `metadata.inputs` also holds. What re-running the run supplies again. Empty for a run started before runs recorded it. */
       supplied_inputs: {
         [key: string]: string;

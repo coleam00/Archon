@@ -665,10 +665,7 @@ error does not include those details.
 
 Each run includes `active_nodes`, ordered by unresolved `node_started` event order, and `queued_nodes`: the active nodes whose provider attempt is waiting for a slot under that provider's concurrency cap (`{ node_id, provider }`, from the node's `provider_slot_wait` events). A queued node is in `active_nodes` too; it leaves `queued_nodes` when it takes a slot or ends. Completion,
 failure, and both skip lifecycle events remove a node; `node_suspended` keeps it active; a retrying start adds it again. Concurrent
-nodes remain separate entries. The compatibility fields `current_step_name` and
-`current_step_status` are populated only when exactly one node is active, and are `null` for zero
-or multiple active nodes. `total_steps` is `null`; observed lifecycle events do not define the
-workflow's total node count. This state describes node lifecycle, not process-owner liveness.
+nodes remain separate entries. This state describes node lifecycle, not process-owner liveness.
 
 Each run also includes `item_key`, the key of the item the run is on exactly as recorded, or
 `null` for a run on none, and `item_title`, what that item is called, or `null` when nothing
