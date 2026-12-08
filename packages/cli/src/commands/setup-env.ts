@@ -50,15 +50,6 @@ interface ExistingConfig {
 }
 
 /**
- * Check if a file exists and has a non-empty value for a given key
- */
-function hasEnvValue(content: string, key: string): boolean {
-  const regex = new RegExp(`^${key}=(.+)$`, 'm');
-  const match = content.match(regex);
-  return match !== null && match[1].trim().length > 0;
-}
-
-/**
  * Check for existing configuration at the selected scope's archon-owned env
  * file. Callers pass the scope's path so the Add/Update/Fresh decision
  * reflects the actual target.
@@ -68,9 +59,8 @@ export function checkExistingConfig(envPath: string): ExistingConfig | null {
     return null;
   }
 
-  const content = readFileSync(envPath, 'utf-8');
   // Counts the deprecated unprefixed names too: the server still reads them this release.
-  const env = parseDotenv(content);
+  const env = parseDotenv(readFileSync(envPath, 'utf-8'));
   const codex = readCodexSetupEnv(env).values;
   const githubMode = selectGitHubAuthMode(env).kind;
   const nonblankGitHubMode = selectGitHubAuthMode(
@@ -80,7 +70,7 @@ export function checkExistingConfig(envPath: string): ExistingConfig | null {
   return {
     hasClaude:
       hasInstallCredentialEnv(claudeDescriptor.credentials.specs[0], env) ||
-      hasEnvValue(content, 'CLAUDE_USE_GLOBAL_AUTH'),
+      Boolean(env.CLAUDE_USE_GLOBAL_AUTH?.trim()),
     hasCodex:
       hasInstallCredentialEnv(codexDescriptor.credentials.specs[0], env) ||
       Boolean(codex.idToken && codex.accessToken && codex.refreshToken && codex.accountId),
@@ -88,10 +78,10 @@ export function checkExistingConfig(envPath: string): ExistingConfig | null {
     // so that re-runs after partial configs still surface Pi. Doctor checks only
     // the configured default assistant, so Claude users who share the same key
     // env vars never get a Pi login check.
-    hasPi: PI_BACKENDS.some(b => hasEnvValue(content, piBackendEnvVar(b.id))),
+    hasPi: PI_BACKENDS.some(b => Boolean(env[piBackendEnvVar(b.id)]?.trim())),
     platforms: {
       github: (githubMode === 'app' || githubMode === 'pat') && githubMode === nonblankGitHubMode,
-      slack: hasEnvValue(content, 'SLACK_BOT_TOKEN') && hasEnvValue(content, 'SLACK_APP_TOKEN'),
+      slack: Boolean(env.SLACK_BOT_TOKEN?.trim()) && Boolean(env.SLACK_APP_TOKEN?.trim()),
     },
   };
 }
