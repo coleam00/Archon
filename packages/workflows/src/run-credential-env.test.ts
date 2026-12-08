@@ -9,6 +9,16 @@ mock.module('@archon/paths', () => ({
   createLogger: () => ({ debug: mockLogFn, info: mockLogFn, warn: mockLogFn, error: mockLogFn }),
 }));
 
+/** The run's git asks Archon's helper, and no other, for the GitHub host. */
+const archonHelper = expect.stringMatching(
+  /'credential\.https:\/\/[^']+\.helper=' 'credential\.https:\/\/[^']+\.helper=!'\\''\/archon\/bin\/git-credential-archon'/
+);
+
+/** Without the server's port, a repository run's git asks for its own start-time token. */
+const startTokenHelper = expect.stringMatching(
+  /'credential\.https:\/\/[^']+\.helper=' 'credential\.https:\/\/[^']+\.helper=!f\(\) \{ test "\$1" = get \|\| exit 0; test -n "\$GH_TOKEN"/
+);
+
 describe('gh shim activation', () => {
   let previousPort: string | undefined;
   beforeEach(() => {
@@ -38,6 +48,8 @@ describe('gh shim activation', () => {
       githubApp: {
         resolveInstallationToken: mock(async () => 'ghs_dispatch'),
         installCliShim: mock(() => '/archon/bin/gh-shim'),
+        folderHasTokenReach: async () => false,
+        installCredentialHelper: () => '/archon/bin/git-credential-archon',
       },
       isPerUserGitHubEnabled: () => perUser !== undefined,
       getUserGithubToken: mock(async () => perUser?.token),
@@ -53,6 +65,7 @@ describe('gh shim activation', () => {
         envVars: { PATH: '/run/bin' },
       });
       expect(environment.envVars).toEqual({
+        GIT_CONFIG_PARAMETERS: archonHelper,
         GH_TOKEN: 'ghs_dispatch',
         GITHUB_TOKEN: 'ghs_dispatch',
         PATH: `/archon/bin/gh-shim${delimiter}/run/bin`,
@@ -60,7 +73,11 @@ describe('gh shim activation', () => {
         ARCHON_GITHUB_APP_REPO: 'acme/demo',
         ARCHON_GITHUB_APP_URL: 'https://github.com',
       });
-      expect(environment.protectedEnvKeys).toEqual(['GH_TOKEN', 'GITHUB_TOKEN']);
+      expect(environment.protectedEnvKeys).toEqual([
+        'GH_TOKEN',
+        'GITHUB_TOKEN',
+        'GIT_CONFIG_PARAMETERS',
+      ]);
     }
   );
 
@@ -77,6 +94,7 @@ describe('gh shim activation', () => {
         {}
       );
       expect(environment.envVars).toEqual({
+        GIT_CONFIG_PARAMETERS: startTokenHelper,
         GH_TOKEN: 'ghs_dispatch',
         GITHUB_TOKEN: 'ghs_dispatch',
         GH_ENTERPRISE_TOKEN: 'ghs_dispatch',
@@ -103,6 +121,7 @@ describe('gh shim activation', () => {
       mockLogFn.mockClear();
       const environment = await resolveWorkflowGithubEnvironment(deps, 'codebase-1', undefined, {});
       expect(environment.envVars).toEqual({
+        GIT_CONFIG_PARAMETERS: startTokenHelper,
         GH_TOKEN: 'ghs_dispatch',
         GITHUB_TOKEN: 'ghs_dispatch',
       });

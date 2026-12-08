@@ -66,6 +66,29 @@ test('tracker sync exits 0 when every project was scanned or is held by a live p
   expect(await sync(undefined)).toEqual({ code: 0, document: { ok: true, projects: [] } });
 });
 
+test('tracker sync text names a comment the forge stored differently', async () => {
+  let out = '';
+  await trackerSyncCommand({
+    json: false,
+    sync: async () => [
+      {
+        project: 'acme/widgets',
+        outcome: 'scanned',
+        posted: [
+          { item: 'issue-7', marker: '<!-- archon-item-status -->', bodyStored: 'differently' },
+        ],
+        notPosted: [],
+      },
+    ],
+    stdout: async text => {
+      out += text;
+    },
+  });
+  expect(out).toBe(
+    'acme/widgets: posted 1, not posted 0\n  issue-7: posted; the forge stored the comment differently\n'
+  );
+});
+
 test('tracker sync exits 1 when a tracked project could not be scanned at all', async () => {
   const misconfigured: TrackerPassReport = {
     project: 'acme/broken',

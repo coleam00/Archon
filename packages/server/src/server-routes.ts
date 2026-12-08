@@ -1,6 +1,6 @@
 import { existsSync } from 'fs';
 import { OpenAPIHono } from '@hono/zod-openapi';
-import { pool, type ConversationLockManager } from '@archon/core';
+import type { ConversationLockManager } from '@archon/core';
 import { getSourceWebDistDir } from '@archon/paths';
 import { parseBasePath } from './base-path';
 import { serveWebUi } from './static-cache';
@@ -18,6 +18,7 @@ import {
   registerGitCredentialRoute,
 } from './git-credential-route';
 import { getWorkflowRun } from '@archon/core/db/workflow-run-reads';
+import { installCredentialHelperScript } from '@archon/core/github-auth/credential-helper-install';
 import { getCodebase } from '@archon/core/db/codebases';
 import { githubAppProject } from '@archon/workflows/run-credential-env';
 import { getAuth, getSignupMode, isArchonOwnedAuthPath } from './auth';
@@ -74,14 +75,14 @@ export function registerServerRoutes(app: OpenAPIHono, deps: ServerRouteDeps): A
     getLog().info('webhook_sources_registered');
   }
   if (adapters.github?.getAuthMode() === 'app') {
+    // Archon's own git asks this helper for the GitHub host (`engineGitEnv`).
+    installCredentialHelperScript();
     registerGitCredentialRoute(
       app,
       { github: adapters.github, readRun: readGitCredentialRun },
       publishEngineGitCredential()
     );
   }
-
-  registerHealthRoutes(app, deps.lockManager);
 
   // Serve web UI static files in production
   if (process.env.NODE_ENV === 'production' || !process.env.WEB_UI_DEV) {
@@ -137,27 +138,6 @@ function mountWebAuth(app: OpenAPIHono): void {
       'web_auth.signup_disabled_no_allowlist'
     );
   }
-}
-
-function registerHealthRoutes(app: OpenAPIHono, lockManager: ConversationLockManager): void {
-  app.get('/health', c => {
-    return c.json({ status: 'ok' });
-  });
-
-  app.get('/health/db', async c => {
-    try {
-      await pool.query('SELECT 1');
-      return c.json({ status: 'ok', database: 'connected' });
-    } catch (error) {
-      getLog().error({ err: error }, 'health_check_db_failed');
-      return c.json({ status: 'error', database: 'disconnected' }, 500);
-    }
-  });
-
-  app.get('/health/concurrency', c => {
-    const { active, queuedTotal, maxConcurrent } = lockManager.getStats();
-    return c.json({ status: 'ok', active, queuedTotal, maxConcurrent });
-  });
 }
 
 /** A run as the git credential endpoint checks it: its status, metadata and GitHub project. */

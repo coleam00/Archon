@@ -31,9 +31,9 @@ Talk naturally — the orchestrator routes your requests to the right workflow a
 
 **Projects**
 - \`/register-project <name> <path>\` — Register a local project
-- \`/update-project <name> <new-path>\` — Update a project's path
-- \`/remove-project <name>\` — Remove a registered project
-- \`/setproject <name>\` — Bind this conversation to a registered project
+- \`/update-project <id|name> <new-path>\` — Update a project's path
+- \`/remove-project <id|name>\` — Remove a registered project
+- \`/setproject <id|name>\` — Bind this conversation to a registered project
 - \`/detach-project "<current-project-name>"\` — Make this conversation neutral after resolving its runs and attached environment; keep the project registered
 
 **Session**

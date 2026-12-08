@@ -11,6 +11,7 @@ import {
   type ForgeMutationRequest,
   type ForgeMutationTarget,
   type ForgeRequest,
+  type BodyStored,
   type ForgeResponse,
   type PluginMetadata,
   type SelectedCheck,
@@ -375,6 +376,23 @@ function createAnswersLabels(
   return (request.labels ?? []).every(name => value.labels?.includes(name));
 }
 
+/**
+ * An upsert receipt proves it wrote the request's marked comment by `markerDigest`. A plugin
+ * that predates the field proves it the way it always did: the stored body is exactly the
+ * requested one, and that body begins with the marker. A receipt with neither proof could
+ * name any comment on the item.
+ */
+function upsertProvesMarker(
+  request: OpRequest<'comment.upsert' | 'workitem.comment.upsert'>,
+  value: OpValue<'comment.upsert' | 'workitem.comment.upsert'>
+): boolean {
+  if (value.markerDigest !== undefined) return value.markerDigest === contentDigest(request.marker);
+  return (
+    value.comment.bodyDigest === contentDigest(request.body) &&
+    request.body.split(/\r?\n/, 1)[0] === request.marker
+  );
+}
+
 /** One matcher per operation: each checks a successful result against the request that asked for it. */
 const resultMatchers: { [Op in ForgeOp]: ResultMatcher<Op> } = {
   resolve: (request, value, { metadata, host }) =>
@@ -429,9 +447,7 @@ const resultMatchers: { [Op in ForgeOp]: ResultMatcher<Op> } = {
     sameRepo(value.workitem.ref.repo, request.repo) &&
     value.markerDigest === contentDigest(request.marker) &&
     (!value.changed ||
-      (value.workitem.state === 'open' &&
-        value.titleDigest === contentDigest(request.title) &&
-        value.bodyDigest === contentDigest(request.body))) &&
+      (value.workitem.state === 'open' && value.titleDigest === contentDigest(request.title))) &&
     createAnswersLabels(request, value),
   'workitem.labels.set': (request, value) =>
     sameTarget(value.target, request.ref) &&
@@ -466,12 +482,12 @@ const resultMatchers: { [Op in ForgeOp]: ResultMatcher<Op> } = {
   'comment.upsert': (request, value) =>
     sameTarget(value.target, mutationTarget(request)) &&
     sameRef(value.comment.ref, request.ref) &&
-    value.comment.bodyDigest === contentDigest(request.body),
+    upsertProvesMarker(request, value),
   'workitem.comment.upsert': (request, value) =>
     sameTarget(value.target, request.subject.ref) &&
     sameSubject(value.workitem, request.subject) &&
     sameRef(value.comment.ref, request.subject.ref) &&
-    value.comment.bodyDigest === contentDigest(request.body),
+    upsertProvesMarker(request, value),
   'pr.create': (request, value) =>
     sameTarget(value.target, mutationTarget(request)) &&
     sameRepo(value.pr.repo, request.repo) &&
@@ -483,17 +499,14 @@ const resultMatchers: { [Op in ForgeOp]: ResultMatcher<Op> } = {
     value.pr.is_draft === request.draft &&
     value.pr.state === 'open',
   'pr.edit-body': (request, value) =>
-    sameTarget(value.target, mutationTarget(request)) &&
-    sameRef(value.pr, request.ref) &&
-    value.bodyDigest === contentDigest(request.body),
+    sameTarget(value.target, mutationTarget(request)) && sameRef(value.pr, request.ref),
   'pr.ready': draftChange,
   'pr.draft': draftChange,
   'pr.close': closeChange,
   'pr.thread.reply': (request, value) =>
     sameTarget(value.target, request.ref) &&
     value.thread === request.thread &&
-    sameRef(value.comment.ref, request.ref) &&
-    value.comment.bodyDigest === contentDigest(request.body),
+    sameRef(value.comment.ref, request.ref),
   'pr.thread.resolve': (request, value) =>
     sameTarget(value.target, request.ref) && value.thread === request.thread && value.resolved,
   'pr.review.submit': (request, value) =>
@@ -516,9 +529,7 @@ const resultMatchers: { [Op in ForgeOp]: ResultMatcher<Op> } = {
     );
   },
   'workitem.edit-body': (request, value) =>
-    sameTarget(value.target, request.ref) &&
-    sameRef(value.workitem.ref, request.ref) &&
-    value.bodyDigest === contentDigest(request.body),
+    sameTarget(value.target, request.ref) && sameRef(value.workitem.ref, request.ref),
 };
 
 function matchesResult(request: ForgeRequest, result: ForgeResult, context: MatchContext): boolean {
@@ -530,33 +541,81 @@ function matchesResult(request: ForgeRequest, result: ForgeResult, context: Matc
 }
 
 /**
- * Whether a plugin's response answers the request that was sent.
- *
- * A mutation's applied result is checked against what was asked rather than
- * trusted: the plugin claims it read the write back, and this is where that claim
- * meets the request. A failed mutation must carry its own outcome evidence — a
- * plugin that omits it has not said whether anything was written, and the caller
- * gets `outcome_unknown` instead of a refusal it did not earn.
- */
-/**
  * The result field a mismatched response failed on, when that one field explains it, so the
  * invalid-response error can name it. Only the field, never its value: plugin output may
- * carry anything. A labelled create from a plugin that predates `labels` fails here.
+ * carry anything. A labelled create from a plugin that predates `labels`, and an upsert from
+ * one that predates the upsert `markerDigest` and stored the body differently, fail here.
  */
 export function mismatchedResultField(
   request: ForgeRequest,
   response: ForgeResponse
 ): string | undefined {
+  if (!response.ok) return undefined;
+  const { result } = response;
   if (
-    response.ok &&
     request.op === 'workitem.create' &&
-    response.result.op === 'workitem.create' &&
-    !createAnswersLabels(request, response.result.value)
+    result.op === 'workitem.create' &&
+    !createAnswersLabels(request, result.value)
   )
     return 'labels';
+  if (
+    (request.op === 'comment.upsert' || request.op === 'workitem.comment.upsert') &&
+    (result.op === 'comment.upsert' || result.op === 'workitem.comment.upsert') &&
+    result.op === request.op &&
+    result.value.markerDigest === undefined &&
+    !upsertProvesMarker(request, result.value)
+  )
+    return 'markerDigest';
   return undefined;
 }
 
+type BodyWriteOp =
+  | 'workitem.create'
+  | 'comment.upsert'
+  | 'workitem.comment.upsert'
+  | 'pr.edit-body'
+  | 'pr.thread.reply'
+  | 'workitem.edit-body';
+
+/** Where each body write's receipt carries the digest of the body the forge stored. */
+const storedBodyDigests: { [Op in BodyWriteOp]: (value: OpValue<Op>) => string } = {
+  'workitem.create': value => value.bodyDigest,
+  'comment.upsert': value => value.comment.bodyDigest,
+  'workitem.comment.upsert': value => value.comment.bodyDigest,
+  'pr.edit-body': value => value.bodyDigest,
+  'pr.thread.reply': value => value.comment.bodyDigest,
+  'workitem.edit-body': value => value.bodyDigest,
+};
+
+function isBodyWrite(op: ForgeOp): op is BodyWriteOp {
+  return op in storedBodyDigests;
+}
+
+/**
+ * Whether an applied body write stored the requested body, or the forge stored it
+ * differently, such as by rewriting its Markdown. Undefined for anything else. The one place
+ * a stored body is compared with the request: acceptance never depends on it, since a forge
+ * may store a body other than the one it was given.
+ */
+export function storedBody(request: ForgeRequest, response: ForgeResponse): BodyStored | undefined {
+  if (!response.ok || !('body' in request) || !isBodyWrite(request.op)) return undefined;
+  const { result } = response;
+  if (result.op !== request.op) return undefined;
+  // The equal `op` pairs the result with its own digest reader, as in matchesResult.
+  const digest = storedBodyDigests[request.op] as (value: ForgeResult['value']) => string;
+  return digest(result.value) === contentDigest(request.body) ? 'as_requested' : 'differently';
+}
+
+/**
+ * Whether a plugin's response answers the request that was sent.
+ *
+ * A mutation's applied result is checked against what was asked rather than
+ * trusted: the plugin claims it read the write back, and this is where that claim
+ * meets the request. A stored body may differ from the requested one; `storedBody`
+ * reports that separately. A failed mutation must carry its own outcome evidence — a
+ * plugin that omits it has not said whether anything was written, and the caller
+ * gets `outcome_unknown` instead of a refusal it did not earn.
+ */
 export function matchesForgeOperationResponse(
   request: ForgeRequest,
   response: ForgeResponse,
