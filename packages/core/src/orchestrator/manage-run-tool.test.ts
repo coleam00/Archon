@@ -337,7 +337,7 @@ describe('manage_run — reads', () => {
     mockFindByPrefix.mockResolvedValue([]);
     const tool = buildManageRunTool({ actor: operator, operations, codebaseId: CODEBASE_ID });
     expect(await tool.handler({ action: 'get', runId: 'r1abcdef' })).toBe(
-      "manage_run: No workflow run 'r1abcdef' in this project."
+      "No workflow run 'r1abcdef' in this project."
     );
   });
 

@@ -8,9 +8,13 @@ export type ProjectRunResolution =
 
 /**
  * Resolve a run reference (a short id prefix or a full id) to one run in a project.
- * Every surface that takes a run reference resolves it here, so a reference names the
- * same run, and a miss reads the same, in chat, `manage_run`, a continuation and the CLI.
- * Each surface wraps `message` in its own envelope and adds no wording of its own.
+ * Every project-scoped lookup resolves here, so a reference names the same run, and a
+ * miss reads the same, in chat, `manage_run`, a continuation and the CLI. `message` is
+ * the whole answer: callers carry it in their own error or result type and add no words.
+ *
+ * Lookups that are not project-scoped bypass this on purpose: an unrestricted
+ * continuation reads a full id across projects, and the CLI without a project scope
+ * passes a full id through to its exact lookup.
  */
 export async function resolveProjectRun(
   store: Pick<IWorkflowStore, 'findWorkflowRunsByIdPrefix'>,

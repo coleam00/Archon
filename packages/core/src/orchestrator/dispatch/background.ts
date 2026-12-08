@@ -50,7 +50,7 @@ import { startRunLiveOwner } from '../../services/run-live-owner';
 import { validateAndResolveIsolation } from './isolation-resolver';
 import { runInBackground, type BackgroundRun, type WorkerCheckout } from './background-run';
 import { prepareDispatchLanding, type DispatchLanding } from './landing';
-import { captureFreshSource } from './source';
+import { captureFreshSource, freshCaptureSite } from './source';
 
 /** Lazy-initialized logger (deferred so test mocks can intercept createLogger) */
 let cachedLog: ReturnType<typeof createLogger> | undefined;
@@ -317,14 +317,13 @@ async function prepareLaunch(
   workflowDeps: WorkflowDeps,
   preflightCwd: string
 ): Promise<PreparedLaunch | undefined> {
-  // Adoption anchors the workflow source to its declared checkout; ordinary worktrees
-  // inherit workflow definitions from the canonical checkout.
+  const site = freshCaptureSite(ctx.adoptionLane, preflightCwd, codebase?.default_cwd);
   const captured = await captureFreshSource(
     owner,
-    preflightCwd,
+    site.cwd,
     requestedWorkflow,
     { platform: ctx.platform, conversationId: ctx.conversationId, options: ctx },
-    ctx.adoptionLane ? preflightCwd : undefined
+    site.sourceRoot
   );
   if (!captured) return undefined;
   const { workflow, preparedSource } = captured;

@@ -783,7 +783,8 @@ async function signalGateResolved(
  */
 async function getScopedRun(runId: string, ctx: ManageRunContext): Promise<WorkflowRun | string> {
   const resolution = await resolveProjectRun(ctx.operations, runId, ctx.codebaseId);
-  return resolution.kind === 'found' ? resolution.run : `manage_run: ${resolution.message}`;
+  // The resolver's refusal is the whole answer, as on every other surface.
+  return resolution.kind === 'found' ? resolution.run : resolution.message;
 }
 
 function cancelCleanupWarnings(warnings: readonly string[] = []): string {

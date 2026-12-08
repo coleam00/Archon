@@ -37,7 +37,7 @@ export async function resolveRunContinuation({
   const reference = adoptRunId ?? supersedesRunId;
   if (reference === undefined) return undefined;
   const mode = adoptRunId !== undefined ? CONTINUATION_MODES.adopt : CONTINUATION_MODES.supersede;
-  const run = await resolveRunReference(store, reference, mode, codebaseId, restrictToProject);
+  const run = await resolveRunReference(store, reference, codebaseId, restrictToProject);
   if (!run) {
     throw new WorkflowContinuationError(`Cannot ${mode}: no workflow run '${reference}' exists.`);
   }
@@ -55,7 +55,6 @@ export async function resolveRunContinuation({
 async function resolveRunReference(
   store: ContinuationStore,
   reference: string,
-  mode: ContinuationMetadata['mode'],
   codebaseId: string | null | undefined,
   restrictToProject: boolean
 ): Promise<WorkflowRun | null> {
@@ -68,7 +67,7 @@ async function resolveRunReference(
   }
   const resolution = await resolveProjectRun(store, reference, codebaseId);
   if (resolution.kind !== 'found') {
-    throw new WorkflowContinuationError(`Cannot ${mode}: ${resolution.message}`);
+    throw new WorkflowContinuationError(resolution.message);
   }
   return resolution.run;
 }

@@ -249,7 +249,7 @@ mock.module('../../config/config-loader', () => ({
 }));
 
 const mockResolveWorkflowSourceRoot = mock(
-  (): Promise<string | undefined> => Promise.resolve(undefined)
+  (_cwd: string): Promise<string | undefined> => Promise.resolve(undefined)
 );
 mock.module('../../utils/workflow-source-root', () => ({
   resolveWorkflowSourceRoot: mockResolveWorkflowSourceRoot,
@@ -800,6 +800,30 @@ describe('dispatchBackgroundWorkflow', () => {
         },
       ],
     ]);
+  });
+
+  // The foreground captures an ordinary launch from its run directory and a fresh-worktree
+  // adoption from the registered checkout, each anchored at the canonical repository behind it.
+  test.each([
+    { launch: 'an ordinary launch', lane: undefined, readFrom: '/parent/cwd' },
+    {
+      launch: 'a fresh-worktree adoption',
+      lane: { kind: 'fresh-worktree' } as const,
+      readFrom: '/workspace/test-repo',
+    },
+  ])('$launch captures $readFrom through its canonical repository', async ({ lane, readFrom }) => {
+    mockResolveWorkflowSourceRoot.mockImplementation(async (cwd: string) =>
+      cwd === readFrom ? '/canonical/repo' : undefined
+    );
+
+    await dispatchBackgroundWorkflow(
+      makeRoutingCtx({ adoptionLane: lane }),
+      makeWorkflow({ worktree: { enabled: false } })
+    );
+    await flushBackgroundExecution();
+
+    expect(mockResolveWorkflowSourceRoot.mock.calls).toEqual([[readFrom]]);
+    expect(mockPrepareWorkflowSource.mock.calls.at(-1)?.[1].sourceRoot).toBe('/canonical/repo');
   });
 
   // The run route answers with this id, so it must be the row the console then reads.
