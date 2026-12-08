@@ -49,6 +49,9 @@
       "src/branch.test.ts"
     ],
     [
+      "src/remote-branches.test.ts"
+    ],
+    [
       "src/copy-record.test.ts"
     ],
     [
