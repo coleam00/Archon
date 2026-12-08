@@ -648,11 +648,13 @@ nodes:
     expect(notices).not.toContain('archon workflow ');
   });
 
-  it('an out-of-range child_index (shrunk items) is warned + a live orphan cancelled (I2)', async () => {
-    await writeWorkflow('fan-child-echo2', fanChildEcho.replace('fan-child', 'fan-child-echo2'));
-    await writeWorkflow(
-      'fan-i2',
-      `
+  it.each(['pending', 'running', 'paused'] as const)(
+    'an out-of-range child_index (shrunk items) is warned + a %s orphan cancelled (I2)',
+    async orphanStatus => {
+      await writeWorkflow('fan-child-echo2', fanChildEcho.replace('fan-child', 'fan-child-echo2'));
+      await writeWorkflow(
+        'fan-i2',
+        `
 name: fan-i2
 description: items shrank between attempts — a child_index falls out of range
 nodes:
@@ -667,55 +669,56 @@ nodes:
       items: "$plan.output"
       max_parallel: 1
 `
-    );
+      );
 
-    const store = new InMemoryStore();
-    const deps = makeDeps(store);
-    const parent = await discover('fan-i2');
+      const store = new InMemoryStore();
+      const deps = makeDeps(store);
+      const parent = await discover('fan-i2');
 
-    const parentRun = await store.createWorkflowRun({
-      workflow_name: 'fan-i2',
-      origin: { conversationId: 'conv-db' },
-      user_message: 'goal',
-      working_path: cwd,
-    });
-    store.events.push({
-      workflow_run_id: parentRun.id,
-      event_type: 'node_completed',
-      step_name: 'plan',
-      data: { node_output: '["only-one"]' },
-    });
-    // A leftover child at index 5 (items now length 1) still 'running'.
-    const orphan = await store.createWorkflowRun({
-      workflow_name: 'fan-child-echo2',
-      origin: { conversationId: 'conv-db' },
-      user_message: 'gone',
-      parent_run_id: parentRun.id,
-      working_path: join(cwd, 'orphan-wt'),
-      metadata: { parent_node_id: 'work', child_index: 5 },
-    });
-    await store.updateWorkflowRun(orphan.id, { status: 'running' });
+      const parentRun = await store.createWorkflowRun({
+        workflow_name: 'fan-i2',
+        origin: { conversationId: 'conv-db' },
+        user_message: 'goal',
+        working_path: cwd,
+      });
+      store.events.push({
+        workflow_run_id: parentRun.id,
+        event_type: 'node_completed',
+        step_name: 'plan',
+        data: { node_output: '["only-one"]' },
+      });
+      // A leftover child at index 5 (items now length 1) that is still live.
+      const orphan = await store.createWorkflowRun({
+        workflow_name: 'fan-child-echo2',
+        origin: { conversationId: 'conv-db' },
+        user_message: 'gone',
+        parent_run_id: parentRun.id,
+        working_path: join(cwd, 'orphan-wt'),
+        metadata: { parent_node_id: 'work', child_index: 5 },
+      });
+      await store.updateWorkflowRun(orphan.id, { status: orphanStatus });
 
-    const hydrated = await hydrateResumableRun(deps, (await store.getWorkflowRun(parentRun.id))!);
-    const r = await executeWorkflow(
-      deps,
-      makePlatform(),
-      'conv-plat',
-      cwd,
-      parent,
-      'goal',
-      { conversationId: 'conv-db' },
-      { ...hydrated! }
-    );
+      const hydrated = await hydrateResumableRun(deps, (await store.getWorkflowRun(parentRun.id))!);
+      const r = await executeWorkflow(
+        deps,
+        makePlatform(),
+        'conv-plat',
+        cwd,
+        parent,
+        'goal',
+        { conversationId: 'conv-db' },
+        { ...hydrated! }
+      );
 
-    // Index 0 ran fresh and the node completed; the out-of-range orphan was cancelled + tagged.
-    expect(r.success).toBe(true);
-    const orphanAfter = await store.getWorkflowRun(orphan.id);
-    expect(orphanAfter?.status).toBe('cancelled');
-    expect((orphanAfter?.metadata as Record<string, unknown>).cancelled_reason).toBe(
-      'fan_out_orphan'
-    );
-  });
+      // Index 0 ran fresh and the node completed; the out-of-range orphan was cancelled + tagged.
+      expect(r.success).toBe(true);
+      const orphanAfter = await store.getWorkflowRun(orphan.id);
+      expect(orphanAfter?.status).toBe('cancelled');
+      expect((orphanAfter?.metadata as Record<string, unknown>).cancelled_reason).toBe(
+        'fan_out_orphan'
+      );
+    }
+  );
 
   it('propagates orphan cancellation rollback without completing its parent', async () => {
     await writeWorkflow('fan-child-echo2', fanChildEcho.replace('fan-child', 'fan-child-echo2'));
