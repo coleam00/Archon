@@ -587,6 +587,8 @@ mock.module('@archon/core/db/workflow-events', () => ({
   listRunNodeActivity: mock(async () => new Map()),
   listWorkflowEvents: mockListWorkflowEvents,
   listEventsForRuns: mockListEventsForRuns,
+  // The usage report's read: the same rows, so a test seeds one history for both.
+  listUsageHistories: mockListEventsForRuns,
   listLatestEventTimes: mockListLatestEventTimes,
   listLatestAgentMessages: mockListLatestAgentMessages,
   createWorkflowEvent: mockCreateWorkflowEvent,

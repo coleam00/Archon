@@ -1,12 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { createLogger } from '@archon/paths';
-import {
-  countedUsage,
-  foldUsageRow,
-  newDagUsageFold,
-  type DagUsageEventRow,
-  type DagUsageFold,
-} from './dag-usage-fold';
+import { countedUsage, foldUsageRow, newDagUsageFold, type DagUsageFold } from './dag-usage-fold';
 import type { FanOutInstanceSnapshot } from './fan-out-identity';
 import { nodeInvocationKey, type ReadNodeRecordEvent } from './node-record-reader';
 import {
@@ -25,6 +19,7 @@ import {
   NODE_STATE_EVENT_TYPES,
   foldActiveNodeIds,
   type DagResumeSnapshot,
+  type DagUsageEventRow,
   type PersistedNodeOutput,
   type PriorFailedNode,
 } from './store';

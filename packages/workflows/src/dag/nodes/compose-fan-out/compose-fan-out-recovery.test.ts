@@ -585,15 +585,13 @@ nodes:
     );
     const cause = new Error('instance usage unavailable');
     let priorUsageReads = 0;
-    const listEvents = store.listEventsForRuns.getMockImplementation();
-    if (!listEvents) throw new Error('missing event reader');
-    store.listEventsForRuns.mockImplementation(async (runIds, types, options) => {
+    const listHistories = store.listUsageHistories.getMockImplementation();
+    if (!listHistories) throw new Error('missing usage history reader');
+    store.listUsageHistories.mockImplementation(async (runIds, types) => {
       const priorUsageRead =
-        Bun.deepEquals(runIds, ['parent']) &&
-        Bun.deepEquals(types, DAG_RESUME_EVENT_TYPES) &&
-        options?.strict === true;
+        Bun.deepEquals(runIds, ['parent']) && Bun.deepEquals(types, DAG_RESUME_EVENT_TYPES);
       if (priorUsageRead && ++priorUsageReads === 2) throw cause;
-      return listEvents(runIds, types, options);
+      return listHistories(runIds, types);
     });
     const runChildWorkflow = mock<RunChildWorkflowFn>(async () => ({
       childRunId: 'paid-child',

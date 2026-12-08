@@ -297,6 +297,7 @@ export interface ItemReadSource extends AttentionQueueSource {
       | 'getItemRuns'
       | 'getWorkflowRunsByIds'
       | 'listEventsForRuns'
+      | 'listUsageHistories'
       | 'listItemRulings'
       | 'getItemMerge'
       | 'getItemLanding'

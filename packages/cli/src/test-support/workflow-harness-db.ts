@@ -162,6 +162,7 @@ mock.module('@archon/core/db/workflow-events', () => ({
   insertWorkflowEvent: mock(() => Promise.resolve()),
   listWorkflowEvents: mock(() => Promise.resolve([])),
   listEventsForRuns: mock(() => Promise.resolve(new Map())),
+  listUsageHistories: mock(() => Promise.resolve(new Map())),
   createWorkflowEvent: mock(() => Promise.resolve()),
   PROVIDER_EVENT_ROW_TYPES,
 }));

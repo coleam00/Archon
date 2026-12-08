@@ -235,6 +235,17 @@ export function describeEventFeedConformance(getHarness: () => WorkflowStoreHarn
       );
       expect(await store.listEventsForRuns([], ['workflow_artifact'])).toEqual(new Map());
       expect(await store.listEventsForRuns([first.id], [])).toEqual(new Map([[first.id, []]]));
+      // The usage read returns data as stored: text from a text column, an object otherwise.
+      const usage = await store.listUsageHistories([second.id, first.id], ['workflow_artifact']);
+      const index = (data: unknown): unknown =>
+        (typeof data === 'string' ? JSON.parse(data) : data)?.index;
+      expect(usage.get(first.id)?.map(row => index(row.data))).toEqual(
+        rows.map(row => row.data.index)
+      );
+      expect(usage.get(second.id)?.map(row => index(row.data))).toEqual(
+        grouped.get(second.id)?.map(row => row.data.index)
+      );
+      expect(await store.listUsageHistories([first.id], [])).toEqual(new Map([[first.id, []]]));
     });
     test('unawaited event writes for a run read back in issue order', async () => {
       // The executor fires workflow_started without awaiting it and then writes node

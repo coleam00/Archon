@@ -8,6 +8,7 @@ import { serializeDeferredNodeUsage, serializeNodeStateRecord } from './node-rec
 import type { WorkflowRun } from './schemas/workflow-run';
 import { makeRun, opsCwd } from './engine-contract-fixtures';
 import { foldDagResumeSnapshot } from './dag-resume-snapshot';
+import type { DagUsageEventRow } from './store';
 import { serializeRunUsage } from './schemas/run-usage';
 
 // `makeRun` gives each run a real checkout; this file removes it.
@@ -95,9 +96,10 @@ function parentEvent(childIds: string[], costUsd = 0.25, runId = 'parent'): Work
   };
 }
 
-function source(runs: WorkflowRun[], events: WorkflowEventRow[]) {
+/** A store whose history rows keep `data` as stored, text that does not parse included. */
+function source(runs: WorkflowRun[], events: (DagUsageEventRow & { workflow_run_id: string })[]) {
   const store: RunUsageReadStore = {
-    listEventsForRuns: async (ids, eventTypes) => {
+    listUsageHistories: async (ids, eventTypes) => {
       return new Map(
         ids.map(id => [
           id,
@@ -115,7 +117,7 @@ function source(runs: WorkflowRun[], events: WorkflowEventRow[]) {
   return { store };
 }
 
-describe('strict usage history reads', () => {
+describe('usage history reads', () => {
   it('reads one root without carrying message, prompt, session or output text', async () => {
     const root = run('one');
     const fixture = source([root], [agentEvent(root.id)]);
@@ -125,10 +127,10 @@ describe('strict usage history reads', () => {
       expect(JSON.stringify(report)).not.toContain(marker);
   });
 
-  it('preserves totals and records the run unavailable when its strict read fails', async () => {
+  it('preserves totals and records the run unavailable when its history read fails', async () => {
     const root = run('one');
     const fixture = source([root], []);
-    fixture.store.listEventsForRuns = async () => {
+    fixture.store.listUsageHistories = async () => {
       throw new Error('unavailable');
     };
     const report = await readRunUsageReport(fixture.store, root);
@@ -141,37 +143,16 @@ describe('strict usage history reads', () => {
     expect(report.coverage.usd.gaps).toContainEqual({ reason: 'history_unavailable' });
   });
 
-  it('keeps a readable run when another run history fails its strict read', async () => {
+  it('keeps a readable run when another run history fails its read', async () => {
     const fixture = source([run('bad'), run('good')], [agentEvent('good')]);
-    fixture.store.listEventsForRuns = async (ids, _types, options) => {
-      if (options?.strict && ids.includes('bad')) throw new SyntaxError('unreadable row');
+    fixture.store.listUsageHistories = async ids => {
+      if (ids.includes('bad')) throw new Error('database down');
       return new Map(ids.map(id => [id, id === 'good' ? [agentEvent('good')] : []]));
     };
     const good = await readRunUsageReport(fixture.store, run('good'));
     const bad = await readRunUsageReport(fixture.store, run('bad'));
     expect(good.coverage.usd.state).toBe('complete');
     expect(bad.coverage.usd.gaps).toContainEqual({
-      reason: 'history_unavailable',
-    });
-  });
-
-  it('keeps a readable referenced child when its sibling history fails', async () => {
-    const parent = parentEvent(['bad', 'good'], 0.5);
-    parent.data.tokens = { input: 8, output: 4 };
-    const fixture = source([run('bad'), run('good')], [parent, agentEvent('good')]);
-    fixture.store.listEventsForRuns = async (ids, _types, options) => {
-      if (options?.strict && ids.includes('bad')) throw new SyntaxError('unreadable row');
-      return new Map(
-        ids.map(id => [id, id === 'parent' ? [parent] : id === 'good' ? [agentEvent('good')] : []])
-      );
-    };
-    const report = await readRunUsageReport(
-      fixture.store,
-      run('parent', { total_cost_usd: 0.5, total_tokens_in: 8, total_tokens_out: 4 })
-    );
-    expect(report.coverage.usd).toMatchObject({ recordedNodes: 1, expectedNodes: null });
-    expect(report.coverage.usd.gaps).toContainEqual({
-      runId: 'bad',
       reason: 'history_unavailable',
     });
   });
@@ -194,10 +175,8 @@ describe('strict usage history reads', () => {
   it('keeps the text a store read error quotes out of its warnings', async () => {
     const root = run('one');
     const fixture = source([root], []);
-    fixture.store.listEventsForRuns = async () => {
-      throw new Error(
-        'Failed to list events for runs: JSON Parse error: Unexpected identifier "PRIVATE_ROW"'
-      );
+    fixture.store.listUsageHistories = async () => {
+      throw new Error('duplicate key value: Key (data)=(PRIVATE_ROW) already exists');
     };
     const before = logged().length;
     const report = await readRunUsageReport(fixture.store, root);
@@ -236,30 +215,31 @@ describe('strict usage history reads', () => {
     expect(good.coverage.usd.state).toBe('complete');
   });
 
-  // Terminal telemetry stores the cost foldDagResumeSnapshot gives, and compose fan-out resume
-  // reads its prior usage from the same snapshot, so the snapshot stands for both here. The row
-  // is JSON that fails its record check: a row that is not JSON never reaches this reader, since
-  // the strict history read refuses it (see 'preserves totals ... when its strict read fails').
-  it('gives resume and the report the same partial total past an unreadable deferred usage row', async () => {
-    const build = agentEvent('one');
-    const unreadable: WorkflowEventRow = {
-      ...build,
-      id: 'one-unreadable',
-      step_name: 'review',
-      event_type: 'node_deferred_usage',
-      data: { child_usage: 'unreadable' },
-    };
-    const snapshot = await foldDagResumeSnapshot([build, unreadable], 'one');
-    expect(snapshot).toMatchObject({ costUsd: 0.25, costPartial: true });
-    const root = run('one', serializeRunUsage(snapshot));
-    const report = await readRunUsageReport(source([root], [build, unreadable]).store, root);
-    expect(report.totals.usd).toBe(0.25);
-    expect(report.coverage.usd.state).toBe('partial');
-    expect(report.coverage.usd.gaps).toContainEqual({
-      path: 'review',
-      reason: 'record_unreadable',
-    });
-  });
+  // Compose fan-out resume reads its prior usage through the same snapshot fold, and terminal
+  // telemetry sends the snapshot's total (it carries no partial flag), so the snapshot stands
+  // for them here. The store fake keeps data as stored, as listUsageHistories does.
+  it.each(['node_completed', 'node_deferred_usage'])(
+    'gives resume and the report the same partial total past a %s row that is not JSON',
+    async eventType => {
+      const build = agentEvent('one');
+      const unreadable = {
+        workflow_run_id: 'one',
+        step_name: 'review',
+        event_type: eventType,
+        data: '{',
+      };
+      const snapshot = await foldDagResumeSnapshot([build, unreadable], 'one');
+      expect(snapshot).toMatchObject({ costUsd: 0.25, costPartial: true });
+      const root = run('one', serializeRunUsage(snapshot));
+      const report = await readRunUsageReport(source([root], [build, unreadable]).store, root);
+      expect(report.totals.usd).toBe(0.25);
+      expect(report.coverage.usd.state).toBe('partial');
+      expect(report.coverage.usd.gaps).toContainEqual({
+        path: 'review',
+        reason: 'record_unreadable',
+      });
+    }
+  );
 
   it('names deferred usage without a path', async () => {
     const started = startNodeExecution({
@@ -596,7 +576,7 @@ describe('item usage', () => {
   it('keeps a pending run unknown when its history cannot be read', async () => {
     const pending = { ...run('pending', {}), status: 'pending' as const };
     const store: RunUsageReadStore = {
-      listEventsForRuns: async () => {
+      listUsageHistories: async () => {
         throw new Error('database down');
       },
       getWorkflowRunsByIds: async () => [],

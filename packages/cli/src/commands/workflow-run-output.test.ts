@@ -1145,10 +1145,10 @@ describe('workflowRunCommand — progress rendering', () => {
     await store.completeWorkflowRun(run.id, { duration_ms: 1 });
 
     const order: string[] = [];
-    const listEvents = store.listEventsForRuns.bind(store);
-    spyOn(store, 'listEventsForRuns').mockImplementation(async (...args) => {
+    const listHistories = store.listUsageHistories.bind(store);
+    spyOn(store, 'listUsageHistories').mockImplementation(async (...args) => {
       order.push('usage');
-      return listEvents(...args);
+      return listHistories(...args);
     });
     const { CLIAdapter } = await import('../adapters/cli-adapter');
     const adapter = new CLIAdapter();

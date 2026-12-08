@@ -153,6 +153,7 @@ function source(world: World = {}): ItemWindowSource {
         return { item, runs, descendantIds: [] };
       },
       listEventsForRuns: async () => new Map(),
+      listUsageHistories: async () => new Map(),
       getWorkflowRunsByIds: async () => [],
       listAttentionQueueRows: async () => [],
       getWorkflowRun: async () => null,
@@ -207,6 +208,10 @@ describe('reading items over a window', () => {
     const scoped = source();
     const asked = new Set<string>();
     scoped.store.listEventsForRuns = async (_ids, types) => {
+      for (const type of types) asked.add(type);
+      return new Map();
+    };
+    scoped.store.listUsageHistories = async (_ids, types) => {
       for (const type of types) asked.add(type);
       return new Map();
     };

@@ -41,6 +41,7 @@ import {
   type DagResumeSnapshot,
   type WorkflowEventInput,
   type ObservabilityEventInput,
+  type DagUsageEventRow,
   type IWorkflowStore,
   type WorkflowEventType,
 } from '@archon/workflows/store';
@@ -468,6 +469,28 @@ async function readLatestAgentMessage(runId: string): Promise<LatestAgentMessage
   return record?.event.type === 'agent_message_chunk'
     ? { stepName: record.stepName, observedAt: record.observedAt, text: record.event.text }
     : null;
+}
+
+/**
+ * Rows for a usage fold, with `data` as the backend stored it: text the fold cannot parse
+ * reaches the fold, which names the row unreadable, instead of failing or blanking the read.
+ */
+export async function listUsageHistories(
+  workflowRunIds: readonly string[],
+  eventTypes: readonly WorkflowEventType[]
+): Promise<Map<string, DagUsageEventRow[]>> {
+  const byRun = new Map<string, DagUsageEventRow[]>(workflowRunIds.map(id => [id, []]));
+  if (workflowRunIds.length === 0 || eventTypes.length === 0) return byRun;
+  const result = await pool.query<DagUsageEventRow & { workflow_run_id: string }>(
+    runEventsSql(
+      'workflow_run_id, step_name, event_type, data',
+      workflowRunIds.length,
+      eventTypes.length
+    ),
+    [...workflowRunIds, ...eventTypes]
+  );
+  for (const { workflow_run_id, ...row } of result.rows) byRun.get(workflow_run_id)?.push(row);
+  return byRun;
 }
 
 export async function getDagResumeSnapshot(workflowRunId: string): Promise<DagResumeSnapshot> {

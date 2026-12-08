@@ -17,9 +17,8 @@ import {
   type UsageLimitation,
 } from './schemas/run-usage-report';
 import { readRunStopReason } from './schemas/run-metadata';
-import type { WorkflowEventRow } from './schemas/workflow-event';
 import type { WorkflowRun } from './schemas/workflow-run';
-import { NODE_STATE_EVENT_TYPES, type IWorkflowStore } from './store';
+import { NODE_STATE_EVENT_TYPES, type DagUsageEventRow, type IWorkflowStore } from './store';
 
 let cachedLog: ReturnType<typeof createLogger> | undefined;
 function getLog(): ReturnType<typeof createLogger> {
@@ -30,7 +29,7 @@ export const USAGE_REPORT_EVENT_TYPES = [
   ...NODE_STATE_EVENT_TYPES,
   DEFERRED_NODE_USAGE_EVENT_TYPE,
 ] as const;
-export type RunUsageReadStore = Pick<IWorkflowStore, 'getWorkflowRunsByIds' | 'listEventsForRuns'>;
+export type RunUsageReadStore = Pick<IWorkflowStore, 'getWorkflowRunsByIds' | 'listUsageHistories'>;
 
 interface UsageHistory {
   run: WorkflowRun;
@@ -39,8 +38,8 @@ interface UsageHistory {
 }
 
 /**
- * What a warning may carry about a store read that failed. The store logs the cause at its own
- * boundary, and the error it rethrows carries that message, which can quote a row's text.
+ * What a warning may carry about a store read that failed. A database error's message can quote
+ * a stored value, so only its name is logged.
  */
 function storeReadFailure(error: unknown): Record<string, unknown> {
   return { errorName: error instanceof Error ? error.name : typeof error };
@@ -49,7 +48,7 @@ function storeReadFailure(error: unknown): Record<string, unknown> {
 /** A read keeps each run's evidence, so a parent folds its children in before any report exists. */
 type EvidenceReport = { evidence: UsageEvidence };
 
-function readHistory(run: WorkflowRun, events: readonly WorkflowEventRow[]): UsageHistory {
+function readHistory(run: WorkflowRun, events: readonly DagUsageEventRow[]): UsageHistory {
   const fold = foldUsageHistory(events, run.id);
   const limitations = fold.unreadable.map(({ path }) => ({
     runId: run.id,
@@ -66,32 +65,21 @@ async function loadHistories(
   unavailable: Map<string, UsageEvidence>
 ): Promise<void> {
   if (runs.length === 0) return;
-  let events: Map<string, WorkflowEventRow[]>;
+  // The read returns row data as stored, so one unreadable row is the fold's to name, never a
+  // reason the read fails. A failure here is the store's, and leaves every run in it unknown.
+  let events: Map<string, DagUsageEventRow[]>;
   try {
-    events = await store.listEventsForRuns(
+    events = await store.listUsageHistories(
       runs.map(run => run.id),
-      USAGE_REPORT_EVENT_TYPES,
-      { strict: true }
+      USAGE_REPORT_EVENT_TYPES
     );
-  } catch (batchError) {
+  } catch (error) {
     getLog().warn(
-      { ...storeReadFailure(batchError), workflowRunIds: runs.map(run => run.id) },
-      'run_usage.history_batch_unavailable'
+      { ...storeReadFailure(error), workflowRunIds: runs.map(run => run.id) },
+      'run_usage.history_unavailable'
     );
-    for (const run of runs) {
-      try {
-        const events = await store.listEventsForRuns([run.id], USAGE_REPORT_EVENT_TYPES, {
-          strict: true,
-        });
-        histories.set(run.id, readHistory(run, events.get(run.id) ?? []));
-      } catch (error) {
-        getLog().warn(
-          { ...storeReadFailure(error), workflowRunId: run.id },
-          'run_usage.history_unavailable'
-        );
-        unavailable.set(run.id, unknownRunUsageEvidence(run, 'history_unavailable'));
-      }
-    }
+    for (const run of runs)
+      unavailable.set(run.id, unknownRunUsageEvidence(run, 'history_unavailable'));
     return;
   }
   for (const run of runs) histories.set(run.id, readHistory(run, events.get(run.id) ?? []));
@@ -179,21 +167,10 @@ function resolveEvidence(
 
 export async function readRunUsageReport(
   store: RunUsageReadStore,
-  run: WorkflowRun,
-  options: { events?: readonly WorkflowEventRow[] } = {}
+  run: WorkflowRun
 ): Promise<RunUsageReport> {
-  if (options.events === undefined) {
-    const reports = await readRunUsageReports(store, [run]);
-    return reports.get(run.id) ?? unknownRunUsageReport(run, 'history_unavailable');
-  }
-  const histories = new Map<string, UsageHistory>();
-  const unavailable = new Map<string, UsageEvidence>();
-  histories.set(run.id, readHistory(run, options.events));
-  await loadReferencedChildren(store, [run], histories, unavailable);
-  const resolved = resolveEvidence(run.id, histories, unavailable, new Map(), new Set());
-  return 'evidence' in resolved.result
-    ? toRunUsageReport(resolved.result.evidence)
-    : unknownRunUsageReport(run, 'history_unavailable');
+  const reports = await readRunUsageReports(store, [run]);
+  return reports.get(run.id) ?? unknownRunUsageReport(run, 'history_unavailable');
 }
 
 export async function readRunUsageReports(

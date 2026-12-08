@@ -30,6 +30,7 @@ type TransactionReads = Pick<
   | 'getWorkflowRunStatus'
   | 'listWorkflowEvents'
   | 'listEventsForRuns'
+  | 'listUsageHistories'
   | 'listMetricRecords'
   | 'listAttentionWaitStarts'
   | 'listWorkflowNoticeRows'
@@ -101,6 +102,16 @@ export function createTransactionReads(
   getCodebase: IWorkflowStore['getCodebase']
 ): TransactionReads {
   const listEvents = (id: string): WorkflowEventRow[] => listRunEvents(events, id);
+  const eventsForRuns = (
+    ids: readonly string[],
+    types: readonly string[]
+  ): Map<string, WorkflowEventRow[]> =>
+    new Map(
+      ids.map(id => [
+        id,
+        listEvents(id).filter(event => types.some(type => type === event.event_type)),
+      ])
+    );
   return {
     listDueWorkflowContinuations: async (
       now,
@@ -135,13 +146,9 @@ export function createTransactionReads(
     getWorkflowRunStatus: async id => runs.get(id)?.status ?? null,
     listWorkflowEvents: async (id, options) =>
       listEvents(id).filter(event => !options?.excludeEventTypes?.includes(event.event_type)),
-    listEventsForRuns: async (ids, types) =>
-      new Map(
-        ids.map(id => [
-          id,
-          listEvents(id).filter(event => types.some(type => type === event.event_type)),
-        ])
-      ),
+    listEventsForRuns: async (ids, types) => eventsForRuns(ids, types),
+    // File-store event data is always a parsed object, so the general read returns it as stored.
+    listUsageHistories: async (ids, types) => eventsForRuns(ids, types),
     listAttentionWaitStarts: async () =>
       events
         .filter(

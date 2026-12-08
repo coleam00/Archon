@@ -241,9 +241,7 @@ async function readOpenInstanceUsage(
   const { ctx } = instance.scope;
   const runId = ctx.workflowRun.id;
   const rows =
-    (await ctx.deps.store.listEventsForRuns([runId], DAG_RESUME_EVENT_TYPES, { strict: true })).get(
-      runId
-    ) ?? [];
+    (await ctx.deps.store.listUsageHistories([runId], DAG_RESUME_EVENT_TYPES)).get(runId) ?? [];
   let lastTerminal = rows.length - 1;
   while (lastTerminal >= 0) {
     const row = rows[lastTerminal];

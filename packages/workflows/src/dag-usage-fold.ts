@@ -18,18 +18,11 @@ import {
   type NodeInvocation,
 } from './schemas/node-execution';
 import { attemptSpend } from './run-budget';
-import { NODE_STATE_EVENT_TYPES, type DagResumeSnapshot } from './store';
+import { NODE_STATE_EVENT_TYPES, type DagResumeSnapshot, type DagUsageEventRow } from './store';
 
 let cachedLog: ReturnType<typeof createLogger> | undefined;
 function getLog(): ReturnType<typeof createLogger> {
   return (cachedLog ??= createLogger('workflow.dag-usage-fold'));
-}
-
-/** A persisted workflow event row, as the store returns it. */
-export interface DagUsageEventRow {
-  step_name?: string | null;
-  event_type: string;
-  data?: string | Record<string, unknown>;
 }
 
 /** A row that names its node. */

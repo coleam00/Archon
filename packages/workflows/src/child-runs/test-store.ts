@@ -38,6 +38,8 @@ export class InMemoryStore {
     inMemoryEventRows(this.events).filter(event => event.workflow_run_id === runId);
   listEventsForRuns: IWorkflowStore['listEventsForRuns'] = async (ids, types) =>
     readEventsForRuns(this.events, ids, types);
+  listUsageHistories: IWorkflowStore['listUsageHistories'] = async (ids, types) =>
+    readEventsForRuns(this.events, ids, types);
   listMetricRecords: IWorkflowStore['listMetricRecords'] = async () => [];
   listAttentionWaitStarts: IWorkflowStore['listAttentionWaitStarts'] = async () => [];
   listWorkflowNoticeRows: IWorkflowStore['listWorkflowNoticeRows'] = async () => [];
