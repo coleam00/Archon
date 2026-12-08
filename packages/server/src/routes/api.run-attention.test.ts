@@ -345,6 +345,26 @@ describe('the attention queue over HTTP', () => {
       mockLabelAttentionWait.mockReset();
     }
   });
+
+  test('a member who did not start the run is refused a label write, and nothing is written', async () => {
+    const started = { ...other, user_id: 'starter-a' };
+    mockGetWorkflowRun.mockImplementation(async id => (id === started.id ? started : null));
+    setSessionUserId('member-b');
+    try {
+      const { app } = makeApp();
+      const response = await app.request(`/api/runs/${started.id}/attention/labels`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ occurrence: `pause-${started.id}`, set: { class: 'ci-other' } }),
+      });
+      expect(response.status).toBe(403);
+      expect(await response.text()).toContain('Only the user who started this run or an admin');
+      expect(mockLabelAttentionWait).not.toHaveBeenCalled();
+    } finally {
+      setSessionUserId(undefined);
+      mockGetWorkflowRun.mockImplementation(async () => null);
+    }
+  });
 });
 
 test('batch list and counts preserve degraded reports even when scope or labels exclude readable items', async () => {
