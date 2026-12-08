@@ -73,11 +73,16 @@ mock.module('@archon/paths/canonical-path', () => ({
   ...realCanonicalPath,
   canonicalPath: async (path: string) => path,
 }));
+/** Everything the route logger was handed, to prove a credential never reaches a log. */
+const logged: unknown[][] = [];
+const record = (...args: unknown[]): void => {
+  logged.push(args);
+};
 mock.module('@archon/paths', () => ({
   createLogger: () => ({
-    fatal: mock(() => undefined),
-    error: mock(() => undefined),
-    warn: mock(() => undefined),
+    fatal: mock(record),
+    error: mock(record),
+    warn: mock(record),
     info: mock(() => undefined),
     debug: mock(() => undefined),
     trace: mock(() => undefined),
@@ -359,15 +364,25 @@ describe('POST /api/providers/{id}/credential-check', () => {
     expect(requests[0]?.env.CREDENTIAL_CHECK_TEST_ENV).toBe('present');
   });
 
-  test('a check that throws answers check_failed without the raw error', async () => {
-    checkCredential = async () => {
-      throw new Error('raw provider failure sk-secret');
+  test('a check that throws a credential answers check_failed, and neither the response nor the log carries it', async () => {
+    const secret = 'sk-synthetic-check-secret';
+    process.env.CREDENTIAL_CHECK_TEST_SECRET = secret;
+    checkCredential = async request => {
+      throw new Error(`provider failed with ${request.env.CREDENTIAL_CHECK_TEST_SECRET}`);
     };
-    const res = await check('claude');
-    expect(res.status).toBe(200);
-    const body = (await res.json()) as CredentialStatus;
-    expect(body).toMatchObject({ state: 'check_failed', source: 'native' });
-    expect(JSON.stringify(body)).not.toContain('sk-secret');
+    logged.length = 0;
+    try {
+      const res = await check('claude');
+      expect(res.status).toBe(200);
+      const body = (await res.json()) as CredentialStatus;
+      expect(body).toMatchObject({ state: 'check_failed', source: 'native' });
+      expect(JSON.stringify(body)).not.toContain(secret);
+    } finally {
+      delete process.env.CREDENTIAL_CHECK_TEST_SECRET;
+    }
+    expect(logged.length).toBeGreaterThan(0);
+    // Bun.inspect prints an Error's message, which JSON.stringify would drop.
+    expect(Bun.inspect(logged)).not.toContain(secret);
   });
 
   test('an unknown provider id is a 404 and runs nothing', async () => {

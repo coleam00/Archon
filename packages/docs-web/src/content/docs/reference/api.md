@@ -806,7 +806,7 @@ number that is not a positive whole number, returns **400**; an unknown `codebas
 
 `GET /api/config` returns the safe config subset, now including the configured `tiers`, the built-in `tierDefaults` for the current default provider (what an unset tier resolves to), and the configured `aliases`.
 
-These config routes write non-secret model config to `~/.archon/config.yaml` and work on solo installs without an identity or `TOKEN_ENCRYPTION_KEY`. They follow the general API authentication gate when enabled. Contrast with the [AI Provider Credentials](#ai-provider-credentials) routes below, which always require an identity.
+These config routes write non-secret model config to `~/.archon/config.yaml` and work on solo installs without an identity or `TOKEN_ENCRYPTION_KEY`. They follow the general API authentication gate when enabled. Contrast with the [AI Provider Credentials](#ai-provider-credentials) routes below, which require an identity except for the solo read of `GET /api/auth/providers`.
 
 A `PATCH` whose resulting config would be invalid is refused with `400` and nothing is written. The `error` field names the refused key, for example `Invalid assistants config: 'assistants.codex.modelReasoningEffort': ...`. This includes an invalid value already in the file that the patch leaves in place: fix that key (in the same request or by editing the file) before other changes save.
 
@@ -878,7 +878,7 @@ The field is absent when nothing was removed.
 
 ## AI Provider Credentials
 
-Per-user provider credentials let each user bill their runs and chats to **their own** API key or subscription instead of the shared install key. These endpoints require a resolved web identity (`X-Archon-User` header or a Better Auth session) — `GET /api/auth/providers` returns `401` without one. The encryption key is auto-provisioned on every install; `TOKEN_ENCRYPTION_KEY` is an optional override for managed deployments.
+Per-user provider credentials let each user bill their runs and chats to **their own** API key or subscription instead of the shared install key. These endpoints require a resolved web identity (`X-Archon-User` header or a Better Auth session). `GET /api/auth/providers` returns `401` without one when distinct users reach the install (Better Auth or `ARCHON_WEB_AUTH_HEADER`); on a solo install it answers with install-level status instead: `enabled: false`, no `connections`, and the `agents` matrix from env and ambient credentials. The encryption key is auto-provisioned on every install; `TOKEN_ENCRYPTION_KEY` is an optional override for managed deployments.
 
 | Method | Path | Description |
 |--------|------|-------------|

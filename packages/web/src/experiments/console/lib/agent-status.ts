@@ -77,7 +77,7 @@ export function agentReadiness(agent: AgentCredentials): AgentReadiness {
 /**
  * Suffix for an agent option in the tier/alias provider dropdowns, e.g.
  * " — 2 backends connected" or " — not checked". Empty string when the
- * agents data is unavailable (solo/401), the agent is unknown, the catalog is
+ * agents data is unavailable (401 or error), the agent is unknown, the catalog is
  * dynamic (readiness unknowable without runtime introspection), or a
  * single-credential agent is simply ready (no extra signal needed).
  */
@@ -92,19 +92,24 @@ export function providerOptionHint(
   return agent.credentials.length > 1 ? ` — ${readiness.detail}` : '';
 }
 
-/** What the console says about the result of an agent's own login check. */
+/**
+ * What the console says about the result of an agent's own credential check. It claims
+ * only what the provider answered: `usable` can come from a login or from a credential the
+ * agent reads from its own configuration, and `not_checked` means the provider could not
+ * assess the credential this way (for example a cloud backend), not that a step is missing.
+ */
 export function nativeCheckVerdict(status: CredentialStatus): string {
   switch (status.state) {
     case 'usable':
-      return 'signed in (native login)';
+      return 'usable: the agent has a working credential of its own';
     case 'not_connected':
-      return 'no login found: connect a credential';
+      return 'no credential of its own: log in or connect one';
     case 'unusable':
-      return `${status.evidence}: log in again`;
+      return `cannot be used: ${status.evidence}`;
     case 'check_failed':
-      return status.evidence;
+      return `could not be checked: ${status.evidence}`;
     case 'not_checked':
-      return 'this agent cannot be checked without starting a session';
+      return 'the agent could not check this credential on its own';
   }
 }
 

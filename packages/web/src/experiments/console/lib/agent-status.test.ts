@@ -182,7 +182,7 @@ describe('providerOptionHint', () => {
     expect(providerOptionHint(agents, 'nope')).toBe('');
   });
 
-  test('undefined agents data (401/solo) → no suffix', () => {
+  test('undefined agents data (401 or error) → no suffix', () => {
     expect(providerOptionHint(undefined, 'pi')).toBe('');
   });
 });

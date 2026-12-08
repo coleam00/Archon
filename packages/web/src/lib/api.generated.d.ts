@@ -243,7 +243,7 @@ export interface paths {
       };
       requestBody?: never;
       responses: {
-        /** @description Connections (metadata only) + connectable provider catalog */
+        /** @description Connections (metadata only) + connectable provider catalog. On a solo install a request without an identity gets install-level status with no connections. */
         200: {
           headers: {
             [name: string]: unknown;

@@ -96,8 +96,9 @@ export type AgentCredentialsSchemaConformance = [
 ];
 
 /**
- * GET /api/auth/providers response. `enabled` reflects the per-user-keys gate
- * (TOKEN_ENCRYPTION_KEY); `available` is the server-owned catalog of
+ * GET /api/auth/providers response. `enabled` says whether this caller can connect
+ * credentials: false when the per-user-keys gate (TOKEN_ENCRYPTION_KEY) is off, or on
+ * a solo install when the request carries no identity; `available` is the server-owned catalog of
  * connectable vendor ids (registry-derived) so the client never duplicates
  * it; `agents` is the agent → credential matrix (#1955) the console settings
  * cards render from.

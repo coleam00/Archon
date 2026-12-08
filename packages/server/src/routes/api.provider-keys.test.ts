@@ -28,13 +28,14 @@ const noopLogger = () => ({
 });
 
 // --- Controllable web-auth module (../auth) ---
+let distinctUsers = false;
 let authInstance: { api: { getSession: (args: unknown) => Promise<unknown> } } | null = null;
 mock.module('../auth', () => ({
   getAuth: () => authInstance,
   isWebAuthEnabled: () => false,
   getSignupMode: () => 'disabled',
   isApiGateEnabled: () => false,
-  installHasDistinctUsers: () => false,
+  installHasDistinctUsers: () => distinctUsers,
 }));
 
 // --- Identity resolution (X-Archon-User → user) ---
@@ -144,14 +145,20 @@ mock.module('@archon/core', () => ({
   listUserProviderKeys: mockList,
   deleteUserProviderKey: mockDelete,
   listConnectableVendors: () => [...KNOWN].sort(),
-  buildAgentCredentialMatrix: (connections: { provider: string; kind: string }[]) => [
+  // Ready from a stored anthropic connection or from CLAUDE_API_KEY in the env the
+  // route passes, as the real matrix reads them; it reports presence, never the value.
+  buildAgentCredentialMatrix: (
+    connections: { provider: string; kind: string }[],
+    env: Record<string, string | undefined>
+  ) => [
     {
       id: 'claude',
       displayName: 'Claude (Anthropic)',
       catalog: 'static',
-      readiness: connections.some(c => normalizeVendor(c.provider) === 'anthropic')
-        ? 'ready'
-        : 'not_checked',
+      readiness:
+        connections.some(c => normalizeVendor(c.provider) === 'anthropic') || env.CLAUDE_API_KEY
+          ? 'ready'
+          : 'not_checked',
       credentials: [],
     },
   ],
@@ -159,6 +166,16 @@ mock.module('@archon/core', () => ({
   SUBSCRIPTION_PROVIDERS: SUBSCRIPTION,
   startOAuth: mockStartOAuth,
   pollOAuth: mockPollOAuth,
+}));
+
+// The GET must never run a provider's native check: any provider it asks for is a spy.
+const mockGetAgentProvider = mock((_id: string) => ({
+  checkCredential: mock(async () => ({ state: 'usable' as const, source: 'native' as const })),
+}));
+const realProviderAdmission = await import('@archon/core/services/provider-admission');
+mock.module('@archon/core/services/provider-admission', () => ({
+  ...realProviderAdmission,
+  getAgentProvider: mockGetAgentProvider,
 }));
 
 const realCanonicalPath = await import('@archon/paths/canonical-path');
@@ -262,16 +279,59 @@ const ALICE = { 'X-Archon-User': 'alice' };
 describe('GET /api/auth/providers', () => {
   beforeEach(() => {
     authInstance = null;
+    distinctUsers = false;
     keysEnabled = true;
     savedKeys = [];
     mockFindOrCreateUser.mockClear();
     mockList.mockClear();
+    mockGetAgentProvider.mockClear();
   });
 
-  test('401 when no web identity resolves', async () => {
+  test('401 when distinct users reach the install and no web identity resolves', async () => {
+    distinctUsers = true;
     const res = await makeApp().request('/api/auth/providers');
     expect(res.status).toBe(401);
   });
+
+  test('a solo install answers a caller without an identity with install-level status', async () => {
+    const res = await makeApp().request('/api/auth/providers');
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as {
+      enabled: boolean;
+      connections: unknown[];
+      agents: { id: string; readiness: string }[];
+    };
+    expect(body.enabled).toBe(false);
+    expect(body.connections).toEqual([]);
+    expect(body.agents.find(a => a.id === 'claude')?.readiness).toBe('not_checked');
+    expect(mockList).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    ['per-user keys on, identified', true, ALICE],
+    ['per-user keys off, identified', false, ALICE],
+    ['solo, no identity', true, {}],
+  ])(
+    'an env credential reads ready, its value is not returned, and no native check runs (%s)',
+    async (_name, enabled, headers) => {
+      keysEnabled = enabled;
+      const secret = 'sk-synthetic-install-key';
+      const saved = process.env.CLAUDE_API_KEY;
+      process.env.CLAUDE_API_KEY = secret;
+      try {
+        const res = await makeApp().request('/api/auth/providers', { headers });
+        expect(res.status).toBe(200);
+        const text = await res.text();
+        expect(text).not.toContain(secret);
+        const body = JSON.parse(text) as { agents: { id: string; readiness: string }[] };
+        expect(body.agents.find(a => a.id === 'claude')?.readiness).toBe('ready');
+      } finally {
+        if (saved === undefined) delete process.env.CLAUDE_API_KEY;
+        else process.env.CLAUDE_API_KEY = saved;
+      }
+      expect(mockGetAgentProvider).not.toHaveBeenCalled();
+    }
+  );
 
   test('enabled + no connections → { enabled:true, connections:[], available:[...sorted] }', async () => {
     const res = await makeApp().request('/api/auth/providers', { headers: ALICE });

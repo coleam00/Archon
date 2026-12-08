@@ -122,11 +122,16 @@ export function registerProviderRoutes(app: OpenAPIHono): void {
       });
       return c.json(status, 200);
     } catch (err) {
+      // The provider's error is not guaranteed redacted: it can carry a credential from
+      // the env the check received, so neither the log nor the response repeats it.
       getLog().warn(
-        { err, provider: id, aborted: signal.aborted },
+        {
+          provider: id,
+          aborted: signal.aborted,
+          errorName: err instanceof Error ? err.name : typeof err,
+        },
         'providers.credential_check_failed'
       );
-      // The provider's raw error is not guaranteed redacted, so it stays in the log.
       return c.json(
         {
           state: 'check_failed' as const,
