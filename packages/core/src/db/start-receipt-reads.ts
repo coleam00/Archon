@@ -24,6 +24,7 @@ import {
 } from '@archon/workflows/schemas/resource-start';
 import { startOverridesSchema } from '@archon/workflows/schemas/start-overrides';
 import { getDatabase } from './connection';
+import { sqlInList } from './sql-in-list';
 import { storedLimitFields } from './start-limits';
 import { parseStoredJson, parseStoredResourceStartIntent } from './stored-intent';
 import { toIsoTimestamp } from './timestamps';
@@ -248,12 +249,11 @@ export async function listPendingStartBindings(options: {
 }): Promise<StartBindingInspection[]> {
   const receiptIds = options.receiptIds;
   if (receiptIds?.length === 0) return [];
-  const receiptFilter = receiptIds
-    ? ` AND receipt_id IN (${receiptIds.map((_, index) => `$${String(index + 3)}`).join(', ')})`
-    : '';
+  const params: unknown[] = [options.hostId, options.limit ?? 100];
+  const receiptFilter = receiptIds ? ` AND receipt_id IN (${sqlInList(params, receiptIds)})` : '';
   const result = await getDatabase().query<Record<string, unknown>>(
     `SELECT * FROM remote_agent_start_receipt_bindings WHERE host_id = $1 AND preparation_status IN ('pending','failed')${receiptFilter} ORDER BY created_at, binding_id LIMIT $2`,
-    [options.hostId, options.limit ?? 100, ...(receiptIds ?? [])]
+    params
   );
   return result.rows.map(inspectBinding);
 }

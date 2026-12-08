@@ -33,4 +33,4 @@ export {
   listDashboardRunsOptionsSchema,
   dashboardRunsResultSchema,
 } from './workflow-run';
-export type { DashboardWorkflowRun } from './workflow-run';
+export type { DashboardWorkflowRun, ListedWorkflowRun } from './workflow-run';

@@ -22,7 +22,10 @@ import type { ProjectForge } from '../routes/schemas/forge.schemas';
 
 type DispatchOptions = NonNullable<Parameters<typeof dispatchForge>[1]>;
 
-export type ProjectCodebase = Pick<Codebase, 'id' | 'kind' | 'repository_url'>;
+export type ProjectCodebase = Pick<
+  Codebase,
+  'id' | 'kind' | 'repository_url' | 'name' | 'default_cwd'
+>;
 
 export interface ProjectForgeDeps {
   discover: () => Promise<PluginDiscovery>;

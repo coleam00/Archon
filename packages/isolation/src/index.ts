@@ -75,7 +75,7 @@ export { getPrState, getPrsForCommit } from './pr-state';
 export type { PrLookup } from './pr-state';
 
 // --- Worktree copy utility ---
-export { copyWorktreeFiles, copyWorktreeFile, isPathWithinRoot } from './worktree-copy';
+export { copyWorktreeFiles, copyWorktreeFile } from './worktree-copy';
 
 export { validateWorktreeConfig } from './worktree-config';
 export type { WorktreeSetupExecutor, WorktreeSetupInput } from './types';

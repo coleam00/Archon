@@ -31,7 +31,11 @@ import {
   type ResourceStartIntent,
 } from './schemas/resource-start';
 import type { RunLimit } from './schemas/run-limit';
-import { readCapacityWait, type WorkflowRun } from './schemas/workflow-run';
+import {
+  readCapacityWait,
+  type RunResumableStatus,
+  type WorkflowRun,
+} from './schemas/workflow-run';
 
 /** The start on its resource, with the resource as its store read it under the slot's lock. */
 export interface ResourceFacts {
@@ -57,12 +61,12 @@ export type RunLimitFact =
   | (RunLimit & { oldest?: string; ahead?: readonly Pick<QueuedStart, 'id' | 'itemId'>[] });
 
 /**
- * An admitted failed or paused run taking a unit of its resource back, with the resource as its
+ * An admitted resumable run taking a unit of its resource back, with the resource as its
  * store read it under the slot's lock.
  */
 export interface ResumeFacts {
   slot: ResourceSlotOccupancy;
-  run: Pick<WorkflowRun, 'id' | 'metadata'> & { status: 'failed' | 'paused' };
+  run: Pick<WorkflowRun, 'id' | 'metadata'> & { status: RunResumableStatus };
 }
 
 export interface StartFacts {

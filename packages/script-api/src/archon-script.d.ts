@@ -1285,6 +1285,7 @@ declare module 'archon:script' {
           readonly url: string;
           readonly bodyDigest: string;
         };
+        readonly markerDigest?: string;
       };
     };
     'workitem.comment.upsert': {
@@ -1354,6 +1355,7 @@ declare module 'archon:script' {
           readonly url: string;
           readonly bodyDigest: string;
         };
+        readonly markerDigest?: string;
       };
     };
     'workitem.create': {

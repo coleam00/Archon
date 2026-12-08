@@ -20,6 +20,7 @@ import {
 import { readStartHolders } from './isolation-env-users';
 import { lockAdmission, type TransactionQuery } from './resource-slots';
 import { normalizeMetadata } from './workflow-run-normalization';
+import { sqlInList } from './sql-in-list';
 
 /** The run that holds the checkout, or what the claimed run records of sharing it. */
 export type CheckoutClaim =
@@ -119,7 +120,8 @@ async function withAncestors(
   const runs = new Map<string, CheckoutRun>();
   let next = [...new Set(ids)];
   while (next.length > 0) {
-    const named = next.map((_, index) => `$${String(index + 1)}`).join(', ');
+    const params: unknown[] = [];
+    const named = sqlInList(params, next);
     const { rows } = await query<{
       id: string;
       parent_run_id: string | null;
@@ -128,7 +130,7 @@ async function withAncestors(
     }>(
       `SELECT id, parent_run_id, working_path, metadata FROM remote_agent_workflow_runs
         WHERE id IN (${named})`,
-      next
+      params
     );
     for (const row of rows) {
       const id = String(row.id);
