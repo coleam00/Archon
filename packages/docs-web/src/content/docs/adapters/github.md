@@ -17,7 +17,7 @@ Connect Archon to GitHub so you can interact with your AI coding assistant from 
 
 - Archon server running (`archon serve`; see [Web UI](/adapters/web/))
 - GitHub repository with issues enabled
-- A GitHub personal access token set as `GITHUB_TOKEN` in `~/.archon/.env`
+- A GitHub personal access token set as `GH_TOKEN` or `GITHUB_TOKEN` in `~/.archon/.env`. When both are set, Archon uses `GH_TOKEN`. `archon setup` writes both.
 - Public endpoint for webhooks (see ngrok setup below for local development)
 
 ## Step 1: Generate Webhook Secret
