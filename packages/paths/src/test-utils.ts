@@ -5,7 +5,9 @@
  * `@archon/paths` is the one package every consumer of these helpers already depends on.
  */
 import { afterAll, afterEach, beforeAll, beforeEach, spyOn } from 'bun:test';
+import { createHash } from 'node:crypto';
 import { rm } from 'node:fs/promises';
+import { format } from 'node:util';
 import pino from 'pino';
 import { ARCHON_HOME_INPUT_KEYS } from './home-paths';
 import { rootLogger, setLogSink } from './logger';
@@ -182,6 +184,141 @@ export function captureStubLogOutput(
       setLogSink(undefined);
     },
   };
+}
+
+/** Where a piece of captured output came from. */
+export type OutputChannel =
+  | 'log'
+  | 'console.log'
+  | 'console.info'
+  | 'console.warn'
+  | 'console.error'
+  | 'console.debug'
+  | 'stdout'
+  | 'stderr'
+  /** Text a test hands over itself: what a path returned or threw, an HTTP body. */
+  | 'returned';
+
+const CONSOLE_METHODS = ['log', 'info', 'warn', 'error', 'debug'] as const;
+
+export interface CapturedOutput {
+  /** Each capture in write order. */
+  readonly entries: readonly { channel: OutputChannel; text: string }[];
+  /** Add text the process did not print but hands back: an error, a result, a response body. */
+  record(text: string): void;
+  /** The text of `channels` in write order, or of every channel. */
+  text(channels?: readonly OutputChannel[]): string;
+  restore(): void;
+}
+
+/**
+ * Capture everything this process prints: log lines as the logger writes them (after
+ * redaction), every `console` method, and `process.stdout` and `process.stderr` writes.
+ * Nothing reaches the terminal until `restore`.
+ *
+ * Everything is put back as it was on restore, so captures nest: an inner capture takes the
+ * output while it runs, and the outer one gets the rest. Methods are replaced by hand rather
+ * than with `spyOn` so a capture also nests inside a test's own spy.
+ *
+ * A function that kept its own reference to a console method before the capture started
+ * (Octokit binds `console.warn` when it loads) still prints past it.
+ */
+export function captureOutput(): CapturedOutput {
+  const entries: { channel: OutputChannel; text: string }[] = [];
+  const keep = (channel: OutputChannel, text: string): void => {
+    entries.push({ channel, text });
+  };
+  const savedSink = setLogSink(line => keep('log', line));
+  const savedConsole = CONSOLE_METHODS.map(method => [method, console[method]] as const);
+  for (const method of CONSOLE_METHODS) {
+    console[method] = (...args: unknown[]): void =>
+      keep(`console.${method}`, `${format(...args)}\n`);
+  }
+  const streams = [
+    ['stdout', process.stdout],
+    ['stderr', process.stderr],
+  ] as const;
+  const savedWrites = streams.map(([, stream]) => stream.write);
+  for (const [channel, stream] of streams) {
+    stream.write = ((
+      chunk: string | Uint8Array,
+      encodingOrCallback?: unknown,
+      callback?: () => void
+    ): boolean => {
+      keep(channel, typeof chunk === 'string' ? chunk : Buffer.from(chunk).toString('utf8'));
+      // A writer may await the callback.
+      (typeof encodingOrCallback === 'function'
+        ? (encodingOrCallback as () => void)
+        : callback)?.();
+      return true;
+    }) as typeof stream.write;
+  }
+  return {
+    entries,
+    record: text => keep('returned', text),
+    text: channels =>
+      entries
+        .filter(entry => !channels || channels.includes(entry.channel))
+        .map(entry => entry.text)
+        .join(''),
+    restore: (): void => {
+      setLogSink(savedSink);
+      for (const [method, original] of savedConsole) console[method] = original;
+      streams.forEach(([, stream], index) => {
+        stream.write = savedWrites[index] as typeof stream.write;
+      });
+    },
+  };
+}
+
+/**
+ * All the text an error carries: message, stack, `cause` chain, aggregated errors and own
+ * properties such as a subprocess's `stderr`, as the runtime would print it.
+ */
+export function errorText(error: unknown): string {
+  return Bun.inspect(error, { depth: 10 });
+}
+
+/** The GitHub token sources the token-hygiene tests drive. */
+export type GitHubTokenForm = 'GH_TOKEN' | 'GITHUB_TOKEN' | 'app' | 'user';
+
+const SENTINEL_PREFIX: Record<GitHubTokenForm, string> = {
+  GH_TOKEN: 'ghp_',
+  GITHUB_TOKEN: 'ghp_',
+  // Production branches on the `ghs_` prefix of an installation token.
+  app: 'ghs_',
+  user: 'ghu_',
+};
+
+/**
+ * A distinctive token for `form`, different for each `label`. A token registered for masking
+ * stays registered for the life of the process, so each case needs its own value: a shared
+ * one registered by an earlier case would hide a later case's missing registration.
+ *
+ * The body is letters and digits only, so the value is the same string raw, as URL userinfo
+ * and JSON-escaped, and one `includes` finds every form. That also keeps an App token whole
+ * for the redactor's `ghs_` pattern.
+ */
+export function githubTokenSentinel(form: GitHubTokenForm, label: string): string {
+  const body = createHash('sha256').update(`${form}:${label}`).digest('hex').slice(0, 32);
+  return `${SENTINEL_PREFIX[form]}ArchonHygiene${body}`;
+}
+
+/**
+ * Throw when `token` appears in any captured channel, naming `where` and the channel. The
+ * message shows the surrounding text with the token replaced, never the token, so a failure
+ * report cannot itself leak it (Bun's `expect(...).not.toContain` prints both operands).
+ */
+export function assertTokenAbsent(captured: CapturedOutput, token: string, where: string): void {
+  for (const { channel, text } of captured.entries) {
+    const at = text.indexOf(token);
+    if (at < 0) continue;
+    const excerpt = text
+      .slice(Math.max(0, at - 120), at + token.length + 120)
+      .replaceAll(token, '<SENTINEL>')
+      .replace(/\s+/g, ' ');
+    throw new Error(`token leaked on ${where} via ${channel}: …${excerpt}…`);
+  }
 }
 
 let compiledBinarySkipAnnounced = false;

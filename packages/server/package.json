@@ -228,6 +228,9 @@
     ],
     [
       "src/routes/api.title-credentials.test.ts"
+    ],
+    [
+      "src/token-hygiene.test.ts"
     ]
   ]
 }

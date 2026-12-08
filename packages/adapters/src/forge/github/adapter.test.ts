@@ -325,11 +325,6 @@ describe('GitHubAdapter', () => {
     );
   });
 
-  test('initialization keeps the token out of the logs', () => {
-    expect(mockLogger.info).toHaveBeenCalled();
-    expect(JSON.stringify(mockLogger.info.mock.calls)).not.toContain('fake-token-for-testing');
-  });
-
   test('the PAT client calls api.github.com, or the GITHUB_URL Enterprise API root', () => {
     // @ts-expect-error - reading the private Octokit client
     expect(adapter.octokit.request.endpoint.DEFAULTS.baseUrl).toBe('https://api.github.com');
