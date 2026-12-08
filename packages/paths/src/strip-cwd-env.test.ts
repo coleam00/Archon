@@ -1,8 +1,11 @@
 import { describe, it, expect, beforeEach, afterEach, spyOn } from 'bun:test';
 import { writeFileSync, mkdirSync, mkdtempSync, rmSync } from 'fs';
 import { tmpdir } from 'os';
+import { spawnSync } from 'child_process';
 import { join } from 'path';
+import { pathToFileURL } from 'url';
 import { stripCwdEnv } from './strip-cwd-env';
+import { removeTempTree } from './test-utils';
 
 describe('stripCwdEnv', () => {
   const tmpDir = mkdtempSync(join(tmpdir(), 'archon-strip-cwd-env-test-'));
@@ -212,5 +215,33 @@ describe('stripCwdEnv — nested Claude Code marker stripping', () => {
     expect(process.env.CLAUDECODE).toBeUndefined();
     expect(process.env.CLAUDE_CODE_ENTRYPOINT).toBeUndefined();
     expect(process.env.CLAUDE_CODE_OAUTH_TOKEN).toBe('keep-me');
+  });
+});
+
+describe('strip-cwd-env-boot in a fresh process', () => {
+  // The process start is the subject: the logger reads LOG_LEVEL once, when it loads, so
+  // the boot strip must run before anything it imports loads the logger.
+  it("strips a root .env's LOG_LEVEL before the logger reads it", async () => {
+    const root = mkdtempSync(join(tmpdir(), 'archon-strip-boot-'));
+    try {
+      writeFileSync(join(root, '.env'), 'LOG_LEVEL=trace\n');
+      const probe = join(root, 'probe.ts');
+      const url = (file: string): string => pathToFileURL(join(import.meta.dir, file)).href;
+      writeFileSync(
+        probe,
+        `import '${url('strip-cwd-env-boot.ts')}';\n` +
+          `import { getLogLevel } from '${url('logger.ts')}';\n` +
+          'process.stdout.write(JSON.stringify({ env: process.env.LOG_LEVEL ?? null, level: getLogLevel() }));\n'
+      );
+      // LOG_LEVEL is deleted, not blanked, so Bun loads it from the root .env as it
+      // would for a user's checkout.
+      const env: NodeJS.ProcessEnv = { ...process.env, ARCHON_HOME: join(root, 'home') };
+      delete env.LOG_LEVEL;
+      const result = spawnSync(process.execPath, [probe], { cwd: root, encoding: 'utf8', env });
+      expect({ status: result.status, stderr: result.stderr }).toEqual({ status: 0, stderr: '' });
+      expect(JSON.parse(result.stdout)).toEqual({ env: null, level: 'info' });
+    } finally {
+      await removeTempTree(root);
+    }
   });
 });

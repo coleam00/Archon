@@ -358,7 +358,7 @@ export const workflowRunDetailSchema = z
       usage: runUsageReportSchema,
       nodes: z.array(runNodeStateSchema).openapi({
         description:
-          "The engine's node states: the terminal record's when present, otherwise the engine fold over the events recorded so far. A loop body node holds its latest round.",
+          "The engine's node states: the engine fold over the run's recorded events, also once the run has ended, so a terminal record saved under an older rule does not override it. A loop body node holds its latest round.",
       }),
       loop_rounds: z.array(loopRoundSchema).optional().openapi({
         description:

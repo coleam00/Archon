@@ -460,6 +460,8 @@ export class AppServerConnection {
     if (this.closing) return;
     this.closing = true;
     clearTimeout(this.drainTimer);
+    // This stop follows an observed exit, so the group id may already belong to an
+    // unrelated process. It stays until issue 7039 holds the group id for the stop.
     if (
       end.kind === 'exited' &&
       this.child.pid !== undefined &&

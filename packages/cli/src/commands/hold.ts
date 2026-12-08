@@ -7,15 +7,12 @@
 import type { WorkflowHost } from '@archon/core/workflows/host-store';
 import { describeInstallHold } from '@archon/workflows/schemas/resource-start';
 import { writeJsonLine } from '../utils/stdout';
-import { resolveCliUserId } from './auth';
+import { requireCliUserId } from '../utils/cli-user';
 import { drainFailureReasons, drainInstallHosts } from '../utils/install-hosts';
 import type { TriggerDispatch } from './trigger';
 
 async function setHold(host: WorkflowHost, json: boolean): Promise<number> {
-  const cliId = resolveCliUserId();
-  if (!cliId)
-    throw new Error('Could not determine your CLI identity. Set ARCHON_USER_ID or $USER.');
-  const { hold, alreadySet } = await host.deps.store.setInstallHold({ setBy: cliId });
+  const { hold, alreadySet } = await host.deps.store.setInstallHold({ setBy: requireCliUserId() });
   if (json) {
     await writeJsonLine({ hold, alreadySet });
     return 0;

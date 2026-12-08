@@ -179,12 +179,10 @@ const formatCompact = (n: number): string => compact.format(n).toLowerCase();
 const formatCount = (n: number): string => n.toLocaleString('en-US');
 
 const CHIP =
-  'inline-flex items-center gap-1.5 rounded-full border border-border bg-surface/70 px-2.5 py-0.5 text-console-11 text-text-secondary';
+  'inline-flex items-center gap-1.5 rounded-full border bg-surface/70 px-2.5 py-0.5 text-console-11 text-text-secondary';
 const CHIP_VALUE = 'font-semibold tabular-nums text-text-primary';
 const MAGENTA = 'text-[color:var(--brand-magenta-2)]';
-// A border colour needs `!`: theme.css sets every console border colour outside a cascade
-// layer, which beats Tailwind's layered utilities.
-const ACCENT_RING = 'border-[color:var(--accent-ring)]!';
+const ACCENT_RING = 'border-[color:var(--accent-ring)]';
 const HEADING = 'text-console-11 font-semibold uppercase tracking-wider text-text-tertiary';
 const BOX = 'grid gap-2.5 rounded-console-12 border border-border bg-surface-elevated p-3.5';
 
@@ -202,7 +200,7 @@ function RepoHeader({
   const refresh = useForgeRefresh(projectId);
   const release = overview.latest_release;
   return (
-    <div className="relative flex flex-wrap items-center gap-4.5 overflow-hidden rounded-console-16 border border-border-bright! bg-surface-elevated bg-[image:var(--brand-gradient-soft)] px-5 py-4.5">
+    <div className="relative flex flex-wrap items-center gap-4.5 overflow-hidden rounded-console-16 border border-border-bright bg-surface-elevated bg-[image:var(--brand-gradient-soft)] px-5 py-4.5">
       <span aria-hidden className="brand-bar pointer-events-none absolute inset-x-0 top-0 h-0.5" />
       <span className="brand-bar grid size-11 shrink-0 place-items-center rounded-xl text-white shadow-[0_8px_24px_-10px_var(--brand-magenta)]">
         <ForgeIcon icon={forge.forge.icon} className="size-6" />
@@ -419,7 +417,7 @@ function AttentionCards({
               key={label}
               href={stat.url}
               {...external}
-              className={`flex flex-col gap-2.5 rounded-console-12 border p-3.5 hover:border-border-bright! ${style.card}`}
+              className={`flex flex-col gap-2.5 rounded-console-12 border p-3.5 hover:border-border-bright ${style.card}`}
             >
               <span className="flex items-center gap-2 text-console-12 font-medium text-text-secondary">
                 <span

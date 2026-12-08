@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { addResultUsage, mergeTokenUsage, type TokenUsage } from './result';
+import { addResultUsage, mergeTokenUsage, reportedCostUsd, type TokenUsage } from './result';
 
 describe('mergeTokenUsage', () => {
   test('preserves request boundaries and marks a mixed breakdown incomplete', () => {
@@ -147,7 +147,33 @@ describe('addResultUsage', () => {
     expect(addResultUsage({ tokens: prior }, { tokens })).toEqual({ tokens: prior });
   });
 
-  test('a non-finite cost contributes nothing', () => {
-    expect(addResultUsage({ cost: 0.1 }, { cost: Number.NaN })).toEqual({ cost: 0.1 });
+  test.each([-0.5, Number.NaN, Number.POSITIVE_INFINITY])(
+    'a cost of %p contributes nothing',
+    cost => {
+      expect(addResultUsage({}, { cost })).toEqual({});
+      expect(addResultUsage({ cost: 1 }, { cost })).toEqual({ cost: 1 });
+    }
+  );
+
+  test('a zero cost counts as zero', () => {
+    expect(addResultUsage({}, { cost: 0 })).toEqual({ cost: 0 });
+  });
+});
+
+describe('reportedCostUsd', () => {
+  test.each([0, 1.25])('counts %p', cost => {
+    expect(reportedCostUsd(cost)).toBe(cost);
+  });
+
+  test.each([
+    -0.5,
+    Number.NaN,
+    Number.POSITIVE_INFINITY,
+    Number.NEGATIVE_INFINITY,
+    '1',
+    undefined,
+    null,
+  ])('rejects %p', value => {
+    expect(reportedCostUsd(value)).toBeUndefined();
   });
 });

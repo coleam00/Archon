@@ -14,7 +14,12 @@ import {
   type SkipCause,
 } from '@archon/workflows/schemas/workflow-run';
 import type { WorkflowEventRow } from '@archon/workflows/schemas/workflow-event';
-import { WORKFLOW_EVENT_TYPES, type WorkflowEventType } from '@archon/workflows/store';
+import {
+  NODE_STATE_EVENT_TYPES,
+  WORKFLOW_EVENT_TYPES,
+  nodeStateOfEvent,
+  type WorkflowEventType,
+} from '@archon/workflows/store';
 import { readNodeRecordEvent } from '@archon/workflows/node-record-reader';
 import { composedOrigin } from '@archon/workflows/schemas/node-execution';
 import type { SSETransport } from './transport';
@@ -258,17 +263,25 @@ const ROW_WORKFLOW_STATUS: Partial<Record<string, RowWorkflowStatus>> = {
 } satisfies Partial<Record<WorkflowEventType, RowWorkflowStatus>>;
 
 /** DB event_type → node-level status, emitted as a `dag_node` SSE event. */
-type RowNodeStatus = 'running' | 'completed' | 'failed' | 'skipped';
-const ROW_NODE_STATUS: Partial<Record<string, RowNodeStatus>> = {
-  node_started: 'running',
+type RowNodeStatus = DagNodeSseEvent['status'];
+/** Loop iterations are not node state; their rows still trigger the dashboard's refetch. */
+const ROW_LOOP_ITERATION_STATUS: Partial<Record<string, RowNodeStatus>> = {
   loop_iteration_started: 'running',
-  node_completed: 'completed',
   loop_iteration_completed: 'completed',
-  node_failed: 'failed',
   loop_iteration_failed: 'failed',
-  node_skipped: 'skipped',
-  node_skipped_prior_success: 'completed',
 } satisfies Partial<Record<WorkflowEventType, RowNodeStatus>>;
+
+/**
+ * A node-state row's status is the engine's (`nodeStateOfEvent`), so a scheduled retry
+ * reads as running here as everywhere else. A row that sends its node back to pending (a
+ * resume reset) emits nothing, as before.
+ */
+function rowNodeStatus(eventType: string): RowNodeStatus | undefined {
+  const nodeStateType = NODE_STATE_EVENT_TYPES.find(type => type === eventType);
+  if (!nodeStateType) return ROW_LOOP_ITERATION_STATUS[eventType];
+  const state = nodeStateOfEvent(nodeStateType);
+  return state === 'pending' ? undefined : state;
+}
 
 const ROW_APPROVAL_STATUS: Partial<Record<string, 'paused' | 'running'>> = {
   approval_requested: 'paused',
@@ -296,7 +309,10 @@ interface WorkflowStatusSsePayload {
  */
 export const DASHBOARD_SOURCE_EVENT_TYPES: readonly WorkflowEventType[] =
   WORKFLOW_EVENT_TYPES.filter(
-    type => type in ROW_WORKFLOW_STATUS || type in ROW_NODE_STATUS || type in ROW_APPROVAL_STATUS
+    type =>
+      type in ROW_WORKFLOW_STATUS ||
+      type in ROW_APPROVAL_STATUS ||
+      rowNodeStatus(type) !== undefined
   );
 
 /**
@@ -319,7 +335,7 @@ export function mapWorkflowEventRow(row: WorkflowEventRow): string | null {
   if (workflowStatus) return mapWorkflowStatusRow(row, workflowStatus, timestamp);
   const approvalStatus = ROW_APPROVAL_STATUS[row.event_type];
   if (approvalStatus) return mapApprovalRow(row, approvalStatus, timestamp);
-  const nodeStatus = ROW_NODE_STATUS[row.event_type];
+  const nodeStatus = rowNodeStatus(row.event_type);
   if (nodeStatus) return mapNodeRow(row, nodeStatus, timestamp);
   return null;
 }

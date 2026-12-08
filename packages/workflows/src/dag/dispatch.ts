@@ -13,9 +13,9 @@ import { dispatchAgentNode } from './nodes/agent/dispatch';
 import { snapshotBodySessionCursorAncestry } from './pause';
 import type { DagNode } from '../schemas';
 import { writeInvocationListings } from '../invocation-listings';
-import { assistantModelDefaults, resolveNodeModelScope } from '../node-model-resolution';
+import { resolveNodeModelScope } from '../node-model-resolution';
 import { aiConfigTextResolver } from './references';
-import { resolveNodeProviderAndModel } from './provider-resolution';
+import { resolveNodeProviderAndModel, runModelStart } from './provider-resolution';
 import { type LayerNodeResult, type RunLayersContext, sessionCheckpoint } from './run-context';
 
 /**
@@ -78,18 +78,12 @@ export async function dispatchNode(
       // Resolve provider and model for the group: both are forwarded to body
       // AI nodes as their defaults. The group itself never calls sendQuery, so
       // the resolved SendQueryOptions are not needed here.
+      const start = runModelStart(ctx);
       const groupScope = resolveNodeModelScope(
         node,
-        {
-          provider: ctx.workflowProvider,
-          model: ctx.workflowModel,
-          preset: ctx.workflowPreset,
-          tier: ctx.workflowLevelOptions.workflowTier,
-          effort: ctx.workflowLevelOptions.effort,
-          providerOrigin: 'workflow',
-        },
-        assistantModelDefaults(ctx.config),
-        ctx.aiProfile
+        start.scope,
+        start.assistantModels,
+        start.aiProfile
       );
       const {
         provider: loopGroupProvider,

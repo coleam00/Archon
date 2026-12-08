@@ -1,11 +1,5 @@
 import { describe, test, expect } from 'bun:test';
-import {
-  toRun,
-  normalizeOrigin,
-  runDetailPath,
-  runMessageConversationId,
-  runPhaseStart,
-} from './run';
+import { boardPath, toRun, runDetailPath, runMessageConversationId, runPhaseStart } from './run';
 import { detailFixture } from './run.test-fixtures';
 import { runStatusLabel } from '../lib/run-status';
 
@@ -21,19 +15,15 @@ function raw(
   };
 }
 
-test.each([
-  ['web', 'web'],
-  ['GitHub', 'github'],
-  [null, 'unknown'],
-  ['carrier-pigeon', 'unknown'],
-] as const)('normalizeOrigin reads platform %p as %p, case-insensitively', (platform, origin) => {
-  expect(normalizeOrigin(platform)).toBe(origin);
-});
-
 describe('runDetailPath', () => {
   test('uses the projectless route for unassigned runs', () => {
     expect(runDetailPath({ id: 'run-1', projectId: null })).toBe('/console/r/run-1');
   });
+});
+
+test('boardPath builds the board link and encodes the project id', () => {
+  expect(boardPath('project-1')).toBe('/console/p/project-1/board');
+  expect(boardPath('a/b')).toBe('/console/p/a%2Fb/board');
 });
 
 describe('toRun — provenance', () => {
@@ -113,11 +103,12 @@ describe('toRun — provenance', () => {
     expect(toRun(raw({ id: 'r2', workflow_name: 'plan', status: 'running' })).userMessage).toBe('');
   });
 
-  test('origin is derived from platform_type', () => {
+  test('origin is the recorded platform_type, or null when none was recorded', () => {
     const r = toRun(
-      raw({ id: 'r1', workflow_name: 'plan', status: 'running', platform_type: 'web' })
+      raw({ id: 'r1', workflow_name: 'plan', status: 'running', platform_type: 'matrix' })
     );
-    expect(r.origin).toBe('web');
+    expect(r.origin).toBe('matrix');
+    expect(toRun(raw({ id: 'r2', workflow_name: 'plan', status: 'running' })).origin).toBeNull();
   });
 
   test("normalizes the transient 'pending' status to running", () => {
@@ -413,6 +404,7 @@ describe('toRun — durable wait', () => {
     name: string;
     wait: RawWait;
     expected: NormalizedWait;
+    attention?: Raw['attention'];
     label: string;
   }> = [
     {
@@ -459,7 +451,54 @@ describe('toRun — durable wait', () => {
         waitingSince,
         message: 'Re-run CI, then resume.',
       },
+      attention: {
+        kind: 'attention',
+        runId: 'r1',
+        nodeId: 'rerun-ci',
+        message: 'Re-run CI, then resume.',
+        occurrence: 'legacy:rerun-ci',
+        form: 'message',
+        options: [],
+      },
       label: 'Waiting for action',
+    },
+    {
+      // The server asks nothing of an answered wait; it waits for a host to continue it.
+      name: 'node attention answered',
+      wait: {
+        owner: 'node',
+        nodeId: 'rerun-ci',
+        kind: 'attention',
+        waitingSince,
+        message: 'Re-run CI, then resume.',
+        answer: { decision: 'a', text: '' },
+      },
+      expected: {
+        nodeId: 'rerun-ci',
+        kind: 'attention',
+        waitingSince,
+        message: 'Re-run CI, then resume.',
+        answer: { decision: 'a', text: '' },
+      },
+      label: 'Answered, continuing',
+    },
+    {
+      // Kept after a bare resume or a source release: nothing asks, and nothing was answered.
+      name: 'node attention unanswered without server attention',
+      wait: {
+        owner: 'node',
+        nodeId: 'rerun-ci',
+        kind: 'attention',
+        waitingSince,
+        message: 'Re-run CI, then resume.',
+      },
+      expected: {
+        nodeId: 'rerun-ci',
+        kind: 'attention',
+        waitingSince,
+        message: 'Re-run CI, then resume.',
+      },
+      label: 'Paused',
     },
     {
       name: 'node usage limit',
@@ -499,6 +538,15 @@ describe('toRun — durable wait', () => {
         waitingSince,
         message: 'Re-run CI, then resume.',
       },
+      attention: {
+        kind: 'attention',
+        runId: 'r1',
+        nodeId: 'recover-ci.pause',
+        message: 'Re-run CI, then resume.',
+        occurrence: 'legacy:recover-ci.pause',
+        form: 'message',
+        options: [],
+      },
       label: 'Waiting for action',
     },
   ];
@@ -514,6 +562,7 @@ describe('toRun — durable wait', () => {
             approval: { nodeId: 'old-gate', message: 'Stale approval' },
             wait: waitCase.wait,
           },
+          attention: waitCase.attention ?? null,
         })
       );
 
@@ -522,6 +571,20 @@ describe('toRun — durable wait', () => {
       expect(runStatusLabel(r)).toBe(waitCase.label);
     });
   }
+});
+
+test('an operator pause reads as one, not as a wait for approval', () => {
+  const requested = { by: null, via: 'cli', at: '2026-08-25T09:00:00.000Z', fromRun: null };
+  const r = toRun(
+    raw({
+      id: 'r1',
+      workflow_name: 'durable-wait',
+      status: 'paused',
+      operator_pause: { state: 'paused', requested, pausedAt: '2026-08-25T09:01:00.000Z' },
+      attention: null,
+    })
+  );
+  expect(runStatusLabel(r)).toBe('Paused by operator');
 });
 
 describe('stop reason', () => {

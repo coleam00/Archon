@@ -1054,6 +1054,45 @@ describe('validateWorkflowsCommand', () => {
     }
   });
 
+  test('reports a named resume whose source a tier moves to another provider on the consumer', async () => {
+    mockLoadConfig.mockResolvedValue({
+      assistant: 'claude',
+      aliases: {},
+      tiers: { large: { provider: 'codex', model: 'gpt-5.1' } },
+      assistants: { claude: {} },
+      envVars: undefined,
+    });
+    mockDiscoverWorkflowsWithConfig.mockResolvedValue({
+      workflows: [
+        makeTestWorkflowWithSource(
+          {
+            name: 'resume-pair',
+            nodes: [
+              { id: 'a', prompt: 'Draft.', model: 'large' },
+              { id: 'b', prompt: 'Review.', depends_on: ['a'], context: { resume: 'a' } },
+            ],
+          },
+          'project'
+        ),
+      ],
+      errors: [],
+    });
+    const write = spyOn(stdout, 'writeStdout').mockResolvedValue(undefined);
+    try {
+      expect(await validateWorkflowsCommand(validationCwd, 'resume-pair', true)).toBe(1);
+      const output = JSON.parse(String(write.mock.calls[0]?.[0])) as {
+        results: { issues: { level: string; nodeId?: string; field?: string }[] }[];
+      };
+      expect(
+        output.results[0]?.issues
+          .filter(issue => issue.level === 'error')
+          .map(({ level, nodeId, field }) => ({ level, nodeId, field }))
+      ).toEqual([{ level: 'error', nodeId: 'b', field: 'context' }]);
+    } finally {
+      write.mockRestore();
+    }
+  });
+
   test('missing default assistant fails an unqualified prompt and passes bash and script', async () => {
     mockLoadConfig.mockResolvedValue({
       assistant: undefined,

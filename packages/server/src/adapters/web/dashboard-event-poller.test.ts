@@ -147,6 +147,12 @@ describe('mapWorkflowEventRow', () => {
     }
   );
 
+  test('a scheduled retry triggers a node refetch', () => {
+    expect(DASHBOARD_SOURCE_EVENT_TYPES).toContain('node_retry_scheduled');
+    const mapped = mapWorkflowEventRow(row({ event_type: 'node_retry_scheduled' }));
+    expect(JSON.parse(mapped ?? '{}')).toMatchObject({ type: 'dag_node', nodeId: 'build' });
+  });
+
   test('workflow_started → workflow_status running', () => {
     const out = mapWorkflowEventRow(
       row({ event_type: 'workflow_started', data: { workflow_name: 'wf' } })

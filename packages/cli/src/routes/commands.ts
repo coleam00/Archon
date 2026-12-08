@@ -256,7 +256,7 @@ export async function runTrigger({
     { forgeTrustedEnv },
     subcommand === 'execute' && typeof values.host === 'string' ? values.host : undefined
   );
-  await triggerCommand(
+  const status = await triggerCommand(
     host,
     subcommand,
     positionals.slice(2),
@@ -274,10 +274,12 @@ export async function runTrigger({
       priority: values.priority === true,
       limit: typeof values.limit === 'string' ? values.limit : undefined,
       yes: values.yes === true,
+      requireBindings: values['require-bindings'] === true,
     },
     { dispatch: (requestId, hostId) => spawnAdmitted(host, requestId, hostId) }
   );
-  return 0;
+  // `trigger check` returns its status after printing its report; the other actions throw.
+  return status ?? 0;
 }
 
 export async function runHold({

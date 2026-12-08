@@ -36,6 +36,8 @@ export interface IWorkflowHostStore {
   };
   users: {
     getUserById(id: string): Promise<User | null>;
+    /** The user a platform identity maps to, or null; never writes. */
+    findUserByPlatformIdentity(platform: IdentityPlatform, id: string): Promise<User | null>;
     findOrCreateUserByPlatformIdentity(
       platform: IdentityPlatform,
       id: string,
