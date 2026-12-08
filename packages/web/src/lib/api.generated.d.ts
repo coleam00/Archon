@@ -8409,6 +8409,8 @@ export interface components {
             error: string | null;
             outcomeUnknown?: string[];
           };
+          /** @enum {boolean} */
+          cancelled?: true;
           checkout: string | null;
         }
       | {
@@ -9094,6 +9096,8 @@ export interface components {
               error: string | null;
               outcomeUnknown?: string[];
             };
+            /** @enum {boolean} */
+            cancelled?: true;
             checkout: string | null;
           }
         | {
@@ -10060,6 +10064,8 @@ export interface components {
               error: string | null;
               outcomeUnknown?: string[];
             };
+            /** @enum {boolean} */
+            cancelled?: true;
             checkout: string | null;
           }
         | {
@@ -11389,6 +11395,8 @@ export interface components {
               error: string | null;
               outcomeUnknown?: string[];
             };
+            /** @enum {boolean} */
+            cancelled?: true;
             checkout: string | null;
           }
         | {
@@ -12485,6 +12493,8 @@ export interface components {
                   error: string | null;
                   outcomeUnknown?: string[];
                 };
+                /** @enum {boolean} */
+                cancelled?: true;
                 checkout: string | null;
               }
             | {

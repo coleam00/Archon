@@ -161,51 +161,79 @@ function fileSettingReason(file: FileSettingRefusal): string {
 const ended = (workflow: string, outcome: string | null): string =>
   outcome === null ? `${workflow} ended` : `${workflow} ended as '${outcome}'`;
 
+type StoppedItem = Extract<AttentionQueueItem, { kind: 'stopped' }>;
+
+/** Why the item stopped: a limit, refused starts, a cancel, or nothing following its run. */
+function stopCauseLines(item: StoppedItem): string[] {
+  const { workflow, outcome } = item.stoppedIn;
+  const { limit, refused } = item;
+  // A limit and refusals before launch can come from one run's end; each keeps its lines.
+  if (limit !== undefined)
+    return [
+      `${ended(workflow, outcome)}; its start of ${limit.workflow} was refused at start limit '${limit.name}': ${String(limit.used)} of ${String(limit.starts + limit.granted)} starts used`,
+      `one more start: an asks-settled binding that grants '${limit.name}', or a start of ${limit.workflow} by hand`,
+    ];
+  // A refused start says only what was refused: others the end caused may have started.
+  if (refused !== undefined)
+    return [
+      `${ended(workflow, outcome)}; ${refused.length === 1 ? 'a start it caused was' : `${String(refused.length)} starts it caused were`} refused`,
+    ];
+  const observing = '(a stage that observes the item moves it on not at all)';
+  return [
+    item.cancelled === true
+      ? `${workflow} was cancelled; no step followed it ${observing}`
+      : `${ended(workflow, outcome)}; no step followed it and nothing it left (an ask or a wait) is still open ${observing}`,
+  ];
+}
+
+/** ` --cwd <checkout>` for a command on the item's project, or nothing when it has none. */
+const checkoutFlag = (item: StoppedItem): string =>
+  item.checkout === null ? '' : ` --cwd ${shellWord(item.checkout)}`;
+
+/** Where a command on the item runs from, when it names no checkout. */
+const fromProject = (item: StoppedItem): string =>
+  item.checkout === null ? ", from the item's project" : '';
+
+/**
+ * The command that ends the item a stop is on, in the item's project (`--cwd` its checkout),
+ * so it works from any directory and ends no other project's item of the same key. Every
+ * surface that offers the end takes it from here.
+ */
+export function endItemCommand(item: StoppedItem & { item: { key: string } }): string {
+  return `${command(`end --item ${shellWord(item.item.key)}${checkoutFlag(item)} -- <reason>`)}${fromProject(item)}`;
+}
+
 /**
  * What a stopped item says: the stage, the outcome it ended in and its summary, and the
  * commands that read the item and move it, each working from any directory: the item is
- * read through its run, and a start names the project's checkout. A new step closes it; a
- * run of a workflow that observes the item does not, and its end may have started one.
+ * read through its run, and a start or an end names the project's checkout. A new step or
+ * the item's end closes it; a run of a workflow that observes the item does not, and its end
+ * may have started one.
  */
-function stoppedLines(item: Extract<AttentionQueueItem, { kind: 'stopped' }>): string[] {
-  const { runId, workflow, outcome } = item.stoppedIn;
-  const { limit, refused } = item;
-  // A limit and refusals before launch can come from one run's end; each keeps its lines.
-  const lines =
-    limit !== undefined
-      ? [
-          `${ended(workflow, outcome)}; its start of ${limit.workflow} was refused at start limit '${limit.name}': ${String(limit.used)} of ${String(limit.starts + limit.granted)} starts used`,
-          `one more start: an asks-settled binding that grants '${limit.name}', or a start of ${limit.workflow} by hand`,
-        ]
-      : [
-          // A refused start says only what was refused: others the end caused may have started.
-          refused === undefined
-            ? `${ended(workflow, outcome)}; no step followed it and it left no ask (a stage that observes the item moves it on not at all)`
-            : `${ended(workflow, outcome)}; ${refused.length === 1 ? 'a start it caused was' : `${String(refused.length)} starts it caused were`} refused`,
-        ];
-  lines.push(...refusedStartLines(refused ?? []));
+function stoppedLines(item: StoppedItem): string[] {
+  const { runId } = item.stoppedIn;
+  const lines = [...stopCauseLines(item), ...refusedStartLines(item.refused ?? [])];
   if (item.summary !== null) lines.push(`summary: ${oneLine(item.summary)}`);
   lines.push(
     `show the run: ${command(`get ${runId}`)}`,
     `read the item: ${command(`runs --item-of ${runId}`)}`
   );
-  if (item.item !== undefined) {
-    const cwd = item.checkout === null ? '' : ` --cwd ${shellWord(item.checkout)}`;
-    // Not a refused start's workflow: a bare run lacks the inputs and checkout its binding
-    // would have passed.
-    const next = limit?.workflow;
-    const start = command(
-      `run ${next === undefined ? '<workflow>' : shellWord(next)} --item ${shellWord(item.item.key)}${cwd}`
-    );
-    lines.push(
-      `run a step on it, which closes this (a workflow that observes the item does not): ${start}${item.checkout === null ? ", from the item's project" : ''}`
-    );
-  }
+  if (item.item === undefined) return lines;
+  // Not a refused start's workflow: a bare run lacks the inputs and checkout its binding
+  // would have passed.
+  const next = item.limit?.workflow;
+  const start = command(
+    `run ${next === undefined ? '<workflow>' : shellWord(next)} --item ${shellWord(item.item.key)}${checkoutFlag(item)}`
+  );
+  lines.push(
+    `run a step on it, which closes this (a workflow that observes the item does not): ${start}${fromProject(item)}`,
+    `or end the item, which closes this: ${endItemCommand({ ...item, item: item.item })}`
+  );
   return lines;
 }
 
 /** A stopped item's lines: a failed run's, or a stop's. */
-function stoppedItemLines(item: Extract<AttentionQueueItem, { kind: 'stopped' }>): string[] {
+function stoppedItemLines(item: StoppedItem): string[] {
   return item.failed === undefined ? stoppedLines(item) : failedLines(item, item.failed);
 }
 

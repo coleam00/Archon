@@ -28,11 +28,15 @@ Archon first reads the native account with `refreshToken: false`. A normal read
 proves that Codex can resolve its native account, not that a server-side token
 refresh succeeds. A revoked login may instead fail the turn with typed `auth`.
 
-Only a no-account result that requires OpenAI authentication tries a forced refresh
-(`refreshToken: true`). If that still returns no account, Archon reads once more in
-a fresh process without forcing a refresh, so it can recover a login another
-process just saved. All three stages share the caller's deadline. Three no-account
-results remain unusable and block the run. When the final fresh read returns a
+A no-account result that requires OpenAI authentication then asks Codex whether it
+stores a login at all (`getAuthStatus`, without the token). When it stores none,
+the check reports Codex as not connected and stops: there is nothing to refresh,
+and the fix is to run `codex login` or connect a credential. When a login is
+stored, Archon tries a forced refresh (`refreshToken: true`). If that still returns
+no account, Archon reads once more in a fresh process without forcing a refresh, so
+it can recover a login another process just saved. All three stages share the
+caller's deadline. Three no-account results for a stored login remain unusable and
+block the run. When the final fresh read returns a
 status, `codex.native_login_rechecked` logs only the resulting credential state.
 No stage bypasses authentication or sends a model request. An error, timeout or
 malformed response at any stage makes the check inconclusive: the run starts with a

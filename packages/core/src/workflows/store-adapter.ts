@@ -1,5 +1,5 @@
 import { listCheckoutPaths } from '../db/isolation-env-users';
-import type { ItemStart } from '@archon/workflows/schemas/item-role';
+import { startMovesItem, type ItemStart } from '@archon/workflows/schemas/item-role';
 import { createRunFailedStarts } from './run-failed';
 import { createRunResourceRelease } from '../services/cleanup/run-verification-images';
 /**
@@ -204,12 +204,13 @@ async function listItemStarts(itemId: string): Promise<ItemStart[]> {
 
 /**
  * The runs that stopped their item (`itemStopsDb.listStoppedItemRuns`), less those a start
- * on the item still holds back. An unprepared start holds the stop back whoever caused it:
- * it names the item and waits for preparation, so the item is one thing to read, under the
- * `held` listing, not a held start beside a stale stop. A queued start holds it back when
- * the stopped run caused it (its end, its settled asks or one of its nodes) and it is not an
- * observer (`ItemStart`). Once the start's run exists, the store's step rule decides. A run
- * whose outcome is unknown is never held back: only resuming or abandoning it closes it.
+ * on the item still holds back, whoever caused it: the item waits for that start, not for a
+ * decision, as its standing (`queued`) says. An unprepared start holds the stop back: it
+ * names the item and waits for preparation, so the item is one thing to read, under the
+ * `held` listing, not a held start beside a stale stop. A queued start holds it back when it
+ * is not an observer (`ItemStart`). Once the start's run exists, the store's step rule
+ * decides. A run whose outcome is unknown is never held back: only resuming or abandoning it
+ * closes it.
  */
 async function listStoppedItemRuns(
   scope?: StoppedItemRunsScope
@@ -227,14 +228,7 @@ async function listStoppedItemRuns(
       read = listItemStarts(run.item_id);
       startsOn.set(run.item_id, read);
     }
-    const heldBack = (await read).some(
-      start =>
-        start.phase === 'unprepared' ||
-        (start.role !== 'observer' &&
-          start.cause !== null &&
-          'runId' in start.cause &&
-          start.cause.runId === run.id)
-    );
+    const heldBack = (await read).some(startMovesItem);
     if (!heldBack) stopped.push(run);
   }
   return stopped;

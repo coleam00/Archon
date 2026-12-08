@@ -170,7 +170,7 @@ describe('install hold', () => {
     expect(await store.claimStartBindingPreparation(again)).toBe(false);
   });
 
-  test('a stop is held back while its item waits for a start to be prepared, and returns once queued', async () => {
+  test('a stop is held back while its item waits for a start to be prepared, and while it is queued', async () => {
     const project = join(await realpath(root), 'stop-project');
     await mkdir(project, { recursive: true });
     const host = createSqlWorkflowHost();
@@ -220,15 +220,15 @@ describe('install hold', () => {
     await store.claimStartBindingPreparation(identity);
     expect(await stopped()).toEqual([]);
 
-    // Prepared on the item's own project with the resource held, it is a queued start nothing
-    // linked to a run caused: the old stop is what the item needs again until that start's run
-    // exists.
+    // Prepared on the item's own project with the resource held, it is a queued step start that
+    // no run caused: the item waits for it and stands `queued`, so the old stop stays held back
+    // until that start's run exists, which closes it.
     const prepared = launch({ codebaseId: codebase.id, cwd: project });
     expect(
       await store.completeStartBindingPreparation({ ...identity, launch: prepared })
     ).toMatchObject({ status: 'queued', requestId: prepared.run.id });
     expect(await store.getWorkflowRun(prepared.run.id)).toBeNull();
-    expect(await stopped()).toEqual([run.id]);
+    expect(await stopped()).toEqual([]);
   });
 
   test('a queued request is not drained under the hold, and is after the lift', async () => {

@@ -252,6 +252,8 @@ export const attentionQueueItemSchema = z.discriminatedUnion('kind', [
     refused: z.array(stoppedRefusalSchema).optional(),
     /** Set when the run failed. */
     failed: failedRunSchema.optional(),
+    /** Set when the run was cancelled or abandoned, which decides nothing about the item. */
+    cancelled: z.literal(true).optional(),
     checkout: startCheckoutSchema,
   }),
   z.object({
