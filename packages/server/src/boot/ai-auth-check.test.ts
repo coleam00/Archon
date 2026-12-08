@@ -1,17 +1,41 @@
-import { describe, expect, test } from 'bun:test';
+import { beforeAll, describe, expect, test } from 'bun:test';
+import { buildAgentCredentialMatrix } from '@archon/core';
+import { registerBuiltinProviders, registerCommunityProviders } from '@archon/providers/in-process';
 import { checkAiAuth } from './ai-auth-check';
 
-// Global auth set to 'false' so the Claude posture rests on credential names alone.
-const NO_CLAUDE = { CLAUDE_USE_GLOBAL_AUTH: 'false' };
+beforeAll(() => {
+  // Boot reads the provider registry, which the server bootstraps before this check.
+  registerBuiltinProviders();
+  registerCommunityProviders();
+});
+
+function warnedProviders(env: Record<string, string>): string[] {
+  return checkAiAuth(env)
+    .filter(e => e.msg === 'agent_credential_not_checked')
+    .map(e => e.fields.provider as string)
+    .sort();
+}
 
 describe('checkAiAuth', () => {
-  test('a Codex-only install boots', () => {
-    const check = checkAiAuth({ ...NO_CLAUDE, CODEX_API_KEY: 'sk-codex' }, '/env');
-    expect(check.exit).toBe(false);
+  test('warns about each agent with no visible credential, and nothing else', () => {
+    const events = checkAiAuth({ CODEX_API_KEY: 'sk-codex' });
+    expect(events.every(e => e.level === 'warn')).toBe(true);
+    const warned = warnedProviders({ CODEX_API_KEY: 'sk-codex' });
+    expect(warned).toContain('claude');
+    expect(warned).not.toContain('codex');
   });
 
-  test('no provider credential exits', () => {
-    expect(checkAiAuth(NO_CLAUDE, '/env').exit).toBe(true);
+  test.each([
+    ['nothing', {}],
+    ['an env key', { CLAUDE_API_KEY: 'sk-claude' }],
+    ['the Codex setup pair', { ARCHON_CODEX_ID_TOKEN: 'id', ARCHON_CODEX_ACCESS_TOKEN: 'a' }],
+    ['CLAUDE_USE_GLOBAL_AUTH=true', { CLAUDE_USE_GLOBAL_AUTH: 'true' }],
+  ])('boot warns about exactly the agents the matrix marks not_checked (%s)', (_name, env) => {
+    const notChecked = buildAgentCredentialMatrix([], env)
+      .filter(a => a.catalog === 'static' && a.readiness === 'not_checked')
+      .map(a => a.id)
+      .sort();
+    expect(warnedProviders(env)).toEqual(notChecked);
   });
 
   test.each([
@@ -19,7 +43,7 @@ describe('checkAiAuth', () => {
     ['CODEX_ID_TOKEN', 'codex_setup_env_deprecated'],
   ])('logged fields carry env names, never values (%s)', (name, expectedEvent) => {
     const secret = 'id-token-secret-value';
-    const { events } = checkAiAuth({ ...NO_CLAUDE, [name]: secret }, '/env');
+    const events = checkAiAuth({ [name]: secret, CLAUDE_API_KEY: secret });
     expect(events.length).toBeGreaterThan(0);
     if (expectedEvent) expect(events.map(e => e.msg)).toContain(expectedEvent);
     expect(JSON.stringify(events)).not.toContain(secret);

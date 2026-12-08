@@ -109,7 +109,9 @@ await serveProvider({ descriptor, create: () => new ExampleProvider() });
 the provider reads for that vendor. The Settings page and `GET /api/auth/providers`
 count a provider as authenticated from the server environment only when one of those
 names is set, so a
-spec without `envVars` is never ready from install env alone.
+spec without `envVars` is never ready from install env alone. A provider with no
+visible credential reads `not_checked` there; the console's Check action runs its
+`checkCredential` on request.
 
 `capabilities` must provide the full `ProviderCapabilities` shape. The descriptor's
 `configSchema` is the fallback for all configuration scopes within protocol 2. Protocol-1

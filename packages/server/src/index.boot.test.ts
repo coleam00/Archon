@@ -77,12 +77,6 @@ mock.module('./chat-host/runtime', () => ({
 mock.module('@archon/paths/strip-cwd-env-boot', () => ({
   cwdEnvStrip: { cwd: '', files: [], keys: [] },
 }));
-mock.module('./boot/claude-auth-posture', () => ({
-  CLAUDE_BOOT_CHECKED: [],
-  CLAUDE_CREDENTIAL_ENV: [],
-  shouldDefaultClaudeGlobalAuth: (): boolean => false,
-  hasClaudeBootAuthPosture: (): boolean => true,
-}));
 mock.module('dotenv', () => ({ config: (): object => ({}) }));
 mock.module('@archon/paths/env-loader', () => ({ loadArchonEnv: (): void => undefined }));
 // In-process boots must not publish a store id or server record into the real home.
@@ -158,6 +152,7 @@ mock.module('@archon/paths', () => ({
 let cleanupSchedulerStarts = 0;
 mock.module('@archon/core', () => ({
   handleMessage: async (): Promise<void> => undefined,
+  buildAgentCredentialMatrix: (): [] => [],
   pool: {
     query: async (): Promise<object> => ({}),
     end: async (): Promise<void> => undefined,
@@ -368,7 +363,6 @@ const envKeys = [
   'PORT',
   'MAX_CONCURRENT_CONVERSATIONS',
   'DEFAULT_AI_ASSISTANT',
-  'CLAUDE_USE_GLOBAL_AUTH',
   'CODEX_ACCESS_TOKEN',
   'CODEX_ID_TOKEN',
   'GITHUB_APP_ID',
@@ -393,7 +387,6 @@ const originalListeners = new Map(
 beforeAll(async () => {
   pluginsDir = await mkdtemp(join(tmpdir(), 'server-chat-policies-'));
   for (const key of envKeys) delete process.env[key];
-  process.env.CLAUDE_USE_GLOBAL_AUTH = 'true';
   process.env.HOST = '127.0.0.1';
   process.env.WEB_UI_DEV = '1';
 });

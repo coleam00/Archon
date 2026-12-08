@@ -166,6 +166,7 @@ export {
   pollOAuth,
   type AgentCredentialStatus,
   type AgentCredentialMatrixEntry,
+  type AgentReadiness,
 } from './credentials';
 export {
   listUserProviderKeys,

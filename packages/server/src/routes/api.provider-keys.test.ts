@@ -149,7 +149,9 @@ mock.module('@archon/core', () => ({
       id: 'claude',
       displayName: 'Claude (Anthropic)',
       catalog: 'static',
-      ready: connections.some(c => normalizeVendor(c.provider) === 'anthropic'),
+      readiness: connections.some(c => normalizeVendor(c.provider) === 'anthropic')
+        ? 'ready'
+        : 'not_checked',
       credentials: [],
     },
   ],
@@ -298,7 +300,7 @@ describe('GET /api/auth/providers', () => {
         id: string;
         displayName: string;
         catalog: string;
-        ready: boolean;
+        readiness: string;
         credentials: unknown[];
       }[];
     };
@@ -311,14 +313,14 @@ describe('GET /api/auth/providers', () => {
         id: 'claude',
         displayName: 'Claude (Anthropic)',
         catalog: 'static',
-        ready: false,
+        readiness: 'not_checked',
         credentials: [],
       },
     ]);
     expect(mockList).not.toHaveBeenCalled();
   });
 
-  test('agents matrix reflects the connected set (ready flips with a connection)', async () => {
+  test('agents matrix reflects the connected set (readiness flips with a connection)', async () => {
     savedKeys.push({
       userId: 'user-from-alice',
       provider: 'anthropic',
@@ -326,8 +328,8 @@ describe('GET /api/auth/providers', () => {
       label: null,
     });
     const res = await makeApp().request('/api/auth/providers', { headers: ALICE });
-    const body = (await res.json()) as { agents: { id: string; ready: boolean }[] };
-    expect(body.agents.find(a => a.id === 'claude')?.ready).toBe(true);
+    const body = (await res.json()) as { agents: { id: string; readiness: string }[] };
+    expect(body.agents.find(a => a.id === 'claude')?.readiness).toBe('ready');
   });
 
   test('lists connected providers as metadata only (no secret fields)', async () => {

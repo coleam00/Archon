@@ -5,7 +5,11 @@ import { registerBuiltinProviders } from '@archon/providers/in-process';
 import type { ConversationLockManager } from '@archon/core';
 import type { WebAdapter } from '../adapters/web';
 import { makeIdleLockStats } from '../test/conversation-lock-fixtures';
-import { EFFORT_LADDER } from '@archon/provider-contract';
+import {
+  EFFORT_LADDER,
+  type CredentialStatus,
+  type IAgentProvider,
+} from '@archon/provider-contract';
 import { ConfigParseError, InvalidConfigError } from '@archon/core/config';
 import {
   makeDiscoverWorkflowsMock,
@@ -297,6 +301,79 @@ describe('GET /api/providers', () => {
     expect(typeof caps.costReporting).toBe('boolean');
     // structuredOutput is the tiered union, not a boolean.
     expect(['enforced', 'best-effort', false]).toContain(caps.structuredOutput);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Tests: POST /api/providers/{id}/credential-check
+// ---------------------------------------------------------------------------
+
+describe('POST /api/providers/{id}/credential-check', () => {
+  type CheckRequest = Parameters<IAgentProvider['checkCredential']>[0];
+  let app: Hono;
+  let checkCredential: (request: CheckRequest) => Promise<CredentialStatus>;
+  const requests: CheckRequest[] = [];
+
+  beforeEach(() => {
+    app = makeApp();
+    requests.length = 0;
+    const claude = getRegistration('claude');
+    clearRegistry();
+    registerProvider({
+      ...claude,
+      factory: () =>
+        ({
+          checkCredential: async (request: CheckRequest) => {
+            requests.push(request);
+            return checkCredential(request);
+          },
+          sendQuery: () => {
+            throw new Error('a credential check starts no query');
+          },
+          getType: () => 'claude',
+        }) as unknown as IAgentProvider,
+    });
+  });
+
+  afterEach(() => {
+    clearRegistry();
+    registerBuiltinProviders();
+  });
+
+  async function check(id: string): Promise<Response> {
+    return await app.request(`/api/providers/${id}/credential-check`, { method: 'POST' });
+  }
+
+  test("returns the provider's own answer, checked with its config and the server env", async () => {
+    checkCredential = async () => ({ state: 'usable', source: 'native' });
+    process.env.CREDENTIAL_CHECK_TEST_ENV = 'present';
+    try {
+      const res = await check('claude');
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual({ state: 'usable', source: 'native' });
+    } finally {
+      delete process.env.CREDENTIAL_CHECK_TEST_ENV;
+    }
+    expect(requests[0]?.assistantConfig).toEqual({ model: 'sonnet' });
+    expect(requests[0]?.model).toBe('sonnet');
+    expect(requests[0]?.env.CREDENTIAL_CHECK_TEST_ENV).toBe('present');
+  });
+
+  test('a check that throws answers check_failed without the raw error', async () => {
+    checkCredential = async () => {
+      throw new Error('raw provider failure sk-secret');
+    };
+    const res = await check('claude');
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as CredentialStatus;
+    expect(body).toMatchObject({ state: 'check_failed', source: 'native' });
+    expect(JSON.stringify(body)).not.toContain('sk-secret');
+  });
+
+  test('an unknown provider id is a 404 and runs nothing', async () => {
+    const res = await check('definitely-not-a-provider');
+    expect(res.status).toBe(404);
+    expect(requests).toEqual([]);
   });
 });
 

@@ -138,7 +138,7 @@ export function registerProviderKeyRoutes(app: OpenAPIHono): void {
         connections: [],
         available,
         subscriptionAvailable,
-        agents: buildAgentCredentialMatrix([]),
+        agents: buildAgentCredentialMatrix([], process.env),
       });
     }
     try {
@@ -148,7 +148,7 @@ export function registerProviderKeyRoutes(app: OpenAPIHono): void {
         connections,
         available,
         subscriptionAvailable,
-        agents: buildAgentCredentialMatrix(connections),
+        agents: buildAgentCredentialMatrix(connections, process.env),
       });
     } catch (err) {
       getLog().error({ err: err as Error, userId: web.userId }, 'auth.provider_keys_list_failed');

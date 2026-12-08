@@ -7,6 +7,7 @@ export {
   buildAgentCredentialMatrix,
   type AgentCredentialStatus,
   type AgentCredentialMatrixEntry,
+  type AgentReadiness,
 } from './catalog';
 export { persistProviderApiKey, InvalidProviderKeyError } from './connect-service';
 export { SUBSCRIPTION_PROVIDERS } from './oauth-providers';

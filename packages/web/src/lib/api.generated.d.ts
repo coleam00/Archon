@@ -5206,6 +5206,56 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/providers/{id}/credential-check': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Check an agent's own login on this machine
+     * @description Runs the provider's native credential check (its CLI login, auth file or environment), which can start the provider process. GET /api/auth/providers never runs it, and reports an agent with no credential Archon can see as `not_checked`.
+     */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path: {
+          id: string;
+        };
+        cookie?: never;
+      };
+      requestBody?: never;
+      responses: {
+        /** @description The provider's answer; never a credential value */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['CredentialStatus'];
+          };
+        };
+        /** @description No registered provider has this id */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            'application/json': components['schemas']['Error'];
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/api/codebases/{id}/environments': {
     parameters: {
       query?: never;
@@ -6303,14 +6353,23 @@ export interface components {
       kind: 'api_key' | 'oauth';
       label: string | null;
     };
-    AgentCredentials: {
-      id: string;
-      displayName: string;
-      /** @enum {string} */
-      catalog: 'static' | 'dynamic';
-      ready: boolean;
-      credentials: components['schemas']['AgentCredentialStatus'][];
-    };
+    AgentCredentials:
+      | {
+          id: string;
+          displayName: string;
+          /** @enum {string} */
+          catalog: 'static';
+          /** @enum {string} */
+          readiness: 'ready' | 'not_checked';
+          credentials: components['schemas']['AgentCredentialStatus'][];
+        }
+      | {
+          id: string;
+          displayName: string;
+          /** @enum {string} */
+          catalog: 'dynamic';
+          credentials: components['schemas']['AgentCredentialStatus'][];
+        };
     AgentCredentialStatus: {
       vendor: string;
       displayName: string;
@@ -15241,6 +15300,39 @@ export interface components {
       };
       contextWindow: number;
     };
+    CredentialStatus:
+      | {
+          /** @enum {string} */
+          state: 'usable';
+          /** @enum {string} */
+          source: 'archon' | 'native';
+        }
+      | {
+          /** @enum {string} */
+          state: 'not_connected';
+          /** @enum {string} */
+          source: 'archon' | 'native';
+        }
+      | {
+          /** @enum {string} */
+          state: 'unusable';
+          /** @enum {string} */
+          source: 'archon' | 'native';
+          evidence: string;
+        }
+      | {
+          /** @enum {string} */
+          state: 'check_failed';
+          /** @enum {string} */
+          source: 'archon' | 'native';
+          evidence: string;
+        }
+      | {
+          /** @enum {string} */
+          state: 'not_checked';
+          /** @enum {string} */
+          source: 'archon' | 'native';
+        };
     CodebaseEnvironmentsResponse: {
       environments: components['schemas']['IsolationEnvironment'][];
     };
