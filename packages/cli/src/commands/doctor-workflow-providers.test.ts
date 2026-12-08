@@ -126,7 +126,8 @@ function registerFixtureProvider() {
 
 /**
  * A provider whose diagnostics need a model, like Pi: they fail with a remedy without one, and
- * fail for a model whose backend has no credential (here, one starting `nocred`).
+ * report `not_connected` as a failure for a model whose backend has no credential (here, one
+ * starting `nocred`), as Pi's own diagnose does (proved in Pi's provider tests).
  */
 function registerPiLikeProvider() {
   registerProvider({
@@ -150,7 +151,11 @@ function registerPiLikeProvider() {
                 remedy: 'set assistants.fixture-pi.model',
               } as const)
             : model.startsWith('nocred')
-              ? ({ status: 'fail', message: `no credential for ${model}` } as const)
+              ? ({
+                  status: 'fail',
+                  message: 'Backend credential status: not_connected',
+                  remedy: 'connect the backend credential',
+                } as const)
               : ({ status: 'ok', message: `usable for ${model}` } as const);
         return { checks: [{ id: 'backend-credentials', label: 'backend credentials', ...result }] };
       },
@@ -410,7 +415,7 @@ test('a provider is diagnosed once per selected model, so a second backend witho
   const { exit, printed } = await focusedDoctor();
   expect(printed).toContain('✓ fixture-pi (x): backend credentials: usable for x');
   expect(printed).toContain(
-    '✗ fixture-pi (nocred-y): backend credentials: no credential for nocred-y'
+    '✗ fixture-pi (nocred-y): backend credentials: Backend credential status: not_connected'
   );
   expect(exit).toBe(1);
 });
