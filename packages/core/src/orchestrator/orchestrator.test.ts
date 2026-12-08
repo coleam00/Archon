@@ -37,7 +37,6 @@ import type * as WorkflowRouter from '@archon/workflows/router';
 import { quoteCommandArg } from '../utils/command-args';
 import type * as WorkflowSourceRoot from '../utils/workflow-source-root';
 import type * as IsolationResolver from './dispatch/isolation-resolver';
-import type * as BackgroundDispatch from './dispatch/background';
 import type * as RunLiveOwnerModule from '../services/run-live-owner';
 import type * as PromptBuilder from './prompt-builder';
 import type * as TitleGenerator from '../services/title-generator';
@@ -441,16 +440,10 @@ const mockValidateAndResolveIsolation = mock<typeof IsolationResolver.validateAn
       },
     })
 );
-const mockDispatchBackgroundWorkflow = mock<typeof BackgroundDispatch.dispatchBackgroundWorkflow>(
-  () => Promise.resolve()
-);
 
 mock.module('./dispatch/isolation-resolver', () => ({
   ensureIsolationConfigured: mock(() => undefined),
   validateAndResolveIsolation: mockValidateAndResolveIsolation,
-}));
-mock.module('./dispatch/background', () => ({
-  dispatchBackgroundWorkflow: mockDispatchBackgroundWorkflow,
 }));
 
 // The real live owner opens a socket and a lock file keyed by the run id, and every dispatch
@@ -715,7 +708,6 @@ function clearAllMocks(): void {
   mockResolveWorkflowSourceRoot.mockClear();
   mockResolveWorkflowSourceRoot.mockImplementation(() => Promise.resolve(undefined));
   mockValidateAndResolveIsolation.mockClear();
-  mockDispatchBackgroundWorkflow.mockClear();
   mockBuildOrchestratorPrompt.mockClear();
   mockBuildProjectScopedPrompt.mockClear();
   mockBuildOrchestratorSystemAppend.mockClear();
@@ -787,9 +779,14 @@ describe('orchestrator-agent handleMessage', () => {
         workflow: { kind: 'start', definition: workflowDefinition, args: 'payload' },
       });
 
+      const detached: Promise<void>[] = [];
       await handleMessage(platform, 'chat-456', '/workflow run test-workflow payload', {
         actor: operator,
+        onRunDetached: settled => {
+          detached.push(settled);
+        },
       });
+      await Promise.all(detached);
 
       expect(platform.sendMessage).toHaveBeenCalledWith(
         'chat-456',

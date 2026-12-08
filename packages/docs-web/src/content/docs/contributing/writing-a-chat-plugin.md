@@ -99,7 +99,7 @@ export const descriptor = {
   id: 'example',
   displayName: 'Example Chat',
   version: '0.1.0',
-  capabilities: { defaultWorkflowDispatch: 'foreground' },
+  capabilities: {},
   policy: { workspaceRetention: 'age-based' },
   allowlist: { envVar: 'EXAMPLE_CHAT_ALLOWED_USER_IDS' },
 } satisfies ChatPluginDescriptor;
@@ -182,7 +182,7 @@ export class ExampleChatPlugin implements ChatPlugin {
 The descriptor tells the host what the plugin is. `archon plugin add` records it, and the server refuses a plugin whose descriptor later differs, so it must not depend on the environment.
 
 - `id` is the platform's name in Archon: lowercase words joined by hyphens. `RESERVED_CHAT_PLATFORMS` in [`descriptor.ts`](https://github.com/coleam00/Archon/blob/dev/packages/chat-contract/src/descriptor.ts) lists the ids you cannot use.
-- `defaultWorkflowDispatch` says whether a workflow started from a conversation runs in that conversation (`foreground`, as Slack does) or in the background.
+- `capabilities` declares the optional operations the plugin implements; an empty object declares none. A workflow started from a conversation always returns the conversation at once: the run works in that conversation's checkout, posts its questions and progress there, and ends with a result card. A descriptor from an older plugin may still carry `defaultWorkflowDispatch`; the host ignores it.
 - `workspaceRetention` says whether Archon may clean up this platform's worktrees by age (`age-based`) or keeps them (`retain`).
 - `allowlist.envVar` names the variable that holds the allowed user ids, separated by commas.
 

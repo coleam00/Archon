@@ -6,7 +6,6 @@ import { toBranchName } from '@archon/git';
 import {
   makeCodebase,
   makeDispatchConversation,
-  makeForegroundPlatform,
   makeIsolationEnvironment,
   makePlatform,
   makeResumableRun,
@@ -16,7 +15,7 @@ import {
   mockCancelWorkflowRun,
   mockCloseRunLiveOwner,
   mockDiscoverWorkflowsWithConfig,
-  mockDispatchBackgroundWorkflow,
+  mockLaunchRun,
   mockExecuteWorkflow,
   mockFailPreparedRun,
   mockListResumableRunsByParentConversation,
@@ -133,25 +132,25 @@ export function registerAdoptionTests(fixture: ReturnType<typeof setupRoutingTes
       new IsolationBlockedError('setup failed', 'creation_failed')
     );
     mockFailPreparedRun.mockRejectedValueOnce(new Error('database write unavailable'));
-    const platform = makeForegroundPlatform();
+    const platform = makePlatform();
     await handleMessage(platform, 'conv-1', '/workflow run test-workflow', { actor: operator });
     expect(mockFailPreparedRun).toHaveBeenCalledTimes(1);
     expect(mockExecuteWorkflow).not.toHaveBeenCalled();
     expect(mockCloseRunLiveOwner).toHaveBeenCalledTimes(1);
   });
 
-  test('calls executeWorkflow (not dispatchBackground) on a foreground-default adapter', async () => {
+  test("a chat start runs in the thread's conversation, under its own live owner", async () => {
     mockGetOrCreateConversation.mockReturnValueOnce(Promise.resolve(makeDispatchConversation()));
     mockGetCodebase.mockReturnValueOnce(
       Promise.resolve(makeCodebase({ default_branch: 'develop' }))
     );
     mockHandleCommand.mockReturnValueOnce(Promise.resolve(fixture.makeWorkflowResult()));
 
-    const platform = makeForegroundPlatform();
+    const platform = makePlatform();
     await handleMessage(platform, 'conv-1', '/workflow run test-workflow', { actor: operator });
 
     expect(mockExecuteWorkflow).toHaveBeenCalled();
-    expect(mockDispatchBackgroundWorkflow).not.toHaveBeenCalled();
+    expect(mockLaunchRun).toHaveBeenCalledTimes(1);
     expect(mockStartRunLiveOwner).toHaveBeenCalledWith('prepared-run-id');
     const callArgs = mockExecuteWorkflow.mock.calls[0] as unknown[];
     const opts = callArgs[callArgs.length - 1] as {
@@ -165,9 +164,8 @@ export function registerAdoptionTests(fixture: ReturnType<typeof setupRoutingTes
     expect(opts.baseBranch).toBe('develop');
   });
 
-  // Adoption lane on the FOREGROUND dispatch (#2747 review): the background path
-  // inherits the adopted estate; the foreground path must honor it too.
-  test('adopt with reuse-worktree lane runs the foreground dispatch in the adopted worktree', async () => {
+  // Adoption lane (#2747 review): a thread's run inherits the adopted estate as a worker's does.
+  test('adopt with reuse-worktree lane runs in the adopted worktree', async () => {
     mockGetOrCreateConversation.mockReturnValueOnce(Promise.resolve(makeDispatchConversation()));
     mockGetCodebase.mockReturnValueOnce(Promise.resolve(makeCodebase()));
     mockHandleCommand.mockReturnValueOnce(
@@ -186,7 +184,7 @@ export function registerAdoptionTests(fixture: ReturnType<typeof setupRoutingTes
       })
     );
 
-    const platform = makeForegroundPlatform();
+    const platform = makePlatform();
     await handleMessage(platform, 'conv-1', '/workflow run test-workflow', {
       actor: operator,
       workflowAdoptRunId: '11111111-1111-4111-8111-111111111111',
@@ -236,7 +234,7 @@ export function registerAdoptionTests(fixture: ReturnType<typeof setupRoutingTes
       '/adopted/snapshot',
     ],
   ])(
-    "foreground adoption checks the forge against the adopted %s's pack settings",
+    "an adoption checks the forge against the adopted %s's pack settings",
     async (_estate, lane, settingsCwd) => {
       const forgeAccess = await import('@archon/workflows/run-forge-access');
       const assertForge = spyOn(forgeAccess, 'assertRunForgeAccess').mockResolvedValue(undefined);
@@ -251,7 +249,7 @@ export function registerAdoptionTests(fixture: ReturnType<typeof setupRoutingTes
         lane,
       });
       try {
-        await handleMessage(makeForegroundPlatform(), 'conv-1', '/workflow run test-workflow', {
+        await handleMessage(makePlatform(), 'conv-1', '/workflow run test-workflow', {
           actor: operator,
           workflowAdoptRunId: '11111111-1111-4111-8111-111111111111',
         });
@@ -265,7 +263,7 @@ export function registerAdoptionTests(fixture: ReturnType<typeof setupRoutingTes
     }
   );
 
-  test('background adoption leaves recording to dispatch', async () => {
+  test('an adoption records the worktree handover once, before the launch', async () => {
     mockGetOrCreateConversation.mockResolvedValueOnce(makeDispatchConversation());
     mockGetCodebase.mockResolvedValueOnce(makeCodebase());
     mockHandleCommand.mockResolvedValueOnce(fixture.makeWorkflowResult());
@@ -282,24 +280,17 @@ export function registerAdoptionTests(fixture: ReturnType<typeof setupRoutingTes
     });
     mockAdoptionMetadata.mockClear();
     mockLogger.warn.mockClear();
-    let recordedByDispatcher = false;
-    mockDispatchBackgroundWorkflow.mockImplementationOnce(async ctx => {
-      expect(mockAdoptionMetadata).not.toHaveBeenCalled();
-      const { adoptRegisteredWorktree } = await import('../../operations/workflow-adoption');
-      if (ctx.adoptionLane?.kind !== 'reuse-worktree') throw new Error('Missing reuse lane');
-      await adoptRegisteredWorktree(
-        { getById: mockAdoptedEnvironment, updateMetadata: mockAdoptionMetadata },
-        ctx.adoptionLane,
-        '/test/cwd'
-      );
-      recordedByDispatcher = true;
+    let recordedBeforeLaunch = false;
+    mockLaunchRun.mockImplementationOnce(async (_scope, launch) => {
+      recordedBeforeLaunch = mockAdoptionMetadata.mock.calls.length === 1;
+      expect(launch.adoptedEnvironment?.metadata).toMatchObject({ adopted: true });
     });
     await handleMessage(makePlatform(), 'conv-1', '/workflow run test-workflow', {
       actor: operator,
       workflowAdoptRunId: '11111111-1111-4111-8111-111111111111',
     });
-    expect(mockDispatchBackgroundWorkflow).toHaveBeenCalledTimes(1);
-    expect(recordedByDispatcher).toBe(true);
+    expect(mockLaunchRun).toHaveBeenCalledTimes(1);
+    expect(recordedBeforeLaunch).toBe(true);
     expect(mockAdoptionMetadata).toHaveBeenCalledTimes(1);
     expect(
       mockLogger.warn.mock.calls.filter(([, event]) => event === 'worktree_adopted')
@@ -336,7 +327,7 @@ export function registerAdoptionTests(fixture: ReturnType<typeof setupRoutingTes
       null,
     ],
   ] as const)(
-    'foreground adoption refuses a %s environment before capture',
+    'an adoption refuses a %s environment before capture',
     async (_reason, environment, message, branch) => {
       mockGetOrCreateConversation.mockResolvedValueOnce(makeDispatchConversation());
       mockGetCodebase.mockResolvedValueOnce(makeCodebase());
@@ -356,7 +347,7 @@ export function registerAdoptionTests(fixture: ReturnType<typeof setupRoutingTes
       mockPrepareWorkflowSource.mockClear();
       mockAdoptionMetadata.mockClear();
       mockLogger.warn.mockClear();
-      const platform = makeForegroundPlatform();
+      const platform = makePlatform();
       await handleMessage(platform, 'conv-1', '/workflow run test-workflow', {
         actor: operator,
         workflowAdoptRunId: '11111111-1111-4111-8111-111111111111',
@@ -390,7 +381,7 @@ export function registerAdoptionTests(fixture: ReturnType<typeof setupRoutingTes
       })
     );
 
-    const platform = makeForegroundPlatform();
+    const platform = makePlatform();
     await handleMessage(platform, 'conv-1', '/workflow run test-workflow', {
       actor: operator,
       workflowAdoptRunId: '11111111-1111-4111-8111-111111111111',
@@ -433,7 +424,7 @@ export function registerAdoptionTests(fixture: ReturnType<typeof setupRoutingTes
       })
     );
 
-    const platform = makeForegroundPlatform();
+    const platform = makePlatform();
     await handleMessage(platform, 'conv-1', '/workflow run test-workflow', {
       actor: operator,
       workflowAdoptRunId: '11111111-1111-4111-8111-111111111111',
@@ -474,7 +465,7 @@ export function registerAdoptionTests(fixture: ReturnType<typeof setupRoutingTes
       })
     );
 
-    const platform = makeForegroundPlatform();
+    const platform = makePlatform();
     await handleMessage(platform, 'conv-1', '/workflow run test-workflow', {
       actor: operator,
       workflowAdoptRunId: '11111111-1111-4111-8111-111111111111',
@@ -518,7 +509,7 @@ export function registerAdoptionTests(fixture: ReturnType<typeof setupRoutingTes
       })
     );
 
-    const platform = makeForegroundPlatform();
+    const platform = makePlatform();
     await handleMessage(platform, 'conv-1', '/workflow run test-workflow', {
       actor: operator,
       workflowAdoptRunId: '11111111-1111-4111-8111-111111111111',
@@ -569,7 +560,7 @@ export function registerAdoptionTests(fixture: ReturnType<typeof setupRoutingTes
       })
     );
     try {
-      await handleMessage(makeForegroundPlatform(), 'conv-1', '/workflow run test-workflow', {
+      await handleMessage(makePlatform(), 'conv-1', '/workflow run test-workflow', {
         actor: operator,
         workflowAdoptRunId: '11111111-1111-4111-8111-111111111111',
       });
@@ -672,7 +663,7 @@ export function registerAdoptionTests(fixture: ReturnType<typeof setupRoutingTes
       })
     );
 
-    const platform = makeForegroundPlatform();
+    const platform = makePlatform();
     await handleMessage(platform, 'conv-1', '/workflow run test-workflow', {
       actor: operator,
       workflowAdoptRunId: '11111111-1111-4111-8111-111111111111',
@@ -703,7 +694,7 @@ export function registerAdoptionTests(fixture: ReturnType<typeof setupRoutingTes
       Promise.resolve(runs.map(run => makeResumableRun(run)))
     );
 
-    const platform = makeForegroundPlatform();
+    const platform = makePlatform();
     await handleMessage(platform, 'conv-1', '/workflow run test-workflow', {
       actor: operator,
       workflowAdoptRunId: '11111111-1111-4111-8111-111111111111',
@@ -721,7 +712,7 @@ export function registerAdoptionTests(fixture: ReturnType<typeof setupRoutingTes
     expect(mockHydrateResumableRun).not.toHaveBeenCalled();
     expect(mockStartRunLiveOwner).not.toHaveBeenCalled();
     expect(mockExecuteWorkflow).not.toHaveBeenCalled();
-    expect(mockDispatchBackgroundWorkflow).not.toHaveBeenCalled();
+    expect(mockLaunchRun).not.toHaveBeenCalled();
   });
 
   // A declared adopt or supersede is a fresh start (#6691): beside one failed run of the
@@ -750,54 +741,51 @@ export function registerAdoptionTests(fixture: ReturnType<typeof setupRoutingTes
     { label: 'adopt of another run', mode: 'adopt' as const, target: COMPLETED_RUN_ID },
     { label: 'adopt of that failed run', mode: 'adopt' as const, target: FAILED_RUN_ID },
     { label: 'supersede of that failed run', mode: 'supersede' as const, target: FAILED_RUN_ID },
-  ])(
-    'a declared $label beside one failed run starts it in the foreground',
-    async ({ mode, target }) => {
-      mockGetOrCreateConversation.mockResolvedValueOnce(makeDispatchConversation());
-      mockGetCodebase.mockResolvedValueOnce(makeCodebase());
-      mockHandleCommand.mockResolvedValueOnce(fixture.makeWorkflowResult());
-      const failed = makeResumableRun({ id: FAILED_RUN_ID, status: 'failed' });
-      mockListResumableRunsByParentConversation.mockResolvedValueOnce([failed]);
-      const declared =
-        target === failed.id ? failed : makeResumableRun({ id: target, status: 'completed' });
-      if (mode === 'adopt')
-        mockResolveWorkflowAdoption.mockResolvedValueOnce({
-          adoptedRun: declared,
-          lane: {
-            kind: 'reuse-worktree',
-            environment: makeIsolationEnvironment({ working_path: '/wt/adopted' }),
-          },
-        });
+  ])('a declared $label beside one failed run starts it', async ({ mode, target }) => {
+    mockGetOrCreateConversation.mockResolvedValueOnce(makeDispatchConversation());
+    mockGetCodebase.mockResolvedValueOnce(makeCodebase());
+    mockHandleCommand.mockResolvedValueOnce(fixture.makeWorkflowResult());
+    const failed = makeResumableRun({ id: FAILED_RUN_ID, status: 'failed' });
+    mockListResumableRunsByParentConversation.mockResolvedValueOnce([failed]);
+    const declared =
+      target === failed.id ? failed : makeResumableRun({ id: target, status: 'completed' });
+    if (mode === 'adopt')
+      mockResolveWorkflowAdoption.mockResolvedValueOnce({
+        adoptedRun: declared,
+        lane: {
+          kind: 'reuse-worktree',
+          environment: makeIsolationEnvironment({ working_path: '/wt/adopted' }),
+        },
+      });
 
-      const offered = await offersResume(() =>
-        handleMessage(makeForegroundPlatform(), 'conv-1', '/workflow run test-workflow', {
-          actor: operator,
-          ...(mode === 'adopt'
-            ? { workflowAdoptRunId: target }
-            : { workflowSupersedesRunId: target }),
-        })
-      );
+    const offered = await offersResume(() =>
+      handleMessage(makePlatform(), 'conv-1', '/workflow run test-workflow', {
+        actor: operator,
+        ...(mode === 'adopt'
+          ? { workflowAdoptRunId: target }
+          : { workflowSupersedesRunId: target }),
+      })
+    );
 
-      expect(offered).toBe(false);
-      // The failed run is neither resumed, claimed nor changed: the start is a fresh run.
-      expectRunUntouched(failed.id);
-      expect(mockHydrateResumableRun).not.toHaveBeenCalled();
-      expect(mockStartRunLiveOwner).not.toHaveBeenCalledWith(failed.id);
-      expect(mockExecuteWorkflow).toHaveBeenCalledTimes(1);
-      const callArgs = mockExecuteWorkflow.mock.calls[0] as unknown[];
-      const opts = callArgs[callArgs.length - 1] as {
-        adoptedFromRunId?: string;
-        continuationMode?: string;
-      };
-      expect(opts.adoptedFromRunId).toBe(target);
-      expect(opts.continuationMode).toBe(mode);
-      if (mode === 'adopt') expect(callArgs[3]).toBe('/wt/adopted');
-    }
-  );
+    expect(offered).toBe(false);
+    // The failed run is neither resumed, claimed nor changed: the start is a fresh run.
+    expectRunUntouched(failed.id);
+    expect(mockHydrateResumableRun).not.toHaveBeenCalled();
+    expect(mockStartRunLiveOwner).not.toHaveBeenCalledWith(failed.id);
+    expect(mockExecuteWorkflow).toHaveBeenCalledTimes(1);
+    const callArgs = mockExecuteWorkflow.mock.calls[0] as unknown[];
+    const opts = callArgs[callArgs.length - 1] as {
+      adoptedFromRunId?: string;
+      continuationMode?: string;
+    };
+    expect(opts.adoptedFromRunId).toBe(target);
+    expect(opts.continuationMode).toBe(mode);
+    if (mode === 'adopt') expect(callArgs[3]).toBe('/wt/adopted');
+  });
 
   // An operator pause ends only on an explicit resume, so a plain start offers that run rather
   // than continuing it. A declared start beside it is a fresh run too: no menu, no resume.
-  test('a declared adopt beside one operator-paused run starts it in the foreground', async () => {
+  test('a declared adopt beside one operator-paused run starts it', async () => {
     mockGetOrCreateConversation.mockResolvedValueOnce(makeDispatchConversation());
     mockGetCodebase.mockResolvedValueOnce(makeCodebase());
     mockHandleCommand.mockResolvedValueOnce(fixture.makeWorkflowResult());
@@ -822,7 +810,7 @@ export function registerAdoptionTests(fixture: ReturnType<typeof setupRoutingTes
     });
 
     const offered = await offersResume(() =>
-      handleMessage(makeForegroundPlatform(), 'conv-1', '/workflow run test-workflow', {
+      handleMessage(makePlatform(), 'conv-1', '/workflow run test-workflow', {
         actor: operator,
         workflowAdoptRunId: COMPLETED_RUN_ID,
       })
@@ -843,11 +831,10 @@ export function registerAdoptionTests(fixture: ReturnType<typeof setupRoutingTes
     expect(opts.continuationMode).toBe('adopt');
   });
 
-  // The run route's path: it is the only surface that forwards a declaration, and its web
-  // adapter dispatches in the background. The start goes out with its declaration rather than
-  // being answered with the menu.
+  // The run route's path: it is the only surface that forwards a declaration. The start goes
+  // out with its declaration rather than being answered with the menu.
   test.each(['adopt', 'supersede'] as const)(
-    'a declared %s of the one failed run is dispatched in the background',
+    'a declared %s of the one failed run is launched',
     async mode => {
       mockGetOrCreateConversation.mockResolvedValueOnce(makeDispatchConversation());
       mockGetCodebase.mockResolvedValueOnce(makeCodebase());
@@ -874,8 +861,8 @@ export function registerAdoptionTests(fixture: ReturnType<typeof setupRoutingTes
 
       expect(offered).toBe(false);
       expectRunUntouched(failed.id);
-      expect(mockDispatchBackgroundWorkflow).toHaveBeenCalledTimes(1);
-      const [ctx] = mockDispatchBackgroundWorkflow.mock.calls[0] ?? [];
+      expect(mockLaunchRun).toHaveBeenCalledTimes(1);
+      const [ctx] = mockLaunchRun.mock.calls[0] ?? [];
       expect(ctx?.declaredContinuation?.run.id).toBe(failed.id);
       expect(ctx?.declaredContinuation?.stamp.mode).toBe(mode);
     }
@@ -902,7 +889,7 @@ export function registerAdoptionTests(fixture: ReturnType<typeof setupRoutingTes
       )
     );
     try {
-      const platform = makeForegroundPlatform();
+      const platform = makePlatform();
       await handleMessage(platform, 'conv-1', '/workflow run test-workflow', {
         actor: operator,
         workflowAdoptRunId: '11111111-1111-4111-8111-111111111111',

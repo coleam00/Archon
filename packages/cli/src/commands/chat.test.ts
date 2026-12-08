@@ -50,6 +50,26 @@ describe('chatCommand', () => {
     expect(message).toBe('Hello, agent!');
   });
 
+  test('returns only once every run the message detached has settled', async () => {
+    let settle: () => void = () => {};
+    const run = new Promise<void>(resolve => {
+      settle = resolve;
+    });
+    mockHandleMessage.mockImplementationOnce(async (_adapter, _id, _message, context) => {
+      context.onRunDetached?.(run);
+    });
+    let returned = false;
+    const chat = chatCommand('run the workflow').then(() => {
+      returned = true;
+    });
+
+    await Bun.sleep(10);
+    expect(returned).toBe(false);
+    settle();
+    await chat;
+    expect(returned).toBe(true);
+  });
+
   test('should propagate errors thrown by handleMessage', async () => {
     mockHandleMessage.mockRejectedValueOnce(new Error('Orchestrator unavailable'));
 

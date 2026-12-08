@@ -16,7 +16,7 @@ import {
   mockCaptureChatTurn,
   mockCreateCodebase,
   mockDiscoverWorkflowsWithConfig,
-  mockDispatchBackgroundWorkflow,
+  mockLaunchRun,
   mockExecuteWorkflow,
   mockListResumableRunsByParentConversation,
   mockGetCodebase,
@@ -468,7 +468,7 @@ describe('assistant command examples are ordinary text', () => {
     mockDiscoverWorkflowsWithConfig.mockImplementation(() =>
       Promise.resolve({ workflows: [], errors: [] })
     );
-    mockDispatchBackgroundWorkflow.mockClear();
+    mockLaunchRun.mockClear();
     mockExecuteWorkflow.mockClear();
     mockTransitionSession.mockClear();
     mockGetRecentWorkflowResultMessages.mockReset();
@@ -539,7 +539,7 @@ describe('assistant command examples are ordinary text', () => {
             .join('');
           expect(output).toContain(chunks.join(''));
           expect(output).toContain('Provider warning');
-          expect(mockDispatchBackgroundWorkflow).not.toHaveBeenCalled();
+          expect(mockLaunchRun).not.toHaveBeenCalled();
           expect(mockExecuteWorkflow).not.toHaveBeenCalled();
           expect(mockRegisterFolder).not.toHaveBeenCalled();
           expect(mockRegisterRepository).not.toHaveBeenCalled();
@@ -789,7 +789,7 @@ describe('message persistence for non-web platforms', () => {
     });
     const platform = {
       ...makePlatform(),
-      capabilities: { messagePersistence: 'core', defaultWorkflowDispatch: 'foreground' } as const,
+      capabilities: { messagePersistence: 'core' } as const,
       getPlatformType: mock(() => 'telegram'),
       getStreamingMode: mock(() => 'stream' as const),
     };
@@ -816,7 +816,7 @@ describe('message persistence for non-web platforms', () => {
       test(`new adapter ${owner} persistence in ${mode} mode`, async () => {
         const platform: IPlatformAdapter = {
           ...makePlatform(),
-          capabilities: { messagePersistence: owner, defaultWorkflowDispatch: 'foreground' },
+          capabilities: { messagePersistence: owner },
           getPlatformType: () => 'matrix-chat',
           getStreamingMode: () => mode,
         };
@@ -833,7 +833,7 @@ describe('message persistence for non-web platforms', () => {
   ] as const)('%s delivery is not blocked when persistence rejects', async (mode, type) => {
     const platform: IPlatformAdapter = {
       ...makePlatform(),
-      capabilities: { messagePersistence: 'core', defaultWorkflowDispatch: 'foreground' } as const,
+      capabilities: { messagePersistence: 'core' } as const,
       getPlatformType: mock(() => type),
       getStreamingMode: mock(() => mode),
     };
@@ -849,7 +849,7 @@ describe('message persistence for non-web platforms', () => {
   test('passes userId to addMessage when context provides it', async () => {
     const platform: IPlatformAdapter = {
       ...makePlatform(),
-      capabilities: { messagePersistence: 'core', defaultWorkflowDispatch: 'foreground' } as const,
+      capabilities: { messagePersistence: 'core' } as const,
       getPlatformType: mock(() => 'github'),
       getStreamingMode: mock(() => 'batch' as const),
     };
@@ -877,7 +877,7 @@ describe('message persistence for non-web platforms', () => {
   test('does NOT persist a user row for a deterministic slash command (no orphan)', async () => {
     const platform: IPlatformAdapter = {
       ...makePlatform(),
-      capabilities: { messagePersistence: 'core', defaultWorkflowDispatch: 'foreground' } as const,
+      capabilities: { messagePersistence: 'core' } as const,
       getPlatformType: mock(() => 'github'),
       getStreamingMode: mock(() => 'batch' as const),
     };

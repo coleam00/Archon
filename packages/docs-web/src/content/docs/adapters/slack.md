@@ -213,7 +213,15 @@ You can also DM the bot directly -- no @mention needed:
 
 ## In-Thread UX
 
-When a workflow runs in a Slack thread, Archon now:
+A workflow started in a Slack thread runs in that thread's checkout, and the thread
+stays free while it works or waits: messages, answers and cancels typed there are handled
+at once. The start posts a notice with the run's id and how to cancel it, plus a link to
+the run when `ARCHON_PUBLIC_URL` is set (see
+[configuration](/reference/configuration/#web-ui)), and the run ends with a result card.
+A start on a checkout another run in the thread holds waits for that run, and says how to
+answer it when it is paused.
+
+When a workflow runs in a Slack thread, Archon also:
 
 - Adds 🔄 to your triggering message when the run starts, and swaps it for ✅
   on execution completion or ❌ on execution failure / cancellation. If a declared

@@ -1,0 +1,291 @@
+// A fresh run from a conversation: publish it, prepare its checkout, announce it, then
+// leave it to settle detached (`detached-run.ts`), so the conversation is free while it
+// works. Its phases, in order: estate, live owner, pre-created run, retained source,
+// checkout, announcement, detach. The dispatch prepared everything else once
+// (`owned-dispatch.ts`, `source.ts`).
+import { spellWorkflowCommand } from '@archon/workflows/deps';
+import { InProcessWorkflowEngine } from '@archon/workflows/in-process-engine';
+import { WORKFLOW_RUN_CONFIG_METADATA_KEY } from '@archon/workflows/run-config';
+import { RUN_AI_CONFIGURATION_METADATA_KEY } from '@archon/workflows/run-ai-configuration';
+import { observesItemMetadata } from '@archon/workflows/schemas/item-role';
+import type { ResolvedWorkflow } from '@archon/workflows/schemas/workflow';
+import {
+  CONTINUATION_METADATA_KEY,
+  SUBRUN_METADATA_KEYS,
+  type WorkflowRun,
+} from '@archon/workflows/schemas/workflow-run';
+import {
+  TerminalStatusWriteError,
+  requireTerminalStatusWrite,
+} from '@archon/workflows/terminal-status-write';
+import * as db from '../../db/conversations';
+import { startRunLiveOwner } from '../../services/run-live-owner';
+import type { Conversation, IPlatformAdapter } from '../../types';
+import { consoleRunUrl } from '../../utils/console-url';
+import { toError } from '../../utils/error';
+import { createWorkflowDeps } from '../../workflows/store-adapter';
+import { recordSetupRunSource, retainSetupRunSource } from '../../workflows/worktree-setup';
+import { getLog } from '../agent-log';
+import { runDetached } from './detached-run';
+import { resolveRunCheckout, type RunCheckout } from './isolation';
+import type { DispatchLanding } from './landing';
+import type {
+  AdoptedEnvironment,
+  AdoptionLane,
+  CapturedSource,
+  DispatchScope,
+  PreparedAiConfiguration,
+} from './scope';
+
+type WorkflowDeps = ReturnType<typeof createWorkflowDeps>;
+
+/**
+ * Where a run lives: the conversation the engine reports to, and whether its checkout is the
+ * thread's or a worktree of its own. A platform that shows worker conversations
+ * (`prepareBackgroundConversation`, today only the web) gives each run a hidden worker
+ * conversation; on every other platform the run lives in the thread that started it.
+ */
+export type RunEstate =
+  | {
+      kind: 'worker';
+      conversationId: string;
+      conversation: Conversation;
+      prepareConversation: NonNullable<IPlatformAdapter['prepareBackgroundConversation']>;
+    }
+  | { kind: 'thread'; conversationId: string; conversation: Conversation };
+
+/** Everything the dispatch prepared for a fresh run. */
+export interface RunLaunch {
+  workflow: ResolvedWorkflow;
+  captured: CapturedSource;
+  adoptedEnvironment: AdoptedEnvironment | undefined;
+  adoptionLane: AdoptionLane | undefined;
+  preparedAiConfiguration: PreparedAiConfiguration;
+  /** The caller's inputs, with those naming the repository the forge check judged. */
+  inputs: Readonly<Record<string, string>> | undefined;
+  /** A fresh run's landing branch and the identity that fetches it. */
+  landing: DispatchLanding | undefined;
+}
+
+/**
+ * Publish a fresh run and return once it is announced; it settles detached. A failure before
+ * then fails the published run and is rethrown.
+ */
+export async function launchRun(scope: DispatchScope, launch: RunLaunch): Promise<void> {
+  const deps = createWorkflowDeps();
+  const estate = await resolveRunEstate(scope);
+  const runId = launch.captured.preparedSource.runId;
+
+  // Hold the live owner before publishing the pending run: a restart then finds a run no
+  // live process owns, never a run nobody can tell is live.
+  const liveOwner = await startRunLiveOwner(runId);
+  const closeOwner = (): Promise<void> => liveOwner.close();
+
+  // Provisioning events need a durable run before the checkout can be prepared.
+  let run: WorkflowRun;
+  try {
+    run = await preCreateRun(deps, scope, estate, launch);
+  } catch (error) {
+    getLog().error(
+      { err: toError(error), workflowName: launch.workflow.name },
+      'pre_create_workflow_run_failed'
+    );
+    await closeOwner();
+    throw error;
+  }
+  scope.options?.reportLaunch?.({ started: true, runId: run.id });
+
+  let detached = false;
+  try {
+    let preparedSource = await retainSetupRunSource(
+      deps,
+      run,
+      launch.captured.preparedSource,
+      scope.owner,
+      scope.codebase.default_cwd,
+      scope.codebase.id
+    );
+    const checkout = await resolveRunCheckout(scope, estate, { ...launch, deps, run });
+    if (checkout === undefined) return;
+    if (launch.adoptionLane?.kind === 'checkout-branch') {
+      preparedSource = { ...preparedSource, origin: checkout.cwd };
+      await recordSetupRunSource(deps, run, preparedSource);
+    }
+
+    await announceRun(scope, estate, launch.workflow, run.id);
+
+    const engine = new InProcessWorkflowEngine(deps);
+    const settled = runDetached({
+      platform: scope.platform,
+      conversationId: scope.conversationId,
+      estate,
+      workflowName: launch.workflow.name,
+      runId: run.id,
+      settle: () => submitRun(engine, scope, estate, launch, run, preparedSource, checkout),
+      closeOwner,
+    });
+    detached = true;
+    scope.options?.onRunDetached?.(settled);
+  } catch (error) {
+    // A terminal write that already failed is not retried with a second one.
+    if (!detached && !(error instanceof TerminalStatusWriteError))
+      await requireTerminalStatusWrite(
+        deps.store.failWorkflowRun(run.id, toError(error).message, {
+          exitReason: 'launch_failed',
+        }),
+        { workflowRunId: run.id, site: 'launch.preparation_failed' }
+      );
+    throw error;
+  } finally {
+    if (!detached) await closeOwner();
+  }
+}
+
+async function resolveRunEstate(scope: DispatchScope): Promise<RunEstate> {
+  const { platform, conversationId, conversation } = scope;
+  if (!platform.prepareBackgroundConversation)
+    return { kind: 'thread', conversationId, conversation };
+  const prepare = platform.prepareBackgroundConversation.bind(platform);
+  const workerConversationId = `${platform.getPlatformType()}-worker-${Date.now()}-${Math.random().toString(36).substring(2, 8)}`;
+  // The worker carries the parent's attribution, so "my runs" queries find it.
+  const worker = await db.getOrCreateConversation(
+    platform.getPlatformType(),
+    workerConversationId,
+    scope.codebase.id,
+    undefined,
+    scope.userId
+  );
+  await db.updateConversation(worker.id, {
+    cwd: scope.codebase.default_cwd,
+    codebase_id: scope.codebase.id,
+    hidden: true,
+  });
+  return {
+    kind: 'worker',
+    conversationId: workerConversationId,
+    conversation: worker,
+    prepareConversation: prepare,
+  };
+}
+
+function preCreateRun(
+  deps: WorkflowDeps,
+  { conversation, codebase, userId, userMessage, declaredContinuation }: DispatchScope,
+  estate: RunEstate,
+  { workflow, captured, preparedAiConfiguration, inputs }: RunLaunch
+): Promise<WorkflowRun> {
+  return deps.store.createWorkflowRun({
+    // The id its already-written source capture is filed under.
+    id: captured.preparedSource.runId,
+    workflow_name: workflow.name,
+    origin: {
+      conversationId: estate.conversation.id,
+      parentConversationId: conversation.id,
+      userId,
+    },
+    codebase_id: codebase.id,
+    user_message: userMessage,
+    metadata: {
+      [RUN_AI_CONFIGURATION_METADATA_KEY]: preparedAiConfiguration.aiConfigurationSnapshot,
+      ...(preparedAiConfiguration.runConfigMetadata
+        ? { [WORKFLOW_RUN_CONFIG_METADATA_KEY]: preparedAiConfiguration.runConfigMetadata }
+        : {}),
+      // Stamped here because the executor writes inputs only on a row it creates itself.
+      ...(inputs && Object.keys(inputs).length > 0
+        ? { [SUBRUN_METADATA_KEYS.inputs]: { ...inputs } }
+        : {}),
+      ...(declaredContinuation ? { [CONTINUATION_METADATA_KEY]: declaredContinuation.stamp } : {}),
+      ...observesItemMetadata(workflow),
+    },
+    ...(declaredContinuation ? { adopted_from_run_id: declaredContinuation.run.id } : {}),
+  });
+}
+
+/**
+ * Tell the conversation the run started: its id, its console link when the install has a
+ * public URL, and how to cancel it. A worker's notice also names the worker conversation,
+ * which the web renders as a link to it.
+ */
+async function announceRun(
+  { platform, conversationId }: DispatchScope,
+  estate: RunEstate,
+  workflow: ResolvedWorkflow,
+  runId: string
+): Promise<void> {
+  const url = consoleRunUrl(runId);
+  const text = [
+    `🚀 Started **${workflow.name}**, run \`${runId}\`.`,
+    ...(url ? [`View it: ${url}`] : []),
+    `Cancel it: \`${spellWorkflowCommand(platform, `cancel ${runId}`)}\``,
+  ].join('\n');
+  if (estate.kind === 'thread') {
+    await platform.sendMessage(conversationId, text, {
+      category: 'workflow_dispatch_status',
+      segment: 'new',
+    });
+    return;
+  }
+  const workflowDispatch = {
+    workerConversationId: estate.conversationId,
+    workflowName: workflow.name,
+  };
+  await platform.sendMessage(conversationId, text, {
+    category: 'workflow_dispatch_status',
+    segment: 'new',
+    workflowDispatch,
+  });
+  await platform.sendStructuredEvent?.(conversationId, {
+    type: 'workflow_dispatch',
+    ...workflowDispatch,
+  });
+}
+
+function submitRun(
+  engine: InProcessWorkflowEngine,
+  scope: DispatchScope,
+  estate: RunEstate,
+  { workflow, preparedAiConfiguration, inputs, landing }: RunLaunch,
+  run: WorkflowRun,
+  preparedSource: CapturedSource['preparedSource'],
+  checkout: RunCheckout
+): ReturnType<InProcessWorkflowEngine['submit']> {
+  const { declaredContinuation, options } = scope;
+  return engine.submit({
+    platform: scope.platform,
+    conversationId: estate.conversationId,
+    cwd: checkout.cwd,
+    workflow,
+    userMessage: scope.userMessage,
+    origin: {
+      conversationId: estate.conversation.id,
+      parentConversationId: scope.conversation.id,
+      userId: scope.userId,
+    },
+    options: {
+      codebaseId: scope.codebase.id,
+      preCreatedRun: run,
+      source: scope.source,
+      parseWarnings: scope.parseWarnings,
+      baseBranch: scope.codebaseBaseBranch,
+      resolveChildIsolation: scope.resolveChildIsolation,
+      preparedSource,
+      preparedAiConfiguration,
+      ...(checkout.cutFromCommit !== undefined ? { cutFromCommit: checkout.cutFromCommit } : {}),
+      resolvedBaseBranch: checkout.resolvedBaseBranch,
+      ...(landing ? { baseOverride: landing.branch } : {}),
+      ownedWorktree: checkout.ownedWorktree,
+      worktreeEnvId: checkout.worktreeEnvId,
+      inputs,
+      ...(declaredContinuation
+        ? {
+            adoptedFromRunId: declaredContinuation.run.id,
+            continuationMode: declaredContinuation.stamp.mode,
+          }
+        : {}),
+      ...(options?.modelOverrides
+        ? { modelOverrideLayer: { kind: 'raw' as const, overrides: options.modelOverrides } }
+        : {}),
+      ...(options?.runConfig ? { runConfig: options.runConfig } : {}),
+    },
+  });
+}

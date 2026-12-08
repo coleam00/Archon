@@ -147,9 +147,8 @@ function describeInputs(inputs: Record<string, string>): string {
  * The `invoke_workflow` native tool. Resolves the workflow, project and declared inputs at
  * call time and queues the launch; the orchestrator dispatches it once the turn ends, through
  * the shared dispatch path, so gates (including the inputs gate, which validates
- * the map again before any cost), isolation hints and foreground/background choice stay
- * identical. Dispatching inside the call would block the agent loop for a whole
- * foreground workflow.
+ * the map again before any cost), isolation hints and the run's estate stay identical.
+ * Dispatching inside the call would hold the agent loop while the run is published.
  */
 export function buildInvokeWorkflowTool(ctx: InvokeWorkflowContext): NativeTool {
   return {

@@ -90,6 +90,12 @@ export interface HandleMessageContext {
    * created none, before any node runs (`launch-outcome.ts`).
    */
   readonly onLaunchOutcome?: LaunchReporter;
+  /**
+   * Handed each run this message starts or continues, as it detaches: the promise settles
+   * once the run settles and its result is reported. `handleMessage` returns before that; a
+   * caller that must outlive the run, such as `archon chat`, awaits it.
+   */
+  readonly onRunDetached?: (settled: Promise<void>) => void;
 }
 
 export type WorkflowRequest =
@@ -119,10 +125,14 @@ export interface IPlatformAdapter {
   readonly capabilities: {
     readonly messagePersistence: 'core' | 'adapter';
     readonly canDetachProject?: true;
-    readonly defaultWorkflowDispatch: 'foreground' | 'background';
   };
 
-  /** The returned finalizer is awaited when dispatch setup or worker execution ends. */
+  /**
+   * A platform that implements this shows worker conversations: a run it starts gets a
+   * hidden worker conversation and a worktree of its own (`dispatch/launch.ts`). Every other
+   * platform's run lives in the conversation that started it, in that conversation's
+   * checkout. The returned finalizer is awaited when the worker's run settles.
+   */
   prepareBackgroundConversation?(context: {
     workerConversationId: string;
     parentConversationId: string;

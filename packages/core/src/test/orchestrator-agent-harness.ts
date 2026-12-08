@@ -71,7 +71,6 @@ import type * as WorkflowExecutor from '@archon/workflows/executor';
 import type * as WorkflowRunResume from '@archon/workflows/run-resume';
 import type * as WorkflowAdoption from '../operations/workflow-adoption';
 import type * as IsolationResolver from '../orchestrator/dispatch/isolation-resolver';
-import type * as BackgroundDispatch from '../orchestrator/dispatch/background';
 import type * as WorkflowSourceRoot from '../utils/workflow-source-root';
 import type * as TitleGenerator from '../services/title-generator';
 import type * as Paths from '@archon/paths';
@@ -540,18 +539,12 @@ mock.module('../services/title-generator', () => ({
   generateAndSetTitle: mockGenerateAndSetTitle,
 }));
 
-export const mockDispatchBackgroundWorkflow = mock<
-  typeof BackgroundDispatch.dispatchBackgroundWorkflow
->(() => Promise.resolve());
 export const mockValidateAndResolveIsolation = mock<
   typeof IsolationResolver.validateAndResolveIsolation
 >(() => Promise.resolve({ cwd: '/test/cwd', status: 'none', env: null }));
 mock.module('../orchestrator/dispatch/isolation-resolver', () => ({
   ensureIsolationConfigured: mock(() => undefined),
   validateAndResolveIsolation: mockValidateAndResolveIsolation,
-}));
-mock.module('../orchestrator/dispatch/background', () => ({
-  dispatchBackgroundWorkflow: mockDispatchBackgroundWorkflow,
 }));
 
 export const mockResolveWorkflowAdoption = mock<typeof WorkflowAdoption.resolveWorkflowAdoption>(
@@ -704,6 +697,50 @@ beforeEach(() => {
 
 // ─── Helpers for handleMessage tests ─────────────────────────────────────────
 
+// Loaded after every module it reads is mocked. A fresh launch runs for real, but the mock
+// awaits the run it detaches before returning, so a test reads the executor's call once
+// `handleMessage` returns. The detached behaviour itself is tested in
+// `dispatch/detached-launch.test.ts`.
+const realLaunch = await import('../orchestrator/dispatch/launch');
+// Taken before the mock below replaces the module's binding.
+export const realLaunchRun = realLaunch.launchRun;
+/** The harness's default launch: the real one, returning once the run it detaches settles. */
+export const settlingLaunchRun: typeof realLaunchRun = async (scope, launch) => {
+  const detached: Promise<void>[] = [];
+  await realLaunchRun(
+    {
+      ...scope,
+      options: {
+        ...scope.options,
+        onRunDetached: settled => {
+          detached.push(settled);
+          scope.options?.onRunDetached?.(settled);
+        },
+      },
+    },
+    launch
+  );
+  await Promise.all(detached);
+};
+export const mockLaunchRun = mock<typeof realLaunchRun>(settlingLaunchRun);
+mock.module('../orchestrator/dispatch/launch', () => ({ ...realLaunch, launchRun: mockLaunchRun }));
+
+/** Collects the runs a dispatch detaches, so a test can wait for them to settle. */
+export function detachedRuns(): {
+  onRunDetached: (settled: Promise<void>) => void;
+  settled: () => Promise<void>;
+} {
+  const runs: Promise<void>[] = [];
+  return {
+    onRunDetached: settled => {
+      runs.push(settled);
+    },
+    settled: async () => {
+      await Promise.all(runs);
+    },
+  };
+}
+
 export function chatDispatchLogs(): Record<string, unknown>[] {
   return mockLogger.info.mock.calls
     .filter(c => c[1] === 'orchestrator.chat_dispatch_started')
@@ -736,7 +773,8 @@ export function resetDispatchMocks(): void {
   mockFailPreparedRun.mockReset();
   mockFailPreparedRun.mockResolvedValue({ failed: true });
   mockExecuteWorkflow.mockClear();
-  mockDispatchBackgroundWorkflow.mockClear();
+  mockLaunchRun.mockReset();
+  mockLaunchRun.mockImplementation(settlingLaunchRun);
   mockListResumableRunsByParentConversation.mockClear();
   mockHydrateResumableRun.mockClear();
   mockInspectResumableRun.mockReset();

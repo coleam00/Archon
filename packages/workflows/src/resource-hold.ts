@@ -7,7 +7,11 @@
  */
 import { createLogger } from '@archon/paths';
 import type { IWorkflowPlatform, WorkflowDeps } from './deps';
-import { checkoutInUseMessage, formatRunCommand } from './checkout-in-use-message';
+import {
+  checkoutInUseMessage,
+  formatRunCommand,
+  pausedRunActionLines,
+} from './checkout-in-use-message';
 import { safeSendMessage, sendCriticalMessage } from './platform-messages';
 import type { StartBlocker } from './resource-start-store';
 import type { ResolvedWorkflow, WorkflowExecutionResult, WorkflowRun } from './schemas';
@@ -75,8 +79,13 @@ export async function checkoutHold(
   const holder = await deps.store.getWorkflowRun(holderRunId);
   const by = `run ${holderRunId}${holder ? ` of workflow '${holder.workflow_name}'` : ''}`;
   const cancel = formatRunCommand(platform, 'cancel', workflowRun.id);
+  // A paused holder ends only once it is answered, so the wait says how.
+  const answer =
+    holder?.status === 'paused'
+      ? ` That run is paused; to let it continue:\n${pausedRunActionLines(platform, holder)}`
+      : ' ';
   return {
-    waiting: `this checkout, held by ${by}. The run starts when that run ends. To stop waiting: \`${cancel}\`; a start with --no-wait is refused instead.`,
+    waiting: `this checkout, held by ${by}. The run starts when that run ends.${answer}To stop waiting: \`${cancel}\`; a start with --no-wait is refused instead.`,
     refusal: `${
       holder
         ? `Workflow already active on this path (${holder.status}): ${holder.workflow_name}, run ${holderRunId}`

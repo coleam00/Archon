@@ -37,6 +37,8 @@ export interface WorkflowDispatchOptions {
   supersedesRunId?: string;
   /** The run route's `HandleMessageContext.onLaunchOutcome`. */
   reportLaunch?: LaunchReporter;
+  /** `HandleMessageContext.onRunDetached`. */
+  onRunDetached?: HandleMessageContext['onRunDetached'];
 }
 
 /** The values one dispatch reads everywhere and nothing reassigns. */

@@ -364,7 +364,7 @@ async function dispatchPendingLaunch(
       context.actor,
       context.isolationHints,
       entry.source,
-      { inputs }
+      { inputs, onRunDetached: context.onRunDetached }
     );
   }
 }
@@ -456,7 +456,8 @@ async function runChatTurn(
         gateResolution.resolved.run,
         gateResolution.resolved.action,
         context.actor,
-        context.isolationHints
+        context.isolationHints,
+        context.onRunDetached
       );
     }
   }
@@ -525,6 +526,7 @@ async function handleDeterministicCommand(
         adoptRunId: context.workflowAdoptRunId,
         supersedesRunId: context.workflowSupersedesRunId,
         reportLaunch: context.onLaunchOutcome,
+        onRunDetached: context.onRunDetached,
       }
     );
   };
@@ -725,7 +727,7 @@ function attachNativeTools(
   // object because a `let` assigned only from a callback narrows to `null`.
   const gateResolution: { resolved: ResolvedGate | null } = { resolved: null };
   // Written by `invoke_workflow` and dispatched once the turn ends, for the same
-  // reason: on a foreground surface the run would otherwise block the agent loop.
+  // reason: a launch is dispatched only once the turn it was queued in ended.
   const pendingLaunch: { launch: ChatLaunch | null } = { launch: null };
 
   // Providers with in-process native tools launch workflows, register projects and

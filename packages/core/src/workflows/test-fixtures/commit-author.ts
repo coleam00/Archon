@@ -14,7 +14,7 @@ import { saveUserGithubToken } from '../../db/user-github-token-store';
 import { admitResourceStart } from '../../db/resource-starts';
 import { getDatabase, closeDatabase } from '../../db/connection';
 import { loadConfig } from '../../config/config-loader';
-import { dispatchBackgroundWorkflow } from '../../orchestrator/dispatch/background';
+import { dispatchOrchestratorWorkflow } from '../../orchestrator/workflow-dispatch';
 import { setPlatformPolicies } from '../../platforms/registry';
 import type { IPlatformAdapter } from '../../types';
 
@@ -94,7 +94,7 @@ const conversation = await getOrCreateConversation(
 const deps = createWorkflowDeps();
 const engine = new InProcessWorkflowEngine(deps);
 const platform: IPlatformAdapter = {
-  capabilities: { messagePersistence: 'core', defaultWorkflowDispatch: 'background' },
+  capabilities: { messagePersistence: 'core' },
   sendMessage: async () => undefined,
   ensureThread: async id => id,
   getStreamingMode: () => 'batch',
@@ -172,29 +172,25 @@ await import(${JSON.stringify(resolve(import.meta.dir, '../../../../cli/src/cli.
       });
       if (!result.success) throw new Error(JSON.stringify(result));
     } else {
-      await dispatchBackgroundWorkflow(
-        {
-          platform,
-          conversationId: conversation.id,
-          conversationDbId: conversation.id,
-          cwd: project,
-          originalMessage: 'Commit proof',
-          codebaseId: codebase.id,
-          availableWorkflows: [workflow],
-          userId: user.id,
-        },
-        workflow
+      // A platform that shows worker conversations, as the web does: the run gets a
+      // worktree of its own.
+      const detached: Promise<void>[] = [];
+      await dispatchOrchestratorWorkflow(
+        { ...platform, prepareBackgroundConversation: async () => async () => undefined },
+        conversation.platform_conversation_id,
+        conversation,
+        codebase,
+        { kind: 'start', definition: workflow, args: 'Commit proof' },
+        { kind: 'user', userId: user.id },
+        undefined,
+        undefined,
+        { onRunDetached: settled => detached.push(settled) }
       );
-      const deadline = Date.now() + 15_000;
-      while (true) {
-        const rows = await getDatabase().query<{ status: string; working_path: string }>(
-          'SELECT status, working_path FROM remote_agent_workflow_runs ORDER BY started_at DESC LIMIT 1'
-        );
-        const run = rows.rows[0];
-        if (run?.status === 'completed') break;
-        if (run?.status === 'failed' || Date.now() > deadline) throw new Error(JSON.stringify(run));
-        await Bun.sleep(20);
-      }
+      await Promise.all(detached);
+      const rows = await getDatabase().query<{ status: string }>(
+        'SELECT status FROM remote_agent_workflow_runs ORDER BY started_at DESC LIMIT 1'
+      );
+      if (rows.rows[0]?.status !== 'completed') throw new Error(JSON.stringify(rows.rows[0]));
     }
   }
   const rows = await getDatabase().query<{ working_path: string }>(

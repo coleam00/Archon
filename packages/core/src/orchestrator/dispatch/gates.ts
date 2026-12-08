@@ -150,7 +150,7 @@ export async function sendRunStartNotices(
   }
 
   // Deprecated bundled default (#2781). Same reach as the parse warnings above:
-  // every chat and console run funnels through here, before any background split,
+  // every chat and console run funnels through here, before the run launches,
   // so the removal notice lands on each surface the run reports to. Derived from
   // the definition itself — a copied override in project/global `.archon`
   // (same filename) drops the marker and the notice with it. Best-effort.

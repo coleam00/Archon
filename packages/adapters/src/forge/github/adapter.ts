@@ -45,7 +45,6 @@ type CommentEvent = Extract<ParsedWebhookEvent, { kind: 'comment' }>;
 export class GitHubAdapter implements IPlatformAdapter {
   readonly capabilities = {
     messagePersistence: 'core',
-    defaultWorkflowDispatch: 'foreground',
   } as const;
   /**
    * PAT-mode Octokit: a singleton constructed at startup. Null in App mode —

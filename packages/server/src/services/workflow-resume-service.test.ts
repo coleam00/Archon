@@ -450,6 +450,32 @@ describe('workflow continuation scanner', () => {
     expect(mockGetConversationById).toHaveBeenCalledWith('conv-1');
   });
 
+  // A chat start runs in its thread's own conversation (#6955), so after a restart the
+  // run's conversation and its parent are both the thread.
+  test("resolves a thread's run, whose conversation is its parent, back to the thread", async () => {
+    const slackPlatform = testPlatform('slack');
+    mockGetConversationById.mockResolvedValue({
+      platform_type: 'slack',
+      platform_conversation_id: 'C1:111.0',
+    });
+    const threadRun = {
+      ...run('thread-gate', 'paused', {}),
+      origin: { conversationId: 'conv-1', parentConversationId: 'conv-1' },
+      parent_conversation_id: 'conv-1',
+    };
+
+    await expect(
+      workflowResumeTargetForRun(threadRun, new Map([['slack', slackPlatform]]))
+    ).resolves.toEqual({
+      kind: 'platform',
+      destination: {
+        platform: slackPlatform,
+        conversationId: 'C1:111.0',
+        resultConversationId: 'C1:111.0',
+      },
+    });
+  });
+
   test('uses the originating platform destination when one is available', async () => {
     const paused = run('wait-platform', 'paused', {});
     const cursor = {

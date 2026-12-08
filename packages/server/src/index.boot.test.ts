@@ -53,7 +53,7 @@ async function writeChatReceipt(
         id,
         displayName: 'Fixture',
         version: '1',
-        capabilities: { defaultWorkflowDispatch: 'background' },
+        capabilities: {},
         policy,
       },
     })

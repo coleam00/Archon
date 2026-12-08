@@ -264,9 +264,7 @@ reply with the same request id and a descriptor as `result`:
     "id": "example-chat",
     "displayName": "Example chat integration",
     "version": "1.0.0",
-    "capabilities": {
-      "defaultWorkflowDispatch": "foreground"
-    },
+    "capabilities": {},
     "policy": {
       "workspaceRetention": "age-based"
     }

@@ -213,13 +213,6 @@
               "type": "boolean",
               "const": true
             },
-            "defaultWorkflowDispatch": {
-              "type": "string",
-              "enum": [
-                "foreground",
-                "background"
-              ]
-            },
             "resultFooter": {
               "type": "boolean",
               "const": true
@@ -232,10 +225,7 @@
               "type": "boolean",
               "const": true
             }
-          },
-          "required": [
-            "defaultWorkflowDispatch"
-          ]
+          }
         },
         "workflowCommand": {
           "type": "object",
