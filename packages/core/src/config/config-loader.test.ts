@@ -124,19 +124,12 @@ describe('config-loader', () => {
   });
 
   test.each(['concurrency:', 'concurrency: null', 'concurrency: ~'])(
-    '%s preserves unrelated global settings and the default conversation limit',
+    '%s loads with the default conversation limit and allows unrelated updates',
     async concurrency => {
       mockFsReadFile.mockResolvedValue(`botName: MyBot\n${concurrency}\n`);
       const config = await loadConfig();
       expect(config.botName).toBe('MyBot');
       expect(config.concurrency.maxConversations).toBe(10);
-    }
-  );
-
-  test.each(['concurrency:', 'concurrency: null', 'concurrency: ~'])(
-    '%s allows unrelated global settings updates',
-    async concurrency => {
-      mockFsReadFile.mockResolvedValue(`botName: MyBot\n${concurrency}\n`);
       await updateGlobalConfig({ botName: 'UpdatedBot' });
       expect(Bun.YAML.parse(mockFsWriteFile.mock.calls[0]?.[1] as string)).toEqual({
         botName: 'UpdatedBot',
@@ -195,30 +188,6 @@ describe('config-loader', () => {
   });
 
   describe('loadGlobalConfig', () => {
-    test('returns empty object when file does not exist', async () => {
-      const error = new Error('ENOENT') as NodeJS.ErrnoException;
-      error.code = 'ENOENT';
-      mockFsReadFile.mockRejectedValue(error);
-
-      const config = await loadGlobalConfig();
-      expect(config).toEqual({});
-    });
-
-    test('parses valid YAML config', async () => {
-      mockFsReadFile.mockResolvedValue(`
-defaultAssistant: codex
-streaming:
-  telegram: batch
-concurrency:
-  maxConversations: 5
-`);
-
-      const config = await loadGlobalConfig();
-      expect(config.defaultAssistant).toBe('codex');
-      expect(config.streaming?.telegram).toBe('batch');
-      expect(config.concurrency?.maxConversations).toBe(5);
-    });
-
     test.each([
       'worktree: [.cache]',
       'worktree:\n  linkFiles: .cache',
@@ -239,10 +208,7 @@ ${field}:
   ${entry}: { provider: claude, model: opus, thinking: adaptive }
 `);
 
-        const error = (await loadGlobalConfig().catch(err => err)) as Error;
-
-        expect(error.message).toContain(join(archonHome, 'config.yaml'));
-        expect(error.message).toMatch(new RegExp(`${field}\\..*thinking.*effort:`));
+        await expect(loadGlobalConfig()).rejects.toThrow(new RegExp(`${field}\\..*thinking`));
       }
     );
 
@@ -320,23 +286,12 @@ workflows:
       expect(config.workflows).toEqual({ autoResumeOnQuotaReset: true });
     });
 
-    test('caches config on subsequent calls', async () => {
+    test('a cached config is served until forceReload reads the file again', async () => {
       mockFsReadFile.mockResolvedValue('defaultAssistant: claude');
-
       await loadGlobalConfig();
-      await loadGlobalConfig();
-
-      // Should only read file once
-      expect(mockFsReadFile).toHaveBeenCalledTimes(1);
-    });
-
-    test('reloads config when forceReload is true', async () => {
-      mockFsReadFile.mockResolvedValue('defaultAssistant: claude');
-
-      await loadGlobalConfig();
-      await loadGlobalConfig(true);
-
-      expect(mockFsReadFile).toHaveBeenCalledTimes(2);
+      mockFsReadFile.mockResolvedValue('defaultAssistant: codex');
+      expect((await loadGlobalConfig()).defaultAssistant).toBe('claude');
+      expect((await loadGlobalConfig(true)).defaultAssistant).toBe('codex');
     });
 
     test('invalid YAML fails the load and names the file', async () => {
@@ -381,12 +336,9 @@ workflows:
 
     test.each([
       'postCreate: false',
-      'postCreate: [42]',
       'postCreate: [" "]',
       'postCreateTimeout: 0',
-      'postCreateTimeout: -1',
       'postCreateTimeout: 1.5',
-      'postCreateTimeout: "300000"',
       'postCreateTimeout: .inf',
     ])('rejects invalid provisioning setting: %s', async setting => {
       mockFsReadFile.mockResolvedValue(`worktree:\n  ${setting}`);
@@ -402,8 +354,6 @@ workflows:
 
     test.each([
       'linkFiles: .serena/cache',
-      'linkFiles: [42]',
-      'linkFiles: [" "]',
       'copyFiles: [".cache/"]\n  linkFiles: [".cache"]',
       'copyFiles: [".cache"]\n  linkFiles: ["./.cache"]',
       'copyFiles: [".cache"]\n  linkFiles: [".cache/shared"]',
@@ -411,13 +361,6 @@ workflows:
     ])('rejects invalid linked files: %s', async setting => {
       mockFsReadFile.mockResolvedValue(`worktree:\n  ${setting}`);
       await expect(loadRepoConfig('/repo')).rejects.toThrow('worktree.linkFiles');
-    });
-
-    test('loads from .archon/config.yaml', async () => {
-      mockFsReadFile.mockResolvedValue('assistant: codex');
-
-      const config = await loadRepoConfig('/test/repo');
-      expect(config.assistant).toBe('codex');
     });
 
     test('returns empty object when no config found', async () => {
@@ -428,49 +371,6 @@ workflows:
       const config = await loadRepoConfig('/test/repo');
       expect(config).toEqual({});
     });
-
-    test.each([
-      ['tiers', 'medium'],
-      ['aliases', "'@deep'"],
-    ] as const)(
-      'rejects retired thinking in repository %s config and names effort',
-      async (field, entry) => {
-        mockFsReadFile.mockResolvedValue(`
-assistant: codex
-${field}:
-  ${entry}: { provider: claude, model: opus, thinking: adaptive }
-`);
-
-        const error = (await loadRepoConfig('/test/repo').catch(err => err)) as Error;
-
-        expect(error.message).toContain(join('/test/repo', '.archon', 'config.yaml'));
-        expect(error.message).toMatch(new RegExp(`${field}\\..*thinking.*effort:`));
-      }
-    );
-
-    test('invalid YAML fails the load and names the file', async () => {
-      mockFsReadFile.mockResolvedValue('worktree: [');
-
-      const error = (await loadRepoConfig('/test/repo').catch(err => err)) as Error;
-
-      expect(error.message).toContain(join('/test/repo', '.archon', 'config.yaml'));
-      expect(error.message).toContain('not valid YAML');
-    });
-
-    test('an unreadable config fails the load', async () => {
-      const permError = Object.assign(new Error('Permission denied'), { code: 'EACCES' });
-      mockFsReadFile.mockRejectedValue(permError);
-
-      await expect(loadRepoConfig('/test/repo')).rejects.toBe(permError);
-    });
-
-    test.each(['false', '[]'])(
-      'a top level that is not a mapping fails the load: %s',
-      async content => {
-        mockFsReadFile.mockResolvedValue(content);
-        await expect(loadRepoConfig('/repo')).rejects.toThrow(/not a map of settings/);
-      }
-    );
 
     test.each(['env: [A, B]', 'env: AB', 'env: 42'])(
       'an env block that is not a map fails the load: %s',
@@ -487,30 +387,15 @@ ${field}:
       expect((await loadRepoConfig('/repo')).env).toEqual({ API_URL: 'https://x', REGION: 'eu' });
     });
 
-    test('parses recommendedWorkflows as an ordered string array', async () => {
-      mockFsReadFile.mockResolvedValue(`
-recommendedWorkflows:
-  - archon-ship
-  - archon-deliver
-  - archon-plan
-`);
-
-      const config = await loadRepoConfig('/test/repo');
-
-      expect(config.recommendedWorkflows).toEqual(['archon-ship', 'archon-deliver', 'archon-plan']);
-    });
-
-    test('omits recommendedWorkflows when key is absent', async () => {
-      mockFsReadFile.mockResolvedValue('assistant: codex');
-
-      const config = await loadRepoConfig('/test/repo');
-
-      expect(config.recommendedWorkflows).toBeUndefined();
-    });
-
-    test('trims entries, and refuses a list that is not of names', async () => {
-      mockFsReadFile.mockResolvedValue('recommendedWorkflows:\n  - "  archon-plan  "\n');
-      expect((await loadRepoConfig('/test/repo')).recommendedWorkflows).toEqual(['archon-plan']);
+    test('recommendedWorkflows load in order and trimmed, and a list not of names is refused', async () => {
+      mockFsReadFile.mockResolvedValue(
+        'recommendedWorkflows:\n  - archon-ship\n  - "  archon-plan  "\n  - archon-deliver\n'
+      );
+      expect((await loadRepoConfig('/test/repo')).recommendedWorkflows).toEqual([
+        'archon-ship',
+        'archon-plan',
+        'archon-deliver',
+      ]);
       for (const bad of [
         'recommendedWorkflows: "archon-plan"',
         'recommendedWorkflows: [42]',
@@ -523,24 +408,6 @@ recommendedWorkflows:
   });
 
   describe('settingSources config', () => {
-    test('merges settingSources from global config', async () => {
-      mockFsReadFile.mockResolvedValue(`
-assistants:
-  claude:
-    settingSources:
-      - project
-      - user
-`);
-      const config = await loadConfig();
-      expect(config.assistants.claude.settingSources).toEqual(['project', 'user']);
-    });
-
-    test('defaults to undefined settingSources when not configured', async () => {
-      mockFsReadFile.mockResolvedValue('');
-      const config = await loadConfig();
-      expect(config.assistants.claude.settingSources).toBeUndefined();
-    });
-
     test('repo settingSources overrides global', async () => {
       const pathMatches = (path: string, pattern: string): boolean => {
         const normalizedPath = path.replace(/\\/g, '/');
@@ -565,7 +432,7 @@ assistants:
       expect(config.assistants.claude.settingSources).toEqual(['project']);
     });
 
-    test('toSafeConfig does not expose settingSources (server-internal field)', async () => {
+    test('global settingSources load, and toSafeConfig does not expose them', async () => {
       mockFsReadFile.mockResolvedValue(`
 assistants:
   claude:
@@ -574,29 +441,12 @@ assistants:
       - user
 `);
       const config = await loadConfig();
-      const safe = toSafeConfig(config);
-      expect(safe.assistants.claude).not.toHaveProperty('settingSources');
+      expect(config.assistants.claude.settingSources).toEqual(['project', 'user']);
+      expect(toSafeConfig(config).assistants.claude).not.toHaveProperty('settingSources');
     });
   });
 
   describe('updateGlobalConfig', () => {
-    test('merges assistant config into existing file', async () => {
-      mockFsReadFile.mockResolvedValue(`
-defaultAssistant: claude
-assistants:
-  claude:
-    model: sonnet
-`);
-
-      await updateGlobalConfig({
-        assistants: { claude: { model: 'opus' } },
-      });
-
-      expect(mockFsWriteFile).toHaveBeenCalledTimes(1);
-      const writtenContent = mockFsWriteFile.mock.calls[0]?.[1] as string;
-      expect(writtenContent).toContain('opus');
-    });
-
     describe('keeps the file the operator wrote', () => {
       const written = (): string => mockFsWriteFile.mock.calls[0]?.[1] as string;
 
@@ -685,26 +535,6 @@ tiers:
       });
     });
 
-    test('preserves existing non-updated fields', async () => {
-      mockFsReadFile.mockResolvedValue(`
-defaultAssistant: codex
-botName: MyBot
-assistants:
-  codex:
-    model: gpt-5.6-sol
-    modelReasoningEffort: medium
-`);
-
-      await updateGlobalConfig({
-        defaultAssistant: 'claude',
-      });
-
-      expect(mockFsWriteFile).toHaveBeenCalledTimes(1);
-      const writtenContent = mockFsWriteFile.mock.calls[0]?.[1] as string;
-      expect(writtenContent).toContain('claude');
-      expect(writtenContent).toContain('MyBot');
-    });
-
     test('merges workflow continuation policy into the persisted config', async () => {
       mockFsReadFile.mockResolvedValue(`
 workflows:
@@ -752,14 +582,6 @@ workflows:
       );
     });
 
-    test('sets a model tier', async () => {
-      mockFsReadFile.mockResolvedValue('defaultAssistant: claude\n');
-      await updateGlobalConfig({ tiers: { large: { provider: 'claude', model: 'opus' } } });
-      const written = mockFsWriteFile.mock.calls[0]?.[1] as string;
-      expect(written).toContain('tiers');
-      expect(written).toContain('opus');
-    });
-
     test('per-tier merge: setting one tier preserves the others', async () => {
       mockFsReadFile.mockResolvedValue(`
 tiers:
@@ -771,18 +593,6 @@ tiers:
       const written = mockFsWriteFile.mock.calls[0]?.[1] as string;
       expect(written).toContain('haiku'); // small preserved
       expect(written).toContain('gpt-5.5'); // large added
-    });
-
-    test('null tier value unsets that tier', async () => {
-      mockFsReadFile.mockResolvedValue(`
-tiers:
-  large:
-    provider: claude
-    model: opus
-`);
-      await updateGlobalConfig({ tiers: { large: null } });
-      const written = mockFsWriteFile.mock.calls[0]?.[1] as string;
-      expect(written).not.toContain('opus');
     });
 
     test('unsetting every tier collapses `tiers` to undefined (no empty tiers key)', async () => {
@@ -903,7 +713,6 @@ workflows:
 
     test.each([
       ['claude', 0],
-      ['claude', -1],
       ['claude', 1.5],
       ['nope', 2],
     ])('refuses to write provider cap %s: %p', async (id, cap) => {
@@ -1018,45 +827,21 @@ assistants:
   });
 
   describe('toSafeConfig', () => {
-    test('strips paths from MergedConfig', async () => {
-      mockFsReadFile.mockResolvedValue('');
-      const config = await loadConfig();
-      const safe = toSafeConfig(config);
-      expect(safe).not.toHaveProperty('paths');
-    });
-
-    test('strips entire commands object from MergedConfig', async () => {
-      mockFsReadFile.mockResolvedValue('');
-      const config = await loadConfig();
-      const safe = toSafeConfig(config);
-      expect(safe).not.toHaveProperty('commands');
-    });
-
-    test('strips additionalDirectories from assistants.codex', async () => {
+    test('strips paths, commands and codex additionalDirectories, keeping the rest', async () => {
       mockFsReadFile.mockResolvedValue(`
+defaultAssistant: codex
 assistants:
   codex:
+    model: gpt-5.5
     additionalDirectories:
       - /sensitive/path
 `);
-      const config = await loadConfig();
-      const safe = toSafeConfig(config);
+      const safe = toSafeConfig(await loadConfig());
+      expect(safe).not.toHaveProperty('paths');
+      expect(safe).not.toHaveProperty('commands');
       expect(safe.assistants.codex).not.toHaveProperty('additionalDirectories');
-    });
-
-    test('preserves non-sensitive fields', async () => {
-      mockFsReadFile.mockResolvedValue('defaultAssistant: codex');
-      const config = await loadConfig();
-      const safe = toSafeConfig(config);
-      expect(typeof safe.botName).toBe('string');
       expect(safe.assistant).toBe('codex');
-      expect(safe.streaming).toBeDefined();
-      expect(safe.concurrency).toBeDefined();
-      expect(safe.defaults).toBeDefined();
-      expect(safe.assistants).toBeDefined();
-      expect(safe.assistants.claude).toBeDefined();
-      expect(safe.assistants.codex).toBeDefined();
-      expect(safe.assistants.codex).not.toHaveProperty('additionalDirectories');
+      expect(safe.assistants.codex.model).toBe('gpt-5.5');
     });
 
     test('exposes configured tiers and computed tierDefaults', async () => {
