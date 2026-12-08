@@ -782,7 +782,7 @@ describe('orchestrator-agent handleMessage', () => {
       const detached: Promise<void>[] = [];
       await handleMessage(platform, 'chat-456', '/workflow run test-workflow payload', {
         actor: operator,
-        onRunDetached: settled => {
+        onRunDetached: ({ settled }) => {
           detached.push(settled);
         },
       });

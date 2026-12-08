@@ -14,7 +14,7 @@ export async function chatCommand(message: string): Promise<void> {
 
   await handleMessage(adapter, conversationId, message, {
     actor: { kind: 'operator' },
-    onRunDetached: settled => detached.push(settled),
+    onRunDetached: ({ settled }) => detached.push(settled),
   });
   await Promise.all(detached);
 }

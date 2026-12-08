@@ -7,6 +7,7 @@ import type { WorkflowExecutionResult } from '@archon/workflows/schemas/workflow
 import type { IPlatformAdapter } from '../../types';
 import { toError } from '../../utils/error';
 import { runResultMessage } from '../../workflows/run-result-message';
+import { createWorkflowDeps } from '../../workflows/store-adapter';
 import { getLog } from '../agent-log';
 import type { RunEstate } from './launch';
 
@@ -53,7 +54,12 @@ export async function runDetached(detached: DetachedRun): Promise<void> {
 /** Post the run's result card to the conversation that started or continued it. */
 async function surfaceResult(run: DetachedRun, result: WorkflowExecutionResult): Promise<void> {
   try {
-    const message = runResultMessage(run.workflowName, run.runId, result);
+    const message = await runResultMessage(
+      createWorkflowDeps().store,
+      run.workflowName,
+      run.runId,
+      result
+    );
     if (message === undefined) return;
     await run.platform.sendMessage(run.conversationId, message, {
       category: 'workflow_result',

@@ -46,6 +46,13 @@ export interface AttachedFile {
   size: number;
 }
 
+/** A run a message started or continued, as it detaches from the message's turn. */
+export interface DetachedRunHandle {
+  readonly runId: string;
+  /** Settles once the run settled and its result was reported; never rejects. */
+  readonly settled: Promise<void>;
+}
+
 export interface HandleMessageContext {
   readonly issueContext?: string;
   readonly threadContext?: string;
@@ -91,11 +98,12 @@ export interface HandleMessageContext {
    */
   readonly onLaunchOutcome?: LaunchReporter;
   /**
-   * Handed each run this message starts or continues, as it detaches: the promise settles
-   * once the run settles and its result is reported. `handleMessage` returns before that; a
-   * caller that must outlive the run, such as `archon chat`, awaits it.
+   * Handed each run this message starts or continues, however it was asked for (a typed
+   * command or the assistant), as it detaches and before it executes. `handleMessage` returns
+   * before the run settles; a caller that must outlive the run, such as `archon chat`, awaits
+   * `settled`.
    */
-  readonly onRunDetached?: (settled: Promise<void>) => void;
+  readonly onRunDetached?: (run: DetachedRunHandle) => void;
 }
 
 export type WorkflowRequest =

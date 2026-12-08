@@ -119,7 +119,7 @@ export async function launchRun(scope: DispatchScope, launch: RunLaunch): Promis
       closeOwner,
     });
     detached = true;
-    scope.options?.onRunDetached?.(settled);
+    scope.options?.onRunDetached?.({ runId: run.id, settled });
   } catch (error) {
     await failLaunch(deps, run, error);
     throw error;
@@ -138,6 +138,32 @@ async function failLaunch(deps: WorkflowDeps, run: WorkflowRun, error: unknown):
   );
 }
 
+/** The checkout preparation in flight for each thread, by the thread's conversation id. */
+const threadCheckoutTurns = new Map<string, Promise<void>>();
+
+/**
+ * Run `prepare` once the thread's earlier starts have prepared their checkout. A thread's runs
+ * share its checkout, and its first start creates it detached: a second start resolving it
+ * meanwhile would find a worktree still under setup, which the provider refuses to adopt. Once
+ * the first is ready, the second resolves it and run admission makes it wait for its holder.
+ * A worker's checkout is its own, so it takes no turn.
+ */
+async function inThreadCheckoutTurn<T>(estate: RunEstate, prepare: () => Promise<T>): Promise<T> {
+  if (estate.kind !== 'thread') return prepare();
+  const key = estate.conversation.id;
+  const earlier = threadCheckoutTurns.get(key) ?? Promise.resolve();
+  const prepared = earlier.then(prepare);
+  const turn = prepared.then(
+    () => undefined,
+    () => undefined
+  );
+  threadCheckoutTurns.set(key, turn);
+  void turn.then(() => {
+    if (threadCheckoutTurns.get(key) === turn) threadCheckoutTurns.delete(key);
+  });
+  return prepared;
+}
+
 /**
  * Prepare the run's checkout, then hand the run to the engine. A checkout that cannot be
  * prepared, a blocked one included, fails the run before it executes; the detached half
@@ -154,7 +180,9 @@ async function provisionAndSubmit(
   let checkout: RunCheckout;
   let preparedSource = retainedSource;
   try {
-    checkout = await resolveRunCheckout(scope, estate, { ...launch, deps, run });
+    checkout = await inThreadCheckoutTurn(estate, () =>
+      resolveRunCheckout(scope, estate, { ...launch, deps, run })
+    );
     if (launch.adoptionLane?.kind === 'checkout-branch') {
       preparedSource = { ...preparedSource, origin: checkout.cwd };
       await recordSetupRunSource(deps, run, preparedSource);

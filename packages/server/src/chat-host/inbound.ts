@@ -120,10 +120,10 @@ export function registerChatInbound(
           parentConversationId: message.parentConversationId,
           isolationHints: { workflowType: 'thread', workflowId: message.conversationId },
           actor,
-          // The run this message starts names it, so the plugin marks this message.
-          onLaunchOutcome: outcome => {
-            if (outcome.started && message.messageId)
-              triggers.record(outcome.runId, message.messageId);
+          // A run this message starts or continues, by a typed command or through the
+          // assistant, names it, so the plugin marks this message.
+          onRunDetached: ({ runId }) => {
+            if (message.messageId) triggers.record(runId, message.messageId);
           },
         }).catch(createMessageErrorHandler(descriptor.id, platform, message.conversationId))
       )

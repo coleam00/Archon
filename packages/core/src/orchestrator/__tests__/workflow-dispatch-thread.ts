@@ -47,7 +47,7 @@ export function registerThreadTests(fixture: ReturnType<typeof setupRoutingTests
         .acquireLock(conversationId, async () => {
           await handleMessage(platform, conversationId, message, {
             actor: operator,
-            onRunDetached: settled => detached.push(settled),
+            onRunDetached: ({ settled }) => detached.push(settled),
           });
           resolve();
         })

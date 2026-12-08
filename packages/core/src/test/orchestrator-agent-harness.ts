@@ -1,6 +1,7 @@
 import type * as WorkflowRunSource from '@archon/workflows/run-source';
 /** Shared handleMessage mocks and fixtures; importing registers the suites' module mocks. */
 import type { StartActor } from '../operations/run-authorization';
+import type { HandleMessageContext } from '../types';
 import type { ProviderRegistry } from '@archon/provider-contract';
 import { mock, beforeEach } from 'bun:test';
 import {
@@ -712,9 +713,9 @@ export const settlingLaunchRun: typeof realLaunchRun = async (scope, launch) => 
       ...scope,
       options: {
         ...scope.options,
-        onRunDetached: settled => {
-          detached.push(settled);
-          scope.options?.onRunDetached?.(settled);
+        onRunDetached: run => {
+          detached.push(run.settled);
+          scope.options?.onRunDetached?.(run);
         },
       },
     },
@@ -727,12 +728,12 @@ mock.module('../orchestrator/dispatch/launch', () => ({ ...realLaunch, launchRun
 
 /** Collects the runs a dispatch detaches, so a test can wait for them to settle. */
 export function detachedRuns(): {
-  onRunDetached: (settled: Promise<void>) => void;
+  onRunDetached: NonNullable<HandleMessageContext['onRunDetached']>;
   settled: () => Promise<void>;
 } {
   const runs: Promise<void>[] = [];
   return {
-    onRunDetached: settled => {
+    onRunDetached: ({ settled }) => {
       runs.push(settled);
     },
     settled: async () => {

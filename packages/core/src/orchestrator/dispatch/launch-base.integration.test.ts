@@ -159,7 +159,7 @@ async function dispatch(
     actor,
     undefined,
     undefined,
-    { ...options, onRunDetached: settled => detached.push(settled) }
+    { ...options, onRunDetached: ({ settled }) => detached.push(settled) }
   );
   // Each test reads what the run wrote, so it waits for the run to settle.
   await Promise.all(detached);

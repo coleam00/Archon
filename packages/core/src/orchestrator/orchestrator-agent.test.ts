@@ -629,12 +629,18 @@ describe('typed chat tools', () => {
     ]);
   });
 
-  test('a launch dispatches the typed prompt verbatim after the turn', async () => {
+  test('a launch dispatches the typed prompt verbatim after the turn, and names its run to the caller', async () => {
     const results: string[] = [];
+    const detached: string[] = [];
     agentInvokes([launch], results);
-    await handleMessage(makePlatform(), 'conv-1', 'fix the login bug', { actor: operator });
+    await handleMessage(makePlatform(), 'conv-1', 'fix the login bug', {
+      actor: operator,
+      onRunDetached: ({ runId }) => detached.push(runId),
+    });
 
     expect(results[0]).toContain('Queued test-workflow on test-repo');
+    // As a typed start does, so a chat host can mark the message that started the run.
+    expect(detached).toEqual([expect.any(String)]);
     expect(mockLaunchRun).toHaveBeenCalledTimes(1);
     expect(mockLaunchRun).toHaveBeenCalledWith(
       expect.objectContaining({ userMessage: task }),

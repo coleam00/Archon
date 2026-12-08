@@ -184,7 +184,7 @@ await import(${JSON.stringify(resolve(import.meta.dir, '../../../../cli/src/cli.
         { kind: 'user', userId: user.id },
         undefined,
         undefined,
-        { onRunDetached: settled => detached.push(settled) }
+        { onRunDetached: ({ settled }) => detached.push(settled) }
       );
       await Promise.all(detached);
       const rows = await getDatabase().query<{ status: string }>(

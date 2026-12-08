@@ -63,6 +63,8 @@ mock.module('../../workflows/store-adapter', () => ({
       createWorkflowRun: mockCreateWorkflowRun,
       failWorkflowRun: mockFailWorkflowRun,
       updateWorkflowRun: async () => {},
+      // An unsuccessful run reads as failed; the thread integration test covers a cancel.
+      getWorkflowRunStatus: async () => 'failed',
     },
   }),
 }));
@@ -200,7 +202,7 @@ async function launch(
         reportLaunch: outcome => {
           reported.push({ ...outcome, executed: mockExecuteWorkflow.mock.calls.length > 0 });
         },
-        onRunDetached: settled => {
+        onRunDetached: ({ settled }) => {
           detached.push(settled);
         },
       },

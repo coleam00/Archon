@@ -7,6 +7,7 @@
  * cancel typed there acts on the run, and a start on its held checkout waits for it.
  */
 import { afterEach, beforeEach, expect, mock, test } from 'bun:test';
+import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, realpath, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -56,7 +57,7 @@ worktree:
   enabled: false
 nodes:
   - id: work
-    bash: sleep 3
+    bash: sleep 2
 `;
 
 const THREAD = 'C1:1700000000.000100';
@@ -125,8 +126,8 @@ function threadPlatform(sent: Sent[]): IPlatformAdapter {
 
 interface Thread {
   sent: Sent[];
-  /** Type `text` in the thread; resolves once the message was handled. */
-  type: (text: string) => Promise<void>;
+  /** Type `text` in the thread, as `userId` when given; resolves once it was handled. */
+  type: (text: string, userId?: string) => Promise<void>;
   /** Every run the thread's messages started or continued, settled. */
   settled: () => Promise<void>;
   userId: string;
@@ -140,13 +141,15 @@ async function openThread(): Promise<Thread> {
   const platform = threadPlatform(sent);
   const locks = new ConversationLockManager();
   const detached: Promise<void>[] = [];
-  const type = (text: string): Promise<void> =>
+  const type = (text: string, as = userId): Promise<void> =>
     new Promise<void>((resolve, reject) => {
       locks
         .acquireLock(THREAD, async () => {
           await handleMessage(platform, THREAD, text, {
-            actor: { kind: 'user', userId },
-            onRunDetached: settled => detached.push(settled),
+            actor: { kind: 'user', userId: as },
+            // As the chat host passes them: a thread's runs share the thread's checkout.
+            isolationHints: { workflowType: 'thread', workflowId: THREAD },
+            onRunDetached: ({ settled }) => detached.push(settled),
           });
           resolve();
         })
@@ -268,6 +271,10 @@ test('a waiting start and a working run are each cancelled by a cancel typed in 
   const waiting = (await runOf('next')).id;
   await postedInThread(thread, 'Waiting for this checkout');
 
+  // Only the member who started it, or an admin, may cancel it.
+  const { id: member } = await findOrCreateUserByPlatformIdentity('slack', 'U2');
+  await thread.type(`/workflow cancel ${waiting}`, member);
+  expect(await status(waiting)).toBe('pending');
   await thread.type(`/workflow cancel ${waiting}`);
   expect(await status(waiting)).toBe('cancelled');
   await thread.type(`/workflow abandon ${holder}`);
@@ -280,4 +287,56 @@ test('a waiting start and a working run are each cancelled by a cancel typed in 
 
   expect(await status(slow)).toBe('cancelled');
   await expect(readFile(join(project, 'next-count'), 'utf8')).rejects.toThrow();
+  // A cancel is the end the operator chose, not a failure.
+  const cards = thread.sent.filter(message => message.metadata?.category === 'workflow_result');
+  for (const runId of [waiting, slow])
+    expect(
+      cards
+        .filter(card => card.metadata?.workflowResult?.runId === runId)
+        .map(card => card.text.split('\n')[0])
+    ).toEqual([expect.stringContaining('was cancelled')]);
+}, 60_000);
+
+test("a start that arrives while the thread's new worktree is still being set up waits for that setup, then for its holder", async () => {
+  for (const args of [
+    ['init', '-q', '--initial-branch=main'],
+    ['add', '-A'],
+    ['commit', '-q', '-m', 'base'],
+  ]) {
+    const git = Bun.spawnSync(['git', '-c', 'user.name=t', '-c', 'user.email=t@t', ...args], {
+      cwd: project,
+    });
+    expect(git.exitCode, git.stderr.toString()).toBe(0);
+  }
+  // Both use the thread's worktree, which the first start creates with a slow setup step.
+  const setupStarted = join(root, 'setup-started');
+  await writeFile(
+    join(project, '.archon', 'config.yaml'),
+    `worktree:\n  postCreate:\n    - touch ${setupStarted} && sleep 0.5\n`
+  );
+  for (const [name, body] of [
+    ['gated-wt', GATED.replace('name: gated', 'name: gated-wt')],
+    ['next-wt', NEXT.replace('name: next', 'name: next-wt')],
+  ])
+    await writeFile(
+      join(project, '.archon', 'workflows', `${name}.yaml`),
+      body.replace('worktree:\n  enabled: false\n', '')
+    );
+
+  const thread = await openThread();
+  await thread.type('/workflow run gated-wt');
+  const holder = (await runOf('gated-wt')).id;
+  await waitFor(() => existsSync(setupStarted), 'the worktree setup to start');
+  await thread.type('/workflow run next-wt');
+  const waiting = (await runOf('next-wt')).id;
+
+  await paused(holder, 'review');
+  await postedInThread(thread, 'Waiting for this checkout');
+  expect(await status(waiting)).toBe('pending');
+  await thread.type(`/workflow approve ${holder} go`);
+  await paused(holder, 'ask');
+  await thread.type(`/workflow approve ${holder} done`);
+  await waitFor(async () => (await status(waiting)) === 'completed', 'the waiting start');
+  await thread.settled();
+  expect(await status(holder)).toBe('completed');
 }, 60_000);

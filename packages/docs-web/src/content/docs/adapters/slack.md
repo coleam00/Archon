@@ -218,7 +218,7 @@ stays free while it works or waits: messages, answers and cancels typed there ar
 at once. The start posts a notice with the run's id, how to cancel it, and a link to
 the run when `ARCHON_PUBLIC_URL` is set, or a line saying it is not (see
 [configuration](/reference/configuration/#web-ui)). The run ends with a result card
-carrying its final output, or saying it finished or failed.
+carrying its final output, or saying it finished, failed or was cancelled.
 A start on a checkout another run in the thread holds waits for that run, and says how to
 answer it when it is paused.
 

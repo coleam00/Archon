@@ -168,11 +168,12 @@ test('only allowlisted traffic resolves identity and dispatches through the conv
     threadContext: 'history',
     isolationHints: { workflowType: 'thread', workflowId: 'thread-1' },
     actor: { kind: 'user', userId },
-    onLaunchOutcome: expect.any(Function),
+    onRunDetached: expect.any(Function),
   });
-  // The run the message starts is recorded as started by it.
+  // A run the message starts or continues, by command or through the assistant, is recorded
+  // as started by it.
   const context = handleMessage.mock.calls[0]?.[3] as HandleMessageContext | undefined;
-  context?.onLaunchOutcome?.({ started: true, runId: 'run-1' });
+  context?.onRunDetached?.({ runId: 'run-1', settled: Promise.resolve() });
   expect(triggers.take('run-1')).toBe('message-1');
 });
 

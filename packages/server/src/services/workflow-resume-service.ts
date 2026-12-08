@@ -170,11 +170,11 @@ async function followInParent(
 async function surfaceEnd(
   destination: WorkflowResumeDestination | undefined,
   run: WorkflowRun,
-  message: () => string | undefined
+  message: () => Promise<string | undefined> | string | undefined
 ): Promise<void> {
   if (destination?.resultConversationId === undefined) return;
   try {
-    const text = message();
+    const text = await message();
     if (text === undefined) return;
     await destination.platform.sendMessage(destination.resultConversationId, text, {
       category: 'workflow_result',
@@ -249,7 +249,7 @@ async function admitFromServer(
       .then(
         result =>
           surfaceEnd(destination, resumableRun, () =>
-            runResultMessage(resumableRun.workflow_name, resumableRun.id, result)
+            runResultMessage(host.deps.store, resumableRun.workflow_name, resumableRun.id, result)
           ),
         (error: unknown) => {
           // A run whose terminal status could not be written is NOT an ordinary failure:

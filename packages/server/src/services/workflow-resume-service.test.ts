@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, mock, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, mock, test } from 'bun:test';
 import { dirname } from 'node:path';
 import { testRunOwnerLease } from '@archon/workflows/store-conformance';
 import { captureLogLines } from '@archon/paths/test-utils';
@@ -220,6 +220,38 @@ function testPlatform(platformType = 'web') {
     getStreamingMode: () => 'batch' as const,
     getPlatformType: () => platformType,
   } satisfies IWorkflowPlatform;
+}
+
+// Result cards end with the run's console link; pin it so no ambient value changes them.
+const savedPublicUrl = process.env.ARCHON_PUBLIC_URL;
+beforeEach(() => {
+  process.env.ARCHON_PUBLIC_URL = 'https://archon.example.test';
+});
+afterEach(() => {
+  if (savedPublicUrl === undefined) delete process.env.ARCHON_PUBLIC_URL;
+  else process.env.ARCHON_PUBLIC_URL = savedPublicUrl;
+});
+
+interface ResultCard {
+  to: string;
+  /** The card's first line: the result itself, before the console link. */
+  result: string;
+  runId: string | undefined;
+}
+
+/** The result cards a platform was sent. */
+function resultCards(calls: readonly unknown[][]): ResultCard[] {
+  return calls.flatMap(([to, text, metadata]) => {
+    const meta = metadata as { category?: string; workflowResult?: { runId?: string } } | undefined;
+    if (meta?.category !== 'workflow_result') return [];
+    return [
+      {
+        to: String(to),
+        result: String(text).split('\n')[0] ?? '',
+        runId: meta.workflowResult?.runId,
+      },
+    ];
+  });
 }
 
 describe('workflow continuation scanner', () => {
@@ -786,18 +818,22 @@ describe('workflow continuation scanner', () => {
         })
       ).toEqual({ kind: 'resumed' });
       await new Promise(resolve => setTimeout(resolve, 0));
-      if (failed) {
-        expect(platform.sendMessage).toHaveBeenCalledWith(
-          'origin',
-          `Workflow **deliver** failed: Workflow ${observedStatus} after execution ownership changed`,
+      const cards = resultCards(platform.sendMessage.mock.calls as unknown[][]);
+      if (observedStatus === 'failed')
+        expect(cards).toEqual([
           {
-            category: 'workflow_result',
-            segment: 'new',
-            workflowResult: { workflowName: 'deliver', runId: paused.id },
-          }
-        );
-        expect(platform.sendMessage).toHaveBeenCalledTimes(1);
-      } else expect(platform.sendMessage).not.toHaveBeenCalled();
+            to: 'origin',
+            result:
+              'Workflow **deliver** failed: Workflow failed after execution ownership changed',
+            runId: paused.id,
+          },
+        ]);
+      // A cancel is the operator's stop, not a failure.
+      else if (observedStatus === 'cancelled')
+        expect(cards).toEqual([
+          { to: 'origin', result: 'Workflow **deliver** was cancelled.', runId: paused.id },
+        ]);
+      else expect(platform.sendMessage).not.toHaveBeenCalled();
       expect(mockStoreFailWorkflowRun).not.toHaveBeenCalled();
     }
   );
@@ -818,15 +854,13 @@ describe('workflow continuation scanner', () => {
       })
     ).toEqual({ kind: 'resumed' });
     await new Promise(resolve => setTimeout(resolve, 0));
-    expect(platform.sendMessage).toHaveBeenCalledWith(
-      'origin',
-      "Ended by the workflow at node 'stop': nothing to ship",
+    expect(resultCards(platform.sendMessage.mock.calls as unknown[][])).toEqual([
       {
-        category: 'workflow_result',
-        segment: 'new',
-        workflowResult: { workflowName: 'deliver', runId: paused.id },
-      }
-    );
+        to: 'origin',
+        result: "Ended by the workflow at node 'stop': nothing to ship",
+        runId: paused.id,
+      },
+    ]);
     expect(platform.sendMessage).toHaveBeenCalledTimes(1);
   });
 
@@ -852,11 +886,9 @@ describe('workflow continuation scanner', () => {
     await Promise.resolve();
 
     expect(mockExecuteWorkflow.mock.calls[0]?.[2]).toBe('web-worker-conv');
-    expect(platform.sendMessage).toHaveBeenCalledWith('visible-web-conv', 'done', {
-      category: 'workflow_result',
-      segment: 'new',
-      workflowResult: { workflowName: 'deliver', runId: paused.id },
-    });
+    expect(resultCards(platform.sendMessage.mock.calls as unknown[][])).toEqual([
+      { to: 'visible-web-conv', result: 'done', runId: paused.id },
+    ]);
   });
 
   test.each(['accepted', 'refused'] as const)(
@@ -913,21 +945,21 @@ describe('workflow continuation scanner', () => {
   );
 
   test.each([
-    ['worker', 'succeeds without a summary', ['Workflow **deliver** finished.']],
+    ['worker', 'succeeds without a summary', 'Workflow **deliver** finished.'],
     // A thread's run: its result card is the end of the run in the thread too.
-    ['origin', 'succeeds without a summary', ['Workflow **deliver** finished.']],
-    ['worker', 'throws', ['Workflow **deliver** failed: disk is full']],
+    ['origin', 'succeeds without a summary', 'Workflow **deliver** finished.'],
+    ['worker', 'throws', 'Workflow **deliver** failed: disk is full'],
   ] as const)(
-    'a resumed run that executes in the %s conversation and %s tells its origin %j',
+    'a resumed run that executes in the %s conversation and %s tells its origin %s',
     async (conversationId, end, expected) => {
       const failed = run('end-web', 'failed', {});
       admit(failed, 'retry_failed');
       if (end === 'throws') mockExecuteWorkflow.mockRejectedValueOnce(new Error('disk is full'));
       else mockExecuteWorkflow.mockResolvedValueOnce({ success: true, workflowRunId: failed.id });
-      const told: string[] = [];
+      const told: unknown[][] = [];
       const platform: IWorkflowPlatform = {
-        sendMessage: async (_conversationId, message) => {
-          told.push(message);
+        sendMessage: async (...call) => {
+          told.push(call);
         },
         getStreamingMode: () => 'batch',
         getPlatformType: () => 'web',
@@ -937,7 +969,7 @@ describe('workflow continuation scanner', () => {
         destination: { platform, conversationId, resultConversationId: 'origin' },
       });
       await new Promise(resolve => setTimeout(resolve, 0));
-      expect(told).toEqual([...expected]);
+      expect(resultCards(told)).toEqual([{ to: 'origin', result: expected, runId: failed.id }]);
     }
   );
 
