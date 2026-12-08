@@ -52,6 +52,7 @@ import { readDependsOn, waitsOn } from './item-depends-on';
 import { readHoldingItemEnd, type ItemEndStore } from './item-end';
 import { readItemStopped, type ItemStopped } from './schemas/run-metadata';
 import { runFailureListed } from './schemas/item-role';
+import { restartFrom } from './schemas/start-checkout';
 import { readOwnClose } from './work-order';
 import { stoppedRunsScope, type AttentionScope } from './attention-scope';
 import type { WorkflowEventRow } from './schemas/workflow-event';
@@ -488,6 +489,7 @@ export async function runFailedItems(
       failedIn: { runId: run.id, workflow: run.workflow_name },
       failed: failedStop(run, events.get(run.id) ?? [], []),
       checkout: codebase?.default_cwd ?? null,
+      restart: restartFrom(run),
     });
   }
   return items;

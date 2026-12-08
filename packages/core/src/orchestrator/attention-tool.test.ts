@@ -393,6 +393,7 @@ describe('attention tool', () => {
       failedIn: { runId: mine.id, workflow: 'inspect' },
       failed: { error: 'the provider refused the request' },
       checkout: null,
+      restart: 'record',
     };
     const { tool } = harness([mine], null, { kind: 'user', userId: 'user-1' }, [failed]);
     expect(

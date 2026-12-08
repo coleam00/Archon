@@ -86,6 +86,18 @@ export function readPrHead(run: {
 }
 
 /**
+ * Where a top-level run is started again: from its record (`workflow run --supersedes`), or,
+ * for a run started on a pull request's head, from its binding, which reads the head again. A
+ * restart from the record has no lane that fetches a head, so it would run on the base branch;
+ * the restart route refuses it, an unreadable head record included.
+ */
+export function restartFrom(run: {
+  metadata: Readonly<Record<string, unknown>> | null | undefined;
+}): 'record' | 'binding' {
+  return run.metadata?.[PR_HEAD_METADATA_KEY] === undefined ? 'record' : 'binding';
+}
+
+/**
  * Run metadata key of the checkout a run left for the start that follows it later: a run
  * that completed leaving asks while an asks-settled binding with `checkout: "asking-run"`
  * matched it, or any run that completed leaving waits, which a wake binding with

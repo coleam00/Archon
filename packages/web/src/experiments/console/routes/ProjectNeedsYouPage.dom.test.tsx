@@ -381,6 +381,7 @@ test('a failed run that observes its item says why, offers resume and abandon, a
       failure: {
         failedIn: { runId: 'run-4', workflow: 'inspect' },
         failed: { error: "Bash node 'review' failed: the provider refused the request" },
+        restart: 'record',
       },
     },
   ]);
@@ -400,6 +401,29 @@ test('a failed run that observes its item says why, offers resume and abandon, a
   expect(card?.querySelector('a')?.getAttribute('href')).toContain('run-4');
 });
 
+test("a failed run on a pull request's head offers its binding, not a restart the route refuses", async () => {
+  const {
+    stop: _stop,
+    kind: _kind,
+    ...facts
+  } = stopped('run-6', 'issue-304', { workflow: 'review' });
+  const root = await mount('/console/p/web/needs-you', undefined, [
+    {
+      ...facts,
+      ref: 'run-failed:run-6',
+      kind: 'run_failed',
+      failure: {
+        failedIn: { runId: 'run-6', workflow: 'review' },
+        failed: { error: 'launch failed before the first node' },
+        restart: 'binding',
+      },
+    },
+  ]);
+  const card = root.querySelector('[data-attention-entry="run-failed:run-6"]');
+  expect(card?.textContent).toContain('start it again from its binding');
+  expect(card?.querySelectorAll('code')).toHaveLength(0);
+});
+
 test('a failed run on no item says nothing else shows it', async () => {
   const {
     stop: _stop,
@@ -416,6 +440,7 @@ test('a failed run on no item says nothing else shows it', async () => {
       failure: {
         failedIn: { runId: 'run-5', workflow: 'nightly' },
         failed: { error: "Script node 'sync' failed: exit 1" },
+        restart: 'record',
       },
     },
   ]);

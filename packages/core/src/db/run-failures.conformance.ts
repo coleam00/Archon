@@ -232,6 +232,19 @@ export function describeSqlRunFailureConformance(makeHarness: () => Promise<Harn
         [`run-failed:${onEnded}`]: masked,
         [`run-failed:${onOpen}`]: masked,
       });
+      // A run started on a pull request's head is started again from its binding: a restart from
+      // its record is refused.
+      await store.updateWorkflowRun(onOpen, {
+        metadata: {
+          pr_head: { pr: { number: 9 }, commit: 'a'.repeat(40), ref: 'refs/pull/9/head' },
+        },
+      });
+      const restarts = Object.fromEntries(
+        (await listed(harness)).flatMap(item =>
+          item.kind === 'run_failed' ? [[item.failedIn.runId, item.restart]] : []
+        )
+      );
+      expect([restarts[step], restarts[onOpen]]).toEqual(['record', 'binding']);
       // A step's launch failure names its restart and its dismissal.
       const [stepEntry] = (await listed(harness)).filter(item => item.ref === `run-failed:${step}`);
       if (stepEntry?.kind !== 'run_failed') throw new Error('Expected the step as run_failed');

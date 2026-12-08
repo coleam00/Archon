@@ -106,7 +106,7 @@ function StepLine({ does, command }: { does: string; command: string }): ReactEl
 
 /** Why a run failed that stopped no item, and what clears it. */
 function RunFailedBody({
-  failure: { failedIn, failed },
+  failure: { failedIn, failed, restart },
   onItem,
 }: {
   failure: RunFailedEntry['failure'];
@@ -123,10 +123,16 @@ function RunFailedBody({
       <StuckRunActions
         stuck={{ runId: failedIn.runId, workflow: failedIn.workflow, resumable: true }}
       />
-      <StepLine
-        does="Or start it again from its record"
-        command={`archon workflow run --supersedes ${failedIn.runId}`}
-      />
+      {restart === 'record' ? (
+        <StepLine
+          does="Or start it again from its record"
+          command={`archon workflow run --supersedes ${failedIn.runId}`}
+        />
+      ) : (
+        <p className="text-console-12 text-text-secondary">
+          Or start it again from its binding, which reads the pull request's head again.
+        </p>
+      )}
     </div>
   );
 }
