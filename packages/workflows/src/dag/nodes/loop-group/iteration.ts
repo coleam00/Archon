@@ -1,4 +1,3 @@
-import { ParentStatusReadError } from '../../../parent-status-read';
 import { BASE_COMPLETION_CHANNELS, type BaseCompletionChannel } from '../../../schemas/loop';
 import { loopBodyAdmission } from '../../../interaction-admission';
 import { buildHonestGateMessage, type LoopCompletionCheck } from '../../loop-completion';
@@ -31,7 +30,7 @@ import { sumTokenUsage } from '../../usage';
 import type { RunLayersContext } from '../../run-context';
 import { bodySessionContext } from './sessions';
 import { loopBodyScope, type LoopBodyScope } from '../../loop-scope';
-import { shouldContinueStreamingForStatus } from '../../run-control';
+import { readRunStatusAtBoundary, shouldContinueStreamingForStatus } from '../../run-control';
 import {
   findLoopGroupTerminalSuspendNode,
   ownsStagedGate,
@@ -80,7 +79,7 @@ export async function runLoopGroupIteration(
   // executeLoopNode's between-iteration tolerance — but a terminal/cancelled state
   // means the loop must stop now, skipping snapshot/completion handling for this
   // iteration. Re-check before proceeding.
-  const postBodyStatus = await readParentStatus(run);
+  const postBodyStatus = await readRunStatusAtBoundary(ctx.deps.store, ctx.workflowRun.id, node.id);
   // null (run row gone / deleted) is a stop condition too — treat it as 'deleted'.
   if (!shouldContinueStreamingForStatus(postBodyStatus)) {
     const effectiveStatus = postBodyStatus ?? 'deleted';
@@ -159,21 +158,13 @@ export async function runLoopGroupIteration(
   return undefined;
 }
 
-async function readParentStatus({ ctx, node }: LoopGroupRun) {
-  try {
-    return await ctx.deps.store.getWorkflowRunStatus(ctx.workflowRun.id);
-  } catch (cause) {
-    throw new ParentStatusReadError(ctx.workflowRun.id, node.id, cause);
-  }
-}
-
 /** Between-iteration status check (paused tolerated — mirrors executeLoopNode). */
 async function stopBeforeIteration(
   run: LoopGroupRun,
   i: number
 ): Promise<LoopGroupBodyResult | undefined> {
   const { ctx, node } = run;
-  const runStatus = await readParentStatus(run);
+  const runStatus = await readRunStatusAtBoundary(ctx.deps.store, ctx.workflowRun.id, node.id);
   if (shouldContinueStreamingForStatus(runStatus)) return undefined;
   const effectiveStatus = runStatus ?? 'deleted';
   getLog().info(

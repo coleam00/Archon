@@ -1,4 +1,3 @@
-import { ParentStatusReadError } from '../../../parent-status-read';
 import { LOOP_COMPLETION_CHANNELS, type LoopCompletionChannel } from '../../../schemas/loop';
 import { buildHonestGateMessage, type LoopCompletionCheck } from '../../loop-completion';
 import {
@@ -32,7 +31,7 @@ import {
 } from '../../../executor-shared';
 import { safeSendMessage } from '../../../platform-messages';
 import { getLog } from '../../log';
-import { shouldContinueStreamingForStatus } from '../../run-control';
+import { readRunStatusAtBoundary, shouldContinueStreamingForStatus } from '../../run-control';
 import { runUntilBash } from '../../until-bash';
 import {
   failLoopNode,
@@ -133,11 +132,7 @@ async function stopBeforeIteration(
   i: number
 ): Promise<NodeExecutionResult | undefined> {
   const { ctx, node } = run;
-  const runStatus = await ctx.deps.store
-    .getWorkflowRunStatus(ctx.workflowRun.id)
-    .catch((cause: unknown) => {
-      throw new ParentStatusReadError(ctx.workflowRun.id, node.id, cause);
-    });
+  const runStatus = await readRunStatusAtBoundary(ctx.deps.store, ctx.workflowRun.id, node.id);
   if (shouldContinueStreamingForStatus(runStatus)) return undefined;
   const effectiveStatus = runStatus ?? 'deleted';
   getLog().info(

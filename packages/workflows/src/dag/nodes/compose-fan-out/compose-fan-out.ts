@@ -1,4 +1,3 @@
-import { ParentStatusReadError } from '../../../parent-status-read';
 import { readUnknownOutcomes, type UnknownOutcome } from '../../../unknown-outcome';
 import { finishNodeExecution } from '../../../node-execution';
 import { serializeNodeOutput, type NodeExecutionResult } from '../../../node-record-serialization';
@@ -19,7 +18,7 @@ import { resolveWorkflowName } from '../../../router';
 import type { WorkflowDeps } from '../../../deps';
 import type { TokenUsage } from '@archon/provider-contract';
 import { type ProviderFailure } from '@archon/provider-contract';
-import type { ComposeFanOutNode, ResolvedWorkflow, WorkflowRunStatus } from '../../../schemas';
+import type { ComposeFanOutNode, ResolvedWorkflow } from '../../../schemas';
 import type { DagResumeSnapshot } from '../../../store';
 import { type IncludeCommandContent, isIncludeCommandReadError } from '../../../compiled-command';
 import { mapWithLimit } from '../../../utils/map-with-limit';
@@ -30,6 +29,7 @@ import { getLog } from '../../log';
 import { sumReportedCost, sumFanOutTokens } from '../../usage';
 import { RunSourceUnreadableError, settledValuesOrThrow } from '../../node-source';
 import { beginExecution, type RunLayersContext } from '../../run-context';
+import { readRunStatusAtBoundary, runAcceptsWork } from '../../run-control';
 import { resolveFanOutItems } from '../fan-out-shared';
 import { planComposeInstances, type ComposeFanOutFailure } from './compose-fan-out-expansion';
 import { runComposeInstance } from './compose-fan-out-instance';
@@ -199,15 +199,12 @@ async function readParentStatus(
   node: ComposeFanOutNode
 ): Promise<'accepting' | 'stopped'> {
   const parentRunId = ctx.workflowRun.id;
-  let runStatus: WorkflowRunStatus | null;
-  try {
-    runStatus = await ctx.deps.store.getWorkflowRunStatus(parentRunId);
-  } catch (err) {
-    throw new ParentStatusReadError(parentRunId, ctx.stepNamePrefix + node.id, err);
-  }
-  const claimedWorkMayFinishPaused =
-    runStatus === 'paused' && ctx.claimedWorkPausePolicy === 'finish_through_parent_pause';
-  if (runStatus === 'running' || claimedWorkMayFinishPaused) return 'accepting';
+  const runStatus = await readRunStatusAtBoundary(
+    ctx.deps.store,
+    parentRunId,
+    ctx.stepNamePrefix + node.id
+  );
+  if (runAcceptsWork(runStatus, ctx.claimedWorkPausePolicy)) return 'accepting';
   getLog().info(
     { parentRunId, nodeId: node.id, runStatus },
     'workflow.compose_fan_out_interrupted'
