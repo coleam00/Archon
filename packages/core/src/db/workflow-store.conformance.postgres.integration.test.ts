@@ -34,6 +34,7 @@ import {
   replyChunk,
 } from './run-event-retention.conformance';
 import { describeSqlItemStopConformance } from './item-stops.conformance';
+import { describeSqlDerivedItemStopConformance } from './item-derived-stops.conformance';
 import { describeSqlCheckoutGoneWakeConformance } from './checkout-gone-wake.conformance';
 import { describeSqlRunFailureConformance } from './run-failures.conformance';
 import { describeSqlItemStopScopeConformance } from './item-stop-scopes.conformance';
@@ -424,6 +425,7 @@ describe.skipIf(!baseUrl)('scratch PostgreSQL', () => {
   describeSqlItemAskConformance(makeHarness);
   describeSqlItemWaitConformance(makeHarness);
   describeSqlItemStopConformance(makeHarness);
+  describeSqlDerivedItemStopConformance(makeHarness);
   describeSqlCheckoutGoneWakeConformance(makeHarness);
   describeSqlItemStopScopeConformance(makeHarness);
   describeSqlRunFailureConformance(makeHarness);

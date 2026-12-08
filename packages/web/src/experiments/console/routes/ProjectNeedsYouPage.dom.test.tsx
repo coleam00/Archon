@@ -340,17 +340,20 @@ test('a stopped item says why, links its run and gives what moves it on, and cou
     unknown,
   ]);
   const card = (entry: StoppedEntry) => root.querySelector(`[data-attention-entry="${entry.ref}"]`);
-  const step = (key: string, workflow = '<workflow>') =>
-    `archon workflow run ${workflow} --item '${key}' --cwd '/work/web'`;
+  // The next stage, or the end of the item, each in the item's own project.
+  const step = (key: string, workflow = '<workflow>') => [
+    `archon workflow run ${workflow} --item '${key}' --cwd '/work/web'`,
+    `archon workflow end --item '${key}' --cwd '/work/web' -- <reason>`,
+  ];
   for (const [entry, why, commands] of [
     [failed, 'provider stream ended before settled', ['archon workflow run --supersedes run-1']],
     [
       refused,
       'the start of attend was refused (launch preparation failed)',
-      ['archon trigger inspect receipt-1', step('issue-300')],
+      ['archon trigger inspect receipt-1', ...step('issue-300')],
     ],
-    [unfollowed, 'nothing followed', [step('issue-301')]],
-    [limited, "refused at start limit 'fixes' (3 of 3 starts used)", [step("it'\\''s", "'fix'")]],
+    [unfollowed, 'nothing followed', step('issue-301')],
+    [limited, "refused at start limit 'fixes' (3 of 3 starts used)", step("it'\\''s", "'fix'")],
     // Only a resume or an abandon closes it, on the run's page.
     [unknown, 'resume or abandon it on its page', []],
   ] as const) {

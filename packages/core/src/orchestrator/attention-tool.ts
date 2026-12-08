@@ -3,7 +3,7 @@ import { createLogger } from '@archon/paths';
 import { listAttentionQueue, type AttentionQueueItem } from '@archon/workflows/attention-queue';
 import { selectAttentionQueue, type AttentionQueueScope } from '@archon/workflows/attention-query';
 import { type ProjectRef } from '@archon/workflows/project-ref';
-import { runFailedLines, stalledLines } from '@archon/workflows/attention-text';
+import { endItemCommand, runFailedLines, stalledLines } from '@archon/workflows/attention-text';
 import { splitAttentionRead } from '@archon/workflows/schemas/attention-degraded';
 import { z } from 'zod';
 import {
@@ -253,7 +253,7 @@ function stoppedText(ref: string, item: Extract<AttentionQueueItem, { kind: 'sto
   const end =
     item.item === undefined
       ? ''
-      : `, or end it with archon workflow end --item ${item.item.key} -- <reason> when nothing more will happen on it`;
+      : `, or, when nothing more will happen on it, end it with ${endItemCommand({ ...item, item: item.item })}`;
   return `attention: item '${ref}' stopped: run ${runId} (${workflow}) ${how}, ${after}.${item.summary === null ? '' : ` Summary: ${item.summary}`} It takes no answer: start a new step on the item to move it on (a workflow that observes the item does not)${end}.`;
 }
 
