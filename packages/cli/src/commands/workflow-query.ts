@@ -18,6 +18,7 @@ import { servedHosts } from '../utils/install-hosts';
 import {
   activeNodeLabels,
   type DashboardWorkflowRun,
+  type ListedWorkflowRun,
 } from '@archon/workflows/schemas/workflow-run-listing';
 import { describeInstallHold } from '@archon/workflows/schemas/resource-start';
 import { heldStartLine, readHeldStarts } from './workflow-held-starts';
@@ -493,7 +494,7 @@ const SUBJECT_MAX_LENGTH = 60;
  * What a listed run is about: the first line of its message, or, for a run a binding
  * started with none, why it started. Empty for a run with neither.
  */
-function runSubject(run: Pick<DashboardWorkflowRun, 'user_message' | 'start_origin'>): string {
+function runSubject(run: Pick<ListedWorkflowRun, 'user_message' | 'start_origin'>): string {
   const line = run.user_message.trim().split('\n', 1)[0]?.trim() ?? '';
   if (line !== '')
     return ` · "${line.length > SUBJECT_MAX_LENGTH ? `${line.slice(0, SUBJECT_MAX_LENGTH - 1)}…` : line}"`;

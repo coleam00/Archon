@@ -54,6 +54,7 @@ import type { ApprovalContext } from '@archon/workflows/schemas/workflow-run';
 import type { ProviderEventRecord } from '@archon/workflows/schemas/provider-event';
 import {
   dashboardWorkflowRunSchema as apiDashboardWorkflowRunSchema,
+  listedWorkflowRunSchema,
   workflowRunDetailSchema,
   workflowRunSchema as apiWorkflowRunSchema,
 } from './schemas/workflow.schemas';
@@ -1031,6 +1032,53 @@ describe('GET /api/dashboard/runs', () => {
       ['issue-3', '#3 Version history for jellies'],
       ['issue-3', null],
     ]);
+  });
+
+  test('serves why a binding started each run: its binding, source, item and the run it followed', async () => {
+    const run = makeDashboardWorkflowRun(MOCK_RUNNING_RUN);
+    const origins = [
+      {
+        ...run,
+        id: 'run-ended',
+        item_key: 'issue-3',
+        start_origin: {
+          bindingId: 'after-plan',
+          cause: {
+            kind: 'run_ended' as const,
+            runId: 'run-before',
+            sourceInstanceId: 'after-plan',
+          },
+        },
+      },
+      {
+        ...run,
+        id: 'run-item',
+        item_key: 'issue-4',
+        start_origin: {
+          bindingId: 'research-lane',
+          cause: { kind: 'receipt' as const, receiptId: 'r-1', sourceInstanceId: 'research-lane' },
+        },
+      },
+      {
+        ...run,
+        id: 'run-none',
+        start_origin: {
+          bindingId: 'nightly',
+          cause: { kind: 'receipt' as const, receiptId: 'r-2', sourceInstanceId: 'cron-nightly' },
+        },
+      },
+      { ...run, id: 'run-hand' },
+    ];
+    mockListDashboardRuns.mockImplementationOnce(async () =>
+      makeDashboardRunsResult({ runs: origins })
+    );
+    const body = z
+      .object({ runs: z.array(listedWorkflowRunSchema) })
+      .parse(await (await makeApp().app.request('/api/dashboard/runs')).json());
+    expect(body.runs.map(listed => [listed.id, listed.item_key, listed.start_origin])).toEqual(
+      origins.map(origin => [origin.id, origin.item_key, origin.start_origin])
+    );
+    expect(body.runs.at(-1)?.start_origin).toBeNull();
   });
 
   test("serves each run's owner observation on the dashboard list and the run detail", async () => {

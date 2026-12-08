@@ -525,6 +525,8 @@ export async function createFileWorkflowStore(
     listRunFailures: async () => [],
     listWorkflowRuns: async options => {
       const result = await query('all', view => view.listWorkflowRuns(options));
+      // Reads receipt documents only, not the bindings and requests `getStartReceipt` inspects.
+      const admission = createAdmissionTransaction(root);
       result.runs = await Promise.all(
         result.runs.map(async run => {
           const events = await eventsFor([run.id]);
@@ -541,7 +543,7 @@ export async function createFileWorkflowStore(
             .at(-1);
           // The receipt stays the one owner of why a start happened; this only reads it.
           const origin = readResourceStartOrigin(run.metadata);
-          const receipt = origin ? await store.getStartReceipt(origin.receiptId) : null;
+          const receipt = origin ? await admission.receipt(origin.receiptId) : null;
           return {
             ...run,
             start_origin: origin

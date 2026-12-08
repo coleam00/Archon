@@ -1,0 +1,63 @@
+import { describe, expect, test } from 'bun:test';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { MemoryRouter } from 'react-router';
+import type { Run } from '../primitives/run';
+import { RunsFeed, type RunsFeedProps } from './RunsFeed';
+import { activeRuns, visible } from './run-views.test-fixtures';
+
+const { keyOnlyRun, noItemRun } = activeRuns();
+
+const ORIGIN: NonNullable<Run['startOrigin']> = {
+  bindingId: 'research-lane',
+  cause: { kind: 'receipt', receiptId: 'r-1', sourceInstanceId: 'manual-research' },
+};
+const LABEL = 'binding research-lane · trigger manual-research';
+
+function feed(runs: Run[], view: RunsFeedProps['view']): string {
+  return visible(
+    renderToStaticMarkup(
+      <MemoryRouter>
+        <RunsFeed
+          runs={runs}
+          showProject={false}
+          draftProject={null}
+          selectedRunId={null}
+          recentLabel="Recent"
+          view={view}
+          expanded={false}
+          notice={null}
+        />
+      </MemoryRouter>
+    )
+  );
+}
+
+describe('a run a binding started with no message', () => {
+  const onItem: Run = { ...keyOnlyRun, id: 'run-item', userMessage: '', startOrigin: ORIGIN };
+  const noItem: Run = { ...noItemRun, id: 'run-none', userMessage: '', startOrigin: ORIGIN };
+  const ended: Run = {
+    ...onItem,
+    id: 'run-ended',
+    itemKey: 'issue-43',
+    status: 'completed',
+    finishedAt: '2026-09-01T10:05:00.000Z',
+  };
+
+  for (const view of ['cards', 'rows'] as const)
+    test(`names its item and why it started, running or ended, in ${view}`, () => {
+      const text = feed([onItem, noItem, ended], view);
+
+      expect(text).toContain('issue-42');
+      expect(text).toContain('issue-43');
+      // The running run on an item, the one on none, and the ended run.
+      expect(text.split(LABEL)).toHaveLength(4);
+    });
+
+  for (const view of ['cards', 'rows'] as const)
+    test(`a run with a message shows the message, not why it started, in ${view}`, () => {
+      const text = feed([{ ...noItem, userMessage: 'Implement the change' }], view);
+
+      expect(text).toContain('Implement the change');
+      expect(text).not.toContain('binding research-lane');
+    });
+});

@@ -7415,7 +7415,6 @@ export interface components {
       codebase_name: string | null;
       item_key: string | null;
       item_title: string | null;
-      start_origin: components['schemas']['RunStartOrigin'];
       platform_type: string | null;
       worker_platform_id: string | null;
       parent_platform_id: string | null;
@@ -8384,10 +8383,6 @@ export interface components {
       /** Format: date-time */
       since: string;
     };
-    RunStartOrigin: {
-      bindingId: string;
-      cause: components['schemas']['StartCause'] | (never | null);
-    } | null;
     /** @description What an active run is doing: its steps, when it last recorded anything (the later of its heartbeat and its newest event), its last agent message and its branch. */
     RunProgress: {
       steps: {
@@ -13151,7 +13146,7 @@ export interface components {
       needs: 'answer' | 'look' | 'nothing';
     };
     DashboardRunsResponse: {
-      runs: components['schemas']['DashboardWorkflowRun'][];
+      runs: components['schemas']['ListedWorkflowRun'][];
       total: number;
       counts: {
         all: number;
@@ -13163,6 +13158,13 @@ export interface components {
         paused: number;
       };
     };
+    ListedWorkflowRun: components['schemas']['DashboardWorkflowRun'] & {
+      start_origin: components['schemas']['RunStartOrigin'];
+    };
+    RunStartOrigin: {
+      bindingId: string;
+      cause: components['schemas']['StartCause'] | (never | null);
+    } | null;
     ConversationProcessingResponse: {
       active: number;
       maxConcurrent: number;

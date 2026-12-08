@@ -22,7 +22,7 @@ import {
 import { createMockLogger } from '../../test/mocks/logger';
 import type { Codebase, Conversation, Session, WorkflowRequest } from '../../types';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
-import type { DashboardWorkflowRun } from '../../schemas/workflow-run';
+import type { ListedWorkflowRun } from '../../schemas/workflow-run';
 import type {
   CleanupOperationResult,
   MergedCleanupOutcome,
@@ -177,9 +177,7 @@ export const EMPTY_DASHBOARD_COUNTS = {
   paused: 0,
 };
 
-export function makeDashboardRun(
-  overrides: Partial<DashboardWorkflowRun> = {}
-): DashboardWorkflowRun {
+export function makeDashboardRun(overrides: Partial<ListedWorkflowRun> = {}): ListedWorkflowRun {
   return {
     ...makeWorkflowRun(),
     codebase_name: 'Archon',

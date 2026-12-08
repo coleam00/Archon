@@ -1,7 +1,7 @@
 // @archon-test-isolated
 import type { RunActor } from '../operations/run-authorization';
 import { describe, test, expect, mock, beforeEach } from 'bun:test';
-import type { DashboardWorkflowRun } from '@archon/workflows/schemas/workflow-run-listing';
+import type { ListedWorkflowRun } from '@archon/workflows/schemas/workflow-run-listing';
 import { pausedAttentionWait, type WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import type {
   ApprovalOperationResult,
@@ -185,7 +185,7 @@ function makeRun(overrides: Partial<WorkflowRun> = {}): WorkflowRun {
   };
 }
 
-function makeDashboardRun(): DashboardWorkflowRun {
+function makeDashboardRun(): ListedWorkflowRun {
   return {
     ...makeRun(),
     codebase_name: null,

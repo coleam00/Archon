@@ -727,6 +727,13 @@ describe('workflowRunsCommand', () => {
           listedRun('run-hand', 'assist', null, {
             user_message: 'Fix the login redirect\nwith more detail below',
           }),
+          listedRun('run-both', 'review', null, {
+            user_message: 'Retry the flaky build',
+            start_origin: {
+              bindingId: 'nightly',
+              cause: { kind: 'receipt', receiptId: 'r-y', sourceInstanceId: 'cron-nightly' },
+            },
+          }),
           listedRun('run-noit', 'review', null, {
             start_origin: {
               bindingId: 'nightly',
@@ -749,6 +756,9 @@ describe('workflowRunsCommand', () => {
           expect(row).toContain('wiz-lane-research · binding wiz-lane-research  (');
         }
         expect(rowOf(rows, 'run-hand')).toContain('assist · "Fix the login redirect"');
+        // A run with a message shows it, even when a binding started it.
+        expect(rowOf(rows, 'run-both')).toContain('review · "Retry the flaky build"');
+        expect(rowOf(rows, 'run-both')).not.toContain('binding');
         expect(rowOf(rows, 'run-noit')).toContain(
           'review · binding nightly · trigger cron-nightly'
         );

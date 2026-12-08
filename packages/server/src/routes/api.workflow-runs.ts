@@ -184,13 +184,14 @@ export function registerDashboardRunsRoute(app: OpenAPIHono): void {
       return c.json({
         ...result,
         runs: await Promise.all(
-          result.runs.map(async run =>
-            toApiDashboardWorkflowRun(
+          result.runs.map(async run => ({
+            ...toApiDashboardWorkflowRun(
               run,
               await observeRunOwner(store, run),
               progress.get(run.id) ?? null
-            )
-          )
+            ),
+            start_origin: run.start_origin,
+          }))
         ),
       });
     } catch (error) {

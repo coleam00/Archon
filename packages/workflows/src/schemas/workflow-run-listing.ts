@@ -32,11 +32,6 @@ export const dashboardWorkflowRunSchema = workflowRunSchema.extend({
    * engine never derives it from the key or reads a forge for it.
    */
   item_title: z.string().nullable(),
-  /**
-   * Why a binding-started run started (see `runStartOriginSchema`). Null for a run no binding
-   * started. Read from the run's start receipt for display, where the run has no message.
-   */
-  start_origin: runStartOriginSchema.nullable(),
   platform_type: z.string().nullable(),
   worker_platform_id: z.string().nullable(),
   parent_platform_id: z.string().nullable(),
@@ -56,6 +51,21 @@ export const dashboardWorkflowRunSchema = workflowRunSchema.extend({
 });
 
 export type DashboardWorkflowRun = z.infer<typeof dashboardWorkflowRunSchema>;
+
+/**
+ * A run as the dashboard list (`listWorkflowRuns`) serves it: a dashboard row and, for a run a
+ * binding started, why it started. Only this list reads start receipts; the attention rows,
+ * which route notices and count the queue, do not.
+ */
+export const listedWorkflowRunSchema = dashboardWorkflowRunSchema.extend({
+  /**
+   * Why a binding started the run (see `runStartOriginSchema`). Null for a run no binding
+   * started. Read from the run's start receipt for display, where the run has no message.
+   */
+  start_origin: runStartOriginSchema.nullable(),
+});
+
+export type ListedWorkflowRun = z.infer<typeof listedWorkflowRunSchema>;
 
 /**
  * A run's active nodes as status text names them: a queued node says which provider's slot it
@@ -96,7 +106,7 @@ export type ListDashboardRunsOptions = z.infer<typeof listDashboardRunsOptionsSc
 // ---------------------------------------------------------------------------
 
 export const dashboardRunsResultSchema = z.object({
-  runs: z.array(dashboardWorkflowRunSchema),
+  runs: z.array(listedWorkflowRunSchema),
   total: z.number(),
   counts: z.object({
     all: z.number(),

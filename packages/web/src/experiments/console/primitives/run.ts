@@ -39,7 +39,7 @@ export interface Run {
    * binding started, and for one this client did not read from a dashboard list. Display
    * only: never written into `userMessage`, which rerun and search keep reading.
    */
-  startOrigin?: components['schemas']['DashboardWorkflowRun']['start_origin'];
+  startOrigin?: components['schemas']['ListedWorkflowRun']['start_origin'];
   /**
    * What an active run is doing, as the dashboard list serves it. Null or absent for a run
    * that is not running or paused, one whose node records the server could not read, and
@@ -210,7 +210,6 @@ type RawWorkflowRun = Pick<
       | 'codebase_name'
       | 'item_key'
       | 'item_title'
-      | 'start_origin'
       | 'platform_type'
       | 'active_nodes'
       | 'queued_nodes'
@@ -219,6 +218,7 @@ type RawWorkflowRun = Pick<
       | 'progress'
     >
   > &
+  Partial<Pick<components['schemas']['ListedWorkflowRun'], 'start_origin'>> &
   Partial<
     Pick<
       DetailRun,

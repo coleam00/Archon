@@ -542,7 +542,6 @@ export const dashboardWorkflowRunSchema = coreDashboardWorkflowRunSchema
     attention: nullableRunAttentionSchema,
     operator_pause: operatorPauseFieldSchema,
     owner_observation: ownerObservationSchema,
-    start_origin: startOriginFieldSchema,
     /**
      * Null for a run that is not running or paused, on the attention list, and for a run
      * whose node records could not be read.
@@ -554,6 +553,11 @@ export const dashboardWorkflowRunSchema = coreDashboardWorkflowRunSchema
     last_activity_at: z.string().nullable(),
   })
   .openapi('DashboardWorkflowRun');
+
+/** A run as `GET /api/dashboard/runs` lists it: a dashboard row and why a binding started it. */
+export const listedWorkflowRunSchema = dashboardWorkflowRunSchema
+  .extend({ start_origin: startOriginFieldSchema })
+  .openapi('ListedWorkflowRun');
 
 /**
  * GET /api/runs/attention query. A server has no working directory, so without
@@ -769,7 +773,7 @@ export const labelAttentionResponseSchema = z
 /** GET /api/dashboard/runs response. */
 export const dashboardRunsResponseSchema = z
   .object({
-    runs: z.array(dashboardWorkflowRunSchema),
+    runs: z.array(listedWorkflowRunSchema),
     total: z.number(),
     counts: z.object({
       all: z.number(),

@@ -17,7 +17,7 @@ import {
 } from './metrics';
 import type { WorkflowEventRow } from './schemas/workflow-event';
 import type { WorkflowRun } from './schemas/workflow-run';
-import type { DashboardWorkflowRun } from './schemas/workflow-run-listing';
+import type { ListedWorkflowRun } from './schemas/workflow-run-listing';
 import type { MetricRecordRow } from './store';
 
 const window: Pick<MetricsQuery, 'since' | 'until'> = {
@@ -76,7 +76,7 @@ function event(
   };
 }
 
-function listed(run: WorkflowRun): DashboardWorkflowRun {
+function listed(run: WorkflowRun): ListedWorkflowRun {
   return {
     ...run,
     codebase_name: null,

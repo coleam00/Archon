@@ -114,7 +114,9 @@ test('a binding run on no item names its binding and the trigger that fired it',
 });
 
 test('a run with a message shows the message, not why it started', () => {
-  const row = rowText('Fix the login redirect', LANE);
-  expect(row).toContain('Fix the login redirect');
-  expect(row).not.toContain('binding');
+  for (const origin of [LANE, null]) {
+    const row = rowText('Fix the login redirect', origin);
+    expect(row).toContain('Fix the login redirect');
+    expect(row).not.toContain('binding');
+  }
 });
