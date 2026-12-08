@@ -73,7 +73,7 @@ describe('summarizeOverlayChanges', () => {
 describe('applyOverlayChanges', () => {
   test('mounts the host root read-WRITE and counts written + deleted', async () => {
     const docker = fakeDocker({
-      stdout: records(['W', 'a.txt'], ['W', 'b.txt'], ['D', 'c.txt']),
+      stdout: records(['A', 'a.txt'], ['M', 'b.txt'], ['D', 'c.txt']),
       stderr: '',
     });
     const summary = await applyOverlayChanges(docker, TARGET);
@@ -88,7 +88,7 @@ describe('applyOverlayChanges', () => {
     'a partial apply failure reports %s confirmed paths without understating mutations',
     async count => {
       const cause = Object.assign(new Error('cp: No space left on device'), {
-        stdout: count ? records(['W', 'a.txt'], ['W', 'b.txt']) : '',
+        stdout: count ? records(['A', 'a.txt'], ['M', 'b.txt']) : '',
         stderr: 'cp: No space left on device',
         code: 23,
       });
@@ -110,7 +110,7 @@ describe('applyOverlayChanges', () => {
 
   test('surfaces helper stderr as warnings', async () => {
     const docker = fakeDocker({
-      stdout: records(['W', 'a.txt']),
+      stdout: records(['A', 'a.txt']),
       stderr: 'skipped opaque dir foo/',
     });
     const summary = await applyOverlayChanges(docker, TARGET);

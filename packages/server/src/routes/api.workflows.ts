@@ -8,12 +8,9 @@ import * as codebaseDb from '@archon/core/db/codebases';
 import { registeredProjectForPath } from '@archon/core/services/codebase-checkout-resolver';
 import { readActorAiPrefs } from '@archon/core/operations/execution-user-ai-prefs';
 import { requireUserAiPrefs } from '@archon/core/db/user-ai-prefs-store';
-import { findCommandFiles } from '@archon/core/utils/commands';
 import {
   getWorkflowFolderSearchPaths,
-  getCommandFolderSearchPaths,
   getBundledWorkflowsPath,
-  getHomeCommandsPath,
   getHomeWorkflowsPath,
   isPathInside,
 } from '@archon/paths';
@@ -25,7 +22,7 @@ import { resolveWorkflowName } from '@archon/workflows/router';
 import { isValidWorkflowName } from '@archon/workflows/command-validation';
 import { validateWorkflowResources, type ValidationIssue } from '@archon/workflows/validator';
 import { workflowValidationConfig } from '@archon/workflows/validation-config';
-import { BUNDLED_COMMANDS, isBinaryBuild } from '@archon/workflows/defaults';
+import { isBinaryBuild } from '@archon/workflows/defaults';
 import { resolveRunActor } from './api-request-auth';
 import {
   apiError,
@@ -56,7 +53,6 @@ import {
   getWorkflowResponseSchema,
   saveWorkflowBodySchema,
   deleteWorkflowResponseSchema,
-  commandListResponseSchema,
   workflowSourceSchema,
 } from './schemas/workflow.schemas';
 import { errorSchema } from './schemas/common.schemas';
@@ -98,12 +94,6 @@ const cwdQuerySchema = z.object({
 });
 const workflowTargetQuerySchema = cwdQuerySchema.extend({
   source: z.enum(['project', 'global']).optional(),
-});
-const commandsQuerySchema = z.object({
-  cwd: z.string().optional().openapi({
-    description:
-      "A path inside a registered project, whose root's commands are listed. Without it, the first registered project's.",
-  }),
 });
 
 const getWorkflowsRoute = createRoute({
@@ -204,21 +194,6 @@ const deleteWorkflowRoute = createRoute({
   },
 });
 
-const getCommandsRoute = createRoute({
-  method: 'get',
-  path: '/api/commands',
-  tags: ['Commands'],
-  summary: 'List available command names for the workflow node palette',
-  request: { query: commandsQuerySchema },
-  responses: {
-    200: {
-      content: { 'application/json': { schema: commandListResponseSchema } },
-      description: 'OK',
-    },
-    400: workflowBadRequest,
-    500: jsonError('Server error'),
-  },
-});
 /**
  * The root (`default_cwd`) of the registered project `cwd` is in, or why it is refused.
  * Membership is the resolver's, as everywhere else in Archon: `~`, symlinks and linked
@@ -563,43 +538,6 @@ async function deleteWorkflowFiles(
   return apiError(c, 404, `Workflow not found: ${name}`);
 }
 
-/** Command names in `dirPath`; a folder that does not exist yet has none. */
-async function listCommandNames(dirPath: string): Promise<string[]> {
-  try {
-    return (await findCommandFiles(dirPath)).map(file => file.commandName);
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return [];
-    throw err;
-  }
-}
-
-/** Every command name with the source that defines it: bundled < global < project. */
-async function collectCommandSources(
-  workingDir: string | undefined
-): Promise<Map<string, WorkflowSource>> {
-  const commandMap = new Map<string, WorkflowSource>();
-  for (const name of Object.keys(BUNDLED_COMMANDS)) commandMap.set(name, 'bundled');
-
-  try {
-    for (const name of await listCommandNames(getHomeCommandsPath())) {
-      commandMap.set(name, 'global');
-    }
-  } catch (err) {
-    getLog().error({ err }, 'commands.list_home_failed');
-  }
-
-  if (!workingDir) return commandMap;
-  for (const folder of getCommandFolderSearchPaths()) {
-    const dirPath = join(workingDir, folder);
-    try {
-      for (const name of await listCommandNames(dirPath)) commandMap.set(name, 'project');
-    } catch (err) {
-      getLog().error({ err, dirPath }, 'commands.list_project_failed');
-    }
-  }
-  return commandMap;
-}
-
 export function registerWorkflowListRoute(app: OpenAPIHono): void {
   const registerOpenApiRoute = openApiRouteRegistrar(app);
 
@@ -745,29 +683,6 @@ export function registerWorkflowDefinitionRoutes(app: OpenAPIHono): void {
       }
       getLog().error({ err, name }, 'workflow.delete_failed');
       return apiError(c, 500, 'Failed to delete workflow');
-    }
-  });
-
-  // GET /api/commands - List available command names for the workflow node palette
-  registerOpenApiRoute(getCommandsRoute, async c => {
-    try {
-      // Commands keep their optional cwd: without one, the first registered project's.
-      const { cwd } = getValidatedQuery(c, commandsQuerySchema);
-      let root: string | undefined;
-      if (cwd) {
-        const project = await resolveProjectRoot(cwd);
-        if ('refused' in project) return refuseCwd(c, project.refused);
-        root = project.root;
-      } else {
-        root = (await codebaseDb.listCodebases())[0]?.default_cwd;
-      }
-      const commandMap = await collectCommandSources(root);
-      const commands = Array.from(commandMap.entries()).map(([name, source]) => ({ name, source }));
-      return c.json({ commands });
-    } catch (error) {
-      const err = error instanceof Error ? error : new Error(String(error));
-      getLog().error({ err }, 'commands.list_failed');
-      return apiError(c, 500, 'Failed to list commands');
     }
   });
 }

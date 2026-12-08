@@ -22,6 +22,7 @@ import type {
   MergedConfig,
   SafeConfig,
   AssistantDefaults,
+  AssistantDefaultsConfig,
   ClaudeProviderDefaults,
   CodexProviderDefaults,
   PiProviderDefaults,
@@ -35,13 +36,7 @@ import {
   validateProviderConcurrencyConfig,
 } from './config-validation';
 import { patchYamlText, yamlTextReadsAs } from './config-yaml-patch';
-import {
-  applyEnvOverrides,
-  getDefaults,
-  mergeAssistantDefaults,
-  mergeGlobalConfig,
-  mergeRepoConfig,
-} from './config-merge';
+import { applyEnvOverrides, getDefaults, mergeGlobalConfig, mergeRepoConfig } from './config-merge';
 
 // Wrapper functions for file I/O - allows mocking without polluting fs/promises globally
 export async function readConfigFile(path: string): Promise<string> {
@@ -510,22 +505,23 @@ function applyGlobalConfigUpdates(
   return merged;
 }
 
+/**
+ * Merge an assistants patch into what is on disk. Only the patched providers change; every
+ * other entry is kept exactly as written, including a `null` slot or one validation then
+ * refuses, so saving one provider's model never rewrites another provider's setting.
+ */
 function mergeAssistantsUpdate(
   current: GlobalConfig,
   patch: NonNullable<GlobalConfigUpdates['assistants']>
-): AssistantDefaults {
-  const assistants = mergeAssistantDefaults(
-    mergeAssistantDefaults(getDefaults().assistants, current.assistants),
-    patch
-  );
-  // mergeAssistantDefaults skips a non-object slot, which would let the
-  // built-in default silently replace it. Keep what is on disk for every
-  // provider the patch does not touch so validation refuses it.
-  if (isConfigRecord(current.assistants)) {
-    for (const [provider, existing] of Object.entries(current.assistants)) {
-      if (existing === null || isConfigRecord(existing)) continue;
-      if (patch[provider] === undefined) assistants[provider] = existing;
-    }
+): AssistantDefaultsConfig {
+  const onDisk: AssistantDefaultsConfig = isConfigRecord(current.assistants)
+    ? current.assistants
+    : {};
+  const assistants: AssistantDefaultsConfig = { ...onDisk };
+  for (const [provider, update] of Object.entries(patch)) {
+    if (!update) continue;
+    const existing = onDisk[provider];
+    assistants[provider] = { ...(isConfigRecord(existing) ? existing : {}), ...update };
   }
   return assistants;
 }

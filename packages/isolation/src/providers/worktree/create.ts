@@ -49,9 +49,9 @@ import { releaseSetupLock, rollBackOnFailure } from './setup-lock';
 import {
   CREATION_MARKER,
   GIT_OPERATION_TIMEOUT_MS,
-  directoryExists,
   getForkReviewBranch,
   getLog,
+  pathExists,
   setupLockReasonFor,
 } from './shared';
 
@@ -89,7 +89,7 @@ export async function createWorktreeEnvironment(
     request.configRoot ?? request.canonicalRepoPath,
     loadConfig
   );
-  validateWorktreeConfig(repoConfig);
+  validateWorktreeConfig(repoConfig, request.canonicalRepoPath);
   // Here, not in validateWorktreeConfig: core's global config load calls that,
   // and a Windows refusal there would stop every config load.
   assertLinkFilesSupported(repoConfig?.linkFiles);
@@ -187,10 +187,10 @@ async function createWorktree(
   setupExecutor?: WorktreeSetupExecutor
 ): Promise<WorktreeCreationResult> {
   const repoPath = request.canonicalRepoPath;
-  if (await directoryExists(worktreePath)) {
+  if (await pathExists(worktreePath)) {
     throw new IsolationFailure(
       'path_exists',
-      `Cannot create worktree at ${worktreePath}: a pre-existing directory occupies this path. ` +
+      `Cannot create worktree at ${worktreePath}: something already occupies this path (a directory, file or link). ` +
         'It is not a worktree Archon created, so Archon leaves it intact; remove or move it, then retry.'
     );
   }

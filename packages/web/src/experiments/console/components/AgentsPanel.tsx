@@ -15,11 +15,11 @@ import { AgentCredentialCard } from './AgentCredentialCard';
  * GET /api/auth/providers (#1955), shared with the tier/alias readiness hints
  * via the `K.providerConnections` cache key.
  *
- * Renders `null` on a 401 (no web identity — solo-PAT or logged out; the
- * endpoint is requireWebUser-gated, known limitation for now). With per-user
- * keys disabled (`enabled: false`, no TOKEN_ENCRYPTION_KEY) the cards still
- * render as install-level status (install env / ambient detection) — only the
- * connect affordances hide.
+ * Renders `null` on a 401 (an install that distinct users reach, and this
+ * request has no identity). When the caller cannot connect credentials
+ * (`enabled: false`: per-user keys off, or a solo request without an identity)
+ * the cards still render as install-level status (install env / ambient
+ * detection) — only the connect affordances hide.
  */
 export function AgentsPanel(): ReactElement | null {
   const { data, error } = useEntity<ProviderKeyList>(K.providerConnections, skill.listProviderKeys);
@@ -27,8 +27,7 @@ export function AgentsPanel(): ReactElement | null {
   // returns [] when the catalog can't load, and a fetch error means no counts.
   const { data: piModels } = useEntity<PiModelInfo[]>(K.piModels, skill.listPiModels);
 
-  // 401 = no web identity: nothing per-user to manage and the grouped matrix
-  // is unavailable (gated endpoint) → hide, matching the previous panel.
+  // 401 = an identified install and no identity: nothing to show this caller.
   if (error instanceof HttpError && error.status === 401) return null;
   if (error !== undefined) {
     return (
@@ -61,8 +60,8 @@ export function AgentsPanel(): ReactElement | null {
         </p>
         {!data.enabled ? (
           <p className="font-mono text-console-11 text-text-tertiary">
-            Per-user credentials are disabled on this install (no TOKEN_ENCRYPTION_KEY) — showing
-            install-level status only.
+            Connecting a credential needs a signed-in user and per-user keys on this install —
+            showing install-level status only.
           </p>
         ) : null}
         {agents.length === 0 ? (

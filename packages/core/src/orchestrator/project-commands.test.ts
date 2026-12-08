@@ -38,7 +38,7 @@ import {
   mockUpdateConversation,
   operator,
 } from '../test/orchestrator-agent-harness';
-import { handleRegisterProject } from './project-commands';
+import { handleRegisterProject, handleRemoveProject } from './project-commands';
 import { handleMessage } from './orchestrator-agent';
 import { buildOrchestratorSystemAppend } from './prompt-builder';
 
@@ -78,11 +78,9 @@ describe('handleMessage — /setproject dispatch', () => {
   }
 
   test.each([
-    ['an exact', 'my-app', 'my-app'],
-    ['a case-insensitive', 'My-App', 'my-app'],
-    ['a prefix', 'my-website', 'my-web'],
-    ['a substring', 'archon-my-api', 'my-api'],
-  ])('binds the conversation by %s match and clears its worktree', async (_m, name, arg) => {
+    ['its exact name', 'my-app', 'my-app'],
+    ['its id', 'my-app', 'id-my-app'],
+  ])('binds the conversation by %s and clears its worktree', async (_m, name, arg) => {
     mockGetOrCreateConversation.mockImplementation(() =>
       Promise.resolve(
         makeConversation({
@@ -257,22 +255,6 @@ describe('handleMessage — /setproject dispatch', () => {
     expect(msg).toContain('/register-project');
   });
 
-  test('returns ambiguity message on multiple prefix matches', async () => {
-    mockListCodebases.mockImplementation(() =>
-      Promise.resolve([makeNamedCodebase('app-backend'), makeNamedCodebase('app-frontend')])
-    );
-    mockParseCommand.mockReturnValue({ command: 'setproject', args: ['app'] });
-
-    const platform = makePlatform();
-    await handleMessage(platform, 'conv-1', '/setproject app', { actor: operator });
-
-    expect(mockUpdateConversation).not.toHaveBeenCalled();
-    const msg = (platform.sendMessage as ReturnType<typeof mock>).mock.calls[0]?.[1] as string;
-    expect(msg).toContain('Ambiguous');
-    expect(msg).toContain('app-backend');
-    expect(msg).toContain('app-frontend');
-  });
-
   test('returns usage message when no args', async () => {
     mockParseCommand.mockReturnValue({ command: 'setproject', args: [] });
 
@@ -339,6 +321,79 @@ describe('handleMessage — /update-project dispatch', () => {
     expect(msg).toContain('database error');
     expect(msg).toContain('try again');
     expect(msg).not.toContain('removed');
+  });
+});
+
+// ─── Project references: id, then exact name; a shared name is refused ────────
+
+describe('handleMessage — project references on /setproject, /update-project, /remove-project', () => {
+  const acmeWeb = makeNamedCodebase('acme/web');
+  const twin = { ...makeNamedCodebase('acme/web'), id: 'id-twin', default_cwd: '/repos/twin' };
+
+  beforeEach(() => {
+    mockGetOrCreateConversation.mockReset();
+    mockGetOrCreateConversation.mockImplementation(() =>
+      Promise.resolve(makeConversation({ codebase_id: null }))
+    );
+    mockGetActiveSession.mockReset();
+    mockGetActiveSession.mockImplementation(() => Promise.resolve(null));
+    mockListCodebases.mockReset();
+    mockUpdateConversation.mockReset();
+    mockUpdateConversation.mockImplementation(() => Promise.resolve());
+    mockUpdateCodebase.mockReset();
+    mockUpdateCodebase.mockImplementation(() => Promise.resolve());
+    mockDeleteCodebase.mockClear();
+    mockParseCommand.mockReset();
+  });
+
+  async function send(command: string, args: string[]): Promise<string> {
+    mockParseCommand.mockReturnValue({ command, args });
+    const platform = makePlatform();
+    await handleMessage(platform, 'conv-1', `/${command} ${args.join(' ')}`, { actor: operator });
+    return (platform.sendMessage as ReturnType<typeof mock>).mock.calls[0]?.[1] as string;
+  }
+
+  function nothingChanged(): void {
+    expect(mockUpdateConversation).not.toHaveBeenCalled();
+    expect(mockUpdateCodebase).not.toHaveBeenCalled();
+    expect(mockDeleteCodebase).not.toHaveBeenCalled();
+  }
+
+  const surfaces: [string, (ref: string) => string[]][] = [
+    ['setproject', ref => [ref]],
+    ['update-project', ref => [ref, '/']],
+    ['remove-project', ref => [ref]],
+  ];
+
+  test.each(surfaces)('/%s: a name part is not found', async (command, args) => {
+    mockListCodebases.mockResolvedValue([acmeWeb, makeNamedCodebase('web-tools')]);
+    expect(await send(command, args('web'))).toContain('"web" not found');
+    nothingChanged();
+  });
+
+  test.each(surfaces)('/%s: a shared name is refused, listing both ids', async (command, args) => {
+    mockListCodebases.mockResolvedValue([acmeWeb, twin]);
+    const reply = await send(command, args('acme/web'));
+    expect(reply).toContain('id-acme/web');
+    expect(reply).toContain('id-twin');
+    expect(reply).toContain('<id>');
+    nothingChanged();
+  });
+
+  test('an id resolves on each command', async () => {
+    mockListCodebases.mockResolvedValue([acmeWeb, twin]);
+    await send('setproject', ['id-twin']);
+    expect(mockUpdateConversation).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.objectContaining({ codebase_id: 'id-twin' })
+    );
+    expect(await send('update-project', ['id-twin', '/'])).toContain('"acme/web" updated');
+    expect(mockUpdateCodebase).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'id-twin' }),
+      expect.anything()
+    );
+    await send('remove-project', ['id-twin']);
+    expect(mockDeleteCodebase).toHaveBeenCalledWith('id-twin');
   });
 });
 
@@ -536,6 +591,14 @@ describe('handleMessage — legacy registration recovery', () => {
     expect(messages).toContain('container-one');
     expect(messages).toContain('archon isolation cleanup 0');
     expect(messages).not.toContain('removed.');
+  });
+
+  test('remove-project rethrows an unexpected error instead of replying with it', async () => {
+    mockListCodebases.mockResolvedValue([makeNamedCodebase('my-app')]);
+    mockParseCommand.mockReturnValue({ command: 'remove-project', args: ['my-app'] });
+    const unexpected = new Error('internal: connection reset by peer');
+    mockDeleteCodebase.mockRejectedValueOnce(unexpected);
+    await expect(handleRemoveProject('/remove-project my-app')).rejects.toBe(unexpected);
   });
 
   test('update and removal remain available for legacy registrations', async () => {

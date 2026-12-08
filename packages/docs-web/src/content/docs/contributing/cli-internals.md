@@ -273,14 +273,18 @@ archon isolation cleanup [days] (default: 7)
   │
   ├─ findStaleEnvironments(days)
   │    └─ Filter provider = 'worktree'
-  │         └─ For each stale worktree:
-  │              ├─ Skip environments owned by resumable runs
-  │              ├─ Skip any with a commit no ref the remote advertises reaches
-  │              │    (getCleanupRunLock; one fetch and ls-remote per repository, never tracking refs)
-  │              └─ withCheckoutRemoval (removal claim, the checkout lease)
-  │                   ├─ Skip if anything holds it now (holder read inside the claim)
-  │                   └─ provider.destroy(path, options)
-  │                        └─ Mark destroyed only after complete removal
+  │         └─ For each stale worktree, the same owners as the server's stale sweep:
+  │              ├─ checkRemoval (stale settlement)
+  │              │    ├─ Skip any with uncommitted changes
+  │              │    ├─ Skip environments owned by resumable runs
+  │              │    └─ Skip any with a commit no ref the remote advertises reaches
+  │              │         (one fetch and ls-remote per repository, never tracking refs)
+  │              ├─ removeEnvironment (removal claim, the checkout lease)
+  │              │    ├─ Skip if anything holds it now (holder read inside the claim)
+  │              │    ├─ Skip if uncommitted changes appeared since the check
+  │              │    └─ provider.destroy; mark destroyed only after complete removal
+  │              └─ Print its typed outcome: removed is Cleaned, refused or held is Skipped,
+  │                   incomplete is Failed
   │
   └─ cleanupContainerEnvironments(days), even when no worktrees are stale
        ├─ Skip containers owned by resumable runs
@@ -300,9 +304,10 @@ archon isolation cleanup [days] (default: 7)
    sweep them; otherwise it judges each environment as below.
 2. `judgeBranchForRemoval` first gathers its evidence: base ancestry and patch
    equivalence, requiring coverage of both the branch ref and worktree HEAD, then the
-   branch-name PR and the PRs associated with each tip (step 3). An open PR among them
-   produces `open-pr`, and a failed lookup `pr-unavailable`, before Git integration or
-   any PR can authorize removal. Then Git integration produces `merged`. A merged PR authorizes
+   PR evidence from `readBranchPrEvidence`, which `archon complete` also uses: the
+   branch-name PR (an open one when there is one, else the newest) and the PRs associated
+   with each tip (step 3). An open PR among them produces `open-pr`, and a failed lookup
+   `pr-unavailable`, before Git integration or any PR can authorize removal. Then Git integration produces `merged`. A merged PR authorizes
    removal only if its head covers every existing local tip: worktree HEAD and
    recorded branch ref (`isRevCoveredBy`). With neither tip left, its state suffices.
 3. `getPrsForCommit` discovers candidates from HEAD and then the branch tip, querying
@@ -343,7 +348,8 @@ archon isolation cleanup [days] (default: 7)
    registration. Every removal goes through the checkout lease (`withCheckoutRemoval`), which
    reads the checkout's holders again once its claim is committed, with the settlement's
    release of a failed run: a run, a start handed the checkout, or open asks or waits that
-   will hand it on, including one that appeared after `checkRemoval`, keeps the checkout.
+   will hand it on, including one that appeared after `checkRemoval`, keeps the checkout,
+   and the sweep reports it as skipped.
    From the claim on, every start onto the checkout is refused by one predicate
    (`claimCheckoutReleased`), read in the transaction that moves the run: a pending run's
    claim, a failed or paused run's resume, and a cancelled fan-out child's recovery. Each

@@ -16,12 +16,16 @@ import { parseWorkflowRunConfig } from '@archon/core/config';
 import * as messageDb from '@archon/core/db/messages';
 import { getArchonWorkspacesPath } from '@archon/paths';
 import { isValidWorkflowName } from '@archon/workflows/command-validation';
-import { TIER_NAMES, isTierName } from '@archon/workflows/model-validation';
 import type { RunModelOverrides } from '@archon/workflows/model-validation';
 import type { WorkflowRunConfigInput } from '@archon/workflows/schemas/run-config';
-import { type OrchestratorDispatch, persistUploadedFiles } from './api-message-dispatch';
+import {
+  formEntries,
+  type OrchestratorDispatch,
+  persistUploadedFiles,
+} from './api-message-dispatch';
 import { authorizeDispatchConversation } from './api-request-auth';
 import { apiError, getLog, jsonError, openApiRouteRegistrar } from './api-route-kit';
+import { formatValidationIssues } from './openapi-defaults';
 import {
   START_REFUSAL_STATUS,
   workflowRunLaunchErrorSchema,
@@ -97,83 +101,7 @@ const runWorkflowRoute = createRoute({
   },
 });
 
-/**
- * Validate a run request's declared-inputs map (#2554): a flat object whose every
- * value is a string, which is exactly the shape `readSubrunMetadata` will accept back
- * off the run row. Refuse anything else here rather than let it be persisted into a
- * shape the engine silently reads as absent.
- *
- * An empty object resolves to `undefined` so a caller sending `{}` is treated as
- * having supplied nothing, taking every declared default.
- */
-function parseRunInputsField(
-  raw: unknown
-): { ok: true; inputs?: Record<string, string> } | { ok: false; error: string } {
-  if (raw === undefined || raw === null) return { ok: true };
-  if (typeof raw !== 'object' || Array.isArray(raw)) {
-    return { ok: false, error: 'inputs must be an object mapping input names to strings' };
-  }
-  const entries = Object.entries(raw as Record<string, unknown>);
-  const badKey = entries.find(([, value]) => typeof value !== 'string')?.[0];
-  if (badKey !== undefined) {
-    return { ok: false, error: `inputs value for '${badKey}' must be a string` };
-  }
-  return {
-    ok: true,
-    inputs: entries.length > 0 ? (raw as Record<string, string>) : undefined,
-  };
-}
-
-function parseRunModelOverridesFields(
-  rawTiers: unknown,
-  rawAliases: unknown
-): { ok: true; overrides?: RunModelOverrides } | { ok: false; error: string } {
-  const parseMap = (
-    raw: unknown,
-    label: 'tiers' | 'aliases'
-  ): { ok: true; value?: Record<string, string> } | { ok: false; error: string } => {
-    if (raw === undefined || raw === null) return { ok: true };
-    if (typeof raw !== 'object' || Array.isArray(raw)) {
-      return { ok: false, error: `${label} must be an object mapping names to model specs` };
-    }
-    const entries = Object.entries(raw as Record<string, unknown>);
-    for (const [name, spec] of entries) {
-      if (typeof spec !== 'string' || spec.trim().length === 0) {
-        return { ok: false, error: `${label} value for '${name}' must be a non-empty string` };
-      }
-      if (label === 'tiers' && !isTierName(name)) {
-        return {
-          ok: false,
-          error: `Invalid tier '${name}'. Supported tiers: ${TIER_NAMES.join(', ')}`,
-        };
-      }
-      if (label === 'aliases' && !name.startsWith('@')) {
-        return { ok: false, error: `Alias '${name}' must start with '@'` };
-      }
-    }
-    return {
-      ok: true,
-      value: entries.length > 0 ? (raw as Record<string, string>) : undefined,
-    };
-  };
-
-  const tiers = parseMap(rawTiers, 'tiers');
-  if (!tiers.ok) return tiers;
-  const aliases = parseMap(rawAliases, 'aliases');
-  if (!aliases.ok) return aliases;
-  if (!tiers.value && !aliases.value) return { ok: true };
-  return {
-    ok: true,
-    overrides: {
-      ...(tiers.value ? { tiers: tiers.value } : {}),
-      ...(aliases.value ? { aliases: aliases.value } : {}),
-    } as RunModelOverrides,
-  };
-}
-
 type Parsed<T> = { ok: true; value: T } | { ok: false; error: string };
-
-type FormValue = string | File | (string | File)[];
 
 /** A launch request whose body passed validation; nothing is authorized or written yet. */
 interface RunLaunchRequest {
@@ -188,10 +116,6 @@ interface RunLaunchRequest {
   fileEntries: File[];
 }
 
-type RunLaunchOptions = Omit<RunLaunchRequest, 'conversationId' | 'message' | 'fileEntries'>;
-
-const CONFIG_PATH_REFUSAL = 'configPath is not supported; send validated config content';
-
 function parseInlineRunConfig(raw: unknown): Parsed<WorkflowRunConfigInput | undefined> {
   if (raw === undefined) return { ok: true, value: undefined };
   try {
@@ -201,138 +125,56 @@ function parseInlineRunConfig(raw: unknown): Parsed<WorkflowRunConfigInput | und
   }
 }
 
-/**
- * Decode a multipart field that carries an object JSON-encoded, since a form field can only be
- * a string. A malformed field is refused rather than ignored — silently dropping it would start
- * the run without the values the caller thought it sent.
- */
-function decodeFormJsonField(
-  raw: FormValue | undefined,
-  error: string,
-  logEvent: string,
-  logContext: Record<string, string>
-): Parsed<unknown> {
-  if (raw === undefined) return { ok: true, value: undefined };
-  if (typeof raw !== 'string') return { ok: false, error };
-  try {
-    return { ok: true, value: JSON.parse(raw) as unknown };
-  } catch (parseErr: unknown) {
-    getLog().warn({ err: parseErr, ...logContext }, logEvent);
-    return { ok: false, error };
-  }
+/** An empty or null map is not supplied: `inputs: {}` takes every declared default. */
+function nonEmpty<T extends object>(map: T | null | undefined): T | undefined {
+  return map && Object.keys(map).length > 0 ? map : undefined;
 }
 
-function parseMultipartRunOptions(
-  body: Record<string, FormValue>,
-  workflowName: string
-): Parsed<RunLaunchOptions> {
-  // Declared inputs (#2554).
-  const decodedInputs = decodeFormJsonField(
-    body.inputs,
-    'inputs must be a JSON-encoded object of string values',
-    'run_workflow.inputs_parse_failed',
-    { workflowName }
-  );
-  if (!decodedInputs.ok) return decodedInputs;
-  const inputs = parseRunInputsField(decodedInputs.value);
-  if (!inputs.ok) return inputs;
-
-  const decodeModelMap = (label: 'tiers' | 'aliases'): Parsed<unknown> =>
-    decodeFormJsonField(
-      body[label],
-      `${label} must be a JSON-encoded object`,
-      'run_workflow.model_overrides_parse_failed',
-      { workflowName, field: label }
-    );
-  const tiers = decodeModelMap('tiers');
-  if (!tiers.ok) return tiers;
-  const aliases = decodeModelMap('aliases');
-  if (!aliases.ok) return aliases;
-  const overrides = parseRunModelOverridesFields(tiers.value, aliases.value);
-  if (!overrides.ok) return overrides;
-
-  const decodedConfig = decodeFormJsonField(
-    body.config,
-    'config must be a JSON-encoded object',
-    'run_workflow.config_parse_failed',
-    { workflowName }
-  );
-  if (!decodedConfig.ok) return decodedConfig;
-  const runConfig = parseInlineRunConfig(decodedConfig.value);
+/**
+ * The request a checked body asks for. Config content is judged here by the core parser, the
+ * owner of raw config rules; every other body rule is the launch schemas'.
+ */
+function toLaunchRequest(
+  body: z.output<typeof workflowRunLaunchJsonSchema>,
+  fileEntries: File[]
+): Parsed<RunLaunchRequest> {
+  const runConfig = parseInlineRunConfig(body.config);
   if (!runConfig.ok) return runConfig;
-
+  const tiers = nonEmpty(body.tiers);
+  const aliases = nonEmpty(body.aliases);
   return {
     ok: true,
     value: {
-      workflowInputs: inputs.inputs,
-      workflowModelOverrides: overrides.overrides,
+      conversationId: body.conversationId,
+      message: body.message,
+      workflowInputs: nonEmpty(body.inputs),
+      workflowModelOverrides:
+        tiers || aliases
+          ? { ...(tiers ? { tiers } : {}), ...(aliases ? { aliases } : {}) }
+          : undefined,
       workflowRunConfig: runConfig.value,
+      adoptRunId: body.adopt_run_id,
+      supersedesRunId: body.supersedes_run_id,
+      fileEntries,
     },
   };
 }
 
-async function parseMultipartRunRequest(
-  c: Context,
-  workflowName: string
-): Promise<Parsed<RunLaunchRequest>> {
-  let body: Record<string, FormValue>;
+async function parseMultipartRunRequest(c: Context): Promise<Parsed<RunLaunchRequest>> {
+  let body: Record<string, string | File | (string | File)[]>;
   try {
     body = await c.req.parseBody({ all: true });
   } catch (parseErr: unknown) {
     getLog().warn({ err: parseErr }, 'run_workflow.multipart_parse_failed');
     return { ok: false, error: 'Invalid multipart form data' };
   }
-
-  const { message, conversationId } = body;
-  if (typeof message !== 'string') return { ok: false, error: 'message must be a string' };
-  if (typeof conversationId !== 'string' || !conversationId || !/^[\w-]+$/.test(conversationId)) {
-    return { ok: false, error: 'conversationId must be a non-empty alphanumeric string' };
-  }
-  if (body.configPath !== undefined) return { ok: false, error: CONFIG_PATH_REFUSAL };
-
-  const options = parseMultipartRunOptions(body, workflowName);
-  if (!options.ok) return options;
-  const continuation = parseContinuationFields(body);
-  if (!continuation.ok) return continuation;
-  const files =
-    body.files === undefined ? [] : Array.isArray(body.files) ? body.files : [body.files];
-  const fileEntries: File[] = [];
-  for (const file of files) {
-    if (!(file instanceof File)) return { ok: false, error: 'files must contain only file parts' };
-    fileEntries.push(file);
-  }
-  return {
-    ok: true,
-    value: {
-      conversationId,
-      message,
-      ...options.value,
-      ...continuation.value,
-      fileEntries,
-    },
-  };
-}
-
-function parseRunIdField(raw: unknown, field: string): Parsed<string | undefined> {
-  if (raw === undefined) return { ok: true, value: undefined };
-  if (typeof raw !== 'string' || !raw) {
-    return { ok: false, error: `${field} must be a non-empty run id` };
-  }
-  return { ok: true, value: raw };
-}
-
-function parseContinuationFields(body: {
-  adopt_run_id?: unknown;
-  supersedes_run_id?: unknown;
-}): Parsed<Pick<RunLaunchRequest, 'adoptRunId' | 'supersedesRunId'>> {
-  const adopt = parseRunIdField(body.adopt_run_id, 'adopt_run_id');
-  if (!adopt.ok) return adopt;
-  const supersede = parseRunIdField(body.supersedes_run_id, 'supersedes_run_id');
-  if (!supersede.ok) return supersede;
-  if (adopt.value && supersede.value) {
-    return { ok: false, error: 'adopt_run_id and supersedes_run_id are mutually exclusive' };
-  }
-  return { ok: true, value: { adoptRunId: adopt.value, supersedesRunId: supersede.value } };
+  const parsed = workflowRunLaunchMultipartSchema.safeParse({
+    ...body,
+    files: formEntries(body.files),
+  });
+  if (!parsed.success) return { ok: false, error: formatValidationIssues(parsed.error) };
+  const { files, ...fields } = parsed.data;
+  return toLaunchRequest(fields, files ?? []);
 }
 
 async function parseJsonRunRequest(c: Context): Promise<Parsed<RunLaunchRequest>> {
@@ -343,39 +185,9 @@ async function parseJsonRunRequest(c: Context): Promise<Parsed<RunLaunchRequest>
     getLog().warn({ err: parseErr }, 'run_workflow.json_parse_failed');
     return { ok: false, error: 'Invalid JSON in request body' };
   }
-
-  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) {
-    return { ok: false, error: 'Request body must be a JSON object' };
-  }
-  const body = raw as Record<string, unknown>;
-  const { conversationId, message } = body;
-  if (typeof conversationId !== 'string' || !conversationId) {
-    return { ok: false, error: 'conversationId must be a non-empty string' };
-  }
-  if (typeof message !== 'string') return { ok: false, error: 'message must be a string' };
-  if (body.configPath !== undefined) return { ok: false, error: CONFIG_PATH_REFUSAL };
-
-  const inputs = parseRunInputsField(body.inputs);
-  if (!inputs.ok) return inputs;
-  const continuation = parseContinuationFields(body);
-  if (!continuation.ok) return continuation;
-  const overrides = parseRunModelOverridesFields(body.tiers, body.aliases);
-  if (!overrides.ok) return overrides;
-  const runConfig = parseInlineRunConfig(body.config);
-  if (!runConfig.ok) return runConfig;
-
-  return {
-    ok: true,
-    value: {
-      conversationId,
-      message,
-      workflowInputs: inputs.inputs,
-      workflowModelOverrides: overrides.overrides,
-      workflowRunConfig: runConfig.value,
-      ...continuation.value,
-      fileEntries: [],
-    },
-  };
+  const parsed = workflowRunLaunchJsonSchema.safeParse(raw);
+  if (!parsed.success) return { ok: false, error: formatValidationIssues(parsed.error) };
+  return toLaunchRequest(parsed.data, []);
 }
 
 /** An authorized launch with its attachments on disk. */
@@ -599,8 +411,8 @@ export function registerWorkflowRunLaunchRoute(app: OpenAPIHono, deps: RunLaunch
   const registerOpenApiRoute = openApiRouteRegistrar(app);
 
   app.openAPIRegistry.registerPath(runWorkflowRoute);
-  // Hono installs validators for both media types when body is required. Keep
-  // manual parsing and its error order, while publishing the complete contract.
+  // The handler checks bodies with the published schemas: Hono's form validator cannot
+  // normalize one repeated file part into a list, and the workflow name is checked first.
   const { body: _body, ...request } = runWorkflowRoute.request;
   const runtimeRoute = { ...runWorkflowRoute, request, hide: true };
   registerOpenApiRoute(runtimeRoute, async c => {
@@ -609,7 +421,7 @@ export function registerWorkflowRunLaunchRoute(app: OpenAPIHono, deps: RunLaunch
       return apiError(c, 400, 'Invalid workflow name');
     }
     const parsed = (c.req.header('content-type') ?? '').includes('multipart/form-data')
-      ? await parseMultipartRunRequest(c, workflowName)
+      ? await parseMultipartRunRequest(c)
       : await parseJsonRunRequest(c);
     if (!parsed.ok) return apiError(c, 400, parsed.error);
     return launchWorkflowRun(c, workflowName, parsed.value, deps);

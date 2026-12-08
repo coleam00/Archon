@@ -1,8 +1,11 @@
 import { realpath, stat } from 'node:fs/promises';
 import { delimiter, dirname, isAbsolute, join } from 'node:path';
+import { redactCredentialValues } from '@archon/paths/credential-redaction';
 import { maskRemoteCredentials, maskRemoteCredentialsInText } from '@archon/paths/git-remote';
+import { isMissingPathError } from '@archon/paths/missing-path';
 import { GitFailure, type GitFailureKind } from './errors';
 import { execFile } from 'child_process';
+import { engineGitEnv } from './credential-helper-env';
 import { existsSync } from 'fs';
 import { mkdir as fsMkdir } from 'fs/promises';
 import { promisify } from 'util';
@@ -73,7 +76,7 @@ async function isMissingPath(path: string): Promise<boolean> {
     await stat(path);
     return false;
   } catch (error) {
-    if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return true;
+    if (isMissingPathError(error)) return true;
     throw error;
   }
 }
@@ -115,7 +118,7 @@ async function hasRepositoryMarkerAt(path: string): Promise<boolean> {
       if (marker === '.git') return true;
       if (entry.isFile() && (await stat(join(path, 'objects'))).isDirectory()) return true;
     } catch (error) {
-      if (!(error instanceof Error) || !('code' in error) || error.code !== 'ENOENT') throw error;
+      if (!isMissingPathError(error)) throw error;
     }
   }
   return false;
@@ -166,8 +169,9 @@ async function classifyGitFailure(
 }
 
 /**
- * Mask remote credentials in a failed git command before anything can log, return or
- * wrap it: its message repeats the command line, and git and ssh repeat the address.
+ * Mask credentials in a failed git command before anything can log, return or wrap it:
+ * its message repeats the command line, and git and ssh repeat the address and may echo
+ * a token Archon registered or holds in its env.
  */
 function maskGitFailure(cause: unknown, args: readonly string[]): void {
   if (!(cause instanceof Error)) return;
@@ -175,7 +179,8 @@ function maskGitFailure(cause: unknown, args: readonly string[]): void {
   const fields: Error & { stderr?: unknown; stdout?: unknown; cmd?: unknown } = cause;
   for (const key of ['message', 'stack', 'stderr', 'stdout', 'cmd'] as const) {
     const value = fields[key];
-    if (typeof value === 'string') fields[key] = maskRemoteCredentialsInText(value, addresses);
+    if (typeof value === 'string')
+      fields[key] = maskRemoteCredentialsInText(redactCredentialValues(value), addresses);
   }
 }
 
@@ -213,7 +218,11 @@ export async function execFileAsync(
     input?: string;
   }
 ): Promise<{ stdout: string; stderr: string }> {
-  const { input, ...execOptions } = options ?? {};
+  const { input, ...callerOptions } = options ?? {};
+  const execOptions =
+    cmd === 'git'
+      ? { ...callerOptions, env: await engineGitEnv(args, callerOptions) }
+      : callerOptions;
   const pending = promisifiedExecFile(cmd, args, { windowsHide: true, ...execOptions });
   let inputError: Error | undefined;
   if (input !== undefined) {

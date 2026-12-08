@@ -37,8 +37,6 @@ export function createInMemoryWorkflowHostStore(): IWorkflowHostStore {
             })
           )
           .sort((a, b) => resolve(b.default_cwd).length - resolve(a.default_cwd).length)[0] ?? null,
-      findCodebaseByName: async name =>
-        [...codebases.values()].find(row => row.name === name) ?? null,
       findCodebaseByRepoUrl: async url =>
         [...codebases.values()].find(row => row.repository_url === url) ?? null,
       removeUnregisteredCheckout: unsupported,
@@ -78,6 +76,10 @@ export function createInMemoryWorkflowHostStore(): IWorkflowHostStore {
     },
     users: {
       getUserById: async id => structuredClone(users.get(id) ?? null),
+      findUserByPlatformIdentity: async (platform, id) => {
+        const userId = identities.get(JSON.stringify([platform, id]));
+        return structuredClone((userId && users.get(userId)) || null);
+      },
       findOrCreateUserByPlatformIdentity: async (
         platform,
         id,

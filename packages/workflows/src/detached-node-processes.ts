@@ -1,12 +1,8 @@
 import type { ChildProcess } from 'node:child_process';
-import { confirmProcessGroupsGone, type ProcessGroupStop } from '@archon/paths/plugin-process';
+import type { OwnedTree } from '@archon/paths/owned-tree';
+import type { ProcessGroupStop } from '@archon/paths/plugin-process';
 
 import { COMPLETED_HOST_COMMAND_WARNING } from './host-command-cleanup';
-
-interface RecordedCommand {
-  reaped: boolean;
-  child: ChildProcess;
-}
 
 export interface PreparedNodeTermination {
   groups: ProcessGroupStop[];
@@ -14,31 +10,31 @@ export interface PreparedNodeTermination {
   release(): void;
 }
 
-/** The parent's exit events are the authority for whether a group can still be signalled. */
+/**
+ * The node trees of a detached run owner. Each is an owned tree, so its keeper holds the
+ * group and a stop reaches it whether or not its root was reaped.
+ */
 export class DetachedNodeProcesses {
   readonly mode = 'detached-posix';
   ended = false;
-  private readonly commands = new Map<number, RecordedCommand>();
+  private readonly trees = new Map<number, OwnedTree>();
   private hasStartedCommands = false;
-  private preparation: { result: PreparedNodeTermination; settled: Promise<void> } | undefined;
+  private preparation:
+    | { result: PreparedNodeTermination; stops: Promise<string[]>; settled: Promise<void> }
+    | undefined;
 
   get held(): boolean {
     return this.preparation !== undefined;
   }
 
-  record(child: ChildProcess): void {
-    if (child.pid === undefined) return;
+  record(tree: OwnedTree): void {
+    if (tree.child.pid === undefined) return;
     this.hasStartedCommands = true;
-    const pid = child.pid;
-    const command: RecordedCommand = { reaped: false, child };
-    this.commands.set(pid, command);
-    child.once('exit', () => {
-      command.reaped = true;
-    });
+    this.trees.set(tree.child.pid, tree);
   }
 
-  forget(child: ChildProcess): void {
-    if (child.pid !== undefined) this.commands.delete(child.pid);
+  forget(tree: OwnedTree): void {
+    if (tree.child.pid !== undefined) this.trees.delete(tree.child.pid);
   }
 
   async waitForOutput(child: ChildProcess): Promise<boolean> {
@@ -50,24 +46,17 @@ export class DetachedNodeProcesses {
     return true;
   }
 
-  signal(pgid: number, signal: NodeJS.Signals): ProcessGroupStop {
-    const command = this.commands.get(pgid);
-    if (!command) throw new Error('Detached node command is not recorded');
-    const group: ProcessGroupStop = command.reaped
-      ? { pgid, leaderReaped: true }
-      : { pgid, leaderReaped: false };
-    if (!group.leaderReaped) {
-      try {
-        process.kill(-pgid, signal);
-      } catch (error) {
-        group.signalError = (error as NodeJS.ErrnoException).code ?? 'UNKNOWN';
-      }
-    }
-    return group;
-  }
-
-  private signalCommands(): ProcessGroupStop[] {
-    return [...this.commands.keys()].map(pgid => this.signal(pgid, 'SIGKILL'));
+  /** SIGKILL every recorded tree; resolves to the trees that could not be shown ended. */
+  private stopTrees(): Promise<string[]> {
+    return Promise.all(
+      [...this.trees].map(([pgid, tree]) =>
+        tree.stop('SIGKILL').then(
+          () => undefined,
+          (error: unknown) =>
+            `node process group ${String(pgid)} (${error instanceof Error ? error.message : String(error)})`
+        )
+      )
+    ).then(failures => failures.filter((failure): failure is string => failure !== undefined));
   }
 
   prepareTermination(): PreparedNodeTermination {
@@ -76,19 +65,24 @@ export class DetachedNodeProcesses {
     const settled = new Promise<void>(resolve => {
       releaseHold = resolve;
     });
+    // Every recorded group is still held by its keeper, so the controller may confirm it.
+    const groups: ProcessGroupStop[] = [...this.trees.keys()].map(pgid => ({
+      pgid,
+      leaderReaped: false,
+    }));
+    const stops = this.stopTrees();
     const result: PreparedNodeTermination = {
-      groups: this.signalCommands(),
-      ready: Promise.all(
-        [...this.commands.values()].map(command => this.waitForOutput(command.child))
-      ).then(closed => {
-        const warnings = closed.every(Boolean)
-          ? []
-          : [
-              "Some process outside the run's process group still holds the node's output; it was not signalled. Find it with lsof on the run's checkout before reusing or removing the checkout.",
-            ];
-        if (this.hasStartedCommands) {
-          warnings.push(COMPLETED_HOST_COMMAND_WARNING);
-        }
+      groups,
+      ready: Promise.all([
+        stops,
+        Promise.all([...this.trees.values()].map(tree => this.waitForOutput(tree.child))),
+      ]).then(([failures, closed]) => {
+        const warnings = failures.map(failure => `Could not stop ${failure}.`);
+        if (!closed.every(Boolean))
+          warnings.push(
+            "Some process outside the run's process group still holds the node's output; it was not signalled. Find it with lsof on the run's checkout before reusing or removing the checkout."
+          );
+        if (this.hasStartedCommands) warnings.push(COMPLETED_HOST_COMMAND_WARNING);
         return warnings;
       }),
       release: () => {
@@ -97,7 +91,7 @@ export class DetachedNodeProcesses {
         releaseHold();
       },
     };
-    this.preparation = { result, settled };
+    this.preparation = { result, stops, settled };
     return result;
   }
 
@@ -107,10 +101,8 @@ export class DetachedNodeProcesses {
 
   async end(): Promise<void> {
     this.ended = true;
-    const groups = this.preparation?.result.groups ?? this.signalCommands();
-    await confirmProcessGroupsGone(
-      groups.map(group => group.pgid),
-      1000
-    );
+    const failures = await (this.preparation?.stops ?? this.stopTrees());
+    if (failures.length > 0)
+      throw new Error(`Could not stop node process trees: ${failures.join(', ')}`);
   }
 }

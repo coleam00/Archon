@@ -203,17 +203,9 @@ nodes:
     expect(parseAddressable(workflow('bash: echo ready')).error?.error).toContain(
       'not a session-producing'
     );
-    expect(
-      parseAddressable(
-        workflow('prompt: implement\n    provider: claude').replace(
-          'prompt: correct',
-          'prompt: correct\n          provider: codex'
-        )
-      ).error?.error
-    ).toContain("consumer uses 'codex'");
   });
 
-  it('proves nested ancestry at each enclosing group entry with provider defaults', () => {
+  it('proves nested ancestry at each enclosing group entry', () => {
     const yaml = `
 name: nested-owner
 description: nested owner
@@ -249,9 +241,6 @@ nodes:
     expect(
       parseAddressable(yaml.replace('depends_on: [source]', 'depends_on: []')).error?.error
     ).toContain('upstream dependency');
-    expect(
-      parseAddressable(yaml.replace('id: outer', 'id: outer\n    provider: codex')).error?.error
-    ).toContain("consumer uses 'codex'");
   });
 
   it('accepts an upstream same-body source and rejects other same-body and cross-body shapes', () => {
@@ -303,7 +292,8 @@ ${siblingGroup}`);
     ).toContain("'context.resume' is only supported on command and prompt nodes");
   });
 
-  it('rejects statically mismatched and fork-incapable providers', () => {
+  it('leaves provider pairing to validate and run start, which see resolved providers', () => {
+    // A declared mismatch loads: a tier or alias may still resolve both nodes alike.
     const mismatch = parseAddressable(`
 name: mismatch
 description: mismatch
@@ -317,8 +307,7 @@ nodes:
     depends_on: [source]
     context: { resume: source }
 `);
-    expect(mismatch.error?.error).toContain("source 'source' uses provider 'claude'");
-    expect(mismatch.error?.error).toContain("consumer uses 'codex'");
+    expect(mismatch.error).toBeNull();
 
     withRegistry(registerResumeNoForkProvider, () => {
       const incapable = parseAddressable(`
@@ -333,9 +322,7 @@ nodes:
     depends_on: [source]
     context: { resume: source }
 `);
-      expect(incapable.error?.error).toContain(
-        "provider 'resume-no-fork' does not support sessionFork"
-      );
+      expect(incapable.error).toBeNull();
     });
   });
 
@@ -520,21 +507,6 @@ ${build}
     expect(error).toContain(
       "context.resume source 'build' is not a session-producing command, prompt, or loop node"
     );
-  });
-
-  it('refuses a consumer whose provider cannot fork a session', () => {
-    withRegistry(registerResumeNoForkProvider, () => {
-      const result = parseWorkflow(
-        parent(include('build-loop')).replace(
-          'description:',
-          'provider: resume-no-fork\ndescription:'
-        ),
-        'parent.yaml'
-      );
-      expect(result.error?.error).toContain(
-        "Node 'owner' context.resume requires immutable session forks, but provider 'resume-no-fork' does not support sessionFork"
-      );
-    });
   });
 
   it('refuses an include the group does not depend on', async () => {

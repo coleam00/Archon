@@ -7,7 +7,8 @@
   "exports": {
     ".": "./src/index.ts",
     "./test-utils": "./src/test-utils.ts",
-    "./archon-commit": "./src/archon-commit.ts"
+    "./archon-commit": "./src/archon-commit.ts",
+    "./credential-helper-env": "./src/credential-helper-env.ts"
   },
   "scripts": {
     "test": "bun run ../../scripts/package-tests.ts"
@@ -21,6 +22,9 @@
   "testGroups": [
     [
       "src/exec-stdin.test.ts"
+    ],
+    [
+      "src/credential-helper-env.test.ts"
     ],
     [
       "src/exec.test.ts",
@@ -43,6 +47,9 @@
     ],
     [
       "src/branch.test.ts"
+    ],
+    [
+      "src/remote-branches.test.ts"
     ],
     [
       "src/copy-record.test.ts"

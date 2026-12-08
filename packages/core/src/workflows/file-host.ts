@@ -156,10 +156,6 @@ export async function createFileWorkflowHost(
             })
           )
           .sort((a, b) => resolve(b.default_cwd).length - resolve(a.default_cwd).length)[0] ?? null,
-      findCodebaseByName: async name =>
-        (await readPublicCodebases())
-          .filter(row => row.name === name)
-          .sort((a, b) => b.created_at.getTime() - a.created_at.getTime())[0] ?? null,
       findCodebaseByRepoUrl: async url => {
         const rows = await readPublicCodebases();
         return rows.find(row => row.repository_url === url) ?? findRemoteOwner(rows, url);
@@ -213,6 +209,13 @@ export async function createFileWorkflowHost(
       getUserById: async id => {
         await recoverBeforeRead(root);
         const row = (await users()).find(row => row.id === id);
+        return row ? userRowSchema.parse(row) : null;
+      },
+      findUserByPlatformIdentity: async (platform, id) => {
+        await recoverBeforeRead(root);
+        const row = (await users()).find(
+          row => row.platform === platform && row.platform_user_id === id
+        );
         return row ? userRowSchema.parse(row) : null;
       },
       findOrCreateUserByPlatformIdentity: (platform, id, displayName) =>

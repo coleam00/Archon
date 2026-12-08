@@ -12,6 +12,7 @@ import { expect, test } from 'bun:test';
 import type { IWorkflowStore } from '@archon/workflows/store';
 import type { WorkflowStoreHarness } from '@archon/workflows/store-conformance';
 import type { IDatabase } from './adapters/types';
+import { sqlInList } from './sql-in-list';
 
 type Harness = WorkflowStoreHarness & { db: IDatabase };
 
@@ -105,7 +106,6 @@ const KEPT_TYPES = [
   'workflow_cleanup_warning',
   'workflow_parse_warnings',
   'stall_message',
-  'node_retry_scheduled',
 ] as const;
 
 /** Provider events that stay: tool calls, hooks and warnings are the run's record. */
@@ -161,6 +161,12 @@ async function writeEvents(harness: Harness, runId: string): Promise<void> {
     });
   await store.persistWorkflowEvent({
     workflow_run_id: runId,
+    event_type: 'node_retry_scheduled',
+    step_name: 'agent',
+    data: { retry_attempt: 1 },
+  });
+  await store.persistWorkflowEvent({
+    workflow_run_id: runId,
     event_type: 'node_completed',
     step_name: 'agent',
     data: { node_output: 'the result' },
@@ -188,19 +194,21 @@ function disposable(event: { event_type: string; data: Record<string, unknown> }
 
 /** Delete events as an earlier cleanup did: the trigger moves them to the archive. */
 async function archive(db: IDatabase, ids: readonly string[]): Promise<void> {
+  const params: unknown[] = [];
   await db.query(
     `DELETE FROM remote_agent_workflow_events
-      WHERE CAST(id AS TEXT) IN (${ids.map((_, index) => `$${String(index + 1)}`).join(', ')})`,
-    [...ids]
+      WHERE CAST(id AS TEXT) IN (${sqlInList(params, ids)})`,
+    params
   );
 }
 
 async function archived(db: IDatabase, ids: readonly string[]): Promise<number> {
   if (ids.length === 0) return 0;
+  const params: unknown[] = [];
   const result = await db.query<{ n: number | string }>(
     `SELECT COUNT(*) AS n FROM remote_agent_workflow_event_archive
-      WHERE CAST(id AS TEXT) IN (${ids.map((_, index) => `$${String(index + 1)}`).join(', ')})`,
-    [...ids]
+      WHERE CAST(id AS TEXT) IN (${sqlInList(params, ids)})`,
+    params
   );
   return Number(result.rows[0]?.n ?? 0);
 }
@@ -343,6 +351,7 @@ export function describeSqlRunEventRetentionConformance(makeHarness: () => Promi
           expect.arrayContaining<string>([
             ...KEPT_TYPES,
             ...LEGACY_ROWS.map(([type]) => type),
+            'node_retry_scheduled',
             'node_completed',
             'workflow_completed',
           ])

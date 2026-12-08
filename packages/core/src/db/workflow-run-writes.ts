@@ -14,6 +14,7 @@ import {
   replaceStreamToolCallAttention,
   toolCallAttentionArraySchema,
   validateWorkflowWaitMetadata,
+  type LiveRunStatus,
   type ToolCallAttention,
   type WorkflowRun,
   type WorkflowRunStatus,
@@ -36,6 +37,7 @@ import { stepRun } from './item-step';
 import { closeRunFailuresBefore } from './item-stops';
 import { getWorkflowRun } from './workflow-run-reads';
 import { getLog, lockedRunRow } from './workflow-run-shared';
+import { sqlInList } from './sql-in-list';
 
 /**
  * Write-once run checkout baseline (#3305). The `IS NULL` guard makes the first value
@@ -109,7 +111,7 @@ export async function setToolCallAttention(
 export async function updateWorkflowRun(
   id: string,
   updates: Partial<Pick<WorkflowRun, 'metadata' | 'output_root'>> & {
-    status?: Exclude<WorkflowRunStatus, 'completed' | 'failed' | 'cancelled'>;
+    status?: LiveRunStatus;
     working_path?: string;
   }
 ): Promise<void> {
@@ -316,13 +318,14 @@ async function recordItemsMovedOn(query: Query, ids: readonly string[]): Promise
   if (ids.length === 0) return;
   // The same order `listStoppedItemRuns` reads runs in: start time, then this tie-break.
   const tie = getDialect().rowOrderTieBreaker;
-  const list = ids.map((_, index) => `$${String(index + 1)}`).join(', ');
+  const params: unknown[] = [];
+  const list = sqlInList(params, ids);
   const deleted = await query<{ item_id: string; started_at: unknown; tie: unknown }>(
     `SELECT item_id, started_at, ${tie} AS tie FROM remote_agent_workflow_runs
       WHERE id IN (${list}) AND item_id IS NOT NULL AND parent_run_id IS NULL
         AND ${stepRun('remote_agent_workflow_runs')}
       ORDER BY started_at, ${tie}`,
-    [...ids]
+    params
   );
   // Oldest first, so each item ends on its newest deleted run.
   for (const row of deleted.rows)
@@ -416,15 +419,16 @@ export async function deleteOldWorkflowRuns(
       const runs = [...selected.rows];
       for (let start = 0; start < runs.length; start += DELETE_CHUNK) {
         const ids = runs.slice(start, start + DELETE_CHUNK).map(run => run.id);
-        const list = ids.map((_, index) => `$${String(index + 1)}`).join(', ');
+        const params: unknown[] = [];
+        const list = sqlInList(params, ids);
         await recordItemsMovedOn(query, ids);
         await closeRunFailuresBefore(query, ids);
         // Events first: they reference the run row.
         await query(
           `DELETE FROM remote_agent_workflow_events WHERE workflow_run_id IN (${list})`,
-          ids
+          params
         );
-        await query(`DELETE FROM remote_agent_workflow_runs WHERE id IN (${list})`, ids);
+        await query(`DELETE FROM remote_agent_workflow_runs WHERE id IN (${list})`, params);
       }
       return { runs };
     });
@@ -482,22 +486,22 @@ export async function retireRunFiles(
       const claimed: string[] = [];
       for (let start = 0; start < runIds.length; start += DELETE_CHUNK) {
         const chunk = runIds.slice(start, start + DELETE_CHUNK);
-        const list = chunk.map((_, index) => `$${String(index + 2)}`).join(', ');
+        const selectParams: unknown[] = [olderThanDays];
         const selected = await query<{ id: unknown }>(
           `SELECT id FROM remote_agent_workflow_runs
-           WHERE id IN (${list})
+           WHERE id IN (${sqlInList(selectParams, chunk)})
              AND files_retired_at IS NULL
              AND ${endedBefore()}
              AND ${ENDED_AND_UNREFERENCED}${getDialect().rowLock()}`,
-          [olderThanDays, ...chunk]
+          selectParams
         );
         const ids = selected.rows.map(run => String(run.id));
         if (ids.length === 0) continue;
-        const claim = ids.map((_, index) => `$${String(index + 1)}`).join(', ');
+        const claimParams: unknown[] = [];
         await query(
           `UPDATE remote_agent_workflow_runs SET files_retired_at = ${getDialect().now()}
-            WHERE id IN (${claim})`,
-          ids
+            WHERE id IN (${sqlInList(claimParams, ids)})`,
+          claimParams
         );
         claimed.push(...ids);
       }
@@ -610,10 +614,11 @@ export async function deleteRunEventsPastRetention(
         const ids = rows.rows.map(row => String(row.id));
         for (let start = 0; start < ids.length; start += DELETE_CHUNK) {
           const chunk = ids.slice(start, start + DELETE_CHUNK);
+          const params: unknown[] = [];
           deleted += (
             await query(
-              `DELETE FROM remote_agent_workflow_events WHERE id IN (${params(chunk)})`,
-              chunk
+              `DELETE FROM remote_agent_workflow_events WHERE id IN (${sqlInList(params, chunk)})`,
+              params
             )
           ).rowCount;
         }
@@ -623,10 +628,11 @@ export async function deleteRunEventsPastRetention(
       const orders = rows.rows.map(row => String(row.event_order));
       for (let start = 0; start < orders.length; start += DELETE_CHUNK) {
         const chunk = orders.slice(start, start + DELETE_CHUNK);
+        const params: unknown[] = [];
         const archived = (
           await query(
-            `DELETE FROM remote_agent_workflow_event_archive WHERE event_order IN (${params(chunk)})`,
-            chunk
+            `DELETE FROM remote_agent_workflow_event_archive WHERE event_order IN (${sqlInList(params, chunk)})`,
+            params
           )
         ).rowCount;
         if (table === 'remote_agent_workflow_event_archive') deleted += archived;
@@ -638,10 +644,6 @@ export async function deleteRunEventsPastRetention(
     getLog().error({ err, olderThanDays }, 'db.run_events_retention_failed');
     throw new Error(`Failed to remove retained run events: ${err.message}`);
   }
-}
-
-function params(values: readonly unknown[]): string {
-  return values.map((_, index) => `$${String(index + 1)}`).join(', ');
 }
 
 /**

@@ -8,6 +8,7 @@ import {
 import { WorkflowInputContractError } from '@archon/workflows/workflow-inputs';
 import { z } from 'zod';
 import type { Codebase } from '../types';
+import { resolveProjectReference } from '../services/project-reference';
 import { toError } from '../utils/error';
 
 /** Lazy-initialized logger (deferred so test mocks can intercept createLogger) */
@@ -32,21 +33,6 @@ export interface ChatLaunch {
   inputs: Record<string, string>;
 }
 
-/**
- * Find a codebase by exact name or by last path segment (e.g., "repo" matches "owner/repo").
- * Project names are case-insensitive.
- */
-export function findCodebaseByName(
-  codebases: readonly Codebase[],
-  projectName: string
-): Codebase | undefined {
-  const projectLower = projectName.toLowerCase();
-  return codebases.find(c => {
-    const nameLower = c.name.toLowerCase();
-    return nameLower === projectLower || nameLower.endsWith(`/${projectLower}`);
-  });
-}
-
 export const INVOKE_WORKFLOW_SCHEMA = defineNativeToolInputSchema({
   properties: {
     workflow: {
@@ -55,7 +41,8 @@ export const INVOKE_WORKFLOW_SCHEMA = defineNativeToolInputSchema({
     },
     project: {
       kind: 'string',
-      description: 'Registered project NAME (e.g. "my-project"), not an ID or path.',
+      description:
+        'Exact registered project name as listed under Registered Projects (e.g. "owner/my-project"), or a project id. Not a path.',
     },
     prompt: {
       kind: 'string',
@@ -160,7 +147,8 @@ export function buildInvokeWorkflowTool(ctx: InvokeWorkflowContext): NativeTool 
     handler: async (input): Promise<string> => {
       try {
         const workflowName = typeof input.workflow === 'string' ? input.workflow.trim() : '';
-        const projectName = typeof input.project === 'string' ? input.project.trim() : '';
+        // Untrimmed: the selector reaches resolveProjectReference exactly as the CLI's does.
+        const projectName = typeof input.project === 'string' ? input.project : '';
         const prompt = typeof input.prompt === 'string' ? input.prompt.trim() : '';
         if (workflowName === '') return 'invoke_workflow: workflow is required.';
         if (projectName === '') return 'invoke_workflow: project is required.';
@@ -172,11 +160,16 @@ export function buildInvokeWorkflowTool(ctx: InvokeWorkflowContext): NativeTool 
           return `No workflow named "${workflowName}". Available: ${names || '(none)'}`;
         }
         const codebases = await ctx.listCodebases();
-        const codebase = findCodebaseByName(codebases, projectName);
-        if (codebase === undefined) {
+        const reference = resolveProjectReference(codebases, projectName);
+        if (reference.kind === 'not_found') {
           const names = codebases.map(c => c.name).join(', ');
           return `No registered project matches "${projectName}". Registered projects: ${names || '(none)'}`;
         }
+        if (reference.kind === 'ambiguous') {
+          const candidates = reference.candidates.map(c => `${c.id} (${c.default_cwd})`).join(', ');
+          return `"${projectName}" names more than one registered project: ${candidates}. Call invoke_workflow again with the project id. Nothing was launched.`;
+        }
+        const codebase = reference.project;
 
         const resolved = resolveLaunchInputs(entry, input.inputs);
         if ('refusal' in resolved) return resolved.refusal;

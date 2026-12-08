@@ -18,6 +18,7 @@ import {
 import { homedir } from 'os';
 import { dirname, join } from 'path';
 import { createLogger } from '@archon/paths';
+import { isMissingPathError } from '@archon/paths/missing-path';
 import { withoutRepositorySelectors } from './archon-commit';
 import { execFileAsync } from './exec';
 import { waitOutGitLocks } from './lock-wait';
@@ -101,13 +102,9 @@ async function nearestExistingAncestor(path: string): Promise<string> {
       await stat(candidate);
       return candidate;
     } catch (error) {
-      if (!isMissing(error) || dirname(candidate) === candidate) throw error;
+      if (!isMissingPathError(error) || dirname(candidate) === candidate) throw error;
     }
   }
-}
-
-function isMissing(error: unknown): boolean {
-  return error instanceof Error && 'code' in error && error.code === 'ENOENT';
 }
 
 /**
@@ -131,7 +128,7 @@ async function gitAcceptsOwnership(path: string): Promise<boolean> {
     try {
       await lstat(path);
     } catch (error) {
-      if (!isMissing(error)) throw error;
+      if (!isMissingPathError(error)) throw error;
       scratch = await mkdtemp(join(await nearestExistingAncestor(path), '.archon-owner-probe-'));
       probe = scratch;
       await execFileAsync('git', ['init', '--quiet', scratch], { timeout: 10000, env });

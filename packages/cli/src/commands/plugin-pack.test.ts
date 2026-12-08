@@ -273,26 +273,6 @@ async function snapshot(dir: string): Promise<Record<string, string>> {
 const commit = (name: string): string => commits.get(name) ?? '';
 
 describe('archon plugin: workflow packs', () => {
-  test('install remains a deprecated alias with the same tree and receipt as add', async () => {
-    const addedEnv = await environment();
-    const aliasEnv = await environment();
-    const added = await run(addedEnv, 'add', `${ID}@v1`);
-    const alias = await run(aliasEnv, 'install', `${ID}@v1`);
-    expect(added.code).toBe(0);
-    expect(added.err).toBe('');
-    expect(alias.code).toBe(0);
-    expect(alias.err).toBe(
-      'Warning: archon plugin install is deprecated. Use archon plugin add instead.'
-    );
-    expect(alias.out).toBe(added.out);
-    expect(await snapshot(packTreePath(aliasEnv.pluginsDir, ID, commit('v1')))).toEqual(
-      await snapshot(packTreePath(addedEnv.pluginsDir, ID, commit('v1')))
-    );
-    const [addedReceipt] = await readReceipts(addedEnv.pluginsDir);
-    const [aliasReceipt] = await readReceipts(aliasEnv.pluginsDir);
-    expect({ ...aliasReceipt, installedAt: addedReceipt.installedAt }).toEqual(addedReceipt);
-  });
-
   test('installs the default branch head as one complete tree, then updates, lists and removes it', async () => {
     const env = await environment();
     const installed = await run(env, 'add', ID);

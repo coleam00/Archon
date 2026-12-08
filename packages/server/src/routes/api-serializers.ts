@@ -1,5 +1,6 @@
 import type { z } from '@hono/zod-openapi';
 import type { Codebase, Conversation } from '@archon/core';
+import { toIsoTimestamp } from '@archon/core/db/timestamps';
 import type { MessageRow } from '@archon/core/schemas/message';
 import type { DashboardWorkflowRun, RunOwnerObservation } from '@archon/core/schemas/workflow-run';
 import { maskRemoteCredentials } from '@archon/paths/git-remote';
@@ -29,17 +30,12 @@ type ApiMessage = z.infer<typeof messageSchema>;
 type ApiWorkflowRun = z.infer<typeof workflowRunSchema>;
 type ApiDashboardWorkflowRun = z.infer<typeof dashboardWorkflowRunSchema>;
 
+// Rows typed `Date` still arrive as TEXT from SQLite, so a string is rendered too, not passed
+// through: `toIsoTimestamp` owns that rule.
 function toISOString(val: Date | string): string;
 function toISOString(val: Date | string | null | undefined): string | null;
 function toISOString(val: Date | string | null | undefined): string | null {
-  if (val === null || val === undefined) return null;
-  if (typeof val === 'string') return val;
-  try {
-    return val.toISOString();
-  } catch (e) {
-    getLog().error({ err: e as Error, invalidDate: val }, 'api.invalid_date_transform');
-    return null;
-  }
+  return val === null || val === undefined ? null : toIsoTimestamp(val);
 }
 
 export function toApiConversation(row: Conversation): ApiConversation {

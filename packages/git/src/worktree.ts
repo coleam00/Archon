@@ -11,6 +11,7 @@ import {
   resolveRepoProjectIdentity,
 } from '@archon/paths';
 import { canonicalPath } from '@archon/paths/canonical-path';
+import { isMissingPathError } from '@archon/paths/missing-path';
 import { execFileAsync } from './exec';
 import { waitOutGitLocks } from './lock-wait';
 import type { RepoPath, BranchName, WorktreePath, WorktreeInfo } from './types';
@@ -139,7 +140,7 @@ export async function worktreeExists(worktreePath: WorktreePath): Promise<boolea
     await access(worktreePath);
   } catch (error) {
     const err = error as NodeJS.ErrnoException;
-    if (err.code === 'ENOENT') {
+    if (isMissingPathError(error)) {
       return false;
     }
     getLog().error({ worktreePath, err, code: err.code }, 'worktree.existence_check_failed');
@@ -153,7 +154,7 @@ export async function worktreeExists(worktreePath: WorktreePath): Promise<boolea
     return true;
   } catch (error) {
     const err = error as NodeJS.ErrnoException;
-    if (err.code === 'ENOENT') {
+    if (isMissingPathError(error)) {
       // Directory exists but .git is missing — corruption signal
       getLog().warn({ worktreePath }, 'worktree.corruption_detected');
       return false;
@@ -309,7 +310,7 @@ export async function readWorktreeLock(worktreePath: WorktreePath): Promise<Work
     return { reason: reason.trim() };
   } catch (error) {
     const err = error as NodeJS.ErrnoException;
-    if (err.code === 'ENOENT') {
+    if (isMissingPathError(error)) {
       return null;
     }
     getLog().error({ worktreePath, gitDir, err, code: err.code }, 'worktree.lock_read_failed');

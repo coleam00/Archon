@@ -327,10 +327,7 @@ function RowMenu({
       onClick={e => {
         e.stopPropagation();
       }}
-      className="absolute right-0 top-full z-30 mt-1 min-w-44.5 rounded-console-12 border bg-surface-hover p-1.25 shadow-[0_18px_44px_-18px_rgba(0,0,0,0.85)]"
-      // Inline because the console scope's wildcard border-color
-      // rule repaints Tailwind border utilities (see theme.css).
-      style={{ borderColor: 'var(--border-bright)' }}
+      className="absolute right-0 top-full z-30 mt-1 min-w-44.5 rounded-console-12 border border-border-bright bg-surface-hover p-1.25 shadow-[0_18px_44px_-18px_rgba(0,0,0,0.85)]"
     >
       {onStartRename !== undefined ? (
         <button
@@ -502,11 +499,10 @@ export function ProjectRow({
       aria-pressed={selected}
       title={onRename === undefined ? project.name : `${project.name} · double-click to rename`}
       className={`group relative flex w-full cursor-pointer flex-wrap items-center gap-x-2.75 gap-y-2 rounded-lg border px-2.5 py-2 text-left transition-colors ${
-        selected ? 'bg-surface-elevated' : 'bg-transparent hover:bg-surface-hover'
+        selected
+          ? 'border-border-bright bg-surface-elevated'
+          : 'border-transparent bg-transparent hover:bg-surface-hover'
       }`}
-      // Inline because the console scope's wildcard `border-color: var(--border)`
-      // rule repaints Tailwind border-color utilities (see theme.css).
-      style={{ borderColor: selected ? 'var(--border-bright)' : 'transparent' }}
     >
       <RowStatusMarker removing={removing} renaming={renaming} selected={selected} />
 

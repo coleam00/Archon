@@ -57,6 +57,7 @@ import {
   workflowRunDetailSchema,
   workflowRunSchema as apiWorkflowRunSchema,
 } from './schemas/workflow.schemas';
+import { listedWorkflowRunSchema } from './schemas/dashboard-runs.schemas';
 import { makeDashboardRunsResult } from '../test/workflow-mock-factories';
 import { toApiDashboardWorkflowRun, toApiWorkflowRun } from './api-serializers';
 
@@ -761,6 +762,43 @@ describe('GET /api/workflows/runs/:runId', () => {
       expect(run.terminal_record?.nodes).toEqual(run.nodes);
     });
 
+    test('a node whose failed attempt is followed by a scheduled retry is running', async () => {
+      const run = await getNodes({ ...graphRun, status: 'cancelled' }, [
+        event('node_started', 'flaky'),
+        event('node_failed', 'flaky', { error: 'reset', failure_kind: 'transient' }),
+        event('node_retry_scheduled', 'flaky', { nodeId: 'flaky', retry_attempt: 1 }),
+      ]);
+      expect(run.nodes).toEqual([
+        { node_id: 'prepare', state: 'pending' },
+        { node_id: 'flaky', state: 'running' },
+      ]);
+    });
+
+    test('a terminal record saved under the old rule does not override the fold', async () => {
+      // Saved before the retry row was node state: it says the node between attempts failed.
+      const cancelledRun = { ...graphRun, status: 'cancelled' as const };
+      const staleRecord = buildTerminalRecord({
+        run: cancelledRun,
+        events: [
+          event('node_started', 'flaky'),
+          event('node_failed', 'flaky', { error: 'reset', failure_kind: 'transient' }),
+        ],
+        artifacts: await observeRunArtifacts(cancelledRun),
+      });
+      expect(staleRecord.nodes).toContainEqual(expect.objectContaining({ state: 'failed' }));
+      const run = await getNodes(cancelledRun, [
+        event('node_started', 'flaky'),
+        event('node_failed', 'flaky', { error: 'reset', failure_kind: 'transient' }),
+        event('node_retry_scheduled', 'flaky', { nodeId: 'flaky', retry_attempt: 1 }),
+        event('workflow_cancelled', null, { terminal_record: staleRecord }),
+      ]);
+      expect(run.terminal_record?.nodes).toEqual(staleRecord.nodes);
+      expect(run.nodes).toEqual([
+        { node_id: 'prepare', state: 'pending' },
+        { node_id: 'flaky', state: 'running' },
+      ]);
+    });
+
     test('a run recorded before terminal records still lists its nodes', async () => {
       const run = await getNodes(MOCK_FAILED_RUN, [
         event('node_started', 'build'),
@@ -1038,6 +1076,53 @@ describe('GET /api/dashboard/runs', () => {
       ['issue-3', '#3 Version history for jellies'],
       ['issue-3', null],
     ]);
+  });
+
+  test('serves why a binding started each run: its binding, source, item and the run it followed', async () => {
+    const run = makeDashboardWorkflowRun(MOCK_RUNNING_RUN);
+    const origins = [
+      {
+        ...run,
+        id: 'run-ended',
+        item_key: 'issue-3',
+        start_origin: {
+          bindingId: 'after-plan',
+          cause: {
+            kind: 'run_ended' as const,
+            runId: 'run-before',
+            sourceInstanceId: 'after-plan',
+          },
+        },
+      },
+      {
+        ...run,
+        id: 'run-item',
+        item_key: 'issue-4',
+        start_origin: {
+          bindingId: 'research-lane',
+          cause: { kind: 'receipt' as const, receiptId: 'r-1', sourceInstanceId: 'research-lane' },
+        },
+      },
+      {
+        ...run,
+        id: 'run-none',
+        start_origin: {
+          bindingId: 'nightly',
+          cause: { kind: 'receipt' as const, receiptId: 'r-2', sourceInstanceId: 'cron-nightly' },
+        },
+      },
+      { ...run, id: 'run-hand' },
+    ];
+    mockListDashboardRuns.mockImplementationOnce(async () =>
+      makeDashboardRunsResult({ runs: origins })
+    );
+    const body = z
+      .object({ runs: z.array(listedWorkflowRunSchema) })
+      .parse(await (await makeApp().app.request('/api/dashboard/runs')).json());
+    expect(body.runs.map(listed => [listed.id, listed.item_key, listed.start_origin])).toEqual(
+      origins.map(origin => [origin.id, origin.item_key, origin.start_origin])
+    );
+    expect(body.runs.at(-1)?.start_origin).toBeNull();
   });
 
   test("serves each run's owner observation on the dashboard list and the run detail", async () => {

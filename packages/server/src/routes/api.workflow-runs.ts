@@ -34,7 +34,6 @@ import { toApiDashboardWorkflowRun, toApiWorkflowRun } from './api-serializers';
 import { readDashboardRunProgress } from './dashboard-run-progress';
 import {
   dashboardRunsQuerySchema,
-  dashboardRunsResponseSchema,
   providerEventsQuerySchema,
   providerEventsResponseSchema,
   workflowRunByWorkerResponseSchema,
@@ -42,6 +41,7 @@ import {
   workflowRunListResponseSchema,
   workflowRunsQuerySchema,
 } from './schemas/workflow.schemas';
+import { dashboardRunsResponseSchema } from './schemas/dashboard-runs.schemas';
 
 const getDashboardRunsRoute = createRoute({
   method: 'get',
@@ -179,13 +179,14 @@ export function registerDashboardRunsRoute(app: OpenAPIHono): void {
       return c.json({
         ...result,
         runs: await Promise.all(
-          result.runs.map(async run =>
-            toApiDashboardWorkflowRun(
+          result.runs.map(async run => ({
+            ...toApiDashboardWorkflowRun(
               run,
               await observeRunOwner(store, run),
               progress.get(run.id) ?? null
-            )
-          )
+            ),
+            start_origin: run.start_origin,
+          }))
         ),
       });
     } catch (error) {
@@ -357,8 +358,10 @@ export function registerWorkflowRunReadRoutes(app: OpenAPIHono): void {
                 },
           adopted_by: adoptedBy,
           usage: await readRunUsageReport(store, run),
-          // The console reads node state from here and keeps no fold of its own.
-          nodes: terminalRecord?.nodes ?? buildRunNodeStates(run, events),
+          // The console reads node state from here and keeps no fold of its own. It is the
+          // engine fold over the stored events, not the terminal record's saved copy: a
+          // record saved under an older rule keeps what that rule said.
+          nodes: buildRunNodeStates(run, events),
           ...(loopRounds.length > 0 ? { loop_rounds: loopRounds } : {}),
           known_paths: await runKnownPaths(run),
         },
