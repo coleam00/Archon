@@ -121,17 +121,11 @@ export function registerProviderRoutes(app: OpenAPIHono): void {
         signal,
       });
       return c.json(status, 200);
-    } catch (err) {
-      // The provider's error is not guaranteed redacted: it can carry a credential from
-      // the env the check received, so neither the log nor the response repeats it.
-      getLog().warn(
-        {
-          provider: id,
-          aborted: signal.aborted,
-          errorName: err instanceof Error ? err.name : typeof err,
-        },
-        'providers.credential_check_failed'
-      );
+    } catch {
+      // The provider owns everything on the thrown value (message, name, fields), and any
+      // of it can carry a credential from the env the check received. Nothing from it is
+      // logged or returned: only the registered id and the abort flag, which Archon owns.
+      getLog().warn({ provider: id, aborted: signal.aborted }, 'providers.credential_check_failed');
       return c.json(
         {
           state: 'check_failed' as const,

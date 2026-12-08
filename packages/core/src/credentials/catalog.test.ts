@@ -289,6 +289,23 @@ describe('credentials/catalog', () => {
       expect(vertex(env).ambientConfigured).toBe(false);
     });
 
+    test('rows report credential presence, never a value', () => {
+      // Every env name a registered agent reads, plus an ambient chain, each set to a
+      // value distinct enough to find anywhere in the serialized rows.
+      const names = getRegisteredProviders().flatMap(reg =>
+        reg.credentials.kind === 'static' ? reg.credentials.specs.flatMap(s => s.envVars ?? []) : []
+      );
+      const env = Object.fromEntries(
+        [...names, 'AWS_ACCESS_KEY_ID', 'AWS_SECRET_ACCESS_KEY', 'AWS_PROFILE'].map(name => [
+          name,
+          `synthetic-secret-${name}`,
+        ])
+      );
+      const matrix = buildAgentCredentialMatrix([{ provider: 'anthropic', kind: 'api_key' }], env);
+      for (const id of ['claude', 'codex', 'pi']) expect(readiness(matrix, id)).toBe('ready');
+      expect(JSON.stringify(matrix)).not.toContain('synthetic-secret-');
+    });
+
     test('a dynamic agent has empty credentials and no readiness', () => {
       // A provider plugin may declare a dynamic catalog: it resolves credentials itself.
       const claude = getRegistration('claude');

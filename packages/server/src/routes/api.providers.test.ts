@@ -83,9 +83,9 @@ mock.module('@archon/paths', () => ({
     fatal: mock(record),
     error: mock(record),
     warn: mock(record),
-    info: mock(() => undefined),
-    debug: mock(() => undefined),
-    trace: mock(() => undefined),
+    info: mock(record),
+    debug: mock(record),
+    trace: mock(record),
     child: mock(function (this: unknown) {
       return this;
     }),
@@ -367,8 +367,12 @@ describe('POST /api/providers/{id}/credential-check', () => {
   test('a check that throws a credential answers check_failed, and neither the response nor the log carries it', async () => {
     const secret = 'sk-synthetic-check-secret';
     process.env.CREDENTIAL_CHECK_TEST_SECRET = secret;
+    // The provider controls every field of what it throws, the name as well as the message.
     checkCredential = async request => {
-      throw new Error(`provider failed with ${request.env.CREDENTIAL_CHECK_TEST_SECRET}`);
+      const leaked = request.env.CREDENTIAL_CHECK_TEST_SECRET;
+      const error = new Error(`provider failed with ${leaked}`);
+      error.name = `ProviderError ${leaked}`;
+      throw error;
     };
     logged.length = 0;
     try {
@@ -381,7 +385,8 @@ describe('POST /api/providers/{id}/credential-check', () => {
       delete process.env.CREDENTIAL_CHECK_TEST_SECRET;
     }
     expect(logged.length).toBeGreaterThan(0);
-    // Bun.inspect prints an Error's message, which JSON.stringify would drop.
+    // Every logger level is recorded. Bun.inspect prints an Error's message and name,
+    // which JSON.stringify would drop.
     expect(Bun.inspect(logged)).not.toContain(secret);
   });
 

@@ -312,18 +312,17 @@ describe('GET /api/auth/providers', () => {
     ['per-user keys off, identified', false, ALICE],
     ['solo, no identity', true, {}],
   ])(
-    'an env credential reads ready, its value is not returned, and no native check runs (%s)',
+    // The matrix is stubbed here; that its rows never carry a value is proven on the real
+    // matrix in core's catalog.test.
+    'the route passes the server env, so an env credential reads ready, and no native check runs (%s)',
     async (_name, enabled, headers) => {
       keysEnabled = enabled;
-      const secret = 'sk-synthetic-install-key';
       const saved = process.env.CLAUDE_API_KEY;
-      process.env.CLAUDE_API_KEY = secret;
+      process.env.CLAUDE_API_KEY = 'sk-synthetic-install-key';
       try {
         const res = await makeApp().request('/api/auth/providers', { headers });
         expect(res.status).toBe(200);
-        const text = await res.text();
-        expect(text).not.toContain(secret);
-        const body = JSON.parse(text) as { agents: { id: string; readiness: string }[] };
+        const body = (await res.json()) as { agents: { id: string; readiness: string }[] };
         expect(body.agents.find(a => a.id === 'claude')?.readiness).toBe('ready');
       } finally {
         if (saved === undefined) delete process.env.CLAUDE_API_KEY;
