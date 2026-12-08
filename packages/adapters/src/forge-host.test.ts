@@ -304,29 +304,21 @@ describe('when the forge cannot say, or no audit row names the change', () => {
     expect(asked).toEqual([]);
   });
 
-  test('a run that named no URL walks its branches newest first, past those with none', async () => {
-    const forge = forgeWith({ newest: null, middle: null, oldest: other });
+  test("a run that named no URL resolves the project's remote and walks its branches newest first to the first pull request", async () => {
+    const forge = forgeWith({
+      newest: null,
+      middle: other,
+      oldest: viewed('merged', '2026-11-17T01:00:00Z'),
+    });
     const branches = async () => ['newest', 'middle', 'oldest'];
     const state = await changeMergeState(
-      { kind: 'branch', remote: 'https://github.com/coleam00/archon-factory-console.git' },
+      { kind: 'branch', remote: PROJECT_REMOTE },
       branches,
       via(forge.dispatch)
     );
     expect(state).toMatchObject({ merged: true, number: 9 });
-    expect(forge.walked()).toEqual(['newest', 'middle', 'oldest']);
-  });
-
-  test("a run that named no URL resolves the project's remote and takes the first pull request", async () => {
-    const REMOTE = 'https://github.com/coleam00/archon-factory-console.git';
-    const forge = forgeWith({ newest: null, middle: other });
-    const branches = async () => ['newest', 'middle'];
-    const state = await changeMergeState(
-      { kind: 'branch', remote: REMOTE },
-      branches,
-      via(forge.dispatch)
-    );
-    expect(state).toMatchObject({ merged: true, number: 9 });
-    expect(forge.asked[0]).toMatchObject({ op: 'resolve', remote: REMOTE });
+    expect(forge.asked[0]).toMatchObject({ op: 'resolve', remote: PROJECT_REMOTE });
+    expect(forge.walked()).toEqual(['newest', 'middle']);
   });
 });
 

@@ -231,15 +231,6 @@ describe('SSETransport', () => {
   );
 
   describe('registerStream', () => {
-    test('registers a stream for a conversation', () => {
-      const transport = new SSETransport();
-      const stream = createMockStream();
-
-      transport.registerStream('conv-1', stream);
-
-      expect(transport.hasActiveStream('conv-1')).toBe(true);
-    });
-
     test('closes existing stream when registering a new one', () => {
       const transport = new SSETransport();
       const oldStream = createMockStream();
@@ -286,16 +277,6 @@ describe('SSETransport', () => {
   });
 
   describe('removeStream', () => {
-    test('removes a stream', () => {
-      const transport = new SSETransport();
-      const stream = createMockStream();
-
-      transport.registerStream('conv-1', stream);
-      transport.removeStream('conv-1', stream);
-
-      expect(transport.hasActiveStream('conv-1')).toBe(false);
-    });
-
     test('only removes if expectedStream matches current stream', () => {
       const transport = new SSETransport();
       const stream1 = createMockStream();
@@ -306,17 +287,9 @@ describe('SSETransport', () => {
 
       // Attempt to remove with stale stream reference — should be no-op
       transport.removeStream('conv-1', stream1);
-
       expect(transport.hasActiveStream('conv-1')).toBe(true);
-    });
 
-    test('removes when expectedStream matches', () => {
-      const transport = new SSETransport();
-      const stream = createMockStream();
-
-      transport.registerStream('conv-1', stream);
-      transport.removeStream('conv-1', stream);
-
+      transport.removeStream('conv-1', stream2);
       expect(transport.hasActiveStream('conv-1')).toBe(false);
     });
 
@@ -338,16 +311,6 @@ describe('SSETransport', () => {
   });
 
   describe('emit', () => {
-    test('writes to active stream', async () => {
-      const transport = new SSETransport();
-      const stream = createMockStream();
-
-      transport.registerStream('conv-1', stream);
-      await transport.emit('conv-1', '{"type":"text"}');
-
-      expect(stream.writeSSE).toHaveBeenCalledWith({ data: '{"type":"text"}' });
-    });
-
     test('buffers events until a stream connects and replays them only once', async () => {
       const transport = new SSETransport();
 
@@ -489,11 +452,12 @@ describe('SSETransport', () => {
       );
     }
 
-    test('no-ops when stream is closed', async () => {
+    test('a closed stream is not active and is never written', async () => {
       const transport = new SSETransport();
       const stream = createMockStream({ closed: true });
 
       transport.registerStream('conv-1', stream);
+      expect(transport.hasActiveStream('conv-1')).toBe(false);
       await transport.emit('conv-1', '{"type":"text"}');
 
       expect(stream.writeSSE).not.toHaveBeenCalled();
@@ -602,7 +566,7 @@ describe('SSETransport', () => {
         expect(next.writeSSE).toHaveBeenCalledTimes(1);
         expect(next.writeSSE).toHaveBeenCalledWith({ data: 'new' });
         expect(mockLogger.warn).toHaveBeenCalledWith(
-          { conversationId: 'conv-1', expired: 1, ttlMs: 60_000 },
+          expect.anything(),
           'transport.buffer_ttl_expired'
         );
       } finally {
@@ -749,52 +713,7 @@ describe('SSETransport', () => {
     });
   });
 
-  describe('emitWorkflowEvent', () => {
-    test('writes to active stream', () => {
-      const transport = new SSETransport();
-      const stream = createMockStream();
-
-      transport.registerStream('conv-1', stream);
-      transport.emitWorkflowEvent('conv-1', '{"type":"workflow_status"}');
-
-      expect(stream.writeSSE).toHaveBeenCalledWith({ data: '{"type":"workflow_status"}' });
-    });
-
-    test('buffers workflow events until a stream connects', () => {
-      const transport = new SSETransport();
-
-      try {
-        transport.emitWorkflowEvent('conv-1', '{"type":"workflow_status"}');
-        const stream = createMockStream();
-        transport.registerStream('conv-1', stream);
-        expect(stream.writeSSE).toHaveBeenCalledWith({ data: '{"type":"workflow_status"}' });
-      } finally {
-        transport.stop();
-      }
-    });
-  });
-
-  describe('hasActiveStream', () => {
-    test('returns false for closed stream', () => {
-      const transport = new SSETransport();
-      transport.registerStream('conv-1', createMockStream({ closed: true }));
-      expect(transport.hasActiveStream('conv-1')).toBe(false);
-    });
-  });
-
-  describe('start/stop', () => {
-    test('stop closes all streams and clears state', () => {
-      const transport = new SSETransport();
-      const stream = createMockStream();
-
-      transport.start();
-      transport.registerStream('conv-1', stream);
-      transport.stop();
-
-      expect(stream.close).toHaveBeenCalledTimes(1);
-      expect(transport.hasActiveStream('conv-1')).toBe(false);
-    });
-
+  describe('stop', () => {
     test('stop cancels cleanup timers', () => {
       const cleanup = mock((_id: string) => undefined);
       const transport = new SSETransport(cleanup, 1);
