@@ -343,9 +343,15 @@ async function smokePiOAuthDoctor(archon: string, binary: string): Promise<void>
       DO_NOT_TRACK: '1',
     };
     for (const { model, grant } of PI_OAUTH_DOCTOR_MODELS) {
+      // The bundled workflows ask for tiers, and Pi has no built-in tier defaults. Binding
+      // them to the model lets doctor resolve what is selected, so it diagnoses Pi with that
+      // model; unresolved, doctor diagnoses every provider without one.
+      const tiers = ['small', 'medium', 'large']
+        .map(tier => `  ${tier}:\n    provider: pi\n    model: ${model}\n`)
+        .join('');
       await writeFile(
         join(archonHome, 'config.yaml'),
-        `defaultAssistant: pi\nassistants:\n  pi:\n    model: ${model}\n`
+        `defaultAssistant: pi\nassistants:\n  pi:\n    model: ${model}\ntiers:\n${tiers}`
       );
       for (const stored of [true, false]) {
         await checkDoctorCase({ archon, cwd, agentDir, env, model, grant, stored });
