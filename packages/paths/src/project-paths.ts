@@ -3,10 +3,12 @@
  * directory tree under `workspaces/` that every project kind gets.
  */
 
-import { join, normalize, basename, resolve, relative } from 'path';
+import { join, basename, resolve, relative } from 'path';
 import { createHash } from 'node:crypto';
-import { mkdir, symlink, lstat, readdir, readlink, realpath, rm } from 'fs/promises';
+import { mkdir, symlink, lstat, readdir, readlink, rm } from 'fs/promises';
+import { sameDirectory } from './canonical-path';
 import { getArchonWorkspacesPath, isPathInside } from './home-paths';
+import { isMissingPathError } from './missing-path';
 
 /** Valid characters for owner/repo segments (GitHub-compatible, no path traversal) */
 const SAFE_NAME_CHARS = 'a-zA-Z0-9._-';
@@ -373,8 +375,9 @@ export async function ensureProjectStructure(owner: string, repo: string): Promi
 
 /**
  * Create a symlink at the project source path pointing to a local directory.
- * If the symlink already exists and points to the same target, it's a no-op.
- * If it exists and points elsewhere, it throws an error.
+ * If the source already names the same directory as `targetPath` (a link to it, or that
+ * directory itself, however either is spelled), it's a no-op; if it names another directory
+ * or holds a file, it throws `ProjectSourceOccupiedError`.
  */
 export async function createProjectSourceSymlink(
   owner: string,
@@ -384,12 +387,12 @@ export async function createProjectSourceSymlink(
   const linkPath = getProjectSourcePath(owner, repo);
 
   const stats = await lstat(linkPath).catch((error: unknown) => {
-    if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT')) throw error;
+    if (!isMissingPathError(error)) throw error;
     return null;
   });
   if (stats?.isSymbolicLink()) {
+    if (await sameDirectory(linkPath, targetPath)) return;
     const existing = await readlink(linkPath);
-    if (normalize(existing) === normalize(targetPath)) return;
     throw new ProjectSourceOccupiedError(
       linkPath,
       `Source symlink at ${linkPath} already points to ${existing}, expected ${targetPath}`
@@ -404,7 +407,7 @@ export async function createProjectSourceSymlink(
     }
     const entries = await readdir(linkPath);
     if (entries.length > 0) {
-      if ((await realpath(linkPath)) === (await realpath(targetPath))) return;
+      if (await sameDirectory(linkPath, targetPath)) return;
       throw new ProjectSourceOccupiedError(
         linkPath,
         `Source directory at ${linkPath} already contains another checkout; expected ${targetPath}`

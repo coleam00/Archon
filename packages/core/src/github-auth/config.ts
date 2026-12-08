@@ -19,7 +19,7 @@ import type { GitHubAppConfig } from './types';
 import { getEncryptionKey } from '../utils/token-crypto';
 import {
   GITHUB_APP_CREDENTIAL_KEYS,
-  GITHUB_PAT_KEYS,
+  findGitHubPatKey,
   selectGitHubAuthMode,
 } from '../utils/github-auth-mode';
 
@@ -31,7 +31,8 @@ export interface DeviceFlowConfig {
 export function resolveGitHubTokenFromEnv(
   env: NodeJS.ProcessEnv = process.env
 ): string | undefined {
-  return GITHUB_PAT_KEYS.map(key => env[key]).find(value => Boolean(value));
+  const key = findGitHubPatKey(env);
+  return key ? env[key] : undefined;
 }
 
 export function loadGitHubAppConfig(env: NodeJS.ProcessEnv = process.env): GitHubAppConfig | null {

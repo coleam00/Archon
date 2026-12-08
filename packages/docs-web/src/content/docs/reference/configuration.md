@@ -128,12 +128,17 @@ streaming:
 #         - { prefix: 'issue-', kind: issue }
 
 # GitHub App mode (global config only): a token covers its own repository only. List
-# other repositories a project's runs may reach; owner/* is every repository the App can
+# other repositories a project's runs may reach, by owner/repo or, for a folder project,
+# _folder/<slug>; owner/* is every repository the App can
 # reach on that owner. See "What a run's token can reach" in the GitHub App guide.
 # githubApp:
 #   tokenRepositories:
 #     acme/factory: [acme/widgets, acme/docs]
 #     acme/tools: [acme/*, partner/api]
+#     _folder/services: [acme/api]   # a folder project reaches only its list
+# A run of a listed folder project reaches GitHub over git only through Archon, for its
+# list: its commands clear your own keychain or `gh auth git-credential` login for GitHub
+# URLs (nothing is written to disk; other hosts are untouched) and get no GH_TOKEN.
 
 # Server-wide conversation admission
 # Precedence: default (10) < global YAML < MAX_CONCURRENT_CONVERSATIONS.
@@ -827,8 +832,8 @@ These variables configure the `chat-slack` plugin. In Docker, a nonempty `SLACK_
 
 | Variable | Description | Default |
 | --- | --- | --- |
-| `GITHUB_TOKEN` | Required with `WEBHOOK_SECRET` to activate the GitHub adapter in PAT mode. Used for adapter API calls, cloning and forge credentials when `GH_TOKEN` is unset or empty. | -- |
-| `GH_TOKEN` | Preferred token for adapter API calls in PAT mode, cloning, forge credentials and the GitHub CLI. Takes precedence over `GITHUB_TOKEN`; does not activate the adapter by itself. | -- |
+| `GITHUB_TOKEN` | With `WEBHOOK_SECRET`, activates the GitHub adapter in PAT mode. Used for adapter API calls, cloning and forge credentials when `GH_TOKEN` is unset or empty. Archon refuses to start when it is set next to GitHub App credentials. | -- |
+| `GH_TOKEN` | Preferred token for adapter API calls in PAT mode, cloning, forge credentials and the GitHub CLI. Takes precedence over `GITHUB_TOKEN`, and with `WEBHOOK_SECRET` activates the GitHub adapter in PAT mode. Archon refuses to start when it is set next to GitHub App credentials. | -- |
 | `GITHUB_URL` | Base URL of a GitHub Enterprise Server (e.g. `https://github.example.com`). The adapter and the GitHub App call `<GITHUB_URL>/api/v3`, and HTTPS clones with this exact scheme, host and port use `GH_TOKEN`/`GITHUB_TOKEN` (or the App's installation token in App mode). A value that is not a bare `http(s)://host[:port]` URL fails startup. See [GitHub Enterprise Server](/adapters/github/#github-enterprise-server). | github.com |
 | `WEBHOOK_SECRET` | HMAC SHA-256 secret for GitHub webhook signature verification | -- |
 | `GITHUB_ALLOWED_USERS` | Comma-separated GitHub usernames for whitelist (case-insensitive) | Open access |

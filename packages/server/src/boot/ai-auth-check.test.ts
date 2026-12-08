@@ -38,14 +38,10 @@ describe('checkAiAuth', () => {
     expect(warnedProviders(env)).toEqual(notChecked);
   });
 
-  test.each([
-    ['ARCHON_CODEX_ID_TOKEN', undefined],
-    ['CODEX_ID_TOKEN', 'codex_setup_env_deprecated'],
-  ])('logged fields carry env names, never values (%s)', (name, expectedEvent) => {
+  test('logged fields carry env names, never values', () => {
     const secret = 'id-token-secret-value';
-    const events = checkAiAuth({ [name]: secret, CLAUDE_API_KEY: secret });
+    const events = checkAiAuth({ ARCHON_CODEX_ID_TOKEN: secret, CLAUDE_API_KEY: secret });
     expect(events.length).toBeGreaterThan(0);
-    if (expectedEvent) expect(events.map(e => e.msg)).toContain(expectedEvent);
     expect(JSON.stringify(events)).not.toContain(secret);
   });
 });

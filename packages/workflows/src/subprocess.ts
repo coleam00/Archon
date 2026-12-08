@@ -3,7 +3,7 @@ import { confirmProcessGroupsGone, terminateTree } from '@archon/paths/plugin-pr
 import { DetachedNodeProcesses, type PreparedNodeTermination } from './detached-node-processes';
 import { retainStreamTail } from './executor-shared';
 import type { ExecutionContext } from '@archon/provider-contract';
-import { CONTAINER_ENV_DENYLIST } from '@archon/provider-contract';
+import { dockerExecPrefix } from '@archon/provider-contract';
 import { execFileAsync } from '@archon/git';
 import {
   collectCredentialValues,
@@ -37,17 +37,15 @@ export function buildSubprocessDockerArgs(
   args: string[],
   options: { cwd: string; env: NodeJS.ProcessEnv; input?: string }
 ): string[] {
-  const dockerArgs = ['exec', '-w', options.cwd];
-  if (options.input !== undefined) dockerArgs.push('-i');
-  if (execContext.execUser) dockerArgs.push('-u', execContext.execUser);
-  for (const [key, value] of Object.entries(options.env)) {
-    // Skip the denylist (PATH/HOME/…): a project env var must not clobber the
-    // in-container binary/home resolution — same policy as the Claude spawn path.
-    if (value === undefined || CONTAINER_ENV_DENYLIST.has(key)) continue;
-    dockerArgs.push('-e', `${key}=${value}`);
-  }
-  dockerArgs.push(execContext.containerId, containerCommandName(cmd), ...args);
-  return dockerArgs;
+  return [
+    ...dockerExecPrefix(execContext, {
+      interactive: options.input !== undefined,
+      cwd: options.cwd,
+      env: options.env,
+    }),
+    containerCommandName(cmd),
+    ...args,
+  ];
 }
 
 /** Subprocess failure evidence, including execFile timeout and exit fields. */
@@ -209,7 +207,7 @@ export function recordNodeProcessTrees(options?: { mode: 'detached-posix' }): Re
       const failed: string[] = [];
       await Promise.all(
         [...recorder.roots].map(({ pid, disarm, child }) => {
-          // Windows can reuse the PID at exit; POSIX groups remain endable until close.
+          // Windows refuses an exited root; POSIX still stops its group, risking a reused id (7039).
           if (
             process.platform === 'win32' &&
             (child.exitCode !== null || child.signalCode !== null)

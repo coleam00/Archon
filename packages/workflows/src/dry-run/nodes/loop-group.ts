@@ -27,6 +27,7 @@ import {
 import { completionReason } from '../loop-completion';
 import { evaluateLoopCompletion } from '../until-bash';
 import { simulateNodes } from '../simulate';
+import { nodeTypeName } from '../../node-type-name';
 
 export async function simulateLoopGroup(
   node: LoopGroupNode,
@@ -135,7 +136,7 @@ export async function simulateLoopGroup(
       outputs.set(node.id, lastOutput);
       ctx.trace.push({
         nodeId: node.id,
-        nodeType: 'loop_group',
+        nodeType: nodeTypeName(node),
         state: 'completed',
         reason: completionReason(groupCompletion, node.loop_group, current),
         output: lastOutput.output,
@@ -234,7 +235,7 @@ function endExhaustedGroup(
     outputs.set(node.id, lastOutput);
     ctx.trace.push({
       nodeId: node.id,
-      nodeType: 'loop_group',
+      nodeType: nodeTypeName(node),
       state: 'completed',
       reason: `reached max iterations (${String(node.loop_group.max_iterations)}) ${describeUnmetCompletion(node.loop_group)}; completed with the last output (on_exhausted: complete)`,
       output: lastOutput.output,

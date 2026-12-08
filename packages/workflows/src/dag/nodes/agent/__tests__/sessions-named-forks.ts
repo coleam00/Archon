@@ -440,7 +440,7 @@ export function registerNamedForkTests(fixture: ReturnType<typeof setupAddressab
     expect(store.failWorkflowRun.mock.calls.length).toBeGreaterThan(0);
   });
 
-  it('fails before provider execution on runtime mismatch or missing fork capability', async () => {
+  it('fails before provider execution on a runtime mismatch, and refuses a provider that cannot fork at run start', async () => {
     mockSendQueryDag.mockImplementation(async function* () {
       yield { type: 'agent_message_chunk', text: 'must not run' };
       yield { type: 'result', sessionId: 'unexpected' };
@@ -476,19 +476,23 @@ export function registerNamedForkTests(fixture: ReturnType<typeof setupAddressab
     expect(mismatchStore.failWorkflowRun).toHaveBeenCalled();
 
     expect(mockGetAgentProviderDag).not.toHaveBeenCalled();
-    const capabilityStore = await fixture.runAddressableWorkflow(
-      nodes,
-      createMockStore(),
-      priorCompleted,
-      [{ ...priorSession, provider: 'claude' }],
-      withProviderCapabilities(mockProviderRegistry, 'claude', {
-        ...mockClaudeCapabilities(),
-        sessionFork: false,
-      })
+    // A provider that cannot fork is known before any node runs, so run start refuses it.
+    await expect(
+      fixture.runAddressableWorkflow(
+        nodes,
+        createMockStore(),
+        priorCompleted,
+        [{ ...priorSession, provider: 'claude' }],
+        withProviderCapabilities(mockProviderRegistry, 'claude', {
+          ...mockClaudeCapabilities(),
+          sessionFork: false,
+        })
+      )
+    ).rejects.toThrow(
+      "Node 'consumer' cannot resume 'source': resolved provider 'claude' does not support immutable session forks."
     );
     expect(mockGetAgentProviderDag).not.toHaveBeenCalled();
     expect(mockSendQueryDag).not.toHaveBeenCalled();
-    expect(capabilityStore.failWorkflowRun).toHaveBeenCalled();
   });
 
   it('fails a required source before completion when its session checkpoint cannot be saved', async () => {

@@ -68,7 +68,9 @@ function workflowsOnDisk(cwd: string, names: string[], pack = 'pack'): WorkflowW
     };
   });
 }
+import { dryRunResultSchema } from './dry-run';
 import {
+  fixtureDeclarationSchema,
   formatFixtureReport,
   parseFixtureFile,
   runFixtures as runFixturesFromSource,
@@ -215,8 +217,10 @@ describe('parseFixtureFile', () => {
     ).toThrow('fail-node is required');
   });
 
-  it('accepts every dry-run outcome the producer can emit (#2772)', () => {
-    for (const outcome of ['completed', 'failed', 'paused', 'cancelled'] as const) {
+  it('accepts exactly the outcomes dry run can report (#2772)', () => {
+    const outcomes = dryRunResultSchema.shape.outcome.options;
+    expect(fixtureDeclarationSchema.shape.expect.unwrap().options).toEqual(outcomes);
+    for (const outcome of outcomes) {
       const body =
         outcome === 'failed'
           ? ['fixture:', '  expect: failed', '  fail-node: node-a'].join('\n')

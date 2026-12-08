@@ -1,6 +1,7 @@
 import { realpath, stat } from 'node:fs/promises';
 import { delimiter, dirname, isAbsolute, join } from 'node:path';
 import { maskRemoteCredentials, maskRemoteCredentialsInText } from '@archon/paths/git-remote';
+import { isMissingPathError } from '@archon/paths/missing-path';
 import { GitFailure, type GitFailureKind } from './errors';
 import { execFile } from 'child_process';
 import { existsSync } from 'fs';
@@ -73,7 +74,7 @@ async function isMissingPath(path: string): Promise<boolean> {
     await stat(path);
     return false;
   } catch (error) {
-    if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return true;
+    if (isMissingPathError(error)) return true;
     throw error;
   }
 }
@@ -115,7 +116,7 @@ async function hasRepositoryMarkerAt(path: string): Promise<boolean> {
       if (marker === '.git') return true;
       if (entry.isFile() && (await stat(join(path, 'objects'))).isDirectory()) return true;
     } catch (error) {
-      if (!(error instanceof Error) || !('code' in error) || error.code !== 'ENOENT') throw error;
+      if (!isMissingPathError(error)) throw error;
     }
   }
   return false;

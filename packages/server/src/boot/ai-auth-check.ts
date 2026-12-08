@@ -1,6 +1,5 @@
 import { buildAgentCredentialMatrix } from '@archon/core';
 import { getRegistration } from '@archon/providers';
-import { formatCodexSetupDeprecation, readCodexSetupEnv } from '@archon/providers/codex/setup-env';
 
 export interface BootLogEvent {
   level: 'warn';
@@ -17,14 +16,6 @@ export interface BootLogEvent {
  */
 export function checkAiAuth(env: Record<string, string | undefined>): BootLogEvent[] {
   const events: BootLogEvent[] = [];
-  const { deprecated } = readCodexSetupEnv(env);
-  if (deprecated.length > 0) {
-    events.push({
-      level: 'warn',
-      fields: { hint: formatCodexSetupDeprecation(deprecated) },
-      msg: 'codex_setup_env_deprecated',
-    });
-  }
   for (const agent of buildAgentCredentialMatrix([], env)) {
     if (agent.catalog !== 'static' || agent.readiness !== 'not_checked') continue;
     const { credentials } = getRegistration(agent.id);

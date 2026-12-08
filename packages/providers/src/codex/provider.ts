@@ -31,7 +31,6 @@ import {
 import { sessionPreview } from '@archon/provider-contract';
 import { failureResult } from '../shared/failure';
 import { diagnoseBinary } from '../shared/binary-diagnostics';
-import { readCodexSetupEnv, formatCodexSetupDeprecation } from './setup-env';
 import { parseCodexConfig, type CodexProviderDefaults } from './config';
 import { buildCodexNativeTools } from './native-tools';
 import { CODEX_CAPABILITIES } from './capabilities';
@@ -251,22 +250,12 @@ export class CodexProvider implements IAgentProvider {
     request: Parameters<NonNullable<IAgentProvider['diagnose']>>[0]
   ): Promise<ProviderDiagnostics> {
     const config = parseCodexConfig(request.assistantConfig ?? {});
-    const diagnostics = await diagnoseBinary(
+    return diagnoseBinary(
       'codex-binary',
       'Codex binary',
       () => resolveCodexBinaryWithSource(config.codexBinaryPath),
       request.signal
     );
-    const { deprecated } = readCodexSetupEnv(process.env);
-    diagnostics.checks.push({
-      id: 'codex-setup-env',
-      label: 'Codex setup environment',
-      status: deprecated.length ? 'warn' : 'ok',
-      message: deprecated.length
-        ? formatCodexSetupDeprecation(deprecated)
-        : 'No deprecated Codex setup variables',
-    });
-    return diagnostics;
   }
 
   /**

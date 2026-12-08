@@ -5,11 +5,11 @@ import {
   collectCredentialValues,
   redactCredentialValues,
 } from '@archon/paths/credential-redaction';
-import type { CredentialStatus } from '@archon/provider-contract';
+import { type CredentialStatus, dockerExecPrefix } from '@archon/provider-contract';
 import type { IAgentProvider } from '../types';
 import { resolveClaudeBinaryPath } from './binary-resolver';
 import { parseClaudeConfig, resolveSettingSources } from './config';
-import { buildContainerSpawn, buildDockerExecPrefix } from './container-spawn';
+import { buildContainerSpawn } from './container-spawn';
 
 const nativeHelperSettingsSchema = z.object({
   response: z.object({
@@ -62,7 +62,7 @@ async function checkNativeKeyHelper(
       execFile(
         'docker',
         [
-          ...buildDockerExecPrefix(request.execContext, request.cwd, env),
+          ...dockerExecPrefix(request.execContext, { interactive: true, cwd: request.cwd, env }),
           'sh',
           '-c',
           'if [ -n "$ANTHROPIC_API_KEY$ANTHROPIC_AUTH_TOKEN" ]; then echo runner-env; else exec sh -c "$1"; fi',
