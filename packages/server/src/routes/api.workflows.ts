@@ -214,7 +214,7 @@ const getCommandsRoute = createRoute({
       content: { 'application/json': { schema: commandListResponseSchema } },
       description: 'OK',
     },
-    400: jsonError('Bad request'),
+    400: workflowBadRequest,
     500: jsonError('Server error'),
   },
 });
