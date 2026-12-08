@@ -536,8 +536,8 @@ export class ContainerBackend implements IIsolationBackend {
 
   /**
    * Inspect the finished run's overlay diff. Runs a read-only helper against the
-   * upper volume (no running container needed). Empty diff → `requiresApproval:
-   * false` so the engine completes without a write-back gate.
+   * upper volume (no running container needed). Nothing changed and nothing
+   * skipped → `requiresApproval: false` so the engine completes without a gate.
    */
   async finalize(envId: string): Promise<WriteBackFinalizeResult> {
     const meta = await this.loadMetadata(envId);
@@ -557,7 +557,11 @@ export class ContainerBackend implements IIsolationBackend {
       { envId, totalCount: changeSummary.totalCount, truncated: changeSummary.truncated },
       'isolation.container_finalized'
     );
-    return { requiresApproval: changeSummary.totalCount > 0, changeSummary };
+    // A skip-only overlay still raises the gate, so the approver sees what will not land.
+    return {
+      requiresApproval: changeSummary.totalCount > 0 || changeSummary.skipped.length > 0,
+      changeSummary,
+    };
   }
 
   /**

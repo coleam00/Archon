@@ -1,8 +1,8 @@
 /**
- * Shell-level security tests: run the ACTUAL apply/summary bash scripts (the ones
- * shipped to the container) against a real temp dir via `bash -c`, with adversarial
- * overlay contents. These would FAIL on the pre-hardening scripts — they are the
- * regression guard for the C1/C2/M1/M4 findings.
+ * Shell-level security tests: run the ACTUAL walk script (the one shipped to the
+ * container, in its summary and apply modes) against a real temp dir via
+ * `bash -c`, with adversarial overlay contents. These would FAIL on the
+ * pre-hardening scripts — they are the regression guard for the C1/C2/M1/M4 findings.
  *
  * Portable subset (runs on macOS + Linux): whiteout-name traversal, setuid
  * stripping, special-file skip, symlink escape/representation, symlink-to-dir,
@@ -22,17 +22,13 @@ import {
   existsSync,
   lstatSync,
   readlinkSync,
+  readdirSync,
   chmodSync,
 } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import { IsolationFailure } from '../errors';
-import {
-  applyOverlayChanges,
-  summarizeOverlayChanges,
-  buildApplyScript,
-  buildSummaryScript,
-} from './overlay';
+import { applyOverlayChanges, summarizeOverlayChanges, buildWalkScript } from './overlay';
 
 // These scripts ONLY ever execute inside the Linux runner container in production.
 // Git-Bash on Windows can't create real symlinks (`ln -s` copies) and MSYS mangles
@@ -113,7 +109,7 @@ describe('apply script — C1 whiteout-name traversal', () => {
     mkdirSync(join(dest, 'subdir'), { recursive: true });
     writeFileSync(join(dest, 'subdir', 'keepme.txt'), 'precious');
 
-    const { records } = runScript(buildApplyScript(), upper, dest, ws);
+    const { records } = runScript(buildWalkScript('apply'), upper, dest, ws);
     expect(existsSync(join(dest, 'subdir', 'keepme.txt'))).toBe(true); // NOT wiped
     expect(records.some(r => r.tag === 'S' && r.fields[1] === 'unsafe-whiteout-name')).toBe(true);
   });
@@ -124,7 +120,7 @@ describe('apply script — C1 whiteout-name traversal', () => {
     const canary = join(dest, 'canary.txt');
     writeFileSync(canary, 'alive');
 
-    const { records } = runScript(buildApplyScript(), upper, dest, ws);
+    const { records } = runScript(buildWalkScript('apply'), upper, dest, ws);
     expect(existsSync(canary)).toBe(true);
     expect(existsSync(dest)).toBe(true);
     expect(records.some(r => r.tag === 'S' && r.fields[1] === 'unsafe-whiteout-name')).toBe(true);
@@ -151,7 +147,7 @@ describe('apply script — rel/base/dir splitting', () => {
     writeFileSync(join(dest, 'sub', 'stay.txt'), 'keep');
     writeFileSync(join(dest, 'gone.txt'), 'different file, same basename');
 
-    const { records } = runScript(buildApplyScript(), upper, dest, ws);
+    const { records } = runScript(buildWalkScript('apply'), upper, dest, ws);
 
     expect(existsSync(join(dest, 'sub', 'gone.txt'))).toBe(false);
     expect(existsSync(join(dest, 'sub', 'stay.txt'))).toBe(true);
@@ -174,7 +170,7 @@ describe('apply script — rel/base/dir splitting', () => {
     writeFileSync(join(dest, 'evil\n'), 'the real target');
     writeFileSync(join(dest, 'evil'), 'innocent bystander');
 
-    const { records } = runScript(buildApplyScript(), upper, dest, ws);
+    const { records } = runScript(buildWalkScript('apply'), upper, dest, ws);
 
     expect(existsSync(join(dest, 'evil\n'))).toBe(false);
     expect(existsSync(join(dest, 'evil'))).toBe(true);
@@ -193,7 +189,7 @@ describe('apply script — rel/base/dir splitting', () => {
     mkdirSync(join(dest, '-d'), { recursive: true });
     writeFileSync(join(dest, '-d', 'foo'), 'should be deleted');
 
-    const { records } = runScript(buildApplyScript(), upper, dest, ws);
+    const { records } = runScript(buildWalkScript('apply'), upper, dest, ws);
 
     expect(existsSync(join(dest, '-d', 'foo'))).toBe(false);
     // The marker itself must never land in the destination.
@@ -212,7 +208,7 @@ describe('apply script — rel/base/dir splitting', () => {
     writeFileSync(join(dest, '.wh.x'), 'the real target');
     writeFileSync(join(dest, 'x'), 'must survive');
 
-    const { records } = runScript(buildApplyScript(), upper, dest, ws);
+    const { records } = runScript(buildWalkScript('apply'), upper, dest, ws);
 
     expect(existsSync(join(dest, '.wh.x'))).toBe(false);
     expect(existsSync(join(dest, 'x'))).toBe(true);
@@ -220,18 +216,15 @@ describe('apply script — rel/base/dir splitting', () => {
   });
 });
 
-// The reviewer's through-line for this PR: every guard here exists in two
-// hand-duplicated copies, and each fix landed with a test on exactly one of them, so
-// the mirror copy stayed provably unpinned. These three close the remaining mutations
-// that passed the whole suite green.
-describe('apply script — guards pinned on the apply copy', () => {
-  // R9: commit 3 tested the TAB guard only through the SUMMARY script, so deleting the
-  // apply-side guard outright passed everything. Apply is the copy that writes.
+// Guards that once lived in two hand-duplicated copies (summary and apply), each
+// pinned on only one of them. There is one walk now; these pin the guards where the
+// writes happen, and the parity test below pins that summary mode agrees.
+describe('apply script — record and confinement guards', () => {
   test.skipIf(isWin)('a TAB-bearing entry is refused by the APPLY script, not applied', () => {
     const { upper, dest, ws } = makeDirs();
     writeFileSync(join(upper, 'a\tb'), 'payload');
 
-    const { records } = runScript(buildApplyScript(), upper, dest, ws);
+    const { records } = runScript(buildWalkScript('apply'), upper, dest, ws);
 
     expect(records).toEqual([{ tag: 'S', fields: ['a?b', 'unsafe-record-name'] }]);
     // Nothing was written under either the real or the mangled name.
@@ -239,20 +232,13 @@ describe('apply script — guards pinned on the apply copy', () => {
     expect(existsSync(join(dest, 'a?b'))).toBe(false);
   });
 
-  // The apply-side mirror of the summary's TAB-target guard. Deleting that guard left
-  // the whole suite green, which is this PR's own lesson reproduced inside its own
-  // fix: a guard added to both copies but tested on one. The consequence is an M1
-  // violation rather than an escape — `symlink_escapes` still catches real traversal
-  // on the raw target — but it is the sharp kind. Measured with the guard removed, for
-  // a target `foo<TAB>bar` that contains no `..`:
-  //   summary → S x unsafe-record-target   (approver is told it was skipped)
-  //   apply   → K x, symlink lands in the live root
-  // i.e. the summary lies to the approver about what apply will do.
+  // Records are decoded positionally, so a TAB in a symlink TARGET would forge the
+  // fields after it and show the approver a target other than the real one.
   test.skipIf(isWin)('a TAB in a symlink target is refused by the APPLY script too', () => {
     const { upper, dest, ws } = makeDirs();
     symlinkSync('foo\tbar', join(upper, 'x'));
 
-    const { records } = runScript(buildApplyScript(), upper, dest, ws);
+    const { records } = runScript(buildWalkScript('apply'), upper, dest, ws);
 
     expect(records).toEqual([{ tag: 'S', fields: ['x', 'unsafe-record-target'] }]);
     // Nothing reproduced into the destination under any spelling of the name.
@@ -280,12 +266,12 @@ describe('apply script — guards pinned on the apply copy', () => {
       writeFileSync(join(upper, 'd\n', 'f.txt'), 'exfil');
       symlinkSync(outside, join(dest, 'd\n'));
 
-      const { records } = runScript(buildApplyScript(), upper, dest, ws);
+      const { records } = runScript(buildWalkScript('apply'), upper, dest, ws);
 
       // The decisive assertion: nothing reached the directory outside the root.
       expect(existsSync(join(outside, 'f.txt'))).toBe(false);
       // And it was refused rather than reported applied.
-      expect(records.some(r => r.tag === 'W' && r.fields[0] === 'd\n/f.txt')).toBe(false);
+      expect(records.some(r => r.tag === 'A' && r.fields[0] === 'd\n/f.txt')).toBe(false);
     }
   );
 
@@ -300,9 +286,9 @@ describe('apply script — guards pinned on the apply copy', () => {
       writeFileSync(join(root, 'elsewhere.txt'), 'old');
       symlinkSync(join(root, 'elsewhere.txt'), join(dest, 'f.txt'));
 
-      const { records } = runScript(buildApplyScript(), upper, dest, ws);
+      const { records } = runScript(buildWalkScript('apply'), upper, dest, ws);
 
-      expect(records.some(r => r.tag === 'W' && r.fields[0] === 'f.txt')).toBe(true);
+      expect(records.some(r => r.tag === 'M' && r.fields[0] === 'f.txt')).toBe(true);
       // Replaced as a real file, and the symlink's old target left untouched.
       expect(lstatSync(join(dest, 'f.txt')).isSymbolicLink()).toBe(false);
       expect(readFileSync(join(root, 'elsewhere.txt'), 'utf8')).toBe('old');
@@ -317,7 +303,7 @@ describe('apply script — C2 special files + setuid', () => {
     writeFileSync(src, '#!/bin/sh\n');
     chmodSync(src, 0o6755); // setuid + setgid + rwxr-xr-x
 
-    runScript(buildApplyScript(), upper, dest, ws);
+    runScript(buildWalkScript('apply'), upper, dest, ws);
     const applied = join(dest, 'tool');
     expect(existsSync(applied)).toBe(true);
     const mode = lstatSync(applied).mode;
@@ -329,7 +315,7 @@ describe('apply script — C2 special files + setuid', () => {
   test.skipIf(!hasMkfifo)('a fifo (special file) is skipped, never reproduced on the host', () => {
     const { upper, dest, ws } = makeDirs();
     execFileSync('mkfifo', [join(upper, 'pipe')]);
-    const { records } = runScript(buildApplyScript(), upper, dest, ws);
+    const { records } = runScript(buildWalkScript('apply'), upper, dest, ws);
     expect(existsSync(join(dest, 'pipe'))).toBe(false);
     expect(records.some(r => r.tag === 'S' && r.fields[0] === 'pipe')).toBe(true);
   });
@@ -339,7 +325,7 @@ describe('apply script — M1/M4 symlinks', () => {
   test.skipIf(isWin)('a symlink whose target escapes the project root is REFUSED', () => {
     const { upper, dest, ws } = makeDirs();
     symlinkSync('/etc/passwd', join(upper, 'leak')); // absolute, outside ws
-    const { records } = runScript(buildApplyScript(), upper, dest, ws);
+    const { records } = runScript(buildWalkScript('apply'), upper, dest, ws);
     expect(existsSync(join(dest, 'leak'))).toBe(false);
     expect(records.some(r => r.tag === 'S' && r.fields[1] === 'escaping-symlink')).toBe(true);
   });
@@ -347,7 +333,7 @@ describe('apply script — M1/M4 symlinks', () => {
   test.skipIf(isWin)('a relative `..` symlink target is refused', () => {
     const { upper, dest, ws } = makeDirs();
     symlinkSync('../../../../etc/hosts', join(upper, 'up'));
-    const { records } = runScript(buildApplyScript(), upper, dest, ws);
+    const { records } = runScript(buildWalkScript('apply'), upper, dest, ws);
     expect(existsSync(join(dest, 'up'))).toBe(false);
     expect(records.some(r => r.tag === 'S' && r.fields[1] === 'escaping-symlink')).toBe(true);
   });
@@ -356,17 +342,17 @@ describe('apply script — M1/M4 symlinks', () => {
     const { upper, dest, ws } = makeDirs();
     writeFileSync(join(upper, 'real.txt'), 'x');
     symlinkSync('real.txt', join(upper, 'link'));
-    const { records } = runScript(buildApplyScript(), upper, dest, ws);
+    const { records } = runScript(buildWalkScript('apply'), upper, dest, ws);
     expect(lstatSync(join(dest, 'link')).isSymbolicLink()).toBe(true);
     expect(readlinkSync(join(dest, 'link'))).toBe('real.txt');
-    expect(records.some(r => r.tag === 'K' && r.fields[0] === 'link')).toBe(true);
+    expect(records.some(r => r.tag === 'L' && r.fields[0] === 'link')).toBe(true);
   });
 
   test.skipIf(isWin)('M4: a symlink-to-dir is applied as a SYMLINK, not a real directory', () => {
     const { upper, dest, ws } = makeDirs();
     mkdirSync(join(upper, 'realdir'), { recursive: true });
     symlinkSync('realdir', join(upper, 'dirlink'));
-    runScript(buildApplyScript(), upper, dest, ws);
+    runScript(buildWalkScript('apply'), upper, dest, ws);
     expect(lstatSync(join(dest, 'dirlink')).isSymbolicLink()).toBe(true);
   });
 });
@@ -380,100 +366,9 @@ describe('apply script — dest-symlink traversal confinement', () => {
     mkdirSync(join(upper, 'evil'), { recursive: true });
     writeFileSync(join(upper, 'evil', 'pwned.txt'), 'x');
 
-    const { records } = runScript(buildApplyScript(), upper, dest, ws);
+    const { records } = runScript(buildWalkScript('apply'), upper, dest, ws);
     expect(existsSync(join(outside, 'pwned.txt'))).toBe(false); // did NOT traverse
     expect(records.some(r => r.tag === 'S' && r.fields[1] === 'escaping-file')).toBe(true);
-  });
-});
-
-describe('summary script — faithful representation (M1)', () => {
-  // Records are TAB-separated and decoded positionally, so a TAB in a filename used
-  // to shift every later field: an escaping symlink was rendered to the approver
-  // with its TARGET in the name slot and a path where the `escapes` flag belongs —
-  // reaching the gate looking safe. Apply still refused it, so the exposure was
-  // misinformed consent rather than over-apply, which is why it survived unnoticed.
-  test.skipIf(isWin)('a TAB in a filename cannot forge the fields of a later record', () => {
-    const { upper, dest, ws } = makeDirs();
-    symlinkSync('/etc/shadow', join(upper, 'a\tb'));
-
-    const { records } = runScript(buildSummaryScript(), upper, dest, ws);
-
-    // The decisive property, and the only assertion here that fails pre-guard: the
-    // entry is REFUSED by name, with the TAB rendered so the refusal itself decodes.
-    // (Asserting merely that no `L … '0'` record exists passed before the guard too,
-    // because the forged flag was a path rather than '0'.)
-    expect(records).toEqual([{ tag: 'S', fields: ['a?b', 'unsafe-record-name'] }]);
-  });
-
-  // C1's mirror on the consent surface. The apply script's valid_name refusal is
-  // pinned by two tests; the summary's call site was pinned by none — bypassing it
-  // left the whole suite green. The failure is the inverse of an over-apply: apply
-  // correctly refuses, while the summary tells the approver that `subdir` itself is
-  // about to be deleted. A human asked to approve a deletion that will not happen is
-  // being misinformed just as surely as one shown a deletion that will.
-  test('the summary refuses an unsafe whiteout name rather than reporting a deletion', () => {
-    const { upper, dest, ws } = makeDirs();
-    mkdirSync(join(upper, 'subdir'), { recursive: true });
-    writeFileSync(join(upper, 'subdir', '.wh.'), ''); // decodes to the empty name
-    mkdirSync(join(dest, 'subdir'), { recursive: true });
-    writeFileSync(join(dest, 'subdir', 'keepme.txt'), 'precious');
-
-    const { records } = runScript(buildSummaryScript(), upper, dest, ws);
-
-    expect(records.some(r => r.tag === 'S' && r.fields[1] === 'unsafe-whiteout-name')).toBe(true);
-    // Nothing may be presented as a pending deletion — least of all the parent dir.
-    expect(records.some(r => r.tag === 'D')).toBe(false);
-  });
-
-  // R6, second half: a TAB in the symlink TARGET forges the fields after it, so the
-  // consumer reads a benign target and a PATH where the escape flag belongs. Measured
-  // before the fix: ["L","utils-link.ts","src/utils.ts","../../../../etc/shadow","1"]
-  // — the gate renders "-> src/utils.ts", no warning, while the real target escapes.
-  // The name-only guard did not catch this; both variable-width fields need checking.
-  test.skipIf(isWin)('a TAB in a symlink TARGET cannot forge the escape flag', () => {
-    const { upper, dest, ws } = makeDirs();
-    symlinkSync('src/utils.ts\t../../../../etc/shadow', join(upper, 'utils-link.ts'));
-
-    const { records } = runScript(buildSummaryScript(), upper, dest, ws);
-
-    expect(records).toEqual([{ tag: 'S', fields: ['utils-link.ts', 'unsafe-record-target'] }]);
-  });
-
-  // The summary carries its own copy of the rel/base/dir split, and it renders the
-  // delete list a human approves. This pins its nested `dir` and its `base`/`whname`
-  // decodes: an empty `dir` reports '.wh.x', a greedy decode reports 'sub/x'.
-  test('the summary decodes a nested whiteout name, not just its directory', () => {
-    const { upper, dest, ws } = makeDirs();
-    mkdirSync(join(upper, 'sub'), { recursive: true });
-    writeFileSync(join(upper, 'sub', '.wh..wh.x'), '');
-    mkdirSync(join(dest, 'sub'), { recursive: true });
-    writeFileSync(join(dest, 'sub', '.wh.x'), 'the real target');
-
-    const { records } = runScript(buildSummaryScript(), upper, dest, ws);
-
-    // Greedy decode would report 'sub/x'; a forked basename on a '-'-prefixed
-    // component would report nothing at all.
-    expect(records.some(r => r.tag === 'D' && r.fields[0] === 'sub/.wh.x')).toBe(true);
-    expect(records.some(r => r.tag === 'D' && r.fields[0] === 'sub/x')).toBe(false);
-  });
-
-  // Reverting the summary copy's rel/base to forks passed even the test above,
-  // because `sub/.wh..wh.x` is an input where forks and expansions AGREE. Only a
-  // divergent input discriminates: `basename "-d/.wh.foo"` treats the path as an
-  // option and fails, so `base` comes back empty, the whiteout arm never matches, and
-  // the summary shows the approver an ADDED marker file instead of a deletion.
-  test('the summary decodes a whiteout under a `-`-prefixed directory', () => {
-    const { upper, dest, ws } = makeDirs();
-    mkdirSync(join(upper, '-d'), { recursive: true });
-    writeFileSync(join(upper, '-d', '.wh.foo'), '');
-    mkdirSync(join(dest, '-d'), { recursive: true });
-    writeFileSync(join(dest, '-d', 'foo'), 'would be deleted');
-
-    const { records } = runScript(buildSummaryScript(), upper, dest, ws);
-
-    expect(records.some(r => r.tag === 'D' && r.fields[0] === '-d/foo')).toBe(true);
-    // A failed decode surfaces the marker itself as an addition — the wrong story.
-    expect(records.some(r => r.tag === 'A' && r.fields[0] === '-d/.wh.foo')).toBe(false);
   });
 });
 
@@ -493,7 +388,7 @@ describe('walk record producer/consumer conformance', () => {
   test.each([
     {
       name: 'summary',
-      script: buildSummaryScript,
+      script: () => buildWalkScript('summary'),
       decode: summarizeOverlayChanges,
       empty: emptySummary,
       records: [
@@ -502,9 +397,9 @@ describe('walk record producer/consumer conformance', () => {
         { tag: 'D', fields: ['path'], expected: () => ({ deleted: ['path'], totalCount: 1 }) },
         {
           tag: 'L',
-          fields: ['path', 'target', '1'],
+          fields: ['path', 'target'],
           expected: () => ({
-            symlinks: [{ path: 'path', target: 'target', escapes: true }],
+            symlinks: [{ path: 'path', target: 'target' }],
             totalCount: 1,
           }),
         },
@@ -519,13 +414,19 @@ describe('walk record producer/consumer conformance', () => {
     },
     {
       name: 'apply',
-      script: buildApplyScript,
+      script: () => buildWalkScript('apply'),
       decode: applyOverlayChanges,
       empty: emptyApply,
       records: [
+        { tag: 'A', fields: ['path'], completed: 1, expected: () => ({ filesApplied: 1 }) },
+        { tag: 'M', fields: ['path'], completed: 1, expected: () => ({ filesApplied: 1 }) },
+        {
+          tag: 'L',
+          fields: ['path', 'target'],
+          completed: 1,
+          expected: () => ({ filesApplied: 1 }),
+        },
         { tag: 'D', fields: ['path'], completed: 1, expected: () => ({ filesDeleted: 1 }) },
-        { tag: 'K', fields: ['path'], completed: 1, expected: () => ({ filesApplied: 1 }) },
-        { tag: 'W', fields: ['path'], completed: 1, expected: () => ({ filesApplied: 1 }) },
         {
           tag: 'S',
           fields: ['path', 'reason'],
@@ -571,7 +472,7 @@ describe('walk record producer/consumer conformance', () => {
     }
   );
 
-  test.skipIf(isWin)('decodes every record family emitted by both actual scripts', async () => {
+  test.skipIf(isWin)('decodes every record family emitted by both walk modes', async () => {
     const { upper, dest, ws } = makeDirs();
     writeFileSync(join(upper, 'added'), 'new');
     writeFileSync(join(upper, 'modified'), 'new');
@@ -583,24 +484,24 @@ describe('walk record producer/consumer conformance', () => {
     symlinkSync('/etc/shadow', join(upper, 'escape'));
     const target = { volume: 'fixture', hostRoot: ws, image: 'fixture' };
 
-    const summaryOutput = runScript(buildSummaryScript(), upper, dest, ws);
+    const summaryOutput = runScript(buildWalkScript('summary'), upper, dest, ws);
     expect(summaryOutput.code).toBe(0);
     const summary = await summarizeOverlayChanges(async () => summaryOutput, target);
     expect(summary).toEqual({
       added: ['added'],
       modified: ['modified'],
       deleted: ['deleted'],
-      symlinks: expect.arrayContaining([
-        { path: 'link', target: 'added', escapes: false },
-        { path: 'escape', target: '/etc/shadow', escapes: true },
+      symlinks: [{ path: 'link', target: 'added' }],
+      skipped: expect.arrayContaining([
+        { path: '.wh..wh..opq', reason: 'opaque-dir-marker' },
+        { path: 'escape', reason: 'escaping-symlink' },
       ]),
-      skipped: [{ path: '.wh..wh..opq', reason: 'opaque-dir-marker' }],
-      totalCount: 5,
+      totalCount: 4,
       truncated: false,
     });
-    expect(summary.symlinks).toHaveLength(2);
+    expect(summary.skipped).toHaveLength(2);
 
-    const applyOutput = runScript(buildApplyScript(), upper, dest, ws);
+    const applyOutput = runScript(buildWalkScript('apply'), upper, dest, ws);
     expect(applyOutput.code).toBe(0);
     expect(await applyOverlayChanges(async () => applyOutput, target)).toEqual({
       filesApplied: 3,
@@ -610,5 +511,59 @@ describe('walk record producer/consumer conformance', () => {
         'skipped escape: escaping-symlink',
       ]),
     });
+  });
+
+  // The summary is what the approver consents to, so it must list exactly what apply
+  // does. Every entry under the live `docs -> outside` symlink is refused by apply;
+  // the summary used to report the add as `A` and the approver approved a change that
+  // never landed (#7131).
+  test.skipIf(isWin)('summary mode lists exactly the records apply mode produces', () => {
+    const { root, upper, dest, ws } = makeDirs();
+    const outside = join(root, 'outside');
+    mkdirSync(outside, { recursive: true });
+    symlinkSync(outside, join(dest, 'docs'));
+    mkdirSync(join(upper, 'docs', 'sub'), { recursive: true });
+    writeFileSync(join(upper, 'docs', 'new.md'), 'lost');
+    writeFileSync(join(upper, 'docs', '.wh.old'), '');
+    symlinkSync('x', join(upper, 'docs', 'ln'));
+    writeFileSync(join(upper, 'added'), 'new');
+    writeFileSync(join(upper, 'modified'), 'new');
+    writeFileSync(join(dest, 'modified'), 'old');
+    writeFileSync(join(upper, '.wh.deleted'), '');
+    writeFileSync(join(dest, 'deleted'), 'old');
+    symlinkSync('added', join(upper, 'link'));
+    symlinkSync('/etc/shadow', join(upper, 'escape'));
+    writeFileSync(join(upper, 'a\tb'), 'tab');
+    mkdirSync(join(upper, 'w'), { recursive: true });
+    writeFileSync(join(upper, 'w', '.wh.'), '');
+
+    const summary = runScript(buildWalkScript('summary'), upper, dest, ws);
+    const apply = runScript(buildWalkScript('apply'), upper, dest, ws);
+
+    expect(summary.code).toBe(0);
+    expect(apply.code).toBe(0);
+    expect(apply.records).toEqual(summary.records);
+    expect(summary.records).toEqual(
+      expect.arrayContaining([
+        { tag: 'S', fields: ['docs/new.md', 'escaping-file'] },
+        { tag: 'S', fields: ['docs/old', 'escaping-delete'] },
+        { tag: 'S', fields: ['docs/ln', 'escaping-symlink-path'] },
+        { tag: 'S', fields: ['docs/sub', 'escaping-dir'] },
+        { tag: 'S', fields: ['escape', 'escaping-symlink'] },
+        { tag: 'S', fields: ['a?b', 'unsafe-record-name'] },
+        { tag: 'S', fields: ['w/.wh.', 'unsafe-whiteout-name'] },
+        { tag: 'A', fields: ['added'] },
+        { tag: 'M', fields: ['modified'] },
+        { tag: 'D', fields: ['deleted'] },
+        { tag: 'L', fields: ['link', 'added'] },
+      ])
+    );
+    expect(summary.records).toHaveLength(11);
+    // Nothing went through the symlinked parent; the ordinary entries landed.
+    expect(readdirSync(outside)).toEqual([]);
+    expect(readFileSync(join(dest, 'added'), 'utf8')).toBe('new');
+    expect(readFileSync(join(dest, 'modified'), 'utf8')).toBe('new');
+    expect(existsSync(join(dest, 'deleted'))).toBe(false);
+    expect(readlinkSync(join(dest, 'link'))).toBe('added');
   });
 });

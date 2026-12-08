@@ -165,18 +165,14 @@ function sanitizeGateText(value: string): string {
 function renderWriteBackSummary(summary: OverlayChangeSummary): string {
   const { added, modified, deleted, symlinks, skipped, totalCount, truncated } = summary;
   // Faithfully represent what apply will do (M1): files by kind, symlinks as
-  // `path -> target` with escaping ones flagged (apply REFUSES them), and the
-  // entries apply will skip. The approver sees exactly what lands and what won't.
+  // `path -> target`, and the entries apply will skip (escaping symlinks among them). The approver sees exactly what lands and what won't.
   // Every agent-controlled path/target is sanitized (R2-F3) so it can't forge lines
   // or Markdown in the approver's view.
   const preview = [
     ...added.map(p => `+ ${sanitizeGateText(p)}`),
     ...modified.map(p => `~ ${sanitizeGateText(p)}`),
     ...deleted.map(p => `- ${sanitizeGateText(p)}`),
-    ...symlinks.map(
-      s =>
-        `${s.escapes ? '⚠ ' : ''}@ ${sanitizeGateText(s.path)} -> ${sanitizeGateText(s.target)}${s.escapes ? '  (ESCAPES — will be refused)' : ''}`
-    ),
+    ...symlinks.map(s => `@ ${sanitizeGateText(s.path)} -> ${sanitizeGateText(s.target)}`),
   ].slice(0, 25);
   const lines = [
     '**Container run finished — review the changes before they touch the live folder.**',
@@ -267,7 +263,7 @@ export async function runContainerWriteBackGate(
   // FIRST arrival: inspect the overlay diff.
   const finalize = await containerCtx.backend.finalize(containerCtx.envId);
   const summary = finalize.changeSummary;
-  if (!finalize.requiresApproval || !summary || summary.totalCount === 0) {
+  if (!finalize.requiresApproval || !summary) {
     getLog().info({ runId }, 'dag.writeback_empty_diff_skipped');
     return 'skipped';
   }

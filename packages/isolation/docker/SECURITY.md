@@ -120,8 +120,8 @@ current entrypoint and its dedicated FUSE mount status.
 ## Write-back apply hardening
 
 The overlay's upper layer is **attacker-controlled** (a compromised in-container
-agent chooses the filenames, whiteouts, symlink targets, and modes). The diff/apply
-scripts (`container/overlay.ts`) therefore treat it as hostile input even though the
+agent chooses the filenames, whiteouts, symlink targets, and modes). The write-back
+walk script (`container/overlay.ts`) therefore treat it as hostile input even though the
 _approval_ step assumes a cooperative run. Both the summary and apply helpers run in
 throwaway containers with `--cap-drop ALL --network none --security-opt
 no-new-privileges` (defense-in-depth around the script logic), and the apply:
@@ -141,10 +141,12 @@ no-new-privileges` (defense-in-depth around the script logic), and the apply:
   capability xattrs) — so the file arrives inert, not privilege-escalating;
 - **refuses** symlinks whose target escapes the project root (absolute-outside-root
   or a `..`-escaping relative target) — a secret-exfiltration / foothold vector —
-  and flags them in the change summary so the approver sees the refusal.
+  and lists them as skipped in the change summary so the approver sees the refusal.
 
-The change summary is derived from the same classification so it faithfully
-predicts what apply will do (escaping symlinks and skipped specials are shown).
+The change summary and the apply are one walk script run in two modes; the summary
+mode performs every check apply does and only skips the writes, so it lists exactly
+what apply will do, every skip and its reason included. A run whose overlay holds
+only skipped entries still raises the write-back gate.
 
 > **Note on native mode:** these guards protect the **write-back apply path**. They
 > do **not** re-close the `native`-mode remount escape — an agent with CAP_SYS_ADMIN
@@ -178,7 +180,7 @@ applies per node.
 
 Because native mode is an opt-in feature whose isolation depends on the daemon's
 configuration, **any change to the mount strategy, the granted capabilities, the
-env-delivery mechanism, the bind topology, or the write-back diff/apply scripts must
+env-delivery mechanism, the bind topology, or the write-back walk script must
 be re-reviewed against this document.** Do not widen capabilities, forward host env,
 or relax the apply guards (whiteout-name rejection, dest confinement, special-file
 skip, setuid/xattr stripping, symlink-escape refusal) without updating this file and

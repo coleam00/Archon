@@ -849,6 +849,32 @@ describe('executeDagWorkflow -- container write-back gate', () => {
     expect(store.completeWorkflowRun).not.toHaveBeenCalled();
   });
 
+  it('a skip-only overlay still pauses and shows the approver what will not land', async () => {
+    const backend = makeWritebackBackend({
+      finalize: mock(async () => ({
+        requiresApproval: true,
+        changeSummary: {
+          added: [],
+          modified: [],
+          deleted: [],
+          symlinks: [],
+          skipped: [{ path: 'docs/new.md', reason: 'escaping-file' }],
+          totalCount: 0,
+          truncated: false,
+        },
+      })),
+    });
+    const platform = createMockPlatform();
+    const store = await runGate({ backend, platform });
+    expect(store.pauseWorkflowRun).toHaveBeenCalledTimes(1);
+    expect(store.completeWorkflowRun).not.toHaveBeenCalled();
+    expect(
+      platform.sendMessage.mock.calls.some(([, message]) =>
+        message.includes('! `docs/new.md` (`escaping-file`)')
+      )
+    ).toBe(true);
+  });
+
   it('records an undelivered pause notice when the write-back gate message cannot be sent', async () => {
     const backend = makeWritebackBackend({
       finalize: mock(async () => ({

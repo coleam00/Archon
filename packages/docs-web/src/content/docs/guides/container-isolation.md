@@ -74,7 +74,7 @@ bun run cli workflow approve <run-id>   # apply the diff to the live root, then 
 bun run cli workflow reject  <run-id>   # discard the overlay, live root untouched, complete
 ```
 
-An **empty diff** skips the gate and completes silently. Set `container.write_back: auto` on a workflow to apply without pausing (logged, for unattended jobs).
+The gate is skipped only when the overlay holds no changes and nothing apply would skip. Entries apply refuses, such as a file under a path that is a symlink in the live folder or a symlink pointing outside the project, are listed as skipped in the gate. Set `container.write_back: auto` on a workflow to apply without pausing (logged, for unattended jobs).
 
 ## Pause economics
 
