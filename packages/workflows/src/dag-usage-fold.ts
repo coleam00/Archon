@@ -399,11 +399,22 @@ function foldDeferredLoopBaseline(
       { spend },
       { ...evidence, measurement: projectUsageMeasurement(spend) }
     );
-    baseline.loopBaseline = { invocation: usage.data.invocation, spend: usage.data.loopBaseline };
+    baseline.loopBaseline = { invocation: usage.data.invocation, spend: baselineSpend(spend) };
     fold.usageContributions.push(baseline);
   } else {
     replaceLoopBaseline(fold, usage.path, usage.data.invocation?.id);
   }
+}
+
+/**
+ * A saved cost restored as a subtraction baseline, for loops here and for children in
+ * `foldReportedChildUsage`, follows the same rule as a counted cost: the fold never counted
+ * an invalid one, so it is no baseline. Zero is a real baseline.
+ */
+function baselineSpend(spend: NodeExecutionMetadata['spend']): NodeExecutionMetadata['spend'] {
+  return spend.costUsd.source === 'provider' && reportedCostUsd(spend.costUsd.value) === undefined
+    ? { ...spend, costUsd: { source: 'unavailable', reason: 'invalid' } }
+    : spend;
 }
 
 // Configuration failures and interrupted continuations can report carried gate spend.
@@ -461,7 +472,10 @@ function foldNodeUsage(
       replaceLoopBaseline(fold, row.step_name, metadata.invocation.id);
       const contribution = readUsage(fold, row.step_name, record.rawUsage, metadata, evidence);
       if (metadata.lifecycle.status === 'failed' && metadata.lifecycle.failureKind === 'config') {
-        contribution.loopBaseline = metadata;
+        contribution.loopBaseline = {
+          invocation: metadata.invocation,
+          spend: baselineSpend(metadata.spend),
+        };
       }
       fold.usageContributions.push(contribution);
     } else {
@@ -492,7 +506,8 @@ function foldReportedChildUsage(
     const hasTokenMeasurement = usage.tokens !== undefined || usage.tokensUnknown === true;
     fold.reportedChildUsage.set(usage.childRunId, {
       ...usage,
-      costUsd: usage.costUsd ?? prior?.costUsd,
+      // An invalid saved cost is no baseline (see `baselineSpend`); the last valid one stands.
+      costUsd: reportedCostUsd(usage.costUsd) ?? prior?.costUsd,
       tokens:
         usage.tokens !== undefined
           ? { ...prior?.tokens, ...usage.tokens }

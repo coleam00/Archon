@@ -1755,6 +1755,34 @@ describe('cost of a resumed or forked session is the query’s own spend', () =>
   const tokensUnknownWarnings = (): number =>
     mockLogger.warn.mock.calls.filter(call => call[1] === 'claude.query_tokens_unknown').length;
 
+  test('an invalid total on a resumed session keeps the persisted cost baseline', async () => {
+    const sessionId = '10000000-0000-4000-8000-000000000098';
+    persist({ session_id: sessionId, total_cost_usd: 0.1, modelUsage: haiku(0.1, 10) });
+    sdkYields(
+      ...[-0.5, 0.3].map(total => ({
+        type: 'result',
+        session_id: sessionId,
+        total_cost_usd: total,
+        modelUsage: haiku(0.1, 10),
+      }))
+    );
+    const results = await resultsOf(sessionId);
+    expect(results[0]).not.toHaveProperty('cost');
+    expect(results[1]).toMatchObject({ cost: expect.closeTo(0.2, 10) });
+  });
+
+  test('a zero total is a zero cost and a zero baseline', async () => {
+    sdkYields(
+      ...[0, 0.1].map(total => ({
+        type: 'result',
+        session_id: 'zero-total',
+        total_cost_usd: total,
+      }))
+    );
+    const results = await resultsOf();
+    expect(results.map(result => result.cost)).toEqual([0, 0.1]);
+  });
+
   test.each([false, true])(
     'differences all token axes for resumes and forks (fork=%s)',
     async forkSession => {

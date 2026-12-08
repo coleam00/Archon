@@ -140,9 +140,7 @@ export function incrementalLoopUsage(
     costUsd:
       output.costUsd === undefined
         ? undefined
-        : // An invalid saved baseline was never counted by the fold, so it subtracts nothing.
-          output.costUsd -
-          (priorCost.source === 'provider' ? (reportedCostUsd(priorCost.value) ?? 0) : 0),
+        : output.costUsd - (priorCost.source === 'provider' ? priorCost.value : 0),
     tokens,
   };
 }
