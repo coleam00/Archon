@@ -70,6 +70,17 @@ After careful evaluation, here is the JSON:
     expect(tryParseStructuredOutput(input)).toEqual({ v: 'yes' });
   });
 
+  test('forward scan keeps a `{` inside a string value', () => {
+    const input = 'Brief preamble with no braces.\n{"key":"value with { inside","ok":true}';
+    expect(tryParseStructuredOutput(input)).toEqual({ key: 'value with { inside', ok: true });
+  });
+
+  test('keeps backticks inside string values (fences are stripped only at the edges)', () => {
+    expect(tryParseStructuredOutput('{"code":"run `npm test`"}')).toEqual({
+      code: 'run `npm test`',
+    });
+  });
+
   test('returns undefined for empty input', () => {
     expect(tryParseStructuredOutput('')).toBeUndefined();
     expect(tryParseStructuredOutput('   \n  ')).toBeUndefined();
