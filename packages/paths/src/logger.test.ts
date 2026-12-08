@@ -1,6 +1,6 @@
-import { describe, it, expect, beforeEach, afterEach } from 'bun:test';
+import { describe, it, expect, beforeEach, afterEach, spyOn } from 'bun:test';
 import { registerSecret } from './credential-redaction';
-import { createLogger, setLogLevel, getLogLevel, setLogSink } from './logger';
+import { createLogger, setLogDestination, setLogLevel, getLogLevel, setLogSink } from './logger';
 
 const originalLevel = getLogLevel();
 
@@ -94,6 +94,31 @@ describe('logger', () => {
       expect(parsed.err.message).toContain('push failed for [REDACTED]');
       expect(line).toContain('helper said [REDACTED]');
       expect(parsed.url).toBe('https://a.example/x');
+    });
+
+    it('masks a registered token on the default stream, with no sink', () => {
+      const token = 'registered-stream-token-0123456789';
+      registerSecret(token);
+      // Production keeps the stream plain JSON on the process stream, even on a TTY.
+      const nodeEnv = process.env.NODE_ENV;
+      process.env.NODE_ENV = 'production';
+      const written: string[] = [];
+      const write = spyOn(process.stderr, 'write').mockImplementation(chunk => {
+        written.push(String(chunk));
+        return true;
+      });
+      setLogDestination('stderr');
+      try {
+        createLogger('test-redaction').error(`minted ${token}`);
+      } finally {
+        setLogDestination('stdout');
+        write.mockRestore();
+        if (nodeEnv === undefined) delete process.env.NODE_ENV;
+        else process.env.NODE_ENV = nodeEnv;
+      }
+      const line = written.join('');
+      expect(line.includes(token)).toBe(false);
+      expect((JSON.parse(line) as { msg: string }).msg).toBe('minted [REDACTED]');
     });
   });
 });

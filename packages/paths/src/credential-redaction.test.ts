@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'bun:test';
-import { redactCredentialValues, registerSecret } from './credential-redaction';
+import { redactCredentialValues, redactLogLine, registerSecret } from './credential-redaction';
 
-const ENV_KEYS = ['GH_TOKEN', 'GITLAB_TOKEN', 'GITEA_TOKEN', 'SHORT_TOKEN'] as const;
+const ENV_KEYS = ['GH_TOKEN', 'GITLAB_TOKEN', 'GITEA_TOKEN', 'SHORT_TOKEN', 'DB_PASSWORD'] as const;
 const savedEnv = Object.fromEntries(ENV_KEYS.map(key => [key, process.env[key]]));
 
 afterEach(() => {
@@ -38,14 +38,46 @@ describe('redactCredentialValues', () => {
     );
   });
 
-  it('ignores short process-wide values but masks short per-call values', () => {
+  it('masks a short forge env value in text, but does not register a short value', () => {
+    process.env.GITEA_TOKEN = 'gt-abc';
     registerSecret('true');
-    process.env.SHORT_TOKEN = 'abc';
-    expect(redactCredentialValues('true abc')).toBe('true abc');
-    expect(redactCredentialValues('true abc', ['abc'])).toBe('true [REDACTED]');
+    expect(redactCredentialValues('true gt-abc')).toBe('true [REDACTED]');
+  });
+
+  it('keeps an early registered value masked after many later registrations', () => {
+    const first = 'first-registered-token-0001';
+    registerSecret(first);
+    for (let i = 0; i < 5000; i++) registerSecret(`later-registered-token-${String(i)}`);
+    expect(redactCredentialValues(`saw ${first}`)).toBe('saw [REDACTED]');
   });
 
   it('masks an unregistered GitHub App installation token by its prefix', () => {
     expect(redactCredentialValues(`x ghs_${'a'.repeat(36)} y`)).toBe('x [REDACTED] y');
+  });
+});
+
+describe('redactLogLine', () => {
+  it('keeps the line valid JSON when a secret matches a number or an escape', () => {
+    process.env.DB_PASSWORD = '12345678';
+    process.env.SHORT_TOKEN = 'abc';
+    const line = `${JSON.stringify({
+      time: 912345678000,
+      port: 12345678,
+      msg: 'pw 12345678, abc',
+      tab: '\test1234',
+    })}\n`;
+    const masked = redactLogLine(line);
+    expect(JSON.parse(masked)).toEqual({
+      time: 912345678000,
+      port: '[REDACTED]',
+      msg: 'pw [REDACTED], abc',
+      tab: '\test1234',
+    });
+    expect(masked.endsWith('\n')).toBe(true);
+  });
+
+  it('returns a line without secrets unchanged', () => {
+    const line = '{"level":30,"msg":"plain"}\n';
+    expect(redactLogLine(line)).toBe(line);
   });
 });

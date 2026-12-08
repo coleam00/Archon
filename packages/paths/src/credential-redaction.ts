@@ -17,9 +17,10 @@ const CREDENTIAL_ENV_KEYS = new Set(['DATABASE_URL']);
 const REDACTED = '[REDACTED]';
 
 /**
- * Process-wide values are applied to every log line, so a short one such as `1` or `true`
- * would rewrite unrelated text and could break the JSON line. No token is this short.
- * Values a caller passes for one redaction keep any length.
+ * A registered token is never this short, and a short registered value would rewrite
+ * unrelated text everywhere. The logger applies the same floor to env values, so a short
+ * value such as `1` or `true` does not rewrite every log line; text redaction masks every
+ * nonempty secret-named env value.
  */
 const MIN_PROCESS_SECRET_LENGTH = 8;
 
@@ -63,18 +64,18 @@ export function collectCredentialValues(
 
 const NO_PROTECTED_KEYS: ReadonlySet<string> = new Set();
 
-/** Registered values plus this process's secret-named env values, at call time. */
-function processSecretValues(): string[] {
-  const values = new Set(registeredSecrets);
+/**
+ * Registered values plus this process's secret-named env values of at least `minEnvLength`
+ * characters, read at call time. Longest first, so a value that contains another is
+ * replaced whole.
+ */
+function secretValues(extra: readonly string[], minEnvLength: number): string[] {
+  const values = new Set([...extra, ...registeredSecrets]);
   for (const [key, value] of Object.entries(process.env)) {
-    if (
-      value &&
-      value.length >= MIN_PROCESS_SECRET_LENGTH &&
-      isCredentialEnvKey(key, NO_PROTECTED_KEYS)
-    )
+    if (value && value.length >= minEnvLength && isCredentialEnvKey(key, NO_PROTECTED_KEYS))
       values.add(value);
   }
-  return [...values];
+  return [...values].filter(value => value.length > 0).sort((a, b) => b.length - a.length);
 }
 
 /**
@@ -86,24 +87,46 @@ function processSecretValues(): string[] {
  */
 const GITHUB_INSTALLATION_TOKEN = /\bghs_[A-Za-z0-9]{20,}/g;
 
-/**
- * `input` with every secret replaced by `[REDACTED]`: the per-call `credentialValues`, every
- * registered value, every secret-named env value of this process, and any GitHub App
- * installation token. A value is also matched in its JSON-escaped form, so text that is
- * already serialized (a log line, a JSON payload) is masked too.
- */
-export function redactCredentialValues(
-  input: string,
-  credentialValues: readonly string[] = []
-): string {
-  const values = [...new Set([...credentialValues, ...processSecretValues()])]
-    .filter(value => value.length > 0)
-    .sort((a, b) => b.length - a.length);
-  let result = input;
+function replaceSecrets(text: string, values: readonly string[]): string {
+  let result = text;
   for (const value of values) {
     result = result.replaceAll(value, REDACTED);
     const escaped = JSON.stringify(value).slice(1, -1);
     if (escaped !== value) result = result.replaceAll(escaped, REDACTED);
   }
   return result.replace(GITHUB_INSTALLATION_TOKEN, REDACTED);
+}
+
+/**
+ * `input` with every secret replaced by `[REDACTED]`: the per-call `credentialValues`, every
+ * registered value, every nonempty secret-named env value of this process, and any GitHub
+ * App installation token. A value is also matched in its JSON-escaped form, so text that is
+ * already serialized (a JSON payload) is masked too.
+ */
+export function redactCredentialValues(
+  input: string,
+  credentialValues: readonly string[] = []
+): string {
+  return replaceSecrets(input, secretValues(credentialValues, 1));
+}
+
+/** A JSON string literal, or a JSON number outside one. */
+const JSON_TOKEN = /"(?:[^"\\]|\\.)*"|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/g;
+
+/**
+ * One serialized JSON log line with its secrets masked and its JSON kept valid. A secret
+ * is replaced inside each string, which is decoded first and encoded again only when it
+ * changed, and a number that is exactly a secret becomes the string `"[REDACTED]"`. Replacing
+ * in the raw line instead could land inside a number or an escape sequence and break it.
+ */
+export function redactLogLine(line: string): string {
+  const values = secretValues([], MIN_PROCESS_SECRET_LENGTH);
+  // Most lines hold no secret: one pass over the raw line settles that cheaply.
+  if (replaceSecrets(line, values) === line) return line;
+  return line.replace(JSON_TOKEN, token => {
+    if (!token.startsWith('"')) return values.includes(token) ? `"${REDACTED}"` : token;
+    const text = JSON.parse(token) as string;
+    const masked = replaceSecrets(text, values);
+    return masked === text ? token : JSON.stringify(masked);
+  });
 }

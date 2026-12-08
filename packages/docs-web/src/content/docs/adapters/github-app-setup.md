@@ -210,7 +210,7 @@ A run's `GH_TOKEN` and `GITHUB_TOKEN` hold the installation token resolved when 
 - **`gh` called by a Codex agent.** Codex's shell snapshot restores a fixed `PATH`, so its shell never finds the shim. Archon does not change that Codex setting. Bash, script and loop nodes, and Claude and Pi agents, use the shim.
 - **Windows.** The shim is a POSIX shell script, so a run on Windows logs the same warning and keeps the start-time token.
 
-Archon's logs and the output it keeps as a run's evidence mask every installation token: the server registers each token it mints, and a token the shim fetched for a run another process hosts is recognized by its `ghs_` prefix. A node's output value is passed on whole, so a step that prints a token, for example with `gh auth token`, still hands it to the nodes that read that output.
+Archon's logs and the output it keeps as a run's evidence mask every installation token: the server registers each token it mints, and a token the shim fetched for a run another process hosts is recognized by its `ghs_` prefix. A node's output value is passed on whole and kept whole in the run's record, so a step that prints a token, for example with `gh auth token`, hands it to the nodes that read that output and stores it with the run.
 
 ### Who the endpoint answers
 
