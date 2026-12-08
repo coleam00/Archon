@@ -28,7 +28,7 @@ import {
   discoverAvailableCommands,
 } from './validator';
 import type { WorkflowDefinition, DagNode } from './schemas';
-import { dagNodeSchema } from './schemas';
+import { dagNodeSchema, namedResumeProblem } from './schemas';
 import { discoverWorkflows } from './workflow-discovery';
 import { assertRunCapabilities } from './dag/capability-preflight';
 import { makeTestWorkflow } from './test-utils';
@@ -2468,5 +2468,164 @@ describe('validateWorkflowResources — what the run decides about the resolved 
       { level: 'error', nodeId: expect.stringContaining('work'), field: 'model' },
     ]);
     expect(runStart).toThrow();
+  });
+
+  describe('a named resume across resolved providers', () => {
+    /** Validate and start a discovered workflow under an install whose tiers decide providers. */
+    async function validateAndStartWithTiers(
+      lines: string[],
+      tiers: Record<string, { provider: string; model: string }>
+    ) {
+      const workflow = await discover(
+        { 'wf.yaml': ['name: wf', 'description: d', ...lines] },
+        'wf'
+      );
+      const issues = await validateWorkflowResources(
+        workflow,
+        tmpDir,
+        registry,
+        { assistant: 'claude', tiers, aliases },
+        'claude'
+      );
+      const runStart = () =>
+        assertRunCapabilities(
+          registry,
+          workflow,
+          'claude',
+          buildAiProfile('claude', { repoTiers: tiers, repoAliases: aliases }),
+          { kind: 'host' }
+        );
+      return { issues, runStart };
+    }
+    const caps = (id: string) => {
+      const descriptor = registry.get(id);
+      if (descriptor === undefined) throw new Error(`expected the ${id} provider`);
+      return descriptor.capabilities;
+    };
+    const codexLarge = { large: { provider: 'codex', model: 'gpt-5.1' } };
+
+    test('a source a tier moves to another provider is one error on the consumer, at validate and run start', async () => {
+      const { issues, runStart } = await validateAndStartWithTiers(
+        [
+          'nodes:',
+          '  - id: a',
+          '    prompt: a',
+          '    model: large',
+          '  - id: b',
+          '    prompt: b',
+          '    depends_on: [a]',
+          '    context: { resume: a }',
+        ],
+        codexLarge
+      );
+      const message = namedResumeProblem('b', "'a'", 'codex', 'claude', caps('claude'));
+
+      expect(issues.filter(issue => issue.level === 'error')).toEqual([
+        expect.objectContaining({ level: 'error', nodeId: 'b', field: 'context', message }),
+      ]);
+      expect(runStart).toThrow(message);
+    });
+
+    test('a declared mismatch the tier resolves to one provider is not refused', async () => {
+      const { issues, runStart } = await validateAndStartWithTiers(
+        [
+          'nodes:',
+          '  - id: a',
+          '    prompt: a',
+          '    provider: codex',
+          '    model: large',
+          '  - id: b',
+          '    prompt: b',
+          '    provider: claude',
+          '    depends_on: [a]',
+          '    context: { resume: a }',
+        ],
+        { large: { provider: 'claude', model: 'sonnet' } }
+      );
+
+      expect(issues.filter(issue => issue.level === 'error')).toEqual([]);
+      expect(runStart).not.toThrow();
+    });
+
+    test('a consumer whose resolved provider cannot fork is an error', async () => {
+      const { issues, runStart } = await validateAndStartWithTiers(
+        [
+          "model: '@resume-only'",
+          'nodes:',
+          '  - id: a',
+          '    prompt: a',
+          '  - id: b',
+          '    prompt: b',
+          '    depends_on: [a]',
+          '    context: { resume: a }',
+        ],
+        {}
+      );
+      const message = namedResumeProblem(
+        'b',
+        "'a'",
+        'resume-only',
+        'resume-only',
+        caps('resume-only')
+      );
+
+      expect(summary(issues).filter(issue => issue.level === 'error')).toEqual([
+        { level: 'error', nodeId: 'b', field: 'context' },
+      ]);
+      expect(issues.find(issue => issue.nodeId === 'b')?.message).toBe(message);
+      expect(runStart).toThrow(message);
+    });
+
+    test('a body consumer of an enclosing source is judged on the provider its group gives it', async () => {
+      const { issues, runStart } = await validateAndStartWithTiers(
+        [
+          'nodes:',
+          '  - id: a',
+          '    prompt: a',
+          '  - id: g',
+          '    depends_on: [a]',
+          '    model: large',
+          '    loop_group:',
+          '      until: DONE',
+          '      max_iterations: 1',
+          '      nodes:',
+          '        - id: b',
+          '          prompt: b',
+          '          context: { resume: a }',
+        ],
+        codexLarge
+      );
+      const message = namedResumeProblem('b', "'a'", 'claude', 'codex', caps('codex'));
+
+      expect(issues.filter(issue => issue.level === 'error')).toEqual([
+        expect.objectContaining({ nodeId: 'b', field: 'context', message }),
+      ]);
+      expect(runStart).toThrow(message);
+    });
+
+    test('sibling loop_group bodies that reuse a source id pair within their own body', async () => {
+      const group = (id: string, model: string) => [
+        `  - id: ${id}`,
+        '    loop_group:',
+        '      until: DONE',
+        '      max_iterations: 1',
+        '      nodes:',
+        '        - id: s',
+        '          prompt: s',
+        `          model: ${model}`,
+        '        - id: c',
+        '          prompt: c',
+        `          model: ${model}`,
+        '          depends_on: [s]',
+        '          context: { resume: s }',
+      ];
+      const { issues, runStart } = await validateAndStartWithTiers(
+        ['nodes:', ...group('g1', 'large'), ...group('g2', "'@claude'"), '    depends_on: [g1]'],
+        codexLarge
+      );
+
+      expect(issues.filter(issue => issue.level === 'error')).toEqual([]);
+      expect(runStart).not.toThrow();
+    });
   });
 });

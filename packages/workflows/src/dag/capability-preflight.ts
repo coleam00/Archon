@@ -13,7 +13,10 @@ import {
   type LoopGroupNode,
   type LoopNode,
   type ResolvedWorkflow,
+  isIncludeDirective,
+  isNodeContextResume,
   isOutputFormatEnforced,
+  namedResumeProblem,
   sessionCapabilityProblem,
 } from '../schemas';
 import type { ResolvedAiProfile } from '../model-validation';
@@ -299,13 +302,80 @@ export function collectStrictSchemaViolations(
   return violations;
 }
 
+/** A `context.resume` consumer that cannot fork its source's session. */
+export interface NamedResumeProblem {
+  nodeId: string;
+  message: string;
+}
+
+/**
+ * Pair every `context.resume` consumer with its source and judge the pair with
+ * {@link namedResumeProblem}, on the providers `providerOf` gives: the caller's own walk of
+ * resolved providers, so a tier or `@alias` counts. One pair per consumer covers any chain
+ * or group export: every resumer of a source forks a session whose provider was checked
+ * against that source's, so each consumer meets the source's provider at dispatch.
+ *
+ * A consumer whose provider is unresolved or not installed is skipped; that is reported
+ * elsewhere. A source that is an unexpanded include has no known provider, so only the
+ * consumer's fork capability is judged.
+ */
+export function collectNamedResumeProblems(
+  nodes: readonly (DagNode | IncludeDirective)[],
+  providerOf: (node: DagNode) => string | undefined,
+  providers: ProviderRegistry
+): NamedResumeProblem[] {
+  const problems: NamedResumeProblem[] = [];
+  collectScopedNamedResumeProblems(nodes, new Map(), providerOf, providers, problems);
+  return problems;
+}
+
+/**
+ * One scope level: the enclosing scope plus this level's nodes. A loop_group body and a
+ * composed fan-out body each extend their enclosing scope; sibling bodies may reuse an id,
+ * so each pairs within its own.
+ */
+function collectScopedNamedResumeProblems(
+  nodes: readonly (DagNode | IncludeDirective)[],
+  enclosing: ReadonlyMap<string, DagNode>,
+  providerOf: (node: DagNode) => string | undefined,
+  providers: ProviderRegistry,
+  problems: NamedResumeProblem[]
+): void {
+  const scope = new Map(enclosing);
+  for (const node of nodes) if (!isIncludeDirective(node)) scope.set(node.id, node);
+  for (const node of nodes) {
+    const invocation = providerInvocation(node);
+    if (invocation.kind === 'group' || invocation.kind === 'composed') {
+      const body = invocation.kind === 'group' ? invocation.node.loop_group.nodes : invocation.body;
+      collectScopedNamedResumeProblems(body, scope, providerOf, providers, problems);
+      continue;
+    }
+    if (isIncludeDirective(node) || node.kind !== 'agent') continue;
+    if (!isNodeContextResume(node.context)) continue;
+    const provider = providerOf(node);
+    const descriptor = provider === undefined ? undefined : providers.get(provider);
+    if (provider === undefined || !descriptor) continue;
+    const sourceId = node.context.resume;
+    const source = scope.get(sourceId);
+    const message = namedResumeProblem(
+      node.id,
+      `'${sourceId}'`,
+      source === undefined ? undefined : providerOf(source),
+      provider,
+      descriptor.capabilities
+    );
+    if (message !== undefined) problems.push({ nodeId: node.id, message });
+  }
+}
+
 /**
  * Refuse a run before ANY node runs, so no node spends (and no container work starts) in
  * a run that a later node would fail: a node whose MCP servers, skills or plugins cannot
  * load, a `context: same` or `persist_session` node whose provider cannot resume a
- * session, a container run whose AI nodes resolve to a provider that cannot spawn
- * in-container (no silent downgrade to the host: the user asked for isolation and must get it or a
- * clear error), or an AI node whose `output_format` a strict provider rejects at its first
+ * session, a `context.resume` node whose source runs on another provider or whose
+ * provider cannot fork a session, a container run whose AI nodes resolve to a provider
+ * that cannot spawn in-container (no silent downgrade to the host: the user asked for
+ * isolation and must get it or a clear error), or an AI node whose `output_format` a strict provider rejects at its first
  * turn (OpenAI/Codex requires explicit object properties and complete required coverage;
  * this applies on the host too).
  */
@@ -326,6 +396,7 @@ export function assertRunCapabilities(
     throw new Error(scopedCapabilityMismatchMessage(capabilityMismatches));
   }
 
+  const resolvedProviders = new Map<DagNode, string>();
   walkProviderInvokingNodes(
     workflow.nodes,
     {
@@ -338,6 +409,7 @@ export function assertRunCapabilities(
       const provider = resolved.ok ? resolved.resolution.provider : undefined;
       const descriptor = provider === undefined ? undefined : providers.get(provider);
       if (provider === undefined || !descriptor) return;
+      resolvedProviders.set(node, provider);
       const problem = sessionCapabilityProblem(
         node,
         persistSessionsDefault,
@@ -347,6 +419,12 @@ export function assertRunCapabilities(
       if (problem?.level === 'error') throw new Error(problem.message);
     }
   );
+  const [resumeProblem] = collectNamedResumeProblems(
+    workflow.nodes,
+    node => resolvedProviders.get(node),
+    providers
+  );
+  if (resumeProblem) throw new Error(resumeProblem.message);
 
   if (execContext.kind === 'container') {
     const incompatible = collectContainerIncompatibleProviders(
