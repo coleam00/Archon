@@ -20,6 +20,7 @@ import type {
   WorkflowRun,
   RunCompletedOutcome,
   WorkflowRunStatus,
+  LiveRunStatus,
   ApprovalContext,
   WorkflowAttentionWaitContext,
   WorkflowWaitContext,
@@ -613,7 +614,7 @@ export interface IWorkflowStore
   updateWorkflowRun(
     id: string,
     updates: Partial<Pick<WorkflowRun, 'metadata' | 'output_root'>> & {
-      status?: Exclude<WorkflowRunStatus, 'completed' | 'failed' | 'cancelled'>;
+      status?: LiveRunStatus;
       working_path?: string;
     }
   ): Promise<void>;

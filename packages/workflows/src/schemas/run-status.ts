@@ -82,6 +82,14 @@ export function isTerminalRunStatus(status: WorkflowRunStatus): status is RunTer
   return TERMINAL_STATUS_TUPLE.some(terminal => terminal === status);
 }
 
+/** A run that has not finished: every status that is not terminal. */
+export type LiveRunStatus = Exclude<WorkflowRunStatus, RunTerminalStatus>;
+
+/** Narrowing membership test for `LIVE_WORKFLOW_STATUSES`. */
+export function isLiveRunStatus(status: WorkflowRunStatus): status is LiveRunStatus {
+  return !isTerminalRunStatus(status);
+}
+
 /**
  * Statuses of a run that has not finished: every status that is not terminal, so a status
  * added to the schema is live or terminal, never neither.
