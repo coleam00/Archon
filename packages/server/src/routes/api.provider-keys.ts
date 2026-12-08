@@ -1,6 +1,5 @@
 import { type OpenAPIHono, createRoute } from '@hono/zod-openapi';
 import {
-  isPerUserProviderKeysEnabled,
   persistProviderApiKey,
   InvalidProviderKeyError,
   listUserProviderKeys,
@@ -65,7 +64,6 @@ const providerKeySetRoute = createRoute({
     },
     400: jsonError('Unknown provider or empty key'),
     401: WEB_AUTH_REQUIRED,
-    404: jsonError('Per-user provider keys not enabled on this install'),
   },
 });
 
@@ -81,7 +79,6 @@ const providerKeyDeleteRoute = createRoute({
       description: 'Disconnected (idempotent)',
     },
     401: WEB_AUTH_REQUIRED,
-    404: jsonError('Per-user provider keys not enabled on this install'),
   },
 });
 
@@ -98,7 +95,6 @@ const providerOAuthStartRoute = createRoute({
     },
     400: jsonError('Provider does not support subscription login'),
     401: WEB_AUTH_REQUIRED,
-    404: jsonError('Per-user provider keys not enabled on this install'),
   },
 });
 
@@ -117,7 +113,6 @@ const providerOAuthPollRoute = createRoute({
       description: 'Poll status',
     },
     401: WEB_AUTH_REQUIRED,
-    404: jsonError('Per-user provider keys not enabled on this install'),
   },
 });
 
@@ -125,8 +120,7 @@ export function registerProviderKeyRoutes(app: OpenAPIHono): void {
   const registerOpenApiRoute = openApiRouteRegistrar(app);
 
   // ---- Per-user AI-provider credential (API-key) connect endpoints ----
-  // Gated on isPerUserProviderKeysEnabled() (TOKEN_ENCRYPTION_KEY). No response
-  // carries a secret value: list/set return provider/kind/label only, delete
+  // No response carries a secret value: list/set return provider/kind/label only, delete
   // returns { success }.
   registerOpenApiRoute(providerKeyListRoute, async c => {
     // Where distinct users reach the install, the caller must be identified. A solo
@@ -139,7 +133,7 @@ export function registerProviderKeyRoutes(app: OpenAPIHono): void {
     if ('error' in web) return web.error;
     const available = listConnectableVendors();
     const subscriptionAvailable = [...SUBSCRIPTION_PROVIDERS].sort();
-    if (web.userId === undefined || !isPerUserProviderKeysEnabled()) {
+    if (web.userId === undefined) {
       // Nothing this caller can connect: the console hides connect affordances on
       // `enabled:false`; the agents matrix still reports install-env/ambient readiness.
       return c.json({
@@ -168,9 +162,6 @@ export function registerProviderKeyRoutes(app: OpenAPIHono): void {
   registerOpenApiRoute(providerKeySetRoute, async c => {
     const web = await requireWebUser(c, 'Web authentication required to manage provider keys');
     if ('error' in web) return web.error;
-    if (!isPerUserProviderKeysEnabled()) {
-      return apiError(c, 404, 'Per-user provider keys are not enabled on this install');
-    }
     const provider = c.req.param('provider') ?? '';
     const { apiKey, label } = getValidatedBody(c, providerKeySetBodySchema);
     try {
@@ -194,9 +185,6 @@ export function registerProviderKeyRoutes(app: OpenAPIHono): void {
   registerOpenApiRoute(providerKeyDeleteRoute, async c => {
     const web = await requireWebUser(c, 'Web authentication required to manage provider keys');
     if ('error' in web) return web.error;
-    if (!isPerUserProviderKeysEnabled()) {
-      return apiError(c, 404, 'Per-user provider keys are not enabled on this install');
-    }
     const provider = normalizeCredentialVendor(c.req.param('provider') ?? '');
     // No catalog check here (unlike PUT): delete is an idempotent no-op, so an
     // unknown/misspelled vendor id simply removes nothing and returns ok.
@@ -222,9 +210,6 @@ export function registerProviderKeyRoutes(app: OpenAPIHono): void {
   registerOpenApiRoute(providerOAuthStartRoute, async c => {
     const web = await requireWebUser(c, 'Web authentication required to connect a subscription');
     if ('error' in web) return web.error;
-    if (!isPerUserProviderKeysEnabled()) {
-      return apiError(c, 404, 'Per-user provider keys are not enabled on this install');
-    }
     // Normalize legacy agent-keyed ids ('claude' → 'anthropic') like every
     // other credential entry point — SUBSCRIPTION_PROVIDERS is vendor-keyed.
     const provider = normalizeCredentialVendor(c.req.param('provider') ?? '');
@@ -251,9 +236,6 @@ export function registerProviderKeyRoutes(app: OpenAPIHono): void {
   registerOpenApiRoute(providerOAuthPollRoute, async c => {
     const web = await requireWebUser(c, 'Web authentication required to connect a subscription');
     if ('error' in web) return web.error;
-    if (!isPerUserProviderKeysEnabled()) {
-      return apiError(c, 404, 'Per-user provider keys are not enabled on this install');
-    }
     // The `:provider` path segment only keeps the OAuth routes under one prefix
     // (so they're exempt from the Better Auth catch-all); poll itself keys off
     // sessionId + userId.

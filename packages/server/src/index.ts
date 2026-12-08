@@ -40,7 +40,7 @@ import { WebAdapter } from './adapters/web';
 import { MessagePersistence } from './adapters/web/persistence';
 import { SSETransport } from './adapters/web/transport';
 import { WorkflowEventBridge } from './adapters/web/workflow-bridge';
-import { DashboardEventPoller } from './adapters/web/dashboard-event-poller';
+import { DashboardEventPoller, wakeOnLocalEvents } from './adapters/web/dashboard-event-poller';
 import { PgNotifyListener } from './adapters/web/pg-notify-listener';
 import { AttentionRouter } from './services/attention-router';
 import { hostItemTrackerForge, ItemTracker } from '@archon/adapters/item-tracker/item-tracker';
@@ -70,13 +70,13 @@ import {
   logConfig,
   getPort,
   isPerUserGitHubEnabled,
-  isPerUserProviderKeysEnabled,
   getDatabaseType,
   assertProviderKeysKeyAtBoot,
   type IGitHubAppAuthProvider,
   type MergedConfig,
 } from '@archon/core';
 import { recordNodeProcessTrees } from '@archon/workflows/subprocess';
+import { getWorkflowEventEmitter } from '@archon/workflows/event-emitter';
 import {
   logArchonPaths,
   validateAppDefaultsPaths,
@@ -85,7 +85,7 @@ import {
   captureArchonActive,
 } from '@archon/paths';
 import { selectGitHubAuthMode } from '@archon/core/utils/github-auth-mode';
-import { closeAuth, isWebAuthEnabled, assertWebAuthAtBoot } from './auth';
+import { closeAuth, isWebAuthEnabled, installHasDistinctUsers, assertWebAuthAtBoot } from './auth';
 // From the pure config module: tests mock './auth', and the header name must stay real.
 import { webAuthHeaderName } from './auth/config';
 import {
@@ -157,11 +157,9 @@ export async function startServer(opts: ServerOptions = {}): Promise<void> {
   getLog().info('server_starting');
   reportDeploymentShape(chatPlugins);
 
-  // Validate the encryption key the moment per-user provider keys are
-  // enabled, regardless of GitHub App configuration. TOKEN_ENCRYPTION_KEY alone
-  // is the gate — a malformed key must fail boot here rather than at the first
-  // PUT /api/auth/providers/* (when an operator is already wired in).
-  // No-op when the feature is disabled.
+  // Resolve the credential vault key at boot, regardless of GitHub App
+  // configuration: a malformed TOKEN_ENCRYPTION_KEY must fail boot here rather
+  // than at the first PUT /api/auth/providers/* (when an operator is already wired in).
   assertProviderKeysKeyAtBoot();
 
   // Database auto-detected: SQLite (default) or PostgreSQL (if DATABASE_URL set)
@@ -331,7 +329,7 @@ function reportDeploymentShape(chatPlugins: readonly LoadedChatPlugin[]): void {
   const deploymentShape = {
     dbKind: getDatabaseType(),
     webAuthEnabled: isWebAuthEnabled(),
-    multiUser: isPerUserProviderKeysEnabled(),
+    multiUser: installHasDistinctUsers(),
     githubAuthMode: selectGitHubAuthMode(process.env).kind,
     chatPluginIds: chatPlugins.map(plugin => plugin.descriptor.id),
   };
@@ -401,27 +399,26 @@ async function startWebAdapter(): Promise<WebPlatform> {
 
 interface DashboardFeed {
   poller: DashboardEventPoller;
+  stopLocalWake: () => void;
   pgNotifyListener: PgNotifyListener | undefined;
 }
 
 /**
- * Stream workflow runs started in ANY process (incl. the `archon` CLI / `--detach`)
- * to the console dashboard. The in-process WorkflowEventBridge only sees runs
- * executed inside the server; this poller follows the store's event feed. On
- * Postgres, LISTEN/NOTIFY wakes it for near-instant push (poll becomes a slow
- * backstop); on SQLite it polls fast.
+ * Stream workflow runs started in ANY process (this server, the `archon` CLI,
+ * `--detach`) to the console dashboard. The poller follows the store's event feed
+ * and is the dashboard's only source. This server's own workflow events wake it at
+ * once; on Postgres, LISTEN/NOTIFY wakes it for other processes' runs too (poll
+ * becomes a slow backstop); on SQLite other processes' runs wait for the fast poll.
  */
 async function startDashboardFeed(transport: SSETransport): Promise<DashboardFeed> {
   const poller = new DashboardEventPoller(createWorkflowStore());
   const dbNotifier = getDbNotificationListener();
-  if (!dbNotifier) {
-    await poller.start(transport, 1_500);
-    return { poller, pgNotifyListener: undefined };
-  }
-  await poller.start(transport, 10_000);
+  await poller.start(transport, dbNotifier ? 10_000 : 1_500);
+  const stopLocalWake = wakeOnLocalEvents(poller, getWorkflowEventEmitter());
+  if (!dbNotifier) return { poller, stopLocalWake, pgNotifyListener: undefined };
   const pgNotifyListener = new PgNotifyListener(dbNotifier, poller);
   await pgNotifyListener.start();
-  return { poller, pgNotifyListener };
+  return { poller, stopLocalWake, pgNotifyListener };
 }
 
 function warnRetiredAdapters(installedChatIds: ReadonlySet<string>): void {
@@ -641,6 +638,7 @@ async function stopServices({ web, dashboard, chat, tracker }: ServerServices): 
   }
   // Stop adapters (these should not throw, but be defensive)
   try {
+    dashboard.stopLocalWake();
     dashboard.pgNotifyListener?.stop();
     dashboard.poller.stop();
     await web.adapter.stop();

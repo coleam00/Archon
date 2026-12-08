@@ -13,11 +13,13 @@ import type { IGitHubAppAuthProvider, GitHubAuth, TokenProject } from '@archon/c
 import { GITHUB_COM_HOST, type GitHubHost } from '@archon/git';
 import type { EventEmitter } from 'events';
 import type { IWorkflowPlatform } from '@archon/workflows/deps';
+import { getWorkflowEventEmitter } from '@archon/workflows/event-emitter';
 import { ConversationLockManager } from '@archon/core/utils/conversation-lock';
 import { clearConfigCache, loadConfig, toSafeConfig } from '@archon/core/config/config-loader';
 import { InvalidConfigError } from '@archon/core/config';
 import { defaultTriggerHost } from '@archon/core/workflows/trigger-host';
 import { descriptor } from './chat-host/fixtures/descriptor';
+import { installHasDistinctUsers as realInstallHasDistinctUsers } from './auth/config';
 import { clearRegistry } from '@archon/providers';
 import { registerBuiltinProviders } from '@archon/providers/in-process';
 
@@ -133,6 +135,9 @@ const logger: TestLogger = {
   level: 'info',
 };
 
+// Deployment-shape payloads, in send order, from the startup event and the daily heartbeat.
+const telemetryEvents: { event: 'started' | 'active'; props: { multiUser?: boolean } }[] = [];
+
 mock.module('@archon/paths', () => ({
   BUNDLED_IS_BINARY: false,
   getArchonEnvPath: (): string => '/tmp/.archon/.env',
@@ -144,8 +149,12 @@ mock.module('@archon/paths', () => ({
   logArchonPaths: (): void => undefined,
   validateAppDefaultsPaths: async (): Promise<void> => undefined,
   shutdownTelemetry: async (): Promise<void> => undefined,
-  captureArchonStarted: (): void => undefined,
-  captureArchonActive: (): void => undefined,
+  captureArchonStarted: (props: { multiUser?: boolean }): void => {
+    telemetryEvents.push({ event: 'started', props });
+  },
+  captureArchonActive: (props: { multiUser?: boolean }): void => {
+    telemetryEvents.push({ event: 'active', props });
+  },
   captureApprovalResolved: (): void => undefined,
   getSourceWebDistDir: (): string => '/tmp/web-dist',
 }));
@@ -182,7 +191,6 @@ mock.module('@archon/core', () => ({
   getPort: async (): Promise<number> => 12345,
   initializeWorkflowGitHubAppAuth: (): IGitHubAppAuthProvider => installationTokenProvider,
   isPerUserGitHubEnabled: (): boolean => false,
-  isPerUserProviderKeysEnabled: (): boolean => false,
   getDatabaseType: (): string => 'sqlite',
   assertProviderKeysKeyAtBoot: (): void => undefined,
   getDecryptedAccessToken: async (): Promise<undefined> => undefined,
@@ -273,10 +281,14 @@ class MockWebAdapter implements IWorkflowPlatform {
   }
 }
 
+const startedPollers: MockDashboardEventPoller[] = [];
 class MockDashboardEventPoller {
-  async start(): Promise<void> {}
+  async start(): Promise<void> {
+    startedPollers.push(this);
+  }
   stop(): void {}
 }
+const localWakes: Array<{ poller: unknown; emitter: unknown }> = [];
 
 class MockPgNotifyListener {
   constructor(..._args: unknown[]) {}
@@ -292,6 +304,10 @@ mock.module('./adapters/web/workflow-bridge', () => ({
 }));
 mock.module('./adapters/web/dashboard-event-poller', () => ({
   DashboardEventPoller: MockDashboardEventPoller,
+  wakeOnLocalEvents: (poller: unknown, emitter: unknown) => {
+    localWakes.push({ poller, emitter });
+    return () => undefined;
+  },
 }));
 mock.module('./adapters/web/pg-notify-listener', () => ({
   PgNotifyListener: MockPgNotifyListener,
@@ -355,7 +371,8 @@ mock.module('./auth', () => ({
   getAuth: (): null => null,
   closeAuth: async (): Promise<void> => undefined,
   isWebAuthEnabled: (): boolean => false,
-  installHasDistinctUsers: (): boolean => false,
+  // The real predicate, so telemetry is checked against the env it reads.
+  installHasDistinctUsers: realInstallHasDistinctUsers,
   assertWebAuthAtBoot: (): void => undefined,
   getSignupMode: (): 'disabled' => 'disabled',
   isArchonOwnedAuthPath: (): boolean => false,
@@ -387,6 +404,10 @@ const envKeys = [
   'SLACK_BOT_TOKEN',
   'TELEGRAM_BOT_TOKEN',
   'WEB_UI_DEV',
+  'DATABASE_URL',
+  'BETTER_AUTH_SECRET',
+  'ARCHON_WEB_AUTH_HEADER',
+  'TOKEN_ENCRYPTION_KEY',
 ] as const;
 const originalEnv = new Map(envKeys.map(key => [key, process.env[key]]));
 const processEvents = ['SIGINT', 'SIGTERM', 'unhandledRejection', 'uncaughtException'] as const;
@@ -548,6 +569,55 @@ describe('server conversation admission configuration', () => {
   });
 });
 
+describe('server deployment-shape telemetry', () => {
+  const HEARTBEAT_MS = 24 * 60 * 60 * 1000;
+  // A synthetic vault key: it must never appear in a log line or a telemetry payload.
+  const VAULT_KEY = 'c0ffee'.repeat(10) + 'beef';
+
+  test.each([
+    ['neither web auth nor the proxy header', false, {}],
+    [
+      'web auth',
+      true,
+      { DATABASE_URL: 'postgres://scratch.invalid/archon', BETTER_AUTH_SECRET: 's'.repeat(40) },
+    ],
+    ['the proxy identity header', true, { ARCHON_WEB_AUTH_HEADER: 'X-Forwarded-User' }],
+  ] as const)(
+    'with %s, the startup event and the heartbeat report multiUser %p',
+    async (_case, multiUser, env: Record<string, string>) => {
+      Object.assign(process.env, env, { TOKEN_ENCRYPTION_KEY: VAULT_KEY });
+      telemetryEvents.length = 0;
+      const heartbeats: (() => void)[] = [];
+      const realSetInterval = globalThis.setInterval;
+      const intervalSpy = spyOn(globalThis, 'setInterval').mockImplementation(((
+        handler: () => void,
+        ms?: number
+      ) => {
+        if (ms === HEARTBEAT_MS) heartbeats.push(handler);
+        return realSetInterval(handler, ms);
+      }) as typeof setInterval);
+      const logOutput = captureStubLogOutput(logger);
+      const serveSpy = stubServe();
+      try {
+        const { startServer } = await import('./index');
+        await startServer({ port: 12345, skipPlatformAdapters: true });
+        for (const beat of heartbeats) beat();
+        expect(telemetryEvents.map(({ event, props }) => [event, props.multiUser])).toEqual([
+          ['started', multiUser],
+          ['active', multiUser],
+        ]);
+        expect(JSON.stringify(telemetryEvents)).not.toContain(VAULT_KEY);
+        expect(logOutput.output()).not.toContain(VAULT_KEY);
+      } finally {
+        serveSpy.mockRestore();
+        logOutput.restore();
+        intervalSpy.mockRestore();
+        for (const key of [...Object.keys(env), 'TOKEN_ENCRYPTION_KEY']) delete process.env[key];
+      }
+    }
+  );
+});
+
 describe('server ARCHON_BASE_PATH', () => {
   test('an invalid base path stops startup before listening', async () => {
     const webUiDev = process.env.WEB_UI_DEV;
@@ -706,6 +776,22 @@ describe('server platform composition', () => {
       delete process.env.GITHUB_APP_ID;
       delete process.env.GITHUB_APP_PRIVATE_KEY;
       delete process.env.WEBHOOK_SECRET;
+    }
+  });
+
+  test("server startup wakes the dashboard poller it starts on this process's workflow events", async () => {
+    const serveSpy = stubServe(12345);
+    startedPollers.length = 0;
+    localWakes.length = 0;
+    try {
+      const { startServer } = await import('./index');
+      await startServer({ port: 12345, skipPlatformAdapters: true });
+      expect(startedPollers).toHaveLength(1);
+      expect(localWakes).toEqual([
+        { poller: startedPollers[0], emitter: getWorkflowEventEmitter() },
+      ]);
+    } finally {
+      serveSpy.mockRestore();
     }
   });
 

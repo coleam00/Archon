@@ -322,15 +322,6 @@ export interface paths {
             'application/json': components['schemas']['Error'];
           };
         };
-        /** @description Per-user provider keys not enabled on this install */
-        404: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
       };
     };
     post?: never;
@@ -357,15 +348,6 @@ export interface paths {
         };
         /** @description Web auth required (X-Archon-User header missing) */
         401: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-        /** @description Per-user provider keys not enabled on this install */
-        404: {
           headers: {
             [name: string]: unknown;
           };
@@ -428,15 +410,6 @@ export interface paths {
             'application/json': components['schemas']['Error'];
           };
         };
-        /** @description Per-user provider keys not enabled on this install */
-        404: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
       };
     };
     delete?: never;
@@ -481,15 +454,6 @@ export interface paths {
         };
         /** @description Web auth required (X-Archon-User header missing) */
         401: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-        /** @description Per-user provider keys not enabled on this install */
-        404: {
           headers: {
             [name: string]: unknown;
           };
@@ -8867,6 +8831,9 @@ export interface components {
             outcomeUnknown?: string[];
           };
           checkout: string | null;
+          /** @enum {string} */
+          restart: 'record' | 'binding';
+          resumable: boolean;
         }
       | {
           /** @enum {string} */
@@ -9516,6 +9483,9 @@ export interface components {
               outcomeUnknown?: string[];
             };
             checkout: string | null;
+            /** @enum {string} */
+            restart: 'record' | 'binding';
+            resumable: boolean;
           }
         | {
             /** @enum {string} */
@@ -10446,6 +10416,9 @@ export interface components {
               outcomeUnknown?: string[];
             };
             checkout: string | null;
+            /** @enum {string} */
+            restart: 'record' | 'binding';
+            resumable: boolean;
           }
         | {
             /** @enum {string} */
@@ -11739,6 +11712,9 @@ export interface components {
               outcomeUnknown?: string[];
             };
             checkout: string | null;
+            /** @enum {string} */
+            restart: 'record' | 'binding';
+            resumable: boolean;
           }
         | {
             /** @enum {string} */
@@ -12799,6 +12775,9 @@ export interface components {
                   outcomeUnknown?: string[];
                 };
                 checkout: string | null;
+                /** @enum {string} */
+                restart: 'record' | 'binding';
+                resumable: boolean;
               }
             | {
                 /** @enum {string} */

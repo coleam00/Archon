@@ -82,7 +82,6 @@ class InvalidProviderKeyError extends Error {
   }
 }
 
-let keysEnabled = true;
 let savedKeys: { userId: string; provider: string; apiKey: string; label: string | null }[] = [];
 
 const mockPersist = mock(
@@ -140,7 +139,6 @@ mock.module('@archon/core', () => ({
   getArchonWorkspacesPath: () => '/tmp/.archon/workspaces',
   createLogger: noopLogger,
   // Provider-key surface under test:
-  isPerUserProviderKeysEnabled: () => keysEnabled,
   persistProviderApiKey: mockPersist,
   InvalidProviderKeyError,
   listUserProviderKeys: mockList,
@@ -279,7 +277,6 @@ describe('GET /api/auth/providers', () => {
   beforeEach(() => {
     authInstance = null;
     distinctUsers = false;
-    keysEnabled = true;
     savedKeys = [];
     mockFindOrCreateUser.mockClear();
     mockList.mockClear();
@@ -307,15 +304,13 @@ describe('GET /api/auth/providers', () => {
   });
 
   test.each([
-    ['per-user keys on, identified', true, ALICE],
-    ['per-user keys off, identified', false, ALICE],
-    ['solo, no identity', true, {}],
+    ['identified', ALICE],
+    ['solo, no identity', {}],
   ])(
     // The matrix is stubbed here, so this guards what the handler itself returns; that the
     // matrix rows never carry a value is proven on the real matrix in core's catalog.test.
     'an env credential reads ready, the handler returns no value, and no native check runs (%s)',
-    async (_name, enabled, headers) => {
-      keysEnabled = enabled;
+    async (_name, headers) => {
       const secret = 'sk-synthetic-install-key';
       const saved = process.env.CLAUDE_API_KEY;
       process.env.CLAUDE_API_KEY = secret;
@@ -350,37 +345,6 @@ describe('GET /api/auth/providers', () => {
     expect([...body.available]).toEqual([...body.available].sort());
   });
 
-  test('gate off → { enabled:false }, available + agents still present, DB never queried', async () => {
-    keysEnabled = false;
-    const res = await makeApp().request('/api/auth/providers', { headers: ALICE });
-    expect(res.status).toBe(200);
-    const body = (await res.json()) as {
-      enabled: boolean;
-      available: string[];
-      agents: {
-        id: string;
-        displayName: string;
-        catalog: string;
-        readiness: string;
-        credentials: unknown[];
-      }[];
-    };
-    expect(body.enabled).toBe(false);
-    expect(body.available.length).toBeGreaterThan(0);
-    // The agent matrix renders even without per-user keys (solo installs rely
-    // on its installEnv/ambient detection) — built from an empty connection set.
-    expect(body.agents).toEqual([
-      {
-        id: 'claude',
-        displayName: 'Claude (Anthropic)',
-        catalog: 'static',
-        readiness: 'not_checked',
-        credentials: [],
-      },
-    ]);
-    expect(mockList).not.toHaveBeenCalled();
-  });
-
   test('agents matrix reflects the connected set (readiness flips with a connection)', async () => {
     savedKeys.push({
       userId: 'user-from-alice',
@@ -410,7 +374,6 @@ describe('GET /api/auth/providers', () => {
 describe('PUT /api/auth/providers/:provider', () => {
   beforeEach(() => {
     authInstance = null;
-    keysEnabled = true;
     savedKeys = [];
     mockPersist.mockClear();
   });
@@ -475,7 +438,6 @@ describe('PUT /api/auth/providers/:provider', () => {
 describe('DELETE /api/auth/providers/:provider', () => {
   beforeEach(() => {
     authInstance = null;
-    keysEnabled = true;
     savedKeys = [
       { userId: 'user-from-alice', provider: 'openrouter', apiKey: 'sk-x', label: null },
     ];
@@ -541,7 +503,6 @@ describe('DELETE /api/auth/providers/:provider', () => {
 describe('POST /api/auth/providers/:provider/oauth/start', () => {
   beforeEach(() => {
     authInstance = null;
-    keysEnabled = true;
     mockStartOAuth.mockClear();
   });
 
@@ -587,7 +548,6 @@ describe('POST /api/auth/providers/:provider/oauth/start', () => {
 describe('POST /api/auth/providers/:provider/oauth/poll', () => {
   beforeEach(() => {
     authInstance = null;
-    keysEnabled = true;
     mockPollOAuth.mockClear();
   });
 
@@ -607,7 +567,6 @@ describe('POST /api/auth/providers/:provider/oauth/poll', () => {
 describe('every key-changing route', () => {
   beforeEach(() => {
     authInstance = null;
-    keysEnabled = true;
   });
   const body = (value: object) => ({
     headers: { 'Content-Type': 'application/json' },
@@ -618,17 +577,11 @@ describe('every key-changing route', () => {
     ['DELETE', '/api/auth/providers/openrouter', {}],
     ['POST', '/api/auth/providers/claude/oauth/start', {}],
     ['POST', '/api/auth/providers/claude/oauth/poll', body({ sessionId: 's' })],
-  ] as const)(
-    '%s %s is 401 without an identity and 404 with per-user keys off',
-    async (method, path, init) => {
-      const headers: Record<string, string> = 'headers' in init ? init.headers : {};
-      const request = (identity: Record<string, string>) =>
-        makeApp().request(path, { ...init, method, headers: { ...headers, ...identity } });
-      expect((await request({})).status).toBe(401);
-      keysEnabled = false;
-      expect((await request(ALICE)).status).toBe(404);
-    }
-  );
+  ] as const)('%s %s is 401 without an identity', async (method, path, init) => {
+    const headers: Record<string, string> = 'headers' in init ? init.headers : {};
+    const res = await makeApp().request(path, { ...init, method, headers });
+    expect(res.status).toBe(401);
+  });
 });
 
 // Airtight guard for the Better Auth catch-all shadowing bug: when web auth is
