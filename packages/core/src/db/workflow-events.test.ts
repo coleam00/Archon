@@ -262,16 +262,18 @@ describe('workflow-events', () => {
   describe('listEventsForRuns', () => {
     test('groups the requested event types by run, with an entry for every run', async () => {
       mockQuery.mockResolvedValueOnce(
-        createQueryResult([
-          { workflow_run_id: 'run-a', step_name: 'plan', event_type: 'node_started', data: '{}' },
-          {
-            workflow_run_id: 'run-a',
-            step_name: 'plan',
-            event_type: 'node_completed',
-            data: '{"node_output":"done"}',
-          },
-          { workflow_run_id: 'run-b', step_name: 'build', event_type: 'node_failed', data: {} },
-        ])
+        createQueryResult(
+          [
+            { workflow_run_id: 'run-a', step_name: 'plan', event_type: 'node_started', data: '{}' },
+            {
+              workflow_run_id: 'run-a',
+              step_name: 'plan',
+              event_type: 'node_completed',
+              data: '{"node_output":"done"}',
+            },
+            { workflow_run_id: 'run-b', step_name: 'build', event_type: 'node_failed', data: {} },
+          ].map(row => ({ ...row, created_at: '2026-01-01 00:00:00' }))
+        )
       );
 
       const result = await listEventsForRuns(

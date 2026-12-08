@@ -27,7 +27,7 @@ import {
   type ProviderEventQuery,
   type ProviderEventRecord,
 } from '@archon/workflows/schemas/provider-event';
-import { toHydratedTimestamp } from './timestamps';
+import { toHydratedTimestamp, toIsoTimestamp } from './timestamps';
 import { EVENT_DATA_AS_TEXT, runEventsSql } from './run-events-sql';
 import {
   PROVIDER_EVENT_ROW_TYPES,
@@ -56,15 +56,19 @@ function getLog(): ReturnType<typeof createLogger> {
 export type { WorkflowEventRow } from '../schemas/workflow-event';
 
 /**
- * Parse a row's `data` JSON defensively. A single malformed row must not abort a
+ * Read a stored event row: `created_at` as ISO 8601 on both dialects, and `data` JSON
+ * parsed defensively. A single malformed row must not abort a
  * whole batch — for the dashboard poller that would freeze the cursor and stop
  * all live updates (the same query keeps re-throwing). Bad data degrades to `{}`.
  * The warning carries only the run and row ids: the parser's message quotes the text it
  * choked on, and event data can hold what a person or an agent wrote.
  */
 function parseEventRow(row: WorkflowEventRow): WorkflowEventRow {
-  if (typeof row.data !== 'string') return row;
-  return { ...row, data: parseEventData(row) as Record<string, unknown> };
+  return {
+    ...row,
+    created_at: toIsoTimestamp(row.created_at),
+    data: parseEventData(row) as Record<string, unknown>,
+  };
 }
 
 /** A row's `data`, parsed when the backend returns JSON text; `{}`, logged, when it does not parse. */
@@ -275,11 +279,7 @@ export async function listProviderEvents(
     throw new Error(`Failed to list provider events: ${(error as Error).message}`);
   }
 
-  return readProviderEventRows(
-    workflowRunId,
-    rows.map(row => ({ ...row, created_at: toHydratedTimestamp(row.created_at).toISOString() })),
-    query
-  );
+  return readProviderEventRows(workflowRunId, rows, query);
 }
 
 interface NodeActivityEventRow {
@@ -349,10 +349,12 @@ class UnreadableEventDataError extends Error {
   }
 }
 
+/** `parseEventRow`, except that data which is not JSON fails the read. */
 function parseEventDataStrict(row: WorkflowEventRow): WorkflowEventRow {
-  if (typeof row.data !== 'string') return row;
+  const created_at = toIsoTimestamp(row.created_at);
+  if (typeof row.data !== 'string') return { ...row, created_at };
   try {
-    return { ...row, data: JSON.parse(row.data) as Record<string, unknown> };
+    return { ...row, created_at, data: JSON.parse(row.data) as Record<string, unknown> };
   } catch {
     getLog().error(
       { runId: row.workflow_run_id, eventId: row.id },
@@ -459,13 +461,7 @@ async function readLatestAgentMessage(runId: string): Promise<LatestAgentMessage
      LIMIT 1`,
     [runId]
   );
-  const [record] = readProviderEventRows(
-    runId,
-    result.rows.map(row => ({
-      ...parseEventRow(row),
-      created_at: toHydratedTimestamp(row.created_at).toISOString(),
-    }))
-  );
+  const [record] = readProviderEventRows(runId, result.rows.map(parseEventRow));
   return record?.event.type === 'agent_message_chunk'
     ? { stepName: record.stepName, observedAt: record.observedAt, text: record.event.text }
     : null;

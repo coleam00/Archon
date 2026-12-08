@@ -218,6 +218,35 @@ describe('workflow events — real SQLite', () => {
     expect(bad).toBeDefined();
     expect(bad?.data).toEqual({});
   });
+
+  test('every event read returns created_at in ISO 8601 UTC', async () => {
+    await db.query(
+      `INSERT INTO remote_agent_workflow_runs
+         (id, workflow_name, conversation_id, user_message, status, started_at)
+       VALUES ('run-iso', 'wf', 'conv-1', 'msg', 'running', datetime('now'))`,
+      []
+    );
+    await persistWorkflowEvent({
+      workflow_run_id: 'run-iso',
+      event_type: 'node_started',
+      step_name: 'build',
+    });
+    // The column holds datetime('now') text: UTC with no zone marker.
+    await db.query(
+      `UPDATE remote_agent_workflow_events SET created_at = '2026-03-08 01:30:00'
+        WHERE workflow_run_id = 'run-iso'`,
+      []
+    );
+    const iso = '2026-03-08T01:30:00.000Z';
+
+    expect((await listWorkflowEvents('run-iso')).map(e => e.created_at)).toEqual([iso]);
+    for (const strict of [true, false]) {
+      const batch = await listEventsForRuns(['run-iso'], ['node_started'], { strict });
+      expect(batch.get('run-iso')?.map(e => e.created_at)).toEqual([iso]);
+    }
+    const feed = await readWorkflowEventsAfter('0', 10_000);
+    expect(feed.filter(e => e.workflow_run_id === 'run-iso').map(e => e.created_at)).toEqual([iso]);
+  });
 });
 
 test.each(['events', 'active nodes', 'snapshot', 'terminal record'] as const)(
