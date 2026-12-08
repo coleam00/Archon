@@ -155,15 +155,6 @@ export const validateWorkflowResponseSchema = z
   })
   .openapi('ValidateWorkflowResponse');
 
-/** PUT /api/workflows/:name response. */
-export const saveWorkflowResponseSchema = getWorkflowResponseSchema
-  .omit({ authored: true })
-  .extend({
-    /** What POST /api/workflows/validate reports on the saved workflow. None blocks the save. */
-    issues: z.array(workflowValidationIssueSchema),
-  })
-  .openapi('SaveWorkflowResponse');
-
 /** DELETE /api/workflows/:name response. */
 export const deleteWorkflowResponseSchema = z
   .object({ deleted: z.boolean(), name: z.string() })
