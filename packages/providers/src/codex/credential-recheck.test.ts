@@ -238,17 +238,18 @@ describe('Codex native login recheck', () => {
     expect(server.processes[0]?.methods).toContain('getAuthStatus');
   });
 
-  test('a malformed getAuthStatus answer is check_failed', async () => {
-    const server = createFakeAppServer(() => ({ account: null, authStatusResponse: {} }));
-    expect(
-      await new CodexProvider(server, 1).checkCredential({
-        env: { CODEX_API_KEY: '' },
-        signal: AbortSignal.timeout(1000),
-      })
-    ).toMatchObject({
-      state: 'check_failed',
-      evidence: expect.stringContaining('getAuthStatus'),
+  test('a malformed getAuthStatus answer is check_failed without its token', async () => {
+    const token = 'fixture-codex-auth-token';
+    const server = createFakeAppServer(() => ({
+      account: null,
+      authStatusResponse: { authMethod: 42, authToken: token, requiresOpenaiAuth: true },
+    }));
+    const status = await new CodexProvider(server, 1).checkCredential({
+      env: { CODEX_API_KEY: '' },
+      signal: AbortSignal.timeout(1000),
     });
+    expect(status).toMatchObject({ state: 'check_failed', source: 'native' });
+    expect(JSON.stringify(status)).not.toContain(token);
     expectRefreshes(server, [false]);
   });
 
