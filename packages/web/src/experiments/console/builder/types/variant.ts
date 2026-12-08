@@ -60,9 +60,6 @@ export type LoopNodeData = NonNullable<WireDagNode['loop']> & {
  */
 export type ApprovalNodeData = NonNullable<WireDagNode['approval']>;
 
-/** The `on_reject` sub-object on an approval node. */
-export type ApprovalOnReject = NonNullable<ApprovalNodeData['on_reject']>;
-
 /** Cancel data — the wire `cancel` is a bare string; we wrap it as `reason`. */
 export interface CancelNodeData {
   reason: string;
