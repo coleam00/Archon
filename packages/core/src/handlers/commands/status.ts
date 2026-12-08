@@ -1,5 +1,5 @@
 import { isAbsolute } from 'node:path';
-import { getCurrentBranchStrict, listChildRepos, toRepoPath } from '@archon/git';
+import { getCurrentBranch, listChildRepos, toRepoPath } from '@archon/git';
 import { parseGitRemote } from '@archon/paths/git-remote';
 import { spellWorkflowCommand, type WorkflowCommandSurface } from '@archon/workflows/deps';
 import type { Codebase, CommandResult, Conversation } from '../../types';
@@ -46,7 +46,7 @@ function calculateWorkflowTiming(workflow: {
  */
 async function branchLabel(repoPath: string): Promise<string> {
   try {
-    return (await getCurrentBranchStrict(toRepoPath(repoPath))) ?? 'detached HEAD';
+    return (await getCurrentBranch(toRepoPath(repoPath))) ?? 'detached HEAD';
   } catch (error) {
     getLog().debug({ err: error, repoPath }, 'get_branch_failed');
     return 'unknown';

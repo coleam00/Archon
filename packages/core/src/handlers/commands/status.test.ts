@@ -1,5 +1,18 @@
 // @archon-test-isolated
-import { describe, test, expect, beforeEach, afterAll, spyOn } from 'bun:test';
+import {
+  describe,
+  test,
+  expect,
+  beforeEach,
+  afterAll,
+  afterEach,
+  setSystemTime,
+  spyOn,
+} from 'bun:test';
+import { mkdtemp } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { trackTempRoots } from '@archon/paths/test-utils';
 import * as gitUtils from '@archon/git';
 import { handleCommand } from '../command-handler';
 import {
@@ -14,13 +27,21 @@ import {
   mockGetActiveSession,
   mockGetActiveWorkflowRun,
   mockIsolationEnvDbGet,
+  spyExecFileAsync,
   restoreSpies,
   baseConversation,
   resetCommandHandlerMocks,
 } from './test-harness';
 
+const trackTempRoot = trackTempRoots();
+// Captured before the harness spies on it, for the test that reads a real checkout.
+const realExecFileAsync = gitUtils.execFileAsync;
+
 describe('CommandHandler', () => {
   beforeEach(resetCommandHandlerMocks);
+  afterEach(() => {
+    setSystemTime();
+  });
 
   // Clean up spies after all tests in this file to prevent contamination
   afterAll(() => {
@@ -268,7 +289,7 @@ describe('CommandHandler', () => {
         mockGetActiveSession.mockResolvedValue(null);
         // Mock isolation environment lookup returning null (orphaned reference)
         mockIsolationEnvDbGet.mockResolvedValue(null);
-        const branchSpy = spyOn(gitUtils, 'getCurrentBranchStrict').mockResolvedValue(
+        const branchSpy = spyOn(gitUtils, 'getCurrentBranch').mockResolvedValue(
           gitUtils.toBranchName('main')
         );
 
@@ -284,8 +305,26 @@ describe('CommandHandler', () => {
         }
       });
 
+      test('reads the branch of the registered checkout, unborn or not', async () => {
+        const checkout = trackTempRoot(await mkdtemp(join(tmpdir(), 'archon-status-unborn-')));
+        expect(
+          Bun.spawnSync(['git', 'init', '-q', '--initial-branch=main', checkout]).exitCode
+        ).toBe(0);
+        mockGetCodebase.mockResolvedValue(
+          makeCodebase({ id: 'cb-123', name: 'my-repo', default_cwd: checkout })
+        );
+        mockGetActiveSession.mockResolvedValue(null);
+        spyExecFileAsync.mockImplementation(realExecFileAsync);
+
+        const result = await handleCommand(
+          { ...baseConversation, codebase_id: 'cb-123' },
+          '/status',
+          operator
+        );
+        expect(result.message).toContain('my-repo @ main');
+      });
+
       const branchReads: [string, () => Promise<gitUtils.BranchName | null>, string][] = [
-        ['a branch name', async () => gitUtils.toBranchName('main'), 'my-repo @ main'],
         ['detached HEAD', async () => null, 'my-repo @ detached HEAD'],
         [
           'unknown on a git failure',
@@ -298,7 +337,7 @@ describe('CommandHandler', () => {
       test.each(branchReads)('labels the checkout branch as %s', async (_label, read, expected) => {
         mockGetCodebase.mockResolvedValue(makeCodebase({ id: 'cb-123', name: 'my-repo' }));
         mockGetActiveSession.mockResolvedValue(null);
-        const branchSpy = spyOn(gitUtils, 'getCurrentBranchStrict').mockImplementation(read);
+        const branchSpy = spyOn(gitUtils, 'getCurrentBranch').mockImplementation(read);
 
         try {
           const result = await handleCommand(
@@ -315,8 +354,10 @@ describe('CommandHandler', () => {
 
     describe('/status with active workflow', () => {
       test.each(['cb-123', null])('shows the active workflow in scope %s', async codebaseId => {
-        const startedAt = new Date(Date.now() - 3 * 60 * 1000); // 3 minutes ago
-        const lastActivity = new Date(Date.now() - 10 * 1000); // 10 seconds ago
+        const now = new Date('2026-12-08T12:00:00Z');
+        setSystemTime(now);
+        const startedAt = new Date(now.getTime() - (3 * 60 + 5) * 1000);
+        const lastActivity = new Date(now.getTime() - 10 * 1000);
         mockGetActiveWorkflowRun.mockResolvedValueOnce(
           makeWorkflowRun({
             id: 'wf-active-123',
@@ -336,6 +377,8 @@ describe('CommandHandler', () => {
 
         expect(result.success).toBe(true);
         expect(result.message).toContain('Active Workflow: `investigate-issue`');
+        expect(result.message).toContain('Duration: 3m 5s');
+        expect(result.message).toContain('Last activity: 10s ago');
         expect(result.message).toContain('Cancel: `/workflow cancel`');
       });
 
