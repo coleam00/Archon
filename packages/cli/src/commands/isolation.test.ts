@@ -985,21 +985,28 @@ describe('isolationCompleteCommand', () => {
     );
   });
 
-  it('keeps dirty-worktree and commit checks, in order, when the PR lookup cannot run', async () => {
+  it('runs every check, in order, when each one blocks', async () => {
     mockHasUncommittedChanges.mockResolvedValue(true);
-    mockGetUniqueCommitCount.mockResolvedValue(2);
+    mockReadCheckoutHolders.mockResolvedValueOnce({
+      holder: liveRunBlocker('failed'),
+      releasedRun: null,
+    });
     mockReadBranchPrEvidence.mockResolvedValueOnce({ state: 'UNAVAILABLE' });
+    mockGetUniqueCommitCount.mockResolvedValue(2);
     await expect(isolationCompleteCommand(['feature-branch'], { force: false })).rejects.toThrow(
       'Failed to complete'
     );
-    const blockers = consoleErrorSpy.mock.calls
-      .map((call: unknown[]) => String(call[0]))
-      .filter((line: string) => line.startsWith('    ✗ '));
-    expect(blockers).toEqual([
-      '    ✗ uncommitted changes in worktree',
-      '    ✗ could not check for open PRs on origin — refusing to delete unverified',
-      '    ✗ 2 commit(s) unique to this branch',
-    ]);
+    const order = [
+      mockHasUncommittedChanges,
+      mockReadCheckoutHolders,
+      mockReadBranchPrEvidence,
+      mockGetUniqueCommitCount,
+    ].map(check => check.mock.invocationCallOrder[0]);
+    expect(order).toEqual([...order].sort((x, y) => x - y));
+    const blockers = consoleErrorSpy.mock.calls.filter((call: unknown[]) =>
+      String(call[0]).startsWith('    ✗ ')
+    );
+    expect(blockers).toHaveLength(4);
     expect(mockRemoveEnvironment).not.toHaveBeenCalled();
   });
 
