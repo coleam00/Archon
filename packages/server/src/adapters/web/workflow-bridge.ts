@@ -244,9 +244,11 @@ const ROW_WORKFLOW_STATUS: Partial<Record<string, RowWorkflowStatus>> = {
   ),
   workflow_started: 'running',
   run_attention_changed: 'running',
-  // A node suspends only as its run pauses: every gate pause commits its node_suspended
-  // (or writeback_requested) row with the run's paused status, and a child_workflow,
-  // fan_out or write-back pause writes no other row the dashboard could read.
+  // A node suspends as its run pauses: a gate pause commits its node_suspended (or
+  // writeback_requested) row with the run's paused status, and a child_workflow, fan_out
+  // or write-back pause writes no other row the dashboard could read. (A container wait
+  // records its suspension just before the pause; the frame is a cue to refetch, so a
+  // pause that then loses to a cancel still shows the true status.)
   node_suspended: 'paused',
   writeback_requested: 'paused',
   wait_started: 'paused',
