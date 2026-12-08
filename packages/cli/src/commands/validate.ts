@@ -40,7 +40,12 @@ import { packWakeInputProblems } from '@archon/core/workflows/declared-inputs';
 import { workflowValidationConfig } from '@archon/workflows/validation-config';
 import type { PluginDiscovery } from '@archon/forge/discovery';
 import type { WorkflowPack } from '@archon/workflows/schemas/pack-settings';
-import { manifestBindingRefusals, rootPackDirs } from '@archon/workflows/pack-binding-rule';
+import {
+  manifestBindingRefusals,
+  rootPackDirs,
+  UNPROVIDED_BINDING_HINT,
+  type PackBindingRefusal,
+} from '@archon/workflows/pack-binding-rule';
 import { PACK_DECLARATION_PATH } from '@archon/workflows/pack-settings';
 import { canonicalPath } from '@archon/paths/canonical-path';
 import { discoverInstalledForgePlugins } from './forge';
@@ -520,12 +525,13 @@ async function manifestResults(cwd: string): Promise<WorkflowValidationResult[]>
 }
 
 /**
- * Each pack whose `.pack/pack.yaml` binds a workflow its manifest does not list as an
- * entrypoint (`manifestBindingRefusals`), with the refusal `archon pack bindings` gives. The
- * packs checked are those of `root`, the project or explicit source, and the pack folder at
- * or above `pluginRoot` that holds the nearest `archon-plugin.json` (a plugin kept in a
- * repository subdirectory, which discovery does not read). Each directory is read once, so
- * the result is the same from whatever directory of the project validation runs in.
+ * Each pack whose `.pack/pack.yaml` breaks a rule of `manifestBindingRefusals` (a binding to
+ * a workflow not listed as an entrypoint, or a run-ended self-start), with the refusal
+ * `archon pack bindings` gives. The packs checked are those of `root`, the project or
+ * explicit source, and the pack folder at or above `pluginRoot` that holds the nearest
+ * `archon-plugin.json` (a plugin kept in a repository subdirectory, which discovery does not
+ * read). Each directory is read once, so the result is the same from whatever directory of
+ * the project validation runs in.
  */
 async function packBindingResults(
   root: string,
@@ -541,21 +547,20 @@ async function packBindingResults(
       const found = await manifestBindingRefusals(dir, key);
       if (found !== undefined) results.push(...refusalResult(found.key, found.refusals));
     } catch (error) {
-      results.push(...refusalResult(key ?? dir, [(error as Error).message]));
+      const message = (error as Error).message;
+      results.push(...refusalResult(key ?? dir, [{ message, hint: UNPROVIDED_BINDING_HINT }]));
     }
   }
   return results;
 }
 
 /** One pack's refusals as a result under its declaration, or nothing when there are none. */
-function refusalResult(key: string, messages: readonly string[]): WorkflowValidationResult[] {
-  const issues = messages.map(
-    (message): ValidationIssue => ({
-      level: 'error',
-      field: 'pack_bindings',
-      message,
-      hint: `A pack copy dispatches only the entrypoints its ${PLUGIN_MANIFEST_FILE} lists: bind one of them, or list this workflow there.`,
-    })
+function refusalResult(
+  key: string,
+  all: readonly PackBindingRefusal[]
+): WorkflowValidationResult[] {
+  const issues = all.map(
+    (r): ValidationIssue => ({ level: 'error', field: 'pack_bindings', ...r })
   );
   return issues.length > 0 ? [makeWorkflowResult(`${key}: ${PACK_DECLARATION_PATH}`, issues)] : [];
 }

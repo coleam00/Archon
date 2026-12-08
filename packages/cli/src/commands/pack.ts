@@ -62,7 +62,11 @@ import {
   packWorkflowName,
   packWorkflows,
 } from '@archon/workflows/pack-graph';
-import { packBindingScope, packBindingWorkflowMissing } from '@archon/workflows/pack-binding-rule';
+import {
+  packBindingScope,
+  packBindingWorkflowMissing,
+  runEndedBindingProblem,
+} from '@archon/workflows/pack-binding-rule';
 import { liveSourceRoots } from '@archon/workflows/workflow-source';
 import { arrowText, groupLines } from './pack-graph-text';
 import { writeJsonLine } from '../utils/stdout';
@@ -557,9 +561,7 @@ async function assertRunEndedChecks(
     })
   );
   const problems = ended.flatMap(({ id, check }, index) =>
-    found[index].map(
-      problem => `  Binding '${id}' (outcome '${check.runEnded.outcome}'): ${problem}`
-    )
+    found[index].map(problem => `  ${runEndedBindingProblem(id, check.runEnded.outcome, problem)}`)
   );
   if (problems.length > 0)
     throw new Error(

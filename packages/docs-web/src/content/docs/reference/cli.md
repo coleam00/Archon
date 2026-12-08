@@ -2822,6 +2822,8 @@ When the directory you run it in holds an `archon-plugin.json` (a plugin root, a
 
 A binding in a pack's `.pack/pack.yaml` that names a workflow its `archon-plugin.json` does not list under `entrypoints` gets a `pack_bindings` error under the result `<pack>: .pack/pack.yaml`, for each such name, with the refusal [`pack bindings`](#pack-bindings) gives, such as `Binding 'plan-after-triage' names workflow 'triage', which pack 'factory' does not provide.` The check reads each pack of the project (or of the `--workflow-source`): the root when it is a pack folder, and each pack under `.archon/workflows`, whether or not its workflows load, so it gives the same result from whatever directory of the project you run it in, with or without a workflow name. A plugin folder kept elsewhere in a repository is checked from its root or any directory below it. A pack without a manifest is not checked; a manifest that cannot be read is reported there instead. A binding names its own pack's stage by its bare name (`plan`), and `pack bindings` adds the installed `owner/plugin:` prefix; a qualified name such as `acme/factory:plan` is refused from a pack folder, because the folder's stages are bare.
 
+The same check refuses a run-ended binding that starts, on the same item, the workflow whose end fires it, once per outcome, with the refusal `pack bindings` gives, such as `Binding 'land-after-land-moved' (outcome 'moved'): binding starts 'land', the workflow whose end fires it: each run that completes with 'moved' starts another on the same item`. A `linked` binding starts the stage on other items, so it is not refused.
+
 Exit code: 0 = all valid, 1 = errors found.
 
 ### `validate commands [name]`

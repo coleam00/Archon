@@ -6,6 +6,7 @@ import { existsSync } from 'node:fs';
 import { observesItem } from '@archon/workflows/schemas/item-role';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import { declaredOutcome } from '@archon/workflows/completed-outcome';
+import { selfStartRefusal } from '@archon/workflows/pack-binding-rule';
 import { discoverBindingWorkflows, type BindingDefinitionsDeps } from './definition-source';
 import { selectStartedWorkflow, startedWorkflowInputProblems } from './binding-workflow';
 import { declaredInputNames } from './declared-inputs';
@@ -108,10 +109,12 @@ export async function runEndedTriggerCheck(
     ]);
     stages.set(stage, [...(stages.get(stage) ?? []), index]);
     const found = (await runEndedBindingCheck(candidate, deps)).problems;
-    if (!runEnded.linked && binding.launch.workflowName === runEnded.workflowName)
-      found.push(
-        `binding starts '${runEnded.workflowName}', the workflow whose end fires it: each run that completes with '${runEnded.outcome}' starts another on the same item`
-      );
+    const self = selfStartRefusal(runEnded.workflowName, binding.launch.workflowName, {
+      kind: 'run_ended',
+      outcome: runEnded.outcome,
+      linked: runEnded.linked !== undefined,
+    });
+    if (self !== undefined) found.push(self);
     problems.push(found);
   }
   for (const group of stages.values()) {
