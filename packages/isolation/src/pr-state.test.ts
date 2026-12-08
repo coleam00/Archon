@@ -63,7 +63,7 @@ function setupGhResponse(remoteUrl: string, ghStdout: string | Error): void {
 }
 
 describe('getPrState', () => {
-  test.each([
+  test.each<[string, PrLookup]>([
     ['[{"state":"MERGED","headRefOid":"abc123"}]', { state: 'MERGED', headSha: 'abc123' }],
     ['[{"state":"OPEN","headRefOid":"abc123"}]', { state: 'OPEN', headSha: 'abc123' }],
     ['[{"state":"CLOSED","headRefOid":"abc123"}]', { state: 'CLOSED', headSha: 'abc123' }],
