@@ -205,7 +205,6 @@ export interface IWorkflowStore
     scope_key?: string;
     node_id?: string;
   }): Promise<{ deleted: number }>;
-  /** Every run in the codebase whose id starts with `prefix`, newest first. */
   findWorkflowRunsByIdPrefix(prefix: string, codebaseId: string): Promise<WorkflowRun[]>;
   listWorkflowRuns(options?: ListDashboardRunsOptions): Promise<DashboardRunsResult>;
 
