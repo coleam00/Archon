@@ -551,6 +551,18 @@ describe('attempt holder liveness', () => {
     expect((await listProviderAttemptHolders()).map(h => h.attemptId)).toEqual([local]);
   });
 
+  test('a holder is listed with its stored acquisition time in ISO 8601 UTC', async () => {
+    const holder = await insertAttempt(currentProcessOwner);
+    // The column holds datetime('now') text: UTC with no zone marker.
+    await getDatabase().query(
+      `UPDATE remote_agent_resource_slot_holders SET acquired_at = '2026-01-01 00:00:00'
+        WHERE holder_id = $1`,
+      [holder]
+    );
+    const [listed] = await listProviderAttemptHolders();
+    expect(listed).toMatchObject({ attemptId: holder, acquiredAt: '2026-01-01T00:00:00.000Z' });
+  });
+
   test.each([-999999, 1.5])(
     'a holder row with pid %p blocks admission but is listed and released on its own',
     async pid => {

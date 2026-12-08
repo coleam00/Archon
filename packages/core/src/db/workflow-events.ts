@@ -27,7 +27,7 @@ import {
   type ProviderEventQuery,
   type ProviderEventRecord,
 } from '@archon/workflows/schemas/provider-event';
-import { toHydratedTimestamp } from './timestamps';
+import { toHydratedTimestamp, toIsoTimestamp } from './timestamps';
 import { runEventsSql } from './run-events-sql';
 import {
   PROVIDER_EVENT_ROW_TYPES,
@@ -276,7 +276,7 @@ export async function listProviderEvents(
 
   return readProviderEventRows(
     workflowRunId,
-    rows.map(row => ({ ...row, created_at: toHydratedTimestamp(row.created_at).toISOString() })),
+    rows.map(row => ({ ...row, created_at: toIsoTimestamp(row.created_at) })),
     query
   );
 }
@@ -462,7 +462,7 @@ async function readLatestAgentMessage(runId: string): Promise<LatestAgentMessage
     runId,
     result.rows.map(row => ({
       ...parseEventRow(row),
-      created_at: toHydratedTimestamp(row.created_at).toISOString(),
+      created_at: toIsoTimestamp(row.created_at),
     }))
   );
   return record?.event.type === 'agent_message_chunk'

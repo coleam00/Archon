@@ -1,5 +1,6 @@
 /**
- * Shared timestamp hydration for rows read from SQLite.
+ * Shared timestamp reading for database rows. `toHydratedTimestamp` serves readers that
+ * return a `Date`; `toIsoTimestamp` serves readers that return a string.
  *
  * SQLite stores every timestamp as TEXT written by `datetime('now')` — UTC,
  * "YYYY-MM-DD HH:MM:SS", no zone marker — which JavaScript parses as LOCAL
@@ -25,4 +26,15 @@ export function toHydratedTimestamp(value: Date | string): Date {
   if (value instanceof Date) return value;
   const zoned = /[zZ]$|[+-]\d{2}:?\d{2}$/.test(value);
   return new Date(zoned ? value : `${value.replace(' ', 'T')}Z`);
+}
+
+/**
+ * A stored timestamp as ISO 8601 UTC (`YYYY-MM-DDTHH:MM:SS.sssZ`) on both dialects: the string
+ * form of `toHydratedTimestamp`. A value that does not parse (only corrupt SQLite TEXT can) is
+ * returned as stored, so a caller's schema rejects it or shows it, and it never throws an
+ * unexplained RangeError. Null stays the caller's concern.
+ */
+export function toIsoTimestamp(value: Date | string): string {
+  const time = toHydratedTimestamp(value);
+  return Number.isNaN(time.getTime()) ? String(value) : time.toISOString();
 }

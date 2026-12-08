@@ -58,7 +58,7 @@ import { readCheckoutRefusal } from '../db/workflow-run-resume';
 import * as installHold from '../db/install-hold';
 import { queuedItemStarts } from '../db/item-step';
 import { isOutcomeUnknownRun } from '@archon/workflows/unknown-outcome';
-import { toHydratedTimestamp } from '../db/timestamps';
+import { toIsoTimestamp } from '../db/timestamps';
 import * as workflowEventDb from '../db/workflow-events';
 import { listMetricRecords } from '../db/workflow-metrics';
 import { listAttentionWaitStarts, listWorkflowNoticeRows } from '../db/attention-wait-starts';
@@ -117,7 +117,7 @@ import { normalizeCredentialVendor } from '@archon/providers';
 import { StoredCredentialDeliveryError } from '@archon/workflows/run-preflight';
 
 function hydrateWorkflowEventRow(row: WorkflowEventRow): WorkflowEventRow {
-  return { ...row, created_at: toHydratedTimestamp(row.created_at).toISOString() };
+  return { ...row, created_at: toIsoTimestamp(row.created_at) };
 }
 
 function sqlCursor(order: string | number): WorkflowEventCursor {
