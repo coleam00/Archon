@@ -407,25 +407,6 @@ describe('PUT /api/auth/providers/:provider', () => {
     expect(raw).not.toContain('PG connection refused');
     expect(raw).not.toContain('10.0.0.5');
   });
-
-  test('gate off → 404', async () => {
-    keysEnabled = false;
-    const res = await makeApp().request('/api/auth/providers/openrouter', {
-      method: 'PUT',
-      headers: { ...ALICE, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ apiKey: 'sk-x' }),
-    });
-    expect(res.status).toBe(404);
-  });
-
-  test('no identity → 401', async () => {
-    const res = await makeApp().request('/api/auth/providers/openrouter', {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ apiKey: 'sk-x' }),
-    });
-    expect(res.status).toBe(401);
-  });
 });
 
 describe('DELETE /api/auth/providers/:provider', () => {
@@ -492,20 +473,6 @@ describe('DELETE /api/auth/providers/:provider', () => {
     expect(res.status).toBe(200);
     expect(mockDelete).toHaveBeenCalledWith('user-from-alice', 'anthropic');
   });
-
-  test('gate off → 404', async () => {
-    keysEnabled = false;
-    const res = await makeApp().request('/api/auth/providers/openrouter', {
-      method: 'DELETE',
-      headers: ALICE,
-    });
-    expect(res.status).toBe(404);
-  });
-
-  test('no identity → 401', async () => {
-    const res = await makeApp().request('/api/auth/providers/openrouter', { method: 'DELETE' });
-    expect(res.status).toBe(401);
-  });
 });
 
 describe('POST /api/auth/providers/:provider/oauth/start', () => {
@@ -543,15 +510,6 @@ describe('POST /api/auth/providers/:provider/oauth/start', () => {
     expect(mockStartOAuth).not.toHaveBeenCalled();
   });
 
-  test('gate off → 404', async () => {
-    keysEnabled = false;
-    const res = await makeApp().request('/api/auth/providers/claude/oauth/start', {
-      method: 'POST',
-      headers: ALICE,
-    });
-    expect(res.status).toBe(404);
-  });
-
   test('bridge throws → opaque 500 (no internal message leak)', async () => {
     mockStartOAuth.mockRejectedValueOnce(new Error('callback server at 127.0.0.1:53999 failed'));
     const res = await makeApp().request('/api/auth/providers/claude/oauth/start', {
@@ -560,13 +518,6 @@ describe('POST /api/auth/providers/:provider/oauth/start', () => {
     });
     expect(res.status).toBe(500);
     expect(await res.text()).not.toContain('53999');
-  });
-
-  test('no identity → 401', async () => {
-    const res = await makeApp().request('/api/auth/providers/claude/oauth/start', {
-      method: 'POST',
-    });
-    expect(res.status).toBe(401);
   });
 });
 
@@ -588,25 +539,33 @@ describe('POST /api/auth/providers/:provider/oauth/poll', () => {
     expect(await res.json()).toEqual({ status: 'connected' });
     expect(mockPollOAuth).toHaveBeenCalledWith('sess-1', 'user-from-alice', 'CODE');
   });
+});
 
-  test('gate off → 404', async () => {
-    keysEnabled = false;
-    const res = await makeApp().request('/api/auth/providers/claude/oauth/poll', {
-      method: 'POST',
-      headers: { ...ALICE, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ sessionId: 's' }),
-    });
-    expect(res.status).toBe(404);
+describe('every key-changing route', () => {
+  beforeEach(() => {
+    authInstance = null;
+    keysEnabled = true;
   });
-
-  test('no identity → 401', async () => {
-    const res = await makeApp().request('/api/auth/providers/claude/oauth/poll', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ sessionId: 's' }),
-    });
-    expect(res.status).toBe(401);
+  const body = (value: object) => ({
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(value),
   });
+  test.each([
+    ['PUT', '/api/auth/providers/openrouter', body({ apiKey: 'sk-x' })],
+    ['DELETE', '/api/auth/providers/openrouter', {}],
+    ['POST', '/api/auth/providers/claude/oauth/start', {}],
+    ['POST', '/api/auth/providers/claude/oauth/poll', body({ sessionId: 's' })],
+  ] as const)(
+    '%s %s is 401 without an identity and 404 with per-user keys off',
+    async (method, path, init) => {
+      const headers: Record<string, string> = 'headers' in init ? init.headers : {};
+      const request = (identity: Record<string, string>) =>
+        makeApp().request(path, { ...init, method, headers: { ...headers, ...identity } });
+      expect((await request({})).status).toBe(401);
+      keysEnabled = false;
+      expect((await request(ALICE)).status).toBe(404);
+    }
+  );
 });
 
 // Airtight guard for the Better Auth catch-all shadowing bug: when web auth is
