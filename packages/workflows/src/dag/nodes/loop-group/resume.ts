@@ -1,7 +1,7 @@
 import { attemptSpend } from '../../../run-budget';
-import { ParentStatusReadError } from '../../../parent-status-read';
 import { executeWaitNode } from '../wait/wait';
 import { snapshotBodySessionCursorAncestry } from '../../pause';
+import { readRunStatusAtBoundary } from '../../run-control';
 import { nodeInvocationKey, parseNodeInvocationKey } from '../../../node-record-reader';
 import type { NodeInvocation } from '../../../schemas/node-execution';
 import type {
@@ -440,12 +440,7 @@ export async function resumeTerminalWait(
       ...snapshotBodySessionCursorAncestry(resume.bodySessionCursorAncestry),
     }
   );
-  let status;
-  try {
-    status = await ctx.deps.store.getWorkflowRunStatus(ctx.workflowRun.id);
-  } catch (cause) {
-    throw new ParentStatusReadError(ctx.workflowRun.id, node.id, cause);
-  }
+  const status = await readRunStatusAtBoundary(ctx.deps.store, ctx.workflowRun.id, node.id);
   if (ctx.containerPause?.publish !== undefined || status === 'paused') {
     return {
       state: 'running',

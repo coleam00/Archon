@@ -1,4 +1,3 @@
-import { ParentStatusReadError } from '../../../parent-status-read';
 import {
   structuredOutputCorrectionBlock,
   structuredOutputMaxReasks,
@@ -20,7 +19,7 @@ import { safeSendMessage } from '../../../platform-messages';
 import { getLog } from '../../log';
 import { sumTokenUsage } from '../../usage';
 import { resolveRunInputs, nodeTemplateReferences } from '../../references';
-import { shouldContinueStreamingForStatus } from '../../run-control';
+import { readRunStatusAtBoundary, shouldContinueStreamingForStatus } from '../../run-control';
 import {
   createAttemptState,
   runStreamPass,
@@ -132,11 +131,7 @@ export async function runIterationAttempts(
   const correction = newCorrection();
   for (; ; retry.attempt++) {
     if (retry.attempt > 0) {
-      const status = await ctx.deps.store
-        .getWorkflowRunStatus(ctx.workflowRun.id)
-        .catch((cause: unknown) => {
-          throw new ParentStatusReadError(ctx.workflowRun.id, run.node.id, cause);
-        });
+      const status = await readRunStatusAtBoundary(ctx.deps.store, ctx.workflowRun.id, run.node.id);
       if (!shouldContinueStreamingForStatus(status)) {
         return failed(
           await failLoopNode(ctx, run.node.id, state, `Workflow ${status ?? 'deleted'}`, {
