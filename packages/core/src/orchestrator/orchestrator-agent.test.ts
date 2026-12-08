@@ -441,6 +441,7 @@ describe('typed chat tools', () => {
       expect(mockDispatchBackgroundWorkflow).toHaveBeenCalledTimes(1);
       expect(mockDispatchBackgroundWorkflow).toHaveBeenCalledWith(
         expect.objectContaining({ originalMessage: task }),
+        expect.anything(),
         expect.anything()
       );
     }
@@ -640,6 +641,7 @@ describe('typed chat tools', () => {
     expect(mockDispatchBackgroundWorkflow).toHaveBeenCalledTimes(1);
     expect(mockDispatchBackgroundWorkflow).toHaveBeenCalledWith(
       expect.objectContaining({ originalMessage: task }),
+      expect.anything(),
       expect.anything()
     );
   });
@@ -652,6 +654,7 @@ describe('typed chat tools', () => {
     expect(results[0]).toContain('with inputs: base_branch=dev');
     expect(mockDispatchBackgroundWorkflow).toHaveBeenCalledWith(
       expect.objectContaining({ inputs: { base_branch: 'dev' } }),
+      expect.anything(),
       expect.anything()
     );
   });
@@ -697,6 +700,7 @@ describe('typed chat tools', () => {
     expect(mockDispatchBackgroundWorkflow).toHaveBeenCalledTimes(1);
     expect(mockDispatchBackgroundWorkflow).toHaveBeenCalledWith(
       expect.objectContaining({ originalMessage: task }),
+      expect.anything(),
       expect.anything()
     );
   });
