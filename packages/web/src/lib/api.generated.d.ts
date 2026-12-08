@@ -7225,7 +7225,7 @@ export interface components {
     };
     /** @description Sparse raw run configuration. Use assistant or defaultAssistant, never both. Provider names, model presets and assistants settings are validated against the live provider registry. */
     WorkflowRunLaunchConfig: {
-      assistant?: string | null;
+      assistant?: string;
       assistants?: {
         [key: string]: {
           [key: string]: unknown;

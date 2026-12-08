@@ -14,8 +14,6 @@ import { dispatchResponseSchema } from './conversation.schemas';
 export const workflowRunLaunchConfigSchema = workflowRunConfigLayerSchema
   .omit({ docsPath: true, envVars: true })
   .extend({
-    // The core parser reads a lone `assistant: null` as unset.
-    assistant: workflowRunConfigLayerSchema.shape.assistant.unwrap().nullable().optional(),
     defaultAssistant: workflowRunConfigLayerSchema.shape.assistant,
     docs: z.object({ path: workflowRunConfigLayerSchema.shape.docsPath }).strict().optional(),
     env: workflowRunConfigLayerSchema.shape.envVars,
@@ -27,55 +25,13 @@ export const workflowRunLaunchConfigSchema = workflowRunConfigLayerSchema
   });
 
 const modelSpecSchema = z.string().trim().min(1);
-const sharedLaunchSchema = z.object({
-  conversationId: z.string().min(1),
-  // May be empty, as on the CLI: the workflow's declared inputs decide what a start needs.
-  message: z.string(),
-  inputs: z.record(z.string(), z.string()).nullable().optional(),
-  tiers: z.object(tierFields(modelSpecSchema.optional())).strict().nullable().optional(),
-  aliases: z.record(z.string().regex(/^@/), modelSpecSchema).nullable().optional(),
-  config: workflowRunLaunchConfigSchema.optional(),
-  adopt_run_id: z.string().min(1).optional(),
-  supersedes_run_id: z.string().min(1).optional(),
-  // The CLI's --config reads a path; over HTTP the server never reads a caller-named path.
-  configPath: z
-    .never({ error: 'configPath is not supported; send validated config content' })
-    .optional()
-    .openapi({
-      // `not: {}` forbids any value; the empty enum makes generated clients type it `never`.
-      type: 'string',
-      not: {},
-      enum: [],
-      description:
-        'Not supported. HTTP callers cannot ask the server to read a filesystem path; send config content.',
-    }),
-});
-
-/** Refuse a body naming both continuation targets, and publish the same rule. */
-function exclusiveContinuation<
-  T extends z.ZodType<{ adopt_run_id?: string; supersedes_run_id?: string }>,
->(schema: T, name: string, description: string) {
-  return schema
-    .refine(body => !(body.adopt_run_id && body.supersedes_run_id), {
-      message: 'adopt_run_id and supersedes_run_id are mutually exclusive',
-      path: ['supersedes_run_id'],
-    })
-    .openapi(name, { description, not: { required: ['adopt_run_id', 'supersedes_run_id'] } });
-}
-
-/** The launch body. */
-export const workflowRunLaunchJsonSchema = exclusiveContinuation(
-  sharedLaunchSchema,
-  'WorkflowRunLaunchJson',
-  'Launch a workflow. adopt_run_id and supersedes_run_id are mutually exclusive.'
-);
 
 /**
  * A form field carrying `schema`'s value JSON-encoded, since a form field can only be a string.
  * Published as that string; parsing decodes it and checks the value with `schema`. A malformed
  * field is refused rather than dropped, which would start the run without what the caller sent.
  */
-export function jsonFormField<T extends z.ZodType>(schema: T, description: string) {
+export function jsonFormField<T extends z.ZodType>(schema: T) {
   return z
     .string()
     .transform((raw, ctx): unknown => {
@@ -87,45 +43,102 @@ export function jsonFormField<T extends z.ZodType>(schema: T, description: strin
       }
     })
     .pipe(schema)
-    .optional()
-    .openapi({ description });
+    .optional();
 }
 
-/** The launch body as a form: the JSON body's fields, objects JSON-encoded, plus file parts. */
-export const workflowRunLaunchMultipartSchema = exclusiveContinuation(
-  sharedLaunchSchema.extend({
-    conversationId: sharedLaunchSchema.shape.conversationId.regex(/^[\w-]+$/),
-    inputs: jsonFormField(
-      sharedLaunchSchema.shape.inputs,
-      'JSON encoding of WorkflowRunLaunchJson.inputs.'
-    ),
-    tiers: jsonFormField(
-      sharedLaunchSchema.shape.tiers,
-      'JSON encoding of WorkflowRunLaunchJson.tiers.'
-    ),
-    aliases: jsonFormField(
-      sharedLaunchSchema.shape.aliases,
-      'JSON encoding of WorkflowRunLaunchJson.aliases.'
-    ),
-    config: jsonFormField(
-      sharedLaunchSchema.shape.config,
-      'JSON encoding of WorkflowRunLaunchConfig.'
-    ),
-    files: z
-      .array(
-        z
-          .instanceof(File, { error: 'must be a file part' })
-          .openapi({ type: 'string', format: 'binary' })
-      )
-      .max(MAX_FILES_PER_MESSAGE)
+/** Refuse a body naming both continuation targets; the published bodies state it as `not`. */
+function exclusiveContinuation<
+  T extends z.ZodType<{ adopt_run_id?: string; supersedes_run_id?: string }>,
+>(schema: T) {
+  return schema.refine(body => !(body.adopt_run_id && body.supersedes_run_id), {
+    message: 'adopt_run_id and supersedes_run_id are mutually exclusive',
+    path: ['supersedes_run_id'],
+  });
+}
+
+/**
+ * The launch body in both media types, declared once. `config` is a parameter: the published
+ * bodies describe the raw config shape, while the route leaves config content to the core
+ * parser, which owns the raw config rules for the CLI and HTTP alike.
+ */
+function launchBodies<C extends z.ZodType>(config: C) {
+  const shared = z.object({
+    conversationId: z.string().min(1),
+    // May be empty, as on the CLI: the workflow's declared inputs decide what a start needs.
+    message: z.string(),
+    inputs: z.record(z.string(), z.string()).nullable().optional(),
+    tiers: z.object(tierFields(modelSpecSchema.optional())).strict().nullable().optional(),
+    aliases: z.record(z.string().regex(/^@/), modelSpecSchema).nullable().optional(),
+    config,
+    adopt_run_id: z.string().min(1).optional(),
+    supersedes_run_id: z.string().min(1).optional(),
+    // The CLI's --config reads a path; over HTTP the server never reads a caller-named path.
+    configPath: z
+      .never({ error: 'configPath is not supported; send validated config content' })
       .optional()
       .openapi({
-        description: `Repeated files parts, each at most ${MAX_UPLOAD_BYTES} bytes. Upload MIME type restrictions apply.`,
+        // `not: {}` forbids any value; the empty enum makes generated clients type it `never`.
+        type: 'string',
+        not: {},
+        enum: [],
+        description:
+          'Not supported. HTTP callers cannot ask the server to read a filesystem path; send config content.',
       }),
-  }),
+  });
+  return {
+    json: exclusiveContinuation(shared),
+    multipart: exclusiveContinuation(
+      shared.extend({
+        conversationId: shared.shape.conversationId.regex(/^[\w-]+$/),
+        inputs: jsonFormField(shared.shape.inputs).openapi({
+          description: 'JSON encoding of WorkflowRunLaunchJson.inputs.',
+        }),
+        tiers: jsonFormField(shared.shape.tiers).openapi({
+          description: 'JSON encoding of WorkflowRunLaunchJson.tiers.',
+        }),
+        aliases: jsonFormField(shared.shape.aliases).openapi({
+          description: 'JSON encoding of WorkflowRunLaunchJson.aliases.',
+        }),
+        config: jsonFormField(config).openapi({
+          description: 'JSON encoding of WorkflowRunLaunchConfig.',
+        }),
+        files: z
+          .array(
+            z
+              .instanceof(File, { error: 'must be a file part' })
+              .openapi({ type: 'string', format: 'binary' })
+          )
+          .max(MAX_FILES_PER_MESSAGE)
+          .optional()
+          .openapi({
+            description: `Repeated files parts, each at most ${MAX_UPLOAD_BYTES} bytes. Upload MIME type restrictions apply.`,
+          }),
+      })
+    ),
+  };
+}
+
+const published = launchBodies(workflowRunLaunchConfigSchema.optional());
+const exclusiveRule = { not: { required: ['adopt_run_id', 'supersedes_run_id'] } };
+
+/** The published JSON launch body. */
+export const workflowRunLaunchJsonSchema = published.json.openapi('WorkflowRunLaunchJson', {
+  description: 'Launch a workflow. adopt_run_id and supersedes_run_id are mutually exclusive.',
+  ...exclusiveRule,
+});
+
+/** The published form launch body: the JSON body's fields, objects JSON-encoded, plus files. */
+export const workflowRunLaunchMultipartSchema = published.multipart.openapi(
   'WorkflowRunLaunchMultipart',
-  'Launch a workflow with file attachments. adopt_run_id and supersedes_run_id are mutually exclusive.'
+  {
+    description:
+      'Launch a workflow with file attachments. adopt_run_id and supersedes_run_id are mutually exclusive.',
+    ...exclusiveRule,
+  }
 );
+
+/** What the route checks: the published bodies, with config content left to the core parser. */
+export const workflowRunLaunchChecks = launchBodies(z.unknown().optional());
 
 /**
  * POST /api/workflows/{name}/run 200: the dispatch fields, and `runId` once the start created

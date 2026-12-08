@@ -15,7 +15,6 @@ import {
 } from '../test/api-workflow-runs-harness';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { describe, test, expect, mock, beforeEach, spyOn } from 'bun:test';
-import { z } from '@hono/zod-openapi';
 import { mkdir, mkdtemp, writeFile } from 'fs/promises';
 import * as fsPromises from 'fs/promises';
 import { tmpdir } from 'os';
@@ -24,7 +23,6 @@ import { ConversationLockManager } from '@archon/core/utils/conversation-lock';
 import * as auth from '../auth';
 import { workflowRunConfigKeys } from '@archon/core/config';
 import {
-  jsonFormField,
   workflowRunLaunchConfigSchema,
   workflowRunLaunchJsonSchema,
   workflowRunLaunchMultipartSchema,
@@ -830,8 +828,6 @@ describe('POST /api/workflows/:name/run', () => {
     ['a bare start', {}, OK],
     ['empty and null maps', { inputs: {}, tiers: null, aliases: {} }, OK],
     ['model bindings', { tiers: { large: 'pi/x' }, aliases: { '@p': 'pi/x' } }, OK],
-    // The core config parser reads a lone null assistant as unset.
-    ['a lone null config assistant', { config: { assistant: null } }, OK],
     [
       'adopt and supersede together',
       { adopt_run_id: 'run-1', supersedes_run_id: 'run-2' },
@@ -899,36 +895,6 @@ describe('POST /api/workflows/:name/run', () => {
       expect(mockHandleMessage).toHaveBeenCalledTimes(
         launchBodies.filter(([, , statuses]) => statuses[transport] === 200).length
       );
-    }
-  );
-
-  // A field declared only in the schemas is enforced by the route, in both media types, with
-  // no route change: the route keeps no field list of its own.
-  test.each(['json', 'multipart'] as const)(
-    'enforces a %s field declared only in the published schemas',
-    async transport => {
-      mockFindConversationByPlatformId.mockResolvedValue(MOCK_CONV);
-      const reviewOptions = z.object({ depth: z.number() }).optional();
-      const json = workflowRunLaunchJsonSchema.safeExtend({ reviewOptions });
-      const form = workflowRunLaunchMultipartSchema.safeExtend({
-        reviewOptions: jsonFormField(reviewOptions, 'JSON encoding of reviewOptions.'),
-      });
-      const spies = [
-        spyOn(workflowRunLaunchJsonSchema, 'safeParse').mockImplementation(json.safeParse),
-        spyOn(workflowRunLaunchMultipartSchema, 'safeParse').mockImplementation(form.safeParse),
-      ];
-      try {
-        const { app } = makeApp();
-        expect((await launchWith(app, transport, { reviewOptions: { depth: 2 } })).status).toBe(
-          200
-        );
-        expect((await launchWith(app, transport, { reviewOptions: { depth: 'x' } })).status).toBe(
-          400
-        );
-        expect(mockHandleMessage).toHaveBeenCalledTimes(1);
-      } finally {
-        for (const spy of spies) spy.mockRestore();
-      }
     }
   );
 
@@ -1059,9 +1025,9 @@ describe('POST /api/workflows/:name/run', () => {
   }
 
   test.each([
-    [{ docsPath: 'handbook' }, 'config: Unrecognized key: "docsPath"'],
-    [{ docs: { unexpected: true } }, 'config.docs: Unrecognized key: "unexpected"'],
-    [{ env: { TOKEN: 7 } }, 'config.env.TOKEN: Invalid input'],
+    [{ docsPath: 'handbook' }, "Unknown run config key 'docsPath'"],
+    [{ docs: { unexpected: true } }, "Unknown run config key 'docs.unexpected'"],
+    [{ env: { TOKEN: 7 } }, "Invalid run config at 'envVars.TOKEN'"],
   ])('raw config schema and parser refuse %j', async (config, error) => {
     expect(workflowRunLaunchConfigSchema.safeParse(config).success).toBe(false);
     const { app } = makeApp();
@@ -1087,12 +1053,27 @@ describe('POST /api/workflows/:name/run', () => {
     expect(mockHandleMessage).not.toHaveBeenCalled();
   });
 
+  // The core parser, which owns raw config rules, reads a lone null assistant as unset.
+  test.each(['json', 'multipart'] as const)(
+    'accepts a lone null config assistant in a %s body as unset',
+    async mediaType => {
+      mockFindConversationByPlatformId.mockResolvedValue(MOCK_CONV);
+      const { app } = makeApp();
+      const { status } = await launchWith(app, mediaType, { config: { assistant: null } });
+      expect(status).toBe(200);
+      expect(mockHandleMessage.mock.calls[0]?.[3]?.workflowRunConfig).toEqual({
+        source: { kind: 'http', label: 'inline' },
+        layer: {},
+      });
+    }
+  );
+
   test('rejects caller-supplied server paths and ineffective config before dispatch', async () => {
     const { app } = makeApp();
     const invalidConfigs = [
       [{ configPath: '/etc/passwd' }, 'configPath is not supported'],
-      [{ config: null }, 'config: Invalid input: expected object, received null'],
-      [{ config: { paths: { worktrees: '/tmp/other' } } }, 'config: Unrecognized key: "paths"'],
+      [{ config: null }, "Invalid run config at 'document'"],
+      [{ config: { paths: { worktrees: '/tmp/other' } } }, "Unknown run config key 'paths'"],
       [
         { config: { assistant: 'pi', defaultAssistant: 'pi' } },
         "Run config cannot set both 'assistant' and 'defaultAssistant'; use one spelling.",

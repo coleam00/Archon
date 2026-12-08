@@ -29,6 +29,7 @@ import { formatValidationIssues } from './openapi-defaults';
 import {
   START_REFUSAL_STATUS,
   workflowRunLaunchErrorSchema,
+  workflowRunLaunchChecks,
   workflowRunLaunchJsonSchema,
   workflowRunLaunchMultipartSchema,
   workflowRunLaunchResponseSchema,
@@ -131,11 +132,11 @@ function nonEmpty<T extends object>(map: T | null | undefined): T | undefined {
 }
 
 /**
- * The request a body the published schema accepted asks for. The schema is the body's only
- * rule set; only the config's registry checks and normalization live with the core parser.
+ * The request a checked body asks for. Config content is judged here by the core parser, the
+ * owner of raw config rules; every other body rule is the launch schemas'.
  */
 function toLaunchRequest(
-  body: z.output<typeof workflowRunLaunchJsonSchema>,
+  body: z.output<typeof workflowRunLaunchChecks.json>,
   fileEntries: File[]
 ): Parsed<RunLaunchRequest> {
   const runConfig = parseInlineRunConfig(body.config);
@@ -168,7 +169,7 @@ async function parseMultipartRunRequest(c: Context): Promise<Parsed<RunLaunchReq
     getLog().warn({ err: parseErr }, 'run_workflow.multipart_parse_failed');
     return { ok: false, error: 'Invalid multipart form data' };
   }
-  const parsed = workflowRunLaunchMultipartSchema.safeParse({
+  const parsed = workflowRunLaunchChecks.multipart.safeParse({
     ...body,
     files: formEntries(body.files),
   });
@@ -185,7 +186,7 @@ async function parseJsonRunRequest(c: Context): Promise<Parsed<RunLaunchRequest>
     getLog().warn({ err: parseErr }, 'run_workflow.json_parse_failed');
     return { ok: false, error: 'Invalid JSON in request body' };
   }
-  const parsed = workflowRunLaunchJsonSchema.safeParse(raw);
+  const parsed = workflowRunLaunchChecks.json.safeParse(raw);
   if (!parsed.success) return { ok: false, error: formatValidationIssues(parsed.error) };
   return toLaunchRequest(parsed.data, []);
 }
@@ -411,9 +412,9 @@ export function registerWorkflowRunLaunchRoute(app: OpenAPIHono, deps: RunLaunch
   const registerOpenApiRoute = openApiRouteRegistrar(app);
 
   app.openAPIRegistry.registerPath(runWorkflowRoute);
-  // The published body schemas are the runtime check, applied in the handler: Hono's form
-  // validator cannot normalize one repeated file part into a list, and the workflow name is
-  // checked before the body.
+  // The handler checks bodies with workflowRunLaunchChecks, declared with the published bodies:
+  // Hono's form validator cannot normalize one repeated file part into a list, config content
+  // is the core parser's, and the workflow name is checked before the body.
   const { body: _body, ...request } = runWorkflowRoute.request;
   const runtimeRoute = { ...runWorkflowRoute, request, hide: true };
   registerOpenApiRoute(runtimeRoute, async c => {
