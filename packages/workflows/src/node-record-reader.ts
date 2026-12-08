@@ -11,8 +11,9 @@ import {
 } from './schemas/node-execution';
 import {
   DEFERRED_NODE_USAGE_EVENT_TYPE,
-  NODE_EXECUTION_EVENT_TYPES,
   isPersistedExecType,
+  isReplayEvent,
+  type NodeExecutionEventType,
   serializedDeferredNodeUsageDataSchema,
   serializedNodeDataSchema,
   type SerializedNodeData,
@@ -46,7 +47,6 @@ export function isExecNodeRecord(record: ReadNodeRecordEvent): boolean {
 
 const eventDataSchema = z.record(z.string(), z.unknown());
 const eventTypes = new Set<string>(NODE_STATE_EVENT_TYPES);
-const executionEventTypes = new Set<string>(Object.values(NODE_EXECUTION_EVENT_TYPES));
 const metadataKeys = Object.keys(nodeExecutionMetadataPayloadSchema.shape);
 const requiredMetadataKeys = Object.entries(nodeExecutionMetadataPayloadSchema.shape)
   .filter(([, schema]) => !schema.isOptional())
@@ -174,7 +174,7 @@ function failedLifecycle(
 }
 
 function lifecycleFor(
-  eventType: SerializedNodeEvent['event_type'],
+  eventType: NodeExecutionEventType,
   data: SerializedNodeData
 ): NodeExecutionMetadata['lifecycle'] | undefined {
   switch (eventType) {
@@ -196,10 +196,6 @@ function lifecycleFor(
       );
       return point.success ? { status: 'suspended', point: point.data } : undefined;
     }
-    case 'node_skipped_prior_success':
-    case 'node_always_run_reset':
-    case 'node_prior_cache_invalidated':
-      return undefined;
   }
   return eventType satisfies never;
 }
@@ -214,8 +210,9 @@ export function readNodeRecordEvent(
     path: envelope.step_name,
   });
   const data = projectSerializedData(raw);
-  const isExecutionEvent = executionEventTypes.has(eventType);
-  const hasMetadata = isExecutionEvent && metadataKeys.some(key => Object.hasOwn(raw, key));
+  // A replay row carries no execution of its own, so its metadata keys are never read.
+  const hasMetadata =
+    !isReplayEvent(eventType) && metadataKeys.some(key => Object.hasOwn(raw, key));
   let metadata: NodeExecutionMetadata | undefined;
   if (hasMetadata) {
     if (requiredMetadataKeys.some(key => !Object.hasOwn(raw, key)))

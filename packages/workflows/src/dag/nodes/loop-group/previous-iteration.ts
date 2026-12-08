@@ -1,5 +1,6 @@
 import { foldDagResumeSnapshot } from '../../../dag-resume-snapshot';
 import { nodeInvocationKey, readNodeRecordEvent } from '../../../node-record-reader';
+import { isReplayEvent } from '../../../node-record-serialization';
 import { definedOutputPaths, type NodeOutput } from '../../../schemas';
 import { NODE_STATE_EVENT_TYPES, type IWorkflowStore } from '../../../store';
 import type { WorkflowEventRow } from '../../../schemas/workflow-event';
@@ -139,7 +140,8 @@ function* ownBodyRecords(
   const bodyPaths = new Set(run.bodyNodes.map(body => run.bodyStepNamePrefix + body.id));
   for (const row of rows) {
     const stepName = row.step_name;
-    if (!stepName || !bodyPaths.has(stepName) || skip?.(stepName) || isReplayMarker(row)) continue;
+    if (!stepName || !bodyPaths.has(stepName) || skip?.(stepName) || isReplayEvent(row.event_type))
+      continue;
     const record = readLineage(row, stepName, fail);
     yield {
       row,
@@ -147,14 +149,6 @@ function* ownBodyRecords(
       iteration: ownIteration(run, record.metadata.invocation.loopPath),
     };
   }
-}
-
-function isReplayMarker(row: WorkflowEventRow): boolean {
-  return (
-    row.event_type === 'node_skipped_prior_success' ||
-    row.event_type === 'node_always_run_reset' ||
-    row.event_type === 'node_prior_cache_invalidated'
-  );
 }
 
 function readLineage(
