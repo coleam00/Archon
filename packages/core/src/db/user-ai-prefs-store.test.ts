@@ -168,6 +168,18 @@ describe('user-ai-prefs-store', () => {
         expect(shown).not.toContain('secret-model');
       }
     );
+
+    test('an alias name that breaks the rule is refused with the rule, not the name', async () => {
+      const row = prefsRow({
+        aliases: JSON.stringify({ '@': { provider: 'claude', model: 'opus' } }),
+      });
+      mockQuery.mockResolvedValueOnce(createQueryResult([row]));
+      const error = await requireUserAiPrefs(USER).catch((e: unknown) => e);
+      if (!(error instanceof UserAiPrefsError)) throw new Error('expected a refusal');
+      expect(error.problem).toBe(
+        "Your stored AI preferences are not valid: aliases. An alias name is '@' followed by a name, not a tier name, and each alias names a provider and a model."
+      );
+    });
   });
 
   test.each([

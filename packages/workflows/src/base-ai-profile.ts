@@ -39,6 +39,16 @@ const PROBLEM_FIXES: Record<'unreadable' | StoredPart, string> = {
     'Set it again with `archon ai default <provider> [<model>] --scope user`.',
 };
 
+/**
+ * The rule a stored part breaks, stated without the stored key: an invalid key may be a
+ * value typed in the wrong place, so no stored key reaches this message or the log. The
+ * repair command the fix names prints the names it removes.
+ */
+const PART_RULES: Partial<Record<StoredPart, string>> = {
+  aliases:
+    " An alias name is '@' followed by a name, not a tier name, and each alias names a provider and a model.",
+};
+
 function describeProblem(kind: UserAiPrefsProblem): { problem: string; fix: string } {
   if (kind === 'unreadable') {
     return {
@@ -48,7 +58,7 @@ function describeProblem(kind: UserAiPrefsProblem): { problem: string; fix: stri
   }
   if (typeof kind === 'string') {
     return {
-      problem: `Your stored AI preferences are not valid: ${kind}.`,
+      problem: `Your stored AI preferences are not valid: ${kind}.${PART_RULES[kind] ?? ''}`,
       fix: PROBLEM_FIXES[kind],
     };
   }
