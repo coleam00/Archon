@@ -92,16 +92,44 @@ export type ExecutionContext = z.infer<typeof executionContextSchema>;
  * Env keys NEVER forwarded into a container via `docker exec -e` — the runner
  * image sets these correctly and a host/project value would break in-container
  * resolution (PATH must point at the in-container binaries; HOME must be the
- * container user's home). Shared by BOTH container exec paths (the Claude spawn
- * hook and the bash/script deterministic exec) so their env policy can't drift.
+ * container user's home). Read only by `dockerExecPrefix`.
  */
-export const CONTAINER_ENV_DENYLIST: ReadonlySet<string> = new Set([
+const CONTAINER_ENV_DENYLIST: ReadonlySet<string> = new Set([
   'PATH',
   'HOME',
   'PWD',
   'OLDPWD',
   'SHLVL',
 ]);
+
+/**
+ * `exec [-i] [-u user] [-w cwd] -e K=V... <container>`: the `docker exec` argv
+ * every container command runs after. BOTH container exec paths (the Claude
+ * spawn hook and the bash/script deterministic exec) build it here, so which
+ * host env reaches a container can't drift between them. Env is delivered only
+ * as `-e` flags, in insertion order; undefined values and denylisted keys are
+ * left out.
+ */
+export function dockerExecPrefix(
+  execContext: Extract<ExecutionContext, { kind: 'container' }>,
+  options: {
+    /** Keep stdin open (`-i`) for a command that reads it. */
+    interactive: boolean;
+    cwd?: string;
+    env: Readonly<Record<string, string | undefined>>;
+  }
+): string[] {
+  const args = ['exec'];
+  if (options.interactive) args.push('-i');
+  if (execContext.execUser) args.push('-u', execContext.execUser);
+  if (options.cwd !== undefined) args.push('-w', options.cwd);
+  for (const [key, value] of Object.entries(options.env)) {
+    if (value === undefined || CONTAINER_ENV_DENYLIST.has(key)) continue;
+    args.push('-e', `${key}=${value}`);
+  }
+  args.push(execContext.containerId);
+  return args;
+}
 
 /**
  * Universal request options accepted by all providers.

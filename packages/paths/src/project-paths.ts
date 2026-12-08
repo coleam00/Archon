@@ -8,6 +8,7 @@ import { createHash } from 'node:crypto';
 import { mkdir, symlink, lstat, readdir, readlink, rm } from 'fs/promises';
 import { sameDirectory } from './canonical-path';
 import { getArchonWorkspacesPath, isPathInside } from './home-paths';
+import { isMissingPathError } from './missing-path';
 
 /** Valid characters for owner/repo segments (GitHub-compatible, no path traversal) */
 const SAFE_NAME_CHARS = 'a-zA-Z0-9._-';
@@ -386,7 +387,7 @@ export async function createProjectSourceSymlink(
   const linkPath = getProjectSourcePath(owner, repo);
 
   const stats = await lstat(linkPath).catch((error: unknown) => {
-    if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT')) throw error;
+    if (!isMissingPathError(error)) throw error;
     return null;
   });
   if (stats?.isSymbolicLink()) {
