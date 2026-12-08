@@ -19,6 +19,14 @@ A change that our checks approved and the host cleared lands without an ask when
 - **It can be undone.** Reverting the merge puts things back.
 - **Nothing is open.** Deliver ended with no ask, no disputed finding, and nothing the checks marked as not checked that the item's acceptance depends on.
 
+## Before merging
+
+Two changes that each passed CI can break `dev` together when one lands after the other's checks ran: the complexity ratchet overflows, or one uses what the other removed. So the tree that would land is checked before the merge, with this command, run in its root:
+
+`bun install --frozen-lockfile && bun run check:ratchet --base "$LAND_BASE" && bun run type-check`
+
+The install is the tree's own: a borrowed `node_modules` links `@archon/*` to another checkout's packages. `--base` is the landing branch as fetched, so the ratchet reads the change's own commits, and their `Ratchet-Allow:` trailers, from the committed merge.
+
 ## After landing
 
 The macOS job and a small Windows set run on a push to `dev`, on purpose, so a change is proved there only after it lands. The full Windows test suite (`test-windows`, `test-scripts-windows`, `test-pack-windows`) does not run on that push: it runs once a day on `dev`, on a push to `main`, and when someone dispatches the test workflow with `windows-full-suite`. So a change whose point is Windows behaviour, such as a fix for a Windows-only test failure, is not proved by the `dev` run after landing. Say so in the ask, and name the dispatch as what proves it.
