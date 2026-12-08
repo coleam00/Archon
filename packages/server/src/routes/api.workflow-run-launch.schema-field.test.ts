@@ -1,21 +1,24 @@
 /**
- * A field declared in the launch schemas alone is enforced by the route in both media types,
- * with no route change. The schemas module is replaced before the route loads, so the route
- * runs its real validation against a schema that has one more field than the route knows.
+ * A field declared in the published launch schemas alone is enforced by the route in both
+ * media types, with no route change. The schemas module is replaced before the route loads,
+ * so the route runs its real validation against published schemas with one more field than
+ * the route knows.
  */
 import { beforeEach, describe, expect, mock, test } from 'bun:test';
 import { z } from '@hono/zod-openapi';
 import * as launchSchemas from './schemas/workflow-run-launch.schemas';
 
 const reviewOptions = z.object({ depth: z.number() }).optional();
-const { json, multipart } = launchSchemas.workflowRunLaunchChecks;
-const workflowRunLaunchChecks = {
-  json: json.safeExtend({ reviewOptions }),
-  multipart: multipart.safeExtend({ reviewOptions: launchSchemas.jsonFormField(reviewOptions) }),
-};
+const workflowRunLaunchJsonSchema = launchSchemas.workflowRunLaunchJsonSchema.safeExtend({
+  reviewOptions,
+});
+const workflowRunLaunchMultipartSchema = launchSchemas.workflowRunLaunchMultipartSchema.safeExtend({
+  reviewOptions: launchSchemas.jsonFormField(reviewOptions),
+});
 mock.module('./schemas/workflow-run-launch.schemas', () => ({
   ...launchSchemas,
-  workflowRunLaunchChecks,
+  workflowRunLaunchJsonSchema,
+  workflowRunLaunchMultipartSchema,
 }));
 const { makeApp, MOCK_CONV, mockFindConversationByPlatformId, mockHandleMessage, startsRun } =
   await import('../test/api-workflow-runs-harness');
