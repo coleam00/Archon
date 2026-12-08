@@ -217,9 +217,7 @@ export async function runContainerWriteBackGate(
 ): Promise<ContainerPauseReceipt | 'applied' | 'discarded' | 'skipped'> {
   const run = await deps.store.getWorkflowRun(runId);
   const meta = run?.metadata ?? {};
-  const pending = meta.pending_writeback as
-    | { envId: string; summary?: OverlayChangeSummary }
-    | undefined;
+  const pending = meta.pending_writeback as { envId: string } | undefined;
   // Idempotent re-entry: a resume after the decision already applied/discarded on a
   // prior invocation just completes (L2 — never re-pause a resolved gate). Return the
   // HONEST outcome (`writeback_outcome`) so a re-entered DISCARDED run isn't mislabeled
@@ -245,10 +243,11 @@ export async function runContainerWriteBackGate(
       return discardWriteBack(deps, platform, conversationId, runId, containerCtx);
     }
     // FAIL CLOSED: a resume reached the still-open gate with no decision (e.g. a bare
-    // `/workflow resume`). Re-raise the gate rather than touching the live root.
+    // `/workflow resume`). Re-raise the gate rather than touching the live root. The
+    // overlay is inspected again rather than read from an earlier pause, so the gate
+    // always shows what this binary's apply would do.
     getLog().warn({ runId }, 'dag.writeback_resume_unresolved_repause');
-    const summary =
-      pending.summary ?? (await containerCtx.backend.finalize(containerCtx.envId)).changeSummary;
+    const summary = (await containerCtx.backend.finalize(containerCtx.envId)).changeSummary;
     return raiseWriteBackGate(
       deps,
       platform,
@@ -447,7 +446,7 @@ async function raiseWriteBackGate(
             data: { total_count: summary?.totalCount ?? 0 },
           },
           extraMetadata: {
-            pending_writeback: { envId: containerCtx.envId, ...(summary ? { summary } : {}) },
+            pending_writeback: { envId: containerCtx.envId },
           },
           failClosed: true,
           boundary,

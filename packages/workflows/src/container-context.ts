@@ -27,9 +27,15 @@ export type OverlayMode = (typeof OVERLAY_MODES)[number];
  * apply are one walk run in two modes.
  */
 export interface OverlayChangeSummary {
-  /** Regular files present in the upper but absent from the lower (new files). */
+  /**
+   * Paths present in the upper but absent from the lower: new files, and new
+   * directories written with a trailing `/`.
+   */
   added: string[];
-  /** Regular files present in both (the run overwrote an existing file). */
+  /**
+   * Paths present in both: files the run overwrote, and live files the run replaced
+   * with a directory, written with a trailing `/`.
+   */
   modified: string[];
   /** Paths whited-out in the upper (the run deleted a lower file). */
   deleted: string[];
@@ -42,9 +48,9 @@ export interface OverlayChangeSummary {
   /**
    * Entries the walk refused to reproduce and apply will skip: special files
    * (block/char/fifo/socket that aren't overlay whiteouts), escaping symlinks, unsafe
-   * names, and entries under a path that is a symlink in the live root
-   * (`escaping-file`/`-dir`/`-delete`/`-symlink-path`). Surfaced so the summary never
-   * over-promises what apply does.
+   * names, and entries under (or, for a directory, at) a path that is a symlink in
+   * the live root (`escaping-file`/`-dir`/`-delete`/`-symlink-path`). Surfaced so
+   * the summary never over-promises what apply does.
    */
   skipped: { path: string; reason: string }[];
   /** True when any list was capped — more changes exist than are listed. */

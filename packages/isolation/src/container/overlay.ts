@@ -275,9 +275,10 @@ function pushCapped<T>(list: T[], entry: T): void {
 /**
  * Classification + safety helpers for the one walk. The summary predicts apply
  * exactly (M1) because both modes run the same classification against the same
- * live root, and apply's own writes never change a later decision: it creates only
- * real directories, and the symlinks it plants and the paths it deletes are leaves
- * (an upper symlink or whiteout has no children for the walk to reach later).
+ * live root, and apply's own writes never change a later decision: the directories
+ * it creates are real and replace only non-symlinks (which have no children either
+ * way), and the symlinks it plants and the paths it deletes are leaves (an upper
+ * symlink or whiteout has no children for the walk to reach later).
  */
 const SHELL_HELPERS = `
 set -uf
@@ -358,8 +359,9 @@ export type OverlayWalkMode = 'summary' | 'apply';
  * The one overlay walk. Both modes classify every entry identically and print the
  * same records; `apply` additionally performs each write before printing its
  * record, so a partial stdout lists only paths confirmed completed. Records:
- * `A`/`M` file added/modified, `L` in-project symlink (`path`, `target`), `D`
- * delete, `S` skipped (`path`, `reason`). Directories print only when skipped.
+ * `A`/`M` file added/modified (a directory created, or replacing a live file, ends
+ * in `/`), `L` in-project symlink (`path`, `target`), `D` delete, `S` skipped
+ * (`path`, `reason`). A directory that already exists prints nothing.
  */
 export function buildWalkScript(mode: OverlayWalkMode): string {
   return `${SHELL_HELPERS}
@@ -418,9 +420,20 @@ find . -mindepth 1 -print0 2>/dev/null | while IFS= read -r -d '' p; do
     continue
   fi
   if [ -d "$UP/$rel" ]; then
-    # Directories are implied by their contents; only a refusal is reported.
     if ! safe_parent "$rel" "$ROOT"; then printf 'S\\t%s\\tescaping-dir\\0' "$rel"; continue; fi
-    if applying; then mkdir -p "$ROOT/$rel" || { printf 'ERR mkdir %s\\n' "$rel" >&2; exit 3; }; fi
+    # An existing directory needs nothing. A symlink to one is left too: safe_parent
+    # refuses everything under it, in both modes.
+    if [ -d "$ROOT/$rel" ]; then continue; fi
+    # Replacing any other symlink would turn a refused parent into an accepted one
+    # partway through apply, so the summary could no longer predict it.
+    if [ -L "$ROOT/$rel" ]; then printf 'S\\t%s\\tescaping-dir\\0' "$rel"; continue; fi
+    # A live file where the run has a directory is replaced, as overlayfs shows it.
+    if [ -e "$ROOT/$rel" ]; then existed=1; else existed=0; fi
+    if applying; then
+      rm -f "$ROOT/$rel" || { printf 'ERR rm %s\\n' "$rel" >&2; exit 3; }
+      mkdir "$ROOT/$rel" || { printf 'ERR mkdir %s\\n' "$rel" >&2; exit 3; }
+    fi
+    if [ "$existed" = 1 ]; then printf 'M\\t%s/\\0' "$rel"; else printf 'A\\t%s/\\0' "$rel"; fi
     continue
   fi
   if [ -f "$UP/$rel" ]; then

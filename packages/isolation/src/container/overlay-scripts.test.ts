@@ -28,6 +28,7 @@ import {
 import { tmpdir } from 'os';
 import { join } from 'path';
 import { IsolationFailure } from '../errors';
+import type { DockerRunner } from './docker-exec';
 import { applyOverlayChanges, summarizeOverlayChanges, buildWalkScript } from './overlay';
 
 // These scripts ONLY ever execute inside the Linux runner container in production.
@@ -372,152 +373,44 @@ describe('apply script — dest-symlink traversal confinement', () => {
   });
 });
 
-describe('walk record producer/consumer conformance', () => {
-  const target = { volume: 'fixture', hostRoot: '/fixture', image: 'fixture' };
-  const emptySummary = {
-    added: [],
-    modified: [],
-    deleted: [],
-    symlinks: [],
-    skipped: [],
-    totalCount: 0,
-    truncated: false,
-  };
-  const emptyApply = { filesApplied: 0, filesDeleted: 0, warnings: [] };
+describe('the summary lists exactly what apply does', () => {
+  /**
+   * Stands in for docker: runs the wrappers' own `bash -c <script> …` with each
+   * container path mapped back through the `-v` mounts the wrapper passed, so the
+   * test exercises the mode and arguments production actually requests.
+   */
+  function dockerAsBash(): DockerRunner & { stdouts: string[] } {
+    const stdouts: string[] = [];
+    const runner = (async (args: string[]) => {
+      const mounts = args.flatMap((arg, i) => {
+        if (args[i - 1] !== '-v') return [];
+        const [host = '', container = ''] = arg.split(':');
+        return [{ host, container }];
+      });
+      const fromContainer = (value: string): string => {
+        const mount = mounts.find(
+          m => value === m.container || value.startsWith(`${m.container}/`)
+        );
+        return mount ? mount.host + value.slice(mount.container.length) : value;
+      };
+      const c = args.indexOf('-c');
+      const [script = '', ...positional] = args.slice(c + 1);
+      const stdout = execFileSync(bashPath, ['-c', script, ...positional.map(fromContainer)], {
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'pipe'],
+      });
+      stdouts.push(stdout);
+      return { stdout, stderr: '' };
+    }) as DockerRunner & { stdouts: string[] };
+    runner.stdouts = stdouts;
+    return runner;
+  }
 
-  test.each([
-    {
-      name: 'summary',
-      script: () => buildWalkScript('summary'),
-      decode: summarizeOverlayChanges,
-      empty: emptySummary,
-      records: [
-        { tag: 'A', fields: ['path'], expected: () => ({ added: ['path'], totalCount: 1 }) },
-        { tag: 'M', fields: ['path'], expected: () => ({ modified: ['path'], totalCount: 1 }) },
-        { tag: 'D', fields: ['path'], expected: () => ({ deleted: ['path'], totalCount: 1 }) },
-        {
-          tag: 'L',
-          fields: ['path', 'target'],
-          expected: () => ({
-            symlinks: [{ path: 'path', target: 'target' }],
-            totalCount: 1,
-          }),
-        },
-        {
-          tag: 'S',
-          fields: ['path', 'reason'],
-          expected: (fields: string[]) => ({
-            skipped: [{ path: 'path', reason: fields[1] }],
-          }),
-        },
-      ],
-    },
-    {
-      name: 'apply',
-      script: () => buildWalkScript('apply'),
-      decode: applyOverlayChanges,
-      empty: emptyApply,
-      records: [
-        { tag: 'A', fields: ['path'], completed: 1, expected: () => ({ filesApplied: 1 }) },
-        { tag: 'M', fields: ['path'], completed: 1, expected: () => ({ filesApplied: 1 }) },
-        {
-          tag: 'L',
-          fields: ['path', 'target'],
-          completed: 1,
-          expected: () => ({ filesApplied: 1 }),
-        },
-        { tag: 'D', fields: ['path'], completed: 1, expected: () => ({ filesDeleted: 1 }) },
-        {
-          tag: 'S',
-          fields: ['path', 'reason'],
-          completed: 0,
-          expected: (fields: string[]) => ({
-            warnings: [`skipped path: ${fields[1]}`],
-          }),
-        },
-      ],
-    },
-  ])(
-    '$name decodes every emitted format with its actual tag, arity and meaning',
-    async ({ script, decode, empty, records }) => {
-      // Inspect every printf, including branches requiring privileged devices, then
-      // pass its record through the public reader rather than a second parser alone.
-      const formats = [...script().matchAll(/printf '([^']*\\0)'/g)].map(match => match[1] ?? '');
-      expect(formats.length).toBeGreaterThan(0);
-      const tags = new Set<string>();
-      for (const format of formats) {
-        const [tag, ...slots] = format.replace(/\\0$/, '').split('\\t');
-        const record = records.find(record => record.tag === tag);
-        if (!record) throw new Error(`No decoder expectation for ${format}`);
-        expect(slots).toHaveLength(record.fields.length);
-        expect(slots[0]).toBe('%s');
-        const fields = slots.map((slot, index) => (slot === '%s' ? record.fields[index] : slot));
-        const stdout = [tag, ...fields].join('\t') + '\0';
-        expect(await decode(async () => ({ stdout, stderr: '' }), target)).toEqual({
-          ...empty,
-          ...record.expected(fields.map(field => field ?? '')),
-        });
-        if ('completed' in record) {
-          const cause = Object.assign(new Error('apply failed'), { stdout });
-          const failure = new IsolationFailure('unclassified', 'apply failed', cause);
-          await expect(
-            applyOverlayChanges(async () => {
-              throw failure;
-            }, target)
-          ).rejects.toThrow(`${record.completed} path(s) confirmed completed`);
-        }
-        tags.add(tag ?? '');
-      }
-      expect([...tags].sort()).toEqual(records.map(record => record.tag).sort());
-    }
-  );
-
-  test.skipIf(isWin)('decodes every record family emitted by both walk modes', async () => {
-    const { upper, dest, ws } = makeDirs();
-    writeFileSync(join(upper, 'added'), 'new');
-    writeFileSync(join(upper, 'modified'), 'new');
-    writeFileSync(join(dest, 'modified'), 'old');
-    writeFileSync(join(upper, '.wh.deleted'), '');
-    writeFileSync(join(dest, 'deleted'), 'old');
-    writeFileSync(join(upper, '.wh..wh..opq'), '');
-    symlinkSync('added', join(upper, 'link'));
-    symlinkSync('/etc/shadow', join(upper, 'escape'));
-    const target = { volume: 'fixture', hostRoot: ws, image: 'fixture' };
-
-    const summaryOutput = runScript(buildWalkScript('summary'), upper, dest, ws);
-    expect(summaryOutput.code).toBe(0);
-    const summary = await summarizeOverlayChanges(async () => summaryOutput, target);
-    expect(summary).toEqual({
-      added: ['added'],
-      modified: ['modified'],
-      deleted: ['deleted'],
-      symlinks: [{ path: 'link', target: 'added' }],
-      skipped: expect.arrayContaining([
-        { path: '.wh..wh..opq', reason: 'opaque-dir-marker' },
-        { path: 'escape', reason: 'escaping-symlink' },
-      ]),
-      totalCount: 4,
-      truncated: false,
-    });
-    expect(summary.skipped).toHaveLength(2);
-
-    const applyOutput = runScript(buildWalkScript('apply'), upper, dest, ws);
-    expect(applyOutput.code).toBe(0);
-    expect(await applyOverlayChanges(async () => applyOutput, target)).toEqual({
-      filesApplied: 3,
-      filesDeleted: 1,
-      warnings: expect.arrayContaining([
-        'skipped .wh..wh..opq: opaque-dir-marker',
-        'skipped escape: escaping-symlink',
-      ]),
-    });
-  });
-
-  // The summary is what the approver consents to, so it must list exactly what apply
-  // does. Every entry under the live `docs -> outside` symlink is refused by apply;
-  // the summary used to report the add as `A` and the approver approved a change that
+  // The approver consents to the summary, so it must list exactly what apply does.
+  // Every entry under the live `docs -> outside` symlink is refused by apply; the
+  // summary used to report the add as `A`, and the approver approved a change that
   // never landed (#7131).
-  test.skipIf(isWin)('summary mode lists exactly the records apply mode produces', () => {
+  test.skipIf(isWin)('summary and apply walk the overlay to the same records', async () => {
     const { root, upper, dest, ws } = makeDirs();
     const outside = join(root, 'outside');
     mkdirSync(outside, { recursive: true });
@@ -534,36 +427,66 @@ describe('walk record producer/consumer conformance', () => {
     symlinkSync('added', join(upper, 'link'));
     symlinkSync('/etc/shadow', join(upper, 'escape'));
     writeFileSync(join(upper, 'a\tb'), 'tab');
-    mkdirSync(join(upper, 'w'), { recursive: true });
-    writeFileSync(join(upper, 'w', '.wh.'), '');
+    writeFileSync(join(upper, '.wh..wh..opq'), '');
+    mkdirSync(join(upper, 'empty'));
+    mkdirSync(join(upper, 'replaced'));
+    writeFileSync(join(upper, 'replaced', 'inner.md'), 'inner');
+    writeFileSync(join(dest, 'replaced'), 'a live file where the run has a directory');
+    // makeDirs' upper is `<volume>/data`, the subpath the wrappers read.
+    const target = { volume: join(root, 'upper'), hostRoot: ws, image: 'fixture' };
 
-    const summary = runScript(buildWalkScript('summary'), upper, dest, ws);
-    const apply = runScript(buildWalkScript('apply'), upper, dest, ws);
+    const docker = dockerAsBash();
+    const summary = await summarizeOverlayChanges(docker, target);
+    const applied = await applyOverlayChanges(docker, target);
 
-    expect(summary.code).toBe(0);
-    expect(apply.code).toBe(0);
-    expect(apply.records).toEqual(summary.records);
-    expect(summary.records).toEqual(
-      expect.arrayContaining([
-        { tag: 'S', fields: ['docs/new.md', 'escaping-file'] },
-        { tag: 'S', fields: ['docs/old', 'escaping-delete'] },
-        { tag: 'S', fields: ['docs/ln', 'escaping-symlink-path'] },
-        { tag: 'S', fields: ['docs/sub', 'escaping-dir'] },
-        { tag: 'S', fields: ['escape', 'escaping-symlink'] },
-        { tag: 'S', fields: ['a?b', 'unsafe-record-name'] },
-        { tag: 'S', fields: ['w/.wh.', 'unsafe-whiteout-name'] },
-        { tag: 'A', fields: ['added'] },
-        { tag: 'M', fields: ['modified'] },
-        { tag: 'D', fields: ['deleted'] },
-        { tag: 'L', fields: ['link', 'added'] },
-      ])
-    );
-    expect(summary.records).toHaveLength(11);
-    // Nothing went through the symlinked parent; the ordinary entries landed.
+    const [summaryStdout, applyStdout] = docker.stdouts;
+    expect(applyStdout).toBe(summaryStdout);
+    expect(summary).toEqual({
+      added: expect.arrayContaining(['added', 'empty/', 'replaced/inner.md']),
+      modified: expect.arrayContaining(['modified', 'replaced/']),
+      deleted: ['deleted'],
+      symlinks: [{ path: 'link', target: 'added' }],
+      skipped: expect.arrayContaining([
+        { path: 'docs/new.md', reason: 'escaping-file' },
+        { path: 'docs/old', reason: 'escaping-delete' },
+        { path: 'docs/ln', reason: 'escaping-symlink-path' },
+        { path: 'docs/sub', reason: 'escaping-dir' },
+        { path: 'escape', reason: 'escaping-symlink' },
+        { path: 'a?b', reason: 'unsafe-record-name' },
+        { path: '.wh..wh..opq', reason: 'opaque-dir-marker' },
+      ]),
+      totalCount: 7,
+      truncated: false,
+    });
+    expect(summary.added).toHaveLength(3);
+    expect(summary.modified).toHaveLength(2);
+    expect(summary.skipped).toHaveLength(7);
+    expect(applied).toEqual({
+      filesApplied: 6,
+      filesDeleted: 1,
+      warnings: expect.arrayContaining(['skipped docs/new.md: escaping-file']),
+    });
+    expect(applied.warnings).toHaveLength(7);
+
+    // Nothing went through the symlinked parent; everything listed landed.
     expect(readdirSync(outside)).toEqual([]);
     expect(readFileSync(join(dest, 'added'), 'utf8')).toBe('new');
     expect(readFileSync(join(dest, 'modified'), 'utf8')).toBe('new');
     expect(existsSync(join(dest, 'deleted'))).toBe(false);
     expect(readlinkSync(join(dest, 'link'))).toBe('added');
+    expect(lstatSync(join(dest, 'empty')).isDirectory()).toBe(true);
+    expect(readFileSync(join(dest, 'replaced', 'inner.md'), 'utf8')).toBe('inner');
+  });
+
+  test('a partial apply counts completed deletes and links, never skips', async () => {
+    const stdout = 'D\tgone\0L\tlink\tadded\0S\tleak\tescaping-symlink\0';
+    const cause = Object.assign(new Error('apply failed'), { stdout });
+    const failure = new IsolationFailure('unclassified', 'apply failed', cause);
+    const target = { volume: 'fixture', hostRoot: '/fixture', image: 'fixture' };
+    await expect(
+      applyOverlayChanges(async () => {
+        throw failure;
+      }, target)
+    ).rejects.toThrow('2 path(s) confirmed completed');
   });
 });
