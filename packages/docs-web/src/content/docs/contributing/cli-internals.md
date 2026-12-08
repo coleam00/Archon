@@ -361,8 +361,8 @@ opt in. A base inspection failure immediately stops judgment for that environmen
 reports the error, and retains the worktree without trying PR evidence. The optional
 `gh` CLI currently provides GitHub evidence. An unsupported remote returns `NONE` (no PR proof).
 For a GitHub remote, missing `gh` or another lookup failure returns `UNAVAILABLE`,
-retaining and reporting the worktree and blocking scheduled stale deletion when
-Git has not already proved integration. A failed lookup is never an empty
+retaining and reporting the worktree and blocking scheduled stale deletion, even
+when Git has already proved integration. A failed lookup is never an empty
 successful response. No pack branch naming is used.
 
 **Code:** `packages/core/src/services/cleanup/` — `merge-verdict.ts`,
