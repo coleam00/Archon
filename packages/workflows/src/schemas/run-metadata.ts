@@ -79,7 +79,7 @@ export const SUBRUN_METADATA_KEYS = {
 export function runInputsMetadata(
   inputs: Record<string, JsonValue>,
   keepValues = false
-): Record<string, unknown> {
+): Record<string, JsonValue> {
   return {
     [SUBRUN_METADATA_KEYS.inputs]: Object.fromEntries(
       Object.entries(inputs).map(([k, v]) => [k, canonicalValueText(v)])

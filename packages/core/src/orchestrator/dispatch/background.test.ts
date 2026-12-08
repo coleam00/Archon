@@ -596,7 +596,6 @@ describe('dispatchBackgroundWorkflow', () => {
     const original = adapter.createWorkflowDeps();
     const factory = spyOn(adapter, 'createWorkflowDeps').mockImplementation(() => ({
       ...original,
-      isPerUserProviderKeysEnabled: () => true,
       getUserProviderCredential: async () => ({
         kind: 'api_key',
         getStatus: async () => ({ state: 'unusable', source: 'archon', evidence: 'cannot read' }),

@@ -20,6 +20,7 @@ mock.module('@archon/core/db/connection', () => ({
 
 mock.module('@archon/core/db/users', () => ({
   findOrCreateUserByPlatformIdentity: mock(() => Promise.resolve({ id: 'user-cli-1' })),
+  findUserByPlatformIdentity: mock(() => Promise.resolve({ id: 'user-cli-1' })),
 }));
 
 mock.module('@archon/core/db/conversations', () => ({

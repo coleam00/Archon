@@ -1,3 +1,4 @@
+import type { JsonValue } from '@archon/workflows/output-ref';
 import { observesItemMetadata } from '@archon/workflows/schemas/item-role';
 import type { LaunchReporter } from '../../operations/workflow/launch-outcome';
 import { continuationInheritsEstate } from '@archon/workflows/schemas/workflow-run';
@@ -26,7 +27,7 @@ import {
   type PreparedWorkflowSource,
 } from '@archon/workflows/run-source';
 import {
-  SUBRUN_METADATA_KEYS,
+  runInputsMetadata,
   CONTINUATION_METADATA_KEY,
 } from '@archon/workflows/schemas/workflow-run';
 import type { ResolvedWorkflow, WorkflowSource } from '@archon/workflows/schemas/workflow';
@@ -112,7 +113,7 @@ export interface WorkflowRoutingContext {
    * the pre-created row below, and also passed to `executeWorkflow` for the fallback
    * path where pre-creation failed and the executor creates the row itself.
    */
-  readonly inputs?: Readonly<Record<string, string>>;
+  readonly inputs?: Readonly<Record<string, JsonValue>>;
   /** Sparse tier/@alias rebindings supplied by this invocation (#2481). */
   readonly modelOverrides?: RunModelOverrides;
   /** Validated sparse config content supplied by this fresh invocation. */
@@ -137,7 +138,7 @@ interface PreparedLaunch {
   preparedSource: PreparedWorkflowSource;
   preparedAiConfiguration: PreparedRunAiConfiguration;
   /** The caller's inputs, with those naming the repository the forge check judged. */
-  inputs: Readonly<Record<string, string>> | undefined;
+  inputs: Readonly<Record<string, JsonValue>> | undefined;
 }
 
 /** A background launch's estate: its project and, for a reuse adoption, the adopted worktree. */
@@ -381,9 +382,7 @@ function preCreateRun(
       // Declared inputs supplied by this invocation (#2554). Stamped here because the
       // executor only writes them when IT creates the row, and this path hands it a
       // pre-created one.
-      ...(inputs && Object.keys(inputs).length > 0
-        ? { [SUBRUN_METADATA_KEYS.inputs]: { ...inputs } }
-        : {}),
+      ...(inputs && Object.keys(inputs).length > 0 ? runInputsMetadata({ ...inputs }) : {}),
       ...(ctx.declaredContinuation
         ? { [CONTINUATION_METADATA_KEY]: ctx.declaredContinuation.stamp }
         : {}),

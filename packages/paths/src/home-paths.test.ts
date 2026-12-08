@@ -1,9 +1,10 @@
-import { describe, test, expect, beforeEach, afterEach } from 'bun:test';
+import { describe, test, expect, beforeAll, beforeEach, afterAll, afterEach } from 'bun:test';
 import { homedir, tmpdir } from 'os';
 import { join, posix, sep, win32 } from 'path';
 import { existsSync, readFileSync } from 'fs';
 import { lstat } from 'fs/promises';
 import {
+  ARCHON_HOME_INPUT_KEYS,
   expandTilde,
   isDocker,
   isWSL,
@@ -131,6 +132,54 @@ describe('home-paths', () => {
       delete process.env.ARCHON_HOME;
       delete process.env.ARCHON_DOCKER;
       expect(getArchonHome()).toBe(join(homedir(), '.archon'));
+    });
+  });
+
+  describe('ARCHON_HOME_INPUT_KEYS', () => {
+    // usePathEnvSnapshot (top of this file) restores every home input after each test.
+    // The check runs in afterAll so the test still proves it when run alone by name.
+    const before: Record<string, string | undefined> = {};
+    beforeAll(() => {
+      for (const key of ARCHON_HOME_INPUT_KEYS) before[key] = process.env[key];
+    });
+    afterAll(() => {
+      for (const key of ARCHON_HOME_INPUT_KEYS) expect(process.env[key]).toBe(before[key]);
+    });
+
+    test('usePathEnvSnapshot restores every home input a test changes', () => {
+      for (const key of ARCHON_HOME_INPUT_KEYS) process.env[key] = `leaked-${key}`;
+    });
+
+    function keysRead(env: NodeJS.ProcessEnv): Set<string> {
+      const read = new Set<string>();
+      getArchonHome(
+        new Proxy(env, {
+          get(target, key) {
+            if (typeof key === 'string') read.add(key);
+            return Reflect.get(target, key);
+          },
+        })
+      );
+      return read;
+    }
+
+    test('lists exactly the env keys getArchonHome reads', () => {
+      const read = new Set<string>();
+      // One env per branch: homedir fallback, ARCHON_HOME, and each Docker marker.
+      for (const env of [
+        {},
+        { ARCHON_HOME: '/x' },
+        { WORKSPACE_PATH: '/workspace' },
+        { HOME: '/root', WORKSPACE_PATH: '/w' },
+        { ARCHON_DOCKER: 'true' },
+      ]) {
+        for (const key of keysRead(env)) read.add(key);
+      }
+      // os.homedir() reads process.env.HOME (USERPROFILE on Windows), not the env passed
+      // in, so its keys are stated here rather than observed.
+      for (const key of ['HOME', 'USERPROFILE']) read.add(key);
+
+      expect(read).toEqual(new Set(ARCHON_HOME_INPUT_KEYS));
     });
   });
 

@@ -19,6 +19,7 @@ import * as archonPaths from '@archon/paths';
 import { createLogger } from '@archon/paths';
 import type { ResumeRequestCursor } from '@archon/workflows/store';
 import type { CheckoutHandoffRunMetadata } from '@archon/workflows/schemas/resource-start';
+import type { JsonValue } from '@archon/workflows/output-ref';
 import type { WorkflowRunConfigInput } from '@archon/workflows/schemas/run-config';
 import {
   ContinuedItemProjectError,
@@ -148,9 +149,10 @@ export interface WorkflowRunOptions {
    * The inputs recorded on the run `--supersedes` names, when the start names that run's
    * workflow (or names none). The start begins from them:
    * `--input` and `--input-file` each replace the one input they name, and add one the
-   * record lacks. The route reads them with `recordedLaunchInputs`.
+   * record lacks. They are the record's logical values (`readSubrunMetadata`), so a
+   * recorded number or boolean stays one; a flag's value is text.
    */
-  recordedInputs?: Readonly<Record<string, string>>;
+  recordedInputs?: Readonly<Record<string, JsonValue>>;
   /** Raw repeatable `--model name=spec` mappings; parsed once at the invocation gate. */
   modelAssignments?: string[];
   /** Local YAML file supplying a sparse configuration layer for this run. */

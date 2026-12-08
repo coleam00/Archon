@@ -380,7 +380,7 @@ export function assertEffectiveGitHubAuth(
     throw new Error(
       mode.kind === 'conflict'
         ? mode.message
-        : 'Effective GitHub configuration does not activate PAT mode. Check GITHUB_TOKEN and WEBHOOK_SECRET in the environment and both Archon env files.'
+        : `Effective GitHub configuration does not activate PAT mode. Check ${GITHUB_PAT_KEYS.join(' or ')} and WEBHOOK_SECRET in the environment and both Archon env files.`
     );
   }
   if (

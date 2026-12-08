@@ -5,6 +5,7 @@ import {
   mergeTokenUsage,
   tokenUsageSchema,
   modelCallUsageSchema,
+  reportedCostUsd,
   type TokenUsage,
 } from '@archon/provider-contract';
 import { getLog } from './log';
@@ -47,7 +48,7 @@ export function sumTokenUsage(
 }
 
 /**
- * Sum finite reported costs, preserving absence when no contribution reported cost.
+ * Sum valid reported costs (see `reportedCostUsd`), preserving absence when no contribution reported cost.
  *
  * Fan-out callers include every child, not only completed ones: a child persists its usage at
  * its run tail whatever its outcome (#2469), so a failed or cancelled child still
@@ -58,8 +59,9 @@ export function sumReportedCost(outcomes: readonly { costUsd?: number }[]): numb
   let sum = 0;
   let any = false;
   for (const o of outcomes) {
-    if (o.costUsd !== undefined && Number.isFinite(o.costUsd)) {
-      sum += o.costUsd;
+    const cost = reportedCostUsd(o.costUsd);
+    if (cost !== undefined) {
+      sum += cost;
       any = true;
     }
   }
