@@ -10,10 +10,9 @@ import {
 import {
   changedFilesBetween,
   coverageFromScheduledRuns,
-  diffRange,
   dispatchDecision,
   packRunnerInputs,
-  proofFromPullRequestRun,
+  pullRequestRange,
   scheduleDecision,
   shouldRunEveryJob,
   shouldRunPackTests,
@@ -21,19 +20,16 @@ import {
   shouldRunTestSuite,
   shouldRunWorkspaceTests,
   workspaceTestInputs,
-  type EventPayload,
-  type GitHubGet,
   type Mode,
 } from './should-run-test-suite';
 
-const EMPTY_GIT_SHA = '0000000000000000000000000000000000000000';
 const SCRIPT = resolve(import.meta.dir, 'should-run-test-suite.ts');
 
 /** Runs the script the way the workflow does: GitHub names the event and hands over its payload. */
 function runDecision(
   trackTempRoot: (root: string) => string,
   eventName: string,
-  payload: EventPayload,
+  payload: Record<string, unknown>,
   cwd = process.cwd(),
   args: readonly string[] = []
 ): { exitCode: number; stdout: string; stderr: string } {
@@ -42,7 +38,7 @@ function runDecision(
   writeFileSync(eventPath, JSON.stringify(payload));
   const result = Bun.spawnSync(['bun', SCRIPT, ...args], {
     cwd,
-    // An empty token keeps every push decision here away from the GitHub API.
+    // An empty token keeps every decision here away from the GitHub API.
     env: {
       ...process.env,
       GITHUB_EVENT_NAME: eventName,
@@ -220,37 +216,22 @@ describe('test-suite change decision', () => {
     for (const file of imported) expect(shouldRunTestSuite([file])).toBe(true);
   });
 
-  test('a push that creates a branch has nothing to compare, so the suite runs', () => {
-    expect(diffRange('push', { before: EMPTY_GIT_SHA, after: 'unavailable-head' })).toBeNull();
-    expect(diffRange('workflow_dispatch', {})).toBeNull();
-  });
-
-  test('a push spans what it added', () => {
-    expect(diffRange('push', { before: 'previous-tip', after: 'new-tip' })).toEqual({
-      base: 'previous-tip',
-      head: 'new-tip',
-    });
-  });
-
   test('a pull request is judged on its whole diff, never on the previous push', () => {
-    // A `synchronize` payload carries both. `before` is the previous push's head.
-    const synchronize: EventPayload = {
+    // A `synchronize` payload also carries `before`, the previous push's head.
+    const synchronize = {
       before: 'previous-push-head',
       after: 'pr-head',
       pull_request: { base: { sha: 'pr-base' }, head: { sha: 'pr-head' } },
     };
-    expect(diffRange('pull_request', synchronize)).toEqual({ base: 'pr-base', head: 'pr-head' });
+    expect(pullRequestRange(synchronize)).toEqual({ base: 'pr-base', head: 'pr-head' });
   });
 
   test('a payload missing the commits it needs is fatal rather than a skip', () => {
-    expect(() => diffRange('pull_request', { before: 'a', after: 'b' })).toThrow(
-      'pull_request.base.sha'
-    );
-    expect(() => diffRange('push', {})).toThrow('before');
+    expect(() => pullRequestRange({})).toThrow('pull_request.base.sha');
   });
 
   /**
-   * A force-push leaves `github.event.before` unreachable. The decision must still be a decision:
+   * A force-push can leave a compared commit unreachable. The decision must still be a decision:
    * an empty stdout here is read as "skip" by every downstream gate.
    */
   test('an unreadable diff resolves to running the suite, with the cause on stderr', () => {
@@ -267,20 +248,17 @@ describe('test-suite change decision', () => {
     expect(result.stderr).toContain(`Could not compare ${unreachable}..HEAD`);
   });
 
-  test('a push without API credentials runs the suite and says why', () => {
-    const result = runDecision(trackTempRoot, 'push', { before: 'HEAD~1', after: 'HEAD' });
+  test('a push runs the suite without reading its diff', () => {
+    const result = runDecision(trackTempRoot, 'push', { ref: 'refs/heads/dev' });
 
     expect(result.exitCode).toBe(0);
     expect(result.stdout).toBe('true');
-    expect(result.stderr).toContain('No pull request run proves this push');
-    expect(result.stderr).toContain('GITHUB_TOKEN');
+    expect(result.stderr).toBe('');
   });
 
   test('only a push to main runs the whole Windows suite and the scheduled-only tests', () => {
     const decide = (ref: string, mode: string): string =>
-      runDecision(trackTempRoot, 'push', { ref, before: 'HEAD~1', after: 'HEAD' }, process.cwd(), [
-        mode,
-      ]).stdout;
+      runDecision(trackTempRoot, 'push', { ref }, process.cwd(), [mode]).stdout;
 
     expect(decide('refs/heads/dev', '--windows-full-suite')).toBe('false');
     expect(decide('refs/heads/dev', '--full-matrix')).toBe('true');
@@ -448,9 +426,8 @@ describe('decision arguments and events', () => {
   const track = trackTempRoots();
   test.each([
     ['workflow_dispatch', {}],
-    ['push', { before: EMPTY_GIT_SHA }],
-    ['push', { before: 'unreachable', after: 'HEAD' }],
-  ] as const)('runs for %s without a usable diff', (event, payload) => {
+    ['push', { ref: 'refs/heads/dev' }],
+  ] as const)('runs for %s without a diff', (event, payload) => {
     const result = runDecision(track, event, payload, process.cwd());
     expect(result.exitCode).toBe(0);
     expect(result.stdout).toBe('true');
@@ -789,279 +766,6 @@ function gitIn(cwd: string, ...args: string[]): string {
   if (result.exitCode !== 0) throw new Error(`git ${args.join(' ')}: ${result.stderr.toString()}`);
   return result.stdout.toString().trim();
 }
-
-describe('a push proven by its pull request run', () => {
-  /**
-   * A pull request run proves its push only when every job concluded `success`, so a job that
-   * skips for the pull request's event, rather than for a `changes` output, makes every merge
-   * rerun the suite on push. An event gate belongs on a step.
-   */
-  test('no job in test.yml is gated on the event', () => {
-    const workflow = Bun.YAML.parse(
-      readFileSync(resolve(import.meta.dir, '../.github/workflows/test.yml'), 'utf8')
-    ) as { jobs: Record<string, { if?: unknown }> };
-    const eventGated = Object.entries(workflow.jobs)
-      .filter(([, job]) => String(job.if ?? '').includes('github.event_name'))
-      .map(([id]) => id);
-    expect(eventGated).toEqual([]);
-  });
-
-  const PUSH = { head: 'squash-commit' };
-  const PR_BASE = 'pr-base';
-  const PR_HEAD = 'pr-head';
-  const RUN_URL = 'https://github.com/coleam00/Archon/actions/runs/7';
-  const JOBS = 'actions/runs/7/jobs?filter=latest&per_page=100';
-  const EVENTS = (page: number) => `issues/4/events?per_page=100&page=${page}`;
-
-  /** The API answers for a squash merge of a pull request whose head contained its base. */
-  function provenApi(head = PUSH.head): Record<string, unknown> {
-    return {
-      [`commits/${head}/pulls`]: [
-        { number: 3, merge_commit_sha: 'other', head: { sha: 'other-head' } },
-        { number: 4, merge_commit_sha: head, base: { sha: PR_BASE }, head: { sha: PR_HEAD } },
-      ],
-      [EVENTS(1)]: [{ event: 'labeled' }, { event: 'head_ref_force_pushed' }],
-      [`compare/${PR_BASE}...${PR_HEAD}`]: { status: 'ahead' },
-      [`git/commits/${head}`]: { tree: { sha: 'tree-a' } },
-      [`git/commits/${PR_HEAD}`]: { tree: { sha: 'tree-a' } },
-      [`actions/workflows/test.yml/runs?head_sha=${PR_HEAD}&event=pull_request&status=success`]: {
-        workflow_runs: [{ id: 7, html_url: RUN_URL }],
-      },
-      [JOBS]: {
-        total_count: 2,
-        jobs: [
-          { name: 'changes', conclusion: 'success' },
-          { name: 'test-windows (package-tests, 1/2)', conclusion: 'success' },
-        ],
-      },
-    };
-  }
-
-  const getFrom =
-    (answers: Record<string, unknown>): GitHubGet =>
-    async path => {
-      if (!(path in answers)) throw new Error(`unexpected GET ${path}`);
-      return answers[path];
-    };
-
-  const prove = (answers: Record<string, unknown>) =>
-    proofFromPullRequestRun(PUSH, getFrom(answers));
-
-  test('a synced squash merge whose run passed every job skips, naming its evidence', async () => {
-    const proof = await prove(provenApi());
-
-    expect(proof.proven).toBe(true);
-    if (proof.proven) {
-      expect(proof.evidence).toContain('#4');
-      expect(proof.evidence).toContain(RUN_URL);
-    }
-  });
-
-  test('a head identical to its base also proves', async () => {
-    const answers = provenApi();
-    answers[`compare/${PR_BASE}...${PR_HEAD}`] = { status: 'identical' };
-
-    expect((await prove(answers)).proven).toBe(true);
-  });
-
-  test.each([
-    [
-      'a head that diverged from the base its run merged with',
-      (answers: Record<string, unknown>) => {
-        answers[`compare/${PR_BASE}...${PR_HEAD}`] = { status: 'diverged' };
-      },
-      'does not contain its base pr-base (diverged)',
-    ],
-    [
-      'a pull request whose base was retargeted after its run',
-      (answers: Record<string, unknown>) => {
-        answers[EVENTS(1)] = [{ event: 'labeled' }, { event: 'base_ref_changed' }];
-      },
-      "#4's base was changed",
-    ],
-    [
-      'a base change past the first page of events',
-      (answers: Record<string, unknown>) => {
-        answers[EVENTS(1)] = Array.from({ length: 100 }, () => ({ event: 'labeled' }));
-        answers[EVENTS(2)] = [{ event: 'base_ref_changed' }];
-      },
-      "#4's base was changed",
-    ],
-    [
-      'a head whose tree differs from the pushed tree',
-      (answers: Record<string, unknown>) => {
-        answers[`git/commits/${PR_HEAD}`] = { tree: { sha: 'tree-b' } };
-      },
-      'differ',
-    ],
-    [
-      'a run that skipped a gated job (prose only, or one that left Windows to the push)',
-      (answers: Record<string, unknown>) => {
-        answers[JOBS] = {
-          total_count: 2,
-          jobs: [
-            { name: 'changes', conclusion: 'success' },
-            { name: 'test-windows (package-tests, 1/2)', conclusion: 'skipped' },
-          ],
-        };
-      },
-      'test-windows (package-tests, 1/2)=skipped',
-    ],
-    [
-      'a run whose latest attempt failed a job',
-      (answers: Record<string, unknown>) => {
-        answers[JOBS] = {
-          total_count: 1,
-          jobs: [{ name: 'static', conclusion: 'failure' }],
-        };
-      },
-      'static=failure',
-    ],
-    [
-      'a run with more jobs than were read',
-      (answers: Record<string, unknown>) => {
-        answers[JOBS] = {
-          total_count: 3,
-          jobs: [{ name: 'changes', conclusion: 'success' }],
-        };
-      },
-      '3 jobs, 1 read',
-    ],
-    [
-      'a push no pull request was merged as (a direct push)',
-      (answers: Record<string, unknown>) => {
-        answers[`commits/${PUSH.head}/pulls`] = [
-          { number: 3, merge_commit_sha: 'other', head: { sha: 'other-head' } },
-        ];
-      },
-      'no pull request was merged as squash-commit',
-    ],
-    [
-      'a head with no successful run',
-      (answers: Record<string, unknown>) => {
-        answers[
-          `actions/workflows/test.yml/runs?head_sha=${PR_HEAD}&event=pull_request&status=success`
-        ] = { workflow_runs: [] };
-      },
-      'no successful pull_request run of test.yml at pr-head',
-    ],
-    [
-      'an API answer missing a field',
-      (answers: Record<string, unknown>) => {
-        answers[`git/commits/${PR_HEAD}`] = {};
-      },
-      'could not check pull request runs',
-    ],
-  ])('%s runs the suite', async (_case, change, reason) => {
-    const answers = provenApi();
-    change(answers);
-    const proof = await prove(answers);
-
-    expect(proof.proven).toBe(false);
-    if (!proof.proven) expect(proof.reason).toContain(reason);
-  });
-
-  test('an API failure runs the suite and carries the cause', async () => {
-    const proof = await proofFromPullRequestRun(PUSH, async path => {
-      throw new Error(`GET ${path} answered 502`);
-    });
-
-    expect(proof).toEqual({
-      proven: false,
-      reason: `could not check pull request runs: GET commits/${PUSH.head}/pulls answered 502`,
-    });
-  });
-
-  /**
-   * The workflow's own path: the script reads the push event and asks a stub of the GitHub API.
-   * The pushed commit only changes Markdown, so a decision that ignored the proof and followed
-   * the diff would print `false` for the suite.
-   */
-  describe('the script', () => {
-    const trackTempRoot = trackTempRoots();
-
-    function docsOnlyPush(): { repo: string; before: string; after: string } {
-      const repo = trackTempRoot(mkdtempSync(join(tmpdir(), 'run-suite-push-')));
-      const git = (...args: string[]): string => {
-        const r = Bun.spawnSync(['git', ...args], { cwd: repo, stdout: 'pipe', stderr: 'pipe' });
-        if (r.exitCode !== 0) throw new Error(`git ${args.join(' ')}: ${r.stderr.toString()}`);
-        return r.stdout.toString().trim();
-      };
-      git('init', '-q', '-b', 'dev');
-      git('config', 'user.email', 'test@example.com');
-      git('config', 'user.name', 'Test');
-      const commit = (file: string): string => {
-        writeFileSync(join(repo, file), `${file}\n`);
-        git('add', file);
-        git('commit', '-q', '-m', file);
-        return git('rev-parse', 'HEAD');
-      };
-      const before = commit('seed.ts');
-      return { repo, before, after: commit('GUIDE.md') };
-    }
-
-    async function runPush(
-      answers: Record<string, unknown>,
-      push: { repo: string; before: string; after: string },
-      args: readonly string[] = []
-    ): Promise<{ exitCode: number; stdout: string; stderr: string }> {
-      const prefix = '/repos/owner/repo/';
-      using server = Bun.serve({
-        port: 0,
-        fetch(request) {
-          const url = new URL(request.url);
-          const path = url.pathname.slice(prefix.length) + url.search;
-          return path in answers
-            ? Response.json(answers[path])
-            : new Response('not found', { status: 404 });
-        },
-      });
-      const eventDir = trackTempRoot(mkdtempSync(join(tmpdir(), 'run-suite-event-')));
-      const eventPath = join(eventDir, 'event.json');
-      writeFileSync(eventPath, JSON.stringify({ before: push.before, after: push.after }));
-      // Async spawn: a synchronous one would block the stub server this test runs.
-      const child = Bun.spawn(['bun', SCRIPT, ...args], {
-        cwd: push.repo,
-        env: {
-          ...process.env,
-          GITHUB_EVENT_NAME: 'push',
-          GITHUB_EVENT_PATH: eventPath,
-          GITHUB_TOKEN: 'test-token',
-          GITHUB_REPOSITORY: 'owner/repo',
-          GITHUB_API_URL: server.url.origin,
-        },
-        stdout: 'pipe',
-        stderr: 'pipe',
-      });
-      const [exitCode, stdout, stderr] = await Promise.all([
-        child.exited,
-        new Response(child.stdout).text(),
-        new Response(child.stderr).text(),
-      ]);
-      return { exitCode, stdout: stdout.trim(), stderr };
-    }
-
-    test('a proven push skips the suite and logs its evidence', async () => {
-      const push = docsOnlyPush();
-      const result = await runPush(provenApi(push.after), push);
-
-      expect(result.exitCode).toBe(0);
-      expect(result.stdout).toBe('false');
-      expect(result.stderr).toContain(RUN_URL);
-    });
-
-    test('an unproven push runs the suite even when its diff is prose', async () => {
-      const push = docsOnlyPush();
-      const answers = provenApi(push.after);
-      answers[`git/commits/${PR_HEAD}`] = { tree: { sha: 'tree-b' } };
-      const result = await runPush(answers, push);
-
-      expect(result.exitCode).toBe(0);
-      expect(result.stdout).toBe('true');
-      expect(result.stderr).toContain('No pull request run proves this push');
-    });
-  });
-});
 
 describe('a scheduled run', () => {
   const HEAD = 'dev-head';
