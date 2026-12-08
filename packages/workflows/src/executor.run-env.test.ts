@@ -22,6 +22,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'path';
 import type { StoredProviderCredential, WorkflowDeps } from './deps';
 import { StoredCredentialDeliveryError } from './run-preflight';
+import { hashGitCredentialSecret } from './run-git-credential-binding';
 import type { WorkflowRun } from './schemas/workflow-run';
 import { currentRunRepository } from './workflow-variables';
 import * as forgeAccess from './run-forge-access';
@@ -257,12 +258,71 @@ describe('GitHub credentials', () => {
       'COPILOT_GITHUB_TOKEN',
       'GIT_AUTHOR_NAME',
       'GIT_AUTHOR_EMAIL',
+      'ARCHON_GIT_CREDENTIAL',
       'ANTHROPIC_API_KEY',
     ]);
     expect(config?.userCredentialEnvKeys).toEqual(['ANTHROPIC_API_KEY']);
-    expect(config?.protectedCredentialValues).toEqual(['provider-token']);
+    const gitCredential = config?.envVars?.ARCHON_GIT_CREDENTIAL;
+    expect(gitCredential).toStartWith(`${makeRun().id}.`);
+    expect(config?.protectedCredentialValues).toEqual(['provider-token', gitCredential ?? '']);
     expect(getUserGithubAuthor).toHaveBeenCalledTimes(1);
     expect(getUserGithubAuthor).toHaveBeenCalledWith('u-1');
+  });
+
+  it('each execution of a run gets its own git credential, of which only the hash is stored', async () => {
+    const recordHash = mock(async (_id: string, _metadata: Record<string, unknown>) => true);
+    const store = makeStore({
+      getCodebase: demoCodebase('https://github.com/acme/demo'),
+      updateWorkflowRunMetadataIfRunning: recordHash,
+    });
+    const deps: WorkflowDeps = {
+      ...makeDeps(store),
+      githubApp: {
+        resolveInstallationToken: mock(async () => 'bot-token'),
+        installCliShim: () => '/archon/bin/gh-shim',
+      },
+    };
+    const credentials: string[] = [];
+    for (let execution = 0; execution < 2; execution++) {
+      await startWorkflow({ deps, options: { codebaseId: 'codebase-1' } });
+      credentials.push(String(dagCall(execution)?.config.envVars?.ARCHON_GIT_CREDENTIAL));
+    }
+
+    const runId = makeRun().id;
+    const [first, second] = credentials.map(value => {
+      const [holder, secret] = value.split('.');
+      return { holder, secret };
+    });
+    expect(first?.holder).toBe(runId);
+    expect(second?.holder).toBe(runId);
+    expect(first?.secret).not.toBe(second?.secret);
+    // The stored metadata holds each execution's hash, never the secret itself.
+    const writes = recordHash.mock.calls;
+    expect(writes.map(([id]) => id)).toEqual([runId, runId]);
+    expect(writes.map(([, metadata]) => metadata)).toEqual([
+      { git_credential_sha256: hashGitCredentialSecret(first?.secret ?? '') },
+      { git_credential_sha256: hashGitCredentialSecret(second?.secret ?? '') },
+    ]);
+    expect(JSON.stringify(writes)).not.toContain(first?.secret);
+  });
+
+  it('a run that stopped running before its credential was stored does not start', async () => {
+    const store = makeStore({
+      getCodebase: demoCodebase('https://github.com/acme/demo'),
+      updateWorkflowRunMetadataIfRunning: mock(async () => false),
+    });
+    const result = await startWorkflow({
+      deps: {
+        ...makeDeps(store),
+        githubApp: {
+          resolveInstallationToken: mock(async () => 'bot-token'),
+          installCliShim: () => '/archon/bin/gh-shim',
+        },
+      },
+      options: { codebaseId: 'codebase-1' },
+    });
+    expect(result.success).toBe(false);
+    expect(mockExecuteDagWorkflow).not.toHaveBeenCalled();
   });
 
   /** The env of every forge call the run's end makes, with a host token beside the run's. */

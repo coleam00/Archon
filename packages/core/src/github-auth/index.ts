@@ -2,7 +2,7 @@
  * Public surface for the GitHub App auth module.
  */
 export { createGitHubAppAuthProvider } from './auth';
-export { AppNotInstalledError, AppPrivateKeyError } from './errors';
+export { AppNotInstalledError, AppPrivateKeyError, OutsideTokenReachError } from './errors';
 export { installCredentialHelper } from './credential-helper-install';
 export type { IGitHubAppAuthProvider } from './types';
 export { loadGitHubAppConfig, resolveGitHubTokenFromEnv } from './config';
