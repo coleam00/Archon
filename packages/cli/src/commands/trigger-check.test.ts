@@ -293,6 +293,34 @@ test('a fire-only file may leave a required input to --inputs, but not pass an u
   ]);
 });
 
+test('refuses a run-failed file that restarts the workflow whose failure fires it', async () => {
+  const { root, archonHome, config, check } = await fixture();
+  await writeFile(
+    join(root, 'project', '.archon', 'workflows', 'other.yaml'),
+    WORKFLOW.replace('name: stage', 'name: other')
+  );
+  const path = join(archonHome, 'triggers', 'retry.json');
+  const retry = async (workflowName: string) => {
+    const file = config({ a: 1 }, false);
+    file.binding.launch.workflowName = workflowName;
+    await writeFile(
+      path,
+      JSON.stringify({ ...file, on: { runFailed: { workflowName: 'stage' } } })
+    );
+    const { error, ...listed } = (await check()) as {
+      runFailed?: { file: string; problems: string[] }[];
+      error: unknown;
+    };
+    return { problems: listed.runFailed?.find(entry => entry.file === path)?.problems, error };
+  };
+
+  // Otherwise valid: starting another workflow on the failure is no problem.
+  expect(await retry('other')).toEqual({ problems: [], error: undefined });
+  const restart = await retry('stage');
+  expect(restart.problems).toHaveLength(1);
+  expect(restart.error).toBeInstanceOf(Error);
+});
+
 test('reports the outcomes after which a stage a fire-only file starts would stop its item', async () => {
   const { root, archonHome, config, check } = await fixture();
   // The fixture's stage, with an outcome nothing binds and no asks, waits or final.

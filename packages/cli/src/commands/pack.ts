@@ -53,6 +53,7 @@ import {
   type PackBindingInput,
   type PackEventBinding,
   type PackBindingKind,
+  runEndedOutcomes,
 } from '@archon/workflows/schemas/pack-bindings';
 import {
   type PackCopy,
@@ -175,9 +176,9 @@ function onFiles(
       };
     });
   }
-  const { workflow, outcome, checkout, linked } = kinded.binding.run_ended;
+  const { workflow, checkout, linked } = kinded.binding.run_ended;
   const workflowName = workflowNameFor(pack, id, workflow);
-  return (typeof outcome === 'string' ? [outcome] : outcome).map(value => {
+  return runEndedOutcomes(kinded.binding.run_ended).map(value => {
     const runEnded = {
       workflowName,
       outcome: value,

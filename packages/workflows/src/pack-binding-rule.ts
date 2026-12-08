@@ -12,7 +12,7 @@ import * as archonPaths from '@archon/paths';
 import { PLUGIN_MANIFEST_FILE, workflowPackManifestSchema } from '@archon/plugin-manifest';
 import { bindingWorkflowNames, declaringPack, packWorkflowName } from './pack-graph';
 import { loadPackDeclaration, PackSettingsError } from './pack-settings';
-import { kindedPackBinding, type PackBinding } from './schemas/pack-bindings';
+import { kindedPackBinding, type PackBinding, runEndedOutcomes } from './schemas/pack-bindings';
 import type { WorkflowWithSource } from './schemas/workflow';
 import { packDirectory, type WorkflowSourceRoots } from './workflow-source';
 import { readScopePacks } from './workflow-discovery/pack-layout';
@@ -136,11 +136,11 @@ function selfStartRefusals(
   return Object.entries(bindings).flatMap(([id, binding]) => {
     const kinded = kindedPackBinding(binding);
     if (kinded.kind !== 'run_ended') return [];
-    const { workflow, outcome, linked } = kinded.binding.run_ended;
+    const { workflow, linked } = kinded.binding.run_ended;
     const fired = packWorkflowName(names, workflow);
     const started = packWorkflowName(names, binding.workflow);
     if (fired === undefined || started === undefined) return [];
-    return (typeof outcome === 'string' ? [outcome] : outcome).flatMap(value => {
+    return runEndedOutcomes(kinded.binding.run_ended).flatMap(value => {
       const refusal = selfStartRefusal(fired, started, {
         kind: 'run_ended',
         outcome: value,
