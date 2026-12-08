@@ -25,7 +25,12 @@ import {
   type RepoRef,
 } from '@archon/forge';
 import { checkForgeAccess, dispatchForge, type ForgeAccessCheck } from '@archon/forge/dispatch';
-import { discoveryOnce, ForgeConfigError, hostForgeDiscovery } from '@archon/forge/host-plugins';
+import {
+  discoveryOnce,
+  ForgeConfigError,
+  hostForgeDiscovery,
+  type HostForgeDiscovery,
+} from '@archon/forge/host-plugins';
 import type { ItemTrackerConfig, TrackedProject } from '@archon/core/config/config-types';
 import { listItemAsks } from '@archon/core/db/item-asks';
 import { listItemRulings } from '@archon/core/db/item-rulings';
@@ -87,13 +92,24 @@ export interface ItemTrackerForge {
 /**
  * The forge as `archon forge` reaches it: the `forge:` block of the Archon config, the
  * installed plugins and, from a source checkout, the bundled GitHub plugin. A config read
- * successfully is kept; one that failed is read again on next use.
+ * successfully is kept until a check refuses it; a config that failed to read, or that a
+ * check refused, is read again on next use.
  */
 export function hostItemTrackerForge(env: NodeJS.ProcessEnv = process.env): ItemTrackerForge {
-  const discovery = discoveryOnce(() => hostForgeDiscovery(env, { readConfig: readForgeBlock }));
+  const read = (): (() => Promise<HostForgeDiscovery>) =>
+    discoveryOnce(() => hostForgeDiscovery(env, { readConfig: readForgeBlock }));
+  let discovery = read();
   return {
-    check: async request =>
-      checkForgeAccess(request, { ...(await discovery()), credentialEnv: env }),
+    check: async request => {
+      const checked = await checkForgeAccess(request, {
+        ...(await discovery()),
+        credentialEnv: env,
+      });
+      // A config that parses can still be wrong, such as a `token_env` naming a variable that
+      // is not set; the operator's fix is only seen if the next check reads the file again.
+      if (!checked.ok) discovery = read();
+      return checked;
+    },
     upsertComment: async request =>
       (await dispatchForge(request, { ...(await discovery()), credentialEnv: env })).response,
   };

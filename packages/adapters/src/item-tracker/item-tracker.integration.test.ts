@@ -1,7 +1,7 @@
 import { SQL } from 'bun';
 import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { setLogSink } from '@archon/paths';
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -26,7 +26,7 @@ import { claimTrackerPass, releaseTrackerPass } from '@archon/core/db/item-track
 import { insertWorkflowEvent, listAttentionNotices } from '@archon/core/db/workflow-events';
 import { currentProcessOwner } from '@archon/paths/process-owner';
 import { removeTempTree } from '@archon/paths/test-utils';
-import { ItemTracker, type ItemTrackerForge } from './item-tracker';
+import { hostItemTrackerForge, ItemTracker, type ItemTrackerForge } from './item-tracker';
 import { ITEM_STATUS_MARKER } from './item-tracker-render';
 
 let root: string;
@@ -329,8 +329,7 @@ test('an item with no tracker reference gets nothing, and its ended runs are not
   expect(await terminalRows()).toBe(settled);
 });
 
-test('a plugin without the comment operation is reported once, checked again once a minute, and nothing is written', async () => {
-  let clock = 0;
+test('a plugin without the comment operation is reported once and nothing is written', async () => {
   const fake = fakeForge({
     ok: false,
     error: {
@@ -339,9 +338,7 @@ test('a plugin without the comment operation is reported once, checked again onc
     },
     unsupported: ['workitem.comment.upsert'],
   });
-  const lines: string[] = [];
-  setLogSink(line => lines.push(line));
-  const tracker = await activeTracker(fake.forge, trackerConfig(), () => clock);
+  const tracker = await activeTracker(fake.forge);
   await startRun('issue-7', 'plan');
   expect(await tracker.scan()).toEqual([
     {
@@ -354,37 +351,120 @@ test('a plugin without the comment operation is reported once, checked again onc
   await tracker.scan();
   await tracker.scan();
   expect(fake.checks).toEqual(['github.com']);
-  clock += 60_000;
+  expect(fake.calls).toEqual([]);
+  expect(tracker.health()).toEqual([{ id: 'tracker:acme/widgets', state: 'misconfigured' }]);
+});
+
+/**
+ * The forge as the server binds it (`hostItemTrackerForge`), reading `config.yaml` under the
+ * test's Archon home and running the mutation fixture plugin, which claims `forge.example`.
+ * Counts the checks it is asked for.
+ */
+function hostForge(): { forge: ItemTrackerForge; checks: () => number } {
+  let checks = 0;
+  const forge = hostItemTrackerForge({
+    HOME: root,
+    ARCHON_HOME: root,
+    PATH: '',
+    TEST_FORGE_TOKEN: 'token',
+  });
+  return {
+    forge: {
+      ...forge,
+      check: request => {
+        checks += 1;
+        return forge.check(request);
+      },
+    },
+    checks: () => checks,
+  };
+}
+
+/** The forge config: `token_env` names the variable the fixture plugin's credential is read from. */
+function writeForgeConfig(tokenEnv: string): void {
+  const plugin = join(import.meta.dir, '../../../forge/src/fixtures/mutation-plugin.ts');
+  writeFileSync(
+    join(root, 'config.yaml'),
+    `forge:\n  scanPath: false\n  hosts:\n    forge.example:\n      plugin: mutator\n      command: ${JSON.stringify(process.execPath)}\n      args: ["--no-env-file", ${JSON.stringify(plugin)}]\n      token_env: ${tokenEnv}\n`
+  );
+}
+
+const hostTrackerConfig: ItemTrackerConfig = {
+  includeUsage: false,
+  projects: [
+    {
+      project: PROJECT,
+      repo: { host: 'forge.example', path: 'acme/widgets' },
+      keys: [{ prefix: 'issue-', kind: 'issue' }],
+    },
+  ],
+};
+
+/** The log events written, by name. */
+function events(lines: readonly string[], name: string): number {
+  return lines.filter(line => (JSON.parse(line) as { msg?: string }).msg === name).length;
+}
+
+test('a forge config refused while the server runs is checked again once a minute and logged once', async () => {
+  let clock = 0;
+  writeFileSync(join(root, 'config.yaml'), 'forge:\n  hosts: 5\n');
+  const host = hostForge();
+  const lines: string[] = [];
+  setLogSink(line => lines.push(line));
   try {
+    const tracker = await activeTracker(host.forge, hostTrackerConfig, () => clock);
+    const misconfigured = [
+      { project: PROJECT, outcome: 'misconfigured', errorKind: 'check_failed' },
+    ];
+    clock = 59_999;
+    expect(await tracker.scan()).toMatchObject(misconfigured);
+    expect(host.checks()).toBe(1);
+    clock = 60_000;
+    expect(await tracker.scan()).toMatchObject(misconfigured);
+    expect(host.checks()).toBe(2);
+    // The wait starts again from the failed re-check.
+    clock = 119_999;
     await tracker.scan();
+    expect(host.checks()).toBe(2);
+    expect(tracker.health()).toEqual([{ id: 'tracker:acme/widgets', state: 'misconfigured' }]);
   } finally {
     setLogSink(undefined);
   }
-  expect(fake.checks).toEqual(['github.com', 'github.com']);
-  expect(fake.calls).toEqual([]);
-  expect(tracker.health()).toEqual([{ id: 'tracker:acme/widgets', state: 'misconfigured' }]);
-  // The unchanged problem is not logged again.
-  expect(lines.filter(line => line.includes('item_tracker.misconfigured')).length).toBe(1);
+  expect(events(lines, 'item_tracker.check_failed')).toBe(1);
+  expect(events(lines, 'item_tracker.misconfigured')).toBe(1);
 });
 
 test('a forge config fixed while the server runs turns the project active on a later pass', async () => {
   let clock = 0;
-  const fake = fakeForge();
-  let refuse = true;
-  const forge: ItemTrackerForge = {
-    ...fake.forge,
-    check: async request => {
-      if (!refuse) return fake.forge.check(request);
-      refuse = false;
-      throw new Error('the forge config was refused');
-    },
-  };
-  const tracker = await activeTracker(forge, trackerConfig(), () => clock);
+  writeFileSync(join(root, 'config.yaml'), 'forge:\n  hosts: 5\n');
+  const host = hostForge();
+  const tracker = await activeTracker(host.forge, hostTrackerConfig, () => clock);
   expect(tracker.health()).toEqual([{ id: 'tracker:acme/widgets', state: 'misconfigured' }]);
-  await startRun('issue-7', 'plan');
+  // Work that ends while the project is misconfigured is recorded as shown, not posted.
+  await endRun(await startRun('issue-7', 'plan'), 'completed', 'ready');
+  // A config that no longer fails to read but names an unset credential variable.
+  writeForgeConfig('MISSING_TOKEN');
   clock += 60_000;
-  expect(await tracker.scan()).toMatchObject([{ project: PROJECT, outcome: 'scanned' }]);
+  expect(await tracker.scan()).toMatchObject([
+    { project: PROJECT, outcome: 'misconfigured', errorKind: 'no_credential' },
+  ]);
+  writeForgeConfig('TEST_FORGE_TOKEN');
+  clock += 60_000;
+  expect(await tracker.scan()).toEqual([
+    { project: PROJECT, outcome: 'scanned', posted: [], notPosted: [] },
+  ]);
   expect(tracker.health()).toEqual([{ id: 'tracker:acme/widgets', state: 'active' }]);
+  // A config read that succeeded is kept: breaking the file now does not stop the writes.
+  writeFileSync(join(root, 'config.yaml'), 'forge:\n  hosts: 5\n');
+  await startRun('issue-8', 'plan');
+  expect(await tracker.scan()).toEqual([
+    {
+      project: PROJECT,
+      outcome: 'scanned',
+      posted: [{ item: 'issue-8', marker: ITEM_STATUS_MARKER }],
+      notPosted: [],
+    },
+  ]);
 });
 
 test('a refused forge config is reported with its reason, and any other failed check without its text', async () => {
