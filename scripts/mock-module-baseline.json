@@ -246,7 +246,6 @@
       "../db/env-vars",
       "../db/sessions",
       "../db/workflows",
-      "../handlers/command-handler",
       "../handlers/sql-registration",
       "../utils/error-formatter",
       "../workflows/store-adapter",
