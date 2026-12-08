@@ -189,31 +189,35 @@ describe('retry logic', () => {
     ['403 with x-ratelimit-remaining: 0', [403, { 'x-ratelimit-remaining': '0' }]],
     ['403 with retry-after', [403, { 'retry-after': '60' }]],
   ])('retries a rate-limited %s after the backoff and then posts', async (_name, answer) => {
-    // Record writes and waits in order; the wait runs at once so no wall time passes.
-    const events: string[] = [];
-    const answers = respondWith(answer, 201);
-    const fetchMock = mock<FetchCall>(async (...args) => {
-      events.push('write');
-      return answers(...args);
-    });
+    // Hold the backoff timer instead of running it, so the test sees whether the
+    // second write waits for it. No wall time passes.
+    const fetchMock = respondWith(answer, 201);
+    const timer = Promise.withResolvers<{ release: () => void; ms: number | undefined }>();
     const setTimeoutSpy = spyOn(globalThis, 'setTimeout').mockImplementation(((
-      callback: () => void,
+      release: () => void,
       ms?: number
     ) => {
-      events.push(`wait ${String(ms)}`);
-      callback();
+      timer.resolve({ release, ms });
       return 0;
     }) as unknown as typeof setTimeout);
     try {
-      await createFetchDelivery(fetchMock, attempt => 1000 * attempt).send(
+      const sent = createFetchDelivery(fetchMock, attempt => 1000 * attempt).send(
         'owner/repo#123',
         'test message'
       );
+      const { release, ms } = await timer.promise;
+      // Let every pending promise settle: a retry that did not wait would write now.
+      await new Promise(resolve => setImmediate(resolve));
+
+      expect(ms).toBe(1000);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+
+      release();
+      await sent;
+      expect(fetchMock).toHaveBeenCalledTimes(2);
     } finally {
       setTimeoutSpy.mockRestore();
     }
-
-    expect(events).toEqual(['write', 'wait 1000', 'write']);
   });
 
   test.each<[string, Answer]>([
