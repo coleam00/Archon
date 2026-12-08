@@ -1,5 +1,6 @@
 import { SQL } from 'bun';
 import { afterEach, beforeEach, expect, test } from 'bun:test';
+import { setLogSink } from '@archon/paths';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -371,9 +372,18 @@ test('a refused forge config is reported with its reason, and any other failed c
     ...misconfigured,
     message: refusal.message,
   });
-  expect(await report(() => Promise.reject(new Error('vendor said token s3cret')))).toEqual(
-    misconfigured
-  );
+  const lines: string[] = [];
+  setLogSink(line => lines.push(line));
+  try {
+    expect(await report(() => Promise.reject(new Error('vendor said token s3cret')))).toEqual(
+      misconfigured
+    );
+  } finally {
+    setLogSink(undefined);
+  }
+  // The log keeps that the check failed, never the vendor's text.
+  expect(lines.some(line => line.includes('item_tracker.check_failed'))).toBe(true);
+  expect(lines.join('\n')).not.toContain('s3cret');
 });
 
 test('turning the tracker on writes nothing for work that ended before', async () => {
@@ -456,6 +466,24 @@ test('an unknown write outcome is retried; a refused write is not retried before
   ]);
   expect(fake.calls.filter(call => call.subject.ref.number === 404).length).toBe(1);
   expect(await shownRows(missing)).toEqual([]);
+});
+
+test('a forge write that throws is logged without its text', async () => {
+  const forge: ItemTrackerForge = {
+    ...fakeForge().forge,
+    upsertComment: () => Promise.reject(new Error('vendor said token s3cret')),
+  };
+  const tracker = await activeTracker(forge);
+  await startRun('issue-7', 'plan');
+  const lines: string[] = [];
+  setLogSink(line => lines.push(line));
+  try {
+    await tracker.scan();
+  } finally {
+    setLogSink(undefined);
+  }
+  expect(lines.some(line => line.includes('item_tracker.dispatch_failed'))).toBe(true);
+  expect(lines.join('\n')).not.toContain('s3cret');
 });
 
 test('a pass that fails after posting reports what it posted', async () => {
