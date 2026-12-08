@@ -124,7 +124,10 @@ function registerFixtureProvider() {
   });
 }
 
-/** A provider whose diagnostics need a model, like Pi: they fail with a remedy without one. */
+/**
+ * A provider whose diagnostics need a model, like Pi: they fail with a remedy without one, and
+ * fail for a model whose backend has no credential (here, one starting `nocred`).
+ */
 function registerPiLikeProvider() {
   registerProvider({
     id: 'fixture-pi',
@@ -137,24 +140,20 @@ function registerPiLikeProvider() {
       checkCredential: async () => ({ state: 'not_checked', source: 'native' }),
       getType: () => 'fixture-pi',
       getCapabilities: () => descriptor.capabilities,
-      diagnose: async ({ model, assistantConfig }) => ({
-        checks: [
-          (model ?? assistantConfig?.model)
-            ? {
-                id: 'backend-credentials',
-                label: 'backend credentials',
-                status: 'ok',
-                message: `usable for ${model ?? assistantConfig?.model}`,
-              }
-            : {
-                id: 'backend-credentials',
-                label: 'backend credentials',
+      diagnose: async request => {
+        const model = request.model ?? request.assistantConfig?.model;
+        const result =
+          typeof model !== 'string'
+            ? ({
                 status: 'fail',
                 message: 'requires a model',
                 remedy: 'set assistants.fixture-pi.model',
-              },
-        ],
-      }),
+              } as const)
+            : model.startsWith('nocred')
+              ? ({ status: 'fail', message: `no credential for ${model}` } as const)
+              : ({ status: 'ok', message: `usable for ${model}` } as const);
+        return { checks: [{ id: 'backend-credentials', label: 'backend credentials', ...result }] };
+      },
       async *sendQuery() {
         throw new Error('unused');
       },
@@ -369,62 +368,52 @@ async function homeConfig(defaultProvider: string, extra = '') {
 }
 
 test.each([
-  [
-    'a repo tier',
-    'tiers:\n  large:\n    provider: fixture-pi\n    model: x\n',
-    undefined,
-    {},
-    'x',
-    '',
-  ],
-  [
-    'a repo alias',
-    "aliases:\n  '@pi':\n    provider: fixture-pi\n    model: x\n",
-    undefined,
-    {},
-    'x',
-    '',
-  ],
+  ['a repo tier', 'tiers:\n  large:\n    provider: fixture-pi\n    model: x\n', undefined, {}],
+  ['a repo alias', "aliases:\n  '@pi':\n    provider: fixture-pi\n    model: x\n", undefined, {}],
   [
     'a stored user alias',
     '',
     undefined,
     { aliases: { '@pi': { provider: 'fixture-pi', model: 'x' } } },
-    'x',
-    '',
   ],
   [
     'a workflow node with a model',
-    'tiers:\n  large:\n    provider: fixture-pi\n    model: x\n',
-    '  - id: ai\n    provider: fixture-pi\n    model: y\n    prompt: hello\n',
-    {},
-    'y',
     '',
-  ],
-  [
-    'a tier, under assistants.fixture-pi.model',
-    'tiers:\n  large:\n    provider: fixture-pi\n    model: x\n',
-    undefined,
+    '  - id: ai\n    provider: fixture-pi\n    model: x\n    prompt: hello\n',
     {},
-    'z',
-    'assistants:\n  fixture-pi:\n    model: z\n',
   ],
 ] as const)(
   'a provider selected by %s is diagnosed with its model',
-  async (_case, repoConfig, body, prefs, model, homeExtra) => {
+  async (_case, repoConfig, body, prefs) => {
     registerFixtureProvider();
     registerPiLikeProvider();
-    await homeConfig('fixture', homeExtra);
+    await homeConfig('fixture');
     await writeFile(join(project, '.archon/config.yaml'), configText + repoConfig);
     await workflow(body ?? '  - id: shell\n    bash: "true"\n');
     readPrefs = async () => prefs;
     const { exit, printed } = await focusedDoctor();
-    expect(diagnosed).toContain('fixture-pi');
     expect(diagnosed).not.toContain('codex');
-    expect(printed).toContain(`✓ fixture-pi: backend credentials: usable for ${model}`);
+    expect(printed).toContain('✓ fixture-pi (x): backend credentials: usable for x');
     expect(exit).toBe(0);
   }
 );
+
+test('a provider is diagnosed once per selected model, so a second backend without a credential fails', async () => {
+  registerFixtureProvider();
+  registerPiLikeProvider();
+  await homeConfig('fixture', 'assistants:\n  fixture-pi:\n    model: x\n');
+  await writeFile(
+    join(project, '.archon/config.yaml'),
+    `${configText}tiers:\n  large:\n    provider: fixture-pi\n    model: nocred-y\n`
+  );
+  await workflow('  - id: shell\n    bash: "true"\n');
+  const { exit, printed } = await focusedDoctor();
+  expect(printed).toContain('✓ fixture-pi (x): backend credentials: usable for x');
+  expect(printed).toContain(
+    '✗ fixture-pi (nocred-y): backend credentials: no credential for nocred-y'
+  );
+  expect(exit).toBe(1);
+});
 
 test.each([
   ['the default provider', 'fixture-pi', undefined, {}, true],
@@ -473,7 +462,7 @@ test("setup's diagnostics check the model doctor resolves in the setup target", 
   // `archon setup --cwd` targets a repository other than the process directory.
   process.chdir(root);
   expect(await diagnoseWithSelectedModels(project)('fixture-pi')).toEqual([
-    { label: 'fixture-pi: backend credentials', status: 'pass', message: 'usable for x' },
+    { label: 'fixture-pi (x): backend credentials', status: 'pass', message: 'usable for x' },
   ]);
 });
 

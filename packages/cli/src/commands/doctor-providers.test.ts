@@ -37,7 +37,7 @@ describe('provider diagnostics', () => {
     await checkProviderDiagnostics('custom', {
       provider: { diagnose },
       load: async () => config,
-      model: 'tier-model',
+      models: ['tier-model'],
     });
     expect(diagnose).toHaveBeenLastCalledWith({
       assistantConfig: { model: 'chosen' },

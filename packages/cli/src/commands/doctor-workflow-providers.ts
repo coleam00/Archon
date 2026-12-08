@@ -29,8 +29,8 @@ interface WorkflowChecks {
   /**
    * The providers this install selects as doctor sees it: the install default and the
    * user-scope default, every provider a tier or alias binds, and every provider a
-   * discovered workflow node resolves to. Each maps to the model to diagnose it with, or
-   * `undefined` when nothing names one. `undefined` when doctor cannot know (a workflow
+   * discovered workflow node resolves to. Each maps to the models to diagnose it with, empty
+   * when nothing names one. `undefined` when doctor cannot know (a workflow
    * file did not load, the stored preferences cannot be used, or a workflow did not
    * resolve); the caller then diagnoses every provider.
    */
@@ -163,17 +163,18 @@ function checkUserAiPrefs(
 type MergedConfig = Awaited<ReturnType<typeof loadMergedConfig>>;
 type Discovered = Awaited<ReturnType<typeof discoverWorkflowsWithConfig>>;
 
-/** Each selected provider id, mapped to the model to diagnose it with. */
-type SelectedProviders = ReadonlyMap<string, string | undefined>;
+/** Each selected provider id, mapped to the distinct models to diagnose it with. */
+type SelectedProviders = ReadonlyMap<string, ReadonlySet<string>>;
 
 type ProviderSelection =
   | { ok: true; providers: SelectedProviders; workflowNeedsProvider: boolean }
   | { ok: false; error: unknown; workflowName: string };
 
 /**
- * The providers the profile and the discovered workflows select, each with the model to
- * diagnose it with: its `assistants.<id>.model`, else the first model a workflow node
- * resolves to for it, else the model of a tier or alias that binds it. A workflow node
+ * The providers the profile and the discovered workflows select, each with every distinct
+ * model selected for it: its `assistants.<id>.model`, each model a workflow node resolves to
+ * for it, and the model of each tier or alias that binds it. Checking only one would let a
+ * missing credential for another backend pass doctor and fail the run. A workflow node
  * resolves the way a run's preflight does; the first workflow that does not resolve stops it.
  */
 function resolveSelectedProviders(
@@ -182,9 +183,15 @@ function resolveSelectedProviders(
   aiProfile: ResolvedAiProfile
 ): ProviderSelection {
   const assistantModels = assistantModelDefaults(config);
-  const selected = new Map<string, string | undefined>();
+  const selected = new Map<string, Set<string>>();
   const select = (provider: string, model: string | undefined) => {
-    selected.set(provider, selected.get(provider) ?? assistantModels[provider] ?? model);
+    let models = selected.get(provider);
+    if (!models) {
+      const assistantModel = assistantModels[provider];
+      models = new Set(assistantModel !== undefined ? [assistantModel] : []);
+      selected.set(provider, models);
+    }
+    if (model !== undefined) models.add(model);
   };
   // Both defaults count. The user-scope default supplies a provider only to tiers no layer
   // binds, so explicit tier and alias bindings keep theirs (`buildBaseAiProfile`), and a

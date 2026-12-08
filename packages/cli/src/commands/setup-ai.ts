@@ -366,8 +366,8 @@ export async function collectAIConfig(
 }
 
 /**
- * Diagnoses a provider in the setup target `repoPath` with the model doctor would there: the
- * one its selection pass resolves for that provider from the existing config, so a Pi model
+ * Diagnoses a provider in the setup target `repoPath` with the models doctor would there: the
+ * ones its selection pass resolves for that provider from the existing config, so a Pi model
  * set only on a tier is checked. The selection is resolved once, on the first provider
  * diagnosed.
  */
@@ -379,7 +379,7 @@ export function diagnoseWithSelectedModels(
     selection ??= checkWorkflows(repoPath);
     const { selectedProviders } = await selection;
     return checkProviderDiagnostics(id, {
-      model: selectedProviders?.get(id),
+      models: selectedProviders?.get(id),
       load: () => loadMergedConfig(repoPath),
     });
   };
