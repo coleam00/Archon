@@ -5,7 +5,7 @@ on:
 jobs:
   probe:
     runs-on: windows-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@v2
@@ -13,7 +13,5 @@ jobs:
           bun-version: '1.4.5'
       - name: Orphan census
         run: bun probe/orphans.ts
-      - name: Claimants with windowsHide
-        run: bun probe/claimants.ts hide 300
-      - name: Claimants without windowsHide
-        run: bun probe/claimants.ts show 100
+      - name: Tree stop on a reused parent PID
+        run: bun probe/reuse.ts
