@@ -79,29 +79,59 @@ export function archonCredentialHelperPath(): string {
   return resolve(getArchonHome(), 'bin', 'git-credential-archon');
 }
 
-/** Subcommands that talk to a remote, so may ask a credential helper and store its answer. */
-const REMOTE_SUBCOMMANDS = new Set(['fetch', 'pull', 'push', 'ls-remote', 'remote']);
+/**
+ * Whether a checkout's git config registers Archon's helper for the GitHub host, by
+ * directory, for this process. Archon registers its helper (`installCredentialHelper`) and
+ * never removes it, so a registration clears the cache ({@link forgetArchonHelperCheckouts}).
+ */
+const archonHelperByCheckout = new Map<string, Promise<boolean>>();
 
-/** The subcommand of a git argument list and the `-C` directory before it, if any. */
-function gitInvocation(args: readonly string[]): { subcommand?: string; dir?: string } {
+/** Forget every checkout's cached answer; call after registering Archon's helper anywhere. */
+export function forgetArchonHelperCheckouts(): void {
+  archonHelperByCheckout.clear();
+}
+
+/** The `-C` directory of a git argument list, if any comes before the subcommand. */
+function gitDirectory(args: readonly string[]): string | undefined {
   let dir: string | undefined;
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
     if (arg === '-C') dir = args[++i];
     else if (arg === '-c') i++;
-    else if (!arg.startsWith('-')) return { subcommand: arg, dir };
+    else if (!arg.startsWith('-')) break;
   }
-  return { dir };
+  return dir;
+}
+
+function checkoutHasArchonHelper(dir: string, env: NodeJS.ProcessEnv): Promise<boolean> {
+  const helperKey = `credential.${resolveGitHubHost(env).webUrl}.helper`;
+  const command = credentialHelperCommand(archonCredentialHelperPath());
+  const key = `${dir}\0${helperKey}\0${command}`;
+  const cached = archonHelperByCheckout.get(key);
+  if (cached) return cached;
+  // The checkout's config files only: a call's own GIT_CONFIG_PARAMETERS that names the
+  // helper (a run's env) already resets the list itself.
+  const answer = execFileAsync('git', ['config', '--get-all', helperKey], {
+    cwd: dir,
+    env: { ...env, GIT_CONFIG_PARAMETERS: '' },
+    windowsHide: true,
+  }).then(
+    ({ stdout }) => stdout.split(/\r?\n/).includes(command),
+    // Exit 1 when the key is unset, or no repository there: Archon's helper is not configured.
+    () => false
+  );
+  archonHelperByCheckout.set(key, answer);
+  return answer;
 }
 
 /**
  * The env for a git command Archon itself runs. In an App-mode server (the env carries an
- * Archon git credential and the server's port), a remote command in a checkout where Archon
+ * Archon git credential and the server's port), a command in a checkout where Archon
  * registered its helper for the GitHub host asks that helper and no other: no inherited
  * helper (the macOS keychain, `gh auth git-credential`) answers for it, or stores the
- * installation token after it. Every other command, and every checkout without Archon's
- * helper, keeps its env unchanged and authenticates as before, with the operator's own
- * credentials. Per call, so the processes Archon starts inherit nothing from it.
+ * installation token after it. Every command in a checkout without Archon's helper keeps
+ * its env unchanged and authenticates as before, with the operator's own credentials. Per
+ * call, so the processes Archon starts inherit nothing from it.
  */
 export async function engineGitEnv(
   args: readonly string[],
@@ -109,20 +139,8 @@ export async function engineGitEnv(
 ): Promise<NodeJS.ProcessEnv> {
   const env = options.env ?? process.env;
   if (!env.ARCHON_GIT_CREDENTIAL || !env.ARCHON_PORT) return env;
-  const { subcommand, dir } = gitInvocation(args);
-  if (!subcommand || !REMOTE_SUBCOMMANDS.has(subcommand)) return env;
-  const helperKey = `credential.${resolveGitHubHost(env).webUrl}.helper`;
-  const command = credentialHelperCommand(archonCredentialHelperPath());
-  // The checkout's helper list, or the call's own (a run's env names Archon's helper too).
-  const configured = await execFileAsync('git', ['config', '--get-all', helperKey], {
-    cwd: dir === undefined ? options.cwd : resolve(options.cwd ?? '.', dir),
-    env,
-    windowsHide: true,
-  }).then(
-    ({ stdout }) => stdout.split(/\r?\n/).includes(command),
-    // Exit 1 when the key is unset; any other failure leaves the command as it was.
-    () => false
-  );
-  if (!configured) return env;
+  const dir = gitDirectory(args);
+  const checkout = resolve(options.cwd ?? process.cwd(), dir ?? '.');
+  if (!(await checkoutHasArchonHelper(checkout, env))) return env;
   return { ...env, ...archonCredentialHelperEnv(archonCredentialHelperPath(), 'none', env) };
 }

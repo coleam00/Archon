@@ -8,6 +8,7 @@ import {
   archonCredentialHelperPath,
   credentialHelperCommand,
   engineGitEnv,
+  forgetArchonHelperCheckouts,
 } from './credential-helper-env';
 
 const trackTempRoot = trackTempRoots();
@@ -73,16 +74,32 @@ describe("Archon's own git in an App-mode server", () => {
     expect(existsSync(stored)).toBe(false);
   });
 
-  test("a checkout without Archon's helper keeps the operator's own credentials", async () => {
+  test("a checkout without Archon's helper keeps the operator's own credentials until Archon registers it", async () => {
     const { env } = host();
     const repo = checkout(env, false);
     expect(await engineGitEnv(['fetch', 'origin'], { cwd: repo, env })).toBe(env);
+
+    const helper = credentialHelperCommand(archonCredentialHelperPath());
+    spawnSync('git', ['-C', repo, 'config', 'credential.https://github.com.helper', helper], {
+      env,
+    });
+    // The answer is cached per checkout until a registration says otherwise.
+    expect(await engineGitEnv(['fetch', 'origin'], { cwd: repo, env })).toBe(env);
+    forgetArchonHelperCheckouts();
+    const after = await engineGitEnv(['fetch', 'origin'], { cwd: repo, env });
+    expect(after.GIT_CONFIG_PARAMETERS).toStartWith("'credential.https://github.com.helper='");
   });
 
-  test('a local command, or git outside App mode, keeps its env', async () => {
+  test('any command in a managed clone gets the reset; git outside App mode keeps its env', async () => {
     const { env } = host();
     const repo = checkout(env, true);
-    expect(await engineGitEnv(['status'], { cwd: repo, env })).toBe(env);
+    const status = await engineGitEnv(['status'], { cwd: repo, env });
+    expect(status.GIT_CONFIG_PARAMETERS).toStartWith("'credential.https://github.com.helper='");
+    const submodule = await engineGitEnv(['-c', 'x.y=z', 'submodule', 'update'], {
+      cwd: repo,
+      env,
+    });
+    expect(submodule.GIT_CONFIG_PARAMETERS).toBe(status.GIT_CONFIG_PARAMETERS);
     const pat = { ...env, ARCHON_GIT_CREDENTIAL: undefined };
     expect(await engineGitEnv(['fetch', 'origin'], { cwd: repo, env: pat })).toBe(pat);
   });
