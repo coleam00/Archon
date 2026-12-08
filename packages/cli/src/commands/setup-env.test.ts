@@ -44,7 +44,7 @@ describe('setup env file', () => {
       writeFileSync(
         envPath,
         `
-CLAUDE_USE_GLOBAL_AUTH=true
+CLAUDE_API_KEY=sk-ant-test
 SLACK_BOT_TOKEN=xoxb-test
 SLACK_APP_TOKEN=xapp-test
 ARCHON_CODEX_ID_TOKEN=token1
@@ -168,7 +168,6 @@ ARCHON_CODEX_ACCOUNT_ID=account1
       );
 
       expect(env[key]).toBe(authType === 'apiKey' ? 'api-key-value' : 'oauth-token-value');
-      expect(env.CLAUDE_USE_GLOBAL_AUTH).toBe('false');
       expect(env[otherKey]).toBeUndefined();
     });
 
@@ -189,7 +188,7 @@ ARCHON_CODEX_ACCOUNT_ID=account1
       });
 
       expect(content).toContain('# Using SQLite (default)');
-      expect(content).toContain('CLAUDE_USE_GLOBAL_AUTH=true');
+      expect(content).not.toContain('CLAUDE_USE_GLOBAL_AUTH');
       expect(content).toContain('DEFAULT_AI_ASSISTANT=claude');
       // PORT is intentionally commented out — server and Vite both default to 3090 when unset (#1152).
       expect(content).toContain('# PORT=3090');
@@ -427,7 +426,6 @@ ARCHON_CODEX_ACCOUNT_ID=account1
         botDisplayName: 'Archon',
       });
 
-      expect(content).toContain('CLAUDE_USE_GLOBAL_AUTH=true');
       expect(content).toContain('OPENROUTER_API_KEY=or-key');
       expect(content).toContain('DEFAULT_AI_ASSISTANT=claude');
       expect(content).toContain('# Pi Authentication');

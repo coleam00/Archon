@@ -18,6 +18,8 @@ import { clearConfigCache, loadConfig, toSafeConfig } from '@archon/core/config/
 import { InvalidConfigError } from '@archon/core/config';
 import { defaultTriggerHost } from '@archon/core/workflows/trigger-host';
 import { descriptor } from './chat-host/fixtures/descriptor';
+import { clearRegistry } from '@archon/providers';
+import { registerBuiltinProviders } from '@archon/providers/in-process';
 
 const trackTempRoot = trackTempRoots();
 let pluginsDir: string;
@@ -76,12 +78,6 @@ mock.module('./chat-host/runtime', () => ({
 
 mock.module('@archon/paths/strip-cwd-env-boot', () => ({
   cwdEnvStrip: { cwd: '', files: [], keys: [] },
-}));
-mock.module('./boot/claude-auth-posture', () => ({
-  CLAUDE_BOOT_CHECKED: [],
-  CLAUDE_CREDENTIAL_ENV: [],
-  shouldDefaultClaudeGlobalAuth: (): boolean => false,
-  hasClaudeBootAuthPosture: (): boolean => true,
 }));
 mock.module('dotenv', () => ({ config: (): object => ({}) }));
 mock.module('@archon/paths/env-loader', () => ({ loadArchonEnv: (): void => undefined }));
@@ -156,8 +152,11 @@ mock.module('@archon/paths', () => ({
 
 // Serve's scheduled cleanup, which runs run-file retention, starts once per boot.
 let cleanupSchedulerStarts = 0;
+/** The agent credential matrix boot reads; empty unless a test sets agents. */
+let bootMatrix: unknown[] = [];
 mock.module('@archon/core', () => ({
   handleMessage: async (): Promise<void> => undefined,
+  buildAgentCredentialMatrix: (): unknown[] => bootMatrix,
   pool: {
     query: async (): Promise<object> => ({}),
     end: async (): Promise<void> => undefined,
@@ -376,7 +375,6 @@ const envKeys = [
   'PORT',
   'MAX_CONCURRENT_CONVERSATIONS',
   'DEFAULT_AI_ASSISTANT',
-  'CLAUDE_USE_GLOBAL_AUTH',
   'CODEX_ACCESS_TOKEN',
   'GITHUB_APP_ID',
   'GITHUB_APP_PRIVATE_KEY',
@@ -400,7 +398,6 @@ const originalListeners = new Map(
 beforeAll(async () => {
   pluginsDir = await mkdtemp(join(tmpdir(), 'server-chat-policies-'));
   for (const key of envKeys) delete process.env[key];
-  process.env.CLAUDE_USE_GLOBAL_AUTH = 'true';
   process.env.HOST = '127.0.0.1';
   process.env.WEB_UI_DEV = '1';
 });
@@ -999,6 +996,40 @@ describe('server trigger host', () => {
       else process.env.ARCHON_TRIGGER_HOST = saved;
     }
   });
+});
+
+test('an agent with no visible credential is warned about once, and the server still listens', async () => {
+  // Boot reads each warned agent's env names from its registration.
+  registerBuiltinProviders();
+  bootMatrix = [
+    {
+      id: 'codex',
+      displayName: 'Codex',
+      catalog: 'static',
+      readiness: 'not_checked',
+      credentials: [],
+    },
+    { id: 'claude', displayName: 'Claude', catalog: 'static', readiness: 'ready', credentials: [] },
+  ];
+  const serveSpy = stubServe();
+  const exitSpy = spyOn(process, 'exit').mockImplementation(
+    (() => undefined) as typeof process.exit
+  );
+  const warnSpy = spyOn(logger, 'warn');
+  try {
+    const { startServer } = await import('./index');
+    await startServer({ port: 12345, skipPlatformAdapters: true });
+    const warned = warnSpy.mock.calls.filter(call => call[1] === 'agent_credential_not_checked');
+    expect(warned.map(call => (call[0] as { provider: string }).provider)).toEqual(['codex']);
+    expect(serveSpy).toHaveBeenCalled();
+    expect(exitSpy).not.toHaveBeenCalled();
+  } finally {
+    bootMatrix = [];
+    clearRegistry();
+    serveSpy.mockRestore();
+    exitSpy.mockRestore();
+    warnSpy.mockRestore();
+  }
 });
 
 test('a chat host stop error preserves diagnostics and still stops the web adapter', async () => {
