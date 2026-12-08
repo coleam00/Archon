@@ -40,6 +40,8 @@ Archon refuses to start with **both** modes configured. Pick one set of env vars
    - **Webhook secret** — same value as your `WEBHOOK_SECRET` env var.
 
    Webhook bodies are limited to **32 MiB (33,554,432 bytes)**, inclusive. Larger bodies receive HTTP **413** before the signature is checked; Archon stops reading them and creates no receipt or workflow start. This limit applies only to webhook routes.
+
+   GitHub must reach that URL, so Archon usually sits behind a reverse proxy. Keep Archon's own port private, or clients can reach it directly and skip the proxy's authentication. Bind `HOST=127.0.0.1` when the proxy runs on the same host. On Docker, the base Compose file publishes the app port on every interface: replace it with the loopback-only mapping in [Upstream and route contract](/deployment/reverse-proxy/#upstream-and-route-contract).
 3. Uncheck **Active** on the user authorisation callback URL — Archon doesn't use OAuth in PR-B.
 
 ## Step 2: Permissions (fine-grained)
