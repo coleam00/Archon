@@ -209,6 +209,12 @@ export ARCHON_PORT=3000
 
 The empty `helper` entry clears helpers inherited from global config for that host, such as a keychain, so they do not answer first with a stored credential. The `!'...'` form runs the helper through the shell with its path quoted, as Archon's own setup registers it, so a path with spaces still works. `useHttpPath` sends the repository path to the helper, which needs it to request a token for that repository; without it the helper answers `malformed path`. The helper script exists once the server has set up at least one repository in App mode. This does not switch an SSH remote, or a remote URL that carries a token, to App credentials: git does not ask a credential helper for either.
 
+Archon's own setup writes a single `helper` entry, and it fails on a key that already holds two values. Before you add such a clone to Archon by URL, remove the pair, with `github_url` set as above, so Archon's setup can register the helper itself:
+
+```bash
+git config --local --unset-all "credential.$github_url.helper"
+```
+
 The helper is embedded in compiled binaries. Each setup replaces an outdated managed script and registers the helper and GitHub path forwarding in the repository's local Git config. Existing repositories are refreshed on their next setup, not swept at server startup. If helper installation or registration fails, repository setup stops before URL registration, sync, or workflow dispatch; a later setup retries registration and repairs partial config.
 
 ### Long-running workflow `gh`
