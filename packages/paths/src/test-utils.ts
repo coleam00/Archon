@@ -317,21 +317,33 @@ export function githubTokenSentinel(form: GitHubTokenForm, label: string): strin
 }
 
 /**
- * Throw when `token` appears in any captured channel, naming `where` and the channel. Each
- * channel is searched as one text, so a token split across two writes is found too. The
- * message shows the surrounding text with the token replaced, never the token, so a failure
- * report cannot itself leak it (Bun's `expect(...).not.toContain` prints both operands).
+ * The text a reader of each physical stream sees, by the logical channels written to it, in
+ * write order. Bun prints `console.log`, `info` and `debug` to stdout and `console.error` and
+ * `warn` to stderr. Log lines go to stdout in the server and stderr in the CLI
+ * (`setLogDestination`), so they are read as part of both.
+ */
+const PHYSICAL_STREAMS: Record<string, readonly OutputChannel[]> = {
+  stdout: ['console.log', 'console.info', 'console.debug', 'stdout', 'log'],
+  stderr: ['console.error', 'console.warn', 'stderr', 'log'],
+  returned: ['returned'],
+};
+
+/**
+ * Throw when `token` appears in what a reader of any stream sees, naming `where`, the stream
+ * and the channel that wrote it whole (or that it was split across writes). Each stream is
+ * searched as one text in write order, so a token split across two writes, even through
+ * different channels of one stream, is found. The message carries no captured text: a case
+ * can hold several tokens, and an excerpt could show one this check is not about (Bun's
+ * `expect(...).not.toContain` would print the token itself).
  */
 export function assertTokenAbsent(captured: CapturedOutput, token: string, where: string): void {
-  for (const channel of new Set(captured.entries.map(entry => entry.channel))) {
-    const text = captured.text([channel]);
-    const at = text.indexOf(token);
-    if (at < 0) continue;
-    const excerpt = text
-      .slice(Math.max(0, at - 120), at + token.length + 120)
-      .replaceAll(token, '<SENTINEL>')
-      .replace(/\s+/g, ' ');
-    throw new Error(`token leaked on ${where} via ${channel}: …${excerpt}…`);
+  for (const [stream, channels] of Object.entries(PHYSICAL_STREAMS)) {
+    if (!captured.text(channels).includes(token)) continue;
+    const whole = captured.entries.find(
+      entry => channels.includes(entry.channel) && entry.text.includes(token)
+    );
+    const how = whole ? `via ${whole.channel}` : 'split across writes';
+    throw new Error(`token leaked on ${where} in ${stream}, ${how}`);
   }
 }
 

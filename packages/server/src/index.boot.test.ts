@@ -682,7 +682,11 @@ describe('token hygiene: server boot', () => {
       env: { WEBHOOK_SECRET: 'test-webhook' },
     })),
     ...PAT_SETS.map(keys => ({ branch: 'App and PAT refusal', keys, env: app })),
-    { branch: 'PAT without a webhook secret', keys: ['GH_TOKEN'] as const, env: {} },
+    ...PAT_SETS.map(keys => ({
+      branch: 'PAT without a webhook secret',
+      keys,
+      env: {},
+    })),
   ].map(entry => ({ ...entry, where: `server boot [${entry.keys.join(' + ')}, ${entry.branch}]` }));
 
   test.each(CASES)('$where', async ({ where, keys, env }) => {

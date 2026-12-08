@@ -903,9 +903,11 @@ const PATHS: TokenPath[] = [
                 helper.exited,
               ]);
               captured.record(stderr);
-              // The answer on stdout is the token handed to git: output only when it is not one.
-              if (mode === 'ok') must(stdout.includes(`password=${token}`), 'an answer for git');
-              else captured.record(stdout);
+              // Git's credential reply hands the token to git and is not output; anything else
+              // the helper prints on stdout is.
+              const reply = `username=x-access-token\npassword=${token}\n`;
+              if (mode === 'ok') must(stdout.startsWith(reply), 'the credential reply for git');
+              captured.record(mode === 'ok' ? stdout.slice(reply.length) : stdout);
             },
           },
         ])
