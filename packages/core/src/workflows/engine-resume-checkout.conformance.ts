@@ -4,7 +4,7 @@
  */
 import { expect, onTestFinished, test } from 'bun:test';
 import { existsSync } from 'node:fs';
-import { mkdir, mkdtemp, symlink } from 'node:fs/promises';
+import { mkdir, mkdtemp, realpath, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
@@ -22,7 +22,8 @@ export function describeEngineResumeCheckoutConformance(
 
   test('a run resumes in its recorded checkout, or is placed in a free one when it recorded none', async () => {
     registerBuiltinProviders();
-    const dir = roots(await mkdtemp(join(tmpdir(), 'archon-engine-resume-')));
+    // In real form, since a run records the canonical path of a directory it is placed in.
+    const dir = roots(await realpath(await mkdtemp(join(tmpdir(), 'archon-engine-resume-'))));
     const [free, held] = [join(dir, 'free'), join(dir, 'held')];
     for (const path of [free, held]) await mkdir(path);
     const { deps } = await createFileWorkflowHost(join(dir, 'store'));

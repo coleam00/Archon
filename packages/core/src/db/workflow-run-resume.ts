@@ -301,16 +301,17 @@ const canResume = (status: WorkflowRun['status']): boolean =>
   status === 'failed' || !isTerminalRunStatus(status);
 
 /**
- * Why the run cannot continue at its checkout or, with none recorded, at `workingPath`; else
+ * Why the run cannot continue at its checkout or, with none recorded, at `use.workingPath`; else
  * why the install hold keeps it from starting its work again.
  */
 async function resumeRefusalBeforeAdmission(
   query: TransactionQuery,
   id: string,
   prior: PriorRunRow,
-  workingPath: string | undefined
+  use: CheckoutUse
 ): Promise<Error | undefined> {
-  const moved = movedCheckoutRefusal({ id, working_path: prior.working_path }, workingPath);
+  const { workingPath } = use;
+  const moved = movedCheckoutRefusal({ id, working_path: prior.working_path }, workingPath, use);
   if (moved && canResume(workflowRunStatusSchema.parse(prior.status))) return moved;
   return (await runCheckoutReleased(query, id, workingPath)) ?? installHoldRefusal(query, prior);
 }
@@ -362,7 +363,7 @@ export async function resumeWorkflowRun(
       if (unknown.length > 0)
         return { refused: new ResumeOutcomeUnknownError(id, status, unknown) };
       // Refused before any write, so the run keeps its status.
-      const refused = await resumeRefusalBeforeAdmission(query, id, prior, use.workingPath);
+      const refused = await resumeRefusalBeforeAdmission(query, id, prior, use);
       if (refused) return { refused };
       // A paused or running run still holds its item; a failed one gave it up.
       const itemHeld =

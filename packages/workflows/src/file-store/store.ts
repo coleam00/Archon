@@ -1,7 +1,7 @@
 import { createFileAdmissionStore } from './admission';
 import { FileStoreUnsupportedError } from './errors';
 import { createAdmissionTransaction, type AdmissionTransaction } from './admission-transaction';
-import { claimCheckout, type CheckoutClaim } from './checkout-claim';
+import { claimCheckout, listCheckoutPaths, type CheckoutClaim } from './checkout-claim';
 import {
   type ReusableCheckout,
   type ResourceCapacityOverride,
@@ -256,6 +256,12 @@ export async function createFileWorkflowStore(
     ...createFileEventFeed(root),
     getCodebase,
     getCodebaseEnvVars,
+    listCheckoutPaths: () =>
+      listCheckoutPaths(
+        root,
+        createAdmissionTransaction(root, options.listReusableCheckouts),
+        options.listReusableCheckouts ?? (async () => [])
+      ),
     createWorkflowRun: data => {
       const input = { ...data, id: data.id ?? crypto.randomUUID() };
       return write([input.id], async view => {
@@ -277,7 +283,7 @@ export async function createFileWorkflowStore(
         // the reason. Any other run is the view's compare-and-set to refuse.
         let checkoutShared: boolean | undefined;
         if (run.status === 'pending') {
-          const moved = movedCheckoutRefusal(run, path);
+          const moved = movedCheckoutRefusal(run, path, use);
           if (moved) throw moved;
           if (await options.isCheckoutReleased?.(run, path))
             throw new PendingClaimRefusedError(id, 'checkout_released');
@@ -310,7 +316,7 @@ export async function createFileWorkflowStore(
         const run = view.resumableRun(id, cursor);
         // As in the database store, every start onto a checkout reads whether it is released.
         const path = use?.workingPath;
-        const refusal = movedCheckoutRefusal(run, path) ?? (await checkoutRefusal(run, path));
+        const refusal = movedCheckoutRefusal(run, path, use) ?? (await checkoutRefusal(run, path));
         if (refusal) throw refusal;
         const { checkoutShared } = await resumeCheckout(admission, run, use);
         const blocker = await admission.resume(run);

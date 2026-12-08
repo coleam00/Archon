@@ -2,8 +2,9 @@ import { CANCELLED_REASON_METADATA_KEY } from '../schemas/run-metadata';
 import { inMemoryEventRows, unsetStoreMethods, type InMemoryStoreEvent } from '../test-utils';
 import { readEventsForRuns } from './test-events';
 import { foldDagResumeSnapshot } from '../dag-resume-snapshot';
+import { onePath } from '../checkout-keys';
 import { checkoutHolderIds, decideCheckout } from '../checkout-rule';
-import type { CheckoutClaimedRun, CheckoutUse, IWorkflowStore } from '../store';
+import type { CheckoutClaimedRun, CheckoutUse, IWorkflowStore, StoredCheckoutPath } from '../store';
 import {
   CheckoutHeldError,
   cancelledByNodeMetadata,
@@ -81,6 +82,14 @@ export class InMemoryStore {
     return Promise.resolve(this.clone(row));
   };
 
+  /** Every recorded run path; this store keeps no worktree records. */
+  listCheckoutPaths = (): Promise<StoredCheckoutPath[]> =>
+    Promise.resolve(
+      [...this.runs.values()].flatMap(run =>
+        run.working_path === null ? [] : [{ path: run.working_path, worktree: false }]
+      )
+    );
+
   // Prototype method (not an arrow-field) so store doubles can call it via `super`.
   async claimPendingWorkflowRun(
     id: string,
@@ -95,8 +104,8 @@ export class InMemoryStore {
       const live = [...this.runs.values()].map(run => ({ ...run, admitted: false }));
       const decision = decideCheckout({
         id,
-        path,
-        holders: checkoutHolderIds(path, live, []),
+        path: onePath(path),
+        holders: checkoutHolderIds(onePath(path), live, []),
         runs: this.runs,
         alreadyHolds: false,
       });

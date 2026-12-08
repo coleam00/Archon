@@ -15,6 +15,7 @@ import {
   type Receipt,
   type Binding,
 } from './admission-documents';
+import { onePath } from '../checkout-keys';
 import { holdsCheckout, sharesCheckout } from '../checkout-rule';
 import { readdir } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -336,7 +337,7 @@ export function createAdmissionTransaction(
     const byId = new Map(runs.map(run => [run.id, run]));
     const keepsOut = (run: WorkflowRun): boolean =>
       !(besideSharers && launch) ||
-      !sharesCheckout(launch.run.id, run.id, launch.execution.cwd, byId);
+      !sharesCheckout(launch.run.id, run.id, onePath(launch.execution.cwd), byId);
     return {
       capacity: (await resourceCapacity(resource)) ?? row.capacity,
       reusableCheckouts: reusable,
