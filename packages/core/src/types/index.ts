@@ -19,9 +19,7 @@ export type {
   UserRole,
   Codebase,
   Session,
-  SessionMetadata,
 } from '../schemas';
-export { sessionMetadataSchema, identityPlatformSchema } from '../schemas';
 
 /**
  * Custom error for when a conversation is not found during update operations
