@@ -284,37 +284,6 @@ export function scopedConfigSchema(
     .transform(value => project(value, schema, true, true));
 }
 
-/**
- * A recorded value without the undeclared keys of each object whose schema sets
- * `additionalProperties: false`: the keys the `run` rules would refuse. Every other value is
- * kept as recorded and left to those rules, including open objects and anything under `$ref`,
- * `allOf`, `anyOf`, `oneOf` or more than one rule, where only validation can say which rules
- * apply. Values are returned as recorded, not normalized: the result is still input to `schema`.
- */
-export function recordedConfigProjection(
-  schema: z.core.JSONSchema.BaseSchema
-): (value: unknown) => unknown {
-  const project = (value: unknown, node: JsonSchema): unknown => {
-    if (typeof node !== 'object' || node.$ref || node.allOf || node.anyOf || node.oneOf) {
-      return value;
-    }
-    const child = (key: PropertyKey, field: unknown): unknown => {
-      const rules = childNodes(node, key);
-      return rules.length === 1 ? project(field, rules[0]) : field;
-    };
-    if (Array.isArray(value)) return value.map((item: unknown, index) => child(index, item));
-    if (value === null || typeof value !== 'object') return value;
-    return Object.fromEntries(
-      Object.entries(value).flatMap(([key, field]) =>
-        node.additionalProperties === false && !childNodes(node, key).some(rule => rule !== false)
-          ? []
-          : [[key, child(key, field)]]
-      )
-    );
-  };
-  return value => project(value, schema);
-}
-
 /** The schemas that validate the value under `key` of a value `node` validates. */
 function childNodes(node: z.core.JSONSchema.BaseSchema, key: PropertyKey): JsonSchema[] {
   if (typeof key === 'number') {

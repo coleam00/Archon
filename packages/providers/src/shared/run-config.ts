@@ -62,31 +62,53 @@ export function parseConfigLenient<T extends z.ZodType>(
   provider: string
 ): z.output<T> {
   const dropped: string[] = [];
-  const data = pruneToSchema(schema, structuredClone(raw), dropped);
+  const parsed = pruneToSchema(schema, structuredClone(raw), dropped, issue =>
+    issue.code === 'unrecognized_keys' ? unknownKeyPaths(issue) : [issue.path]
+  );
+  if (!parsed.success) dropped.push('<all>');
+  const data = parsed.success ? parsed.data : schema.parse({});
   if (dropped.length > 0) {
     getLog().warn({ provider, fields: dropped }, 'provider.config_invalid_fields_dropped');
   }
   return data;
 }
 
+/**
+ * `raw` without the keys `schema` refuses as unknown, as stored and not as parsed output.
+ * The schema alone decides which keys exist: only its own `unrecognized_keys` refusals are
+ * removed, so a key it reports another way (inside a union, say) stays and the caller's
+ * parse refuses it, as does any other refusal.
+ */
+export function withoutUnknownKeys(schema: z.ZodType, raw: unknown): unknown {
+  const value = structuredClone(raw);
+  pruneToSchema(schema, value, [], issue =>
+    issue.code === 'unrecognized_keys' ? unknownKeyPaths(issue) : []
+  );
+  return value;
+}
+
+function unknownKeyPaths(issue: z.core.$ZodIssueUnrecognizedKeys): ConfigPath[] {
+  return issue.keys.map(key => [...issue.path, key]);
+}
+
+/**
+ * Parses `value` with `schema`, removing in place the paths `removable` names for each
+ * refusal, until it parses or no named path is left to remove.
+ */
 function pruneToSchema<T extends z.ZodType>(
   schema: T,
   value: unknown,
-  dropped: string[]
-): z.output<T> {
+  dropped: string[],
+  removable: (issue: z.core.$ZodIssue) => ConfigPath[]
+): z.ZodSafeParseResult<z.output<T>> {
   for (;;) {
     const parsed = schema.safeParse(value);
-    if (parsed.success) return parsed.data;
-    const paths = parsed.error.issues.flatMap(issue =>
-      issue.code === 'unrecognized_keys'
-        ? issue.keys.map(key => [...issue.path, key])
-        : [issue.path]
-    );
-    const removed = paths.sort(compareRemovalOrder).filter(path => removeAt(value, path));
+    if (parsed.success) return parsed;
+    const removed = parsed.error.issues
+      .flatMap(removable)
+      .sort(compareRemovalOrder)
+      .filter(path => removeAt(value, path));
     dropped.push(...removed.map(path => path.map(String).join('.')));
-    if (removed.length === 0) {
-      dropped.push('<all>');
-      return schema.parse({});
-    }
+    if (removed.length === 0) return parsed;
   }
 }

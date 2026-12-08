@@ -154,6 +154,42 @@ describe('a recorded run reads its defaults by the run rules, dropping undeclare
     expect(handWritten.parseConfig(recorded, 'run')).toEqual(written);
   });
 
+  // The run validator alone decides which keys are unknown: these closed objects still
+  // accept a key through another rule, so a clean record keeps it.
+  test.each([
+    ['patternProperties', { patternProperties: { '^ext_': { type: 'string' } } }, 'ext_custom'],
+    ['propertyNames', { propertyNames: { type: 'string' } }, 'custom'],
+  ])('a closed object with %s reads back as written', (_label, rule, key) => {
+    const settings = {
+      type: 'object',
+      properties: { flag: { type: 'boolean' } },
+      additionalProperties: false,
+      ...rule,
+    };
+    const run = { type: 'object', properties: { settings }, additionalProperties: false };
+    const provider = registration({ ...claude, config: { install: run, run, snapshot: run } });
+    const record = { settings: { flag: true, [key]: 'keep' } };
+    const written = JSON.parse(JSON.stringify(provider.parseConfig(record, 'snapshot')));
+    const recorded = provider.parseConfig(written, 'recorded');
+    expect(recorded).toEqual(written);
+    expect(provider.parseConfig(recorded, 'run')).toEqual(provider.parseConfig(record, 'run'));
+  });
+
+  test('a clean recorded default of a built-in provider reads back unchanged', () => {
+    for (const [descriptor, record] of [
+      [claude, { model: 'sonnet', settingSources: ['user'] }],
+      [codex, { model: 'gpt-5', modelReasoningEffort: 'high' }],
+      [
+        pi,
+        { model: 'openai/gpt', enableExtensions: false, nodes: { plan: { interactive: false } } },
+      ],
+    ] as const) {
+      const provider = registration(descriptor);
+      const written = JSON.parse(JSON.stringify(provider.parseConfig(record, 'snapshot')));
+      expect(provider.parseConfig(written, 'recorded')).toEqual(written);
+    }
+  });
+
   test('a recorded value is returned as recorded, so a run parse reads it as before', () => {
     const recorded = handWritten.parseConfig({ model: ' x ' }, 'recorded');
     expect(recorded).toEqual({ model: ' x ' });

@@ -12,12 +12,8 @@ import {
   type ProviderPluginDescriptor,
 } from '@archon/provider-contract/plugin';
 import { normalizeCredentialVendor } from './credential-catalog';
-import {
-  configErrorMessageAt,
-  modelConfigSchema,
-  recordedConfigProjection,
-  scopedConfigSchema,
-} from './scoped-config';
+import { withoutUnknownKeys } from './shared/run-config';
+import { configErrorMessageAt, modelConfigSchema, scopedConfigSchema } from './scoped-config';
 
 /**
  * A provider's registration from its plugin descriptor: the one place a provider's config
@@ -52,7 +48,6 @@ export function descriptorRegistration(
         snapshot: scoped(config.snapshot, true),
       }
     : { install: legacy, run: legacy, snapshot: legacy };
-  const recordedRun = recordedConfigProjection(schemas.run.json);
   const validate = (scope: keyof typeof schemas, raw: unknown): unknown => {
     const { json, validator } = schemas[scope];
     const parsed = validator.safeParse(raw);
@@ -87,10 +82,10 @@ export function descriptorRegistration(
     },
     parseConfig(raw, scope): ProviderDefaults {
       // A run's recorded defaults may come from a newer binary. They are checked by the run
-      // rules without the keys this provider does not declare, and returned as recorded:
-      // they are run input, so the caller parses them with `run` exactly as before.
+      // rules without the keys the run validator refuses as unknown, and returned as
+      // recorded: they are run input, so the caller parses them with `run` exactly as before.
       if (scope === 'recorded') {
-        const stored = recordedRun(raw);
+        const stored = withoutUnknownKeys(schemas.run.validator, raw);
         validate('run', stored);
         return z.record(z.string(), z.unknown()).parse(stored);
       }

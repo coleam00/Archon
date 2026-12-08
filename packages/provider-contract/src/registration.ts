@@ -93,9 +93,8 @@ export type ProviderDefaults = Record<string, unknown>;
  * `snapshot` projects JSON-compatible run defaults without credentials or
  * provider-native and process-owned settings. Providers own which settings have
  * run-lifetime meaning. `recorded` reads run defaults a run recorded, possibly
- * written by a newer binary: it drops the keys an object the `run` schema closes
- * (`additionalProperties: false`, not under `$ref`, `allOf`, `anyOf` or `oneOf`)
- * does not declare, checks the rest by the `run` rules, and returns it as recorded:
+ * written by a newer binary: it drops only the keys the `run` validator refuses as
+ * unknown, refuses anything else as `run` does, and returns the rest as recorded:
  * still `run` input, not normalized output. The host derives it from the `run`
  * schema; a plugin never receives it.
  */
