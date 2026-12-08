@@ -1,5 +1,6 @@
 // @archon-test-isolated
 import { providerRegistry } from '@archon/providers';
+import { readRecordedRunDefaults } from '@archon/providers/recorded-config';
 import { beforeAll, describe, expect, mock, spyOn, test } from 'bun:test';
 import { registerBuiltinProviders, registerCommunityProviders } from '@archon/providers/in-process';
 import type { CredentialStatus, ProviderDefaultsMap } from '@archon/provider-contract';
@@ -66,6 +67,7 @@ function fixture(status: CredentialStatus = { state: 'not_checked', source: 'nat
     provider,
     deps: {
       providers: providerRegistry,
+      readRecordedProviderDefaults: readRecordedRunDefaults,
       loadConfig: mock(async () => structuredClone(config)),
       store: { getCodebaseEnvVars: mock(async () => ({ DB_SETTING: 'db' })) },
       getAgentProvider: mock(() => provider),

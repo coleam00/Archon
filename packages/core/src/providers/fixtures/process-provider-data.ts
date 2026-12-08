@@ -1,5 +1,6 @@
 import { PROVIDER_PLUGIN_PROTOCOL } from '@archon/provider-contract/plugin/wire';
 import { z } from 'zod';
+import type { ProviderConfigScope } from '@archon/provider-contract';
 import { providerPluginDescriptorSchema } from '@archon/provider-contract/plugin';
 import type { ProviderChunk } from '@archon/provider-contract';
 
@@ -11,7 +12,7 @@ const configSchemas = {
 };
 export function parseConfig(
   raw: Record<string, unknown>,
-  scope: keyof typeof configSchemas
+  scope: ProviderConfigScope
 ): Record<string, unknown> {
   return configSchemas[scope].parse(raw);
 }

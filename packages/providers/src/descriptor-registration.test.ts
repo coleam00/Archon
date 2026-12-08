@@ -9,6 +9,7 @@ import { configSchemas as codexSchemas } from './codex/config';
 import { descriptor as pi } from './community/pi/descriptor';
 import { configSchemas as piSchemas } from './community/pi/config';
 import { descriptorRegistration } from './descriptor-registration';
+import { readRecordedRunDefaults } from './recorded-config';
 
 function hostError(
   descriptor: ProviderPluginDescriptor,
@@ -29,9 +30,9 @@ function hostError(
 }
 
 function declaredMessage(
-  schemas: Record<'install' | 'run' | 'snapshot', z.ZodType>,
+  schemas: Record<ProviderConfigScope, z.ZodType>,
   raw: Record<string, unknown>,
-  scope: 'install' | 'run' | 'snapshot'
+  scope: ProviderConfigScope
 ): string {
   const parsed = schemas[scope].safeParse(raw);
   if (parsed.success) throw new Error('the provider schema accepted the config');
@@ -87,24 +88,23 @@ describe('a recorded run reads its defaults by the run rules, dropping undeclare
     });
 
   test('an undeclared key is dropped at the root and in nested objects, and refused for a run', () => {
-    const claudeConfig = registration(claude).parseConfig(
-      { model: 'sonnet', extra: 1 },
-      'recorded'
-    );
+    const claudeConfig = readRecordedRunDefaults(registration(claude), {
+      model: 'sonnet',
+      extra: 1,
+    });
     expect(claudeConfig).toEqual({ model: 'sonnet' });
-    const piConfig = registration(pi).parseConfig(
-      { model: 'openai/gpt', nodes: { x: { interactive: false, extra: 1 } } },
-      'recorded'
-    );
+    const piConfig = readRecordedRunDefaults(registration(pi), {
+      model: 'openai/gpt',
+      nodes: { x: { interactive: false, extra: 1 } },
+    });
     expect(piConfig).toEqual({ model: 'openai/gpt', nodes: { x: { interactive: false } } });
     expect(hostError(claude, { model: 'sonnet', extra: 1 }, 'run').fieldPath).toBe('extra');
   });
 
   test('a declared value is still refused with its declared message', () => {
-    expect(hostError(claude, { model: '  ', extra: 1 }, 'recorded')).toEqual({
-      fieldPath: 'model',
-      message: declaredMessage(claudeSchemas, { model: '  ' }, 'run'),
-    });
+    const read = () => readRecordedRunDefaults(registration(claude), { model: '  ', extra: 1 });
+    expect(read).toThrow(InvalidProviderRunConfigError);
+    expect(read).toThrow(declaredMessage(claudeSchemas, { model: '  ' }, 'run'));
   });
 
   // A hand-written run schema: a normalized model, a closed nested object, an open nested
@@ -136,10 +136,12 @@ describe('a recorded run reads its defaults by the run rules, dropping undeclare
 
   test('a key a closed object does not declare is dropped at every depth', () => {
     expect(
-      handWritten.parseConfig(
-        { model: 'abc', limits: { tokens: 1, newer: 1 }, mode: { slow: 'yes' }, newer: 1 },
-        'recorded'
-      )
+      readRecordedRunDefaults(handWritten, {
+        model: 'abc',
+        limits: { tokens: 1, newer: 1 },
+        mode: { slow: 'yes' },
+        newer: 1,
+      })
     ).toEqual({ model: 'abc', limits: { tokens: 1 }, mode: { slow: 'yes' } });
   });
 
@@ -149,7 +151,7 @@ describe('a recorded run reads its defaults by the run rules, dropping undeclare
       'snapshot'
     );
     expect(written).toEqual({ model: 'abc', settings: { flag: true, custom: 'keep' } });
-    const recorded = handWritten.parseConfig(JSON.parse(JSON.stringify(written)), 'recorded');
+    const recorded = readRecordedRunDefaults(handWritten, JSON.parse(JSON.stringify(written)));
     expect(recorded).toEqual(written);
     expect(handWritten.parseConfig(recorded, 'run')).toEqual(written);
   });
@@ -170,7 +172,7 @@ describe('a recorded run reads its defaults by the run rules, dropping undeclare
     const provider = registration({ ...claude, config: { install: run, run, snapshot: run } });
     const record = { settings: { flag: true, [key]: 'keep' } };
     const written = JSON.parse(JSON.stringify(provider.parseConfig(record, 'snapshot')));
-    const recorded = provider.parseConfig(written, 'recorded');
+    const recorded = readRecordedRunDefaults(provider, written);
     expect(recorded).toEqual(written);
     expect(provider.parseConfig(recorded, 'run')).toEqual(provider.parseConfig(record, 'run'));
   });
@@ -186,12 +188,12 @@ describe('a recorded run reads its defaults by the run rules, dropping undeclare
     ] as const) {
       const provider = registration(descriptor);
       const written = JSON.parse(JSON.stringify(provider.parseConfig(record, 'snapshot')));
-      expect(provider.parseConfig(written, 'recorded')).toEqual(written);
+      expect(readRecordedRunDefaults(provider, written)).toEqual(written);
     }
   });
 
   test('a recorded value is returned as recorded, so a run parse reads it as before', () => {
-    const recorded = handWritten.parseConfig({ model: ' x ' }, 'recorded');
+    const recorded = readRecordedRunDefaults(handWritten, { model: ' x ' });
     expect(recorded).toEqual({ model: ' x ' });
     expect(handWritten.parseConfig(recorded, 'run')).toEqual({ model: 'x' });
   });
@@ -266,11 +268,11 @@ describe('a recorded run reads its defaults by the run rules, dropping undeclare
     expect(written).toEqual({ mode });
     const stored = JSON.parse(JSON.stringify(written));
     // Clean, and with a newer key in the plain object around the composition: as written.
-    expect(provider.parseConfig(stored, 'recorded')).toEqual(written);
-    expect(provider.parseConfig({ ...stored, newer: 1 }, 'recorded')).toEqual(written);
+    expect(readRecordedRunDefaults(provider, stored)).toEqual(written);
+    expect(readRecordedRunDefaults(provider, { ...stored, newer: 1 })).toEqual(written);
     // A newer key inside the composition is not judged here: the run rules accept or refuse it.
     const inside = { mode: { ...stored.mode, newer: 1 } };
-    expect(outcome(() => provider.parseConfig(inside, 'recorded'))).toEqual(
+    expect(outcome(() => readRecordedRunDefaults(provider, inside))).toEqual(
       outcome(() => provider.parseConfig(inside, 'run'))
     );
   });

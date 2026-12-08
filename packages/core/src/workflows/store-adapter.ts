@@ -9,6 +9,7 @@ import { createRunResourceRelease } from '../services/cleanup/run-verification-i
 import { createSqlStateDocumentStore } from '../db/state-documents';
 import { getDatabase } from '../db/connection';
 import { providerRegistry } from '@archon/providers';
+import { readRecordedRunDefaults } from '@archon/providers/recorded-config';
 import type { StoredCredentialKind } from '@archon/provider-contract';
 import {
   WorkflowEventCursorError,
@@ -612,6 +613,7 @@ export function createWorkflowDeps(
     loadConfig: loadMergedConfig,
     sealRunConfig: sealWorkflowRunConfig,
     unsealRunConfig: unsealWorkflowRunConfig,
+    readRecordedProviderDefaults: readRecordedRunDefaults,
     // App mode: resolve fresh installation tokens for subprocess env. PAT mode:
     // undefined → engine falls back to env inheritance, preserving legacy
     // behaviour for solo installs.

@@ -1,6 +1,7 @@
 // @archon-test-isolated
 import { beforeAll, expect, test } from 'bun:test';
 import { getRegisteredProviders, providerRegistry } from '@archon/providers';
+import { readRecordedRunDefaults } from '@archon/providers/recorded-config';
 import { registerBuiltinProviders, registerCommunityProviders } from '@archon/providers/in-process';
 import { buildAiProfile } from './model-validation';
 import {
@@ -9,6 +10,8 @@ import {
   restoreRunAiConfigurationDefaults,
 } from './run-ai-configuration';
 import type { WorkflowConfig } from './deps';
+
+const host = { providers: providerRegistry, readRecordedProviderDefaults: readRecordedRunDefaults };
 
 beforeAll(() => {
   registerBuiltinProviders();
@@ -48,7 +51,7 @@ test('snapshot is an owned credential-free JSON record accepted by every provide
     tiers: { large: { provider: 'claude', model: 'opus' } },
   });
   const restored = readRunAiConfigurationSnapshot(
-    providerRegistry,
+    host,
     JSON.parse(JSON.stringify({ ai_configuration: snapshot }))
   );
   expect(restored).toEqual(snapshot);
@@ -67,7 +70,7 @@ test('snapshot is an owned credential-free JSON record accepted by every provide
 });
 
 test('absence is legacy; malformed and unsupported snapshots fail without disclosing payloads', () => {
-  expect(readRunAiConfigurationSnapshot(providerRegistry, {})).toBeUndefined();
+  expect(readRunAiConfigurationSnapshot(host, {})).toBeUndefined();
   const snapshot = createRunAiConfigurationSnapshot(
     providerRegistry,
     config(),
@@ -76,26 +79,31 @@ test('absence is legacy; malformed and unsupported snapshots fail without disclo
   );
   // A complete record of another version, so only the version refuses it.
   for (const value of [undefined, null, { ...snapshot, version: 2, credential: 'secret' }]) {
-    expect(() =>
-      readRunAiConfigurationSnapshot(providerRegistry, { ai_configuration: value })
-    ).toThrow('Invalid recorded run AI configuration.');
+    expect(() => readRunAiConfigurationSnapshot(host, { ai_configuration: value })).toThrow(
+      'Invalid recorded run AI configuration.'
+    );
   }
   // Settings Pi declares but refuses for a run stay refused; a key Pi does not declare is dropped.
   for (const defaults of [{ env: { API_KEY: 'secret' } }, { maxConcurrent: 3 }]) {
     expect(() =>
-      readRunAiConfigurationSnapshot(providerRegistry, {
+      readRunAiConfigurationSnapshot(host, {
         ai_configuration: { ...snapshot, assistants: { ...snapshot.assistants, pi: defaults } },
       })
     ).toThrow('invalid provider defaults');
   }
-  expect(
-    readRunAiConfigurationSnapshot(providerRegistry, {
-      ai_configuration: {
-        ...snapshot,
-        assistants: { ...snapshot.assistants, pi: { model: 'openai/gpt', apiKey: 'secret' } },
-      },
-    })?.assistants.pi
-  ).toEqual({ model: 'openai/gpt' });
+  const newer = {
+    ai_configuration: {
+      ...snapshot,
+      assistants: { ...snapshot.assistants, pi: { model: 'openai/gpt', apiKey: 'secret' } },
+    },
+  };
+  expect(readRunAiConfigurationSnapshot(host, newer)?.assistants.pi).toEqual({
+    model: 'openai/gpt',
+  });
+  // Without the host's reader, provider defaults must pass `run` whole.
+  expect(() => readRunAiConfigurationSnapshot({ providers: providerRegistry }, newer)).toThrow(
+    'invalid provider defaults'
+  );
 });
 
 test('saved AI omissions remain omissions while native and process settings refresh', () => {

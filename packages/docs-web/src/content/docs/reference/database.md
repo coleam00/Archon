@@ -504,7 +504,9 @@ The engine-written records read this way:
   defaults under `assistants` drop only the keys that provider's `run` validator reports
   as unknown; anything else the validator refuses, such as a new key inside an `anyOf` or
   `oneOf`, still refuses the record. A run that records the configuration again, such as
-  a child run, records only the keys its binary knows;
+  a child run, records what its binary read: a key dropped as unknown is gone, while a
+  provider-default key the provider's validator accepts, such as one in an open object, is
+  kept as stored;
 - the `tool_call_attention` key of run `metadata`, where a write by one stream keeps the
   other streams' entries as stored;
 - a receipt's `source_actor`;
