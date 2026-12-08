@@ -817,6 +817,17 @@ it('every supported attachment verb has scoped and global help', () => {
   }
 });
 
+it('no help advertises the removed plugin and skill install verbs', () => {
+  for (const help of [
+    renderHelp(),
+    renderHelp('plugin', 'install'),
+    renderHelp('skill', 'install'),
+  ]) {
+    expect(help).not.toContain('plugin install');
+    expect(help).not.toContain('skill install');
+  }
+});
+
 it('documents host metadata separately from plugin operations', () => {
   const scoped = renderHelp('forge', 'metadata');
   expect(scoped).toContain('without credentials or forge operations');
