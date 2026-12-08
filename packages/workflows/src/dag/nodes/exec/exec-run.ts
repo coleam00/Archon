@@ -23,6 +23,7 @@ import {
 } from '../../../executor-shared';
 import { safeSendMessage, type SendMessageContext } from '../../../platform-messages';
 import { getLog } from '../../log';
+import { RunSourceUnreadableError } from '../../node-source';
 import { beginExecution, observeNodeCheckout, type RunLayersContext } from '../../run-context';
 import { formatPersistedNodeOutput } from '../../node-output';
 import { runSubprocessUntilRunStops } from '../../run-control';
@@ -58,8 +59,10 @@ export async function startExecNode(
     ...beginExecution(ctx, node, { checkoutStart: await observeNodeCheckout(ctx) }),
     diagnostics: { ...(iteration !== undefined ? { iteration } : {}) },
   };
+  const kind = execNodeKind(node);
+  // Only a script node's runtime varies (bun or uv); a bash node's start log never carried it.
   getLog().info(
-    { nodeId: node.id, type: execNodeKind(node), runtime: node.runtime },
+    { nodeId: node.id, type: kind, ...(kind === 'script' ? { runtime: node.runtime } : {}) },
     'dag_node_started'
   );
   await recordNodeState({ store: ctx.deps.store, logDir: ctx.logDir }, execution);
@@ -158,6 +161,9 @@ async function recordExecFailure(
   command: string,
   error: unknown
 ): Promise<NodeExecutionResult> {
+  // A script's unreadable source is a run-level source failure, not a node failure: let it
+  // reach the dispatch boundary (run-layers.ts) as script.ts always has.
+  if (execNodeKind(node) === 'script' && error instanceof RunSourceUnreadableError) throw error;
   const err = error as RawSubprocessRejection;
   // A contract failure (#2453) is Archon's own diagnosis of stdout, not a subprocess
   // rejection. Report it verbatim and keep it outside subprocess classification.

@@ -1518,14 +1518,16 @@ describe('bash and script nodes record one subprocess result the same way', () =
       ...fields,
     });
 
+  // Each failure row pins the kind both nodes recorded before the runner was shared.
   it.each([
-    ['success', { resolved: 'done\n' }, 'node_completed'],
-    ['a non-zero exit', { rejected: { code: 2, killed: false } }, 'node_failed'],
-    ['a timeout', { rejected: { code: null, killed: true, timedOut: true } }, 'node_failed'],
-    ['a signal', { rejected: { code: null, killed: false, signal: 'SIGKILL' } }, 'node_failed'],
-    ['a cancellation', { rejected: { cancelled: true, signal: 'SIGTERM' } }, 'node_failed'],
-    ['invalid structured output', { resolved: 'not json', outputFormat: true }, 'node_failed'],
-  ] as const)('for %s', async (_case, outcome, eventType) => {
+    ['success', { resolved: 'done\n' }, undefined],
+    ['a non-zero exit', { rejected: { code: 2, killed: false } }, 'exec_failed'],
+    ['a timeout', { rejected: { code: null, killed: true, timedOut: true } }, 'timeout'],
+    ['a signal', { rejected: { code: null, killed: false, signal: 'SIGKILL' } }, 'exec_failed'],
+    ['a cancellation', { rejected: { cancelled: true, signal: 'SIGTERM' } }, 'cancelled'],
+    ['invalid structured output', { resolved: 'not json', outputFormat: true }, 'output_contract'],
+  ] as const)('for %s', async (_case, outcome, failureKind) => {
+    const eventType = failureKind === undefined ? 'node_completed' : 'node_failed';
     const runSpy = spyOn(subprocess, 'runSubprocess').mockImplementation(async () => {
       if ('rejected' in outcome) throw rejection(outcome.rejected);
       return { stdout: outcome.resolved, stderr: '', credentialValues: [] };
@@ -1574,7 +1576,14 @@ describe('bash and script nodes record one subprocess result the same way', () =
       });
       expect(bash).toBeDefined();
       expect(script).toEqual(bash);
-      if (eventType === 'node_failed') expect(bash?.failure_kind).toBeDefined();
+      expect(bash?.failure_kind).toBe(failureKind);
+      // The Python bytecode flag is script-only: it is in the bag Archon hands the script's
+      // subprocess and absent from the bash one (the host env is merged later, below this stub).
+      const archonEnv = (input: string) =>
+        runSpy.mock.calls.find(call => call[3].input === input)?.[3].env;
+      expect(archonEnv('echo run')).toBeDefined();
+      expect(archonEnv('echo run')).not.toHaveProperty('PYTHONDONTWRITEBYTECODE');
+      expect(archonEnv('console.log(1)')).toHaveProperty('PYTHONDONTWRITEBYTECODE', '1');
     } finally {
       runSpy.mockRestore();
     }
