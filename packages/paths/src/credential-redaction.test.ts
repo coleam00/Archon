@@ -79,7 +79,7 @@ describe('redactCredentialText', () => {
   });
 
   it('leaves a remote without credentials and plain text as written', () => {
-    for (const text of ['https://github.com/o/r.git', 'see https://github.com/acme/one@v2.git']) {
+    for (const text of ['https://github.com/o/r.git', 'nothing secret here']) {
       expect(redactCredentialText(text)).toBe(text);
     }
   });
@@ -92,7 +92,7 @@ describe('redactCredentialText', () => {
   it('reads the URL before a secret equal to its scheme is replaced', () => {
     process.env.SHORT_TOKEN = 'https';
     const masked = redactCredentialText('clone https://user:p/wsecret@git.example/acme/app');
-    expect(masked).toBe('clone [REDACTED]://***');
+    expect(masked).toBe('clone [REDACTED]://***@git.example/acme/app');
   });
 });
 

@@ -499,10 +499,8 @@ describe('GET /api/forge/subjects with an answer file', () => {
     const written = await readFile(answerFile, 'utf8');
     expect(written).not.toContain('tok');
     expect(written).toContain('Kept title');
-    // The change is keyed by the remote as it is shown, without its login.
-    expect(Object.keys(JSON.parse(written).changes)).toEqual([
-      `https://***@github.com/coleam00/archon-factory-console.git|${PR}`,
-    ]);
+    // The change is keyed by the remote without its login.
+    expect(Object.keys(JSON.parse(written).changes)).toEqual([`${REMOTE}|${PR}`]);
   });
 
   test.each([

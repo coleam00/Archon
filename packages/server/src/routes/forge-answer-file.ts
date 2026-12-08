@@ -18,7 +18,6 @@ import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { z } from '@hono/zod-openapi';
 import type { ChangeMergeState, WorkItemAnswer } from '@archon/adapters/forge-host';
-import { maskRemoteCredentials } from '@archon/paths/git-remote';
 import { getLog } from './api-route-kit';
 
 /** One kept answer and when it settled, as the route's caches hold it. */
@@ -33,9 +32,24 @@ export interface Kept<T> {
  * this is far above what a real install reads; it bounds what a caller naming endless distinct
  * URLs or issue numbers can make the server, and its file, hold.
  */
+/**
+ * A project remote as the cache keys hold it: exact, not a display mask, so two remotes that
+ * differ anywhere keep apart (`acme/one@v2.git`, `acme/two@v2.git`). A URL the WHATWG parser
+ * reads a username or password in is keyed by the parser's form of it without them; any other
+ * remote, an scp-style one or a URL without credentials, keeps its bytes.
+ */
+export function remoteKey(remote: string): string {
+  if (!URL.canParse(remote)) return remote;
+  const url = new URL(remote);
+  if (url.username === '' && url.password === '') return remote;
+  url.username = '';
+  url.password = '';
+  return url.href;
+}
+
 /** An issue's cache key: its project's remote, without credentials, and its number. */
 export const issueKey = (remote: string | null, number: number | string): string =>
-  `${maskRemoteCredentials(remote ?? '')}#${String(number)}`;
+  `${remoteKey(remote ?? '')}#${String(number)}`;
 
 export const ISSUES_KEPT = 5000;
 export const CHANGES_KEPT = 5000;
