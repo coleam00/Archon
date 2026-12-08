@@ -57,6 +57,39 @@ describe('shared usage selection', () => {
     });
   });
 
+  it('keeps the node kind across a scheduled retry for a later usage-only row', () => {
+    const start = startNodeExecution({
+      runId: 'run',
+      path: 'loop',
+      node: {
+        id: 'loop',
+        kind: 'loop',
+        loop: { prompt: 'Work', until: 'DONE', max_iterations: 2, fresh_context: false },
+      },
+      invocation: newNodeInvocation(),
+      provider: 'claude',
+    });
+    const interrupted = serializeDeferredNodeUsage(
+      finishNodeExecution(
+        start,
+        { status: 'suspended', point: 'interactive_loop' },
+        { costUsd: 0.1 }
+      )
+    );
+    const fold = foldDagUsage(
+      [
+        serializeNodeStateRecord(start),
+        { step_name: 'loop', event_type: 'node_retry_scheduled', data: { nodeId: 'loop' } },
+        interrupted,
+      ],
+      'run'
+    );
+    expect(fold.observations.at(-1)).toMatchObject({
+      eventType: 'node_deferred_usage',
+      nodeKind: 'loop',
+    });
+  });
+
   it('keeps no-spend observations outside the consumed numeric ledger', () => {
     const start = started('not-called');
     const failed = finishNodeExecution(

@@ -234,6 +234,23 @@ describe('loop node execution', () => {
 
         const continues = status === 'running' || status === 'paused';
         expect(attempts).toBe(continues ? 2 : 1);
+        if (!continues && boundary === 'before retry') {
+          // Stopped during the retry backoff: the loop stays between attempts, as an agent
+          // node does, and its spend is kept as a usage-only row.
+          const rows = persistedEvents(store);
+          expect(
+            rows.filter(e => e.event_type === 'node_failed' || e.event_type === 'node_completed')
+          ).toHaveLength(0);
+          expect(rows.find(e => e.event_type === 'node_deferred_usage')?.data).toMatchObject({
+            cost_usd: 0.02,
+            tokens: { input: 2, output: 1 },
+          });
+          const snapshot = await foldDagResumeSnapshot(rows, 'loop-parent-status');
+          expect(snapshot.failedNodes.has('my-loop')).toBe(false);
+          expect(snapshot.unresolvedNodeStarts.has('my-loop')).toBe(true);
+          expect(snapshot.costUsd).toBeCloseTo(0.02);
+          return;
+        }
         const terminal = persistedEvents(store).filter(
           event => event.event_type === 'node_failed' || event.event_type === 'node_completed'
         );

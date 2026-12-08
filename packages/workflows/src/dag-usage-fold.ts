@@ -154,6 +154,9 @@ export function foldDagUsageRecord(
   row: DagUsageRow,
   record: ReadNodeRecordEvent
 ): void {
+  // A scheduled retry says neither what ran nor what it spent: its attempt's own rows did,
+  // and the kind they recorded must survive for later usage-only rows of the same node.
+  if (record.eventType === 'node_retry_scheduled') return;
   const evidence = projectUsageObservation(record);
   recordObservation(fold, evidence);
   if (

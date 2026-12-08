@@ -569,7 +569,7 @@ export function registerTransientTests() {
       }
     });
 
-    it('a retry schedule that cannot be stored stops the node before another attempt', async () => {
+    it('a retry schedule that cannot be stored stops the node and keeps the attempt spend', async () => {
       const execSpy = spyOnNodeExec().mockImplementation(async () => ({ stdout: '', stderr: '' }));
       try {
         let calls = 0;
@@ -580,9 +580,14 @@ export function registerTransientTests() {
             isError: true,
             errors: ['upstream reset'],
             failure: { class: 'transient', evidence: 'upstream reset' },
+            cost: 0.1,
           };
         });
         const store = createMockStore();
+        // The run's usage is read back from the stored rows, as the real stores fold them.
+        store.getDagResumeSnapshot.mockImplementation(async id =>
+          foldDagResumeSnapshot(persistedEvents(store), id)
+        );
         const persistEvent = store.persistWorkflowEvent;
         store.persistWorkflowEvent = mock(async event => {
           if (event.event_type === 'node_retry_scheduled') throw new Error('disk full');
@@ -604,6 +609,8 @@ export function registerTransientTests() {
           )
         ).rejects.toThrow('Could not persist node_retry_scheduled');
         expect(calls).toBe(1);
+        // The attempt's spend was recorded before the schedule failed; the run keeps it.
+        expect(runUsageWrites(store).at(-1)).toMatchObject({ total_cost_usd: 0.1 });
       } finally {
         execSpy.mockRestore();
       }

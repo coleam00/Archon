@@ -6,10 +6,15 @@ import type {
   SendQueryOptions,
   TokenUsage,
 } from '@archon/provider-contract';
-import { finishNodeExecution } from '../../../node-execution';
-import type { NodeExecutionResult } from '../../../node-record-serialization';
+import { finishNodeExecution, observeExecutionSpend } from '../../../node-execution';
+import {
+  serializeDeferredNodeUsage,
+  serializeNodeOutput,
+  type NodeExecutionResult,
+} from '../../../node-record-serialization';
 import type { NodeExecutionRecord, NodeFailureKind } from '../../../schemas/node-execution';
-import { recordNodeState } from '../../../node-event-write';
+import { persistNodeEvent, recordNodeState } from '../../../node-event-write';
+import { incrementalLoopUsage } from '../../usage';
 import type { ApprovalContext, LoopNode } from '../../../schemas';
 import type { AttemptEventSequence } from '../../../provider-events';
 import type { getEffectiveNodeRetryConfig } from '../../retry';
@@ -149,6 +154,53 @@ export async function failLoopNode(
 }
 
 /** The usage the loop has consumed so far, as a failure record reports it. */
+/**
+ * Keep the spend of a loop that stops without a terminal row, as a usage-only row
+ * (`node_deferred_usage`), which never changes the node's state. A loop interrupted by a
+ * failed status read, and one stopped during an iteration's retry backoff, end this way:
+ * the node stays unresolved, as an agent node between attempts does.
+ */
+export async function preserveInterruptedLoopUsage(run: LoopRun, state: LoopState): Promise<void> {
+  const { ctx } = run;
+  try {
+    const cumulative = {
+      ...state.execution,
+      spend: observeExecutionSpend(state.execution.spend, {
+        ...loopSpend(state),
+        costPartial: !state.costKnown,
+      }),
+    };
+    const baseline =
+      run.resume.gate === undefined
+        ? undefined
+        : observeExecutionSpend(state.execution.spend, {
+            tokens: run.resume.tokens,
+            costUsd: run.resume.costUsd,
+            costPartial: !run.resume.priorCostKnown,
+          });
+    const incremental = incrementalLoopUsage(serializeNodeOutput(cumulative), baseline);
+    await persistNodeEvent(
+      ctx.deps.store,
+      serializeDeferredNodeUsage(
+        {
+          ...state.execution,
+          spend: observeExecutionSpend(cumulative.spend, {
+            ...incremental,
+            tokensUnknown: state.tokensUnknown,
+            costPartial: !state.costKnown,
+          }),
+        },
+        baseline
+      )
+    );
+  } catch (usageError) {
+    getLog().error(
+      { err: usageError, workflowRunId: ctx.workflowRun.id, nodeId: run.node.id },
+      'loop_node.interrupted_usage_write_failed'
+    );
+  }
+}
+
 export function loopSpend(
   state: LoopState
 ): Pick<LoopFailureExtras, 'costUsd' | 'tokens' | 'tokensUnknown'> {

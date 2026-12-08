@@ -26,7 +26,12 @@ import {
   type AgentAttemptState,
   type AgentPassContext,
 } from '../agent/agent-stream';
-import { failLoopNode, loopSpend, type LoopRun, type LoopState } from './loop-state';
+import {
+  loopSpend,
+  preserveInterruptedLoopUsage,
+  type LoopRun,
+  type LoopState,
+} from './loop-state';
 import {
   failed,
   failedStream,
@@ -133,14 +138,16 @@ export async function runIterationAttempts(
     if (retry.attempt > 0) {
       const status = await readRunStatusAtBoundary(ctx.deps.store, ctx.workflowRun.id, run.node.id);
       if (!shouldContinueStreamingForStatus(status)) {
-        return failed(
-          await failLoopNode(ctx, run.node.id, state, `Workflow ${status ?? 'deleted'}`, {
-            failureKind: 'cancelled',
-            ...loopSpend(state),
-            loopIterations: i - 1,
-            data: { status: status ?? 'deleted', iteration: i },
-          })
-        );
+        // A stop during the retry backoff leaves the loop between attempts, as an agent
+        // node's retry loop does: no failure is recorded, and its spend is kept as usage.
+        await preserveInterruptedLoopUsage(run, state);
+        return failed({
+          state: 'failed',
+          output: '',
+          error: `Workflow ${status ?? 'deleted'}`,
+          failureKind: 'cancelled',
+          ...loopSpend(state),
+        });
       }
     }
     const outcome = await runReaskAttempts(run, state, i, iterationStart, {
