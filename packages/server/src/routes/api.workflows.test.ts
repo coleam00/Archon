@@ -1602,30 +1602,47 @@ describe('cwd resolution', () => {
     }
   );
 
+  /**
+   * Links `.archon/workflows/triage` to `target(dir)`, which holds `review.yaml`, then PUTs
+   * and DELETEs `triage/review` from a subdirectory and checks both are refused and the
+   * file stays as it was.
+   */
+  async function expectRefusedThroughLink(
+    files: Record<string, string>,
+    target: (dir: string) => Promise<string>
+  ): Promise<void> {
+    const content = 'name: triage/review\nnodes: []\n';
+    await withProject({ ...files, 'sub/.keep': '' }, async (dir, app) => {
+      gitRepo(dir);
+      const linked = await target(dir);
+      await mkdir(linked, { recursive: true });
+      await writeFile(join(linked, 'review.yaml'), content);
+      await mkdir(join(dir, '.archon', 'workflows'), { recursive: true });
+      await fsSymlink(linked, join(dir, '.archon', 'workflows', 'triage'));
+      const url = `/api/workflows/triage%2Freview?cwd=${encodeURIComponent(join(dir, 'sub'))}`;
+      expect((await app.request(url, save('triage/review'))).status).toBe(400);
+      expect((await app.request(url, { method: 'DELETE' })).status).toBe(400);
+      expect(await readdir(linked)).toEqual(['review.yaml']);
+      expect(await readFile(join(linked, 'review.yaml'), 'utf-8')).toBe(content);
+    });
+  }
+
   test.skipIf(process.platform === 'win32')(
-    'refuses to save or delete through a symlinked workflow folder that leads out of the project',
-    async () => {
-      const outside = await mkdtemp(join(tmpdir(), 'archon-wf-api-outside-'));
-      try {
-        await writeFile(join(outside, 'review.yaml'), 'name: triage/review\nnodes: []\n');
-        await withProject({ 'sub/.keep': '' }, async (dir, app) => {
-          gitRepo(dir);
-          await mkdir(join(dir, '.archon', 'workflows'), { recursive: true });
-          await fsSymlink(outside, join(dir, '.archon', 'workflows', 'triage'));
-          const sub = encodeURIComponent(join(dir, 'sub'));
-          const url = `/api/workflows/triage%2Freview?cwd=${sub}`;
-          expect((await app.request(url, save('triage/review'))).status).toBe(400);
-          expect((await app.request(url, { method: 'DELETE' })).status).toBe(400);
-          expect(await readdir(outside)).toEqual(['review.yaml']);
-          expect(await readFile(join(outside, 'review.yaml'), 'utf-8')).toBe(
-            'name: triage/review\nnodes: []\n'
-          );
-        });
-      } finally {
-        await removeTempTree(outside);
-      }
-    }
+    "refuses a save or delete that a link leads into the project's other files",
+    () => expectRefusedThroughLink({}, async dir => join(dir, 'docs'))
   );
+
+  test.skipIf(process.platform === 'win32').each([
+    ['a project', {}],
+    ['a project that is itself a pack folder', { 'archon-plugin.json': PACK_MANIFEST }],
+  ] as const)('refuses a save or delete that a link leads out of %s', async (_label, files) => {
+    const outside = await mkdtemp(join(tmpdir(), 'archon-wf-api-outside-'));
+    try {
+      await expectRefusedThroughLink(files, async () => outside);
+    } finally {
+      await removeTempTree(outside);
+    }
+  });
 
   test('a cwd inside a repository acts on the project root: save, list, get and validate', async () => {
     await withProject(

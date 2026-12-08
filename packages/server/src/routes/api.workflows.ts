@@ -44,6 +44,7 @@ import {
   findWorkflowAt,
   isBundledWorkflowsRoot,
   PackagedWorkflowFolderError,
+  projectWorkflowsBound,
 } from './workflow-files';
 import type { RawWorkflowFile, WorkflowFile } from './workflow-files';
 import { serializeWorkflowPreservingText, WorkflowReadBackError } from './workflow-yaml';
@@ -250,16 +251,16 @@ interface WorkflowTarget {
 }
 
 /**
- * Whether acting on `path` stays in the project once links resolve, so no symlinked folder
- * or file leads a project save or delete out of it. The bound is the project root, not its
- * `.archon/`: a project that is itself a pack folder keeps its workflows at the root. A home
- * target is always inside its own folder.
+ * Whether acting on `path` stays in the project's workflow files once links resolve
+ * (`projectWorkflowsBound`), so no symlinked folder or file leads a project save or delete
+ * into other project files or out of the project. A home target is always in its own folder.
  */
-async function staysInProject(target: WorkflowTarget, path: string): Promise<boolean> {
+async function staysInProjectWorkflows(target: WorkflowTarget, path: string): Promise<boolean> {
   if (target.projectRoot === undefined) return true;
-  return isPathInside(target.projectRoot, await canonicalPath(path), { includeRoot: true });
+  const bound = await projectWorkflowsBound(target.projectRoot);
+  return isPathInside(bound, await canonicalPath(path), { includeRoot: true });
 }
-const OUTSIDE_PROJECT = 'Workflow path leads outside the project';
+const OUTSIDE_PROJECT_WORKFLOWS = "Workflow path leads outside the project's workflow folder";
 
 /** The existing workflow file a PUT or DELETE of `name` acts on. */
 function findTargetWorkflow(target: WorkflowTarget, name: string): Promise<RawWorkflowFile | null> {
@@ -455,7 +456,8 @@ async function saveWorkflowFile(
   }
   const filePath = existing?.absolutePath ?? join(target.dir, `${name}.yaml`);
   // The file itself: a write follows a symlinked workflow file.
-  if (!(await staysInProject(target, filePath))) return apiError(c, 400, OUTSIDE_PROJECT);
+  if (!(await staysInProjectWorkflows(target, filePath)))
+    return apiError(c, 400, OUTSIDE_PROJECT_WORKFLOWS);
 
   // Serialize over the file on disk so the file keeps its comments and anchors
   let yamlContent: string;
@@ -518,7 +520,8 @@ async function deleteWorkflowFiles(
   // The folder holding what is removed: removing a link itself never reaches its target.
   const removed =
     existing?.packaged === true ? dirname(existing.absolutePath) : join(target.dir, name);
-  if (!(await staysInProject(target, dirname(removed)))) return apiError(c, 400, OUTSIDE_PROJECT);
+  if (!(await staysInProjectWorkflows(target, dirname(removed))))
+    return apiError(c, 400, OUTSIDE_PROJECT_WORKFLOWS);
   if (existing?.packaged === true) {
     if (isBundledWorkflowsRoot(target.dir)) {
       return apiError(c, 400, `Cannot delete bundled default workflow: ${name}`);

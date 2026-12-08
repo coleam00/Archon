@@ -194,6 +194,18 @@ async function projectPackFolder(projectRoot: string): Promise<SourcePackFolder 
 }
 
 /**
+ * The folder a project's workflow files live in, the one a save or delete may act in:
+ * the project's workflow folder, or the whole root when the root is itself a pack folder
+ * (`sourcePackFolder`, as `findProjectWorkflowAt` and discovery read it).
+ */
+export async function projectWorkflowsBound(projectRoot: string): Promise<string> {
+  return (
+    (await projectPackFolder(projectRoot))?.dir ??
+    join(projectRoot, getWorkflowFolderSearchPaths()[0])
+  );
+}
+
+/**
  * A project workflow by name: under the project's workflow folder, or, when the project
  * root is itself a pack folder (`sourcePackFolder`), in that pack, as discovery lists it.
  * A name both hold is refused, as two packaged matches are: discovery loads neither, and
