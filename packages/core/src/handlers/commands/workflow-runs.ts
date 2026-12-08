@@ -3,13 +3,10 @@ import { findProjectRunsByReference } from '../../workflows/run-id';
 import {
   displayedRunOutcome,
   isContainerRun,
-  runAttention,
+  type RunAttentionInput,
 } from '@archon/workflows/schemas/workflow-run';
-import {
-  attentionAnswerLines,
-  spellWorkflowCommand,
-  type WorkflowCommandSurface,
-} from '@archon/workflows/deps';
+import { runAttentionLines } from '@archon/workflows/attention-text';
+import type { WorkflowCommandSurface } from '@archon/workflows/deps';
 import type { RunActor } from '../../operations/run-authorization';
 import {
   CancelRefusedError,
@@ -73,27 +70,11 @@ export async function getActiveChatWorkflowRun(conversation: Conversation) {
   return workflowDb.getActiveWorkflowRun(conversation.id, conversation.codebase_id ?? undefined);
 }
 
-/** What a run needs from the operator, and the commands that answer it, one line each. */
-function runAttentionLines(
-  run: Parameters<typeof runAttention>[0] & { id: string },
-  surface: WorkflowCommandSurface
-): string {
-  const cmd = (command: string): string => spellWorkflowCommand(surface, command);
-  const attention = runAttention(run);
-  let msg = '';
-  if (attention?.kind === 'stalled_tool_calls') {
-    msg += '  Tool calls need attention; work remains running.\n';
-    for (const call of attention.calls)
-      msg += `  ${call.nodeId} · ${call.provider} · ${call.name}: ${call.title || call.name} (running ${Math.floor(call.elapsedMs / 1000)}s; no progress ${Math.floor(call.stalledForMs / 1000)}s)\n`;
-  } else if (attention?.kind === 'attention') {
-    msg += `  Needs attention: ${attention.message}\n`;
-    for (const line of attentionAnswerLines(surface, attention)) msg += `  ${line}\n`;
-    msg += `  Abandon: \`${cmd(`abandon ${run.id}`)}\`\n`;
-  } else if (attention?.kind === 'awaiting_response') {
-    msg += `  Approve: \`${cmd(`approve ${attention.respondTo.runId}`)}\`\n`;
-    msg += `  Reject: \`${cmd(`reject ${attention.respondTo.runId} <reason>`)}\`\n`;
-  }
-  return msg;
+/** The run's attention lines, indented under its heading. */
+function attentionBlock(surface: WorkflowCommandSurface, run: RunAttentionInput): string {
+  return runAttentionLines(surface, run)
+    .map(line => `  ${line}\n`)
+    .join('');
 }
 
 /** `/workflow cancel <id>` targets that run; bare `/workflow cancel` targets this conversation's running run. */
@@ -175,7 +156,7 @@ export async function getWorkflowRun(input: WorkflowCommand): Promise<CommandRes
       msg += `  Finished: ${new Date(run.completed_at).toISOString()}\n`;
     const error = run.metadata.error;
     if (typeof error === 'string' && error.length > 0) msg += `  Error: ${error.slice(0, 300)}\n`;
-    msg += runAttentionLines(run, surface);
+    msg += attentionBlock(surface, run);
     return { success: true, message: msg.trim() };
   } catch (error) {
     const err = error as Error;
@@ -205,7 +186,7 @@ export async function listActiveWorkflowRuns(input: WorkflowCommand): Promise<Co
         msg += `  Active node${run.active_nodes.length === 1 ? '' : 's'}: ${activeNodeLabels(run).join(', ')}\n`;
       }
       msg += `  Started: ${new Date(run.started_at).toISOString()}\n`;
-      msg += runAttentionLines(run, surface);
+      msg += attentionBlock(surface, run);
       msg += '\n';
     }
 

@@ -3,7 +3,7 @@ import { findProjectRunsByReference } from '../workflows/run-id';
 import type { RunActor } from '../operations/run-authorization';
 import { defineNativeToolInputSchema, type NativeTool } from '@archon/providers/types';
 import { createLogger } from '@archon/paths';
-import { stallActionsLine } from '@archon/workflows/attention-text';
+import { runAttentionLines } from '@archon/workflows/attention-text';
 import {
   attentionChoiceSummary,
   attentionLabels,
@@ -11,15 +11,13 @@ import {
   displayedRunOutcome,
   isApprovalContext,
   isContainerRun,
-  legacyOccurrenceStep,
   pausedAttentionWait,
   runAttention,
 } from '@archon/workflows/schemas/workflow-run';
 import { attentionLabelKeySchema, attentionLabelsSchema } from '@archon/workflows/schemas/dag-node';
-import { describeOperatorPause, operatorPause } from '@archon/workflows/schemas/operator-pause';
 import { z } from 'zod';
 import { spellWorkflowCommand, type WorkflowCommandSurface } from '@archon/workflows/deps';
-import type { RunAttention, WorkflowRun } from '@archon/workflows/schemas/workflow-run';
+import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 import { toError } from '../utils/error';
 import {
   CancelRefusedError,
@@ -254,7 +252,7 @@ export function buildManageRunTool(ctx: ManageRunContext): NativeTool {
             const runId = typeof input.runId === 'string' ? input.runId.trim() : '';
             if (runId === '') return 'manage_run: action=get requires a runId.';
             const run = await getScopedRun(runId, ctx);
-            return typeof run === 'string' ? run : formatRunDetail(run);
+            return typeof run === 'string' ? run : formatRunDetail(run, ctx.surface ?? {});
           }
           case 'resume':
           case 'cancel':
@@ -276,23 +274,6 @@ export function buildManageRunTool(ctx: ManageRunContext): NativeTool {
       }
     },
   };
-}
-
-/** How this tool answers an attention wait of each form. */
-function attentionAnswerAdvice(attention: Extract<RunAttention, { kind: 'attention' }>): string {
-  // A wait paused before answers existed; only resume moves it.
-  if (legacyOccurrenceStep(attention.occurrence) !== undefined)
-    return `when it is done, run \`archon workflow resume ${attention.runId}\`; abandon it if it should not continue.`;
-  switch (attention.form) {
-    case 'message':
-      return 'answer with action=approve and message=<the answer>.';
-    case 'approval':
-      return 'answer with action=approve or action=reject, optionally with message=<text>; reject is an answer and does not cancel the run.';
-    case 'select':
-      return 'answer with action=respond, decision=<one of the options>, optionally with message=<text>.';
-    case 'multi_select':
-      return 'answer with action=respond, decisions=<JSON array of the option ids to choose, each at most once>, optionally with message=<text>.';
-  }
 }
 
 // ─── Read handlers ──────────────────────────────────────────────────────────
@@ -332,9 +313,9 @@ function formatTimestamp(val: Date | string): string {
   return typeof val === 'string' ? val : val.toISOString();
 }
 
-function formatRunDetail(run: WorkflowRun): string {
+function formatRunDetail(run: WorkflowRun, surface: WorkflowCommandSurface): string {
   const parts = formatRunSummary(run);
-  parts.push(...formatRunAttention(run), ...formatRunGate(run));
+  parts.push(...runAttentionLines(surface, run), ...formatAttentionFacts(run));
   log.info({ runId: run.id, status: run.status }, 'manage_run.get_completed');
   return parts.join('\n');
 }
@@ -350,23 +331,18 @@ function formatRunSummary(run: WorkflowRun): string[] {
   return parts;
 }
 
-function formatRunAttention(run: WorkflowRun): string[] {
-  const parts: string[] = [];
+/**
+ * What the tool adds beside the shared attention lines: the occurrence an answer may pin,
+ * an attention wait's form, options, labels and revision, and an interactive loop's state.
+ */
+function formatAttentionFacts(run: WorkflowRun): string[] {
   const attention = runAttention(run);
-  if (attention?.kind === 'awaiting_response' || attention?.kind === 'attention')
-    parts.push(`occurrence: ${attention.occurrence}`);
-  if (attention?.kind === 'stalled_tool_calls') {
-    parts.push('tool calls need attention; work remains running');
-    for (const call of attention.calls)
-      parts.push(
-        `${call.nodeId} · ${call.provider} · ${call.name}: ${call.title || call.name} (running ${Math.floor(call.elapsedMs / 1000)}s; no progress ${Math.floor(call.stalledForMs / 1000)}s)`
-      );
-    parts.push(`inspect with archon workflow logs ${run.id}`, stallActionsLine(run.id));
-  }
   if (attention?.kind === 'attention') {
-    parts.push(`needs attention: ${attention.message.slice(0, 300)}`);
-    parts.push(`form: ${attention.form}`);
-    parts.push(...attentionChoiceSummary(attention));
+    const parts = [
+      `occurrence: ${attention.occurrence}`,
+      `form: ${attention.form}`,
+      ...attentionChoiceSummary(attention),
+    ];
     const wait = pausedAttentionWait(run);
     if (wait !== undefined) {
       const labels = Object.entries(attentionLabels(wait));
@@ -374,34 +350,24 @@ function formatRunAttention(run: WorkflowRun): string[] {
         parts.push(`labels: ${labels.map(([key, value]) => `${key}=${value}`).join(', ')}`);
       parts.push(`revision: ${String(attentionRevision(wait))}`);
     }
-    parts.push(`-> ${attentionAnswerAdvice(attention)}`);
+    return parts;
   }
-  return parts;
-}
-
-function formatRunGate(run: WorkflowRun): string[] {
-  // Any gate beside an operator pause is history.
-  const pause = operatorPause(run);
-  if (pause !== null) return [describeOperatorPause(pause)];
+  if (attention?.kind !== 'awaiting_response') return [];
+  const parts = [`occurrence: ${attention.occurrence}`];
   const gate = run.metadata.approval;
-  if (run.status !== 'paused' || !isApprovalContext(gate)) return [];
-  if (gate.type === 'interactive_loop') {
-    const excerpt = (gate.signaledOutput ?? '').trim().slice(0, 300);
-    return [
-      `gate: awaiting approval (node ${gate.nodeId}, iteration ${String(gate.iteration ?? '?')})`,
-      `completionSignaled: ${gate.completionSignaled === true ? 'true' : 'false'}`,
-      ...(gate.completionSignaled === true
-        ? [
-            '-> approve with NO message (or accept:true) to FINALIZE without re-running; approve with a message to run another iteration.',
-          ]
-        : []),
-      ...(excerpt ? [`output: ${excerpt}`] : []),
-    ];
-  }
-  const authored = gate.type === 'approval' || gate.type === undefined;
-  if (!authored || gate.decisionsAuthored !== true || gate.decisions === undefined) return [];
-  const ids = gate.decisions.map(d => d.id).join(', ');
-  return [`gate: decisions: ${ids} (use action=respond with one of these)`];
+  if (!isApprovalContext(gate) || gate.type !== 'interactive_loop') return parts;
+  const excerpt = (gate.signaledOutput ?? '').trim().slice(0, 300);
+  return [
+    ...parts,
+    `loop iteration: ${String(gate.iteration ?? '?')}`,
+    `completionSignaled: ${gate.completionSignaled === true ? 'true' : 'false'}`,
+    ...(gate.completionSignaled === true
+      ? [
+          '-> approve with NO message (or accept:true) to FINALIZE without re-running; approve with a message to run another iteration.',
+        ]
+      : []),
+    ...(excerpt ? [`output: ${excerpt}`] : []),
+  ];
 }
 
 // ─── Write handlers ─────────────────────────────────────────────────────────

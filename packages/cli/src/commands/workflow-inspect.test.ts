@@ -33,6 +33,9 @@ import { fanOutOutcome, type FanOutSlot } from '@archon/workflows/schemas/fan-ou
 import { EXECUTION_OWNER_METADATA_KEY } from '@archon/workflows/schemas/run-metadata';
 import { mockWorkflowRun } from '@archon/core/test/mocks/workflow-run';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
+import { runAttentionLines } from '@archon/workflows/attention-text';
+import { CLI_WORKFLOW_SURFACE } from '@archon/workflows/deps';
+import { AUTHORED_DECISIONS_GATE_RUN, RUN_ATTENTION_CASES } from '@archon/workflows/test-utils';
 
 /** A running row whose stored execution owner is `owner`; the uid is this user's when known. */
 function recordedOwnerRun(id: string, owner: { host: string; pid: number }) {
@@ -230,8 +233,9 @@ describe('workflowStatusCommand', () => {
       });
     else {
       const printed = consoleSpy.mock.calls.flat().join(' ');
-      expect(printed).toContain('live is still running');
+      expect(printed).toContain('Tool calls need attention; work remains running.');
       expect(printed).toContain('bun test');
+      expect(printed).toContain('archon workflow end-turn live');
       expect(printed).toContain(
         'Engine: [implement] engine sent the stalled session a message (2 of 2)'
       );
@@ -280,8 +284,49 @@ describe('workflowStatusCommand', () => {
       });
     else
       expect(consoleSpy).toHaveBeenCalledWith(
-        "  Wait:   provider usage or rate limit at 'implement' — tries again at 2026-10-15T14:00:00.000Z"
+        "  Waiting out a provider usage or rate limit at 'implement'; tries again by itself at 2026-10-15T14:00:00.000Z"
       );
+  });
+
+  // The same attention lines chat and manage_run print, spelled for the CLI.
+  it.each(RUN_ATTENTION_CASES)('shows the shared attention lines for %s', async (_, fields) => {
+    const run = {
+      id: 'run-att',
+      workflow_name: 'implement',
+      working_path: '/repo',
+      started_at: new Date(),
+      active_nodes: [],
+      queued_nodes: [],
+      ...fields,
+    };
+    mockListDashboardRuns.mockResolvedValueOnce(statusRuns([run]));
+    await workflowStatusCommand(createTestWorkflowHost(), '/repo', { all: true });
+    const printed = consoleSpy.mock.calls.flat().join('\n');
+    const lines = runAttentionLines(CLI_WORKFLOW_SURFACE, run);
+    expect(lines.length).toBeGreaterThan(0);
+    // Stall durations move with the clock; compare the call line up to them.
+    for (const line of lines) expect(printed).toContain(`  ${line.replace(/ \(running .*$/u, '')}`);
+  });
+
+  it("advises a gate's authored decisions, never approve", async () => {
+    mockListDashboardRuns.mockResolvedValueOnce(
+      statusRuns([
+        {
+          id: 'run-gate',
+          workflow_name: 'implement',
+          working_path: '/repo',
+          started_at: new Date(),
+          active_nodes: [],
+          queued_nodes: [],
+          ...AUTHORED_DECISIONS_GATE_RUN,
+        },
+      ])
+    );
+    await workflowStatusCommand(createTestWorkflowHost(), '/repo', { all: true });
+    const printed = consoleSpy.mock.calls.flat().join('\n');
+    expect(printed).toContain('`archon workflow respond run-gate ship [text]`');
+    expect(printed).toContain('`archon workflow respond run-gate rework [text]`');
+    expect(printed).not.toContain('approve');
   });
 
   it('scopes a Windows-spelled checkout to its canonical registration', async () => {
@@ -2004,6 +2049,7 @@ describe('workflowGetCommand', () => {
           nodeId: 'review',
           type: 'approval',
           message: 'Choose',
+          decisionsAuthored: true,
           decisions: [
             { id: 'approve', label: 'Ship it' },
             { id: 'revise', label: 'Try again' },
@@ -2014,15 +2060,17 @@ describe('workflowGetCommand', () => {
     });
     await workflowGetCommand(createTestWorkflowHost(), 'run-choices');
     expect(consoleSpy).toHaveBeenCalledWith(
-      '    Try again (revise): archon workflow respond run-choices revise [text]'
+      '  Try again (revise): `archon workflow respond run-choices revise [text]`'
     );
     expect(consoleSpy).toHaveBeenCalledWith(
-      '    cancel: archon workflow respond run-choices cancel [text]'
+      '  cancel: `archon workflow respond run-choices cancel [text]`'
     );
-    expect(consoleSpy.mock.calls.flat().join('\n')).not.toContain('respond run-choices reject');
+    const printed = consoleSpy.mock.calls.flat().join('\n');
+    expect(printed).not.toContain('archon workflow approve run-choices');
+    expect(printed).not.toContain('reject');
   });
 
-  it('lists the default vocabulary for a legacy paused gate', async () => {
+  it('advises approve and reject for a gate without authored decisions', async () => {
     await queueRun({
       id: 'run-legacy',
       workflow_name: 'review',
@@ -2033,10 +2081,10 @@ describe('workflowGetCommand', () => {
     });
     await workflowGetCommand(createTestWorkflowHost(), 'run-legacy');
     expect(consoleSpy).toHaveBeenCalledWith(
-      '    approve: archon workflow respond run-legacy approve [text]'
+      '  Approve: `archon workflow approve run-legacy [text]`'
     );
     expect(consoleSpy).toHaveBeenCalledWith(
-      '    reject: archon workflow respond run-legacy reject [text]'
+      '  Reject: `archon workflow reject run-legacy <reason>`'
     );
   });
 
@@ -2135,7 +2183,7 @@ describe('workflowGetCommand', () => {
       "  Wait:   event 'checks.complete' until 2026-08-25T10:00:00.000Z"
     );
     expect(consoleSpy).toHaveBeenCalledWith(
-      "  Wait:   provider usage or rate limit at 'implement' — tries again at 2026-08-25T12:00:00.000Z"
+      "  Waiting out a provider usage or rate limit at 'implement'; tries again by itself at 2026-08-25T12:00:00.000Z"
     );
     expect(consoleSpy).toHaveBeenCalledWith(
       '  Resume: scheduled for 2026-08-25T11:00:00.000Z (attempt 1/2)'
@@ -2168,11 +2216,10 @@ describe('workflowGetCommand', () => {
 
     await workflowGetCommand(createTestWorkflowHost(), 'run-action-human');
 
+    expect(consoleSpy).toHaveBeenCalledWith('  Needs attention: Re-run CI, then resume.');
+    expect(consoleSpy).toHaveBeenCalledWith('  Occurrence: legacy:rerun-ci');
     expect(consoleSpy).toHaveBeenCalledWith(
-      '  Wait:   needs attention — Re-run CI, then resume. (occurrence legacy:rerun-ci)'
-    );
-    expect(consoleSpy).toHaveBeenCalledWith(
-      '    When it is done, resume: `archon workflow resume run-action-human`'
+      '  When it is done, resume: `archon workflow resume run-action-human`'
     );
     expect(consoleSpy.mock.calls.flat().join(' ')).not.toContain('Gate:');
   });

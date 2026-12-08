@@ -1,7 +1,12 @@
 // @archon-test-isolated
 import { describe, test, expect, beforeEach, afterAll } from 'bun:test';
-import { makeTestWorkflowWithSource } from '@archon/workflows/test-utils';
-import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
+import {
+  AUTHORED_DECISIONS_GATE_RUN,
+  makeTestWorkflowWithSource,
+  RUN_ATTENTION_CASES,
+} from '@archon/workflows/test-utils';
+import type { RunAttentionInput, WorkflowRun } from '@archon/workflows/schemas/workflow-run';
+import { runAttentionLines } from '@archon/workflows/attention-text';
 import { DetachedRunOwnerUnavailableError as RealDetachedRunOwnerUnavailableError } from '../../services/run-owner-stop';
 import { handleCommand } from '../command-handler';
 import { resolveChatRunId } from './workflow-runs';
@@ -38,6 +43,13 @@ const hostCommandWarning = posixHost
       reason: expect.stringContaining('untracked background work'),
     }
   : {};
+
+function expectAttentionLines(message: string, run: RunAttentionInput): void {
+  const lines = runAttentionLines({}, run);
+  expect(lines.length).toBeGreaterThan(0);
+  // Stall durations move with the clock; compare the call line up to them.
+  for (const line of lines) expect(message).toContain(line.replace(/ \(running .*$/u, ''));
+}
 
 describe('CommandHandler', () => {
   beforeEach(resetCommandHandlerMocks);
@@ -427,6 +439,30 @@ describe('CommandHandler', () => {
         expect(result.message).toContain('/workflow reject run-approval');
       });
 
+      test("advises a gate's authored decisions, never approve", async () => {
+        mockGetWorkflowRun.mockResolvedValueOnce(
+          makeWorkflowRun({ id: 'run-gate', ...AUTHORED_DECISIONS_GATE_RUN })
+        );
+
+        const result = await handleCommand(baseConversation, '/workflow get run-gate', operator);
+
+        expect(result.message).toContain('`/workflow respond run-gate ship [text]`');
+        expect(result.message).toContain('`/workflow respond run-gate rework [text]`');
+        expect(result.message).not.toContain('approve');
+      });
+
+      test.each(RUN_ATTENTION_CASES)(
+        'shows the shared attention lines for %s',
+        async (_, fields) => {
+          const run = makeWorkflowRun({ id: 'run-att', ...fields });
+          mockGetWorkflowRun.mockResolvedValueOnce(run);
+
+          const result = await handleCommand(baseConversation, '/workflow get run-att', operator);
+
+          expectAttentionLines(result.message, run);
+        }
+      );
+
       test('does not show a run that belongs to another project', async () => {
         mockFindWorkflowRunsByIdPrefix.mockResolvedValueOnce([]);
         const conversation = makeConversation({ ...baseConversation, codebase_id: 'codebase-123' });
@@ -588,6 +624,22 @@ describe('CommandHandler', () => {
         expect(result.message).toContain('/workflow reject run-approval <reason>');
         expect(result.message).not.toContain('/workflow resume run-approval');
       });
+
+      test.each(RUN_ATTENTION_CASES)(
+        'shows the shared attention lines for %s',
+        async (_, fields) => {
+          const run = makeDashboardRun({ id: 'run-att', ...fields });
+          mockListDashboardRuns.mockResolvedValueOnce({
+            runs: [run],
+            total: 1,
+            counts: { ...EMPTY_DASHBOARD_COUNTS, all: 1 },
+          });
+
+          const result = await handleCommand(baseConversation, '/workflow status', operator);
+
+          expectAttentionLines(result.message, run);
+        }
+      );
 
       test('should show no-active message when no workflows running', async () => {
         mockListDashboardRuns.mockResolvedValueOnce({

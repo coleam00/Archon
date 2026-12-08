@@ -14,6 +14,7 @@ import { resolveProjectAssistant } from '../config/project-assistant';
 import type { Codebase, Conversation } from '../types';
 import type { WorkflowDefinition } from '@archon/workflows/schemas/workflow';
 import {
+  authoredGateDecisions,
   isApprovalContext,
   isContainerRun,
   runAttention,
@@ -25,6 +26,7 @@ import {
   type WorkflowCommandSurface,
 } from '@archon/workflows/deps';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
+import { gateAnswerChoices } from '@archon/workflows/attention-text';
 import { getArchonWorkspacesPath } from '@archon/paths';
 import { maskRemoteCredentials } from '@archon/paths/git-remote';
 import { isRejectableUnreadableGate } from '../operations/workflow-operations';
@@ -237,7 +239,6 @@ function formatAwaitingResponse(
 ): string {
   const runId = gate.run.id;
   const workflowName = gate.run.workflow_name;
-  const cmd = (command: string): string => spellWorkflowCommand(gate.surface ?? {}, command);
 
   // `awaiting_response`. The projection reports it only for a well-formed, unresolved
   // gate; the context read here carries the DETAIL the attention value omits.
@@ -253,14 +254,10 @@ function formatAwaitingResponse(
     facts.push(`- Loop iteration: ${String(approval.iteration)}`);
   }
 
-  const authoredDecisions =
-    (approval?.type === 'approval' || approval?.type === undefined) &&
-    approval?.decisionsAuthored === true
-      ? approval.decisions
-      : undefined;
-  const explicitCommands = authoredDecisions
-    ? authoredDecisions.map(d => `\`${cmd(`respond ${runId} ${d.id} [text]`)}\``).join(' or ')
-    : `\`${cmd(`approve ${runId} [comment]`)}\` or \`${cmd(`reject ${runId} <reason>`)}\``;
+  const authoredDecisions = approval === undefined ? undefined : authoredGateDecisions(approval);
+  const explicitCommands = gateAnswerChoices(gate.surface ?? {}, runId, approval)
+    .map(choice => `\`${choice.command}\``)
+    .join(' or ');
 
   const preamble =
     PAUSED_GATE_HEADER +
