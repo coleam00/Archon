@@ -613,7 +613,7 @@ export function createWorkflowDeps(
           installCliShim: installGitHubCliShim,
         }
       : undefined,
-    // Per-user token policy (PR-C): when per-user mode is on, route a run's
+    // Per-user token policy: when per-user mode is on, route a run's
     // gh/git through the originating user's personal token (decrypted, refreshed
     // on read), or scrub the org/bot token when they haven't connected.
     ...(credentialStore === 'database'

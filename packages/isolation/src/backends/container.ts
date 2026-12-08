@@ -1,5 +1,5 @@
 /**
- * Container isolation backend for FOLDER-kind projects (Phase B).
+ * Container isolation backend for FOLDER-kind projects.
  *
  * Runs a folder-project workflow inside a Docker container over a **read-only
  * bind mount of the project root** (`/mnt/lower`) plus a **writable overlayfs
@@ -7,13 +7,13 @@
  * absolute path as the host cwd (so `working_path`, `$ARTIFACTS_DIR`, and every
  * path substitution stay unchanged — no translation layer anywhere).
  *
- * Lifecycle in Phase B: `prepare()` creates the volume + container and returns a
+ * Lifecycle: `prepare()` creates the volume + container and returns a
  * `{ kind: 'container', containerId }` execution context; the engine threads
  * that to the Claude provider (spawns its CLI via `docker exec`) and to
  * `bash:`/`script:` nodes (also `docker exec`), so isolation has no host-escape
- * hole. `destroy()` removes the container + volume, then the run's scratch. The
- * approval-gated write-back of the overlay diff to the live root is Phase C — until then
- * a container run's changes stay in the overlay and are discarded on `destroy()`.
+ * hole. The overlay diff reaches the live root only through the approval-gated
+ * write-back (`finalize`, `applyChanges`, `discardChanges`). `destroy()` removes the
+ * container + volume, then the run's scratch.
  *
  * Only Claude runs in-container in v1; the engine fails fast pre-dispatch for
  * any node whose provider lacks the `containerExec` capability.
@@ -136,7 +136,7 @@ export class ContainerBackend implements IIsolationBackend {
    * Create the per-run upper volume + container and wait for the overlay mount.
    * Returns the host root as cwd (same-absolute-path invariant) and a container
    * execution context. Inserts a tracking `isolation_environments` row so
-   * `destroy()` and (Phase C) resume/cleanup can find the container by label.
+   * `destroy()`, resume and cleanup can find the container by label.
    *
    * Fails fast (no half-created state): preflight runs before any resource is
    * created; if the container never signals ready, it is removed before throwing.

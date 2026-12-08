@@ -131,7 +131,7 @@ export {
   AppNotInstalledError,
   AppPrivateKeyError,
   type IGitHubAppAuthProvider,
-  type GitHubAuth, // Per-user device flow (PR-C)
+  type GitHubAuth,
   isPerUserGitHubEnabled,
   loadDeviceFlowConfig,
   resolveGitHubTokenFromEnv,
@@ -142,7 +142,7 @@ export {
   DeviceFlowError,
 } from './github-auth';
 
-// Per-user GitHub token store (PR-C)
+// Per-user GitHub token store
 export {
   getUserGithubTokenRecord,
   getDecryptedAccessToken,

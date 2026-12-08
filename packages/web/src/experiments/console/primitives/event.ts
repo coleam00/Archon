@@ -312,7 +312,7 @@ function containerIdDetail(data: EventData): string {
 // DB-side names, NOT the emitter's `container_lifecycle` type — this normalizer
 // reads DB rows. Surfaced behind the System toggle. created/destroyed bracket the
 // run; stopped/resumed bracket a suspend across a pause; writeback_* track the
-// write-back gate (Phase C).
+// write-back gate.
 function containerEvent(label: string, detail = containerIdDetail): EventMapper {
   return (raw, base) => systemEvent(base, label, detail(raw.data));
 }

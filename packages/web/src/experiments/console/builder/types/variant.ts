@@ -162,8 +162,8 @@ export type VariantData = VariantDataMap[VariantId];
  * A node under edit. Modelled as a discriminated union over `variant` so that
  * `node.data` narrows to the correct shape in a `switch (node.variant)`.
  *
- * No `position`/selection/clipboard fields — those are canvas concerns owned by
- * PR-2 (added as an additive extension later).
+ * No `position`/selection/clipboard fields: those are canvas concerns that
+ * `editor/state.ts` owns.
  */
 export type BuilderNode =
   | {

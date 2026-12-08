@@ -1,6 +1,5 @@
 /**
- * Overlay upperdir walk → change summary + write-back apply (container backend,
- * Phase C).
+ * Overlay upperdir walk → change summary + write-back apply (container backend).
  *
  * By overlayfs construction the upper layer IS the diff relative to the read-only
  * lower (the live project root): every regular file in the upper is an add or a
