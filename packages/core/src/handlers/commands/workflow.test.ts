@@ -3,6 +3,7 @@ import { providerRegistry } from '@archon/providers';
 import { describe, test, expect, beforeEach, afterAll } from 'bun:test';
 import { makeTestWorkflowWithSource } from '@archon/workflows/test-utils';
 import { handleCommand, startWorkflow } from '../command-handler';
+import { WORKFLOW_SUBCOMMANDS, usageOf } from './workflow';
 import {
   operator,
   makeConversation,
@@ -54,6 +55,19 @@ describe('CommandHandler', () => {
         expect(result.message).toContain('1 workflow(s) failed to load');
         expect(result.message).toContain('broken.yaml');
         expect(result.message).toContain('YAML parse error');
+      });
+
+      test('ls is an alias for list', async () => {
+        spyDiscoverWorkflows.mockResolvedValueOnce({
+          workflows: [makeTestWorkflowWithSource({ name: 'assist' })],
+          errors: [],
+        });
+
+        const result = await handleCommand(conversationWithCodebase, '/workflow ls', operator);
+
+        expect(result.success).toBe(true);
+        expect(result.message).toContain('Available Workflows');
+        expect(result.message).toContain('assist');
       });
 
       test('should show only errors when no workflows loaded', async () => {
@@ -564,6 +578,16 @@ describe('CommandHandler', () => {
         expect(result.message).toContain(
           '/workflow resume <id> - Resume a failed, paused or killed run'
         );
+      });
+
+      test('lists every subcommand the switch handles, respond included', async () => {
+        const result = await handleCommand(conversationWithCodebase, '/workflow', operator);
+
+        expect(result.success).toBe(false);
+        for (const subcommand of WORKFLOW_SUBCOMMANDS) {
+          expect(result.message).toContain(`/workflow ${usageOf(subcommand)} - `);
+        }
+        expect(result.message).toContain('/workflow respond <id> <decision> [text]');
       });
     });
   });

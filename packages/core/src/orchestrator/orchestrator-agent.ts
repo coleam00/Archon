@@ -31,6 +31,7 @@ import * as db from '../db/conversations';
 import * as codebaseDb from '../db/codebases';
 import * as sessionDb from '../db/sessions';
 import * as commandHandler from '../handlers/command-handler';
+import type { OrchestratorCommandName } from '../handlers/command-handler';
 import { classifyAndFormatError } from '../utils/error-formatter';
 import { toError } from '../utils/error';
 import { quoteCommandArg } from '../utils/command-args';
@@ -84,6 +85,24 @@ import {
 /** A message whose sender is known, or who has none by design. */
 type MessageContext = HandleMessageContext & { readonly actor: StartActor };
 
+/**
+ * The orchestrator-owned chat commands that run once the conversation exists.
+ * Keyed by the chat command table, so a project command without a handler here
+ * fails the type-check. `/detach-project` runs earlier, in handleMessage.
+ */
+const PROJECT_COMMANDS: Record<
+  Exclude<OrchestratorCommandName, 'detach-project'>,
+  (message: string, conversation: Conversation) => Promise<string>
+> = {
+  'register-project': message => handleRegisterProject(message),
+  'update-project': message => handleUpdateProject(message),
+  'remove-project': message => handleRemoveProject(message),
+  // Takes the full Conversation: it updates by the DB primary key
+  // (conversation.id, not the platform conversation id) and needs the prior
+  // cwd/isolation state for the detach note.
+  setproject: handleSetProject,
+};
+
 // ─── Main Handler ───────────────────────────────────────────────────────────
 
 /**
@@ -122,7 +141,7 @@ export async function handleMessage(
       workflowName === undefined && trimmedMessage.startsWith('/')
         ? commandHandler.parseCommand(message)
         : undefined;
-    if (parsed?.command === 'detach-project') {
+    if (parsed?.command === ('detach-project' satisfies OrchestratorCommandName)) {
       const reply = await handleDetachProject(
         platform,
         conversationId,
@@ -538,46 +557,18 @@ async function handleDeterministicCommand(
   }
   if (!parsed) return false;
   const { command } = parsed;
-  const deterministicCommands = [
-    'help',
-    'status',
-    'reset',
-    'workflow',
-    'register-project',
-    'update-project',
-    'remove-project',
-    'setproject',
-    'commands',
-    'init',
-    'worktree',
-  ];
-
-  if (!deterministicCommands.includes(command)) return false;
+  const entry = commandHandler.findChatCommand(command);
+  if (!entry) return false;
   getLog().debug({ command, conversationId }, 'deterministic_command');
-  if (command === 'register-project') {
-    const result = await handleRegisterProject(message);
-    await platform.sendMessage(conversationId, result);
-    return true;
-  }
-
-  if (command === 'update-project') {
-    const result = await handleUpdateProject(message);
-    await platform.sendMessage(conversationId, result);
-    return true;
-  }
-
-  if (command === 'remove-project') {
-    const result = await handleRemoveProject(message);
-    await platform.sendMessage(conversationId, result);
-    return true;
-  }
-
-  if (command === 'setproject') {
-    // Pass the full Conversation — handleSetProject updates by the DB
-    // primary key (conversation.id, not the platform conversation id)
-    // and needs the prior cwd/isolation state for the detach note.
-    const result = await handleSetProject(message, conversation);
-    await platform.sendMessage(conversationId, result);
+  if (entry.owner === 'orchestrator') {
+    if (entry.name === 'detach-project') {
+      // handleMessage runs it before the conversation exists; reaching here is a routing bug.
+      throw new Error('/detach-project is handled before the conversation is created');
+    }
+    await platform.sendMessage(
+      conversationId,
+      await PROJECT_COMMANDS[entry.name](message, conversation)
+    );
     return true;
   }
 
@@ -619,7 +610,7 @@ async function refuseMissingCwdOverride(
       );
       // The recovery advice branches on whether a worktree is still attached,
       // because `/worktree remove` hard-returns "This conversation is not using
-      // a worktree." when `isolation_env_id` is null (command-handler.ts:428).
+      // a worktree." when `isolation_env_id` is null (commands/worktree.ts removeWorktree).
       // That state is reachable, not hypothetical: the `stale_cleaned` branch in
       // validateAndResolveIsolation (dispatch/isolation-resolver.ts) clears
       // `isolation_env_id` and leaves `cwd` set, so a workflow run can strand a

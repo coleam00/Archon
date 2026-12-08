@@ -253,7 +253,10 @@ const mockParseCommand = mock<typeof CommandHandler.parseCommand>((message: stri
   return { command: parts[0].substring(1), args: parts.slice(1) };
 });
 
+// Routing reads the real chat command table; only parsing and execution are mocked.
+const realCommandHandler = await import('../handlers/command-handler');
 mock.module('../handlers/command-handler', () => ({
+  ...realCommandHandler,
   handleCommand: mockHandleCommand,
   parseCommand: mockParseCommand,
 }));

@@ -226,7 +226,10 @@ export const mockParseCommand = mock<typeof CommandHandler.parseCommand>(() => (
 export const mockStartWorkflow = mock<typeof CommandHandler.startWorkflow>(() =>
   Promise.resolve({ success: true, message: 'ok' })
 );
+// Routing reads the real chat command table; only parsing and execution are mocked.
+const realCommandHandler = await import('../handlers/command-handler');
 mock.module('../handlers/command-handler', () => ({
+  ...realCommandHandler,
   parseCommand: mockParseCommand,
   handleCommand: mockHandleCommand,
   startWorkflow: mockStartWorkflow,

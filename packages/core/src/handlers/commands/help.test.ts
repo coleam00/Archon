@@ -1,6 +1,7 @@
 // @archon-test-isolated
 import { describe, test, expect, beforeEach, afterAll } from 'bun:test';
-import { handleCommand } from '../command-handler';
+import { CHAT_COMMANDS, handleCommand } from '../command-handler';
+import { WORKFLOW_SUBCOMMANDS, usageOf } from './workflow';
 import {
   operator,
   mockGetCodebaseCommands,
@@ -28,6 +29,28 @@ describe('CommandHandler', () => {
           '/workflow resume <id>` — Resume a failed, paused or killed run'
         );
         expect(result.message).toContain('/status');
+      });
+
+      test('lists every routed command and every /workflow subcommand with its usage', async () => {
+        const { message } = await handleCommand(baseConversation, '/help', operator);
+
+        // `/workflow` is shown through its subcommands, checked below.
+        for (const command of CHAT_COMMANDS.filter(c => c.name !== 'workflow')) {
+          const usage = 'args' in command ? `/${command.name} ${command.args}` : `/${command.name}`;
+          expect(message).toContain(`\`${usage}\` — ${command.summary}`);
+        }
+        for (const subcommand of WORKFLOW_SUBCOMMANDS) {
+          expect(message).toContain(`\`/workflow ${usageOf(subcommand)}\` — ${subcommand.summary}`);
+        }
+        for (const shown of [
+          '/workflow respond <id> <decision> [text]',
+          '/workflow reload',
+          '/worktree',
+          '/init',
+          '/commands',
+        ]) {
+          expect(message).toContain(shown);
+        }
       });
     });
 
