@@ -63,6 +63,17 @@ ARCHON_CODEX_ACCOUNT_ID=account1
       expect(result?.platforms.slack).toBe(true);
     });
 
+    it.each([
+      ['SLACK_BOT_TOKEN=""', false],
+      ['SLACK_BOT_TOKEN= # none', false],
+      ['export SLACK_BOT_TOKEN=xoxb-1', true],
+    ])('reads Slack as the env file parses: %s', (botTokenLine, configured) => {
+      const envPath = join(TEST_DIR, '.env');
+      writeFileSync(envPath, `${botTokenLine}\nSLACK_APP_TOKEN=xapp-test\n`);
+
+      expect(checkExistingConfig(envPath)?.platforms.slack).toBe(configured);
+    });
+
     it('counts an old Archon Codex setup, but not a lone CODEX_ACCESS_TOKEN (#3562)', () => {
       const envDir = join(TEST_DIR, '.archon-codex-legacy');
       mkdirSync(envDir, { recursive: true });

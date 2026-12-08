@@ -193,7 +193,7 @@ A 401 from any installation Octokit evicts the cached token and the call is retr
 
 ### Long-running workflow `git push`
 
-Workflows that span >1h need a fresh token to push from the cloned worktree. In App mode, Archon installs a git credential helper after cloning and refreshes it whenever it sets up an existing repository, including webhook handling and adding a codebase by URL: the worktree's `.git/config` points git's credential requests for the GitHub host (github.com, or the Enterprise Server `GITHUB_URL` names) at `~/.archon/bin/git-credential-archon`, which talks back to Archon's internal endpoint for a fresh installation token on each operation. A run of a connected user under [per-user GitHub identity](#step-8-optional-enable-per-user-github-identity) does not use this helper; it pushes with the user's token. The endpoint answers only for that host, over its scheme and port. Git skips credential helpers when a remote URL carries credentials, so the same setup removes any token embedded in the repository's remote URLs on that host, such as one left by an older PAT-mode clone. The helper reads the server's port from `ARCHON_PORT`, which Archon sets for the processes it launches. A `git` command run from an independent shell on the Archon host gets no credential unless it exports `ARCHON_PORT` with the server's port.
+Workflows that span >1h need a fresh token to push from the cloned worktree. In App mode, Archon installs a git credential helper after cloning and refreshes it whenever it sets up an existing repository, including webhook handling and adding a codebase by URL: the worktree's `.git/config` points git's credential requests for the GitHub host (github.com, or the Enterprise Server `GITHUB_URL` names) at `~/.archon/bin/git-credential-archon`, which talks back to Archon's internal endpoint for a fresh installation token on each operation. A run of a connected user under [per-user GitHub identity](#step-8-optional-enable-per-user-github-identity) does not use this helper; it pushes with the user's token. The endpoint answers only for that host, over its scheme and port. Git skips credential helpers when a remote URL carries credentials, so the same setup removes any token embedded in the repository's remote URLs on that host, such as one left by an older PAT-mode clone. The helper reads the server's port from `ARCHON_PORT`, which Archon sets for the processes it launches. The endpoint answers only a process that presents an Archon git credential; see [Who the endpoint answers](#who-the-endpoint-answers). A `git` command from your own shell in a managed clone gets no token from Archon, and the helper says so on stderr.
 
 The helper is embedded in compiled binaries. Each setup replaces an outdated managed script and registers the helper and GitHub path forwarding in the repository's local Git config. Existing repositories are refreshed on their next setup, not swept at server startup. If helper installation or registration fails, repository setup stops before URL registration, sync, or workflow dispatch; a later setup retries registration and repairs partial config.
 
@@ -208,6 +208,20 @@ A run's `GH_TOKEN` and `GITHUB_TOKEN` hold the installation token resolved when 
 - **Windows.** The shim is a POSIX shell script, so a run on Windows logs the same warning and keeps the start-time token.
 
 Run output redacts the start-time token only. A token the shim fetches later lives in the `gh` process's environment, so it is not redacted if a step prints it, for example with `gh auth token`.
+
+### Who the endpoint answers
+
+The helper and the `gh` shim send the process's `ARCHON_GIT_CREDENTIAL`, and the endpoint refuses a request without a valid one:
+
+- **A run** gets its own credential each time it starts or resumes. The run's metadata keeps only its hash (`git_credential_sha256`). The run's nodes can reach only the repositories of the run's project: its own repository and the ones `tokenRepositories` lists for it, read at each request, so narrowing the list takes effect at once. The credential stops working when the run ends, and a resume replaces the earlier attempt's. Run output redacts it.
+- **Archon's own git**, such as worktree sync, cleanup and repository setup, uses a credential the server makes in memory at each start. It reaches the requested repository's own project. Chat turns inherit it for now; a credential bound to the conversation is tracked in issue 7115.
+- **Any other process**, such as your own shell in a managed clone, gets nothing.
+
+A refusal answers `403` and logs `internal.git_credential_refused` with the reason, the run id and the repository, never the credential.
+
+A run started by an older Archon has no stored hash, so it gets no token until it is resumed. To update without that gap, set the [install hold](/guides/workflow-triggers/#hold-all-new-starts-on-an-install), let running runs finish, update, then lift the hold.
+
+This binds a token request to the run that makes it. It is not isolation: agents run as the same operating-system user as the server, and that user can read another process's environment, so a hostile process on the host could present another run's credential. Only [container isolation](/guides/container-isolation/) separates processes.
 
 ### Internal endpoint security — REQUIRED
 

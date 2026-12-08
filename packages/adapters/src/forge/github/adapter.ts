@@ -121,15 +121,18 @@ export class GitHubAdapter implements IPlatformAdapter {
   }
 
   /**
-   * Resolve a fresh installation token for the (owner, repo). App mode only —
-   * throws in PAT mode so the server's internal endpoint surface fails fast if
-   * mis-registered.
+   * Resolve a token for `requested` within `project`'s token reach (see
+   * `IGitHubAppAuthProvider.getProjectToken`). App mode only — throws in PAT mode so the
+   * server's internal endpoint surface fails fast if mis-registered.
    */
-  async getInstallationToken(owner: string, repo: string): Promise<string> {
+  async getProjectToken(
+    project: { owner: string; repo: string },
+    requested: { owner: string; repo: string }
+  ): Promise<string> {
     if (this.auth.kind !== 'app') {
-      throw new Error('getInstallationToken is only available in App mode');
+      throw new Error('getProjectToken is only available in App mode');
     }
-    return this.auth.provider.getInstallationToken(owner, repo);
+    return this.auth.provider.getProjectToken(project, requested);
   }
 
   /**

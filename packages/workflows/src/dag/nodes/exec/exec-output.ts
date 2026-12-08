@@ -15,10 +15,34 @@ import { getLog } from '../../log';
 import { type RunLayersContext } from '../../run-context';
 import { rejectedArtifactPointer } from '../../node-output';
 
+/** Which kind of exec node this is: a `bash:` node (`runtime: 'sh'`) or a `script:` node. */
+export type ExecNodeKind = 'bash' | 'script';
+
+export function execNodeKind(node: Pick<ExecNode, 'runtime'>): ExecNodeKind {
+  return node.runtime === 'sh' ? 'bash' : 'script';
+}
+
+/**
+ * Every string that follows from an exec node's kind. Event names stay whole literals
+ * so a search for one finds its emitter.
+ */
+export const EXEC_NODE_KINDS = {
+  bash: { title: 'Bash', stderrEvent: 'bash_node_stderr', retentionLabel: '<bash>' },
+  script: { title: 'Script', stderrEvent: 'script_node_stderr', retentionLabel: '<script>' },
+} as const satisfies Record<
+  ExecNodeKind,
+  { title: string; stderrEvent: string; retentionLabel: string }
+>;
+
+/** `Bash node '<id>'` or `Script node '<id>'`: how messages name an exec node. */
+export function execNodeLabel(node: Pick<ExecNode, 'runtime' | 'id'>): string {
+  return `${EXEC_NODE_KINDS[execNodeKind(node)].title} node '${node.id}'`;
+}
+
 /**
  * A deterministic producer's stdout did not satisfy the contract it declared.
  *
- * Its own class so the exec catch blocks report Archon's diagnosis verbatim instead of
+ * Its own class so the exec catch reports Archon's diagnosis verbatim instead of
  * running it through `formatSubprocessFailure` — which would re-label it as a subprocess
  * diagnostic and, worse, read a stdout excerpt containing "timed out" as a timeout.
  */
@@ -34,6 +58,13 @@ function execStdoutPreview(stdout: string, credentialValues: readonly string[]):
   const redacted = redactCredentialValues(stdout, credentialValues);
   const head = redacted.slice(0, EXEC_CONTRACT_STDOUT_PREVIEW);
   return `${JSON.stringify(head)}${redacted.length > head.length ? ' …[truncated]' : ''}`;
+}
+
+/** An exec node's stdout after certification: the output text, plus the value it declared. */
+export interface CertifiedExecOutput {
+  output: string;
+  structuredOutput?: JsonValue;
+  declaredOutputPaths?: DeclaredOutputPaths;
 }
 
 /**
@@ -54,14 +85,10 @@ export function certifyExecOutput(
   node: ExecNode,
   stdout: string,
   credentialValues: readonly string[]
-): {
-  output: string;
-  structuredOutput?: JsonValue;
-  declaredOutputPaths?: DeclaredOutputPaths;
-} {
+): CertifiedExecOutput {
   if (node.output_format === undefined) return { output: stdout };
 
-  const label = `${node.runtime === 'sh' ? 'Bash' : 'Script'} node '${node.id}'`;
+  const label = execNodeLabel(node);
   let parsed: unknown;
   try {
     parsed = JSON.parse(stdout) as unknown;
@@ -114,7 +141,7 @@ export function certifyExecOutput(
  * Artifact-pointer gate for a certified exec value (#2453).
  *
  * Raised as an {@link ExecOutputContractError} for the same reason a parse or schema
- * failure is: both exec catches inspect the message to tell Archon's own diagnosis from a
+ * failure is: the exec catch inspects the error class to tell Archon's own diagnosis from a
  * subprocess diagnostic, and a rejected pointer is a statement about the script's declared
  * result, not about how the subprocess exited.
  *
@@ -128,7 +155,7 @@ export async function assertExecArtifactPointers(
   if (value === undefined) return;
   const badPointer = await rejectedArtifactPointer(workflowRun, value);
   if (badPointer === null) return;
-  const label = `${node.runtime === 'sh' ? 'Bash' : 'Script'} node '${node.id}'`;
+  const label = execNodeLabel(node);
   throw new ExecOutputContractError(`${label}: ${badPointer}.`);
 }
 

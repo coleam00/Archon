@@ -198,6 +198,10 @@ const mockInstallationToken = mock(async (_owner: string, _repo: string) => 'inh
 const installationTokenProvider = {
   slug: 'test-app',
   getInstallationToken: mockInstallationToken,
+  getProjectToken: (
+    _project: { owner: string; repo: string },
+    requested: { owner: string; repo: string }
+  ) => mockInstallationToken(requested.owner, requested.repo),
   getOctokitForInstallation: async () => {
     throw new Error('Unexpected Octokit');
   },
@@ -224,9 +228,12 @@ class MockGitHubAdapter {
   getGitHubHost(): GitHubHost {
     return GITHUB_COM_HOST;
   }
-  async getInstallationToken(owner: string, repo: string): Promise<string> {
+  async getProjectToken(
+    project: { owner: string; repo: string },
+    requested: { owner: string; repo: string }
+  ): Promise<string> {
     if (this.auth.kind !== 'app') throw new Error('Expected App mode');
-    return this.auth.provider.getInstallationToken(owner, repo);
+    return this.auth.provider.getProjectToken(project, requested);
   }
 }
 
@@ -348,6 +355,7 @@ mock.module('./auth', () => ({
   getAuth: (): null => null,
   closeAuth: async (): Promise<void> => undefined,
   isWebAuthEnabled: (): boolean => false,
+  installHasDistinctUsers: (): boolean => false,
   assertWebAuthAtBoot: (): void => undefined,
   getSignupMode: (): 'disabled' => 'disabled',
   isArchonOwnedAuthPath: (): boolean => false,
@@ -667,7 +675,7 @@ describe('server platform composition', () => {
   });
 
   test.skipIf(process.platform === 'win32')(
-    'installed Git helper inherits the port published by server startup',
+    "installed Git helper inherits the port and the engine's credential published by server startup",
     async () => {
       const root = trackTempRoot(await mkdtemp(join(tmpdir(), 'server-credential-handoff-')));
       const repoPath = join(root, 'repo');
@@ -742,6 +750,7 @@ describe('server platform composition', () => {
         delete process.env.GITHUB_APP_PRIVATE_KEY;
         delete process.env.WEBHOOK_SECRET;
         delete process.env.ARCHON_PORT;
+        delete process.env.ARCHON_GIT_CREDENTIAL;
         delete process.env.PORT;
       }
     }
