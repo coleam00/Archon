@@ -5,6 +5,7 @@ import { join, resolve } from 'node:path';
 import { OpenAPIHono } from '@hono/zod-openapi';
 import { closeDatabase, resetDatabase } from '@archon/core/db/connection';
 import { ConversationLockManager } from '@archon/core/utils/conversation-lock';
+import { listWorkflowEvents } from '@archon/core/db/workflow-events';
 import { createWorkflowStore } from '@archon/core/workflows/store-adapter';
 import { removeTempTree, testTimeout } from '@archon/paths/test-utils';
 import { registerApiRoutes } from '../../routes/api';
@@ -13,7 +14,7 @@ import { WebAdapter } from '../web';
 import { DashboardEventPoller } from './dashboard-event-poller';
 import { MessagePersistence } from './persistence';
 import { SSETransport, DASHBOARD_STREAM } from './transport';
-import { WorkflowEventBridge } from './workflow-bridge';
+import { mapWorkflowEventRow, WorkflowEventBridge } from './workflow-bridge';
 
 test(
   'an open dashboard observes the attention wait of a run a detached CLI started',
@@ -35,10 +36,12 @@ test(
     registerApiRoutes(app, adapter, new ConversationLockManager());
     const observed = new Map<string, { kind: string; occurrence?: string }>();
     const observerErrors: unknown[] = [];
+    const frames: string[] = [];
     transport.registerStream(DASHBOARD_STREAM, {
       closed: false,
       close: async () => {},
       writeSSE: async ({ data }) => {
+        frames.push(data);
         const event: unknown = JSON.parse(data);
         if (
           typeof event !== 'object' ||
@@ -111,7 +114,8 @@ test(
         new Response(child.stderr).text(),
       ]);
       expect({ exit, stderr }).toMatchObject({ exit: 0 });
-      expect(JSON.parse(stdout)).toHaveProperty('runId');
+      const { runId } = JSON.parse(stdout) as { runId: string };
+      expect(runId).toEqual(expect.any(String));
       const deadline = Date.now() + 15_000;
       while (!observed.has(name) && observerErrors.length === 0 && Date.now() < deadline)
         await Bun.sleep(20);
@@ -120,6 +124,21 @@ test(
         kind: 'attention',
         occurrence: expect.any(String),
       });
+      // The CLI process has exited paused, so its rows are final. Give the poller a few
+      // more intervals, then each stored row must have reached the dashboard exactly once.
+      await Bun.sleep(250);
+      const shape = (frame: string): unknown => {
+        const { timestamp: _, ...rest } = JSON.parse(frame) as Record<string, unknown>;
+        return rest;
+      };
+      const expected = (await listWorkflowEvents(runId))
+        .map(row => mapWorkflowEventRow(row))
+        .filter(frame => frame !== null)
+        .map(shape);
+      expect(expected.length).toBeGreaterThan(0);
+      expect(
+        frames.map(shape).filter(frame => (frame as { runId?: string }).runId === runId)
+      ).toEqual(expected);
     } finally {
       poller.stop();
       transport.stop();

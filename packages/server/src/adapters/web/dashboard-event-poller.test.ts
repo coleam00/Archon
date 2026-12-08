@@ -12,6 +12,7 @@ const mockLog = {
   error: mock((_obj: object, _msg: string) => undefined),
   warn: mock((_obj: object, _msg: string) => undefined),
   info: mock((_obj: object, _msg: string) => undefined),
+  debug: mock((_obj: object, _msg: string) => undefined),
 };
 const realPaths = await import('@archon/paths');
 mock.module('@archon/paths', () => ({ ...realPaths, createLogger: () => mockLog }));
@@ -19,6 +20,7 @@ mock.module('@archon/paths', () => ({ ...realPaths, createLogger: () => mockLog 
 const { DashboardEventPoller, wakeOnLocalEvents } = await import('./dashboard-event-poller');
 const { DASHBOARD_SOURCE_EVENT_TYPES, mapWorkflowEventRow } = await import('./workflow-bridge');
 import type { DashboardEventFeed, DashboardTransport } from './dashboard-event-poller';
+import { DASHBOARD_STREAM, SSETransport } from './transport';
 
 function row(over: Partial<WorkflowEventRow>): WorkflowEventRow {
   return {
@@ -35,13 +37,10 @@ function row(over: Partial<WorkflowEventRow>): WorkflowEventRow {
 
 interface FakeTransport extends DashboardTransport {
   emitted: Array<{ conv: string; event: string }>;
-  open: boolean;
 }
-function makeTransport(open = true): FakeTransport {
+function makeTransport(): FakeTransport {
   const transport: FakeTransport = {
     emitted: [],
-    open,
-    hasActiveStream: () => transport.open,
     emitWorkflowEvent: (conv, event) => transport.emitted.push({ conv, event }),
   };
   return transport;
@@ -262,6 +261,17 @@ describe('mapWorkflowEventRow', () => {
     expect(e).toMatchObject({ type: 'dag_node', status: 'running', nodeId: 'impl', name: 'impl' });
   });
 
+  test.each([
+    ['node_suspended', { suspend_point: 'child_workflow' }],
+    ['node_suspended', { suspend_point: 'fan_out' }],
+    ['writeback_requested', { total_count: 1 }],
+  ])('%s %o pauses its run → workflow_status paused', (eventType, data) => {
+    const e = JSON.parse(
+      mapWorkflowEventRow(row({ workflow_run_id: 'parent', event_type: eventType, data })) as string
+    );
+    expect(e).toMatchObject({ type: 'workflow_status', runId: 'parent', status: 'paused' });
+  });
+
   test('node_skipped_prior_success → dag_node completed (hit on every resume)', () => {
     const e = JSON.parse(
       mapWorkflowEventRow(
@@ -302,7 +312,7 @@ describe('DashboardEventPoller', () => {
     mockLog.warn.mockClear();
   });
 
-  test.each(['node_started', 'node_suspended', 'node_completed', 'node_failed', 'node_skipped'])(
+  test.each(['node_started', 'node_completed', 'node_failed', 'node_skipped'])(
     'a malformed %s row does not block later runs or replay on the next drain',
     async eventType => {
       const feed = makeFeed();
@@ -384,40 +394,29 @@ describe('DashboardEventPoller', () => {
     expect(emittedIds(t)).toEqual(['after-filtered-page']);
   });
 
-  test('with no dashboard stream open, the cursor follows the head', async () => {
+  test('a row recorded while no dashboard is connected reaches the client that reconnects', async () => {
     const feed = makeFeed();
-    const t = makeTransport(false);
+    const transport = new SSETransport();
     const poller = new DashboardEventPoller(feed);
-    await poller.start(t, 1e9);
+    await poller.start(transport, 1e9);
+    const received: string[] = [];
+    try {
+      feed.write(row({ workflow_run_id: 'while-away', event_type: 'loop_iteration_started' }));
+      await poller.drainNow();
+      transport.registerStream(DASHBOARD_STREAM, {
+        closed: false,
+        close: async () => {},
+        writeSSE: async ({ data }) => {
+          received.push((JSON.parse(data) as { runId: string }).runId);
+        },
+      });
+      await Bun.sleep(0);
+    } finally {
+      poller.stop();
+      transport.stop();
+    }
 
-    feed.write(row({ workflow_run_id: 'idle-gap', event_type: 'workflow_started' }));
-    await poller.drainNow();
-    expect(feed.reads).toBe(0);
-
-    t.open = true;
-    feed.write(row({ workflow_run_id: 'live', event_type: 'workflow_started' }));
-    await poller.drainNow();
-    poller.stop();
-
-    expect(emittedIds(t)).toEqual(['live']);
-  });
-
-  test('a client connecting during the idle head read still receives what commits after it', async () => {
-    const feed = makeFeed();
-    const t = makeTransport(false);
-    const poller = new DashboardEventPoller(feed);
-    await poller.start(t, 1e9);
-
-    const head = feed.getWorkflowEventHead;
-    feed.getWorkflowEventHead = async () => {
-      t.open = true;
-      feed.write(row({ workflow_run_id: 'during-connect', event_type: 'workflow_started' }));
-      return head();
-    };
-    await poller.drainNow();
-    poller.stop();
-
-    expect(emittedIds(t)).toEqual(['during-connect']);
+    expect(received).toEqual(['while-away']);
   });
 
   test('a failed head read at start does not fail startup or replay history', async () => {

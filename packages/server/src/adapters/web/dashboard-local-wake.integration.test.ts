@@ -8,7 +8,8 @@ import { createWorkflowStore } from '@archon/core/workflows/store-adapter';
 import { getWorkflowEventEmitter } from '@archon/workflows/event-emitter';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { DashboardEventPoller, wakeOnLocalEvents } from './dashboard-event-poller';
-import { DASHBOARD_STREAM } from './transport';
+import { DASHBOARD_STREAM, SSETransport } from './transport';
+import { WorkflowEventBridge } from './workflow-bridge';
 
 test("a server run's event reaches the dashboard once, woken by its emit after its row is written", async () => {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'archon-dashboard-wake-')));
@@ -18,13 +19,19 @@ test("a server run's event reaches the dashboard once, woken by its emit after i
   process.env.DATABASE_URL = '';
   resetDatabase();
   const store = createWorkflowStore();
-  const frames: Array<{ conv: string; event: Record<string, unknown> }> = [];
-  const transport = {
-    hasActiveStream: (conv: string) => conv === DASHBOARD_STREAM,
-    emitWorkflowEvent: (conv: string, event: string) => {
-      frames.push({ conv, event: JSON.parse(event) as Record<string, unknown> });
+  // The server's wiring: the bridge and the poller share one transport, and the
+  // dashboard frames are whatever either of them writes to `__dashboard__`.
+  const transport = new SSETransport();
+  const frames: unknown[] = [];
+  transport.registerStream(DASHBOARD_STREAM, {
+    closed: false,
+    close: async () => {},
+    writeSSE: async ({ data }) => {
+      frames.push(JSON.parse(data));
     },
-  };
+  });
+  const bridge = new WorkflowEventBridge(transport);
+  bridge.start();
   const poller = new DashboardEventPoller(store);
   const drains: Promise<void>[] = [];
   const emitter = getWorkflowEventEmitter();
@@ -38,8 +45,12 @@ test("a server run's event reaches the dashboard once, woken by its emit after i
     },
     emitter
   );
+  let runId: string | undefined;
   try {
     const run = await createWorkflowRun({ workflow_name: 'wake', user_message: 'scratch' });
+    runId = run.id;
+    // A run with a conversation, so the bridge is live for it.
+    emitter.registerRun(run.id, 'conv-1');
     // An interval that never fires in this test: only the wake can deliver a frame.
     await poller.start(transport, 60_000);
 
@@ -64,9 +75,11 @@ test("a server run's event reaches the dashboard once, woken by its emit after i
     await new Promise<void>(resolve => setImmediate(resolve));
     expect(drains.length).toBe(1);
     await Promise.all(drains);
+    await Bun.sleep(0);
 
-    expect(frames.map(({ conv }) => conv)).toEqual([DASHBOARD_STREAM, DASHBOARD_STREAM]);
-    expect(frames.map(({ event }) => event)).toEqual([
+    // Exactly one frame per stored row: the loop iteration is one `dag_node` named by its
+    // step, never also an emitter-mapped `workflow_step`.
+    expect(frames).toEqual([
       expect.objectContaining({ type: 'workflow_status', runId: run.id, status: 'running' }),
       expect.objectContaining({
         type: 'dag_node',
@@ -78,7 +91,10 @@ test("a server run's event reaches the dashboard once, woken by its emit after i
     ]);
   } finally {
     stopWake();
+    if (runId !== undefined) emitter.unregisterRun(runId);
+    bridge.stop();
     poller.stop();
+    transport.stop();
     await closeDatabase();
     if (savedHome === undefined) delete process.env.ARCHON_HOME;
     else process.env.ARCHON_HOME = savedHome;

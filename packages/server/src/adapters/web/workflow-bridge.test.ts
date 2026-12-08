@@ -142,14 +142,14 @@ test('persisted typed node rows retain public execution metadata through dashboa
     const frame = mapWorkflowEventRow({
       id: 'event-1',
       workflow_run_id: 'run-1',
-      event_type: 'node_suspended',
+      event_type: 'node_started',
       step_index: null,
       step_name: 'review',
       created_at: '2026-09-22T10:00:25Z',
-      data: { ...data, suspend_point: 'child_workflow' },
+      data,
     });
     expect(frame).toBe(
-      '{"type":"dag_node","runId":"run-1","nodeId":"review","name":"review","status":"running","execution":{"runId":"run-1","path":"review","node":{"id":"review","kind":"workflow"},"invocation":{"id":"inv-1","startedAt":"2026-09-22T10:00:00Z","loopPath":[]},"attempt":{"id":"attempt-1","startedAt":"2026-09-22T10:00:00Z"},"binding":{"sessionPreview":"12345678","sessionOrigin":"resumed"},"timing":{"startedAt":"2026-09-22T10:00:00Z","durationMs":25},"spend":{"tokens":{"source":"unavailable","reason":"not_applicable"},"costUsd":{"source":"unavailable","reason":"not_applicable"},"stopReason":{"source":"unavailable","reason":"not_applicable"},"numTurns":{"source":"unavailable","reason":"not_applicable"}},"accounting":"node","lifecycle":{"status":"suspended","point":"child_workflow"}},"timestamp":1000}'
+      '{"type":"dag_node","runId":"run-1","nodeId":"review","name":"review","status":"running","execution":{"runId":"run-1","path":"review","node":{"id":"review","kind":"workflow"},"invocation":{"id":"inv-1","startedAt":"2026-09-22T10:00:00Z","loopPath":[]},"attempt":{"id":"attempt-1","startedAt":"2026-09-22T10:00:00Z"},"binding":{"sessionPreview":"12345678","sessionOrigin":"resumed"},"timing":{"startedAt":"2026-09-22T10:00:00Z","durationMs":25},"spend":{"tokens":{"source":"unavailable","reason":"not_applicable"},"costUsd":{"source":"unavailable","reason":"not_applicable"},"stopReason":{"source":"unavailable","reason":"not_applicable"},"numTurns":{"source":"unavailable","reason":"not_applicable"}},"accounting":"node","lifecycle":{"status":"started"}},"timestamp":1000}'
     );
   } finally {
     clock.mockRestore();

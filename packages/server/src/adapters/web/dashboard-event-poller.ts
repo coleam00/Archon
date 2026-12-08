@@ -53,7 +53,6 @@ export type DashboardEventFeed = Pick<
  * concrete transport and removes the cast in tests.
  */
 export interface DashboardTransport {
-  hasActiveStream(conversationId: string): boolean;
   emitWorkflowEvent(conversationId: string, event: string): void;
 }
 
@@ -142,19 +141,9 @@ export class DashboardEventPoller {
       this.cursor = await this.feed.getWorkflowEventHead();
       return;
     }
-    // With no dashboard client, keep the cursor at the head so a later-connecting
-    // client streams only new events (its initial REST fetch already shows current
-    // state — no need to replay the idle gap). The stream is checked again after the
-    // head read: a client that connected during it drains from the old cursor, since
-    // the head may already cover an event committed after that client connected.
-    if (!transport.hasActiveStream(DASHBOARD_STREAM)) {
-      const head = await this.feed.getWorkflowEventHead();
-      if (!transport.hasActiveStream(DASHBOARD_STREAM)) {
-        this.cursor = head;
-        return;
-      }
-    }
-
+    // Every row is emitted whether or not a client is connected: the transport holds
+    // frames sent with no writer and replays them when a dashboard reconnects, so a
+    // transition recorded while the connection dropped still reaches the console.
     // `next` advances past rows the type filter dropped, so a page can be empty
     // while more events follow it: only a cursor that stops moving means exhausted.
     for (;;) {
