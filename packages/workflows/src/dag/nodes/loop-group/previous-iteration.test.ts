@@ -17,7 +17,11 @@ import {
   startNodeExecution,
   finishNodeExecution,
 } from '../../../node-execution';
-import { serializeNodeStateRecord } from '../../../node-record-serialization';
+import {
+  NODE_REPLAY_EVENT_TYPES,
+  isExecutionEvent,
+  serializeNodeStateRecord,
+} from '../../../node-record-serialization';
 import { formatPersistedNodeOutput, persistedExecutionOutput } from '../../node-output';
 import { createRunToolCallAttention } from '../../../tool-call-attention';
 import { liveSourceRoots } from '../../../workflow-source';
@@ -26,7 +30,6 @@ import { completeEscalatedResume } from './resume';
 import { createMockStore, createMockDeps, dagOptions, makeWorkflowRun } from '../../test-utils';
 import { findInterruptedIteration, restorePreviousIteration } from './previous-iteration';
 import { NODE_STATE_EVENT_TYPES } from '../../../store';
-import { isNodeExecutionEventType } from '../../../node-record-reader';
 
 const body = (() => {
   const parsed = dagNodeSchema.parse({ id: 'work', bash: 'echo work' });
@@ -124,11 +127,7 @@ test('iteration one is known empty without persistence', async () => {
   expect(listEventsForRuns).not.toHaveBeenCalled();
 });
 
-for (const eventType of [
-  'node_skipped_prior_success',
-  'node_always_run_reset',
-  'node_prior_cache_invalidated',
-] as const) {
+for (const eventType of Object.values(NODE_REPLAY_EVENT_TYPES)) {
   test(`${eventType} does not replace execution history or require lineage`, async () => {
     const cacheRow = { ...event(), event_type: eventType, data: {} };
     const { run } = fixture([cacheRow, event(), cacheRow]);
@@ -197,7 +196,7 @@ test('missing, legacy and invalid history fail instead of inventing emptiness', 
   );
 });
 
-for (const eventType of NODE_STATE_EVENT_TYPES.filter(isNodeExecutionEventType)) {
+for (const eventType of NODE_STATE_EVENT_TYPES.filter(isExecutionEvent)) {
   for (const data of [{ node_output: 'legacy' }, { invocation: {} }]) {
     test(`${eventType} with ${'invocation' in data ? 'invalid' : 'missing'} metadata is superseded only by later target evidence`, async () => {
       const opaque = { ...event(), event_type: eventType, data };

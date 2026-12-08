@@ -7,6 +7,7 @@ import {
   readNodeRecordEvent,
   type ReadNodeRecordEvent,
 } from '@archon/workflows/node-record-reader';
+import { NODE_REPLAY_EVENT_TYPES } from '@archon/workflows/node-record-serialization';
 import type {
   NodeExecutionMetadata,
   NodeFailureKind,
@@ -167,8 +168,6 @@ function foldNodeEvent(fold: NodeSummaryFold, event: WorkflowEventRow): void {
   recordSession(fold, nodeId, record.data.session_id);
   if (record.eventType === 'node_started') {
     fold.startTimes.set(nodeId, new Date(event.created_at).getTime());
-  } else if (isResumeReset(record)) {
-    fold.startTimes.delete(nodeId);
   }
   const next = nextNodeSummary(
     nodeId,
@@ -177,21 +176,20 @@ function foldNodeEvent(fold: NodeSummaryFold, event: WorkflowEventRow): void {
     fold.summaries.get(nodeId),
     fold.startTimes.get(nodeId)
   );
-  if (next === null) fold.summaries.delete(nodeId);
-  else if (next !== undefined) fold.summaries.set(nodeId, next);
+  if (next === undefined) return;
+  if (next !== null) {
+    fold.summaries.set(nodeId, next);
+    return;
+  }
+  // A resume reset drops the node's details; the prior attempt's start time went with them.
+  fold.summaries.delete(nodeId);
+  fold.startTimes.delete(nodeId);
 }
 
 function recordSession(fold: NodeSummaryFold, nodeId: string, sessionId: unknown): void {
   if (typeof sessionId !== 'string') return;
   const ids = fold.sessionIds.get(nodeId) ?? [];
   if (!ids.includes(sessionId)) fold.sessionIds.set(nodeId, [...ids, sessionId]);
-}
-
-function isResumeReset(record: ReadNodeRecordEvent): boolean {
-  return (
-    record.eventType === 'node_always_run_reset' ||
-    record.eventType === 'node_prior_cache_invalidated'
-  );
 }
 
 /**
@@ -210,8 +208,8 @@ function nextNodeSummary(
       // A retry is a new active attempt, so stale terminal details must not
       // leak into the compact current-state summary.
       return { nodeId, startedAt: createdAt, ...executionFields(execution) };
-    case 'node_always_run_reset':
-    case 'node_prior_cache_invalidated':
+    case NODE_REPLAY_EVENT_TYPES.reset:
+    case NODE_REPLAY_EVENT_TYPES.invalidated:
       return null;
     case 'node_suspended':
       return { nodeId, startedAt: existing?.startedAt, ...executionFields(execution) };
@@ -237,7 +235,7 @@ function nextNodeSummary(
         ...executionFields(execution),
       };
     }
-    case 'node_skipped_prior_success':
+    case NODE_REPLAY_EVENT_TYPES.replayed:
       return priorSuccessSummary(nodeId, record, existing);
   }
   return record.eventType satisfies never;

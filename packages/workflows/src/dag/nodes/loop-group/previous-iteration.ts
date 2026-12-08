@@ -1,9 +1,6 @@
 import { foldDagResumeSnapshot } from '../../../dag-resume-snapshot';
-import {
-  isNodeExecutionEventType,
-  nodeInvocationKey,
-  readNodeRecordEvent,
-} from '../../../node-record-reader';
+import { nodeInvocationKey, readNodeRecordEvent } from '../../../node-record-reader';
+import { isExecutionEvent } from '../../../node-record-serialization';
 import { definedOutputPaths, type NodeOutput } from '../../../schemas';
 import { NODE_STATE_EVENT_TYPES, type IWorkflowStore } from '../../../store';
 import type { WorkflowEventRow } from '../../../schemas/workflow-event';
@@ -148,7 +145,7 @@ function* ownBodyRecords(
       !stepName ||
       !bodyPaths.has(stepName) ||
       skip?.(stepName) ||
-      !isNodeExecutionEventType(row.event_type)
+      !isExecutionEvent(row.event_type)
     )
       continue;
     const record = readLineage(row, stepName, fail);

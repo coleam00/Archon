@@ -12,6 +12,7 @@ import type { FanOutInstanceSnapshot } from './fan-out-identity';
 import { nodeInvocationKey, readNodeRecordEvent, readNodeRowData } from './node-record-reader';
 import {
   DEFERRED_NODE_USAGE_EVENT_TYPE,
+  isReplayEvent,
   type SerializedNodeData,
 } from './node-record-serialization';
 import type { NodeExecutionMetadata } from './schemas/node-execution';
@@ -23,7 +24,8 @@ import {
 } from './run-budget';
 import { buildRunNodeStates } from './terminal-record';
 import {
-  DURABLE_WORKFLOW_EVENT_TYPES,
+  NODE_STATE_EVENT_TYPES,
+  type NodeStateEventType,
   type DagResumeSnapshot,
   type PersistedNodeOutput,
   type PriorFailedNode,
@@ -109,12 +111,15 @@ interface ResumeFold extends DagUsageFold {
 
 /** The rows `foldDagResumeSnapshot` folds; a reader may ask the store for only these. */
 export const DAG_RESUME_EVENT_TYPES = [
-  ...DURABLE_WORKFLOW_EVENT_TYPES,
+  ...NODE_STATE_EVENT_TYPES,
+  DEFERRED_NODE_USAGE_EVENT_TYPE,
+  RUN_BUDGET_WORK_UNIT_EVENT_TYPE,
   'fan_out_instances',
 ] as const;
+type DagResumeEventType = (typeof DAG_RESUME_EVENT_TYPES)[number];
 const dagResumeEventTypes = new Set<string>(DAG_RESUME_EVENT_TYPES);
 
-type FoldedRow = DagResumeEvent & { step_name: string };
+type FoldedRow = DagResumeEvent & { step_name: string; event_type: DagResumeEventType };
 type NodeRecord = NonNullable<ReturnType<typeof readNodeRecordEvent>>;
 
 function isFoldedRow(row: DagResumeEvent): row is FoldedRow {
@@ -186,12 +191,7 @@ function foldExecutedInvocation(
 }
 
 function forgetReplayedInvocations(fold: ResumeFold, record: NodeRecord): void {
-  if (
-    record.eventType !== 'node_skipped_prior_success' &&
-    record.eventType !== 'node_always_run_reset' &&
-    record.eventType !== 'node_prior_cache_invalidated'
-  )
-    return;
+  if (!isReplayEvent(record.eventType)) return;
   for (const [key, unfinished] of fold.unfinishedInvocations)
     if (unfinished.path === record.path) fold.unfinishedInvocations.delete(key);
 }
@@ -288,7 +288,11 @@ async function readCompletedOutput(
   };
 }
 
-async function foldNodeRow(fold: ResumeFold, row: FoldedRow): Promise<void> {
+async function foldNodeRow(
+  fold: ResumeFold,
+  row: FoldedRow,
+  eventType: NodeStateEventType
+): Promise<void> {
   // Every later node state supersedes reusable success, even when that row
   // carries no output (or its data cannot be recovered). Only success restores it.
   fold.completedNodeOutputs.delete(row.step_name);
@@ -299,12 +303,12 @@ async function foldNodeRow(fold: ResumeFold, row: FoldedRow): Promise<void> {
   const data = record.data;
   foldDagUsageRecord(fold, row, record);
   if (
-    row.event_type !== 'node_completed' &&
-    row.event_type !== 'node_skipped_prior_success' &&
-    row.event_type !== 'node_failed'
+    eventType !== 'node_completed' &&
+    eventType !== 'node_skipped_prior_success' &&
+    eventType !== 'node_failed'
   )
     return;
-  if (row.event_type !== 'node_failed' && typeof data.node_output === 'string') {
+  if (eventType !== 'node_failed' && typeof data.node_output === 'string') {
     fold.completedNodeOutputs.set(
       row.step_name,
       await readCompletedOutput(fold, row.step_name, data, data.node_output)
@@ -324,7 +328,9 @@ async function foldRow(fold: ResumeFold, row: FoldedRow): Promise<void> {
       foldFanOutInstances(fold, row);
       return;
     default:
-      await foldNodeRow(fold, row);
+      // Every listed type that is not node state has its case above: a type added to
+      // DAG_RESUME_EVENT_TYPES without one fails this check.
+      await foldNodeRow(fold, row, row.event_type satisfies NodeStateEventType);
   }
 }
 
