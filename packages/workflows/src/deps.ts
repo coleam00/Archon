@@ -318,6 +318,17 @@ export interface RunEndedFacts {
   inputs: Readonly<Record<string, JsonValue>>;
 }
 
+/** What the engine knows about a top-level run on an item at the moment it fails. */
+export interface RunFailedFacts {
+  run: WorkflowRun;
+  /** The input names the failed workflow declares: its `inputs:` and its pack's settings. */
+  declaredInputs: readonly string[];
+  /** The run's own inputs, as `$INPUTS` saw them. */
+  inputs: Readonly<Record<string, JsonValue>>;
+  /** Which failure of the run this is, from 1: a run resumed and failed again fails anew. */
+  failure: number;
+}
+
 /**
  * The starts a completion causes: receipts for the ended run's own item, and linked
  * starts the completing write resolves against the items linked to it.
@@ -346,6 +357,13 @@ export interface WorkflowDeps {
    * fails naming the reason, so a completion never silently drops its hand-off.
    */
   runEndedStarts?: (ended: RunEndedFacts) => Promise<RunEndedStarts>;
+  /**
+   * Optional: the starts a run's failure causes (run-failed bindings), as receipts the
+   * failing write accepts in its own transaction. Absent, a failure causes none. A failure is
+   * never held back by its hand-off: when a binding cannot be read, the run fails without
+   * starts and the reason is reported.
+   */
+  runFailedStarts?: (failed: RunFailedFacts) => Promise<readonly SourceReceiptAcceptance[]>;
   /**
    * Optional: the checkout a run that completes leaving asks hands an asks-settled binding
    * with `checkout: "asking-run"`, or leaving waits that a wake binding its pack declares

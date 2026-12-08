@@ -69,6 +69,7 @@ function answerText(answer: Exclude<ItemAnswer, { kind: 'ruling' }>): string {
 function causeText(cause: ItemRun['cause']): string {
   if (cause === null) return '';
   if (cause.kind === 'run_ended') return ` · after run ${cause.runId.slice(0, 8)} ended`;
+  if (cause.kind === 'run_failed') return ` · after run ${cause.runId.slice(0, 8)} failed`;
   if (cause.kind === 'asks_settled')
     return ` · after the asks of run ${cause.runId.slice(0, 8)} settled`;
   if (cause.kind === 'run_fired')

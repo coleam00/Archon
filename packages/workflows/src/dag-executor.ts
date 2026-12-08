@@ -53,7 +53,8 @@ import { failRunOnUnknownOutcome } from './dag/unknown-outcome';
 import { readLiveUnknownOutcomes } from './unknown-outcome';
 import { publishContainerPause, type ContainerPauseReceipt } from './dag/pause';
 import { restoreRunState, type RestoredRunState } from './dag/resume-state';
-import { failRun, finishRun, skipIfStatusChanged } from './dag/run-terminal';
+import { failRun } from './dag/fail-run';
+import { finishRun, skipIfStatusChanged } from './dag/run-terminal';
 import { readCheckoutMark } from './checkout-mark';
 import type { ReturnsCheckout } from './run-result';
 import {
@@ -264,7 +265,8 @@ export async function executeDagWorkflow(
       workflow.name,
       failMsg,
       'budget_refused',
-      'dag.run_budget_refused_fail'
+      'dag.run_budget_refused_fail',
+      { failedWorkflow: workflow }
     );
   };
 

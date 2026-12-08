@@ -2523,6 +2523,10 @@ declare module 'archon:script' {
         readonly runId: string;
         readonly sourceInstanceId: string;
       } | {
+        readonly kind: 'run_failed';
+        readonly runId: string;
+        readonly sourceInstanceId: string;
+      } | {
         readonly kind: 'asks_settled';
         readonly runId: string;
       } | {
@@ -3534,6 +3538,10 @@ declare module 'archon:script' {
         readonly observes: boolean;
         readonly cause: {
           readonly kind: 'run_ended';
+          readonly runId: string;
+          readonly sourceInstanceId: string;
+        } | {
+          readonly kind: 'run_failed';
           readonly runId: string;
           readonly sourceInstanceId: string;
         } | {

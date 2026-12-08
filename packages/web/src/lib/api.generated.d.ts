@@ -9668,6 +9668,12 @@ export interface components {
             }
           | {
               /** @enum {string} */
+              kind: 'run_failed';
+              runId: string;
+              sourceInstanceId: string;
+            }
+          | {
+              /** @enum {string} */
               kind: 'asks_settled';
               runId: string;
             }
@@ -11048,6 +11054,12 @@ export interface components {
           | {
               /** @enum {string} */
               kind: 'run_ended';
+              runId: string;
+              sourceInstanceId: string;
+            }
+          | {
+              /** @enum {string} */
+              kind: 'run_failed';
               runId: string;
               sourceInstanceId: string;
             }
