@@ -1,5 +1,6 @@
 // @archon-test-isolated
 import { describe, test, expect, beforeEach, afterEach } from 'bun:test';
+import { redactCredentialValues } from '@archon/paths/credential-redaction';
 import {
   startDeviceFlow,
   pollDeviceFlow,
@@ -126,6 +127,19 @@ describe('device-flow', () => {
       expect(r).toMatchObject({ status: 'authorized', token: { access_token: 'ghu_x' } });
     });
 
+    test('masks the authorized tokens in every later redaction', async () => {
+      enqueue({
+        access_token: 'user-access-token-1234',
+        refresh_token: 'user-refresh-token-5678',
+        token_type: 'bearer',
+        scope: '',
+      });
+      await pollDeviceFlowOnce('Iv1.client', 'dc');
+      expect(redactCredentialValues('user-access-token-1234 user-refresh-token-5678')).toBe(
+        '[REDACTED] [REDACTED]'
+      );
+    });
+
     test('returns error with the raw code for terminal states', async () => {
       enqueue({ error: 'expired_token' });
       const r = await pollDeviceFlowOnce('Iv1.client', 'dc');
@@ -147,6 +161,19 @@ describe('device-flow', () => {
       expect(t.access_token).toBe('ghu_new');
       expect(t.refresh_token).toBe('ghr_new');
       expect(calls[0]?.body).toContain('grant_type=refresh_token');
+    });
+
+    test('masks the refreshed tokens in every later redaction', async () => {
+      enqueue({
+        access_token: 'refreshed-access-token-1234',
+        refresh_token: 'refreshed-refresh-token-5678',
+        token_type: 'bearer',
+        scope: '',
+      });
+      await refreshUserToken('Iv1.client', 'ghr_old');
+      expect(
+        redactCredentialValues('refreshed-access-token-1234 refreshed-refresh-token-5678')
+      ).toBe('[REDACTED] [REDACTED]');
     });
 
     test('throws DeviceFlowError on error body', async () => {

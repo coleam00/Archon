@@ -1,6 +1,7 @@
 /** Holds abortable subscription logins across start/poll requests. */
 import { randomUUID } from 'node:crypto';
 import { createLogger } from '@archon/paths';
+import { redactCredentialText } from '@archon/paths/credential-redaction';
 import type {
   OAuthAuthInfo,
   OAuthDeviceCodeInfo,
@@ -22,10 +23,6 @@ import {
   type OAuthCredentials as DeliveryOAuthCredentials,
 } from './delivery';
 import { persistProviderOAuth } from './connect-service';
-import {
-  collectCredentialValues,
-  redactCredentialValues,
-} from '@archon/paths/credential-redaction';
 
 let cachedLog: ReturnType<typeof createLogger> | undefined;
 function getLog(): ReturnType<typeof createLogger> {
@@ -336,20 +333,15 @@ function settleLogin(
         return;
       }
       const rawMessage = err instanceof Error ? err.message : 'OAuth login failed.';
-      const credentials = collectCredentialValues(process.env);
       if (session.status !== 'connected') {
         session.status = 'error';
         // Persistence errors also cross this boundary; redact before exposing them.
-        session.detail = redactCredentialValues(rawMessage, credentials).slice(0, 200);
+        session.detail = redactCredentialText(rawMessage).slice(0, 200);
       }
       // Unblock start()'s race on an early failure (rejection before any callback),
       // so it doesn't wait the full timeout then return a bogus url-less result (I1).
       session.firstSignal.resolve(true);
-      const loggedErr = new Error(redactCredentialValues(rawMessage, credentials));
-      if (err instanceof Error && err.stack) {
-        loggedErr.stack = redactCredentialValues(err.stack, credentials);
-      }
-      getLog().warn({ err: loggedErr, userId, provider }, 'oauth_bridge.login_failed');
+      getLog().warn({ err, userId, provider }, 'oauth_bridge.login_failed');
     });
 }
 

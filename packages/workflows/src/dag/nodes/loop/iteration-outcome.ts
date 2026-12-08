@@ -9,10 +9,12 @@ import { safeSendMessage } from '../../../platform-messages';
 import { getLog } from '../../log';
 import { rejectedArtifactPointer } from '../../node-output';
 import { waitForNodeRetry } from '../../run-control';
+import { persistNodeEvent } from '../../../node-event-write';
 import {
   failLoopNode,
   logIterationEventError,
   loopSpend,
+  preserveInterruptedLoopUsage,
   type LoopRun,
   type LoopState,
 } from './loop-state';
@@ -62,7 +64,7 @@ export async function retryOrFail(
   failure: IterationFailure,
   retry: IterationRetry
 ): Promise<AttemptVerdict> {
-  if (await tryIterationRetry(run, i, failure, retry)) return { kind: 'retry' };
+  if (await tryIterationRetry(run, state, i, failure, retry)) return { kind: 'retry' };
   return failed(
     await failLoopNode(
       run.ctx,
@@ -84,6 +86,7 @@ export async function retryOrFail(
 
 async function tryIterationRetry(
   run: LoopRun,
+  state: LoopState,
   i: number,
   failure: IterationFailure,
   retry: IterationRetry
@@ -118,19 +121,26 @@ async function tryIterationRetry(
     `⚠️ Loop \`${node.id}\` iteration ${String(i)} failed with ${iterationRetryKind(retryClass)} (attempt ${String(retry.attempt + 1)}/${String(maxRetries + 1)}). Retrying in ${String(Math.round(delayMs / 1000))}s...`,
     run.msgContext
   );
-  await ctx.deps.store.createWorkflowEvent({
-    workflow_run_id: ctx.workflowRun.id,
-    event_type: 'node_retry_scheduled',
-    step_name: run.stepName,
-    data: {
-      nodeId: node.id,
-      iteration: i,
-      retry_class: retryClass,
-      retry_attempt: retry.attempt + 1,
-      max_retries: maxRetries,
-      delay_ms: delayMs,
-    },
-  });
+  try {
+    await persistNodeEvent(ctx.deps.store, {
+      workflow_run_id: ctx.workflowRun.id,
+      event_type: 'node_retry_scheduled',
+      step_name: run.stepName,
+      data: {
+        nodeId: node.id,
+        iteration: i,
+        retry_class: retryClass,
+        retry_attempt: retry.attempt + 1,
+        max_retries: maxRetries,
+        delay_ms: delayMs,
+      },
+    });
+  } catch (error) {
+    // The loop's spend so far lives only in its state until a terminal or usage row holds
+    // it; the failed write ends the node without either, so keep the spend first.
+    await preserveInterruptedLoopUsage(run, state);
+    throw error;
+  }
   await waitForNodeRetry(ctx.deps.store, ctx.workflowRun.id, node.id, delayMs);
   return true;
 }
@@ -295,7 +305,10 @@ export async function gateStructuredAttempt(
   const error = timedOut
     ? `Loop node '${node.id}' iteration ${String(i)}: timed out before producing the required structured output.${formatWatchdogResetDiagnostic(cutOff.lastReset)}`
     : `Loop node '${node.id}' iteration ${String(i)}: output_format declared but the provider returned no schema-valid structured output. The model likely replied with prose, refused, or emitted unparseable JSON.`;
-  if (!timedOut && (await tryIterationRetry(run, i, { failureKind: 'schema_unmet', error }, retry)))
+  if (
+    !timedOut &&
+    (await tryIterationRetry(run, state, i, { failureKind: 'schema_unmet', error }, retry))
+  )
     return { kind: 'retry' };
   return failed(
     await failLoopNode(ctx, node.id, state, error, {
@@ -387,7 +400,7 @@ async function gateStructuredPayload(
     return { kind: 'reask', errors: validation.errors };
   }
   const error = `Loop node '${node.id}' iteration ${String(i)}: output_format declared but the provider's structured output failed schema validation: ${validation.errors.join('; ')}`;
-  if (await tryIterationRetry(run, i, { failureKind: 'schema_unmet', error }, retry))
+  if (await tryIterationRetry(run, state, i, { failureKind: 'schema_unmet', error }, retry))
     return { kind: 'retry' };
   return failStructured(error, 'schema_unmet');
 }

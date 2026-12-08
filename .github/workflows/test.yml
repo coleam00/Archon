@@ -824,7 +824,7 @@ jobs:
 
       - name: Smoke test — container starts and serves /api/health
         run: |
-          docker run -d --name archon-smoke -e PORT=3000 -e CLAUDE_USE_GLOBAL_AUTH=true -p 3000:3000 archon-ci:test
+          docker run -d --name archon-smoke -e PORT=3000 -p 3000:3000 archon-ci:test
           sleep 5
           curl --fail --retry 10 --retry-delay 3 --retry-all-errors http://localhost:3000/api/health
 

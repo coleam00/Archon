@@ -184,6 +184,9 @@ function startProcess(
         }
       } else await kill();
       // A POSIX group can outlive its plugin leader, including after a successful call.
+      // Once the leader is reaped its PID, and so the group id, may belong to an unrelated
+      // process; this stop is kept because every provider turn's leftovers depend on it.
+      // Issue 7039 replaces it with a holder that keeps the group id ours.
       if (process.platform !== 'win32' || signal?.aborted) await kill();
       await killing;
       await closed;

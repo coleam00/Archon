@@ -174,8 +174,14 @@ export const operatorHelp: HelpGroup = {
     {
       command: 'trigger',
       subcommand: 'check',
-      spec: 'trigger check',
+      spec: 'trigger check [--require-bindings]',
       description: 'Check every trigger binding and installed timer against the workflow it starts',
+      scopedFlags: [
+        {
+          spec: '--require-bindings',
+          description: 'Fail when no run-ended, run-failed or asks-settled binding is registered',
+        },
+      ],
     },
     {
       command: 'trigger',

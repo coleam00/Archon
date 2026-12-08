@@ -144,23 +144,32 @@ function splitLogin(address: string): { scheme: string; login: string; rest: str
     : /^[a-z]:[\\/]/i.test(address) || !/^[^/\\]*:/.test(address);
   if (isPath) return null;
   const [, scheme, body] = url ?? [address, '', address];
-  // A URL's password may hold an unescaped `/`, so its login runs to the last `@`.
-  const login = (url ? /^.*@/s : /^(?:[^/:]*|[^/]*)@/).exec(body)?.[0] ?? '';
+  // A URL's login ends at the last `@` of its authority, which ends at the first `/`, `?` or
+  // `#`: an `@` in a path or query (`acme/app@v2.git`) is not a login.
+  const login = (url ? /^[^/?#]*@/ : /^(?:[^/:]*|[^/]*)@/).exec(body)?.[0] ?? '';
   return { scheme, login, rest: body.slice(login.length) };
 }
 
 /**
+ * A URL authority's host and optional port, after its login. Anything else, such as
+ * `user:se` from a password holding an unescaped `/`, `?` or `#`, is a login no host reads.
+ */
+const URL_HOST = /^(?:\[[^\]]*\]|[^:/?#]*)(?::\d*)?(?=[/?#]|$)/;
+
+/**
  * `address` as it may be shown or logged: its login and anything after `?` or `#`
- * become `***`. Only the login `git` stays, since a token can stand in any other
- * login. A local path comes back unchanged. This works on the text and not on the
- * parse, so an address the parser cannot read is masked too.
+ * become `***`, and a URL whose authority is no host becomes `scheme://***`. Only the
+ * login `git` stays, since a token can stand in any other login. An address without a
+ * login or query, and a local path, come back unchanged, so it can also key a cache.
+ * This works on the text and not on the parse, so an address the parser cannot read is
+ * masked too.
  */
 export function maskRemoteCredentials(address: string): string {
   const split = splitLogin(address);
   if (!split) return address;
   const { scheme, login, rest } = split;
-  // An `@` after `?` or `#` may end a login or sit in a query, so no part is safe to show.
-  if (/[?#]/.test(login)) return `${scheme}***`;
+  // A URL whose authority is not a host is a login cut short: no part is safe to show.
+  if (scheme && !URL_HOST.test(rest)) return `${scheme}***`;
   const shown = login === '' || login === 'git@' ? login : '***@';
   return `${scheme}${shown}${rest.replace(/([?#]).+$/s, '$1***')}`;
 }

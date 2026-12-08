@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { removeTempTree, trackTempRoots } from '@archon/paths/test-utils';
 import { selectGitHubAuthMode } from '@archon/core/utils/github-auth-mode';
+import { RUN_GITHUB_IDENTITY_HANDOFF_ENV } from '@archon/paths/github-token-env';
 
 const trackTempRoot = trackTempRoots();
 const entrypoint = fileURLToPath(new URL('../docker-entrypoint.sh', import.meta.url));
@@ -66,6 +67,8 @@ async function fixture(uid = '1001') {
     GITHUB_TOKEN: '',
     WEBHOOK_SECRET: '',
     GH_TOKEN: '',
+    WORKFLOW_ID: '',
+    [RUN_GITHUB_IDENTITY_HANDOFF_ENV]: '',
     SLACK_BOT_TOKEN: '',
     SLACK_APP_TOKEN: '',
     FAIL_PROVISION: '',
@@ -129,12 +132,8 @@ describe.skipIf(process.platform === 'win32')('Docker entrypoint Git credentials
     }
   });
 
-  // The UID decides only who runs each step and GH_TOKEN only what the old helper would
-  // answer, so each value appears once.
-  test.each([
-    ['1001', 'cleared'],
-    ['0', 'retained'],
-  ] as const)('PAT to App migration: UID %s, GH_TOKEN %s', async (uid, retained) => {
+  // App mode needs GH_TOKEN unset, so the old helper answers with an empty password.
+  test.each(['1001', '0'] as const)('PAT to App migration: UID %s', async uid => {
     const f = await fixture(uid);
     f.start({ GH_TOKEN: patToken });
     f.git('config', '--global', '--add', helperKey, patHelper);
@@ -145,15 +144,14 @@ describe.skipIf(process.platform === 'win32')('Docker entrypoint Git credentials
     f.git('config', '--local', 'credential.https://github.com.useHttpPath', 'true');
     f.git('remote', 'add', 'origin', 'https://github.com/owner/repo.git');
     const input = 'url=https://github.com/owner/repo.git\n\n';
-    const mode = { ...appMode, GH_TOKEN: retained === 'retained' ? patToken : '' };
-    const before = f.run(['git', 'credential', 'fill'], mode, input);
+    const before = f.run(['git', 'credential', 'fill'], appMode, input);
     expect(before.exitCode, before.stderr).toBe(0);
-    expect(before.stdout).toContain(`password=${retained === 'retained' ? patToken : ''}\n`);
+    expect(before.stdout).toContain('password=\n');
 
     for (let restart = 0; restart < 2; restart++) {
-      f.start(mode);
+      f.start(appMode);
       expect(f.helpers()).toEqual([]);
-      const credentials = f.run(['git', 'credential', 'fill'], mode, input);
+      const credentials = f.run(['git', 'credential', 'fill'], appMode, input);
       expect(credentials.exitCode, credentials.stderr).toBe(0);
       expect(credentials.stdout).toContain(`password=${appToken}\n`);
       expect(credentials.stdout).not.toContain(patToken);
@@ -189,7 +187,7 @@ describe.skipIf(process.platform === 'win32')('Docker entrypoint Git credentials
     }
     f.git('config', '--global', 'credential.https://example.com.helper', 'other-host');
     f.git('config', '--global', 'credential.helper', 'generic-helper');
-    f.start({ ...appMode, GH_TOKEN: patToken });
+    f.start(appMode);
     expect(f.helpers()).toEqual(operatorHelpers);
     expect(
       f.git('config', '--global', '--get', 'credential.https://example.com.helper').trim()
@@ -217,18 +215,36 @@ describe.skipIf(process.platform === 'win32')('Docker entrypoint Git credentials
       'GITHUB_APP_PRIVATE_KEY_PATH',
       'WEBHOOK_SECRET',
       'GITHUB_TOKEN',
+      'GH_TOKEN',
     ] as const;
     const f = await fixture();
-    for (let mask = 0; mask < 1 << names.length; mask++) {
-      const env: NodeJS.ProcessEnv = { GH_TOKEN: patToken };
-      names.forEach((name, bit) => {
-        env[name] = mask & (1 << bit) ? `test-${name}` : '';
-      });
+    function expectAgreement(env: NodeJS.ProcessEnv) {
+      f.git('config', '--global', '--replace-all', helperKey, patHelper);
       f.start(env);
       const kind = selectGitHubAuthMode(env).kind;
       expect(f.helpers(), `${kind}: ${JSON.stringify(env)}`).toEqual(
         kind === 'app' ? [] : [patHelper]
       );
+    }
+    for (let mask = 0; mask < 1 << names.length; mask++) {
+      const env: NodeJS.ProcessEnv = {};
+      names.forEach((name, bit) => {
+        env[name] = mask & (1 << bit) ? `test-${name}` : '';
+      });
+      expectAgreement(env);
+    }
+    // A run's identity exempts its token from the App/PAT conflict; only the App ID and
+    // the tokens decide the outcome under a marker.
+    for (const marker of [
+      { WORKFLOW_ID: 'run-1' },
+      { [RUN_GITHUB_IDENTITY_HANDOFF_ENV]: '1' },
+      { [RUN_GITHUB_IDENTITY_HANDOFF_ENV]: 'true' },
+    ]) {
+      for (const appId of ['', '123']) {
+        for (const tokens of [{}, { GH_TOKEN: 'run' }, { GITHUB_TOKEN: 'run' }]) {
+          expectAgreement({ ...appMode, GITHUB_APP_ID: appId, ...tokens, ...marker });
+        }
+      }
     }
   });
 

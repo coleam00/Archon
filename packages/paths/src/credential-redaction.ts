@@ -1,16 +1,50 @@
 /**
- * The one credential redactor for text Archon shows or logs: subprocess output, provider
- * evidence, error messages and OAuth session detail. A lone remote address, as a key or a
- * field, is masked by `maskRemoteCredentials` in `git-remote.ts` instead. Callers pass
- * the credential values of the environment the text came from (usually `process.env`, or a
- * subprocess's own env), so a credential is removed even when it is echoed without its key.
+ * The one owner of what counts as a secret in text Archon writes or captures: log lines,
+ * a subprocess's stdout, stderr and errors, provider evidence, git and forge failures.
  *
- * Two redactors with different rules drifted (#7152): one knew four env names, the other
- * missed URL userinfo. Every rule lives here so no surface sees less than another.
+ * A value is secret when any of these hold:
+ * - a caller passes it for one redaction (a subprocess's own env, a run's protected values);
+ * - it was registered with `registerSecret` when Archon minted or selected it;
+ * - it is the value of a secret-named key in this process's env, read at redaction time, so
+ *   an env token (GH_TOKEN, GITHUB_TOKEN, GITLAB_TOKEN, GITEA_TOKEN, ...) is covered from the
+ *   moment it is in the env, whichever code loaded it.
+ *
+ * URL userinfo is masked structurally by `maskRemoteCredentials*` in `./git-remote`; text
+ * shown to an operator gets both through `redactCredentialText`.
  */
+
+import { maskRemoteCredentialsInText } from './git-remote';
 
 const CREDENTIAL_ENV_KEY_SUFFIX = /(?:TOKEN|KEY|SECRET|PASSWORD)$/i;
 const CREDENTIAL_ENV_KEYS = new Set(['DATABASE_URL']);
+const REDACTED = '[REDACTED]';
+
+/**
+ * A registered token is never this short, and a short registered value would rewrite
+ * unrelated text everywhere. The logger applies the same floor to env values, so a short
+ * value such as `1` or `true` does not rewrite every log line; text redaction masks every
+ * nonempty secret-named env value.
+ */
+const MIN_PROCESS_SECRET_LENGTH = 8;
+
+/**
+ * Registered values are never evicted: a token can appear in output for as long as anything
+ * holds it, and dropping one early would unmask it. Growth is one entry per minted or
+ * resolved token, deduplicated. Measured at 5000 entries, the `replaceAll` loop below costs
+ * about 0.17 ms on a 500-byte line, less than one combined alternation regex.
+ */
+const registeredSecrets = new Set<string>();
+
+/** Mask `value` everywhere this process writes or captures text, from now on. */
+export function registerSecret(value: string): void {
+  if (value.length >= MIN_PROCESS_SECRET_LENGTH) registeredSecrets.add(value);
+}
+
+function isCredentialEnvKey(key: string, protectedEnvKeys: ReadonlySet<string>): boolean {
+  return (
+    protectedEnvKeys.has(key) || CREDENTIAL_ENV_KEYS.has(key) || CREDENTIAL_ENV_KEY_SUFFIX.test(key)
+  );
+}
 
 /**
  * The credential values in `env`: secret-named keys, `DATABASE_URL`, and any key in
@@ -24,47 +58,107 @@ export function collectCredentialValues(
 ): string[] {
   const explicitlyProtected = new Set(protectedEnvKeys);
   const values = Object.entries(env).flatMap(([key, value]) =>
-    value &&
-    (explicitlyProtected.has(key) ||
-      CREDENTIAL_ENV_KEYS.has(key) ||
-      CREDENTIAL_ENV_KEY_SUFFIX.test(key))
-      ? [value]
-      : []
+    value && isCredentialEnvKey(key, explicitlyProtected) ? [value] : []
   );
   return [...new Set([...values, ...(protectedCredentialValues ?? [])])]
     .filter(value => value.length > 0)
     .sort((a, b) => b.length - a.length);
 }
 
-/**
- * A GitHub App installation token. The App-mode `gh` shim mints these inside the child
- * process, after the exact values above were collected, so they are matched by GitHub's
- * documented `ghs_` token prefix instead.
- */
-const GITHUB_INSTALLATION_TOKEN = /\bghs_[A-Za-z0-9]{6,}/g;
+const NO_PROTECTED_KEYS: ReadonlySet<string> = new Set();
 
 /**
- * The userinfo (`user[:pass]`) of any `scheme://userinfo@host` URL. Clone URLs can embed a
- * token on any host (`oauth2:<token>@gitlab.example.com`, `<token>@gitea.example.com`, #1658),
- * and the username itself can be the token, so the whole userinfo goes while scheme and host
- * stay for debugging. It runs to the last `@` of the authority, since an email address is a
- * valid login (as `git-remote.ts` reads it), and never past `/`, `?`, `#`, a double quote, a
- * backtick or whitespace, so a URL without credentials, or one inside JSON, keeps its bytes.
- * An apostrophe may stand in a password, so it does not end the match.
+ * Registered values plus this process's secret-named env values of at least `minEnvLength`
+ * characters, read at call time. Longest first, so a value that contains another is
+ * replaced whole.
  */
-const URL_USERINFO = /([a-zA-Z][a-zA-Z0-9+.-]*:\/\/)[^/?#\s"`]+@/g;
-
-/**
- * `input` with every credential value, any GitHub App installation token, and any URL userinfo
- * replaced by `[REDACTED]`. Text with nothing to redact comes back unchanged.
- */
-export function redactCredentialValues(input: string, credentialValues: readonly string[]): string {
-  let result = input;
-  for (const value of credentialValues) {
-    result = result.replaceAll(value, '[REDACTED]');
+function secretValues(extra: readonly string[], minEnvLength: number): string[] {
+  const values = new Set([...extra, ...registeredSecrets]);
+  for (const [key, value] of Object.entries(process.env)) {
+    if (value && value.length >= minEnvLength && isCredentialEnvKey(key, NO_PROTECTED_KEYS))
+      values.add(value);
   }
-  // A value already replaced inside userinfo is `[REDACTED]@`, which this pass rewrites to itself.
-  return result
-    .replace(GITHUB_INSTALLATION_TOKEN, '[REDACTED]')
-    .replace(URL_USERINFO, '$1[REDACTED]@');
+  return [...values].filter(value => value.length > 0).sort((a, b) => b.length - a.length);
+}
+
+/**
+ * A GitHub App installation token, matched by GitHub's documented `ghs_` prefix. In the
+ * server process registration at mint covers these. A run hosted by a CLI process
+ * (`archon workflow run`, a detached run) cannot: its `gh` shim fetches a fresh token from
+ * the server's `/internal/git-credential` endpoint, so the token is minted in another
+ * process and reaches this one only in the output it then redacts.
+ */
+const GITHUB_INSTALLATION_TOKEN = /\bghs_[A-Za-z0-9]{20,}/g;
+
+function replaceSecrets(text: string, values: readonly string[]): string {
+  let result = text;
+  for (const value of values) {
+    result = result.replaceAll(value, REDACTED);
+    const escaped = JSON.stringify(value).slice(1, -1);
+    if (escaped !== value) result = result.replaceAll(escaped, REDACTED);
+  }
+  return result.replace(GITHUB_INSTALLATION_TOKEN, REDACTED);
+}
+
+/**
+ * `input` with every secret replaced by `[REDACTED]`: the per-call `credentialValues`, every
+ * registered value, every nonempty secret-named env value of this process, and any GitHub
+ * App installation token. A value is also matched in its JSON-escaped form, so text that is
+ * already serialized (a JSON payload) is masked too.
+ */
+export function redactCredentialValues(
+  input: string,
+  credentialValues: readonly string[] = []
+): string {
+  return replaceSecrets(input, secretValues(credentialValues, 1));
+}
+
+/**
+ * `text` as an operator may see it: remote addresses masked (also the secret parts of the
+ * known `addresses` wherever they stand), then every secret `redactCredentialValues` knows.
+ * Addresses are read first, on the original text: a secret replaced first can break a URL's
+ * syntax (an env value equal to `https`) and hide its password from the mask.
+ */
+export function redactCredentialText(text: string, addresses: readonly string[] = []): string {
+  return redactCredentialValues(maskRemoteCredentialsInText(text, addresses));
+}
+
+/** Characters JSON never escapes, so a run of them reads the same at every nesting level. */
+const UNESCAPED_RUN = /[^"\\\u0000-\u001f]+/g;
+const unescapedRuns = new Map<string, string>();
+
+/** The longest run of `value` that JSON leaves as is; empty when every character is escaped. */
+function unescapedRun(value: string): string {
+  let run = unescapedRuns.get(value);
+  if (run === undefined) {
+    run = (value.match(UNESCAPED_RUN) ?? []).reduce((a, b) => (b.length > a.length ? b : a), '');
+    unescapedRuns.set(value, run);
+  }
+  return run;
+}
+
+/** A JSON string literal, or a JSON number outside one. */
+const JSON_TOKEN = /"(?:[^"\\]|\\.)*"|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/g;
+
+/**
+ * One serialized JSON log line with its secrets masked and its JSON kept valid. A secret
+ * is replaced inside each string, which is decoded first and encoded again only when it
+ * changed, and a number that is exactly a secret becomes the string `"[REDACTED]"`. Replacing
+ * in the raw line instead could land inside a number or an escape sequence and break it.
+ */
+export function redactLogLine(line: string): string {
+  const values = secretValues([], MIN_PROCESS_SECRET_LENGTH);
+  // Most lines hold no secret. A value nested in a string, such as a JSON payload in a
+  // message, is escaped once per level, but its longest run of characters JSON never escapes
+  // survives every level, so a line without any such run cannot hold the value.
+  const mayHoldSecret =
+    line.search(GITHUB_INSTALLATION_TOKEN) >= 0 ||
+    values.some(value => line.includes(unescapedRun(value)));
+  if (!mayHoldSecret) return line;
+  return line.replace(JSON_TOKEN, token => {
+    if (!token.startsWith('"')) return values.includes(token) ? `"${REDACTED}"` : token;
+    const text = JSON.parse(token) as string;
+    const masked = replaceSecrets(text, values);
+    return masked === text ? token : JSON.stringify(masked);
+  });
 }

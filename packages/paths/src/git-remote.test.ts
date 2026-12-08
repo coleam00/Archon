@@ -153,9 +153,9 @@ describe('every remote spelling Git accepts', () => {
 describe('maskRemoteCredentials', () => {
   test.each([
     ['https://user:secret@git.example/acme/app', 'https://***@git.example/acme/app'],
-    ['https://user:se/cr@et@git.example/acme/app', 'https://***@git.example/acme/app'],
+    ['https://user:se/cr@et@git.example/acme/app', 'https://***'],
     ['https://user:a#secret@git.example/acme/app', 'https://***'],
-    ['https://git.example/acme/app?token=a@secret', 'https://***'],
+    ['https://git.example/acme/app?token=a@secret', 'https://git.example/acme/app?***'],
     ['ssh://secret@git.example:2222/acme/app', 'ssh://***@git.example:2222/acme/app'],
     ['user:secret@git.example:acme/app', '***@git.example:acme/app'],
     ['git@git.example:acme/app?token=secret', 'git@git.example:acme/app?***'],
@@ -166,6 +166,7 @@ describe('maskRemoteCredentials', () => {
 
   test.each([
     'https://github.com/acme/app.git',
+    'https://github.com/acme/one@v2.git',
     'git@github.com:acme/app.git',
     'ssh://git@github.com/acme/app',
     'gh-work:acme/app',
@@ -181,6 +182,7 @@ describe('maskRemoteCredentials', () => {
 describe('maskRemoteCredentialsInText', () => {
   test.each([
     ["fatal: unable to access 'https://secret@git.example/a/b/': 403"],
+    ['fatal: clone failed for https://oauth2:glpat-secret@git.example/owner/repo.git'],
     ['user:secret@git.example: Permission denied (publickey,password).'],
     ['Cloning...\nsecret@git.example: Permission denied (publickey).'],
     ["error: failed to push some refs to 'git.example:a/b?secret'"],

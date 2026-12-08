@@ -13,6 +13,7 @@ import {
   prRefFromAudits,
   type WorkItemAnswer,
 } from '@archon/adapters/forge-host';
+import { maskRemoteCredentials } from '@archon/paths/git-remote';
 import type { IWorkflowStore } from '@archon/workflows/store';
 import { splitAttentionRead } from '@archon/workflows/schemas/attention-degraded';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
@@ -27,9 +28,9 @@ import {
   CHANGES_KEPT,
   type ForgeAnswerFile,
   ISSUES_KEPT,
+  issueKey,
   type Kept,
   keepBounded,
-  remoteKey,
 } from './forge-answer-file';
 
 /** The most issues, and the most changes, one request asks about. */
@@ -286,7 +287,9 @@ export function changeStateCache(
   const waitMs = deps.waitMs ?? WAIT_MS;
   const lookups = limiter(CHANGE_LOOKUPS);
   const keyOf = (change: Change, remote: string | null): string =>
-    change.kind === 'url' ? `${remoteKey(remote ?? '')}|${change.url}` : `run:${change.run}`;
+    change.kind === 'url'
+      ? `${maskRemoteCredentials(remote ?? '')}|${change.url}`
+      : `run:${change.run}`;
   const answers = keyedOnce(
     (
       key: string,
@@ -373,10 +376,6 @@ export function changeStateCache(
     return shown(await within(lookup(change, branches, remote), waitMs, pending), change);
   };
 }
-
-/** An issue's cache key: its project's remote, without credentials, and its number. */
-const issueKey = (remote: string | null, number: number): string =>
-  `${remoteKey(remote ?? '')}#${String(number)}`;
 
 type IssueAnswer = z.infer<typeof forgeSubjectsResponseSchema>['issues'][number];
 

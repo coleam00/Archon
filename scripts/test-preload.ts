@@ -33,9 +33,11 @@ process.env.DATABASE_URL = '';
 // run inside the Archon container at the container's real /.archon.
 process.env.ARCHON_DOCKER = '';
 process.env.WORKSPACE_PATH = '';
-// A suite run inside an Archon node inherits that node's identity, and a CLI command
-// under test would act as the outer run. A test of a node's call sets its own.
+// A suite run inside an Archon node, or a detached executor, inherits that run's
+// identity, and a CLI command or server boot under test would act as the outer run
+// (carriesRunGitHubIdentity). A test of a node's call sets its own.
 process.env.WORKFLOW_ID = '';
+process.env.ARCHON_RUN_GITHUB_IDENTITY = '';
 process.env.ARCHON_NODE_EXECUTION = '';
 // An operator's shell, or the Archon node a suite runs in, can name a real sources file.
 // `workflow wake`, `trigger check`, the wake-schedule install and a server boot would then

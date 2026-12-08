@@ -11,9 +11,9 @@ test('drain failure reasons reach the terminal redacted, nested ones included', 
   process.env.GH_ENTERPRISE_TOKEN = 'entsecret123';
   const reasons = drainFailureReasons([
     new AggregateError([new Error('clone https://tok123@github.com/o/r.git failed')]),
-    new Error('auth failed with entsecret123 and ghs_ABCDEF'),
+    new Error('auth failed with entsecret123 and ghs_ABCDEFGHIJKLMNOPQRSTUV'),
   ]);
   expect(reasons).toBe(
-    'clone https://[REDACTED]@github.com/o/r.git failed; auth failed with [REDACTED] and [REDACTED]'
+    'clone https://***@github.com/o/r.git failed; auth failed with [REDACTED] and [REDACTED]'
   );
 });

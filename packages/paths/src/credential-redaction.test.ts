@@ -1,71 +1,131 @@
-import { describe, expect, it } from 'bun:test';
-import { collectCredentialValues, redactCredentialValues } from './credential-redaction';
+import { afterEach, describe, expect, it } from 'bun:test';
+import {
+  redactCredentialText,
+  redactCredentialValues,
+  redactLogLine,
+  registerSecret,
+} from './credential-redaction';
 
-const redact = (input: string, env: Record<string, string> = {}): string =>
-  redactCredentialValues(input, collectCredentialValues(env));
+const ENV_KEYS = [
+  'GH_TOKEN',
+  'GH_ENTERPRISE_TOKEN',
+  'GITLAB_TOKEN',
+  'GITEA_TOKEN',
+  'SHORT_TOKEN',
+  'DB_PASSWORD',
+] as const;
+const savedEnv = Object.fromEntries(ENV_KEYS.map(key => [key, process.env[key]]));
+
+afterEach(() => {
+  for (const key of ENV_KEYS) {
+    if (savedEnv[key] === undefined) delete process.env[key];
+    else process.env[key] = savedEnv[key];
+  }
+});
 
 describe('redactCredentialValues', () => {
-  it('redacts a secret-named env value outside any fixed list, and a ghs_ token', () => {
+  it('masks a registered value with no per-call values, also JSON-escaped', () => {
+    const token = 'registered-token-"quoted"\\path';
+    registerSecret(token);
+    const line = `plain ${token} json ${JSON.stringify({ token })}`;
+    const masked = redactCredentialValues(line);
+    expect(masked.includes(token)).toBe(false);
+    expect(masked.includes(JSON.stringify(token).slice(1, -1))).toBe(false);
+    expect(masked).toBe('plain [REDACTED] json {"token":"[REDACTED]"}');
+  });
+
+  it('masks a forge token from the process env, read at redaction time', () => {
+    process.env.GH_TOKEN = 'env-github-token-value';
+    process.env.GITLAB_TOKEN = 'glpat-abc123456';
+    process.env.GITEA_TOKEN = 'gitea-secret-456';
     expect(
-      redact('failed with entsecret123 and ghs_ABCDEF', { GH_ENTERPRISE_TOKEN: 'entsecret123' })
-    ).toBe('failed with [REDACTED] and [REDACTED]');
+      redactCredentialValues('a env-github-token-value b glpat-abc123456 c gitea-secret-456')
+    ).toBe('a [REDACTED] b [REDACTED] c [REDACTED]');
   });
 
-  it('removes URL userinfo on any host, whole', () => {
-    expect(redact('https://tok123@github.com/o/r.git')).toBe(
-      'https://[REDACTED]@github.com/o/r.git'
-    );
-    expect(redact('clone https://oauth2:glpat-secret@gitlab.example.com/o/r.git failed')).toBe(
-      'clone https://[REDACTED]@gitlab.example.com/o/r.git failed'
-    );
-    expect(redact('ssh://user:pass@host/repo')).toBe('ssh://[REDACTED]@host/repo');
-  });
-
-  it('removes a password holding an apostrophe, in a remote and in text', () => {
-    expect(redact("https://user:pa'ss@git.example/acme/app")).toBe(
-      'https://[REDACTED]@git.example/acme/app'
-    );
-    expect(redact("clone https://oauth2:abc'secret@gitlab.example.com/o/r.git failed")).toBe(
-      'clone https://[REDACTED]@gitlab.example.com/o/r.git failed'
+  it('matches regex metacharacters literally', () => {
+    process.env.GH_TOKEN = 'token.a+[b](c)${d}^|?\\end';
+    expect(redactCredentialValues(`${process.env.GH_TOKEN} tokenXaabcccc`)).toBe(
+      '[REDACTED] tokenXaabcccc'
     );
   });
 
-  it('removes userinfo through the last @ of the authority, as an email login has two', () => {
-    expect(redact('https://me@corp.example:token@github.com/acme/app')).toBe(
-      'https://[REDACTED]@github.com/acme/app'
-    );
+  it('masks a short forge env value in text, but does not register a short value', () => {
+    process.env.GITEA_TOKEN = 'gt-abc';
+    registerSecret('true');
+    expect(redactCredentialValues('true gt-abc')).toBe('true [REDACTED]');
   });
 
-  it('returns a remote without credentials byte-identical', () => {
-    for (const remote of [
-      'https://github.com/o/r.git',
-      'git@github.com:o/r.git',
-      'see https://gitlab.example.com/o/r and https://example.com/docs/a@b for details',
-      'https://example.com?from=a@b',
-    ]) {
-      expect(redact(remote, { GH_TOKEN: 'ghp_unrelated' })).toBe(remote);
+  it('keeps an early registered value masked after many later registrations', () => {
+    const first = 'first-registered-token-0001';
+    registerSecret(first);
+    for (let i = 0; i < 5000; i++) registerSecret(`later-registered-token-${String(i)}`);
+    expect(redactCredentialValues(`saw ${first}`)).toBe('saw [REDACTED]');
+  });
+
+  it('masks an unregistered GitHub App installation token by its prefix', () => {
+    expect(redactCredentialValues(`x ghs_${'a'.repeat(36)} y`)).toBe('x [REDACTED] y');
+  });
+});
+
+describe('redactCredentialText', () => {
+  it('masks a secret-named env value, an installation token and a URL login', () => {
+    process.env.GH_ENTERPRISE_TOKEN = 'entsecret123';
+    expect(
+      redactCredentialText(
+        'failed with entsecret123 and ghs_ABCDEFGHIJKLMNOPQRSTUV at https://tok123@github.com/o/r.git'
+      )
+    ).toBe('failed with [REDACTED] and [REDACTED] at https://***@github.com/o/r.git');
+  });
+
+  it('leaves a remote without credentials and plain text as written', () => {
+    for (const text of ['https://github.com/o/r.git', 'see https://github.com/acme/one@v2.git']) {
+      expect(redactCredentialText(text)).toBe(text);
     }
   });
 
-  it('never reaches past a quote, so JSON with a host-only URL and an email keeps its fields', () => {
-    const json = JSON.stringify({ origin: 'https://github.com', owner: 'a@b.com' });
-    expect(redact(json)).toBe(json);
+  it('masks a password holding a `#`', () => {
+    const masked = redactCredentialText('clone https://user:a#secret@git.example/acme/app failed');
+    expect(masked).toBe('clone https://*** failed');
   });
 
-  it('returns text with nothing to redact unchanged', () => {
-    expect(redact('Normal error message')).toBe('Normal error message');
+  it('reads the URL before a secret equal to its scheme is replaced', () => {
+    process.env.SHORT_TOKEN = 'https';
+    const masked = redactCredentialText('clone https://user:p/wsecret@git.example/acme/app');
+    expect(masked).toBe('clone [REDACTED]://***');
+  });
+});
+
+describe('redactLogLine', () => {
+  it('keeps the line valid JSON when a secret matches a number or an escape', () => {
+    process.env.DB_PASSWORD = '12345678';
+    process.env.SHORT_TOKEN = 'abc';
+    const line = `${JSON.stringify({
+      time: 912345678000,
+      port: 12345678,
+      msg: 'pw 12345678, abc',
+      tab: '\test1234',
+    })}\n`;
+    const masked = redactLogLine(line);
+    expect(JSON.parse(masked)).toEqual({
+      time: 912345678000,
+      port: '[REDACTED]',
+      msg: 'pw [REDACTED], abc',
+      tab: '\test1234',
+    });
+    expect(masked.endsWith('\n')).toBe(true);
   });
 
-  it('redacts an env value inside userinfo to a single marker', () => {
-    expect(
-      redact('https://glpat-abc123@gitlab.example.com/o/r', { GITLAB_TOKEN: 'glpat-abc123' })
-    ).toBe('https://[REDACTED]@gitlab.example.com/o/r');
+  it('masks a secret with a quote inside a JSON payload in the message', () => {
+    process.env.DB_PASSWORD = 'pass"word-123';
+    const line = `${JSON.stringify({ msg: `payload ${JSON.stringify({ p: 'pass"word-123' })}` })}\n`;
+    const masked = redactLogLine(line);
+    expect(masked.includes('word-123')).toBe(false);
+    expect(JSON.parse(masked)).toEqual({ msg: 'payload {"p":"[REDACTED]"}' });
   });
 
-  it('replaces regex metacharacters literally without matching lookalikes', () => {
-    const secret = 'token.a+[b](c)${d}^|?\\end';
-    expect(redact(`${secret} tokenXaabcccc`, { GH_TOKEN: secret })).toBe(
-      '[REDACTED] tokenXaabcccc'
-    );
+  it('returns a line without secrets unchanged', () => {
+    const line = '{"level":30,"msg":"plain"}\n';
+    expect(redactLogLine(line)).toBe(line);
   });
 });

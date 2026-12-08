@@ -21,26 +21,6 @@ import type { ChangeMergeState, WorkItemAnswer } from '@archon/adapters/forge-ho
 import { maskRemoteCredentials } from '@archon/paths/git-remote';
 import { getLog } from './api-route-kit';
 
-/**
- * A project remote as the cache keys hold it: masked as `git-remote.ts` masks a remote for
- * display, so no login, password or query reaches the file, and a remote without them keeps
- * its bytes. The route builds keys with it, and the loader re-keys what the file holds with it
- * (`rekeyed`), so one rule decides a key whatever rule the server that wrote the file used.
- */
-export function remoteKey(remote: string): string {
-  return maskRemoteCredentials(remote);
-}
-
-/**
- * A stored key re-keyed by today's `remoteKey`: the remote before the last `separator` (`#`
- * before an issue number, `|` before a change URL) is masked again. A key without one, such as
- * a change of a run (`run:<id>`), names no remote and is kept as it is.
- */
-function rekeyed(stored: string, separator: '#' | '|'): string {
-  const at = stored.lastIndexOf(separator);
-  return at < 0 ? stored : remoteKey(stored.slice(0, at)) + stored.slice(at);
-}
-
 /** One kept answer and when it settled, as the route's caches hold it. */
 export interface Kept<T> {
   value: T;
@@ -53,6 +33,10 @@ export interface Kept<T> {
  * this is far above what a real install reads; it bounds what a caller naming endless distinct
  * URLs or issue numbers can make the server, and its file, hold.
  */
+/** An issue's cache key: its project's remote, without credentials, and its number. */
+export const issueKey = (remote: string | null, number: number | string): string =>
+  `${maskRemoteCredentials(remote ?? '')}#${String(number)}`;
+
 export const ISSUES_KEPT = 5000;
 export const CHANGES_KEPT = 5000;
 
@@ -87,7 +71,7 @@ function boundByAge<T>(kept: Map<string, Kept<T>>, most: number): void {
   trim(kept, most);
 }
 
-const issueEntry = z.object({
+export const issueEntry = z.object({
   value: z.union([
     z.object({
       number: z.number().int().positive(),
@@ -100,7 +84,7 @@ const issueEntry = z.object({
   at: z.number(),
 });
 
-const changeEntry = z.object({
+export const changeEntry = z.object({
   value: z.object({
     url: z.string().nullable(),
     merged: z.union([z.boolean(), z.literal('unknown')]),
@@ -170,17 +154,17 @@ export function forgeAnswerFile(where: () => string): ForgeAnswerFile {
       return;
     }
     // An answer a request already settled is newer than the file's.
-    // A key holds its project's remote, which an older server kept with any credentials it
-    // carried or cleaned by another rule: the key is cleaned as the route cleans it, so the
-    // answer is kept and the credentials are never written back (#286).
+    // An issue is keyed by its project's remote, which an older server kept with any
+    // credentials it carried, or masked as `[REDACTED]@`: the key is rebuilt as the route
+    // builds it, so the answer is kept and the credentials are never written back (#286).
     for (const [stored, entry] of entries(parsed.issues, issueEntry)) {
-      const key = rekeyed(stored, '#');
+      const number = stored.lastIndexOf('#');
+      if (number < 0) continue;
+      const key = issueKey(stored.slice(0, number), stored.slice(number + 1));
       if (!issues.has(key)) issues.set(key, entry);
     }
-    for (const [stored, entry] of entries(parsed.changes, changeEntry)) {
-      const key = rekeyed(stored, '|');
+    for (const [key, entry] of entries(parsed.changes, changeEntry))
       if (!changes.has(key)) changes.set(key, entry);
-    }
     // A file another server wrote may hold more than this one keeps: the newest are kept.
     boundByAge(issues, ISSUES_KEPT);
     boundByAge(changes, CHANGES_KEPT);
