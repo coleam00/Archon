@@ -113,7 +113,8 @@ export function buildAttentionTool(ctx: AttentionToolContext): NativeTool {
       try {
         switch (action) {
           case 'list':
-            return await listItems(ctx, text(input.project));
+            // Untrimmed: the selector reaches the shared project resolver exactly as typed.
+            return await listItems(ctx, typeof input.project === 'string' ? input.project : '');
           case 'answer':
             return await answerItem(ctx, input);
           default:
