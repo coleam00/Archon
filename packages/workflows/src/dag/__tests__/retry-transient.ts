@@ -713,16 +713,18 @@ export function registerTransientTests() {
         });
         const store = createMockStore();
         let waiting = false;
+        let rejected = 0;
         store.getWorkflowRunStatus.mockImplementation(async () => {
           if (waiting) {
             waiting = false;
+            rejected++;
             throw new Error('database is locked');
           }
           return 'running';
         });
-        const createEvent = store.createWorkflowEvent;
-        store.createWorkflowEvent = mock(async event => {
-          await createEvent(event);
+        const persistEvent = store.persistWorkflowEvent;
+        store.persistWorkflowEvent = mock(async event => {
+          await persistEvent(event);
           if (event.event_type === 'node_retry_scheduled') waiting = true;
         });
         await executeDagWorkflow(
@@ -739,6 +741,8 @@ export function registerTransientTests() {
             },
           })
         );
+        // The first status read after the schedule is the wait's own, not the pre-attempt one.
+        expect(rejected).toBe(1);
         expect(calls).toBe(2);
         expect(store.failWorkflowRun).not.toHaveBeenCalled();
         expect(store.completeWorkflowRun).toHaveBeenCalled();

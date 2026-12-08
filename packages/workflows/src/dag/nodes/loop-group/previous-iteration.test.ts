@@ -24,7 +24,7 @@ import { liveSourceRoots } from '../../../workflow-source';
 import type { LoopGroupRun } from './loop-group-state';
 import { completeEscalatedResume } from './resume';
 import { createMockStore, createMockDeps, dagOptions, makeWorkflowRun } from '../../test-utils';
-import { restorePreviousIteration } from './previous-iteration';
+import { findInterruptedIteration, restorePreviousIteration } from './previous-iteration';
 import { NODE_STATE_EVENT_TYPES } from '../../../store';
 import { isNodeExecutionEventType } from '../../../node-record-reader';
 
@@ -163,19 +163,24 @@ for (const lifecycle of [
   });
 }
 
-test('a body node that retried within the iteration is restored from its completion', async () => {
+test('a body node waiting for its retry leaves its iteration interrupted and unfinished', async () => {
+  const group = event(outer, { status: 'started' }, undefined, 'outer.grp');
+  const groupInvocation = (group.data as { invocation: { id: string } }).invocation.id;
   const retry: WorkflowEventRow = {
     ...event(lineage, { status: 'failed', error: 'transient' }),
     event_type: 'node_retry_scheduled',
     data: { nodeId: 'work', retry_class: 'transient', retry_attempt: 1, delay_ms: 0 },
   };
   const rows = [
+    group,
+    event(lineage, { status: 'started' }),
     event(lineage, { status: 'failed', error: 'transient' }),
     retry,
-    event(),
-    event([...outer, { groupId: 'grp', iteration: 2 }]),
   ];
-  expect((await restorePreviousIteration(fixture(rows).run)).get('work')?.output).toBe('first');
+  expect(await findInterruptedIteration(fixture(rows).run, groupInvocation)).toEqual({
+    iteration: 1,
+    finished: false,
+  });
 });
 
 test('missing, legacy and invalid history fail instead of inventing emptiness', async () => {

@@ -1213,6 +1213,10 @@ describe('workflow-events', () => {
             data: { node_output: 'old', tokens: { input: 10, output: 1 }, cost_usd: 2 },
           },
           { step_name: 'consumer', event_type: 'node_started', data: {} },
+          // A retry follows its attempt's failure; without it the failure would be the latest state.
+          ...(eventType === 'node_retry_scheduled'
+            ? [{ step_name: 'consumer', event_type: 'node_failed', data: { error: 'reset' } }]
+            : []),
           { step_name: 'consumer', event_type: eventType, data: { node_output: 'latest' } },
         ];
         // Model the real SQL selection: returning every mocked row would miss an omitted kind.
@@ -1226,6 +1230,7 @@ describe('workflow-events', () => {
           expected[eventType].cached ? { output: 'latest' } : undefined
         );
         expect(snapshot.unresolvedNodeStarts.has('consumer')).toBe(expected[eventType].active);
+        expect(snapshot.failedNodes.has('consumer')).toBe(eventType === 'node_failed');
         expect(snapshot.tokens).toEqual({ input: 10, output: 1 });
         expect(snapshot.costUsd).toBe(2);
       }

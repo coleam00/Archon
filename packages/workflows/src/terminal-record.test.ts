@@ -1013,10 +1013,12 @@ describe('why a run that ended needs a look', () => {
 
 describe('a scheduled retry', () => {
   const retry = (step: string) =>
+    // A field this build does not know, as a newer writer may add: the row still reads.
     node('node_retry_scheduled', step, {
       nodeId: step,
       retry_class: 'transient',
       retry_attempt: 1,
+      written_by_newer_archon: { reason: 'x' },
     });
   const attempt = (step: string, loopPath: Frame[] = []) => [
     invocation('node_started', step, loopPath),
