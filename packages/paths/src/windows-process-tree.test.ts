@@ -159,7 +159,8 @@ describe('terminateWindowsTree', () => {
 });
 
 describe.skipIf(process.platform !== 'win32')('readWindowsProcesses', () => {
-  test('lists a child with this process as its parent and a creation time', async () => {
+  test('lists a child with this process as its parent and the time it was created', async () => {
+    const spawnedAt = Date.now();
     const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], {
       stdio: 'ignore',
       windowsHide: true,
@@ -174,6 +175,9 @@ describe.skipIf(process.platform !== 'win32')('readWindowsProcesses', () => {
       expect(typeof self?.created).toBe('bigint');
       expect(typeof listed?.created).toBe('bigint');
       expect((listed?.created ?? 0n) >= (self?.created ?? 0n)).toBe(true);
+      // Created between the spawn and the listing, not merely ordered: a read that returns
+      // zero for every process passes an ordering check and pins nothing.
+      expect((listed?.created ?? 0n) >= toFileTime(spawnedAt)).toBe(true);
       expect(takenAt >= (listed?.created ?? 0n)).toBe(true);
     } finally {
       child.kill();

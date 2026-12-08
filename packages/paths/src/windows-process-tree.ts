@@ -170,17 +170,15 @@ function openKernel32() {
 
 let kernel32: ReturnType<typeof openKernel32> | undefined;
 
-/** The creation time of the process `handle` holds, or null when it cannot be read. */
+/**
+ * The creation time of the process `handle` holds, or null when it cannot be read. The four
+ * FILETIMEs go into one typed array through pointer offsets: passed as separate Buffer
+ * subarrays, the creation time came back zero on Windows CI, which pinned nothing.
+ */
 function handleCreationTime(k: ReturnType<typeof openKernel32>, handle: bigint): bigint | null {
-  const times = Buffer.alloc(32);
-  const ok = k.GetProcessTimes(
-    handle,
-    ptr(times),
-    ptr(times.subarray(8)),
-    ptr(times.subarray(16)),
-    ptr(times.subarray(24))
-  );
-  return ok === 0 ? null : times.readBigUInt64LE(0);
+  const times = new BigUint64Array(4);
+  const ok = k.GetProcessTimes(handle, ptr(times), ptr(times, 8), ptr(times, 16), ptr(times, 24));
+  return ok === 0 ? null : times[0];
 }
 
 /** A process's creation time, or null when it cannot be opened to read it. */
