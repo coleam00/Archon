@@ -170,17 +170,8 @@ function resolveInvoked(
   }
 }
 
-/** The scope a preflight walk starts from: only the provider is known. */
-function workflowProviderScope(workflowProvider: string | undefined): WorkflowModelScope {
-  return {
-    provider: workflowProvider,
-    providerOrigin: 'workflow',
-    model: undefined,
-    preset: undefined,
-    tier: undefined,
-    effort: undefined,
-  };
-}
+/** Where a run's preflight walk starts: the scope, defaults and profile dispatch resolves with. */
+export type RunModelStart = Pick<ProviderWalkStart, 'scope' | 'assistantModels' | 'aiProfile'>;
 
 /**
  * Visit every provider-invoking node with its resolved provider, throwing as the run
@@ -190,24 +181,14 @@ function workflowProviderScope(workflowProvider: string | undefined): WorkflowMo
  */
 export function visitProviderInvokingNodes(
   nodes: readonly (DagNode | IncludeDirective)[],
-  workflowProvider: string | undefined,
-  aiProfile: ResolvedAiProfile | undefined,
+  start: RunModelStart,
   visit: (node: DagNode, provider: string) => void
 ): void {
-  walkProviderInvokingNodes(
-    nodes,
-    {
-      scope: workflowProviderScope(workflowProvider),
-      assistantModels: {},
-      aiProfile,
-      persistSessions: false,
-    },
-    ({ node, resolved }) => {
-      if (!resolved.ok) throw resolved.error;
-      const { provider } = resolved.resolution;
-      if (provider !== undefined) visit(node, provider);
-    }
-  );
+  walkProviderInvokingNodes(nodes, { ...start, persistSessions: false }, ({ node, resolved }) => {
+    if (!resolved.ok) throw resolved.error;
+    const { provider } = resolved.resolution;
+    if (provider !== undefined) visit(node, provider);
+  });
 }
 
 /**
@@ -221,11 +202,10 @@ export function visitProviderInvokingNodes(
 export function collectContainerIncompatibleProviders(
   providers: ProviderRegistry,
   nodes: readonly DagNode[],
-  workflowProvider: string | undefined,
-  aiProfile?: ResolvedAiProfile
+  start: RunModelStart
 ): Set<string> {
   const incompatible = new Set<string>();
-  visitProviderInvokingNodes(nodes, workflowProvider, aiProfile, (_node, provider) => {
+  visitProviderInvokingNodes(nodes, start, (_node, provider) => {
     const descriptor = providers.get(provider);
     if (descriptor && !descriptor.capabilities.containerExec) incompatible.add(provider);
   });
@@ -247,11 +227,10 @@ export interface ScopedCapabilityMismatch {
 export function collectScopedCapabilityMismatches(
   providers: ProviderRegistry,
   nodes: readonly DagNode[],
-  workflowProvider: string | undefined,
-  aiProfile?: ResolvedAiProfile
+  start: RunModelStart
 ): ScopedCapabilityMismatch[] {
   const mismatches: ScopedCapabilityMismatch[] = [];
-  visitProviderInvokingNodes(nodes, workflowProvider, aiProfile, (node, provider) => {
+  visitProviderInvokingNodes(nodes, start, (node, provider) => {
     const descriptor = providers.get(provider);
     if (!descriptor) return;
     const capabilities = unsupportedScopedCapabilities(node, descriptor.capabilities);
@@ -285,11 +264,10 @@ export type StrictSchemaViolation = PreparedStrictSchemaIssue & {
 export function collectStrictSchemaViolations(
   providers: ProviderRegistry,
   nodes: readonly (DagNode | IncludeDirective)[],
-  workflowProvider: string | undefined,
-  aiProfile?: ResolvedAiProfile
+  start: RunModelStart
 ): StrictSchemaViolation[] {
   const violations: StrictSchemaViolation[] = [];
-  visitProviderInvokingNodes(nodes, workflowProvider, aiProfile, (node, provider) => {
+  visitProviderInvokingNodes(nodes, start, (node, provider) => {
     if (!providers.get(provider)?.capabilities.requiresAllPropertiesRequired) return;
     // Only nodes whose output_format is enforced by the engine — gate/loop_group
     // schemas are inert even when present, so their issues cost nothing.
@@ -382,16 +360,10 @@ function collectScopedNamedResumeProblems(
 export function assertRunCapabilities(
   providers: ProviderRegistry,
   workflow: Pick<ResolvedWorkflow, 'name' | 'nodes' | 'persist_sessions'>,
-  workflowProvider: string | undefined,
-  aiProfile: ResolvedAiProfile | undefined,
+  start: RunModelStart,
   execContext: ExecutionContext
 ): void {
-  const capabilityMismatches = collectScopedCapabilityMismatches(
-    providers,
-    workflow.nodes,
-    workflowProvider,
-    aiProfile
-  );
+  const capabilityMismatches = collectScopedCapabilityMismatches(providers, workflow.nodes, start);
   if (capabilityMismatches.length > 0) {
     throw new Error(scopedCapabilityMismatchMessage(capabilityMismatches));
   }
@@ -399,12 +371,7 @@ export function assertRunCapabilities(
   const resolvedProviders = new Map<DagNode, string>();
   walkProviderInvokingNodes(
     workflow.nodes,
-    {
-      scope: workflowProviderScope(workflowProvider),
-      assistantModels: {},
-      aiProfile,
-      persistSessions: workflow.persist_sessions === true,
-    },
+    { ...start, persistSessions: workflow.persist_sessions === true },
     ({ node, resolved, persistSessionsDefault }) => {
       const provider = resolved.ok ? resolved.resolution.provider : undefined;
       const descriptor = provider === undefined ? undefined : providers.get(provider);
@@ -427,12 +394,7 @@ export function assertRunCapabilities(
   if (resumeProblem) throw new Error(resumeProblem.message);
 
   if (execContext.kind === 'container') {
-    const incompatible = collectContainerIncompatibleProviders(
-      providers,
-      workflow.nodes,
-      workflowProvider,
-      aiProfile
-    );
+    const incompatible = collectContainerIncompatibleProviders(providers, workflow.nodes, start);
     if (incompatible.size > 0) {
       const list = [...incompatible].sort().join(', ');
       throw new Error(
@@ -443,12 +405,7 @@ export function assertRunCapabilities(
     }
   }
 
-  const violations = collectStrictSchemaViolations(
-    providers,
-    workflow.nodes,
-    workflowProvider,
-    aiProfile
-  );
+  const violations = collectStrictSchemaViolations(providers, workflow.nodes, start);
   if (violations.length === 0) return;
   const [first] = violations;
   const more = violations.length > 1 ? ` (+${violations.length - 1} more)` : '';

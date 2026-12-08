@@ -11,7 +11,10 @@ import {
   mockClaudeCapabilities,
   mockGetAgentProviderDag,
   mockSendQueryDag,
+  minimalConfig,
 } from '../../../test-utils';
+import { buildAiProfile } from '../../../../model-validation';
+import { namedResumeProblem } from '../../../../schemas';
 import { executeDagWorkflow } from '../../../../dag-executor';
 import type { DagNode, WorkflowRun } from '../../../../schemas';
 import type { WorkflowDeps } from '../../../../deps';
@@ -431,6 +434,97 @@ export function registerProviderThreadingTests() {
       expect('sessionProvider' in pauseCtx).toBe(true);
       expect(pauseCtx.sessionId).toBeNull();
       expect(pauseCtx.sessionProvider).toBeNull();
+    });
+  });
+  describe('executeDagWorkflow -- a named resume across resolved providers', () => {
+    let testDir: string;
+
+    beforeEach(async () => {
+      testDir = join(
+        tmpdir(),
+        `dag-resume-pair-${Date.now()}-${Math.random().toString(36).slice(2)}`
+      );
+      await mkdir(testDir, { recursive: true });
+      mockSendQueryDag.mockClear();
+      mockGetAgentProviderDag.mockClear();
+      mockGetAgentProviderDag.mockImplementation(() => ({
+        sendQuery: mockSendQueryDag,
+        checkCredential: async () => ({ state: 'not_checked' as const, source: 'native' as const }),
+        getType: () => 'claude',
+        getCapabilities: mockClaudeCapabilities,
+      }));
+      mockSendQueryDag.mockImplementation(async function* (prompt) {
+        yield { type: 'agent_message_chunk', text: `done ${prompt}` };
+        yield { type: 'result', sessionId: `session-${prompt}` };
+      });
+    });
+
+    afterEach(async () => {
+      await removeTempTree(testDir);
+    });
+
+    /** Run `a` then `b`, which resumes `a`, under an install whose `large` tier names `largeProvider`. */
+    function runPair(
+      a: Partial<DagNode>,
+      b: Partial<DagNode>,
+      largeProvider: string,
+      config = minimalConfig
+    ): Promise<unknown> {
+      const largeModel = largeProvider === 'codex' ? 'gpt-5.1' : 'sonnet';
+      return executeDagWorkflow(
+        dagOptions({
+          deps: createMockDeps(),
+          cwd: testDir,
+          config,
+          aiProfile: buildAiProfile('claude', {
+            repoTiers: { large: { provider: largeProvider, model: largeModel } },
+          }),
+          workflow: {
+            name: 'resume-pair',
+            nodes: [
+              { id: 'a', kind: 'agent', source: { kind: 'inline', prompt: 'a' }, ...a } as DagNode,
+              {
+                id: 'b',
+                kind: 'agent',
+                source: { kind: 'inline', prompt: 'b' },
+                depends_on: ['a'],
+                context: { resume: 'a' },
+                ...b,
+              } as DagNode,
+            ],
+          },
+          workflowRun: makeWorkflowRun('resume-pair-run'),
+        })
+      );
+    }
+
+    /** The session each provider call resumed, by prompt. */
+    function resumedSessions(): Record<string, string | undefined> {
+      return Object.fromEntries(
+        mockSendQueryDag.mock.calls.map(([prompt, , resumeSessionId]) => [prompt, resumeSessionId])
+      );
+    }
+
+    it('refuses the run before the source runs when a tier moves the source to another provider', async () => {
+      await expect(runPair({ model: 'large' }, {}, 'codex')).rejects.toThrow(
+        namedResumeProblem('b', "'a'", 'codex', 'claude', mockClaudeCapabilities())
+      );
+      expect(mockSendQueryDag).not.toHaveBeenCalled();
+    });
+
+    it('runs a declared mismatch the tier resolves to one provider, and the consumer forks the source', async () => {
+      await runPair({ provider: 'codex', model: 'large' }, { provider: 'claude' }, 'claude');
+
+      expect(resumedSessions()).toEqual({ a: undefined, b: 'session-a' });
+    });
+
+    it("runs a pair an assistant's default model resolves to one provider", async () => {
+      await runPair({ provider: 'codex' }, {}, 'claude', {
+        ...minimalConfig,
+        assistants: { claude: {}, codex: { model: 'large' } },
+      });
+
+      expect(resumedSessions()).toEqual({ a: undefined, b: 'session-a' });
     });
   });
 }

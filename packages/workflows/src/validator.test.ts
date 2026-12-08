@@ -31,7 +31,7 @@ import type { WorkflowDefinition, DagNode } from './schemas';
 import { dagNodeSchema, namedResumeProblem } from './schemas';
 import { discoverWorkflows } from './workflow-discovery';
 import { assertRunCapabilities } from './dag/capability-preflight';
-import { makeTestWorkflow } from './test-utils';
+import { makeTestWorkflow, runStart as providerRunStart } from './test-utils';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { formatPackagedResourceReference } from './packaged-workflow';
 import { writeFakeBundle } from './test-fake-bundle';
@@ -2288,8 +2288,7 @@ describe('validateWorkflowResources — what the run decides about the resolved 
       assertRunCapabilities(
         registry,
         workflow,
-        provider,
-        buildAiProfile(provider, { repoAliases: aliases }),
+        providerRunStart(provider, buildAiProfile(provider, { repoAliases: aliases })),
         { kind: 'host' }
       );
     return { issues, runStart };
@@ -2491,8 +2490,10 @@ describe('validateWorkflowResources — what the run decides about the resolved 
         assertRunCapabilities(
           registry,
           workflow,
-          'claude',
-          buildAiProfile('claude', { repoTiers: tiers, repoAliases: aliases }),
+          providerRunStart(
+            'claude',
+            buildAiProfile('claude', { repoTiers: tiers, repoAliases: aliases })
+          ),
           { kind: 'host' }
         );
       return { issues, runStart };
