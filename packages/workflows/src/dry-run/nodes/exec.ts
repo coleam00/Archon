@@ -2,7 +2,7 @@ import { scriptInvocation } from '../../script-invocation';
 import { bashInvocation } from '../../bash-invocation';
 import { mkdir } from 'node:fs/promises';
 import { resolveBashPath } from '@archon/git';
-import { certifyExecOutput } from '../../dag/nodes/exec/exec-output';
+import { certifyExecOutput, execNodeLabel } from '../../dag/nodes/exec/exec-output';
 import {
   discoverScriptsForCwd,
   resolveNamedScript,
@@ -120,7 +120,7 @@ function codeNodeFailure(
   cwd: string,
   err: RawSubprocessRejection
 ): string {
-  const label = `${node.runtime === 'sh' ? 'Bash' : 'Script'} node '${node.id}'`;
+  const label = execNodeLabel(node);
   if (isSubprocessTimeout(err))
     return `${label} timed out after ${String(node.timeout ?? 300_000)}ms`;
   const spawnFailure = hostSpawnFailure({ kind: 'host' }, err);

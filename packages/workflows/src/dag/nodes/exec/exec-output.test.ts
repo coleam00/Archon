@@ -1484,3 +1484,108 @@ describe('exec result contracts (#2453)', () => {
     expect(prompts).toEqual(['raw=[  not json  ]']);
   });
 });
+
+// Both kinds run, fail and complete through one runner (exec-run.ts). Fed the same
+// subprocess result, a bash node and a script node must write the same record.
+describe('bash and script nodes record one subprocess result the same way', () => {
+  let testDir: string;
+
+  beforeEach(async () => {
+    testDir = join(
+      tmpdir(),
+      `dag-exec-parity-${Date.now()}-${Math.random().toString(36).slice(2)}`
+    );
+    await mkdir(testDir, { recursive: true });
+  });
+
+  afterEach(async () => {
+    await removeTempTree(testDir);
+  });
+
+  const NODE_IDENTITY_KEYS = new Set([
+    'id',
+    'startedAt',
+    'sampledAt',
+    'durationMs',
+    'duration_ms',
+    'type',
+    'runtime',
+  ]);
+  const rejection = (fields: Record<string, unknown>): Error =>
+    Object.assign(new Error('Command failed: run\nboom on stderr'), {
+      stdout: 'partial out',
+      stderr: 'boom on stderr',
+      ...fields,
+    });
+
+  // Each failure row pins the kind both nodes recorded before the runner was shared.
+  it.each([
+    ['success', { resolved: 'done\n' }, undefined],
+    ['a non-zero exit', { rejected: { code: 2, killed: false } }, 'exec_failed'],
+    ['a timeout', { rejected: { code: null, killed: true, timedOut: true } }, 'timeout'],
+    ['a signal', { rejected: { code: null, killed: false, signal: 'SIGKILL' } }, 'exec_failed'],
+    ['a cancellation', { rejected: { cancelled: true, signal: 'SIGTERM' } }, 'cancelled'],
+    ['invalid structured output', { resolved: 'not json', outputFormat: true }, 'output_contract'],
+  ] as const)('for %s', async (_case, outcome, failureKind) => {
+    const eventType = failureKind === undefined ? 'node_completed' : 'node_failed';
+    const runSpy = spyOn(subprocess, 'runSubprocess').mockImplementation(async () => {
+      if ('rejected' in outcome) throw rejection(outcome.rejected);
+      return { stdout: outcome.resolved, stderr: '', credentialValues: [] };
+    });
+    const recorded = async (node: DagNode): Promise<Record<string, unknown> | undefined> => {
+      const store = createMockStore();
+      await executeDagWorkflow(
+        dagOptions({
+          deps: createMockDeps(store),
+          cwd: testDir,
+          workflow: { name: 'exec-parity', nodes: [node] },
+          workflowRun: makeWorkflowRun(`exec-parity-${node.id}`),
+        })
+      );
+      const data = store.createWorkflowEvent.mock.calls
+        .map(([event]) => event as { event_type: string; data?: Record<string, unknown> })
+        .find(event => event.event_type === eventType)?.data;
+      if (data === undefined) return undefined;
+      // Drop what differs by design: the run's ids and clock and the node's own kind
+      // (`type`, `runtime`, which only a script record carries at its top level). Mask the
+      // 'Bash'/'Script' word in its label.
+      const masked = JSON.stringify(data, (key, value: unknown) =>
+        NODE_IDENTITY_KEYS.has(key) ? undefined : value
+      ).replaceAll(/\b(Bash|Script) node\b/g, '<Kind> node');
+      return JSON.parse(masked) as Record<string, unknown>;
+    };
+    const outputFormat =
+      'outputFormat' in outcome
+        ? { output_format: { type: 'object', properties: { ok: { type: 'boolean' } } } }
+        : {};
+
+    try {
+      const bash = await recorded({
+        id: 'run',
+        kind: 'exec',
+        runtime: 'sh',
+        script: 'echo run',
+        ...outputFormat,
+      });
+      const script = await recorded({
+        id: 'run',
+        kind: 'exec',
+        runtime: 'bun',
+        script: 'console.log(1)',
+        ...outputFormat,
+      });
+      expect(bash).toBeDefined();
+      expect(script).toEqual(bash);
+      expect(bash?.failure_kind).toBe(failureKind);
+      // The Python bytecode flag is script-only: it is in the bag Archon hands the script's
+      // subprocess and absent from the bash one (the host env is merged later, below this stub).
+      const archonEnv = (input: string) =>
+        runSpy.mock.calls.find(call => call[3].input === input)?.[3].env;
+      expect(archonEnv('echo run')).toBeDefined();
+      expect(archonEnv('echo run')).not.toHaveProperty('PYTHONDONTWRITEBYTECODE');
+      expect(archonEnv('console.log(1)')).toHaveProperty('PYTHONDONTWRITEBYTECODE', '1');
+    } finally {
+      runSpy.mockRestore();
+    }
+  });
+});
