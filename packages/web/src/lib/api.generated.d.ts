@@ -4610,62 +4610,6 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
-  '/api/commands': {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    /** List available command names for the workflow node palette */
-    get: {
-      parameters: {
-        query?: {
-          cwd?: string;
-        };
-        header?: never;
-        path?: never;
-        cookie?: never;
-      };
-      requestBody?: never;
-      responses: {
-        /** @description OK */
-        200: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['CommandListResponse'];
-          };
-        };
-        /** @description Bad request */
-        400: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-        /** @description Server error */
-        500: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            'application/json': components['schemas']['Error'];
-          };
-        };
-      };
-    };
-    put?: never;
-    post?: never;
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
   '/api/runs/{runId}/artifacts': {
     parameters: {
       query?: never;
@@ -15112,13 +15056,6 @@ export interface components {
     DeleteWorkflowResponse: {
       deleted: boolean;
       name: string;
-    };
-    CommandListResponse: {
-      commands: components['schemas']['CommandEntry'][];
-    };
-    CommandEntry: {
-      name: string;
-      source: components['schemas']['WorkflowSource'];
     };
     ListArtifactsResponse: {
       files: components['schemas']['ArtifactFile'][];
