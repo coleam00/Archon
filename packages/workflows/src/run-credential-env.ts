@@ -377,14 +377,19 @@ export async function layerRunCredentials(
 ): Promise<void> {
   const { prepared, executionUserId } = dispatch;
   const { config, dbEnvVars } = prepared;
+  // Only App mode reads the codebase here; one read serves the App token and the folder helper.
+  const codebase =
+    deps.githubApp && run.codebaseId
+      ? ((await deps.store.getCodebase(run.codebaseId)) ?? undefined)
+      : undefined;
   Object.assign(
     config,
-    await resolveWorkflowGithubEnvironment(deps, run.codebaseId, executionUserId, config)
+    await resolveWorkflowGithubEnvironment(deps, codebase, executionUserId, config)
   );
   const protectedEnvKeys = new Set(config.protectedEnvKeys);
   const gitCredential = deps.githubApp ? await bindRunGitCredential(deps, run.runId) : undefined;
   if (gitCredential !== undefined) {
-    const helper = await folderCredentialHelperEnv(deps, run.codebaseId, config.envVars);
+    const helper = await folderCredentialHelperEnv(deps, codebase, config.envVars);
     config.envVars = { ...config.envVars, [GIT_CREDENTIAL_ENV_KEY]: gitCredential, ...helper };
     for (const key of [GIT_CREDENTIAL_ENV_KEY, ...Object.keys(helper)]) protectedEnvKeys.add(key);
   }
@@ -434,15 +439,14 @@ export async function layerRunCredentials(
  */
 async function folderCredentialHelperEnv(
   deps: WorkflowDeps,
-  codebaseId: string | undefined,
+  codebase: WorkflowGithubCodebaseRecord | undefined,
   envVars: Record<string, string> | undefined
 ): Promise<Record<string, string>> {
   const app = deps.githubApp;
-  if (!app || !codebaseId || envVars?.GH_TOKEN !== undefined) return {};
-  const codebase = await deps.store.getCodebase(codebaseId);
-  const project = codebase ? githubAppProject(codebase) : null;
+  if (!app || !codebase || envVars?.GH_TOKEN !== undefined) return {};
+  const project = githubAppProject(codebase);
   if (project?.kind !== 'folder' || !(await app.folderHasTokenReach(project.slug))) return {};
-  getLog().debug({ codebaseId }, 'workflow.folder_git_credential_helper_registered');
+  getLog().debug({ codebaseId: codebase.id }, 'workflow.folder_git_credential_helper_registered');
   return archonCredentialHelperEnv(app.installCredentialHelper(), { ...process.env, ...envVars });
 }
 

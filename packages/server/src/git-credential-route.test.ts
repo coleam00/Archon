@@ -1,6 +1,7 @@
 import { describe, expect, mock, spyOn, test } from 'bun:test';
 import { OpenAPIHono } from '@hono/zod-openapi';
 import { parseGitHubHost } from '@archon/git';
+import { createGitHubAppAuthProvider } from '@archon/core';
 import { OutsideTokenReachError } from '@archon/core/github-auth/errors';
 import {
   type GitHubTokenProject,
@@ -101,10 +102,51 @@ describe('/internal/git-credential', () => {
 
   test("a folder run's credential reaches the repositories its project lists", async () => {
     const folder = { kind: 'folder' as const, slug: 'services' };
-    const { ask, getProjectToken } = serve(undefined, { ...runRow('running'), project: folder });
+    const { ask } = serve(undefined, { ...runRow('running'), project: folder });
     const answered = await ask(request('acme/billing', formatGitCredential(run)));
     expect(await answered.json()).toEqual({ token: 'ghs_services_billing' });
-    expect(getProjectToken).toHaveBeenCalledWith(folder, { owner: 'acme', repo: 'billing' });
+  });
+
+  test('a folder run whose project has no entry is refused by the real reach, before GitHub', async () => {
+    // The real provider: a folder project's reach is only its entry, and without one it is
+    // empty (`tokenReachFor`). The key is a placeholder; a GitHub call would fail the test.
+    const provider = createGitHubAppAuthProvider(
+      {
+        appId: '1',
+        slug: 'archon-test',
+        privateKey: 'placeholder',
+        apiBaseUrl: 'https://api.github.com',
+      },
+      async () => []
+    );
+    const host = parseGitHubHost('https://github.com');
+    if (!host) throw new Error('bad fixture host');
+    const app = new OpenAPIHono();
+    registerGitCredentialRoute(
+      app,
+      {
+        github: {
+          getGitHubHost: () => host,
+          getProjectToken: (project, requested) => provider.getProjectToken(project, requested),
+        },
+        readRun: async () => ({
+          ...runRow('running'),
+          project: { kind: 'folder', slug: 'services' },
+        }),
+      },
+      hashGitCredentialSecret(engine.secret)
+    );
+    const fetchSpy = spyOn(globalThis, 'fetch');
+    try {
+      const answered = await app.request('/internal/git-credential', {
+        method: 'POST',
+        body: JSON.stringify(request('acme/api', formatGitCredential(run))),
+      });
+      expect(answered.status).toBe(403);
+      expect(fetchSpy).not.toHaveBeenCalled();
+    } finally {
+      fetchSpy.mockRestore();
+    }
   });
 
   test.each([
