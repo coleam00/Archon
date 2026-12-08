@@ -149,6 +149,9 @@ mock.module('../../db/sessions', () => ({
 }));
 
 mock.module('../../handlers/command-handler', () => ({
+  // Background dispatch never routes a slash command.
+  CHAT_COMMANDS: [],
+  findChatCommand: mock(() => undefined),
   handleCommand: mock(() => Promise.resolve({ message: '', modified: false, success: true })),
 }));
 

@@ -190,7 +190,12 @@ export function decisionReason(
     workflow: stop.stoppedIn.workflow,
     pack: null,
   };
-  return stopReason(stop, `${stage} ended ${how(stopped, stop.stoppedIn.outcome)}`);
+  return stopReason(
+    stop,
+    stop.cancelled === true
+      ? `${stage} was cancelled`
+      : `${stage} ended ${how(stopped, stop.stoppedIn.outcome)}`
+  );
 }
 
 /**

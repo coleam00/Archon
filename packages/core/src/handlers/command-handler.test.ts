@@ -1,6 +1,6 @@
 // @archon-test-isolated
 import { describe, test, expect, beforeEach, afterAll } from 'bun:test';
-import { handleCommand } from './command-handler';
+import { CHAT_COMMANDS, handleCommand } from './command-handler';
 import {
   operator,
   EMPTY_DASHBOARD_COUNTS,
@@ -25,6 +25,24 @@ describe('CommandHandler', () => {
   // Clean up spies after all tests in this file to prevent contamination
   afterAll(() => {
     restoreSpies();
+  });
+
+  test('the router accepts exactly the shipped chat commands', () => {
+    // An independent baseline: adding or removing a chat command is a deliberate edit here.
+    expect(CHAT_COMMANDS.map(c => c.name).sort()).toEqual([
+      'commands',
+      'detach-project',
+      'help',
+      'init',
+      'register-project',
+      'remove-project',
+      'reset',
+      'setproject',
+      'status',
+      'update-project',
+      'workflow',
+      'worktree',
+    ]);
   });
 
   describe('handleCommand', () => {

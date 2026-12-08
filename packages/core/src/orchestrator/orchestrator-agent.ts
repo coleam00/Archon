@@ -65,14 +65,7 @@ import {
   loadWorkflowResultContext,
   reportWorkspaceSync,
 } from './chat-context';
-import {
-  handleDetachProject,
-  handleRegisterProject,
-  handleRemoveProject,
-  handleSetProject,
-  handleUpdateProject,
-  registerProject,
-} from './project-commands';
+import { registerProject } from './project-commands';
 import * as messageDb from '../db/messages';
 import {
   continueResolvedGateRun,
@@ -83,6 +76,20 @@ import {
 
 /** A message whose sender is known, or who has none by design. */
 type MessageContext = HandleMessageContext & { readonly actor: StartActor };
+
+/**
+ * The chat command a message invokes, if any. A named workflow start invokes none:
+ * its message is the run's input, never a command.
+ */
+function chatCommandOf(
+  trimmedMessage: string,
+  workflowName: string | undefined
+): { command: commandHandler.ChatCommand; args: string[] } | undefined {
+  if (workflowName !== undefined || !trimmedMessage.startsWith('/')) return undefined;
+  const { command, args } = parseSlashCommand(trimmedMessage);
+  const entry = commandHandler.findChatCommand(command);
+  return entry && { command: entry, args };
+}
 
 // ─── Main Handler ───────────────────────────────────────────────────────────
 
@@ -118,18 +125,15 @@ export async function handleMessage(
     const userId = executionUserIdOf(actor);
     getLog().debug({ conversationId, userId }, 'orchestrator_message_received');
 
-    const parsed =
-      workflowName === undefined && trimmedMessage.startsWith('/')
-        ? parseSlashCommand(message)
-        : undefined;
-    if (parsed?.command === 'detach-project') {
-      const reply = await handleDetachProject(
+    const invoked = chatCommandOf(trimmedMessage, workflowName);
+    if (invoked?.command.phase === 'before-conversation') {
+      const result = await invoked.command.handler({
         platform,
         conversationId,
-        parsed.args,
-        parentConversationId
-      );
-      await platform.sendMessage(conversationId, reply);
+        args: invoked.args,
+        parentConversationId,
+      });
+      await platform.sendMessage(conversationId, result.message);
       return;
     }
 
@@ -160,7 +164,7 @@ export async function handleMessage(
         conversationId,
         message,
         conversation,
-        parsed,
+        invoked?.command,
         context
       )
     ) {
@@ -495,7 +499,7 @@ async function handleDeterministicCommand(
   conversationId: string,
   message: string,
   conversation: Conversation,
-  parsed: ReturnType<typeof parseSlashCommand> | undefined,
+  command: commandHandler.ChatCommand | undefined,
   context: MessageContext
 ): Promise<boolean> {
   const { actor, isolationHints, workflowName } = context;
@@ -536,50 +540,8 @@ async function handleDeterministicCommand(
     );
     return true;
   }
-  if (!parsed) return false;
-  const { command } = parsed;
-  const deterministicCommands = [
-    'help',
-    'status',
-    'reset',
-    'workflow',
-    'register-project',
-    'update-project',
-    'remove-project',
-    'setproject',
-    'commands',
-    'init',
-    'worktree',
-  ];
-
-  if (!deterministicCommands.includes(command)) return false;
-  getLog().debug({ command, conversationId }, 'deterministic_command');
-  if (command === 'register-project') {
-    const result = await handleRegisterProject(message);
-    await platform.sendMessage(conversationId, result);
-    return true;
-  }
-
-  if (command === 'update-project') {
-    const result = await handleUpdateProject(message);
-    await platform.sendMessage(conversationId, result);
-    return true;
-  }
-
-  if (command === 'remove-project') {
-    const result = await handleRemoveProject(message);
-    await platform.sendMessage(conversationId, result);
-    return true;
-  }
-
-  if (command === 'setproject') {
-    // Pass the full Conversation — handleSetProject updates by the DB
-    // primary key (conversation.id, not the platform conversation id)
-    // and needs the prior cwd/isolation state for the detach note.
-    const result = await handleSetProject(message, conversation);
-    await platform.sendMessage(conversationId, result);
-    return true;
-  }
+  if (!command) return false;
+  getLog().debug({ command: command.name, conversationId }, 'deterministic_command');
 
   await deliverCommandResult(
     await commandHandler.handleCommand(conversation, message, actor, platform)
@@ -619,7 +581,7 @@ async function refuseMissingCwdOverride(
       );
       // The recovery advice branches on whether a worktree is still attached,
       // because `/worktree remove` hard-returns "This conversation is not using
-      // a worktree." when `isolation_env_id` is null (command-handler.ts:428).
+      // a worktree." when `isolation_env_id` is null (commands/worktree.ts removeWorktree).
       // That state is reachable, not hypothetical: the `stale_cleaned` branch in
       // validateAndResolveIsolation (dispatch/isolation-resolver.ts) clears
       // `isolation_env_id` and leaves `cwd` set, so a workflow run can strand a

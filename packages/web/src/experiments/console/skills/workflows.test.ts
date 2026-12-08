@@ -45,7 +45,8 @@ describe('getWorkflowGraph', () => {
     globalThis.fetch = originalFetch;
   });
 
-  test('projects wait nodes as wait rather than prompt', async () => {
+  test('draws each node under the kind the server serves', async () => {
+    // The list route sends normalized engine nodes with their closed kind under `kind`.
     globalThis.fetch = ((_input: RequestInfo | URL, _init?: RequestInit) =>
       Promise.resolve(
         new Response(
@@ -53,9 +54,14 @@ describe('getWorkflowGraph', () => {
             workflows: [
               {
                 workflow: {
-                  name: 'await-checks',
-                  description: 'waits for checks',
-                  nodes: [{ id: 'checks', wait: { event: 'checks.complete', deadline_ms: 1000 } }],
+                  name: 'deliver',
+                  description: 'delivers',
+                  nodes: [
+                    { id: 'sh', kind: 'bash', script: 'true', runtime: 'sh' },
+                    { id: 'child', kind: 'workflow', workflow: 'other', depends_on: ['sh'] },
+                    { id: 'rounds', kind: 'loop_group', depends_on: ['child'] },
+                    { id: 'fan', kind: 'compose_fan_out', include: 'body', depends_on: ['sh'] },
+                  ],
                 },
                 source: 'project',
               },
@@ -65,8 +71,11 @@ describe('getWorkflowGraph', () => {
         )
       )) as typeof fetch;
 
-    await expect(getWorkflowGraph('await-checks')).resolves.toEqual([
-      { id: 'checks', dependsOn: [], kind: 'wait' },
+    await expect(getWorkflowGraph('deliver')).resolves.toEqual([
+      { id: 'sh', dependsOn: [], kind: 'bash' },
+      { id: 'child', dependsOn: ['sh'], kind: 'workflow' },
+      { id: 'rounds', dependsOn: ['child'], kind: 'loop_group' },
+      { id: 'fan', dependsOn: ['sh'], kind: 'compose_fan_out' },
     ]);
   });
 });

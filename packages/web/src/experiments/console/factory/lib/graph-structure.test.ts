@@ -25,7 +25,7 @@ const stage = (name: string, nodes: string[]): Stage => ({
   asks: false,
   nodes: nodes.map(id => ({
     id,
-    kind: 'agent',
+    kind: 'prompt',
     dependsOn: [],
     loopGroup: null,
     blocks: [],

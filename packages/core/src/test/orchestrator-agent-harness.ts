@@ -127,9 +127,6 @@ export const mockExecuteWorkflow = mock<typeof WorkflowExecutor.executeWorkflow>
   }
   return Promise.resolve({ success: true, workflowRunId: 'run-1' });
 });
-export const mockHandleCommand = mock<typeof CommandHandler.handleCommand>(() =>
-  Promise.resolve({ success: true, message: 'ok' })
-);
 export const mockSendQuery = mock<IAgentProvider['sendQuery']>(async function* () {
   yield { type: 'agent_message_chunk', text: 'test response' };
   yield { type: 'result', sessionId: 'session-1' };
@@ -222,7 +219,13 @@ mock.module('../services/codebase-checkout-resolver', () => ({
 export const mockStartWorkflow = mock<typeof CommandHandler.startWorkflow>(() =>
   Promise.resolve({ success: true, message: 'ok' })
 );
+// Routing reads the real chat command table, and the real handler runs unless a
+// test stubs a reply; only the run-route start is replaced.
+const realCommandHandler = await import('../handlers/command-handler');
+const realHandleCommand = realCommandHandler.handleCommand;
+export const mockHandleCommand = mock(realHandleCommand);
 mock.module('../handlers/command-handler', () => ({
+  ...realCommandHandler,
   handleCommand: mockHandleCommand,
   startWorkflow: mockStartWorkflow,
 }));
@@ -742,9 +745,7 @@ export function resetDispatchMocks(): void {
   mockResolveApprovalGate.mockClear();
   mockResolveApprovalGate.mockImplementation(() => Promise.resolve({ resolved: true }));
   mockHandleCommand.mockReset();
-  mockHandleCommand.mockImplementation(() =>
-    Promise.resolve({ success: true, message: 'ok', workflow: undefined })
-  );
+  mockHandleCommand.mockImplementation(realHandleCommand);
   mockStartWorkflow.mockClear();
   mockGetOrCreateConversation.mockReset();
   mockGetOrCreateConversation.mockImplementation(() => Promise.resolve(makeConversation()));

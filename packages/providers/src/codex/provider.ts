@@ -3,12 +3,15 @@
  * `toolFreeStructuredOutputModels`), driven over the `codex app-server`
  * JSON-RPC protocol so a failed turn reports a typed `codexErrorInfo`.
  */
-import { z } from 'zod';
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { GetAccountResponse } from './protocol/v2/GetAccountResponse';
+import {
+  accountResponseSchema,
+  nativeAccountStatus,
+  type NativeAccount,
+} from './native-account-status';
 import type { JsonValue } from './protocol/serde_json/JsonValue';
 import type {
   CredentialStatus,
@@ -68,16 +71,6 @@ function getLog(): ReturnType<typeof createLogger> {
   if (!cachedLog) cachedLog = createLogger('provider.codex');
   return cachedLog;
 }
-
-/**
- * The `account/read` fields the login check decides on. The account's own fields (type,
- * plan, email) are left unvalidated, so a Codex that adds an account type, a plan or a
- * field still reads as logged in.
- */
-const accountResponseSchema = z.object({
-  account: z.object({}).nullable(),
-  requiresOpenaiAuth: z.boolean(),
-}) satisfies z.ZodType<Pick<GetAccountResponse, 'requiresOpenaiAuth'>>;
 
 const TOOL_SESSION_MARKER = 'archon-codex-tools';
 const codexSessionId = {
@@ -326,7 +319,8 @@ export class CodexProvider implements IAgentProvider {
     const connection = AppServerConnection.start(binary, [], env, this.spawner, {
       processGroupOwner: this.processGroupOwner,
     });
-    let response: unknown;
+    let account: NativeAccount | undefined;
+    let authStatus: unknown;
     const errors: string[] = [];
     try {
       await Promise.race([
@@ -337,10 +331,19 @@ export class CodexProvider implements IAgentProvider {
         }),
       ]);
       connection.notify('initialized');
-      response = await Promise.race([
-        aborted,
-        connection.request('account/read', { refreshToken }),
-      ]);
+      account = accountResponseSchema.safeParse(
+        await Promise.race([aborted, connection.request('account/read', { refreshToken })])
+      ).data;
+      // account/read answers null both for no login and for a stored login that cannot be
+      // refreshed. Codex's auth manager tells them apart from whichever store
+      // `cli_auth_credentials_store` selects. Asked only here, so a Codex that fails it
+      // cannot turn a usable login into a failed check.
+      if (account?.account === null && account.requiresOpenaiAuth) {
+        authStatus = await Promise.race([
+          aborted,
+          connection.request('getAuthStatus', { includeToken: false, refreshToken: false }),
+        ]);
+      }
     } catch (error) {
       errors.push(
         error instanceof ConnectionClosedError
@@ -358,25 +361,7 @@ export class CodexProvider implements IAgentProvider {
       throw connection.closedError(end, errors);
     }
     if (errors.length) throw new Error(errors.join('\n'));
-    const validated = accountResponseSchema.safeParse(response);
-    if (!validated.success) {
-      return {
-        state: 'check_failed',
-        source: 'native',
-        evidence: 'Codex account/read returned an invalid protocol response.',
-      };
-    }
-    const { account, requiresOpenaiAuth } = validated.data;
-    if (account !== null) return { state: 'usable', source: 'native' };
-    // A model provider configured in Codex that needs no OpenAI login authenticates on its
-    // own terms, which account/read does not report.
-    if (!requiresOpenaiAuth) return { state: 'not_checked', source: 'native' };
-    return {
-      state: 'unusable',
-      source: 'native',
-      evidence:
-        'Codex reports no usable login: it is not signed in, or its sign-in could not be refreshed. Run `codex login`.',
-    };
+    return nativeAccountStatus(account, authStatus);
   }
 
   getCapabilities(): ProviderCapabilities {
