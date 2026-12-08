@@ -374,14 +374,10 @@ export async function cancelResumableRunsForConversation(
       }
       if (resumable.length === 0) return [];
 
-      const cancelParams: unknown[] = [
-        conversationId,
-        conversationId,
-        workflowRunStatusSchema.enum.cancelled,
-      ];
+      const cancelParams: unknown[] = [conversationId, conversationId];
       const result = await query(
         `UPDATE remote_agent_workflow_runs
-         SET status = $3, completed_at = ${dialect.now()}
+         SET status = $${String(cancelParams.push(workflowRunStatusSchema.enum.cancelled))}, completed_at = ${dialect.now()}
          WHERE (conversation_id = $1 OR parent_conversation_id = $2)
            AND status IN (${sqlInList(cancelParams, RESUMABLE_WORKFLOW_STATUSES)})`,
         cancelParams
