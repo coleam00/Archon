@@ -1,10 +1,6 @@
 import { resolve } from 'path';
 import { RUN_PROJECT_CONFLICT_FLAGS } from '../dispatch-guards';
 import { DETACHED_RUN_OWNER_ENV, DETACHED_LAUNCH_TOKEN_ENV } from '../utils/detached-run-control';
-import {
-  ambiguousProjectNameMessage,
-  resolveProjectReference,
-} from '@archon/core/services/project-reference';
 import { fail, isPathDirectory } from './context';
 import type { WorkflowRoute } from './workflow';
 import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
@@ -86,6 +82,9 @@ async function resolveRunProject(route: WorkflowRoute): Promise<string | undefin
       return await refuse(`Error: --project cannot be combined with --${flag}.`);
     }
   }
+  const { ambiguousProjectNameMessage, resolveProjectReference } = await import(
+    '@archon/core/services/project-reference'
+  );
   try {
     const reference = resolveProjectReference(
       await host.records.codebases.listCodebaseClaims(),
