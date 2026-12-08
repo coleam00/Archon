@@ -231,11 +231,8 @@ export async function execFileAsync(
     throw new GitFailure(kind, detail, cause);
   });
   if (inputError) throw Object.assign(inputError, { stdout: result.stdout, stderr: result.stderr });
-  // The `.toString()` these two lines used to carry is gone deliberately. Passing an
-  // options OBJECT unconditionally (rather than possibly `undefined`) resolves
-  // execFile to its string-encoding overload, so both fields are already strings and
-  // the conversion became provably redundant -- which is what the type-aware lint rule
-  // reported. Node defaults execFile's encoding to utf8, so this is the same value.
+  // An options object (never `undefined`) selects execFile's string overload, so both
+  // fields are already utf8 strings.
   return {
     stdout: result.stdout ?? '',
     stderr: result.stderr ?? '',

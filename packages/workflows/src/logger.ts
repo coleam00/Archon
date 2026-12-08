@@ -100,11 +100,9 @@ export interface WorkflowEvent extends Partial<ProviderEventEnvelope> {
 /**
  * What a node or a whole run spent, in the transcript's own field names.
  *
- * One carrier, passed whole. The same payload used to be spelled out by hand at every
- * sink, and cost was simply forgotten at the transcript one — an axis added here now
- * reaches the JSONL row and the DB event together or not at all (#2674). A node that
- * failed after spending reports that spend the same way a node that completed does
- * (#2693).
+ * One carrier, passed whole, so an axis added here reaches the JSONL row and the DB event
+ * together or not at all (#2674). A node that failed after spending reports that spend the
+ * same way a node that completed does (#2693).
  *
  * A row reports `cost_usd` and `tokens` as its OWN spend only when the record's
  * `accounting` is `'node'`. Every other value restates spend other rows of the same run
@@ -136,7 +134,7 @@ export type WorkflowUsage = Pick<WorkflowEvent, 'tokens' | 'cost_usd'>;
 
 /**
  * Get log file path for a workflow run.
- * @param logDir - The log directory (project-scoped or legacy cwd-based)
+ * @param logDir - The run's log directory
  * @param workflowRunId - The workflow run ID
  */
 function getLogPath(logDir: string, workflowRunId: string): string {
@@ -145,7 +143,7 @@ function getLogPath(logDir: string, workflowRunId: string): string {
 
 /**
  * Append event to workflow log.
- * @param logDir - The log directory (project-scoped or legacy cwd-based)
+ * @param logDir - The run's log directory
  */
 export async function logWorkflowEvent(
   logDir: string,

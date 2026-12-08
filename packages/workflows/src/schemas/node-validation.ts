@@ -276,15 +276,10 @@ function validateWorkflowNode(data: DagNodeFields, ctx: z.RefinementCtx): void {
 function validateComposedFanOut(data: DagNodeFields, ctx: z.RefinementCtx): void {
   const fanOut = data.fan_out;
   if (fanOut === undefined) return;
-  // `first_success` racing is REJECTED, not deferred — the earlier deferral is dead. A
-  // winner aborting and cancelling its losers is one child's outcome ending its siblings',
-  // which the independence rule forbids, and racing without terminating the losers is not
-  // racing. So there is no PR to wait for and the message must not imply one.
-  //
-  // The enum value stays even though its original "so the eventual PR only lifts a guard"
-  // justification is gone. A better one replaces it: an author whose YAML already says
-  // `first_success` gets a message naming the rejection and the shape that serves the want,
-  // instead of an opaque unrecognised-enum-value error. Do not remove it as dead weight.
+  // `first_success` racing is rejected, not deferred: a winner cancelling its losers is one
+  // child's outcome ending its siblings', which the independence rule forbids. The enum
+  // value stays so an author who writes it gets this message naming the shape that serves
+  // the want, not an unrecognised-enum-value error. Do not remove it as dead weight.
   if (fanOut.join === 'first_success') {
     addIssue(
       ctx,

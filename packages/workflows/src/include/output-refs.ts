@@ -94,11 +94,7 @@ export function attachIncludeOutputAliases(node: DagNode, aliases: IncludeOutput
  * dag-executor.ts. Included loop-command bodies are validated separately during command
  * materialization, then their compiled prompts pass through this rewrite.
  *
- * applyInputsMacro walks the same field set. It used to be a deliberate SUPERSET — adding
- * systemPrompt and agents, which took include inputs but no runtime substitution — and that
- * asymmetry is what made a workflow using `$INPUTS.<name>` in a `systemPrompt:` resolve when
- * composed and stay literal when run standalone (#2476). Those fields receive runtime
- * substitution since #1764, so they are ordinary node-ref surfaces and are walked here too.
+ * applyInputsMacro walks the same field set (#2476).
  */
 export function rewriteNodeOutputRefs(
   node: DagNode,

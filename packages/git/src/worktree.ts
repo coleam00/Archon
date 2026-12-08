@@ -62,10 +62,7 @@ export interface WorktreeBaseOverride {
  *
  * Identity decisions are delegated to `@archon/paths` so the worktree base
  * always agrees with the storage identity that registration writes to disk and
- * that log/artifact path resolution uses (#2227). Historically the fallback
- * derived owner/repo from the last two path segments, inventing a junk "owner"
- * from the checkout's parent directory and disagreeing with the `_local/`
- * storage tree (#2132).
+ * that log/artifact path resolution uses (#2227, #2132).
  */
 function resolveOwnerRepo(
   repoPath: RepoPath,
