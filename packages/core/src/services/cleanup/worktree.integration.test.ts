@@ -766,7 +766,9 @@ describe('owned worktree release', () => {
       }
     );
     try {
-      await expect(reclaimRunWorktree(run, store)).rejects.toThrow('filesystem removal incomplete');
+      const reclaim = reclaimRunWorktree(run, store);
+      await expect(reclaim).rejects.toThrow('filesystem removal incomplete');
+      await expect(reclaim).rejects.toThrow(`Retained directory at ${env.working_path}`);
       expect(await readFile(join(env.working_path, 'late.secret'), 'utf8')).toBe('late residue');
       expect(await status()).toBe('active');
     } finally {

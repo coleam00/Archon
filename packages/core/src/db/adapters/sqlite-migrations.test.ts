@@ -249,7 +249,7 @@ describe('dashboard run list indexes', () => {
     expect(listPlan.map(row => row.detail)).toContain(
       'SEARCH r USING INDEX idx_workflow_runs_codebase_started (codebase_id=?)'
     );
-    // The agent-total subquery sorts its own few events; the page itself must not be sorted.
+    // The page itself must not be sorted.
     expect(
       listPlan.filter(row => row.parent === 0 && row.detail.startsWith('USE TEMP B-TREE'))
     ).toEqual([]);

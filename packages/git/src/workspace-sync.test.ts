@@ -90,6 +90,8 @@ function failingWorkspaceCommand(
 ): typeof git.execFileAsync {
   return async (_cmd, args) => {
     if (args.includes(operation)) throw failure;
+    // The remote branch read validates the name first; git echoes a valid one.
+    if (args.includes('check-ref-format')) return output(`${args.at(-1)}\n`);
     return output();
   };
 }

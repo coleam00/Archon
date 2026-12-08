@@ -134,6 +134,69 @@ export function registerStructuredOutputTests() {
       }
     }
 
+    // Pi corrects in a fresh session: an agent node sums turns over its passes, as a loop iteration does.
+    for (const kind of ['agent', 'loop'] as const) {
+      for (const passes of [[5, 1], [3]]) {
+        it(`sums ${kind} node turns over ${passes.length} structured-output pass(es)`, async () => {
+          let calls = 0;
+          mockSendQueryDag.mockImplementation(async function* () {
+            calls++;
+            yield {
+              type: 'result',
+              sessionId: 's',
+              cost: 0.01,
+              numTurns: passes[calls - 1],
+              structuredOutput: calls === passes.length ? { done: true } : {},
+            };
+          });
+          const store = createMockStore();
+          const outputFormat = {
+            type: 'object',
+            properties: { done: { type: 'boolean' } },
+            required: ['done'],
+          };
+          const work: DagNode =
+            kind === 'agent'
+              ? {
+                  id: 'work',
+                  kind: 'agent',
+                  source: { kind: 'inline', prompt: 'Work.' },
+                  output_format: outputFormat,
+                }
+              : {
+                  id: 'work',
+                  kind: 'loop',
+                  output_format: outputFormat,
+                  loop: {
+                    prompt: 'Work.',
+                    fresh_context: false,
+                    max_iterations: 1,
+                    until_field: 'done',
+                  },
+                };
+          await executeDagWorkflow(
+            dagOptions({
+              deps: createMockDeps(store),
+              cwd: testDir,
+              workflow: { name: 'reask-turns', nodes: [work] },
+              workflowRun: makeWorkflowRun('reask-turns-run'),
+              workflowProvider: 'pi',
+              config: { ...minimalConfig, assistant: 'pi' },
+            })
+          );
+          const turns = passes.reduce((sum, n) => sum + n, 0);
+          expect(calls).toBe(passes.length);
+          const completed = persistedEvents(store).find(
+            event => event.event_type === 'node_completed' && event.step_name === 'work'
+          );
+          expect(completed?.data?.num_turns).toBe(turns);
+          expect(completed?.data?.cost_usd).toBeCloseTo(0.01 * passes.length);
+          const record = completed && readNodeRecordEvent({ ...completed, data: completed.data });
+          expect(record?.metadata?.spend.numTurns).toEqual({ source: 'provider', value: turns });
+        });
+      }
+    }
+
     for (const scope of ['retry', 'run', 'loop-group'] as const) {
       for (const unknownFirst of [true, false]) {
         it(`keeps ${scope} aggregate tokens unknown (unknown first: ${unknownFirst})`, async () => {

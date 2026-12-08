@@ -1,3 +1,4 @@
+import type { JsonValue } from '@archon/workflows/output-ref';
 import { formatDeprecationNotice } from '@archon/workflows/deprecation';
 import type { ResolvedWorkflow } from '@archon/workflows/schemas/workflow';
 import {
@@ -17,7 +18,7 @@ import type { DispatchScope } from './scope';
 /** What the signature gates decide about one start; a refusal is typed for every surface. */
 export type SignatureGates =
   | { ok: false; refusal: StartRefusal }
-  | { ok: true; resolvedInputs?: Record<string, string>; deferredInputError?: Error };
+  | { ok: true; resolvedInputs?: Record<string, JsonValue>; deferredInputError?: Error };
 
 /** The part of a dispatch the gates read. Nothing in it can deliver a message. */
 type SignatureSubject = Pick<DispatchScope, 'conversationId' | 'userId' | 'options'>;

@@ -2,6 +2,7 @@
 import type { MouseEvent, ReactElement } from 'react';
 import { Link } from 'react-router';
 import type { RunAction, RunActions } from '../lib/use-run-actions';
+import { runDetailPath } from '../primitives/run';
 
 /**
  * Runs `onClick` without the click reaching a run card or row, which would open the run. Each
@@ -38,10 +39,7 @@ export function AbandonButton({ busy, onClick }: ActionButtonProps): ReactElemen
       type="button"
       onClick={own(onClick)}
       disabled={busy !== null}
-      className="rounded-lg border bg-surface-elevated px-4.5 py-2.5 text-console-13 font-semibold text-text-secondary transition-colors hover:bg-surface-hover hover:text-text-primary disabled:opacity-50"
-      // Inline because the console scope's wildcard border-color rule
-      // repaints Tailwind border utilities (see theme.css).
-      style={{ borderColor: 'var(--border-bright)' }}
+      className="rounded-lg border border-border-bright bg-surface-elevated px-4.5 py-2.5 text-console-13 font-semibold text-text-secondary transition-colors hover:bg-surface-hover hover:text-text-primary disabled:opacity-50"
     >
       {busy === 'abandon' ? 'Abandoning…' : 'Abandon'}
     </button>
@@ -62,7 +60,7 @@ export function ActionFeedback({
           <>
             {' '}
             <Link
-              to={`/console/r/${encodeURIComponent(holder)}`}
+              to={runDetailPath({ id: holder, projectId: null })}
               // Inside a run card, which would open its own run instead.
               onClick={event => event.stopPropagation()}
               className="underline hover:text-text-primary"

@@ -29,6 +29,7 @@ import {
 import { encryptToken, getEncryptionKey } from '../utils/token-crypto';
 import type { GlobalConfig, RepoConfig } from './config-types';
 import { unsealWorkflowRunConfigStructure } from './run-config-handoff';
+import { isRecord } from '@archon/paths/record';
 
 let cachedLog: ReturnType<typeof createLogger> | undefined;
 function getLog(): ReturnType<typeof createLogger> {
@@ -110,10 +111,6 @@ const keyClassifications = {
 export const workflowRunConfigKeys = Object.entries(keyClassifications)
   .filter(([, classification]) => classification.kind === 'runtime')
   .map(([key]) => key);
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
-}
 
 function validationError(error: { issues: { path: PropertyKey[]; message: string }[] }): Error {
   const issue = error.issues[0];

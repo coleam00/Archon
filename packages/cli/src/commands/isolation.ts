@@ -25,6 +25,7 @@ import {
   removeEnvironment,
   type RemoveEnvironmentResult,
 } from '@archon/core/services/cleanup/remove-environment';
+import { readBranchPrEvidence, readLocalTips } from '@archon/core/services/cleanup/merge-verdict';
 import {
   checkRemoval,
   sweepRemoteTips,
@@ -392,6 +393,7 @@ export async function isolationCleanupMergedCommand(
 type CompletionEnvironment = IsolationEnvironmentRow & { codebase_default_cwd: string };
 type CompletionOptions = Parameters<typeof isolationCompleteCommand>[1];
 type CompletionOutcome = 'completed' | 'failed' | 'notFound';
+type RepoConfig = Awaited<ReturnType<typeof loadRepoConfig>>;
 
 async function checkCompletionWorktree(
   env: CompletionEnvironment,
@@ -427,22 +429,30 @@ async function checkCompletionLiveRun(
 async function checkCompletionPullRequests(
   env: CompletionEnvironment,
   branch: string,
+  remote: string,
   blockers: string[]
 ): Promise<void> {
   try {
-    const ghResult = await execFileAsync(
-      'gh',
-      ['pr', 'list', '--head', branch, '--state', 'open', '--json', 'number,title'],
-      { timeout: 15000, cwd: env.codebase_default_cwd }
+    const repoPath = toRepoPath(env.codebase_default_cwd);
+    const branchName = toBranchName(branch);
+    const worktreePath = toWorktreePath(env.working_path);
+    const evidence = await readBranchPrEvidence(
+      { repoPath, branchName, remote, worktreePath },
+      await readLocalTips(repoPath, branchName, worktreePath)
     );
-    const prs = JSON.parse(ghResult.stdout) as { number: number; title: string }[];
-    for (const pr of prs) {
-      blockers.push(`open PR #${pr.number} — "${pr.title}"`);
+    // NO_OPEN's hasUnknownCommit is not a blocker here: the unique-commit and unpushed
+    // checks already refuse local-only work.
+    if (evidence.state === 'OPEN') {
+      blockers.push(`open PR on ${remote} for ${branch} or containing its commits`);
+    } else if (evidence.state === 'UNAVAILABLE') {
+      blockers.push(`could not check for open PRs on ${remote} — refusing to delete unverified`);
     }
   } catch (error) {
     const err = error as Error;
-    console.warn(`  Warning: gh error: ${err.message} — skipping open PR check`);
     getLog().warn({ err, branch }, 'isolation.complete_pr_check_failed');
+    blockers.push(
+      `could not check for open PRs on ${remote} (${err.message}) — refusing to delete unverified`
+    );
   }
 }
 
@@ -450,7 +460,7 @@ async function checkMissingRemoteBranch(
   env: CompletionEnvironment,
   branch: string,
   remote: string,
-  repoConfig: Awaited<ReturnType<typeof loadRepoConfig>> | undefined,
+  repoConfig: RepoConfig | undefined,
   blockers: string[]
 ): Promise<void> {
   try {
@@ -521,7 +531,7 @@ async function checkCompletionUnpushedCommits(
   branch: string,
   remote: string,
   uniqueCommitCount: number | undefined,
-  repoConfig: Awaited<ReturnType<typeof loadRepoConfig>> | undefined,
+  repoConfig: RepoConfig | undefined,
   blockers: string[]
 ): Promise<void> {
   try {
@@ -563,20 +573,21 @@ async function checkCompletionUnpushedCommits(
 async function checkCompletionCommits(
   env: CompletionEnvironment,
   branch: string,
+  remote: string,
+  repoConfig: RepoConfig | undefined,
+  configError: Error | undefined,
   blockers: string[]
 ): Promise<void> {
-  let remote = 'origin';
   let uniqueCommitCount: number | undefined;
-  let repoConfig: Awaited<ReturnType<typeof loadRepoConfig>> | undefined;
   try {
-    repoConfig = await loadRepoConfig(env.codebase_default_cwd);
-    remote = repoConfig.worktree?.remote ?? remote;
+    if (configError) throw configError;
     uniqueCommitCount = await getUniqueCommitCount(
       toRepoPath(env.codebase_default_cwd),
       toBranchName(branch),
       remote
     );
   } catch (error) {
+    // A config load failure is reported here, as a commit check it could not run.
     const err = error as Error;
     getLog().warn({ err, branch }, 'isolation.complete_unique_commit_check_failed');
     blockers.push(
@@ -599,11 +610,20 @@ async function getCompletionBlockers(
   branch: string
 ): Promise<string[]> {
   const blockers: string[] = [];
+  // A config that fails to load is reported by the commit check; the other checks use origin.
+  let repoConfig: RepoConfig | undefined;
+  let configError: Error | undefined;
+  try {
+    repoConfig = await loadRepoConfig(env.codebase_default_cwd);
+  } catch (error) {
+    configError = error as Error;
+  }
+  const remote = repoConfig?.worktree?.remote ?? 'origin';
   // Collect every blocker in safety-check order before attempting removal.
   await checkCompletionWorktree(env, branch, blockers);
   await checkCompletionLiveRun(env, branch, blockers);
-  await checkCompletionPullRequests(env, branch, blockers);
-  await checkCompletionCommits(env, branch, blockers);
+  await checkCompletionPullRequests(env, branch, remote, blockers);
+  await checkCompletionCommits(env, branch, remote, repoConfig, configError, blockers);
   return blockers;
 }
 

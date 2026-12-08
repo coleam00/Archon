@@ -15,7 +15,10 @@ import {
   isCancellableRun,
   type CancelWorkflowResult,
 } from '@archon/core/operations/workflow-operations';
-import { TERMINAL_WORKFLOW_STATUSES } from '@archon/workflows/schemas/workflow-run';
+import {
+  isLiveRunStatus,
+  TERMINAL_WORKFLOW_STATUSES,
+} from '@archon/workflows/schemas/workflow-run';
 import { writeJsonLine, writeStderr } from '../utils/stdout';
 import { announceWaitAttached, formatWaitOutcome, waitOutcomePayload } from './workflow-inspect';
 import {
@@ -208,7 +211,7 @@ const ABANDON_ITEM_RUN: ItemRunAction<AbandonResult> = {
   statePhrase: 'live',
   // The item's live work. A failed run or a cancelled run's cleanup retry is abandoned by
   // id: counting them would make almost every item with history ambiguous.
-  applies: run => run.status === 'pending' || run.status === 'running' || run.status === 'paused',
+  applies: run => isLiveRunStatus(run.status),
   act: abandonOneRun,
   payload: formatAbandonResult,
   print: printAbandonResult,
