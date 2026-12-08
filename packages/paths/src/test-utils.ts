@@ -231,7 +231,10 @@ const openCaptures = new Set<CapturedEntry[]>();
 export interface CapturedOutput {
   /** Each capture in write order. */
   readonly entries: readonly CapturedEntry[];
-  /** Add text the process did not print but hands back: an error, a result, a response body. */
+  /**
+   * Add text the process did not print but hands back: an error, a result, a response body.
+   * Works after `restore` too.
+   */
   record(text: string): void;
   /** The text of `channels` in write order, or of every channel. */
   text(channels?: readonly OutputChannel[]): string;
@@ -288,7 +291,11 @@ export function captureOutput(): CapturedOutput {
   }
   return {
     entries,
-    record: text => keep('returned', 'returned', text),
+    // Recorded text belongs to this capture even after `restore`, and to any still open.
+    record: text => {
+      const entry = { channel: 'returned' as const, stream: 'returned' as const, text };
+      for (const open of new Set([entries, ...openCaptures])) open.push(entry);
+    },
     text: channels =>
       entries
         .filter(entry => !channels || channels.includes(entry.channel))

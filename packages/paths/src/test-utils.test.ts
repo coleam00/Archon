@@ -35,4 +35,14 @@ describe('assertTokenAbsent', () => {
       );
     }
   );
+
+  test('checks text recorded after the capture is restored', () => {
+    const token = githubTokenSentinel('GH_TOKEN', 'recorded after restore');
+    const captured = captureOutput();
+    captured.restore();
+    captured.record(`setup note ${token}`);
+    expect(() => assertTokenAbsent(captured, token, 'probe')).toThrow(
+      'token leaked on probe in returned, via returned'
+    );
+  });
 });
