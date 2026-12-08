@@ -285,11 +285,11 @@ export function scopedConfigSchema(
 }
 
 /**
- * A recorded value without the keys `schema` does not declare, in every plain object: one
- * whose rule names its fields and uses no `$ref`, `allOf`, `anyOf` or `oneOf`. A value under
- * such a keyword, or under more than one rule, is kept as recorded, because which keys its
- * rules declare depends on which of them apply, and only validation decides that. Values are
- * returned as recorded, not normalized: the result is still input to `schema`.
+ * A recorded value without the undeclared keys of each object whose schema sets
+ * `additionalProperties: false`: the keys the `run` rules would refuse. Every other value is
+ * kept as recorded and left to those rules, including open objects and anything under `$ref`,
+ * `allOf`, `anyOf`, `oneOf` or more than one rule, where only validation can say which rules
+ * apply. Values are returned as recorded, not normalized: the result is still input to `schema`.
  */
 export function recordedConfigProjection(
   schema: z.core.JSONSchema.BaseSchema
@@ -304,17 +304,11 @@ export function recordedConfigProjection(
     };
     if (Array.isArray(value)) return value.map((item: unknown, index) => child(index, item));
     if (value === null || typeof value !== 'object') return value;
-    if (
-      node.properties === undefined &&
-      node.patternProperties === undefined &&
-      node.additionalProperties === undefined
-    ) {
-      return value;
-    }
     return Object.fromEntries(
       Object.entries(value).flatMap(([key, field]) =>
-        // `additionalProperties: false` is a child rule that declares nothing.
-        childNodes(node, key).some(rule => rule !== false) ? [[key, child(key, field)]] : []
+        node.additionalProperties === false && !childNodes(node, key).some(rule => rule !== false)
+          ? []
+          : [[key, child(key, field)]]
       )
     );
   };

@@ -107,8 +107,8 @@ describe('a recorded run reads its defaults by the run rules, dropping undeclare
     });
   });
 
-  // A hand-written run schema: a normalized model, a nested object that names its fields
-  // without additionalProperties, and a nested choice between strict objects.
+  // A hand-written run schema: a normalized model, a closed nested object, an open nested
+  // object (named fields, additionalProperties omitted), and a choice between strict objects.
   const strictObject = (key: string) => ({
     type: 'object',
     properties: { [key]: { type: 'string' } },
@@ -119,7 +119,12 @@ describe('a recorded run reads its defaults by the run rules, dropping undeclare
     type: 'object',
     properties: {
       model: { type: 'string', minLength: 3, 'x-archon-normalize': 'trim' },
-      limits: { type: 'object', properties: { tokens: { type: 'number' } } },
+      limits: {
+        type: 'object',
+        properties: { tokens: { type: 'number' } },
+        additionalProperties: false,
+      },
+      settings: { type: 'object', properties: { flag: { type: 'boolean' } } },
       mode: { anyOf: [strictObject('fast'), strictObject('slow')] },
     },
     additionalProperties: false,
@@ -129,13 +134,24 @@ describe('a recorded run reads its defaults by the run rules, dropping undeclare
     config: { install: run, run, snapshot: run },
   });
 
-  test('a key a schema does not declare is dropped from plain objects at every depth', () => {
+  test('a key a closed object does not declare is dropped at every depth', () => {
     expect(
       handWritten.parseConfig(
         { model: 'abc', limits: { tokens: 1, newer: 1 }, mode: { slow: 'yes' }, newer: 1 },
         'recorded'
       )
     ).toEqual({ model: 'abc', limits: { tokens: 1 }, mode: { slow: 'yes' } });
+  });
+
+  test('an open object reads back as written, keeping keys it does not name', () => {
+    const written = handWritten.parseConfig(
+      { model: 'abc', settings: { flag: true, custom: 'keep' } },
+      'snapshot'
+    );
+    expect(written).toEqual({ model: 'abc', settings: { flag: true, custom: 'keep' } });
+    const recorded = handWritten.parseConfig(JSON.parse(JSON.stringify(written)), 'recorded');
+    expect(recorded).toEqual(written);
+    expect(handWritten.parseConfig(recorded, 'run')).toEqual(written);
   });
 
   test('a recorded value is returned as recorded, so a run parse reads it as before', () => {
