@@ -74,31 +74,8 @@ describe('forgeLimitOfAttempt', () => {
     }
   );
 
-  test('an earlier write that applied, or may have, is never sent again by a wait', async () => {
-    const reply = (result: unknown) => row('a2', 'pr.thread.reply', result);
-    const applied = {
-      operationId: 'op',
-      ok: true,
-      result: {
-        op: 'pr.thread.reply',
-        value: {
-          target: pr,
-          outcome: 'applied',
-          changed: true,
-          thread: 't1',
-          comment: { ref: pr, id: 'c1', url: 'https://forge.example/c1', bodyDigest: 'd' },
-        },
-      },
-    };
-    const limited = row('a2', 'pr.thread.resolve', merge('refused'));
-    expect(await limitOf([reply(applied), limited])).toBeUndefined();
-    expect(await limitOf([reply(merge('outcome_unknown')), limited])).toBeUndefined();
-    // A call of this attempt this binary cannot read may be a write: no wait.
-    expect(await limitOf([row('a2', 'pr.future-write', ok), limited])).toBeUndefined();
-    // Earlier reads and refused writes left nothing behind.
-    expect(
-      await limitOf([row('a2', 'pr.view', ok), reply(merge('refused', 'conflict')), limited])
-    ).toMatchObject({ operation: 'pr.thread.resolve' });
+  test('a last call this binary cannot read is no limit', async () => {
+    expect(await limitOf([row('a2', 'pr.future-write', failed('rate_limited'))])).toBeUndefined();
   });
 
   test("only the attempt's last forge call counts", async () => {

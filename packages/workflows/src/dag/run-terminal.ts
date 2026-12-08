@@ -37,6 +37,7 @@ import { packWakeTakesCheckout } from '../pack-graph';
 import { resolveRunInputs } from './references';
 import { logWorkflowComplete, logWorkflowError, type WorkflowUsage } from '../logger';
 import { rootFailures, runLimitOf, type RunLimit } from '../executor-shared';
+import { forgeWriteWouldRepeat } from '../forge-limit';
 import { safeSendMessage } from '../platform-messages';
 import type { ContainerRunContext } from '../container-context';
 import { randomUUID } from 'node:crypto';
@@ -644,8 +645,10 @@ async function sendRetentionWarning(
  * does not prevent waiting for another node's later deadline: continuation retries both
  * failed nodes. Any other failure, a usage limit without a reported reset, no deadline
  * still ahead, `autoResumeOnQuotaReset: false`, or a container run (the continuation host
- * does not continue one) leaves the run to fail. Only typed facts say a limit is hit; the
- * error text never does.
+ * does not continue one) leaves the run to fail. A wait that a forge limit holds also fails
+ * the run when continuing would send a recorded forge write again
+ * ({@link forgeWriteWouldRepeat}). Only typed facts say a limit is hit; the error text
+ * never does.
  */
 async function usageLimitWait(
   ctx: RunTerminalContext
@@ -653,7 +656,12 @@ async function usageLimitWait(
   const { deps, workflowRun, config, execContext } = ctx;
   const skip = async (
     nodeId: string,
-    reason: 'reset_unavailable' | 'disabled' | 'reset_passed' | 'container_unsupported'
+    reason:
+      | 'reset_unavailable'
+      | 'disabled'
+      | 'reset_passed'
+      | 'container_unsupported'
+      | 'forge_write_would_repeat'
   ): Promise<undefined> => {
     await deps.store.createWorkflowEvent({
       workflow_run_id: workflowRun.id,
@@ -665,9 +673,11 @@ async function usageLimitWait(
   };
   const now = Date.now();
   let latest: { nodeId: string; resumeAt: number; limit: RunLimit } | undefined;
+  let forgeLimited = false;
   for (const { nodeId, output } of rootFailures(ctx.workflow.nodes, ctx.nodeOutputs)) {
     const limit = runLimitOf(output);
     if (limit === undefined) return undefined;
+    if (limit.source === 'forge') forgeLimited = true;
     const resumeAt = ctx.limitDeadline(limit, now);
     if (resumeAt === undefined) return skip(nodeId, 'reset_unavailable');
     if (latest === undefined || resumeAt > latest.resumeAt) latest = { nodeId, resumeAt, limit };
@@ -676,6 +686,14 @@ async function usageLimitWait(
   if (config.workflows?.autoResumeOnQuotaReset === false) return skip(latest.nodeId, 'disabled');
   if (latest.resumeAt <= now) return skip(latest.nodeId, 'reset_passed');
   if (execContext.kind === 'container') return skip(latest.nodeId, 'container_unsupported');
+  // A store that cannot be read cannot show the rerun is safe, so the run fails as before.
+  const repeats =
+    forgeLimited &&
+    (await forgeWriteWouldRepeat(deps.store, workflowRun).catch((err: unknown) => {
+      getLog().error({ err, workflowRunId: workflowRun.id }, 'dag.forge_write_repeat_read_failed');
+      return true;
+    }));
+  if (repeats) return skip(latest.nodeId, 'forge_write_would_repeat');
   return {
     wait: {
       owner: 'node',

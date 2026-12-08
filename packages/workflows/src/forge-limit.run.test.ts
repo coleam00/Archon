@@ -212,6 +212,63 @@ test.each([
   expect(finalRun(store).status).toBe('failed');
 });
 
+const replied = {
+  operationId: 'op-reply',
+  ok: true,
+  result: {
+    op: 'pr.thread.reply',
+    value: {
+      target: pr,
+      outcome: 'applied',
+      changed: true,
+      thread: 't1',
+      comment: { ref: pr, id: 'c1', url: 'https://forge.example/c1', bodyDigest: 'd' },
+    },
+  },
+};
+const reply = "archon forge pr.thread.reply --json --data '{}'";
+const merge = "archon forge pr.merge --json --data '{}'";
+
+test.each([
+  [
+    'the limited node itself',
+    `nodes:
+  - id: land
+    bash: ${reply} && ${merge}
+`,
+  ],
+  [
+    'a failed all_done dependent',
+    `nodes:
+  - id: land
+    bash: ${merge}
+  - id: answer
+    depends_on: [land]
+    trigger_rule: all_done
+    bash: ${reply} && exit 1
+`,
+  ],
+])(
+  'a forge limit fails the run when a write %s made would be sent again',
+  async (_label, nodes) => {
+    const yaml = `name: limited\ndescription: a write before a forge limit\n${nodes}`;
+    const { store } = await run(yaml, {
+      'pr.thread.reply': [replied],
+      'pr.merge': [mergeFailed('refused')],
+    });
+    expect(finalRun(store).status).toBe('failed');
+    expect(store.events).toContainEqual(
+      expect.objectContaining({
+        event_type: 'quota_resume_skipped',
+        data: { reason: 'forge_write_would_repeat' },
+      })
+    );
+    // The reply was sent once, and nothing will send it again.
+    const audit = await readFile(join(cwd, 'audit.jsonl'), 'utf8');
+    expect(audit.match(/"operation":"pr\.thread\.reply"/g)).toHaveLength(1);
+  }
+);
+
 test('autoResumeOnQuotaReset: false fails the run on a forge limit', async () => {
   const { store } = await run(
     scriptRead,
