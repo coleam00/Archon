@@ -743,13 +743,13 @@ const realItemStops = { ...(await import('@archon/core/db/item-stops')) };
 const mockListStoppedItemRuns = mock<
   typeof import('@archon/core/db/item-stops')['listStoppedItemRuns']
 >(async () => []);
-const mockListFailedObserverRuns = mock<
-  typeof import('@archon/core/db/item-stops')['listFailedObserverRuns']
->(async () => []);
+const mockListRunFailures = mock<typeof import('@archon/core/db/item-stops')['listRunFailures']>(
+  async () => []
+);
 mock.module('@archon/core/db/item-stops', () => ({
   ...realItemStops,
   listStoppedItemRuns: mockListStoppedItemRuns,
-  listFailedObserverRuns: mockListFailedObserverRuns,
+  listRunFailures: mockListRunFailures,
 }));
 
 describe('stopped items over HTTP', () => {
@@ -795,23 +795,23 @@ describe('stopped items over HTTP', () => {
   test('lists a failed observing run with the lines the console draws it from', async () => {
     const observing = onItem('run-observing', 'inspect', {
       status: 'failed',
-      metadata: { error: 'refused', observes_item: true, observer_failed: true },
+      metadata: { error: 'refused', observes_item: true, run_failed: true },
     });
-    mockListFailedObserverRuns.mockImplementation(async () => [observing]);
+    mockListRunFailures.mockImplementation(async () => [observing]);
     mockListAttentionQueueRows.mockImplementation(async () => []);
     try {
       const response = await makeApp().app.request('/api/runs/attention');
       const { items, lines } = runsNeedingAttentionResponseSchema.parse(await response.json());
       expect(items).toMatchObject([
         {
-          kind: 'observer_failed',
+          kind: 'run_failed',
           failedIn: { runId: 'run-observing' },
           failed: { error: 'refused' },
         },
       ]);
-      expect(lines['observer-failed:run-observing']).toContain('inspect failed: refused');
+      expect(lines['run-failed:run-observing']).toContain('inspect failed: refused');
     } finally {
-      mockListFailedObserverRuns.mockImplementation(async () => []);
+      mockListRunFailures.mockImplementation(async () => []);
       mockListAttentionQueueRows.mockReset();
     }
   });

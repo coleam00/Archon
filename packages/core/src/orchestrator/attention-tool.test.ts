@@ -384,8 +384,8 @@ describe('attention tool', () => {
   test('a failed observing run shows to whoever may act on it, and says how to clear it', async () => {
     const mine = { ...webGate, user_id: 'user-1' };
     const failed: AttentionQueueItemWithoutRun = {
-      kind: 'observer_failed',
-      ref: `observer-failed:${mine.id}`,
+      kind: 'run_failed',
+      ref: `run-failed:${mine.id}`,
       project: null,
       priority: false,
       revision: 1,
@@ -397,7 +397,7 @@ describe('attention tool', () => {
     };
     const { tool } = harness([mine], null, { kind: 'user', userId: 'user-1' }, [failed]);
     expect(
-      listed(await tool.handler({ action: 'list' })).find(item => item.kind === 'observer_failed')
+      listed(await tool.handler({ action: 'list' })).find(item => item.kind === 'run_failed')
     ).toMatchObject({ failedIn: failed.failedIn, failed: failed.failed });
     const answered = await tool.handler({ action: 'answer', item: failed.ref, choose: '["x"]' });
     expect(answered).toContain('takes no answer');

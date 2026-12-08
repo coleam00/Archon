@@ -520,7 +520,7 @@ export async function createFileWorkflowStore(
         ? []
         : query(scope?.runs ?? 'all', view => view.listStoppedItemRuns(scope)),
     // Nothing observes an item in a store that holds none.
-    listFailedObserverRuns: async () => [],
+    listRunFailures: async () => [],
     listWorkflowRuns: async options => {
       const result = await query('all', view => view.listWorkflowRuns(options));
       result.runs = await Promise.all(
