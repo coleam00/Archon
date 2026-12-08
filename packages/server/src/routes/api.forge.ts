@@ -44,6 +44,13 @@ const redactReason = (reason: string, ...addresses: (string | null)[]): string =
     addresses: addresses.filter((address): address is string => !!address),
   });
 
+/**
+ * A URL as an answer may keep and return it: through the display mask, since a change URL or a
+ * forge's link can carry a token. Keys and lookups use the URL as given; only this is shown.
+ */
+const disclosed = (url: string | null): string | null =>
+  url === null ? null : maskRemoteCredentials(url);
+
 /** The most issues, and the most changes, one request asks about. */
 const SUBJECTS_MAX = 100;
 
@@ -87,7 +94,10 @@ export const forgeSubjectsResponseSchema = z
     changes: z.array(
       z.object({
         run: z.string(),
-        /** The change's URL; null only while the forge has not named the pull request. */
+        /**
+         * The change's URL, through the display mask (`maskRemoteCredentials`); null only while
+         * the forge has not named the pull request. Match an answer to its change by `run`.
+         */
         url: z.string().nullable(),
         merged: mergedSchema,
         mergedAt: z.string().nullable(),
@@ -319,12 +329,21 @@ export function changeStateCache(
           })
         )
         .then(found => {
-          if (found.merged !== 'unknown') return found;
-          const url = change.kind === 'url' ? change.url : null;
-          const answer =
-            found.reason === undefined
-              ? found
-              : { ...found, reason: redactReason(found.reason, remote, url) };
+          // Kept, written and returned as it may be shown.
+          const answer: ChangeMergeState = {
+            ...found,
+            url: disclosed(found.url),
+            ...(found.reason === undefined
+              ? {}
+              : {
+                  reason: redactReason(
+                    found.reason,
+                    remote,
+                    change.kind === 'url' ? change.url : null
+                  ),
+                }),
+          };
+          if (answer.merged !== 'unknown') return answer;
           getLog().warn(
             {
               remote: maskRemoteCredentials(remote ?? ''),
@@ -381,7 +400,9 @@ export function changeStateCache(
       void lookup(change, branches, remote);
       return answer;
     }
-    return known.value.url === answer.url ? { ...answer, number: known.value.number } : answer;
+    return known.value.url === disclosed(answer.url)
+      ? { ...answer, number: known.value.number }
+      : answer;
   };
   return async (change, branches, remote, recorded) => {
     // A recorded merge answers only for the change it names, compared whole: the item may
@@ -424,7 +445,8 @@ function issueCache(
       stale: boolean
     ): Promise<WorkItemAnswer> =>
       (stale ? refreshes : lookups)(() => deps.viewWorkItem(number, remote)).then(found => {
-        if (!('unknown' in found)) return found;
+        // Kept, written and returned as it may be shown.
+        if (!('unknown' in found)) return { ...found, url: maskRemoteCredentials(found.url) };
         const answer = { ...found, unknown: redactReason(found.unknown, remote) };
         getLog().warn(
           { remote: maskRemoteCredentials(remote ?? ''), issue: number, reason: answer.unknown },
@@ -561,7 +583,10 @@ export function registerForgeRoutes(app: OpenAPIHono, deps: ForgeRouteDeps): voi
       ]);
       return c.json({
         issues: issueAnswers,
-        changes: changes.filter((answer): answer is ChangeAnswer => answer !== null),
+        // A change URL is the run's own, or the record's: shown through the display mask too.
+        changes: changes
+          .filter((answer): answer is ChangeAnswer => answer !== null)
+          .map(answer => ({ ...answer, url: disclosed(answer.url) })),
       });
     } catch (error) {
       getLog().error({ err: error, codebaseId: query.codebaseId }, 'forge_subjects_read_failed');

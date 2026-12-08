@@ -608,7 +608,7 @@ describe('GET /api/forge/subjects with an answer file', () => {
   });
 
   // The forge's failures echo what they were asked with, as a forge's errors can.
-  async function failingLookups(remote: string, change: string) {
+  async function failingLookups(remote: string, change: string, echoed = '') {
     const dir = track(await mkdtemp(join(tmpdir(), 'forge-answers-')));
     const path = join(dir, 'forge-subjects.json');
     const file = forgeAnswerFile(() => path);
@@ -619,9 +619,9 @@ describe('GET /api/forge/subjects with an answer file', () => {
         remote: async () => remote,
         deliveredRun: async () => delivered(null),
         changeMergeState: async () => {
-          throw new Error(`cannot read ${change} in ${remote}`);
+          throw new Error(`cannot read ${change} in ${remote}${echoed}`);
         },
-        viewWorkItem: async number => ({ number, unknown: `gh: ${remote} not found` }),
+        viewWorkItem: async number => ({ number, unknown: `gh: ${remote} not found${echoed}` }),
         waitMs: 20,
         now: () => NOW,
         answerFile: file,
@@ -658,13 +658,67 @@ describe('GET /api/forge/subjects with an answer file', () => {
       expect(fields).toMatchObject({ remote: maskRemoteCredentials(remote) });
   });
 
-  test('a change URL with a token reaches no key, file or warning, and no reason', async () => {
+  test('a change URL with a token reaches no key, file, warning or answer', async () => {
     const { body, written, warned } = await failingLookups(REMOTE, `${PR}?token=canary-c`);
     expect(written).not.toContain('canary-c');
     expect(JSON.stringify(warned)).not.toContain('canary-c');
-    // The answer names the change by the URL the request gave; the forge's reason is redacted.
-    expect(body.changes[0]?.reason).not.toContain('canary-c');
-    expect(JSON.stringify(body.issues)).not.toContain('canary-c');
+    expect(JSON.stringify(body)).not.toContain('canary-c');
+    expect(body.changes[0]?.run).toBe('r1');
+  });
+
+  test('a failure naming an env secret or an installation token keeps neither', async () => {
+    const previous = process.env.GH_ENTERPRISE_TOKEN;
+    process.env.GH_ENTERPRISE_TOKEN = 'entsecret123';
+    try {
+      const { body, written, warned } = await failingLookups(
+        REMOTE,
+        PR,
+        ': failed with entsecret123 and ghs_ABCDEF'
+      );
+      for (const secret of ['entsecret123', 'ghs_ABCDEF']) {
+        expect(written).not.toContain(secret);
+        expect(JSON.stringify(warned)).not.toContain(secret);
+        expect(body.changes[0]?.reason).not.toContain(secret);
+      }
+    } finally {
+      if (previous === undefined) delete process.env.GH_ENTERPRISE_TOKEN;
+      else process.env.GH_ENTERPRISE_TOKEN = previous;
+    }
+  });
+
+  test('a link the forge answers with keeps no token in the file or the answer', async () => {
+    const dir = track(await mkdtemp(join(tmpdir(), 'forge-answers-')));
+    const path = join(dir, 'forge-subjects.json');
+    const file = forgeAnswerFile(() => path);
+    const app = new OpenAPIHono();
+    registerForgeRoutes(app, {
+      remote: async () => REMOTE,
+      deliveredRun: async () => delivered(null),
+      changeMergeState: async () => ({
+        url: `${PR}?token=canary-f`,
+        merged: true,
+        mergedAt: MERGED_AT,
+        number: 112,
+      }),
+      viewWorkItem: async number => ({
+        number,
+        title: 'Linked',
+        state: 'open',
+        url: `${REMOTE}/issues/5?token=canary-i`,
+      }),
+      waitMs: 20,
+      now: () => NOW,
+      answerFile: file,
+    });
+    // A branch run names no URL: the only URL is the one the forge answers with.
+    const res = await app.request('/api/forge/subjects?codebaseId=p&issue=5&branchRun=r1');
+    const body = forgeSubjectsResponseSchema.parse(await res.json());
+    await file.flush();
+    expect(body.changes[0]).toMatchObject({ run: 'r1', merged: true, number: 112 });
+    for (const canary of ['canary-f', 'canary-i']) {
+      expect(JSON.stringify(body)).not.toContain(canary);
+      expect(await readFile(path, 'utf8')).not.toContain(canary);
+    }
   });
 
   test("a credentialed remote's answers are served after a restart without asking again", async () => {
