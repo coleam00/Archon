@@ -154,92 +154,60 @@ describe('PiProvider tools', () => {
     expect(merged.env.DATABASE_URL).toBe('postgres://managed');
   });
 
+  /** Runs a turn with `env` and returns the spawn hook its env-aware bash tool got. */
+  async function bashSpawnHook(
+    env: Record<string, string>,
+    nodeConfig?: { allowed_tools: string[] }
+  ): Promise<
+    (command: { command: string; cwd: string; env: Record<string, string> }) => {
+      env: Record<string, string | undefined>;
+    }
+  > {
+    process.env.GEMINI_API_KEY = 'sk-test';
+    resetScript(scriptedAgentEnd());
+    await consume(
+      new PiProvider().sendQuery('hi', '/tmp', undefined, {
+        model: 'google/gemini-2.5-pro',
+        nodeConfig,
+        env,
+      })
+    );
+    const bashCall = mockCreateBashTool.mock.calls.find(call => call[1] !== undefined);
+    if (!bashCall) throw new Error('no env-aware bash tool was built');
+    return (bashCall[1] as { spawnHook: never }).spawnHook;
+  }
+
   test('requestOptions.env threads through to bash tool when allowed_tools includes bash', async () => {
-    process.env.GEMINI_API_KEY = 'sk-test';
-    resetScript(scriptedAgentEnd());
-
-    await consume(
-      new PiProvider().sendQuery('hi', '/tmp', undefined, {
-        model: 'google/gemini-2.5-pro',
-        nodeConfig: { allowed_tools: ['read', 'bash'] },
-        env: { STRIPE_KEY: 'sk_test_abc' },
-      })
+    const hook = await bashSpawnHook(
+      { STRIPE_KEY: 'sk_test_abc' },
+      { allowed_tools: ['read', 'bash'] }
     );
-
-    const bashCall = mockCreateBashTool.mock.calls.find(call => call[1] !== undefined);
-    expect(bashCall).toBeDefined();
-    const bashOptions = bashCall![1] as { spawnHook: (c: unknown) => unknown };
-    const merged = bashOptions.spawnHook({
-      command: 'echo',
-      cwd: '/tmp',
-      env: { PATH: '/usr/bin' },
-    }) as { env: Record<string, string> };
-    expect(merged.env.STRIPE_KEY).toBe('sk_test_abc');
-    expect(merged.env.PATH).toBe('/usr/bin');
+    const merged = hook({ command: 'echo', cwd: '/tmp', env: { PATH: '/usr/bin' } });
+    expect(merged.env).toEqual({ PATH: '/usr/bin', STRIPE_KEY: 'sk_test_abc' });
   });
 
-  test('a caller PATH goes first and keeps Pi bin dir entries after it', async () => {
-    process.env.GEMINI_API_KEY = 'sk-test';
-    resetScript(scriptedAgentEnd());
-
-    await consume(
-      new PiProvider().sendQuery('hi', '/tmp', undefined, {
-        model: 'google/gemini-2.5-pro',
-        env: { PATH: ['/archon/gh-shim', '/usr/bin'].join(delimiter) },
-      })
-    );
-
-    const bashCall = mockCreateBashTool.mock.calls.find(call => call[1] !== undefined);
-    const bashOptions = bashCall![1] as { spawnHook: (c: unknown) => unknown };
-    const merged = bashOptions.spawnHook({
-      command: 'echo',
-      cwd: '/tmp',
-      env: { PATH: ['/pi/agent/bin', '/usr/bin'].join(delimiter) },
-    }) as { env: Record<string, string> };
-    expect(merged.env.PATH).toBe(['/archon/gh-shim', '/usr/bin', '/pi/agent/bin'].join(delimiter));
-  });
-
-  test('a caller PATH keeps the empty entries of Pi baseline PATH', async () => {
-    process.env.GEMINI_API_KEY = 'sk-test';
-    resetScript(scriptedAgentEnd());
-
-    await consume(
-      new PiProvider().sendQuery('hi', '/tmp', undefined, {
-        model: 'google/gemini-2.5-pro',
-        env: { PATH: '/archon/gh-shim' },
-      })
-    );
-
-    const bashCall = mockCreateBashTool.mock.calls.find(call => call[1] !== undefined);
-    const bashOptions = bashCall![1] as { spawnHook: (c: unknown) => unknown };
-    const merged = bashOptions.spawnHook({
-      command: 'echo',
-      cwd: '/tmp',
-      env: { PATH: ['/bin', '', '/usr/bin'].join(delimiter) },
-    }) as { env: Record<string, string> };
-    expect(merged.env.PATH).toBe(['/archon/gh-shim', '/bin', '', '/usr/bin'].join(delimiter));
-  });
-
-  test('a caller PATH merges into a Pi env that spells the key Path', async () => {
-    process.env.GEMINI_API_KEY = 'sk-test';
-    resetScript(scriptedAgentEnd());
-
-    await consume(
-      new PiProvider().sendQuery('hi', '/tmp', undefined, {
-        model: 'google/gemini-2.5-pro',
-        env: { PATH: '/archon/gh-shim' },
-      })
-    );
-
-    const bashCall = mockCreateBashTool.mock.calls.find(call => call[1] !== undefined);
-    const bashOptions = bashCall![1] as { spawnHook: (c: unknown) => unknown };
-    const merged = bashOptions.spawnHook({
-      command: 'echo',
-      cwd: '/tmp',
-      env: { Path: '/pi/agent/bin' },
-    }) as { env: Record<string, string> };
-    expect(merged.env.Path).toBe(['/archon/gh-shim', '/pi/agent/bin'].join(delimiter));
-    expect(merged.env.PATH).toBeUndefined();
+  test.each([
+    {
+      name: 'goes first and keeps Pi bin dir entries after it',
+      caller: ['/archon/gh-shim', '/usr/bin'].join(delimiter),
+      pi: { PATH: ['/pi/agent/bin', '/usr/bin'].join(delimiter) },
+      merged: { PATH: ['/archon/gh-shim', '/usr/bin', '/pi/agent/bin'].join(delimiter) },
+    },
+    {
+      name: 'keeps the empty entries of the Pi baseline',
+      caller: '/archon/gh-shim',
+      pi: { PATH: ['/bin', '', '/usr/bin'].join(delimiter) },
+      merged: { PATH: ['/archon/gh-shim', '/bin', '', '/usr/bin'].join(delimiter) },
+    },
+    {
+      name: 'merges into a Pi env that spells the key Path',
+      caller: '/archon/gh-shim',
+      pi: { Path: '/pi/agent/bin' },
+      merged: { Path: ['/archon/gh-shim', '/pi/agent/bin'].join(delimiter) },
+    },
+  ])('a caller PATH $name', async ({ caller, pi, merged }) => {
+    const hook = await bashSpawnHook({ PATH: caller });
+    expect(hook({ command: 'echo', cwd: '/tmp', env: pi }).env).toEqual(merged);
   });
 
   test('empty requestOptions.env does NOT construct a spawnHook', async () => {
