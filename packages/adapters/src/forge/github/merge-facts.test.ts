@@ -147,7 +147,12 @@ describe('checks.commit', () => {
   });
 
   test('reads a given revision without resolving a branch', async () => {
-    const github = fakeGitHub(call => checkReads(call.url));
+    // Only the asked commit has checks, so a read of another commit fails the test.
+    const github = fakeGitHub(({ url }) => {
+      if (!url.includes('/commits/abc/') && !url.includes('head_sha=abc'))
+        throw new Error(`Read of another commit: ${url}`);
+      return checkReads(url);
+    });
     expect(
       await run(
         { operationId: 'k', op: 'checks.commit', repo, at: { kind: 'revision', revision: 'abc' } },
@@ -197,11 +202,28 @@ describe('checks.commit at a named branch', () => {
     conclusion,
   });
   /** The branch `release` at `releasesha`, its check runs, and its rulesets (no classic protection). */
+  /**
+   * The branch `release` at `releasesha` beside a default branch `main` at `mainsha`. Only a
+   * lookup of `refs/heads/release` finds it, and only reads of `releasesha` have checks, so
+   * reading the wrong branch's head fails the test.
+   */
   const branchGitHub = (runs: unknown[], rules: unknown, ref: unknown = head) =>
-    fakeGitHub(({ url }) => {
-      if (url === GRAPHQL) return { data: { repository: { ref } } };
+    fakeGitHub(({ url, query, variables }) => {
+      if (url === GRAPHQL) {
+        if (query?.includes('defaultBranchRef'))
+          return {
+            data: {
+              repository: { defaultBranchRef: { name: 'main', target: { oid: 'mainsha' } } },
+            },
+          };
+        if (query?.includes('ref(qualifiedName') && variables?.ref === 'refs/heads/release')
+          return { data: { repository: { ref } } };
+        throw new Error(`Unexpected query: ${String(query)}`);
+      }
       if (url.startsWith(`${API}/rules/branches/release?`)) return rules;
       if (url === `${API}/branches/release`) return {};
+      if (!url.includes('/commits/releasesha/') && !url.includes('head_sha=releasesha'))
+        throw new Error(`Read of another commit: ${url}`);
       if (url.includes('/check-runs')) return { check_runs: runs };
       return checkReads(url);
     });

@@ -458,14 +458,31 @@ test('passes the public read conformance kit for the head of an unprotected bran
     request =>
       handleGithubOperation(request, {
         token: 'fixture',
-        fetch: async input => {
+        fetch: async (input, init) => {
           const url = String(input);
-          if (url.endsWith('/graphql'))
-            return json({
-              data: { repository: { ref: { name: 'release', target: { oid: 'release-head' } } } },
-            });
+          // The default branch `main` has another head, so reading it instead of `release` fails.
+          if (url.endsWith('/graphql')) {
+            const { query, variables } = JSON.parse(String(init?.body)) as {
+              query: string;
+              variables: Record<string, unknown>;
+            };
+            return query.includes('ref(qualifiedName') && variables.ref === 'refs/heads/release'
+              ? json({
+                  data: {
+                    repository: { ref: { name: 'release', target: { oid: 'release-head' } } },
+                  },
+                })
+              : json({
+                  data: {
+                    repository: {
+                      defaultBranchRef: { name: 'main', target: { oid: 'main-head' } },
+                    },
+                  },
+                });
+          }
           if (url.endsWith('/branches/release')) return json({});
           if (url.includes('/rules/branches/')) return json([]);
+          if (!url.includes('release-head')) return json({ message: 'Not Found' }, 404);
           if (url.includes('/actions/runs')) return json({ total_count: 0, workflow_runs: [] });
           if (url.includes('/check-runs')) return json({ check_runs: [] });
           return json([{ id: 55, context: 'external/status', state: 'success' }]);
