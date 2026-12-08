@@ -158,12 +158,12 @@ group `SIGTERM`. Detached CLI runs now use separate node groups too.
 `until_bash` checks end only their own process. A container node's timeout ends only the
 local `docker exec` client, so the command inside the container may keep running.
 
-For a detached POSIX node, Archon signals the group only while its leader is unreaped,
-then inspects the process table to confirm the group is gone before reporting an ordinary
-timeout. It never sends a delayed group signal after the leader exits. If members remain,
-inspection fails, or termination fails, the node fails with a cleanup error instead of
-taking `on_timeout: skip`. If the leader ignores `SIGTERM`, Archon can kill that unreaped
-leader by exact PID; it does not escalate the group after reaping.
+On macOS and Linux a small keeper process stays in each node's group until the node
+settles. While it lives, the group id cannot pass to another process, so Archon can end
+the node's tree even after the node's own process exited, and it never signals a group id
+it no longer holds. For a detached POSIX node, a node's process still running one second
+after `SIGTERM` is killed with its whole tree, and the node fails with a cleanup error
+instead of taking `on_timeout: skip`.
 
 Foreground and serve timeouts do not confirm group disappearance or send a later group
 `SIGKILL`. A process that handles or ignores `SIGTERM` can outlive their reported timeout;
@@ -180,10 +180,10 @@ running host `bash:` and `script:` nodes and `until_bash` checks within about a 
 records the node failed as cancelled. Other runs' processes are not touched. A process that
 left the node's group with `setsid` escapes. On Windows, background work whose node process
 already exited is not reached. A container node's command is not reached.
-On macOS and Linux, detached cancellation first stops unfinished node groups whose leaders
-are still unreaped, then stops the owner group and confirms those groups are gone.
-Archon never signals a group whose leader was already reaped. If a node's output pipes
-remain held after safe group signals, cancellation still ends the run and warns in the
+On macOS and Linux, detached cancellation first ends every unfinished node's tree through
+its keeper, including work whose node process already exited, then stops the owner group
+and confirms those groups are gone. If a node's output pipes
+remain held after that, cancellation still ends the run and warns in the
 cancel result and run event that some process outside the run's process group holds the
 output and was not signalled. Archon does not identify that holder. Use `lsof` on the run's
 checkout to find it before reusing or removing the checkout.
@@ -193,8 +193,8 @@ background work in the cancel result and run event, including after continuation
 new detached owner. Neither a survivor nor cleanup is confirmed. Inspect checkout processes
 with `lsof`, verify ownership, and stop leftovers before checkout reuse or removal.
 Owner-stop warnings retain owned checkouts for inspection.
-Detached POSIX commands rely on
-explicit cancellation; abrupt owner death does not run their group cleanup.
+When any POSIX owner dies, even by `SIGKILL`, each keeper sees its owner's channel close
+and ends its unfinished node's tree.
 On Windows, cancellation ends the
 owner's Job Object, which also holds node processes whose parent already exited.
 A detached Windows owner's Job Object also ends when the owner exits for any reason, so
@@ -266,6 +266,7 @@ Every fork is immutable: the source and each resumer's session stay exactly as t
 
 - Source and consumer must resolve to the same provider.
 - Claude, Codex and Pi support immutable forks. A provider that omits the fork capability does not.
+- Both rules use the providers the nodes resolve to, so a `model:` tier or alias counts: `archon validate workflows` reports a mismatch, or a consumer provider without `sessionFork`, as an error on the consumer, and a run refuses to start before any node runs. The workflow still loads, because loading does not know the install's config defaults, tiers or aliases.
 - A missing handle for the node to fork, unavailable prior context, missing branch handle, or provider that reuses the source session fails the node. Named resume never falls back to a fresh session.
 - Two parallel consumers may name the same source; each receives its own branch while the source remains unchanged.
 - Run resume restores these private handles for completed nodes, every completed resumer and a completed group's owner sessions included, so a pause or process restart does not lose declared ancestry. Each node's full session ID is recorded on its node record; transcripts and logs carry at most an eight-character preview.
@@ -2373,8 +2374,8 @@ nodes; an include in a `loop_group` body produces body-local nodes. There is no 
   gates the **whole block**, including descendants. Cached nodes on resume are checked
   against the gate again. Inside a `loop_group`, that gate reads `$LOOP_PREV` from the
   loop containing the include, even when a descendant runs inside a nested loop.
-  If both the include and an entry define `when:` and either condition contains `||`,
-  loading fails because the grammar cannot
+  If both the include and an entry define `when:` and either condition joins clauses
+  with `||` (a `||` inside a quoted value does not count), loading fails because the grammar cannot
   group them without changing precedence; put the gate only on the include or inside the block.
 - **Sink asymmetry (a downstream node depending on the include).** A `depends_on:
   [<includeId>]` on a downstream node fans out to **all** of the block's sink nodes (every

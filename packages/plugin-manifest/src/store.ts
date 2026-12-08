@@ -140,29 +140,44 @@ async function readReceipt(
     return { message: `Invalid JSON in plugin receipt ${file}` };
   }
   const parsed = pluginReceiptSchema.safeParse(raw);
-  if (parsed.success) return parsed.data;
+  if (parsed.success) return locationProblem(parsed.data.id, id, file) ?? parsed.data;
   const provider = providerProtocolReceiptSchema.safeParse(raw);
   if (provider.success && provider.data.descriptor.protocol !== PROVIDER_PLUGIN_PROTOCOL) {
-    return incompatibleProviderReceipt(provider.data, id, file, pluginsDir);
+    return (
+      locationProblem(provider.data.id, id, file) ??
+      incompatibleProviderReceipt(provider.data, id, pluginsDir)
+    );
   }
   return { message: `Invalid plugin receipt ${file}: ${describeIssues(parsed.error)}` };
+}
+
+/**
+ * Why a receipt is not where its id says it lives, or undefined when it is. Paths are built
+ * from a receipt's id, so only a receipt whose id is a plugin id and names its own directory
+ * is loaded.
+ */
+function locationProblem(
+  receiptId: string,
+  id: string,
+  file: string
+): Omit<BrokenReceipt, 'id' | 'file'> | undefined {
+  if (!isPluginId(id)) {
+    return { message: `Invalid plugin receipt location ${file}: expected owner/repo[/path]` };
+  }
+  if (receiptId !== id) {
+    return {
+      invalidLocation: true,
+      message: `Invalid plugin receipt location ${file}: receipt ID ${receiptId} does not match directory ID ${id}`,
+    };
+  }
+  return undefined;
 }
 
 function incompatibleProviderReceipt(
   provider: z.infer<typeof providerProtocolReceiptSchema>,
   id: string,
-  file: string,
   pluginsDir: string
 ): Omit<BrokenReceipt, 'id' | 'file'> {
-  if (!isPluginId(id)) {
-    return { message: `Invalid plugin receipt location ${file}: expected owner/repo[/path]` };
-  }
-  if (provider.id !== id) {
-    return {
-      invalidLocation: true,
-      message: `Invalid plugin receipt location ${file}: receipt ID ${provider.id} does not match directory ID ${id}`,
-    };
-  }
   const descriptor = provider.descriptor;
   const maintained =
     isMaintainedProvider(descriptor.id) && isMaintainedProviderPlugin(id, descriptor.id);

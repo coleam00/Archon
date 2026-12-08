@@ -32,7 +32,12 @@ import { config, parse } from 'dotenv';
 import { existsSync, readFileSync } from 'fs';
 import { homedir } from 'os';
 import { join } from 'path';
-import { getArchonEnvPath, getArchonHome, getRepoArchonEnvPath } from './home-paths';
+import {
+  ARCHON_HOME_INPUT_KEYS,
+  getArchonEnvPath,
+  getArchonHome,
+  getRepoArchonEnvPath,
+} from './home-paths';
 import { applyEnvLogLevel, createLogger } from './logger';
 import { readCwdEnvKeys } from './strip-cwd-env';
 
@@ -66,22 +71,14 @@ export function getPluginsPath(archonHome: string = getArchonHome()): string {
 }
 
 /**
- * Keys a repository's `.archon/.env` may not set. Each can move the Archon home or the
- * executables Archon runs, so letting the repo scope set them would let a repository
- * choose which plugins run: ARCHON_HOME directly, HOME and USERPROFILE (Windows)
- * through the default `~/.archon`, ARCHON_DOCKER and WORKSPACE_PATH through the
- * Docker home `/.archon` (see `isDocker`), and PATH through executable lookup. A
- * deployment sets the Docker markers in its image or process environment. The process
- * environment and the user-scope `~/.archon/.env` may still set all of them.
+ * Keys a repository's `.archon/.env` may not set: every key in
+ * {@link ARCHON_HOME_INPUT_KEYS} (see there for how each one moves the Archon home), and
+ * PATH, which redirects executable lookup. Letting the repo scope set them would let a
+ * repository choose which plugins run. A deployment sets the Docker markers in its image
+ * or process environment. The process environment and the user-scope `~/.archon/.env`
+ * may still set all of them.
  */
-const REPO_SCOPE_REFUSED_KEYS = [
-  'ARCHON_HOME',
-  'HOME',
-  'USERPROFILE',
-  'ARCHON_DOCKER',
-  'WORKSPACE_PATH',
-  'PATH',
-];
+const REPO_SCOPE_REFUSED_KEYS: readonly string[] = [...ARCHON_HOME_INPUT_KEYS, 'PATH'];
 
 /**
  * Load archon-owned env files. Call once, immediately after

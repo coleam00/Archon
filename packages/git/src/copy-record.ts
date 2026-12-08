@@ -19,6 +19,7 @@ import { createHash } from 'crypto';
 import { createReadStream } from 'fs';
 import { lstat, readFile, stat, writeFile } from 'fs/promises';
 import { join, relative, sep } from 'path';
+import { isMissingPathError } from '@archon/paths/missing-path';
 
 import { hasIndexHidingChanges, readRemovalStatus } from './branch';
 import { execFileAsync } from './exec';
@@ -136,7 +137,7 @@ async function readCopyRecord(
   try {
     text = await readFile(file, 'utf8');
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
+    if (isMissingPathError(error)) return null;
     throw error;
   }
   // A broken record is reported, not read as strict or as clean: either guess could be wrong.
@@ -172,7 +173,7 @@ async function isRegularFile(path: string): Promise<boolean> {
   try {
     return (await lstat(path)).isFile();
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
+    if (isMissingPathError(error)) return false;
     throw error;
   }
 }
@@ -182,7 +183,7 @@ async function readsAsFile(path: string): Promise<boolean> {
   try {
     return (await stat(path)).isFile();
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
+    if (isMissingPathError(error)) return false;
     throw error;
   }
 }

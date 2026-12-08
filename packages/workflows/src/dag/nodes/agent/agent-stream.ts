@@ -302,6 +302,7 @@ function resetPass(state: AgentAttemptState, pass: StructuredOutputPass): void {
   }
   state.batchMessages.length = 0; // else a failed attempt's prose flushes during reask
   state.costUsd = undefined;
+  state.numTurns = undefined;
   state.passSawResult = false;
   state.awaitingSettlement = false;
   state.tokens = undefined;

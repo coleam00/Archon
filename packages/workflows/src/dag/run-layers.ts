@@ -4,7 +4,6 @@
  * layer's results into the shared run context.
  */
 import { observeReturnsCheckout } from '../run-result';
-import { ParentStatusReadError } from '../parent-status-read';
 import { isWorkflowExecutionInterruption } from '../execution-interruption';
 import { peerAdmissions } from '../interaction-admission';
 import { findFanOutChildRuns } from './nodes/workflow/fan-out-children';
@@ -37,6 +36,7 @@ import {
   type RunLayersContext,
   walkInvocation,
 } from './run-context';
+import { readRunStatusAtBoundary, runAcceptsWork } from './run-control';
 import { resolveRunInputs } from './references';
 import { deleteSessionsOf, ownsBodySessionCursor } from './resume-lineage';
 import { formatPersistedNodeOutput, persistedExecutionOutput } from './node-output';
@@ -751,47 +751,38 @@ function advanceSequentialSession(
  * True when the walk stops here.
  */
 async function stopsBetweenLayers(ctx: RunLayersContext, layerIdx: number): Promise<boolean> {
-  let dagStatus;
-  try {
-    dagStatus = await ctx.deps.store.getWorkflowRunStatus(ctx.workflowRun.id);
-  } catch (statusErr) {
-    throw new ParentStatusReadError(
-      ctx.workflowRun.id,
-      ctx.stepNamePrefix + ctx.layers[layerIdx].map(node => node.id).join(', '),
-      statusErr
-    );
-  }
-  if (dagStatus === null || dagStatus !== 'running') {
-    const effectiveStatus = dagStatus ?? 'deleted';
-    if (
-      effectiveStatus === 'paused' &&
-      ctx.claimedWorkPausePolicy === 'finish_through_parent_pause'
-    ) {
+  const dagStatus = await readRunStatusAtBoundary(
+    ctx.deps.store,
+    ctx.workflowRun.id,
+    ctx.stepNamePrefix + ctx.layers[layerIdx].map(node => node.id).join(', ')
+  );
+  if (runAcceptsWork(dagStatus, ctx.claimedWorkPausePolicy)) {
+    if (dagStatus === 'paused') {
       getLog().debug(
         { workflowRunId: ctx.workflowRun.id, layerIdx, totalLayers: ctx.layers.length },
         'dag.claimed_work_continues_through_parent_pause'
       );
-      return false;
     }
-    getLog().info(
-      {
-        workflowRunId: ctx.workflowRun.id,
-        layerIdx,
-        totalLayers: ctx.layers.length,
-        status: effectiveStatus,
-      },
-      'dag.stop_detected_between_layers'
-    );
-    // Paused is intentional (approval gate) — the approval message was already sent
-    if (effectiveStatus !== 'paused') {
-      await safeSendMessage(
-        ctx.platform,
-        ctx.conversationId,
-        `⚠️ **Workflow stopped** (${effectiveStatus}): DAG execution stopped after layer ${String(layerIdx + 1)}/${String(ctx.layers.length)}`,
-        { workflowId: ctx.workflowRun.id }
-      );
-    }
-    return true;
+    return false;
   }
-  return false;
+  const effectiveStatus = dagStatus ?? 'deleted';
+  getLog().info(
+    {
+      workflowRunId: ctx.workflowRun.id,
+      layerIdx,
+      totalLayers: ctx.layers.length,
+      status: effectiveStatus,
+    },
+    'dag.stop_detected_between_layers'
+  );
+  // Paused is intentional (approval gate) — the approval message was already sent
+  if (effectiveStatus !== 'paused') {
+    await safeSendMessage(
+      ctx.platform,
+      ctx.conversationId,
+      `⚠️ **Workflow stopped** (${effectiveStatus}): DAG execution stopped after layer ${String(layerIdx + 1)}/${String(ctx.layers.length)}`,
+      { workflowId: ctx.workflowRun.id }
+    );
+  }
+  return true;
 }

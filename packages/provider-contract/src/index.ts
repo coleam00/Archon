@@ -101,7 +101,7 @@ export {
   systemPromptInputSchema,
   systemPromptText,
   type AgentDefinition,
-  CONTAINER_ENV_DENYLIST,
+  dockerExecPrefix,
   defineNativeToolInputSchema,
   type MessageChunk,
   type ResultChunk,

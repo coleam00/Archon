@@ -118,14 +118,10 @@ export class PiProvider implements IAgentProvider {
     checks.push({
       id: 'pi-credentials',
       label: 'Pi backend credentials',
+      // Fails where run preflight refuses (`not_connected`, `unusable`) and where no model or
+      // runtime resolves (`check_failed`). Only a backend that cannot be checked is skipped.
       status:
-        credential.state === 'usable'
-          ? 'ok'
-          : credential.state === 'not_checked'
-            ? 'skip'
-            : credential.state === 'check_failed'
-              ? 'fail'
-              : 'warn',
+        credential.state === 'usable' ? 'ok' : credential.state === 'not_checked' ? 'skip' : 'fail',
       message: `Backend credential status: ${credential.state}${'evidence' in credential ? `: ${credential.evidence}` : ''}`,
       ...(credential.state === 'usable'
         ? {}

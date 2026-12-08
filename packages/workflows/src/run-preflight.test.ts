@@ -1,5 +1,6 @@
 // @archon-test-isolated
 import { providerRegistry } from '@archon/providers';
+import { readRecordedRunDefaults } from '@archon/providers/recorded-config';
 import { beforeAll, describe, expect, mock, spyOn, test } from 'bun:test';
 import { registerBuiltinProviders, registerCommunityProviders } from '@archon/providers/in-process';
 import type { CredentialStatus, ProviderDefaultsMap } from '@archon/provider-contract';
@@ -66,6 +67,7 @@ function fixture(status: CredentialStatus = { state: 'not_checked', source: 'nat
     provider,
     deps: {
       providers: providerRegistry,
+      readRecordedProviderDefaults: readRecordedRunDefaults,
       loadConfig: mock(async () => structuredClone(config)),
       store: { getCodebaseEnvVars: mock(async () => ({ DB_SETTING: 'db' })) },
       getAgentProvider: mock(() => provider),
@@ -527,6 +529,56 @@ test('continuation retains launch AI values while native settings and environmen
   expect(resumed.config.assistants.pi?.env).toEqual({ TOKEN: 'live-secret' });
   expect(resumed.config.envVars?.TOKEN).toBe('live-secret');
   expect(JSON.stringify(metadata)).not.toContain('launch-secret');
+});
+
+test('a recorded configuration with keys this binary does not know resumes and adopts the same', async () => {
+  const { deps } = fixture();
+  const workflow = makeTestResolvedWorkflow({
+    name: 'ai',
+    nodes: [{ id: 'plan', prompt: 'go', model: '@x' }],
+  });
+  deps.loadConfig.mockResolvedValue({
+    ...config,
+    assistants: loadedAssistants({
+      claude: { model: 'sonnet' },
+      codex: {},
+      pi: { model: 'openai/native', nodes: { plan: { interactive: false } } },
+    }),
+  });
+  const launch = await prepareRunAiConfiguration(deps, workflow, '/p', {
+    modelOverrideLayer: {
+      kind: 'raw',
+      overrides: { tiers: { large: 'claude/opus' }, aliases: { '@x': 'claude/haiku' } },
+    },
+  });
+  const plain = JSON.parse(JSON.stringify({ ai_configuration: launch.aiConfigurationSnapshot }));
+  const extended = structuredClone(plain);
+  const record = extended.ai_configuration;
+  record.newerField = { unknown: 1 };
+  record.modelOverrides.newerField = 'unknown';
+  record.modelOverrides.tiers.large.newerField = 'unknown';
+  record.modelOverrides.tiers.newerTier = { provider: 'codex', model: 'newerField' };
+  record.modelOverrides.aliases['@x'].newerField = 'unknown';
+  const [baseBinding] = Object.values(record.baseAiProfile.aliases);
+  expect(baseBinding).toBeDefined();
+  Object.assign(baseBinding as object, { newerField: 'unknown' });
+  record.assistants.claude.newerField = 'unknown';
+  record.assistants.pi.nodes.plan.newerField = 'unknown';
+
+  for (const metadata of [plain, extended]) {
+    for (const options of [
+      { continuationRun: savedRun(metadata) },
+      { aiConfigurationRun: savedRun(metadata) },
+    ]) {
+      const prepared = await prepareRunAiConfiguration(deps, workflow, '/p', options);
+      expect(prepared.aiProfile).toEqual(launch.aiProfile);
+      expect(prepared.scope).toEqual(launch.scope);
+      expect(prepared.config.assistant).toBe(launch.config.assistant);
+      expect(prepared.config.assistants).toEqual(launch.config.assistants);
+      expect(prepared.aiConfigurationSnapshot).toEqual(launch.aiConfigurationSnapshot);
+      expect(JSON.stringify(prepared)).not.toContain('newerField');
+    }
+  }
 });
 
 test('legacy continuation reloads configuration and retains only explicit model overrides', async () => {

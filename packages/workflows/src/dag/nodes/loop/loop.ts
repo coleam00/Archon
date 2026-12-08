@@ -1,6 +1,6 @@
 import { finishNodeExecution, observeExecutionSpend } from '../../../node-execution';
 import { isWorkflowExecutionInterruption } from '../../../execution-interruption';
-import { signaledCompletion } from '../../loop-completion';
+import { exhaustLoop, signaledCompletion } from '../../loop-completion';
 import { requireProvider, modelCallUsageSchema, reportedCostUsd } from '@archon/provider-contract';
 import {
   persistedOutputContract,
@@ -36,7 +36,6 @@ import {
   resolveIncludeOutputAliases,
   type LoopWithCompiledCommand,
 } from '../../../compiled-command';
-import { describeUnmetCompletion } from '../../../executor-shared';
 import { safeSendMessage } from '../../../platform-messages';
 import { type TierName } from '../../../model-validation';
 import { getLog } from '../../log';
@@ -387,29 +386,16 @@ async function resolveCommandPromptTemplate(
 
 /** A loop that ran out of iterations unmet: it fails, or completes under `on_exhausted: complete`. */
 async function endAtIterationLimit(run: LoopRun, state: LoopState): Promise<NodeExecutionResult> {
-  const { ctx, node, resume } = run;
-  const { startIteration, iterationLimit } = resume;
-  // A bare approve past the cap resumes beyond iterationLimit and runs nothing.
-  const iterations = Math.max(iterationLimit, startIteration - 1);
-  if (node.loop.on_exhausted === 'complete') {
-    getLog().info(
-      { nodeId: node.id, maxIterations: iterationLimit },
-      'loop_node.max_iterations_reached_completed'
-    );
-    return completeLoop(run, state, iterations, iterationLimit);
+  const verdict = await exhaustLoop(run.ctx, run.node, run.resume);
+  if (verdict.kind === 'complete') {
+    return completeLoop(run, state, verdict.iterations, verdict.exhaustedAt);
   }
-  const errorMsg = `Loop node '${node.id}' exceeded max iterations (${String(iterationLimit)}) ${describeUnmetCompletion(node.loop)}`;
-  getLog().warn(
-    { nodeId: node.id, maxIterations: iterationLimit, signal: node.loop.until },
-    'loop_node.max_iterations_reached'
-  );
-  await safeSendMessage(ctx.platform, ctx.conversationId, errorMsg, run.msgContext);
-  return failLoopNode(ctx, node.id, state, errorMsg, {
+  return failLoopNode(run.ctx, run.node.id, state, verdict.message, {
     failureKind: 'max_iterations',
     output: state.lastOutput,
     ...loopSpend(state),
-    loopIterations: iterations,
-    data: { maxIterations: iterationLimit },
+    loopIterations: verdict.iterations,
+    data: { maxIterations: verdict.maxIterations },
   });
 }
 

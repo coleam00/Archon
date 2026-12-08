@@ -14,7 +14,7 @@ import type {
   ResolvedWorkflow,
 } from '../schemas';
 import { dagNodeSchema } from '../schemas';
-import { makeTestResolvedWorkflow } from '../test-utils';
+import { makeTestResolvedWorkflow, runStart } from '../test-utils';
 import { buildAiProfile } from '../model-validation';
 import { settlingProvider } from '../test-settling-provider';
 import { executeDagWorkflow } from '../dag-executor';
@@ -58,12 +58,12 @@ describe('collectContainerIncompatibleProviders', () => {
       list: () => [blocked],
     };
     const nodes = [promptNode('a', 'claude')];
-    expect([...collectContainerIncompatibleProviders(providers, nodes, 'claude')]).toEqual([
-      'claude',
-    ]);
-    expect([...collectContainerIncompatibleProviders(providerRegistry, nodes, 'claude')]).toEqual(
-      []
-    );
+    expect([
+      ...collectContainerIncompatibleProviders(providers, nodes, runStart('claude')),
+    ]).toEqual(['claude']);
+    expect([
+      ...collectContainerIncompatibleProviders(providerRegistry, nodes, runStart('claude')),
+    ]).toEqual([]);
   });
 
   it('coordination wrappers do not require a parent default provider', () => {
@@ -75,17 +75,20 @@ describe('collectContainerIncompatibleProviders', () => {
       ],
     });
     const visited: string[] = [];
-    visitProviderInvokingNodes(workflow.nodes, undefined, undefined, (_node, provider) =>
+    visitProviderInvokingNodes(workflow.nodes, runStart(undefined), (_node, provider) =>
       visited.push(provider)
     );
     expect(visited).toEqual([]);
     expect([
-      ...collectContainerIncompatibleProviders(providerRegistry, workflow.nodes, undefined),
+      ...collectContainerIncompatibleProviders(
+        providerRegistry,
+        workflow.nodes,
+        runStart(undefined)
+      ),
     ]).toEqual([]);
     visitProviderInvokingNodes(
       [promptNode('explicit', 'codex')],
-      undefined,
-      undefined,
+      runStart(undefined),
       (_node, provider) => visited.push(provider)
     );
     expect(visited).toEqual(['codex']);
@@ -253,13 +256,21 @@ describe('container preflight provider equivalence with dispatch', () => {
       );
       expect([...new Set(dispatched)]).toEqual([provider]);
       const preflightProviders: string[] = [];
-      visitProviderInvokingNodes([node], workflowProvider, aiProfile, (visited, selected) => {
-        if (visited.kind !== 'loop_group') preflightProviders.push(selected);
-      });
+      visitProviderInvokingNodes(
+        [node],
+        runStart(workflowProvider, aiProfile),
+        (visited, selected) => {
+          if (visited.kind !== 'loop_group') preflightProviders.push(selected);
+        }
+      );
       expect([...new Set(preflightProviders)]).toEqual([...new Set(dispatched)]);
       const incompatible = dispatched.filter(p => !getProviderCapabilities(p).containerExec);
       expect(
-        collectContainerIncompatibleProviders(providerRegistry, [node], workflowProvider, aiProfile)
+        collectContainerIncompatibleProviders(
+          providerRegistry,
+          [node],
+          runStart(workflowProvider, aiProfile)
+        )
       ).toEqual(new Set(incompatible));
     } finally {
       await removeTempTree(cwd);
@@ -273,7 +284,7 @@ describe('container preflight provider equivalence with dispatch', () => {
       agent({ provider: 'unknown-provider' }),
     ];
     expect(
-      collectContainerIncompatibleProviders(providerRegistry, nodes, 'codex', aiProfile)
+      collectContainerIncompatibleProviders(providerRegistry, nodes, runStart('codex', aiProfile))
     ).toEqual(new Set());
   });
 });
@@ -297,7 +308,7 @@ describe('collectStrictSchemaViolations', () => {
     const violations = collectStrictSchemaViolations(
       providerRegistry,
       [agentNode('a', { output_format: looseSchema })],
-      'codex'
+      runStart('codex')
     );
     expect(violations).toHaveLength(1);
     expect(violations[0]).toEqual({
@@ -321,7 +332,7 @@ describe('collectStrictSchemaViolations', () => {
           },
         }),
       ],
-      'codex'
+      runStart('codex')
     );
 
     expect(violations).toEqual([
@@ -338,7 +349,7 @@ describe('collectStrictSchemaViolations', () => {
     const violations = collectStrictSchemaViolations(
       providerRegistry,
       [agentNode('a', { output_format: looseSchema })],
-      'claude'
+      runStart('claude')
     );
     expect(violations).toEqual([]);
   });
@@ -347,7 +358,7 @@ describe('collectStrictSchemaViolations', () => {
     const violations = collectStrictSchemaViolations(
       providerRegistry,
       [agentNode('a', { output_format: looseSchema, provider: 'claude' })],
-      'codex'
+      runStart('codex')
     );
     expect(violations).toEqual([]);
   });
@@ -361,7 +372,7 @@ describe('collectStrictSchemaViolations', () => {
         nodes: [agentNode('inner', { output_format: looseSchema })],
       },
     } as unknown as DagNode;
-    const violations = collectStrictSchemaViolations(providerRegistry, [group], 'codex');
+    const violations = collectStrictSchemaViolations(providerRegistry, [group], runStart('codex'));
     expect(violations).toHaveLength(1);
     expect(violations[0].nodeId).toBe('inner');
   });
@@ -377,7 +388,7 @@ describe('collectStrictSchemaViolations', () => {
       },
     } as unknown as DagNode;
 
-    const violations = collectStrictSchemaViolations(providerRegistry, [group], 'claude');
+    const violations = collectStrictSchemaViolations(providerRegistry, [group], runStart('claude'));
 
     expect(violations).toHaveLength(1);
     expect(violations[0]).toMatchObject({ provider: 'codex', nodeId: 'inner' });
@@ -399,7 +410,9 @@ describe('collectStrictSchemaViolations', () => {
       },
     } as unknown as DagNode;
 
-    expect(collectStrictSchemaViolations(providerRegistry, [group], 'claude')).toEqual([]);
+    expect(collectStrictSchemaViolations(providerRegistry, [group], runStart('claude'))).toEqual(
+      []
+    );
   });
 
   it('skips loop_group inert output_format', () => {
@@ -409,7 +422,7 @@ describe('collectStrictSchemaViolations', () => {
       output_format: looseSchema,
       loop_group: { max_iterations: 1, nodes: [] },
     } as unknown as DagNode;
-    const violations = collectStrictSchemaViolations(providerRegistry, [group], 'codex');
+    const violations = collectStrictSchemaViolations(providerRegistry, [group], runStart('codex'));
     expect(violations).toEqual([]);
   });
 
@@ -420,7 +433,7 @@ describe('collectStrictSchemaViolations', () => {
       decisions: [{ rework: 'reassess' }],
       output_format: looseSchema,
     } as unknown as DagNode;
-    const violations = collectStrictSchemaViolations(providerRegistry, [gate], 'codex');
+    const violations = collectStrictSchemaViolations(providerRegistry, [gate], runStart('codex'));
     expect(violations).toEqual([]);
   });
 
@@ -430,12 +443,16 @@ describe('collectStrictSchemaViolations', () => {
       provider: 'unknown-provider',
     });
     expect(() =>
-      collectStrictSchemaViolations(providerRegistry, [node], 'unknown-provider')
+      collectStrictSchemaViolations(providerRegistry, [node], runStart('unknown-provider'))
     ).not.toThrow();
   });
 
   it('skips node without output_format entirely', () => {
-    const violations = collectStrictSchemaViolations(providerRegistry, [agentNode('a')], 'codex');
+    const violations = collectStrictSchemaViolations(
+      providerRegistry,
+      [agentNode('a')],
+      runStart('codex')
+    );
     expect(violations).toEqual([]);
   });
 });
@@ -548,7 +565,7 @@ describe('assertRunCapabilities', () => {
         ],
       };
       expect(() =>
-        assertRunCapabilities(providerRegistry, workflow, 'codex', undefined, { kind: 'host' })
+        assertRunCapabilities(providerRegistry, workflow, runStart('codex'), { kind: 'host' })
       ).not.toThrow();
       workflow.nodes[0].output_format = {
         type: 'array',
@@ -556,10 +573,10 @@ describe('assertRunCapabilities', () => {
         [keyword]: [{ items: { properties: { b: {} }, required: ['b'] } }],
       };
       expect(() =>
-        assertRunCapabilities(providerRegistry, workflow, 'codex', undefined, { kind: 'host' })
+        assertRunCapabilities(providerRegistry, workflow, runStart('codex'), { kind: 'host' })
       ).toThrow('output_format.items');
       expect(() =>
-        assertRunCapabilities(providerRegistry, workflow, 'claude', undefined, { kind: 'host' })
+        assertRunCapabilities(providerRegistry, workflow, runStart('claude'), { kind: 'host' })
       ).not.toThrow();
     }
   });
@@ -593,10 +610,10 @@ describe('assertRunCapabilities', () => {
         ],
       };
       expect(() =>
-        assertRunCapabilities(providerRegistry, workflow, 'codex', undefined, { kind: 'host' })
+        assertRunCapabilities(providerRegistry, workflow, runStart('codex'), { kind: 'host' })
       ).toThrow(/node 'work'.*output_format.*complete inline oneOf\/anyOf branches/);
       expect(() =>
-        assertRunCapabilities(providerRegistry, workflow, 'claude', undefined, { kind: 'host' })
+        assertRunCapabilities(providerRegistry, workflow, runStart('claude'), { kind: 'host' })
       ).not.toThrow();
     }
   });
@@ -621,9 +638,11 @@ describe('assertRunCapabilities', () => {
         },
       ],
     };
-    expect(collectStrictSchemaViolations(providerRegistry, workflow.nodes, 'codex')).toEqual([]);
+    expect(
+      collectStrictSchemaViolations(providerRegistry, workflow.nodes, runStart('codex'))
+    ).toEqual([]);
     expect(() =>
-      assertRunCapabilities(providerRegistry, workflow, 'codex', undefined, { kind: 'host' })
+      assertRunCapabilities(providerRegistry, workflow, runStart('codex'), { kind: 'host' })
     ).not.toThrow();
   });
 
@@ -644,12 +663,12 @@ describe('assertRunCapabilities', () => {
       ],
     };
     expect(() =>
-      assertRunCapabilities(providerRegistry, workflow, 'codex', undefined, { kind: 'host' })
+      assertRunCapabilities(providerRegistry, workflow, runStart('codex'), { kind: 'host' })
     ).toThrow(
       /node 'work'.*output_format.properties.child.not.*complete inline oneOf\/anyOf branches/
     );
     expect(() =>
-      assertRunCapabilities(providerRegistry, workflow, 'claude', undefined, { kind: 'host' })
+      assertRunCapabilities(providerRegistry, workflow, runStart('claude'), { kind: 'host' })
     ).not.toThrow();
   });
 
@@ -671,12 +690,12 @@ describe('assertRunCapabilities', () => {
     };
     const host = { kind: 'host' } as const;
     expect(() =>
-      assertRunCapabilities(providerRegistry, workflow, 'codex', undefined, host)
+      assertRunCapabilities(providerRegistry, workflow, runStart('codex'), host)
     ).toThrow(
       "output_format schema strict-mode violation: workflow 'preflight', node 'work', output_format declares note not in 'required'"
     );
     expect(() =>
-      assertRunCapabilities(providerRegistry, workflow, 'claude', undefined, host)
+      assertRunCapabilities(providerRegistry, workflow, runStart('claude'), host)
     ).not.toThrow();
   });
 });
@@ -763,8 +782,7 @@ describe('assertRunCapabilities — session capability on the resolved provider'
           nodes: makeTestResolvedWorkflow({ name: 'w', nodes }).nodes,
           persist_sessions,
         },
-        'claude',
-        aiProfile,
+        runStart('claude', aiProfile),
         { kind: 'host' }
       );
 

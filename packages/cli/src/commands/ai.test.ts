@@ -114,9 +114,9 @@ mock.module('@archon/core', () => ({
   setUserDefault: mockSetUserDefault,
 }));
 mock.module('@archon/core/db/users', () => ({
+  findUserByPlatformIdentity: mock(async () => null),
   findOrCreateUserByPlatformIdentity: mock(async () => ({ id: 'u1' })),
 }));
-mock.module('./auth', () => ({ resolveCliUserId: () => 'cli-alice' }));
 mock.module('@archon/paths', () => ({ createLogger: noopLogger }));
 
 // @archon/providers is NOT mocked — register the providers exercised by the
@@ -168,7 +168,9 @@ function jsonOut(): string {
   return ((stdoutSpy.mock.calls[0]?.[0] as string) ?? '').trimEnd();
 }
 
+const savedUserId = process.env.ARCHON_USER_ID;
 beforeEach(() => {
+  process.env.ARCHON_USER_ID = 'cli-alice';
   enabled = true;
   mockPersist.mockClear();
   mockList.mockClear();
@@ -190,6 +192,8 @@ beforeEach(() => {
   });
 });
 afterEach(() => {
+  if (savedUserId === undefined) delete process.env.ARCHON_USER_ID;
+  else process.env.ARCHON_USER_ID = savedUserId;
   logSpy.mockRestore();
   errSpy.mockRestore();
   stdoutSpy.mockRestore();

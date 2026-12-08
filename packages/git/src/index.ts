@@ -87,11 +87,18 @@ export type { CloneCredentials, CloneRepositoryOptions } from './repo';
 export { trustRegisteredPath } from './registration-trust';
 
 export {
-  inspectRemoteBranches,
+  inspectRemoteBranch,
+  inspectRemoteDefaultBranch,
   validateBranchName,
   ConfiguredBaseBranchNotFoundError,
   InvalidBaseBranchError,
 } from './remote-branches';
-export type { RemoteBranchTarget, RemoteBranches } from './remote-branches';
+export type {
+  RemoteBranchPresence,
+  RemoteBranchTarget,
+  RemoteDefaultBranch,
+  RemoteReadOptions,
+  RemoteUnavailable,
+} from './remote-branches';
 
 export { githubTokenCredentials } from './credentials';

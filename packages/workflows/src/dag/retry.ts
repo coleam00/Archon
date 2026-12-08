@@ -18,7 +18,11 @@ import {
 import { persistNodeEvent } from '../node-event-write';
 import type { IWorkflowPlatform, WorkflowDeps } from '../deps';
 import type { RunLayersContext } from './run-context';
-import { shouldContinueStreamingForStatus, waitForNodeRetry } from './run-control';
+import {
+  readRunStatusAtBoundary,
+  shouldContinueStreamingForStatus,
+  waitForNodeRetry,
+} from './run-control';
 import { sumTokenUsage } from './usage';
 import { getLog } from './log';
 
@@ -187,7 +191,7 @@ export async function runNodeRetryLoop(
   let attempt = 0;
   while (true) {
     if (attempt > 0) {
-      const status = await store.getWorkflowRunStatus(workflowRun.id);
+      const status = await readRunStatusAtBoundary(store, workflowRun.id, stepName);
       if (!shouldContinueStreamingForStatus(status)) {
         output = {
           state: 'failed',
