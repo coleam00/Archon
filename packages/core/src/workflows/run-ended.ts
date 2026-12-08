@@ -65,6 +65,8 @@ export {
   type AsksSettledBinding,
   type OnBinding,
   readOnBindings,
+  readOnBindingsDirectory,
+  type OnBindingsDirectory,
   readTriggerFileHosts,
   type StartFileEntry,
   type StartFiles,

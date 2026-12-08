@@ -143,7 +143,8 @@ streaming:
 # Server-wide conversation admission
 # Precedence: default (10) < global YAML < MAX_CONCURRENT_CONVERSATIONS.
 # Repository config cannot change this limit.
-# Nonnumeric env values such as abc are ignored; 5abc is parsed as 5.
+# MAX_CONCURRENT_CONVERSATIONS must be a positive whole number, like this key;
+# any other value, including an empty assignment, stops startup with an error naming it.
 # Copied/generated .env files set MAX_CONCURRENT_CONVERSATIONS=10.
 # Remove or comment out that assignment to use the YAML limit.
 concurrency:
@@ -589,7 +590,7 @@ To change the configuration a run uses:
 
 Each command has a timeout of `worktree.postCreateTimeout` milliseconds (default `300000`) and receives empty stdin. POSIX setup has no controlling terminal, so commands cannot prompt through `/dev/tty`. On macOS and Linux each command owns a process group. Archon ends the whole group at the timeout, when the command exits (success included), or when its owning Archon process ends, including Ctrl-C, detached-owner cancel/abandon, server exit, and SIGKILL. Background jobs in that group are ended too. Archon confirms the group is gone before completing setup or reporting failure for rollback. A process that starts its own session or group (`setsid`, a daemon), or a service started outside the group (`docker compose up -d`), escapes this cleanup. Use setup to provision a checkout, not to leave a server running.
 
-On Windows the timeout runs `taskkill /T /F` on the command, then reads the process table and ends, by PID, any descendant still running, including one whose parent already exited; it fails setup when one cannot be ended. Command exit does not end background jobs. Redirect their output so they do not hold setup's output pipes open. Windows owner-stop paths retain their existing tree/console behavior; there is no POSIX stdin lifeline.
+On Windows the timeout runs `taskkill /T /F` on the command, then reads the process table and ends, by PID, any descendant still running, including one whose parent already exited; it fails setup when one cannot be ended. Command exit does not end background jobs. Redirect their output so they do not hold setup's output pipes open. Windows owner-stop paths retain their existing tree/console behavior.
 
 The first nonzero exit, timeout, spawn error, unconfirmed group termination, or audit-write failure aborts creation. The error includes the command and captured output with known credentials redacted. Cleanup removes only a clean checkout owned by this attempt; installer output or other changes may leave it locked. Inspect the reported path before unlocking or removing it. A worktree does not sandbox commands or undo external side effects. Cooperative cancel while a foreground or server owner remains alive does not interrupt setup. Cancel refuses a pending run whose setup a process on this machine is running; it cannot see setup running on another machine that shares the database (see [`workflow cancel`](/reference/cli/#workflow-cancel)).
 
@@ -800,13 +801,12 @@ Environment variables override all other configuration. They are organized by ca
 
 | Variable | Description | Default |
 | --- | --- | --- |
-| `CLAUDE_USE_GLOBAL_AUTH` | Startup-check marker: `true` tells the server you rely on a `claude /login` session. Claude Code never reads it. | Set to `true` by the server at startup when no token or key is set, unless `TOKEN_ENCRYPTION_KEY` is set |
 | `CLAUDE_CODE_OAUTH_TOKEN` | OAuth token from `claude setup-token` | -- |
 | `CLAUDE_API_KEY` | Anthropic API key. Passed to Claude Code as `ANTHROPIC_API_KEY` when neither `CLAUDE_CODE_OAUTH_TOKEN` nor `ANTHROPIC_API_KEY` is set | -- |
 | `TITLE_GENERATION_MODEL` | Lightweight model for generating conversation titles | SDK default |
 | `ARCHON_CLAUDE_FIRST_EVENT_TIMEOUT_MS` | Timeout (ms) before Claude subprocess is considered hung (throws with diagnostic log) | `60000` |
 
-Claude Code uses a token or key from its environment when one is set, and its own `claude /login` session otherwise, whatever `CLAUDE_USE_GLOBAL_AUTH` says. A fresh Docker container has no login session, so set a token or key there.
+Claude Code uses a token or key from its environment when one is set, and its own `claude /login` session otherwise. A fresh Docker container has no login session, so set a token or key there.
 
 ### AI Providers -- Codex
 

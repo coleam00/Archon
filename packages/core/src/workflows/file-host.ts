@@ -215,6 +215,13 @@ export async function createFileWorkflowHost(
         const row = (await users()).find(row => row.id === id);
         return row ? userRowSchema.parse(row) : null;
       },
+      findUserByPlatformIdentity: async (platform, id) => {
+        await recoverBeforeRead(root);
+        const row = (await users()).find(
+          row => row.platform === platform && row.platform_user_id === id
+        );
+        return row ? userRowSchema.parse(row) : null;
+      },
       findOrCreateUserByPlatformIdentity: (platform, id, displayName) =>
         commit(root, [], async () => {
           const rows = await users();

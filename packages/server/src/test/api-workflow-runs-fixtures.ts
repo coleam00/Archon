@@ -75,12 +75,6 @@ export function makeDashboardWorkflowRun(run: WorkflowRun): ListedWorkflowRun {
     parent_platform_id: null,
     active_nodes: [],
     queued_nodes: [],
-    current_step_name: null,
-    total_steps: null,
-    current_step_status: null,
-    agents_completed: null,
-    agents_failed: null,
-    agents_total: null,
   };
 }
 

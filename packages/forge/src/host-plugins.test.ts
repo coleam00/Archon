@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { getPluginsPath } from '@archon/paths';
 import { discoverPlugins } from './discovery';
 import { checkForgeAccess } from './dispatch';
-import { ForgeConfigError, hostForgeDiscovery } from './host-plugins';
+import { discoveryOnce, ForgeConfigError, hostForgeDiscovery } from './host-plugins';
 
 const env = { ARCHON_HOME: join('/trusted', 'home') };
 
@@ -85,4 +85,36 @@ test('a config passed in directly is refused the same way, in discovery and in t
     ok: false,
     error: { kind: 'process_failed', message: (error as Error).message },
   });
+});
+
+test('discoveryOnce runs again after a failure and keeps a success', async () => {
+  let starts = 0;
+  const once = discoveryOnce(async () => {
+    starts += 1;
+    if (starts === 1) throw new Error('bad config');
+    return starts;
+  });
+  await expect(once()).rejects.toThrow('bad config');
+  expect(await once()).toBe(2);
+  expect(await once()).toBe(2);
+  expect(starts).toBe(2);
+});
+
+test('discoveryOnce shares one start between concurrent callers', async () => {
+  let starts = 0;
+  const once = discoveryOnce(async () => ++starts);
+  expect(await Promise.all([once(), once()])).toEqual([1, 1]);
+  expect(starts).toBe(1);
+});
+
+test('discoveryOnce runs again after a success that keep refuses', async () => {
+  let starts = 0;
+  const once = discoveryOnce(
+    async () => ++starts,
+    found => found > 1
+  );
+  expect(await once()).toBe(1);
+  expect(await once()).toBe(2);
+  expect(await once()).toBe(2);
+  expect(starts).toBe(2);
 });

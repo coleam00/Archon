@@ -484,7 +484,7 @@ export function runFacts(run: Run): Partial<Record<RunFactKey, ReactNode>> {
       </span>
     );
   }
-  if (run.origin !== 'unknown') facts.origin = <OriginBadge origin={run.origin} />;
+  if (run.origin !== null) facts.origin = <OriginBadge origin={run.origin} />;
   const headline = runHeadline(run);
   if (headline !== null && headline.source !== 'input' && run.userMessage !== '') {
     facts.input = run.userMessage;

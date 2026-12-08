@@ -83,7 +83,12 @@ export {
   type EffortRung,
   type AssertNever,
 } from './effort';
-export { addResultUsage, mergeTokenUsage, type ResultUsageTotal } from './result';
+export {
+  addResultUsage,
+  mergeTokenUsage,
+  reportedCostUsd,
+  type ResultUsageTotal,
+} from './result';
 export {
   isObjectSchemaNode,
   findStrictSchemaIssues,

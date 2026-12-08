@@ -371,8 +371,10 @@ export function registerWorkflowRunReadRoutes(app: OpenAPIHono): void {
                 },
           adopted_by: adoptedBy,
           usage: await readRunUsageReport(store, run),
-          // The console reads node state from here and keeps no fold of its own.
-          nodes: terminalRecord?.nodes ?? buildRunNodeStates(run, events),
+          // The console reads node state from here and keeps no fold of its own. It is the
+          // engine fold over the stored events, not the terminal record's saved copy: a
+          // record saved under an older rule keeps what that rule said.
+          nodes: buildRunNodeStates(run, events),
           ...(loopRounds.length > 0 ? { loop_rounds: loopRounds } : {}),
           known_paths: await runKnownPaths(run),
         },

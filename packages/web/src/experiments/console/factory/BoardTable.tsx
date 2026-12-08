@@ -10,7 +10,8 @@ import { useState, type ReactElement, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { displayItemKey } from '../lib/item-key';
 import { StateLabel } from '../routes/board/ItemCard';
-import { runPath, runToOpen, stalledRunId } from '../routes/board/standing';
+import { runDetailPath } from '../primitives/run';
+import { runToOpen, stalledRunId } from '../routes/board/standing';
 import { useCardList } from './FactoryCards';
 import { timeToMerged } from './lib/board-numbers';
 import {
@@ -151,7 +152,7 @@ function BoardRow({
           </span>
         ) : (
           <Link
-            to={runPath(projectId, run.id)}
+            to={runDetailPath({ id: run.id, projectId })}
             className="whitespace-nowrap font-mono text-console-12 text-accent-bright hover:underline"
           >
             {progress.keyText}

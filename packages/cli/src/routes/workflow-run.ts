@@ -210,8 +210,8 @@ export async function runWorkflowRun(route: WorkflowRoute): Promise<number> {
     // so a stage started over a run takes the inputs typed for it alone.
     const superseded = await supersededRun(route, codebaseId);
     if (superseded.workflow_name === workflowName) {
-      const { recordedLaunchInputs } = await import('../commands/workflow-run-restart');
-      options.recordedInputs = recordedLaunchInputs(superseded);
+      const { readSubrunMetadata } = await import('@archon/workflows/schemas/run-metadata');
+      options.recordedInputs = readSubrunMetadata(superseded.metadata).inputs;
     }
   }
   await route.commands.workflowRunCommand(

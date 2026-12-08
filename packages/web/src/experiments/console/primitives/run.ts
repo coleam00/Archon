@@ -2,7 +2,6 @@ import type { QueryParams } from '../lib/api-types';
 import type { RunStatus } from '../lib/run-status';
 import type { components } from '@/lib/api.generated';
 
-export type RunOrigin = 'web' | 'cli' | 'slack' | 'telegram' | 'discord' | 'github' | 'unknown';
 /** How a run completed: `succeeded` or `failed` for the boolean form, or a named outcome. */
 export type RunOutcome = components['schemas']['WorkflowRun']['completed_outcome'];
 type WorkflowRunMetadata = components['schemas']['WorkflowRunMetadata'];
@@ -65,7 +64,11 @@ export interface Run {
    */
   workerPlatformId: components['schemas']['DashboardWorkflowRun']['worker_platform_id'];
   workflow: WorkflowRun['workflow_name'];
-  origin: RunOrigin;
+  /**
+   * The platform the run was started from, as the server recorded it (`web`, `cli`, a chat
+   * plugin's own id). Null when none was recorded.
+   */
+  origin: string | null;
   status: RunStatus;
   /**
    * The server reports the run `pending`: created, and not yet claimed by a process. Its
@@ -178,6 +181,11 @@ export function runDetailPath(run: Pick<Run, 'id' | 'projectId'>): string {
     : `/console/p/${encodeURIComponent(run.projectId)}/r/${runId}`;
 }
 
+/** A project's board. */
+export function boardPath(projectId: string): string {
+  return `/console/p/${encodeURIComponent(projectId)}/board`;
+}
+
 type WorkflowRun = components['schemas']['WorkflowRun'];
 type DashboardWorkflowRun = components['schemas']['DashboardWorkflowRun'];
 type DetailRun = components['schemas']['WorkflowRunDetail']['run'];
@@ -248,22 +256,6 @@ function normalizeWorkflowWait(wait: WorkflowWait): NormalizedWorkflowWait {
   return { ...normalized, nodeId: `${nodeId}.${bodyWaitId}` };
 }
 
-export function normalizeOrigin(s: string | null | undefined): RunOrigin {
-  if (s === null || s === undefined) return 'unknown';
-  const lower = s.toLowerCase();
-  switch (lower) {
-    case 'web':
-    case 'cli':
-    case 'slack':
-    case 'telegram':
-    case 'discord':
-    case 'github':
-      return lower;
-    default:
-      return 'unknown';
-  }
-}
-
 function readCost(meta: WorkflowRunMetadata | undefined): number | null {
   if (meta === undefined) return null;
   const raw: number | undefined = meta.total_cost_usd;
@@ -308,7 +300,7 @@ function readRunProvenance(raw: RawWorkflowRun) {
     conversationId: raw.conversation_id ?? null,
     conversationPlatformId: raw.conversation_platform_id ?? null,
     workerPlatformId: raw.worker_platform_id ?? null,
-    origin: normalizeOrigin(raw.platform_type),
+    origin: raw.platform_type ?? null,
     parentRunId: raw.parent_run_id ?? null,
     continuedFromRunId: raw.continued_from_run_id ?? null,
     adoptedBy: raw.adopted_by ?? [],

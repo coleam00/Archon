@@ -42,12 +42,6 @@ export const dashboardWorkflowRunSchema = workflowRunSchema.extend({
    * too: it started, and has not reached its provider yet.
    */
   queued_nodes: z.array(z.object({ node_id: z.string().min(1), provider: z.string().min(1) })),
-  current_step_name: z.string().nullable(),
-  total_steps: z.number().nullable(),
-  current_step_status: z.enum(['running', 'completed', 'failed']).nullable(),
-  agents_completed: z.number().nullable(),
-  agents_failed: z.number().nullable(),
-  agents_total: z.number().nullable(),
 });
 
 export type DashboardWorkflowRun = z.infer<typeof dashboardWorkflowRunSchema>;
