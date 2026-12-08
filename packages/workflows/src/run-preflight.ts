@@ -27,7 +27,6 @@ import {
 import { readComposedFanOutBody } from './compiled-command';
 import {
   assistantModelDefaults,
-  authoredWorkflowModel,
   resolveWorkflowModelScope,
   type WorkflowModelScope,
 } from './node-model-resolution';
@@ -354,11 +353,6 @@ function resolveRunModels(
     assistantModelDefaults(config),
     aiProfile
   );
-  // The declared `provider:` is checked as written, even when no node inherits it: the
-  // collapse moved it onto the nodes, so a bash-only workflow or one whose AI nodes all
-  // override it would otherwise start on a provider that is not installed.
-  const declared = authoredWorkflowModel(workflow).provider;
-  if (declared !== undefined) requireProvider(providers, declared);
   if (scope.provider !== undefined) requireProvider(providers, scope.provider);
   return collectRunCredentialRequirements(providers, workflow, { config, aiProfile, scope });
 }

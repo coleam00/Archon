@@ -1,5 +1,4 @@
 // @archon-test-isolated
-import type { ProviderRegistry } from '@archon/provider-contract';
 import { providerRegistry } from '@archon/providers';
 import { afterAll, describe, expect, mock, test } from 'bun:test';
 import { registerBuiltinProviders } from '@archon/providers/in-process';
@@ -53,18 +52,6 @@ const fake = await writeFakeBundle(
       '  - id: report',
       '    prompt: Report the delivery.',
       '    depends_on: [implement]',
-    ].join('\n'),
-    'fake/probe/registry-ancestry-probe.yaml': [
-      'name: registry-ancestry-probe',
-      'description: Registry admission fixture.',
-      'provider: claude',
-      'nodes:',
-      '  - id: registry-ancestry-probe-node',
-      '    prompt: Check registry admission.',
-      '  - id: registry-ancestry-probe-resume',
-      '    prompt: Continue.',
-      '    depends_on: [registry-ancestry-probe-node]',
-      '    context: { resume: registry-ancestry-probe-node }',
     ].join('\n'),
   },
   ['fake']
@@ -133,25 +120,6 @@ function resolveProjectCopy(
 }
 
 describe('deriveBundledAncestry', () => {
-  test('bundled ancestry uses the registry supplied to each call', () => {
-    const name = 'registry-ancestry-probe';
-    // The probe resumes a session, so a registry whose Claude cannot fork one does not admit it.
-    const claude = providerRegistry.get('claude');
-    if (!claude) throw new Error('test registry must contain Claude');
-    const noFork = { ...claude, capabilities: { ...claude.capabilities, sessionFork: false } };
-    const noForkRegistry: ProviderRegistry = {
-      get: id => (id === 'claude' ? noFork : undefined),
-      list: () => [noFork],
-    };
-    const copy = resolve(BUNDLED_WORKFLOWS[name]);
-    expect(deriveBundledAncestry(providerRegistry, copy)).toEqual({
-      derivedFrom: name,
-      derivedSimilarity: 'identical',
-    });
-    expect(deriveBundledAncestry(noForkRegistry, copy)).toBeUndefined();
-    expect(deriveBundledAncestry(providerRegistry, copy)?.derivedFrom).toBe(name);
-  });
-
   test('a copy with a node added is modified', () => {
     const copy = resolveProjectCopy('fake-implement', 'acme-implement', undefined, yaml =>
       yaml.replace(/^nodes:\n/m, 'nodes:\n  - id: acme-extra\n    bash: echo acme\n')

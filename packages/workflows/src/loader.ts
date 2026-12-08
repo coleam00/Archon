@@ -134,19 +134,22 @@ function nodeGraphError(
 /**
  * Parse and validate a workflow YAML file.
  *
+ * @param _providers unused: whether a provider is installed is decided when the workflow is
+ *   validated and when a run starts, never at load. Removing the parameter from every
+ *   caller is a separate change.
  * @param pack the pack the file was loaded from, set by discovery for a packaged workflow.
  *   Its settings count as declared inputs for the checks that need every input name.
  */
 export function parseWorkflow(
   content: string,
   filename: string,
-  providers: ProviderRegistry,
+  _providers: ProviderRegistry,
   configuredEnvNames?: ReadonlySet<string>,
   pack?: PackParseContext
 ): ParseResult {
   try {
     const raw = parseYaml(content) as Record<string, unknown>;
-    return parseWorkflowDocument(raw, filename, providers, configuredEnvNames, pack);
+    return parseWorkflowDocument(raw, filename, configuredEnvNames, pack);
   } catch (error) {
     return yamlParseFailure(filename, content, error as Error);
   }
@@ -156,7 +159,6 @@ export function parseWorkflow(
 function parseWorkflowDocument(
   raw: Record<string, unknown>,
   filename: string,
-  providers: ProviderRegistry,
   configuredEnvNames: ReadonlySet<string> | undefined,
   pack: PackParseContext | undefined
 ): ParseResult {
@@ -220,14 +222,7 @@ function parseWorkflowDocument(
   collectLegacyPauseWarnings(dagNodes, header.nodes, parseWarnings);
   warnInteractiveDeprecated(raw, header.name, filename, parseWarnings);
 
-  const fields = parseWorkflowFields(
-    raw,
-    header.name,
-    dagNodes,
-    filename,
-    providers,
-    parseWarnings
-  );
+  const fields = parseWorkflowFields(raw, header.name, dagNodes, filename, parseWarnings);
   if (typeof fields === 'string') return reject(fields);
 
   collectUnknownWorkflowKeys(raw, header.name, parseWarnings);
@@ -297,7 +292,6 @@ function parseWorkflowFields(
   workflowName: string,
   dagNodes: readonly (DagNode | IncludeDirective)[],
   filename: string,
-  providers: ProviderRegistry,
   parseWarnings: string[]
 ): WorkflowFields | string {
   const provider =

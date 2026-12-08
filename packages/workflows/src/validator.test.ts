@@ -39,8 +39,6 @@ import * as bundleInventory from './defaults/bundle-inventory';
 
 // The bundled set these tests resolve against: a fake pack, never the shipped one. Binary
 // mode reads the records; source mode reads the tree through the bundled root and index.
-// `registry-target-probe` resumes a session, so a registry whose Claude cannot fork one
-// does not admit it.
 const bundleRoot = await mkdtemp(join(tmpdir(), 'validator-bundle-'));
 afterAll(() => removeTempTree(bundleRoot));
 const fakeBundle = await writeFakeBundle(
@@ -49,18 +47,6 @@ const fakeBundle = await writeFakeBundle(
     'fake/review/fake-review.yaml':
       'name: fake-review\ndescription: Review fixture.\nnodes:\n  - id: check\n    command: check\n',
     'fake/review/commands/check.md': 'Check the change against its contract.\n',
-    'fake/probe/registry-target-probe.yaml': [
-      'name: registry-target-probe',
-      'description: Registry admission fixture.',
-      'provider: claude',
-      'nodes:',
-      '  - id: registry-target-probe-node',
-      '    prompt: Check registry admission.',
-      '  - id: registry-target-probe-resume',
-      '    prompt: Continue.',
-      '    depends_on: [registry-target-probe-node]',
-      '    context: { resume: registry-target-probe-node }',
-    ].join('\n'),
   },
   ['fake']
 );
@@ -239,31 +225,6 @@ describe('validateWorkflowResources — command nodes', () => {
 // =============================================================================
 
 describe('validateWorkflowResources — bundled workflow: target check', () => {
-  test('bundled targets use the registry supplied to each call', async () => {
-    const name = 'registry-target-probe';
-    const claude = providerRegistry.get('claude');
-    if (!claude) throw new Error('test registry must contain Claude');
-    const noFork = { ...claude, capabilities: { ...claude.capabilities, sessionFork: false } };
-    const noForkRegistry: ProviderRegistry = {
-      get: id => (id === 'claude' ? noFork : undefined),
-      list: () => [noFork],
-    };
-    const workflow = makeWorkflow('test', [{ id: 'sub', kind: 'workflow', workflow: name }]);
-    const config = { workflowSource: 'bundled' } as const;
-    const admitted = await validateWorkflowResources(workflow, tmpDir, providerRegistry, config);
-    expect(admitted.filter(issue => issue.field === 'workflow')).toEqual([]);
-    const rejected = await validateWorkflowResources(workflow, tmpDir, noForkRegistry, config);
-    expect(rejected.filter(issue => issue.field === 'workflow')).toEqual([
-      expect.objectContaining({
-        level: 'error',
-        nodeId: 'sub',
-        message: `Node 'sub' targets sub-run '${name}', which is not a bundled workflow`,
-      }),
-    ]);
-    const readmitted = await validateWorkflowResources(workflow, tmpDir, providerRegistry, config);
-    expect(readmitted.filter(issue => issue.field === 'workflow')).toEqual([]);
-  });
-
   test('project workflow with a workflow: node to a non-existent name is NOT checked (runtime-resolved)', async () => {
     const workflow = makeWorkflow('test', [
       { id: 'sub', kind: 'workflow', workflow: 'definitely-not-a-bundled-workflow' } as DagNode,

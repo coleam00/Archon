@@ -979,25 +979,92 @@ test.each([
   expect(deps.getAgentProvider).not.toHaveBeenCalled();
 });
 
-// Discovery collapses a workflow-level `provider:` onto the nodes and removes it, so the
-// run checks what the author declared even when no node inherits it.
+// Admission refuses the provider a node runs on. A `provider:` no node runs on, or one a
+// node's model ref overrides (reported through `providerConflict`), does not block the run.
 test.each([
-  ['no AI node', [{ id: 'local', bash: 'echo hi' }]],
   [
-    'every AI node overriding it with an installed provider',
-    [
-      { id: 'local', bash: 'echo hi' },
-      { id: 'ai', prompt: 'p', provider: 'claude' },
-    ],
+    'declared on a bash-only workflow',
+    [makeTestWorkflow({ name: 'w', provider: 'retired', nodes: [{ id: 'sh', bash: 'true' }] })],
+    {},
+    [],
   ],
-])('run and dry run refuse an uninstalled workflow-level provider with %s', async (_, nodes) => {
+  [
+    'declared on a workflow whose AI nodes all override it',
+    [
+      makeTestWorkflow({
+        name: 'w',
+        provider: 'retired',
+        nodes: [
+          { id: 'sh', bash: 'true' },
+          { id: 'ai', prompt: 'p', provider: 'claude' },
+        ],
+      }),
+    ],
+    {},
+    ['claude'],
+  ],
+  [
+    'declared on an included bash-only block',
+    [
+      makeTestWorkflow({ name: 'child', provider: 'retired', nodes: [{ id: 'sh', bash: 'true' }] }),
+      makeTestWorkflow({ name: 'w', nodes: [{ id: 'reuse', include: 'child' }] }),
+    ],
+    {},
+    [],
+  ],
+  [
+    'on a node whose model tier resolves to another provider',
+    [
+      makeTestWorkflow({
+        name: 'w',
+        nodes: [{ id: 'ai', prompt: 'p', provider: 'retired', model: 'medium' }],
+      }),
+    ],
+    { tiers: { medium: { provider: 'claude', model: 'sonnet' } } },
+    ['claude'],
+  ],
+])('a provider: no node runs on does not block the run when %s', async (_, defs, extra, used) => {
+  const { deps } = fixture();
+  const runConfig = { ...config, ...extra };
+  deps.loadConfig.mockResolvedValue(runConfig);
+  const workflow = makeTestComposedWorkflow(defs, 'w');
+  const prepared = await prepareRunAiConfiguration(deps, workflow, '/project');
+  expect(prepared.requirements.map(requirement => requirement.provider)).toEqual(used);
+  expect(() =>
+    resolveDryRunAiProfile(
+      providerRegistry,
+      workflow,
+      runConfig,
+      buildBaseAiProfile({}, runConfig),
+      undefined
+    )
+  ).not.toThrow();
+});
+
+test('run and dry run refuse an included fan-out body on a provider that is not installed', async () => {
   const { deps } = fixture();
   deps.loadConfig.mockResolvedValue(config);
   const workflow = makeTestComposedWorkflow(
-    [makeTestWorkflow({ name: 'retired-default', provider: 'retired', nodes })],
-    'retired-default'
+    [
+      makeTestWorkflow({
+        name: 'block',
+        nodes: [{ id: 'ai', prompt: 'p', provider: 'retired' }],
+      }),
+      makeTestWorkflow({
+        name: 'w',
+        nodes: [
+          { id: 'list', bash: 'echo \'["a"]\'' },
+          {
+            id: 'fan',
+            include: 'block',
+            depends_on: ['list'],
+            fan_out: { items: '$list.output', as: 'item' },
+          },
+        ],
+      }),
+    ],
+    'w'
   );
-  expect(workflow.provider).toBeUndefined();
   await expect(prepareRunAiConfiguration(deps, workflow, '/project')).rejects.toThrow(
     "Unknown provider: 'retired'"
   );
