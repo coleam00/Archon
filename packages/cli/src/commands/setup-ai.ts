@@ -338,7 +338,7 @@ export async function collectAIConfig(
 
   // Optional, skippable default-chat-model step for the default assistant
   // (#1999). Pi is excluded: its model was already chosen in collectPiConfig
-  // and is written by writeHomePiModelConfig.
+  // and is saved by writePiModelPreference in setup.ts.
   let defaultModel: string | undefined;
   if (defaultAssistant !== undefined && defaultAssistant !== 'pi') {
     defaultModel = await collectDefaultChatModel(defaultAssistant);

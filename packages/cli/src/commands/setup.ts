@@ -38,6 +38,8 @@ import { join } from 'path';
 import { type Document, isScalar, parseDocument, Scalar, YAMLMap } from 'yaml';
 import { parseConfigMapping } from '@archon/core/config/config-file';
 import { yamlTextReadsAs } from '@archon/core/config';
+import { updateGlobalConfig } from '@archon/core/config/config-loader';
+import { getArchonConfigPath } from '@archon/paths';
 import { copyArchonSkill } from './skill';
 import {
   SetupExit,
@@ -47,7 +49,6 @@ import {
   type SetupConfig,
   type SetupOptions,
 } from './setup-shared';
-import { writeHomePiModelConfig } from './setup-provider-auth';
 import { reconcilePiCredential } from './setup-pi-credential';
 import {
   checkExistingConfig,
@@ -368,14 +369,19 @@ async function writeConfiguration(
   return writeResult;
 }
 
-/** Save the chosen Pi model; a failure only warns, since the env file is already written. */
+/**
+ * Save the chosen Pi model through the global config writer. `collectPiConfig` already
+ * stopped setup when the file does not load, so a refusal here comes from the write itself
+ * (a provider cap admission would refuse, YAML that cannot be patched, I/O). It only warns,
+ * since the env file is already written.
+ */
 async function writePiModelPreference(ai: SetupConfig['ai']): Promise<void> {
   if (!ai.pi || !ai.piModel) return;
   try {
-    await writeHomePiModelConfig(ai.piModel);
+    await updateGlobalConfig({ assistants: { pi: { model: ai.piModel } } });
+    log.info(`Pi model ${ai.piModel} saved to ${getArchonConfigPath()}`);
   } catch (err) {
-    // Non-fatal: env write already succeeded, so the user can hand-edit
-    // ~/.archon/config.yaml later. Surface the error so it's not silent.
+    // The error names the file and what to change. Surface it so it's not silent.
     const e = err as NodeJS.ErrnoException;
     const code = e.code ? ` (${e.code})` : '';
     log.warning(`Could not write Pi model config: ${e.message}${code}`);

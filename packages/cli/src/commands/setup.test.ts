@@ -443,14 +443,21 @@ describe('setup from the real Pi questions', () => {
   /**
    * Runs setup with the real collectAIConfig and collectPiConfig for Pi, picking xAI and
    * Pi's login. `modelAnswer` answers the saved-model question; every saved-key question
-   * is answered with remove. Returns the exit code and every select message shown.
+   * is answered with remove. Returns the exit code, every select message shown, and every
+   * message setup stopped with.
    */
   async function runPiLoginSetup(
     home: string,
     repo: string,
     modelAnswer?: 'keep' | 'switch' | typeof cancelled
-  ): Promise<{ code: number; messages: string[]; platforms: ReturnType<typeof spyOn> }> {
+  ): Promise<{
+    code: number;
+    messages: string[];
+    cancels: string[];
+    platforms: ReturnType<typeof spyOn>;
+  }> {
     const messages: string[] = [];
+    const cancels: string[] = [];
     const answers: [(message: string) => boolean, unknown][] = [
       [m => m === 'What would you like to do?', 'add'],
       [m => m === 'Which Pi backend will you use as the default?', 'xai'],
@@ -480,12 +487,14 @@ describe('setup from the real Pi questions', () => {
     const platforms = spyOn(prompts, 'multiselect').mockResolvedValue([]);
     const confirm = spyOn(prompts, 'confirm').mockResolvedValue(false);
     const note = spyOn(prompts, 'note').mockImplementation(() => undefined);
-    const cancel = spyOn(prompts, 'cancel').mockImplementation(() => undefined);
+    const cancel = spyOn(prompts, 'cancel').mockImplementation(message => {
+      cancels.push(String(message));
+    });
     const savedHome = process.env.ARCHON_HOME;
     process.env.ARCHON_HOME = home;
     try {
       const code = await setupCommand({ repoPath: repo, providers: ['pi'], inheritedEnv: {} });
-      return { code, messages, platforms };
+      return { code, messages, cancels, platforms };
     } finally {
       for (const spy of [select, isCancel, collect, policies, platforms, confirm, note, cancel])
         spy.mockRestore();
@@ -549,6 +558,43 @@ describe('setup from the real Pi questions', () => {
     expect(platforms).not.toHaveBeenCalled();
     expect(readFileSync(join(home, 'config.yaml'), 'utf8')).toBe(configYaml);
     expect(readFileSync(join(home, '.env'), 'utf8')).toBe(envFile);
+  });
+
+  it('refuses to save the Pi model while config.yaml has an invalid block, writing nothing', async () => {
+    const configPath = join(home, 'config.yaml');
+    const configYaml =
+      '# my settings\nassistants:\n  pi:\n    model: openai/gpt-4o\ntiers:\n  bad: 3\n';
+    const envFile = 'XAI_API_KEY=old-key\n';
+    writeFileSync(configPath, configYaml);
+    writeFileSync(join(home, '.env'), envFile);
+
+    const { code, messages, cancels, platforms } = await runPiLoginSetup(home, root);
+
+    expect(code).toBe(1);
+    expect(messages.some(m => m.includes('already sets the Pi model'))).toBe(false);
+    expect(platforms).not.toHaveBeenCalled();
+    expect(cancels.some(m => m.includes(configPath) && m.includes('tiers.bad'))).toBe(true);
+    expect(readFileSync(configPath, 'utf8')).toBe(configYaml);
+    expect(readFileSync(join(home, '.env'), 'utf8')).toBe(envFile);
+  });
+
+  it('saves the switched model and keeps the comments and other settings', async () => {
+    const configPath = join(home, 'config.yaml');
+    writeFileSync(
+      configPath,
+      '# my settings\nbotName: Helper # keep me\nassistants:\n  pi:\n    model: openai/gpt-4o\n'
+    );
+
+    const { code } = await runPiLoginSetup(home, root, 'switch');
+
+    expect(code).toBe(0);
+    const text = readFileSync(configPath, 'utf8');
+    expect(text).toContain('# my settings');
+    expect(text).toContain('botName: Helper # keep me');
+    expect(Bun.YAML.parse(text)).toMatchObject({
+      botName: 'Helper',
+      assistants: { pi: { model: 'xai/grok-4.7' } },
+    });
   });
 });
 
