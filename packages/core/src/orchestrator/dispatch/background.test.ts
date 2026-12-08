@@ -150,10 +150,6 @@ mock.module('../../db/sessions', () => ({
 
 mock.module('../../handlers/command-handler', () => ({
   handleCommand: mock(() => Promise.resolve({ message: '', modified: false, success: true })),
-  parseCommand: mock((msg: string) => ({
-    command: msg.split(/\s+/)[0].substring(1),
-    args: msg.split(/\s+/).slice(1),
-  })),
 }));
 
 registerBuiltinProviders();

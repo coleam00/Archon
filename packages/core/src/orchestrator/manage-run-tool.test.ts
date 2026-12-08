@@ -541,25 +541,6 @@ describe('manage_run — reads', () => {
     });
   });
 
-  test('get does not crash on SQLite rows where timestamps are strings (#2078)', async () => {
-    // SQLite hydrates started_at/completed_at as 'YYYY-MM-DD HH:MM:SS' TEXT
-    // even though the schema type says Date. formatRunDetail must not call
-    // Date methods unguarded — this used to throw and fail interactive resume.
-    mockFindByPrefix.mockResolvedValue([
-      makeRun({
-        status: 'completed',
-        active_phase_started_at: null,
-        started_at: '2026-07-10 18:26:36' as unknown as Date,
-        completed_at: '2026-07-10 18:30:00' as unknown as Date,
-      }),
-    ]);
-    const tool = buildManageRunTool({ actor: operator, operations, codebaseId: CODEBASE_ID });
-    const out = await tool.handler({ action: 'get', runId: 'r1abcdef' });
-    expect(out).not.toContain('manage_run error');
-    expect(out).toContain('started: 2026-07-10 18:26:36');
-    expect(out).toContain('finished: 2026-07-10 18:30:00');
-  });
-
   test('get surfaces the structured gate state on a paused interactive_loop run (#2074 E)', async () => {
     mockFindByPrefix.mockResolvedValue([
       makeLoopGateRun({

@@ -39,7 +39,6 @@ const ABORT_MESSAGES = {
   'superseded-same-user': 'Login superseded by a newer attempt.',
   'superseded-port-conflict': 'Login superseded by a newer attempt.',
   expired: 'Login session expired.',
-  cancelled: 'Login cancelled.',
   'test-reset': 'Test reset.',
 };
 
@@ -326,7 +325,7 @@ function settleLogin(
       getLog().info({ userId, provider }, 'oauth_bridge.connected');
     })
     .catch((err: unknown) => {
-      // An intentional cancel (supersede / expiry sweep / cancelOAuth) unwinding
+      // An intentional cancel (supersede / expiry sweep) unwinding
       // through login is expected — don't mark error state.
       if (err instanceof OAuthLoginAbortedError || session.abort.signal.aborted) {
         session.firstSignal.resolve(true);
@@ -413,15 +412,6 @@ export function pollOAuth(sessionId: string, userId: string, code?: string): Pol
     userCode: session.userCode,
     verificationUri: session.verificationUri,
   };
-}
-
-/** Cancel + drop a login session (best-effort). */
-export function cancelOAuth(sessionId: string, userId: string): void {
-  const session = sessions.get(sessionId);
-  if (session?.userId === userId) {
-    abortSession(session, { reason: 'cancelled' });
-    sessions.delete(sessionId);
-  }
 }
 
 function sleep(ms: number): Promise<void> {

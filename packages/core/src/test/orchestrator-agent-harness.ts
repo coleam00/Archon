@@ -219,15 +219,10 @@ mock.module('../services/codebase-checkout-resolver', () => ({
   ...realResolver,
   findRegisteredCheckout: async () => null,
 }));
-export const mockParseCommand = mock<typeof CommandHandler.parseCommand>(() => ({
-  command: 'help',
-  args: [],
-}));
 export const mockStartWorkflow = mock<typeof CommandHandler.startWorkflow>(() =>
   Promise.resolve({ success: true, message: 'ok' })
 );
 mock.module('../handlers/command-handler', () => ({
-  parseCommand: mockParseCommand,
   handleCommand: mockHandleCommand,
   startWorkflow: mockStartWorkflow,
 }));
@@ -757,7 +752,6 @@ export function resetDispatchMocks(): void {
   mockHandleCommand.mockImplementation(() =>
     Promise.resolve({ success: true, message: 'ok', workflow: undefined })
   );
-  mockParseCommand.mockClear();
   mockStartWorkflow.mockClear();
   mockGetOrCreateConversation.mockReset();
   mockGetOrCreateConversation.mockImplementation(() => Promise.resolve(makeConversation()));

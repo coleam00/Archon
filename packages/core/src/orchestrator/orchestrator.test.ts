@@ -248,14 +248,9 @@ mock.module('../db/env-vars', () => ({
 const mockHandleCommand = mock<typeof CommandHandler.handleCommand>(() =>
   Promise.resolve({ message: '', modified: false, success: true })
 );
-const mockParseCommand = mock<typeof CommandHandler.parseCommand>((message: string) => {
-  const parts = message.split(/\s+/);
-  return { command: parts[0].substring(1), args: parts.slice(1) };
-});
 
 mock.module('../handlers/command-handler', () => ({
   handleCommand: mockHandleCommand,
-  parseCommand: mockParseCommand,
 }));
 
 // AI provider mock
@@ -706,7 +701,6 @@ function clearAllMocks(): void {
   mockDeactivateSession.mockClear();
   mockTransitionSession.mockClear();
   mockHandleCommand.mockClear();
-  mockParseCommand.mockClear();
   mockGetAgentProvider.mockClear();
   mockGetProviderCapabilities.mockClear();
   mockDiscoverWorkflows.mockClear();
@@ -751,10 +745,6 @@ describe('orchestrator-agent handleMessage', () => {
     mockGetAgentProvider.mockReturnValue(mockClient);
     mockGetProviderCapabilities.mockReturnValue(providerCapabilities);
     mockDiscoverWorkflows.mockResolvedValue({ workflows: [], errors: [] });
-    mockParseCommand.mockImplementation((message: string) => {
-      const parts = message.split(/\s+/);
-      return { command: parts[0].substring(1), args: parts.slice(1) };
-    });
   });
 
   // ─── Slash Commands ─────────────────────────────────────────────────────
@@ -965,7 +955,6 @@ describe('orchestrator-agent handleMessage', () => {
         'claude',
         expect.any(String),
         undefined,
-        expect.any(Object),
         expect.objectContaining({ model: 'haiku' })
       );
     });
@@ -1589,7 +1578,6 @@ describe('orchestrator-agent handleMessage', () => {
         'claude',
         '/home/test/.archon/workspaces',
         undefined,
-        {},
         expect.objectContaining({
           model: 'haiku',
           assistantConfig: {},

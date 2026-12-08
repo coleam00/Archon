@@ -1,5 +1,5 @@
 import { isAbsolute } from 'node:path';
-import { listChildRepos, execFileAsync } from '@archon/git';
+import { getCurrentBranchStrict, listChildRepos, toRepoPath } from '@archon/git';
 import { parseGitRemote } from '@archon/paths/git-remote';
 import { spellWorkflowCommand, type WorkflowCommandSurface } from '@archon/workflows/deps';
 import type { Codebase, CommandResult, Conversation } from '../../types';
@@ -12,68 +12,41 @@ import { getWorktreeStatusBreakdown } from '../../services/cleanup-service';
 import { statusDiagnostic } from '../../services/cleanup/status-diagnostic';
 import { getLog } from './log';
 
-/**
- * Workflow timing information calculated from database values
- */
+/** Elapsed times of a workflow run, derived from its stored timestamps. */
 interface WorkflowTimingInfo {
-  startedAt: Date;
-  lastActivity: Date;
-  durationMs: number;
   durationMin: number;
   durationSec: number;
-  lastActivityMs: number;
-  lastActivityMin: number;
   lastActivitySec: number;
-  isValid: boolean;
 }
 
 /**
- * Calculate timing information for a workflow run
- * Handles invalid dates gracefully and prevents negative durations
+ * Elapsed times of a workflow run. Clamped at zero so clock skew between the
+ * writer and this process never prints a negative duration.
  */
 function calculateWorkflowTiming(workflow: {
-  started_at: Date | string;
-  last_activity_at: Date | string | null;
+  started_at: Date;
+  last_activity_at: Date | null;
 }): WorkflowTimingInfo {
-  const startedAt = new Date(workflow.started_at);
-  const lastActivity = workflow.last_activity_at ? new Date(workflow.last_activity_at) : startedAt;
-
-  // Validate dates - check for Invalid Date
-  const isValid = !isNaN(startedAt.getTime()) && !isNaN(lastActivity.getTime());
-
-  // Use Math.max(0, ...) to prevent negative durations from clock skew or data corruption
-  const durationMs = Math.max(0, Date.now() - startedAt.getTime());
-  const lastActivityMs = Math.max(0, Date.now() - lastActivity.getTime());
-
+  const now = Date.now();
+  const durationMs = Math.max(0, now - workflow.started_at.getTime());
+  const lastActivityMs = Math.max(
+    0,
+    now - (workflow.last_activity_at ?? workflow.started_at).getTime()
+  );
   return {
-    startedAt,
-    lastActivity,
-    durationMs,
     durationMin: Math.floor(durationMs / 60000),
     durationSec: Math.floor((durationMs % 60000) / 1000),
-    lastActivityMs,
-    lastActivityMin: Math.floor(lastActivityMs / 60000),
     lastActivitySec: Math.floor((lastActivityMs % 60000) / 1000),
-    isValid,
   };
 }
 
 /**
- * Get the current git branch name for a repository.
- * Returns 'unknown' if git command fails, with error logged for debugging.
- *
- * @returns Branch name, 'detached HEAD', or 'unknown'. Never throws.
+ * The branch label of a checkout: its branch name, 'detached HEAD', or
+ * 'unknown' when git cannot read it. Never throws.
  */
-async function getCurrentBranch(repoPath: string): Promise<string> {
+async function branchLabel(repoPath: string): Promise<string> {
   try {
-    const { stdout } = await execFileAsync(
-      'git',
-      ['-C', repoPath, 'rev-parse', '--abbrev-ref', 'HEAD'],
-      { timeout: 3000 }
-    );
-    const branch = stdout.trim();
-    // Handle detached HEAD state - git returns literal "HEAD"
-    return branch === 'HEAD' ? 'detached HEAD' : branch;
+    return (await getCurrentBranchStrict(toRepoPath(repoPath))) ?? 'detached HEAD';
   } catch (error) {
     getLog().debug({ err: error, repoPath }, 'get_branch_failed');
     return 'unknown';
@@ -130,7 +103,7 @@ async function formatRepoContext(
   }
 
   // Not in worktree or worktree lookup failed - get branch from git
-  const branchName = await getCurrentBranch(codebase.default_cwd);
+  const branchName = await branchLabel(codebase.default_cwd);
   return `${codebase.name} @ ${branchName}`;
 }
 
@@ -217,17 +190,11 @@ async function activeWorkflowSection(
     if (activeWorkflow) {
       const timing = calculateWorkflowTiming(activeWorkflow);
 
-      if (timing.isValid) {
-        msg += `\n\nActive Workflow: \`${activeWorkflow.workflow_name}\``;
-        msg += `\n  ID: ${activeWorkflow.id.slice(0, 8)}`;
-        msg += `\n  Duration: ${timing.durationMin}m ${timing.durationSec}s`;
-        msg += `\n  Last activity: ${timing.lastActivitySec}s ago`;
-        msg += `\n  Cancel: \`${cancel}\``;
-      } else {
-        // Graceful fallback for corrupted timing data
-        msg += `\n\nActive Workflow: \`${activeWorkflow.workflow_name}\` (timing unavailable)`;
-        msg += `\n  Cancel: \`${cancel}\``;
-      }
+      msg += `\n\nActive Workflow: \`${activeWorkflow.workflow_name}\``;
+      msg += `\n  ID: ${activeWorkflow.id.slice(0, 8)}`;
+      msg += `\n  Duration: ${timing.durationMin}m ${timing.durationSec}s`;
+      msg += `\n  Last activity: ${timing.lastActivitySec}s ago`;
+      msg += `\n  Cancel: \`${cancel}\``;
     }
   } catch (error) {
     // Don't fail status if workflow query fails

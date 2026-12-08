@@ -19,7 +19,6 @@ import {
 } from './api-route-kit';
 import {
   updateAssistantConfigBodySchema,
-  updateAssistantConfigResponseSchema,
   configResponseSchema,
   projectConfigResponseSchema,
   updateTiersBodySchema,
@@ -78,7 +77,7 @@ const patchAssistantConfigRoute = createRoute({
   },
   responses: {
     200: {
-      content: { 'application/json': { schema: updateAssistantConfigResponseSchema } },
+      content: { 'application/json': { schema: configResponseSchema } },
       description: 'Updated configuration',
     },
     400: jsonError('Invalid request body, or the resulting config is invalid'),

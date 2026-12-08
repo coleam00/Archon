@@ -28,7 +28,6 @@ import {
   mockListCodebases,
   mockLoadConfig,
   mockLogger,
-  mockParseCommand,
   mockRegisterFolder,
   mockRegisterRepository,
   mockSendQuery,
@@ -479,7 +478,6 @@ describe('assistant command examples are ordinary text', () => {
     mockGetPausedWorkflowRun.mockImplementation(() => Promise.resolve(null));
     mockListResumableRunsByParentConversation.mockReset();
     mockListResumableRunsByParentConversation.mockImplementation(() => Promise.resolve([]));
-    mockParseCommand.mockReset();
     mockCreateCodebase.mockClear();
     mockRegisterRepository.mockClear();
   });
@@ -881,7 +879,6 @@ describe('message persistence for non-web platforms', () => {
       getPlatformType: mock(() => 'github'),
       getStreamingMode: mock(() => 'batch' as const),
     };
-    mockParseCommand.mockReturnValueOnce({ command: 'status', args: [] });
     mockHandleCommand.mockReturnValueOnce(
       Promise.resolve({ success: true, message: 'status ok', workflow: undefined })
     );
@@ -895,13 +892,8 @@ describe('message persistence for non-web platforms', () => {
 });
 
 test('direct explicit folder command uses the folder primitive and refuses an existing repo', async () => {
-  mockParseCommand.mockReset();
   mockRegisterFolder.mockClear();
   mockListCodebases.mockResolvedValueOnce([]);
-  mockParseCommand.mockReturnValueOnce({
-    command: 'register-project',
-    args: ['--folder', 'Platform', '/'],
-  });
   const platform = makePlatform();
   await handleMessage(platform, 'conv-1', '/register-project --folder Platform /', {
     actor: operator,
@@ -914,10 +906,6 @@ test('direct explicit folder command uses the folder primitive and refuses an ex
   mockListCodebases.mockResolvedValueOnce([
     { ...makeCodebase(), name: 'Platform', kind: 'repo', default_cwd: '/' },
   ]);
-  mockParseCommand.mockReturnValueOnce({
-    command: 'register-project',
-    args: ['--folder', 'Platform', '/'],
-  });
   await handleMessage(platform, 'conv-1', '/register-project --folder Platform /', {
     actor: operator,
   });
@@ -936,10 +924,6 @@ describe('explicit registration results', () => {
   });
 
   test('registers under the claimed name when the requested storage is taken', async () => {
-    mockParseCommand.mockReturnValueOnce({
-      command: 'register-project',
-      args: ['app', '/path/app'],
-    });
     mockRegisterRepository.mockResolvedValueOnce({
       codebaseId: 'repo-id',
       name: '_local/app-2',
@@ -958,10 +942,6 @@ describe('explicit registration results', () => {
   });
 
   test('a repository registration refusal is reported without confirming a new project', async () => {
-    mockParseCommand.mockReturnValueOnce({
-      command: 'register-project',
-      args: ['app', '/path/app'],
-    });
     mockRegisterRepository.mockRejectedValueOnce(
       new Error('Project "acme/app" is already registered at /prod/app; use worktrees')
     );

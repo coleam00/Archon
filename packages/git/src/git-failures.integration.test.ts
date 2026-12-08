@@ -235,6 +235,12 @@ describe('git utilities', () => {
     });
   });
 
+  test('a repository with no commits reads as its unborn branch', async () => {
+    const root = trackTempRoot(await mkdtemp(join(tmpdir(), 'archon-unborn-branch-')));
+    await git.execFileAsync('git', ['init', '-q', '--initial-branch=main', root]);
+    expect(await git.getCurrentBranchStrict(repo(root))).toBe(branch('main'));
+  });
+
   test('a worktree list waits out an entry another add is still writing', async () => {
     const root = await realpath(
       trackTempRoot(await mkdtemp(join(tmpdir(), 'archon-half-written-')))

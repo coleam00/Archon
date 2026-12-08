@@ -33,7 +33,7 @@ import * as sessionDb from '../db/sessions';
 import * as commandHandler from '../handlers/command-handler';
 import { classifyAndFormatError } from '../utils/error-formatter';
 import { toError } from '../utils/error';
-import { quoteCommandArg } from '../utils/command-args';
+import { parseSlashCommand, quoteCommandArg } from '../utils/command-args';
 import { getAgentProvider } from '../services/provider-admission';
 import { buildManageRunTool } from './manage-run-tool';
 import { buildAttentionTool } from './attention-tool';
@@ -101,7 +101,7 @@ export async function handleMessage(
   // Anchor "is this a slash command" at the true start of the message —
   // leading whitespace (e.g. from a platform that doesn't pre-trim after
   // stripping a bot mention) must not let a command masquerade as a plain
-  // AI turn. Mirrors the trim already done inside commandHandler.parseCommand.
+  // AI turn. Mirrors the trim already done inside parseSlashCommand.
   const trimmedMessage = message.trim();
   try {
     // First, and for commands too: a message refused later would leave a conversation
@@ -120,7 +120,7 @@ export async function handleMessage(
 
     const parsed =
       workflowName === undefined && trimmedMessage.startsWith('/')
-        ? commandHandler.parseCommand(message)
+        ? parseSlashCommand(message)
         : undefined;
     if (parsed?.command === 'detach-project') {
       const reply = await handleDetachProject(
@@ -495,7 +495,7 @@ async function handleDeterministicCommand(
   conversationId: string,
   message: string,
   conversation: Conversation,
-  parsed: ReturnType<typeof commandHandler.parseCommand> | undefined,
+  parsed: ReturnType<typeof parseSlashCommand> | undefined,
   context: MessageContext
 ): Promise<boolean> {
   const { actor, isolationHints, workflowName } = context;

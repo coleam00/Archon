@@ -10,7 +10,6 @@ import type { IPlatformAdapter, Conversation, Codebase } from '../types';
 import * as db from '../db/conversations';
 import * as codebaseDb from '../db/codebases';
 import * as sessionDb from '../db/sessions';
-import * as commandHandler from '../handlers/command-handler';
 import {
   ActiveContainerEnvironmentsError,
   ActiveWorktreeEnvironmentsError,
@@ -174,7 +173,7 @@ function notARepository(projectName: string, path: string): string {
  * Updates the path for an existing registered project.
  */
 export async function handleUpdateProject(message: string): Promise<string> {
-  const { args } = commandHandler.parseCommand(message);
+  const { args } = parseSlashCommand(message);
   if (args.length < 2) {
     return 'Usage: /update-project <name> <new-path>';
   }
@@ -225,7 +224,7 @@ export async function handleUpdateProject(message: string): Promise<string> {
  * refusing while something holds one of them.
  */
 export async function handleRemoveProject(message: string): Promise<string> {
-  const { args } = commandHandler.parseCommand(message);
+  const { args } = parseSlashCommand(message);
   if (args.length < 1) {
     return 'Usage: /remove-project <name>';
   }
@@ -276,7 +275,7 @@ export async function handleSetProject(
   message: string,
   conversation: Conversation
 ): Promise<string> {
-  const { args } = commandHandler.parseCommand(message);
+  const { args } = parseSlashCommand(message);
   if (args.length < 1) {
     return 'Usage: /setproject <project-name>';
   }

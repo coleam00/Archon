@@ -13,7 +13,6 @@ import {
   mockFindCodebaseByDefaultCwd,
   mockGetActiveSession,
   mockGetActiveWorkflowRun,
-  spyExecFileAsync,
   mockIsolationEnvDbGet,
   restoreSpies,
   baseConversation,
@@ -269,15 +268,48 @@ describe('CommandHandler', () => {
         mockGetActiveSession.mockResolvedValue(null);
         // Mock isolation environment lookup returning null (orphaned reference)
         mockIsolationEnvDbGet.mockResolvedValue(null);
-        // Mock git branch detection fallback
-        spyExecFileAsync.mockResolvedValue({ stdout: 'main\n', stderr: '' });
+        const branchSpy = spyOn(gitUtils, 'getCurrentBranchStrict').mockResolvedValue(
+          gitUtils.toBranchName('main')
+        );
 
-        const result = await handleCommand(conversation, '/status', operator);
+        try {
+          const result = await handleCommand(conversation, '/status', operator);
 
-        expect(result.success).toBe(true);
-        // Should fallback to git branch detection (no worktree marker)
-        expect(result.message).toContain('owner/orphaned-repo @ main');
-        expect(result.message).not.toContain('(worktree)');
+          expect(result.success).toBe(true);
+          // Should fallback to git branch detection (no worktree marker)
+          expect(result.message).toContain('owner/orphaned-repo @ main');
+          expect(result.message).not.toContain('(worktree)');
+        } finally {
+          branchSpy.mockRestore();
+        }
+      });
+
+      const branchReads: [string, () => Promise<gitUtils.BranchName | null>, string][] = [
+        ['a branch name', async () => gitUtils.toBranchName('main'), 'my-repo @ main'],
+        ['detached HEAD', async () => null, 'my-repo @ detached HEAD'],
+        [
+          'unknown on a git failure',
+          async () => {
+            throw new Error('not a git repository');
+          },
+          'my-repo @ unknown',
+        ],
+      ];
+      test.each(branchReads)('labels the checkout branch as %s', async (_label, read, expected) => {
+        mockGetCodebase.mockResolvedValue(makeCodebase({ id: 'cb-123', name: 'my-repo' }));
+        mockGetActiveSession.mockResolvedValue(null);
+        const branchSpy = spyOn(gitUtils, 'getCurrentBranchStrict').mockImplementation(read);
+
+        try {
+          const result = await handleCommand(
+            { ...baseConversation, codebase_id: 'cb-123' },
+            '/status',
+            operator
+          );
+          expect(result.message).toContain(expected);
+        } finally {
+          branchSpy.mockRestore();
+        }
       });
     });
 

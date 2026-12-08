@@ -18,10 +18,6 @@ import { handleInitCommand } from './commands/init';
 
 export { startWorkflow } from './commands/workflow';
 
-export function parseCommand(text: string): { command: string; args: string[] } {
-  return parseSlashCommand(text);
-}
-
 export async function handleCommand(
   conversation: Conversation,
   message: string,
@@ -29,7 +25,7 @@ export async function handleCommand(
   surface: WorkflowCommandSurface = {},
   operations: WorkflowOperations = createSqlWorkflowOperations()
 ): Promise<CommandResult> {
-  const { command, args } = parseCommand(message);
+  const { command, args } = parseSlashCommand(message);
 
   switch (command) {
     case 'help':

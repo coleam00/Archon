@@ -219,7 +219,7 @@ describe('provider cwd resolution', () => {
     test('escapes quotes and backslashes in the project name', async () => {
       // Quoting alone is not enough: a `"` inside the name closes the quoted token
       // early and reproduces the original defect, and a trailing `\` escapes the
-      // closing quote. parseCommand honours backslash escapes inside quotes, so a
+      // closing quote. parseSlashCommand honours backslash escapes inside quotes, so a
       // single pass over both characters round-trips. One pass, not two chained
       // replaces — escaping `"` first and `\` second would double-escape the
       // backslashes the first pass just added.
