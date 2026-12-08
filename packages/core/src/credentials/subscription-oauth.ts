@@ -119,6 +119,44 @@ export function credentialString(credentials: OAuthCredentials, field: string): 
   return value;
 }
 
+/**
+ * Parse a pasted authorization input: full redirect URL, bare code, `code#state`,
+ * or a `code=...&state=...` query fragment. Mirrors Pi's `parseAuthorizationInput`
+ * leniency so every manual-code login accepts the same pastes.
+ */
+export function parseAuthorizationInput(input: string): { code?: string; state?: string } {
+  const value = input.trim();
+  if (!value) return {};
+  try {
+    const url = new URL(value);
+    return {
+      code: url.searchParams.get('code') ?? undefined,
+      state: url.searchParams.get('state') ?? undefined,
+    };
+  } catch {
+    // not a URL
+  }
+  if (value.includes('#')) {
+    const [code, state] = value.split('#', 2);
+    return { code, state };
+  }
+  if (value.includes('code=')) {
+    const params = new URLSearchParams(value);
+    return {
+      code: params.get('code') ?? undefined,
+      state: params.get('state') ?? undefined,
+    };
+  }
+  return { code: value };
+}
+
+/**
+ * A minted token must stay valid at least this long: Codex receives only the
+ * access token and cannot refresh it once a turn has started. Pi applies the
+ * same read-time window over each vendor's stored `expires`.
+ */
+const OAUTH_MIN_VALIDITY_MS = 5 * 60 * 1000;
+
 export async function mintOAuthApiKey(
   provider: OAuthProviderInterface,
   credentials: OAuthCredentials,
@@ -128,11 +166,11 @@ export async function mintOAuthApiKey(
     throw new SubscriptionOAuthError('Stored subscription credential has no valid expiry.');
   }
   const current =
-    Date.now() >= credentials.expires
+    Date.now() + OAUTH_MIN_VALIDITY_MS >= credentials.expires
       ? await provider.refreshToken(credentials, { signal })
       : credentials;
   // A credential with no access token is unusable, not a failed check; null
-  // tells the key store so, as the OpenAI mint does.
+  // tells the key store so.
   const access = current.access;
   if (typeof access !== 'string' || !access) return null;
   return { newCredentials: current, apiKey: access };

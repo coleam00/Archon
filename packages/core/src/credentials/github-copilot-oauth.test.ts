@@ -150,7 +150,7 @@ test('unexpired legacy credentials mint without network access or login', async 
   install(async () => {
     throw new Error('unexpected fetch');
   });
-  const legacy = { access: 'stored', refresh: 'github', expires: Date.now() + 60_000 };
+  const legacy = { access: 'stored', refresh: 'github', expires: Date.now() + 10 * 60_000 };
   expect(await mintOAuthApiKey(githubCopilotOAuthProvider, legacy)).toEqual({
     newCredentials: legacy,
     apiKey: 'stored',

@@ -2,6 +2,7 @@ import { describe, expect, mock, test } from 'bun:test';
 
 import {
   mintOAuthApiKey,
+  parseAuthorizationInput,
   type SubscriptionOAuthCredentials,
   type OAuthProviderInterface,
 } from './subscription-oauth';
@@ -57,6 +58,16 @@ describe('mintOAuthApiKey', () => {
     expect(result?.newCredentials.access).toBe('refreshed-access');
   });
 
+  test('a credential with less than five minutes left refreshes; one with six does not', async () => {
+    const { provider, refreshToken } = makeProvider();
+    await mintOAuthApiKey(provider, makeCreds(Date.now() + 6 * 60_000));
+    expect(refreshToken).not.toHaveBeenCalled();
+
+    const result = await mintOAuthApiKey(provider, makeCreds(Date.now() + 4 * 60_000));
+    expect(refreshToken).toHaveBeenCalledTimes(1);
+    expect(result?.apiKey).toBe('refreshed-access');
+  });
+
   test('refresh failure propagates so the caller can log oauth_refresh_failed', async () => {
     const { provider } = makeProvider({
       refreshToken: async () => {
@@ -74,5 +85,26 @@ describe('mintOAuthApiKey', () => {
 
     expect(await mintOAuthApiKey(provider, creds)).toBeNull();
     expect(refreshToken).not.toHaveBeenCalled();
+  });
+});
+
+describe('parseAuthorizationInput', () => {
+  test('full redirect URL → code + state', () => {
+    expect(parseAuthorizationInput('http://localhost:1455/auth/callback?code=C1&state=S1')).toEqual(
+      { code: 'C1', state: 'S1' }
+    );
+  });
+
+  test('code#state → code + state', () => {
+    expect(parseAuthorizationInput('C2#S2')).toEqual({ code: 'C2', state: 'S2' });
+  });
+
+  test('query-fragment form → code + state', () => {
+    expect(parseAuthorizationInput('code=C3&state=S3')).toEqual({ code: 'C3', state: 'S3' });
+  });
+
+  test('bare code → code only; blank → empty', () => {
+    expect(parseAuthorizationInput('  C4  ')).toEqual({ code: 'C4' });
+    expect(parseAuthorizationInput('   ')).toEqual({});
   });
 });

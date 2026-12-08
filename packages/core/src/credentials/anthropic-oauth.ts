@@ -1,8 +1,8 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { createServer } from 'node:http';
-import { parseOpenAiAuthorizationInput } from './openai-oauth';
 import {
   credentialString,
+  parseAuthorizationInput,
   subscriptionTokenRequest,
   SubscriptionOAuthError,
   type OAuthLoginCallbacks,
@@ -145,7 +145,7 @@ async function login(
         'Complete login in your browser, then paste the code or final redirect URL if needed.',
     });
     const manual = callbacks.onManualCodeInput().then(input => {
-      const parsed = parseOpenAiAuthorizationInput(input);
+      const parsed = parseAuthorizationInput(input);
       if (parsed.state && parsed.state !== verifier)
         throw new SubscriptionOAuthError('OAuth state mismatch.');
       if (!parsed.code) throw new SubscriptionOAuthError('Missing authorization code.');

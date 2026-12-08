@@ -24,40 +24,19 @@ const anthropic = {
   login: (cb: Callbacks) => loginImpl(cb),
 };
 const copilot = { login: (cb: Callbacks) => loginImpl(cb) };
-mock.module('./oauth-providers', () => ({
-  subscriptionOAuthProviderFor: (id: string) => ({ anthropic, 'github-copilot': copilot })[id],
-  SUBSCRIPTION_PROVIDERS: new Set(['anthropic', 'openai', 'github-copilot']),
-  OPENAI_SUBSCRIPTION_VENDOR: 'openai',
-}));
-
-// The openai (ChatGPT/Codex) flow is Archon-owned (#1924) — drive its exchange
-// and paste parsing via controllable impls; the authorize flow is stubbed thin.
-let exchangeImpl: (code: string, verifier: string) => Promise<Record<string, unknown>>;
-const defaultParseImpl = (input: string): { code?: string; state?: string } => {
-  const v = input.trim();
-  if (v.includes('#')) {
-    const [code, state] = v.split('#', 2);
-    return { code, state };
-  }
-  return { code: v };
+// The openai (ChatGPT/Codex) provider is manual-paste only: it shows its
+// authorize URL, waits for the pasted input and exchanges it.
+let exchangeImpl: (pasted: string) => Promise<Record<string, unknown>>;
+const openai = {
+  login: async (cb: Callbacks) => {
+    cb.onAuth({ url: 'https://auth.openai.com/oauth/authorize?mock=1' });
+    return exchangeImpl(await cb.onManualCodeInput());
+  },
 };
-let parseImpl = defaultParseImpl;
-mock.module('./openai-oauth', () => ({
-  createOpenAiAuthorizeFlow: () => ({
-    url: 'https://auth.openai.com/oauth/authorize?mock=1',
-    verifier: 'pkce-verifier-1',
-    state: 'state-1',
-  }),
-  parseOpenAiAuthorizationInput: (input: string) => parseImpl(input),
-  exchangeOpenAiAuthorizationCode: (code: string, verifier: string) => exchangeImpl(code, verifier),
-  // Imported by user-provider-key-store (loaded transitively via connect-service);
-  // unused by the bridge itself.
-  OpenAiTokenError: class OpenAiTokenError extends Error {},
-  mintOpenAiOAuthApiKey: async (creds: Record<string, unknown>) => ({
-    newCredentials: creds,
-    apiKey: 'k',
-  }),
-  refreshOpenAiOAuthCredentials: async (creds: Record<string, unknown>) => creds,
+mock.module('./oauth-providers', () => ({
+  subscriptionOAuthProviderFor: (id: string) =>
+    ({ anthropic, 'github-copilot': copilot, openai })[id],
+  SUBSCRIPTION_PROVIDERS: new Set(['anthropic', 'openai', 'github-copilot']),
 }));
 
 const { startOAuth, pollOAuth, cancelOAuth, resetOAuthSessionsForTest } = await import(
@@ -74,7 +53,6 @@ describe('oauth-bridge', () => {
     mockQuery.mockClear();
     mockLogger.info.mockClear();
     mockLogger.warn.mockClear();
-    parseImpl = defaultParseImpl;
   });
 
   test('unknown / non-subscription provider → throws', async () => {
@@ -472,12 +450,12 @@ describe('oauth-bridge', () => {
     testTimeout(10000)
   );
 
-  // ---- #1924: openai (ChatGPT/Codex) runs the Archon-owned PKCE flow ----
+  // ---- #1924: openai (ChatGPT/Codex) logs in by manual paste ----
 
   test('openai manual flow: start returns the authorize URL, poll(code) exchanges → connected', async () => {
-    let exchanged: { code: string; verifier: string } | undefined;
-    exchangeImpl = async (code, verifier) => {
-      exchanged = { code, verifier };
+    let pasted: string | undefined;
+    exchangeImpl = async input => {
+      pasted = input;
       return { access: 'at', refresh: 'rt', expires: 9, accountId: 'acct-1', id_token: 'idt' };
     };
     const start = await startOAuth('u1', 'openai');
@@ -486,8 +464,7 @@ describe('oauth-bridge', () => {
 
     expect(pollOAuth(start.sessionId, 'u1', 'AUTHCODE').status).toBe('pending');
     await tick();
-    // The pasted code is exchanged with the per-attempt PKCE verifier.
-    expect(exchanged).toEqual({ code: 'AUTHCODE', verifier: 'pkce-verifier-1' });
+    expect(pasted).toBe('AUTHCODE');
     expect(pollOAuth(start.sessionId, 'u1').status).toBe('connected');
   });
 
@@ -498,31 +475,16 @@ describe('oauth-bridge', () => {
     expect(start.url).toContain('auth.openai.com');
   });
 
-  test('openai flow: pasted state mismatch → error, no exchange', async () => {
-    let exchangeCalls = 0;
-    exchangeImpl = async () => {
-      exchangeCalls++;
-      return {};
-    };
-    const start = await startOAuth('u1', 'openai');
-    pollOAuth(start.sessionId, 'u1', 'CODE#wrong-state');
-    await tick();
-    const res = pollOAuth(start.sessionId, 'u1');
-    expect(res.status).toBe('error');
-    expect(res.detail).toMatch(/state mismatch/i);
-    expect(exchangeCalls).toBe(0);
-  });
-
   test('openai flow: exchange failure surfaces via poll', async () => {
     exchangeImpl = async () => {
-      throw new Error('OpenAI token exchange failed (400): invalid_grant');
+      throw new Error('OpenAI token failed (HTTP 400).');
     };
     const start = await startOAuth('u1', 'openai');
     pollOAuth(start.sessionId, 'u1', 'BADCODE');
     await tick();
     const res = pollOAuth(start.sessionId, 'u1');
     expect(res.status).toBe('error');
-    expect(res.detail).toContain('invalid_grant');
+    expect(res.detail).toContain('HTTP 400');
   });
 
   test('openai flow: abort cancels cleanly (no callback server involved)', async () => {
@@ -531,22 +493,6 @@ describe('oauth-bridge', () => {
     cancelOAuth(start.sessionId, 'u1');
     await tick();
     expect(pollOAuth(start.sessionId, 'u1').status).toBe('error'); // session dropped
-  });
-
-  test('openai flow: state-only paste (no code) → Missing authorization code, no exchange (S1)', async () => {
-    parseImpl = () => ({ state: 'state-1' }); // e.g. a redirect URL the user copied before authorizing
-    let exchangeCalls = 0;
-    exchangeImpl = async () => {
-      exchangeCalls++;
-      return {};
-    };
-    const start = await startOAuth('u1', 'openai');
-    pollOAuth(start.sessionId, 'u1', 'http://localhost:1455/auth/callback?state=state-1');
-    await tick();
-    const res = pollOAuth(start.sessionId, 'u1');
-    expect(res.status).toBe('error');
-    expect(res.detail).toMatch(/missing authorization code/i);
-    expect(exchangeCalls).toBe(0);
   });
 
   test('a second openai login for the same user supersedes the first (S1)', async () => {

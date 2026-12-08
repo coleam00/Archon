@@ -19,11 +19,7 @@ import {
   type AgentCredentialStatus,
 } from './catalog';
 
-import {
-  SUBSCRIPTION_PROVIDERS,
-  OPENAI_SUBSCRIPTION_VENDOR,
-  subscriptionOAuthProviderFor,
-} from './oauth-providers';
+import { SUBSCRIPTION_PROVIDERS, subscriptionOAuthProviderFor } from './oauth-providers';
 
 const trackTempRoot = trackTempRoots();
 
@@ -55,7 +51,6 @@ describe('credentials/catalog', () => {
     );
     expect([...vendors].sort()).toEqual([...SUBSCRIPTION_PROVIDERS].sort());
     for (const vendor of vendors) {
-      if (vendor === OPENAI_SUBSCRIPTION_VENDOR) continue;
       const provider = subscriptionOAuthProviderFor(vendor);
       expect(provider?.login).toBeFunction();
       expect(provider?.refreshToken).toBeFunction();

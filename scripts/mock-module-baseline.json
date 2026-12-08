@@ -137,11 +137,7 @@
       "../github-auth/device-flow",
       "./connection"
     ],
-    "packages/core/src/db/user-provider-key-store.test.ts": [
-      "../credentials/openai-oauth",
-      "./connection",
-      "@archon/paths"
-    ],
+    "packages/core/src/db/user-provider-key-store.test.ts": ["./connection", "@archon/paths"],
     "packages/core/src/db/users.postgres.integration.test.ts": ["./connection"],
     "packages/core/src/db/users.sqlite.integration.test.ts": ["./connection"],
     "packages/core/src/db/users.test.ts": ["./connection"],
@@ -1495,12 +1491,6 @@
     "packages/core/src/credentials/connect-service.ts": [
       "InvalidProviderKeyError",
       "persistProviderApiKey"
-    ],
-    "packages/core/src/credentials/openai-oauth.ts": [
-      "createOpenAiAuthorizeFlow",
-      "exchangeOpenAiAuthorizationCode",
-      "parseOpenAiAuthorizationInput",
-      "refreshOpenAiOAuthCredentials"
     ],
     "packages/core/src/db/codebases.ts": [
       "CodebaseNameTakenError",
