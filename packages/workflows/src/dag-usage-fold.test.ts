@@ -327,6 +327,56 @@ describe('shared usage selection', () => {
     expect(snapshot.completedNodeOutputs.get('build')?.output).toBe('private-output');
   });
 
+  it('drops and warns about a negative node cost', () => {
+    const before = loggedWarnings.length;
+    const fold = foldDagUsage(
+      [
+        {
+          step_name: 'build',
+          event_type: 'node_completed',
+          data: { type: 'agent', cost_usd: -0.5, tokens: { input: 2, output: 1 } },
+        },
+      ],
+      'run'
+    );
+    expect(countedUsage(fold).costUsd).toBeUndefined();
+    expect(loggedWarnings.slice(before)).toEqual([
+      expect.objectContaining({ stepName: 'build', costType: 'number' }),
+    ]);
+  });
+
+  it.each([
+    { saved: -0.5, baseline: { source: 'unavailable', reason: 'invalid' } },
+    { saved: 0, baseline: { source: 'provider', value: 0 } },
+    { saved: 0.1, baseline: { source: 'provider', value: 0.1 } },
+  ])(
+    'restores a saved loop cost of $saved as a baseline only when it counts',
+    ({ saved, baseline }) => {
+      const failed = finishNodeExecution(
+        startNodeExecution({
+          runId: 'run',
+          path: 'loop',
+          node: {
+            id: 'loop',
+            kind: 'loop',
+            loop: { prompt: 'p', until: 'DONE', max_iterations: 2, fresh_context: false },
+          },
+          invocation: newNodeInvocation(),
+          provider: 'claude',
+        }),
+        { status: 'failed', error: 'private-error', failureKind: 'config' },
+        { costUsd: 0.25 }
+      );
+      // An older writer stored any finite cost.
+      const stored = {
+        ...failed,
+        spend: { ...failed.spend, costUsd: { source: 'provider' as const, value: saved } },
+      };
+      const fold = foldDagUsage([serializeNodeStateRecord(stored)], 'run');
+      expect(fold.usageContributions[0].loopBaseline?.spend.costUsd).toEqual(baseline);
+    }
+  );
+
   it('skips a node row whose data is not JSON, as the resume snapshot does', async () => {
     const measured = serializeNodeStateRecord(
       finishNodeExecution(

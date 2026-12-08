@@ -1,5 +1,10 @@
 import { createLogger } from '@archon/paths';
-import { mergeTokenUsage, modelCallUsageSchema, type TokenUsage } from '@archon/provider-contract';
+import {
+  mergeTokenUsage,
+  modelCallUsageSchema,
+  reportedCostUsd,
+  type TokenUsage,
+} from '@archon/provider-contract';
 import { sumFanOutTokens, sumReportedCost } from './dag/usage';
 import {
   readDeferredNodeUsageEvent,
@@ -253,10 +258,10 @@ function readTokens(runId: string, stepName: string, tokens: unknown): TokenUsag
 }
 
 function readCost(runId: string, stepName: string, costUsd: unknown): number | undefined {
-  // Same guard shape as tokens: a non-finite value from a provider must not
-  // silently poison the total (NaN > 0 is false, which would drop the run's
-  // cost from the persisted metadata with no trace).
-  if (typeof costUsd === 'number' && Number.isFinite(costUsd)) return costUsd;
+  // An invalid cost (negative, non-finite, not a number) is dropped with a warn, so it
+  // cannot poison the total or vanish without a trace.
+  const cost = reportedCostUsd(costUsd);
+  if (cost !== undefined) return cost;
   getLog().warn(
     { runId, stepName, costType: typeOf(costUsd) },
     'db.workflow_dag_node_cost_invalid_ignored'
@@ -374,11 +379,22 @@ function foldDeferredLoopBaseline(
       { spend },
       { ...evidence, measurement: projectUsageMeasurement(spend) }
     );
-    baseline.loopBaseline = { invocation: usage.data.invocation, spend: usage.data.loopBaseline };
+    baseline.loopBaseline = { invocation: usage.data.invocation, spend: baselineSpend(spend) };
     fold.usageContributions.push(baseline);
   } else {
     replaceLoopBaseline(fold, usage.path, usage.data.invocation?.id);
   }
+}
+
+/**
+ * A saved cost restored as a subtraction baseline, for loops here and for children in
+ * `foldReportedChildUsage`, follows the same rule as a counted cost: the fold never counted
+ * an invalid one, so it is no baseline. Zero is a real baseline.
+ */
+function baselineSpend(spend: NodeExecutionMetadata['spend']): NodeExecutionMetadata['spend'] {
+  return spend.costUsd.source === 'provider' && reportedCostUsd(spend.costUsd.value) === undefined
+    ? { ...spend, costUsd: { source: 'unavailable', reason: 'invalid' } }
+    : spend;
 }
 
 // Configuration failures and interrupted continuations can report carried gate spend.
@@ -436,7 +452,10 @@ function foldNodeUsage(
       replaceLoopBaseline(fold, row.step_name, metadata.invocation.id);
       const contribution = readUsage(fold, row.step_name, record.rawUsage, metadata, evidence);
       if (metadata.lifecycle.status === 'failed' && metadata.lifecycle.failureKind === 'config') {
-        contribution.loopBaseline = metadata;
+        contribution.loopBaseline = {
+          invocation: metadata.invocation,
+          spend: baselineSpend(metadata.spend),
+        };
       }
       fold.usageContributions.push(contribution);
     } else {
@@ -467,7 +486,8 @@ function foldReportedChildUsage(
     const hasTokenMeasurement = usage.tokens !== undefined || usage.tokensUnknown === true;
     fold.reportedChildUsage.set(usage.childRunId, {
       ...usage,
-      costUsd: usage.costUsd ?? prior?.costUsd,
+      // An invalid saved cost is no baseline (see `baselineSpend`); the last valid one stands.
+      costUsd: reportedCostUsd(usage.costUsd) ?? prior?.costUsd,
       tokens:
         usage.tokens !== undefined
           ? { ...prior?.tokens, ...usage.tokens }

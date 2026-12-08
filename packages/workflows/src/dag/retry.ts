@@ -1,3 +1,4 @@
+import { reportedCostUsd } from '@archon/provider-contract';
 import type { DagNode, NodeOutput, AgentNode, ExecNode, WorkflowRun } from '../schemas';
 import type { StepRetryConfig } from '../schemas/retry';
 import {
@@ -281,10 +282,10 @@ function accumulateAttemptUsage(
   output: NodeExecutionResult,
   nodeId: string
 ): Pick<NodeExecutionResult, 'costUsd' | 'costPartial' | 'tokens' | 'tokensUnknown'> {
+  // The attempt's producer already warned about or marked an invalid cost; here it adds nothing.
+  const attemptCost = reportedCostUsd(output.costUsd);
   const costUsd =
-    output.costUsd === undefined
-      ? accumulated.costUsd
-      : (accumulated.costUsd ?? 0) + output.costUsd;
+    attemptCost === undefined ? accumulated.costUsd : (accumulated.costUsd ?? 0) + attemptCost;
   const tokensUnknown = accumulated.tokensUnknown === true || output.tokensUnknown === true;
   let tokens = accumulated.tokens;
   if (tokensUnknown) {

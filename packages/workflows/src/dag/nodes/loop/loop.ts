@@ -1,7 +1,7 @@
 import { finishNodeExecution } from '../../../node-execution';
 import { isWorkflowExecutionInterruption } from '../../../execution-interruption';
 import { exhaustLoop, signaledCompletion } from '../../loop-completion';
-import { requireProvider, modelCallUsageSchema } from '@archon/provider-contract';
+import { requireProvider, modelCallUsageSchema, reportedCostUsd } from '@archon/provider-contract';
 import {
   persistedOutputContract,
   type NodeExecutionResult,
@@ -127,7 +127,8 @@ function readSignaledCostUsd(
   context: { workflowRunId: string; nodeId: string }
 ): number | undefined {
   if (raw === undefined || raw === null) return undefined;
-  if (typeof raw === 'number' && Number.isFinite(raw) && raw >= 0) return raw;
+  const cost = reportedCostUsd(raw);
+  if (cost !== undefined) return cost;
   getLog().warn({ ...context, costUsd: raw }, 'dag_loop.signaled_cost_invalid_ignored');
   return undefined;
 }
