@@ -8,6 +8,7 @@ import {
 } from '@archon/workflows/schemas/run-config';
 import { createLogger, getArchonConfigPath } from '@archon/paths';
 import { getRegisteredPlatformPolicies } from '../platforms/registry';
+import { concurrencyConfigSchema } from './config-schema';
 import { InvalidConfigError } from './config-validation';
 import type {
   AssistantDefaults,
@@ -164,13 +165,22 @@ export function applyEnvOverrides(
     if (mode === 'stream' || mode === 'batch') config.streaming[policy.id] = mode;
   }
 
-  // Concurrency override
+  // Held to the same schema field as `concurrency.maxConversations` in config.yaml.
+  // Number(), not parseInt: `5abc` and `2.5` must be refused, not truncated.
   const maxConcurrent = process.env.MAX_CONCURRENT_CONVERSATIONS;
   if (maxConcurrent) {
-    const parsed = parseInt(maxConcurrent, 10);
-    if (!isNaN(parsed) && parsed > 0) {
-      config.concurrency.maxConversations = parsed;
+    const result = concurrencyConfigSchema.shape.maxConversations
+      .unwrap()
+      .safeParse(Number(maxConcurrent));
+    if (!result.success) {
+      const reason = result.error.issues.map(issue => issue.message).join('; ');
+      throw new InvalidConfigError(
+        'Invalid MAX_CONCURRENT_CONVERSATIONS',
+        'environment',
+        `MAX_CONCURRENT_CONVERSATIONS='${maxConcurrent}': ${reason}`
+      );
     }
+    config.concurrency.maxConversations = result.data;
   }
 
   return config;

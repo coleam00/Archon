@@ -51,6 +51,20 @@ export const containerConfigSchema = z
   })
   .partial();
 
+/** Install-wide admission limits; only the global file sets them. */
+export const concurrencyConfigSchema = z
+  .object({
+    /** Conversations served at once; `MAX_CONCURRENT_CONVERSATIONS` overrides it through this field. */
+    maxConversations: positiveInt,
+    /** Simultaneous attempts per provider registration ID. */
+    providers: z.record(z.string(), positiveInt),
+    /** Capacity per resource name; wins over a capacity a start declares. */
+    resources: z.record(z.string(), positiveInt),
+    /** Run trees the install executes at once. */
+    runs: positiveInt,
+  })
+  .partial();
+
 /** Settings both files read. */
 const sharedShape = {
   assistants: assistantsSchema,
@@ -79,17 +93,7 @@ export const globalConfigFileSchema = z
     retention: retentionConfigSchema,
     /** Install-wide worktree defaults: only `linkFiles` is read here. */
     worktree: worktreeConfigSchema.pick({ linkFiles: true }),
-    concurrency: z
-      .object({
-        maxConversations: positiveInt,
-        /** Simultaneous attempts per provider registration ID. */
-        providers: z.record(z.string(), positiveInt),
-        /** Capacity per resource name; wins over a capacity a start declares. */
-        resources: z.record(z.string(), positiveInt),
-        /** Run trees the install executes at once. */
-        runs: positiveInt,
-      })
-      .partial(),
+    concurrency: concurrencyConfigSchema,
     /** Chat plugins run from a command. Each entry is checked when it is loaded, so a bad one stops only itself. */
     chat: z.object({ plugins: z.array(z.unknown()) }).partial(),
     /** Owned by `@archon/forge` (`forgePluginConfigSchema`), validated by its host callers. */
