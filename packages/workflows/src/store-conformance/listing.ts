@@ -53,6 +53,17 @@ export function describeListingConformance(getHarness: () => WorkflowStoreHarnes
       const listedRun = (await store.listWorkflowRuns()).runs.find(r => r.id === run.id);
       expect(listedRun?.active_nodes).toEqual(['queued', 'admitted']);
       expect(listedRun?.queued_nodes).toEqual([{ node_id: 'queued', provider: 'codex' }]);
+      // Fields the run list no longer carries stay off every store's projection.
+      for (const key of [
+        'current_step_name',
+        'total_steps',
+        'current_step_status',
+        'agents_completed',
+        'agents_failed',
+        'agents_total',
+      ]) {
+        expect(listedRun).not.toHaveProperty(key);
+      }
     });
 
     test('run tree orders children and caps nearest-first ancestry', async () => {
@@ -185,6 +196,7 @@ export function describeListingConformance(getHarness: () => WorkflowStoreHarnes
         limit: 1,
       });
       expect(listed.runs.map(run => run.id)).toEqual([second.id]);
+      expect(listed.runs[0]?.codebase_name).toBe('conformance');
       expect(listed.total).toBe(2);
       expect(listed.counts).toMatchObject({ all: 2, pending: 1, paused: 1 });
       // A codebase alone scopes the counts too: the pending run outside it is not counted.
