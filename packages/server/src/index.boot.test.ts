@@ -9,7 +9,7 @@ import {
   getRegisteredPlatformPolicies,
 } from '@archon/core/platforms/registry';
 import { afterAll, beforeAll, describe, expect, mock, spyOn, test } from 'bun:test';
-import type { IGitHubAppAuthProvider, GitHubAuth } from '@archon/core';
+import type { IGitHubAppAuthProvider, GitHubAuth, TokenProject } from '@archon/core';
 import { GITHUB_COM_HOST, type GitHubHost } from '@archon/git';
 import type { EventEmitter } from 'events';
 import type { IWorkflowPlatform } from '@archon/workflows/deps';
@@ -198,6 +198,8 @@ const mockInstallationToken = mock(async (_owner: string, _repo: string) => 'inh
 const installationTokenProvider = {
   slug: 'test-app',
   getInstallationToken: mockInstallationToken,
+  getProjectToken: (_project: TokenProject, requested: { owner: string; repo: string }) =>
+    mockInstallationToken(requested.owner, requested.repo),
   getOctokitForInstallation: async () => {
     throw new Error('Unexpected Octokit');
   },
@@ -224,9 +226,12 @@ class MockGitHubAdapter {
   getGitHubHost(): GitHubHost {
     return GITHUB_COM_HOST;
   }
-  async getInstallationToken(owner: string, repo: string): Promise<string> {
+  async getProjectToken(
+    project: TokenProject,
+    requested: { owner: string; repo: string }
+  ): Promise<string> {
     if (this.auth.kind !== 'app') throw new Error('Expected App mode');
-    return this.auth.provider.getInstallationToken(owner, repo);
+    return this.auth.provider.getProjectToken(project, requested);
   }
 }
 
@@ -370,7 +375,6 @@ const envKeys = [
   'DEFAULT_AI_ASSISTANT',
   'CLAUDE_USE_GLOBAL_AUTH',
   'CODEX_ACCESS_TOKEN',
-  'CODEX_ID_TOKEN',
   'GITHUB_APP_ID',
   'GITHUB_APP_PRIVATE_KEY',
   'GITHUB_APP_PRIVATE_KEY_PATH',
@@ -668,7 +672,7 @@ describe('server platform composition', () => {
   });
 
   test.skipIf(process.platform === 'win32')(
-    'installed Git helper inherits the port published by server startup',
+    "installed Git helper inherits the port and the engine's credential published by server startup",
     async () => {
       const root = trackTempRoot(await mkdtemp(join(tmpdir(), 'server-credential-handoff-')));
       const repoPath = join(root, 'repo');
@@ -743,6 +747,7 @@ describe('server platform composition', () => {
         delete process.env.GITHUB_APP_PRIVATE_KEY;
         delete process.env.WEBHOOK_SECRET;
         delete process.env.ARCHON_PORT;
+        delete process.env.ARCHON_GIT_CREDENTIAL;
         delete process.env.PORT;
       }
     }

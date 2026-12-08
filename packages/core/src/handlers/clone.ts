@@ -92,7 +92,9 @@ export interface CloneOptions extends RegistrationOptions {
   githubAppAuth?: Pick<IGitHubAppAuthProvider, 'getInstallationToken'>;
 }
 
-function appRepository(url: string, options: CloneOptions): { owner: string; repo: string } | null {
+type AppCloneAuth = Pick<CloneOptions, 'githubAppAuth'>;
+
+function appRepository(url: string, options: AppCloneAuth): { owner: string; repo: string } | null {
   if (!options.githubAppAuth) return null;
   const parsed = parseGitRemote(url);
   const github = new URL(resolveGitHubHost().webUrl);
@@ -107,9 +109,14 @@ function appRepository(url: string, options: CloneOptions): { owner: string; rep
   return identity;
 }
 
-async function repositoryCredentials(
+/**
+ * The credentials a clone of `url` gets: an App installation token when `url` is on the
+ * configured GitHub host over its scheme, otherwise the env token `resolveForgeAuth` binds to
+ * the URL's host. `/clone` and GitHub webhook readiness both decide through here.
+ */
+export async function repositoryCredentials(
   url: string,
-  options: CloneOptions
+  options: AppCloneAuth
 ): Promise<CloneCredentials | undefined> {
   const repository = appRepository(url, options);
   return repository && options.githubAppAuth
@@ -119,7 +126,8 @@ async function repositoryCredentials(
     : resolveForgeAuth(url);
 }
 
-async function setupAppRepository(path: string): Promise<void> {
+/** Install the refreshable credential helper an App-mode checkout needs once its clone token expires. */
+export async function setupAppRepository(path: string): Promise<void> {
   const result = await installCredentialHelper(path);
   if (result.kind === 'failed') {
     throw new Error(

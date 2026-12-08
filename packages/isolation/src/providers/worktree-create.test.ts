@@ -320,17 +320,19 @@ describe('a new checkout', () => {
     expect(env.workingPath).toBe(resolve(projectWorktrees, env.branchName));
   });
 
-  test('refuses a pre-existing directory without removing its contents', async () => {
+  test('refuses anything already at the path without removing it', async () => {
     mockAccess.mockResolvedValue(undefined);
-    await expect(provider.create(issueRequest)).rejects.toThrow('pre-existing directory');
+    await expect(provider.create(issueRequest)).rejects.toThrow(
+      'something already occupies this path'
+    );
     expect(mockRm).not.toHaveBeenCalled();
     expect(ranGit('add')).toBe(false);
   });
 
-  test('throws when checking for a pre-existing directory fails with a non-ENOENT error', async () => {
+  test('throws when checking the path fails with a non-ENOENT error', async () => {
     mockAccess.mockRejectedValue(errno('EACCES', 'EACCES: permission denied'));
 
-    await expect(provider.create(issueRequest)).rejects.toThrow('Failed to check directory');
+    await expect(provider.create(issueRequest)).rejects.toThrow('EACCES: permission denied');
   });
 });
 

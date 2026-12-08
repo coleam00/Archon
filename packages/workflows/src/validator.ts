@@ -27,7 +27,7 @@ import {
 } from './node-model-resolution';
 import type { DagNode, IncludeDirective } from './schemas';
 import { isIncludeDirective } from './schemas';
-import { validateProviderCapabilities } from './validator/capabilities';
+import { validateNamedResumes, validateProviderCapabilities } from './validator/capabilities';
 import { discoverAvailableCommands, validateCommandReferences } from './validator/commands';
 import type {
   NodeInvocation,
@@ -123,6 +123,7 @@ export async function validateWorkflowResources(
     validateNodeModel(validation, node);
     validateProviderCapabilities(validation, scope);
   }
+  validateNamedResumes(validation, workflow.nodes, invocations);
 
   return issues;
 }

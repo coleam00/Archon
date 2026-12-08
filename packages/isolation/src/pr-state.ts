@@ -11,6 +11,7 @@ import { execFileAsync, GITHUB_COM_HOST, readGitHubHost } from '@archon/git';
 import type { BranchName, RepoPath } from '@archon/git';
 import { createLogger } from '@archon/paths';
 import { parseGitRemote } from '@archon/paths/git-remote';
+import { isRecord } from '@archon/paths/record';
 
 /** Lazy-initialized logger (deferred so test mocks can intercept createLogger) */
 let cachedLog: ReturnType<typeof createLogger> | undefined;
@@ -137,10 +138,6 @@ export type CommitPrLookup =
   | Extract<PrLookup, { state: 'NONE' | 'UNAVAILABLE' }>
   | { state: 'UNKNOWN_COMMIT' }
   | { state: 'FOUND'; prs: readonly Extract<PrLookup, { headSha: string }>[] };
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
 
 function errorCode(error: unknown): string | number | undefined {
   const code = isRecord(error) ? error.code : undefined;

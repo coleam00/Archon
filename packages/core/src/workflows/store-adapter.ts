@@ -98,7 +98,8 @@ import type { IGitHubAppAuthProvider } from '../github-auth/types';
 import { createGitHubAppAuthProvider } from '../github-auth/auth';
 import { installGitHubCliShim } from '../github-auth/gh-shim-install';
 import { loadGitHubAppConfig, isPerUserGitHubEnabled } from '../github-auth/config';
-import { tokenReachFor } from '../github-auth/token-reach';
+import { tokenProjectKey, tokenReachFor } from '../github-auth/token-reach';
+import { installCredentialHelperScript } from '../github-auth/credential-helper-install';
 import { getDecryptedAccessToken, getUserGithubAuthor } from '../db/user-github-token-store';
 import { isPerUserProviderKeysEnabled } from '../credentials/config';
 import { join } from 'node:path';
@@ -506,8 +507,8 @@ export function initializeWorkflowGitHubAppAuth(
   const config = loadGitHubAppConfig(env);
   if (!config) return null;
   // Looked up on every mint in the process's loaded global config.
-  const provider = createGitHubAppAuthProvider(config, async (owner, repo) =>
-    tokenReachFor((await loadGlobalConfig()).githubApp, owner, repo)
+  const provider = createGitHubAppAuthProvider(config, async projectKey =>
+    tokenReachFor((await loadGlobalConfig()).githubApp, projectKey)
   );
   registerGitHubAppAuthProvider(provider);
   return provider;
@@ -619,6 +620,12 @@ export function createWorkflowDeps(
           resolveInstallationToken: (owner, repo): Promise<string> =>
             provider.getInstallationToken(owner, repo),
           installCliShim: installGitHubCliShim,
+          folderHasTokenReach: async (slug): Promise<boolean> =>
+            tokenReachFor(
+              (await loadGlobalConfig()).githubApp,
+              tokenProjectKey({ kind: 'folder', slug })
+            ).length > 0,
+          installCredentialHelper: installCredentialHelperScript,
         }
       : undefined,
     // Per-user token policy: when per-user mode is on, route a run's
