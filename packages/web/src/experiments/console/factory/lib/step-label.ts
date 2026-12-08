@@ -10,7 +10,7 @@ import type { CuratedView } from './curated-view';
  * name collapses (`build__build` reads "build"), an include reads "include: inner", and `_`
  * and `-` become spaces. An id that cleans to nothing reads as itself.
  */
-function cleanedId(stepId: string): string {
+export function cleanedId(stepId: string): string {
   const step = stepId.split('.').at(-1) ?? '';
   const parts = step
     .split('__')

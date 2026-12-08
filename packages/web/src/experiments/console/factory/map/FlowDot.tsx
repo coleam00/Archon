@@ -1,6 +1,7 @@
 /**
  * A dot moving along a line on an SVG (SMIL) timeline, with a faint halo: the map's forward flow
- * (`MapFlow`) and a card's send-back branches (`MapSendBacks`). Only position and opacity
+ * (`MapFlow`), a card's send-back branches (`MapSendBacks`) and the How it works flow
+ * (`OverviewFlow`). Only position and opacity
  * animate, in the browser's SMIL engine: no frame loop, no re-render, no filter. A CSS class
  * cannot stop SMIL, so callers draw none under reduced motion (`useReducedMotion`).
  */
@@ -29,14 +30,18 @@ function keyTimes(ms: readonly number[], period: number): string {
   return times.join(';');
 }
 
-/** Opacity over the period: 0, up to `peak` across `start..end` (fading at both ends), 0. */
-function opacityAnimation(
+/**
+ * Opacity over the period: 0, up to `peak` across `start..end` (fading at both ends over
+ * `fadeMs`), 0.
+ */
+export function opacityAnimation(
   start: number,
   end: number,
   peak: number,
-  period: number
+  period: number,
+  fadeMs = DOT_FADE
 ): { values: string; keyTimes: string } {
-  const fade = Math.min(DOT_FADE, (end - start) / 2);
+  const fade = Math.min(fadeMs, (end - start) / 2);
   return {
     values: `0;0;${peak.toString()};${peak.toString()};0;0`,
     keyTimes: keyTimes([start, start + fade, end - fade, end], period),

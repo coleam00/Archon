@@ -15,6 +15,7 @@ import { retiredRun, type OutcomeWords } from '../../routes/board/standing';
 import { arrowLabels } from './curated-view';
 import { outcomeWords } from './graph-structure';
 import { stageLabel, stageWords } from './stage-words';
+import { cleanedId } from './step-label';
 import { runFacts, type RoundVerdict, type RunFacts, type RunRounds } from './run-facts';
 
 type ReadRun = { run: ItemRun; workflow: string | null; facts: RunFacts };
@@ -186,17 +187,6 @@ function orderKey(read: ItemRead): string | null {
       link => link.kind === 'part_of' && link.direction === 'outgoing' && link.ended === null
     )?.other.key ?? null
   );
-}
-
-/** An undeclared step id made readable: loop prefixes dropped, a doubled include collapsed. */
-function cleanedId(stepId: string): string {
-  const step = stepId.split('.').at(-1) ?? '';
-  const parts = step
-    .split('__')
-    .filter((part, index, all) => part !== '' && part !== all[index - 1])
-    .map(part => part.replace(/[_-]+/g, ' ').trim())
-    .filter(part => part !== '');
-  return parts.length === 0 ? stepId : parts.join(': ');
 }
 
 /**
