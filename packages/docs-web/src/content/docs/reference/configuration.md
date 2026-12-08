@@ -641,7 +641,7 @@ worktree:
 
 - Each entry is a path (file or directory) relative to the repo root — source and destination are always identical. No rename syntax.
 - A blank entry fails the config load, naming its position, such as `worktree.copyFiles.1`.
-- An entry that names the repository root itself, such as `.` or `./`, fails the config load, naming its position: it would copy the whole repository, `.env` included. List the files or directories instead.
+- An entry that names the repository root itself, such as `.` or `./`, fails the config load, naming its position: it would copy the whole repository, `.env` included. One that comes back to the root through its parent, such as `../<checkout name>`, fails worktree creation the same way, before any git work. List the files or directories instead.
 - Missing files are silently skipped (`ENOENT` at debug level), so you can list "optional" entries without bookkeeping.
 - Directories are copied recursively.
 - Per-entry failures are isolated — one bad entry won't abort the rest. Non-ENOENT failures (permissions, disk full) are surfaced as warnings on the environment.

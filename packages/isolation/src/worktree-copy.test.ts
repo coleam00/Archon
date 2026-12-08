@@ -92,6 +92,7 @@ test.skipIf(process.platform === 'win32')(
     const { repo, worktree } = makeRoots();
     writeFileSync(join(repo, '.\\'), 'odd');
     expect(() => validateWorktreeConfig({ copyFiles: ['.\\'] })).not.toThrow();
+    expect(() => validateWorktreeConfig({ copyFiles: ['.\\'] }, repo)).not.toThrow();
     expect(await copyWorktreeFiles(repo, worktree, ['.\\'])).toHaveLength(1);
     expect(readFileSync(join(worktree, '.\\'), 'utf8')).toBe('odd');
   }

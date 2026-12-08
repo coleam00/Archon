@@ -1,4 +1,4 @@
-import { join, normalize, resolve, sep } from 'path';
+import { join, normalize, sep } from 'path';
 import { isPathInside } from '@archon/paths';
 import { z } from 'zod';
 
@@ -53,13 +53,19 @@ export const worktreeConfigSchema = z
 
 /**
  * Throws when a copied or linked entry names the repository root, or a linked path overlaps
- * a copied one; the schema checks each field on its own.
+ * a copied one; the schema checks each field on its own. Pass `checkout`, the canonical repo
+ * path copy and link resolve entries against, whenever it is known.
  */
-export function validateWorktreeConfig(config: WorktreeCreateConfig | null | undefined): void {
+export function validateWorktreeConfig(
+  config: WorktreeCreateConfig | null | undefined,
+  checkout?: string
+): void {
   // An entry naming the root (`.`, `./`, `a/..`) would copy or link the whole repository.
   // Names the entries by position, not by path: config errors never repeat values.
   const roots = (['copyFiles', 'linkFiles'] as const).flatMap(list =>
-    (config?.[list] ?? []).flatMap((entry, index) => (namesRoot(entry) ? [`${list}.${index}`] : []))
+    (config?.[list] ?? []).flatMap((entry, index) =>
+      namesRoot(entry, checkout) ? [`${list}.${index}`] : []
+    )
   );
   if (roots.length > 0) {
     throw new Error(
@@ -87,18 +93,19 @@ export function validateWorktreeConfig(config: WorktreeCreateConfig | null | und
 }
 
 /**
- * Stands in for the repository root, which validation does not know. Copy and link join
- * an entry to their root and refuse it unless `isPathInside` holds; an entry names the
- * root when that join lands on the root itself. Asking the same rule with the host path
- * API keeps validation and the operation in agreement (a POSIX file named `.\` is a file).
- * Whether an entry that leaves through `..` and comes back, such as `../<checkout name>`,
- * names the root depends on the real checkout name, so copy or link refuses it instead.
+ * Whether `entry` names the repository root. With the checkout, this is the rule copy and link
+ * apply: the joined path is the root itself, which `isPathInside` excludes. Without it, only a
+ * spelling that is the root of every checkout counts (`.`, `./`, `a/..`, `/`); whether an entry
+ * such as `../<name>` comes back to the root depends on the checkout's name. Both use the host
+ * path API, so a POSIX file named `.\` is a file.
  */
-const SOME_ROOT = resolve(sep, 'repository-root');
-
-function namesRoot(entry: string): boolean {
-  const target = join(SOME_ROOT, entry);
-  return !isPathInside(SOME_ROOT, target) && isPathInside(SOME_ROOT, target, { includeRoot: true });
+function namesRoot(entry: string, checkout: string | undefined): boolean {
+  if (checkout === undefined) {
+    const normal = normalize(entry);
+    return normal === '.' || normal === `.${sep}` || normal === sep;
+  }
+  const target = join(checkout, entry);
+  return !isPathInside(checkout, target) && isPathInside(checkout, target, { includeRoot: true });
 }
 
 function pathSegments(entry: string): string[] {

@@ -89,7 +89,7 @@ export async function createWorktreeEnvironment(
     request.configRoot ?? request.canonicalRepoPath,
     loadConfig
   );
-  validateWorktreeConfig(repoConfig);
+  validateWorktreeConfig(repoConfig, request.canonicalRepoPath);
   // Here, not in validateWorktreeConfig: core's global config load calls that,
   // and a Windows refusal there would stop every config load.
   assertLinkFilesSupported(repoConfig?.linkFiles);
