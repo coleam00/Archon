@@ -439,8 +439,9 @@ find . -mindepth 1 -print0 2>/dev/null | while IFS= read -r -d '' p; do
   fi
   if [ -f "$UP/$rel" ]; then
     if ! safe_parent "$rel" "$ROOT"; then printf 'S\\t%s\\tescaping-file\\0' "$rel"; continue; fi
-    # Decided before the write replaces it, so both modes report the same tag.
-    if [ -e "$ROOT/$rel" ]; then existed=1; else existed=0; fi
+    # Decided before the write replaces it, so both modes report the same tag. -L
+    # too: apply replaces a dangling symlink, which -e alone would call absent.
+    if [ -e "$ROOT/$rel" ] || [ -L "$ROOT/$rel" ]; then existed=1; else existed=0; fi
     if applying; then
       mkdir -p "$ROOT/$dir" 2>/dev/null || true
       rm -rf "$ROOT/$rel" || { printf 'ERR rm %s\\n' "$rel" >&2; exit 3; }

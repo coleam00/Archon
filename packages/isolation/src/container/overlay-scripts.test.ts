@@ -422,6 +422,8 @@ describe('the summary lists exactly what apply does', () => {
     writeFileSync(join(upper, 'added'), 'new');
     writeFileSync(join(upper, 'modified'), 'new');
     writeFileSync(join(dest, 'modified'), 'old');
+    writeFileSync(join(upper, 'dangling'), 'new');
+    symlinkSync('nowhere', join(dest, 'dangling'));
     writeFileSync(join(upper, '.wh.deleted'), '');
     writeFileSync(join(dest, 'deleted'), 'old');
     symlinkSync('added', join(upper, 'link'));
@@ -443,7 +445,8 @@ describe('the summary lists exactly what apply does', () => {
     expect(applyStdout).toBe(summaryStdout);
     expect(summary).toEqual({
       added: expect.arrayContaining(['added', 'empty/']),
-      modified: ['modified'],
+      // A dangling live symlink is replaced, so it is a modify, not an add.
+      modified: expect.arrayContaining(['modified', 'dangling']),
       deleted: ['deleted'],
       symlinks: [{ path: 'link', target: 'added' }],
       skipped: expect.arrayContaining([
@@ -457,13 +460,14 @@ describe('the summary lists exactly what apply does', () => {
         { path: 'kept', reason: 'live-path-not-directory' },
         { path: 'kept/inner.md', reason: 'escaping-file' },
       ]),
-      totalCount: 5,
+      totalCount: 6,
       truncated: false,
     });
     expect(summary.added).toHaveLength(2);
+    expect(summary.modified).toHaveLength(2);
     expect(summary.skipped).toHaveLength(9);
     expect(applied).toEqual({
-      filesApplied: 4,
+      filesApplied: 5,
       filesDeleted: 1,
       warnings: expect.arrayContaining(['skipped docs/new.md: escaping-file']),
     });
@@ -473,6 +477,7 @@ describe('the summary lists exactly what apply does', () => {
     expect(readdirSync(outside)).toEqual([]);
     expect(readFileSync(join(dest, 'added'), 'utf8')).toBe('new');
     expect(readFileSync(join(dest, 'modified'), 'utf8')).toBe('new');
+    expect(lstatSync(join(dest, 'dangling')).isSymbolicLink()).toBe(false);
     expect(existsSync(join(dest, 'deleted'))).toBe(false);
     expect(readlinkSync(join(dest, 'link'))).toBe('added');
     expect(lstatSync(join(dest, 'empty')).isDirectory()).toBe(true);
