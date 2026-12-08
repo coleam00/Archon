@@ -186,7 +186,7 @@ describe('strict usage history reads', () => {
       reason: 'record_unreadable',
     });
     expect(good.coverage.usd.state).toBe('complete');
-    expect(logged().length).toBeGreaterThan(before);
+    expect(logged().slice(before)).toContain('"level":40'); // a warning was logged
   });
 
   it('keeps the text a store read error quotes out of its warnings', async () => {
