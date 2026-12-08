@@ -22,11 +22,13 @@ function alive(pid: number): boolean {
   }
 }
 
-async function expectStopped(directory: string): Promise<void> {
+async function expectStopped(directory: string, survivors: number[] = []): Promise<void> {
   const recorded = pids(directory);
   expect(recorded.length).toBeGreaterThan(0);
-  for (let i = 0; i < 100 && recorded.some(alive); i++) await Bun.sleep(10);
-  expect(recorded.filter(alive)).toEqual([]);
+  const stopped = recorded.filter(pid => !survivors.includes(pid));
+  for (let i = 0; i < 100 && stopped.some(alive); i++) await Bun.sleep(10);
+  expect(stopped.filter(alive)).toEqual([]);
+  expect(survivors.filter(alive)).toEqual(survivors);
 }
 
 const modes = ['credential', 'query', 'split', 'complete'] as const;
@@ -115,7 +117,9 @@ test.skipIf(process.platform === 'win32').each([...modes])(
     try {
       if (mode === 'credential') await cancelCredential(provider, directory, abort);
       else await endQuery(provider, directory, mode, abort.signal);
-      await expectStopped(directory);
+      // A completed turn lets Codex and the plugin exit on their own. Their group ids may
+      // then be someone else's, so the child Codex left running is not stopped (issue 7039).
+      await expectStopped(directory, mode === 'complete' ? [pids(directory)[1]] : []);
     } finally {
       abort.abort();
       await cleanup(directory);
