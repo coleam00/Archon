@@ -1106,31 +1106,37 @@ describe('loop node completion channels', () => {
   });
 
   it.each([
-    ['rejected answer', '{"done":false}', 0],
-    ['turn that did not finish', '', 1],
+    ['rejected answer', 'schema_unmet', '{"done":false}', 0],
+    ['provider error', 'unknown', '', 1],
+    ['stream that ended after partial prose', 'unknown', '', 1],
   ] as const)(
-    'records a later iteration failed by a %s as its own records always did',
-    async (ending, output, iterationFailedRows) => {
+    'records a later iteration ended by a %s as its own records always did',
+    async (ending, failureKind, output, iterationFailedRows) => {
       let calls = 0;
+      // The raw provider settles only where a chunk says so, so a stream can end unfinished.
       mockSendQueryDag.mockImplementation(async function* () {
         calls++;
         if (calls === 1) {
           yield { type: 'result', sessionId: 's1', structuredOutput: { done: false } };
+          yield { type: 'settled', reason: 'turn_complete' };
         } else if (ending === 'rejected answer') {
           yield { type: 'result', sessionId: 's2', structuredOutput: { note: 'no done key' } };
-        } else {
+          yield { type: 'settled', reason: 'turn_complete' };
+        } else if (ending === 'provider error') {
           yield {
             type: 'result',
             isError: true,
             failure: { class: 'unknown', evidence: 'provider crashed' },
           };
+        } else {
+          yield { type: 'agent_message_chunk', text: 'Working on the' };
         }
       });
 
       const store = createMockStore();
       await executeDagWorkflow(
         dagOptions({
-          deps: createMockDeps(store),
+          deps: { ...createMockDeps(store), getAgentProvider: mockGetAgentProviderDag },
           cwd: testDir,
           workflow: {
             name: 'dag-loop-failed-output',
@@ -1156,7 +1162,9 @@ describe('loop node completion channels', () => {
       const rows = persistedEvents(store);
       // A rejected answer keeps the last accepted one as the node's output; a turn that
       // did not finish records none, and leaves its own iteration row.
-      expect(rows.find(row => row.event_type === 'node_failed')?.data?.node_output).toBe(output);
+      const failed = rows.find(row => row.event_type === 'node_failed');
+      expect(failed?.data?.failure_kind).toBe(failureKind);
+      expect(failed?.data?.node_output).toBe(output);
       expect(rows.filter(row => row.event_type === 'loop_iteration_failed')).toHaveLength(
         iterationFailedRows
       );

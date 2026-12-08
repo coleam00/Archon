@@ -191,8 +191,8 @@ function emptyOutputFailure(
  * run exactly once.
  *
  * Returns the structured verdict, or `undefined` when there is none to give: no
- * `output_format`, an operator cutoff, or a reply whose turn did not settle. A stream error
- * throws.
+ * `output_format`, or a turn that did not settle (other than an idle timeout before any
+ * result). A stream error throws.
  */
 async function runUntilStructuredOutputValid(
   pc: AgentPassContext,
@@ -222,10 +222,12 @@ async function runUntilStructuredOutputValid(
       foldPassUsage(pc.node.id, state, total);
     }
 
-    if (state.cutOff?.kind === 'operator') return undefined;
-    // A reply whose turn never settled was cut off, not finished: the settled check fails it,
-    // and the gate never asks a correction of a turn whose work is unconfirmed.
-    if (state.passSawResult && !state.settled) return undefined;
+    // The gate judges only a finished turn. One that did not settle was cut off or ended
+    // early: the settled and empty checks fail it as unfinished, never as a schema miss, and
+    // no correction is asked of work that was never confirmed. The exception is an idle
+    // timeout before any result, which the gate reports as the missing payload it is.
+    const timedOutBeforeResult = state.cutOff?.kind === 'idle_timeout' && !state.passSawResult;
+    if (!state.settled && !timedOutBeforeResult) return undefined;
 
     // When output_format is set and the provider returned structured_output, use
     // it instead of the concatenated assistant text. Each provider normalizes its
