@@ -178,7 +178,7 @@ function tryReadCodexAuth(): CodexTokens | null {
 /**
  * Collect the Pi model setup saves and how Pi authenticates to its backend.
  *
- * The model is settled first: when `savedModel` (from `readSavedPiModel`) is a
+ * The model is settled first: when `~/.archon/config.yaml` already sets a
  * different Pi model, the user keeps it or switches to the chosen backend's
  * default. The credential question then names the backend of the model runs
  * will use, so a kept model for another backend is not checked against the
@@ -191,7 +191,7 @@ function tryReadCodexAuth(): CodexTokens | null {
  * The wizard configures one Pi backend per run; users with multiple backends
  * can re-run setup or hand-edit `.env` and `~/.archon/config.yaml`.
  */
-export async function collectPiConfig(savedModel: string | undefined): Promise<{
+export async function collectPiConfig(): Promise<{
   model: string;
   /**
    * The key variable for the model's backend, set for both choices so setup can check it
@@ -204,6 +204,7 @@ export async function collectPiConfig(savedModel: string | undefined): Promise<{
   piLogin: boolean;
   apiKey?: string;
 }> {
+  const savedModel = await readSavedPiModel();
   const backendChoice = await select({
     message: 'Which Pi backend will you use as the default?',
     options: PI_BACKENDS.map(b => ({ value: b.id, label: b.label, hint: b.hint })),
@@ -277,16 +278,18 @@ export async function collectPiConfig(savedModel: string | undefined): Promise<{
 /**
  * The Pi model saved in `~/.archon/config.yaml`, read through the config loader runs use,
  * so it is the value a run would see. A file the loader refuses stops setup: the model
- * write would refuse it too. Setup calls this before it installs any provider plugin, so
- * the stop comes before setup changes anything.
+ * write would refuse it too. This runs after the selected provider plugins are installed
+ * and registered, so the loader checks the same provider settings the write does.
  */
-export async function readSavedPiModel(): Promise<string | undefined> {
+async function readSavedPiModel(): Promise<string | undefined> {
   try {
     const model = (await loadGlobalConfig(true, { readOnly: true })).assistants?.pi?.model;
     return typeof model === 'string' ? model.trim() : undefined;
   } catch (error) {
     // The loader's errors name the file and the bad setting.
-    cancel(`${(error as Error).message}\nNothing was saved. Fix the file and run setup again.`);
+    cancel(
+      `${(error as Error).message}\nSetup changed neither config.yaml nor the env file; provider plugins it installed stay installed. Fix the file and run setup again.`
+    );
     exitSetup(1);
   }
 }

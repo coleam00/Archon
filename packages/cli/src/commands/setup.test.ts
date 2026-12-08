@@ -8,6 +8,7 @@ import { tmpdir } from 'os';
 import { bootstrapProjectConfig, configureDocsPath, setupCommand } from './setup';
 import { aiDefaultCommand } from './ai';
 import { registerPiProvider } from '@archon/providers/in-process';
+import { clearRegistry, getRegisteredProviders, registerProvider } from '@archon/providers';
 import { collectAIConfig } from './setup-ai';
 import * as setupAi from './setup-ai';
 import * as providerAuth from './setup-provider-auth';
@@ -448,7 +449,8 @@ describe('setup from the real Pi questions', () => {
    * Runs setup with the real collectAIConfig and collectPiConfig for Pi, picking xAI and
    * Pi's login. `modelAnswer` answers the saved-model question; every saved-key question
    * is answered with remove. Returns the exit code, every select message shown, every
-   * message setup stopped with, and how often the plugin install and the platform question ran.
+   * message setup stopped with, and how often the platform question ran. The installer
+   * registers Pi, as the binary install does.
    */
   async function runPiLoginSetup(
     home: string,
@@ -458,7 +460,6 @@ describe('setup from the real Pi questions', () => {
     code: number;
     messages: string[];
     cancels: string[];
-    installs: number;
     platformQuestions: number;
   }> {
     const messages: string[] = [];
@@ -480,10 +481,13 @@ describe('setup from the real Pi questions', () => {
       return match[1];
     }) as typeof prompts.select);
     const isCancel = spyOn(prompts, 'isCancel').mockImplementation(value => value === cancelled);
-    const install = mock(async (_ids: readonly string[]) => undefined);
     const originalCollect = collectAIConfig;
     const collect = spyOn(setupAi, 'collectAIConfig').mockImplementation(options =>
-      originalCollect(options, install, async () => [])
+      originalCollect(
+        options,
+        async () => registerPiProvider(),
+        async () => []
+      )
     );
     const policies = spyOn(platformRegistry, 'getRegisteredPlatformPolicies').mockReturnValue([]);
     const platforms = spyOn(prompts, 'multiselect').mockResolvedValue([]);
@@ -501,7 +505,6 @@ describe('setup from the real Pi questions', () => {
         code,
         messages,
         cancels,
-        installs: install.mock.calls.length,
         platformQuestions: platforms.mock.calls.length,
       };
     } finally {
@@ -577,14 +580,39 @@ describe('setup from the real Pi questions', () => {
     writeFileSync(configPath, configYaml);
     writeFileSync(join(home, '.env'), envFile);
 
-    const { code, messages, cancels, installs } = await runPiLoginSetup(home, root);
+    const { code, messages, cancels } = await runPiLoginSetup(home, root);
 
     expect(code).toBe(1);
-    expect(installs).toBe(0);
     expect(messages).toEqual(['What would you like to do?']);
     expect(cancels.some(m => m.includes(configPath) && m.includes('tiers.bad'))).toBe(true);
     expect(readFileSync(configPath, 'utf8')).toBe(configYaml);
     expect(readFileSync(join(home, '.env'), 'utf8')).toBe(envFile);
+  });
+
+  it('refuses an invalid setting of a provider that only the install registers', async () => {
+    // Before the install the loader skips settings of an unregistered provider; the write
+    // after it would refuse them. Setup must read with the same providers the write sees.
+    const registered = getRegisteredProviders();
+    clearRegistry();
+    const configPath = join(home, 'config.yaml');
+    const configYaml = 'assistants:\n  pi:\n    model: openai/gpt-4o\n    interactive: nope\n';
+    const envFile = 'XAI_API_KEY=old-key\n';
+    writeFileSync(configPath, configYaml);
+    writeFileSync(join(home, '.env'), envFile);
+    try {
+      const { code, messages, cancels } = await runPiLoginSetup(home, root);
+
+      expect(code).toBe(1);
+      expect(messages).toEqual(['What would you like to do?']);
+      expect(
+        cancels.some(m => m.includes(configPath) && m.includes('assistants.pi.interactive'))
+      ).toBe(true);
+      expect(readFileSync(configPath, 'utf8')).toBe(configYaml);
+      expect(readFileSync(join(home, '.env'), 'utf8')).toBe(envFile);
+    } finally {
+      clearRegistry();
+      for (const registration of registered) registerProvider(registration);
+    }
   });
 
   // Setup and `archon ai default pi <model> --scope install` must write the same bytes.
@@ -604,8 +632,6 @@ describe('setup from the real Pi questions', () => {
       expect(code).toBe(0);
       const setupText = readFileSync(configPath, 'utf8');
 
-      // `archon ai default` refuses a provider that is not registered; setup installs Pi.
-      registerPiProvider();
       const aiHome = join(root, 'ai-home');
       mkdirSync(aiHome);
       writeFileSync(join(aiHome, 'config.yaml'), file);

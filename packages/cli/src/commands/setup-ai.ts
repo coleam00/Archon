@@ -39,7 +39,6 @@ import {
   collectClaudeBinaryPath,
   collectCodexAuth,
   collectPiConfig,
-  readSavedPiModel,
 } from './setup-provider-auth';
 
 /** Sentinel select values for the default-chat-model prompt. Prefixed with
@@ -294,13 +293,7 @@ export async function collectAIConfig(
     installSetupProviders(ids, options.repoPath),
   diagnose: (id: string) => Promise<CheckResult[]> = id => checkProviderDiagnostics(id)
 ): Promise<SetupConfig['ai']> {
-  let savedPiModel: string | undefined;
-  const selectedProviders = await selectSetupProviders(options.providers, async ids => {
-    // Read before any plugin is installed, so a config that does not load stops setup
-    // before it changes anything.
-    if (ids.includes('pi')) savedPiModel = await readSavedPiModel();
-    await install(ids);
-  });
+  const selectedProviders = await selectSetupProviders(options.providers, install);
   await reportProviderDiagnostics(selectedProviders, diagnose);
   const hasClaude = selectedProviders.includes('claude');
   const hasCodex = selectedProviders.includes('codex');
@@ -333,7 +326,7 @@ export async function collectAIConfig(
   }
 
   if (hasPi) {
-    const piConfig = await collectPiConfig(savedPiModel);
+    const piConfig = await collectPiConfig();
     piModel = piConfig.model;
     piApiKey = piConfig.apiKey;
     piApiKeyEnvVar = piConfig.apiKeyEnvVar;

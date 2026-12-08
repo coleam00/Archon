@@ -372,7 +372,7 @@ async function writeConfiguration(
 /**
  * Save the chosen Pi model through the global config writer when Pi is not the default
  * assistant; as the default, `writeInstallDefaults` already saved it with the default.
- * `readSavedPiModel` already stopped setup when the file does not load, so a refusal here
+ * `collectPiConfig` already stopped setup when the file does not load, so a refusal here
  * comes from the write itself (a provider cap admission would refuse, YAML that cannot be
  * patched, I/O). It only warns, since the env file is already written.
  */
