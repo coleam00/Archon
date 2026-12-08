@@ -454,8 +454,7 @@ async function saveWorkflowFile(
   c: Context,
   name: string,
   target: WorkflowTarget,
-  definition: z.infer<typeof saveWorkflowBodySchema>['definition'],
-  projectRoot: string | undefined
+  definition: z.infer<typeof saveWorkflowBodySchema>['definition']
 ): Promise<Response> {
   const existing = await findTargetWorkflow(target, name);
   if (existing?.packaged === true && isBundledWorkflowsRoot(target.dir)) {
@@ -488,9 +487,10 @@ async function saveWorkflowFile(
   }
 
   // Findings never block a save: a workflow may be saved before, say, its provider is
-  // installed, and the run refuses what cannot run. They are gathered before writing, so
-  // a check that throws leaves the file as it was.
-  const issues = await loadedWorkflowIssues(c, parsed, projectRoot);
+  // installed, and the run refuses what cannot run. A project workflow is checked in its
+  // project, a home workflow in the home. They are gathered before writing, so a check
+  // that throws leaves the file as it was.
+  const issues = await loadedWorkflowIssues(c, parsed, target.projectRoot ?? getArchonHome());
   if (yamlContent !== existing?.content) {
     await mkdir(dirname(filePath), { recursive: true });
     await writeFile(filePath, yamlContent, 'utf-8');
@@ -670,22 +670,12 @@ export function registerWorkflowDefinitionRoutes(app: OpenAPIHono): void {
       return apiError(c, 400, 'Invalid workflow name');
     }
 
-    const query = getValidatedQuery(c, workflowTargetQuerySchema);
-    const target = await resolveWorkflowTarget(query);
+    const target = await resolveWorkflowTarget(getValidatedQuery(c, workflowTargetQuerySchema));
     if ('error' in target) return apiError(c, 400, target.error);
-
-    // A global save is checked against the project the request resolves to, as a project
-    // save is; with none, only its parse warnings are reported.
-    let projectRoot = target.projectRoot;
-    if (projectRoot === undefined) {
-      const workingDir = await resolveWorkingDir(query.cwd);
-      if (!workingDir.valid) return apiError(c, 400, INVALID_CWD);
-      projectRoot = workingDir.path;
-    }
 
     const { definition } = getValidatedBody(c, saveWorkflowBodySchema);
     try {
-      return await saveWorkflowFile(c, name, target, definition, projectRoot);
+      return await saveWorkflowFile(c, name, target, definition);
     } catch (error) {
       if (error instanceof PackagedWorkflowFolderError) {
         return apiError(c, 500, 'Failed to save workflow', error.message);
