@@ -11,7 +11,11 @@ import * as archonPaths from '@archon/paths';
 import * as packLayout from '@archon/workflows/pack-layout';
 import { removeTempTree } from '@archon/paths/test-utils';
 import { validationErrorHook } from './openapi-defaults';
-import { makeTestWorkflow, makeTestWorkflowWithSource } from '@archon/workflows/test-utils';
+import {
+  makeTestComposedWorkflow,
+  makeTestWorkflow,
+  makeTestWorkflowWithSource,
+} from '@archon/workflows/test-utils';
 import { parseYaml } from '@archon/workflows/loader';
 import * as userAiPrefsStore from '@archon/core/db/user-ai-prefs-store';
 import * as userDb from '@archon/core/db/users';
@@ -271,6 +275,55 @@ describe('GET /api/workflows', () => {
     expect(body.workflows[0].workflow.model).toBe('gpt-5.6-sol');
     // The declared values are layered over the expanded definition, they do not replace it.
     expect(Array.isArray(body.workflows[0].workflow.nodes)).toBe(true);
+  });
+
+  test("serves each node's closed kind and leaves ids and edges as they are", async () => {
+    const body = makeTestWorkflow({ name: 'body', nodes: [{ id: 'leaf', bash: 'true' }] });
+    const deliver = makeTestWorkflow({
+      name: 'deliver',
+      nodes: [
+        { id: 'sh', bash: 'echo []' },
+        { id: 'gate', approval: { message: 'ok?' }, depends_on: ['sh'] },
+        { id: 'child', workflow: 'other', depends_on: ['gate'] },
+        {
+          id: 'rounds',
+          loop_group: { until: 'DONE', max_iterations: 2, nodes: [{ id: 'b', bash: 'true' }] },
+        },
+        {
+          id: 'fan',
+          include: 'body',
+          depends_on: ['sh'],
+          fan_out: { items: '$sh.output', as: 'x' },
+        },
+        { id: 'stop', cancel: 'done', depends_on: ['child'] },
+      ],
+    });
+    mockDiscoverWorkflows.mockImplementationOnce(async () => ({
+      workflows: [
+        { workflow: makeTestComposedWorkflow([body, deliver], 'deliver'), source: 'project' },
+      ],
+      errors: [],
+    }));
+
+    const response = await makeApp().request('/api/workflows');
+    const list = (await response.json()) as {
+      workflows: { workflow: { nodes: { id: string; kind: string; depends_on?: string[] }[] } }[];
+    };
+
+    expect(
+      list.workflows[0]?.workflow.nodes.map(({ id, kind, depends_on }) => ({
+        id,
+        kind,
+        depends_on,
+      }))
+    ).toEqual([
+      { id: 'sh', kind: 'bash', depends_on: undefined },
+      { id: 'gate', kind: 'approval', depends_on: ['sh'] },
+      { id: 'child', kind: 'workflow', depends_on: ['gate'] },
+      { id: 'rounds', kind: 'loop_group', depends_on: undefined },
+      { id: 'fan', kind: 'compose_fan_out', depends_on: ['sh'] },
+      { id: 'stop', kind: 'cancel', depends_on: ['child'] },
+    ]);
   });
 
   test('discovers with a null cwd when no codebase is registered, so bundled and home workflows surface', async () => {

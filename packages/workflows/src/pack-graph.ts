@@ -19,6 +19,7 @@ import type { PackBinding } from './schemas/pack-bindings';
 import { kindedPackBinding } from './schemas/pack-bindings';
 import { resolvedBodyNodes } from './graph-plan';
 import { fanOutBlocks, stageNodes } from './pack-graph-nodes';
+import { workflowNodeKindSchema } from './telemetry-node-type';
 import { isLoopGroupNode } from './schemas/node-guards';
 import { isBinaryBuild } from './defaults/bundled-defaults';
 import { packGroupSchema, packWordsSchema } from './pack-document';
@@ -45,7 +46,11 @@ import { packDirectory, splitInstalledPackKey, type WorkflowSourceRoots } from '
 const packGraphNodeSchema = z.object({
   /** The id the engine runs the node under: `<include>__<id>` for an included node. */
   id: z.string(),
-  kind: z.string(),
+  /**
+   * The node's kind (`telemetryNodeType`): it tells a command from a prompt and a bash
+   * step from a script; a gate is `approval` and a halt is `cancel`.
+   */
+  kind: workflowNodeKindSchema,
   dependsOn: z.array(z.string()),
   /**
    * The loop group whose body the node is in, by that group's id here; null at the top of

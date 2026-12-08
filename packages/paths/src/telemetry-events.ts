@@ -295,19 +295,26 @@ export type WorkflowErrorClass =
   | 'config'
   | 'outcome_unknown';
 
-/** Closed set of DAG node types, mirrored from `@archon/workflows` schemas. */
-export type WorkflowNodeType =
-  | 'command'
-  | 'prompt'
-  | 'bash'
-  | 'script'
-  | 'loop'
-  | 'loop_group'
-  | 'approval'
-  | 'wait'
-  | 'workflow'
-  | 'cancel'
-  | 'compose_fan_out';
+/**
+ * The closed list of workflow node kinds. Telemetry reports it, and the API serves it as
+ * each node's `kind`. `telemetryNodeType` in `@archon/workflows` maps every engine node
+ * onto it; `telemetry-conformance.test.ts` there fails when the two disagree.
+ */
+export const WORKFLOW_NODE_TYPES = [
+  'command',
+  'prompt',
+  'bash',
+  'script',
+  'loop',
+  'loop_group',
+  'approval',
+  'wait',
+  'workflow',
+  'cancel',
+  'compose_fan_out',
+] as const;
+
+export type WorkflowNodeType = (typeof WORKFLOW_NODE_TYPES)[number];
 
 /**
  * One terminal workflow-run event: `workflow_completed`, `workflow_failed`, or

@@ -10,9 +10,9 @@ import type {
   WorkflowCancelReason,
   WorkflowErrorClass,
   WorkflowExitReason,
-  WorkflowNodeType,
   WorkflowTelemetrySource,
 } from '@archon/paths';
+import { WORKFLOW_NODE_TYPES } from '@archon/paths/telemetry-events';
 import { nodeFailureKindSchema, type NodeDescriptor } from './schemas/node-execution';
 import { runCancelReasonSchema, runExitReasonSchema } from './schemas/run-terminal-reason';
 import type { WorkflowSource } from './schemas/workflow';
@@ -61,19 +61,6 @@ describe('telemetry vocabulary conformance with @archon/paths', () => {
       { id: 'l', kind: 'compose_fan_out_instance' },
     ];
     const produced = new Set(descriptors.map(telemetryNodeType));
-    const all = {
-      command: true,
-      prompt: true,
-      bash: true,
-      script: true,
-      loop: true,
-      loop_group: true,
-      approval: true,
-      wait: true,
-      workflow: true,
-      cancel: true,
-      compose_fan_out: true,
-    } satisfies Record<WorkflowNodeType, true>;
-    expect([...produced].map(String).sort()).toEqual(Object.keys(all).sort());
+    expect([...produced].sort()).toEqual([...WORKFLOW_NODE_TYPES].sort());
   });
 });

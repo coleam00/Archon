@@ -31,8 +31,14 @@ import {
   attentionWatchLevelSchema,
   classifiedAttentionStreamLineSchema,
 } from '@archon/workflows/attention-needs';
-import { attentionLabelKeySchema, attentionLabelsSchema } from '@archon/workflows/schemas/dag-node';
 import {
+  attentionLabelKeySchema,
+  attentionLabelsSchema,
+  dagNodeSchema,
+} from '@archon/workflows/schemas/dag-node';
+import { workflowNodeKindSchema } from '@archon/workflows/telemetry-node-type';
+import {
+  workflowDefinitionObjectSchema as engineWorkflowDefinitionObjectSchema,
   workflowDefinitionSchema as engineWorkflowDefinitionSchema,
   workflowLoadErrorSchema as engineWorkflowLoadErrorSchema,
   workflowSourceSchema as engineWorkflowSourceSchema,
@@ -78,10 +84,20 @@ export const workflowLoadErrorSchema = engineWorkflowLoadErrorSchema.meta({
  */
 export const workflowSourceSchema = engineWorkflowSourceSchema.meta({ id: 'WorkflowSource' });
 
+/**
+ * A node in the list response. `kind` is the node's closed kind (`telemetryNodeType`),
+ * the same value the pack graph serves; the engine's own discriminator is not sent.
+ */
+const workflowListNodeSchema = dagNodeSchema
+  .and(z.object({ kind: workflowNodeKindSchema }))
+  .meta({ id: 'WorkflowListNode' });
+
 /** A workflow entry in the list response, including its source. */
 export const workflowListEntrySchema = z
   .object({
-    workflow: workflowDefinitionSchema,
+    workflow: engineWorkflowDefinitionObjectSchema
+      .extend({ nodes: z.array(workflowListNodeSchema) })
+      .meta({ id: 'WorkflowListDefinition' }),
     source: workflowSourceSchema,
     /**
      * Non-fatal warnings raised while parsing this workflow's YAML — today, keys

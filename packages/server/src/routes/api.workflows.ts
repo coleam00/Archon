@@ -18,6 +18,7 @@ import {
 } from '@archon/paths';
 import { providerRegistry } from '@archon/providers';
 import { discoverWorkflowsWithConfig } from '@archon/workflows/workflow-discovery';
+import { telemetryNodeType } from '@archon/workflows/telemetry-node-type';
 import { parseWorkflow } from '@archon/workflows/loader';
 import { resolveWorkflowName } from '@archon/workflows/router';
 import { isValidWorkflowName } from '@archon/workflows/command-validation';
@@ -261,7 +262,13 @@ function workflowListEntry(ws: DiscoveredWorkflow): Record<string, unknown> {
     // node config onto the nodes and removes it (#1764), so the declared values are
     // layered back over the definition for this listing only — the console reads
     // `workflow.provider` to label a card, and execution never reads this response.
-    workflow: Object.assign({}, ws.workflow, ws.declared),
+    workflow: {
+      ...ws.workflow,
+      ...ws.declared,
+      // The list serves each node's closed kind, the same `kind` the pack graph serves,
+      // in place of the engine's discriminator (`exec`, `agent`, ...).
+      nodes: ws.workflow.nodes.map(node => ({ ...node, kind: telemetryNodeType(node) })),
+    },
     source: ws.source,
     // Keys the engine dropped from this YAML (#2213) — the console is the
     // surface most authors edit workflows on, so it has to carry them.

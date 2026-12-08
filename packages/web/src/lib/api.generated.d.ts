@@ -6595,11 +6595,11 @@ export interface components {
       errors?: components['schemas']['WorkflowLoadError'][];
     };
     WorkflowListEntry: {
-      workflow: components['schemas']['WorkflowDefinition'];
+      workflow: components['schemas']['WorkflowListDefinition'];
       source: components['schemas']['WorkflowSource'];
       parseWarnings?: string[];
     };
-    WorkflowDefinition: {
+    WorkflowListDefinition: {
       name: string;
       description: string;
       provider?: string;
@@ -6748,7 +6748,7 @@ export interface components {
           };
         }[];
       };
-      nodes: components['schemas']['DagNode'][];
+      nodes: components['schemas']['WorkflowListNode'][];
       result?: {
         outcome?: string;
         asks?: string;
@@ -6765,6 +6765,9 @@ export interface components {
         ends?: string[];
         summary?: string;
       };
+    };
+    WorkflowListNode: components['schemas']['DagNode'] & {
+      kind: components['schemas']['WorkflowNodeKind'];
     };
     DagNode: {
       id: string;
@@ -7164,6 +7167,19 @@ export interface components {
           };
         }
     );
+    /** @enum {string} */
+    WorkflowNodeKind:
+      | 'command'
+      | 'prompt'
+      | 'bash'
+      | 'script'
+      | 'loop'
+      | 'loop_group'
+      | 'approval'
+      | 'wait'
+      | 'workflow'
+      | 'cancel'
+      | 'compose_fan_out';
     /** @enum {string} */
     WorkflowSource: 'project' | 'bundled' | 'global' | 'installed';
     WorkflowLoadError: {
@@ -14807,7 +14823,7 @@ export interface components {
           | null;
         nodes: {
           id: string;
-          kind: string;
+          kind: components['schemas']['WorkflowNodeKind'];
           dependsOn: string[];
           loopGroup: string | null;
           blocks: {
@@ -15025,7 +15041,7 @@ export interface components {
         workflow: string;
         nodes: {
           id: string;
-          kind: string;
+          kind: components['schemas']['WorkflowNodeKind'];
           dependsOn: string[];
           loopGroup: string | null;
           blocks: {
@@ -15072,6 +15088,173 @@ export interface components {
       };
       filename: string;
       source: components['schemas']['WorkflowSource'];
+    };
+    WorkflowDefinition: {
+      name: string;
+      description: string;
+      provider?: string;
+      model?: string | string[];
+      /** @enum {string} */
+      modelReasoningEffort?:
+        | 'minimal'
+        | 'low'
+        | 'medium'
+        | 'high'
+        | 'xhigh'
+        | 'max'
+        | 'ultra'
+        | 'persistent';
+      /** @enum {string} */
+      webSearchMode?: 'disabled' | 'cached' | 'live';
+      /** @enum {string} */
+      effort?: 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max' | 'ultra' | 'persistent';
+      fallbackModel?: string;
+      betas?: string[];
+      sandbox?: {
+        enabled?: boolean;
+        autoAllowBashIfSandboxed?: boolean;
+        allowUnsandboxedCommands?: boolean;
+        network?: {
+          allowedDomains?: string[];
+          allowManagedDomainsOnly?: boolean;
+          allowUnixSockets?: string[];
+          allowAllUnixSockets?: boolean;
+          allowLocalBinding?: boolean;
+          httpProxyPort?: number;
+          socksProxyPort?: number;
+        } & {
+          [key: string]: unknown;
+        };
+        filesystem?: {
+          allowWrite?: string[];
+          denyWrite?: string[];
+          denyRead?: string[];
+        } & {
+          [key: string]: unknown;
+        };
+        ignoreViolations?: {
+          [key: string]: string[];
+        };
+        enableWeakerNestedSandbox?: boolean;
+        enableWeakerNetworkIsolation?: boolean;
+        excludedCommands?: string[];
+        ripgrep?: {
+          command: string;
+          args?: string[];
+        } & {
+          [key: string]: unknown;
+        };
+      } & {
+        [key: string]: unknown;
+      };
+      worktree?: {
+        enabled?: boolean;
+      };
+      container?: {
+        enabled?: boolean;
+        /** @enum {string} */
+        write_back?: 'approve' | 'auto';
+      };
+      budget?: {
+        max_work_units?: number;
+        max_spend_usd?: number;
+      };
+      mutates_checkout?: boolean;
+      resource?: {
+        name: string;
+        capacity?: number;
+      };
+      persist_sessions?: boolean;
+      tags?: string[];
+      requires?: 'github'[];
+      inputs?: {
+        [key: string]: {
+          required?: boolean;
+          default?: unknown;
+          description?: string;
+          result_of?: string;
+          /** @enum {string} */
+          at?: 'checkout';
+          history_of?: string;
+          reset_on?: string;
+        };
+      };
+      returns?: string;
+      observes?: boolean;
+      deprecated?: {
+        message: string;
+      };
+      display?: {
+        label: string;
+        short?: string;
+        blurb?: string;
+        story?:
+          | string
+          | {
+              withChange: string;
+              withoutChange: string;
+            };
+        outcomes?: {
+          [key: string]: {
+            label?: string;
+            story?:
+              | string
+              | {
+                  withChange: string;
+                  withoutChange: string;
+                };
+          };
+        };
+        phases?: {
+          label: string;
+          cards: {
+            title: string;
+            text: string;
+            icon: string;
+            kind: string;
+            covers: string[];
+          }[];
+        }[];
+        marks?: {
+          node: string;
+          outcome: string;
+          means: string;
+        }[];
+        results?: {
+          [key: string]: string;
+        };
+        replaces?: {
+          workflow: string;
+          loops?: {
+            [key: string]: string;
+          };
+          marks?: {
+            node: string;
+            outcome: string;
+            means: string;
+          }[];
+          results?: {
+            [key: string]: string;
+          };
+        }[];
+      };
+      nodes: components['schemas']['DagNode'][];
+      result?: {
+        outcome?: string;
+        asks?: string;
+        options?: {
+          /** @description The option's id: kebab-case, one token (e.g. 'keep-the-flag'). The answer names it. */
+          id: string;
+          /** @description What choosing this option does: the change or action that follows from it. */
+          does: string;
+          /** @description What this option costs: what is given up, what breaks, what has to follow. */
+          cost: string;
+          label?: string;
+        }[];
+        waits?: string;
+        ends?: string[];
+        summary?: string;
+      };
     };
     SaveWorkflowBody: {
       definition: {
