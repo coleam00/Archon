@@ -46,24 +46,35 @@ test('a forge plugin older than the opened-issue read names the operation and ho
   await expect(read).rejects.toThrow('archon plugin update');
 });
 
-test('a forge config fixed after a failed read is picked up by the next read on the same reader, and then kept', async () => {
+test('one reader picks up a forge config fixed after a failed read, and then keeps it', async () => {
   const root = mkdtempSync(join(tmpdir(), 'source-forge-reader-'));
   roots.push(root);
   const plugin = join(import.meta.dir, '../../../forge/src/fixtures/test-plugin.ts');
+  const write = (tokenEnv: string): void => {
+    writeFileSync(
+      join(root, 'config.yaml'),
+      `forge:\n  scanPath: false\n  plugins:\n    - plugin: test\n      command: ${JSON.stringify(process.execPath)}\n      args: ["--no-env-file", ${JSON.stringify(plugin)}, "--mode", "checks"]\n      token_env: ${tokenEnv}\n`
+    );
+  };
   writeFileSync(join(root, 'config.yaml'), 'forge:\n  hosts: 5\n');
-  const reader = hostSourceForgeReader({ HOME: root, ARCHON_HOME: root, PATH: '' });
+  const reader = hostSourceForgeReader({
+    HOME: root,
+    ARCHON_HOME: root,
+    PATH: '',
+    TEST_FORGE_TOKEN: 'token',
+  });
   const ask = {
     remote: 'https://forge.example/a/b.git',
     number: 7,
     revision: 'waited-commit',
   };
   await expect(reader.prChecks(ask)).rejects.toMatchObject({ name: 'ForgeConfigError' });
-  writeFileSync(
-    join(root, 'config.yaml'),
-    `forge:\n  scanPath: false\n  plugins:\n    - plugin: test\n      command: ${JSON.stringify(process.execPath)}\n      args: ["--no-env-file", ${JSON.stringify(plugin)}, "--mode", "checks"]\n`
-  );
+  // The file reads, but names a credential variable that is not set.
+  write('MISSING_TOKEN');
+  await expect(reader.prChecks(ask)).rejects.toMatchObject({ kind: 'no_credential' });
+  write('TEST_FORGE_TOKEN');
   expect((await reader.prChecks(ask)).revision).toBe('waited-commit');
-  // A config read that succeeded is kept: breaking the file now does not reach this reader.
+  // A config a read succeeded with is kept: breaking the file now does not reach this reader.
   writeFileSync(join(root, 'config.yaml'), 'forge:\n  hosts: 5\n');
   expect((await reader.prChecks(ask)).revision).toBe('waited-commit');
 });

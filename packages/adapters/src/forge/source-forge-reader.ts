@@ -2,7 +2,7 @@ import { readForgeBlock } from '@archon/core/config/config-file';
 import { randomUUID } from 'node:crypto';
 import type { ForgeRequest, ForgeResponse, RepoRef } from '@archon/forge';
 import { dispatchForge } from '@archon/forge/dispatch';
-import { discoveryOnce, hostForgeDiscovery } from '@archon/forge/host-plugins';
+import { keptForgeConfig } from '@archon/forge/host-plugins';
 import type { SourceForgeReader } from '@archon/workflows/webhook-source-plugin';
 
 /** A forge read that failed, with the forge's error kind. */
@@ -20,19 +20,25 @@ export class SourceForgeReadError extends Error {
  * The forge reads a source plugin makes while it observes, through the forge as
  * `archon forge` reaches it: the `forge:` block of the Archon config, the installed plugins
  * and, from a source checkout, the bundled GitHub plugin. The plugin holds no credential;
- * the operator's forge plugin does. A config read successfully is kept; one that failed is
- * read again on next use, so a fixed config is picked up without a restart.
+ * the operator's forge plugin does. The config is kept (`keptForgeConfig`): a remote or
+ * repository host whose read failed reads it again next time, so a fixed config is picked up
+ * without a restart.
  */
 export function hostSourceForgeReader(
   env: NodeJS.ProcessEnv = process.env,
   credentialEnv: NodeJS.ProcessEnv = env
 ): SourceForgeReader {
-  const discovery = discoveryOnce(() => hostForgeDiscovery(env, { readConfig: readForgeBlock }));
-  const read = async (request: ForgeRequest): Promise<ForgeResponse & { ok: true }> => {
-    const { response, plugin } = await dispatchForge(request, {
-      ...(await discovery()),
-      credentialEnv,
-    });
+  const use = keptForgeConfig(env, { readConfig: readForgeBlock, credentialEnv });
+  /** `target` is the remote or repository host the read is about. */
+  const read = async (
+    target: string,
+    request: ForgeRequest
+  ): Promise<ForgeResponse & { ok: true }> => {
+    const { response, plugin } = await use(
+      target,
+      options => dispatchForge(request, options),
+      dispatched => dispatched.response.ok
+    );
     if (response.ok) return response;
     const { kind, message } = response.error;
     // A plugin installed before an operation existed refuses it; say how to get past that.
@@ -44,14 +50,14 @@ export function hostSourceForgeReader(
     throw new SourceForgeReadError(kind, message);
   };
   const repoOf = async (remote: string): Promise<RepoRef> => {
-    const resolved = await read({ operationId: randomUUID(), op: 'resolve', remote });
+    const resolved = await read(remote, { operationId: randomUUID(), op: 'resolve', remote });
     if (resolved.result.op !== 'resolve' || resolved.result.value.kind !== 'resolved')
       throw new SourceForgeReadError('no_plugin_for_host', 'The remote names no forge');
     return resolved.result.value.repo;
   };
   return {
     async prReviews({ remote, number }) {
-      const reviews = await read({
+      const reviews = await read(remote, {
         operationId: randomUUID(),
         op: 'pr.reviews',
         ref: { repo: await repoOf(remote), number },
@@ -61,7 +67,7 @@ export function hostSourceForgeReader(
       return reviews.result.value;
     },
     async prChecks({ remote, number, revision }) {
-      const checks = await read({
+      const checks = await read(remote, {
         operationId: randomUUID(),
         op: 'checks.state',
         ref: { repo: await repoOf(remote), number },
@@ -72,7 +78,7 @@ export function hostSourceForgeReader(
       return checks.result.value;
     },
     async commitChecks({ remote, revision }) {
-      const checks = await read({
+      const checks = await read(remote, {
         operationId: randomUUID(),
         op: 'checks.commit',
         repo: await repoOf(remote),
@@ -84,13 +90,18 @@ export function hostSourceForgeReader(
     },
     // A label binding names its repository, not a remote, so these need no resolve.
     async issuesWithLabel({ repo, label }) {
-      const listed = await read({ operationId: randomUUID(), op: 'workitem.list', repo, label });
+      const listed = await read(repo.host, {
+        operationId: randomUUID(),
+        op: 'workitem.list',
+        repo,
+        label,
+      });
       if (listed.result.op !== 'workitem.list')
         throw new SourceForgeReadError('invalid_response', 'The forge answered another operation');
       return listed.result.value;
     },
     async labelAdded({ repo, kind, number, label }) {
-      const added = await read({
+      const added = await read(repo.host, {
         operationId: randomUUID(),
         op: 'workitem.label.added',
         subject: { kind, ref: { repo, number } },
@@ -101,7 +112,12 @@ export function hostSourceForgeReader(
       return added.result.value;
     },
     async issuesOpened({ repo, since }) {
-      const opened = await read({ operationId: randomUUID(), op: 'workitem.opened', repo, since });
+      const opened = await read(repo.host, {
+        operationId: randomUUID(),
+        op: 'workitem.opened',
+        repo,
+        since,
+      });
       if (opened.result.op !== 'workitem.opened')
         throw new SourceForgeReadError('invalid_response', 'The forge answered another operation');
       return opened.result.value;

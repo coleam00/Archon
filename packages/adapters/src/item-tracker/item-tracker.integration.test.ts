@@ -157,14 +157,14 @@ function commentKey(subject: ForgeSubjectRef, marker: string): string {
   return `${subject.kind}:${String(subject.ref.number)}|${marker}`;
 }
 
-async function startRun(itemKey: string, workflow: string): Promise<string> {
+async function startRun(itemKey: string, workflow: string, project = PROJECT): Promise<string> {
   const run = await createWorkflowRun({
     workflow_name: workflow,
     user_message: 'private input',
   });
   const itemId = await ensureItemInProject(
     getDatabase().query.bind(getDatabase()),
-    PROJECT,
+    project,
     itemKey
   );
   await getDatabase().query(
@@ -380,25 +380,35 @@ function hostForge(): { forge: ItemTrackerForge; checks: () => number } {
   };
 }
 
-/** The forge config: `token_env` names the variable the fixture plugin's credential is read from. */
-function writeForgeConfig(tokenEnv: string): void {
+const OTHER = 'acme/gadgets';
+
+/**
+ * The forge config: the fixture plugin serves `forge.example` with a credential that is set,
+ * and `other.example` with the credential variable `otherTokenEnv` names.
+ */
+function writeForgeConfig(otherTokenEnv: string): void {
   const plugin = join(import.meta.dir, '../../../forge/src/fixtures/mutation-plugin.ts');
+  const host = (tokenEnv: string): string =>
+    `      plugin: mutator\n      command: ${JSON.stringify(process.execPath)}\n      args: ["--no-env-file", ${JSON.stringify(plugin)}]\n      token_env: ${tokenEnv}\n`;
   writeFileSync(
     join(root, 'config.yaml'),
-    `forge:\n  scanPath: false\n  hosts:\n    forge.example:\n      plugin: mutator\n      command: ${JSON.stringify(process.execPath)}\n      args: ["--no-env-file", ${JSON.stringify(plugin)}]\n      token_env: ${tokenEnv}\n`
+    `forge:\n  scanPath: false\n  hosts:\n    forge.example:\n${host('TEST_FORGE_TOKEN')}    other.example:\n${host(otherTokenEnv)}`
   );
 }
 
-const hostTrackerConfig: ItemTrackerConfig = {
-  includeUsage: false,
-  projects: [
-    {
-      project: PROJECT,
-      repo: { host: 'forge.example', path: 'acme/widgets' },
-      keys: [{ prefix: 'issue-', kind: 'issue' }],
-    },
-  ],
-};
+/** `acme/widgets` on `forge.example`, and with `twoProjects` also `acme/gadgets` on `other.example`. */
+function hostTrackerConfig(twoProjects = false): ItemTrackerConfig {
+  const keys = [{ prefix: 'issue-', kind: 'issue' as const }];
+  return {
+    includeUsage: false,
+    projects: [
+      { project: PROJECT, repo: { host: 'forge.example', path: 'acme/widgets' }, keys },
+      ...(twoProjects
+        ? [{ project: OTHER, repo: { host: 'other.example', path: 'acme/gadgets' }, keys }]
+        : []),
+    ],
+  };
+}
 
 /** The log events written, by name. */
 function events(lines: readonly string[], name: string): number {
@@ -412,7 +422,7 @@ test('a forge config refused while the server runs is checked again once a minut
   const lines: string[] = [];
   setLogSink(line => lines.push(line));
   try {
-    const tracker = await activeTracker(host.forge, hostTrackerConfig, () => clock);
+    const tracker = await activeTracker(host.forge, hostTrackerConfig(), () => clock);
     const misconfigured = [
       { project: PROJECT, outcome: 'misconfigured', errorKind: 'check_failed' },
     ];
@@ -434,32 +444,42 @@ test('a forge config refused while the server runs is checked again once a minut
   expect(events(lines, 'item_tracker.misconfigured')).toBe(1);
 });
 
-test('a forge config fixed while the server runs turns the project active on a later pass', async () => {
+test('a forge config fixed while the server runs turns the project active on a later pass, and a broken file does not reach a working project', async () => {
   let clock = 0;
-  writeFileSync(join(root, 'config.yaml'), 'forge:\n  hosts: 5\n');
-  const host = hostForge();
-  const tracker = await activeTracker(host.forge, hostTrackerConfig, () => clock);
-  expect(tracker.health()).toEqual([{ id: 'tracker:acme/widgets', state: 'misconfigured' }]);
-  // Work that ends while the project is misconfigured is recorded as shown, not posted.
-  await endRun(await startRun('issue-7', 'plan'), 'completed', 'ready');
-  // A config that no longer fails to read but names an unset credential variable.
   writeForgeConfig('MISSING_TOKEN');
+  const host = hostForge();
+  const tracker = await activeTracker(host.forge, hostTrackerConfig(true), () => clock);
+  expect(tracker.health()).toEqual([
+    { id: 'tracker:acme/widgets', state: 'active' },
+    { id: 'tracker:acme/gadgets', state: 'misconfigured' },
+  ]);
+  // Work that ends while the project is misconfigured is recorded as shown, not posted.
+  await endRun(await startRun('issue-7', 'plan', OTHER), 'completed', 'ready');
+  // A file broken while it is being repaired: the working project keeps posting.
+  writeFileSync(join(root, 'config.yaml'), 'forge:\n  hosts: 5\n');
+  await startRun('issue-1', 'plan');
   clock += 60_000;
   expect(await tracker.scan()).toMatchObject([
-    { project: PROJECT, outcome: 'misconfigured', errorKind: 'no_credential' },
+    { project: PROJECT, outcome: 'scanned', posted: [{ item: 'issue-1' }] },
+    { project: OTHER, outcome: 'misconfigured', errorKind: 'check_failed' },
   ]);
   writeForgeConfig('TEST_FORGE_TOKEN');
   clock += 60_000;
-  expect(await tracker.scan()).toEqual([
-    { project: PROJECT, outcome: 'scanned', posted: [], notPosted: [] },
+  expect(await tracker.scan()).toMatchObject([
+    { project: PROJECT, outcome: 'scanned' },
+    { project: OTHER, outcome: 'scanned', posted: [], notPosted: [] },
   ]);
-  expect(tracker.health()).toEqual([{ id: 'tracker:acme/widgets', state: 'active' }]);
-  // A config read that succeeded is kept: breaking the file now does not stop the writes.
+  expect(tracker.health()).toEqual([
+    { id: 'tracker:acme/widgets', state: 'active' },
+    { id: 'tracker:acme/gadgets', state: 'active' },
+  ]);
+  // A config a passing check read is kept: breaking the file now does not stop the writes.
   writeFileSync(join(root, 'config.yaml'), 'forge:\n  hosts: 5\n');
-  await startRun('issue-8', 'plan');
-  expect(await tracker.scan()).toEqual([
+  await startRun('issue-8', 'plan', OTHER);
+  expect(await tracker.scan()).toMatchObject([
+    { project: PROJECT, outcome: 'scanned' },
     {
-      project: PROJECT,
+      project: OTHER,
       outcome: 'scanned',
       posted: [{ item: 'issue-8', marker: ITEM_STATUS_MARKER }],
       notPosted: [],
