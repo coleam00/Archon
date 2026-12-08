@@ -201,8 +201,8 @@ The app converges the schema automatically on startup (see the note above for re
 
 **Health check:**
 ```bash
-curl http://localhost:3090/health/db
-# Expected: {"status":"ok","database":"connected"}
+archon doctor
+# The database check reports whether the database is reachable
 ```
 
 **List tables (PostgreSQL):**

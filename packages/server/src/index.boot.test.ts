@@ -324,7 +324,10 @@ const mockServeWebUi = mock(
   (_app: unknown, _webDistPath: string, _basePath?: string): void => undefined
 );
 mock.module('./static-cache', () => ({ serveWebUi: mockServeWebUi }));
-mock.module('./routes/openapi-defaults', () => ({ validationErrorHook: (): void => undefined }));
+mock.module('./routes/openapi-defaults', () => ({
+  formatValidationIssues: (): string => '',
+  validationErrorHook: (): void => undefined,
+}));
 const mockWarmPackDiscovery = mock(async (): Promise<void> => undefined);
 const mockRegisterApiRoutes = mock<typeof import('./routes/api').registerApiRoutes>(() => ({
   warmPackDiscovery: mockWarmPackDiscovery,

@@ -143,7 +143,7 @@ describe('executeDagWorkflow -- container write-back gate', () => {
       if (kind === 'unresolved') {
         await store.updateWorkflowRun(run.id, {
           metadata: {
-            pending_writeback: { envId: 'env-x', summary },
+            pending_writeback: { envId: 'env-x' },
             approval: { type: 'writeback', nodeId: '__writeback__', message: '' },
           },
         });
@@ -849,6 +849,32 @@ describe('executeDagWorkflow -- container write-back gate', () => {
     expect(store.completeWorkflowRun).not.toHaveBeenCalled();
   });
 
+  it('a skip-only overlay still pauses and shows the approver what will not land', async () => {
+    const backend = makeWritebackBackend({
+      finalize: mock(async () => ({
+        requiresApproval: true,
+        changeSummary: {
+          added: [],
+          modified: [],
+          deleted: [],
+          symlinks: [],
+          skipped: [{ path: 'docs/new.md', reason: 'escaping-file' }],
+          totalCount: 0,
+          truncated: false,
+        },
+      })),
+    });
+    const platform = createMockPlatform();
+    const store = await runGate({ backend, platform });
+    expect(store.pauseWorkflowRun).toHaveBeenCalledTimes(1);
+    expect(store.completeWorkflowRun).not.toHaveBeenCalled();
+    expect(
+      platform.sendMessage.mock.calls.some(([, message]) =>
+        message.includes('! `docs/new.md` (`escaping-file`)')
+      )
+    ).toBe(true);
+  });
+
   it('records an undelivered pause notice when the write-back gate message cannot be sent', async () => {
     const backend = makeWritebackBackend({
       finalize: mock(async () => ({
@@ -1140,18 +1166,35 @@ describe('executeDagWorkflow -- container write-back gate', () => {
 
   // H1 — FAIL CLOSED. A bare `/workflow resume` (no decision) reaches the still-open
   // gate: it must RE-PAUSE, never apply.
+  // The re-raised gate shows a fresh inspection, never a summary an earlier binary
+  // persisted: an old summary listed an escaping symlink as a planned link.
   it('resume with an UNRESOLVED gate re-pauses (fail closed), does NOT apply', async () => {
-    const backend = makeWritebackBackend();
+    const backend = makeWritebackBackend({
+      finalize: mock(async () => ({
+        requiresApproval: true,
+        changeSummary: {
+          added: [],
+          modified: [],
+          deleted: [],
+          symlinks: [],
+          skipped: [{ path: 'leak', reason: 'escaping-symlink' }],
+          totalCount: 0,
+          truncated: false,
+        },
+      })),
+    });
+    const platform = createMockPlatform();
     const store = await runGate({
       backend,
+      platform,
       runMetadata: {
         pending_writeback: {
           envId: 'env-x',
           summary: {
-            added: ['x'],
+            added: [],
             modified: [],
             deleted: [],
-            symlinks: [],
+            symlinks: [{ path: 'leak', target: '/etc/passwd', escapes: true }],
             skipped: [],
             totalCount: 1,
             truncated: false,
@@ -1162,8 +1205,12 @@ describe('executeDagWorkflow -- container write-back gate', () => {
     });
     expect(backend.applyChanges).not.toHaveBeenCalled();
     expect(backend.discardChanges).not.toHaveBeenCalled();
+    expect(backend.finalize).toHaveBeenCalledTimes(1);
     expect(store.pauseWorkflowRun).toHaveBeenCalledTimes(1); // re-raised
     expect(store.completeWorkflowRun).not.toHaveBeenCalled();
+    const messages = platform.sendMessage.mock.calls.map(([, message]) => message).join('\n');
+    expect(messages).toContain('! `leak` (`escaping-symlink`)');
+    expect(messages).not.toContain('@ `leak`');
   });
 
   // H1 — a STALE run-wide approval_response from an earlier mid-DAG approval node must

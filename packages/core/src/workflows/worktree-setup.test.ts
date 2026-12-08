@@ -395,6 +395,8 @@ for (const scenario of [
           installCliShim: () => {
             throw new Error('ARCHON_PORT is unset in this test');
           },
+          folderHasTokenReach: async () => false,
+          installCredentialHelper: () => '/archon/bin/git-credential-archon',
         },
         isPerUserGitHubEnabled: () => scenario.perUser,
         getUserGithubToken: async () => scenario.token,

@@ -47,10 +47,28 @@ const gitlab = {
 } satisfies PluginMetadata;
 
 const codebases: Record<string, ProjectCodebase> = {
-  archon: { id: 'archon', kind: 'repo', repository_url: 'https://github.com/acme/archon.git' },
-  lab: { id: 'lab', kind: 'repo', repository_url: 'https://gitlab.example/group/lab.git' },
-  unclaimed: { id: 'unclaimed', kind: 'repo', repository_url: 'https://forge.other/a/b.git' },
-  folder: { id: 'folder', kind: 'folder', repository_url: null },
+  archon: {
+    id: 'archon',
+    kind: 'repo',
+    repository_url: 'https://github.com/acme/archon.git',
+    name: 'archon',
+    default_cwd: '/w',
+  },
+  lab: {
+    id: 'lab',
+    kind: 'repo',
+    repository_url: 'https://gitlab.example/group/lab.git',
+    name: 'lab',
+    default_cwd: '/w',
+  },
+  unclaimed: {
+    id: 'unclaimed',
+    kind: 'repo',
+    repository_url: 'https://forge.other/a/b.git',
+    name: 'unclaimed',
+    default_cwd: '/w',
+  },
+  folder: { id: 'folder', kind: 'folder', repository_url: null, name: 'folder', default_cwd: '/w' },
 };
 
 function overviewOf(host: string, path: string, facts: Partial<RepoOverview> = {}): RepoOverview {
@@ -575,6 +593,8 @@ describe('the credential of a project forge read', () => {
   } satisfies PluginMetadata;
   const codebase = (host: string): ProjectCodebase => ({
     id: host,
+    name: host,
+    default_cwd: '/w',
     kind: 'repo',
     repository_url: `https://${host}/acme/archon.git`,
   });
@@ -796,6 +816,8 @@ answer({ ok: true, result: { op: 'repo.overview', value } });
         githubApp: {
           resolveInstallationToken: async () => INSTALLATION,
           installCliShim: () => shim,
+          folderHasTokenReach: async () => false,
+          installCredentialHelper: () => '/archon/bin/git-credential-archon',
         },
         isPerUserGitHubEnabled: () => false,
         store: { getCodebase: async () => null },

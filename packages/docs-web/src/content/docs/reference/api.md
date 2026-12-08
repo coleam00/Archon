@@ -52,13 +52,9 @@ The GitHub connection routes require a resolved Web identity. The device login r
 
 | Method | Path | Description |
 |--------|------|-------------|
-| GET | `/health` | Basic health check |
-| GET | `/api/health` | API-level health check |
+| GET | `/api/health` | Server health and concurrency |
 
 ```bash
-curl http://localhost:3090/health
-# {"status":"ok"}
-
 curl http://localhost:3090/api/health
 # {"status":"ok","adapter":"...","concurrency":{...},"runningWorkflows":0}
 ```
@@ -626,23 +622,6 @@ one that only observes its item, one on no item or one that failed at launch (`f
 for a run on a pull request's head, which `--supersedes` cannot start again, and `resumable` is
 false for a run that failed before its checkout was prepared or whose files retention retired); its text is in `lines` too. Outside answerers can submit an
 answer through `/api/workflows/runs/{runId}/answer`. Answers and label writes that name a stale occurrence return `409`.
-
----
-
-## Commands
-
-| Method | Path | Description |
-|--------|------|-------------|
-| GET | `/api/commands` | List available command names |
-
-```bash
-curl http://localhost:3090/api/commands
-```
-
-Query parameters:
-- `cwd` (optional) -- Working directory for project-specific commands
-
-Returns `{ commands: [{ name, source: "bundled" | "project" }] }`.
 
 ---
 

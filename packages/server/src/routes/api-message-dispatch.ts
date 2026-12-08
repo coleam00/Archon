@@ -16,6 +16,11 @@ import { getLog } from './api-route-kit';
 export const MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
 /** Maximum number of files per message (enforced server-side) */
 export const MAX_FILES_PER_MESSAGE = 5;
+/** A multipart field parsed with `all: true` is absent, one entry, or a list of them. */
+export function formEntries(raw: string | File | (string | File)[] | undefined): (string | File)[] {
+  if (Array.isArray(raw)) return raw;
+  return raw === undefined ? [] : [raw];
+}
 /**
  * Binary (non-text) MIME types explicitly allowed for upload.
  * All text/* types are accepted separately via isAllowedUploadType().

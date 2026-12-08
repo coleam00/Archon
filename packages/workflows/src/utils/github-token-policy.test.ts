@@ -1,14 +1,11 @@
 import { describe, test, expect } from 'bun:test';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
-import {
-  archonCredentialHelperEnv,
-  isOrgTokenFallbackAllowed,
-  resolveGithubTokenOverrides,
-} from './github-token-policy';
+import { archonCredentialHelperEnv } from '@archon/git/credential-helper-env';
+import { isOrgTokenFallbackAllowed, resolveGithubTokenOverrides } from './github-token-policy';
 
 const trackTempRoot = trackTempRoots();
 
@@ -217,7 +214,7 @@ describe('a scrubbed run against stored logins', () => {
     expect(filled).not.toContain('password=');
   });
 
-  test("a folder run's git asks Archon's helper by repository path, not the host's login", () => {
+  test("a run's git asks Archon's helper by repository path, not the host's login", () => {
     const host = hostWithStoredLogins();
     const helperDir = trackTempRoot(mkdtempSync(join(tmpdir(), "archon-helper-it's-")));
     const helper = join(helperDir, 'git-credential-archon');
@@ -228,7 +225,7 @@ describe('a scrubbed run against stored logins', () => {
         'echo username=x-access-token; echo "password=archon-$p"\n',
       { mode: 0o755 }
     );
-    const env = { ...host, ...archonCredentialHelperEnv(helper, host) };
+    const env = { ...host, ...archonCredentialHelperEnv(helper, 'none', host) };
     const filled = spawnSync('git', ['credential', 'fill'], {
       env,
       input: 'protocol=https\nhost=github.com\npath=acme/api.git\n\n',
@@ -236,6 +233,64 @@ describe('a scrubbed run against stored logins', () => {
     }).stdout;
     expect(filled).toContain('password=archon-acme/api.git');
     expect(filled).not.toContain('host-operator');
+  });
+
+  test("when Archon's helper cannot answer, a run's git falls back to its GH_TOKEN, not the host's login", () => {
+    const host = hostWithStoredLogins();
+    const env = {
+      ...host,
+      GH_TOKEN: 'ghs_dispatch',
+      ...archonCredentialHelperEnv('/archon/bin/missing-helper', 'installation-token', host),
+    };
+    const fill = (runEnv: NodeJS.ProcessEnv): string =>
+      spawnSync('git', ['credential', 'fill'], {
+        env: runEnv,
+        input: 'protocol=https\nhost=github.com\npath=acme/api.git\n\n',
+        encoding: 'utf8',
+      }).stdout;
+    const filled = fill(env);
+    expect(filled).toContain('password=ghs_dispatch');
+    expect(filled).not.toContain('host-operator');
+    // A folder run holds no installation token, so an inherited GH_TOKEN is never served.
+    const folder = fill({
+      ...host,
+      GH_TOKEN: 'inherited',
+      ...archonCredentialHelperEnv('/archon/bin/missing-helper', 'none', host),
+    });
+    expect(folder).not.toContain('password=');
+  });
+
+  test("after git uses Archon's credential, no host helper stores it", () => {
+    // A host helper that records every `store`, set the way the macOS keychain is.
+    const home = trackTempRoot(mkdtempSync(join(tmpdir(), 'archon-store-home-')));
+    const stored = join(home, 'stored');
+    writeFileSync(
+      join(home, '.gitconfig'),
+      `[credential]\n\thelper = "!f() { test \\"$1\\" = store && cat > '${stored}'; exit 0; }; f"\n`
+    );
+    const host: NodeJS.ProcessEnv = {
+      PATH: process.env.PATH,
+      HOME: home,
+      XDG_CONFIG_HOME: join(home, '.config'),
+      GIT_CONFIG_NOSYSTEM: '1',
+    };
+    // What git does after a push that authenticated with the run's token.
+    const approve = (env: NodeJS.ProcessEnv): void => {
+      spawnSync('git', ['credential', 'approve'], {
+        env,
+        input:
+          'protocol=https\nhost=github.com\npath=acme/api.git\nusername=x-access-token\npassword=ghs_run\n\n',
+      });
+    };
+    approve(host);
+    expect(existsSync(stored)).toBe(true);
+    rmSync(stored);
+
+    approve({
+      ...host,
+      ...archonCredentialHelperEnv('/archon/bin/git-credential-archon', 'installation-token', host),
+    });
+    expect(existsSync(stored)).toBe(false);
   });
 
   test('git credential helpers return no password', () => {
