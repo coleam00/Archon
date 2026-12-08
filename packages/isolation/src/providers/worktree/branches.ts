@@ -8,6 +8,7 @@ import { createHash } from 'crypto';
 import {
   execFileAsync,
   fetchWithRetry,
+  inspectRemoteBranch,
   listWorktrees,
   syncWorkspace,
   toBranchName,
@@ -123,21 +124,16 @@ async function remoteBranchExists(
   branchName: string,
   env: NodeJS.ProcessEnv | undefined
 ): Promise<boolean> {
-  const ref = `refs/heads/${branchName}`;
-  try {
-    const { stdout } = await execFileAsync('git', ['-C', repoPath, 'ls-remote', remote, ref], {
-      timeout: GIT_OPERATION_TIMEOUT_MS,
-      env,
-    });
-    return stdout.trim() !== '';
-  } catch (error) {
-    const err = error as Error;
-    throw new Error(
-      `Cannot check whether branch '${branchName}' exists on '${remote}': ${err.message}. ` +
-        'Check your network connection and remote configuration, then retry.',
-      { cause: err }
-    );
-  }
+  const read = await inspectRemoteBranch(
+    { kind: 'local', repoPath: toRepoPath(repoPath), remote, env },
+    branchName
+  );
+  if (read.status === 'available') return read.exists;
+  throw new Error(
+    `Cannot check whether branch '${branchName}' exists on '${remote}': ${read.evidence}. ` +
+      'Check your network connection and remote configuration, then retry.',
+    { cause: read.failure }
+  );
 }
 
 /**

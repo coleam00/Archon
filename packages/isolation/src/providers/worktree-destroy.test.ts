@@ -3,6 +3,7 @@ import {
   errno,
   execSpy,
   getCanonicalRepoPathSpy,
+  inspectRemoteBranchSpy,
   mockAccess,
   mockLstat,
   mockReadFile,
@@ -330,15 +331,13 @@ describe('branch cleanup', () => {
 
   for (const remote of [false, true]) {
     test(`failed ${remote ? 'remote' : 'local'} deletion cannot hide a surviving ref behind not-found prose`, async () => {
+      inspectRemoteBranchSpy.mockResolvedValue({ status: 'available', exists: true });
       failGit(
         remote ? 'push' : '-D',
         Object.assign(new Error('branch not found; remote ref does not exist'), {
           stderr: "couldn't find remote ref; did not match any branch",
         }),
-        args =>
-          args.includes('ls-remote') || args.includes('rev-parse')
-            ? 'abc123\trefs/heads/feature-branch\n'
-            : ''
+        args => (args.includes('rev-parse') ? 'abc123\n' : '')
       );
 
       const result = await destroyBranch(remote);
@@ -351,8 +350,11 @@ describe('branch cleanup', () => {
 
   // An inspection that cannot run is not proof the remote branch is gone.
   test('a remote deletion that cannot be verified is reported as failed', async () => {
+    inspectRemoteBranchSpy.mockResolvedValue({
+      status: 'unavailable',
+      evidence: 'git ls-remote origin timed out after 10s',
+    });
     execSpy.mockImplementation(async (_cmd: string, args: string[]) => {
-      if (args.includes('ls-remote')) throw new Error('network unreachable');
       if (args.includes('push')) throw new Error('fatal: Could not read from remote repository');
       return { stdout: '', stderr: '' };
     });
