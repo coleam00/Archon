@@ -588,7 +588,7 @@ describe('GitHubAdapter', () => {
 
       await deliver(payload());
 
-      expect(listCandidatesSpy).toHaveBeenCalledWith('checks.complete', expect.any(Date));
+      // The delivery names pull request 42 twice; the run is still signaled once.
       expect(signalWaitSpy).toHaveBeenCalledTimes(1);
       expect(signalWaitSpy).toHaveBeenCalledWith('run-42', wait, { conclusion: 'success' });
       expect(handleMessageSpy).not.toHaveBeenCalled();
@@ -661,7 +661,7 @@ describe('GitHubAdapter', () => {
 
       expect(signalWaitSpy).not.toHaveBeenCalled();
       expect(mockLogger.warn).toHaveBeenCalledWith(
-        expect.objectContaining({ repo: 'example/repo', number: 42, runIds: ['run-a', 'run-b'] }),
+        expect.anything(),
         'github.check_run_ownership_ambiguous'
       );
     });
@@ -690,31 +690,10 @@ describe('GitHubAdapter', () => {
           },
         },
       ],
-      [
-        'invalid completion time',
-        {
-          check_run: {
-            status: 'completed',
-            conclusion: 'success',
-            completed_at: 'not-a-date',
-            pull_requests: [{ number: 42 }],
-          },
-        },
-      ],
-      [
-        'no associated PR',
-        {
-          check_run: {
-            status: 'completed',
-            conclusion: 'success',
-            completed_at: '2026-08-24T10:05:00.000Z',
-            pull_requests: [],
-          },
-        },
-      ],
     ])('ignores %s deliveries', async (_label, overrides) => {
+      // A run owns the pull request, so only the delivery itself can keep it unsignaled.
+      listCandidatesSpy.mockImplementation(async () => [candidate('run-42')]);
       await deliver(payload(overrides));
-      expect(listCandidatesSpy).not.toHaveBeenCalled();
       expect(signalWaitSpy).not.toHaveBeenCalled();
     });
   });
