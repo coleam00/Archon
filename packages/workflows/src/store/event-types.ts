@@ -1,6 +1,8 @@
 import {
   DEFERRED_NODE_USAGE_EVENT_TYPE,
   NODE_EXECUTION_EVENT_TYPES,
+  NODE_REPLAY_EVENT_TYPES,
+  NODE_RETRY_SCHEDULED_EVENT_TYPE,
   type SerializedDeferredNodeUsageEvent,
   type SerializedNodeEvent,
 } from '../node-record-serialization';
@@ -10,6 +12,7 @@ import {
   type RunBudgetWorkUnitEvent,
 } from '../run-budget';
 import type { ProviderEvent } from '@archon/provider-contract';
+import type { NodeState } from '../schemas/node-state';
 import { TERMINAL_RUN_EVENT_TYPES } from '../schemas/workflow-run';
 import { WORKTREE_SETUP_EVENT_TYPES } from '../schemas/worktree-setup';
 import { providerSlotWaitEventDataSchema } from '../schemas/workflow-event';
@@ -18,26 +21,45 @@ export const PROVIDER_SLOT_WAIT_EVENT_TYPE = 'provider_slot_wait';
 
 export const NODE_LIFECYCLE_EVENT_TYPES = [
   ...Object.values(NODE_EXECUTION_EVENT_TYPES),
-  'node_skipped_prior_success',
+  NODE_REPLAY_EVENT_TYPES.replayed,
 ] as const;
 
 export type NodeLifecycleEventType = (typeof NODE_LIFECYCLE_EVENT_TYPES)[number];
 
 /** Node state writes must remain durable, including resume-cache invalidations. */
 export const NODE_STATE_EVENT_TYPES = [
-  ...NODE_LIFECYCLE_EVENT_TYPES,
-  // #2402 — written when a cached prior-success node is invalidated because a
-  // dependency re-executed during the current resume (e.g. an `always_run: true`
-  // upstream, or any dep that re-ran with fresh output). `data.prior_output` is the
-  // stale cached value being thrown away; `data.invalidating_deps` lists the
-  // upstream node ids whose current output no longer matches the prior snapshot.
-  // The audit counterpart to the resume cache invalidation; absence never implies
-  // the cache was honored — a skipped node only writes `node_skipped_prior_success`.
-  'node_prior_cache_invalidated',
-  'node_always_run_reset',
+  ...Object.values(NODE_EXECUTION_EVENT_TYPES),
+  ...Object.values(NODE_REPLAY_EVENT_TYPES),
+  // Follows the failed attempt's own `node_failed`. `data` carries `nodeId`, `retry_class`,
+  // `retry_attempt`, `max_retries`, `delay_ms` and, for a loop iteration, `iteration`.
+  NODE_RETRY_SCHEDULED_EVENT_TYPE,
 ] as const;
 
 export type NodeStateEventType = (typeof NODE_STATE_EVENT_TYPES)[number];
+
+/**
+ * The state a node-state event leaves its node in. The one event-to-state rule: every
+ * node-state fold reads it, so no reader decides on its own whether a node failed.
+ */
+export function nodeStateOfEvent(eventType: NodeStateEventType): NodeState {
+  switch (eventType) {
+    case 'node_started':
+    case 'node_suspended':
+    case 'node_retry_scheduled':
+      return 'running';
+    case 'node_always_run_reset':
+    case 'node_prior_cache_invalidated':
+      return 'pending';
+    case 'node_completed':
+    case 'node_skipped_prior_success':
+      return 'completed';
+    case 'node_failed':
+      return 'failed';
+    case 'node_skipped':
+      return 'skipped';
+  }
+  return eventType satisfies never;
+}
 
 export function foldActiveNodeIds(
   active: Set<string>,
@@ -45,7 +67,7 @@ export function foldActiveNodeIds(
   eventType: NodeStateEventType
 ): void {
   if (!stepName) return;
-  if (eventType === 'node_started' || eventType === 'node_suspended') active.add(stepName);
+  if (nodeStateOfEvent(eventType) === 'running') active.add(stepName);
   else active.delete(stepName);
 }
 
@@ -120,7 +142,6 @@ export const WORKFLOW_EVENT_TYPES = [
   // Fan-out siblings that shared one checkout (#2777); one row per sibling.
   'workflow.checkout_shared',
   ...DURABLE_WORKFLOW_EVENT_TYPES,
-  'node_retry_scheduled',
   // #2817 — a node's provider attempt waited for a slot under the provider's concurrency cap,
   // then took one. `data` is `providerSlotWaitEventDataSchema`; `foldQueuedNodes` reads it.
   PROVIDER_SLOT_WAIT_EVENT_TYPE,

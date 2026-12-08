@@ -12,29 +12,22 @@ import { nodeBindingsSchema } from './node-bindings';
  * warning — except `output_format`, which the transform keeps and the executor enforces
  * against the node's own stdout (#2453).
  *
- * The EXECUTOR deliberately did not follow this collapse: `executeBashNode`/
- * `executeScriptNode` in dag/nodes/exec/ stay two separate functions rather than
- * one `executeExecNode` branching on `runtime` (#2718, decided after a full
- * side-by-side read of both, 222 + 323 = 545 lines). The two are not thin
- * wrappers around one shell-out — real, non-superficial differences: output-ref
- * substitution (shell-escaped + artifacts-dir-aware for bash vs. raw splice for
- * script), `deps:`/named-script-file resolution (script-only), and per-runtime
- * error diagnostics. `$LOOP_USER_INPUT` delivery is NOT a script-only concept —
- * both runtimes deliver it via env (#2725); bash additionally gets the literal
- * `$LOOP_USER_INPUT` token shell-quoted into its source by its loop_group scope, a
- * channel script has no equivalent of. A "merge but
- * keep behavior byte-identical" refactor would relocate rather than remove that
- * complexity, while unifying the ~230 lines of near-identical scaffolding (event
- * emission/persistence, retry wiring, error formatting) into one function risks
- * a regression that touches every deterministic node in every workflow at once —
- * today a bug in one runtime's path can't touch the other. Two bugs the read
- * surfaced along the way (`executeBashNode`'s own env channel for
- * `$LOOP_USER_INPUT` was unwired, so a `bash:` loop_group body node reading it
- * indirectly — `${LOOP_USER_INPUT}`, `printenv`, `env` — always saw an empty
- * value even though the literal-token splice worked; and `script:` node output
- * never getting the truncation cap `bash:` gets) are real independently-evolved
- * drift, not evidence for merging — they're filed as their own fixes, #2725 and
- * #2726, rather than folded into this call.
+ * The executor keeps one entry point per kind: `executeBashNode` and
+ * `executeScriptNode` in dag/nodes/exec/, not one `executeExecNode` branching on
+ * `runtime` (#2718). Their preparation genuinely differs, so a merged function
+ * would relocate that complexity rather than remove it: output-ref substitution
+ * (shell-escaped and artifacts-dir-aware for bash, raw splice for script),
+ * `deps:` and named-script resolution with its config failure (script-only), the
+ * budget and start-record ordering, and the Python bytecode flag. `$LOOP_USER_INPUT`
+ * reaches both through env (#2725); bash additionally gets the literal token
+ * shell-quoted into its source by its loop_group scope.
+ *
+ * Everything after preparation is shared in dag/nodes/exec/exec-run.ts: the start
+ * record, the subprocess call, stderr relay, output certification, failure
+ * classification and the failure and success records (#7124). Two hand-synced
+ * copies of that scaffolding drifted before (script output missed the truncation
+ * cap bash had, #2726); with one copy, a bash node and a script node that see the
+ * same subprocess result record the same outcome, differing only in their label.
  */
 export const execScriptInputSchema = z.string();
 export const execTimeoutInputSchema = z.number();

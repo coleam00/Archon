@@ -56,6 +56,19 @@ async function selectIdentity(
 }
 
 /**
+ * The user a platform identity maps to, or null when there is none (or the identity is
+ * orphaned). Never writes: for readers such as `archon doctor` that must not create a user.
+ */
+export async function findUserByPlatformIdentity(
+  platform: IdentityPlatform,
+  platformUserId: string
+): Promise<User | null> {
+  identityPlatformSchema.parse(platform);
+  const identity = await selectIdentity(platform, platformUserId);
+  return identity ? await getUserById(identity.user_id) : null;
+}
+
+/**
  * Resolve a platform-native user id to an Archon User row, creating the user
  * and the identity mapping if this is the first time we've seen them.
  *

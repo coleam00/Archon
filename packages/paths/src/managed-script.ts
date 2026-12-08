@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { chmodSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, dirname, resolve } from 'node:path';
+import { isMissingPathError } from './missing-path';
 
 /**
  * Atomically replace an Archon-managed executable script when its contents are
@@ -29,7 +30,7 @@ function isCurrent(scriptPath: string, contents: string): boolean {
   try {
     return readFileSync(scriptPath, 'utf8') === contents;
   } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return false;
+    if (isMissingPathError(err)) return false;
     throw err;
   }
 }

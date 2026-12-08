@@ -32,7 +32,7 @@ import { WORKFLOW_RUN_CONFIG_METADATA_KEY } from '@archon/workflows/run-config';
 import { CHECKOUT_HANDOFF_METADATA_KEY } from '@archon/workflows/schemas/resource-start';
 import {
   CONTINUATION_METADATA_KEY,
-  SUBRUN_METADATA_KEYS,
+  runInputsMetadata,
   type OwnedWorktree,
   type WorkflowRun,
 } from '@archon/workflows/schemas/workflow-run';
@@ -743,7 +743,7 @@ function createSetupRun(
       ...(preparedAiConfiguration.runConfigMetadata
         ? { [WORKFLOW_RUN_CONFIG_METADATA_KEY]: preparedAiConfiguration.runConfigMetadata }
         : {}),
-      ...(admission.resolvedInputs && { [SUBRUN_METADATA_KEYS.inputs]: admission.resolvedInputs }),
+      ...(admission.resolvedInputs && runInputsMetadata(admission.resolvedInputs)),
       ...(declaration ? { [CONTINUATION_METADATA_KEY]: declaration.stamp } : {}),
       ...(handoff && { [CHECKOUT_HANDOFF_METADATA_KEY]: handoff }),
       ...observesItemMetadata(admission.workflow),

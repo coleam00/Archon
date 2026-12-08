@@ -23,8 +23,9 @@ import { logConfigWarnings, readConfigFileAtSync } from '@archon/core/config/con
 import type { GlobalConfig } from '@archon/core/config';
 import { setInstallDefault } from './ai';
 import { defaultChatModelOptions } from './setup-model-options';
-import type { CheckResult } from './doctor-check';
+import { loadMergedConfig, type CheckResult } from './doctor-check';
 import { checkProviderDiagnostics } from './doctor-providers';
+import { checkWorkflows } from './doctor-workflow-providers';
 import { providerCommand } from './provider';
 import {
   cancelSetup,
@@ -288,7 +289,7 @@ export async function collectAIConfig(
   options: Pick<SetupOptions, 'providers' | 'repoPath'>,
   install: (ids: readonly string[]) => Promise<void> = ids =>
     installSetupProviders(ids, options.repoPath),
-  diagnose: (id: string) => Promise<CheckResult[]> = id => checkProviderDiagnostics(id)
+  diagnose: (id: string) => Promise<CheckResult[]> = diagnoseWithSelectedModels(options.repoPath)
 ): Promise<SetupConfig['ai']> {
   const selectedProviders = await selectSetupProviders(options.providers, install);
   await reportProviderDiagnostics(selectedProviders, diagnose);
@@ -358,6 +359,26 @@ export async function collectAIConfig(
     defaultAssistant,
     ...(selectedProviders.length > 0 ? { defaultAssistantSelected: true } : {}),
     ...(defaultModel !== undefined ? { defaultModel } : {}),
+  };
+}
+
+/**
+ * Diagnoses a provider in the setup target `repoPath` with the models doctor would there: the
+ * ones its selection pass resolves for that provider from the existing config, so a Pi model
+ * set only on a tier is checked. The selection is resolved once, on the first provider
+ * diagnosed.
+ */
+export function diagnoseWithSelectedModels(
+  repoPath: string
+): (id: string) => Promise<CheckResult[]> {
+  let selection: ReturnType<typeof checkWorkflows> | undefined;
+  return async id => {
+    selection ??= checkWorkflows(repoPath);
+    const { selectedProviders } = await selection;
+    return checkProviderDiagnostics(id, {
+      models: selectedProviders?.get(id),
+      load: () => loadMergedConfig(repoPath),
+    });
   };
 }
 

@@ -210,14 +210,19 @@ const PI_OAUTH_DOCTOR_MODELS = [
 /** Doctor's database line when it opened the temp home's SQLite, not an inherited PostgreSQL. */
 const DOCTOR_TEMP_SQLITE_LINE = '✓ Database: reachable (sqlite)';
 
-/** The two Pi checks doctor prints, each as its line prefix and its usable line. */
-const PI_DOCTOR_CHECKS = [
-  {
-    prefix: 'pi: Pi backend credentials: Backend credential status:',
-    usable: '✓ pi: Pi backend credentials: Backend credential status: usable',
-  },
-  { prefix: 'Assistant login: pi:', usable: '✓ Assistant login: pi: usable' },
-] as const;
+/**
+ * The two Pi checks doctor prints for `model`, each as its line prefix and its usable line.
+ * Doctor labels a diagnostics row with the model it checked.
+ */
+function piDoctorChecks(model: string): { prefix: string; usable: string }[] {
+  return [
+    {
+      prefix: `pi (${model}): Pi backend credentials: Backend credential status:`,
+      usable: `✓ pi (${model}): Pi backend credentials: Backend credential status: usable`,
+    },
+    { prefix: 'Assistant login: pi:', usable: '✓ Assistant login: pi: usable' },
+  ];
+}
 
 /**
  * Write the plugin and its receipt the way `archon provider add` lays them out, so the
@@ -298,7 +303,7 @@ async function checkDoctorCase(run: DoctorCase): Promise<void> {
   if (!stdout.includes(DOCTOR_TEMP_SQLITE_LINE)) {
     throw new Error(`archon doctor for ${label} did not report '${DOCTOR_TEMP_SQLITE_LINE}'`);
   }
-  for (const check of PI_DOCTOR_CHECKS) {
+  for (const check of piDoctorChecks(run.model)) {
     if (!run.stored && !stdout.includes(check.prefix)) {
       throw new Error(`archon doctor for ${label} did not report '${check.prefix}'`);
     }
@@ -339,9 +344,15 @@ async function smokePiOAuthDoctor(archon: string, binary: string): Promise<void>
       DO_NOT_TRACK: '1',
     };
     for (const { model, grant } of PI_OAUTH_DOCTOR_MODELS) {
+      // The bundled workflows ask for tiers, and Pi has no built-in tier defaults. Binding
+      // them to the model lets doctor resolve what is selected, so it diagnoses Pi with that
+      // model; unresolved, doctor diagnoses every provider without one.
+      const tiers = ['small', 'medium', 'large']
+        .map(tier => `  ${tier}:\n    provider: pi\n    model: ${model}\n`)
+        .join('');
       await writeFile(
         join(archonHome, 'config.yaml'),
-        `defaultAssistant: pi\nassistants:\n  pi:\n    model: ${model}\n`
+        `defaultAssistant: pi\nassistants:\n  pi:\n    model: ${model}\ntiers:\n${tiers}`
       );
       for (const stored of [true, false]) {
         await checkDoctorCase({ archon, cwd, agentDir, env, model, grant, stored });

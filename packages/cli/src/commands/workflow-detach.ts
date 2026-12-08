@@ -22,11 +22,12 @@ import type { PreparedRunAiConfiguration } from '@archon/workflows/run-preflight
 import { resolveRunStartInputs } from '@archon/workflows/pack-settings';
 import { refusePendingStart } from '@archon/workflows/start-refusal';
 import type { WorkflowRunConfigInput } from '@archon/workflows/schemas/run-config';
+import type { JsonValue } from '@archon/workflows/output-ref';
 import type { ResolvedWorkflow } from '@archon/workflows/schemas/workflow';
 import {
   CONTINUATION_METADATA_KEY,
   CONTINUATION_MODES,
-  SUBRUN_METADATA_KEYS,
+  runInputsMetadata,
   type WorkflowRun,
 } from '@archon/workflows/schemas/workflow-run';
 import { writeJsonLine } from '../utils/stdout';
@@ -462,7 +463,7 @@ export interface DetachedLaunch {
   destination: RunDestination;
   declaration: Pick<ContinuationDeclaration, 'stamp' | 'runId'> | undefined;
   prepared: PreparedRunAiConfiguration;
-  resolvedInputs: Record<string, string> | undefined;
+  resolvedInputs: Record<string, JsonValue> | undefined;
   runConfig: WorkflowRunConfigInput | undefined;
 }
 
@@ -579,7 +580,7 @@ async function claimDetachedRun(launch: DetachedLaunch): Promise<DetachedRunClai
         // Declared inputs (#2554): `$INPUTS` is read off the row, so a pre-created
         // row that omits them starts a run whose inputs silently disappeared.
         ...(resolvedInputs && Object.keys(resolvedInputs).length > 0
-          ? { [SUBRUN_METADATA_KEYS.inputs]: { ...resolvedInputs } }
+          ? runInputsMetadata(resolvedInputs)
           : {}),
         ...(continuationDeclaration
           ? { [CONTINUATION_METADATA_KEY]: continuationDeclaration.stamp }

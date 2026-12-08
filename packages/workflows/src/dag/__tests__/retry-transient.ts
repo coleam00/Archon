@@ -6,9 +6,12 @@ import { removeTempTree, testTimeout } from '@archon/paths/test-utils';
 import type { ProviderFailure } from '@archon/provider-contract';
 import type { DagNode, StepRetryConfig, WorkflowRun } from '../../schemas';
 import { executeDagWorkflow } from '../../dag-executor';
+import { ParentStatusReadError } from '../../parent-status-read';
 import type { IWorkflowStore } from '../../store';
 import { nodeInvocationKey, readNodeRecordEvent } from '../../node-record-reader';
 import { RATE_LIMIT_MAX_RETRIES } from '../../executor-shared';
+import { foldDagResumeSnapshot } from '../../dag-resume-snapshot';
+import { buildRunNodeStates } from '../../terminal-record';
 import {
   createMockDeps,
   createMockPlatform,
@@ -18,6 +21,7 @@ import {
   mockClaudeCapabilities,
   mockGetAgentProviderDag,
   mockSendQueryDag,
+  persistedEvents,
   runUsageWrites,
   spyOnNodeExec,
 } from '../test-utils';
@@ -515,6 +519,103 @@ export function registerTransientTests() {
       }
     );
 
+    it('a cancel during the retry backoff leaves the node unresolved, not failed', async () => {
+      const execSpy = spyOnNodeExec().mockImplementation(async () => ({ stdout: '', stderr: '' }));
+      try {
+        mockSendQueryDag.mockImplementation(async function* () {
+          yield {
+            type: 'result',
+            isError: true,
+            errors: ['upstream reset'],
+            failure: { class: 'transient', evidence: 'upstream reset' },
+          };
+        });
+        let status: WorkflowRun['status'] = 'running';
+        const store = createMockStore();
+        store.getWorkflowRunStatus.mockImplementation(async () => status);
+        const persistEvent = store.persistWorkflowEvent;
+        store.persistWorkflowEvent = mock(async event => {
+          await persistEvent(event);
+          if (event.event_type === 'node_retry_scheduled') status = 'cancelled';
+        });
+        const run = makeWorkflowRun('cancel-in-backoff');
+        await executeDagWorkflow(
+          dagOptions({
+            deps: createMockDeps(store),
+            cwd: testDir,
+            workflowRun: run,
+            workflow: {
+              name: 'cancel-in-backoff',
+              nodes: [
+                { id: 'my-node', kind: 'agent', source: { kind: 'command', name: 'my-cmd' } },
+              ],
+            },
+          })
+        );
+        const rows = store.persistWorkflowEvent.mock.calls
+          .map(([event]) => event)
+          .filter(event => event.step_name === 'my-node');
+        expect(rows.map(row => row.event_type)).toEqual([
+          'node_started',
+          'node_failed',
+          'node_retry_scheduled',
+        ]);
+        const snapshot = await foldDagResumeSnapshot(rows, run.id);
+        expect(snapshot.failedNodes.has('my-node')).toBe(false);
+        expect(snapshot.unresolvedNodeStarts.has('my-node')).toBe(true);
+        expect(buildRunNodeStates(run, rows)).toEqual([{ node_id: 'my-node', state: 'running' }]);
+      } finally {
+        execSpy.mockRestore();
+      }
+    });
+
+    it('a retry schedule that cannot be stored stops the node and keeps the attempt spend', async () => {
+      const execSpy = spyOnNodeExec().mockImplementation(async () => ({ stdout: '', stderr: '' }));
+      try {
+        let calls = 0;
+        mockSendQueryDag.mockImplementation(async function* () {
+          calls++;
+          yield {
+            type: 'result',
+            isError: true,
+            errors: ['upstream reset'],
+            failure: { class: 'transient', evidence: 'upstream reset' },
+            cost: 0.1,
+          };
+        });
+        const store = createMockStore();
+        // The run's usage is read back from the stored rows, as the real stores fold them.
+        store.getDagResumeSnapshot.mockImplementation(async id =>
+          foldDagResumeSnapshot(persistedEvents(store), id)
+        );
+        const persistEvent = store.persistWorkflowEvent;
+        store.persistWorkflowEvent = mock(async event => {
+          if (event.event_type === 'node_retry_scheduled') throw new Error('disk full');
+          await persistEvent(event);
+        });
+        await expect(
+          executeDagWorkflow(
+            dagOptions({
+              deps: createMockDeps(store),
+              cwd: testDir,
+              workflowRun: makeWorkflowRun('retry-write-fails'),
+              workflow: {
+                name: 'retry-write-fails',
+                nodes: [
+                  { id: 'my-node', kind: 'agent', source: { kind: 'command', name: 'my-cmd' } },
+                ],
+              },
+            })
+          )
+        ).rejects.toThrow('Could not persist node_retry_scheduled');
+        expect(calls).toBe(1);
+        // The attempt's spend was recorded before the schedule failed; the run keeps it.
+        expect(runUsageWrites(store).at(-1)).toMatchObject({ total_cost_usd: 0.1 });
+      } finally {
+        execSpy.mockRestore();
+      }
+    });
+
     it.each(['cancelled', 'failed', 'completed', null, 'paused'] as const)(
       'capacity waits respect run status %s before another provider attempt',
       async stopStatus => {
@@ -557,9 +658,9 @@ export function registerTransientTests() {
             });
             const store = createMockStore();
             store.getWorkflowRunStatus.mockImplementation(async () => status);
-            const createEvent = store.createWorkflowEvent;
-            store.createWorkflowEvent = mock(async event => {
-              await createEvent(event);
+            const persistEvent = store.persistWorkflowEvent;
+            store.persistWorkflowEvent = mock(async event => {
+              await persistEvent(event);
               if (event.event_type === 'node_retry_scheduled') waiting = true;
             });
             const node: DagNode = isLoop
@@ -621,16 +722,18 @@ export function registerTransientTests() {
         });
         const store = createMockStore();
         let waiting = false;
+        let rejected = 0;
         store.getWorkflowRunStatus.mockImplementation(async () => {
           if (waiting) {
             waiting = false;
+            rejected++;
             throw new Error('database is locked');
           }
           return 'running';
         });
-        const createEvent = store.createWorkflowEvent;
-        store.createWorkflowEvent = mock(async event => {
-          await createEvent(event);
+        const persistEvent = store.persistWorkflowEvent;
+        store.persistWorkflowEvent = mock(async event => {
+          await persistEvent(event);
           if (event.event_type === 'node_retry_scheduled') waiting = true;
         });
         await executeDagWorkflow(
@@ -647,12 +750,139 @@ export function registerTransientTests() {
             },
           })
         );
+        // The first status read after the schedule is the wait's own, not the pre-attempt one.
+        expect(rejected).toBe(1);
         expect(calls).toBe(2);
         expect(store.failWorkflowRun).not.toHaveBeenCalled();
         expect(store.completeWorkflowRun).toHaveBeenCalled();
       } finally {
         globalThis.setTimeout = realSetTimeout;
       }
+    });
+
+    it('a node left unresolved by one rejected status read runs again on resume', async () => {
+      let calls = 0;
+      mockSendQueryDag.mockImplementation(async function* () {
+        calls++;
+        if (calls === 1) {
+          yield {
+            type: 'result',
+            isError: true,
+            failure: { class: 'transient', evidence: 'provider unavailable' },
+          };
+        } else {
+          yield { type: 'agent_message_chunk', text: 'done' };
+          yield { type: 'result' };
+        }
+      });
+      const store = createMockStore();
+      let rejected = false;
+      store.getWorkflowRunStatus.mockImplementation(async () => {
+        const scheduled = persistedEvents(store).some(
+          event => event.event_type === 'node_retry_scheduled'
+        );
+        if (scheduled && !rejected) {
+          rejected = true;
+          throw new Error('db down');
+        }
+        return 'running';
+      });
+      const workflowRun = makeWorkflowRun('retry-reject-once');
+      const workflow = {
+        name: 'retry-reject-once',
+        nodes: [
+          {
+            id: 'my-node',
+            kind: 'agent' as const,
+            source: { kind: 'command' as const, name: 'my-cmd' },
+            retry: { max_attempts: 1, delay_ms: 0 },
+          },
+        ],
+      };
+      const deps = createMockDeps(store);
+      const error: unknown = await executeDagWorkflow(
+        dagOptions({ deps, platform: createMockPlatform(), cwd: testDir, workflowRun, workflow })
+      ).catch((error: unknown) => error);
+      expect(error).toBeInstanceOf(ParentStatusReadError);
+      expect(calls).toBe(1);
+
+      // The resume reads the stored rows: the node is unresolved, not a failure to replay.
+      const snapshot = await foldDagResumeSnapshot(persistedEvents(store), workflowRun.id);
+      expect(snapshot.failedNodes.has('my-node')).toBe(false);
+      expect(snapshot.unresolvedNodeStarts.has('my-node')).toBe(true);
+      await executeDagWorkflow(
+        dagOptions({
+          deps,
+          platform: createMockPlatform(),
+          cwd: testDir,
+          workflowRun,
+          workflow,
+          priorCompletedNodes: snapshot.completedNodeOutputs,
+          replayedFailures: snapshot.failedNodes,
+        })
+      );
+      expect(calls).toBe(2);
+      expect(
+        persistedEvents(store).filter(
+          event => event.step_name === 'my-node' && event.event_type === 'node_completed'
+        )
+      ).toHaveLength(1);
+      expect(store.failWorkflowRun).not.toHaveBeenCalled();
+    });
+
+    it('an unreadable run status before a retry leaves the node and run unresolved', async () => {
+      mockSendQueryDag.mockImplementation(async function* () {
+        yield {
+          type: 'result',
+          isError: true,
+          failure: { class: 'transient', evidence: 'provider unavailable' },
+        };
+      });
+      const store = createMockStore();
+      const cause = new Error('db down');
+      store.getWorkflowRunStatus.mockImplementation(async () => {
+        if (persistedEvents(store).some(event => event.event_type === 'node_retry_scheduled')) {
+          throw cause;
+        }
+        return 'running';
+      });
+      const runId = 'retry-unreadable-status';
+
+      const error: unknown = await executeDagWorkflow(
+        dagOptions({
+          deps: createMockDeps(store),
+          platform: createMockPlatform(),
+          cwd: testDir,
+          workflowRun: makeWorkflowRun(runId),
+          workflow: {
+            name: 'retry-unreadable-status',
+            nodes: [
+              {
+                id: 'my-node',
+                kind: 'agent',
+                source: { kind: 'command', name: 'my-cmd' },
+                retry: { max_attempts: 1, delay_ms: 0 },
+              },
+            ],
+          },
+        })
+      ).catch((error: unknown) => error);
+
+      expect(error).toBeInstanceOf(ParentStatusReadError);
+      if (!(error instanceof ParentStatusReadError)) throw new Error('Expected interruption');
+      expect(error.cause).toBe(cause);
+      expect(error.workflowRunId).toBe(runId);
+      expect(error.nodeId).toBe('my-node');
+      expect(mockSendQueryDag).toHaveBeenCalledTimes(1);
+      // Attempt 1 records its own transient failure; nothing terminal follows the retry.
+      expect(persistedEvents(store).map(event => event.event_type)).toEqual([
+        'node_started',
+        'node_failed',
+        'node_retry_scheduled',
+      ]);
+      expect(store.failWorkflowRun).not.toHaveBeenCalled();
+      expect(store.completeWorkflowRun).not.toHaveBeenCalled();
+      expect(store.cancelWorkflowRun).not.toHaveBeenCalled();
     });
 
     it('retries a typed transient failure whose text reads as fatal — #3520', async () => {

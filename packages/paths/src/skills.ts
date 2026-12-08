@@ -26,10 +26,10 @@ export interface ResolvedSkills {
  * Archon runs out of a subdirectory.
  */
 export function skillSearchRoots(cwd: string): string[] {
-  // Prefer `HOME` env var when set — Bun's os.homedir() bypasses `HOME` and
-  // reads from the system uid lookup, which is correct in production but
-  // makes tests using staged temp homes impossible.
-  const home = process.env.HOME ?? homedir();
+  // Read `HOME` before `homedir()`: Bun's homedir() reads `HOME` once at process
+  // start, so a HOME set later in the process (tests staging a temp home) would
+  // be ignored. An empty HOME is no home, so it falls through to homedir().
+  const home = process.env.HOME || homedir();
   return [
     ...projectSkillSearchRoots(cwd),
     join(home, '.agents', 'skills'),

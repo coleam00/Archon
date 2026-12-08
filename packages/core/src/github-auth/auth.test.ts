@@ -42,10 +42,11 @@ mock.module('@octokit/auth-app', () => ({
   createAppAuth: mockCreateAppAuth,
 }));
 
+import { redactCredentialValues } from '@archon/paths/credential-redaction';
 import { createGitHubAppAuthProvider } from './auth';
 import { loadAppPrivateKey } from './private-key';
-import { AppNotInstalledError, AppPrivateKeyError } from './errors';
-import type { TokenReachResolver } from './types';
+import { AppNotInstalledError, AppPrivateKeyError, OutsideTokenReachError } from './errors';
+import type { TokenReach, TokenReachResolver } from './types';
 
 const REAL_PEM =
   '-----BEGIN RSA PRIVATE KEY-----\nMIIBOgIBAAJBAKj34GkxFhD90vcNLYLInFEX6Ppy1tPf9Cnzj4p4WGeKLs1Pt8Qu\n-----END RSA PRIVATE KEY-----';
@@ -215,6 +216,17 @@ describe('getInstallationToken', () => {
   });
 });
 
+test('a minted installation token is masked in every later redaction', async () => {
+  // No `ghs_` prefix, so only registration at mint can mask it.
+  const token = 'minted-installation-token-0815';
+  const provider = makeProvider();
+  mockRequest
+    .mockResolvedValueOnce({ status: 200, data: { id: 99 } })
+    .mockResolvedValueOnce(tokenResponse(token, 3600));
+  expect(await provider.getInstallationToken('o', 'r')).toBe(token);
+  expect(redactCredentialValues(`push with ${token}`)).toBe('push with [REDACTED]');
+});
+
 describe('token reach', () => {
   test('adds the listed repositories of the same installation, once each and sorted', async () => {
     const provider = makeProvider({
@@ -271,6 +283,97 @@ describe('token reach', () => {
       AppNotInstalledError
     );
     expect(tokenRequests()).toEqual([]);
+  });
+});
+
+describe('getProjectToken', () => {
+  const factory = { kind: 'repository' as const, owner: 'acme', repo: 'factory' };
+
+  test('reach is matched whatever the case of the project, the listed and the requested names', async () => {
+    const provider = makeProvider({
+      reach: async () => [{ kind: 'repository', owner: 'Acme', repo: 'Widgets' }],
+    });
+    provider.primeInstallationLookup('acme', 'factory', 7);
+    provider.primeInstallationLookup('acme', 'widgets', 7);
+    mockRequest.mockResolvedValueOnce(tokenResponse('ghs_widgets', 3600));
+
+    expect(
+      await provider.getProjectToken(
+        { kind: 'repository', owner: 'ACME', repo: 'Factory' },
+        { owner: 'acme', repo: 'WIDGETS' }
+      )
+    ).toBe('ghs_widgets');
+    expect(tokenRequests()).toEqual([{ installation_id: 7, repositories: ['Factory', 'Widgets'] }]);
+  });
+
+  test("a repository the project's reach does not cover is refused before any lookup or token", async () => {
+    const provider = makeProvider({
+      reach: async () => [{ kind: 'repository', owner: 'acme', repo: 'widgets' }],
+    });
+    await expect(
+      provider.getProjectToken(factory, { owner: 'acme', repo: 'secrets' })
+    ).rejects.toBeInstanceOf(OutsideTokenReachError);
+    expect(mockRequest).not.toHaveBeenCalled();
+  });
+
+  test("a folder project's token covers its listed repositories in that installation, and nothing without an entry", async () => {
+    let reach: TokenReach = [
+      { kind: 'repository', owner: 'acme', repo: 'api' },
+      { kind: 'repository', owner: 'acme', repo: 'web' },
+    ];
+    const keys: string[] = [];
+    const provider = makeProvider({
+      reach: async key => {
+        keys.push(key);
+        return reach;
+      },
+    });
+    provider.primeInstallationLookup('acme', 'api', 7);
+    provider.primeInstallationLookup('acme', 'web', 7);
+    mockRequest.mockResolvedValueOnce(tokenResponse('ghs_folder', 3600));
+    const folder = { kind: 'folder' as const, slug: 'services' };
+
+    expect(await provider.getProjectToken(folder, { owner: 'acme', repo: 'api' })).toBe(
+      'ghs_folder'
+    );
+    expect(keys).toEqual(['_folder/services']);
+    expect(tokenRequests()).toEqual([{ installation_id: 7, repositories: ['api', 'web'] }]);
+
+    reach = [];
+    await expect(
+      provider.getProjectToken(folder, { owner: 'acme', repo: 'api' })
+    ).rejects.toBeInstanceOf(OutsideTokenReachError);
+  });
+
+  test("a listed repository in another installation gets that installation's token, limited to the reach there", async () => {
+    const provider = makeProvider({
+      reach: async () => [
+        { kind: 'repository', owner: 'partner', repo: 'api' },
+        { kind: 'repository', owner: 'partner', repo: 'sdk' },
+        { kind: 'repository', owner: 'acme', repo: 'widgets' },
+      ],
+    });
+    provider.primeInstallationLookup('acme', 'factory', 7);
+    provider.primeInstallationLookup('acme', 'widgets', 7);
+    provider.primeInstallationLookup('partner', 'api', 8);
+    provider.primeInstallationLookup('partner', 'sdk', 8);
+    mockRequest.mockResolvedValueOnce(tokenResponse('ghs_partner', 3600));
+
+    expect(await provider.getProjectToken(factory, { owner: 'Partner', repo: 'API' })).toBe(
+      'ghs_partner'
+    );
+    expect(tokenRequests()).toEqual([{ installation_id: 8, repositories: ['api', 'sdk'] }]);
+  });
+
+  test("another owner's owner/* reaches any of its repositories with its whole installation", async () => {
+    const provider = makeProvider({ reach: async () => [{ kind: 'owner', owner: 'partner' }] });
+    provider.primeInstallationLookup('partner', 'anything', 8);
+    mockRequest.mockResolvedValueOnce(tokenResponse('ghs_partner_all', 3600));
+
+    expect(await provider.getProjectToken(factory, { owner: 'partner', repo: 'anything' })).toBe(
+      'ghs_partner_all'
+    );
+    expect(tokenRequests()).toEqual([{ installation_id: 8 }]);
   });
 });
 

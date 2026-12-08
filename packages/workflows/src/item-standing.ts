@@ -34,7 +34,8 @@ import { LIVE_WORKFLOW_STATUSES, type WorkflowRun } from './schemas/workflow-run
  * (`listStoppedItemRuns`), read here as the `stopped` and `refused_start` questions the queue
  * holds for the item; standing never decides it from a run's status. A failed run that the
  * rule does not list (a later run moved the item on, even one deleted since; it has a parent;
- * or it waits for a scheduled resume) does not fail the item.
+ * it waits for a scheduled resume; or it failed at launch, which `run_failed` lists) does not
+ * fail the item.
  *
  * `state`, the first that holds:
  * - `stopped`, when attention lists work on the item that nothing moves (`nothingMovesIt`):
@@ -117,7 +118,7 @@ export function itemStanding(facts: {
   const needsDecision = (question: StandingQuestion): boolean =>
     question.kind === 'stopped' || question.kind === 'refused_start' || nothingMovesIt(question);
   const stops = facts.questions.filter(needsDecision);
-  // A stalled run is still running, and a failed run that stopped no item is no step of it:
+  // A stalled run is still running, and a failed run no stop shows did not move the item:
   // neither says anything about where the item stands.
   const asked = facts.questions.some(
     question =>

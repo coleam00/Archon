@@ -4,7 +4,7 @@ import { useEntity } from '../store/cache';
 import { K } from '../store/keys';
 import * as skill from '../skills';
 import { countTerminalNodes } from '../primitives/event';
-import { runPhaseStart } from '../primitives/run';
+import { runDetailPath, runPhaseStart } from '../primitives/run';
 import type { RunStatus } from '../lib/run-status';
 import { ENDED_BY_WORKFLOW_LABEL, statusLabel, workflowEnding } from '../lib/run-status';
 import { formatElapsed, elapsedSince, formatCost } from '../lib/format';
@@ -187,7 +187,7 @@ export function ConsoleWorkflowResultCard({
             <button
               type="button"
               onClick={(): void => {
-                void navigate(`/console/p/${run.projectId}/r/${runId}`);
+                void navigate(runDetailPath({ id: runId, projectId: run.projectId }));
               }}
               className="ml-auto text-console-11 text-text-secondary transition-colors hover:text-text-primary"
             >

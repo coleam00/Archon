@@ -1,7 +1,7 @@
 // @archon-test-isolated
 import { afterEach, beforeEach, describe, expect, it, mock } from 'bun:test';
 import { delimiter } from 'path';
-import { resolveWorkflowGithubEnvironment } from './run-credential-env';
+import { githubAppProject, resolveWorkflowGithubEnvironment } from './run-credential-env';
 const mockLogFn = mock(() => {});
 const actualPaths = await import('@archon/paths');
 mock.module('@archon/paths', () => ({
@@ -153,5 +153,22 @@ describe('gh shim activation', () => {
       'GITHUB_ENTERPRISE_TOKEN',
       'COPILOT_GITHUB_TOKEN',
     ]);
+  });
+});
+
+describe('githubAppProject', () => {
+  it('names a folder project by its storage slug and a repository project by owner/repo', () => {
+    const base = { default_cwd: '/w' };
+    expect(
+      githubAppProject({ ...base, kind: 'folder', name: 'My Services', repository_url: null })
+    ).toEqual({ kind: 'folder', slug: 'my-services' });
+    expect(
+      githubAppProject({
+        ...base,
+        kind: 'repo',
+        name: 'acme/api',
+        repository_url: 'https://github.com/acme/api.git',
+      })
+    ).toEqual({ kind: 'repository', owner: 'acme', repo: 'api' });
   });
 });

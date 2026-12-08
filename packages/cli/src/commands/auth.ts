@@ -15,14 +15,13 @@ import {
   GithubIdentityConflictError,
 } from '@archon/core';
 import * as userDb from '@archon/core/db/users';
+import { cliUserOrReport } from '../utils/cli-user';
 
 let cachedLog: ReturnType<typeof createLogger> | undefined;
 function getLog(): ReturnType<typeof createLogger> {
   if (!cachedLog) cachedLog = createLogger('cli.auth');
   return cachedLog;
 }
-
-import { resolveCliUserId } from '../utils/cli-user';
 
 export async function authGithubCommand(): Promise<number> {
   if (!isPerUserGitHubEnabled()) {
@@ -34,13 +33,9 @@ export async function authGithubCommand(): Promise<number> {
     return 1;
   }
 
-  const cliId = resolveCliUserId();
-  if (!cliId) {
-    console.error('Could not determine your CLI identity. Set ARCHON_USER_ID (or $USER).');
-    return 1;
-  }
-
-  const user = await userDb.findOrCreateUserByPlatformIdentity('cli', cliId, cliId);
+  const resolved = await cliUserOrReport(userDb);
+  if (!resolved) return 1;
+  const { cliId, user } = resolved;
   console.log(`Opening device flow for user_id: ${cliId}`);
 
   try {
