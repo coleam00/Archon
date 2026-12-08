@@ -17,6 +17,7 @@ import type * as CleanupService from '@archon/core/services/cleanup-service';
 import type * as CleanupContainers from '@archon/core/services/cleanup/containers';
 import type * as RemoveEnvironment from '@archon/core/services/cleanup/remove-environment';
 import type * as CleanupRunLock from '@archon/core/services/cleanup/run-lock';
+import type * as MergeVerdict from '@archon/core/services/cleanup/merge-verdict';
 import type * as EnvUsers from '@archon/core/db/isolation-env-users';
 import type { CheckoutHolder, IsolationEnvironmentRow } from '@archon/isolation/types';
 import type { WorkflowRunStatus } from '@archon/workflows/schemas/workflow-run';
@@ -142,6 +143,29 @@ mock.module('@archon/core/services/cleanup/remove-environment', () => ({
   removeEnvironment: mockRemoveEnvironment,
   incompleteRemovalReason: mock(),
 }));
+const mockReadLocalTips = mock<typeof MergeVerdict.readLocalTips>(async () => ({
+  refExists: true,
+  hasWorktree: true,
+}));
+const NO_OPEN_PR: MergeVerdict.BranchPrEvidence = {
+  state: 'NO_OPEN',
+  branchPr: { state: 'NONE' },
+  candidates: [],
+  hasUnknownCommit: false,
+};
+const mockReadBranchPrEvidence = mock<typeof MergeVerdict.readBranchPrEvidence>(
+  async () => NO_OPEN_PR
+);
+mock.module('@archon/core/services/cleanup/merge-verdict', () => ({
+  readLocalTips: mockReadLocalTips,
+  readBranchPrEvidence: mockReadBranchPrEvidence,
+  resolveRepoGitContext: mock(),
+  resolveMergeRemote: mock(),
+  judgeBranchForRemoval: mock(),
+  skipReasonFor: mock(),
+  NO_MERGE_REMOTE_REASON: 'no merge remote',
+  NoMergeRemoteError: class NoMergeRemoteError extends Error {},
+}));
 mock.module('@archon/core/services/cleanup/run-lock', () => ({
   listRemoteTips: mock(),
   sweepRemoteTips: mock(() => async () => []),
@@ -196,9 +220,9 @@ const mockWorktreeExists = mock<typeof Git.worktreeExists>(() => Promise.resolve
 const mockHasUncommittedChanges = mock<typeof Git.hasUncommittedChangesStrict>(() =>
   Promise.resolve(false)
 );
-// Default: gh returns empty PR array and git reports no unpushed commits.
-const mockExecFileAsync = mock<typeof Git.execFileAsync>((cmd: string) =>
-  Promise.resolve({ stdout: cmd === 'gh' ? '[]' : '', stderr: '' })
+// Default: git reports no unpushed commits.
+const mockExecFileAsync = mock<typeof Git.execFileAsync>(() =>
+  Promise.resolve({ stdout: '', stderr: '' })
 );
 
 const mockGetUniqueCommitCount = mock<typeof Git.getUniqueCommitCount>(() => Promise.resolve(0));
@@ -375,10 +399,9 @@ describe('isolationCompleteCommand', () => {
     mockReadCheckoutHolders.mockReset();
     mockReadCheckoutHolders.mockResolvedValue({ holder: null, releasedRun: null });
     mockExecFileAsync.mockReset();
-    // Default: gh returns empty PR array and git reports no unpushed commits.
-    mockExecFileAsync.mockImplementation((cmd: string) =>
-      Promise.resolve({ stdout: cmd === 'gh' ? '[]' : '', stderr: '' })
-    );
+    // Default: git reports no unpushed commits.
+    mockExecFileAsync.mockImplementation(() => Promise.resolve({ stdout: '', stderr: '' }));
+    mockReadBranchPrEvidence.mockReset().mockResolvedValue(NO_OPEN_PR);
     mockLoadRepoConfig.mockReset();
     mockLoadRepoConfig.mockResolvedValue({});
     mockGetUniqueCommitCount.mockReset();
@@ -484,8 +507,7 @@ describe('isolationCompleteCommand', () => {
       mockListActive.mockResolvedValueOnce([mockEnv]);
       mockGetUniqueCommitCount.mockResolvedValueOnce(2);
       mockIsPatchEquivalent.mockResolvedValue(true);
-      mockExecFileAsync.mockImplementation(async (cmd, args) => {
-        if (cmd === 'gh') return { stdout: '[]', stderr: '' };
+      mockExecFileAsync.mockImplementation(async (_cmd, args) => {
         if (args.includes('log')) throw new GitFailure('timeout', `timeout at /repo/${phrase}`);
         throw Object.assign(new Error('missing ref'), { code: 1 });
       });
@@ -506,8 +528,7 @@ describe('isolationCompleteCommand', () => {
       mockListActive.mockResolvedValueOnce([mockEnv]);
       mockGetUniqueCommitCount.mockResolvedValueOnce(1);
       mockIsPatchEquivalent.mockResolvedValue(true);
-      mockExecFileAsync.mockImplementation(async (cmd, args) => {
-        if (cmd === 'gh') return { stdout: '[]', stderr: '' };
+      mockExecFileAsync.mockImplementation(async (_cmd, args) => {
         if (args.includes('log')) return { stdout: '', stderr: '' };
         if (code !== 0) throw Object.assign(new Error('ref probe failed'), { code });
         return { stdout: '', stderr: '' };
@@ -534,8 +555,7 @@ describe('isolationCompleteCommand', () => {
     mockListActive.mockResolvedValue([mockEnv]);
     mockGetUniqueCommitCount.mockResolvedValue(0);
     mockIsPatchEquivalent.mockResolvedValue(true);
-    mockExecFileAsync.mockImplementation(async (cmd, args) => {
-      if (cmd === 'gh') return { stdout: '[]', stderr: '' };
+    mockExecFileAsync.mockImplementation(async (_cmd, args) => {
       if (args.includes('log')) throw logError;
       throw Object.assign(new Error('missing ref'), { code: 1 });
     });
@@ -592,27 +612,32 @@ describe('isolationCompleteCommand', () => {
     expect(consoleErrorSpy).toHaveBeenCalledWith('    ✗ 1 commit(s) unique to this branch');
   });
 
-  it('checks open PRs in the selected repository rather than the process cwd', async () => {
+  it('asks the PR evidence about the selected repository and its worktree', async () => {
     mockListActive.mockResolvedValueOnce([mockEnv]);
-    expect(process.cwd()).not.toBe(mockEnv.codebase_default_cwd);
-    mockExecFileAsync.mockImplementation(async (cmd, _args, options) => ({
-      stdout:
-        cmd === 'gh'
-          ? JSON.stringify(
-              options?.cwd === mockEnv.codebase_default_cwd
-                ? [{ number: 42, title: 'target repository PR' }]
-                : []
-            )
-          : '',
-      stderr: '',
-    }));
+    mockRemoveEnvironment.mockResolvedValueOnce({
+      worktreeRemoved: true,
+      branchDeleted: true,
+      warnings: [],
+    });
 
-    await expect(isolationCompleteCommand(['feature-branch'], {})).rejects.toThrow(
-      'Failed to complete'
+    await isolationCompleteCommand(['feature-branch'], {});
+
+    expect(mockReadLocalTips).toHaveBeenCalledWith(
+      mockEnv.codebase_default_cwd,
+      'feature-branch',
+      mockEnv.working_path
     );
-
-    expect(mockRemoveEnvironment).not.toHaveBeenCalled();
-    expect(consoleErrorSpy).toHaveBeenCalledWith('    ✗ open PR #42 — "target repository PR"');
+    expect(mockReadBranchPrEvidence).toHaveBeenCalledWith(
+      {
+        repoPath: mockEnv.codebase_default_cwd,
+        branchName: 'feature-branch',
+        remote: 'origin',
+        worktreePath: mockEnv.working_path,
+      },
+      { refExists: true, hasWorktree: true }
+    );
+    // NO_OPEN is also what a non-GitHub remote reports, and it lets completion proceed.
+    expect(mockRemoveEnvironment).toHaveBeenCalled();
   });
 
   it('completes a branch when env is found and all checks pass', async () => {
@@ -709,25 +734,21 @@ describe('isolationCompleteCommand', () => {
     expect(consoleErrorSpy).toHaveBeenCalledWith(expect.stringContaining('database is locked'));
   });
 
-  it('blocks when there is an open PR on the branch', async () => {
-    mockExecFileAsync.mockImplementation((cmd: string) => {
-      if (cmd === 'gh') {
-        return Promise.resolve({
-          stdout: JSON.stringify([{ number: 140, title: 'fix: add metrics session_id' }]),
-          stderr: '',
-        });
-      }
-      // git log: empty (no unmerged/unpushed)
-      return Promise.resolve({ stdout: '', stderr: '' });
-    });
+  it('blocks on an open PR on the configured remote', async () => {
+    mockLoadRepoConfig.mockResolvedValueOnce({ worktree: { remote: 'upstream' } });
+    mockReadBranchPrEvidence.mockResolvedValueOnce({ state: 'OPEN' });
 
     await expect(
       isolationCompleteCommand(['feature-branch'], { force: false, deleteRemote: true })
     ).rejects.toThrow('Failed to complete');
 
+    expect(mockReadBranchPrEvidence).toHaveBeenCalledWith(
+      expect.objectContaining({ remote: 'upstream' }),
+      expect.anything()
+    );
     expect(mockRemoveEnvironment).not.toHaveBeenCalled();
     expect(consoleErrorSpy).toHaveBeenCalledWith(
-      '    ✗ open PR #140 — "fix: add metrics session_id"'
+      '    ✗ open PR on upstream for feature-branch or containing its commits'
     );
   });
 
@@ -739,9 +760,6 @@ describe('isolationCompleteCommand', () => {
     });
     mockLoadRepoConfig.mockResolvedValueOnce({ worktree: { remote: 'upstream' } });
     mockExecFileAsync.mockImplementation((cmd: string, args: string[]) => {
-      if (cmd === 'gh') {
-        return Promise.resolve({ stdout: '[]', stderr: '' });
-      }
       if (cmd === 'git' && args.includes('upstream/feature-branch..feature-branch')) {
         return Promise.resolve({ stdout: '', stderr: '' });
       }
@@ -772,9 +790,6 @@ describe('isolationCompleteCommand', () => {
 
   it('blocks when there are unpushed commits', async () => {
     mockExecFileAsync.mockImplementation((cmd: string, args: string[]) => {
-      if (cmd === 'gh') {
-        return Promise.resolve({ stdout: '[]', stderr: '' });
-      }
       if (cmd === 'git' && args.some((a: string) => a.startsWith('origin/'))) {
         return Promise.resolve({ stdout: 'abc1234 wip: unpushed commit\n', stderr: '' });
       }
@@ -802,9 +817,6 @@ describe('isolationCompleteCommand', () => {
     mockExecFileAsync.mockImplementation((cmd: string, args: string[]) => {
       if (args.includes('show-ref'))
         return Promise.reject(Object.assign(new Error('missing ref'), { code: 1 }));
-      if (cmd === 'gh') {
-        return Promise.resolve({ stdout: '[]', stderr: '' });
-      }
       if (cmd === 'git' && args.some((a: string) => a.startsWith('origin/'))) {
         if (args.includes('--ignore-missing')) return Promise.resolve({ stdout: '', stderr: '' });
         return Promise.reject(new Error('fatal: unknown revision origin/feature-branch'));
@@ -825,9 +837,6 @@ describe('isolationCompleteCommand', () => {
     mockExecFileAsync.mockImplementation((cmd: string, args: string[]) => {
       if (args.includes('show-ref'))
         return Promise.reject(Object.assign(new Error('missing ref'), { code: 1 }));
-      if (cmd === 'gh') {
-        return Promise.resolve({ stdout: '[]', stderr: '' });
-      }
       if (cmd === 'git' && args.some((a: string) => a.startsWith('origin/'))) {
         if (args.includes('--ignore-missing')) return Promise.resolve({ stdout: '', stderr: '' });
         return Promise.reject(new Error('fatal: unknown revision origin/feature-branch'));
@@ -851,9 +860,6 @@ describe('isolationCompleteCommand', () => {
     mockExecFileAsync.mockImplementation((cmd: string, args: string[]) => {
       if (args.includes('show-ref'))
         return Promise.reject(Object.assign(new Error('missing ref'), { code: 1 }));
-      if (cmd === 'gh') {
-        return Promise.resolve({ stdout: '[]', stderr: '' });
-      }
       if (cmd === 'git' && args.includes('origin/feature-branch..feature-branch')) {
         return Promise.reject(new Error('fatal: could not read Username for https://github.com'));
       }
@@ -876,9 +882,6 @@ describe('isolationCompleteCommand', () => {
     mockExecFileAsync.mockImplementation((cmd: string, args: string[]) => {
       if (args.includes('show-ref'))
         return Promise.reject(Object.assign(new Error('missing ref'), { code: 1 }));
-      if (cmd === 'gh') {
-        return Promise.resolve({ stdout: '[]', stderr: '' });
-      }
       if (cmd === 'git' && args.some((a: string) => a.startsWith('origin/'))) {
         if (args.includes('--ignore-missing')) return Promise.resolve({ stdout: '', stderr: '' });
         return Promise.reject(new Error('fatal: unknown revision origin/feature-branch'));
@@ -908,9 +911,6 @@ describe('isolationCompleteCommand', () => {
     mockExecFileAsync.mockImplementation((cmd: string, args: string[]) => {
       if (args.includes('show-ref'))
         return Promise.reject(Object.assign(new Error('missing ref'), { code: 1 }));
-      if (cmd === 'gh') {
-        return Promise.resolve({ stdout: '[]', stderr: '' });
-      }
       if (cmd === 'git' && args.some((a: string) => a.startsWith('origin/'))) {
         if (args.includes('--ignore-missing')) return Promise.resolve({ stdout: '', stderr: '' });
         return Promise.reject(new Error('fatal: unknown revision origin/feature-branch'));
@@ -930,9 +930,6 @@ describe('isolationCompleteCommand', () => {
     mockExecFileAsync.mockImplementation((cmd: string, args: string[]) => {
       if (args.includes('show-ref'))
         return Promise.reject(Object.assign(new Error('missing ref'), { code: 1 }));
-      if (cmd === 'gh') {
-        return Promise.resolve({ stdout: '[]', stderr: '' });
-      }
       if (cmd === 'git' && args.some((a: string) => a.startsWith('origin/'))) {
         if (args.includes('--ignore-missing')) return Promise.resolve({ stdout: '', stderr: '' });
         return Promise.reject(new Error('fatal: unknown revision origin/feature-branch'));
@@ -950,56 +947,73 @@ describe('isolationCompleteCommand', () => {
     );
   });
 
-  it.each(['unavailable', 'malformed', 'failed'])(
-    'warns on a %s PR check and continues without force',
-    async failure => {
-      const later = makeEnvironment({ id: 'env-later', branch_name: 'later' });
-      mockListActive
-        .mockResolvedValueOnce([makeEnvironment(), later])
-        .mockResolvedValueOnce([later]);
-      mockRemoveEnvironment.mockResolvedValue({
-        worktreeRemoved: true,
-        branchDeleted: true,
-        warnings: [],
-      });
-      let checks = 0;
-      mockExecFileAsync.mockImplementation((cmd: string) => {
-        if (cmd === 'gh' && checks++ === 0) {
-          if (failure === 'malformed') return Promise.resolve({ stdout: '{', stderr: '' });
-          return Promise.reject(
-            new Error(failure === 'unavailable' ? 'spawn gh ENOENT' : 'authentication failed')
-          );
-        }
-        return Promise.resolve({ stdout: cmd === 'gh' ? '[]' : '', stderr: '' });
-      });
+  it('refuses when the PR lookup cannot run and still completes later branches', async () => {
+    const later = makeEnvironment({ id: 'env-later', branch_name: 'later' });
+    mockListActive.mockResolvedValueOnce([makeEnvironment(), later]).mockResolvedValueOnce([later]);
+    mockRemoveEnvironment.mockResolvedValue({
+      worktreeRemoved: true,
+      branchDeleted: true,
+      warnings: [],
+    });
+    mockReadBranchPrEvidence.mockResolvedValueOnce({ state: 'UNAVAILABLE' });
 
-      await isolationCompleteCommand(['feature-branch', 'later'], {
-        force: false,
-        deleteRemote: true,
-      });
+    await expect(
+      isolationCompleteCommand(['feature-branch', 'later'], { force: false, deleteRemote: true })
+    ).rejects.toThrow('Failed to complete');
 
-      expect(mockRemoveEnvironment).toHaveBeenCalledTimes(2);
-      expect(consoleWarnSpy).toHaveBeenCalledWith(
-        expect.stringContaining('skipping open PR check')
-      );
-    }
-  );
+    expect(consoleErrorSpy).toHaveBeenCalledWith('  Blocked: feature-branch');
+    expect(consoleErrorSpy).toHaveBeenCalledWith(
+      '    ✗ could not check for open PRs on origin — refusing to delete unverified'
+    );
+    expect(mockRemoveEnvironment).toHaveBeenCalledTimes(1);
+    expect(mockRemoveEnvironment).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'env-later' }),
+      expect.anything()
+    );
+  });
 
-  it('keeps dirty-worktree and commit checks when the PR query fails', async () => {
+  it('refuses when the PR check throws', async () => {
+    mockReadBranchPrEvidence.mockRejectedValueOnce(new Error('rev-parse failed'));
+
+    await expect(
+      isolationCompleteCommand(['feature-branch'], { force: false, deleteRemote: true })
+    ).rejects.toThrow('Failed to complete');
+
+    expect(mockRemoveEnvironment).not.toHaveBeenCalled();
+    expect(consoleErrorSpy).toHaveBeenCalledWith(
+      '    ✗ could not check for open PRs on origin (rev-parse failed) — refusing to delete unverified'
+    );
+  });
+
+  it('keeps dirty-worktree and commit checks, in order, when the PR lookup cannot run', async () => {
     mockHasUncommittedChanges.mockResolvedValue(true);
     mockGetUniqueCommitCount.mockResolvedValue(2);
-    mockExecFileAsync.mockImplementation((cmd: string) =>
-      cmd === 'gh'
-        ? Promise.reject(new Error('spawn gh ENOENT'))
-        : Promise.resolve({ stdout: '', stderr: '' })
-    );
+    mockReadBranchPrEvidence.mockResolvedValueOnce({ state: 'UNAVAILABLE' });
     await expect(isolationCompleteCommand(['feature-branch'], { force: false })).rejects.toThrow(
       'Failed to complete'
     );
-    expect(consoleWarnSpy).toHaveBeenCalledWith(expect.stringContaining('skipping open PR check'));
-    expect(consoleErrorSpy).toHaveBeenCalledWith('    ✗ uncommitted changes in worktree');
-    expect(consoleErrorSpy).toHaveBeenCalledWith('    ✗ 2 commit(s) unique to this branch');
+    const blockers = consoleErrorSpy.mock.calls
+      .map((call: unknown[]) => String(call[0]))
+      .filter((line: string) => line.startsWith('    ✗ '));
+    expect(blockers).toEqual([
+      '    ✗ uncommitted changes in worktree',
+      '    ✗ could not check for open PRs on origin — refusing to delete unverified',
+      '    ✗ 2 commit(s) unique to this branch',
+    ]);
     expect(mockRemoveEnvironment).not.toHaveBeenCalled();
+  });
+
+  it('refuses on unique commits when the repo config cannot load', async () => {
+    mockLoadRepoConfig.mockRejectedValueOnce(new Error('invalid config.yaml'));
+
+    await expect(
+      isolationCompleteCommand(['feature-branch'], { force: false, deleteRemote: true })
+    ).rejects.toThrow('Failed to complete');
+
+    expect(mockRemoveEnvironment).not.toHaveBeenCalled();
+    expect(consoleErrorSpy).toHaveBeenCalledWith(
+      '    ✗ could not determine unique commits (invalid config.yaml) — refusing to delete unverified'
+    );
   });
 
   it('proceeds despite all checks when --force is set', async () => {

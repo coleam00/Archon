@@ -3252,8 +3252,13 @@ same live-run lock `/worktree remove` applies: a running, pending or paused run,
 failed run that can still be resumed, or a start handed its worktree that still waits.
 Unlike `isolation cleanup`, completion never
 releases a failed run's lock by merge state or age. If that lookup fails, completion
-refuses rather than skipping the check. A failed open-PR query warns and skips that
-check; it does not bypass the other safety checks.
+refuses rather than skipping the check.
+
+Completion also refuses while a pull request is open, using the same check as `isolation
+cleanup`: it asks the configured `worktree.remote` (else `origin`) for an open PR on the
+branch or one containing its local tips. If that lookup cannot run, for example because
+`gh` is missing or not logged in, completion refuses rather than skipping the check. A
+remote that is not on GitHub has no PRs to find and passes.
 
 Use this after a PR is merged and you no longer need the worktree or branches. If GitHub
 has deleted a squash-merged branch, first prune its remote-tracking ref so the local clone
