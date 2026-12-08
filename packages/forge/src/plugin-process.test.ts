@@ -48,6 +48,18 @@ describe('forge plugin process', () => {
     expect(result.stderr).not.toContain('url-secret');
   });
 
+  test('masks the password of the known remote where it is echoed apart from it', async () => {
+    const remote = 'https://plugin-user:echoed-secret@forge.example/a/b';
+    const result = await runPluginProcess(candidate('remote-error'), ['op', 'resolve'], {
+      env: process.env,
+      remote,
+      stdin: JSON.stringify({ operationId: 'op-1', op: 'resolve', remote }),
+    });
+    expect(result.exitCode).toBe(7);
+    expect(result.stderr).toContain('refused');
+    expect(result.stderr).not.toContain('echoed-secret');
+  });
+
   test('bounds output and terminates timed out process groups', async () => {
     const large = await runPluginProcess(candidate('large'), ['op', 'resolve'], {
       env: process.env,

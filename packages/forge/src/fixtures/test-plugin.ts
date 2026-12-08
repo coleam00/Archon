@@ -188,7 +188,9 @@ if (mode === 'environment') {
     process.exit(1);
   }
   if (mode === 'remote-error') {
-    process.stderr.write(`cannot read ${input.remote}`);
+    // A forge's error can repeat the password apart from the address, as git's do.
+    const password = input.remote ? new URL(input.remote).password : '';
+    process.stderr.write(`cannot read ${input.remote}; password ${password} refused`);
     process.exit(7);
   }
   if (mode === 'token-error') {

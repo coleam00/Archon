@@ -132,6 +132,11 @@ describe('redactLogLine', () => {
     expect(JSON.parse(masked)).toEqual({ msg: 'payload {"p":"[REDACTED]"}' });
   });
 
+  it('masks an installation token when it is the only secret on the line', () => {
+    const line = `${JSON.stringify({ msg: 'failed with ghs_ABCDEF' })}\n`;
+    expect(JSON.parse(redactLogLine(line))).toEqual({ msg: 'failed with [REDACTED]' });
+  });
+
   it('returns a line without secrets unchanged', () => {
     const line = '{"level":30,"msg":"plain"}\n';
     expect(redactLogLine(line)).toBe(line);
