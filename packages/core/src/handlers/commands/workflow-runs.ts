@@ -1,5 +1,5 @@
 import { activeNodeLabels } from '@archon/workflows/schemas/workflow-run-listing';
-import { findProjectRunsByReference } from '../../workflows/run-id';
+import { resolveProjectRun } from '../../workflows/run-id';
 import {
   displayedRunOutcome,
   isContainerRun,
@@ -47,23 +47,21 @@ export async function createResumeRequest(
   };
 }
 
+/** A run id that names no run, or several, in the conversation's project; its message is the whole answer. */
+export class RunReferenceRefusal extends Error {}
+
 /**
  * Resolve a run id typed in chat. The worktree-in-use refusal prints the 8-character
  * short id, so the id resolves as a prefix within this conversation's project (a full
- * id is its own prefix). A bound conversation requires a unique project match;
- * projectless conversations leave resolution to the operation.
+ * id is its own prefix). A bound conversation requires a unique project match, and
+ * throws `RunReferenceRefusal` otherwise; projectless conversations leave resolution to
+ * the operation.
  */
 export async function resolveChatRunId(arg: string, conversation: Conversation): Promise<string> {
   if (!conversation.codebase_id) return arg;
-  const matches = await findProjectRunsByReference(workflowDb, arg, conversation.codebase_id);
-  if (matches.length > 1) {
-    throw new Error(
-      `Run id '${arg}' matches more than one run in this project. Use more characters or the full id.`
-    );
-  }
-  const run = matches[0];
-  if (!run) throw new Error(`Workflow run not found in this project: ${arg}`);
-  return run.id;
+  const resolution = await resolveProjectRun(workflowDb, arg, conversation.codebase_id);
+  if (resolution.kind !== 'found') throw new RunReferenceRefusal(resolution.message);
+  return resolution.run.id;
 }
 
 export async function getActiveChatWorkflowRun(conversation: Conversation) {
@@ -107,6 +105,7 @@ export async function cancelWorkflowRun(input: WorkflowCommand): Promise<Command
         return { success: true, message: stoppedRunMessage(input, result) };
     }
   } catch (error) {
+    if (error instanceof RunReferenceRefusal) return { success: false, message: error.message };
     const err = error as Error;
     getLog().error({ err, conversationId: conversation.id, runId }, 'cmd.workflow_cancel_failed');
     if (err instanceof CancelRefusedError) {
@@ -159,6 +158,7 @@ export async function getWorkflowRun(input: WorkflowCommand): Promise<CommandRes
     msg += attentionBlock(surface, run);
     return { success: true, message: msg.trim() };
   } catch (error) {
+    if (error instanceof RunReferenceRefusal) return { success: false, message: error.message };
     const err = error as Error;
     getLog().error({ err, runId: arg }, 'cmd.workflow_get_failed');
     return { success: false, message: `Failed to look up workflow run: ${err.message}` };
@@ -225,6 +225,7 @@ export async function resumeWorkflowRun(input: WorkflowCommand): Promise<Command
       workflow: continuation.workflow,
     };
   } catch (error) {
+    if (error instanceof RunReferenceRefusal) return { success: false, message: error.message };
     const refusal = resumeRefusalOf(error);
     if (refusal) return { success: false, message: chatResumeRefusalText(refusal) };
     const err = error as Error;
@@ -261,6 +262,7 @@ export async function abandonWorkflowRun(input: WorkflowCommand): Promise<Comman
     }
     return { success: true, message };
   } catch (error) {
+    if (error instanceof RunReferenceRefusal) return { success: false, message: error.message };
     const err = error as Error;
     getLog().error({ err, runId }, 'cmd.workflow_abandon_failed');
     return { success: false, message: `Failed to abandon workflow run: ${err.message}` };

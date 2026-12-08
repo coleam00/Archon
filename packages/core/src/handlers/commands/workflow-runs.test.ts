@@ -167,7 +167,7 @@ describe('CommandHandler', () => {
       );
 
       expect(result.success).toBe(false);
-      expect(result.message).toContain('Workflow run not found');
+      expect(result.message).toBe(`No workflow run '${id}' in this project.`);
       expect(mockFindWorkflowRunsByIdPrefix).toHaveBeenLastCalledWith(id, 'cb-1');
       expect(mockGetWorkflowRun).not.toHaveBeenCalled();
       expect(mockCancelWorkflowRun).not.toHaveBeenCalled();
@@ -310,7 +310,7 @@ describe('CommandHandler', () => {
         }
       });
 
-      test('refuses a short id that matches more than one run instead of picking one', async () => {
+      test('refuses a short id that matches two runs instead of picking one', async () => {
         mockFindWorkflowRunsByIdPrefix.mockResolvedValueOnce([
           runningRun('abcd1234-0000-4000-8000-000000000001'),
           runningRun('abcd1234-0000-4000-8000-000000000002'),
@@ -326,7 +326,7 @@ describe('CommandHandler', () => {
         );
 
         expect(result.success).toBe(false);
-        expect(result.message).toContain("Run id 'abcd1234' matches more than one run");
+        expect(result.message).toContain("Run id 'abcd1234' matches 2 runs in this project");
         expect(mockGetWorkflowRun).not.toHaveBeenCalled();
         expect(mockGetActiveWorkflowRun).not.toHaveBeenCalled();
         expect(mockCancelWorkflowRun).not.toHaveBeenCalled();
@@ -470,7 +470,32 @@ describe('CommandHandler', () => {
         const result = await handleCommand(conversation, '/workflow get run-other', operator);
 
         expect(result.success).toBe(false);
-        expect(result.message).toContain('Workflow run not found');
+        expect(result.message).toBe("No workflow run 'run-other' in this project.");
+        expect(mockGetWorkflowRun).not.toHaveBeenCalled();
+      });
+
+      test('shows the run a unique short id names in the project', async () => {
+        const run = makeWorkflowRun({ id: 'abcd1234-full-id', codebase_id: 'codebase-123' });
+        mockFindWorkflowRunsByIdPrefix.mockResolvedValueOnce([run]);
+        mockGetWorkflowRun.mockImplementationOnce(async id => (id === run.id ? run : null));
+        const conversation = makeConversation({ ...baseConversation, codebase_id: 'codebase-123' });
+
+        const result = await handleCommand(conversation, '/workflow get abcd1234', operator);
+
+        expect(result.success).toBe(true);
+        expect(result.message).toContain(run.id);
+      });
+
+      test('refuses a short id that names two runs without reading either', async () => {
+        mockFindWorkflowRunsByIdPrefix.mockResolvedValueOnce([
+          makeWorkflowRun({ id: 'abcd1234-one', codebase_id: 'codebase-123' }),
+          makeWorkflowRun({ id: 'abcd1234-two', codebase_id: 'codebase-123' }),
+        ]);
+        const conversation = makeConversation({ ...baseConversation, codebase_id: 'codebase-123' });
+
+        const result = await handleCommand(conversation, '/workflow get abcd1234', operator);
+
+        expect(result.success).toBe(false);
         expect(mockGetWorkflowRun).not.toHaveBeenCalled();
       });
 
