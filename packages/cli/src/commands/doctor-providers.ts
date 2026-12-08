@@ -78,31 +78,71 @@ export async function checkInstalledProviders(
   }
 }
 
+/**
+ * Runs a provider's diagnostics once per model selected for it, each row labelled with its
+ * model, or once without a model when none is selected. A failure for one model is its own
+ * row and does not hide the others.
+ */
 export async function checkProviderDiagnostics(
   id: string,
-  provider?: Pick<IAgentProvider, 'diagnose'>,
-  load: () => Promise<Pick<MergedConfig, 'assistants'>> = () => loadMergedConfig(process.cwd()),
-  signal: AbortSignal = AbortSignal.timeout(20_000)
+  {
+    models = [],
+    provider,
+    load = () => loadMergedConfig(process.cwd()),
+    signal = AbortSignal.timeout(20_000),
+  }: {
+    models?: Iterable<string>;
+    provider?: Pick<IAgentProvider, 'diagnose'>;
+    load?: () => Promise<Pick<MergedConfig, 'assistants'>>;
+    signal?: AbortSignal;
+  } = {}
 ): Promise<CheckResult[]> {
-  const label = `${id} diagnostics`;
+  const failed = (label: string, error: unknown): CheckResult[] =>
+    error instanceof PluginRemoteError && error.code === -32601
+      ? [{ label, status: 'skip', message: 'no diagnostics hook' }]
+      : [
+          {
+            label,
+            status: 'fail',
+            message: error instanceof Error ? error.message : String(error),
+          },
+        ];
+  let diagnose: NonNullable<IAgentProvider['diagnose']>;
+  let assistantConfig: Record<string, unknown> | undefined;
   try {
     // The factory, not getAgentProvider: a diagnostic is not a run.
     provider ??= getRegistration(id).factory();
-    if (!provider.diagnose) return [{ label, status: 'skip', message: 'no diagnostics hook' }];
-    const config = await load();
-    const diagnostics = await provider.diagnose({ assistantConfig: config.assistants[id], signal });
-    return diagnostics.checks.map(check => ({
-      label: `${id}: ${check.label}`,
-      status: check.status === 'ok' ? 'pass' : check.status,
-      message: `${check.message}${check.remedy ? ` Remedy: ${check.remedy}` : ''}`,
-    }));
+    if (!provider.diagnose)
+      return [{ label: `${id} diagnostics`, status: 'skip', message: 'no diagnostics hook' }];
+    diagnose = provider.diagnose.bind(provider);
+    assistantConfig = (await load()).assistants[id];
   } catch (error) {
-    if (error instanceof PluginRemoteError && error.code === -32601)
-      return [{ label, status: 'skip', message: 'no diagnostics hook' }];
-    return [
-      { label, status: 'fail', message: error instanceof Error ? error.message : String(error) },
-    ];
+    return failed(`${id} diagnostics`, error);
   }
+  const named = [...models];
+  const runs = named.length > 0 ? named : [undefined];
+  const rows = await Promise.all(
+    runs.map(async model => {
+      const subject = model === undefined ? id : `${id} (${model})`;
+      try {
+        const diagnostics = await diagnose({
+          assistantConfig,
+          ...(model !== undefined ? { model } : {}),
+          signal,
+        });
+        return diagnostics.checks.map(
+          (check): CheckResult => ({
+            label: `${subject}: ${check.label}`,
+            status: check.status === 'ok' ? 'pass' : check.status,
+            message: `${check.message}${check.remedy ? ` Remedy: ${check.remedy}` : ''}`,
+          })
+        );
+      } catch (error) {
+        return failed(`${subject} diagnostics`, error);
+      }
+    })
+  );
+  return rows.flat();
 }
 
 /** The row for a registered provider that nothing selects; its diagnostics do not run. */

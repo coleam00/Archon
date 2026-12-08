@@ -128,6 +128,7 @@ type PreflightDeps = Pick<
   | 'getAgentProvider'
   | 'sealRunConfig'
   | 'unsealRunConfig'
+  | 'readRecordedProviderDefaults'
 > & { store: Pick<WorkflowDeps['store'], 'getCodebaseEnvVars'> };
 
 interface EffectiveRunConfig {
@@ -150,7 +151,7 @@ async function prepareAiConfiguration(
     ? await deps.store.getCodebaseEnvVars(options.codebaseId)
     : {};
   const config = applyRunEnvironment(fileConfig, dbEnvVars, effectiveRunConfig?.layer);
-  const snapshot = readRecordedAiConfiguration(deps.providers, options);
+  const snapshot = readRecordedAiConfiguration(deps, options);
   if (snapshot) restoreRunAiConfigurationDefaults(deps.providers, config, snapshot);
   const baseAiProfile = snapshot
     ? snapshot.baseAiProfile
@@ -238,12 +239,12 @@ function resolveEffectiveRunConfig(
  * caller asked to inherit it.
  */
 function readRecordedAiConfiguration(
-  providers: ProviderRegistry,
+  deps: Pick<WorkflowDeps, 'providers' | 'readRecordedProviderDefaults'>,
   options: RunAiConfigurationOptions
 ): RunAiConfigurationSnapshot | undefined {
   const snapshot =
-    readRunAiConfigurationSnapshot(providers, options.continuationRun?.metadata) ??
-    readRunAiConfigurationSnapshot(providers, options.aiConfigurationRun?.metadata);
+    readRunAiConfigurationSnapshot(deps, options.continuationRun?.metadata) ??
+    readRunAiConfigurationSnapshot(deps, options.aiConfigurationRun?.metadata);
   if (
     snapshot &&
     options.aiConfigurationRun &&

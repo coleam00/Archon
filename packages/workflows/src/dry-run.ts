@@ -1,6 +1,7 @@
 /** Workflow DAG simulation with caller-supplied outputs and opt-in trusted code execution. */
 import { formatSkipCause } from './skip-cause';
 import { createLogger, getArchonTempPath } from '@archon/paths';
+import { isRecord } from '@archon/paths/record';
 import { validateStructuredOutput } from './structured-output';
 import { randomUUID } from 'node:crypto';
 import { rm } from 'node:fs/promises';
@@ -35,7 +36,6 @@ import {
 import {
   assertDisjointStubs,
   dryRunIterationStubsSchema,
-  isRecord,
   type DryRunIterationStubs,
   type DryRunStubs,
 } from './dry-run/stubs';

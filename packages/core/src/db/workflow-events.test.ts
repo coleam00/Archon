@@ -379,9 +379,25 @@ describe('workflow-events', () => {
         cacheRead: 50,
         cacheWrite: 5,
       });
-      expect(mockQuery).toHaveBeenCalledWith(
-        expect.stringContaining('event_type IN'),
-        expect.arrayContaining(['run-123', 'node_completed'])
+      // Exactly the rows the fold owns, spelled out here rather than read from the list
+      // under test: a worktree row (or any other) fetched and then discarded fails this.
+      const [sql, params] = mockQuery.mock.calls[0] as [string, string[]];
+      expect(sql).toContain('event_type IN');
+      expect(params[0]).toBe('run-123');
+      expect(params.slice(1).sort()).toEqual(
+        [
+          'node_started',
+          'node_suspended',
+          'node_completed',
+          'node_failed',
+          'node_skipped',
+          'node_skipped_prior_success',
+          'node_prior_cache_invalidated',
+          'node_always_run_reset',
+          'node_deferred_usage',
+          'run_budget_work_unit',
+          'fan_out_instances',
+        ].sort()
       );
     });
 

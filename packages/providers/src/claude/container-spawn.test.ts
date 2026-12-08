@@ -3,6 +3,7 @@ import { EventEmitter } from 'events';
 import { PassThrough } from 'stream';
 import type { ChildProcess } from 'child_process';
 import type { SpawnOptions } from '@anthropic-ai/claude-agent-sdk';
+import { dockerExecPrefix } from '@archon/provider-contract';
 import { buildDockerExecArgs, buildContainerSpawn, type Spawner } from './container-spawn';
 
 const CTX = { kind: 'container' as const, containerId: 'cid-123' };
@@ -53,6 +54,28 @@ function recordingSpawner(): Spawner & {
 }
 
 const PIDFILE = '/tmp/archon-claude-test.pid';
+
+/** Every way the container env filter treats a key: kept, denylisted, undefined, empty, `=` in a value. */
+const MIXED_ENV = {
+  KEEP: '1',
+  PATH: '/host/bin',
+  HOME: '/Users/x',
+  PWD: '/p',
+  OLDPWD: '/o',
+  SHLVL: '8',
+  UNSET: undefined,
+  EMPTY: '',
+  EQ: 'a=b',
+};
+
+describe('container env', () => {
+  test('the Claude session exec forwards exactly the env args of the shared docker exec prefix', () => {
+    const args = buildDockerExecArgs(CTX, makeSpawnOptions({ env: MIXED_ENV }), PIDFILE);
+    const shared = dockerExecPrefix(CTX, { interactive: false, env: MIXED_ENV });
+    expect(shared).toContain('KEEP=1');
+    expect(args.slice(args.indexOf('-e'), args.indexOf('cid-123'))).toEqual(shared.slice(1, -1));
+  });
+});
 
 describe('buildDockerExecArgs', () => {
   test('builds docker exec -i with cwd, env flags, container id, pid-wrapped claude, and args', () => {

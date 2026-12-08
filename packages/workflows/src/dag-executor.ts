@@ -19,7 +19,7 @@ import { releaseUnreadableRunSource } from './source-release';
 import { sourceReleaseNotice, spellWorkflowCommand } from './deps';
 import type { ExecutionContext } from '@archon/provider-contract';
 import { resolveRunExecutionMode, type ContainerRunContext } from './container-context';
-import type { ResolvedWorkflow, WorkflowRunNodeSession } from './schemas';
+import type { ResolvedWorkflow, WorkflowRun, WorkflowRunNodeSession } from './schemas';
 import { isTerminalRunStatus } from './schemas';
 import { CONTINUATION_RETRY_MS, executionClaim } from './store';
 import type {
@@ -45,8 +45,14 @@ import { providerConflictKey, workflowProviderConflict } from './node-model-reso
 import { getLog } from './dag/log';
 import { runUsageMismatch, type RunUsageFigures } from './dag/usage';
 import { RunSourceUnreadableError } from './dag/node-source';
-import { type RunInputs, type RunLayersContext } from './dag/run-context';
-import { assertRunCapabilities } from './dag/capability-preflight';
+import {
+  type RunInputs,
+  type RunLayersContext,
+  type WorkflowLevelOptions,
+} from './dag/run-context';
+import { runModelStart } from './dag/provider-resolution';
+import { assertRunCapabilities, type RunContinuation } from './dag/capability-preflight';
+import { planReplay, type ReplayPlan } from './dag/replay-plan';
 import { runLayers } from './dag/run-layers';
 import { OperatorPauseBoundary } from './dag/operator-pause-boundary';
 import { failRunOnUnknownOutcome } from './dag/unknown-outcome';
@@ -55,6 +61,7 @@ import { publishContainerPause, type ContainerPauseReceipt } from './dag/pause';
 import { restoreRunState, type RestoredRunState } from './dag/resume-state';
 import { failRun } from './dag/fail-run';
 import { finishRun, skipIfStatusChanged } from './dag/run-terminal';
+import { readRunStatusAtBoundary } from './dag/run-control';
 import { readCheckoutMark } from './checkout-mark';
 import type { ReturnsCheckout } from './run-result';
 import {
@@ -135,8 +142,6 @@ export async function executeDagWorkflow(
   } = options;
   const dagStartTime = Date.now();
 
-  await preflightRun(options, execContext);
-
   const restored = restoreRunState(
     deps.store,
     workflow,
@@ -144,6 +149,13 @@ export async function executeDagWorkflow(
     priorCompletedNodes,
     priorNodeSessions
   );
+
+  // One plan of what this pass reuses, replays and runs: preflight checks it, the walk executes it.
+  const replayPlan = planRunReplay(options, restored);
+  await preflightRun(options, execContext, {
+    plan: replayPlan,
+    nodeSessionHandles: restored.nodeSessionHandles,
+  });
 
   getLog().info(
     {
@@ -156,7 +168,7 @@ export async function executeDagWorkflow(
     'dag_workflow_starting'
   );
 
-  const runCtx = await createRunContext(options, execContext, restored);
+  const runCtx = await createRunContext(options, execContext, restored, replayPlan);
   const { runBudget } = runCtx;
 
   /** Log both figures when the run total and its node events disagree; never fails the run. */
@@ -414,7 +426,7 @@ export async function executeDagWorkflow(
   const boundary = runCtx.containerPause;
   // A run that ended during the pass (a failure whose outcome is unknown ends it at once) is
   // not suspended for a pause a sibling staged: the tally sees it ended.
-  if (boundary?.publish !== undefined && (await runEnded(deps.store, workflowRun.id)))
+  if (boundary?.publish !== undefined && (await runEnded(deps.store, workflowRun)))
     return finishRun({
       ...runCtx,
       workflow,
@@ -455,24 +467,62 @@ export async function executeDagWorkflow(
 
 async function runEnded(
   store: Pick<IWorkflowStore, 'getWorkflowRunStatus'>,
-  runId: string
+  run: WorkflowRun
 ): Promise<boolean> {
-  const status = await store.getWorkflowRunStatus(runId);
+  const status = await readRunStatusAtBoundary(store, run.id, run.workflow_name);
   return status !== null && isTerminalRunStatus(status);
+}
+
+/** The workflow-level options every node of the run falls back to. */
+function runWorkflowLevelOptions(
+  workflow: ExecuteDagWorkflowOptions['workflow'],
+  aiProfile: ExecuteDagWorkflowOptions['aiProfile']
+): WorkflowLevelOptions {
+  const workflowRef = selectModelRef(workflow.model, aiProfile);
+  return {
+    effort: workflow.effort,
+    fallbackModel: workflow.fallbackModel,
+    betas: workflow.betas,
+    sandbox: workflow.sandbox,
+    webSearchMode: workflow.webSearchMode,
+    workflowTier: workflowRef && isTierName(workflowRef) ? workflowRef : undefined,
+  };
+}
+
+/**
+ * What this pass does with each top-level node, from what earlier passes left. Reads only.
+ * A fresh pass has no earlier one: every node runs, and run start checks every node.
+ */
+function planRunReplay(
+  { workflow, priorCompletedNodes, replayedFailures }: ExecuteDagWorkflowOptions,
+  restored: RestoredRunState
+): ReplayPlan {
+  if (priorCompletedNodes === undefined && replayedFailures === undefined) {
+    return planReplay(workflow.plan.layers);
+  }
+  return planReplay(workflow.plan.layers, {
+    completedNodes: priorCompletedNodes ?? new Map(),
+    replayedFailures,
+    nodeOutputs: restored.nodeOutputs,
+  });
 }
 
 /** Refuses a run no node could work in, then announces a container run. */
 async function preflightRun(
   options: ExecuteDagWorkflowOptions,
-  execContext: ExecutionContext
+  execContext: ExecutionContext,
+  continuation: RunContinuation
 ): Promise<void> {
   const { deps, platform, conversationId, workflow, workflowRun, priorCompletedNodes } = options;
   assertRunCapabilities(
     deps.providers,
     workflow,
-    options.workflowProvider,
-    options.aiProfile,
-    execContext
+    runModelStart({
+      ...options,
+      workflowLevelOptions: runWorkflowLevelOptions(workflow, options.aiProfile),
+    }),
+    execContext,
+    continuation
   );
   if (execContext.kind !== 'container') return;
   await announceContainerRun(
@@ -530,7 +580,8 @@ async function returnsCheckout(
 async function createRunContext(
   options: ExecuteDagWorkflowOptions,
   execContext: ExecutionContext,
-  restored: RestoredRunState
+  restored: RestoredRunState,
+  replayPlan: ReplayPlan
 ): Promise<RunLayersContext> {
   const {
     deps,
@@ -562,8 +613,6 @@ async function createRunContext(
   } = options;
   const { nodeOutputs, persistScope, itemScope, forkableSessionNodeIds, nodeSessionHandles } =
     restored;
-  const workflowRef = selectModelRef(workflow.model, aiProfile);
-  const workflowTier = workflowRef && isTierName(workflowRef) ? workflowRef : undefined;
   // A budget always seeds from the run's own rows, never from `priorUsage`: a re-driven
   // run can arrive without prior usage, and a reset ledger would replay spent work.
   const resumeSnapshot =
@@ -603,14 +652,7 @@ async function createRunContext(
     config,
     workflowProvider,
     workflowModel,
-    workflowLevelOptions: {
-      effort: workflow.effort,
-      fallbackModel: workflow.fallbackModel,
-      betas: workflow.betas,
-      sandbox: workflow.sandbox,
-      webSearchMode: workflow.webSearchMode,
-      workflowTier,
-    },
+    workflowLevelOptions: runWorkflowLevelOptions(workflow, aiProfile),
     aiProfile,
     workflowPreset,
     artifactsDir,
@@ -628,6 +670,7 @@ async function createRunContext(
     // scope to mirror into or recover from, so the dir is dropped alongside it.
     scopeArtifactsDir: persistScope !== undefined ? scopeArtifactsDir : undefined,
     layers: workflow.plan.layers,
+    replayPlan,
     nodeOutputs,
     priorCompletedNodes,
     replayedFailures,

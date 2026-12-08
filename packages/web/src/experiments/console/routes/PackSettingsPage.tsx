@@ -12,6 +12,7 @@ import { Link, useParams } from 'react-router';
 import { getPackGraph, type PackGraph } from '../skills/items';
 import { useEntity } from '../store/cache';
 import { K } from '../store/keys';
+import { boardPath } from '../primitives/run';
 
 type Setting = PackGraph['settings'][number];
 
@@ -89,7 +90,7 @@ export function PackSettingsPage(): ReactElement {
       <header className="border-b border-border px-4 py-4 md:px-6">
         <h1 className="truncate text-base font-medium text-text-primary">{pack}: settings</h1>
         <p className="text-xs text-text-tertiary">
-          <Link className="underline" to={`/console/p/${encodeURIComponent(projectId)}/board`}>
+          <Link className="underline" to={boardPath(projectId)}>
             Back to the board
           </Link>
           {graph === undefined ? '' : ` · values from ${graph.settingsFile.path}`}

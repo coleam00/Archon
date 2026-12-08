@@ -1,6 +1,7 @@
 import { readFile } from 'fs/promises';
 import { join, basename, resolve } from 'path';
 import { getBundledWorkflowsPath, getWorkflowFolderSearchPaths } from '@archon/paths';
+import { isMissingPathError } from '@archon/paths/missing-path';
 import { providerRegistry } from '@archon/providers';
 import {
   loadErrorToError,
@@ -32,10 +33,6 @@ export interface RawWorkflowFile extends WorkflowFile {
   packaged: boolean;
 }
 
-function isNotFound(error: unknown): boolean {
-  return (error as NodeJS.ErrnoException).code === 'ENOENT';
-}
-
 export async function findFlatWorkflowAt(
   dir: string,
   name: string
@@ -50,7 +47,7 @@ export async function findFlatWorkflowAt(
       if (parsed.workflow !== null && !acceptedNames.has(parsed.workflow.name)) continue;
       return { absolutePath, filename, packaged: false, parsed, content };
     } catch (error) {
-      if (!isNotFound(error)) throw error;
+      if (!isMissingPathError(error)) throw error;
     }
   }
   return null;
@@ -82,7 +79,7 @@ async function readPackagedFile(
   try {
     content = await readFile(absolutePath, 'utf-8');
   } catch (error) {
-    if (isNotFound(error)) return null;
+    if (isMissingPathError(error)) return null;
     throw error;
   }
   return {

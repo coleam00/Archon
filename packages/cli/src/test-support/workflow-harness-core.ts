@@ -116,14 +116,21 @@ mock.module('@archon/core/config/config-loader', () => ({
   loadRepoConfig: (...args: Parameters<typeof mockedCore.loadRepoConfig>) =>
     mockedCore.loadRepoConfig(...args),
 }));
-// The registration operation answers a row that already holds the path with these.
-const { existingRegistration, existingRepository, rejectExistingChoice } = await import(
-  '@archon/core/handlers/clone'
-);
+// The registration operation answers a row that already holds the path with these. The
+// store-free credential functions stay real; no CLI workflow path reaches them.
+const {
+  existingRegistration,
+  existingRepository,
+  rejectExistingChoice,
+  repositoryCredentials,
+  setupAppRepository,
+} = await import('@archon/core/handlers/clone');
 mock.module('@archon/core/handlers/clone', () => ({
   existingRegistration,
   existingRepository,
   rejectExistingChoice,
+  repositoryCredentials,
+  setupAppRepository,
   registerRepository: (
     _records: unknown,
     ...args: Parameters<typeof mockedCore.registerRepository>

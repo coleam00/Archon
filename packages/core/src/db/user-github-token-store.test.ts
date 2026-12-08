@@ -1,5 +1,6 @@
 // @archon-test-isolated
 import { mock, describe, test, expect, beforeEach } from 'bun:test';
+import { redactCredentialValues } from '@archon/paths/credential-redaction';
 import { createMockQuery, createQueryResult, mockPostgresDialect } from '../test/mocks/database';
 
 process.env.TOKEN_ENCRYPTION_KEY = 'a'.repeat(64);
@@ -95,6 +96,17 @@ describe('user-github-token-store', () => {
       mockQuery.mockResolvedValueOnce(createQueryResult([tokenRow()]));
       expect(await getDecryptedAccessToken('user-1')).toBe('ghu_access');
       expect(mockRefresh).not.toHaveBeenCalled();
+    });
+
+    test('masks the stored access token in every later redaction', async () => {
+      const key = getEncryptionKey();
+      mockQuery.mockResolvedValueOnce(
+        createQueryResult([
+          tokenRow({ access_token_encrypted: encryptToken('stored-access-token-2468', key) }),
+        ])
+      );
+      await getDecryptedAccessToken('user-1');
+      expect(redactCredentialValues('push stored-access-token-2468')).toBe('push [REDACTED]');
     });
 
     test('returns null when the user has no token row', async () => {

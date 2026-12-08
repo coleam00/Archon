@@ -122,8 +122,6 @@ function ChatToolCallRow({ call, timestamp }: ToolCallItemProps): ReactElement {
       </time>
       <span
         className="shrink-0 rounded-sm border px-1.75 py-0.5 font-mono text-console-10 font-bold uppercase tracking-widest"
-        // Inline because the console scope's wildcard border-color rule
-        // repaints Tailwind border utilities (see theme.css).
         style={{
           color: 'var(--brand-violet)',
           background: 'color-mix(in oklch, var(--brand-violet), transparent 86%)',

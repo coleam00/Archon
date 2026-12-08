@@ -36,6 +36,7 @@ import {
   type LoopWithCompiledCommand,
 } from '../compiled-command';
 import { z } from 'zod';
+import { isRecord } from '@archon/paths/record';
 
 // OUTPUT_REF_SOURCE (output-ref.ts) is the one shape of a `$nodeId.output` reference, shared
 // with the binding-value whole-ref parser and the schema's directive validation. Every scanner
@@ -194,10 +195,6 @@ function compositionDeclaresPath(
     }
   }
   return false;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 /**

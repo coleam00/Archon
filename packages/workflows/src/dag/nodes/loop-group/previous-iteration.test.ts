@@ -17,7 +17,11 @@ import {
   startNodeExecution,
   finishNodeExecution,
 } from '../../../node-execution';
-import { serializeNodeStateRecord } from '../../../node-record-serialization';
+import {
+  NODE_REPLAY_EVENT_TYPES,
+  isReplayEvent,
+  serializeNodeStateRecord,
+} from '../../../node-record-serialization';
 import { formatPersistedNodeOutput, persistedExecutionOutput } from '../../node-output';
 import { createRunToolCallAttention } from '../../../tool-call-attention';
 import { liveSourceRoots } from '../../../workflow-source';
@@ -123,11 +127,7 @@ test('iteration one is known empty without persistence', async () => {
   expect(listEventsForRuns).not.toHaveBeenCalled();
 });
 
-for (const eventType of [
-  'node_skipped_prior_success',
-  'node_always_run_reset',
-  'node_prior_cache_invalidated',
-] as const) {
+for (const eventType of Object.values(NODE_REPLAY_EVENT_TYPES)) {
   test(`${eventType} does not replace execution history or require lineage`, async () => {
     const cacheRow = { ...event(), event_type: eventType, data: {} };
     const { run } = fixture([cacheRow, event(), cacheRow]);
@@ -176,12 +176,7 @@ test('missing, legacy and invalid history fail instead of inventing emptiness', 
   );
 });
 
-for (const eventType of NODE_STATE_EVENT_TYPES.filter(
-  type =>
-    type !== 'node_skipped_prior_success' &&
-    type !== 'node_always_run_reset' &&
-    type !== 'node_prior_cache_invalidated'
-)) {
+for (const eventType of NODE_STATE_EVENT_TYPES.filter(type => !isReplayEvent(type))) {
   for (const data of [{ node_output: 'legacy' }, { invocation: {} }]) {
     test(`${eventType} with ${'invocation' in data ? 'invalid' : 'missing'} metadata is superseded only by later target evidence`, async () => {
       const opaque = { ...event(), event_type: eventType, data };
@@ -300,6 +295,7 @@ test('resumed completion preserves enclosing previous-output scopes', async () =
         workflowPersistSessions: false,
         scopeArtifactsDir: undefined,
         layers: [],
+        replayPlan: new Map(),
         nodeOutputs: new Map(),
         lastSequentialSession: undefined,
         getReportedBoundaryErrors: async () => new Set(),

@@ -9,23 +9,13 @@
 // into the server process. stripCwdEnv() removes them before ~/.archon/.env loads.
 import '@archon/paths/strip-cwd-env-boot';
 // ESM dependencies evaluate before this module's body reads configuration.
-import { envPath } from './boot/load-env';
-import { BUNDLED_IS_BINARY, getArchonEnvPath } from '@archon/paths';
-// Pure env→bool boot helper. Decides the Claude global-auth sentinel posture.
-import { shouldDefaultClaudeGlobalAuth } from './boot/claude-auth-posture';
+import './boot/load-env';
+import { BUNDLED_IS_BINARY } from '@archon/paths';
 
 // Workflow scripts started by this server call back into the CLI through the
 // same host command the CLI publishes for its own runs.
 import { publishArchonCliCommand } from '@archon/paths/cli-command';
 if (!BUNDLED_IS_BINARY) publishArchonCliCommand();
-
-// Smart default: fall back to Claude Code's built-in OAuth (`claude /login`)
-// ONLY for solo installs with no explicit credentials. Per-user installs
-// (TOKEN_ENCRYPTION_KEY) deliver Claude auth per-request, so the global-auth
-// sentinel is skipped there — it's misleading, not load-bearing (#1983).
-if (shouldDefaultClaudeGlobalAuth(process.env)) {
-  process.env.CLAUDE_USE_GLOBAL_AUTH = 'true';
-}
 
 import { getArchonConfigPath, getPluginsPath } from '@archon/paths';
 import { registerHostProviders } from '@archon/core/providers/register-host-providers';
@@ -173,7 +163,7 @@ export async function startServer(opts: ServerOptions = {}): Promise<void> {
 
   // Database auto-detected: SQLite (default) or PostgreSQL (if DATABASE_URL set)
   // No required environment variables - SQLite works out of the box
-  await requireAiCredentials();
+  reportAiCredentials();
   await connectDatabase();
   const storeId = ensureStoreId();
 
@@ -358,15 +348,12 @@ function reportDeploymentShape(chatPlugins: readonly LoadedChatPlugin[]): void {
 }
 
 /**
- * Validate AI assistant credentials: warn on each missing provider, exit when none is set.
- * A per-user install (TOKEN_ENCRYPTION_KEY) is a valid posture even with no
- * shared Claude key — auth is delivered per request from the encrypted store,
- * so it must NOT trip the no-credentials exit (#1983).
+ * Warn about each agent with no credential Archon can see. Never exits: the agent may
+ * be signed in natively, and run preflight refuses one that cannot authenticate. Runs
+ * after `registerHostProviders()`, because the matrix reads the provider registry.
  */
-async function requireAiCredentials(): Promise<void> {
-  const check = checkAiAuth(process.env, BUNDLED_IS_BINARY ? getArchonEnvPath() : envPath);
-  for (const event of check.events) getLog()[event.level](event.fields, event.msg);
-  if (check.exit) await exitAfterTelemetryFlush(1);
+function reportAiCredentials(): void {
+  for (const event of checkAiAuth(process.env)) getLog()[event.level](event.fields, event.msg);
 }
 
 async function connectDatabase(): Promise<void> {

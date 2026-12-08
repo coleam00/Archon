@@ -651,10 +651,9 @@ export class ContainerBackend implements IIsolationBackend {
   }
 
   /**
-   * Preserve active states that cannot execute work: paused and restarting must
-   * neither resume as ready nor suppress a failed stop. Distinct from {@link containerState}
-   * which folds "missing" and "inspect blip" into `unknown` — resume MUST tell
-   * "gone" (→ recreate over the volume) apart from "stopped" (→ start).
+   * Report paused and restarting as their own states, so a container that cannot
+   * execute work neither resumes as ready nor suppresses a failed stop. Tells
+   * `missing` (recreate over the volume) apart from `stopped` (start).
    */
   private async describeContainer(
     nameOrId: string,
