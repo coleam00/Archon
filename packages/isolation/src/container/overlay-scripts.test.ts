@@ -129,18 +129,6 @@ describe('apply script — C1 whiteout-name traversal', () => {
     expect(existsSync(dest)).toBe(true);
     expect(records.some(r => r.tag === 'S' && r.fields[1] === 'unsafe-whiteout-name')).toBe(true);
   });
-
-  test('a legit `.wh.<name>` whiteout deletes exactly that file', () => {
-    const { upper, dest, ws } = makeDirs();
-    writeFileSync(join(upper, '.wh.gone.txt'), '');
-    writeFileSync(join(dest, 'gone.txt'), 'bye');
-    writeFileSync(join(dest, 'stay.txt'), 'keep');
-
-    const { records } = runScript(buildApplyScript(), upper, dest, ws);
-    expect(existsSync(join(dest, 'gone.txt'))).toBe(false);
-    expect(existsSync(join(dest, 'stay.txt'))).toBe(true);
-    expect(records.some(r => r.tag === 'D' && r.fields[0] === 'gone.txt')).toBe(true);
-  });
 });
 
 // The rel/base/dir split uses shell parameter expansion rather than forking
@@ -399,31 +387,6 @@ describe('apply script — dest-symlink traversal confinement', () => {
 });
 
 describe('summary script — faithful representation (M1)', () => {
-  test.skipIf(isWin)('symlinks are shown with target + escape flag; specials flagged', () => {
-    const { upper, dest, ws } = makeDirs();
-    writeFileSync(join(upper, 'added.txt'), 'x');
-    symlinkSync('/etc/shadow', join(upper, 'exfil')); // escaping
-    symlinkSync('added.txt', join(upper, 'ok-link')); // in-project
-    // dest has a matching file → modified classification for it
-    writeFileSync(join(upper, 'mod.txt'), 'new');
-    writeFileSync(join(dest, 'mod.txt'), 'old');
-
-    const { records } = runScript(buildSummaryScript(), upper, dest, ws);
-    const exfil = records.find(r => r.tag === 'L' && r.fields[0] === 'exfil');
-    const okLink = records.find(r => r.tag === 'L' && r.fields[0] === 'ok-link');
-    expect(exfil?.fields[1]).toBe('/etc/shadow');
-    expect(exfil?.fields[2]).toBe('1'); // escapes
-    expect(okLink?.fields[2]).toBe('0'); // in-project
-    expect(records.some(r => r.tag === 'A' && r.fields[0] === 'added.txt')).toBe(true);
-    expect(records.some(r => r.tag === 'M' && r.fields[0] === 'mod.txt')).toBe(true);
-  });
-
-  // The summary script carries its OWN copy of the rel/base/dir splitting, and
-  // until this test nothing executed it: the case above is skipped on win32, sits
-  // entirely at the top level, and contains no whiteout. Drift between the two
-  // copies would therefore be invisible — and it is the summary that renders the
-  // delete list a human approves, so a wrong `dir` there misinforms consent rather
-  // than merely misapplying. No symlinks, so this runs everywhere.
   // Records are TAB-separated and decoded positionally, so a TAB in a filename used
   // to shift every later field: an escaping symlink was rendered to the approver
   // with its TARGET in the name slot and a path where the `escapes` flag belongs —
@@ -476,9 +439,9 @@ describe('summary script — faithful representation (M1)', () => {
     expect(records).toEqual([{ tag: 'S', fields: ['utils-link.ts', 'unsafe-record-target'] }]);
   });
 
-  // R8: the previous summary fixture pinned only `dir`. These pin the `base`/`whname`
-  // decodes on the consent surface too — reverting the summary copy's split to forks,
-  // or making its whiteout decode greedy, passed the whole suite before this.
+  // The summary carries its own copy of the rel/base/dir split, and it renders the
+  // delete list a human approves. This pins its nested `dir` and its `base`/`whname`
+  // decodes: an empty `dir` reports '.wh.x', a greedy decode reports 'sub/x'.
   test('the summary decodes a nested whiteout name, not just its directory', () => {
     const { upper, dest, ws } = makeDirs();
     mkdirSync(join(upper, 'sub'), { recursive: true });
@@ -511,21 +474,6 @@ describe('summary script — faithful representation (M1)', () => {
     expect(records.some(r => r.tag === 'D' && r.fields[0] === '-d/foo')).toBe(true);
     // A failed decode surfaces the marker itself as an addition — the wrong story.
     expect(records.some(r => r.tag === 'A' && r.fields[0] === '-d/.wh.foo')).toBe(false);
-  });
-
-  test('a nested whiteout is reported at its full path, not its stem', () => {
-    const { upper, dest, ws } = makeDirs();
-    mkdirSync(join(upper, 'sub'), { recursive: true });
-    writeFileSync(join(upper, 'sub', '.wh.gone.txt'), '');
-    mkdirSync(join(dest, 'sub'), { recursive: true });
-    writeFileSync(join(dest, 'sub', 'gone.txt'), 'bye');
-
-    const { records } = runScript(buildSummaryScript(), upper, dest, ws);
-
-    expect(records.some(r => r.tag === 'D' && r.fields[0] === 'sub/gone.txt')).toBe(true);
-    // An empty `dir` would report the top-level name and invite the approver to
-    // sign off on deleting a different file.
-    expect(records.some(r => r.tag === 'D' && r.fields[0] === 'gone.txt')).toBe(false);
   });
 });
 

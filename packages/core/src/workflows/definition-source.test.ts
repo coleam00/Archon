@@ -403,26 +403,7 @@ describe("a run's definitions", () => {
     ]);
   });
 
-  test('read a pack in a submodule at the commit the base records', async () => {
-    const { checkout, upstream } = project();
-    const pack = join(dirname(upstream), 'pack-repo');
-    mkdirSync(pack);
-    git(pack, 'init', '-q', '--initial-branch=main');
-    write(pack, 'build.yaml', 'name: pack-build\n');
-    git(pack, 'add', '-A');
-    git(pack, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'pack');
-    const allow = ['-c', 'protocol.file.allow=always'];
-    git(upstream, ...allow, 'submodule', 'add', '-q', pack, '.archon/workflows/subpack');
-    commitAll(upstream, 'submodule');
-    git(upstream, 'push', '-q', 'origin', 'dev');
-    git(checkout, 'pull', '-q');
-    git(checkout, ...allow, 'submodule', 'update', '-q', '--init');
-
-    const { read } = await compose(checkout);
-
-    expect(read('.archon/workflows/subpack/build.yaml')).toBe('name: pack-build\n');
-  });
-
+  // The edits list as `modified`, not `added`: the base read the submodule at its recorded commit.
   test('carry an uncommitted edit inside a submodule, also through a link in it', async () => {
     const { checkout, upstream } = project();
     const pack = join(dirname(upstream), 'pack-repo');
