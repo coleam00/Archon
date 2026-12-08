@@ -107,3 +107,25 @@ export function sessionCapabilityProblem(
         message: `Node '${node.id}': provider '${provider}' cannot fork a session, so persist_session never continues an earlier run's session and every run starts fresh. Use a provider with sessionFork, or pass state between runs through artifacts.`,
       };
 }
+
+/**
+ * Whether a `context.resume` consumer on `provider` can fork its source's session: the
+ * source must run on the same provider (`sourceProvider`, undefined when it is not known
+ * yet), and that provider must fork sessions. Dispatch throws this message, and the run's
+ * capability preflight and `archon validate` report it before the source runs.
+ */
+export function namedResumeProblem(
+  nodeId: string,
+  sourceLabel: string,
+  sourceProvider: string | undefined,
+  provider: string,
+  caps: Pick<ProviderCapabilities, 'sessionResume' | 'sessionFork'>
+): string | undefined {
+  if (sourceProvider !== undefined && sourceProvider !== provider) {
+    return `Node '${nodeId}' cannot resume ${sourceLabel}: source provider '${sourceProvider}' does not match resolved provider '${provider}'.`;
+  }
+  if (persistedSessionHandling(caps) !== 'fork') {
+    return `Node '${nodeId}' cannot resume ${sourceLabel}: resolved provider '${provider}' does not support immutable session forks.`;
+  }
+  return undefined;
+}

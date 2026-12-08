@@ -11,7 +11,13 @@ import {
   mockClaudeCapabilities,
   mockGetAgentProviderDag,
   mockSendQueryDag,
+  minimalConfig,
+  createMockStore,
+  type MockWorkflowStore,
 } from '../../../test-utils';
+import type { ExecuteDagWorkflowOptions } from '../../../../dag-executor';
+import { buildAiProfile } from '../../../../model-validation';
+import { namedResumeProblem } from '../../../../schemas';
 import { executeDagWorkflow } from '../../../../dag-executor';
 import type { DagNode, WorkflowRun } from '../../../../schemas';
 import type { WorkflowDeps } from '../../../../deps';
@@ -432,5 +438,158 @@ export function registerProviderThreadingTests() {
       expect(pauseCtx.sessionId).toBeNull();
       expect(pauseCtx.sessionProvider).toBeNull();
     });
+  });
+  describe('executeDagWorkflow -- a named resume across resolved providers', () => {
+    let testDir: string;
+
+    beforeEach(async () => {
+      testDir = join(
+        tmpdir(),
+        `dag-resume-pair-${Date.now()}-${Math.random().toString(36).slice(2)}`
+      );
+      await mkdir(testDir, { recursive: true });
+      mockSendQueryDag.mockClear();
+      mockGetAgentProviderDag.mockClear();
+      mockGetAgentProviderDag.mockImplementation(() => ({
+        sendQuery: mockSendQueryDag,
+        checkCredential: async () => ({ state: 'not_checked' as const, source: 'native' as const }),
+        getType: () => 'claude',
+        getCapabilities: mockClaudeCapabilities,
+      }));
+      mockSendQueryDag.mockImplementation(async function* (prompt, _cwd, resumeSessionId) {
+        yield { type: 'agent_message_chunk', text: `done ${prompt}` };
+        yield {
+          type: 'result',
+          sessionId: `session-${prompt}`,
+          ...(resumeSessionId !== undefined ? { resumed: true } : {}),
+        };
+      });
+    });
+
+    afterEach(async () => {
+      await removeTempTree(testDir);
+    });
+
+    /**
+     * Run `a` then `b`, which resumes `a`, under an install whose `large` tier names
+     * `largeProvider`, and return the run's store.
+     */
+    async function runPair(
+      a: Partial<DagNode>,
+      b: Partial<DagNode>,
+      largeProvider: string,
+      extra: Pick<
+        ExecuteDagWorkflowOptions,
+        'config' | 'priorCompletedNodes' | 'priorNodeSessions'
+      > = { config: minimalConfig }
+    ): Promise<MockWorkflowStore> {
+      const largeModel = largeProvider === 'codex' ? 'gpt-5.1' : 'sonnet';
+      const store = createMockStore();
+      await executeDagWorkflow(
+        dagOptions({
+          deps: createMockDeps(store),
+          cwd: testDir,
+          aiProfile: buildAiProfile('claude', {
+            repoTiers: { large: { provider: largeProvider, model: largeModel } },
+          }),
+          ...extra,
+          workflow: {
+            name: 'resume-pair',
+            nodes: [
+              { id: 'a', kind: 'agent', source: { kind: 'inline', prompt: 'a' }, ...a } as DagNode,
+              {
+                id: 'b',
+                kind: 'agent',
+                source: { kind: 'inline', prompt: 'b' },
+                depends_on: ['a'],
+                context: { resume: 'a' },
+                ...b,
+              } as DagNode,
+            ],
+          },
+          workflowRun: makeWorkflowRun('resume-pair-run'),
+        })
+      );
+      return store;
+    }
+
+    /** Each provider call by prompt: the session it resumed, and whether it forked it. */
+    function providerCalls(): Record<string, { resumed?: string; fork?: boolean }> {
+      return Object.fromEntries(
+        mockSendQueryDag.mock.calls.map(([prompt, , resumeSessionId, options]) => [
+          prompt,
+          resumeSessionId === undefined
+            ? {}
+            : { resumed: resumeSessionId, fork: options?.forkSession },
+        ])
+      );
+    }
+
+    it('refuses the run before the source runs when a tier moves the source to another provider', async () => {
+      await expect(runPair({ model: 'large' }, {}, 'codex')).rejects.toThrow(
+        namedResumeProblem('b', "'a'", 'codex', 'claude', mockClaudeCapabilities())
+      );
+      expect(mockSendQueryDag).not.toHaveBeenCalled();
+    });
+
+    it('runs a declared mismatch the tier resolves to one provider, and the consumer forks the source', async () => {
+      const store = await runPair(
+        { provider: 'codex', model: 'large' },
+        { provider: 'claude' },
+        'claude'
+      );
+
+      expect(providerCalls()).toEqual({ a: {}, b: { resumed: 'session-a', fork: true } });
+      expect(store.failWorkflowRun).not.toHaveBeenCalled();
+    });
+
+    it("runs a pair an assistant's default model resolves to one provider", async () => {
+      const store = await runPair({ provider: 'codex' }, {}, 'claude', {
+        config: { ...minimalConfig, assistants: { claude: {}, codex: { model: 'large' } } },
+      });
+
+      expect(providerCalls()).toEqual({ a: {}, b: { resumed: 'session-a', fork: true } });
+      expect(store.failWorkflowRun).not.toHaveBeenCalled();
+    });
+
+    /** An earlier pass that completed each node on the provider its session was recorded on. */
+    function priorPass(
+      sessions: Record<string, string>
+    ): Pick<ExecuteDagWorkflowOptions, 'config' | 'priorCompletedNodes' | 'priorNodeSessions'> {
+      return {
+        config: minimalConfig,
+        priorCompletedNodes: new Map(
+          Object.keys(sessions).map(id => [id, { output: `prior ${id}` }])
+        ),
+        priorNodeSessions: Object.entries(sessions).map(([id, provider]) => ({
+          workflow_run_id: 'resume-pair-run',
+          node_id: id,
+          provider,
+          provider_session_id: `session-${id}-prior`,
+          created_at: '2026-12-08T00:00:00Z',
+          updated_at: '2026-12-08T00:00:00Z',
+        })),
+      };
+    }
+
+    it('continues a run whose completed source ran on the consumer provider, though config now moves it', async () => {
+      const store = await runPair({ model: 'large' }, {}, 'codex', priorPass({ a: 'claude' }));
+
+      expect(providerCalls()).toEqual({ b: { resumed: 'session-a-prior', fork: true } });
+      expect(store.failWorkflowRun).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['a pending consumer', {}, { a: 'codex' }],
+      ['a completed always_run consumer', { always_run: true }, { a: 'codex', b: 'codex' }],
+    ] as const)(
+      'refuses a continued run before any node runs when %s cannot fork the recorded source',
+      async (_case, b, sessions) => {
+        await expect(runPair({ model: 'large' }, b, 'codex', priorPass(sessions))).rejects.toThrow(
+          namedResumeProblem('b', "'a'", 'codex', 'claude', mockClaudeCapabilities())
+        );
+        expect(mockSendQueryDag).not.toHaveBeenCalled();
+      }
+    );
   });
 }

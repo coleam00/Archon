@@ -3,7 +3,7 @@ import { homedir, tmpdir } from 'os';
 import { basename, dirname, join, resolve } from 'path';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'fs';
-import { mkdir, writeFile, lstat, readlink } from 'fs/promises';
+import { mkdir, writeFile, lstat, readlink, symlink } from 'fs/promises';
 import { removeTempTree, usePathEnvSnapshot } from './test-utils';
 import {
   toSafeNameSegment,
@@ -580,17 +580,49 @@ describe('createProjectSourceSymlink', () => {
     await ensureProjectStructure('acme', 'widget');
     await createProjectSourceSymlink('acme', 'widget', tempTarget);
 
-    const otherTarget = join(tmpdir(), 'other-target');
+    const otherTarget = join(tempTarget, 'other-target');
     await mkdir(otherTarget, { recursive: true });
 
-    try {
-      await expect(createProjectSourceSymlink('acme', 'widget', otherTarget)).rejects.toThrow(
-        'already points to'
-      );
-    } finally {
-      await removeTempTree(otherTarget);
-    }
+    await expect(createProjectSourceSymlink('acme', 'widget', otherTarget)).rejects.toThrow(
+      'already points to'
+    );
   });
+
+  // Two spellings of one directory: `real/repo`, and `alias/repo` through a linked parent
+  // (as macOS `/tmp` is a link to `/private/tmp`).
+  async function twoSpellings(): Promise<{ real: string; alias: string }> {
+    const realRoot = join(tempTarget, 'real');
+    const aliasRoot = join(tempTarget, 'alias');
+    await mkdir(join(realRoot, 'repo'), { recursive: true });
+    await symlink(realRoot, aliasRoot, 'dir');
+    return { real: join(realRoot, 'repo'), alias: join(aliasRoot, 'repo') };
+  }
+
+  test.skipIf(isWindows)(
+    'accepts an existing link spelled through another path to the same directory',
+    async () => {
+      const { real, alias } = await twoSpellings();
+      await ensureProjectStructure('acme', 'widget');
+      await createProjectSourceSymlink('acme', 'widget', alias);
+
+      await createProjectSourceSymlink('acme', 'widget', real);
+
+      expect(await readlink(getProjectSourcePath('acme', 'widget'))).toBe(alias);
+    }
+  );
+
+  test.skipIf(isWindows)(
+    'accepts a registration spelled through another path to the linked directory',
+    async () => {
+      const { real, alias } = await twoSpellings();
+      await ensureProjectStructure('acme', 'widget');
+      await createProjectSourceSymlink('acme', 'widget', real);
+
+      await createProjectSourceSymlink('acme', 'widget', alias);
+
+      expect(await readlink(getProjectSourcePath('acme', 'widget'))).toBe(real);
+    }
+  );
 
   test('refuses a populated source belonging to another checkout', async () => {
     await ensureProjectStructure('acme', 'widget');
@@ -614,7 +646,7 @@ describe('createProjectSourceSymlink', () => {
     await writeFile(join(source, 'README.md'), 'foreign checkout');
     await expect(
       createProjectSourceSymlink('acme', 'widget', join(tempTarget, 'missing'))
-    ).rejects.toThrow();
+    ).rejects.toThrow(ProjectSourceOccupiedError);
     expect(readFileSync(join(source, 'README.md'), 'utf8')).toBe('foreign checkout');
   });
 
@@ -634,6 +666,14 @@ describe('createProjectSourceSymlink', () => {
     await writeFile(join(source, 'README.md'), '# Hello');
     await createProjectSourceSymlink('acme', 'widget', source);
     expect((await lstat(source)).isDirectory()).toBe(true);
+
+    // The same directory spelled through a linked parent is still that directory. A junction
+    // needs no privilege on Windows; elsewhere the link type is ignored.
+    const alias = join(tempTarget, 'alias');
+    await symlink(getProjectRoot('acme', 'widget'), alias, 'junction');
+    await createProjectSourceSymlink('acme', 'widget', join(alias, basename(source)));
+    expect((await lstat(source)).isDirectory()).toBe(true);
+    expect(readFileSync(join(source, 'README.md'), 'utf8')).toBe('# Hello');
   });
 
   test.skipIf(isWindows)(
