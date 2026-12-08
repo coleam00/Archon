@@ -170,22 +170,26 @@ describe('oauth-bridge', () => {
       loginImpl = async cb => {
         cb.onAuth({ url: 'https://auth.example/login' });
         await cb.onManualCodeInput!();
-        throw new Error('failed with entsecret123 https://tok@github.com/o/r.git');
+        throw new Error('failed with entsecret123 and ghs_ABCDEF https://tok@github.com/o/r.git');
       };
       const start = await startOAuth('u1', 'claude');
       pollOAuth(start.sessionId, 'u1', 'CODE');
       await tick();
       const res = pollOAuth(start.sessionId, 'u1');
       expect(res.status).toBe('error');
-      expect(res.detail).toBe('failed with [REDACTED] https://[REDACTED]@github.com/o/r.git');
+      expect(res.detail).toBe(
+        'failed with [REDACTED] and [REDACTED] https://[REDACTED]@github.com/o/r.git'
+      );
       // The login_failed log carries the error too: neither its message nor its stack leaks.
       const logged = mockLogger.warn.mock.calls
         .map(([fields]) => (fields as { err?: unknown }).err)
         .find((err): err is Error => err instanceof Error);
-      expect(logged?.message).not.toContain('entsecret123');
       expect(logged?.stack).toBeDefined();
-      expect(logged?.stack).not.toContain('entsecret123');
-      expect(logged?.stack).not.toContain('tok@');
+      for (const leaked of [logged?.message, logged?.stack]) {
+        for (const secret of ['entsecret123', 'ghs_ABCDEF', 'tok@']) {
+          expect(leaked).not.toContain(secret);
+        }
+      }
     });
   });
 

@@ -492,43 +492,70 @@ describe('GET /api/forge/subjects with an answer file', () => {
     const written = await readFile(answerFile, 'utf8');
     expect(written).not.toContain('tok');
     expect(written).toContain('Kept title');
-    // The change is keyed by the same cleaned remote an older server wrote.
+    // The change is keyed by the remote as it is shown, without its login.
     expect(Object.keys(JSON.parse(written).changes)).toEqual([
-      `https://[REDACTED]@github.com/coleam00/archon-factory-console.git|${PR}`,
+      `https://***@github.com/coleam00/archon-factory-console.git|${PR}`,
     ]);
   });
 
-  test('a kept change of a remote without credentials hits after a restart, whatever its name', async () => {
-    // A repository name shaped like a token is not a credential: its key keeps its bytes.
-    const remote = 'https://github.com/acme/ghs_ABCDEFGHIJ.git';
-    const answerFile = await fileWith({
-      version: 1,
-      changes: {
-        [`${remote}|${PR}`]: {
-          value: { url: PR, merged: true, mergedAt: MERGED_AT, number: 112 },
-          at: NOW,
+  test.each([
+    [
+      'an email login, kept with its password by the old cleaning rule',
+      'https://me@corp.example:hunter2@github.com/acme/app.git',
+      `https://[REDACTED]@corp.example:hunter2@github.com/acme/app.git|${PR}`,
+    ],
+    [
+      'a clean remote whose path equals a credential value',
+      'https://github.com/entsecret123/app.git',
+      `https://github.com/entsecret123/app.git|${PR}`,
+    ],
+    [
+      'a clean remote named like a token',
+      'https://github.com/acme/ghs_ABCDEFGHIJ.git',
+      `https://github.com/acme/ghs_ABCDEFGHIJ.git|${PR}`,
+    ],
+  ])(
+    'a change an older server kept for %s hits after a restart, and no credential is written back',
+    async (_, remote, stored) => {
+      const answerFile = await fileWith({
+        version: 1,
+        changes: {
+          [stored]: { value: { url: PR, merged: true, mergedAt: MERGED_AT, number: 112 }, at: NOW },
         },
-      },
-    });
-    let asked = 0;
-    const app = new OpenAPIHono();
-    registerForgeRoutes(app, {
-      remote: async () => remote,
-      deliveredRun: async () => delivered(null),
-      changeMergeState: async () => {
-        asked++;
-        return { url: PR, merged: false, mergedAt: null, number: 112 };
-      },
-      viewWorkItem: async number => ({ number, title: 'x', state: 'open', url: PR }),
-      waitMs: 20,
-      now: () => NOW + 1000,
-      answerFile: forgeAnswerFile(() => answerFile),
-    });
-    const res = await app.request(`/api/forge/subjects?codebaseId=p&${url}`);
-    const body = forgeSubjectsResponseSchema.parse(await res.json());
-    expect(body.changes[0]).toMatchObject({ merged: true, mergedAt: MERGED_AT });
-    expect(asked).toBe(0);
-  });
+      });
+      const previous = process.env.GH_ENTERPRISE_TOKEN;
+      process.env.GH_ENTERPRISE_TOKEN = 'entsecret123';
+      try {
+        let asked = 0;
+        const file = forgeAnswerFile(() => answerFile);
+        const app = new OpenAPIHono();
+        registerForgeRoutes(app, {
+          remote: async () => remote,
+          deliveredRun: async () => delivered(null),
+          changeMergeState: async () => {
+            asked++;
+            return { url: PR, merged: false, mergedAt: null, number: 112 };
+          },
+          viewWorkItem: async number => ({ number, title: 'Learned', state: 'open', url: PR }),
+          waitMs: 20,
+          now: () => NOW + 1000,
+          answerFile: file,
+        });
+        // The issue is new, so the file is written again.
+        const res = await app.request(`/api/forge/subjects?codebaseId=p&issue=7&${url}`);
+        const body = forgeSubjectsResponseSchema.parse(await res.json());
+        expect(body.changes[0]).toMatchObject({ merged: true, mergedAt: MERGED_AT });
+        expect(asked).toBe(0);
+        await file.flush();
+        const written = await readFile(answerFile, 'utf8');
+        expect(written).toContain('Learned');
+        expect(written).not.toContain('hunter2');
+      } finally {
+        if (previous === undefined) delete process.env.GH_ENTERPRISE_TOKEN;
+        else process.env.GH_ENTERPRISE_TOKEN = previous;
+      }
+    }
+  );
 
   test('a file that does not parse is an empty cache', async () => {
     const answerFile = await fileWith('{ not json');

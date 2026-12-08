@@ -18,20 +18,27 @@ import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { z } from '@hono/zod-openapi';
 import type { ChangeMergeState, WorkItemAnswer } from '@archon/adapters/forge-host';
-import {
-  collectCredentialValues,
-  redactRemoteCredentials,
-} from '@archon/paths/credential-redaction';
+import { maskRemoteCredentials } from '@archon/paths/git-remote';
 import { getLog } from './api-route-kit';
 
 /**
- * A project remote as the cache keys hold it, cleaned of credentials and otherwise byte for byte.
- * The route and this file's loader both key through it, so a stored key still matches the one a
- * request builds; a kept change key is never re-keyed, so a remote without credentials must not
- * change at all.
+ * A project remote as the cache keys hold it: masked as `git-remote.ts` masks a remote for
+ * display, so no login, password or query reaches the file, and a remote without them keeps
+ * its bytes. The route builds keys with it, and the loader re-keys what the file holds with it
+ * (`rekeyed`), so one rule decides a key whatever rule the server that wrote the file used.
  */
 export function remoteKey(remote: string): string {
-  return redactRemoteCredentials(remote, collectCredentialValues(process.env));
+  return maskRemoteCredentials(remote);
+}
+
+/**
+ * A stored key re-keyed by today's `remoteKey`: the remote before the last `separator` (`#`
+ * before an issue number, `|` before a change URL) is masked again. A key without one, such as
+ * a change of a run (`run:<id>`), names no remote and is kept as it is.
+ */
+function rekeyed(stored: string, separator: '#' | '|'): string {
+  const at = stored.lastIndexOf(separator);
+  return at < 0 ? stored : remoteKey(stored.slice(0, at)) + stored.slice(at);
 }
 
 /** One kept answer and when it settled, as the route's caches hold it. */
@@ -163,15 +170,17 @@ export function forgeAnswerFile(where: () => string): ForgeAnswerFile {
       return;
     }
     // An answer a request already settled is newer than the file's.
-    // An issue is keyed by its project's remote, which an older server kept with any
-    // credentials it carried: the key is cleaned as the route cleans it, so the answer is
-    // kept and the credentials are never written back (#286).
+    // A key holds its project's remote, which an older server kept with any credentials it
+    // carried or cleaned by another rule: the key is cleaned as the route cleans it, so the
+    // answer is kept and the credentials are never written back (#286).
     for (const [stored, entry] of entries(parsed.issues, issueEntry)) {
-      const key = remoteKey(stored);
+      const key = rekeyed(stored, '#');
       if (!issues.has(key)) issues.set(key, entry);
     }
-    for (const [key, entry] of entries(parsed.changes, changeEntry))
+    for (const [stored, entry] of entries(parsed.changes, changeEntry)) {
+      const key = rekeyed(stored, '|');
       if (!changes.has(key)) changes.set(key, entry);
+    }
     // A file another server wrote may hold more than this one keeps: the newest are kept.
     boundByAge(issues, ISSUES_KEPT);
     boundByAge(changes, CHANGES_KEPT);

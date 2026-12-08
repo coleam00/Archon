@@ -1,9 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import {
-  collectCredentialValues,
-  redactCredentialValues,
-  redactRemoteCredentials,
-} from './credential-redaction';
+import { collectCredentialValues, redactCredentialValues } from './credential-redaction';
 
 const redact = (input: string, env: Record<string, string> = {}): string =>
   redactCredentialValues(input, collectCredentialValues(env));
@@ -23,6 +19,15 @@ describe('redactCredentialValues', () => {
       'clone https://[REDACTED]@gitlab.example.com/o/r.git failed'
     );
     expect(redact('ssh://user:pass@host/repo')).toBe('ssh://[REDACTED]@host/repo');
+  });
+
+  it('removes a password holding an apostrophe, in a remote and in text', () => {
+    expect(redact("https://user:pa'ss@git.example/acme/app")).toBe(
+      'https://[REDACTED]@git.example/acme/app'
+    );
+    expect(redact("clone https://oauth2:abc'secret@gitlab.example.com/o/r.git failed")).toBe(
+      'clone https://[REDACTED]@gitlab.example.com/o/r.git failed'
+    );
   });
 
   it('removes userinfo through the last @ of the authority, as an email login has two', () => {
@@ -61,18 +66,6 @@ describe('redactCredentialValues', () => {
     const secret = 'token.a+[b](c)${d}^|?\\end';
     expect(redact(`${secret} tokenXaabcccc`, { GH_TOKEN: secret })).toBe(
       '[REDACTED] tokenXaabcccc'
-    );
-  });
-});
-
-describe('redactRemoteCredentials', () => {
-  it('removes userinfo and env values but keeps a ghs_-shaped repository name', () => {
-    const values = collectCredentialValues({ GITLAB_TOKEN: 'glpat-abc123' });
-    expect(redactRemoteCredentials('https://github.com/o/ghs_ABCDEF.git', values)).toBe(
-      'https://github.com/o/ghs_ABCDEF.git'
-    );
-    expect(redactRemoteCredentials('https://tok@host/glpat-abc123', values)).toBe(
-      'https://[REDACTED]@host/[REDACTED]'
     );
   });
 });
