@@ -305,7 +305,7 @@ curl http://localhost:3090/api/workflows/archon-investigate
 Query parameters:
 - `cwd` (optional) -- Working directory for project-specific lookup
 
-Returns `{ workflow, authored?, filename, source }`: the workflow `GET /api/workflows` lists under that name, with the same `workflow`, the YAML mapping as written in `authored`, and in `filename` the file it was read from, as a path under its scope's workflow folder (`deploy-v2.yaml`, `team/sub.yaml`, or `<pack>/<workflow>/<file>.yaml`). `source: "global"` is returned when the workflow comes from `~/.archon/workflows/`. An installed workflow (`owner/plugin:entrypoint`) has no `authored`. When discovery reports a load error for the name instead, the endpoint returns 500 with that error; when it knows nothing by that name, 404.
+Returns `{ workflow, authored?, filename, source }`: the workflow `GET /api/workflows` lists under that name, with the same `workflow`, the YAML mapping as written in `authored`, and in `filename` the file it was read from. For a project or home workflow, `filename` is a path under its scope's workflow folder (`deploy-v2.yaml`, `team/sub.yaml`, or `<pack>/<workflow>/<file>.yaml`); for a workflow Archon ships, it is the bare file name (`<file>.yaml`) and `source` is `"bundled"`, also in Archon's own source checkout, where the shipped packs sit in the project's workflow folder. `source: "global"` is returned when the workflow comes from `~/.archon/workflows/`. An installed workflow (`owner/plugin:entrypoint`) has no `authored`. When discovery reports a load error for the name instead, the endpoint returns 500 with that error; when it knows nothing by that name, 404.
 
 #### Validate a Workflow
 

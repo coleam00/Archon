@@ -571,8 +571,9 @@ export interface DeclaredWorkflowConfig {
 export type WorkflowOrigin = {
   /**
    * The file's path under its scope's workflows folder, with `/` separators:
-   * `deploy.yaml`, `team/sub.yaml`, or `<pack>/<workflow>/<file>.yaml`. The API reports
-   * it as a workflow's `filename`; it is never resolved to read or write the file.
+   * `deploy.yaml`, `team/sub.yaml`, or `<pack>/<workflow>/<file>.yaml`. A bundled
+   * workflow's is its bare file name. The API reports it as a workflow's `filename`;
+   * it is never resolved to read or write the file.
    */
   readonly relativePath: string;
 } & (

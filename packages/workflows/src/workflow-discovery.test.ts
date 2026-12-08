@@ -902,7 +902,7 @@ nodes:
       expect(originOf('fake-review')).toEqual({
         kind: 'file',
         path: join(bundleRoot, 'fake', 'review', 'fake-review.yaml'),
-        relativePath: 'fake/review/fake-review.yaml',
+        relativePath: 'fake-review.yaml',
       });
 
       const origin = originOf('deploy');
@@ -917,7 +917,7 @@ nodes:
         const origin = workflows.find(w => w.workflow.name === 'fake-review')?.origin;
         expect(origin).toMatchObject({
           kind: 'embedded',
-          relativePath: 'fake/review/fake-review.yaml',
+          relativePath: 'fake-review.yaml',
         });
         if (origin === undefined) throw new Error('fake-review was not discovered');
         expect(await readWorkflowOrigin(origin)).toContain('name: fake-review');

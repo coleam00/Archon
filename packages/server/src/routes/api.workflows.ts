@@ -1,7 +1,7 @@
 import { type OpenAPIHono, createRoute, z } from '@hono/zod-openapi';
 import type { Context } from 'hono';
 import { rm, writeFile, unlink, mkdir } from 'fs/promises';
-import { join, dirname } from 'path';
+import { basename, join, dirname } from 'path';
 import { loadConfig, loadRepoConfig } from '@archon/core';
 import * as codebaseDb from '@archon/core/db/codebases';
 import { readActorAiPrefs } from '@archon/core/operations/execution-user-ai-prefs';
@@ -266,9 +266,10 @@ function originOf(entry: WorkflowWithSource): WorkflowOrigin {
 }
 
 /**
- * A workflow this Archon build ships, which PUT and DELETE never change. In Archon's own
- * source checkout the project's workflow folder is the bundled root, so discovery lists
- * the shipped packs as `project`; their files are still the build's, not the operator's.
+ * A workflow this Archon build ships: GET presents it as `bundled`, and PUT and DELETE
+ * never change it. In Archon's own source checkout the project's workflow folder is the
+ * bundled root, so discovery lists the shipped packs as `project`; their files are still
+ * the build's, not the operator's.
  */
 function isShipped(entry: WorkflowWithSource): boolean {
   if (entry.source === 'bundled') return true;
@@ -362,11 +363,13 @@ async function getWorkflowDefinition(
   }
   const origin = originOf(entry);
   const content = await readWorkflowOrigin(origin);
+  const shipped = isShipped(entry);
   return c.json({
     workflow,
     authored: authoredForm(content),
-    filename: origin.relativePath,
-    source: entry.source,
+    // A shipped workflow is reported under its bare file name, as bundled defaults always were.
+    filename: shipped ? basename(origin.relativePath) : origin.relativePath,
+    source: shipped ? 'bundled' : entry.source,
   });
 }
 

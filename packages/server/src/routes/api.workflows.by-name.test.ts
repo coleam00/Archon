@@ -399,7 +399,10 @@ test('a bundled workflow opens read-only: GET returns it, DELETE refuses, PUT cr
 
   const fetched = await app.request(`/api/workflows/${encodeURIComponent(name)}?cwd=${dir}`);
   expect(fetched.status).toBe(200);
-  expect(await fetched.json()).toMatchObject({ source: 'bundled', authored: { name } });
+  const body = (await fetched.json()) as { source: string; filename: string; authored: unknown };
+  expect(body).toMatchObject({ source: 'bundled', authored: { name } });
+  // A bundled workflow is reported under its bare file name, not its pack path.
+  expect(body.filename).toMatch(/^[^/]+\.ya?ml$/);
 
   expect((await app.request(del(name, `cwd=${dir}`))).status).toBe(400);
 
@@ -408,7 +411,7 @@ test('a bundled workflow opens read-only: GET returns it, DELETE refuses, PUT cr
   expect(await exists(join(dir, '.archon', 'workflows', `${name}.yaml`))).toBe(true);
 });
 
-test("in Archon's own source checkout, PUT and DELETE refuse the shipped packs discovery lists as project", async () => {
+test("in Archon's own source checkout, the shipped packs discovery lists as project read as bundled and cannot be changed", async () => {
   const shipped = '.archon/workflows/core-pack/build/build.yaml';
   const shippedYaml = 'name: shipped\ndescription: Ships\nnodes:\n  - id: a\n    bash: echo a\n';
   const dir = await project({
@@ -427,6 +430,10 @@ test("in Archon's own source checkout, PUT and DELETE refuse the shipped packs d
       source: 'project',
     }),
   ]);
+
+  const fetched = await app.request(`/api/workflows/shipped?cwd=${dir}`);
+  expect(fetched.status).toBe(200);
+  expect(await fetched.json()).toMatchObject({ source: 'bundled', filename: 'build.yaml' });
 
   const saved = await app.request(
     put('shipped', `cwd=${dir}`, { name: 'shipped', description: 'Changed', nodes: [NODE] })
