@@ -4,7 +4,11 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { trackTempRoots } from '@archon/paths/test-utils';
-import { resolveGithubTokenOverrides, isOrgTokenFallbackAllowed } from './github-token-policy';
+import {
+  archonCredentialHelperEnv,
+  isOrgTokenFallbackAllowed,
+  resolveGithubTokenOverrides,
+} from './github-token-policy';
 
 const trackTempRoot = trackTempRoots();
 
@@ -211,6 +215,27 @@ describe('a scrubbed run against stored logins', () => {
     const env = { ...connected(host, 'ghu_user'), GH_TOKEN: '' };
     const filled = fill(env);
     expect(filled).not.toContain('password=');
+  });
+
+  test("a folder run's git asks Archon's helper by repository path, not the host's login", () => {
+    const host = hostWithStoredLogins();
+    const helperDir = trackTempRoot(mkdtempSync(join(tmpdir(), "archon-helper-it's-")));
+    const helper = join(helperDir, 'git-credential-archon');
+    // Answers with the path git asked about, so the test sees useHttpPath forwarded it.
+    writeFileSync(
+      helper,
+      '#!/bin/sh\nwhile IFS== read -r k v; do [ -z "$k" ] && break; [ "$k" = path ] && p=$v; done\n' +
+        'echo username=x-access-token; echo "password=archon-$p"\n',
+      { mode: 0o755 }
+    );
+    const env = { ...host, ...archonCredentialHelperEnv(helper, host) };
+    const filled = spawnSync('git', ['credential', 'fill'], {
+      env,
+      input: 'protocol=https\nhost=github.com\npath=acme/api.git\n\n',
+      encoding: 'utf8',
+    }).stdout;
+    expect(filled).toContain('password=archon-acme/api.git');
+    expect(filled).not.toContain('host-operator');
   });
 
   test('git credential helpers return no password', () => {

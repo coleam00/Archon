@@ -3,6 +3,7 @@ import type { Context } from 'hono';
 import type { GitHubAdapter } from '@archon/adapters';
 import { OutsideTokenReachError } from '@archon/core/github-auth/errors';
 import {
+  type GitHubTokenProject,
   ENGINE_GIT_CREDENTIAL_HOLDER,
   GIT_CREDENTIAL_ENV_KEY,
   GIT_CREDENTIAL_HASH_METADATA_KEY,
@@ -29,8 +30,8 @@ const gitCredentialRequestSchema = z.object({
 export interface GitCredentialRun {
   status: string;
   metadata: Record<string, unknown>;
-  /** The run's project repository on the GitHub host, or null when it has none. */
-  project: { owner: string; repo: string } | null;
+  /** The run's GitHub project (`githubAppProject`), or null when it has none. */
+  project: GitHubTokenProject | null;
 }
 
 export interface GitCredentialRouteDeps {
@@ -65,8 +66,9 @@ export function publishEngineGitCredential(): string {
  *
  * Hands out installation tokens only to a caller that presents a credential (see
  * `run-git-credential-binding.ts`), and only for a repository that caller's project reaches:
- * the engine reaches the requested repository's own project, a run its project's, and a
- * run's credential stops working when the run ends. This binds requests, it does not
+ * the engine reaches the requested repository's own project, a run its project's (a
+ * repository project's own repository and listed reach, a folder project's listed reach),
+ * and a run's credential stops working when the run ends. This binds requests, it does not
  * isolate same-user processes.
  *
  * SECURITY: MUST be exposed on 127.0.0.1 only — the reverse proxy in front of Archon must
@@ -86,11 +88,11 @@ async function credentialProject(
   requested: GitHubRepository,
   deps: GitCredentialRouteDeps,
   engineCredentialHash: string
-): Promise<{ project: GitHubRepository } | { refused: string }> {
+): Promise<{ project: GitHubTokenProject } | { refused: string }> {
   if (!credential) return { refused: 'no_credential' };
   if (credential.holder === ENGINE_GIT_CREDENTIAL_HOLDER)
     return gitCredentialMatches(credential.secret, engineCredentialHash)
-      ? { project: requested }
+      ? { project: { kind: 'repository', ...requested } }
       : { refused: 'wrong_secret' };
   // Run ids are UUIDs; anything else names no run and must not reach a uuid column.
   if (!RUN_ID_PATTERN.test(credential.holder)) return { refused: 'unknown_run' };

@@ -23,6 +23,15 @@ export const GIT_CREDENTIAL_HASH_METADATA_KEY = 'git_credential_sha256';
 /** The holder that names the server's own git, which no run id can equal. */
 export const ENGINE_GIT_CREDENTIAL_HOLDER = 'engine';
 
+/**
+ * The project a token is minted for: a repository project, which always reaches its own
+ * repository, or a folder project (`_folder/<slug>`), which reaches only what the install's
+ * `githubApp.tokenRepositories` lists for it.
+ */
+export type GitHubTokenProject =
+  | { kind: 'repository'; owner: string; repo: string }
+  | { kind: 'folder'; slug: string };
+
 export interface GitCredential {
   holder: string;
   secret: string;

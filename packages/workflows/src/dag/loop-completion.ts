@@ -1,6 +1,5 @@
 import { spellWorkflowCommand } from '../deps';
 import { describeUnmetCompletion, detectCompletionSignal } from '../executor-shared';
-import { ParentStatusReadError } from '../parent-status-read';
 import { safeSendMessage } from '../platform-messages';
 import type { ApprovalContext, LoopGroupNode, LoopNode } from '../schemas';
 import { LOOP_COMPLETION_CHANNELS, type LoopCompletionChannel } from '../schemas/loop';
@@ -8,7 +7,7 @@ import type { WorkflowRunStatus } from '../schemas/run-status';
 import { getLog } from './log';
 import { sendPauseNotice } from './pause';
 import type { RunLayersContext } from './run-context';
-import { shouldContinueStreamingForStatus } from './run-control';
+import { readRunStatusAtBoundary, shouldContinueStreamingForStatus } from './run-control';
 
 /** The words each loop kind uses in operator notices and log event names. */
 const LOOP_KIND_WORDS = {
@@ -333,11 +332,7 @@ export async function stopStatusBetweenIterations(
   i: number
 ): Promise<WorkflowRunStatus | 'deleted' | undefined> {
   const { label, log } = LOOP_KIND_WORDS[node.kind];
-  const runStatus = await ctx.deps.store
-    .getWorkflowRunStatus(ctx.workflowRun.id)
-    .catch((cause: unknown) => {
-      throw new ParentStatusReadError(ctx.workflowRun.id, node.id, cause);
-    });
+  const runStatus = await readRunStatusAtBoundary(ctx.deps.store, ctx.workflowRun.id, node.id);
   if (shouldContinueStreamingForStatus(runStatus)) return undefined;
   const effectiveStatus = runStatus ?? 'deleted';
   getLog().info(

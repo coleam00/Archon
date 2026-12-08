@@ -9,7 +9,7 @@ import {
   getRegisteredPlatformPolicies,
 } from '@archon/core/platforms/registry';
 import { afterAll, beforeAll, describe, expect, mock, spyOn, test } from 'bun:test';
-import type { IGitHubAppAuthProvider, GitHubAuth } from '@archon/core';
+import type { IGitHubAppAuthProvider, GitHubAuth, TokenProject } from '@archon/core';
 import { GITHUB_COM_HOST, type GitHubHost } from '@archon/git';
 import type { EventEmitter } from 'events';
 import type { IWorkflowPlatform } from '@archon/workflows/deps';
@@ -198,10 +198,8 @@ const mockInstallationToken = mock(async (_owner: string, _repo: string) => 'inh
 const installationTokenProvider = {
   slug: 'test-app',
   getInstallationToken: mockInstallationToken,
-  getProjectToken: (
-    _project: { owner: string; repo: string },
-    requested: { owner: string; repo: string }
-  ) => mockInstallationToken(requested.owner, requested.repo),
+  getProjectToken: (_project: TokenProject, requested: { owner: string; repo: string }) =>
+    mockInstallationToken(requested.owner, requested.repo),
   getOctokitForInstallation: async () => {
     throw new Error('Unexpected Octokit');
   },
@@ -229,7 +227,7 @@ class MockGitHubAdapter {
     return GITHUB_COM_HOST;
   }
   async getProjectToken(
-    project: { owner: string; repo: string },
+    project: TokenProject,
     requested: { owner: string; repo: string }
   ): Promise<string> {
     if (this.auth.kind !== 'app') throw new Error('Expected App mode');
@@ -309,8 +307,11 @@ const mockRegisterApiRoutes = mock<typeof import('./routes/api').registerApiRout
   warmPackDiscovery: mockWarmPackDiscovery,
 }));
 mock.module('./routes/api', () => ({ registerApiRoutes: mockRegisterApiRoutes }));
+const mockRegisterGithubWebhookRoute = mock(
+  (_app: unknown, _github: Pick<MockGitHubAdapter, 'getAuthMode'>): void => undefined
+);
 mock.module('./routes/webhooks', () => ({
-  registerGithubWebhookRoute: (): void => undefined,
+  registerGithubWebhookRoute: mockRegisterGithubWebhookRoute,
   registerWebhookSourceRoutes: (): void => undefined,
 }));
 mock.module('@archon/core/workflows/source-plugins', () => ({
@@ -377,7 +378,6 @@ const envKeys = [
   'DEFAULT_AI_ASSISTANT',
   'CLAUDE_USE_GLOBAL_AUTH',
   'CODEX_ACCESS_TOKEN',
-  'CODEX_ID_TOKEN',
   'GITHUB_APP_ID',
   'GITHUB_APP_PRIVATE_KEY',
   'GITHUB_APP_PRIVATE_KEY_PATH',
@@ -577,8 +577,8 @@ describe('server platform composition', () => {
       GITHUB_TOKEN: 'github-fallback-identity',
       expected: 'github-fallback-identity',
     },
-    { GH_TOKEN: 'gh-only-identity', GITHUB_TOKEN: undefined, expected: undefined },
-  ])('server PAT API auth uses the shared token order after activation: %j', async env => {
+    { GH_TOKEN: 'gh-only-identity', GITHUB_TOKEN: undefined, expected: 'gh-only-identity' },
+  ])('server PAT mode follows the shared token order: %j', async env => {
     const logOutput = captureStubLogOutput(logger);
     for (const key of ['GH_TOKEN', 'GITHUB_TOKEN'] as const) {
       if (env[key] === undefined) delete process.env[key];
@@ -588,14 +588,15 @@ describe('server platform composition', () => {
     const serveSpy = stubServe();
     try {
       mockGitHubAuth.mockClear();
+      mockRegisterGithubWebhookRoute.mockClear();
       const { startServer } = await import('./index');
       await startServer({ port: 12345 });
-      if (env.expected) {
-        expect(mockGitHubAuth).toHaveBeenCalledWith({ kind: 'pat', token: env.expected });
-      } else {
-        expect(mockGitHubAuth).not.toHaveBeenCalled();
-      }
-      expect(logOutput.output()).not.toBe('');
+      expect(mockGitHubAuth).toHaveBeenCalledWith({ kind: 'pat', token: env.expected });
+      // The PAT adapter reaches `/webhooks/github`, not only construction.
+      expect(mockRegisterGithubWebhookRoute).toHaveBeenCalledTimes(1);
+      expect(mockRegisterGithubWebhookRoute.mock.calls[0]?.[1].getAuthMode()).toBe('pat');
+      const tokenKey = env.expected === env.GH_TOKEN ? 'GH_TOKEN' : 'GITHUB_TOKEN';
+      expect(logOutput.output()).toContain(`"tokenKey":"${tokenKey}"`);
       for (const token of [env.GH_TOKEN, env.GITHUB_TOKEN]) {
         if (token) expect(logOutput.output()).not.toContain(token);
       }
@@ -607,6 +608,35 @@ describe('server platform composition', () => {
       delete process.env.WEBHOOK_SECRET;
     }
   });
+
+  test.each(['GH_TOKEN', 'GITHUB_TOKEN'] as const)(
+    'server refuses to boot with App credentials and %s, naming only the variable',
+    async tokenKey => {
+      process.env.GITHUB_APP_ID = '123';
+      process.env.GITHUB_APP_PRIVATE_KEY = 'test-key';
+      process.env.WEBHOOK_SECRET = 'test-webhook';
+      process.env[tokenKey] = 'stray-token-value';
+      const logOutput = captureStubLogOutput(logger);
+      const serveSpy = stubServe();
+      try {
+        const { startServer } = await import('./index');
+        const message = await startServer({ port: 12345 }).then(
+          () => 'started',
+          (error: unknown) => (error instanceof Error ? error.message : String(error))
+        );
+        expect(message).toContain(`PAT mode (${tokenKey})`);
+        expect(message).not.toContain('stray-token-value');
+        expect(logOutput.output()).not.toContain('stray-token-value');
+      } finally {
+        logOutput.restore();
+        serveSpy.mockRestore();
+        delete process.env.GITHUB_APP_ID;
+        delete process.env.GITHUB_APP_PRIVATE_KEY;
+        delete process.env.WEBHOOK_SECRET;
+        delete process.env[tokenKey];
+      }
+    }
+  );
 
   test('server passes its configured App provider to the URL API routes', async () => {
     process.env.GITHUB_APP_ID = '123';

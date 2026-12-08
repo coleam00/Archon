@@ -19,6 +19,7 @@ import {
   type ResolvedWorkflow,
 } from '../schemas';
 import { loopIterationCompletes } from './loop-completion';
+import { isRecord } from '@archon/paths/record';
 
 export const dryRunStubValueSchema = z.union([
   z.string(),
@@ -96,10 +97,6 @@ export function assertDisjointStubs(
 
 /** Reserved keys of the `.stubs.yaml` fixture format (#2772); `loadDryRunStubs` rejects them so a fixture file is never mis-read as plain stubs. */
 export const RESERVED_FIXTURE_KEYS = new Set(['fixture', 'exec-code']);
-
-export function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
-}
 
 function isStubValue(value: unknown): value is DryRunStubValue {
   return dryRunStubValueSchema.safeParse(value).success;

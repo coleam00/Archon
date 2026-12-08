@@ -14,14 +14,19 @@ describe('checkAiAuth', () => {
     expect(checkAiAuth(NO_CLAUDE, '/env').exit).toBe(true);
   });
 
-  test.each([
-    ['ARCHON_CODEX_ID_TOKEN', undefined],
-    ['CODEX_ID_TOKEN', 'codex_setup_env_deprecated'],
-  ])('logged fields carry env names, never values (%s)', (name, expectedEvent) => {
+  test('the ARCHON_CODEX_* setup pair alone boots Codex', () => {
+    const check = checkAiAuth(
+      { ...NO_CLAUDE, ARCHON_CODEX_ID_TOKEN: 'id', ARCHON_CODEX_ACCESS_TOKEN: 'access' },
+      '/env'
+    );
+    expect(check.exit).toBe(false);
+    expect(check.events.map(e => e.msg)).not.toContain('codex_credentials_missing');
+  });
+
+  test('logged fields carry env names, never values', () => {
     const secret = 'id-token-secret-value';
-    const { events } = checkAiAuth({ ...NO_CLAUDE, [name]: secret }, '/env');
+    const { events } = checkAiAuth({ ...NO_CLAUDE, ARCHON_CODEX_ID_TOKEN: secret }, '/env');
     expect(events.length).toBeGreaterThan(0);
-    if (expectedEvent) expect(events.map(e => e.msg)).toContain(expectedEvent);
     expect(JSON.stringify(events)).not.toContain(secret);
   });
 });

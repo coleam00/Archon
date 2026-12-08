@@ -6,6 +6,7 @@ import { removeTempTree, testTimeout } from '@archon/paths/test-utils';
 import type { ProviderFailure } from '@archon/provider-contract';
 import type { DagNode, StepRetryConfig, WorkflowRun } from '../../schemas';
 import { executeDagWorkflow } from '../../dag-executor';
+import { ParentStatusReadError } from '../../parent-status-read';
 import type { IWorkflowStore } from '../../store';
 import { nodeInvocationKey, readNodeRecordEvent } from '../../node-record-reader';
 import { RATE_LIMIT_MAX_RETRIES } from '../../executor-shared';
@@ -20,6 +21,7 @@ import {
   mockClaudeCapabilities,
   mockGetAgentProviderDag,
   mockSendQueryDag,
+  persistedEvents,
   runUsageWrites,
   spyOnNodeExec,
 } from '../test-utils';
@@ -749,6 +751,61 @@ export function registerTransientTests() {
       } finally {
         globalThis.setTimeout = realSetTimeout;
       }
+    });
+
+    it('an unreadable run status before a retry leaves the node and run unresolved', async () => {
+      mockSendQueryDag.mockImplementation(async function* () {
+        yield {
+          type: 'result',
+          isError: true,
+          failure: { class: 'transient', evidence: 'provider unavailable' },
+        };
+      });
+      const store = createMockStore();
+      const cause = new Error('db down');
+      store.getWorkflowRunStatus.mockImplementation(async () => {
+        if (persistedEvents(store).some(event => event.event_type === 'node_retry_scheduled')) {
+          throw cause;
+        }
+        return 'running';
+      });
+      const runId = 'retry-unreadable-status';
+
+      const error: unknown = await executeDagWorkflow(
+        dagOptions({
+          deps: createMockDeps(store),
+          platform: createMockPlatform(),
+          cwd: testDir,
+          workflowRun: makeWorkflowRun(runId),
+          workflow: {
+            name: 'retry-unreadable-status',
+            nodes: [
+              {
+                id: 'my-node',
+                kind: 'agent',
+                source: { kind: 'command', name: 'my-cmd' },
+                retry: { max_attempts: 1, delay_ms: 0 },
+              },
+            ],
+          },
+        })
+      ).catch((error: unknown) => error);
+
+      expect(error).toBeInstanceOf(ParentStatusReadError);
+      if (!(error instanceof ParentStatusReadError)) throw new Error('Expected interruption');
+      expect(error.cause).toBe(cause);
+      expect(error.workflowRunId).toBe(runId);
+      expect(error.nodeId).toBe('my-node');
+      expect(mockSendQueryDag).toHaveBeenCalledTimes(1);
+      // Attempt 1 records its own transient failure; nothing terminal follows the retry.
+      expect(persistedEvents(store).map(event => event.event_type)).toEqual([
+        'node_started',
+        'node_failed',
+        'node_retry_scheduled',
+      ]);
+      expect(store.failWorkflowRun).not.toHaveBeenCalled();
+      expect(store.completeWorkflowRun).not.toHaveBeenCalled();
+      expect(store.cancelWorkflowRun).not.toHaveBeenCalled();
     });
 
     it('retries a typed transient failure whose text reads as fatal — #3520', async () => {
