@@ -112,6 +112,24 @@ describe('validateWorkflowsCommand', () => {
     expect(output).toContain(`${path}: setting 'merge_lane'`);
   });
 
+  test('shows a load error with the file it came from', async () => {
+    mockDiscoverWorkflowsWithConfig.mockResolvedValue({
+      workflows: [],
+      errors: [
+        {
+          filename: 'bad.yaml',
+          workflowName: 'v1..2',
+          error: "Invalid workflow name 'v1..2'",
+          errorType: 'validation_error',
+        },
+      ],
+    });
+    expect(await validateWorkflowsCommand(validationCwd)).toBe(1);
+    const output = mockConsoleLog.mock.calls.flat().join('\n');
+    expect(output).toContain('v1..2 (bad.yaml)');
+    expect(output).toContain("Invalid workflow name 'v1..2'");
+  });
+
   test('reports a load error that names its node field on that node and field', async () => {
     mockDiscoverWorkflowsWithConfig.mockResolvedValue({
       workflows: [],

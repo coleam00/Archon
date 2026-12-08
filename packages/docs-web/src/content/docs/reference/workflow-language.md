@@ -64,7 +64,7 @@ The same tree works under `~/.archon/workflows/` for home-scoped workflows. Exis
 
 | Field | Description |
 |-------|-------------|
-| `name` | Required. The name you run the workflow by. |
+| `name` | Required. The name you run the workflow by, in the CLI and over the HTTP API. It is one name, or one folder and a name joined by `/` (`review`, `triage/review`); no part may be empty, start with `.`, or contain `..` or `\`. A workflow whose name breaks this rule does not load: it is reported as a load error. An installed pack's workflow is run as `owner/pack:<entrypoint>`, so the rule does not apply to its `name:`. |
 | `description` | Required. Shown by `archon workflow list` and read by the chat assistant when it picks a workflow, so say what the workflow does, when to use it and when not to. |
 | `nodes` | Required. The node list; see [Node fields](#node-fields). |
 | `provider`, `model` | Default provider and model for AI nodes. See [Model configuration](#model-configuration). |
