@@ -8,8 +8,10 @@ import {
 import * as userDb from '@archon/core/db/users';
 import {
   requireStartActor,
+  RunActionForbiddenError,
   UserLookupFailedError,
 } from '@archon/core/operations/run-authorization';
+import type { WorkflowOperations } from '@archon/core/operations/workflow-operations';
 import * as workflowDb from '@archon/core/db/workflows';
 import { getAuth, isWebAuthEnabled, isConversationOwnershipEnforced } from '../auth';
 // Imported from the pure config module rather than the barrel: route tests mock
@@ -288,4 +290,33 @@ export async function authorizeDispatchConversation(
   if ('error' in starter) return starter;
   const access = await authorizeWebConversation(c, platformId, visibility);
   return 'error' in access ? access : { ...access, ...starter };
+}
+
+type AssertRunActionAllowed = WorkflowOperations['assertRunActionAllowed'];
+type AuthorizedRun = {
+  run: NonNullable<Awaited<ReturnType<typeof workflowDb.getWorkflowRun>>>;
+  actor: RunActor;
+};
+
+/**
+ * The run `runId` and the caller, once the caller may take `action` on it: the one place an
+ * HTTP run action decides who may act. Answers the refusal itself, a 404 for a run that does
+ * not exist and a 403 for a caller who is not its starter or an admin.
+ */
+export async function authorizeRunAction(
+  c: Context,
+  runId: string,
+  action: Parameters<AssertRunActionAllowed>[2],
+  assertRunActionAllowed: AssertRunActionAllowed
+): Promise<AuthorizedRun | Response> {
+  const run = await workflowDb.getWorkflowRun(runId);
+  if (!run) return apiError(c, 404, 'Workflow run not found');
+  const actor = await resolveRunActor(c);
+  try {
+    await assertRunActionAllowed(run, actor, action);
+  } catch (error) {
+    if (error instanceof RunActionForbiddenError) return apiError(c, 403, error.message);
+    throw error;
+  }
+  return { run, actor };
 }
