@@ -14,8 +14,10 @@ import {
 import { finishNodeExecution, newNodeInvocation, startNodeExecution } from '../node-execution';
 import { serializeNodeOutput } from '../node-record-serialization';
 import * as git from '@archon/git';
+import * as scriptTools from './nodes/agent/script-tools';
+import { RunSourceUnreadableError } from './node-source';
 import { removeTempTree } from '@archon/paths/test-utils';
-import { dagNodeSchema, type ExecNode, type DagNode } from '../schemas';
+import { dagNodeSchema, type AgentNode, type ExecNode, type DagNode } from '../schemas';
 import { executeDagWorkflow } from '../dag-executor';
 import type { PersistedNodeOutput } from '../store';
 import {
@@ -592,16 +594,20 @@ describe('executeDagWorkflow -- node-level mutates_checkout: false (#2771)', () 
     await writeFile(join(testDir, '.gitignore'), 'node_modules/\nartifacts/\nstate/\nlogs/\n');
     await mkdir(join(testDir, 'packages', 'lib'), { recursive: true });
     await writeFile(join(testDir, 'packages', 'lib', 'index.js'), 'source\n');
+    await writeFile(join(testDir, 'root.txt'), 'root\n');
     await initRepo(testDir);
-    // A workspace package as Bun and npm install it: a relative link under node_modules.
+    // Workspace packages as Bun and npm install them: relative links under node_modules,
+    // one of them to the project root itself.
     await mkdir(join(testDir, 'node_modules', '@scope'), { recursive: true });
     await symlink('../../packages/lib', join(testDir, 'node_modules', '@scope', 'lib'));
+    await symlink('..', join(testDir, 'node_modules', 'self'));
     await writeFile(join(testDir, 'node_modules', 'dep.js'), 'dep\n');
     const deps = await runGuardedLayer({
       writer:
         'i=0; while [ ! -f "$ARTIFACTS_DIR/reader" ]; do i=$((i+1)); ' +
         '[ $i -gt 40 ] && exit 1; sleep 0.1; done; ' +
-        'echo x >> node_modules/@scope/lib/index.js && touch "$ARTIFACTS_DIR/wrote"',
+        'echo x >> node_modules/@scope/lib/index.js && echo x >> node_modules/self/root.txt && ' +
+        'touch "$ARTIFACTS_DIR/wrote"',
       reader:
         'mkdir -p "$ARTIFACTS_DIR" && touch "$ARTIFACTS_DIR/reader" && i=0; ' +
         'while [ ! -f "$ARTIFACTS_DIR/wrote" ]; do i=$((i+1)); [ $i -gt 40 ] && exit 1; sleep 0.1; done; ' +
@@ -609,10 +615,12 @@ describe('executeDagWorkflow -- node-level mutates_checkout: false (#2771)', () 
     });
     const writerError = nodeFailedError(deps, 'writer');
     expect(writerError).toContain('packages/lib/index.js');
+    expect(writerError).toContain('root.txt');
     expect(writerError).not.toContain('reader');
     expect(nodeFailedError(deps, 'reader')).toBeUndefined();
     expect(await readFile(join(testDir, 'artifacts', 'dep.txt'), 'utf-8')).toBe('dep\n');
     expect(await readFile(join(testDir, 'packages', 'lib', 'index.js'), 'utf-8')).toBe('source\n');
+    expect(await readFile(join(testDir, 'root.txt'), 'utf-8')).toBe('root\n');
   });
 
   it('a checkout with a checked-out submodule keeps one shared checkout', async () => {
@@ -642,11 +650,73 @@ describe('executeDagWorkflow -- node-level mutates_checkout: false (#2771)', () 
     }
   });
 
+  it('a copied node that throws after its attempt started records that attempt as failed', async () => {
+    await initRepo(testDir);
+    // An unreadable tool source escapes the node after its attempt started.
+    const tools = spyOn(scriptTools, 'createScriptTools').mockImplementation(async () => {
+      throw new RunSourceUnreadableError('reader', new Error('source unavailable'));
+    });
+    try {
+      const deps = createMockDeps();
+      const agent = (id: string): AgentNode => ({
+        id,
+        kind: 'agent',
+        source: { kind: 'inline', prompt: 'Review.' },
+        mutates_checkout: false,
+      });
+      await executeDagWorkflow(
+        dagOptions({
+          deps,
+          platform: createMockPlatform(),
+          conversationId: 'conv-mc',
+          workflowRun: makeWorkflowRun('mc-run-id'),
+          cwd: testDir,
+          workflow: {
+            name: 'guarded-agents',
+            nodes: [
+              {
+                ...agent('reader'),
+                tools: {
+                  lookup: {
+                    description: 'Look something up',
+                    script: 'lookup',
+                    input_schema: { type: 'object', properties: {} },
+                    output_schema: { type: 'object', properties: {} },
+                  },
+                },
+              },
+              agent('other'),
+            ],
+          },
+        })
+      ).catch(() => undefined);
+      const reader = (
+        (deps.store.createWorkflowEvent as ReturnType<typeof mock>).mock.calls as Array<
+          [{ event_type: string; step_name?: string; data?: { attempt?: { id: string } } }]
+        >
+      )
+        .map(([event]) => event)
+        .filter(event => event.step_name === 'reader');
+      expect(tools).toHaveBeenCalled();
+      expect(reader.map(event => event.event_type)).toEqual(['node_started', 'node_failed']);
+      // The started attempt is the one that fails, not a second one begun for the failure.
+      expect(reader[1].data?.attempt?.id).toBe(reader[0].data?.attempt?.id);
+    } finally {
+      tools.mockRestore();
+    }
+  });
+
   it("a copied node sees the checkout's index, working tree and ignored files", async () => {
     await writeFile(join(testDir, '.gitignore'), 'node_modules/\nartifacts/\nstate/\nlogs/\n');
     await writeFile(join(testDir, 'staged.txt'), 'one\n');
     await writeFile(join(testDir, 'deleted.txt'), 'gone\n');
+    await writeFile(join(testDir, 'kind.txt'), 'file\n');
     await initRepo(testDir);
+    // An index split into a shared part beside it, as `core.splitIndex` keeps it.
+    await git.execFileAsync('git', ['update-index', '--split-index'], { cwd: testDir });
+    // A tracked file the working tree now has as a link.
+    await rm(join(testDir, 'kind.txt'));
+    await symlink('staged.txt', join(testDir, 'kind.txt'));
     await writeFile(join(testDir, 'staged.txt'), 'two\n');
     await git.execFileAsync('git', ['add', 'staged.txt'], { cwd: testDir });
     await writeFile(join(testDir, 'staged.txt'), 'three\n');

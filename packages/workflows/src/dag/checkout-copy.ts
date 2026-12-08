@@ -67,16 +67,23 @@ async function copyCheckout(
   // The checkout's index, staged changes included. Copied as a file rather than written
   // as a tree: `write-tree` takes the index lock, which concurrent siblings contend for.
   // Git replaces an index by rename, so the copy is never half-written.
-  await cp(await indexPath(root), await indexPath(dest));
+  // A split index keeps most entries in a shared file beside it, so those come too.
+  const [sourceIndex, destIndex] = [await indexPath(root), await indexPath(dest)];
+  for (const name of await readdir(dirname(sourceIndex))) {
+    if (name.startsWith('sharedindex.')) {
+      await cp(join(dirname(sourceIndex), name), join(dirname(destIndex), name));
+    }
+  }
+  await cp(sourceIndex, destIndex);
   await git(dest, ['checkout-index', '-a', '-f', '-u']);
-  // The working tree as Git reports it dirty: the guard's own list.
+  // The working tree as Git reports it dirty: the guard's own list. What the index put at
+  // a path is removed first, since the dirty entry may be another kind (a link for a file).
   for (const [path, entry] of source) {
     const target = join(dest, path);
-    if (entry.content.kind === 'missing') {
-      await rm(target, { recursive: true, force: true });
-    } else {
+    await rm(target, { recursive: true, force: true });
+    if (entry.content.kind !== 'missing') {
       await mkdir(dirname(target), { recursive: true });
-      await cp(entry.absolute, target, { recursive: true, verbatimSymlinks: true, force: true });
+      await cp(entry.absolute, target, { recursive: true, verbatimSymlinks: true });
     }
   }
   await linkIgnored(root, dest, excludeDirs);
@@ -131,7 +138,8 @@ async function linkIgnored(
   const projectTarget = async (link: string): Promise<string | undefined> => {
     const target = resolvePath(dirname(link), await readlink(link));
     const inProject =
-      isPathInside(root, target, { lexical: true }) && !isInsideAny(target, outside);
+      isPathInside(root, target, { includeRoot: true, lexical: true }) &&
+      !isInsideAny(target, outside);
     return inProject ? target : undefined;
   };
   const place = async (source: string, at: string, isLink: boolean): Promise<void> => {

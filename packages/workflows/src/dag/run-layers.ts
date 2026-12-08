@@ -155,6 +155,9 @@ async function runLayerPhase(
           guardedLayerSnapshots,
           nodeInvocation: invocation,
         };
+        // Where the dispatch acts: its own copy of the checkout in a copied layer. Only the
+        // dispatch acts there; `nodeCtx` keeps the run's checkout.
+        let acting = nodeCtx;
         let settled: LayerNodeResult;
         try {
           const admitted = await admitNode(nodeCtx, node);
@@ -171,10 +174,7 @@ async function runLayerPhase(
           const result =
             admitted ??
             (await runInNodeScratch(nodeCtx, node, invocation.id, async () => {
-              // Only the dispatch acts in the copy; `nodeCtx` keeps the run's checkout.
-              const acting = copiesCheckout
-                ? await inCheckoutCopy(nodeCtx, invocation.id)
-                : nodeCtx;
+              if (copiesCheckout) acting = await inCheckoutCopy(nodeCtx, invocation.id);
               return runWithPackDir(
                 await nodePackDir(nodeCtx.workflowSourceRoots, nodeCtx.workflowPack, node),
                 () => dispatchNode(acting, node, isParallelLayer)
@@ -189,7 +189,16 @@ async function runLayerPhase(
           nodeCtx.interactionAdmission?.failed(node.id);
           // A failed admission settles an invocation a prior pass may have left scratch for.
           await releaseInvocationScratch(nodeCtx, node, invocation.id);
-          settled = await recordPreExecutionFailure(nodeCtx, node, error);
+          // An attempt the dispatch started is the one that fails.
+          settled = await recordPreExecutionFailure(
+            {
+              ...nodeCtx,
+              currentExecution: acting.currentExecution,
+              nodeInvocation: acting.nodeInvocation,
+            },
+            node,
+            error
+          );
         } finally {
           peers?.[index].finished();
         }
