@@ -14,6 +14,11 @@ const archonHelper = expect.stringMatching(
   /'credential\.https:\/\/[^']+\.helper=' 'credential\.https:\/\/[^']+\.helper=!'\\''\/archon\/bin\/git-credential-archon'/
 );
 
+/** Without the server's port, a repository run's git asks for its own start-time token. */
+const startTokenHelper = expect.stringMatching(
+  /'credential\.https:\/\/[^']+\.helper=' 'credential\.https:\/\/[^']+\.helper=!f\(\) \{ test "\$1" = get && test -n "\$GH_TOKEN"/
+);
+
 describe('gh shim activation', () => {
   let previousPort: string | undefined;
   beforeEach(() => {
@@ -89,7 +94,7 @@ describe('gh shim activation', () => {
         {}
       );
       expect(environment.envVars).toEqual({
-        GIT_CONFIG_PARAMETERS: archonHelper,
+        GIT_CONFIG_PARAMETERS: startTokenHelper,
         GH_TOKEN: 'ghs_dispatch',
         GITHUB_TOKEN: 'ghs_dispatch',
         GH_ENTERPRISE_TOKEN: 'ghs_dispatch',
@@ -116,7 +121,7 @@ describe('gh shim activation', () => {
       mockLogFn.mockClear();
       const environment = await resolveWorkflowGithubEnvironment(deps, 'codebase-1', undefined, {});
       expect(environment.envVars).toEqual({
-        GIT_CONFIG_PARAMETERS: archonHelper,
+        GIT_CONFIG_PARAMETERS: startTokenHelper,
         GH_TOKEN: 'ghs_dispatch',
         GITHUB_TOKEN: 'ghs_dispatch',
       });
