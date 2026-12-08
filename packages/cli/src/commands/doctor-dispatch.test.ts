@@ -7,7 +7,12 @@ import { clearRegistry, registerProvider } from '@archon/providers';
 import { descriptor } from '@archon/providers/claude/descriptor';
 
 mock.module('@archon/core', () => ({
-  loadConfig: async () => ({ assistant: 'fixture', assistants: { fixture: {} } }),
+  // No bundled workflows: this test is about dispatch, not workflow selection.
+  loadConfig: async () => ({
+    assistant: 'fixture',
+    assistants: { fixture: {} },
+    defaults: { loadDefaultWorkflows: false, loadDefaultCommands: false },
+  }),
   pool: { query: async () => [] },
   getDatabaseType: () => 'sqlite',
   getSchemaVersion: async () => null,
