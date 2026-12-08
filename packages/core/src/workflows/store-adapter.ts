@@ -1,3 +1,4 @@
+import { listCheckoutPaths } from '../db/isolation-env-users';
 import type { ItemStart } from '@archon/workflows/schemas/item-role';
 import { createRunFailedStarts } from './run-failed';
 import { createRunResourceRelease } from '../services/cleanup/run-verification-images';
@@ -325,6 +326,7 @@ export function createWorkflowStore(): IWorkflowStore {
     listItemStarts,
     listPreparingStarts,
     listRefusedStarts,
+    listCheckoutPaths,
     getRunLimit: installHold.getRunLimit,
     admitResourceStart: resourceStarts.admitResourceStart,
     admitPendingRun: resourceStarts.admitPendingRun,
@@ -385,7 +387,7 @@ export function createWorkflowStore(): IWorkflowStore {
     listOpenItemWaits: itemWaitsDb.listOpenItemWaits,
     withdrawItemWaits: itemWaitsDb.withdrawItemWaits,
     listStoppedItemRuns,
-    listFailedObserverRuns: itemStopsDb.listFailedObserverRuns,
+    listRunFailures: itemStopsDb.listRunFailures,
     listUnfinishedRuns,
     findAdoptingRuns: workflowDb.findAdoptingRuns,
     deleteOldWorkflowRuns: workflowDb.deleteOldWorkflowRuns,
@@ -619,7 +621,7 @@ export function createWorkflowDeps(
           installCliShim: installGitHubCliShim,
         }
       : undefined,
-    // Per-user token policy (PR-C): when per-user mode is on, route a run's
+    // Per-user token policy: when per-user mode is on, route a run's
     // gh/git through the originating user's personal token (decrypted, refreshed
     // on read), or scrub the org/bot token when they haven't connected.
     ...(credentialStore === 'database'

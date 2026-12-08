@@ -4,7 +4,7 @@ import {
   type WorktreeSetupDeps,
 } from './worktree-setup';
 /**
- * Child-isolation resolver factory (#2121 slice 2, PR-A).
+ * Child-isolation resolver factory.
  *
  * Constructs the {@link ChildIsolationResolver} port the workflow engine calls once
  * per `workflow:` child whose node declares `isolation: 'worktree'`. Lives in

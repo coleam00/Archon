@@ -492,11 +492,11 @@ export function toStuckRuns(items: AttentionQueueItem[]): StuckRun[] {
 
 type StalledItem = Extract<AttentionQueueItem, { kind: 'stalled' }>;
 type StoppedItem = Extract<AttentionQueueItem, { kind: 'stopped' }>;
-type ObserverFailedItem = Extract<AttentionQueueItem, { kind: 'observer_failed' }>;
+type RunFailedItem = Extract<AttentionQueueItem, { kind: 'run_failed' }>;
 
 /**
  * A stalled run, or an item no run holds that is not an ask: a stopped item, a failed run that
- * only observes its item, a refused or lost start, an overdue wait, an unreadable queued start, or due continuations no waker resumes. No
+ * stopped no item, a refused or lost start, an overdue wait, an unreadable queued start, or due continuations no waker resumes. No
  * answer form fits it.
  */
 type EntryItem =
@@ -522,7 +522,7 @@ export interface StalledEntry extends EntryFacts {
 
 /** Any other entry: its card draws what `archon workflow attention` prints under the heading. */
 export interface TextEntry extends EntryFacts {
-  kind: Exclude<EntryItem['kind'], 'stalled' | 'stopped' | 'observer_failed'>;
+  kind: Exclude<EntryItem['kind'], 'stalled' | 'stopped' | 'run_failed'>;
   /** The server's own text, next step included. */
   lines: string[];
 }
@@ -533,13 +533,16 @@ export interface StoppedEntry extends EntryFacts {
   stop: Pick<StoppedItem, 'stoppedIn' | 'summary' | 'checkout' | 'limit' | 'refused' | 'failed'>;
 }
 
-/** A failed run that only observes its item: its card says why and offers resume and abandon. */
-export interface ObserverFailedEntry extends EntryFacts {
-  kind: 'observer_failed';
-  observer: Pick<ObserverFailedItem, 'failedIn' | 'failed'>;
+/**
+ * A failed run that stopped no item, one that observes its item or one on no item: its card says
+ * why and offers resume and abandon.
+ */
+export interface RunFailedEntry extends EntryFacts {
+  kind: 'run_failed';
+  failure: Pick<RunFailedItem, 'failedIn' | 'failed'>;
 }
 
-export type AttentionEntry = StalledEntry | StoppedEntry | ObserverFailedEntry | TextEntry;
+export type AttentionEntry = StalledEntry | StoppedEntry | RunFailedEntry | TextEntry;
 
 export interface RunsAttention {
   runs: Run[];
@@ -580,9 +583,9 @@ export function toAttentionEntries(
         stop: { stoppedIn, summary, checkout, limit, refused, failed },
       };
     }
-    if (item.kind === 'observer_failed') {
+    if (item.kind === 'run_failed') {
       const { failedIn, failed } = item;
-      return { ...entry, kind: item.kind, observer: { failedIn, failed } };
+      return { ...entry, kind: item.kind, failure: { failedIn, failed } };
     }
     const text = lines[ref];
     if (text === undefined) throw new Error(`Attention endpoint listed ${ref} without its text`);

@@ -1,5 +1,5 @@
 /**
- * Canvas-side types for the builder. PR-1's `BuilderNode` deliberately has no
+ * Canvas-side types for the builder. `BuilderNode` deliberately has no
  * `position`/selection fields (data layer only); the xyflow `Node<T>` shape
  * carries those canvas concerns. `flow/` owns the bridge between the two.
  */

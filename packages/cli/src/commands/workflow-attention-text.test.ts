@@ -431,8 +431,8 @@ test('a failed observing run names its reason and each way to clear it', () => {
   const block = attentionItemLines(
     {
       ...base,
-      kind: 'observer_failed',
-      ref: 'observer-failed:run-9',
+      kind: 'run_failed',
+      ref: 'run-failed:run-9',
       item: { id: 'i-1', projectKey: 'acme/web', key: 'pr-7' },
       failedIn: { runId: 'run-9', workflow: 'inspect' },
       failed: { error: 'the provider refused the request' },
@@ -440,11 +440,30 @@ test('a failed observing run names its reason and each way to clear it', () => {
     },
     'brief'
   ).join('\n');
-  expect(block).toContain('observer-failed:run-9  observing run failed');
+  expect(block).toContain('run-failed:run-9  run failed');
   expect(block).toContain('item pr-7');
   expect(block).toContain('inspect failed: the provider refused the request');
   for (const clears of ['run --supersedes run-9', 'resume run-9', 'abandon run-9'])
     expect(block).toContain(`archon workflow ${clears}`);
+});
+
+test('a failed run on no item says so and names no item to read', () => {
+  const block = attentionItemLines(
+    {
+      ...base,
+      kind: 'run_failed',
+      ref: 'run-failed:run-10',
+      failedIn: { runId: 'run-10', workflow: 'nightly' },
+      failed: { error: 'exit 1' },
+      checkout: null,
+    },
+    'brief'
+  ).join('\n');
+  expect(block).toContain('run-failed:run-10  run failed');
+  expect(block).toContain('nightly failed: exit 1');
+  expect(block).toContain('it ran on no item');
+  expect(block).not.toContain('--item-of');
+  expect(block).toContain('archon workflow resume run-10');
 });
 
 test('a stopped item names its stage and outcome, and its commands work from any directory', () => {

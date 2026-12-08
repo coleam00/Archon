@@ -9,9 +9,11 @@ import {
 } from '@archon/provider-contract';
 
 import type { MessageChunk, ResultChunk, TokenUsage } from '../../types';
-import { failureResult, unknownFailureResult } from '../../shared/failure';
+import { failureResult } from '../../shared/failure';
 import type { PiExtensionTurn } from './extension-error-broker';
 import { failureClassFromMessage } from './failure-class';
+import { tryParseStructuredOutput } from '../../shared/structured-output';
+import { settlesWithin } from '../../shared/settles-within';
 
 let cachedLog: ReturnType<typeof createLogger> | undefined;
 function getLog(): ReturnType<typeof createLogger> {
@@ -266,7 +268,8 @@ export function buildResultChunk(
     // rather than a silent success so orchestrators don't treat a broken
     // session as a clean completion.
     getLog().warn('pi.event-bridge.result_missing_assistant_message');
-    return unknownFailureResult(
+    return failureResult(
+      'unknown',
       'missing_assistant_message',
       'Pi ended the turn without an assistant message'
     );
@@ -297,12 +300,6 @@ export function buildResultChunk(
   }
   return chunk;
 }
-
-// Structured-output parsing is shared across providers. Import once for local
-// use and re-export so existing callers and tests keep their import path
-// stable; new providers should import from `../../shared/structured-output`.
-import { tryParseStructuredOutput } from '../../shared/structured-output';
-export { tryParseStructuredOutput };
 
 /**
  * Pure mapper from Pi's `AgentSessionEvent` → zero-or-more Archon `MessageChunk`s.
@@ -469,19 +466,6 @@ export interface BridgeNotifier {
  * resumes. Bounded because a wedged session never answers `abort()` (#1561).
  */
 const ABORT_SETTLE_MS = 2_000;
-
-/** Whether `promise` settled within `ms`. */
-async function settlesWithin(promise: Promise<void>, ms: number): Promise<boolean> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const settled = await Promise.race([
-    promise.then(() => true),
-    new Promise<boolean>(resolve => {
-      timer = setTimeout(() => resolve(false), ms);
-    }),
-  ]);
-  clearTimeout(timer);
-  return settled;
-}
 
 /**
  * Bridge a Pi `AgentSession` into Archon's `AsyncGenerator<MessageChunk>` contract.

@@ -287,7 +287,7 @@ function commonRunOptions(
   onExecutionClaimed: OnExecutionClaimed
 ): CommonRunOptions {
   const { request, admission, codebase, workspace, codebaseDefaultBranch } = launch;
-  // Container run context for the engine (Phase C): the write-back backend port +
+  // Container run context for the engine: the write-back backend port +
   // env id + policy. The executor drives suspend-on-pause and the write-back gate
   // through this. Absent for host/in-place runs.
   const container = ownedContainer(workspace);

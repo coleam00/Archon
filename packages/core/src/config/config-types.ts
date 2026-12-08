@@ -177,7 +177,7 @@ export type { RawAliasesConfig, RawTiersConfig };
  *
  * Community providers should NOT be added here — they live behind the
  * generic `[string]` index. Adding a new community provider must not
- * require a core-package type change; that's the whole point of Phase 2.
+ * require a core-package type change.
  */
 export type AssistantDefaultsConfig = ProviderDefaultsMap & {
   claude?: ClaudeProviderDefaults;

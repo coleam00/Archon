@@ -40,7 +40,7 @@ export interface AttentionScope {
  */
 export function scopedRunOf(item: AttentionQueueItem): string[] {
   if (item.kind === 'stopped') return [item.stoppedIn.runId];
-  return item.kind === 'observer_failed' ? [item.failedIn.runId] : [];
+  return item.kind === 'run_failed' ? [item.failedIn.runId] : [];
 }
 
 /**

@@ -50,8 +50,7 @@ through `store/cache.ts`. Generated API shapes are imported type-only through
 `types/wire.ts`.
 
 The builder's unit tests focus on pure conversions, serialization, history,
-clipboard, and layout logic. `/console/_preview` provides fixture-backed
-visual examples.
+clipboard, and layout logic.
 
 ## Current round-trip limit
 

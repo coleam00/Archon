@@ -1,3 +1,5 @@
+import { onePath } from './checkout-keys';
+import { resolveCheckoutPath } from './checkout-path';
 import { observesItemMetadata } from './schemas/item-role';
 import { CONTAINER_ISOLATION_MARKER, ISOLATION_ENV_ID_METADATA_KEY } from './schemas/run-metadata';
 import { isWorkflowExecutionInterruption } from './execution-interruption';
@@ -6,7 +8,6 @@ import {
   currentExecutionOwner,
   executionClaim,
   movedCheckoutRefusal,
-  recordedSpelling,
   type CheckoutClaimedRun,
 } from './store';
 import { captureWorkflowTerminal, createLogger } from '@archon/paths';
@@ -352,8 +353,9 @@ async function claimPendingRun(
   { onExecutionClaimed, noWait, refuseHeldCheckout, callerRunId }: ExecuteWorkflowOptions
 ): Promise<RunPhase<{ sample: CheckoutSample } & Pick<CheckoutClaimedRun, 'checkoutShared'>>> {
   // Decided before any wait: a run that recorded another checkout can never start here.
-  const claimPath = await recordedSpelling(workflowRun, cwd);
-  const moved = movedCheckoutRefusal(workflowRun, claimPath);
+  const at = await resolveCheckoutPath(deps.store, cwd, workflowRun.working_path);
+  const claimPath = at.path;
+  const moved = movedCheckoutRefusal(workflowRun, claimPath, at);
   if (moved)
     return {
       stopped: true,
@@ -370,7 +372,11 @@ async function claimPendingRun(
   );
   if (refused) return { stopped: true, result: refused };
   const claim: { run?: CheckoutClaimedRun | null; error?: unknown } = {};
-  const use = { ...checkoutUse(workflow), ...(callerRunId === undefined ? {} : { callerRunId }) };
+  const use = {
+    ...checkoutUse(workflow),
+    spellings: at.spellings,
+    ...(callerRunId === undefined ? {} : { callerRunId }),
+  };
   // A checkout is held until its holder ends, so while that run is live and this start still
   // pending there is nothing to ask the claim, which takes the admission lock.
   let heldCheckout: { holderRunId: string; hold: StartHold } | undefined;
@@ -666,11 +672,12 @@ async function recordCheckoutSharing(
   cwd: string,
   workflowRun: WorkflowRun
 ): Promise<WorkflowExecutionResult | undefined> {
-  const fanOut = fanOutOf(workflowRun, cwd);
+  const fanOut = fanOutOf(workflowRun, onePath(cwd));
   if (!fanOut) return undefined;
   try {
     for (const peer of await deps.store.findChildRuns(fanOut.parentRunId)) {
-      if (peer.id === workflowRun.id || fanOutOf(peer, cwd)?.nodeId !== fanOut.nodeId) continue;
+      if (peer.id === workflowRun.id || fanOutOf(peer, onePath(cwd))?.nodeId !== fanOut.nodeId)
+        continue;
       for (const [runId, siblingId] of [
         [workflowRun.id, peer.id],
         [peer.id, workflowRun.id],

@@ -1,7 +1,7 @@
 /**
  * Variant registry — the single source mapping each `VariantId` to its label,
  * default factory, conversion functions, and capabilities. Consumed by `model/`
- * (round-trip) and, later, PR-2's node palette.
+ * (round-trip) and the node palette.
  *
  * Two dispatch helpers (`variantDataFromDag`, `nodeDataToDag`) sit alongside the
  * registry object because a union-typed call through the registry index is not

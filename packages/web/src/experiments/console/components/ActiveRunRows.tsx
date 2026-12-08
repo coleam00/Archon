@@ -173,9 +173,8 @@ function ActiveRunRow({
   const activity = runActivity(run, now);
   const quietMinutes = activity?.kind === 'quiet' ? activity.minutes : null;
   const amber = quietMinutes !== null || isStalled(run);
-  const canOpen = !run.id.startsWith('demo-');
   const open = (): void => {
-    if (canOpen) navigate(runDetailPath(run));
+    navigate(runDetailPath(run));
   };
   return (
     <div
@@ -186,22 +185,16 @@ function ActiveRunRow({
       style={{ borderColor: 'var(--border)' }}
     >
       <div
-        role={canOpen ? 'button' : undefined}
-        tabIndex={canOpen ? 0 : undefined}
+        role="button"
+        tabIndex={0}
         onClick={open}
-        onKeyDown={
-          canOpen
-            ? (e): void => {
-                if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
-                  e.preventDefault();
-                  open();
-                }
-              }
-            : undefined
-        }
-        className={`${ROW_GRID} min-h-10.5 py-2 text-console-12 transition-colors hover:bg-surface-hover ${
-          canOpen ? 'cursor-pointer focus-visible:outline-none' : ''
-        }`}
+        onKeyDown={(e): void => {
+          if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
+            e.preventDefault();
+            open();
+          }
+        }}
+        className={`${ROW_GRID} min-h-10.5 py-2 text-console-12 transition-colors hover:bg-surface-hover cursor-pointer focus-visible:outline-none`}
       >
         <span className="flex w-3.5 justify-center">
           <RunStatusDot run={run} isLive={isLive} quiet={amber} />

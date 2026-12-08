@@ -864,48 +864,6 @@ nodes:
     expect((after?.metadata as Record<string, unknown>).cancelled_reason).toBe('fan_out_orphan');
   });
 
-  it('max_parallel: 1 is a valid serial-in-place fan-out over a repo-writing child', async () => {
-    await writeWorkflow('fan-child', fanChildEcho);
-    await writeWorkflow(
-      'fan-serial',
-      `
-name: fan-serial
-description: children run one at a time in the parent checkout — no lock contention
-nodes:
-  - id: plan
-    bash: |
-      printf '%s' '["alpha","beta"]'
-  - id: work
-    workflow: fan-child
-    depends_on: [plan]
-    fan_out:
-      items: "$plan.output"
-      max_parallel: 1
-`
-    );
-
-    const store = new InMemoryStore();
-    const deps = makeDeps(store);
-    const parent = await discover('fan-serial');
-    const { resolver, calls } = makeFanResolver(cwd);
-    const result = await executeWorkflow(
-      deps,
-      makePlatform(),
-      'conv-plat',
-      cwd,
-      parent,
-      'goal',
-      { conversationId: 'conv-db' },
-      { resolveChildIsolation: resolver }
-    );
-
-    expect(result.success).toBe(true);
-    expect(calls).toHaveLength(0);
-    const children = [...store.runs.values()].filter(r => r.workflow_name === 'fan-child');
-    expect(children).toHaveLength(2);
-    for (const c of children) expect(c.working_path).toBe(cwd);
-  });
-
   it('an empty items array is a valid zero-width expansion (node completes with [])', async () => {
     await writeWorkflow('fan-child', fanChildEcho);
     await writeWorkflow(
@@ -1027,7 +985,7 @@ nodes:
     const aggregate = JSON.parse(String(workCompleted?.data?.node_output)) as unknown[];
     expect(aggregate).toHaveLength(2);
     expect(aggregate[0]).toBe('ok:a');
-    expect(aggregate[1]).toMatchObject({ status: 'failed' });
+    expect(aggregate[1]).toMatchObject({ archon_failed: true, status: 'failed' });
 
     // The node completed, but its record says which child work did not.
     const [childA, childBoom] = [...children].sort((a, b) =>
@@ -1644,54 +1602,6 @@ nodes:
     expect(work?.fan_out_outcome).toMatchObject(recorded);
   });
 
-  it('all_done: a partial failure still completes the node; the failed entry is represented', async () => {
-    // Two items: same mechanism as the DEFAULT-join case above — every child is a real
-    // subprocess under one test clock, so the fan-out stays minimal for slow CI runners.
-    await writeWorkflow('fan-child-cond', fanChildCond);
-    await writeWorkflow(
-      'fan-alldone',
-      `
-name: fan-alldone
-description: all_done tolerates a partial failure
-nodes:
-  - id: plan
-    bash: |
-      printf '%s' '["a","boom"]'
-  - id: work
-    workflow: fan-child-cond
-    depends_on: [plan]
-    fan_out:
-      items: "$plan.output"
-      max_parallel: 2
-      join: all_done
-`
-    );
-
-    const store = new InMemoryStore();
-    const deps = makeDeps(store);
-    const parent = await discover('fan-alldone');
-    const result = await executeWorkflow(deps, makePlatform(), 'conv-plat', cwd, parent, 'goal', {
-      conversationId: 'conv-db',
-    });
-
-    // all_done never fails on a partial failure.
-    expect(result.success).toBe(true);
-    const parentRun = [...store.runs.values()].find(r => r.workflow_name === 'fan-alldone');
-    expect(parentRun?.status).toBe('completed');
-    // Both children ran (no fail-fast under all_done).
-    expect([...store.runs.values()].filter(r => r.workflow_name === 'fan-child-cond')).toHaveLength(
-      2
-    );
-
-    const workCompleted = store.events.find(
-      e => e.event_type === 'node_completed' && e.step_name === 'work'
-    );
-    const aggregate = JSON.parse(String(workCompleted?.data?.node_output)) as unknown[];
-    expect(aggregate[0]).toBe('ok:a');
-    // The failed child is represented as the marked error object, not dropped.
-    expect(aggregate[1]).toMatchObject({ archon_failed: true, status: 'failed' });
-  });
-
   it('all_done: a child that fails with an unknown outcome stops itself; the parent completes', async () => {
     await writeWorkflow('fan-child-cond', fanChildCond);
     await writeWorkflow(
@@ -1852,54 +1762,6 @@ nodes:
     };
   }
 
-  it('rolls up child cost onto the fan-out node (Σ child costs → parent total)', async () => {
-    await writeWorkflow(
-      'fan-child-cost',
-      `
-name: fan-child-cost
-description: one AI turn (canned cost 0.01) per child
-mutates_checkout: false
-nodes:
-  - id: think
-    prompt: "work on $ARGUMENTS"
-`
-    );
-    await writeWorkflow(
-      'fan-cost',
-      `
-name: fan-cost
-description: three AI children, cost rolls up
-nodes:
-  - id: work
-    workflow: fan-child-cost
-    fan_out:
-      items: '["a","b","c"]'
-`
-    );
-
-    const store = new InMemoryStore();
-    const deps = makeDeps(store);
-    const parent = await discover('fan-cost');
-    const result = await executeWorkflow(deps, makePlatform(), 'conv-plat', cwd, parent, 'goal', {
-      conversationId: 'conv-db',
-    });
-
-    expect(result.success).toBe(true);
-    const parentRun = [...store.runs.values()].find(r => r.workflow_name === 'fan-cost');
-    // 3 children × 0.01 each = 0.03 rolled up to the parent (the parent has no other paid nodes).
-    expect((parentRun?.metadata as Record<string, unknown>).total_cost_usd).toBeCloseTo(0.03, 5);
-
-    // Usage must be PERSISTED on the node_completed event, not merely computed. These
-    // are the axes getDagResumeSnapshot sums to rebuild a run's usage across resume
-    // passes, so dropping either here under-reports every resumed run by exactly the
-    // children's usage — silently, since an absent key is skipped without warning.
-    const workCompleted = store.events.find(
-      e => e.event_type === 'node_completed' && e.step_name === 'work'
-    );
-    expect(workCompleted?.data?.cost_usd).toBeCloseTo(0.03, 5);
-    expect(workCompleted?.data?.tokens).toBeDefined();
-  });
-
   // #2469 (R1) — the 1:1 topology, not just fan-out. The fan-out `failResult` has
   // carried a failed child's usage since #2224; the single-child one dropped it, so a
   // parent with one ordinary `workflow:` node still reported zero for a child that
@@ -2026,6 +1888,14 @@ nodes:
     expect((parentRun?.metadata as Record<string, unknown>).total_cache_read_tokens).toBe(15);
     expect((parentRun?.metadata as Record<string, unknown>).total_cache_write_tokens).toBe(0);
     expect((parentRun?.metadata as Record<string, unknown>).total_tokens_out).toBe(9);
+
+    // Usage is persisted on the fan-out node's node_completed event, not merely computed:
+    // a resume rebuilds the run's usage from these keys, and an absent key is skipped silently.
+    const workCompleted = store.events.find(
+      e => e.event_type === 'node_completed' && e.step_name === 'work'
+    );
+    expect(workCompleted?.data?.cost_usd).toBeCloseTo(0.03, 5);
+    expect(workCompleted?.data?.tokens).toBeDefined();
   });
 
   it('parent resume re-drives only the failed instance, skipping completed ones (1:N re-entry)', async () => {

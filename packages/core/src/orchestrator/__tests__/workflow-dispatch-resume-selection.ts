@@ -1,3 +1,4 @@
+import { resolve } from 'node:path';
 import { expect, mock, spyOn, test } from 'bun:test';
 import {
   DEFAULT_PROVIDER_CAPS,
@@ -396,7 +397,11 @@ export function registerResumeSelectionTests(fixture: ReturnType<typeof setupRou
       expect.anything(),
       expect.objectContaining({ id: 'old-run' }),
       undefined,
-      { mutatesCheckout: true, workingPath: '/repos/test-repo/worktrees/old' }
+      // The engine records the path in canonical form (`resolveCheckoutPath`).
+      expect.objectContaining({
+        mutatesCheckout: true,
+        workingPath: resolve('/repos/test-repo/worktrees/old'),
+      })
     );
     expect(mockExecuteWorkflow).toHaveBeenCalled();
     const callArgs = mockExecuteWorkflow.mock.calls[0] as unknown[];
@@ -737,7 +742,11 @@ export function registerResumeSelectionTests(fixture: ReturnType<typeof setupRou
       expect.anything(),
       expect.objectContaining({ id: requestedRun.id }),
       undefined,
-      { mutatesCheckout: true, workingPath: '/repos/test-repo/worktrees/feature' }
+      // The engine records the path in canonical form (`resolveCheckoutPath`).
+      expect.objectContaining({
+        mutatesCheckout: true,
+        workingPath: resolve('/repos/test-repo/worktrees/feature'),
+      })
     );
   });
 }

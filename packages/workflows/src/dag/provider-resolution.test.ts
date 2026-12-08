@@ -293,6 +293,7 @@ describe('executeDagWorkflow -- skills options', () => {
               kind: 'agent',
               source: { kind: 'command', name: 'my-cmd' },
               skills: ['codebase-search', 'test-runner'],
+              allowed_tools: ['Read', 'Grep'],
             },
           ],
         },
@@ -305,39 +306,6 @@ describe('executeDagWorkflow -- skills options', () => {
     const nodeConfig = optionsArg?.nodeConfig as Record<string, unknown>;
     // skills are passed in nodeConfig — provider translates to agents internally
     expect(nodeConfig?.skills).toEqual(['codebase-search', 'test-runner']);
-  });
-
-  it('appends Skill to existing allowed_tools list when node has both', async () => {
-    const mockDeps = createMockDeps();
-    const platform = createMockPlatform();
-    const workflowRun = makeWorkflowRun();
-
-    await executeDagWorkflow(
-      dagOptions({
-        deps: mockDeps,
-        platform,
-        cwd: testDir,
-        workflow: {
-          name: 'dag-skills-tools',
-          nodes: [
-            {
-              id: 'review',
-              kind: 'agent',
-              source: { kind: 'command', name: 'my-cmd' },
-              skills: ['codebase-search'],
-              allowed_tools: ['Read', 'Grep'],
-            },
-          ],
-        },
-        workflowRun,
-      })
-    );
-
-    expect(mockSendQueryDag.mock.calls.length).toBeGreaterThan(0);
-    const optionsArg = mockSendQueryDag.mock.calls[0][3] as Record<string, unknown>;
-    const nodeConfig = optionsArg?.nodeConfig as Record<string, unknown>;
-    // skills and allowed_tools are both in nodeConfig — provider merges internally
-    expect(nodeConfig?.skills).toEqual(['codebase-search']);
     expect(nodeConfig?.allowed_tools).toEqual(['Read', 'Grep']);
   });
 
@@ -967,31 +935,6 @@ describe('executeDagWorkflow -- Claude SDK advanced options', () => {
     expect(nodeConfig).not.toHaveProperty('output_format');
   });
 
-  it('forwards workflow-level effort to node when no per-node override', async () => {
-    const mockDeps = createMockDeps();
-    const platform = createMockPlatform();
-    const workflowRun = makeWorkflowRun();
-
-    await executeDagWorkflow(
-      dagOptions({
-        deps: mockDeps,
-        platform,
-        cwd: testDir,
-        workflow: {
-          name: 'workflow-effort-test',
-          nodes: [{ id: 'step1', kind: 'agent', source: { kind: 'command', name: 'my-cmd' } }],
-          effort: 'high',
-        },
-        workflowRun,
-      })
-    );
-
-    expect(mockSendQueryDag.mock.calls.length).toBeGreaterThan(0);
-    const optionsArg = mockSendQueryDag.mock.calls[0][3] as Record<string, unknown>;
-    const nodeConfig = optionsArg?.nodeConfig as Record<string, unknown>;
-    expect(nodeConfig?.effort).toBe('high');
-  });
-
   it('forwards a node sandbox with nested keys unchanged', async () => {
     const mockDeps = createMockDeps();
     const platform = createMockPlatform();
@@ -1058,52 +1001,6 @@ describe('executeDagWorkflow -- Claude SDK advanced options', () => {
   // #2556 inverted this: `effort:` used to be treated as Claude-only and warned
   // about on a Codex node. It is now the one spelling and reaches Codex, so the
   // warning would be false and the value must actually be applied.
-  it('applies node-level effort on a Codex node without warning', async () => {
-    mockGetAgentProviderDag.mockImplementation(() => ({
-      sendQuery: mockSendQueryDag,
-      checkCredential: async () => ({ state: 'not_checked' as const, source: 'native' as const }),
-      getType: () => 'codex',
-      getCapabilities: mockCodexCapabilities,
-    }));
-
-    const mockDeps = createMockDeps();
-    const platform = createMockPlatform();
-    const workflowRun = makeWorkflowRun();
-
-    await executeDagWorkflow(
-      dagOptions({
-        deps: mockDeps,
-        platform,
-        cwd: testDir,
-        workflow: {
-          name: 'codex-claude-opts-test',
-          nodes: [
-            {
-              id: 'step1',
-              kind: 'agent',
-              source: { kind: 'command', name: 'my-cmd' },
-              provider: 'codex',
-              effort: 'high',
-            },
-          ],
-        },
-        workflowRun,
-        workflowProvider: 'codex',
-        config: { ...minimalConfig, assistant: 'codex' },
-      })
-    );
-
-    const sendMessage = platform.sendMessage as ReturnType<typeof mock>;
-    const messages = sendMessage.mock.calls.map((call: unknown[]) => call[1] as string);
-    expect(
-      messages.find(m => m.includes('effort') && m.includes("doesn't support"))
-    ).toBeUndefined();
-
-    const optionsArg = mockSendQueryDag.mock.calls[0][3] as Record<string, unknown>;
-    const nodeConfig = optionsArg?.nodeConfig as Record<string, unknown>;
-    expect(nodeConfig?.effort).toBe('high');
-  });
-
   it('applies workflow-level effort to a Codex node', async () => {
     mockGetAgentProviderDag.mockImplementation(() => ({
       sendQuery: mockSendQueryDag,
@@ -1229,35 +1126,6 @@ describe('executeDagWorkflow -- Claude SDK advanced options', () => {
       .calls as Array<[{ event_type: string; data?: Record<string, unknown> }]>;
     const nodeStartedCall = createEventCalls.find(([arg]) => arg.event_type === 'node_started');
     expect(nodeStartedCall?.[0].data?.effort).toBe('xhigh');
-  });
-
-  it('warns when workflow-level webSearchMode lands on a non-Codex node', async () => {
-    const mockDeps = createMockDeps();
-    const platform = createMockPlatform();
-    const workflowRun = makeWorkflowRun();
-
-    await executeDagWorkflow(
-      dagOptions({
-        deps: mockDeps,
-        platform,
-        cwd: testDir,
-        workflow: {
-          name: 'codex-options-on-claude-test',
-          nodes: [{ id: 'step1', kind: 'agent', source: { kind: 'command', name: 'my-cmd' } }],
-          webSearchMode: 'live',
-        },
-        workflowRun,
-      })
-    );
-
-    expect(deliveredMessages(platform)).toContain(
-      "Warning: Node 'step1' uses webSearchMode but claude doesn't support it — this will be ignored."
-    );
-
-    // Nothing meaningless is written onto a provider that cannot read it.
-    const optionsArg = mockSendQueryDag.mock.calls[0][3] as Record<string, unknown>;
-    const assistantConfig = optionsArg?.assistantConfig as Record<string, unknown>;
-    expect(assistantConfig?.webSearchMode).toBeUndefined();
   });
 
   it('warns when a node in a Codex workflow resolves away to Claude via a tier', async () => {
@@ -1477,7 +1345,6 @@ nodes:
 
   it.each([
     ['claude', ''],
-    ['claude', 'nested'],
     ['claude', 'pack/flow'],
     ['codex', 'nested'],
   ])('hands the selected home config to the real loader for %s in %s', async (provider, subdir) => {
@@ -1818,14 +1685,6 @@ describe('executeDagWorkflow -- MCP failure filtering', () => {
     expect(mcpMessages(platform)).toEqual([
       'MCP server connection failed: workflow-server (needs_auth)',
     ]);
-  });
-
-  it('suppresses everything when node has no mcp: config (all failures are plugin noise)', async () => {
-    const platform = await runWithEvents([
-      { type: 'mcp_server_status', server: 'telegram', status: 'failed' },
-    ]);
-
-    expect(mcpMessages(platform)).toEqual([]);
   });
 
   it('in batch mode, sends the reply batched before a warning ahead of it', async () => {

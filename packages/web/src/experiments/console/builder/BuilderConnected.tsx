@@ -1,6 +1,5 @@
 /**
- * Connected workflow builder route (PR-3). Replaces the fixture-backed
- * `BuilderRoute`: it resolves a `:name` param + the selected project (`cwd`),
+ * Connected workflow builder route: it resolves a `:name` param + the selected project (`cwd`),
  * loads a real workflow via the `loadWorkflow` skill verb, renders the
  * controlled `BuilderPage`, and persists edits through `saveWorkflow` with full
  * create / rename / delete. Bundled workflows open read-only and Save-as writes
@@ -11,7 +10,7 @@
  * unavailable. We use `beforeunload` (reload/close) plus a
  * `confirmIfDirty` wrapper around this header's OWN navigation controls. The
  * browser Back button and `ProjectRail` clicks are NOT intercepted — a known
- * limitation; a data-router migration is out of scope for PR-3.
+ * limitation until the app moves to a data router.
  *
  * House rules: no `console.*`; all failures surface as `Issue[]` in the panel.
  */

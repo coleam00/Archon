@@ -37,7 +37,7 @@ import type {
 import type { AttentionAnswer } from './schemas/run-wait';
 import type { ItemWait, ItemWaitsWithdrawResult, StoredItemWait } from './schemas/item-wait';
 import type { AttentionAnswerWrite, AttentionLabelWrite } from './store/attention-writes';
-import type { CheckoutClaimedRun, CheckoutUse } from './store/checkout-claim';
+import type { CheckoutClaimedRun, CheckoutUse, ICheckoutPathStore } from './store/checkout-claim';
 import type { WorkflowResumeCursor } from './store/continuation-cursors';
 import type { IWorkflowEventFeed } from './store/event-feed';
 import type {
@@ -167,6 +167,7 @@ export interface IWorkflowRunNodeSessionStore {
 export interface IWorkflowStore
   extends IRunTreeStore,
     IRunResumeStore,
+    ICheckoutPathStore,
     IMetricRecordStore,
     IWorkflowRunNodeSessionStore,
     IResourceStartStore,
@@ -422,13 +423,12 @@ export interface IWorkflowStore
    */
   listStoppedItemRuns(scope?: StoppedItemRunsScope): Promise<AttentionRead<WorkflowRun>[]>;
   /**
-   * The failed top-level runs that observe their item and recorded so when they failed
-   * (`observerFailedMetadata`), oldest first, while no later run of the same workflow exists on
-   * the item and no resume is scheduled. A run whose outcome is unknown is a stop
-   * (`listStoppedItemRuns`) and not listed here. With `runIds`, only those among them. A store
-   * without items has none.
+   * The failed top-level runs that recorded a failure stopping no item (`runFailedMetadata`),
+   * oldest first, while no later run of the same work exists and no resume is scheduled. An
+   * unknown outcome is a stop (`listStoppedItemRuns`), not listed here. With `runIds`, only
+   * those among them. A store without items has none.
    */
-  listFailedObserverRuns(runIds?: readonly string[]): Promise<AttentionRead<WorkflowRun>[]>;
+  listRunFailures(runIds?: readonly string[]): Promise<AttentionRead<WorkflowRun>[]>;
   /** `pending`, `running` or `paused` runs, sub-runs included, oldest first; see `OwnerObserver`. */
   listUnfinishedRuns(): Promise<AttentionRead<WorkflowRun>[]>;
   deleteOldWorkflowRuns(olderThanDays: number): Promise<{ runs: DeletedWorkflowRun[] }>;
@@ -508,15 +508,14 @@ export interface IWorkflowStore
     item_key?: string;
   }): Promise<WorkflowRun>;
   /**
-   * Fresh execution must win this pending-to-running CAS before doing any work.
-   * `workingPath` is the checkout the run will use; the claim decides it for a row created
-   * without one and records it (`CheckoutUse`). The claim records the calling process as the run's execution
-   * owner (`currentExecutionOwner`). A store with items throws `WorkflowItemHeldError`,
-   * writing nothing, while another run of the run's workflow holds its item (`holdsItem`).
-   * A store with the install hold throws `InstallHeldError`, writing nothing, while the hold
-   * is set and nothing admitted the run (a top-level run with no start request). It throws
-   * `CheckoutHeldError`, writing nothing, while another run holds the checkout
-   * (`decideCheckout`); an admitted run already holds the one it recorded.
+   * Fresh execution must win this pending-to-running CAS before doing any work. `workingPath`
+   * is the checkout the run will use (`resolveCheckoutPath`); the claim decides it for a row
+   * created without one and records it (`CheckoutUse`), with the calling process as the run's
+   * execution owner (`currentExecutionOwner`). Each refusal writes nothing: with items, it
+   * throws `WorkflowItemHeldError` while another run of the workflow holds the run's item
+   * (`holdsItem`); with the install hold, `InstallHeldError` while the hold is set and nothing
+   * admitted the run (a top-level run with no start request); and `CheckoutHeldError` while
+   * another run holds the checkout (`decideCheckout`). An admitted run holds the one it recorded.
    */
   claimPendingWorkflowRun(
     id: string,

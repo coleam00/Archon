@@ -2,9 +2,6 @@
  * The server's reach into the forge seam: where it finds forge plugins and config, and the one
  * read the console needs, whether a change merged. Plugins are found as the CLI finds them,
  * through `hostForgeDiscovery`.
- *
- * Imports only `@archon/forge` and `@archon/paths`, never this package's index, so a host
- * can load it without the chat adapters.
  */
 import { readForgeBlock } from '@archon/core/config/config-file';
 import { randomUUID } from 'node:crypto';

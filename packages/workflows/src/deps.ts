@@ -33,14 +33,10 @@ import type { JsonValue } from './output-ref';
 import type { OutcomeForm } from './completed-outcome';
 import type {
   IAgentProvider,
-  MessageChunk,
   ProviderChunk,
   ProviderEvent,
-  TokenUsage,
   SendQueryOptions,
-  NodeConfig,
   ProviderDefaultsMap,
-  ProviderCapabilities,
 } from '@archon/provider-contract';
 import type { UserAiPrefsLayer } from './base-ai-profile';
 import type { RawAliasesConfig, RawTiersConfig } from './model-validation';
@@ -57,20 +53,6 @@ export const MANAGED_PROVIDER_CREDENTIAL_RELATIVE_PATHS = [
   LEGACY_CODEX_AUTH_JSON_RELATIVE_PATH,
   PI_AUTH_JSON_RELATIVE_PATH,
 ] as const;
-
-// Re-export provider types so existing workflow engine consumers don't break
-export type {
-  IAgentProvider,
-  MessageChunk,
-  TokenUsage,
-  SendQueryOptions,
-  NodeConfig,
-  ProviderDefaultsMap,
-  ProviderCapabilities,
-};
-
-// Backwards compat alias — deprecated, prefer direct import from @archon/provider-contract
-export type WorkflowTokenUsage = TokenUsage;
 
 // ---------------------------------------------------------------------------
 // Platform message metadata
