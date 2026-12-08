@@ -43,7 +43,6 @@ export { resolveFolderBackend } from './backend-router';
 export { ContainerBackend } from './backends/container';
 
 // --- Container backend primitives (docker CLI wrapper) ---
-export { dockerCli } from './container/docker-exec';
 export type { DockerRunner } from './container/docker-exec';
 
 // --- Store ---
