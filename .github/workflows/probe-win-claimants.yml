@@ -1,0 +1,19 @@
+name: probe-win-claimants
+on:
+  push:
+    branches: ['probe/win-tree-claimants']
+jobs:
+  probe:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.4.5'
+      - name: Orphan census
+        run: bun probe/orphans.ts
+      - name: Claimants with windowsHide
+        run: bun probe/claimants.ts hide 300
+      - name: Claimants without windowsHide
+        run: bun probe/claimants.ts show 100
