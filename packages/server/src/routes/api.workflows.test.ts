@@ -114,6 +114,7 @@ mock.module('@archon/workflows/command-validation', () => {
       if (segments.length > 2) return false;
       return segments.every(isValidCommandName);
     }),
+    WORKFLOW_NAME_RULE: 'mock workflow name rule',
   };
 });
 mock.module('@archon/workflows/defaults', () => ({
