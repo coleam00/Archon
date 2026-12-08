@@ -433,27 +433,39 @@ export function registerIncludeResumeTests(fixture: ReturnType<typeof setupInclu
     expect(reused).not.toContain('down__strict');
   });
 
-  it('fails a cached block entry when its include gate reads a structured field', async () => {
-    const { events } = await fixture.executeExpanded(
-      fixture.expandedStructuredGateNodes(),
-      'inc-resume-structured-gate',
-      new Map([['review__entry', { output: 'prior entry' }]])
-    );
+  it.each([
+    ['', new Map([['review__entry', { output: 'prior entry' }]])],
+    [
+      ' restored with its gate',
+      new Map([
+        ['gate', { output: '{"route":{"ready":true}}' }],
+        ['review__entry', { output: 'prior entry' }],
+      ]),
+    ],
+  ] as const)(
+    'fails a cached block entry%s when its include gate reads a structured field',
+    async (_case, prior) => {
+      const { events } = await fixture.executeExpanded(
+        fixture.expandedStructuredGateNodes(),
+        'inc-resume-structured-gate',
+        new Map(prior)
+      );
 
-    const entryEvents = events.filter(event => event.step_name === 'review__entry');
-    expect(entryEvents).toHaveLength(1);
-    expect(entryEvents[0]?.event_type).toBe('node_failed');
-    expect(entryEvents[0]?.data?.error).toContain(
-      "Include 'review' (workflow 'structured-gate-block')"
-    );
-    expect(entryEvents[0]?.data?.error).toContain('resolved to an object');
-    expect(
-      events.some(
-        event =>
-          event.step_name === 'review__entry' && event.event_type === 'node_skipped_prior_success'
-      )
-    ).toBe(false);
-  });
+      const entryEvents = events.filter(event => event.step_name === 'review__entry');
+      expect(entryEvents).toHaveLength(1);
+      expect(entryEvents[0]?.event_type).toBe('node_failed');
+      expect(entryEvents[0]?.data?.error).toContain(
+        "Include 'review' (workflow 'structured-gate-block')"
+      );
+      expect(entryEvents[0]?.data?.error).toContain('resolved to an object');
+      expect(
+        events.some(
+          event =>
+            event.step_name === 'review__entry' && event.event_type === 'node_skipped_prior_success'
+        )
+      ).toBe(false);
+    }
+  );
 
   it('emits namespaced step_names and resolves $inc.output to the child terminal node', async () => {
     const mockDeps = createMockDeps();

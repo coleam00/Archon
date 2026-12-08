@@ -385,8 +385,9 @@ export function collectNamedResumeProblems(
 
 /**
  * The providers a run start judges a named resume on. A consumer is judged only when its
- * top-level node can dispatch this pass. A source that can dispatch is judged on its
- * resolved provider; one the plan reuses or replays as failed, on the session it recorded.
+ * top-level node can dispatch this pass. A source's session is the one it recorded when the
+ * plan reuses it, its resolved provider when it runs, and either when it may run, since the
+ * walker can still reuse it once its dependencies' values are known.
  */
 function runStartResumeProviders(
   resolved: ReadonlyMap<DagNode, string>,
@@ -397,16 +398,14 @@ function runStartResumeProviders(
     consumer: ({ consumer }) => (runs(consumer) ? resolved.get(consumer.node) : undefined),
     source: ({ source }) => {
       if (source === undefined) return [];
-      if (runs(source)) {
-        const current = resolved.get(source.node);
-        return current === undefined ? [] : [current];
-      }
+      const fate = continuation?.plan.get(source.root.id) ?? 'run';
       // A body node's session lives under its group's export key, not its own id.
       const recorded =
-        source.root === source.node
+        fate !== 'run' && source.root === source.node
           ? continuation?.nodeSessionHandles.get(source.node.id)?.provider
           : undefined;
-      return recorded === undefined ? [] : [recorded];
+      const current = dispatches(fate) ? resolved.get(source.node) : undefined;
+      return [recorded, current].filter(provider => provider !== undefined);
     },
   };
 }

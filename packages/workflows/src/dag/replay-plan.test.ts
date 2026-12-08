@@ -14,14 +14,45 @@ import {
 import { executeDagWorkflow } from '../dag-executor';
 import { planGraph } from '../graph-plan';
 import { expandWorkflowIncludes } from '../include-expander';
-import { type DagNode, type NodeOutput, dagNodeSchema } from '../schemas';
+import { type DagNode, type NodeOutput, dagNodeSchema, isIncludeDirective } from '../schemas';
 import type { PersistedNodeOutput, PriorFailedNode } from '../store';
 import { scopedCapabilityMismatchMessage } from './provider-resolution';
 import * as replayPlanModule from './replay-plan';
 import { type NodeFate, type ReplayPlan, planReplay } from './replay-plan';
 
-function nodes(raw: unknown[]): DagNode[] {
-  return raw.map(n => dagNodeSchema.parse(n));
+function nodes(raw: readonly unknown[]): DagNode[] {
+  return raw.map(n => {
+    const parsed = dagNodeSchema.parse(n);
+    if (isIncludeDirective(parsed)) throw new Error(`include '${parsed.id}' needs expansion`);
+    return parsed;
+  });
+}
+
+/** `gate`, then an include whose one `entry` node runs only when the gate outputs `run`. */
+function gatedBlock(): { dag: DagNode[]; entry: string } {
+  const child = {
+    name: 'block',
+    description: 'block',
+    nodes: nodes([{ id: 'entry', bash: 'echo e' }]),
+  };
+  const parent = {
+    name: 'parent',
+    description: 'parent',
+    nodes: [
+      { id: 'gate', bash: 'echo gate' },
+      { id: 'review', include: 'block', depends_on: ['gate'], when: "$gate.output == 'run'" },
+    ].map(n => dagNodeSchema.parse(n)),
+  };
+  const { workflows, errors } = expandWorkflowIncludes(
+    new Map([
+      ['block', child],
+      ['parent', parent],
+    ])
+  );
+  expect(errors).toHaveLength(0);
+  // Expansion attaches each node's include boundary; re-parsing would drop it.
+  const dag = [...(workflows.get('parent')?.nodes ?? [])];
+  return { dag, entry: dag.find(n => n.id !== 'gate')?.id ?? '' };
 }
 
 /** Plan a pass after an earlier one completed `completed` (id to output) and failed `failed`. */
@@ -106,28 +137,7 @@ describe('planReplay', () => {
   });
 
   it('may run a completed node whose include boundary is now inactive', () => {
-    const child = {
-      name: 'block',
-      description: 'block',
-      nodes: nodes([{ id: 'entry', bash: 'echo e' }]),
-    };
-    const parent = {
-      name: 'parent',
-      description: 'parent',
-      nodes: nodes([
-        { id: 'gate', bash: 'echo gate' },
-        { id: 'review', include: 'block', depends_on: ['gate'], when: "$gate.output == 'run'" },
-      ]),
-    };
-    const { workflows, errors } = expandWorkflowIncludes(
-      new Map([
-        ['block', child],
-        ['parent', parent],
-      ])
-    );
-    expect(errors).toHaveLength(0);
-    const dag = workflows.get('parent')?.nodes as DagNode[];
-    const entry = dag.find(n => n.id !== 'gate')?.id ?? '';
+    const { dag, entry } = gatedBlock();
 
     expect(plan(dag, { gate: 'skip', [entry]: 'E' })).toEqual({
       gate: 'reuse',
@@ -195,6 +205,7 @@ describe('a continued run executes the plan its preflight checked', () => {
       [agent('a'), agent('b', { depends_on: ['a'] })],
       ['a'],
       [],
+      ['b'],
     ],
     [
       'an always_run node that re-runs with another output, ahead of completed consumers',
@@ -205,32 +216,38 @@ describe('a continued run executes the plan its preflight checked', () => {
       ],
       ['a', 'b', 'c'],
       [],
+      ['a', 'b', 'c'],
     ],
     [
       'a completed always_run consumer',
       [agent('a'), agent('b', { depends_on: ['a'], always_run: true })],
       ['a', 'b'],
       [],
+      ['b'],
     ],
     [
+      // The failed node names skills Codex cannot load: it never dispatches, so run start admits it.
       'a replayed failure ahead of a completed dependent',
       [
-        agent('a'),
+        agent('a', { provider: 'codex', skills: ['review'] }),
         agent('b', { depends_on: ['a'], trigger_rule: 'all_done' }),
         agent('c', { depends_on: ['b'] }),
       ],
       ['b'],
       ['a'],
+      ['c'],
     ],
     [
       'a completed node after a dependency the earlier pass did not complete',
       [agent('a'), agent('b', { depends_on: ['a'] })],
       ['b'],
       [],
+      ['a', 'b'],
     ],
-  ] as const)('%s', async (_case, raw, completed, failed) => {
+  ] as const)('%s', async (_case, raw, completed, failed, expected) => {
     const { plan, dispatched, replayed } = await continueRun([...raw], [...completed], [...failed]);
 
+    expect(dispatched).toEqual([...expected]);
     expect([...plan.keys()].sort()).toEqual(raw.map(n => (n as { id: string }).id).sort());
     for (const id of dispatched)
       expect([id, plan.get(id)]).toEqual([id, expect.stringMatching(/^(run|may_run)$/)]);
@@ -239,6 +256,29 @@ describe('a continued run executes the plan its preflight checked', () => {
       if (fate === 'reuse' || fate === 'replay_failure') expect(dispatched).not.toContain(id);
       if (fate === 'run') expect(dispatched).toContain(id);
     }
+  });
+
+  it('skips a completed node whose include boundary is now inactive, rather than reusing it', async () => {
+    const { dag, entry } = gatedBlock();
+    const store = createMockStore();
+    await executeDagWorkflow(
+      dagOptions({
+        deps: createMockDeps(store),
+        cwd: testDir,
+        workflow: { name: 'parent', nodes: dag },
+        workflowRun: makeWorkflowRun('replay-boundary-run'),
+        priorCompletedNodes: new Map([
+          ['gate', { output: 'skip' }],
+          [entry, { output: 'E' }],
+        ]),
+      })
+    );
+
+    const entryEvents = store.createWorkflowEvent.mock.calls
+      .map(([event]) => event as { event_type: string; step_name?: string })
+      .filter(event => event.step_name === entry)
+      .map(event => event.event_type);
+    expect(entryEvents).toEqual(['node_skipped']);
   });
 
   it('dispatches a may_run consumer whose always_run dependency produced another value', async () => {
@@ -269,6 +309,24 @@ describe('run start checks the nodes a continued run runs', () => {
 
   const mismatched = { provider: 'codex', skills: ['review'] };
 
+  /** Continue `raw` after an earlier pass completed `completed`; expect a refusal that wrote nothing. */
+  async function expectRefused(raw: unknown[], completed: readonly string[], message: string) {
+    const store = createMockStore();
+    await expect(
+      executeDagWorkflow(
+        dagOptions({
+          deps: createMockDeps(store),
+          cwd: testDir,
+          workflow: { name: 'replay-preflight', nodes: nodes(raw) },
+          workflowRun: makeWorkflowRun('replay-preflight-run'),
+          priorCompletedNodes: new Map(completed.map(id => [id, { output: `prior ${id}` }])),
+        })
+      )
+    ).rejects.toThrow(message);
+    expect(mockSendQueryDag).not.toHaveBeenCalled();
+    expect(store.createWorkflowEvent).not.toHaveBeenCalled();
+  }
+
   it.each([
     [
       'a completed always_run node',
@@ -286,22 +344,30 @@ describe('run start checks the nodes a continued run runs', () => {
   ] as const)(
     'refuses %s that cannot load its skills, before any provider call',
     async (_case, raw, completed) => {
-      await expect(
-        executeDagWorkflow(
-          dagOptions({
-            deps: createMockDeps(),
-            cwd: testDir,
-            workflow: { name: 'replay-preflight', nodes: nodes([...raw]) },
-            workflowRun: makeWorkflowRun('replay-preflight-run'),
-            priorCompletedNodes: new Map(completed.map(id => [id, { output: `prior ${id}` }])),
-          })
-        )
-      ).rejects.toThrow(
+      await expectRefused(
+        [...raw],
+        completed,
         scopedCapabilityMismatchMessage([
           { nodeId: 'b', provider: 'codex', capabilities: ['skills'] },
         ])
       );
-      expect(mockSendQueryDag).not.toHaveBeenCalled();
     }
   );
+
+  it('refuses a completed Codex node downstream of an always_run node whose schema strict mode rejects', async () => {
+    await expectRefused(
+      [
+        { id: 'a', bash: 'echo a', always_run: true },
+        {
+          id: 'b',
+          prompt: 'b',
+          provider: 'codex',
+          depends_on: ['a'],
+          output_format: { type: 'object', properties: { note: { type: 'string' } } },
+        },
+      ],
+      ['a', 'b'],
+      "output_format schema strict-mode violation: workflow 'replay-preflight', node 'b'"
+    );
+  });
 });

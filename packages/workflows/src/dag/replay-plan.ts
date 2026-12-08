@@ -132,9 +132,16 @@ function priorFate(
   }
   if (!prior.completedNodes.has(node.id) || node.always_run) return 'run';
   if (!depsFixed) return 'may_run';
-  const boundary = checkComposedBlockBoundaries(node, outputs, prior.inputs, {
-    loopBodyScopes: prior.loopBodyScopes,
-  });
+  let boundary: TriggerRuleDecision;
+  try {
+    boundary = checkComposedBlockBoundaries(node, outputs, prior.inputs, {
+      loopBodyScopes: prior.loopBodyScopes,
+    });
+  } catch {
+    // An entry gate that cannot be evaluated fails the node when the walker admits it,
+    // with its own `node_failed` event; planning only marks it as one that may run.
+    return 'may_run';
+  }
   const fate = priorSuccessFate(
     node,
     boundary,
