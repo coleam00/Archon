@@ -2439,6 +2439,30 @@ describe('validateWorkflowResources — what the run decides about the resolved 
     expect(ignored[0]?.nodeId).toBeUndefined();
   });
 
+  test("the caller's webSearchMode on an included node stays the caller's finding", async () => {
+    const caller = await discover(
+      {
+        'block.yaml': ['name: block', 'description: d', 'nodes:', '  - id: a', '    prompt: a'],
+        'caller.yaml': [
+          'name: caller',
+          'description: d',
+          'webSearchMode: live',
+          'nodes:',
+          '  - id: part',
+          '    include: block',
+        ],
+      },
+      'caller'
+    );
+
+    const issues = await validateWorkflowResources(caller, tmpDir, registry, { aliases }, 'claude');
+
+    const ignored = issues.filter(issue => issue.field === 'webSearchMode');
+    expect(ignored).toHaveLength(1);
+    expect(ignored[0]?.nodeId).toBeUndefined();
+    expect(ignored[0]?.message).not.toContain("'block'");
+  });
+
   test('a caller reports a broken model ref its included workflow declares', async () => {
     const caller = await discover(
       {
