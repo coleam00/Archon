@@ -42,6 +42,7 @@ import {
   TERMINAL_WORKFLOW_STATUSES,
   isResumableRunStatus,
   workflowRunOriginSchema,
+  workflowRunStatusSchema,
   validateWorkflowWaitMetadata,
   type WorkflowRun,
   type WorkflowRunOrigin,
@@ -373,10 +374,14 @@ export async function cancelResumableRunsForConversation(
       }
       if (resumable.length === 0) return [];
 
-      const cancelParams: unknown[] = [conversationId, conversationId];
+      const cancelParams: unknown[] = [
+        conversationId,
+        conversationId,
+        workflowRunStatusSchema.enum.cancelled,
+      ];
       const result = await query(
         `UPDATE remote_agent_workflow_runs
-         SET status = 'cancelled', completed_at = ${dialect.now()}
+         SET status = $3, completed_at = ${dialect.now()}
          WHERE (conversation_id = $1 OR parent_conversation_id = $2)
            AND status IN (${sqlInList(cancelParams, RESUMABLE_WORKFLOW_STATUSES)})`,
         cancelParams

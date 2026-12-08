@@ -300,6 +300,8 @@ async function casResumeRun(
   });
 
   const params: unknown[] = [id, JSON.stringify(metadataPatch), workingPath];
+  // The status the resume sets, and the one an ownerless resume claims the run in.
+  const running = `$${String(params.push(workflowRunStatusSchema.enum.running))}`;
   let resumable: string;
   if (cursor?.kind !== 'ownerless') {
     resumable = `status IN (${sqlInList(params, RESUMABLE_WORKFLOW_STATUSES)})`;
@@ -307,8 +309,8 @@ async function casResumeRun(
     const claim = dialect.jsonText('metadata', EXECUTION_CLAIM_METADATA_KEY);
     resumable =
       cursor.executionClaim === null
-        ? `status = 'running' AND ${claim} IS NULL`
-        : `status = 'running' AND ${claim} = $${String(params.push(cursor.executionClaim))}`;
+        ? `status = ${running} AND ${claim} IS NULL`
+        : `status = ${running} AND ${claim} = $${String(params.push(cursor.executionClaim))}`;
     resumable += ` AND (
          NOT EXISTS (
            SELECT 1 FROM remote_agent_resource_start_requests q
@@ -326,7 +328,7 @@ async function casResumeRun(
   }
   const result = await query(
     `UPDATE remote_agent_workflow_runs
-     SET status = 'running',
+     SET status = ${running},
          completed_at = NULL,
          active_phase_started_at = ${dialect.now()},
          last_activity_at = ${dialect.now()},
