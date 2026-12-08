@@ -662,6 +662,29 @@ describe('installCredentialHelper', () => {
         expect(await Bun.file(askpassMarker).exists()).toBe(false);
         expect(await Bun.file(helperMarker).exists()).toBe(false);
 
+        // Without the server's port, a repository run asks for its own GH_TOKEN, which here is
+        // empty: that helper stops git too.
+        const noPort = { ...host, ARCHON_PORT: '', GH_TOKEN: '' };
+        const startToken = Bun.spawn(
+          ['git', 'ls-remote', `http://127.0.0.1:${github.port}/acme/api.git`],
+          {
+            env: {
+              ...noPort,
+              ...archonCredentialHelperEnv(result.helperPath, 'installation-token', noPort),
+            },
+            stdout: 'pipe',
+            stderr: 'pipe',
+          }
+        );
+        const [startExit, startStderr] = await Promise.all([
+          startToken.exited,
+          new Response(startToken.stderr).text(),
+        ]);
+        expect(startExit).not.toBe(0);
+        expect(startStderr).toContain('archon: no GitHub token for this process');
+        expect(await Bun.file(askpassMarker).exists()).toBe(false);
+        expect(await Bun.file(helperMarker).exists()).toBe(false);
+
         // The same git without Archon's credential falls through, as in the operator's shell.
         const operator = Bun.spawn(
           ['git', 'ls-remote', `http://127.0.0.1:${github.port}/acme/api.git`],

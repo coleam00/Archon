@@ -16,7 +16,7 @@ const archonHelper = expect.stringMatching(
 
 /** Without the server's port, a repository run's git asks for its own start-time token. */
 const startTokenHelper = expect.stringMatching(
-  /'credential\.https:\/\/[^']+\.helper=' 'credential\.https:\/\/[^']+\.helper=!f\(\) \{ test "\$1" = get && test -n "\$GH_TOKEN"/
+  /'credential\.https:\/\/[^']+\.helper=' 'credential\.https:\/\/[^']+\.helper=!f\(\) \{ test "\$1" = get \|\| exit 0; test -n "\$GH_TOKEN"/
 );
 
 describe('gh shim activation', () => {

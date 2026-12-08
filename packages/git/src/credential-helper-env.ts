@@ -31,11 +31,12 @@ export function appendGitConfigParameters(
 /**
  * A helper that serves GH_TOKEN as read when git runs; the token never enters the
  * config. It answers only `get`, so git's `store` and `erase` never write the user's
- * token into another helper's store, and with an empty GH_TOKEN it answers nothing,
- * so git fails rather than falling back.
+ * token into another helper's store. With an empty GH_TOKEN it stops git (`quit=1`), so git
+ * fails rather than asking an askpass program or the terminal, which would answer as the
+ * operator.
  */
 export const GH_TOKEN_HELPER =
-  '!f() { test "$1" = get && test -n "$GH_TOKEN" || exit 0; echo username=x-access-token; echo "password=$GH_TOKEN"; }; f';
+  '!f() { test "$1" = get || exit 0; test -n "$GH_TOKEN" || { echo "archon: no GitHub token for this process" >&2; echo quit=1; exit 0; }; echo username=x-access-token; echo "password=$GH_TOKEN"; }; f';
 
 /** The git config value that runs the helper script at `helperPath`, quoted for git's shell. */
 export function credentialHelperCommand(helperPath: string): string {
