@@ -119,7 +119,7 @@ describe('run-id prefix resolution (short ids from `workflow runs`)', () => {
         find.mockClear();
         find.mockResolvedValueOnce([]).mockResolvedValueOnce(matches);
         await expect(resolveRunIdArg(host, undashedId, '/repo')).rejects.toThrow(
-          ' in this project.'
+          ' in this project'
         );
         expect(find.mock.calls).toEqual([
           [undashedId, 'cb-1'],
@@ -190,7 +190,7 @@ describe('run-id prefix resolution (short ids from `workflow runs`)', () => {
       expect(host.deps.store.getWorkflowRun).not.toHaveBeenCalled();
       find.mockResolvedValueOnce([run, { ...run, id: FULL_ID + '-other' }]);
       await expect(resolveRunIdArg(host, '0b1ee8da', '/repo')).rejects.toThrow(
-        "Run id '0b1ee8da' matches more than one run in this project."
+        `Run id '0b1ee8da' matches 2 runs in this project: ${FULL_ID}, ${FULL_ID}-other.`
       );
       scopeSpy.mockReturnValue('');
       await expect(resolveRunIdArg(host, FULL_ID, '/repo')).rejects.toThrow(
@@ -305,7 +305,7 @@ describe('run-id prefix resolution (short ids from `workflow runs`)', () => {
     await expect(
       workflowResumeCommand(createTestWorkflowHost(), '0b1ee8da', undefined, '/repo')
     ).rejects.toThrow(
-      "Run id '0b1ee8da' matches more than one run in this project. Use more characters or the full id."
+      "Run id '0b1ee8da' matches 2 runs in this project: 0b1ee8da-1111-2222-3333-444455556666, 0b1ee8da-9999-8888-7777-666655554444. Use more characters or the full id."
     );
   });
 
@@ -331,7 +331,7 @@ describe('run-id prefix resolution (short ids from `workflow runs`)', () => {
     expect(parsed.ok).toBe(false);
     expect(parsed.runId).toBe('0b1ee8da');
     expect(parsed.action).toBe('abandon');
-    expect(parsed.error).toContain('matches more than one run');
+    expect(parsed.error).toContain('matches 2 runs in this project');
   });
 
   it('refuses a prefix from a cwd in no registered project, naming the full id', async () => {
@@ -684,7 +684,7 @@ describe('run-id prefix resolution (short ids from `workflow runs`)', () => {
         undefined,
         '/repo'
       )
-    ).rejects.toThrow('matches more than one run');
+    ).rejects.toThrow('matches 2 runs in this project');
     expect(mockCreateWorkflowEvent).not.toHaveBeenCalled();
   });
 

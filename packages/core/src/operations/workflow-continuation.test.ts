@@ -113,7 +113,7 @@ describe('continuation resolution', () => {
       makeRun({ id: 'second-id' }),
     ]);
     await expect(resolveRunContinuation({ ...args, supersedesRunId: '123' })).rejects.toThrow(
-      "Run id '123' matches more than one run in this project. Use more characters or the full id."
+      `Run id '123' matches 2 runs in this project: ${args.run.id}, second-id. Use more characters or the full id.`
     );
   });
 

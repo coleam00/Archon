@@ -335,11 +335,13 @@ describe('manage_run — reads', () => {
     );
   });
 
-  test('get with an ambiguous prefix asks for more characters', async () => {
+  test('get with an ambiguous prefix names the matching runs', async () => {
     mockFindByPrefix.mockResolvedValue([makeRun({ id: 'r1ab1111' }), makeRun({ id: 'r1ab2222' })]);
     const tool = buildManageRunTool({ actor: operator, operations, codebaseId: CODEBASE_ID });
     const out = await tool.handler({ action: 'get', runId: 'r1ab' });
-    expect(out).toContain('matches more than one run');
+    expect(out).toBe(
+      "Run id 'r1ab' matches 2 runs in this project: r1ab1111, r1ab2222. Use more characters or the full id."
+    );
   });
 
   test('get returns detail for an in-project run resolved by short prefix', async () => {

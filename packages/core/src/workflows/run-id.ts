@@ -4,7 +4,12 @@ import type { WorkflowRun } from '@archon/workflows/schemas/workflow-run';
 /** A run reference resolved within one project, or why it does not name exactly one run. */
 export type ProjectRunResolution =
   | { kind: 'found'; run: WorkflowRun }
-  | { kind: 'none' | 'ambiguous'; message: string };
+  | { kind: 'none'; message: string }
+  /** `runIds` holds every match, newest first; `message` names the first few. */
+  | { kind: 'ambiguous'; runIds: string[]; message: string };
+
+/** How many matching ids an ambiguous refusal names before it counts the rest. */
+const AMBIGUOUS_IDS_SHOWN = 5;
 
 /**
  * Resolve a run reference (a short id prefix or a full id) to one run in a project.
@@ -23,10 +28,14 @@ export async function resolveProjectRun(
 ): Promise<ProjectRunResolution> {
   const matches = await findProjectRunsByReference(store, reference, codebaseId);
   if (matches.length > 1) {
-    // The store returns at most two rows, so the candidates are not listed.
+    const runIds = matches.map(match => match.id);
+    const rest = runIds.length - AMBIGUOUS_IDS_SHOWN;
+    const named =
+      runIds.slice(0, AMBIGUOUS_IDS_SHOWN).join(', ') + (rest > 0 ? ` and ${rest} more` : '');
     return {
       kind: 'ambiguous',
-      message: `Run id '${reference}' matches more than one run in this project. Use more characters or the full id.`,
+      runIds,
+      message: `Run id '${reference}' matches ${runIds.length} runs in this project: ${named}. Use more characters or the full id.`,
     };
   }
   const [run] = matches;

@@ -138,8 +138,8 @@ export async function getRunIdsByIsolationEnvId(envId: string): Promise<string[]
 
 /**
  * Find runs in a codebase whose id starts with `idPrefix` (e.g. the 8-char
- * short id shown in listings). Returns up to two matches so callers can detect
- * an ambiguous prefix. Scoped to `codebaseId` in the query, so it never crosses
+ * short id shown in listings), newest first. Returns every match, so a caller
+ * can name the runs an ambiguous prefix matches and say how many. Scoped to `codebaseId` in the query, so it never crosses
  * projects. Run ids are UUIDs, so `idPrefix` is rejected unless it's within the
  * UUID charset — that keeps it out of LIKE-wildcard territory (`%` / `_`).
  */
@@ -150,7 +150,7 @@ export async function findWorkflowRunsByIdPrefix(
   if (idPrefix.length === 0 || !/^[0-9a-fA-F-]+$/.test(idPrefix)) return [];
   try {
     const result = await pool.query<WorkflowRunRow>(
-      'SELECT *, CAST(origin AS TEXT) AS origin FROM remote_agent_workflow_runs WHERE codebase_id = $1 AND CAST(id AS TEXT) LIKE $2 LIMIT 2',
+      'SELECT *, CAST(origin AS TEXT) AS origin FROM remote_agent_workflow_runs WHERE codebase_id = $1 AND CAST(id AS TEXT) LIKE $2 ORDER BY started_at DESC',
       [codebaseId, `${idPrefix.toLowerCase()}%`]
     );
     return result.rows.map(normalizeWorkflowRun);

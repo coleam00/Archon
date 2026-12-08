@@ -233,11 +233,11 @@ export function createTransactionReads(
     findWorkflowRunsByIdPrefix: async (prefix, codebaseId) =>
       structuredClone(
         prefix.length > 0 && /^[0-9a-f-]+$/i.test(prefix)
-          ? [...runs.values()]
-              .filter(
+          ? newestFirst(
+              [...runs.values()].filter(
                 run => run.id.startsWith(prefix.toLowerCase()) && run.codebase_id === codebaseId
               )
-              .slice(0, 2)
+            )
           : []
       ),
     findAdoptingRuns: async id =>

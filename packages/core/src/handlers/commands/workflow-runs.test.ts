@@ -298,7 +298,7 @@ describe('CommandHandler', () => {
         }
       });
 
-      test('refuses a short id that matches more than one run instead of picking one', async () => {
+      test('refuses a short id that matches two runs instead of picking one', async () => {
         mockFindWorkflowRunsByIdPrefix.mockResolvedValueOnce([
           runningRun('abcd1234-0000-4000-8000-000000000001'),
           runningRun('abcd1234-0000-4000-8000-000000000002'),
@@ -314,7 +314,7 @@ describe('CommandHandler', () => {
         );
 
         expect(result.success).toBe(false);
-        expect(result.message).toContain("Run id 'abcd1234' matches more than one run");
+        expect(result.message).toContain("Run id 'abcd1234' matches 2 runs in this project");
         expect(mockGetWorkflowRun).not.toHaveBeenCalled();
         expect(mockGetActiveWorkflowRun).not.toHaveBeenCalled();
         expect(mockCancelWorkflowRun).not.toHaveBeenCalled();
