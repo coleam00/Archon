@@ -1,4 +1,5 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
+import { redactCredentialValues } from '@archon/paths/credential-redaction';
 import { maskRemoteCredentialsInText } from '@archon/paths/git-remote';
 import { validateCommand, terminateTree } from '@archon/paths/plugin-process';
 import type { PluginMetadata } from './operations';
@@ -55,12 +56,6 @@ export function pluginProcessEnv(
   return clean;
 }
 
-export function redactToken(text: string, token?: string): string {
-  if (!token) return text;
-  const encoded = JSON.stringify(token).slice(1, -1);
-  return text.split(token).join('[REDACTED]').split(encoded).join('[REDACTED]');
-}
-
 export async function runPluginProcess(
   argv: PluginArgv,
   operationArgs: readonly string[],
@@ -76,6 +71,8 @@ export async function runPluginProcess(
     signal?: AbortSignal;
   }
 ): Promise<PluginProcessResult> {
+  const redact = (text: string): string =>
+    redactCredentialValues(text, options.token ? [options.token] : []);
   const invalid = validateCommand(argv.command);
   if (invalid)
     return {
@@ -124,9 +121,8 @@ export async function runPluginProcess(
         stderr: '',
         timedOut: false,
         outputExceeded: false,
-        spawnError: redactToken(
-          error instanceof Error ? error.message : 'forge plugin process could not be launched',
-          options.token
+        spawnError: redact(
+          error instanceof Error ? error.message : 'forge plugin process could not be launched'
         ),
       });
       return;
@@ -188,14 +184,14 @@ export async function runPluginProcess(
         resolve({
           launched,
           exitCode,
-          stdout: redactToken(Buffer.concat(stdout).toString('utf8'), options.token),
+          stdout: redact(Buffer.concat(stdout).toString('utf8')),
           stderr: maskRemoteCredentialsInText(
-            redactToken(Buffer.concat(stderr).toString('utf8'), options.token),
+            redact(Buffer.concat(stderr).toString('utf8')),
             options.remote ? [options.remote] : []
           ),
           timedOut,
           outputExceeded,
-          ...(spawnError ? { spawnError: redactToken(spawnError, options.token) } : {}),
+          ...(spawnError ? { spawnError: redact(spawnError) } : {}),
           ...(terminationError ? { terminationError } : {}),
         });
       })();

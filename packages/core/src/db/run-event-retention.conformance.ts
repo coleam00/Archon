@@ -106,7 +106,6 @@ const KEPT_TYPES = [
   'workflow_cleanup_warning',
   'workflow_parse_warnings',
   'stall_message',
-  'node_retry_scheduled',
 ] as const;
 
 /** Provider events that stay: tool calls, hooks and warnings are the run's record. */
@@ -160,6 +159,12 @@ async function writeEvents(harness: Harness, runId: string): Promise<void> {
       event_type,
       data: event_type === 'workflow_parse_warnings' ? { warnings: ['unknown key'] } : {},
     });
+  await store.persistWorkflowEvent({
+    workflow_run_id: runId,
+    event_type: 'node_retry_scheduled',
+    step_name: 'agent',
+    data: { retry_attempt: 1 },
+  });
   await store.persistWorkflowEvent({
     workflow_run_id: runId,
     event_type: 'node_completed',
@@ -346,6 +351,7 @@ export function describeSqlRunEventRetentionConformance(makeHarness: () => Promi
           expect.arrayContaining<string>([
             ...KEPT_TYPES,
             ...LEGACY_ROWS.map(([type]) => type),
+            'node_retry_scheduled',
             'node_completed',
             'workflow_completed',
           ])

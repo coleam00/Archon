@@ -1,7 +1,7 @@
 import {
   RealDetachedRunOwnerUnavailableError,
   setSessionUserId,
-  setRequireRunIdentity,
+  setDistinctUsers,
   makeUser,
   mockFindOrCreateUser,
   realGetUserById,
@@ -1354,6 +1354,7 @@ describe('authenticated web run-action actor forwarding', () => {
 describe('starter or admin authorization on every HTTP run action', () => {
   afterEach(() => {
     setSessionUserId(undefined);
+    setDistinctUsers(false);
   });
 
   test("a persisted admin can delete another user's terminal run through the SQL host", async () => {
@@ -1382,30 +1383,33 @@ describe('starter or admin authorization on every HTTP run action', () => {
     }
   });
 
-  test('auth enabled without a resolved identity refuses a run action', async () => {
-    setRequireRunIdentity(true);
-    setSessionUserId(undefined);
-    mockGetWorkflowRun.mockResolvedValue({ ...MOCK_PAUSED_RUN, user_id: 'starter-a' });
+  test('an install with distinct users refuses a caller with no identity on run routes as on conversation routes', async () => {
+    setDistinctUsers(true);
+    mockGetWorkflowRun.mockResolvedValue({ ...MOCK_RUNNING_RUN, user_id: 'starter-a' });
+    mockCancelWorkflowRun.mockClear();
     mockRequestDetachedRunStop.mockClear();
-    try {
-      const { app } = makeApp();
-      const response = await app.request(`/api/workflows/runs/${MOCK_PAUSED_RUN.id}/abandon`, {
-        method: 'POST',
-      });
-      expect(response.status).toBe(403);
-      expect(await response.text()).toContain('Only the user who started this run or an admin');
-      expect(mockRequestDetachedRunStop).not.toHaveBeenCalled();
-    } finally {
-      setRequireRunIdentity(false);
-    }
+    const { app } = makeApp();
+    const conversations = await app.request('/api/conversations');
+    expect(conversations.status).toBe(401);
+    const cancel = await app.request(`/api/workflows/runs/${MOCK_RUNNING_RUN.id}/cancel`, {
+      method: 'POST',
+    });
+    expect(cancel.status).toBe(403);
+    expect(await cancel.text()).toContain('Only the user who started this run or an admin');
+    expect(mockCancelWorkflowRun).not.toHaveBeenCalled();
+    expect(mockRequestDetachedRunStop).not.toHaveBeenCalled();
   });
+
   // `pause` has no HTTP route; its authorization is tested at the operation.
   // `end-turn` authorizes as a cancel-level run action but is not in RUN_ACTIONS.
   const httpRunActions = [...RUN_ACTIONS.filter(action => action !== 'pause'), 'end-turn'];
-  for (const identity of ['another member', 'failed proxy identity'] as const) {
+  for (const identity of ['another member', 'failed proxy identity', 'no identity'] as const) {
     for (const action of httpRunActions) {
       test(`${action} returns 403 and performs no mutation for ${identity}`, async () => {
         setSessionUserId(identity === 'another member' ? 'member-b' : undefined);
+        // A caller with no identity is the operator on a solo install, so only one with
+        // distinct users refuses it.
+        setDistinctUsers(identity === 'no identity');
         if (identity === 'failed proxy identity')
           mockFindOrCreateUser.mockRejectedValueOnce(new Error('identity lookup unavailable'));
         const run = {

@@ -14,12 +14,11 @@ import type { LinkedRunEndedStart, SourceReceiptAcceptance } from './schemas/res
 import type { CheckoutObservation } from './schemas/checkout-observation';
 import type { ProviderEventQuery, ProviderEventRecord } from './schemas/provider-event';
 import type { WorkflowEventRow } from './schemas/workflow-event';
-import type { ExpectedApprovalGate } from './schemas/workflow-run';
+import type { ExpectedApprovalGate, LiveRunStatus } from './schemas/workflow-run';
 import type { ListDashboardRunsOptions, DashboardRunsResult } from './schemas/workflow-run-listing';
 import type {
   WorkflowRun,
   RunCompletedOutcome,
-  RunTerminalStatus,
   WorkflowRunStatus,
   ApprovalContext,
   WorkflowAttentionWaitContext,
@@ -424,7 +423,7 @@ export interface IWorkflowStore
    */
   listStoppedItemRuns(scope?: StoppedItemRunsScope): Promise<AttentionRead<WorkflowRun>[]>;
   /**
-   * The failed top-level runs that recorded a failure stopping no item (`runFailedMetadata`),
+   * The failed top-level runs whose failure no stop shows (`runFailureListed`),
    * oldest first, while no later run of the same work exists and no resume is scheduled. An
    * unknown outcome is a stop (`listStoppedItemRuns`), not listed here. With `runIds`, only
    * those among them. A store without items has none.
@@ -614,7 +613,7 @@ export interface IWorkflowStore
   updateWorkflowRun(
     id: string,
     updates: Partial<Pick<WorkflowRun, 'metadata' | 'output_root'>> & {
-      status?: Exclude<WorkflowRunStatus, RunTerminalStatus>;
+      status?: LiveRunStatus;
       working_path?: string;
     }
   ): Promise<void>;

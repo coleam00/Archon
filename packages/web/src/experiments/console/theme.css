@@ -123,14 +123,6 @@
   letter-spacing: var(--tracking-console-heading);
 }
 
-/* Override the global `* { @apply border-border ... }` rule's effect inside
-   the console so bare borders pick up our charcoal border color. */
-.console-root *,
-.console-root *::before,
-.console-root *::after {
-  border-color: var(--border);
-}
-
 .console-root ::selection {
   background: var(--accent-ring);
   color: var(--text-primary);
@@ -140,6 +132,14 @@
   outline: 2px solid var(--accent-ring);
   outline-offset: 2px;
   border-radius: var(--radius-sm);
+}
+
+/* The workflow builder's React Flow canvas draws its handles, control buttons and drag
+   selection in the console's border colour, through the library's own theme variables. */
+.console-root .react-flow {
+  --xy-handle-border-color: var(--border);
+  --xy-controls-button-border-color: var(--border);
+  --xy-selection-border: 1px dotted var(--border);
 }
 
 /* Brand utilities — restricted to console scope.

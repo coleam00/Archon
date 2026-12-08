@@ -114,6 +114,7 @@ mock.module('@archon/workflows/command-validation', () => {
       if (segments.length > 2) return false;
       return segments.every(isValidCommandName);
     }),
+    WORKFLOW_NAME_RULE: 'mock workflow name rule',
   };
 });
 mock.module('@archon/workflows/defaults', () => ({
@@ -740,6 +741,36 @@ describe('GET /api/workflows/:name', () => {
           expect(await response.json()).toMatchObject({
             source: 'project',
             authored: { description: 'project version' },
+          });
+        });
+      }
+    );
+  });
+
+  // The loader refuses `v1..2` but names it, so the project file is not `review` and the
+  // home workflow discovery lists under that name is the one GET returns.
+  test('a project file refused under another declared name does not hide the home workflow', async () => {
+    await withProject(
+      {
+        '.archon/workflows/review.yaml': 'name: "v1..2"\ndescription: Refused\nnodes: []\n',
+        'home/workflows/review.yaml': 'name: review\ndescription: Home review\nnodes: []\n',
+      },
+      async (dir, app) => {
+        await withHome(join(dir, 'home'), async () => {
+          mockParseWorkflow.mockReturnValueOnce({
+            workflow: null,
+            error: {
+              filename: 'review.yaml',
+              workflowName: 'v1..2',
+              error: "Invalid workflow name 'v1..2'",
+              errorType: 'validation_error',
+            },
+          });
+          const response = await app.request(`/api/workflows/review?cwd=${dir}`);
+          expect(response.status).toBe(200);
+          expect(await response.json()).toMatchObject({
+            source: 'global',
+            authored: { description: 'Home review' },
           });
         });
       }

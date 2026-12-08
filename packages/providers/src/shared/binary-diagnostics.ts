@@ -1,7 +1,4 @@
-import {
-  collectCredentialValues,
-  redactCredentialValues,
-} from '@archon/paths/credential-redaction';
+import { redactCredentialValues } from '@archon/paths/credential-redaction';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import type { ProviderDiagnostics } from '@archon/provider-contract';
@@ -36,7 +33,7 @@ export async function diagnoseBinary(
           id,
           label,
           status: 'fail',
-          message: `${label} could not resolve or spawn: ${redactCredentialValues(error instanceof Error ? error.message : String(error), collectCredentialValues(process.env))}`,
+          message: `${label} could not resolve or spawn: ${redactCredentialValues(error instanceof Error ? error.message : String(error))}`,
           remedy: 'Install the provider CLI or configure its binary path',
         },
       ],

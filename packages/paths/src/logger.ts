@@ -23,11 +23,15 @@
  *   stdout by default; setLogDestination('stderr') moves every logger there
  *   Pretty-printed when the destination is a TTY and NODE_ENV !== 'production'
  *   Newline-delimited JSON otherwise (piped, redirected, or production)
+ *
+ * Every line is masked by `redactLogLine` before it is written, so a registered
+ * token or a secret env value never reaches a log, whatever the calling code logged.
  */
 
 import pino from 'pino';
 import type { DestinationStream, Logger } from 'pino';
 import pretty from 'pino-pretty';
+import { redactLogLine } from './credential-redaction';
 import { serializeLoggedError } from './log-error-serializer';
 
 export type { Logger } from 'pino';
@@ -116,12 +120,13 @@ function buildLogger(): Logger {
     { level: getInitialLevel(), serializers: { err: serializeLoggedError } },
     {
       write(line: string): void {
+        const safe = redactLogLine(line);
         if (logSink) {
-          logSink(line);
+          logSink(safe);
           return;
         }
         const stream = (streams[destination] ??= buildStream(destination));
-        stream.write(line);
+        stream.write(safe);
       },
     }
   );

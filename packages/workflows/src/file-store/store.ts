@@ -534,23 +534,10 @@ export async function createFileWorkflowStore(
             if (type) foldActiveNodeIds(active, event.step_name, type);
             foldQueuedNodes(queued, event.step_name, event.event_type, event.data);
           }
-          const activeNodes = [...active];
-          const parallel = events
-            .filter(event => event.event_type === 'parallel_agent_started')
-            .at(-1);
           return {
             ...run,
-            active_nodes: activeNodes,
+            active_nodes: [...active],
             queued_nodes: queuedNodesOf(queued, active),
-            current_step_name: activeNodes.length === 1 ? (activeNodes[0] ?? null) : null,
-            current_step_status: activeNodes.length === 1 ? ('running' as const) : null,
-            agents_completed: events.filter(
-              event => event.event_type === 'parallel_agent_completed'
-            ).length,
-            agents_failed: events.filter(event => event.event_type === 'parallel_agent_failed')
-              .length,
-            agents_total:
-              typeof parallel?.data.totalAgents === 'number' ? parallel.data.totalAgents : null,
           };
         })
       );

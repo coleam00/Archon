@@ -1457,6 +1457,41 @@ describe('result', () => {
     expect(results[2]).toMatchObject({ cost: expect.closeTo(0.1, 10) });
   });
 
+  test.each([-0.5, Number.NaN, Number.POSITIVE_INFINITY])(
+    'an invalid cumulative cost %p is no cost and no cost baseline, but advances tokens',
+    async invalid => {
+      sdkYields(
+        ...[
+          [invalid, 10],
+          [0.1, 15],
+        ].map(([cost, input]) => ({
+          type: 'result',
+          session_id: 'invalid-total',
+          total_cost_usd: cost,
+          modelUsage: {
+            main: {
+              inputTokens: input,
+              outputTokens: 1,
+              cacheReadInputTokens: 0,
+              cacheCreationInputTokens: 0,
+            },
+          },
+        }))
+      );
+      const results = (await chunksOf('test', '/workspace')).filter(
+        chunk => chunk.type === 'result'
+      );
+      expect(results).toHaveLength(2);
+      expect(results[0]).not.toHaveProperty('cost');
+      expect(results[0]).toMatchObject({ tokens: { input: 10, output: 1 } });
+      expect(results[1]).toMatchObject({ cost: 0.1, tokens: { input: 5, output: 0 } });
+      expect(mockLogger.warn).toHaveBeenCalledWith(
+        { sessionIdPreview: 'invalid-', baseline: 'fresh' },
+        'claude.query_cost_unknown'
+      );
+    }
+  );
+
   test('yields result with structuredOutput when SDK result has structured_output', async () => {
     const chunks = await streamOf({
       type: 'result',
@@ -1719,6 +1754,34 @@ describe('cost of a resumed or forked session is the query’s own spend', () =>
   }
   const tokensUnknownWarnings = (): number =>
     mockLogger.warn.mock.calls.filter(call => call[1] === 'claude.query_tokens_unknown').length;
+
+  test('an invalid total on a resumed session keeps the persisted cost baseline', async () => {
+    const sessionId = '10000000-0000-4000-8000-000000000098';
+    persist({ session_id: sessionId, total_cost_usd: 0.1, modelUsage: haiku(0.1, 10) });
+    sdkYields(
+      ...[-0.5, 0.3].map(total => ({
+        type: 'result',
+        session_id: sessionId,
+        total_cost_usd: total,
+        modelUsage: haiku(0.1, 10),
+      }))
+    );
+    const results = await resultsOf(sessionId);
+    expect(results[0]).not.toHaveProperty('cost');
+    expect(results[1]).toMatchObject({ cost: expect.closeTo(0.2, 10) });
+  });
+
+  test('a zero total is a zero cost and a zero baseline', async () => {
+    sdkYields(
+      ...[0, 0.1].map(total => ({
+        type: 'result',
+        session_id: 'zero-total',
+        total_cost_usd: total,
+      }))
+    );
+    const results = await resultsOf();
+    expect(results.map(result => result.cost)).toEqual([0, 0.1]);
+  });
 
   test.each([false, true])(
     'differences all token axes for resumes and forks (fork=%s)',
