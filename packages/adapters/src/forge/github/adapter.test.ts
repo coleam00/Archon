@@ -10,8 +10,8 @@
  * implementation and quietly does real I/O. Two such gaps produced a real
  * `archon.db` and `bin/git-credential-archon`:
  *
- *   - `installCredentialHelper` (step 8, App-mode clone)
- *     → writes the bundled helper script into ~/.archon/bin/
+ *   - `setupAppRepository` (step 8, App-mode clone)
+ *     → installs the bundled helper script into ~/.archon/bin/
  *   - `handleMessage`           (step 13, orchestrator)
  *     → opens the real SQLite database and creates ~/.archon/workspaces/
  *
@@ -143,9 +143,9 @@ const mockAddSafeDirectory = mock(async () => undefined);
 
 // execFileAsync is exported by @archon/git and must exist on the mocked
 // namespace rather than be `undefined` (which would TypeError if reached).
-// Nothing in this file asserts against it: installCredentialHelper, its only
-// caller on this path, is stubbed at file scope (see below), and its use of
-// execFileAsync is covered in @archon/core instead.
+// Nothing in this file asserts against it: setupAppRepository, which reaches it
+// through the credential-helper install, is stubbed at file scope (see below),
+// and that use of execFileAsync is covered in @archon/core instead.
 const mockExecFileAsync = mock(async () => ({ stdout: '', stderr: '' }));
 
 mock.module('@archon/git', () => ({
@@ -167,6 +167,7 @@ import type { WebhookEvent } from './types';
 // Namespace import so the dedup tests can spyOn(core, 'handleMessage') — the
 // orchestrator entry point the adapter calls after webhook setup succeeds.
 import * as core from '@archon/core';
+import * as clone from '@archon/core/handlers/clone';
 import * as workflowDb from '@archon/core/db/workflows';
 import * as readiness from './repository-readiness';
 
@@ -193,14 +194,12 @@ const mockLockManager = {
  * SQLite database (#2305).
  */
 let handleMessageSpy: ReturnType<typeof spyOn<typeof core, 'handleMessage'>>;
-let installCredentialHelperSpy: ReturnType<typeof spyOn<typeof core, 'installCredentialHelper'>>;
+let setupAppRepositorySpy: ReturnType<typeof spyOn<typeof clone, 'setupAppRepository'>>;
 let getLinkedIssueNumbersSpy: ReturnType<typeof spyOn<typeof core, 'getLinkedIssueNumbers'>>;
 
 beforeAll(() => {
   handleMessageSpy = spyOn(core, 'handleMessage').mockImplementation(async () => {});
-  installCredentialHelperSpy = spyOn(core, 'installCredentialHelper').mockImplementation(
-    async () => ({ kind: 'installed', helperPath: '/stub/.archon/bin/git-credential-archon' })
-  );
+  setupAppRepositorySpy = spyOn(clone, 'setupAppRepository').mockResolvedValue(undefined);
   getLinkedIssueNumbersSpy = spyOn(core, 'getLinkedIssueNumbers').mockImplementation(
     async () => []
   );
@@ -208,7 +207,7 @@ beforeAll(() => {
 
 afterAll(() => {
   handleMessageSpy.mockRestore();
-  installCredentialHelperSpy.mockRestore();
+  setupAppRepositorySpy.mockRestore();
   getLinkedIssueNumbersSpy.mockRestore();
 });
 
@@ -1327,7 +1326,7 @@ describe('GitHubAdapter', () => {
       mockFindCodebaseByRepoUrl.mockClear();
       mockCreateCodebase.mockClear();
       mockFindOrCreateUserByPlatformIdentity.mockClear();
-      installCredentialHelperSpy.mockClear();
+      setupAppRepositorySpy.mockClear();
     });
 
     test('a reply goes out as the bot when the latest sender is not a known user', async () => {
