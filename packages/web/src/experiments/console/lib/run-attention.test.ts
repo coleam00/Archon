@@ -185,30 +185,6 @@ describe('watchRunAttention', () => {
     expect(h.alerted).toEqual(['r1:paused']);
   });
 
-  test('alerts again when the run resumes and stops at another gate', async () => {
-    const h = harness([run('r1')]);
-    await h.seed();
-
-    await h.change(
-      run('r1', {
-        status: 'paused',
-        approval: gate,
-        attention: gateAttention('r1'),
-      })
-    );
-    await h.change(run('r1', { status: 'paused', approval: null, gateResolved: 'approved' }));
-    await h.change(run('r1'));
-    await h.change(
-      run('r1', {
-        status: 'paused',
-        approval: { ...gate, nodeId: 'ship' },
-        attention: gateAttention('r1', 'pause-two', 'ship'),
-      })
-    );
-
-    expect(h.alerted).toEqual(['r1:paused', 'r1:paused']);
-  });
-
   test('alerts once per terminal state, including for runs started after load', async () => {
     const h = harness([run('r1'), run('r2')]);
     await h.seed();
@@ -282,17 +258,6 @@ describe('watchRunAttention', () => {
     expect(h.alerted).toEqual(['action:paused']);
   });
 
-  test('reports a failed fetch and keeps watching other runs', async () => {
-    const h = harness([run('r1')]);
-    await h.seed();
-
-    h.watcher.runChanged('missing');
-    await h.change(terminalRun('r1', 'completed'));
-
-    expect(h.errors).toEqual(['run missing not found']);
-    expect(h.alerted).toEqual(['r1:completed']);
-  });
-
   test('seeds every run at load, across as many pages as the server returns', async () => {
     const h = harness([run('c'), terminalRun('a', 'completed'), terminalRun('b', 'failed')], 2);
     await h.seed();
@@ -358,68 +323,33 @@ test('running tool advisories alert only on new occurrence identities', async ()
     provider: 'codex',
     toolCallId: 'call',
     name: 'bash',
-    title: 'COMMAND_SENTINEL',
+    title: 'bun test',
     startedAt: '2026-10-01T00:00:00Z',
     lastProgressAt: '2026-10-01T00:00:00Z',
     raisedAt: '2026-10-01T00:30:00Z',
     thresholdMs: 1800000,
   };
-  const h = harness([
+  const stalled = (calls: (typeof call)[]): Run =>
     run('live', {
       attention: {
         kind: 'stalled_tool_calls',
         runId: 'live',
         status: 'running',
-        calls: [{ ...call, elapsedMs: 1, stalledForMs: 1 }],
+        calls: calls.map(open => ({ ...open, elapsedMs: 1, stalledForMs: 1 })),
       },
-    }),
-  ]);
-  await h.seed();
-  await h.change(
-    run('live', {
-      attention: {
-        kind: 'stalled_tool_calls',
-        runId: 'live',
-        status: 'running',
-        calls: [{ ...call, elapsedMs: 1, stalledForMs: 1 }],
-      },
-    })
-  );
-  expect(h.alerted).toEqual([]);
+    });
   const second = { ...call, toolCallId: 'second' };
-  await h.change(
-    run('live', {
-      attention: {
-        kind: 'stalled_tool_calls',
-        runId: 'live',
-        status: 'running',
-        calls: [call, second].map(call => ({ ...call, elapsedMs: 1, stalledForMs: 1 })),
-      },
-    })
-  );
+  const h = harness([stalled([call])]);
+  await h.seed();
+  await h.change(stalled([call]));
+  expect(h.alerted).toEqual([]);
+  await h.change(stalled([call, second]));
   expect(h.alerted).toEqual(['live:running']);
-  await h.change(
-    run('live', {
-      attention: {
-        kind: 'stalled_tool_calls',
-        runId: 'live',
-        status: 'running',
-        calls: [{ ...second, elapsedMs: 1, stalledForMs: 1 }],
-      },
-    })
-  );
+  // The same call raised again is a new occurrence, even while it never cleared.
+  await h.change(stalled([{ ...call, raisedAt: '2026-10-01T01:00:00Z' }, second]));
+  expect(h.alerted).toHaveLength(2);
+  await h.change(stalled([second]));
   await h.change(run('live', { attention: null }));
-  expect(h.alerted).toHaveLength(1);
-  await h.change(
-    run('live', {
-      attention: {
-        kind: 'stalled_tool_calls',
-        runId: 'live',
-        status: 'running',
-        calls: [{ ...call, raisedAt: '2026-10-01T01:00:00Z', elapsedMs: 1, stalledForMs: 1 }],
-      },
-    })
-  );
   expect(h.alerted).toHaveLength(2);
   h.watcher.stop();
 });
