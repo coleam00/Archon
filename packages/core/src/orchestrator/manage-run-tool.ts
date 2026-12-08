@@ -20,6 +20,7 @@ import { describeOperatorPause, operatorPause } from '@archon/workflows/schemas/
 import { z } from 'zod';
 import { spellWorkflowCommand, type WorkflowCommandSurface } from '@archon/workflows/deps';
 import type { RunAttention, WorkflowRun } from '@archon/workflows/schemas/workflow-run';
+import { toIsoTimestamp } from '../db/timestamps';
 import { toError } from '../utils/error';
 import {
   CancelRefusedError,
@@ -331,8 +332,8 @@ function formatRunSummary(run: WorkflowRun): string[] {
   const parts = [`Run ${run.id.slice(0, 8)} · ${run.workflow_name}`, `status: ${run.status}`];
   const outcome = displayedRunOutcome(run);
   if (outcome !== null) parts.push(`authored outcome: ${outcome}`);
-  parts.push(`started: ${run.started_at.toISOString()}`);
-  if (run.completed_at !== null) parts.push(`finished: ${run.completed_at.toISOString()}`);
+  parts.push(`started: ${toIsoTimestamp(run.started_at)}`);
+  if (run.completed_at !== null) parts.push(`finished: ${toIsoTimestamp(run.completed_at)}`);
   const error = run.metadata.error;
   if (typeof error === 'string' && error.length > 0) parts.push(`error: ${error.slice(0, 300)}`);
   return parts;
