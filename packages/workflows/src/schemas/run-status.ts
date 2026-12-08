@@ -94,8 +94,18 @@ export const LIVE_WORKFLOW_STATUSES: readonly [WorkflowRunStatus, ...WorkflowRun
 export const CANCELLATION_NOOP_WORKFLOW_STATUSES: readonly WorkflowRunStatus[] =
   workflowRunStatusSchema.extract(['completed', 'cancelled']).options;
 
+/** The narrow tuple behind `RESUMABLE_WORKFLOW_STATUSES`, as `TERMINAL_STATUS_TUPLE` is for the terminal set. */
+const RESUMABLE_STATUS_TUPLE = ['failed', 'paused'] as const;
+const resumableWorkflowRunStatusSchema = workflowRunStatusSchema.extract(RESUMABLE_STATUS_TUPLE);
+
 /** Statuses that allow a user to resume execution. */
-export const RESUMABLE_WORKFLOW_STATUSES: readonly WorkflowRunStatus[] = [
-  'failed',
-  'paused',
-] as const;
+export const RESUMABLE_WORKFLOW_STATUSES: readonly WorkflowRunStatus[] =
+  resumableWorkflowRunStatusSchema.options;
+
+/** A resumable run's status — the narrow half of `RESUMABLE_WORKFLOW_STATUSES`. */
+export type RunResumableStatus = (typeof RESUMABLE_STATUS_TUPLE)[number];
+
+/** Narrowing membership test for `RESUMABLE_WORKFLOW_STATUSES`; takes `string` because db rows hold one. */
+export function isResumableRunStatus(status: string): status is RunResumableStatus {
+  return resumableWorkflowRunStatusSchema.safeParse(status).success;
+}

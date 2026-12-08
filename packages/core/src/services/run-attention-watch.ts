@@ -15,6 +15,7 @@ import {
   type ExecutionOwnerRecord,
   type StartExecutorRecord,
   type RunAttention,
+  type RunTerminalStatus,
   type WorkflowRun,
   type WorkflowRunStatus,
 } from '@archon/workflows/schemas/workflow-run';
@@ -50,10 +51,7 @@ function getLog(): ReturnType<typeof createLogger> {
 
 export const DEFAULT_ATTENTION_POLL_INTERVAL_MS = 1000;
 
-export type NonTerminalWorkflowRunStatus = Exclude<
-  WorkflowRunStatus,
-  'completed' | 'failed' | 'cancelled'
->;
+export type NonTerminalWorkflowRunStatus = Exclude<WorkflowRunStatus, RunTerminalStatus>;
 
 export type RunWaitResult =
   | { kind: 'attention'; attention: RunAttention }
@@ -133,7 +131,7 @@ function executionsKey({ activeRuns }: OwnerRequired): string {
 }
 
 function isNonTerminalStatus(status: WorkflowRunStatus): status is NonTerminalWorkflowRunStatus {
-  return status !== 'completed' && status !== 'failed' && status !== 'cancelled';
+  return !isTerminalRunStatus(status);
 }
 
 type OwnerAttachmentKind = RunLiveOwnerWatchResult['kind'] | 'unknown';

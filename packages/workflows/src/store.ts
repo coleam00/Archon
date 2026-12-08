@@ -19,6 +19,7 @@ import type { ListDashboardRunsOptions, DashboardRunsResult } from './schemas/wo
 import type {
   WorkflowRun,
   RunCompletedOutcome,
+  RunTerminalStatus,
   WorkflowRunStatus,
   ApprovalContext,
   WorkflowAttentionWaitContext,
@@ -613,7 +614,7 @@ export interface IWorkflowStore
   updateWorkflowRun(
     id: string,
     updates: Partial<Pick<WorkflowRun, 'metadata' | 'output_root'>> & {
-      status?: Exclude<WorkflowRunStatus, 'completed' | 'failed' | 'cancelled'>;
+      status?: Exclude<WorkflowRunStatus, RunTerminalStatus>;
       working_path?: string;
     }
   ): Promise<void>;

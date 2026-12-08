@@ -32,6 +32,7 @@ import {
   type WorkflowRunRow,
 } from './workflow-run-normalization';
 import { getLog } from './workflow-run-shared';
+import { sqlInList } from './sql-in-list';
 
 /**
  * The steps that stopped their item and are still its last step (see
@@ -59,12 +60,8 @@ export async function listStoppedItemRuns(
   scope?: StoppedItemRunsScope
 ): Promise<AttentionRead<WorkflowRun>[]> {
   if (scope !== undefined && scope.runs.length === 0 && scope.items.length === 0) return [];
-  const result = await pool.query<WorkflowRunRow>(
-    stoppedItemRunsSql(
-      scope === undefined ? undefined : { runs: scope.runs.length, items: scope.items.length }
-    ),
-    scope === undefined ? undefined : [...scope.runs, ...scope.items]
-  );
+  const params: unknown[] = [];
+  const result = await pool.query<WorkflowRunRow>(stoppedItemRunsSql(params, scope), params);
   return readableRuns(result.rows);
 }
 
@@ -93,8 +90,8 @@ function readableRuns(rows: readonly WorkflowRunRow[]): AttentionRead<WorkflowRu
  * item still owed" check reading each observing run and its metadata: one shown stop on an item
  * a workflow kept observing cost 1.5 s per read at 49 000 runs.
  *
- * A scope (`StoppedItemRunsScope`) narrows the same rule to its candidates: the named runs,
- * bound as `$1`..`$r`, and the last step of each named item, bound after them. The rule lists
+ * A scope (`StoppedItemRunsScope`) narrows the same rule to its candidates: the named runs and
+ * the last step of each named item, both pushed onto `params`. The rule lists
  * no other run of an item, so these are every stop the scope covers; which items a change can
  * show or hide a stop on is the caller's to say (`itemsAffectedBy`). The read costs what the
  * named runs and items cost, not what the run history does. The candidates come first in a
@@ -102,23 +99,24 @@ function readableRuns(rows: readonly WorkflowRunRow[]): AttentionRead<WorkflowRu
  * statuses, its planner chose the status index past a handful of ids and read the history.
  * The last step is ordered as the later-step check below orders runs, so both agree on ties.
  */
-export function stoppedItemRunsSql(scope?: { runs: number; items: number }): string {
+export function stoppedItemRunsSql(
+  params: unknown[],
+  scope?: { runs: readonly string[]; items: readonly string[] }
+): string {
   const tie = getDialect().rowOrderTieBreaker;
-  const params = (after: number, count: number): string =>
-    Array.from({ length: count }, (_, i) => `$${String(after + i + 1)}`).join(', ');
   const candidates = [
-    ...(scope !== undefined && scope.runs > 0
+    ...(scope !== undefined && scope.runs.length > 0
       ? [
           `SELECT id AS scoped_id FROM remote_agent_workflow_runs
-            WHERE id IN (${params(0, scope.runs)})`,
+            WHERE id IN (${sqlInList(params, scope.runs)})`,
         ]
       : []),
-    ...(scope !== undefined && scope.items > 0
+    ...(scope !== undefined && scope.items.length > 0
       ? [
           `SELECT (SELECT l.id FROM remote_agent_workflow_runs l
                     WHERE l.item_id = t.id AND ${stepRun('l')}
                     ORDER BY l.started_at DESC, l.${tie} DESC LIMIT 1) AS scoped_id
-             FROM remote_agent_items t WHERE t.id IN (${params(scope.runs, scope.items)})`,
+             FROM remote_agent_items t WHERE t.id IN (${sqlInList(params, scope.items)})`,
         ]
       : []),
   ];
@@ -170,10 +168,8 @@ export async function listRunFailures(
 ): Promise<AttentionRead<WorkflowRun>[]> {
   if (runIds?.length === 0) return [];
   const tie = getDialect().rowOrderTieBreaker;
-  const named =
-    runIds === undefined
-      ? ''
-      : `r.id IN (${runIds.map((_, index) => `$${String(index + 1)}`).join(', ')}) AND `;
+  const params: unknown[] = [];
+  const named = runIds === undefined ? '' : `r.id IN (${sqlInList(params, runIds)}) AND `;
   const text = (path: string): string => getDialect().jsonText('r.metadata', path);
   const result = await pool.query<WorkflowRunRow>(
     `SELECT r.*, CAST(r.origin AS TEXT) AS origin
@@ -187,7 +183,7 @@ export async function listRunFailures(
           SELECT 1 FROM remote_agent_workflow_runs n
            WHERE ${laterRunOfSameWork('n', 'r', tie)})
       ORDER BY r.started_at, r.${tie}`,
-    runIds === undefined ? undefined : [...runIds]
+    params
   );
   return readableRuns(result.rows).filter(run => 'type' in run || runFailedRecorded(run.metadata));
 }
@@ -224,15 +220,16 @@ export async function closeRunFailuresBefore(query: Query, ids: readonly string[
   if (ids.length === 0) return;
   const dialect = getDialect();
   const runs = 'remote_agent_workflow_runs';
+  const params: unknown[] = [];
   await query(
     `UPDATE ${runs} SET metadata = ${dialect.jsonRemove('metadata', RUN_FAILED_METADATA_KEY)}
       WHERE status = 'failed'
         AND ${recordedText('metadata', RUN_FAILED_METADATA_KEY)} IS NOT NULL
         AND EXISTS (
           SELECT 1 FROM ${runs} n
-           WHERE n.id IN (${ids.map((_, index) => `$${String(index + 1)}`).join(', ')})
+           WHERE n.id IN (${sqlInList(params, ids)})
              AND ${laterRunOfSameWork('n', runs, dialect.rowOrderTieBreaker)})`,
-    [...ids]
+    params
   );
 }
 

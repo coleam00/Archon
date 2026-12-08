@@ -32,6 +32,7 @@ import { TERMINAL_WORKFLOW_STATUSES } from '@archon/workflows/schemas/workflow-r
 import type { IDatabase } from './adapters/types';
 import { getDatabase, getDialect, pool } from './connection';
 import { hasAnyAttentionNotice, insertWorkflowEvent } from './workflow-events';
+import { sqlInList } from './sql-in-list';
 
 export type TrackerStatus = 'started' | 'terminal';
 export const TRACKER_RESULT_KEY = 'result';
@@ -50,10 +51,6 @@ export interface TrackerCandidateRun {
   /** The status comment shows the run's current state. */
   shown: boolean;
 }
-
-const placeholders = (values: readonly unknown[], from: number): string =>
-  values.map((_, i) => `$${String(from + i)}`).join(', ');
-const terminalStatuses = (from: number): string => placeholders(TERMINAL_WORKFLOW_STATUSES, from);
 
 const resumeCount = (run: string): string =>
   `(SELECT COUNT(*) FROM remote_agent_workflow_events v
@@ -76,6 +73,7 @@ export async function listTrackerCandidateRuns(
   projectKey: string,
   destination: string
 ): Promise<TrackerCandidateRun[]> {
+  const params: unknown[] = [projectKey, destination];
   const result = await pool.query<{
     id: string;
     item_key: string;
@@ -90,12 +88,12 @@ export async function listTrackerCandidateRuns(
                || CAST(b.resumes AS TEXT))
          THEN 1 ELSE 0 END AS shown
        FROM (SELECT r.id, i.key AS item_key,
-                    CASE WHEN r.status IN (${terminalStatuses(3)}) THEN 1 ELSE 0 END AS terminal,
+                    CASE WHEN r.status IN (${sqlInList(params, TERMINAL_WORKFLOW_STATUSES)}) THEN 1 ELSE 0 END AS terminal,
                     ${resumeCount('r.id')} AS resumes
                FROM remote_agent_workflow_runs r JOIN remote_agent_items i ON i.id = r.item_id
               WHERE i.project_key = $1) b) c
       WHERE c.terminal = 0 OR c.shown = 0`,
-    [projectKey, destination, ...TERMINAL_WORKFLOW_STATUSES]
+    params
   );
   return result.rows.map(row => ({
     id: row.id,
@@ -131,7 +129,9 @@ export async function listTrackerResultsOwed(
   // `AS MATERIALIZED` is load-bearing, not an optimisation hint: SQLite otherwise inlines
   // the CTE into each of its two references and reads the event table twice, which is the
   // cost this shape exists to remove.
-  const byKey = itemKey === undefined ? [] : [itemKey];
+  const params: unknown[] = [projectKey, destination];
+  const byKey = itemKey === undefined ? '' : ` AND i.key = $${String(params.push(itemKey))}`;
+  const terminal = sqlInList(params, TERMINAL_WORKFLOW_STATUSES);
   const result = await pool.query<{ item_key: string; run_id: string }>(
     `WITH ledger AS MATERIALIZED (
        SELECT i.id AS item_id,
@@ -142,7 +142,7 @@ export async function listTrackerResultsOwed(
          JOIN remote_agent_workflow_runs r ON r.id = t.workflow_run_id
          JOIN remote_agent_items i ON i.id = r.item_id
         WHERE ${trackerEvent('t', '$2')}
-          AND i.project_key = $1${byKey.length > 0 ? ' AND i.key = $3' : ''}
+          AND i.project_key = $1${byKey}
           AND (${keyOf('t')} LIKE 'terminal:%' OR ${keyOf('t')} = '${TRACKER_RESULT_KEY}')
      ), newest AS (
        SELECT item_id, MAX(event_order) AS event_order FROM ledger GROUP BY item_id
@@ -154,8 +154,8 @@ export async function listTrackerResultsOwed(
       WHERE l.ended = 1
         AND NOT EXISTS (SELECT 1 FROM remote_agent_workflow_runs live
           WHERE live.item_id = l.item_id
-            AND live.status NOT IN (${terminalStatuses(3 + byKey.length)}))`,
-    [projectKey, destination, ...byKey, ...TERMINAL_WORKFLOW_STATUSES]
+            AND live.status NOT IN (${terminal}))`,
+    params
   );
   return result.rows.map(row => ({ itemKey: row.item_key, runId: row.run_id }));
 }
@@ -218,14 +218,15 @@ export async function listTrackerItemsOwingComments(
  */
 export async function runEndStageOwed(runIds: readonly string[]): Promise<boolean> {
   if (runIds.length === 0) return false;
+  const params: unknown[] = [];
   const result = await pool.query<{ source_actor: string | null }>(
     `SELECT r.source_actor FROM remote_agent_start_receipts r
-      WHERE r.outcome = 'matched' AND r.delivery_id IN (${placeholders(runIds, 1)})
+      WHERE r.outcome = 'matched' AND r.delivery_id IN (${sqlInList(params, runIds)})
         AND (EXISTS (SELECT 1 FROM remote_agent_start_receipt_bindings b WHERE b.receipt_id = r.id
               AND b.preparation_status IN ('pending', 'preparing'))
           OR EXISTS (SELECT 1 FROM remote_agent_resource_start_requests q WHERE q.receipt_id = r.id
               AND q.status = 'queued'))`,
-    [...runIds]
+    params
   );
   return result.rows.some(row => {
     if (row.source_actor === null) return false;
@@ -240,10 +241,11 @@ export async function listTrackerLedger(
   destination: string
 ): Promise<TrackerRow[]> {
   if (runIds.length === 0) return [];
+  const params: unknown[] = [destination];
   const result = await pool.query<{ workflow_run_id: string; key: string }>(
     `SELECT e.workflow_run_id, ${keyOf('e')} AS key FROM remote_agent_workflow_events e
-      WHERE ${trackerEvent('e', '$1')} AND e.workflow_run_id IN (${placeholders(runIds, 2)})`,
-    [destination, ...runIds]
+      WHERE ${trackerEvent('e', '$1')} AND e.workflow_run_id IN (${sqlInList(params, runIds)})`,
+    params
   );
   return result.rows.map(row => ({ runId: row.workflow_run_id, key: row.key }));
 }
@@ -260,11 +262,12 @@ export async function recordTrackerBaseline(
   query: IDatabase['query'],
   rows: readonly TrackerRow[] = []
 ): Promise<void> {
+  const endedParams: unknown[] = [projectKey];
   const ended = await query<{ id: string; resumes: number | string }>(
     `SELECT r.id, ${resumeCount('r.id')} AS resumes
        FROM remote_agent_workflow_runs r JOIN remote_agent_items i ON i.id = r.item_id
-      WHERE i.project_key = $1 AND r.status IN (${terminalStatuses(2)})`,
-    [projectKey, ...TERMINAL_WORKFLOW_STATUSES]
+      WHERE i.project_key = $1 AND r.status IN (${sqlInList(endedParams, TERMINAL_WORKFLOW_STATUSES)})`,
+    endedParams
   );
   const asks = await query<{ id: string; run_id: string }>(OPEN_ASKS, [projectKey]);
   const rulings = await query<{ id: string; run_id: string }>(STANDING_RULINGS, [projectKey]);

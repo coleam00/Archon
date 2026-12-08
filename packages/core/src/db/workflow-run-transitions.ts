@@ -37,8 +37,10 @@ import { CHANGE_SIZE_METADATA_KEY } from '@archon/workflows/schemas/change-size'
 import type { SourceReceiptAcceptance } from '@archon/workflows/schemas/resource-start';
 import {
   CANCELLATION_NOOP_WORKFLOW_STATUSES,
+  RESUMABLE_WORKFLOW_STATUSES,
   RUN_STOP_REASON_METADATA_KEY,
   TERMINAL_WORKFLOW_STATUSES,
+  isResumableRunStatus,
   workflowRunOriginSchema,
   validateWorkflowWaitMetadata,
   type WorkflowRun,
@@ -75,6 +77,7 @@ import { recordStartLimitReset } from './start-limits';
 import { insertLinkedStarts } from './linked-starts';
 import { recordCompletedItemFacts } from './completed-item-facts';
 import { recordRefusedHandoffStops } from './item-stops';
+import { sqlInList } from './sql-in-list';
 
 export type WorkflowRunInsert = Parameters<IWorkflowStore['createWorkflowRun']>[0];
 
@@ -346,11 +349,12 @@ export async function cancelResumableRunsForConversation(
   let cancelledRuns: WorkflowRun[];
   let authorizationRefused = false;
   try {
+    const candidateParams: unknown[] = [conversationId, conversationId];
     const candidates = await getDatabase().query<Pick<WorkflowRun, 'id' | 'output_root'>>(
       `SELECT id, output_root FROM remote_agent_workflow_runs
        WHERE (conversation_id = $1 OR parent_conversation_id = $2)
-         AND status IN ('paused', 'failed')`,
-      [conversationId, conversationId]
+         AND status IN (${sqlInList(candidateParams, RESUMABLE_WORKFLOW_STATUSES)})`,
+      candidateParams
     );
     const artifacts = await observeTerminalArtifacts(candidates.rows);
     cancelledRuns = await getDatabase().withTransaction(async query => {
@@ -360,9 +364,7 @@ export async function cancelResumableRunsForConversation(
          ORDER BY started_at DESC${dialect.rowLock()}`,
         [conversationId, conversationId]
       );
-      const resumable = snapshot.rows.filter(
-        run => run.status === 'paused' || run.status === 'failed'
-      );
+      const resumable = snapshot.rows.filter(run => isResumableRunStatus(run.status));
       try {
         assertMayCancel?.(resumable.map(run => normalizeWorkflowRun(run)));
       } catch (error) {
@@ -371,12 +373,13 @@ export async function cancelResumableRunsForConversation(
       }
       if (resumable.length === 0) return [];
 
+      const cancelParams: unknown[] = [conversationId, conversationId];
       const result = await query(
         `UPDATE remote_agent_workflow_runs
          SET status = 'cancelled', completed_at = ${dialect.now()}
          WHERE (conversation_id = $1 OR parent_conversation_id = $2)
-           AND status IN ('paused', 'failed')`,
-        [conversationId, conversationId]
+           AND status IN (${sqlInList(cancelParams, RESUMABLE_WORKFLOW_STATUSES)})`,
+        cancelParams
       );
       if (result.rowCount !== resumable.length) {
         throw new Error(
@@ -612,11 +615,16 @@ export async function cancelWorkflowRun(
       // other stores, a run another writer failed first gets neither.
       const locked = halt && (await lockedRunRow(query, id));
       const byNode = locked && locked.status !== 'failed' ? halt : undefined;
+      const params: unknown[] = [id];
+      const noop = sqlInList(params, CANCELLATION_NOOP_WORKFLOW_STATUSES);
+      const merge = byNode
+        ? `, metadata = ${getDialect().jsonMerge('metadata', params.push(JSON.stringify(byNode)))}`
+        : '';
       const update = await query(
         `UPDATE remote_agent_workflow_runs
-         SET status = 'cancelled', completed_at = ${getDialect().now()}${byNode ? `, metadata = ${getDialect().jsonMerge('metadata', CANCELLATION_NOOP_WORKFLOW_STATUSES.length + 2)}` : ''}
-         WHERE id = $1 AND status NOT IN (${CANCELLATION_NOOP_WORKFLOW_STATUSES.map((_, index) => `$${index + 2}`).join(', ')})${options?.pendingOnly ? " AND status = 'pending'" : ''}`,
-        [id, ...CANCELLATION_NOOP_WORKFLOW_STATUSES, ...(byNode ? [JSON.stringify(byNode)] : [])]
+         SET status = 'cancelled', completed_at = ${getDialect().now()}${merge}
+         WHERE id = $1 AND status NOT IN (${noop})${options?.pendingOnly ? " AND status = 'pending'" : ''}`,
+        params
       );
       if ((update.rowCount ?? 0) === 0) return { cancelled: false };
       const nodeEvent = byNode && options?.nodeEvent;
@@ -654,17 +662,14 @@ export async function cancelFanOutRun(
   try {
     const artifacts = await observeRunTerminalArtifacts(id);
     result = await getDatabase().withTransaction(async query => {
+      const params: unknown[] = [id, JSON.stringify({ [CANCELLED_REASON_METADATA_KEY]: reason })];
       const update = await query(
         `UPDATE remote_agent_workflow_runs
          SET status = 'cancelled',
              completed_at = ${dialect.now()},
              metadata = ${dialect.jsonMerge('metadata', 2)}
-         WHERE id = $1 AND status NOT IN (${CANCELLATION_NOOP_WORKFLOW_STATUSES.map((_, index) => `$${index + 3}`).join(', ')})`,
-        [
-          id,
-          JSON.stringify({ [CANCELLED_REASON_METADATA_KEY]: reason }),
-          ...CANCELLATION_NOOP_WORKFLOW_STATUSES,
-        ]
+         WHERE id = $1 AND status NOT IN (${sqlInList(params, CANCELLATION_NOOP_WORKFLOW_STATUSES)})`,
+        params
       );
       if ((update.rowCount ?? 0) > 0) {
         await insertTerminalWorkflowEvent(
