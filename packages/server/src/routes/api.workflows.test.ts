@@ -1639,20 +1639,48 @@ describe('cwd resolution', () => {
   );
 
   test.skipIf(process.platform === 'win32').each([
-    ['inside the project', (dir: string) => join(dir, 'elsewhere.yaml')],
-    ['outside the project', (dir: string) => join(dirname(dir), `${basename(dir)}-gone.yaml`)],
+    ['inside the project', (project: string) => join(project, 'elsewhere.yaml')],
+    ['outside the project', (project: string) => join(dirname(project), 'gone.yaml')],
   ] as const)(
     'refuses to save over a workflow link whose target %s does not exist',
     async (_label, target) => {
-      await withProject({}, async (dir, app) => {
+      // The project and the outside target share one scratch parent, so a failing run that
+      // creates the target still leaves nothing behind.
+      const parent = realpathSync(await mkdtemp(join(tmpdir(), 'archon-wf-api-dangling-')));
+      try {
+        const dir = join(parent, 'project');
         await mkdir(join(dir, '.archon', 'workflows'), { recursive: true });
         await fsSymlink(target(dir), join(dir, '.archon', 'workflows', 'x.yaml'));
+        await withRegistered([dir], async () => {
+          const response = await makeApp().request(
+            `/api/workflows/x?cwd=${encodeURIComponent(dir)}`,
+            save()
+          );
+          expect(response.status).toBe(400);
+        });
+        await expect(access(target(dir))).rejects.toThrow();
+      } finally {
+        await removeTempTree(parent);
+      }
+    }
+  );
+
+  test.skipIf(process.platform === 'win32')(
+    "refuses to save through a workflow file that links into the project's other files",
+    async () => {
+      const command = '# a command, not a workflow\n';
+      await withProject({ '.archon/commands/x.md': command }, async (dir, app) => {
+        await mkdir(join(dir, '.archon', 'workflows'), { recursive: true });
+        await fsSymlink(
+          join(dir, '.archon', 'commands', 'x.md'),
+          join(dir, '.archon', 'workflows', 'x.yaml')
+        );
         const response = await app.request(
           `/api/workflows/x?cwd=${encodeURIComponent(dir)}`,
           save()
         );
         expect(response.status).toBe(400);
-        await expect(access(target(dir))).rejects.toThrow();
+        expect(await readFile(join(dir, '.archon', 'commands', 'x.md'), 'utf-8')).toBe(command);
       });
     }
   );
