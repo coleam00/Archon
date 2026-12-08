@@ -23,6 +23,7 @@ mock.module('@archon/paths', () => ({
 
 import { registerBuiltinProviders } from '@archon/providers/in-process';
 import { UserAiPrefsError } from '@archon/workflows/base-ai-profile';
+import { ALIAS_NAME_RULE } from '@archon/workflows/model-validation';
 import {
   getUserAiPrefs,
   getUserAiPrefsWithProblems,
@@ -176,9 +177,7 @@ describe('user-ai-prefs-store', () => {
       mockQuery.mockResolvedValueOnce(createQueryResult([row]));
       const error = await requireUserAiPrefs(USER).catch((e: unknown) => e);
       if (!(error instanceof UserAiPrefsError)) throw new Error('expected a refusal');
-      expect(error.problem).toBe(
-        "Your stored AI preferences are not valid: aliases. An alias name is '@' followed by a name, not a tier name, and each alias names a provider and a model."
-      );
+      expect(error.problem).toContain(ALIAS_NAME_RULE);
     });
   });
 

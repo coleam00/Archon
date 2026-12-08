@@ -535,6 +535,14 @@ describe('PATCH /api/config/aliases', () => {
     expect(mockUpdateGlobalConfig).toHaveBeenCalledWith({ aliases: { '@': null } });
   });
 
+  test('an unset of any other bad alias name is still refused', async () => {
+    for (const name of ['small', 'planner']) {
+      const res = await patch({ [name]: null });
+      expect(res.status).toBe(400);
+    }
+    expect(mockUpdateGlobalConfig).not.toHaveBeenCalled();
+  });
+
   test('unknown provider → 400, no write', async () => {
     const res = await patch({ '@fast': { provider: 'definitely-not-a-provider', model: 'x' } });
     expect(res.status).toBe(400);

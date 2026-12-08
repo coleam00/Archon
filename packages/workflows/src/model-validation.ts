@@ -100,6 +100,13 @@ export function aliasNameError(name: string): string | null {
   return null;
 }
 
+/**
+ * {@link aliasNameError}'s rule stated without a name, for a message that must not echo
+ * the name it refuses (a stored key, which may be a value typed in the wrong place).
+ * Change it with the function above.
+ */
+export const ALIAS_NAME_RULE = "An alias name is '@' followed by a name, not a tier name";
+
 function assertAliasName(name: string): void {
   const error = aliasNameError(name);
   if (error !== null) throw new Error(error);

@@ -4,7 +4,13 @@
  * dry run, chat, validation and doctor all build it here.
  */
 import { createLogger } from '@archon/paths';
-import { buildAiProfile, isTierName, TIER_NAMES, unusableExcept } from './model-validation';
+import {
+  ALIAS_NAME_RULE,
+  buildAiProfile,
+  isTierName,
+  TIER_NAMES,
+  unusableExcept,
+} from './model-validation';
 import type { RawAliasesConfig, RawTiersConfig, ResolvedAiProfile } from './schemas/model-binding';
 import type { WorkflowRunConfigLayer } from './schemas/run-config';
 
@@ -45,8 +51,7 @@ const PROBLEM_FIXES: Record<'unreadable' | StoredPart, string> = {
  * repair command the fix names prints the names it removes.
  */
 const PART_RULES: Partial<Record<StoredPart, string>> = {
-  aliases:
-    " An alias name is '@' followed by a name, not a tier name, and each alias names a provider and a model.",
+  aliases: ` ${ALIAS_NAME_RULE}, and each alias names a provider and a model.`,
 };
 
 function describeProblem(kind: UserAiPrefsProblem): { problem: string; fix: string } {

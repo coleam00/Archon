@@ -275,13 +275,13 @@ export function registerConfigRoutes(app: OpenAPIHono): void {
       const body = getValidatedBody(c, updateAliasesBodySchema);
       const aliases: AliasesPatch = {};
       for (const [name, entry] of Object.entries(body.aliases)) {
-        // Unset is not checked, so a name saved before the rule tightened can be removed.
+        // '@' alone was accepted before the rule refused it, so unsetting it stays allowed.
+        const nameErr = entry === null && name === '@' ? null : aliasNameError(name);
+        if (nameErr) return apiError(c, 400, nameErr);
         if (entry === null) {
           aliases[name] = null;
           continue;
         }
-        const nameErr = aliasNameError(name);
-        if (nameErr) return apiError(c, 400, nameErr);
         const errMsg = validatePresetEntry(`alias '${name}'`, entry);
         if (errMsg) return apiError(c, 400, errMsg);
         aliases[name] = toCleanEntry(entry);

@@ -439,6 +439,18 @@ describe('PATCH /api/auth/me/ai-prefs/aliases', () => {
     expect(mockSetAliases).toHaveBeenCalledWith('user-from-alice', { '@': null });
   });
 
+  test('an unset of any other bad alias name is still refused', async () => {
+    for (const name of ['small', 'planner']) {
+      const res = await makeApp().request('/api/auth/me/ai-prefs/aliases', {
+        method: 'PATCH',
+        headers: JSON_HEADERS,
+        body: JSON.stringify({ aliases: { [name]: null } }),
+      });
+      expect(res.status).toBe(400);
+    }
+    expect(mockSetAliases).not.toHaveBeenCalled();
+  });
+
   test('null unsets an alias', async () => {
     prefsByUser['user-from-alice'] = {
       aliases: { '@fast': { provider: 'claude', model: 'haiku' } },
