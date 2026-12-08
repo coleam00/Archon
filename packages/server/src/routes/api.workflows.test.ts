@@ -306,23 +306,30 @@ describe('GET /api/workflows', () => {
     }));
 
     const response = await makeApp().request('/api/workflows');
-    const list = (await response.json()) as {
-      workflows: { workflow: { nodes: { id: string; kind: string; depends_on?: string[] }[] } }[];
+    type ListNode = {
+      id: string;
+      kind: string;
+      depends_on?: string[];
+      script?: string;
+      runtime?: string;
+      loop_group?: { nodes: ListNode[] };
     };
+    const list = (await response.json()) as { workflows: { workflow: { nodes: ListNode[] } }[] };
+    const nodes = list.workflows[0]?.workflow.nodes ?? [];
 
-    expect(
-      list.workflows[0]?.workflow.nodes.map(({ id, kind, depends_on }) => ({
-        id,
-        kind,
-        depends_on,
-      }))
-    ).toEqual([
+    expect(nodes.map(({ id, kind, depends_on }) => ({ id, kind, depends_on }))).toEqual([
       { id: 'sh', kind: 'bash', depends_on: undefined },
       { id: 'gate', kind: 'approval', depends_on: ['sh'] },
       { id: 'child', kind: 'workflow', depends_on: ['gate'] },
       { id: 'rounds', kind: 'loop_group', depends_on: undefined },
       { id: 'fan', kind: 'compose_fan_out', depends_on: ['sh'] },
       { id: 'stop', kind: 'cancel', depends_on: ['child'] },
+    ]);
+    // The rest of a node is served as before: a shell step keeps its normalized fields.
+    expect(nodes[0]).toMatchObject({ script: 'echo []', runtime: 'sh' });
+    // A loop group's body nodes carry their closed kind too.
+    expect(nodes[3]?.loop_group?.nodes).toEqual([
+      expect.objectContaining({ id: 'b', kind: 'bash', script: 'true', runtime: 'sh' }),
     ]);
   });
 

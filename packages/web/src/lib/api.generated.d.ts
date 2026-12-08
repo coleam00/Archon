@@ -6768,6 +6768,9 @@ export interface components {
     };
     WorkflowListNode: components['schemas']['DagNode'] & {
       kind: components['schemas']['WorkflowNodeKind'];
+      loop_group?: {
+        nodes: components['schemas']['WorkflowListNode'][];
+      };
     };
     DagNode: {
       id: string;

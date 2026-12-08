@@ -19,6 +19,9 @@ import {
 import { providerRegistry } from '@archon/providers';
 import { discoverWorkflowsWithConfig } from '@archon/workflows/workflow-discovery';
 import { telemetryNodeType } from '@archon/workflows/telemetry-node-type';
+import { resolvedBodyNodes } from '@archon/workflows/graph-plan';
+import { isLoopGroupNode } from '@archon/workflows/schemas/node-guards';
+import type { DagNode } from '@archon/workflows/schemas/dag-node';
 import { parseWorkflow } from '@archon/workflows/loader';
 import { resolveWorkflowName } from '@archon/workflows/router';
 import { isValidWorkflowName } from '@archon/workflows/command-validation';
@@ -256,6 +259,18 @@ type DiscoveredWorkflow = Awaited<
   ReturnType<typeof discoverWorkflowsWithConfig>
 >['workflows'][number];
 
+/**
+ * A node as the list serves it: its closed kind under `kind`, the same value the pack graph
+ * serves, in place of the engine's discriminator (`exec`, `agent`, ...). A loop group's body
+ * nodes are served the same way.
+ */
+function listNode(node: DagNode): Record<string, unknown> {
+  const kind = telemetryNodeType(node);
+  if (!isLoopGroupNode(node)) return { ...node, kind };
+  const nodes = resolvedBodyNodes(node.loop_group).map(listNode);
+  return { ...node, kind, loop_group: { ...node.loop_group, nodes } };
+}
+
 function workflowListEntry(ws: DiscoveredWorkflow): Record<string, unknown> {
   return {
     // Display shows what the AUTHOR wrote. Composition collapses workflow-level
@@ -265,9 +280,7 @@ function workflowListEntry(ws: DiscoveredWorkflow): Record<string, unknown> {
     workflow: {
       ...ws.workflow,
       ...ws.declared,
-      // The list serves each node's closed kind, the same `kind` the pack graph serves,
-      // in place of the engine's discriminator (`exec`, `agent`, ...).
-      nodes: ws.workflow.nodes.map(node => ({ ...node, kind: telemetryNodeType(node) })),
+      nodes: ws.workflow.nodes.map(listNode),
     },
     source: ws.source,
     // Keys the engine dropped from this YAML (#2213) — the console is the

@@ -86,10 +86,19 @@ export const workflowSourceSchema = engineWorkflowSourceSchema.meta({ id: 'Workf
 
 /**
  * A node in the list response. `kind` is the node's closed kind (`telemetryNodeType`),
- * the same value the pack graph serves; the engine's own discriminator is not sent.
+ * the same value the pack graph serves; the engine's own discriminator is not sent. A loop
+ * group's body nodes are list nodes too. Only `kind` and that nesting are declared here;
+ * every other field is the `DagNode` declaration.
  */
 const workflowListNodeSchema = dagNodeSchema
-  .and(z.object({ kind: workflowNodeKindSchema }))
+  .and(
+    z.object({
+      kind: workflowNodeKindSchema,
+      get loop_group() {
+        return z.object({ nodes: z.array(workflowListNodeSchema) }).optional();
+      },
+    })
+  )
   .meta({ id: 'WorkflowListNode' });
 
 /** A workflow entry in the list response, including its source. */
