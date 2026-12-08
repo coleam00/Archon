@@ -4,7 +4,7 @@ import { tmpdir } from 'os';
 import { join } from 'path';
 import { trackTempRoots } from '@archon/paths/test-utils';
 
-import { copyWorktreeFile, copyWorktreeFiles } from '@archon/isolation';
+import { copyWorktreeFile, copyWorktreeFiles, validateWorktreeConfig } from '@archon/isolation';
 
 const trackTempRoot = trackTempRoots();
 
@@ -83,6 +83,19 @@ describe('copyWorktreeFile', () => {
     expect(existsSync(join(worktree, '.env'))).toBe(false);
   });
 });
+
+// Validation and copy must read an entry the same way. On POSIX a backslash is part of a
+// file name, so `.\\` is a file, not the repository root.
+test.skipIf(process.platform === 'win32')(
+  'a POSIX file named .\\ passes validation and is copied',
+  async () => {
+    const { repo, worktree } = makeRoots();
+    writeFileSync(join(repo, '.\\'), 'odd');
+    expect(() => validateWorktreeConfig({ copyFiles: ['.\\'] })).not.toThrow();
+    expect(await copyWorktreeFiles(repo, worktree, ['.\\'])).toHaveLength(1);
+    expect(readFileSync(join(worktree, '.\\'), 'utf8')).toBe('odd');
+  }
+);
 
 describe('copyWorktreeFiles', () => {
   test('returns only the entries it copied, skipping missing and traversing ones', async () => {

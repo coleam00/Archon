@@ -1,4 +1,5 @@
-import { normalize } from 'path';
+import { join, normalize, resolve, sep } from 'path';
+import { isPathInside } from '@archon/paths';
 import { z } from 'zod';
 
 import type { WorktreeCreateConfig } from './types';
@@ -58,9 +59,7 @@ export function validateWorktreeConfig(config: WorktreeCreateConfig | null | und
   // An entry naming the root (`.`, `./`, `a/..`) would copy or link the whole repository.
   // Names the entries by position, not by path: config errors never repeat values.
   const roots = (['copyFiles', 'linkFiles'] as const).flatMap(list =>
-    (config?.[list] ?? []).flatMap((entry, index) =>
-      pathSegments(entry).length === 0 ? [`${list}.${index}`] : []
-    )
+    (config?.[list] ?? []).flatMap((entry, index) => (namesRoot(entry) ? [`${list}.${index}`] : []))
   );
   if (roots.length > 0) {
     throw new Error(
@@ -85,6 +84,21 @@ export function validateWorktreeConfig(config: WorktreeCreateConfig | null | und
       `worktree.${conflicts.join(', ')} overlaps a worktree.copyFiles path (the same path, inside it or containing it); keep each path in one list`
     );
   }
+}
+
+/**
+ * Stands in for the repository root, which validation does not know. Copy and link join
+ * an entry to their root and refuse it unless `isPathInside` holds; an entry names the
+ * root when that join lands on the root itself. Asking the same rule with the host path
+ * API keeps validation and the operation in agreement (a POSIX file named `.\` is a file).
+ * Whether an entry that leaves through `..` and comes back, such as `../<checkout name>`,
+ * names the root depends on the real checkout name, so copy or link refuses it instead.
+ */
+const SOME_ROOT = resolve(sep, 'repository-root');
+
+function namesRoot(entry: string): boolean {
+  const target = join(SOME_ROOT, entry);
+  return !isPathInside(SOME_ROOT, target) && isPathInside(SOME_ROOT, target, { includeRoot: true });
 }
 
 function pathSegments(entry: string): string[] {
