@@ -449,8 +449,7 @@ export function writeScopedEnv(
     }
   } else {
     // Merge: existing non-empty values win; proposed-only keys are added;
-    // existing-only keys (user customizations) are preserved verbatim, except
-    // an old Archon Codex setup, which moves to its new names (#3562).
+    // existing-only keys (user customizations) are preserved verbatim.
     const existingRaw = readFileSync(targetPath, 'utf-8');
     const merged = mergeScopedEnv(
       content,
