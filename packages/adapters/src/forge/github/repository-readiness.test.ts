@@ -6,7 +6,17 @@
  * implementation. `setupAppRepository` is stubbed for the whole file: the real
  * one installs the credential helper into `~/.archon/bin/` (#2305).
  */
-import { afterAll, beforeAll, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  mock,
+  spyOn,
+  test,
+} from 'bun:test';
 import { randomUUID } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { access, mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
@@ -330,10 +340,18 @@ describe('ensureRepoReady', () => {
 });
 
 describe('App-mode readiness', () => {
+  // App credentials go only to the configured GitHub host (GITHUB_URL), so each test pins it
+  // instead of inheriting the caller's. Empty means github.com.
+  const savedGitHubUrl = process.env.GITHUB_URL;
   beforeEach(() => {
+    process.env.GITHUB_URL = '';
     mockCloneRepository.mockClear();
     mockCloneRepository.mockResolvedValue({ ok: true, value: undefined });
     setupAppRepositorySpy.mockClear();
+  });
+  afterEach(() => {
+    if (savedGitHubUrl === undefined) delete process.env.GITHUB_URL;
+    else process.env.GITHUB_URL = savedGitHubUrl;
   });
 
   test('clone path resolves installation token (not env GITHUB_TOKEN)', async () => {
@@ -359,12 +377,6 @@ describe('App-mode readiness', () => {
       );
       const [cloneUrl, clonePath] = mockCloneRepository.mock.calls[0] ?? [];
       expect(JSON.stringify([cloneUrl, clonePath])).not.toContain('ghs_owner_token');
-      // The same credentials and helper setup `/clone` gives this URL.
-      expect(mockCloneRepository.mock.calls[0]?.[2]).toEqual({
-        credentials: await clone.repositoryCredentials('https://github.com/owner/repo.git', {
-          githubAppAuth: { getInstallationToken: getToken },
-        }),
-      });
       expect(setupAppRepositorySpy).toHaveBeenCalledWith('/tmp/nonexistent-test');
     } finally {
       if (savedEnv === undefined) {
@@ -373,6 +385,30 @@ describe('App-mode readiness', () => {
         process.env.GITHUB_TOKEN = savedEnv;
       }
     }
+  });
+
+  test('an Enterprise App clone uses the configured host, installation token and helper', async () => {
+    process.env.GITHUB_URL = 'https://ghe.example';
+    const { auth, getToken } = appAuth();
+    const repoPath = unclonedPath();
+    await ensureRepoReady(
+      'https://ghe.example',
+      auth,
+      'owner',
+      'repo',
+      'main',
+      { name: 'owner/repo', default_cwd: repoPath },
+      false
+    );
+    expect(getToken).toHaveBeenCalledWith('owner', 'repo');
+    expect(mockCloneRepository).toHaveBeenCalledWith(
+      'https://ghe.example/owner/repo.git',
+      repoPath,
+      {
+        credentials: { username: 'x-access-token', password: 'ghs_owner_token' },
+      }
+    );
+    expect(setupAppRepositorySpy).toHaveBeenCalledWith(repoPath);
   });
 
   for (const mode of ['app', 'pat'] as const) {
