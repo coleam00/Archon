@@ -27,6 +27,16 @@
 action="$1"
 [ "$action" = "get" ] || exit 0
 
+# A process that holds an Archon git credential (a run, or Archon's own git) gets its GitHub
+# credential from Archon or not at all: on any failure git stops here (`quit=1`) instead of
+# asking a later helper, an askpass program or the terminal, any of which would answer as the
+# operator. A process without one (the operator's own shell) falls through as before.
+fail() {
+  printf 'git-credential-archon: %s\n' "$1" >&2
+  [ -n "${ARCHON_GIT_CREDENTIAL:-}" ] && printf 'quit=1\n'
+  exit 0
+}
+
 protocol=""
 host=""
 path=""
@@ -43,14 +53,12 @@ done
 case "$protocol" in
   http|https) ;;
   *)
-    printf 'git-credential-archon: ignoring non-http protocol\n' >&2
-    exit 0
+    fail "ignoring non-http protocol"
     ;;
 esac
 case "$host" in
   ''|*[!a-zA-Z0-9.:-]*)
-    printf 'git-credential-archon: malformed host\n' >&2
-    exit 0
+    fail "malformed host"
     ;;
 esac
 
@@ -58,13 +66,11 @@ esac
 # The server owns the owner/repo shape check; a path it rejects gets no token.
 case "$path" in
   *[!a-zA-Z0-9_./-]*)
-    printf 'git-credential-archon: malformed path; expected owner/repo[.git]\n' >&2
-    exit 0
+    fail "malformed path; expected owner/repo[.git]"
     ;;
   */*) ;;
   *)
-    printf 'git-credential-archon: malformed path; expected owner/repo[.git]\n' >&2
-    exit 0
+    fail "malformed path; expected owner/repo[.git]"
     ;;
 esac
 
@@ -72,13 +78,11 @@ esac
 port="${ARCHON_PORT:-}"
 case "$port" in
   ''|*[!0-9]*|??????*)
-    printf 'git-credential-archon: missing or invalid server port\n' >&2
-    exit 0
+    fail "missing or invalid server port"
     ;;
 esac
 if [ "$port" -lt 1 ] || [ "$port" -gt 65535 ]; then
-  printf 'git-credential-archon: missing or invalid server port\n' >&2
-  exit 0
+  fail "missing or invalid server port"
 fi
 url="http://127.0.0.1:$port/internal/git-credential"
 
@@ -87,12 +91,10 @@ url="http://127.0.0.1:$port/internal/git-credential"
 credential="${ARCHON_GIT_CREDENTIAL:-}"
 case "$credential" in
   '')
-    printf 'git-credential-archon: no Archon git credential; Archon answers only its runs and its own git\n' >&2
-    exit 0
+    fail "no Archon git credential; Archon answers only its runs and its own git"
     ;;
   *[!a-zA-Z0-9.-]*)
-    printf 'git-credential-archon: malformed Archon git credential\n' >&2
-    exit 0
+    fail "malformed Archon git credential"
     ;;
 esac
 
@@ -105,18 +107,14 @@ resp=$(printf '{"protocol":"%s","host":"%s","path":"%s","credential":"%s"}' \
     -H 'Content-Type: application/json' --data-binary @- "$url" 2>/dev/null)
 curl_status=$?
 if [ "$curl_status" -ne 0 ]; then
-  printf 'git-credential-archon: curl to %s failed (exit %d)\n' \
-    "$url" "$curl_status" >&2
-  exit 0
+  fail "curl to $url failed (exit $curl_status)"
 fi
 
 # Minimal JSON extract: only `{"token":"..."}` is supported. If the response
 # shape grows we should switch to a small Node/Bun script.
 token=$(printf '%s' "$resp" | sed -n 's/.*"token":"\([^"]*\)".*/\1/p')
 if [ -z "$token" ]; then
-  printf 'git-credential-archon: server returned no token (resp len=%d)\n' \
-    "$(printf '%s' "$resp" | wc -c)" >&2
-  exit 0
+  fail "server returned no token (resp len=$(printf '%s' "$resp" | wc -c | tr -d ' '))"
 fi
 
 printf 'username=x-access-token\npassword=%s\n' "$token"

@@ -335,10 +335,12 @@ export async function collectAIConfig(
   const defaultAssistant = await selectDefaultAssistant(selectedProviders);
 
   // Optional, skippable default-chat-model step for the default assistant
-  // (#1999). Pi is excluded: its model was already chosen in collectPiConfig
-  // and is written by writeHomePiModelConfig.
+  // (#1999). Pi's model was already chosen in collectPiConfig, so when Pi is the
+  // default it is saved with the default, as `archon ai default pi <model>` does.
   let defaultModel: string | undefined;
-  if (defaultAssistant !== undefined && defaultAssistant !== 'pi') {
+  if (defaultAssistant === 'pi') {
+    defaultModel = piModel;
+  } else if (defaultAssistant !== undefined) {
     defaultModel = await collectDefaultChatModel(defaultAssistant);
   }
 
