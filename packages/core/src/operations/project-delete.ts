@@ -112,23 +112,25 @@ export class ProjectWorkspaceRetainedError extends Error {
 }
 
 /**
- * Why `deleteProject` did not finish. Each surface projects the kind with one exhaustive
- * table, so a new kind fails type-check until every surface handles it. `message` is the
- * reason as an operator reads it.
+ * Why `deleteProject` did not finish. `message` is the reason as an operator reads it. HTTP
+ * maps the kind to a status with one exhaustive table, so a new kind fails type-check until
+ * it has one; chat shows the message.
  *
- * The project is kept, and nothing was removed:
+ * The project registration is kept:
  * `checkouts_held`: a run, a waiting start, or an open ask or wait holds one of its checkouts.
  * `clone_holds_other_checkouts`: its managed clone holds another project's checkout.
  * `clone_path_unreadable`: a path the managed-clone check must resolve could not be read.
  * `active_containers`: container environments remain.
- * `active_worktrees`: worktree environments appeared after the worktrees were removed.
+ * `active_worktrees`: active worktree environments remained when the row was to be deleted.
  * `registration_changed`: a worktree's registration changed, or is being removed, while
  *   the deletion claimed it.
+ * `worktree_cleanup_failed`: a worktree could not be removed; that worktree's record is kept.
  *
- * Removal failed partway:
- * `worktree_cleanup_failed`: a worktree could not be removed; the project and that
- *   worktree's record are kept.
- * `workspace_retained`: the registration is gone, but the managed clone stayed on disk.
+ * The project registration is gone:
+ * `workspace_retained`: the managed clone stayed on disk.
+ *
+ * A refusal does not undo what was removed before it: worktrees removed earlier in the same
+ * deletion stay removed.
  */
 export type ProjectRemovalRefusal = {
   kind:

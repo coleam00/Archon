@@ -174,7 +174,11 @@ const deleteCodebaseRoute = createRoute({
   },
 });
 
-/** 409: nothing was removed and a retry can succeed. 500: removal failed partway. */
+/**
+ * HTTP's status for each removal refusal; chat shows only the message. 409: the request
+ * conflicts with the project's current state and a retry can succeed. 500: a worktree or
+ * the managed clone could not be removed from disk.
+ */
 const PROJECT_REMOVAL_REFUSAL_STATUS = {
   checkouts_held: 409,
   clone_holds_other_checkouts: 409,
