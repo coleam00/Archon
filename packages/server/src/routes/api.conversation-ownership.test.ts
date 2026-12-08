@@ -53,6 +53,7 @@ let usersDown = false;
 let identityCalls = 0;
 let firstIdentityLookupFails = false;
 mock.module('@archon/core/db/users', () => ({
+  findUserByPlatformIdentity: mock(async () => null),
   findOrCreateUserByPlatformIdentity: mock(async (_platform: string, platformUserId: string) => {
     identityCalls++;
     if (firstIdentityLookupFails && identityCalls === 1) throw new Error('transient failure');
