@@ -98,7 +98,7 @@ input.on('close', () => process.exit(0));
     const stop = spyOn(pluginProcess, 'stopOwnedGroup').mockImplementation(async child => {
       const [plugin] = spawns.children;
       if (plugin.exitCode === null && plugin.signalCode === null) await once(plugin, 'exit');
-      await realStop(child);
+      return realStop(child);
     });
     const kill = spyOn(process, 'kill');
     try {

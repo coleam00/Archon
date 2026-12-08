@@ -1,5 +1,9 @@
 import { type ChildProcess, type ExecFileException, spawn } from 'node:child_process';
-import { confirmProcessGroupsGone, terminateTree } from '@archon/paths/plugin-process';
+import {
+  confirmProcessGroupsGone,
+  stopOwnedGroup,
+  terminateTree,
+} from '@archon/paths/plugin-process';
 import { DetachedNodeProcesses, type PreparedNodeTermination } from './detached-node-processes';
 import { retainStreamTail } from './executor-shared';
 import type { ExecutionContext } from '@archon/provider-contract';
@@ -208,23 +212,24 @@ export function recordNodeProcessTrees(options?: { mode: 'detached-posix' }): Re
       recorder.ended = true;
       const failed: string[] = [];
       await Promise.all(
-        [...recorder.roots].map(({ pid, disarm, child }) => {
-          // Windows can reuse the PID at exit; POSIX groups remain endable until close.
-          if (
-            process.platform === 'win32' &&
-            (child.exitCode !== null || child.signalCode !== null)
-          ) {
-            failed.push(
-              `${String(pid)} (root exited before output closed; descendants may still be running)`
-            );
-            return;
-          }
-          return terminateTree(pid).then(disarm, (error: unknown) => {
-            failed.push(
-              `${String(pid)} (${error instanceof Error ? error.message : String(error)})`
-            );
-          });
-        })
+        [...recorder.roots].map(({ pid, disarm, child }) =>
+          // A root that exited may have handed its PID, and so its group id, to another
+          // process: nothing is signalled, and its leftover descendants are reported.
+          stopOwnedGroup(child).then(
+            stopped => {
+              if (stopped) disarm();
+              else
+                failed.push(
+                  `${String(pid)} (root exited before output closed; descendants may still be running)`
+                );
+            },
+            (error: unknown) => {
+              failed.push(
+                `${String(pid)} (${error instanceof Error ? error.message : String(error)})`
+              );
+            }
+          )
+        )
       );
       if (failed.length > 0) {
         throw new Error(`could not end node process trees: ${failed.join(', ')}`);
@@ -251,7 +256,10 @@ function armNodeLifeline(pgid: number, onError: (error: Error) => void): () => v
   watcher.once('error', onError);
   // EPIPE only means the watcher already exited, so there is nothing left to disarm.
   watcher.stdin?.on('error', () => undefined);
+  let armed = true;
   return () => {
+    if (!armed) return;
+    armed = false;
     watcher.stdin?.end('\n');
   };
 }
@@ -271,6 +279,8 @@ function recordNodeProcess(
     process.platform !== 'win32' ? armNodeLifeline(rootPid, onError) : (): void => undefined;
   const root = { pid: rootPid, disarm, child };
   recorder.roots.add(root);
+  // The watcher signals the group id, which stops being ours once the root is reaped.
+  child.once('exit', disarm);
   child.once('close', () => {
     recorder.roots.delete(root);
     disarm();

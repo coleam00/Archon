@@ -62,14 +62,34 @@ posixOnly('an owned probe group reports a surviving tree even after root success
   }
 });
 
-test.each([
-  { exit: 'running', terminationFails: false },
-  { exit: 'code', terminationFails: false },
-  { exit: 'running', terminationFails: true },
-  { exit: 'code', terminationFails: true },
-  { exit: 'signal', terminationFails: false },
-  { exit: 'signal', terminationFails: true },
-])('ending Windows node trees: %j', async ({ exit, terminationFails }) => {
+/**
+ * Stands in for the tree stop of a live root. An exited root goes to the real
+ * `stopOwnedGroup`, which must send nothing: its group id may already be someone else's.
+ */
+function stubLiveTreeStops(terminationFails: boolean): { signalled: number[]; restore(): void } {
+  const realStop = processTools.stopOwnedGroup;
+  const signalled: number[] = [];
+  const stop = spyOn(processTools, 'stopOwnedGroup').mockImplementation(async child => {
+    if (child.exitCode !== null || child.signalCode !== null) return realStop(child);
+    if (child.pid !== undefined) signalled.push(child.pid);
+    if (terminationFails) throw new Error('termination failed');
+    return true;
+  });
+  return { signalled, restore: () => stop.mockRestore() };
+}
+
+test.each(
+  (['win32', 'linux'] as const).flatMap(platformName =>
+    [
+      { exit: 'running', terminationFails: false },
+      { exit: 'code', terminationFails: false },
+      { exit: 'running', terminationFails: true },
+      { exit: 'code', terminationFails: true },
+      { exit: 'signal', terminationFails: false },
+      { exit: 'signal', terminationFails: true },
+    ].map(row => ({ platformName, ...row }))
+  )
+)('ending node trees: %j', async ({ platformName, exit, terminationFails }) => {
   const exited = exit !== 'running';
   const platform = Object.getOwnPropertyDescriptor(process, 'platform')!;
   const child = Object.defineProperties(new childProcess.ChildProcess(), {
@@ -78,11 +98,10 @@ test.each([
     stdout: { value: null },
     stderr: { value: null },
   });
+  // On POSIX the owner-death watcher is spawned too, and gets the same inert child.
   const spawn = spyOn(childProcess, 'spawn').mockReturnValue(child);
-  const terminate = spyOn(processTools, 'terminateTree').mockImplementation(async () => {
-    if (terminationFails) throw new Error('termination failed');
-  });
-  Object.defineProperty(process, 'platform', { value: 'win32', configurable: true });
+  const stops = stubLiveTreeStops(terminationFails);
+  Object.defineProperty(process, 'platform', { value: platformName, configurable: true });
   const trees = recordNodeProcessTrees();
   const run = () =>
     runSubprocess({ kind: 'host' }, 'mock-node', [], {
@@ -111,23 +130,23 @@ test.each([
       await trees.end();
     }
     if (exited) {
-      expect(terminate).not.toHaveBeenCalled();
+      expect(stops.signalled).toEqual([]);
       child.emit('close', 0, null);
       await pending;
       await trees.end();
-      expect(terminate).not.toHaveBeenCalled();
-    } else expect(terminate).toHaveBeenCalledWith(424242);
+      expect(stops.signalled).toEqual([]);
+    } else expect(stops.signalled).toEqual([424242]);
 
     await expect(run()).rejects.toThrow(
       'The run owner is terminating; node subprocess not started'
     );
-    expect(spawn).toHaveBeenCalledTimes(1);
+    expect(spawn).toHaveBeenCalledTimes(platformName === 'win32' ? 1 : 2);
   } finally {
     child.emit('close', 0, null);
     await pending;
     trees.release();
     Object.defineProperty(process, 'platform', platform);
-    terminate.mockRestore();
+    stops.restore();
     spawn.mockRestore();
   }
 });
@@ -146,9 +165,7 @@ test.each([false, true])(
     );
     const [older, live] = children;
     const spawn = spyOn(childProcess, 'spawn').mockReturnValueOnce(older).mockReturnValueOnce(live);
-    const terminate = spyOn(processTools, 'terminateTree').mockImplementation(async () => {
-      if (terminationFails) throw new Error('termination failed');
-    });
+    const stops = stubLiveTreeStops(terminationFails);
     Object.defineProperty(process, 'platform', { value: 'win32', configurable: true });
     const trees = recordNodeProcessTrees();
     const pending: ReturnType<typeof runSubprocess>[] = [];
@@ -174,14 +191,13 @@ test.each([false, true])(
       } else {
         await trees.end();
       }
-      expect(terminate).toHaveBeenCalledTimes(1);
-      expect(terminate).toHaveBeenCalledWith(424242);
+      expect(stops.signalled).toEqual([424242]);
     } finally {
       for (const child of children) child.emit('close', 0, null);
       await Promise.all(pending);
       trees.release();
       Object.defineProperty(process, 'platform', platform);
-      terminate.mockRestore();
+      stops.restore();
       spawn.mockRestore();
     }
   }
@@ -239,29 +255,45 @@ posixOnly('ending recorded node trees ends the in-flight node and its descendant
   }
 });
 
-posixOnly('a node whose root exited stays endable while its job holds the output', async () => {
-  const pidFile = join(trackTempRoot(mkdtempSync(join(tmpdir(), 'archon-node-tree-'))), 'pid');
-  const trees = recordNodeProcessTrees();
-  try {
-    const node = runHostBash(`/bin/sleep 30 & echo $! > '${pidFile}'`);
-    const settled = node.then(
-      () => 'settled',
-      () => 'settled'
-    );
-    await waitUntil(
-      'the descendant pid',
-      () => existsSync(pidFile) && readFileSync(pidFile, 'utf8').trim() !== ''
-    );
-    const descendant = Number(readFileSync(pidFile, 'utf8'));
+posixOnly(
+  'a node whose root exited reports the job holding its output and leaves it running',
+  async () => {
+    const pidFile = join(trackTempRoot(mkdtempSync(join(tmpdir(), 'archon-node-tree-'))), 'pid');
+    const trees = recordNodeProcessTrees();
+    let descendant: number | undefined;
+    try {
+      const node = runHostBash(`/bin/sleep 30 & echo $! > '${pidFile}'`);
+      const settled = node.then(
+        () => 'settled',
+        () => 'settled'
+      );
+      await waitUntil(
+        'the descendant pid',
+        () => existsSync(pidFile) && readFileSync(pidFile, 'utf8').trim() !== ''
+      );
+      descendant = Number(readFileSync(pidFile, 'utf8'));
+      const pgid = Number(
+        Bun.spawnSync(['/bin/ps', '-o', 'pgid=', '-p', String(descendant)]).stdout.toString()
+      );
+      // The owner-death watcher disarms when the root's exit is observed: it would otherwise
+      // signal a group id that stops being ours once the root is reaped.
+      await waitUntil('the root exit to disarm its watcher', () => !lifelineWatches(pgid));
 
-    await trees.end();
+      // The root was reaped, so its group id is no longer provably ours: nothing is signalled.
+      await expect(trees.end()).rejects.toThrow(
+        'root exited before output closed; descendants may still be running'
+      );
+      expect(processExists(descendant)).toBe(true);
 
-    await waitUntil('the descendant to exit', () => !processExists(descendant));
-    expect(await settled).toBe('settled');
-  } finally {
-    trees.release();
+      process.kill(descendant, 'SIGKILL');
+      expect(await settled).toBe('settled');
+    } finally {
+      if (descendant !== undefined && processExists(descendant))
+        process.kill(descendant, 'SIGKILL');
+      trees.release();
+    }
   }
-});
+);
 
 function lifelineWatches(pgid: number): boolean {
   const ps = Bun.spawnSync(['/bin/ps', '-A', '-o', 'args=']);

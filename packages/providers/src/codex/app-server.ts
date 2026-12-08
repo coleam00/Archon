@@ -24,7 +24,6 @@ import type { ClientRequest } from './protocol/ClientRequest';
 import type { ServerNotification } from './protocol/ServerNotification';
 import type { ServerRequest } from './protocol/ServerRequest';
 import type { CodexBinary } from './binary-resolver';
-import { terminateTree } from '@archon/paths/plugin-process';
 import { envPathKey } from '@archon/paths/env-path';
 import { refuseIfNetworkBlocked } from '@archon/paths/network-guard';
 
@@ -74,13 +73,10 @@ export class JsonRpcError extends Error {
   }
 }
 
-type ProcessExit = { kind: 'exited'; code: number | null; signal: NodeJS.Signals | null };
-
 /** How the connection ended. */
 export type ConnectionEnd =
-  | ProcessExit
-  | { kind: 'spawn_failed'; error: NodeJS.ErrnoException }
-  | { kind: 'cleanup_failed'; exit: ProcessExit; error: Error };
+  | { kind: 'exited'; code: number | null; signal: NodeJS.Signals | null }
+  | { kind: 'spawn_failed'; error: NodeJS.ErrnoException };
 
 /**
  * How often an app-server that has not exited yet is reported. There is no deadline: a
@@ -152,8 +148,6 @@ function describeEnd(end: ConnectionEnd): string {
   switch (end.kind) {
     case 'spawn_failed':
       return `could not start: ${end.error.message}`;
-    case 'cleanup_failed':
-      return `${describeEnd(end.exit)}; descendant cleanup failed: ${end.error.message}`;
     case 'exited':
       return `exited (${end.signal ? `signal ${end.signal}` : `code ${String(end.code)}`})`;
   }
@@ -197,15 +191,14 @@ export class AppServerConnection {
   /** Credential values from the process env, redacted from its stderr. */
   private readonly credentialValues: readonly string[];
   private readonly endSignal = Promise.withResolvers<ConnectionEnd>();
-  /** Resolves after process exit, bounded pipe drainage, and connection-owned POSIX cleanup. */
+  /** Resolves after process exit and bounded pipe drainage. */
   readonly ended = this.endSignal.promise;
 
   private constructor(
     private readonly child: ChildProcessWithoutNullStreams,
     env: Record<string, string>,
     protectedEnvKeys: readonly string[] | undefined,
-    readonly runId: string | undefined,
-    private readonly processGroupOwner: ProcessGroupOwner
+    readonly runId: string | undefined
   ) {
     this.credentialValues = collectCredentialValues(env, protectedEnvKeys);
     let buffered = '';
@@ -285,7 +278,7 @@ export class AppServerConnection {
       windowsHide: true,
       detached: process.platform !== 'win32' && processGroupOwner === 'connection',
     });
-    return new AppServerConnection(child, childEnv, protectedEnvKeys, runId, processGroupOwner);
+    return new AppServerConnection(child, childEnv, protectedEnvKeys, runId);
   }
 
   /** Sends a request and resolves with its result, or rejects with a {@link JsonRpcError}. */
@@ -325,8 +318,10 @@ export class AppServerConnection {
    * sent SIGTERM. Without it, none is sent: a SIGTERM that lands while Codex is still
    * exiting after stdin closed makes it wait about 40 seconds and exit 1, where it would
    * have exited 0 within seconds. Never SIGKILL a live app-server: SIGTERM lets Codex
-   * clean up its commands. Connection-owned POSIX groups stop after exit; hosted processes
-   * stay in the host's group.
+   * clean up its commands. A connection-owned app-server leads its own POSIX group, which
+   * is never signalled after it exits: that id may already be someone else's, so a
+   * descendant it left behind keeps running (issue 7039). A hosted one stays in the host's
+   * group.
    */
   async shutdown(termAfterMs?: number, warnMs = TERM_EXIT_WARN_MS): Promise<ConnectionEnd> {
     if (this.endedWith) return this.endedWith;
@@ -460,27 +455,6 @@ export class AppServerConnection {
     if (this.closing) return;
     this.closing = true;
     clearTimeout(this.drainTimer);
-    if (
-      end.kind === 'exited' &&
-      this.child.pid !== undefined &&
-      this.processGroupOwner === 'connection' &&
-      process.platform !== 'win32'
-    ) {
-      void terminateTree(this.child.pid).then(
-        () => this.finishClose(end),
-        (error: unknown) =>
-          this.finishClose({
-            kind: 'cleanup_failed',
-            exit: end,
-            error: error instanceof Error ? error : new Error(String(error)),
-          })
-      );
-    } else {
-      this.finishClose(end);
-    }
-  }
-
-  private finishClose(end: ConnectionEnd): void {
     this.endedWith = end;
     for (const request of this.pending.values()) request.reject(this.closedError(end));
     this.pending.clear();

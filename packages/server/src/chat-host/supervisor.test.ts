@@ -1,4 +1,4 @@
-import { afterEach, expect, test, mock, setSystemTime } from 'bun:test';
+import { afterEach, expect, test, mock, setSystemTime, spyOn } from 'bun:test';
 import { mkdtemp, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -29,7 +29,7 @@ async function until(check: () => boolean | Promise<boolean>) {
     await new Promise(resolve => setTimeout(resolve, 10));
   }
 }
-async function fixture(mode: string) {
+async function fixture(mode: string, graceMs = 50) {
   const root = await mkdtemp(join(tmpdir(), 'chat-process-'));
   roots.push(root);
   const file = join(root, 'pids');
@@ -44,7 +44,7 @@ async function fixture(mode: string) {
       live = state === 'live';
     },
     {
-      graceMs: 50,
+      graceMs,
       backoffMs: 20,
       maxBackoffMs: 80,
       requestTimeoutMs: 500,
@@ -179,6 +179,27 @@ test(
         }
       })
     );
+  },
+  testTimeout(15_000)
+);
+
+test(
+  'shutdown sends no group signal to a plugin that already exited',
+  async () => {
+    // Its PID, and so its group id, may already belong to another process.
+    // A long grace, so the plugin always exits on its stdin ending before the stop.
+    const { supervisor, live, pids } = await fixture('leaves-descendant', 10_000);
+    await until(live);
+    await until(async () => (await pids()).length === 2);
+    const descendant = Number((await pids())[1]?.replace('child:', ''));
+    const kill = spyOn(process, 'kill');
+    try {
+      await supervisor.stop();
+      expect(kill.mock.calls.filter(([pid]) => pid < 0)).toEqual([]);
+    } finally {
+      kill.mockRestore();
+      process.kill(descendant, 'SIGKILL');
+    }
   },
   testTimeout(15_000)
 );

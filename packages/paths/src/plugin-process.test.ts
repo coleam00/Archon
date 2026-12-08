@@ -139,11 +139,11 @@ describe.skipIf(process.platform === 'win32')('terminateTree POSIX', () => {
 
   test('stopOwnedGroup signals only a group whose leader has not been seen to exit', async () => {
     kill.mockImplementation(() => true);
-    await stopOwnedGroup({ pid: 12, exitCode: 0, signalCode: null });
-    await stopOwnedGroup({ pid: 12, exitCode: null, signalCode: 'SIGTERM' });
-    await stopOwnedGroup({ exitCode: null, signalCode: null });
+    expect(await stopOwnedGroup({ pid: 12, exitCode: 0, signalCode: null })).toBe(false);
+    expect(await stopOwnedGroup({ pid: 12, exitCode: null, signalCode: 'SIGTERM' })).toBe(false);
+    expect(await stopOwnedGroup({ exitCode: null, signalCode: null })).toBe(false);
     expect(kill).not.toHaveBeenCalled();
-    await stopOwnedGroup({ pid: 12, exitCode: null, signalCode: null });
+    expect(await stopOwnedGroup({ pid: 12, exitCode: null, signalCode: null })).toBe(true);
     expect(kill.mock.calls).toEqual([[-12, 'SIGKILL']]);
   });
 });

@@ -612,7 +612,6 @@ export class CodexProvider implements IAgentProvider {
       },
       'codex.app_server_abnormal_exit'
     );
-    if (end.kind === 'cleanup_failed') throw error;
     return false;
   }
 

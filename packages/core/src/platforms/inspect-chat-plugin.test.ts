@@ -84,6 +84,7 @@ beforeEach(() => {
     if (mode === 'cleanup-error') throw new Error(sentinel);
     stopped = true;
     child.emit('close');
+    return true;
   });
 });
 afterEach(() => {

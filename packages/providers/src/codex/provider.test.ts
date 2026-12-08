@@ -56,7 +56,6 @@ import {
 } from '../test/codex-app-server-fake';
 import { CodexProvider } from './provider';
 import { steered } from './turn-messages';
-import * as pluginProcess from '@archon/paths/plugin-process';
 import { TOOL_FREE_THREAD_CONFIG } from './turn-params';
 import type { CodexErrorInfo } from './protocol/v2/CodexErrorInfo';
 import type { ServerNotification } from './protocol/ServerNotification';
@@ -194,35 +193,6 @@ afterAll(() => {
 });
 
 describe('CodexProvider', () => {
-  test.each([false, true])(
-    'a post-result cleanup failure throws without settling (remote=%s)',
-    async remote => {
-      const originalPlatform = process.platform;
-      const stop = spyOn(pluginProcess, 'terminateTree').mockRejectedValue(
-        new Error('cleanup refused')
-      );
-      try {
-        const server = createFakeAppServer();
-        const provider = new CodexProvider((command, args, options) => {
-          Object.defineProperty(process, 'platform', { value: 'linux' });
-          const child = server(command, args, options);
-          Object.defineProperty(child, 'pid', { value: 2_147_483_647 });
-          return child;
-        });
-        const client = remote ? overStreams(() => provider, descriptor) : provider;
-        const chunks: MessageChunk[] = [];
-        const collect = async (): Promise<void> => {
-          for await (const chunk of client.sendQuery('test', '/workspace')) chunks.push(chunk);
-        };
-        await expect(collect()).rejects.toThrow('cleanup refused');
-        expect(chunks.map(chunk => chunk.type)).toEqual(['session', 'result']);
-      } finally {
-        Object.defineProperty(process, 'platform', { value: originalPlatform });
-        stop.mockRestore();
-      }
-    }
-  );
-
   test('a tool received after cancellation must not begin a new side effect', async () => {
     const controller = new AbortController();
     const handler = mock(async () => 'registered');

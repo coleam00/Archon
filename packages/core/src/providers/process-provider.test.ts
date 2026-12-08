@@ -76,6 +76,20 @@ test('registration runs a real process, preserving chunks and exiting after sett
   }
 });
 
+test('a plugin that exited after its call gets no group signal', async () => {
+  // Its PID, and so its group id, may already belong to another process.
+  const directory = mkdtempSync(join(tmpdir(), 'archon-provider-exited-'));
+  const kill = spyOn(process, 'kill');
+  try {
+    const file = join(directory, 'pid');
+    expect(await collect(provider('record-pid', file).sendQuery('turn', tmpdir()))).toEqual(chunks);
+    expect(kill.mock.calls.filter(([pid]) => pid < 0)).toEqual([]);
+  } finally {
+    kill.mockRestore();
+    await removeTempTree(directory);
+  }
+});
+
 test('process conforms, including real background state and typed failure', async () => {
   const directory = mkdtempSync(join(tmpdir(), 'archon-provider-background-'));
   const file = join(directory, 'state');

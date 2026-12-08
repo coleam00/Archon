@@ -48,7 +48,7 @@ describe.skipIf(process.platform === 'win32')('provider inspection cleanup', () 
       await new Promise(resolve => setTimeout(resolve, 200));
       expect(child.exitCode).toBeNull();
       expect(child.signalCode).toBeNull();
-      await realStop(child);
+      return realStop(child);
     });
     try {
       await expectInspection(executable);

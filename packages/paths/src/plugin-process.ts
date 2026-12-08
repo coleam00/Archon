@@ -88,7 +88,7 @@ export type OwnedChild = {
 
 /**
  * Stop the group `child` leads, only while its id is still ours: the POSIX side of the owned
- * process tree (issue 7039).
+ * process tree (issue 7039). Resolves false, sending nothing, when the leader had already exited.
  *
  * A group id is ours while its leader is unreaped: even a zombie keeps its PID, so no other
  * process can create a group with that id. Bun and Node reap a child only in the event-loop
@@ -101,9 +101,10 @@ export type OwnedChild = {
  * join the group after it and survive; closing that window needs an owner that outlives the
  * leader, which the owned process tree is for.
  */
-export async function stopOwnedGroup(child: OwnedChild): Promise<void> {
-  if (child.pid === undefined || child.exitCode !== null || child.signalCode !== null) return;
+export async function stopOwnedGroup(child: OwnedChild): Promise<boolean> {
+  if (child.pid === undefined || child.exitCode !== null || child.signalCode !== null) return false;
   await terminateTree(child.pid);
+  return true;
 }
 
 /**

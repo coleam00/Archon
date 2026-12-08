@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
 import { Readable, Writable } from 'node:stream';
 import { isDeepStrictEqual } from 'node:util';
-import { terminateTree, validateCommand } from '@archon/paths/plugin-process';
+import { stopOwnedGroup, validateCommand } from '@archon/paths/plugin-process';
 import {
   collectCredentialValues,
   redactCredentialValues,
@@ -107,8 +107,6 @@ function startProcess(
     env,
     stdio: ['pipe', 'pipe', 'pipe'],
   });
-  // Bun can reset child.pid after exit; termination must use the PID we launched.
-  const pid = child.pid;
   let stderrBytes = 0;
   let exited = false;
   let spawnError: Error | undefined;
@@ -143,8 +141,7 @@ function startProcess(
   const kill = (): Promise<void> => {
     killing ??= (async (): Promise<void> => {
       try {
-        if (pid !== undefined && (!exited || process.platform !== 'win32'))
-          await terminateTree(pid);
+        await stopOwnedGroup(child);
       } finally {
         child.stdin.destroy();
         child.stdout.destroy();
@@ -183,8 +180,9 @@ function startProcess(
           clearTimeout(timer);
         }
       } else await kill();
-      // A POSIX group can outlive its plugin leader, including after a successful call.
-      if (process.platform !== 'win32' || signal?.aborted) await kill();
+      // A plugin that closed has exited, so its group is not signalled (`stopOwnedGroup`);
+      // only an abort still owes the stop.
+      if (signal?.aborted) await kill();
       await killing;
       await closed;
       signal?.removeEventListener('abort', abort);
