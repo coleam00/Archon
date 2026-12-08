@@ -70,6 +70,15 @@ export interface IGitHubAppAuthProvider {
   getInstallationToken(owner: string, repo: string): Promise<string>;
 
   /**
+   * Resolve a token for `requested` on behalf of `project`: the requested repository's
+   * installation token, limited to the repositories of the project's {@link TokenReach} in
+   * that installation, or the whole installation when the reach names its owner as
+   * `owner/*`. Throws `OutsideTokenReachError` when the reach does not cover `requested`.
+   * `getInstallationToken(owner, repo)` is this with the repository as its own project.
+   */
+  getProjectToken(project: GitHubRepositoryRef, requested: GitHubRepositoryRef): Promise<string>;
+
+  /**
    * Return an Octokit instance authenticated for the given (owner, repo). Each
    * call may return a different installation's Octokit when the team operates
    * across multiple installations.

@@ -7,6 +7,7 @@
 import { afterAll, afterEach, beforeAll, beforeEach, spyOn } from 'bun:test';
 import { rm } from 'node:fs/promises';
 import pino from 'pino';
+import { ARCHON_HOME_INPUT_KEYS } from './home-paths';
 import { rootLogger, setLogSink } from './logger';
 import { NETWORK_GUARD_ENV } from './network-guard';
 
@@ -204,15 +205,11 @@ export function skipCompiledBinaryTests(): boolean {
   return skip;
 }
 
-/** Environment variables the `@archon/paths` path functions read. */
-const PATH_ENV_VARS = [
-  'WORKSPACE_PATH',
-  'WORKTREE_BASE',
-  'ARCHON_HOME',
-  'ARCHON_DOCKER',
-  'HOME',
-  'WSL_DISTRO_NAME',
-] as const;
+/**
+ * Environment variables the `@archon/paths` path functions read: the home inputs plus
+ * the other path variables.
+ */
+const PATH_ENV_VARS = [...ARCHON_HOME_INPUT_KEYS, 'WORKTREE_BASE', 'WSL_DISTRO_NAME'] as const;
 
 /**
  * Save the path environment variables before each test and restore them after it,

@@ -34,7 +34,7 @@ mock.module('../auth', () => ({
   isWebAuthEnabled: () => false,
   getSignupMode: () => 'disabled',
   isApiGateEnabled: () => false,
-  isConversationOwnershipEnforced: () => false,
+  installHasDistinctUsers: () => false,
 }));
 
 // --- Identity resolution (X-Archon-User → user) ---

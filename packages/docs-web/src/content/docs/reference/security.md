@@ -206,7 +206,7 @@ Approve, reject, respond, resume, cancel, abandon, signal and delete are authori
 | Member or unknown user ID | Allowed only for the starter | Refused |
 | Unidentified | Refused | Refused |
 
-The CLI is always the local operator. The console with web auth off and no resolved identity is also the operator, so a single-user install cannot be locked out. Chat and forge identities never become the operator. With web auth on, an unresolved identity is refused even when anonymous requests are admitted by the API configuration.
+The CLI is always the local operator. On a single-user install (web auth off and `ARCHON_WEB_AUTH_HEADER` unset), the console with no resolved identity is also the operator, so the install cannot be locked out. Chat and forge identities never become the operator. Where web auth is on or `ARCHON_WEB_AUTH_HEADER` is set, a request without an identity is unidentified and refused, even when anonymous requests are admitted by the API configuration; this is the same rule that makes conversations private there.
 
 Roles are read on each action. An operator can grant admin with `archon user role <user-id> admin`. Users are identified per platform: a member who starts a run on Slack cannot approve it from the web with a separate identity. Named gate approvers are not supported.
 

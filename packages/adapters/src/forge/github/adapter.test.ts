@@ -1282,6 +1282,7 @@ describe('GitHubAdapter', () => {
         return {
           slug: opts.slug ?? 'archon-test',
           getInstallationToken: getToken,
+          getProjectToken: mock(async () => 'ghs_project'),
           getOctokitForInstallation: getOctokit,
           resolveInstallationId: resolveId,
           primeInstallationLookup: prime,

@@ -10,6 +10,9 @@ import { mkdir } from 'fs/promises';
 import { readFileSync } from 'fs';
 import { createLogger } from './logger';
 
+// The keys that decide the home live in a module with no imports; see there for why.
+export { ARCHON_HOME_INPUT_KEYS } from './home-input-keys';
+
 /** Lazy-initialized logger (deferred so test mocks can intercept createLogger) */
 let cachedLog: ReturnType<typeof createLogger> | undefined;
 function getLog(): ReturnType<typeof createLogger> {

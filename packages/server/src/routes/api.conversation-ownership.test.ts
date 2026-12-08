@@ -37,15 +37,14 @@ const noopLogger = () => ({
 
 let ownershipEnforced = false;
 let apiGateEnabled = false;
-let webAuthEnabled = false;
 let authInstance: { api: { getSession: () => Promise<unknown> } } | null = null;
 
 mock.module('../auth', () => ({
   getAuth: () => authInstance,
-  isWebAuthEnabled: () => webAuthEnabled,
+  isWebAuthEnabled: () => false,
   getSignupMode: () => 'disabled',
   isApiGateEnabled: () => apiGateEnabled,
-  isConversationOwnershipEnforced: () => ownershipEnforced,
+  installHasDistinctUsers: () => ownershipEnforced,
 }));
 
 // `X-Archon-User: alice` resolves to `user-alice`. `usersDown` simulates the
@@ -445,7 +444,6 @@ function expectNoEffects(ingress: Ingress): void {
 beforeEach(() => {
   ownershipEnforced = false;
   apiGateEnabled = false;
-  webAuthEnabled = false;
   usersDown = false;
   identityCalls = 0;
   firstIdentityLookupFails = false;
@@ -753,14 +751,6 @@ describe('dispatch identity and lookup failures', () => {
       expect(mockGetOrCreateConversation).not.toHaveBeenCalled();
       expect(mockAddMessage).not.toHaveBeenCalled();
       expect(mockHandleMessage).not.toHaveBeenCalled();
-    });
-
-    test(`${name}: off enforcement, a request without an identity stays unidentified`, async () => {
-      webAuthEnabled = true;
-      expect((await call(makeApp())).status).toBe(200);
-      expect(mockHandleMessage.mock.calls[0]?.[3]).toMatchObject({
-        actor: { kind: 'unidentified' },
-      });
     });
   }
 

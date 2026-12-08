@@ -209,7 +209,7 @@ export function recordNodeProcessTrees(options?: { mode: 'detached-posix' }): Re
       const failed: string[] = [];
       await Promise.all(
         [...recorder.roots].map(({ pid, disarm, child }) => {
-          // Windows can reuse the PID at exit; POSIX groups remain endable until close.
+          // Windows refuses an exited root; POSIX still stops its group, risking a reused id (7039).
           if (
             process.platform === 'win32' &&
             (child.exitCode !== null || child.signalCode !== null)
