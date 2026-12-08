@@ -13,6 +13,7 @@ import {
   mockGetOrCreateConversation,
   mockHandleCommand,
   mockParseCommand,
+  mockPrepareWorkflowSource,
   mockStartWorkflow,
   mockValidateAndResolveIsolation,
   operator,
@@ -20,6 +21,26 @@ import {
 import { handleMessage } from '../orchestrator-agent';
 import type { setupRoutingTests } from './workflow-dispatch-adoption';
 export function registerLaunchInputTests(fixture: ReturnType<typeof setupRoutingTests>) {
+  test('a fresh run on a platform with worker conversations executes the capture its gates judged', async () => {
+    mockPrepareWorkflowSource.mockClear();
+    mockGetOrCreateConversation.mockReturnValueOnce(Promise.resolve(makeDispatchConversation()));
+    mockGetCodebase.mockReturnValueOnce(Promise.resolve(makeCodebase()));
+    mockHandleCommand.mockReturnValueOnce(Promise.resolve(fixture.makeWorkflowResult()));
+
+    const platform = {
+      ...makePlatform(),
+      prepareBackgroundConversation: mock(async () => async () => {}),
+    };
+    await handleMessage(platform, 'conv-1', '/workflow run test-workflow', { actor: operator });
+
+    // One capture: the launch receives the one the dispatch took and judged, and takes none
+    // of its own, so a branch that moves after the gates cannot change what runs.
+    expect(mockPrepareWorkflowSource).toHaveBeenCalledTimes(1);
+    const [, launch] = mockLaunchRun.mock.calls[0] ?? [];
+    expect(launch?.captured.preparedSource.runId).toBe('prepared-run-id');
+    expect(mockExecuteWorkflow).toHaveBeenCalledTimes(1);
+  });
+
   // -------------------------------------------------------------------------
   // Declared inputs supplied by the run route (#2554)
   // -------------------------------------------------------------------------

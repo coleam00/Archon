@@ -4,7 +4,6 @@
  * chat model and its model tiers.
  */
 import { confirm, isCancel, log, multiselect, note, select, text } from '@clack/prompts';
-import { join } from 'path';
 import { getRegisteredProviders, registerProvider, providerRegistry } from '@archon/providers';
 import { MAINTAINED_PROVIDER_IDS, isMaintainedProvider } from '@archon/provider-contract';
 import {
@@ -15,7 +14,7 @@ import {
   tierSetupInstructions,
 } from '@archon/workflows/model-validation';
 import {
-  getArchonHome as pathsGetArchonHome,
+  getArchonConfigPath,
   BUNDLED_IS_BINARY,
   BUNDLED_VERSION,
   getPluginsPath,
@@ -23,7 +22,7 @@ import {
 import { logConfigWarnings, readConfigFileAtSync } from '@archon/core/config/config-file';
 import type { GlobalConfig } from '@archon/core/config';
 import { setInstallDefault } from './ai';
-import { DEFAULT_CHAT_MODEL_OPTIONS } from './setup-model-options';
+import { defaultChatModelOptions } from './setup-model-options';
 import { loadMergedConfig, type CheckResult } from './doctor-check';
 import { checkProviderDiagnostics } from './doctor-providers';
 import { checkWorkflows } from './doctor-workflow-providers';
@@ -70,7 +69,7 @@ function readInstallConfig(configPath: string): GlobalConfig | undefined {
  */
 export function readInstallDefaultModel(
   provider: string,
-  configPath: string = join(pathsGetArchonHome(), 'config.yaml')
+  configPath: string = getArchonConfigPath()
 ): string | undefined {
   const model = readInstallConfig(configPath)?.assistants?.[provider]?.model;
   if (typeof model !== 'string') return undefined;
@@ -83,9 +82,7 @@ export function readInstallDefaultModel(
  * Whether ~/.archon/config.yaml has a non-empty `tiers:` block, so a setup re-run on an
  * install that already configured tiers does not warn that tiers are missing.
  */
-export function readInstallTiersConfigured(
-  configPath: string = join(pathsGetArchonHome(), 'config.yaml')
-): boolean {
+export function readInstallTiersConfigured(configPath: string = getArchonConfigPath()): boolean {
   return Object.keys(readInstallConfig(configPath)?.tiers ?? {}).length > 0;
 }
 
@@ -149,7 +146,7 @@ export function buildDefaultModelChoices(
   provider: string,
   currentModel: string | undefined
 ): { value: string; label: string; hint?: string }[] {
-  const curated = DEFAULT_CHAT_MODEL_OPTIONS[provider] ?? [];
+  const curated = defaultChatModelOptions(provider);
   return [
     {
       value: KEEP_MODEL,

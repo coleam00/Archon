@@ -416,8 +416,8 @@ curl -X POST http://localhost:3090/api/workflows/archon-investigate/run \
 `supersedes_run_id`, but cannot supply both. Unique prefixes resolve within the conversation's
 selected project; a prefix without a selected project is refused. Full IDs select the exact run
 without prefix lookup; adoption still requires the same project. Unknown or ambiguous targets and
-non-terminal targets return HTTP 400 before uploads, history writes or queuing. Ambiguity errors
-list candidate IDs. An adoption admission refuses is answered as `continuation_refused` (HTTP 409)
+non-terminal targets return HTTP 400 before uploads, history writes or queuing. An ambiguous
+prefix's error names up to five matching run IDs, newest first, and counts the rest. An adoption admission refuses is answered as `continuation_refused` (HTTP 409)
 before uploads, history writes or queuing: one whose worktree and branch are both gone (unless the prior run recorded
 releasing a clean worktree, which continues on a fresh worktree), one whose reused worktree is not
 this repository's, or one whose workflow disables worktrees (only a folder project adopts in
@@ -502,7 +502,7 @@ curl -X POST http://localhost:3090/api/workflows/issue-to-pr/run \
   -F 'tiers={"large":"openai/gpt-5.6"}'
 ```
 
-Tier keys are `small`, `medium`, and `large`; alias keys start with `@`. A model spec can name an Archon agent/model, a Pi vendor/model, an unqualified model under the binding's current provider, or another tier/alias preset. Literal model pins in the workflow remain unchanged. To replace all default tiers, author all three mappings explicitly. The run's `metadata.model_bindings` records the effective non-secret bindings for attribution and the sparse resolved overrides for reuse on resume.
+Tier keys are `small`, `medium`, and `large`; an alias key is `@` followed by a name, and a tier name or `@` alone is refused with a 400. A model spec can name an Archon agent/model, a Pi vendor/model, an unqualified model under the binding's current provider, or another tier/alias preset. Literal model pins in the workflow remain unchanged. To replace all default tiers, author all three mappings explicitly. The run's `metadata.model_bindings` records the effective non-secret bindings for attribution and the sparse resolved overrides for reuse on resume.
 
 **Loading inline config for one run.** Optional `config` content uses the same sparse runtime keys as a CLI run config file. JSON sends it as an object; multipart sends the object JSON-encoded in one form field. Explicit `tiers` and `aliases` fields are the final model layer and replace only matching names from `config`.
 
@@ -843,7 +843,7 @@ curl -X PATCH http://localhost:3090/api/auth/me/ai-prefs/tiers \
 
 `problems` lists each stored preference a run would be refused for, such as a tier whose provider is not installed. Each has a `part` (`tiers`, `aliases` or `default`), the sentence `archon doctor` prints as `problem`, and a `name` when one tier or alias is at fault. Setting the named entry or the default to an installed provider, or removing it, clears the problem. Without a `name`, any write to that part clears it and removes the entries that are not valid. Only the GET returns the field, and it is absent when everything can be used. AI Settings shows the same list.
 
-All writes validate the provider (registered), effort (provider vocabulary), and alias names (`@` prefix, not a reserved tier keyword), and return the updated prefs. The console exposes the same scopes as the **"This install / Just me"** toggle on AI Settings; the CLI as `archon ai … --scope user`.
+All writes validate the provider (registered), effort (provider vocabulary), and alias names (`@` followed by a name, not a reserved tier keyword; `@` alone is refused, except that `"@": null` unsets one saved before that rule, here and on `PATCH /api/config/aliases`), and return the updated prefs. The console exposes the same scopes as the **"This install / Just me"** toggle on AI Settings; the CLI as `archon ai … --scope user`.
 
 A write to tiers or aliases also removes stored entries of that kind that cannot be read as a provider and model. The response then has a `dropped` field:
 

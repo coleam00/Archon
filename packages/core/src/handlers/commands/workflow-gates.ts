@@ -5,7 +5,7 @@ import {
 import type { CommandResult } from '../../types';
 import { getLog } from './log';
 import { spell, type WorkflowCommand } from './workflow-command';
-import { createResumeRequest, resolveChatRunId } from './workflow-runs';
+import { createResumeRequest, resolveChatRunId, RunReferenceRefusal } from './workflow-runs';
 
 /**
  * Attach a resume request to an already-recorded gate decision.
@@ -107,6 +107,7 @@ export async function approveWorkflowRun(input: WorkflowCommand): Promise<Comman
     // which relied on a natural-language branch that no longer exists.
     return await withRunContinuation(input, runId, headline, 'approve');
   } catch (error) {
+    if (error instanceof RunReferenceRefusal) return { success: false, message: error.message };
     const err = error as Error;
     getLog().error({ err, runId }, 'cmd.workflow_approve_failed');
     return { success: false, message: `Failed to approve workflow run: ${failureText(err)}` };
@@ -133,6 +134,7 @@ export async function rejectWorkflowRun(input: WorkflowCommand): Promise<Command
     });
     return await rejectionResult(input, runId, result, 'reject');
   } catch (error) {
+    if (error instanceof RunReferenceRefusal) return { success: false, message: error.message };
     const err = error as Error;
     getLog().error({ err, runId }, 'cmd.workflow_reject_failed');
     return { success: false, message: `Failed to reject workflow run: ${failureText(err)}` };
@@ -174,6 +176,7 @@ export async function respondToWorkflowRun(input: WorkflowCommand): Promise<Comm
         : `Workflow \`${result.workflowName}\` responded '${decision}'.${pathInfo}`;
     return await withRunContinuation(input, runId, headline, 'respond');
   } catch (error) {
+    if (error instanceof RunReferenceRefusal) return { success: false, message: error.message };
     const err = error as Error;
     getLog().error({ err, runId, decision }, 'cmd.workflow_respond_failed');
     return {

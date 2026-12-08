@@ -1,5 +1,6 @@
 import { captureApprovalResolved } from '@archon/paths';
 import {
+  authoredGateDecisions,
   isApprovalContext,
   isGateResolved,
   runAttention,
@@ -128,12 +129,9 @@ export function assertDeclaredDecision(
   approval: ApprovalContext,
   decision: string
 ): void {
-  if (
-    (approval.type !== 'approval' && approval.type !== undefined) ||
-    approval.decisionsAuthored !== true
-  )
-    return;
-  const declaredIds = approval.decisions.map(d => d.id);
+  const declared = authoredGateDecisions(approval);
+  if (declared === undefined) return;
+  const declaredIds = declared.map(d => d.id);
   if (!declaredIds.includes(decision)) {
     throw new Error(
       `Run ${run.id}'s gate does not declare decision '${decision}'. Declared decisions: ` +

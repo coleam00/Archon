@@ -119,7 +119,7 @@ describe('run-id prefix resolution (short ids from `workflow runs`)', () => {
         find.mockClear();
         find.mockResolvedValueOnce([]).mockResolvedValueOnce(matches);
         await expect(resolveRunIdArg(host, undashedId, '/repo')).rejects.toThrow(
-          'selected project'
+          ' in this project'
         );
         expect(find.mock.calls).toEqual([
           [undashedId, 'cb-1'],
@@ -160,7 +160,7 @@ describe('run-id prefix resolution (short ids from `workflow runs`)', () => {
         const before = find.mock.calls.length;
         const result = await command().catch((error: unknown) => {
           if (!(error instanceof Error)) throw error;
-          expect(error.message).toContain('selected project');
+          expect(error.message).toContain(' in this project.');
           return 1;
         });
         expect(result).toBe(1);
@@ -169,9 +169,9 @@ describe('run-id prefix resolution (short ids from `workflow runs`)', () => {
       }
       await expect(
         workflowEventEmitCommand(host, FULL_ID, 'workflow_completed', {}, '/repo')
-      ).rejects.toThrow('selected project');
+      ).rejects.toThrow(' in this project.');
       await expect(resolveAttentionRunId(host, FULL_ID, '/repo')).rejects.toThrow(
-        'selected project'
+        ' in this project.'
       );
       for (const options of [{ adoptRunId: FULL_ID }, { supersedesRunId: FULL_ID }]) {
         await expect(
@@ -185,11 +185,13 @@ describe('run-id prefix resolution (short ids from `workflow runs`)', () => {
             created_at: new Date(),
             updated_at: new Date(),
           })
-        ).rejects.toThrow('selected project');
+        ).rejects.toThrow(' in this project.');
       }
       expect(host.deps.store.getWorkflowRun).not.toHaveBeenCalled();
       find.mockResolvedValueOnce([run, { ...run, id: FULL_ID + '-other' }]);
-      await expect(resolveRunIdArg(host, '0b1ee8da', '/repo')).rejects.toThrow('selected project');
+      await expect(resolveRunIdArg(host, '0b1ee8da', '/repo')).rejects.toThrow(
+        `Run id '0b1ee8da' matches 2 runs in this project: ${FULL_ID}, ${FULL_ID}-other.`
+      );
       scopeSpy.mockReturnValue('');
       await expect(resolveRunIdArg(host, FULL_ID, '/repo')).rejects.toThrow(
         'must name a registered project'
@@ -303,7 +305,7 @@ describe('run-id prefix resolution (short ids from `workflow runs`)', () => {
     await expect(
       workflowResumeCommand(createTestWorkflowHost(), '0b1ee8da', undefined, '/repo')
     ).rejects.toThrow(
-      '0b1ee8da-1111-2222-3333-444455556666\n  0b1ee8da-9999-8888-7777-666655554444'
+      "Run id '0b1ee8da' matches 2 runs in this project: 0b1ee8da-1111-2222-3333-444455556666, 0b1ee8da-9999-8888-7777-666655554444. Use more characters or the full id."
     );
   });
 
@@ -329,7 +331,7 @@ describe('run-id prefix resolution (short ids from `workflow runs`)', () => {
     expect(parsed.ok).toBe(false);
     expect(parsed.runId).toBe('0b1ee8da');
     expect(parsed.action).toBe('abandon');
-    expect(parsed.error).toContain('matches more than one run');
+    expect(parsed.error).toContain('matches 2 runs in this project');
   });
 
   it('refuses a prefix from a cwd in no registered project, naming the full id', async () => {
@@ -643,7 +645,7 @@ describe('run-id prefix resolution (short ids from `workflow runs`)', () => {
         undefined,
         '/repo'
       )
-    ).rejects.toThrow("No workflow run matches prefix 'deadbeef' in this project.");
+    ).rejects.toThrow("No workflow run 'deadbeef' in this project.");
     expect(mockCreateWorkflowEvent).not.toHaveBeenCalled();
   });
 
@@ -682,7 +684,7 @@ describe('run-id prefix resolution (short ids from `workflow runs`)', () => {
         undefined,
         '/repo'
       )
-    ).rejects.toThrow('matches more than one run');
+    ).rejects.toThrow('matches 2 runs in this project');
     expect(mockCreateWorkflowEvent).not.toHaveBeenCalled();
   });
 
