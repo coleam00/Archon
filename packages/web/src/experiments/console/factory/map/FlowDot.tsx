@@ -6,7 +6,7 @@
  */
 import type { ReactElement } from 'react';
 import { rounded } from '../canvas-lines';
-import type { FlowMove } from '../lib/map-flow';
+import type { FlowMove } from '../lib/overview-flow';
 
 /** A dot's halo strength: a second, faint circle, never a blur. */
 const HALO_OPACITY = 0.28;

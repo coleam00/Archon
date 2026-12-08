@@ -16,10 +16,6 @@ const TOKENS: Record<KnownPath['kind'], string> = {
   workflow_source: '‹source›',
 };
 
-export function pathToken(kind: KnownPath['kind']): string {
-  return TOKENS[kind];
-}
-
 /** A known path found in the text: what stands in for it, and the text it replaced. */
 export interface PathPart {
   token: string;

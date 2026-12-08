@@ -2144,7 +2144,6 @@
     ],
     "packages/server/src/static-cache.ts": ["HTML_CACHE_CONTROL", "IMMUTABLE_ASSET_CACHE_CONTROL"],
     "packages/web/src/experiments/console/skills/index.ts": [
-      "HttpError",
       "TIER_ORDER",
       "abandonRun",
       "aliasNameError",
@@ -2171,7 +2170,6 @@
       "isInstalledPackWorkflow",
       "listConversations",
       "listEnvVarKeys",
-      "listGlobalCounts",
       "listMessages",
       "listPiModels",
       "listProjects",
@@ -2181,7 +2179,6 @@
       "listRuns",
       "listRunsNeedingAttention",
       "listWorkflows",
-      "listWorktrees",
       "loadWorkflow",
       "pollGithubDeviceFlow",
       "pollProviderOAuth",

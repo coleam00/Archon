@@ -1,8 +1,8 @@
 import { describe, test, expect } from 'bun:test';
-import { detectVariant } from './detect';
+import { detectVariantOrNull } from './detect';
 import type { VariantId, WireDagNode } from '../types';
 
-describe('detectVariant', () => {
+describe('detectVariantOrNull', () => {
   test('resolves all eight variants by mode-field presence', () => {
     const cases: Array<[WireDagNode, VariantId]> = [
       [{ id: 'a', prompt: 'hi' }, 'prompt'],
@@ -18,12 +18,12 @@ describe('detectVariant', () => {
       [{ id: 'a', cancel: 'stop' }, 'cancel'],
     ];
     for (const [node, expected] of cases) {
-      expect(detectVariant(node)).toBe(expected);
+      expect(detectVariantOrNull(node)).toBe(expected);
     }
   });
 
-  test('defaults to prompt when no mode field is present', () => {
-    expect(detectVariant({ id: 'bare' } as WireDagNode)).toBe('prompt');
+  test('is null when no mode field is present', () => {
+    expect(detectVariantOrNull({ id: 'bare' } as WireDagNode)).toBeNull();
   });
 
   test('priority order: loop wins over later discriminants when ambiguous', () => {
@@ -34,11 +34,11 @@ describe('detectVariant', () => {
       loop: { prompt: 'p', until: 'DONE', max_iterations: 1, fresh_context: false },
       prompt: 'also here',
     } as WireDagNode;
-    expect(detectVariant(node)).toBe('loop');
+    expect(detectVariantOrNull(node)).toBe('loop');
   });
 
   test('cancel resolves ahead of bash/script/command/prompt', () => {
     const node = { id: 'a', cancel: 'stop', prompt: 'x' } as WireDagNode;
-    expect(detectVariant(node)).toBe('cancel');
+    expect(detectVariantOrNull(node)).toBe('cancel');
   });
 });
