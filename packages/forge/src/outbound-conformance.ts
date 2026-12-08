@@ -44,37 +44,47 @@ export async function runForgeReadConformance(
 ): Promise<string[]> {
   const failures: string[] = [];
   for (const fixture of cases) {
-    const parsed = forgeResponseSchema.safeParse(await invoke(fixture.request));
-    const response = parsed.success && parsed.data.ok ? parsed.data : undefined;
-    const result = response?.result;
-    if (
-      !response ||
-      !result ||
-      (result.op !== 'checks.state' && result.op !== 'checks.commit') ||
-      result.op !== fixture.request.op
-    ) {
-      failures.push(`${fixture.name}: no valid check observation`);
-      continue;
-    }
-    const value = result.value;
-    if (
-      response.operationId !== fixture.request.operationId ||
-      !answersTarget(fixture.request, result) ||
-      value.revision !== fixture.expected.revision ||
-      value.summary.state !== fixture.expected.state
-    ) {
-      failures.push(`${fixture.name}: correlation, target, revision or state differs`);
-    }
-    if (
-      fixture.expected.approvalPending !== undefined &&
-      value.approvalPending !== fixture.expected.approvalPending
-    )
-      failures.push(`${fixture.name}: approval evidence differs`);
-    if (fixture.expected.settled !== undefined && settledChecks(value) !== fixture.expected.settled)
-      failures.push(`${fixture.name}: settled verdict differs`);
-    checkExpectedUnits(fixture, value, failures);
+    const answer = checksAnswer(fixture.request, await invoke(fixture.request));
+    if (answer) checkReadAnswer(fixture, answer, failures);
+    else failures.push(`${fixture.name}: no valid check observation`);
   }
   return failures;
+}
+
+type ChecksAnswer = {
+  operationId: string;
+  result: Extract<ChecksReadResult, { op: ChecksReadRequest['op'] }>;
+};
+
+/** The checks observation a response carries for the operation `request` asked, if any. */
+function checksAnswer(request: ChecksReadRequest, raw: ForgeResponse): ChecksAnswer | undefined {
+  const parsed = forgeResponseSchema.safeParse(raw);
+  if (!parsed.success || !parsed.data.ok) return undefined;
+  const { operationId, result } = parsed.data;
+  if (result.op !== request.op || (result.op !== 'checks.state' && result.op !== 'checks.commit'))
+    return undefined;
+  return { operationId, result };
+}
+
+function checkReadAnswer(
+  fixture: ForgeReadConformanceCase,
+  { operationId, result }: ChecksAnswer,
+  failures: string[]
+): void {
+  const { request, expected } = fixture;
+  const value = result.value;
+  if (
+    operationId !== request.operationId ||
+    !answersTarget(request, result) ||
+    value.revision !== expected.revision ||
+    value.summary.state !== expected.state
+  )
+    failures.push(`${fixture.name}: correlation, target, revision or state differs`);
+  if (expected.approvalPending !== undefined && value.approvalPending !== expected.approvalPending)
+    failures.push(`${fixture.name}: approval evidence differs`);
+  if (expected.settled !== undefined && settledChecks(value) !== expected.settled)
+    failures.push(`${fixture.name}: settled verdict differs`);
+  checkExpectedUnits(fixture, value, failures);
 }
 
 /**
